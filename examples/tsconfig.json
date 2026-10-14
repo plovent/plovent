@@ -1,0 +1,9 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    // Node for the script itself; Workers types because the resolver it drives
+    // is typed against DurableObjectNamespace, even though it runs in Node here.
+    "types": ["node", "@cloudflare/workers-types"]
+  },
+  "include": ["*.ts"]
+}

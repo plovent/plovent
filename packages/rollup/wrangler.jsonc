@@ -1,0 +1,16 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "plovent-rollup-test",
+  "main": "test/worker.ts",
+  "compatibility_date": "2026-08-15",
+  "durable_objects": {
+    "bindings": [
+      { "name": "ROLLUP_CURSOR", "class_name": "RollupDO" },
+      { "name": "WALKING_ROLLUP", "class_name": "WalkingRollupDO" },
+    ],
+  },
+  "exports": {
+    "RollupDO": { "type": "durable-object", "storage": "sqlite" },
+    "WalkingRollupDO": { "type": "durable-object", "storage": "sqlite" },
+  },
+}

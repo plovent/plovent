@@ -1,0 +1,19 @@
+{
+  "name": "@plovent/warehouse",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@plovent/iceberg": "workspace:*",
+    "@plovent/modeling": "workspace:*",
+    "@plovent/schema": "workspace:*",
+    "@plovent/secrets": "workspace:*"
+  }
+}

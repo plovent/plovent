@@ -1,0 +1,39 @@
+import { useEffect, useRef } from "react";
+
+import { live } from "../lib/live/live.ts";
+import { mountWeatherScene } from "../lib/weather-scene.ts";
+
+/** Local sky and weather behind the hero, with taps feeding the analytics demo. */
+export function WeatherHero() {
+	const ref = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		const root = ref.current;
+		if (!root) return;
+		const canvas = document.createElement("canvas");
+		canvas.setAttribute("aria-hidden", "true");
+		root.append(canvas);
+		const dispose = mountWeatherScene(root, canvas, "hero");
+		return () => {
+			dispose();
+			canvas.remove();
+		};
+	}, []);
+	return (
+		<div
+			ref={ref}
+			className="weather-hero absolute inset-0 -z-2 size-full cursor-crosshair bg-page"
+			aria-hidden="true"
+			onPointerDown={(event) => {
+				const box = event.currentTarget.getBoundingClientRect();
+				live.capture(
+					"glass_tapped",
+					{
+						x: Math.round(event.clientX - box.left),
+						y: Math.round(event.clientY - box.top),
+					},
+					{ x: event.clientX, y: event.clientY },
+				);
+			}}
+		/>
+	);
+}

@@ -1,0 +1,22 @@
+/**
+ * `@plovent/vite`: plovent for a Vite site on Cloudflare, TanStack Start's
+ * among them. Source maps uploaded for error tracking, the build's release
+ * worked out and sent with exceptions, and plovent's own browser client,
+ * `@plovent/browser`, started against the deployment. See README.md.
+ */
+
+import { plovent } from "./plugin.ts";
+
+export { DeploymentError } from "./api.ts";
+export type { PublicRelease as Release } from "./client-module.ts";
+export {
+	type CaptureOptions,
+	type IntegrationHints,
+	plovent,
+	type PloventOptions,
+	type ServerOptions,
+	type SourcemapOptions,
+} from "./plugin.ts";
+export type { ReleaseOptions } from "./release.ts";
+
+export default plovent;

@@ -1,0 +1,94 @@
+{
+  "fields": [
+    {
+      "name": "project_id",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "uuid",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "trace_id",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "span_id",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "trace_flags",
+      "type": "int64",
+      "required": true
+    },
+    {
+      "name": "timestamp",
+      "type": "timestamp",
+      "required": true
+    },
+    {
+      "name": "observed_timestamp",
+      "type": "timestamp",
+      "required": true
+    },
+    {
+      "name": "body",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "severity_text",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "severity_number",
+      "type": "int32",
+      "required": true
+    },
+    {
+      "name": "service_name",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "resource_attributes",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "resource_fingerprint",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "instrumentation_scope",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "event_name",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "attributes",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "bytes_uncompressed",
+      "type": "int64",
+      "required": true
+    },
+    {
+      "name": "retention_days",
+      "type": "int32",
+      "required": false
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "name": "@plovent/conformance-adapters",
+  "version": "0.0.0",
+  "private": true,
+  "description": "PostHog SDK compliance adapters, run against pinned SDK builds to record their real wire traffic, in both capture protocols.",
+  "scripts": {
+    "node": "POSTHOG_CAPTURE_MODE=v1 PORT=8080 node node/adapter.js",
+    "build:browser": "node chrome/build.mjs",
+    "chrome": "PORT=8080 node chrome/adapter.js",
+    "posthog-js": "PORT=8080 node chrome/posthog-js.js",
+    "session-replay": "node chrome/session-replay.js",
+    "python": "PORT=8080 uv run --quiet python/adapter.py",
+    "prompts": "node node/prompts.js"
+  },
+  "dependencies": {
+    "@posthog/ai": "8.13.3",
+    "esbuild": "0.25.12",
+    "express": "5.2.1",
+    "posthog-js": "1.435.6",
+    "posthog-node": "5.55.0",
+    "puppeteer-core": "25.11.0"
+  }
+}

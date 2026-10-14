@@ -1,0 +1,24 @@
+# ruff lints and formats the project's Python — the daily job's Spark
+# scripts, their tests and the conformance recorder — as oxlint and oxfmt do
+# its TypeScript. `pnpm check` runs it and `pnpm fix` applies its fixes, both
+# through `scripts/ruff.sh`.
+
+# This version and no other: ruff refuses to run as any other, and
+# `scripts/ruff.sh` has uv fetch it only once it is a week old.
+required-version = "==0.16.8"
+
+# The daily job's Python (containers/daily/Dockerfile), as `.python-version`
+# and each Spark script's `requires-python` are: scripts/check-versions.ts
+# holds them together.
+target-version = "py312"
+
+# oxfmt's print width.
+line-length = 100
+
+# PostHog's SDK test harness and the SDK adapters are theirs, left as they
+# wrote them, as oxlint and oxfmt leave them. Markdown is left as written too,
+# the Python in it among it: since 0.16 ruff formats that by default.
+extend-exclude = ["conformance/.harness", "conformance/adapters", "*.md"]
+
+# The rules are ruff's defaults — 413 since 0.16 — with no opinions of ours
+# on top, as oxlint keeps to its correctness category.

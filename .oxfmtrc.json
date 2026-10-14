@@ -1,0 +1,48 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "useTabs": true,
+  "tabWidth": 2,
+  "printWidth": 100,
+  "singleQuote": false,
+  "jsxSingleQuote": false,
+  "quoteProps": "as-needed",
+  "trailingComma": "all",
+  "semi": true,
+  "arrowParens": "always",
+  "bracketSameLine": false,
+  "bracketSpacing": true,
+  "ignorePatterns": [
+    "**/*.md",
+    "**/worker-configuration.d.ts",
+    "infra",
+    "conformance/corpus",
+    "conformance/flag-rules",
+    "conformance/session-replay",
+    "conformance/prompts",
+    "packages/replay/src/fixtures",
+    "packages/error-tracking/src/fixtures",
+    "packages/destinations/src/fixtures",
+    "packages/evaluations/src/fixtures",
+    "packages/hog/src/vm",
+    "packages/query/src/channel-definitions.json",
+    "packages/ai-costs/src/providers/llm-costs.json",
+    "conformance/adapters",
+    "conformance/.harness",
+    "**/node_modules",
+    "**/dist",
+    "packages/browser/dist",
+    "conformance/adapters/**",
+    "apps/site/src/routeTree.gen.ts",
+    ".dependency-cruiser-known-violations.json",
+    "packages/skills/src/catalog.generated.ts"
+  ],
+  "overrides": [
+    {
+      "files": ["**/*.json", "**/*.jsonc"],
+      "options": {
+        "useTabs": false,
+        "tabWidth": 2
+      }
+    }
+  ]
+}

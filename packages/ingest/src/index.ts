@@ -1,0 +1,55 @@
+export {
+	assertProjectId,
+	isDistinctIdIllegal,
+	isDistinctIdUnmergeable,
+	PERSON_ID_NAMESPACE,
+	personIdFor,
+	uuidv5,
+} from "./identity.ts";
+export type { AppliedOps, AppliedSteps } from "./person-ops.ts";
+export {
+	applyPersonOps,
+	applyPersonSteps,
+	FILTERED_PERSON_UPDATE_PROPERTIES,
+	initialProperties,
+	latest,
+	mergeProperties,
+	snapshot,
+} from "./person-ops.ts";
+export type { HeatmapDrop, HeatmapExtract, HeatmapSource, HeatmapWarning } from "./heatmaps.ts";
+export { carriesHeatmapData, heatmapRows, withoutHeatmapData } from "./heatmaps.ts";
+export type { EventOutcome, IngestResult } from "./pipeline.ts";
+export { groupTypesNamed, IngestError, ingest, rollupRows } from "./pipeline.ts";
+
+export type {
+	Clock,
+	EmitReport,
+	EventSink,
+	ExceptionEvent,
+	ExceptionOutcome,
+	IssueLifecycleDispatcher,
+	IssueLifecycleEvent,
+	ExceptionProcessor,
+	RollupSink,
+	GeoContext,
+	GroupResolver,
+	GroupTypeRegistry,
+	HeatmapSink,
+	LogSink,
+	MetricSink,
+	TallyCounter,
+	DestinationDispatcher,
+	EvaluationDispatcher,
+	IngestDeps,
+	Meter,
+	PersonOutcome,
+	PersonRef,
+	PersonResolver,
+	SessionRecordingSettings,
+	Tenant,
+	TenantQuota,
+	TenantResolver,
+	TraceSink,
+	UsageRecord,
+} from "./ports.ts";
+export { systemClock } from "./ports.ts";

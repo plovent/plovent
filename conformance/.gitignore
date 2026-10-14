@@ -1,0 +1,10 @@
+.harness/
+.posthog-js/
+adapters/node_modules/
+adapters/chrome/.build/
+adapter-*.log
+adapters/php/vendor/
+adapters/ruby/.bundle/
+adapters/rust/target/
+adapters/dotnet/bin/
+adapters/dotnet/obj/

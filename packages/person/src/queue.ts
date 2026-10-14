@@ -1,0 +1,711 @@
+/**
+ * ErasureDO — the erasures still owed to the tables.
+ *
+ * Erasing a person happens in two places. Their Durable Objects are wiped at
+ * once, by the route (`erase.ts`). Their rows in the Iceberg tables need a JVM
+ * and a rewrite of every file they sit in — measured, 27 events cost a 54.3 MB
+ * rewrite — so they are erased in a batch: `scripts/erase.py --queue`, run once
+ * a day wherever a JVM can run on a schedule, claims everything waiting here
+ * whose in-flight events have landed, erases it in one pass, and reports back.
+ *
+ * ## What it keeps
+ *
+ * The person ids the tables know an erased person by, until the tables have
+ * been erased too — and then not: a completed request keeps only when it was
+ * asked for, when it was done, and how many rows went, which is what an
+ * auditor needs and nothing that identifies anyone. Distinct ids are never
+ * kept at all.
+ *
+ * A request's two lists — those person ids, the person's own and the one
+ * each of their distinct ids would have had alone, and the hours their
+ * events arrived in — are rows of their own (`erasure_ids`, `erasure_hours`),
+ * keyed by the request, not columns of its row: a person can have any number
+ * of either, where one row holds 2 MB (`SQL_LIMITS`). Each is written a part
+ * at a time (`inParts`) and read a page at a time, so no statement binds more
+ * than Cloudflare allows and no message grows with them; the batch takes them
+ * in pages too (`batchIds`).
+ *
+ * One object for the deployment, so a claim is a single-threaded
+ * read-modify-write: two batches running at once cannot both take a request.
+ *
+ * It also says which erasures are due their second hiding (`hide.ts`): each
+ * once, some minutes after it was asked for, unless a batch has it in hand —
+ * a delete committed under a running batch can fail the batch's own commit.
+ *
+ * ## The wipes
+ *
+ * A request is recorded here before anything of the person is touched, and
+ * then their objects are wiped: the route wipes the first of them, its
+ * person's own first (`erase.ts`), and this object's alarm the rest, a page
+ * (`WIPE_PAGE`) an invocation, well inside the subrequests each may make.
+ * Each id is marked once its object is wiped, so a page done twice — an
+ * alarm retried, the route and the alarm on the same ids — wipes nothing
+ * new, and a page whose calls failed is tried again. A batch takes a
+ * request only once every object is wiped, and `summary` says how far each
+ * has got.
+ *
+ * ## Its schema
+ *
+ * Kept as migrations, in order (`MIGRATIONS`), each applied once, in one
+ * transaction, and recorded in `migrations`. The first is the queue as it was
+ * before it counted them, its lists JSON in the request's row; the second
+ * moves them into their own tables.
+ */
+
+import { DurableObject } from "cloudflare:workers";
+import { inParts, objectSql } from "@plovent/schema";
+import type { PersonDO } from "./do.ts";
+
+/** How long a claimed request waits for its batch before another may take it. */
+const LEASE_MS = 6 * 60 * 60_000;
+
+/**
+ * How long after an erasure the person's events can still be arriving: those
+ * in Pipelines when it ran land within a roll interval — five minutes, as
+ * provisioned — and a little more for the commit. A batch takes a request
+ * only after this, so what was in flight is in the files it rewrites: taken
+ * sooner, the request would be done before they landed, and nothing would
+ * hide or erase them.
+ */
+export const IN_FLIGHT_MS = 10 * 60_000;
+
+/** The one object. */
+export const ERASURE_QUEUE_NAME = "queue";
+
+/**
+ * The most of a request's list in one message, either way: a page of person
+ * ids is about 390 KB of JSON, where Workers RPC takes 32 MiB.
+ */
+export const ERASURE_PAGE = 10_000;
+
+/**
+ * Objects one alarm wipes: a call each, a tenth of the `SUBREQUESTS` the
+ * alarm may make, and seconds of its 15 minutes at `WIPE_CONCURRENCY`.
+ */
+export const WIPE_PAGE = 1_000;
+
+/**
+ * Wipes in flight at once: as many as ingest reads people with, measured
+ * there to turn minutes into seconds (`packages/ingest/src/pipeline.ts`).
+ */
+export const WIPE_CONCURRENCY = 32;
+
+/** How long after a request is recorded its alarm starts: the route wipes the first itself. */
+export const WIPE_GRACE_MS = 60_000;
+
+/** How long an alarm whose page wiped nothing waits before it tries again. */
+const WIPE_RETRY_MS = 60_000;
+
+/** Requests one hourly pass hides again; the rest wait for the next. */
+export const REHIDES_PER_TICK = 25;
+
+/** What the queue's own work reaches: the person objects it wipes. */
+export interface ErasureQueueEnv {
+	PERSON?: DurableObjectNamespace<PersonDO>;
+}
+
+/** What wiping a person's object takes: a call that forgets all it holds (`PersonDO.erase`). */
+export interface Wipeable {
+	erase(): Promise<unknown>;
+}
+
+/** A request whose objects are still being wiped, and how far it has got. */
+export interface Wiping {
+	id: string;
+	requested_at: number;
+	objects: number;
+	wiped: number;
+}
+
+/**
+ * Each of `items` through `run`, at most `limit` at once; whether each
+ * finished, in their order.
+ */
+export async function inPool<T>(
+	items: readonly T[],
+	limit: number,
+	run: (item: T) => Promise<unknown>,
+): Promise<boolean[]> {
+	const done = Array.from({ length: items.length }, () => false);
+	let next = 0;
+	const worker = async () => {
+		while (next < items.length) {
+			const at = next++;
+			try {
+				await run(items[at] as T);
+				done[at] = true;
+			} catch {
+				// Left undone, for the next try.
+			}
+		}
+	};
+	await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+	return done;
+}
+
+/** A request a batch has claimed. */
+export interface ClaimedErasure {
+	id: string;
+	requested_at: number;
+	/** How many person ids it holds, which the batch's pages hand over (`batchIds`). */
+	person_ids: number;
+}
+
+/** What a batch claims: the requests, and the name its pages of their person ids go by. */
+export interface ErasureClaim {
+	batch: string;
+	requests: ClaimedErasure[];
+}
+
+/** Where a page of a list ended: its request, and the last value handed over. */
+export interface ErasureCursor {
+	request: string;
+	value: string | number;
+}
+
+/** A page of a list: its values, and where the next begins; null where the list has ended. */
+export interface ErasurePage<T extends string | number> {
+	values: T[];
+	next: ErasureCursor | null;
+}
+
+export interface ErasureSummary {
+	/** Waiting for a batch, or claimed by one that has not reported yet. */
+	pending: number;
+	claimed: number;
+	/** When the oldest outstanding request was made: GDPR allows a month. */
+	oldest_pending_at: number | null;
+	/** The most recent completions, without anything that identifies anyone. */
+	recent: Array<{ id: string; requested_at: number; completed_at: number; report: unknown }>;
+	/** The oldest requests whose objects are still being wiped, and how far each has got. */
+	wiping: Wiping[];
+}
+
+interface WipingRow extends Record<string, SqlStorageValue> {
+	id: string;
+	requested_at: number;
+	objects: number;
+	wiped: number;
+}
+
+/** Requests `summary` lists as still being wiped. */
+const WIPING_LISTED = 10;
+
+/** Of a request's objects, whether any is still to be wiped: `r` the request. */
+const UNWIPED = "EXISTS (SELECT 1 FROM erasure_ids AS u WHERE u.request = r.id AND u.wiped = 0)";
+
+interface RecentRow extends Record<string, SqlStorageValue> {
+	id: string;
+	requested_at: number;
+	completed_at: number;
+	report: string | null;
+}
+
+interface ClaimedRow extends Record<string, SqlStorageValue> {
+	id: string;
+	requested_at: number;
+	person_ids: number;
+}
+
+/** A request's list, in a table of its own: one row a value. */
+interface List {
+	table: "erasure_ids" | "erasure_hours";
+	column: "person_id" | "hour";
+}
+
+const IDS: List = { table: "erasure_ids", column: "person_id" };
+const HOURS: List = { table: "erasure_hours", column: "hour" };
+
+/** A step of the schema: applied once, in one transaction with its record. */
+export interface QueueMigration {
+	/** One more than the one before it, from 1. */
+	version: number;
+	name: string;
+	apply(sql: SqlStorage): void;
+}
+
+export const MIGRATIONS: readonly QueueMigration[] = [
+	{
+		version: 1,
+		name: "requests",
+		// What every object kept before the schema was counted: a row a request,
+		// its lists JSON in it. Objects made before the second hiding or the
+		// hours lack their columns, which `CREATE TABLE IF NOT EXISTS` would not
+		// add: each is added where it is missing.
+		apply(sql) {
+			sql.exec(`
+				CREATE TABLE IF NOT EXISTS requests (
+					id           TEXT PRIMARY KEY,
+					requested_at INTEGER NOT NULL,
+					person_ids   TEXT,
+					claimed_at   INTEGER,
+					completed_at INTEGER,
+					report       TEXT
+				)`);
+			const columns = new Set(
+				sql
+					.exec<{ name: string }>("PRAGMA table_info(requests)")
+					.toArray()
+					.map((column) => column.name),
+			);
+			if (!columns.has("rehidden_at"))
+				sql.exec("ALTER TABLE requests ADD COLUMN rehidden_at INTEGER");
+			if (!columns.has("hours")) sql.exec("ALTER TABLE requests ADD COLUMN hours TEXT");
+		},
+	},
+	{
+		version: 2,
+		name: "lists",
+		// Each list into rows of its own, an outstanding request's whole and a
+		// completed one's not at all — its hours were counted again when it was
+		// done — and then out of the request's row. `json_each` reads them where
+		// they are, binding nothing. An id is marked once its object is wiped,
+		// which the route did for every request queued before this. And the
+		// batch a claim names, for its pages.
+		apply(sql) {
+			sql.exec(`
+				CREATE TABLE IF NOT EXISTS erasure_ids (
+					request   TEXT    NOT NULL,
+					person_id TEXT    NOT NULL,
+					wiped     INTEGER NOT NULL DEFAULT 0,
+					PRIMARY KEY (request, person_id)
+				) WITHOUT ROWID`);
+			sql.exec(
+				"CREATE INDEX IF NOT EXISTS erasure_ids_unwiped ON erasure_ids (request, person_id) WHERE wiped = 0",
+			);
+			sql.exec(`
+				CREATE TABLE IF NOT EXISTS erasure_hours (
+					request TEXT    NOT NULL,
+					hour    INTEGER NOT NULL,
+					PRIMARY KEY (request, hour)
+				) WITHOUT ROWID`);
+			sql.exec(`
+				INSERT OR IGNORE INTO erasure_ids (request, person_id, wiped)
+				SELECT r.id, j.value, 1 FROM requests AS r, json_each(r.person_ids) AS j
+				WHERE r.completed_at IS NULL`);
+			sql.exec(`
+				INSERT OR IGNORE INTO erasure_hours (request, hour)
+				SELECT r.id, j.value FROM requests AS r, json_each(r.hours) AS j
+				WHERE r.completed_at IS NULL`);
+			sql.exec("ALTER TABLE requests DROP COLUMN person_ids");
+			sql.exec("ALTER TABLE requests DROP COLUMN hours");
+			sql.exec("ALTER TABLE requests ADD COLUMN batch TEXT");
+			sql.exec("CREATE INDEX IF NOT EXISTS requests_batch ON requests (batch, id)");
+		},
+	},
+];
+
+/**
+ * Applies the migrations an object has not, in order, each in one
+ * transaction: the version it is at after. A list out of order, or with a
+ * gap, is a fault, refused before anything is applied.
+ */
+export function migrate(
+	sql: SqlStorage,
+	transact: (apply: () => void) => void,
+	now: number,
+	migrations: readonly QueueMigration[] = MIGRATIONS,
+): number {
+	for (const [index, migration] of migrations.entries()) {
+		if (migration.version !== index + 1)
+			throw new Error(
+				`migration ${migration.name} is version ${migration.version}, not ${index + 1}`,
+			);
+	}
+	sql.exec(
+		"CREATE TABLE IF NOT EXISTS migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL)",
+	);
+	const at =
+		sql
+			.exec<{ version: number | null }>("SELECT max(version) AS version FROM migrations")
+			.toArray()[0]?.version ?? 0;
+	for (const migration of migrations.slice(at)) {
+		transact(() => {
+			migration.apply(sql);
+			sql.exec(
+				"INSERT INTO migrations (version, name, applied_at) VALUES (?, ?, ?)",
+				migration.version,
+				migration.name,
+				now,
+			);
+		});
+	}
+	return Math.max(at, migrations.length);
+}
+
+export class ErasureDO extends DurableObject<ErasureQueueEnv> {
+	private schema = false;
+	private held: SqlStorage | null = null;
+
+	/** The object's SQL, held to Cloudflare's limits where its env sets `SQL_LIMITS_STRICT`. */
+	private get sql(): SqlStorage {
+		return (this.held ??= objectSql(this.ctx.storage.sql, this.env));
+	}
+
+	/**
+	 * A person to erase, owed to the tables, recorded before anything of
+	 * theirs is touched, with the first of its lists: the rest follow by
+	 * `addPersonIds` and `addHours`, a page at a time. Their objects are all
+	 * still to wipe, and the alarm wipes whatever the route leaves. No batch
+	 * takes it, nor hides it again, for minutes yet.
+	 */
+	async enqueue(personIds: string[], now: number, hours: number[] = []): Promise<string> {
+		this.ensureSchema();
+		const id = crypto.randomUUID();
+		const sql = this.sql;
+		this.ctx.storage.transactionSync(() => {
+			sql.exec("INSERT INTO requests (id, requested_at) VALUES (?, ?)", id, now);
+			this.write(IDS, id, personIds);
+			this.write(HOURS, id, hours);
+		});
+		await this.wake(Date.now() + WIPE_GRACE_MS);
+		return id;
+	}
+
+	/** More of a request's person ids, while it is outstanding: their objects to wipe too. */
+	async addPersonIds(id: string, personIds: string[]): Promise<void> {
+		this.ensureSchema();
+		this.add(IDS, id, personIds);
+		await this.wake(Date.now() + WIPE_GRACE_MS);
+	}
+
+	/**
+	 * These of a request's objects are wiped, by the route: the alarm passes
+	 * over them. Returns how many of its objects are still to wipe.
+	 */
+	async wiped(id: string, personIds: string[]): Promise<number> {
+		this.ensureSchema();
+		this.markWiped(id, personIds);
+		return this.unwiped(id);
+	}
+
+	/**
+	 * A page of wipes: the oldest request's next `WIPE_PAGE` objects still
+	 * to wipe, `WIPE_CONCURRENCY` at a time, each marked once it is done.
+	 * Again at once while there are more and this page did something; a
+	 * minute on where it did nothing, every call failing.
+	 */
+	override async alarm(): Promise<void> {
+		this.ensureSchema();
+		const sql = this.sql;
+		const request = sql
+			.exec<{ id: string }>(
+				`SELECT r.id FROM requests AS r WHERE r.completed_at IS NULL AND ${UNWIPED}
+				 ORDER BY r.requested_at, r.id LIMIT 1`,
+			)
+			.toArray()[0]?.id;
+		if (request === undefined) return;
+		const ids = sql
+			.exec<{ person_id: string }>(
+				"SELECT person_id FROM erasure_ids WHERE request = ? AND wiped = 0 ORDER BY person_id LIMIT ?",
+				request,
+				WIPE_PAGE,
+			)
+			.toArray()
+			.map((row) => row.person_id);
+		const done = await inPool(ids, WIPE_CONCURRENCY, (id) => this.objectOf(id).erase());
+		const wiped = ids.filter((_, at) => done[at]);
+		this.markWiped(request, wiped);
+		const more =
+			sql
+				.exec(
+					`SELECT 1 AS one FROM requests AS r WHERE r.completed_at IS NULL AND ${UNWIPED} LIMIT 1`,
+				)
+				.toArray().length > 0;
+		if (more) await this.ctx.storage.setAlarm(Date.now() + (wiped.length > 0 ? 0 : WIPE_RETRY_MS));
+	}
+
+	/** The object a person id names, wiped by a call to it. */
+	protected objectOf(personId: string): Wipeable {
+		const { PERSON } = this.env;
+		if (!PERSON) throw new Error("the queue wipes people's objects through PERSON, not bound here");
+		return PERSON.getByName(personId);
+	}
+
+	/**
+	 * More hours for a request, while it is outstanding: events of the
+	 * person's that landed after it was made. Every one is kept.
+	 */
+	async addHours(id: string, hours: number[]): Promise<void> {
+		this.ensureSchema();
+		this.add(HOURS, id, hours);
+	}
+
+	/**
+	 * A page of these requests' person ids, while they are outstanding, from
+	 * `after` on: each request's in order, the requests in id order.
+	 */
+	async idsOf(
+		requests: string[],
+		after: ErasureCursor | null = null,
+		limit = ERASURE_PAGE,
+	): Promise<ErasurePage<string>> {
+		this.ensureSchema();
+		return this.page<string>(IDS, requests, after, limit);
+	}
+
+	/** A page of the hours these requests' persons' events arrived in, as `idsOf` pages ids. */
+	async hoursOf(
+		requests: string[],
+		after: ErasureCursor | null = null,
+		limit = ERASURE_PAGE,
+	): Promise<ErasurePage<number>> {
+		this.ensureSchema();
+		return this.page<number>(HOURS, requests, after, limit);
+	}
+
+	/** A page of the person ids of the requests a claim named `batch` took, as `idsOf` pages them. */
+	async batchIds(
+		batch: string,
+		after: ErasureCursor | null = null,
+		limit = ERASURE_PAGE,
+	): Promise<ErasurePage<string>> {
+		this.ensureSchema();
+		const requests = this.sql
+			.exec<{ id: string }>("SELECT id FROM requests WHERE batch = ? ORDER BY id", batch)
+			.toArray()
+			.map((row) => row.id);
+		return this.page<string>(IDS, requests, after, limit);
+	}
+
+	/**
+	 * Everything a batch should erase now: every outstanding request whose
+	 * person's in-flight events have landed (`IN_FLIGHT_MS`) and whose
+	 * objects are all wiped, not held by a batch that is still within its
+	 * lease. Claimed in the same call, so a second batch started meanwhile
+	 * gets nothing; named for the pages of their person ids, which are not in
+	 * the claim. One still being wiped waits for the next batch: done before,
+	 * it would forget whom the rest of its wipes are for.
+	 */
+	async claim(now: number): Promise<ErasureClaim> {
+		this.ensureSchema();
+		const batch = crypto.randomUUID();
+		const sql = this.sql;
+		const requests = this.ctx.storage.transactionSync(() => {
+			sql.exec(
+				`UPDATE requests AS r SET claimed_at = ?, batch = ?
+				 WHERE r.completed_at IS NULL AND r.requested_at <= ?
+				   AND (r.claimed_at IS NULL OR r.claimed_at < ?) AND NOT ${UNWIPED}`,
+				now,
+				batch,
+				now - IN_FLIGHT_MS,
+				now - LEASE_MS,
+			);
+			return sql
+				.exec<ClaimedRow>(
+					`SELECT r.id, r.requested_at,
+					        (SELECT count(*) FROM erasure_ids AS e WHERE e.request = r.id) AS person_ids
+					 FROM requests AS r WHERE r.batch = ? ORDER BY r.requested_at, r.id`,
+					batch,
+				)
+				.toArray();
+		});
+		return {
+			batch,
+			requests: requests.map((row) => ({
+				id: row.id,
+				requested_at: row.requested_at,
+				person_ids: row.person_ids,
+			})),
+		};
+	}
+
+	/**
+	 * The batch is done with these: record what it did, and forget whom it did
+	 * it to, both lists with it. Returns how many were outstanding — a report
+	 * for a request already completed changes nothing, and one whose objects
+	 * are still being wiped stays outstanding, as no batch should have it.
+	 */
+	async complete(ids: string[], report: string, now: number): Promise<number> {
+		this.ensureSchema();
+		const sql = this.sql;
+		return this.ctx.storage.transactionSync(() => {
+			let completed = 0;
+			for (const id of ids) {
+				const changed = sql.exec(
+					`UPDATE requests AS r SET completed_at = ?, report = ?
+					 WHERE r.id = ? AND r.completed_at IS NULL AND NOT ${UNWIPED}`,
+					now,
+					report,
+					id,
+				).rowsWritten;
+				if (changed === 0) continue;
+				completed++;
+				sql.exec("DELETE FROM erasure_ids WHERE request = ?", id);
+				sql.exec("DELETE FROM erasure_hours WHERE request = ?", id);
+			}
+			return completed;
+		});
+	}
+
+	/**
+	 * Erasures due their second hiding: asked for at least `after` ms ago, not
+	 * hidden again yet, not done, and not held by a batch. Marked as handed
+	 * out, so each is hidden again once — the batch erases it regardless.
+	 * At most `limit`, the oldest: the rest wait for the next pass. Their
+	 * ids, to be paged through with `idsOf`.
+	 */
+	async dueForRehide(now: number, after: number, limit = REHIDES_PER_TICK): Promise<string[]> {
+		this.ensureSchema();
+		const sql = this.sql;
+		return this.ctx.storage.transactionSync(() => {
+			const due = sql
+				.exec<{ id: string }>(
+					`SELECT id FROM requests
+					 WHERE completed_at IS NULL AND rehidden_at IS NULL
+					   AND requested_at <= ? AND (claimed_at IS NULL OR claimed_at < ?)
+					 ORDER BY requested_at LIMIT ?`,
+					now - after,
+					now - LEASE_MS,
+					limit,
+				)
+				.toArray()
+				.map((row) => row.id);
+			for (const id of due) sql.exec("UPDATE requests SET rehidden_at = ? WHERE id = ?", now, id);
+			return due;
+		});
+	}
+
+	async summary(now: number): Promise<ErasureSummary> {
+		this.ensureSchema();
+		const sql = this.sql;
+		const outstanding = sql
+			.exec<{ pending: number; claimed: number; oldest: number | null }>(
+				`SELECT count(*) AS pending,
+				        count(*) FILTER (WHERE claimed_at IS NOT NULL AND claimed_at >= ?) AS claimed,
+				        min(requested_at) AS oldest
+				 FROM requests WHERE completed_at IS NULL`,
+				now - LEASE_MS,
+			)
+			.toArray()[0];
+		const recent = sql
+			.exec<RecentRow>(
+				`SELECT id, requested_at, completed_at, report FROM requests
+				 WHERE completed_at IS NOT NULL ORDER BY completed_at DESC LIMIT 10`,
+			)
+			.toArray()
+			.map((row) => ({
+				id: row.id,
+				requested_at: row.requested_at,
+				completed_at: row.completed_at,
+				report: row.report ? (JSON.parse(row.report) as unknown) : null,
+			}));
+		const wiping = sql
+			.exec<WipingRow>(
+				`SELECT r.id, r.requested_at, count(*) AS objects, sum(e.wiped) AS wiped
+				 FROM requests AS r JOIN erasure_ids AS e ON e.request = r.id
+				 WHERE r.completed_at IS NULL AND ${UNWIPED}
+				 GROUP BY r.id, r.requested_at ORDER BY r.requested_at, r.id LIMIT ?`,
+				WIPING_LISTED,
+			)
+			.toArray()
+			.map((row) => ({
+				id: row.id,
+				requested_at: row.requested_at,
+				objects: row.objects,
+				wiped: row.wiped,
+			}));
+		return {
+			pending: outstanding?.pending ?? 0,
+			claimed: outstanding?.claimed ?? 0,
+			oldest_pending_at: outstanding?.oldest ?? null,
+			recent,
+			wiping,
+		};
+	}
+
+	/** Writes a request's values to a list, a part at a time: the request and 99 values a statement. */
+	private write(list: List, request: string, values: readonly (string | number)[]): void {
+		for (const part of inParts(values, 1)) {
+			this.sql.exec(
+				`INSERT OR IGNORE INTO ${list.table} (request, ${list.column})
+				 SELECT ?, column1 FROM (VALUES ${part.map(() => "(?)").join(", ")})`,
+				request,
+				...part,
+			);
+		}
+	}
+
+	/** Marks these of a request's objects wiped, a part at a time. */
+	private markWiped(request: string, personIds: readonly string[]): void {
+		const sql = this.sql;
+		this.ctx.storage.transactionSync(() => {
+			for (const part of inParts(personIds, 1)) {
+				sql.exec(
+					`UPDATE erasure_ids SET wiped = 1
+					 WHERE request = ? AND person_id IN (${part.map(() => "?").join(", ")})`,
+					request,
+					...part,
+				);
+			}
+		});
+	}
+
+	/** How many of a request's objects are still to wipe. */
+	private unwiped(request: string): number {
+		return (
+			this.sql
+				.exec<{ n: number }>(
+					"SELECT count(*) AS n FROM erasure_ids WHERE request = ? AND wiped = 0",
+					request,
+				)
+				.toArray()[0]?.n ?? 0
+		);
+	}
+
+	/** Has the alarm come by `at`, or sooner where it is set sooner. */
+	private async wake(at: number): Promise<void> {
+		const set = await this.ctx.storage.getAlarm();
+		if (set === null || set > at) await this.ctx.storage.setAlarm(at);
+	}
+
+	/** Adds to a list of an outstanding request; a request done, or gone, keeps none. */
+	private add(list: List, request: string, values: readonly (string | number)[]): void {
+		const sql = this.sql;
+		this.ctx.storage.transactionSync(() => {
+			const outstanding = sql
+				.exec("SELECT 1 AS one FROM requests WHERE id = ? AND completed_at IS NULL", request)
+				.toArray();
+			if (outstanding.length > 0) this.write(list, request, values);
+		});
+	}
+
+	/**
+	 * Up to `limit` of a list's values — at most `ERASURE_PAGE` — for these
+	 * requests, past `after`: each request's in order, the requests in id
+	 * order. A full page says where it ended, as more may follow; one that is
+	 * not, that nothing does.
+	 */
+	private page<T extends string | number>(
+		list: List,
+		requests: readonly string[],
+		after: ErasureCursor | null,
+		limit: number,
+	): ErasurePage<T> {
+		const size = Math.min(ERASURE_PAGE, Math.max(1, Math.floor(limit)));
+		const values: T[] = [];
+		for (const request of [...new Set(requests)].sort()) {
+			if (after && request < after.request) continue;
+			const within = after?.request === request;
+			const rows = this.sql
+				.exec<{ value: T }>(
+					`SELECT ${list.column} AS value FROM ${list.table}
+					 WHERE request = ?${within ? ` AND ${list.column} > ?` : ""}
+					 ORDER BY ${list.column} LIMIT ?`,
+					...(within ? [request, after.value] : [request]),
+					size - values.length,
+				)
+				.toArray();
+			for (const row of rows) values.push(row.value);
+			if (values.length === size)
+				return { values, next: { request, value: values[size - 1] as T } };
+		}
+		return { values, next: null };
+	}
+
+	private ensureSchema(): void {
+		if (this.schema) return;
+		migrate(this.sql, (apply) => this.ctx.storage.transactionSync(apply), Date.now());
+		this.schema = true;
+	}
+}

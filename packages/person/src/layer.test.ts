@@ -1,0 +1,288 @@
+// The races a merge across objects can meet after it commits, forced
+// deterministically: an object call is intercepted, and a second merge runs to
+// completion at exactly the moment that makes the first one's view stale.
+
+import { personIdFor } from "@plovent/ingest";
+import {
+	type PersonOverride,
+	type PersonStep,
+	type PersonVersion,
+	startOfHour,
+} from "@plovent/schema";
+import { describe, expect, it } from "vitest";
+import { type CacheEntry, type PersonCache, PersonLayer, type PersonObject } from "./layer.ts";
+import { MemoryPersonObjects } from "./memory.ts";
+
+const PROJECT = "races";
+
+function step(merge: PersonStep["merge"] = null, set: Record<string, unknown> = {}): PersonStep {
+	return {
+		timestamp: 1_700_000_000_000,
+		ops: { set, set_once: {}, unset: [], denied: false, force: merge !== null },
+		merge,
+	};
+}
+
+const identify = (other: string) => step({ kind: "identify", other_distinct_id: other });
+const dangerously = (other: string) =>
+	step({ kind: "merge_dangerously", other_distinct_id: other });
+const uuid = (distinctId: string) => personIdFor(PROJECT, distinctId);
+
+/**
+ * Memory objects with one trap: `before` runs, once, just before the first call
+ * of `method` on the object named `personId`.
+ */
+function world() {
+	const delivered: PersonOverride[] = [];
+	const memory = new MemoryPersonObjects({
+		overrides: (overrides) => delivered.push(...overrides),
+	});
+	let trap: { method: keyof PersonObject; personId: string; before: () => Promise<void> } | null =
+		null;
+
+	const objects = (personId: string): PersonObject => {
+		const object = memory.get(personId);
+		return new Proxy(object, {
+			get(target, method: keyof PersonObject) {
+				const fn = target[method] as (...args: unknown[]) => Promise<unknown>;
+				return async (...args: unknown[]) => {
+					if (trap && trap.method === method && trap.personId === personId) {
+						const sprung = trap;
+						trap = null;
+						await sprung.before();
+					}
+					return fn(...args);
+				};
+			},
+		});
+	};
+
+	return {
+		objects,
+		delivered,
+		process: (distinctId: string, ...steps: PersonStep[]) =>
+			new PersonLayer({ objects }).process(PROJECT, distinctId, steps),
+		homeOf: async (distinctId: string) =>
+			memory.describe(await uuid(distinctId)).home?.person_id ?? null,
+		trap: (method: keyof PersonObject, personId: string, before: () => Promise<void>) => {
+			trap = { method, personId, before };
+		},
+		/** The highest-version override delivered for each distinct id. */
+		latestOverrides: () => {
+			const latest = new Map<string, PersonOverride>();
+			for (const o of delivered) {
+				const seen = latest.get(o.distinct_id);
+				if (!seen || o.version > seen.version) latest.set(o.distinct_id, o);
+			}
+			return latest;
+		},
+	};
+}
+
+describe("PersonLayer, when the world changes mid-merge", () => {
+	it("follows a survivor that is merged away while ids are still moving to it", async () => {
+		const w = world();
+		// s's person owns s and s2; t and q each own their own.
+		await w.process("s", step());
+		await w.process("s2", identify("s"));
+		await w.process("t", step());
+		await w.process("q", step());
+		const q = await uuid("q");
+
+		// Merge s's person into t's. Just before it moves s2, another request
+		// merges t's person into q's — which moves every id t's person lists by
+		// then, except s2, whose home still names s's person.
+		w.trap("move", await uuid("s2"), async () => {
+			await w.process("q", dangerously("t"));
+		});
+		const outcome = await w.process("t", dangerously("s"));
+
+		// The first merge noticed t's person had gone, and followed it.
+		expect(outcome.results[0]?.person_id).toBe(q);
+		for (const id of ["s", "s2", "t", "q"]) expect(await w.homeOf(id)).toBe(q);
+		const latest = w.latestOverrides();
+		for (const id of ["s", "s2", "t"]) expect(latest.get(id)?.person_id).toBe(q);
+	});
+
+	it("moves an attached id on when its person merges before the event's writes land", async () => {
+		const w = world();
+		await w.process("anon", step());
+		await w.process("q", step());
+		const [anon, q] = [await uuid("anon"), await uuid("q")];
+
+		// user is new, so it is attached to anon's person. Just before the
+		// identify's own writes land there, anon's person merges into q's.
+		w.trap("apply", anon, async () => {
+			await w.process("q", identify("anon"));
+		});
+		const outcome = await w.process("user", identify("anon"));
+
+		expect(outcome.results[0]?.person_id).toBe(q);
+		// Not left pointing at the merged-away person.
+		expect(await w.homeOf("user")).toBe(q);
+		expect(
+			w.delivered.filter((o) => o.distinct_id === "user").map((o) => [o.person_id, o.version]),
+		).toEqual([
+			[anon, 1],
+			[q, 2],
+		]);
+	});
+
+	it("moves the other id on when the event's person merges before its writes land", async () => {
+		const w = world();
+		await w.process("t", step());
+		await w.process("q", step());
+		const [t, q] = [await uuid("t"), await uuid("q")];
+
+		// device is new, so it is attached to t's person. Just before the
+		// identify's writes land there, t's person merges into q's.
+		w.trap("apply", t, async () => {
+			await w.process("q", identify("t"));
+		});
+		await w.process("t", identify("device"));
+
+		expect(await w.homeOf("device")).toBe(q);
+		expect(w.latestOverrides().get("device")?.person_id).toBe(q);
+	});
+
+	it("repairs a home that a crashed merge left behind, the next time the id is seen", async () => {
+		const w = world();
+		await w.process("old", step());
+		await w.process("old2", identify("old"));
+		await w.process("new", step());
+		const [old, fresh] = [await uuid("old"), await uuid("new")];
+
+		// The merge commits, then dies before it moves old2.
+		w.trap("move", await uuid("old2"), async () => {
+			throw new Error("the Worker was evicted");
+		});
+		await expect(w.process("new", dangerously("old"))).rejects.toThrow("evicted");
+		expect(await w.homeOf("old2")).toBe(old);
+
+		// old2's next event arrives where the cache still says old's person.
+		const entries = new Map<string, CacheEntry>([
+			["old2", { person: { person_id: old, properties: {}, created_at: 0 } }],
+		]);
+		const cache: PersonCache = {
+			get: async (_project, distinctId) => entries.get(distinctId) ?? null,
+			set: (_project, distinctId, person) => void entries.set(distinctId, { person }),
+			delete: (_project, distinctId) => void entries.delete(distinctId),
+		};
+		const outcome = await new PersonLayer({ objects: w.objects, cache }).process(PROJECT, "old2", [
+			step(null, { plan: "pro" }),
+		]);
+
+		expect(outcome.results[0]?.person_id).toBe(fresh);
+		expect(await w.homeOf("old2")).toBe(fresh);
+		expect(w.latestOverrides().get("old2")?.person_id).toBe(fresh);
+	});
+
+	it("follows a stale cache entry through a merge", async () => {
+		const w = world();
+		await w.process("old", step());
+		await w.process("new", step());
+		await w.process("new", identify("old"));
+
+		// Another colo still believes old is its own person.
+		const entries = new Map<string, CacheEntry>([
+			["old", { person: { person_id: await uuid("old"), properties: {}, created_at: 0 } }],
+		]);
+		const cache: PersonCache = {
+			get: async (_project, distinctId) => entries.get(distinctId) ?? null,
+			set: (_project, distinctId, person) => void entries.set(distinctId, { person }),
+			delete: (_project, distinctId) => void entries.delete(distinctId),
+		};
+		const outcome = await new PersonLayer({ objects: w.objects, cache }).process(PROJECT, "old", [
+			step(null, { plan: "pro" }),
+		]);
+
+		expect(outcome.results[0]?.person_id).toBe(await uuid("new"));
+		expect(entries.get("old")?.person?.person_id).toBe(await uuid("new"));
+	});
+});
+
+// The cache's side of last-seen: an event only costs an object call when its
+// hour is new to the person.
+describe("PersonLayer's cache, in a project that records last-seen", () => {
+	const HOUR = 3_600_000;
+	const base = Date.parse("2026-09-17T10:00:00Z");
+
+	function seen(at: number, lastSeen = true): PersonStep {
+		return {
+			timestamp: at,
+			ops: {
+				set: {},
+				set_once: {},
+				unset: [],
+				denied: false,
+				force: false,
+				...(lastSeen ? { last_seen_at: startOfHour(at) } : {}),
+			},
+			merge: null,
+		};
+	}
+
+	function setup() {
+		const memory = new MemoryPersonObjects();
+		const entries = new Map<string, CacheEntry>();
+		const cache: PersonCache = {
+			get: async (_project, distinctId) => entries.get(distinctId) ?? null,
+			set: (_project, distinctId, person) => void entries.set(distinctId, { person }),
+			delete: (_project, distinctId) => void entries.delete(distinctId),
+		};
+		const run = async (step: PersonStep) => {
+			const layer = new PersonLayer({ objects: memory.get, cache });
+			const outcome = await layer.process(PROJECT, "u", [step]);
+			return { cached: outcome.cached, touches: layer.touches };
+		};
+		return { memory, entries, run };
+	}
+
+	it("answers from cache within the hour, and asks the object in the next", async () => {
+		const { memory, run } = setup();
+		await run(seen(base));
+
+		expect(await run(seen(base + 30 * 60_000))).toEqual({ cached: true, touches: 0 });
+		expect(await run(seen(base + HOUR + 60_000))).toEqual({ cached: false, touches: 1 });
+		expect(memory.describe(await uuid("u")).person?.last_seen_at).toBe(base + HOUR);
+		expect(await run(seen(base + HOUR + 120_000))).toEqual({ cached: true, touches: 0 });
+	});
+
+	it("asks the object when the cache does not know the person's last-seen", async () => {
+		const { memory, entries, run } = setup();
+		await run(seen(base));
+		const person = entries.get("u")?.person;
+		if (!person) throw new Error("not cached");
+		// An entry cached without it, as another colo's might be.
+		entries.set("u", { person: { ...person, last_seen_at: undefined } });
+
+		expect(await run(seen(base + 10 * 60_000))).toEqual({ cached: false, touches: 1 });
+		// Same hour, so the object wrote nothing — and the cache knows now.
+		expect(memory.describe(await uuid("u")).person?.version).toBe(0);
+		expect(entries.get("u")?.person?.last_seen_at).toBe(base);
+	});
+
+	it("stays on the cache across hours when the project does not record it", async () => {
+		const { run } = setup();
+		await run(seen(base, false));
+		expect(await run(seen(base + 5 * HOUR, false))).toEqual({ cached: true, touches: 0 });
+	});
+});
+
+describe("MemoryPersonObjects", () => {
+	it("delivers each person's latest version after every call, as the alarm would", async () => {
+		const sent: PersonVersion[] = [];
+		const memory = new MemoryPersonObjects({ persons: (versions) => sent.push(...versions) });
+		const layer = new PersonLayer({ objects: memory.get });
+		await layer.process(PROJECT, "u", [step(null, { plan: "free" })]);
+		await layer.process(PROJECT, "u", [step(null, { plan: "free" })]);
+		await layer.process(PROJECT, "u", [step(null, { plan: "pro" })]);
+
+		// The repeat wrote nothing, so sent nothing.
+		expect(sent.map((v) => [v.version, JSON.parse(v.properties).plan])).toEqual([
+			[0, "free"],
+			[1, "pro"],
+		]);
+		expect(memory.describe(await uuid("u")).pending_person).toBeNull();
+	});
+});

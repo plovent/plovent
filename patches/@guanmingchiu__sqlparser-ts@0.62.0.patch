@@ -1,0 +1,18 @@
+diff --git a/package.json b/package.json
+index be34ab88416e892982da87fc6f82675ebb83d803..1a6e3ee5a917df612cf66479d861767664e61334 100644
+--- a/package.json
++++ b/package.json
+@@ -11,7 +11,12 @@
+       "types": "./dist/index.d.mts",
+       "import": "./dist/index.mjs",
+       "require": "./dist/index.cjs"
+-    }
++    },
++    "./wasm/sqlparser_rs_wasm.js": {
++      "types": "./wasm/sqlparser_rs_wasm.d.ts",
++      "default": "./wasm/sqlparser_rs_wasm.js"
++    },
++    "./wasm/sqlparser_rs_wasm_bg.wasm": "./wasm/sqlparser_rs_wasm_bg.wasm"
+   },
+   "files": [
+     "dist",

@@ -1,0 +1,784 @@
+/**
+ * The ingest pipeline. Tenant-agnostic by construction: every side effect goes
+ * through a port, so the same code runs single-tenant in a customer's account
+ * and multi-tenant in ours.
+ *
+ * The person rules it applies are PostHog's (MIT, (c) PostHog Inc.), from
+ * nodejs/src/ingestion/common/steps at commit
+ * 5a40956369fb2eac8ff4c1569416c9c94715322f: personless lookups and
+ * force_upgrade from event-processing/process-personless-step.ts,
+ * `person_created_at` from event-processing/create-event.ts, and the project
+ * opt-out from event-preprocessing/apply-person-processing-restrictions.ts.
+ */
+
+import { withAiProcessed } from "@plovent/ai-costs";
+import {
+	type Event,
+	groupKeyOf,
+	type HeatmapRow,
+	IDENTITY_EVENTS,
+	isGroupSet,
+	personKeyFor,
+	rollupAheadOf,
+	type RollupRow,
+} from "@plovent/schema";
+import {
+	extractDistinctId,
+	isAiEvent,
+	isContradictoryPersonless,
+	isFlagCalledPersonlessCandidate,
+	isPersonless,
+	normalize,
+	personStep,
+	type WireEvent,
+	type WirePayload,
+	withoutPersonProcessing,
+	withoutPersonUpdates,
+} from "@plovent/wire-posthog";
+import { carriesHeatmapData, heatmapRows, withoutHeatmapData } from "./heatmaps.ts";
+import { personIdFor } from "./identity.ts";
+import type { IngestDeps, IssueLifecycleEvent, PersonRef, Tenant } from "./ports.ts";
+
+/** PostHog's exception event, which error tracking processes. */
+const EXCEPTION_EVENT = "$exception";
+
+/** posthog-js's heatmap points: PostHog's taxonomy's internal carrier, never an event. */
+const HEATMAP_EVENT = "$$heatmap";
+
+/**
+ * A personless event whose distinct id already had a person, created longer
+ * ago than this, is a `force_upgrade`. The grace allows for ingestion lag: an
+ * event sent before the person existed can arrive after. PostHog's minute.
+ */
+const FORCE_UPGRADE_GRACE_MS = 60_000;
+
+export interface IngestResult {
+	accepted: number;
+	/** Events with no distinct_id: unattributable, so not stored. */
+	rejected: number;
+	/**
+	 * Identity events that also asked for no person, which PostHog drops as a
+	 * contradiction — in a project opted out of person processing, every one.
+	 * Not stored; the client is not told, as PostHog does not.
+	 */
+	dropped: number;
+	/**
+	 * Durable Object touches for this batch. The ratio of this to `accepted` is
+	 * the number the cost model was missing; `bench` reports it directly.
+	 */
+	do_touches: number;
+	/** Visitors answered from cache, touching no Durable Object. */
+	cache_hits: number;
+	/**
+	 * Visitors none of whose events write a person: they went without one, or,
+	 * as AI events, only read it. Nothing is created or written for them; their
+	 * person is looked up, from cache where possible, and
+	 * otherwise their id is derived. Under posthog-js's default configuration
+	 * this is every anonymous visitor.
+	 */
+	personless: number;
+	over_limit: boolean;
+	/**
+	 * Events the sink did not take, which the client should send again. A sink
+	 * failure is reported here rather than thrown, so that a protocol that
+	 * answers per event can ask for exactly these back.
+	 */
+	unsent: number;
+	/**
+	 * Events too big for the sink to ever store, each on its own. Dropped, and
+	 * never worth sending again.
+	 */
+	too_big: number;
+	/** Each event's fate, by its uuid: for protocols that answer per event. */
+	outcomes: Map<string, EventOutcome>;
+}
+
+/**
+ * - `stored`: handed to the sink, which took it.
+ * - `dropped`: refused for good — no distinct id, or an identity event that
+ *   asked for no person.
+ * - `unsent`: the sink did not take it; sending it again is safe.
+ * - `too_big`: the sink can never store it; sending it again cannot help.
+ * - `dropped_in_ingestion`: kept out of the table by a rule that runs after
+ *   capture would have answered, so the client is told what PostHog's capture
+ *   tells it — that the event was taken.
+ */
+export type EventOutcome = "stored" | "dropped" | "unsent" | "too_big" | "dropped_in_ingestion";
+
+export class IngestError extends Error {
+	readonly status: number;
+	constructor(message: string, status: number) {
+		super(message);
+		this.name = "IngestError";
+		this.status = status;
+	}
+}
+
+/**
+ * A batch's `$exception` events processed by error tracking, each the
+ * properties it made or none where it dropped it. Should it fail, the
+ * exceptions are stored as sent, as before it existed: their issues are
+ * lost, never the events. PostHog's pipeline also takes `$set` and
+ * `$set_once` off them, which person processing never reads for an
+ * exception.
+ */
+async function withExceptionsProcessed(
+	wires: readonly WireEvent[],
+	deps: IngestDeps,
+	tenant: Tenant,
+	context: Parameters<typeof normalize>[1],
+	outcomes: Map<string, EventOutcome>,
+): Promise<WireEvent[]> {
+	const processor = deps.exceptions;
+	const out = [...wires];
+	if (!processor) return out;
+	const places: number[] = [];
+	const inputs = out.flatMap((wire, index) => {
+		if (wire.event !== EXCEPTION_EVENT) return [];
+		const uuid =
+			typeof wire.uuid === "string" && wire.uuid !== "" ? wire.uuid : crypto.randomUUID();
+		const named = { ...wire, uuid };
+		out[index] = named;
+		places.push(index);
+		const read = normalize(named, context, true);
+		return [
+			{
+				uuid,
+				timestamp: read.timestamp,
+				properties: asRecord(named.properties),
+				...(read.distinct_id ? { distinct_id: read.distinct_id } : {}),
+			},
+		];
+	});
+	let results: Awaited<ReturnType<typeof processor.process>>;
+	try {
+		results = await processor.process(tenant.project_id, inputs);
+	} catch (error) {
+		console.error("exceptions stored unprocessed", error);
+		return out;
+	}
+	const dropped = new Set<number>();
+	const lifecycle: IssueLifecycleEvent[] = [];
+	for (const [k, index] of places.entries()) {
+		const result = results[k];
+		const wire = out[index] as WireEvent;
+		if (!result) continue;
+		if (result.kind === "dropped") {
+			dropped.add(index);
+			outcomes.set(wire.uuid as string, "dropped_in_ingestion");
+			continue;
+		}
+		if (result.lifecycle) lifecycle.push(...result.lifecycle);
+		const { $set: _set, $set_once: _setOnce, ...properties } = result.properties;
+		out[index] = { ...wire, properties };
+	}
+	// An issue made, reopened or spiking: told to the project's internal
+	// destinations at once, off the response path, as cymbal sends them on.
+	if (lifecycle.length > 0) deps.issueEvents?.dispatch(tenant.project_id, lifecycle);
+	return out.filter((_, index) => !dropped.has(index));
+}
+
+export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<IngestResult> {
+	const token = payload.token ?? firstEventToken(payload.events);
+	if (!token) throw new IngestError("No project token in request", 401);
+
+	const tenant = await deps.tenants.byToken(token);
+	if (!tenant) throw new IngestError("Unknown project token", 401);
+	if (!tenant.enabled) throw new IngestError("Project disabled", 403);
+
+	// Over quota is not an error: the SDK is told, and stops sending. Returning
+	// 4xx here would make posthog-js drop the events on the floor instead.
+	const overLimit = tenant.quota?.over_limit ?? false;
+	if (overLimit) {
+		return {
+			accepted: 0,
+			rejected: 0,
+			dropped: 0,
+			do_touches: 0,
+			cache_hits: 0,
+			personless: 0,
+			over_limit: true,
+			unsent: 0,
+			too_big: 0,
+			outcomes: new Map(),
+		};
+	}
+
+	const now = deps.clock.now();
+	const geo = deps.geo ?? { country: null, region: null, city: null };
+	const context = {
+		project_id: tenant.project_id,
+		sent_at: payload.sent_at,
+		now,
+		geo,
+		generateId: () => crypto.randomUUID(),
+	};
+
+	// A project that opted out of person processing gets every event as if it
+	// had asked for no person, before anything else looks at it — PostHog
+	// applies the same rewrite in preprocessing.
+	const optedOut = tenant.person_processing_opt_out === true;
+	const given = optedOut ? payload.events.map(withoutPersonProcessing) : payload.events;
+	const stepOptions = { lastSeen: tenant.person_last_seen_at_enabled === true };
+
+	const touchesBefore = deps.people.touches;
+	const out: Event[] = [];
+	const outcomes = new Map<string, EventOutcome>();
+	const refuse = (wire: WireEvent) => {
+		if (typeof wire.uuid === "string" && wire.uuid !== "") outcomes.set(wire.uuid, "dropped");
+	};
+
+	// Heatmaps (`heatmaps.ts`): a `$$heatmap` is points, never an event, and
+	// any other event is stored without the points it carries, as PostHog's
+	// capture splits them off. The points, and page views' scroll depths, are
+	// kept where the project has heatmaps on and the deployment their table.
+	const keepsHeatmaps = tenant.heatmaps_opt_in === true && deps.heatmaps !== undefined;
+	const points: HeatmapRow[] = [];
+	const wireEvents: WireEvent[] = [];
+	for (const wire of given) {
+		const properties = asRecord(wire.properties);
+		const isPoints = wire.event === HEATMAP_EVENT;
+		let kept = false;
+		if (keepsHeatmaps && (isPoints || carriesHeatmapData(properties))) {
+			const read = normalize(wire, context, true);
+			const extracted = heatmapRows({
+				project_id: tenant.project_id,
+				distinct_id: read.distinct_id,
+				timestamp: read.timestamp,
+				event_id: read.event_id,
+				properties,
+			});
+			if ("rows" in extracted) {
+				points.push(...extracted.rows);
+				for (const warning of extracted.warnings) console.warn("heatmap data left out", warning);
+				kept = true;
+			}
+		}
+		if (!isPoints) wireEvents.push(withoutHeatmapData(wire));
+		else if (!kept) refuse(wire);
+		else if (typeof wire.uuid === "string" && wire.uuid !== "") outcomes.set(wire.uuid, "stored");
+	}
+	let rejected = 0;
+	let dropped = 0;
+	let cacheHits = 0;
+	let personless = 0;
+
+	// Error tracking: each `$exception` as PostHog's cymbal leaves it, its issue
+	// found or made, before anything reads it. One a suppression rule or a
+	// suppressed issue drops is not stored, as PostHog stores and bills none.
+	if (deps.exceptions && wireEvents.some((wire) => wire.event === EXCEPTION_EVENT)) {
+		const before = wireEvents.length;
+		const processed = await withExceptionsProcessed(wireEvents, deps, tenant, context, outcomes);
+		wireEvents.splice(0, wireEvents.length, ...processed);
+		dropped += before - wireEvents.length;
+	}
+
+	// Every person this batch only needs to *read*, fetched at once.
+	//
+	// Measured on a real deployment: a Durable Object round trip costs ~235 ms
+	// from the Worker, of which the object's own work is 15–90 ms — the rest is
+	// the hop. Resolved one visitor at a time, a batch of 100 new visitors took
+	// 24 seconds and 500 took 124, because the round trips were serialized by
+	// nothing but the shape of the loop. `bench` could not see this: its
+	// objects are in memory and answer instantly, so it measured how *many*
+	// objects a batch touches and never how long it waits for them.
+	//
+	// A read has no ordering to preserve — different distinct ids are different
+	// objects, and separate HTTP requests already resolve them concurrently, so
+	// this introduces no contention that production did not already have.
+	// Writes are left strictly one at a time below.
+	const prepared = [...groupByDistinctId(wireEvents)].map(([distinctId, wires]) =>
+		prepareGroup(distinctId, wires, payload, tenant),
+	);
+	const reads = prepared.filter((group) => group.needsLookup);
+	const prefetched = new Map<string, PersonRef | null>();
+	if (reads.length > 0) {
+		const before = deps.people.touches;
+		await inFlight(reads, lookupConcurrency(deps), async (group) => {
+			prefetched.set(
+				group.distinctId,
+				await deps.people.lookup(tenant.project_id, group.distinctId),
+			);
+		});
+		// A lookup that touched no object was answered from cache. Concurrency
+		// costs the per-visitor attribution, not the count.
+		cacheHits += reads.length - (deps.people.touches - before);
+	}
+
+	// One visitor at a time, their events in order: the person layer's
+	// semantics depend on the order, and one batch from one visitor costs at
+	// most one resolution unless it merges.
+	for (const group of prepared) {
+		const { distinctId, wires, kept, withoutPerson, readsOnly, forced, candidates } = group;
+		if (distinctId === "") {
+			// No distinct_id at all: unattributable, and keeping it would corrupt
+			// every person-level query downstream.
+			rejected += wires.length;
+			for (const wire of wires) refuse(wire);
+			continue;
+		}
+		for (const wire of wires) if (!kept.includes(wire)) refuse(wire);
+		dropped += wires.length - kept.length;
+		if (kept.length === 0) continue;
+
+		// The read this group needed, already done — concurrently, with every
+		// other group's, above. `undefined` means it needed none.
+		let known: PersonRef | null | undefined = forced
+			? null
+			: group.needsLookup
+				? (prefetched.get(distinctId) ?? null)
+				: undefined;
+		// A $feature_flag_called whose distinct id has no person yet goes without
+		// one. The lookup that decides it is the prefetched one.
+		if (candidates.length > 0 && !known) {
+			for (const index of candidates) withoutPerson[index] = true;
+		}
+
+		// A costed AI event is priced before it is normalized, so the cost lands
+		// in the stored properties: without it an LLM dashboard can count calls
+		// and tokens but not spend. Costed is an exact list, not every `$ai_*`
+		// name, as PostHog keeps it (`COSTED_AI_EVENT_TYPES`). Every AI event's
+		// trace ids are made text first, and a generation's tools called are
+		// written after its costs, as PostHog's `processAiEvent` orders them.
+		// `withAiProcessed` copies rather than mutates, so replaying the same
+		// wire event twice gives the same row.
+		const events = kept.map((wire, index) =>
+			normalize(
+				withAiProcessed(readsOnly[index] ? withoutPersonUpdates(wire) : wire),
+				context,
+				withoutPerson[index],
+			),
+		);
+		const personful = kept.flatMap((_, index) =>
+			withoutPerson[index] || readsOnly[index] ? [] : [index],
+		);
+		let person: PersonRef | null;
+
+		if (personful.length === 0) {
+			// No event writes a person: each goes without one, which is what
+			// posthog-js sends for any anonymous visitor by default, or only reads
+			// it, as an AI event does. Nothing is created or written.
+			// PostHog still asks whether the distinct id already has a person, and
+			// so does this — from cache, mostly, which remembers a "no" as well as
+			// a "yes". Without one, the id is the one this distinct id *would* get
+			// a person under, which is what any later person will have.
+			if (known === undefined) {
+				const before = deps.people.touches;
+				person = await deps.people.lookup(tenant.project_id, distinctId);
+				// A lookup that touched nothing was answered from cache.
+				if (deps.people.touches === before) cacheHits++;
+			} else {
+				person = known;
+			}
+			personless++;
+		} else {
+			const steps = personful.map((index) =>
+				personStep(kept[index] as WireEvent, events[index] as Event, stepOptions),
+			);
+			const outcome = await deps.people.process(tenant.project_id, distinctId, steps);
+			if (outcome.cached) cacheHits++;
+			for (const [k, index] of personful.entries()) {
+				const event = events[index] as Event;
+				const result = outcome.results[k];
+				if (!result) throw new Error("Person layer returned fewer results than events");
+				event.person_id = result.person_id;
+				event.person_properties = JSON.stringify(result.properties);
+				event.person_created_at = result.created_at;
+			}
+			person = outcome.results[outcome.results.length - 1] ?? null;
+		}
+
+		// A personless event beside personful ones, or on its own, takes the
+		// visitor's person if there is one — and no snapshot. Without one, it
+		// takes the id the visitor would get, and no creation time.
+		const derived = person ? null : await personIdFor(tenant.project_id, distinctId);
+		for (const [index, event] of events.entries()) {
+			if (readsOnly[index]) {
+				// PostHog's createEvent for a person it only read: the person and a
+				// snapshot of it when there is one, the id it would get when not, and
+				// never an upgrade.
+				event.person_id = person?.person_id ?? (derived as string);
+				event.person_properties = person ? JSON.stringify(person.properties) : "{}";
+				event.person_created_at = person?.created_at ?? null;
+				continue;
+			}
+			if (!withoutPerson[index]) continue;
+			event.person_id = person?.person_id ?? (derived as string);
+			event.person_created_at = person?.created_at ?? null;
+			// An opted-out project never upgrades: its events are personless
+			// because the project said so, not because the SDK had not caught up.
+			// Nor does an AI event: PostHog's AI lane only reads the person, and
+			// nothing there marks one for upgrade.
+			if (
+				person &&
+				!optedOut &&
+				!isAiEvent(kept[index] as WireEvent) &&
+				event.timestamp > person.created_at + FORCE_UPGRADE_GRACE_MS
+			) {
+				event.person_mode = "force_upgrade";
+			}
+		}
+		for (const [index, event] of events.entries()) {
+			// `$groupidentify` writes a group, not a person: PostHog's
+			// processGroupsStep, which runs after the person is written, drops an
+			// event whose `$group_set` is not a plain object — an array or a string
+			// would reach its Postgres as invalid JSON — and writes no group for a
+			// personless one.
+			if ((kept[index] as WireEvent).event === IDENTITY_EVENTS.groupIdentify) {
+				const properties = asRecord((kept[index] as WireEvent).properties);
+				if (!isGroupSet(properties.$group_set)) {
+					outcomes.set(event.event_id, "dropped_in_ingestion");
+					dropped++;
+					continue;
+				}
+				const groupType = typeof properties.$group_type === "string" ? properties.$group_type : "";
+				const groupKey = groupKeyOf(properties.$group_key);
+				if (deps.groups && !withoutPerson[index] && groupType !== "" && groupKey !== "") {
+					await deps.groups.identify(
+						tenant.project_id,
+						groupType,
+						groupKey,
+						asRecord(properties.$group_set),
+						event.timestamp,
+					);
+				}
+			}
+			out.push(event);
+		}
+	}
+
+	// `person_key` is a pure function of `person_id`, and `person_id` is settled
+	// by three different branches above. Deriving it once here, rather than
+	// beside each of them, is what stops the two drifting apart — an event whose
+	// key disagreed with its id would be counted as a different person by every
+	// pre-aggregated query while looking correct in the raw table.
+	for (const event of out) event.person_key = personKeyFor(event.person_id);
+
+	const doTouches = deps.people.touches - touchesBefore;
+
+	const { delivered, tooBig } = out.length > 0 ? await emit(deps.sink, out) : NOTHING_SENT;
+	const counts = { stored: 0, unsent: 0, too_big: 0 };
+	const stored: Event[] = [];
+	for (const [index, event] of out.entries()) {
+		const outcome = tooBig.has(event.event_id)
+			? "too_big"
+			: index < delivered
+				? "stored"
+				: "unsent";
+		outcomes.set(event.event_id, outcome);
+		counts[outcome]++;
+		if (outcome === "stored") stored.push(event);
+	}
+
+	// The aggregate goes **off** the response path, and is built from what was
+	// **stored** — after the send, not beside it.
+	//
+	// Beside it looked free and was not: measured on a real deployment, a
+	// second Pipelines send costs 0.4 s on a batch producing one rollup row and
+	// over a second on one producing five hundred, even issued concurrently.
+	// Two sends from one Worker contend.
+	//
+	// And beside it counted the wrong events. Built from the whole batch, the
+	// rollup counted an event too big to store, which the events table never
+	// holds, and an event the sink did not take — which the SDK then sends
+	// again, so the rollup counted it twice and the events table once. Built
+	// from the stored events, the two tables hold the same events, including
+	// the same duplicates when a retried batch lands twice.
+	//
+	// A rollup row is **derived**: if it never lands, reconciliation finds the
+	// hour short and dashboards read raw events for it — slower, correct. An
+	// event is not derived, so its send stays awaited and its failure is still
+	// reported to the client.
+	const rows = deps.rollup && stored.length > 0 ? rollupRows(stored, now) : [];
+	if (rows.length > 0 && deps.rollup) {
+		const sending = deps.rollup.emit(rows).catch((error: unknown) => {
+			console.error("rollup rows not delivered", error);
+		});
+		// Without a `waitUntil` — in Node, and in the tests — it is awaited, so
+		// nothing silently escapes the end of the function.
+		if (deps.waitUntil) deps.waitUntil(sending);
+		else await sending;
+	}
+
+	// Heatmap points, off the response path, as the rollup's are: once the
+	// batch is settled, so a batch the client sends again sends them once.
+	if (points.length > 0 && counts.unsent === 0 && deps.heatmaps) {
+		const sending = deps.heatmaps.emit(points).catch((error: unknown) => {
+			console.error("heatmap rows not delivered", error);
+		});
+		if (deps.waitUntil) deps.waitUntil(sending);
+		else await sending;
+	}
+
+	// What was stored is what questions count, so it is what realtime cohorts count:
+	// an event the sink did not take comes back, and is counted then.
+	if (deps.tallies && stored.length > 0) deps.tallies.count(tenant.project_id, stored);
+
+	// What was stored is what destinations are sent, once the whole batch is
+	// settled, as heatmap points are: a batch the client sends again, because
+	// the sink did not take some of it, is sent once, when it all lands.
+	if (deps.destinations && stored.length > 0 && counts.unsent === 0) {
+		deps.destinations.dispatch(tenant.project_id, stored);
+	}
+
+	// And sampled for the project's AI evaluations, as PostHog's scheduler samples
+	// generations, once the batch is settled for the same reason (API.md §5.43).
+	if (deps.evaluations && stored.length > 0 && counts.unsent === 0) {
+		deps.evaluations.dispatch(tenant.project_id, stored);
+	}
+
+	// Each group type an event names gets its index on first sight, as
+	// PostHog's `addGroupProperties` gives one, so group flags can name it.
+	if (deps.groupTypes) {
+		const named = groupTypesNamed(wireEvents);
+		if (named.length > 0) deps.groupTypes.see(tenant.project_id, named);
+	}
+
+	deps.meter.record(tenant.project_id, {
+		events: counts.stored,
+		bytes_in: payload.bytes,
+		do_touches: doTouches,
+	});
+
+	return {
+		accepted: counts.stored,
+		rejected,
+		dropped,
+		do_touches: doTouches,
+		cache_hits: cacheHits,
+		personless,
+		over_limit: false,
+		unsent: counts.unsent,
+		too_big: counts.too_big,
+		outcomes,
+	};
+}
+
+/** The group types a batch names: its events' `$groups`, and each `$groupidentify`'s type. */
+export function groupTypesNamed(events: readonly WireEvent[]): string[] {
+	const names = new Set<string>();
+	for (const wire of events) {
+		const properties = asRecord(wire.properties);
+		const groups = properties.$groups;
+		if (groups !== null && typeof groups === "object" && !Array.isArray(groups)) {
+			for (const name of Object.keys(groups)) names.add(name);
+		}
+		if (
+			wire.event === IDENTITY_EVENTS.groupIdentify &&
+			typeof properties.$group_type === "string"
+		) {
+			names.add(properties.$group_type);
+		}
+	}
+	return [...names];
+}
+
+/**
+ * One request's events, grouped the way `person_event_daily` holds them.
+ *
+ * The same grouping the scheduled job asks R2 SQL for, done here because the
+ * Worker is already holding the batch — and because R2 SQL cannot do it above
+ * a certain density (see `ROLLUP_SCHEMA`). Partial by nature: this is the
+ * aggregate of one request, and readers sum across however many rows a key
+ * ends up with.
+ *
+ * Every event contributes, personless ones included: they all carry a
+ * `person_key`, derived where there is no person, which is the key a person
+ * born on that distinct id would have.
+ */
+export function rollupRows(events: Event[], slice: number): RollupRow[] {
+	const rows = new Map<string, RollupRow>();
+	for (const event of events) {
+		const day = Math.floor(event.timestamp / DAY_MS) * DAY_MS;
+		// Dated past the hour it arrived in: a row of its own (`ROLLUP_SCHEMA`).
+		const ahead = rollupAheadOf(event.timestamp, slice) ?? "";
+		const key = `${event.project_id}\u0000${day}\u0000${event.person_key}\u0000${event.event}\u0000${ahead}`;
+		const existing = rows.get(key);
+		if (existing) {
+			existing.events++;
+			if (event.timestamp < existing.first_ts) existing.first_ts = event.timestamp;
+			if (event.timestamp > existing.last_ts) existing.last_ts = event.timestamp;
+			continue;
+		}
+		rows.set(key, {
+			project_id: event.project_id,
+			day,
+			person_key: event.person_key,
+			event: event.event,
+			events: 1,
+			first_ts: event.timestamp,
+			last_ts: event.timestamp,
+			slice,
+		});
+	}
+	return [...rows.values()];
+}
+
+const DAY_MS = 86_400_000;
+const NOTHING_SENT = { delivered: 0, tooBig: new Set<string>() } as const;
+
+/**
+ * How many of `events`, from the first, the sink settled, and which it can
+ * never store. A sink that fails part way says how far it got with a numeric
+ * `delivered` on its error; one that says nothing is taken to have landed none.
+ */
+async function emit(
+	sink: IngestDeps["sink"],
+	events: Event[],
+): Promise<{ delivered: number; tooBig: ReadonlySet<string> }> {
+	try {
+		const report = await sink.emit(events);
+		return { delivered: events.length, tooBig: report?.too_big ?? NOTHING_SENT.tooBig };
+	} catch (error) {
+		const { delivered, too_big } = (error ?? {}) as { delivered?: unknown; too_big?: unknown };
+		console.error("sink refused events", error);
+		return {
+			delivered:
+				typeof delivered === "number" && delivered >= 0 && delivered <= events.length
+					? delivered
+					: 0,
+			tooBig: too_big instanceof Set ? too_big : NOTHING_SENT.tooBig,
+		};
+	}
+}
+
+/**
+ * Grouped by the same sanitized distinct_id that `normalize` stores and that
+ * identity operations are keyed by. Extracting it any other way lets a padded
+ * or numeric id land its identity operations on one Durable Object and its
+ * person lookup on another — and a derived person id that no longer matches the
+ * distinct_id on the stored row.
+ */
+function asRecord(value: unknown): Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value)
+		? (value as Record<string, unknown>)
+		: {};
+}
+
+/**
+ * How many person reads a single batch may have in flight.
+ *
+ * A Worker may make ~1,000 subrequests, and a Durable Object call is one, so
+ * an uncapped `Promise.all` over a large batch is a way to hit that limit
+ * rather than a way to be fast. At ~235 ms a round trip, 32 at a time turns
+ * 500 new visitors from about two minutes into about four seconds, which is
+ * the shape of the win; going wider buys little and risks the ceiling.
+ */
+const LOOKUP_CONCURRENCY = 32;
+
+/** What a deployment may raise it to, if it has measured that raising it helps. */
+function lookupConcurrency(deps: IngestDeps): number {
+	const configured = deps.lookup_concurrency;
+	return Number.isFinite(configured) && (configured as number) > 0
+		? Math.min(Math.trunc(configured as number), 256)
+		: LOOKUP_CONCURRENCY;
+}
+
+/** `Promise.all` with a ceiling on how many run at once. Order is irrelevant here. */
+async function inFlight<T>(
+	items: readonly T[],
+	limit: number,
+	run: (item: T) => Promise<void>,
+): Promise<void> {
+	let next = 0;
+	const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+		for (;;) {
+			const index = next++;
+			const item = items[index];
+			if (item === undefined) return;
+			await run(item);
+		}
+	});
+	await Promise.all(workers);
+}
+
+/** One visitor's events, and everything about them that needs no I/O to decide. */
+interface PreparedGroup {
+	distinctId: string;
+	wires: WireEvent[];
+	/** What survives the contradiction filter. */
+	kept: WireEvent[];
+	withoutPerson: boolean[];
+	readsOnly: boolean[];
+	forced: boolean;
+	/** `$feature_flag_called` events whose personhood depends on the lookup. */
+	candidates: number[];
+	/** Whether this group needs its person read before it can be processed. */
+	needsLookup: boolean;
+}
+
+/**
+ * Everything about a group that can be decided without asking anything.
+ *
+ * Split out so the prefetch pass and the loop agree by construction: which
+ * groups need a read is exactly what decides which reads are issued, and
+ * computing it twice is how the two would drift.
+ */
+function prepareGroup(
+	distinctId: string,
+	wires: WireEvent[],
+	payload: WirePayload,
+	tenant: Tenant,
+): PreparedGroup {
+	// A distinct id the protocol turned person processing off for — v1's
+	// known-bad ids such as "null" — goes without a person and without a
+	// lookup, identity events included: PostHog's force_disable_person_processing,
+	// which unlike an event's own request drops nothing.
+	const forced = payload.force_personless?.has(distinctId) === true;
+	const kept = forced ? wires : wires.filter((wire) => !isContradictoryPersonless(wire));
+
+	// Which events go without a person: those that asked, and — for a project
+	// that opted into PostHog's default — a $feature_flag_called whose distinct
+	// id has no person yet.
+	const withoutPerson = forced ? kept.map(() => true) : kept.map(isPersonless);
+	// An AI event only reads its person, as PostHog's AI lane does: it never
+	// creates or updates one, and the `$set` it carries is dropped. Any `$ai_*`
+	// name is one, a custom event sent with `capture()` included, as under
+	// PostHog's prefix rule (wire-posthog's ai.ts).
+	const readsOnly = kept.map((wire, index) => !withoutPerson[index] && isAiEvent(wire));
+
+	let candidates: number[] = [];
+	if (tenant.flag_called_personless && !forced) {
+		// A personful event earlier in the batch creates the person before the
+		// flag call is reached, so only candidates ahead of every one count.
+		const firstPersonful = kept.findIndex(
+			(wire, index) =>
+				!withoutPerson[index] && !readsOnly[index] && !isFlagCalledPersonlessCandidate(wire),
+		);
+		candidates = kept.flatMap((wire, index) =>
+			!withoutPerson[index] &&
+			isFlagCalledPersonlessCandidate(wire) &&
+			(firstPersonful === -1 || index < firstPersonful)
+				? [index]
+				: [],
+		);
+	}
+
+	// A group that writes a person resolves through `process`, which is a write
+	// and stays sequential. A group that only reads — every event personless or
+	// AI — needs exactly one lookup, and so does one whose flag calls depend on
+	// whether a person exists.
+	const personful = kept.some((_, index) => !withoutPerson[index] && !readsOnly[index]);
+	const needsLookup =
+		distinctId !== "" && kept.length > 0 && !forced && (!personful || candidates.length > 0);
+
+	return { distinctId, wires, kept, withoutPerson, readsOnly, forced, candidates, needsLookup };
+}
+
+function groupByDistinctId(events: WireEvent[]): Map<string, WireEvent[]> {
+	const groups = new Map<string, WireEvent[]>();
+	for (const event of events) {
+		const distinctId = extractDistinctId(event);
+		const existing = groups.get(distinctId);
+		if (existing) existing.push(event);
+		else groups.set(distinctId, [event]);
+	}
+	return groups;
+}
+
+function firstEventToken(events: WireEvent[]): string | null {
+	for (const event of events) {
+		if (typeof event.api_key === "string" && event.api_key) return event.api_key;
+	}
+	return null;
+}

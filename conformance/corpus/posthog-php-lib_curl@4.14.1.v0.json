@@ -1,0 +1,2952 @@
+{
+  "sdk": {
+    "name": "posthog-php-lib_curl",
+    "version": "4.14.1",
+    "type": "server",
+    "capabilities": [
+      "capture_v0",
+      "encoding_gzip"
+    ]
+  },
+  "protocol": "v0",
+  "fidelity": "wire",
+  "harness": {
+    "repo": "https://github.com/PostHog/posthog-sdk-test-harness",
+    "commit": "e32f08bd30fab57ce543da5808a668d0fda697b0",
+    "license": "MIT, (c) PostHog Inc."
+  },
+  "recorded_at": "2026-10-01T18:46:54+00:00",
+  "summary": {
+    "passed": 30,
+    "failed": 0,
+    "skipped": 0
+  },
+  "tests": {
+    "capture/batch_format.flush_with_no_events_sends_nothing": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Flushing with no pending events should not send a request",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 0
+          }
+        }
+      ],
+      "requests": []
+    },
+    "capture/batch_format.multiple_events_batched_together": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Multiple events should be sent in a single batch request",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "flush_at": 10
+          }
+        },
+        {
+          "action": "capture_multiple",
+          "params": {
+            "count": 5,
+            "params": {
+              "distinct_id": "test_user",
+              "event": "test_event_{index}"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        },
+        {
+          "action": "assert_batch_format",
+          "params": {
+            "has_batch_array": true
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880403795,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50XzAiLCJwcm9wZXJ0aWVzIjp7IiRsaWIiOiJwb3N0aG9nLXBocCIsIiRsaWJfdmVyc2lvbiI6IjQuMTQuMSIsIiRsaWJfY29uc3VtZXIiOiJMaWJDdXJsIiwiJGlzX3NlcnZlciI6dHJ1ZX0sImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwiZ3JvdXBzIjpbXSwidGltZXN0YW1wIjoiMjAyNi0xMC0wMVQxODo0Njo0My43OTA0NzYrMDA6MDAiLCJ1dWlkIjoiNGUzMjk4MjItNWM1My00ZDMyLWEyMzYtMDc0OWQ4YWFkM2YyIn0seyJldmVudCI6InRlc3RfZXZlbnRfMSIsInByb3BlcnRpZXMiOnsiJGxpYiI6InBvc3Rob2ctcGhwIiwiJGxpYl92ZXJzaW9uIjoiNC4xNC4xIiwiJGxpYl9jb25zdW1lciI6IkxpYkN1cmwiLCIkaXNfc2VydmVyIjp0cnVlfSwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJncm91cHMiOltdLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ2OjQzLjc5MTU1MCswMDowMCIsInV1aWQiOiI1MDY2YmY2Ny1lOGVkLTQ4NDEtYmRlYS04OTdmNzhhMmM1M2UifSx7ImV2ZW50IjoidGVzdF9ldmVudF8yIiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDY6NDMuNzkyMzk2KzAwOjAwIiwidXVpZCI6IjE3ZDVhODNhLTcxZjEtNGFkYS04NWI0LTk3MTdhYjRmMGE1YSJ9LHsiZXZlbnQiOiJ0ZXN0X2V2ZW50XzMiLCJwcm9wZXJ0aWVzIjp7IiRsaWIiOiJwb3N0aG9nLXBocCIsIiRsaWJfdmVyc2lvbiI6IjQuMTQuMSIsIiRsaWJfY29uc3VtZXIiOiJMaWJDdXJsIiwiJGlzX3NlcnZlciI6dHJ1ZX0sImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwiZ3JvdXBzIjpbXSwidGltZXN0YW1wIjoiMjAyNi0xMC0wMVQxODo0Njo0My43OTMyMzIrMDA6MDAiLCJ1dWlkIjoiMjJiYzZlOWYtNTc0Zi00MGFiLTgxOTItM2EyMTEwZTQzM2Y0In0seyJldmVudCI6InRlc3RfZXZlbnRfNCIsInByb3BlcnRpZXMiOnsiJGxpYiI6InBvc3Rob2ctcGhwIiwiJGxpYl92ZXJzaW9uIjoiNC4xNC4xIiwiJGxpYl9jb25zdW1lciI6IkxpYkN1cmwiLCIkaXNfc2VydmVyIjp0cnVlfSwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJncm91cHMiOltdLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ2OjQzLjc5NDAxMiswMDowMCIsInV1aWQiOiI1ZTBiMmQ4MC03MjdkLTRhZmMtODM1NC1jMWM5ZWFmYjdiZGMifV0sImFwaV9rZXkiOiJwaGNfdGVzdF9rZXkifQ==",
+          "mock_parsed_events": [
+            {
+              "event": "test_event_0",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:43.790476+00:00",
+              "uuid": "4e329822-5c53-4d32-a236-0749d8aad3f2"
+            },
+            {
+              "event": "test_event_1",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:43.791550+00:00",
+              "uuid": "5066bf67-e8ed-4841-bdea-897f78a2c53e"
+            },
+            {
+              "event": "test_event_2",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:43.792396+00:00",
+              "uuid": "17d5a83a-71f1-4ada-85b4-9717ab4f0a5a"
+            },
+            {
+              "event": "test_event_3",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:43.793232+00:00",
+              "uuid": "22bc6e9f-574f-40ab-8192-3a2110e433f4"
+            },
+            {
+              "event": "test_event_4",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:43.794012+00:00",
+              "uuid": "5e0b2d80-727d-4afc-8354-c1c9eafb7bdc"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/batch_format.uses_proper_batch_structure": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should send events in proper batch format with api_key and batch array",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_batch_format",
+          "params": {
+            "has_api_key_field": true,
+            "has_batch_array": true
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880402717,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDY6NDIuNzE1MzkzKzAwOjAwIiwidXVpZCI6IjM2ZTkyZDI2LTk3ZjAtNDkwMS1hMDdkLTA5MjdjZGRmNDFkYyJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:42.715393+00:00",
+              "uuid": "36e92d26-97f0-4901-a07d-0927cddf41dc"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/compression.sends_gzip_when_enabled": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should send gzip-compressed data when compression is enabled",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "enable_compression": true
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_request_has_header",
+          "params": {
+            "header": "Content-Encoding",
+            "expected": "gzip"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880402148,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "H4sIAAAAAAAAEzWPzW6EMAyE38XqraRKSApLrr322NuqiiCYJepCovwgVYh3r9lqJV8889lj7zD02c6grzvghmsGDRlTNv9NBSH6gDE7TKB3eLm7gYjgU579jYU5EHKKZsOYnF/JVG+C6qlbv6ayYCTj0w0fJd5PxyWTMG6nnGPBo4LRpexWm40bnycUQgi+RV8CpV+/K8huIadfAjE1rxsmOOPiS1y0arSqKblRvH3lXHNOo6U8tslp7N8bIZlqh4kpLi+sG9qWqW4SPVopbdfCQev74MwP/p4fztY8jjjb4w81lbg5JgEAAA==",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:42.146407+00:00",
+              "uuid": "3fda5613-47bf-4038-9b77-49f1aec33c97"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.different_events_have_different_uuids": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Different events should have different UUIDs",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event",
+            "properties": {
+              "key": "value"
+            }
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event",
+            "properties": {
+              "key": "value"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_different_uuids"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880401582,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyJrZXkiOiJ2YWx1ZSIsIiRsaWIiOiJwb3N0aG9nLXBocCIsIiRsaWJfdmVyc2lvbiI6IjQuMTQuMSIsIiRsaWJfY29uc3VtZXIiOiJMaWJDdXJsIiwiJGlzX3NlcnZlciI6dHJ1ZX0sImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwiZ3JvdXBzIjpbXSwidGltZXN0YW1wIjoiMjAyNi0xMC0wMVQxODo0Njo0MS41NzkzODYrMDA6MDAiLCJ1dWlkIjoiNTYxM2E1ZjMtYjgyOS00ZWU3LTk4MzAtMDE2NzAwZWEzMzMyIn0seyJldmVudCI6InRlc3RfZXZlbnQiLCJwcm9wZXJ0aWVzIjp7ImtleSI6InZhbHVlIiwiJGxpYiI6InBvc3Rob2ctcGhwIiwiJGxpYl92ZXJzaW9uIjoiNC4xNC4xIiwiJGxpYl9jb25zdW1lciI6IkxpYkN1cmwiLCIkaXNfc2VydmVyIjp0cnVlfSwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJncm91cHMiOltdLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ2OjQxLjU4MDQ5MyswMDowMCIsInV1aWQiOiI5MjViZDdhNi1lNGIyLTRiZGYtOWI3NC01Njk4Yzc3Y2IwMWYifV0sImFwaV9rZXkiOiJwaGNfdGVzdF9rZXkifQ==",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "key": "value",
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:41.579386+00:00",
+              "uuid": "5613a5f3-b829-4ee7-9830-016700ea3332"
+            },
+            {
+              "event": "test_event",
+              "properties": {
+                "key": "value",
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:41.580493+00:00",
+              "uuid": "925bd7a6-e4b2-4bdf-9b74-5698c77cb01f"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.generates_unique_uuids": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Each event should have a unique UUID",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture_multiple",
+          "params": {
+            "count": 5,
+            "params": {
+              "distinct_id": "test_user",
+              "event": "test_event_{index}"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_all_uuids_unique"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880379609,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50XzAiLCJwcm9wZXJ0aWVzIjp7IiRsaWIiOiJwb3N0aG9nLXBocCIsIiRsaWJfdmVyc2lvbiI6IjQuMTQuMSIsIiRsaWJfY29uc3VtZXIiOiJMaWJDdXJsIiwiJGlzX3NlcnZlciI6dHJ1ZX0sImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwiZ3JvdXBzIjpbXSwidGltZXN0YW1wIjoiMjAyNi0xMC0wMVQxODo0NjoxOS42MDE3MTUrMDA6MDAiLCJ1dWlkIjoiZjY0YzBhYjEtZTczYy00ZjA2LWJiZTQtYzU1ZDEzNjAzZjk2In0seyJldmVudCI6InRlc3RfZXZlbnRfMSIsInByb3BlcnRpZXMiOnsiJGxpYiI6InBvc3Rob2ctcGhwIiwiJGxpYl92ZXJzaW9uIjoiNC4xNC4xIiwiJGxpYl9jb25zdW1lciI6IkxpYkN1cmwiLCIkaXNfc2VydmVyIjp0cnVlfSwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJncm91cHMiOltdLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ2OjE5LjYwMzMxMyswMDowMCIsInV1aWQiOiIzYTYxMWUzYi02YmE4LTQ1YTMtOTljMS1iNTMwODMzMGMxYzkifSx7ImV2ZW50IjoidGVzdF9ldmVudF8yIiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDY6MTkuNjA0NzI0KzAwOjAwIiwidXVpZCI6ImJjZTQxOWY5LTdjNDgtNDJmMS04MzAyLTEzNzFmMWU1YWJjNyJ9LHsiZXZlbnQiOiJ0ZXN0X2V2ZW50XzMiLCJwcm9wZXJ0aWVzIjp7IiRsaWIiOiJwb3N0aG9nLXBocCIsIiRsaWJfdmVyc2lvbiI6IjQuMTQuMSIsIiRsaWJfY29uc3VtZXIiOiJMaWJDdXJsIiwiJGlzX3NlcnZlciI6dHJ1ZX0sImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwiZ3JvdXBzIjpbXSwidGltZXN0YW1wIjoiMjAyNi0xMC0wMVQxODo0NjoxOS42MDU5NjErMDA6MDAiLCJ1dWlkIjoiYjNjMjM4MWMtNTg5MC00OTI0LTljOWQtNDI2NWJlZDA4MTBjIn0seyJldmVudCI6InRlc3RfZXZlbnRfNCIsInByb3BlcnRpZXMiOnsiJGxpYiI6InBvc3Rob2ctcGhwIiwiJGxpYl92ZXJzaW9uIjoiNC4xNC4xIiwiJGxpYl9jb25zdW1lciI6IkxpYkN1cmwiLCIkaXNfc2VydmVyIjp0cnVlfSwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJncm91cHMiOltdLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ2OjE5LjYwNzIxMCswMDowMCIsInV1aWQiOiJlODE5MWMyNC00ZDFhLTQxMGMtYjBlMi0yNTFiZWY5MzllMGMifV0sImFwaV9rZXkiOiJwaGNfdGVzdF9rZXkifQ==",
+          "mock_parsed_events": [
+            {
+              "event": "test_event_0",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:19.601715+00:00",
+              "uuid": "f64c0ab1-e73c-4f06-bbe4-c55d13603f96"
+            },
+            {
+              "event": "test_event_1",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:19.603313+00:00",
+              "uuid": "3a611e3b-6ba8-45a3-99c1-b5308330c1c9"
+            },
+            {
+              "event": "test_event_2",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:19.604724+00:00",
+              "uuid": "bce419f9-7c48-42f1-8302-1371f1e5abc7"
+            },
+            {
+              "event": "test_event_3",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:19.605961+00:00",
+              "uuid": "b3c2381c-5890-4924-9c9d-4265bed0810c"
+            },
+            {
+              "event": "test_event_4",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:19.607210+00:00",
+              "uuid": "e8191c24-4d1a-410c-b0e2-251bef939e0c"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.no_duplicate_events_in_batch": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "A batch request should not contain duplicate events",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "flush_at": 10
+          }
+        },
+        {
+          "action": "capture_multiple",
+          "params": {
+            "count": 5,
+            "params": {
+              "distinct_id": "test_user",
+              "event": "test_event_{index}"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 1
+          }
+        },
+        {
+          "action": "assert_no_duplicate_events_in_batch"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880401021,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50XzAiLCJwcm9wZXJ0aWVzIjp7IiRsaWIiOiJwb3N0aG9nLXBocCIsIiRsaWJfdmVyc2lvbiI6IjQuMTQuMSIsIiRsaWJfY29uc3VtZXIiOiJMaWJDdXJsIiwiJGlzX3NlcnZlciI6dHJ1ZX0sImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwiZ3JvdXBzIjpbXSwidGltZXN0YW1wIjoiMjAyNi0xMC0wMVQxODo0Njo0MS4wMTE4NTErMDA6MDAiLCJ1dWlkIjoiMjEyNDVlNTItMzdkNS00M2E3LTlhNGMtY2NlN2FlNGIxYjJlIn0seyJldmVudCI6InRlc3RfZXZlbnRfMSIsInByb3BlcnRpZXMiOnsiJGxpYiI6InBvc3Rob2ctcGhwIiwiJGxpYl92ZXJzaW9uIjoiNC4xNC4xIiwiJGxpYl9jb25zdW1lciI6IkxpYkN1cmwiLCIkaXNfc2VydmVyIjp0cnVlfSwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJncm91cHMiOltdLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ2OjQxLjAxMzY0NCswMDowMCIsInV1aWQiOiJmZjI4MzhjNy00M2MyLTQ4OWItOThlMC04OWIyNDVhZmE2YTQifSx7ImV2ZW50IjoidGVzdF9ldmVudF8yIiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDY6NDEuMDE0ODk1KzAwOjAwIiwidXVpZCI6IjBiNDVlYjAzLTU5NzQtNDBmZi05NmUxLTc0NDQ4ZWFlMDc2OSJ9LHsiZXZlbnQiOiJ0ZXN0X2V2ZW50XzMiLCJwcm9wZXJ0aWVzIjp7IiRsaWIiOiJwb3N0aG9nLXBocCIsIiRsaWJfdmVyc2lvbiI6IjQuMTQuMSIsIiRsaWJfY29uc3VtZXIiOiJMaWJDdXJsIiwiJGlzX3NlcnZlciI6dHJ1ZX0sImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwiZ3JvdXBzIjpbXSwidGltZXN0YW1wIjoiMjAyNi0xMC0wMVQxODo0Njo0MS4wMTYxNDErMDA6MDAiLCJ1dWlkIjoiNzA5NjI3NjAtNTY3Mi00ODc1LTlhNTktYjdiMjJmMzk0MzE0In0seyJldmVudCI6InRlc3RfZXZlbnRfNCIsInByb3BlcnRpZXMiOnsiJGxpYiI6InBvc3Rob2ctcGhwIiwiJGxpYl92ZXJzaW9uIjoiNC4xNC4xIiwiJGxpYl9jb25zdW1lciI6IkxpYkN1cmwiLCIkaXNfc2VydmVyIjp0cnVlfSwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJncm91cHMiOltdLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ2OjQxLjAxOTI0NSswMDowMCIsInV1aWQiOiIzNjc1MGZkYy00ZGM2LTRlZGYtYWQ2MS1jMDdjOThiYzJiNmEifV0sImFwaV9rZXkiOiJwaGNfdGVzdF9rZXkifQ==",
+          "mock_parsed_events": [
+            {
+              "event": "test_event_0",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:41.011851+00:00",
+              "uuid": "21245e52-37d5-43a7-9a4c-cce7ae4b1b2e"
+            },
+            {
+              "event": "test_event_1",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:41.013644+00:00",
+              "uuid": "ff2838c7-43c2-489b-98e0-89b245afa6a4"
+            },
+            {
+              "event": "test_event_2",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:41.014895+00:00",
+              "uuid": "0b45eb03-5974-40ff-96e1-74448eae0769"
+            },
+            {
+              "event": "test_event_3",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:41.016141+00:00",
+              "uuid": "70962760-5672-4875-9a59-b7b22f394314"
+            },
+            {
+              "event": "test_event_4",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:41.019245+00:00",
+              "uuid": "36750fdc-4dc6-4edf-ad61-c07c98bc2b6a"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.preserves_uuid_and_timestamp_on_batch_retry": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "All events in a batch should keep their original UUIDs and timestamps across retries",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init",
+          "params": {
+            "flush_at": 10
+          }
+        },
+        {
+          "action": "capture_multiple",
+          "params": {
+            "count": 3,
+            "params": {
+              "distinct_id": "test_user",
+              "event": "test_event_{index}"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_uuid_preserved_on_retry"
+        },
+        {
+          "action": "assert_timestamp_preserved_on_retry"
+        },
+        {
+          "action": "assert_no_duplicate_events_in_batch"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880395809,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50XzAiLCJwcm9wZXJ0aWVzIjp7IiRsaWIiOiJwb3N0aG9nLXBocCIsIiRsaWJfdmVyc2lvbiI6IjQuMTQuMSIsIiRsaWJfY29uc3VtZXIiOiJMaWJDdXJsIiwiJGlzX3NlcnZlciI6dHJ1ZX0sImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwiZ3JvdXBzIjpbXSwidGltZXN0YW1wIjoiMjAyNi0xMC0wMVQxODo0NjozNS44MDM5MjArMDA6MDAiLCJ1dWlkIjoiNTBlM2E2MjEtZTI4Yi00YzEyLTgyYzAtYmEzNDMyZWFkZTVlIn0seyJldmVudCI6InRlc3RfZXZlbnRfMSIsInByb3BlcnRpZXMiOnsiJGxpYiI6InBvc3Rob2ctcGhwIiwiJGxpYl92ZXJzaW9uIjoiNC4xNC4xIiwiJGxpYl9jb25zdW1lciI6IkxpYkN1cmwiLCIkaXNfc2VydmVyIjp0cnVlfSwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJncm91cHMiOltdLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ2OjM1LjgwNTY3OSswMDowMCIsInV1aWQiOiIyZjA4MTczYi0xOWQwLTQzNDUtODQzMy0wODQ2Mzg1MjM0MDAifSx7ImV2ZW50IjoidGVzdF9ldmVudF8yIiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDY6MzUuODA3MTA1KzAwOjAwIiwidXVpZCI6IjEwYTUwYTNlLTcyOTktNDc3Mi1iNWRiLTJiYjg3MWI4YzdkYSJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event_0",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:35.803920+00:00",
+              "uuid": "50e3a621-e28b-4c12-82c0-ba3432eade5e"
+            },
+            {
+              "event": "test_event_1",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:35.805679+00:00",
+              "uuid": "2f08173b-19d0-4345-8433-084638523400"
+            },
+            {
+              "event": "test_event_2",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:35.807105+00:00",
+              "uuid": "10a50a3e-7299-4772-b5db-2bb871b8c7da"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880395922,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50XzAiLCJwcm9wZXJ0aWVzIjp7IiRsaWIiOiJwb3N0aG9nLXBocCIsIiRsaWJfdmVyc2lvbiI6IjQuMTQuMSIsIiRsaWJfY29uc3VtZXIiOiJMaWJDdXJsIiwiJGlzX3NlcnZlciI6dHJ1ZX0sImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwiZ3JvdXBzIjpbXSwidGltZXN0YW1wIjoiMjAyNi0xMC0wMVQxODo0NjozNS44MDM5MjArMDA6MDAiLCJ1dWlkIjoiNTBlM2E2MjEtZTI4Yi00YzEyLTgyYzAtYmEzNDMyZWFkZTVlIn0seyJldmVudCI6InRlc3RfZXZlbnRfMSIsInByb3BlcnRpZXMiOnsiJGxpYiI6InBvc3Rob2ctcGhwIiwiJGxpYl92ZXJzaW9uIjoiNC4xNC4xIiwiJGxpYl9jb25zdW1lciI6IkxpYkN1cmwiLCIkaXNfc2VydmVyIjp0cnVlfSwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJncm91cHMiOltdLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ2OjM1LjgwNTY3OSswMDowMCIsInV1aWQiOiIyZjA4MTczYi0xOWQwLTQzNDUtODQzMy0wODQ2Mzg1MjM0MDAifSx7ImV2ZW50IjoidGVzdF9ldmVudF8yIiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDY6MzUuODA3MTA1KzAwOjAwIiwidXVpZCI6IjEwYTUwYTNlLTcyOTktNDc3Mi1iNWRiLTJiYjg3MWI4YzdkYSJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event_0",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:35.803920+00:00",
+              "uuid": "50e3a621-e28b-4c12-82c0-ba3432eade5e"
+            },
+            {
+              "event": "test_event_1",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:35.805679+00:00",
+              "uuid": "2f08173b-19d0-4345-8433-084638523400"
+            },
+            {
+              "event": "test_event_2",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:35.807105+00:00",
+              "uuid": "10a50a3e-7299-4772-b5db-2bb871b8c7da"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.preserves_uuid_and_timestamp_on_retry": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Both UUID and timestamp should remain identical across retry attempts",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 10000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 3
+          }
+        },
+        {
+          "action": "assert_uuid_preserved_on_retry"
+        },
+        {
+          "action": "assert_timestamp_preserved_on_retry"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880385386,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDY6MjUuMzgzNTgwKzAwOjAwIiwidXVpZCI6ImJhNzVlZTAzLWE2MjMtNGEyMC04MjhiLTNhNzQ2OTgyNTgzMiJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:25.383580+00:00",
+              "uuid": "ba75ee03-a623-4a20-828b-3a7469825832"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880385498,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDY6MjUuMzgzNTgwKzAwOjAwIiwidXVpZCI6ImJhNzVlZTAzLWE2MjMtNGEyMC04MjhiLTNhNzQ2OTgyNTgzMiJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:25.383580+00:00",
+              "uuid": "ba75ee03-a623-4a20-828b-3a7469825832"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880385704,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDY6MjUuMzgzNTgwKzAwOjAwIiwidXVpZCI6ImJhNzVlZTAzLWE2MjMtNGEyMC04MjhiLTNhNzQ2OTgyNTgzMiJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:25.383580+00:00",
+              "uuid": "ba75ee03-a623-4a20-828b-3a7469825832"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.preserves_uuid_on_retry": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "UUIDs should be preserved when retrying",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_uuid_preserved_on_retry"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880380175,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDY6MjAuMTcyNDA1KzAwOjAwIiwidXVpZCI6IjkwY2M5YTJiLWUxMmItNDI0MS05Yjk1LWEwNGNiN2E5Zjc5MiJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:20.172405+00:00",
+              "uuid": "90cc9a2b-e12b-4241-9b95-a04cb7a9f792"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880380281,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDY6MjAuMTcyNDA1KzAwOjAwIiwidXVpZCI6IjkwY2M5YTJiLWUxMmItNDI0MS05Yjk1LWEwNGNiN2E5Zjc5MiJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:20.172405+00:00",
+              "uuid": "90cc9a2b-e12b-4241-9b95-a04cb7a9f792"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/error_handling.does_not_retry_on_403": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should not retry on 403 Forbidden",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 403,
+                "body": "{\"error\": \"Forbidden\"}"
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 2000
+          }
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880404361,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDY6NDQuMzU4NjM0KzAwOjAwIiwidXVpZCI6IjQ2ZmU5NDU1LWRhYWEtNGFhMC05NTgxLTJmODEzZjAxNTcxMiJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:44.358634+00:00",
+              "uuid": "46fe9455-daaa-4aa0-9581-2f813f015712"
+            }
+          ],
+          "mock_response_status": 403,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Forbidden\"}"
+        }
+      ]
+    },
+    "capture/error_handling.does_not_retry_on_413": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should not retry on 413 Payload Too Large",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 413,
+                "body": "{\"error\": \"Payload too large\"}"
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 2000
+          }
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880406937,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDY6NDYuOTM1MjA5KzAwOjAwIiwidXVpZCI6IjBlMDdmOWU0LWY4MGEtNGU1NC1hN2NkLTAyMjFhYjdlNWMzNSJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:46.935209+00:00",
+              "uuid": "0e07f9e4-f80a-4e54-a7cd-0221ab7e5c35"
+            }
+          ],
+          "mock_response_status": 413,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Payload too large\"}"
+        }
+      ]
+    },
+    "capture/error_handling.retries_on_408": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should retry on 408 Request Timeout",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 408,
+                "body": "{\"error\": \"Request timeout\"}"
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_final_success"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880409534,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDY6NDkuNTMxMTQ5KzAwOjAwIiwidXVpZCI6IjVhOTc1N2FmLTkyZTctNGJiZC1iNmJmLTllMDlkMzRmMjdmMSJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:49.531149+00:00",
+              "uuid": "5a9757af-92e7-4bbd-b6bf-9e09d34f27f1"
+            }
+          ],
+          "mock_response_status": 408,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Request timeout\"}"
+        },
+        {
+          "received_at_ms": 1790880409642,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDY6NDkuNTMxMTQ5KzAwOjAwIiwidXVpZCI6IjVhOTc1N2FmLTkyZTctNGJiZC1iNmJmLTllMDlkMzRmMjdmMSJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:49.531149+00:00",
+              "uuid": "5a9757af-92e7-4bbd-b6bf-9e09d34f27f1"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.custom_properties_preserved": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Custom properties should be sent to server unchanged",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event",
+            "properties": {
+              "custom_string": "hello",
+              "custom_number": 42,
+              "custom_bool": true
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_property",
+          "params": {
+            "property": "custom_string",
+            "expected": "hello"
+          }
+        },
+        {
+          "action": "assert_event_property",
+          "params": {
+            "property": "custom_number",
+            "expected": 42
+          }
+        },
+        {
+          "action": "assert_event_property",
+          "params": {
+            "property": "custom_bool",
+            "expected": true
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880310307,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyJjdXN0b21fc3RyaW5nIjoiaGVsbG8iLCJjdXN0b21fbnVtYmVyIjo0MiwiY3VzdG9tX2Jvb2wiOnRydWUsIiRsaWIiOiJwb3N0aG9nLXBocCIsIiRsaWJfdmVyc2lvbiI6IjQuMTQuMSIsIiRsaWJfY29uc3VtZXIiOiJMaWJDdXJsIiwiJGlzX3NlcnZlciI6dHJ1ZX0sImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwiZ3JvdXBzIjpbXSwidGltZXN0YW1wIjoiMjAyNi0xMC0wMVQxODo0NToxMC4zMDQyNDkrMDA6MDAiLCJ1dWlkIjoiODc0NWEwNWYtYzg1Ni00NGM5LTgxODYtZGIxYTU0NzkyYjQ4In1dLCJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5In0=",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "custom_string": "hello",
+                "custom_number": 42,
+                "custom_bool": true,
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:45:10.304249+00:00",
+              "uuid": "8745a05f-c856-44c9-8186-db1a54792b48"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.distinct_id_is_string": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "distinct_id should be a string or stringifiable (server SDKs)",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user_123",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_field",
+          "params": {
+            "field": "distinct_id",
+            "expected": "test_user_123"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880309136,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlcl8xMjMiLCJncm91cHMiOltdLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ1OjA5LjEzMzM2NSswMDowMCIsInV1aWQiOiIzMjM2NTllZS0wMzc4LTRjNTUtYWJkZi02YjgzYjhiOWI2ZmYifV0sImFwaV9rZXkiOiJwaGNfdGVzdF9rZXkifQ==",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user_123",
+              "groups": [],
+              "timestamp": "2026-10-01T18:45:09.133365+00:00",
+              "uuid": "323659ee-0378-4c55-abdf-6b83b8b9b6ff"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.event_has_lib_properties": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Events must have $lib and $lib_version properties",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_property",
+          "params": {
+            "property": "$lib",
+            "exists": true
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880308565,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDU6MDguNTYzMDI0KzAwOjAwIiwidXVpZCI6IjU5OGYwNzNlLWZhNGQtNGJmNy04ZTQ1LTFkMDYwMDQ4MjYxYyJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:45:08.563024+00:00",
+              "uuid": "598f073e-fa4d-4bf7-8e45-1d060048261c"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.event_has_required_fields": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Events must have 'event' and 'distinct_id' fields (server SDKs)",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "flush_at": 1
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        },
+        {
+          "action": "assert_event_field",
+          "params": {
+            "field": "event",
+            "expected": "test_event"
+          }
+        },
+        {
+          "action": "assert_event_field",
+          "params": {
+            "field": "distinct_id",
+            "expected": "test_user"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880307408,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDU6MDcuNDA1ODQ0KzAwOjAwIiwidXVpZCI6IjdlNjIwODQwLThjYTEtNDg4NC04ZWM2LTVkMmQzMWE2ODliMSJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:45:07.405844+00:00",
+              "uuid": "7e620840-8ca1-4884-8ec6-5d2d31a689b1"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.event_has_timestamp": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Events should have a timestamp field",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_has_field",
+          "params": {
+            "field": "timestamp"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880310871,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDU6MTAuODY3OTM4KzAwOjAwIiwidXVpZCI6ImE4YzFkZTFjLTJkNGItNDdhMS1hZDBmLWFmMTYzYzlmNmQ5NiJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:45:10.867938+00:00",
+              "uuid": "a8c1de1c-2d4b-47a1-ad0f-af163c9f6d96"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.event_has_uuid": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Events must have a valid UUID",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_has_field",
+          "params": {
+            "field": "uuid"
+          }
+        },
+        {
+          "action": "assert_uuid_format",
+          "params": {
+            "field": "uuid"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880307967,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDU6MDcuOTY0NjQ5KzAwOjAwIiwidXVpZCI6IjYzODI4M2Y4LTAzMWItNDQwOS1hY2NmLWNjOWEwOGEzZGNmZCJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:45:07.964649+00:00",
+              "uuid": "638283f8-031b-4409-accf-cc9a08a3dcfd"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.non_utc_event_timestamp_is_converted_to_utc": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "A timestamp override with a non-UTC offset preserves its instant and is sent in UTC",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "flush_at": 1
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event",
+            "timestamp": "2025-01-02T08:34:05+05:30",
+            "properties": {
+              "timestamp_like": "2025-01-02T08:34:05+05:30"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_field_is_rfc3339",
+          "params": {
+            "field": "timestamp",
+            "expected": "2025-01-02T03:04:05Z"
+          }
+        },
+        {
+          "action": "assert_event_property",
+          "params": {
+            "property": "timestamp_like",
+            "expected": "2025-01-02T08:34:05+05:30"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880311447,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyJ0aW1lc3RhbXBfbGlrZSI6IjIwMjUtMDEtMDJUMDg6MzQ6MDUrMDU6MzAiLCIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJ0aW1lc3RhbXAiOiIyMDI1LTAxLTAyVDAzOjA0OjA1KzAwOjAwIiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJncm91cHMiOltdLCJ1dWlkIjoiNzYzOGZkNWUtZWUxOS00NDE3LThkZDYtZDQzYjY1MjBiZWE4In1dLCJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5In0=",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "timestamp_like": "2025-01-02T08:34:05+05:30",
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "timestamp": "2025-01-02T03:04:05+00:00",
+              "distinct_id": "test_user",
+              "groups": [],
+              "uuid": "7638fd5e-ee19-4417-8dd6-d43b6520bea8"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.token_is_present": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "API token/key must be present in request (server SDKs)",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "api_key": "phc_test_key"
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_token_present",
+          "params": {
+            "expected": "phc_test_key"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880309717,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDU6MDkuNzE0Mzc0KzAwOjAwIiwidXVpZCI6ImIyZmI2NTkzLTc4OGEtNGYwMy05YWViLTY4YTE1NWRjZmEyMSJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:45:09.714374+00:00",
+              "uuid": "b2fb6593-788a-4f03-9aeb-68a155dcfa21"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.does_not_retry_on_400": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should not retry on 400 Bad Request",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 400,
+                "body": "{\"error\": \"Bad request\"}"
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 2000
+          }
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880317460,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDU6MTcuNDU3ODAyKzAwOjAwIiwidXVpZCI6IjEzY2Q1MWEyLTVjYTMtNDk4MC04NjlkLWY2ZDEzY2U2NTM2YiJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:45:17.457802+00:00",
+              "uuid": "13cd51a2-5ca3-4980-869d-f6d13ce6536b"
+            }
+          ],
+          "mock_response_status": 400,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Bad request\"}"
+        }
+      ]
+    },
+    "capture/retry_behavior.does_not_retry_on_401": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should not retry on 401 Unauthorized",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 401,
+                "body": "{\"error\": \"Unauthorized\"}"
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 2000
+          }
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880320050,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDU6MjAuMDQ3NjI4KzAwOjAwIiwidXVpZCI6IjBkYmZhNDRkLTQ3NzctNGE4ZS05YzI1LWU5ZDkxMzUyMWRlMyJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:45:20.047628+00:00",
+              "uuid": "0dbfa44d-4777-4a8e-9c25-e9d913521de3"
+            }
+          ],
+          "mock_response_status": 401,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Unauthorized\"}"
+        }
+      ]
+    },
+    "capture/retry_behavior.implements_backoff": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should implement exponential backoff",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 15000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 3
+          }
+        },
+        {
+          "action": "assert_backoff_implemented",
+          "params": {
+            "min_first_delay_ms": 100
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880331263,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDU6MzEuMjYwMTc0KzAwOjAwIiwidXVpZCI6IjNhYzUxNGZkLWY0NjgtNGRjOS1iOTI0LWQ1OTc2Y2U1ZTQ4ZiJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:45:31.260174+00:00",
+              "uuid": "3ac514fd-f468-4dc9-b924-d5976ce5e48f"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880331376,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDU6MzEuMjYwMTc0KzAwOjAwIiwidXVpZCI6IjNhYzUxNGZkLWY0NjgtNGRjOS1iOTI0LWQ1OTc2Y2U1ZTQ4ZiJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:45:31.260174+00:00",
+              "uuid": "3ac514fd-f468-4dc9-b924-d5976ce5e48f"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880331592,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDU6MzEuMjYwMTc0KzAwOjAwIiwidXVpZCI6IjNhYzUxNGZkLWY0NjgtNGRjOS1iOTI0LWQ1OTc2Y2U1ZTQ4ZiJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:45:31.260174+00:00",
+              "uuid": "3ac514fd-f468-4dc9-b924-d5976ce5e48f"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880332012,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDU6MzEuMjYwMTc0KzAwOjAwIiwidXVpZCI6IjNhYzUxNGZkLWY0NjgtNGRjOS1iOTI0LWQ1OTc2Y2U1ZTQ4ZiJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:45:31.260174+00:00",
+              "uuid": "3ac514fd-f468-4dc9-b924-d5976ce5e48f"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.max_retries_respected": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should stop retrying after max_retries attempts",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              }
+            ]
+          }
+        },
+        {
+          "action": "init",
+          "params": {
+            "max_retries": 3
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 15000
+          }
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 4
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880362747,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDY6MDIuNzQ0NTY2KzAwOjAwIiwidXVpZCI6ImE0ZWQ5M2ZjLTBjYjYtNGViNy1hNGJhLTFlOTRmMWYwZjRlYiJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:02.744566+00:00",
+              "uuid": "a4ed93fc-0cb6-4eb7-a4ba-1e94f1f0f4eb"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880362852,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDY6MDIuNzQ0NTY2KzAwOjAwIiwidXVpZCI6ImE0ZWQ5M2ZjLTBjYjYtNGViNy1hNGJhLTFlOTRmMWYwZjRlYiJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:02.744566+00:00",
+              "uuid": "a4ed93fc-0cb6-4eb7-a4ba-1e94f1f0f4eb"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880363062,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDY6MDIuNzQ0NTY2KzAwOjAwIiwidXVpZCI6ImE0ZWQ5M2ZjLTBjYjYtNGViNy1hNGJhLTFlOTRmMWYwZjRlYiJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:02.744566+00:00",
+              "uuid": "a4ed93fc-0cb6-4eb7-a4ba-1e94f1f0f4eb"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880363480,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDY6MDIuNzQ0NTY2KzAwOjAwIiwidXVpZCI6ImE0ZWQ5M2ZjLTBjYjYtNGViNy1hNGJhLTFlOTRmMWYwZjRlYiJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:46:02.744566+00:00",
+              "uuid": "a4ed93fc-0cb6-4eb7-a4ba-1e94f1f0f4eb"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.respects_retry_after_header": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should respect Retry-After header",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 429,
+                "headers": {
+                  "Retry-After": "3"
+                },
+                "body": "{\"error\": \"Rate limited\"}"
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_retry_delay",
+          "params": {
+            "min_delay_ms": 2500
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880322636,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDU6MjIuNjMzOTQzKzAwOjAwIiwidXVpZCI6ImEyMTNmMTI0LTI2NjAtNDgzYS1hNzgxLTUxOGYzNzMxNWM1NiJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:45:22.633943+00:00",
+              "uuid": "a213f124-2660-483a-a781-518f37315c56"
+            }
+          ],
+          "mock_response_status": 429,
+          "mock_response_headers": {
+            "Retry-After": "3"
+          },
+          "mock_response_body": "{\"error\": \"Rate limited\"}"
+        },
+        {
+          "received_at_ms": 1790880325658,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDU6MjIuNjMzOTQzKzAwOjAwIiwidXVpZCI6ImEyMTNmMTI0LTI2NjAtNDgzYS1hNzgxLTUxOGYzNzMxNWM1NiJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:45:22.633943+00:00",
+              "uuid": "a213f124-2660-483a-a781-518f37315c56"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.retries_on_500": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should retry on 500 Internal Server Error",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 500,
+                "body": "{\"error\": \"Internal server error\"}"
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_final_success"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880347155,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDU6NDcuMTUyNDQ4KzAwOjAwIiwidXVpZCI6IjcyNTU3MjQ1LWUxNWUtNGYzZi04MDdhLTM5MGUyMDY5YzY4MiJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:45:47.152448+00:00",
+              "uuid": "72557245-e15e-4f3f-807a-390e2069c682"
+            }
+          ],
+          "mock_response_status": 500,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Internal server error\"}"
+        },
+        {
+          "received_at_ms": 1790880347262,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDU6NDcuMTUyNDQ4KzAwOjAwIiwidXVpZCI6IjcyNTU3MjQ1LWUxNWUtNGYzZi04MDdhLTM5MGUyMDY5YzY4MiJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:45:47.152448+00:00",
+              "uuid": "72557245-e15e-4f3f-807a-390e2069c682"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.retries_on_502": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should retry on 502 Bad Gateway",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 502,
+                "body": "{\"error\": \"Bad gateway\"}"
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_final_success"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880352349,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDU6NTIuMzQ3MzM3KzAwOjAwIiwidXVpZCI6ImI1YTQ5OTQyLTZmZjgtNDRhMS1hODE1LTRkMDJiZDc5Yzk5ZCJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:45:52.347337+00:00",
+              "uuid": "b5a49942-6ff8-44a1-a815-4d02bd79c99d"
+            }
+          ],
+          "mock_response_status": 502,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Bad gateway\"}"
+        },
+        {
+          "received_at_ms": 1790880352461,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDU6NTIuMzQ3MzM3KzAwOjAwIiwidXVpZCI6ImI1YTQ5OTQyLTZmZjgtNDRhMS1hODE1LTRkMDJiZDc5Yzk5ZCJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:45:52.347337+00:00",
+              "uuid": "b5a49942-6ff8-44a1-a815-4d02bd79c99d"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.retries_on_503": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should retry on 503 Service Unavailable",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503,
+                "body": "{\"error\": \"Service unavailable\"}"
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 3
+          }
+        },
+        {
+          "action": "assert_final_success"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880312043,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDU6MTIuMDM5NzgyKzAwOjAwIiwidXVpZCI6IjU2ZjYzOTM2LTY5ZDEtNDFhNC1iMTg0LWE3MzBkMGRiNDlkOSJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:45:12.039782+00:00",
+              "uuid": "56f63936-69d1-41a4-b184-a730d0db49d9"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Service unavailable\"}"
+        },
+        {
+          "received_at_ms": 1790880312148,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDU6MTIuMDM5NzgyKzAwOjAwIiwidXVpZCI6IjU2ZjYzOTM2LTY5ZDEtNDFhNC1iMTg0LWE3MzBkMGRiNDlkOSJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:45:12.039782+00:00",
+              "uuid": "56f63936-69d1-41a4-b184-a730d0db49d9"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880312355,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDU6MTIuMDM5NzgyKzAwOjAwIiwidXVpZCI6IjU2ZjYzOTM2LTY5ZDEtNDFhNC1iMTg0LWE3MzBkMGRiNDlkOSJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:45:12.039782+00:00",
+              "uuid": "56f63936-69d1-41a4-b184-a730d0db49d9"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.retries_on_504": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should retry on 504 Gateway Timeout",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 504,
+                "body": "{\"error\": \"Gateway timeout\"}"
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_final_success"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880357538,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDU6NTcuNTM1MTUxKzAwOjAwIiwidXVpZCI6IjdlN2EyNTU3LTMxNDktNDRlNi05OGI3LTA2ODIwMGNjOTZhYiJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:45:57.535151+00:00",
+              "uuid": "7e7a2557-3149-44e6-98b7-068200cc96ab"
+            }
+          ],
+          "mock_response_status": 504,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Gateway timeout\"}"
+        },
+        {
+          "received_at_ms": 1790880357646,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-php/4.14.1"
+          },
+          "body_base64": "eyJiYXRjaCI6W3siZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1waHAiLCIkbGliX3ZlcnNpb24iOiI0LjE0LjEiLCIkbGliX2NvbnN1bWVyIjoiTGliQ3VybCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImdyb3VwcyI6W10sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDU6NTcuNTM1MTUxKzAwOjAwIiwidXVpZCI6IjdlN2EyNTU3LTMxNDktNDRlNi05OGI3LTA2ODIwMGNjOTZhYiJ9XSwiYXBpX2tleSI6InBoY190ZXN0X2tleSJ9",
+          "mock_parsed_events": [
+            {
+              "event": "test_event",
+              "properties": {
+                "$lib": "posthog-php",
+                "$lib_version": "4.14.1",
+                "$lib_consumer": "LibCurl",
+                "$is_server": true
+              },
+              "distinct_id": "test_user",
+              "groups": [],
+              "timestamp": "2026-10-01T18:45:57.535151+00:00",
+              "uuid": "7e7a2557-3149-44e6-98b7-068200cc96ab"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,124 @@
+/**
+ * A project for the insights' and dashboards' tests (API.md §5.28): the API
+ * over a real `LibraryDO`, its SQL `node:sqlite` (the test hands it in, as
+ * `nodeSql()`), a flags store for actions, cohorts and destinations, and a
+ * clock the test moves, as PostHog's tests travel in time. Where PostHog's
+ * tests write a model with the ORM, these write the object's tables
+ * (`library.insights`, `library.dashboards`).
+ */
+
+import { MemoryFlagStore } from "@plovent/flags";
+import { Library, LibraryDO, objectLibrary, type Sql, savepoints } from "@plovent/library";
+import type { QueryCache, QueryEngine } from "@plovent/query";
+import { type ApiEnv, type ApiOptions, handleApi } from "./api.ts";
+import { MemoryTokenStore } from "./tokens.ts";
+
+export const ADMIN = "admin-secret-for-tests";
+
+export type Json = Record<string, unknown>;
+
+export interface Answer {
+	status: number;
+	body: Json;
+	headers: Headers;
+}
+
+export interface ProjectOptions {
+	id?: string;
+	/** When the project's clock starts. */
+	at?: string;
+	engine?: QueryEngine;
+	cache?: QueryCache;
+	build?: ApiOptions["build"];
+	tableFiles?: ApiOptions["tableFiles"];
+	flags?: MemoryFlagStore;
+	env?: Partial<ApiEnv>;
+	/** Without the library object: the deployment that has not bound it. */
+	noLibrary?: boolean;
+	/** Session replay's blocks and rows: a recording playlist's pins and recordings. */
+	recordings?: ApiOptions["recordings"];
+	/** Where a location keeps endpoints' definitions and answers (§5.36), kept by the project's clock. */
+	endpointCache?: (now: () => number) => NonNullable<ApiOptions["endpointCache"]>;
+	/** Where a location keeps what was written about events and properties (§4.6), kept by the project's clock. */
+	definitionCache?: (now: () => number) => NonNullable<ApiOptions["definitionCache"]>;
+	/** The `EXPERIMENT_POINTS` Workflow, as the API starts backfills on it: guardrails are checked where it is (§5.45). */
+	experimentPoints?: ApiOptions["experimentPoints"];
+	/** Where a person approves a change request: the auth Worker's page (§5.45). */
+	approvalPage?: ApiOptions["approvalPage"];
+}
+
+/** A project over this SQL: its API, its library object's work, and its clock. */
+export function libraryProject(sql: Sql, options: ProjectOptions = {}) {
+	const id = options.id ?? "test";
+	let now = Date.parse(options.at ?? "2026-10-02T12:00:00Z");
+	const env: ApiEnv = { ADMIN_TOKEN: ADMIN, PROJECT_ID: id, ...options.env };
+	const tokens = new MemoryTokenStore();
+	const ctx = { storage: { sql, transactionSync: savepoints(sql) } };
+	const object = new LibraryDO(ctx as never, {} as never);
+	const library = objectLibrary({ getByName: () => object } as never, id);
+	const flags = options.flags ?? new MemoryFlagStore();
+	const api: ApiOptions = {
+		tokens,
+		flags,
+		now: () => now,
+		...(options.noLibrary ? {} : { library }),
+		...(options.engine ? { engine: options.engine } : {}),
+		...(options.cache ? { cache: options.cache } : {}),
+		...(options.build ? { build: options.build } : {}),
+		...(options.tableFiles ? { tableFiles: options.tableFiles } : {}),
+		...(options.recordings ? { recordings: options.recordings } : {}),
+		...(options.endpointCache ? { endpointCache: options.endpointCache(() => now) } : {}),
+		...(options.definitionCache ? { definitionCache: options.definitionCache(() => now) } : {}),
+		...(options.experimentPoints ? { experimentPoints: options.experimentPoints } : {}),
+		...(options.approvalPage ? { approvalPage: options.approvalPage } : {}),
+	};
+	const call = async (
+		method: string,
+		path: string,
+		body?: unknown,
+		token = ADMIN,
+	): Promise<Answer> => {
+		const response = await handleApi(
+			new Request(`https://example.com${path}`, {
+				method,
+				headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+				...(body === undefined ? {} : { body: JSON.stringify(body) }),
+			}),
+			env,
+			api,
+		);
+		if (!response) throw new Error(`nothing answered ${method} ${path}`);
+		const text = await response.text();
+		return {
+			status: response.status,
+			body: text ? (JSON.parse(text) as Json) : {},
+			headers: response.headers,
+		};
+	};
+	/** A token holding only these scopes. */
+	const issue = async (scopes: string[]): Promise<string> => {
+		const made = await call("POST", "/v0/tokens", { label: "test", scopes });
+		if (made.status !== 201) throw new Error(`no token: ${JSON.stringify(made.body)}`);
+		return made.body.token as string;
+	};
+	return {
+		id,
+		call,
+		issue,
+		flags,
+		library,
+		/** The object's work, straight to its tables, as PostHog's tests write a model. */
+		work: new Library(sql, { transact: savepoints(sql) }),
+		now: () => now,
+		/** The clock moved to this instant, as `time_machine.travel` moves it. */
+		travel: (iso: string) => {
+			now = Date.parse(iso);
+		},
+		/** The clock moved on, as time passes between two requests. */
+		later: (ms = 1000) => {
+			now += ms;
+		},
+	};
+}
+
+export type Project = ReturnType<typeof libraryProject>;

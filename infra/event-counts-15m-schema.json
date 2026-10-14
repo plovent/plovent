@@ -1,0 +1,29 @@
+{
+  "fields": [
+    {
+      "name": "project_id",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "bucket",
+      "type": "timestamp",
+      "required": true
+    },
+    {
+      "name": "event",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "events",
+      "type": "int64",
+      "required": true
+    },
+    {
+      "name": "slice",
+      "type": "timestamp",
+      "required": true
+    }
+  ]
+}

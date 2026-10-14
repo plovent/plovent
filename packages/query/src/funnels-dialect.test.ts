@@ -1,0 +1,165 @@
+/**
+ * Funnels' SQL in DataFusion, Basin SQL's engine, over the rows DuckDB
+ * answers from, with the same answers: every order, with windows that cut
+ * attempts short, with exclusions, in each view. PostHog's own cases, and
+ * its funnel function's port, are `funnels.test.ts`'s.
+ */
+
+import { afterAll, describe, expect, it } from "vitest";
+import { LOCAL_CATALOG } from "./catalog.ts";
+import { checkDialect } from "./dialect.ts";
+import { comparable, datafusionWith, hasDuckDb, hasUv } from "./engines.fixture.ts";
+import {
+	type FunnelExclusion,
+	type FunnelOrder,
+	type FunnelQuery,
+	funnelQuery,
+} from "./funnels.ts";
+import { type Made, madeEngine, madeFusionTables } from "./made.fixture.ts";
+import type { BuildOptions, QueryPlan } from "./types.ts";
+import { unkept } from "./project.fixture.ts";
+
+const at = (day: number, time: string) => `2020-01-0${day}T${time}:00Z`;
+const did = (person: string, event: string, when: string, properties = {}): Made => ({
+	person,
+	event,
+	at: when,
+	properties,
+});
+
+/** Attempts that convert, run out of window, break a strict order, meet an exclusion, and repeat. */
+const EVENTS: Made[] = [
+	...["a", "b", "c"].map((event, i) => did("p1", event, at(1, `10:${i * 2}0`))),
+	did("p2", "a", at(1, "10:00")),
+	did("p2", "b", at(1, "11:30")),
+	did("p2", "c", at(1, "11:45")),
+	did("p3", "a", at(1, "10:00")),
+	did("p3", "x", at(1, "10:10")),
+	did("p3", "b", at(1, "10:20")),
+	did("p3", "c", at(1, "10:30")),
+	did("p4", "b", at(1, "09:00")),
+	did("p4", "a", at(1, "10:00")),
+	did("p4", "c", at(1, "10:30")),
+	did("p4", "b", at(1, "10:40")),
+	did("p5", "a", at(1, "23:30")),
+	did("p5", "b", at(2, "00:20")),
+	did("p5", "c", at(2, "23:00")),
+	did("p6", "a", at(2, "00:10")),
+	did("p6", "b", at(2, "00:30")),
+	did("p6", "c", at(3, "11:00")),
+	did("p7", "a", at(2, "10:00")),
+	did("p7", "a", at(2, "10:05")),
+	did("p7", "b", at(2, "10:06")),
+	did("p7", "x", at(2, "10:07")),
+	did("p7", "b", at(2, "10:08")),
+	did("p7", "c", at(2, "10:09")),
+	did("p8", "a", at(2, "10:00")),
+	did("p8", "d", at(2, "10:01")),
+	did("p8", "b", at(2, "10:02")),
+	did("p8", "c", at(2, "10:03")),
+	did("p9", "c", at(3, "10:00")),
+	did("p9", "b", at(3, "10:10")),
+	did("p9", "a", at(3, "10:20")),
+	did("p10", "a", at(3, "10:00")),
+	did("p10", "b", at(3, "10:30")),
+	did("p10", "x", at(3, "11:00")),
+	did("p10", "c", at(3, "12:00")),
+	did("p11", "a", at(3, "08:00")),
+	did("p11", "c", at(3, "08:30")),
+	did("p11", "a", at(3, "09:10")),
+	did("p11", "b", at(3, "09:20")),
+];
+
+const STEPS = ["a", "b", "c"].map((event) => ({ event }));
+const BASE = {
+	window: { from: new Date("2020-01-01T00:00:00Z"), to: new Date("2020-01-04T00:00:00Z") },
+	steps: STEPS,
+} as const;
+
+/** Each order, window, exclusion and view: what a funnel's SQL can be. */
+function shapes(): Array<[string, FunnelQuery]> {
+	const out: Array<[string, FunnelQuery]> = [];
+	const views: Array<[string, FunnelQuery["view"]]> = [
+		["steps", { kind: "steps" }],
+		["time to convert", { kind: "time_to_convert", from: 1, to: 3, bins: 4 }],
+		[
+			"trends, by day in Paris",
+			{
+				kind: "trends",
+				from: 1,
+				to: 3,
+				interval: "day",
+				zone: "Europe/Paris",
+				week_start: "sunday",
+			},
+		],
+	];
+	for (const order of ["ordered", "strict", "unordered"] as FunnelOrder[]) {
+		const exclusions: Array<[string, FunnelExclusion[]]> =
+			order === "unordered"
+				? [
+						["", []],
+						[", x excluded", [{ event: "x", from: 1, to: 3 }]],
+					]
+				: [
+						["", []],
+						[", x excluded from 1 to 2", [{ event: "x", from: 1, to: 2 }]],
+						[", x excluded from 2 to 3", [{ event: "x", from: 2, to: 3 }]],
+					];
+		for (const seconds of [3600, 86_400]) {
+			for (const [excluded, list] of exclusions) {
+				for (const [view, spec] of views) {
+					out.push([
+						`${order}, in ${seconds} s${excluded}: ${view}`,
+						{
+							...BASE,
+							order,
+							conversion_window_s: seconds,
+							...(list.length ? { exclusions: list } : {}),
+							view: spec,
+						},
+					]);
+				}
+			}
+		}
+	}
+	return out;
+}
+
+const plans = (given: BuildOptions): Array<[string, QueryPlan]> =>
+	shapes().map(([name, query]) => [name, funnelQuery(query, given)]);
+
+describe("funnels' SQL, as Basin SQL takes it", () => {
+	for (const [name, plan] of plans({ project: "test", dialect: "r2sql" })) {
+		it(name, () => {
+			expect(checkDialect(plan.sql)).toEqual([]);
+			// And keeps every read to its project, as the tables hold every project's.
+			expect(unkept(plan)).toEqual([]);
+		});
+	}
+});
+
+describe.skipIf(!hasDuckDb() || !hasUv())("funnels' SQL, in both engines", () => {
+	const { engine, done } = madeEngine(EVENTS);
+	afterAll(done);
+	const local = { project: "test", catalog: LOCAL_CATALOG } as const;
+	const duckPlans = plans({ ...local, dialect: "duckdb" });
+	const fusionPlans = plans({ ...local, dialect: "r2sql" });
+	const tables = madeFusionTables(EVENTS);
+
+	// Basin SQL's percentiles are its approximate ones (`dialect.ts`): the
+	// medians, and a histogram's middle, are set aside, each engine's own.
+	const exact = (rows: Array<Record<string, unknown>>) =>
+		comparable(rows).map((row) =>
+			Object.fromEntries(Object.entries(row).filter(([key]) => !/median|middle/.test(key))),
+		);
+
+	for (const [i, [name, plan]] of duckPlans.entries()) {
+		it(name, async () => {
+			const duck = exact((await engine.run(plan)).rows);
+			const fusion = exact(datafusionWith((fusionPlans[i] as [string, QueryPlan])[1].sql, tables));
+			expect(duck.length, "rows").toBeGreaterThan(0);
+			expect(fusion).toEqual(duck);
+		});
+	}
+});

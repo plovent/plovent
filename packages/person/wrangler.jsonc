@@ -1,0 +1,27 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "plovent-person-test",
+  "main": "test/worker.ts",
+  // Node compat is default-on for dates >= 2026-08-04, so no compatibility_flags.
+  // Capped at the newest date the bundled workerd supports; today's date fails
+  // to boot locally even though the deployed edge would accept it.
+  "compatibility_date": "2026-08-15",
+  "durable_objects": {
+    "bindings": [
+      { "name": "PERSON", "class_name": "PersonDO" },
+      { "name": "ERASURE_QUEUE", "class_name": "ErasureDO" },
+      // A person's object whose ingestion warnings stay on it, for tests to read.
+      { "name": "WARNED_PERSON", "class_name": "WarnedPersonDO" },
+      // The erasure queue with its alarm's wipes counted and stood in for.
+      { "name": "COUNTED_ERASURE_QUEUE", "class_name": "CountedErasureDO" },
+    ],
+  },
+  // `exports` replaces the legacy `migrations` array. The two are mutually
+  // exclusive, and a class absent from here gets no namespace provisioned.
+  "exports": {
+    "PersonDO": { "type": "durable-object", "storage": "sqlite" },
+    "ErasureDO": { "type": "durable-object", "storage": "sqlite" },
+    "WarnedPersonDO": { "type": "durable-object", "storage": "sqlite" },
+    "CountedErasureDO": { "type": "durable-object", "storage": "sqlite" },
+  },
+}

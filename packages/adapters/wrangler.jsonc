@@ -1,0 +1,6 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "plovent-adapters-test",
+  "main": "test/worker.ts",
+  "compatibility_date": "2026-08-15",
+}

@@ -1,0 +1,90 @@
+export type {
+	AbsorbResult,
+	ApplyResult,
+	AttachResult,
+	CohortResult,
+	CreateResult,
+	Description,
+	Dropped,
+	EnsureResult,
+	LookupResult,
+	MergeAwayResult,
+	MoveResult,
+	PersonState,
+	ReadResult,
+	SourcePerson,
+	TallyDeltaInput,
+	TallyResult,
+} from "./core.ts";
+export { PersonRecord } from "./core.ts";
+export type {
+	DeliveryStreams,
+	DistinctIdRecord,
+	DistinctIdStream,
+	IngestionWarningSink,
+	OverrideRecord,
+	OverrideStream,
+	PersonEnv,
+	PersonStream,
+	PersonVersionRecord,
+} from "./do.ts";
+export { PersonDO, toOverrideRecord, toPersonVersionRecord } from "./do.ts";
+export type {
+	CacheEntry,
+	PersonCache,
+	PersonLayerOptions,
+	PersonObject,
+	PersonObjects,
+} from "./layer.ts";
+export { PersonLayer } from "./layer.ts";
+export type { MemoryPersonObjectsOptions } from "./memory.ts";
+export { MemoryPersonObjects } from "./memory.ts";
+export type { DOPersonResolverOptions } from "./resolver.ts";
+export { __clearLocalCache, DOPersonResolver, forgetCached } from "./resolver.ts";
+export {
+	type Erasure,
+	type ErasureEnv,
+	type ErasureOptions,
+	erasePerson,
+	erasureStatus,
+	FORGET_INLINE,
+	findPerson,
+	type FoundPerson,
+	handleErasure,
+	requestErasure,
+	resolvePerson,
+	REHIDE_AFTER_MS,
+	rehideTick,
+	WIPE_INLINE,
+} from "./erase.ts";
+export {
+	type ErasedRecordings,
+	eraseRecordings,
+	type HideDeps,
+	type Hidden,
+	hideFromTables,
+	hideSession,
+	HIDING_SUBREQUESTS,
+	MAX_HIDE_PARTITIONS,
+	STATEMENT_BYTES,
+} from "./hide.ts";
+export {
+	isPersonId,
+	observeTallies,
+	personByDistinctId,
+	personById,
+	type PersonView,
+	seedTally,
+	setCohortMembership,
+} from "./people.ts";
+export {
+	type ClaimedErasure,
+	ERASURE_QUEUE_NAME,
+	type ErasureClaim,
+	ErasureDO,
+	type ErasureQueueEnv,
+	type ErasureSummary,
+	WIPE_PAGE,
+	type Wiping,
+} from "./queue.ts";
+export { Allowance, CACHE_CALLS, SUBREQUESTS } from "./subrequests.ts";

@@ -1,0 +1,27 @@
+{
+  "name": "@plovent/edge",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@plovent/flags": "workspace:*",
+    "@plovent/ingest": "workspace:*",
+    "@plovent/logs": "workspace:*",
+    "@plovent/replay": "workspace:*",
+    "@plovent/schema": "workspace:*",
+    "@plovent/wire-posthog": "workspace:*"
+  },
+  "devDependencies": {
+    "@cfworker/json-schema": "catalog:",
+    "@plovent/adapters": "workspace:*",
+    "@plovent/group": "workspace:*",
+    "@plovent/person": "workspace:*"
+  }
+}

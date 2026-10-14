@@ -1,0 +1,64 @@
+{
+  "fields": [
+    {
+      "name": "project_id",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "session_id",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "distinct_id",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "timestamp",
+      "type": "timestamp",
+      "required": true
+    },
+    {
+      "name": "x",
+      "type": "int32",
+      "required": true
+    },
+    {
+      "name": "y",
+      "type": "int32",
+      "required": true
+    },
+    {
+      "name": "scale_factor",
+      "type": "int32",
+      "required": true
+    },
+    {
+      "name": "viewport_width",
+      "type": "int32",
+      "required": true
+    },
+    {
+      "name": "viewport_height",
+      "type": "int32",
+      "required": true
+    },
+    {
+      "name": "pointer_target_fixed",
+      "type": "bool",
+      "required": true
+    },
+    {
+      "name": "current_url",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "type",
+      "type": "string",
+      "required": true
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "name": "@plovent/bench",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@plovent/adapters": "workspace:*",
+    "@plovent/ingest": "workspace:*",
+    "@plovent/person": "workspace:*",
+    "@plovent/query": "workspace:*",
+    "@plovent/schema": "workspace:*",
+    "@plovent/wire-posthog": "workspace:*"
+  }
+}

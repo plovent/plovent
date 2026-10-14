@@ -1,0 +1,628 @@
+/**
+ * plovent's Vite plugin. In a production build of the client:
+ *
+ * - **Source maps**: hidden maps are turned on, each chunk is given a chunk
+ *   id as posthog-cli gives it, the chunks and their maps are uploaded to the
+ *   deployment as symbol sets (API.md §5.22), and the maps are deleted, so
+ *   they are never served.
+ * - **The release**: worked out once from git (or options), made or found on
+ *   the deployment, and pinned by the entry chunks in `_ploventReleaseId`,
+ *   which the browser library sends with each exception. Code reads it from
+ *   `virtual:plovent/release` or `import.meta.env.PLOVENT_RELEASE`.
+ * - **Capture**: `virtual:plovent/client` starts plovent's own browser
+ *   library, `@plovent/browser`, against the deployment, and is imported into
+ *   the client's entries for you. The library comes with this plugin, so an
+ *   app installs nothing else.
+ *
+ * Server environments (a Worker, SSR) get the release and an empty client
+ * module, and none of the rest: Cloudflare keeps a Worker's own logs, traces
+ * and source maps. They get `virtual:plovent/server` too: the configuration
+ * `@plovent/worker` reads in the site's own Worker, through
+ * `@plovent/astro`'s middleware or `@plovent/vite/tanstack-start`, to set the
+ * visitor on Cloudflare's spans, write a returning visitor's flags into their
+ * page, and name each response's Ray ID.
+ *
+ * The injection follows PostHog's Rollup plugin (posthog-js
+ * `packages/rollup-plugin`, MIT): under Rolldown, Vite 8's bundler, a
+ * placeholder line goes in as `postBanner`, after minification and with the
+ * map shifted by Rolldown, and is swapped for the snippet in `generateBundle`.
+ */
+
+import { createHash } from "node:crypto";
+import { readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { Logger, Plugin } from "vite";
+import { type Deployment, resolveRelease, type SymbolSet, uploadSymbolSets } from "./api.ts";
+import {
+	chunkIdOf,
+	createChunkIdComment,
+	createChunkIdSnippet,
+	createStableChunkId,
+} from "./chunk-ids.ts";
+import {
+	BOOTSTRAP_ID,
+	bootstrapModule,
+	browserClientModule,
+	CLIENT_ID,
+	type ExtensionSetting,
+	inertClientModule,
+	type PublicRelease,
+	RELEASE_ID,
+	releaseModule,
+	SERVER_ID,
+	serverClientModule,
+	serverModule,
+} from "./client-module.ts";
+import { type Env, ploventEnv } from "./env.ts";
+import { type ReleaseInfo, type ReleaseOptions, releaseInfo } from "./release.ts";
+import { encodeSourceAndMap, MAX_SOURCE_AND_MAP_BYTES } from "./symbol-data.ts";
+
+export interface CaptureOptions {
+	/**
+	 * Start capture in every page without an import: an HTML entry gets a
+	 * module script, and a JavaScript entry, such as TanStack Start's client
+	 * entry, imports `virtual:plovent/client`. Default `true`.
+	 */
+	inject?: boolean;
+	/** Send events from `vite dev` too. Default `false`: the client starts opted out. */
+	dev?: boolean;
+	/**
+	 * Exceptions captured, their frames named by the chunk ids this build
+	 * injects: `@plovent/browser/errors`, with these options. Default `true`.
+	 */
+	errors?: ExtensionSetting;
+	/**
+	 * Feature flags from the deployment's `/flags`: `@plovent/browser/flags`,
+	 * with these options. A server that evaluated them for the request can
+	 * hand them over with `virtual:plovent/bootstrap`. Default `true`.
+	 */
+	flags?: ExtensionSetting;
+	/**
+	 * Session replay, where the deployment records it: `@plovent/browser/replay`,
+	 * its recorder loaded lazily. Default `true`.
+	 */
+	replay?: ExtensionSetting;
+	/**
+	 * Clicks, changes and submits as `$autocapture`, which actions match by
+	 * their elements, and rage clicks: `@plovent/browser/autocapture`, where
+	 * the deployment's remote config lets it capture. Default `true`.
+	 */
+	autocapture?: ExtensionSetting;
+	/**
+	 * Click, rage click, dead click and mouse points for heatmaps:
+	 * `@plovent/browser/heatmaps`, where the deployment records heatmaps
+	 * (`HEATMAPS_OPT_IN`). Default `true`.
+	 */
+	heatmaps?: ExtensionSetting;
+	/**
+	 * Clicks that change nothing, as `$dead_click`: `@plovent/browser/dead-clicks`,
+	 * where the deployment captures them (`CAPTURE_DEAD_CLICKS`). Default `true`.
+	 */
+	deadClicks?: ExtensionSetting;
+	/**
+	 * The visitor's distinct id, session id and window id on the page's own
+	 * requests (`x-plovent-*`), which `@plovent/worker` sets on the Worker's
+	 * spans for Cloudflare's Issues and traces: `@plovent/browser/tracing`,
+	 * on the page's own hostname by default. Default `true`.
+	 */
+	tracing?: ExtensionSetting;
+	/**
+	 * The visitor in a first-party cookie (`plovent_<project token>`), which
+	 * the site's server reads on a page's first request, so a returning
+	 * visitor's page is rendered with their flags: `@plovent/browser/cookie`.
+	 * Nothing is set where the client keeps nothing, or before consent where
+	 * consent is asked first. Default `true`.
+	 */
+	cookie?: ExtensionSetting;
+	/** More of `createPostHog`'s options, given as JSON. They win over the plugin's. */
+	options?: Record<string, unknown>;
+}
+
+export interface ServerOptions {
+	/**
+	 * A returning visitor's flags, evaluated as their page renders and written
+	 * into its head, so the browser starts with them. `timeoutMs` is how long
+	 * the head waits for them (default 500). Default `true`.
+	 */
+	bootstrap?: boolean | { timeoutMs?: number; flagKeys?: string[] };
+	/** Each response's Ray ID named in `Server-Timing`, which recordings keep. Default `true`. */
+	serverTiming?: boolean;
+}
+
+export interface SourcemapOptions {
+	/**
+	 * A token with `error_tracking:write`. Default `PLOVENT_API_TOKEN`. It is
+	 * sent to the deployment and nowhere else, and never printed.
+	 */
+	apiToken?: string;
+	/**
+	 * Delete the `.map` files once the upload is done, whether it succeeded or
+	 * not, so a failed upload never leaves them to be served. Default: when
+	 * the plugin turned them on.
+	 */
+	deleteAfterUpload?: boolean;
+	/** Fail the build when the upload fails. Default `false`: a warning. The maps go either way, as `deleteAfterUpload` says. */
+	failOnError?: boolean;
+}
+
+export interface PloventOptions {
+	/** The deployment's URL, such as `https://plovent.example.com`. Default `PLOVENT_HOST`. */
+	host?: string;
+	/** The project's public token, which pages capture with. Default `PLOVENT_PROJECT_TOKEN`. */
+	projectToken?: string;
+	/** For a deployment serving several projects, which one uploads go to. Default `PLOVENT_PROJECT`. */
+	project?: string;
+	/** Capture in the browser with `@plovent/browser`. `false` to start it yourself. */
+	capture?: boolean | CaptureOptions;
+	/** Source maps uploaded for error tracking. `false` to leave the build's maps alone. */
+	sourcemaps?: boolean | SourcemapOptions;
+	release?: ReleaseOptions;
+	/**
+	 * The site's own server, with `@plovent/worker`, as `@plovent/astro`'s
+	 * middleware and `@plovent/vite/tanstack-start`'s read it from
+	 * `virtual:plovent/server`. `false` to leave it out.
+	 */
+	server?: boolean | ServerOptions;
+}
+
+/** What a framework's integration tells the plugin; `@plovent/astro`'s, not an app's. */
+export interface IntegrationHints {
+	/** The framework starts capture in each page itself. */
+	injectsCapture?: boolean;
+	/**
+	 * The framework writes the client's `build.sourcemap` itself, so the value
+	 * Vite sees is not the app's; this is what the app asked for, if anything.
+	 */
+	appSourcemap?: { value: boolean | "inline" | "hidden" | undefined };
+	/**
+	 * The framework takes small scripts out of the bundle in `generateBundle`
+	 * and inlines them in its pages, as Astro does. Chunk ids then go in after
+	 * it: an inlined script runs at the page's URL and positions, which no
+	 * symbol set of its chunk would resolve, so it gets none.
+	 */
+	inlinesScripts?: boolean;
+}
+
+const PLACEHOLDER = "/*plovent-chunk-id-snippet*/";
+const JS = /\.(?:js|mjs|cjs)$/u;
+/** This module: where the browser library is resolved from, as a dependency of this package. */
+const SELF = fileURLToPath(import.meta.url);
+
+type Addon = string | ((chunk: { fileName: string }) => string | Promise<string>);
+
+interface ChunkRecord {
+	chunkId: string;
+	/** The chunk as rendered, before its snippet: what its content hash is of. */
+	pristine: string;
+	withRelease: boolean;
+	mapFileName: string;
+}
+
+interface EnvironmentLike {
+	name?: string;
+	config?: { consumer?: string };
+}
+
+const isClient = (environment: EnvironmentLike | undefined) =>
+	environment?.config?.consumer === "client" ||
+	(environment?.config?.consumer === undefined && environment?.name === "client");
+
+function normalizeHost(raw: string | undefined): string | undefined {
+	const value = raw?.trim();
+	if (!value) return undefined;
+	try {
+		const url = new URL(value);
+		if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;
+		return `${url.origin}${url.pathname.replace(/\/+$/u, "")}`;
+	} catch {
+		return undefined;
+	}
+}
+
+const sha512 = (...parts: string[]) => {
+	const hash = createHash("sha512");
+	for (const part of parts) hash.update(part);
+	return hash.digest("hex");
+};
+
+export function plovent(options: PloventOptions = {}, hints: IntegrationHints = {}): Plugin {
+	let root = process.cwd();
+	let command: "build" | "serve" = "build";
+	let env: Env = {};
+	let release: ReleaseInfo | undefined;
+	let logger: Pick<Logger, "info" | "warn"> = {
+		info: (message) => console.info(message),
+		warn: (message) => console.warn(message),
+	};
+	let releaseId: string | undefined;
+	/** Whose maps the client's are: turned on here, the app's own, or none to upload. */
+	let maps: "ours" | "app" | "off" | "inline" = "off";
+	const records = new Map<string, Map<string, ChunkRecord>>();
+	const warned = new Set<string>();
+	const warnOnce = (key: string, message: string) => {
+		if (warned.has(key)) return;
+		warned.add(key);
+		logger.warn(message);
+	};
+
+	const sourcemapOptions =
+		options.sourcemaps === false
+			? undefined
+			: typeof options.sourcemaps === "object"
+				? options.sourcemaps
+				: {};
+	const captureOptions =
+		options.capture === false
+			? undefined
+			: typeof options.capture === "object"
+				? options.capture
+				: {};
+
+	const host = () => normalizeHost(options.host ?? env.PLOVENT_HOST);
+	const deployment = (): Deployment | undefined => {
+		const origin = host();
+		const token = sourcemapOptions?.apiToken ?? env.PLOVENT_API_TOKEN;
+		if (!sourcemapOptions || !origin || !token) return undefined;
+		const project = options.project ?? env.PLOVENT_PROJECT;
+		return { host: origin, token, ...(project ? { project } : {}) };
+	};
+	/** Whether this build uploads: a production build, told where and with what. */
+	const uploads = () => command === "build" && deployment() !== undefined;
+	const injecting = () => uploads() && (maps === "ours" || maps === "app");
+
+	const serverOptions =
+		options.server === false ? undefined : typeof options.server === "object" ? options.server : {};
+	/** What `virtual:plovent/server` gives the site's own server: null where it does nothing. */
+	const serverConfig = () => {
+		const token = options.projectToken ?? env.PLOVENT_PROJECT_TOKEN;
+		if (!serverOptions || !token) return null;
+		const origin = host();
+		const shown = publicRelease();
+		return {
+			projectToken: token,
+			...(origin ? { host: origin } : {}),
+			...(shown
+				? {
+						release: {
+							name: shown.name,
+							version: shown.version,
+							...(shown.commit ? { commit: shown.commit } : {}),
+						},
+					}
+				: {}),
+			...(serverOptions.bootstrap !== undefined ? { bootstrap: serverOptions.bootstrap } : {}),
+			...(serverOptions.serverTiming !== undefined
+				? { serverTiming: serverOptions.serverTiming }
+				: {}),
+		};
+	};
+
+	const publicRelease = (): PublicRelease | undefined =>
+		release && {
+			name: release.name,
+			version: release.version,
+			...(release.git ? { commit: release.git.commit_id, branch: release.git.branch } : {}),
+		};
+
+	return {
+		name: "plovent",
+
+		config(userConfig, configEnv) {
+			root = resolve(userConfig.root ?? process.cwd());
+			command = configEnv.command;
+			const envDir =
+				typeof userConfig.envDir === "string" ? resolve(root, userConfig.envDir) : root;
+			env = ploventEnv(envDir, configEnv.mode);
+			release = releaseInfo(root, options.release ?? {}, env);
+			return {
+				define: {
+					"import.meta.env.PLOVENT_RELEASE": release
+						? JSON.stringify(release.version)
+						: "undefined",
+				},
+			};
+		},
+
+		configResolved(config) {
+			root = config.root;
+			logger = config.logger;
+			if (command !== "build" || !sourcemapOptions) return;
+			if (!host() || !(sourcemapOptions.apiToken ?? env.PLOVENT_API_TOKEN)) {
+				const asked = options.sourcemaps !== undefined;
+				const message = `plovent: source maps not uploaded: set ${host() ? "" : "PLOVENT_HOST and "}PLOVENT_API_TOKEN (a token with error_tracking:write) to upload them.`;
+				if (asked) warnOnce("no-upload", message);
+				else logger.info(message);
+			}
+		},
+
+		configEnvironment(name, config) {
+			const consumer = config.consumer ?? (name === "client" ? "client" : "server");
+			// plovent's own packages import plovent's virtual modules, which a dependency
+			// optimizer, bundling them ahead of the plugins, could not resolve.
+			const optimizeDeps = { exclude: ["@plovent/vite", "@plovent/astro", "@plovent/worker"] };
+			if (consumer !== "client" || command !== "build" || !uploads()) return { optimizeDeps };
+			const asked = hints.appSourcemap ? hints.appSourcemap.value : config.build?.sourcemap;
+			if (asked === undefined || asked === null) {
+				maps = "ours";
+				return { optimizeDeps, build: { sourcemap: "hidden" } };
+			}
+			if (asked === true || asked === "hidden") {
+				maps = "app";
+				return { optimizeDeps };
+			}
+			maps = asked === "inline" ? "inline" : "off";
+			warnOnce(
+				"maps-off",
+				`plovent: source maps not uploaded: the client's build.sourcemap is ${JSON.stringify(asked)}. Leave it unset, or set it to "hidden", to upload them.`,
+			);
+			return { optimizeDeps };
+		},
+
+		resolveId(id, importer) {
+			if (id === CLIENT_ID || id === RELEASE_ID || id === BOOTSTRAP_ID || id === SERVER_ID) {
+				return `\0${id}`;
+			}
+			// The library comes with the plugin, whether or not the app installed it.
+			if (importer === `\0${CLIENT_ID}` && id.startsWith("@plovent/browser")) {
+				return this.resolve(id, SELF, { skipSelf: true });
+			}
+			return null;
+		},
+
+		load(id) {
+			if (id === `\0${RELEASE_ID}`) {
+				// The client is built once the release is known; a server may be built first.
+				const known = isClient(this.environment) && releaseId ? { id: releaseId } : {};
+				const shown = publicRelease();
+				return releaseModule(shown && { ...shown, ...known });
+			}
+			if (id === `\0${BOOTSTRAP_ID}`) return bootstrapModule();
+			if (id === `\0${SERVER_ID}`)
+				return serverModule(isClient(this.environment) ? null : serverConfig());
+			if (id !== `\0${CLIENT_ID}`) return null;
+			if (!isClient(this.environment)) return serverClientModule();
+			if (!captureOptions) return inertClientModule();
+			const origin = host();
+			const token = options.projectToken ?? env.PLOVENT_PROJECT_TOKEN;
+			if (!origin || !token) {
+				warnOnce(
+					"no-capture",
+					`plovent: nothing is captured: set ${origin ? "" : "PLOVENT_HOST and "}PLOVENT_PROJECT_TOKEN, or turn capture off with capture: false.`,
+				);
+				return inertClientModule();
+			}
+			return browserClientModule({
+				projectToken: token,
+				host: origin,
+				quiet: command === "serve" && !captureOptions.dev,
+				options: captureOptions.options ?? {},
+				errors: captureOptions.errors ?? true,
+				flags: captureOptions.flags ?? true,
+				replay: captureOptions.replay ?? true,
+				autocapture: captureOptions.autocapture ?? true,
+				heatmaps: captureOptions.heatmaps ?? true,
+				deadClicks: captureOptions.deadClicks ?? true,
+				tracing: captureOptions.tracing ?? true,
+				cookie: captureOptions.cookie ?? true,
+			});
+		},
+
+		transformIndexHtml: {
+			// Before Vite's own pass, which bundles a page's module scripts: this one with them.
+			order: "pre",
+			handler() {
+				if (!captureOptions || captureOptions.inject === false || hints.injectsCapture) return;
+				return [
+					{
+						tag: "script",
+						attrs: { type: "module" },
+						children: `import ${JSON.stringify(CLIENT_ID)};`,
+						injectTo: "head",
+					},
+				];
+			},
+		},
+
+		transform(code, id) {
+			if (command !== "build" || !captureOptions || captureOptions.inject === false) return null;
+			if (hints.injectsCapture || !isClient(this.environment)) return null;
+			if (id.startsWith("\0") || /\.html(?:$|\?)/u.test(id)) return null;
+			if (!this.getModuleInfo(id)?.isEntry) return null;
+			// At the end, where it moves no code, so the module's map holds; an
+			// import is evaluated before the module's own code wherever it is.
+			return { code: `${code}\nimport ${JSON.stringify(CLIENT_ID)};\n`, map: null };
+		},
+
+		async buildStart() {
+			if (!isClient(this.environment) || !injecting()) return;
+			records.set(this.environment.name, new Map());
+			releaseId = undefined;
+			const target = deployment();
+			if (!release || !target) return;
+			try {
+				releaseId = await resolveRelease(target, release);
+			} catch (error) {
+				const message = `plovent: the release ${release.name}@${release.version} could not be made: ${(error as Error).message}. Its exceptions will carry no release.`;
+				if (sourcemapOptions?.failOnError) throw new Error(message, { cause: error });
+				warnOnce("release", message);
+			}
+		},
+
+		outputOptions: {
+			order: "post",
+			handler(outputOptions) {
+				if (!injecting()) return null;
+				if (this.environment && !isClient(this.environment)) return null;
+				// Rollup has no postBanner: the snippet then goes at the chunk's end.
+				if (!(this.meta as { rolldownVersion?: string }).rolldownVersion) return null;
+				const own = (outputOptions as { postBanner?: Addon }).postBanner;
+				const postBanner = async (chunk: { fileName: string }) => {
+					const before = typeof own === "function" ? await own(chunk) : (own ?? "");
+					const placeholder = JS.test(chunk.fileName) ? PLACEHOLDER : "";
+					return [before, placeholder].filter(Boolean).join("\n");
+				};
+				return { ...outputOptions, postBanner } as typeof outputOptions;
+			},
+		},
+
+		augmentChunkHash(chunk) {
+			// An entry carries the release, so a new release renames it rather
+			// than changing its bytes under a name a browser has cached.
+			if (!isClient(this.environment) || !chunk.isEntry || releaseId === undefined) return;
+			return releaseId;
+		},
+
+		generateBundle: {
+			// Ahead of plugins that hash the final code, such as SRI's; after a
+			// framework that inlines small scripts, which must not carry an id.
+			order: hints.inlinesScripts ? "post" : "pre",
+			handler(_outputOptions, bundle) {
+				const client = isClient(this.environment);
+				const kept = client && injecting() ? records.get(this.environment.name) : undefined;
+				// A map whose chunk a framework inlined into its pages: ours, and nothing's to upload.
+				if (kept && maps === "ours") {
+					for (const [fileName, output] of Object.entries(bundle)) {
+						if (
+							output.type === "asset" &&
+							fileName.endsWith(".map") &&
+							!bundle[fileName.slice(0, -4)]
+						) {
+							delete bundle[fileName];
+						}
+					}
+				}
+				const rolldown = Boolean((this.meta as { rolldownVersion?: string }).rolldownVersion);
+				for (const chunk of Object.values(bundle)) {
+					if (chunk.type !== "chunk" || !JS.test(chunk.fileName)) continue;
+					// A chunk with no map, such as Vite's preload helper, has nothing to upload;
+					// Rolldown lists maps in the bundle, Rollup writes them later.
+					const mapFileName = chunk.sourcemapFileName;
+					const hasMap = mapFileName != null && (!rolldown || bundle[mapFileName] !== undefined);
+					if (!kept || !hasMap) {
+						if (chunk.code.includes(PLACEHOLDER)) chunk.code = chunk.code.replace(PLACEHOLDER, "");
+						continue;
+					}
+					// Already given one: a watch rebuild, or another tool.
+					if (chunkIdOf(chunk.code)) {
+						chunk.code = chunk.code.replace(PLACEHOLDER, "");
+						continue;
+					}
+					const pristine = chunk.code;
+					const chunkId = createStableChunkId(pristine);
+					const withRelease = chunk.isEntry && releaseId !== undefined;
+					const snippet = createChunkIdSnippet(chunkId, withRelease ? releaseId : undefined);
+					chunk.code = pristine.includes(PLACEHOLDER)
+						? pristine.replace(PLACEHOLDER, () => snippet)
+						: `${pristine}\n${snippet}`;
+					chunk.code += createChunkIdComment(chunkId);
+					kept.set(chunk.fileName, { chunkId, pristine, withRelease, mapFileName });
+				}
+			},
+		},
+
+		writeBundle: {
+			sequential: true,
+			async handler(outputOptions, bundle) {
+				if (!isClient(this.environment) || !injecting()) return;
+				const kept = records.get(this.environment.name);
+				const target = deployment();
+				if (!kept || kept.size === 0 || !target) return;
+				const dir = outputOptions.dir ?? (outputOptions.file ? dirname(outputOptions.file) : root);
+				const sets: SymbolSet[] = [];
+				const mapPaths: string[] = [];
+				const deleting = sourcemapOptions?.deleteAfterUpload ?? maps === "ours";
+				for (const [fileName, record] of kept) {
+					const chunk = bundle[fileName];
+					if (!chunk || chunk.type !== "chunk") continue;
+					const read = await mapOf(bundle, dir, record.mapFileName);
+					if (read === undefined) continue;
+					// The map names its chunk too, as posthog-cli writes it: in the file
+					// an app keeps, as well as in what is uploaded.
+					const map = withChunkId(read, record.chunkId);
+					const mapPath = join(dir, record.mapFileName);
+					if (!deleting && map !== read) await writeFile(mapPath, map);
+					mapPaths.push(mapPath);
+					if (Buffer.byteLength(chunk.code) + Buffer.byteLength(map) > MAX_SOURCE_AND_MAP_BYTES) {
+						logger.warn(
+							`plovent: ${fileName} and its map are past what plovent reads (16 MB), so its frames will not resolve.`,
+						);
+						continue;
+					}
+					sets.push({
+						chunkId: record.chunkId,
+						data: encodeSourceAndMap(chunk.code, map),
+						contentHash: sha512(
+							record.pristine,
+							"\0",
+							map,
+							"\0",
+							record.withRelease ? "with-release" : "chunk-id-only",
+						),
+					});
+				}
+				let failure: Error | undefined;
+				try {
+					const summary = await uploadSymbolSets(target, sets);
+					const named = release ? ` for ${release.name}@${release.version}` : "";
+					logger.info(
+						`plovent: source maps${named}: ${summary.uploaded} uploaded, ${summary.present} already held.`,
+					);
+				} catch (error) {
+					failure = error as Error;
+				}
+				// Uploaded or not, the maps that were to go are deleted: a failed upload
+				// must not leave them where the site would serve them.
+				if (deleting) {
+					const results = await Promise.allSettled(
+						mapPaths.map((path) => rm(path, { force: true })),
+					);
+					results.forEach((result, index) => {
+						if (result.status === "rejected") {
+							logger.warn(
+								`plovent: ${mapPaths[index]} could not be deleted, and would be served with the site.`,
+							);
+						}
+					});
+				}
+				if (failure) {
+					const left = deleting
+						? "The .map files were deleted, so they will not be served, and this build's frames will not resolve to their source."
+						: `The .map files are left in ${dir}, as the app keeps its own.`;
+					const message = `plovent: source maps not uploaded: ${failure.message}. ${left}`;
+					if (sourcemapOptions?.failOnError) throw new Error(message, { cause: failure });
+					logger.warn(message);
+				}
+			},
+		},
+	};
+}
+
+const sourceText = (source: string | Uint8Array) =>
+	typeof source === "string" ? source : new TextDecoder().decode(source);
+
+/** A map with its chunk's id in it, `chunk_id`, as posthog-cli writes it; unchanged if it does not read. */
+function withChunkId(map: string, chunkId: string): string {
+	try {
+		const parsed = JSON.parse(map) as Record<string, unknown>;
+		if (parsed.chunk_id === chunkId) return map;
+		return JSON.stringify({ ...parsed, chunk_id: chunkId });
+	} catch {
+		return map;
+	}
+}
+
+/** A chunk's map: the bundle's asset under Rolldown, else the file written. */
+async function mapOf(
+	bundle: Record<string, { type: string; source?: string | Uint8Array }>,
+	dir: string,
+	mapFileName: string,
+): Promise<string | undefined> {
+	const asset = bundle[mapFileName];
+	if (asset?.type === "asset" && asset.source !== undefined) return sourceText(asset.source);
+	try {
+		return await readFile(join(dir, mapFileName), "utf8");
+	} catch {
+		return undefined;
+	}
+}

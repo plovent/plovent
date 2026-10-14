@@ -1,0 +1,2474 @@
+{
+  "generated_by": "Python 3.14.7, pydantic 2.12.5, openai 2.30.0",
+  "schemas": {
+    "BooleanEvalResult": {
+      "description": "Structured output for boolean evaluation results",
+      "properties": {
+        "reasoning": {
+          "title": "Reasoning",
+          "type": "string"
+        },
+        "verdict": {
+          "title": "Verdict",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "reasoning",
+        "verdict"
+      ],
+      "title": "BooleanEvalResult",
+      "type": "object"
+    },
+    "BooleanWithNAEvalResult": {
+      "description": "Structured output for boolean evaluation results that allow N/A.\n\nOne enum rather than an `applicable` flag beside a nullable `verdict`, because no provider's\nJSON Schema subset expresses \"verdict is required when applicable is true\", so the two-field\nshape let a model return a combination a validator here then rejected. Anthropic does not\nenforce the enum, which is what `_normalize_outcome` is for.",
+      "properties": {
+        "reasoning": {
+          "title": "Reasoning",
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "pass",
+            "fail",
+            "not_applicable"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reasoning",
+        "outcome"
+      ],
+      "title": "BooleanWithNAEvalResult",
+      "type": "object"
+    },
+    "NumericEvalResult": {
+      "properties": {
+        "reasoning": {
+          "title": "Reasoning",
+          "type": "string"
+        },
+        "score": {
+          "title": "Score",
+          "type": "number"
+        }
+      },
+      "required": [
+        "reasoning",
+        "score"
+      ],
+      "title": "NumericEvalResult",
+      "type": "object"
+    },
+    "NumericWithNAEvalResult": {
+      "properties": {
+        "reasoning": {
+          "title": "Reasoning",
+          "type": "string"
+        },
+        "score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Score"
+        }
+      },
+      "required": [
+        "reasoning",
+        "score"
+      ],
+      "title": "NumericWithNAEvalResult",
+      "type": "object"
+    },
+    "CategoricalEvalResult": {
+      "properties": {
+        "reasoning": {
+          "title": "Reasoning",
+          "type": "string"
+        },
+        "categories": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Categories",
+          "type": "array"
+        }
+      },
+      "required": [
+        "reasoning",
+        "categories"
+      ],
+      "title": "CategoricalEvalResult",
+      "type": "object"
+    },
+    "CategoricalWithNAEvalResult": {
+      "properties": {
+        "reasoning": {
+          "title": "Reasoning",
+          "type": "string"
+        },
+        "categories": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Categories"
+        }
+      },
+      "required": [
+        "reasoning",
+        "categories"
+      ],
+      "title": "CategoricalWithNAEvalResult",
+      "type": "object"
+    }
+  },
+  "strict_schemas": {
+    "BooleanEvalResult": {
+      "description": "Structured output for boolean evaluation results",
+      "properties": {
+        "reasoning": {
+          "title": "Reasoning",
+          "type": "string"
+        },
+        "verdict": {
+          "title": "Verdict",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "reasoning",
+        "verdict"
+      ],
+      "title": "BooleanEvalResult",
+      "type": "object",
+      "additionalProperties": false
+    },
+    "BooleanWithNAEvalResult": {
+      "description": "Structured output for boolean evaluation results that allow N/A.\n\nOne enum rather than an `applicable` flag beside a nullable `verdict`, because no provider's\nJSON Schema subset expresses \"verdict is required when applicable is true\", so the two-field\nshape let a model return a combination a validator here then rejected. Anthropic does not\nenforce the enum, which is what `_normalize_outcome` is for.",
+      "properties": {
+        "reasoning": {
+          "title": "Reasoning",
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "pass",
+            "fail",
+            "not_applicable"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reasoning",
+        "outcome"
+      ],
+      "title": "BooleanWithNAEvalResult",
+      "type": "object",
+      "additionalProperties": false
+    },
+    "NumericEvalResult": {
+      "properties": {
+        "reasoning": {
+          "title": "Reasoning",
+          "type": "string"
+        },
+        "score": {
+          "title": "Score",
+          "type": "number"
+        }
+      },
+      "required": [
+        "reasoning",
+        "score"
+      ],
+      "title": "NumericEvalResult",
+      "type": "object",
+      "additionalProperties": false
+    },
+    "NumericWithNAEvalResult": {
+      "properties": {
+        "reasoning": {
+          "title": "Reasoning",
+          "type": "string"
+        },
+        "score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Score"
+        }
+      },
+      "required": [
+        "reasoning",
+        "score"
+      ],
+      "title": "NumericWithNAEvalResult",
+      "type": "object",
+      "additionalProperties": false
+    },
+    "CategoricalEvalResult": {
+      "properties": {
+        "reasoning": {
+          "title": "Reasoning",
+          "type": "string"
+        },
+        "categories": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Categories",
+          "type": "array"
+        }
+      },
+      "required": [
+        "reasoning",
+        "categories"
+      ],
+      "title": "CategoricalEvalResult",
+      "type": "object",
+      "additionalProperties": false
+    },
+    "CategoricalWithNAEvalResult": {
+      "properties": {
+        "reasoning": {
+          "title": "Reasoning",
+          "type": "string"
+        },
+        "categories": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Categories"
+        }
+      },
+      "required": [
+        "reasoning",
+        "categories"
+      ],
+      "title": "CategoricalWithNAEvalResult",
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  "parse": [
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": true}",
+      "dump": {
+        "reasoning": "r",
+        "verdict": true
+      }
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": false}",
+      "dump": {
+        "reasoning": "r",
+        "verdict": false
+      }
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": 0}",
+      "dump": {
+        "reasoning": "r",
+        "verdict": false
+      }
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": 1}",
+      "dump": {
+        "reasoning": "r",
+        "verdict": true
+      }
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": 2}",
+      "errors": [
+        [
+          "verdict",
+          "Input should be a valid boolean, unable to interpret input"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": 2.0}",
+      "errors": [
+        [
+          "verdict",
+          "Input should be a valid boolean, unable to interpret input"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": -1}",
+      "errors": [
+        [
+          "verdict",
+          "Input should be a valid boolean, unable to interpret input"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": 0.0}",
+      "dump": {
+        "reasoning": "r",
+        "verdict": false
+      }
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": 1.0}",
+      "dump": {
+        "reasoning": "r",
+        "verdict": true
+      }
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": 1.5}",
+      "errors": [
+        [
+          "verdict",
+          "Input should be a valid boolean"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": 1e0}",
+      "dump": {
+        "reasoning": "r",
+        "verdict": true
+      }
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": \"true\"}",
+      "dump": {
+        "reasoning": "r",
+        "verdict": true
+      }
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": \"True\"}",
+      "dump": {
+        "reasoning": "r",
+        "verdict": true
+      }
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": \"TRUE\"}",
+      "dump": {
+        "reasoning": "r",
+        "verdict": true
+      }
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": \"tRuE\"}",
+      "dump": {
+        "reasoning": "r",
+        "verdict": true
+      }
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": \"yes\"}",
+      "dump": {
+        "reasoning": "r",
+        "verdict": true
+      }
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": \"Y\"}",
+      "dump": {
+        "reasoning": "r",
+        "verdict": true
+      }
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": \"on\"}",
+      "dump": {
+        "reasoning": "r",
+        "verdict": true
+      }
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": \"OFF\"}",
+      "dump": {
+        "reasoning": "r",
+        "verdict": false
+      }
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": \"1\"}",
+      "dump": {
+        "reasoning": "r",
+        "verdict": true
+      }
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": \"0\"}",
+      "dump": {
+        "reasoning": "r",
+        "verdict": false
+      }
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": \"f\"}",
+      "dump": {
+        "reasoning": "r",
+        "verdict": false
+      }
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": \"t\"}",
+      "dump": {
+        "reasoning": "r",
+        "verdict": true
+      }
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": \" true\"}",
+      "errors": [
+        [
+          "verdict",
+          "Input should be a valid boolean, unable to interpret input"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": \"true \"}",
+      "errors": [
+        [
+          "verdict",
+          "Input should be a valid boolean, unable to interpret input"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": \"\"}",
+      "errors": [
+        [
+          "verdict",
+          "Input should be a valid boolean, unable to interpret input"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": \"1.0\"}",
+      "errors": [
+        [
+          "verdict",
+          "Input should be a valid boolean, unable to interpret input"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": null}",
+      "errors": [
+        [
+          "verdict",
+          "Input should be a valid boolean"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": []}",
+      "errors": [
+        [
+          "verdict",
+          "Input should be a valid boolean"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": {}}",
+      "errors": [
+        [
+          "verdict",
+          "Input should be a valid boolean"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"x\", \"verdict\": true}",
+      "dump": {
+        "reasoning": "x",
+        "verdict": true
+      }
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"\", \"verdict\": true}",
+      "dump": {
+        "reasoning": "",
+        "verdict": true
+      }
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": 1, \"verdict\": true}",
+      "errors": [
+        [
+          "reasoning",
+          "Input should be a valid string"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": true, \"verdict\": true}",
+      "errors": [
+        [
+          "reasoning",
+          "Input should be a valid string"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": null, \"verdict\": true}",
+      "errors": [
+        [
+          "reasoning",
+          "Input should be a valid string"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": [], \"verdict\": true}",
+      "errors": [
+        [
+          "reasoning",
+          "Input should be a valid string"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"verdict\": true}",
+      "errors": [
+        [
+          "reasoning",
+          "Field required"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\"}",
+      "errors": [
+        [
+          "verdict",
+          "Field required"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{}",
+      "errors": [
+        [
+          "reasoning",
+          "Field required"
+        ],
+        [
+          "verdict",
+          "Field required"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": 1}",
+      "errors": [
+        [
+          "reasoning",
+          "Input should be a valid string"
+        ],
+        [
+          "verdict",
+          "Field required"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "{\"reasoning\": \"r\", \"verdict\": true, \"extra\": [1]}",
+      "dump": {
+        "reasoning": "r",
+        "verdict": true
+      }
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "[]",
+      "errors": [
+        [
+          "",
+          "Input should be an object"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "\"x\"",
+      "errors": [
+        [
+          "",
+          "Input should be an object"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "null",
+      "errors": [
+        [
+          "",
+          "Input should be an object"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanEvalResult",
+      "json": "1",
+      "errors": [
+        [
+          "",
+          "Input should be an object"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \"pass\"}",
+      "dump": {
+        "reasoning": "r",
+        "outcome": "pass"
+      }
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \"fail\"}",
+      "dump": {
+        "reasoning": "r",
+        "outcome": "fail"
+      }
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \"not_applicable\"}",
+      "dump": {
+        "reasoning": "r",
+        "outcome": "not_applicable"
+      }
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \"Pass\"}",
+      "dump": {
+        "reasoning": "r",
+        "outcome": "pass"
+      }
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \" FAIL \"}",
+      "dump": {
+        "reasoning": "r",
+        "outcome": "fail"
+      }
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \"Not Applicable\"}",
+      "dump": {
+        "reasoning": "r",
+        "outcome": "not_applicable"
+      }
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \"N/A\"}",
+      "dump": {
+        "reasoning": "r",
+        "outcome": "not_applicable"
+      }
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \"n/a\"}",
+      "dump": {
+        "reasoning": "r",
+        "outcome": "not_applicable"
+      }
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \"na\"}",
+      "dump": {
+        "reasoning": "r",
+        "outcome": "not_applicable"
+      }
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \"NA\"}",
+      "dump": {
+        "reasoning": "r",
+        "outcome": "not_applicable"
+      }
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \"notapplicable\"}",
+      "dump": {
+        "reasoning": "r",
+        "outcome": "not_applicable"
+      }
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \"not-applicable\"}",
+      "dump": {
+        "reasoning": "r",
+        "outcome": "not_applicable"
+      }
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \"Pass.\"}",
+      "dump": {
+        "reasoning": "r",
+        "outcome": "pass"
+      }
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \"pass..\"}",
+      "dump": {
+        "reasoning": "r",
+        "outcome": "pass"
+      }
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \". pass .\"}",
+      "errors": [
+        [
+          "outcome",
+          "Input should be 'pass', 'fail' or 'not_applicable'"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \"pass\\t\"}",
+      "dump": {
+        "reasoning": "r",
+        "outcome": "pass"
+      }
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \"\\u00a0pass\\u00a0\"}",
+      "dump": {
+        "reasoning": "r",
+        "outcome": "pass"
+      }
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \"\\u2003pass\"}",
+      "dump": {
+        "reasoning": "r",
+        "outcome": "pass"
+      }
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \"\\u001cpass\"}",
+      "dump": {
+        "reasoning": "r",
+        "outcome": "pass"
+      }
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \"\\u0085pass\"}",
+      "dump": {
+        "reasoning": "r",
+        "outcome": "pass"
+      }
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \"\\ufeffpass\"}",
+      "errors": [
+        [
+          "outcome",
+          "Input should be 'pass', 'fail' or 'not_applicable'"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \"maybe\"}",
+      "errors": [
+        [
+          "outcome",
+          "Input should be 'pass', 'fail' or 'not_applicable'"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \"not applicable.\"}",
+      "dump": {
+        "reasoning": "r",
+        "outcome": "not_applicable"
+      }
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \"N/A.\"}",
+      "dump": {
+        "reasoning": "r",
+        "outcome": "not_applicable"
+      }
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \"Not_Applicable\"}",
+      "dump": {
+        "reasoning": "r",
+        "outcome": "not_applicable"
+      }
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \"not  applicable\"}",
+      "errors": [
+        [
+          "outcome",
+          "Input should be 'pass', 'fail' or 'not_applicable'"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": true}",
+      "errors": [
+        [
+          "outcome",
+          "Input should be 'pass', 'fail' or 'not_applicable'"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": 1}",
+      "errors": [
+        [
+          "outcome",
+          "Input should be 'pass', 'fail' or 'not_applicable'"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": null}",
+      "errors": [
+        [
+          "outcome",
+          "Input should be 'pass', 'fail' or 'not_applicable'"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \"PASS\"}",
+      "dump": {
+        "reasoning": "r",
+        "outcome": "pass"
+      }
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \"\\u212aill\"}",
+      "errors": [
+        [
+          "outcome",
+          "Input should be 'pass', 'fail' or 'not_applicable'"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"outcome\": \"pa\\u017f\\u017f\"}",
+      "errors": [
+        [
+          "outcome",
+          "Input should be 'pass', 'fail' or 'not_applicable'"
+        ]
+      ]
+    },
+    {
+      "model": "BooleanWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\"}",
+      "errors": [
+        [
+          "outcome",
+          "Field required"
+        ]
+      ]
+    },
+    {
+      "model": "NumericEvalResult",
+      "json": "{\"reasoning\": \"r\", \"score\": 1}",
+      "dump": {
+        "reasoning": "r",
+        "score": 1.0
+      }
+    },
+    {
+      "model": "NumericEvalResult",
+      "json": "{\"reasoning\": \"r\", \"score\": 1.0}",
+      "dump": {
+        "reasoning": "r",
+        "score": 1.0
+      }
+    },
+    {
+      "model": "NumericEvalResult",
+      "json": "{\"reasoning\": \"r\", \"score\": 0.5}",
+      "dump": {
+        "reasoning": "r",
+        "score": 0.5
+      }
+    },
+    {
+      "model": "NumericEvalResult",
+      "json": "{\"reasoning\": \"r\", \"score\": -0.25}",
+      "dump": {
+        "reasoning": "r",
+        "score": -0.25
+      }
+    },
+    {
+      "model": "NumericEvalResult",
+      "json": "{\"reasoning\": \"r\", \"score\": \"0.5\"}",
+      "errors": [
+        [
+          "score",
+          "Input should be a valid number"
+        ]
+      ]
+    },
+    {
+      "model": "NumericEvalResult",
+      "json": "{\"reasoning\": \"r\", \"score\": true}",
+      "errors": [
+        [
+          "score",
+          "Input should be a valid number"
+        ]
+      ]
+    },
+    {
+      "model": "NumericEvalResult",
+      "json": "{\"reasoning\": \"r\", \"score\": false}",
+      "errors": [
+        [
+          "score",
+          "Input should be a valid number"
+        ]
+      ]
+    },
+    {
+      "model": "NumericEvalResult",
+      "json": "{\"reasoning\": \"r\", \"score\": null}",
+      "errors": [
+        [
+          "score",
+          "Input should be a valid number"
+        ]
+      ]
+    },
+    {
+      "model": "NumericEvalResult",
+      "json": "{\"reasoning\": \"r\", \"score\": 1e309}",
+      "errors": [
+        [
+          "score",
+          "Input should be a finite number"
+        ]
+      ]
+    },
+    {
+      "model": "NumericEvalResult",
+      "json": "{\"reasoning\": \"r\", \"score\": -1e309}",
+      "errors": [
+        [
+          "score",
+          "Input should be a finite number"
+        ]
+      ]
+    },
+    {
+      "model": "NumericEvalResult",
+      "json": "{\"reasoning\": \"r\", \"score\": 12345678901234567890}",
+      "dump": {
+        "reasoning": "r",
+        "score": 1.2345678901234567e+19
+      }
+    },
+    {
+      "model": "NumericEvalResult",
+      "json": "{\"reasoning\": \"r\", \"score\": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000}",
+      "errors": [
+        [
+          "score",
+          "Input should be a finite number"
+        ]
+      ]
+    },
+    {
+      "model": "NumericEvalResult",
+      "json": "{\"reasoning\": \"r\", \"score\": []}",
+      "errors": [
+        [
+          "score",
+          "Input should be a valid number"
+        ]
+      ]
+    },
+    {
+      "model": "NumericEvalResult",
+      "json": "{\"reasoning\": \"r\", \"score\": {}}",
+      "errors": [
+        [
+          "score",
+          "Input should be a valid number"
+        ]
+      ]
+    },
+    {
+      "model": "NumericEvalResult",
+      "json": "{\"reasoning\": \"r\", \"score\": 1e-400}",
+      "dump": {
+        "reasoning": "r",
+        "score": 0.0
+      }
+    },
+    {
+      "model": "NumericWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"score\": null}",
+      "dump": {
+        "reasoning": "r",
+        "score": null
+      }
+    },
+    {
+      "model": "NumericWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"score\": 1}",
+      "dump": {
+        "reasoning": "r",
+        "score": 1.0
+      }
+    },
+    {
+      "model": "NumericWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"score\": \"1\"}",
+      "errors": [
+        [
+          "score",
+          "Input should be a valid number"
+        ]
+      ]
+    },
+    {
+      "model": "NumericWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"score\": true}",
+      "errors": [
+        [
+          "score",
+          "Input should be a valid number"
+        ]
+      ]
+    },
+    {
+      "model": "NumericWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"score\": 1e309}",
+      "errors": [
+        [
+          "score",
+          "Input should be a finite number"
+        ]
+      ]
+    },
+    {
+      "model": "NumericWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\"}",
+      "errors": [
+        [
+          "score",
+          "Field required"
+        ]
+      ]
+    },
+    {
+      "model": "NumericWithNAEvalResult",
+      "json": "{\"score\": \"x\"}",
+      "errors": [
+        [
+          "reasoning",
+          "Field required"
+        ],
+        [
+          "score",
+          "Input should be a valid number"
+        ]
+      ]
+    },
+    {
+      "model": "CategoricalEvalResult",
+      "json": "{\"reasoning\": \"r\", \"categories\": []}",
+      "dump": {
+        "reasoning": "r",
+        "categories": []
+      }
+    },
+    {
+      "model": "CategoricalEvalResult",
+      "json": "{\"reasoning\": \"r\", \"categories\": [\"a\"]}",
+      "dump": {
+        "reasoning": "r",
+        "categories": [
+          "a"
+        ]
+      }
+    },
+    {
+      "model": "CategoricalEvalResult",
+      "json": "{\"reasoning\": \"r\", \"categories\": [\"a\",\"a\"]}",
+      "dump": {
+        "reasoning": "r",
+        "categories": [
+          "a",
+          "a"
+        ]
+      }
+    },
+    {
+      "model": "CategoricalEvalResult",
+      "json": "{\"reasoning\": \"r\", \"categories\": [\"a\", 1, null]}",
+      "errors": [
+        [
+          "categories.1",
+          "Input should be a valid string"
+        ],
+        [
+          "categories.2",
+          "Input should be a valid string"
+        ]
+      ]
+    },
+    {
+      "model": "CategoricalEvalResult",
+      "json": "{\"reasoning\": \"r\", \"categories\": [null]}",
+      "errors": [
+        [
+          "categories.0",
+          "Input should be a valid string"
+        ]
+      ]
+    },
+    {
+      "model": "CategoricalEvalResult",
+      "json": "{\"reasoning\": \"r\", \"categories\": \"a\"}",
+      "errors": [
+        [
+          "categories",
+          "Input should be a valid array"
+        ]
+      ]
+    },
+    {
+      "model": "CategoricalEvalResult",
+      "json": "{\"reasoning\": \"r\", \"categories\": null}",
+      "errors": [
+        [
+          "categories",
+          "Input should be a valid array"
+        ]
+      ]
+    },
+    {
+      "model": "CategoricalEvalResult",
+      "json": "{\"reasoning\": \"r\", \"categories\": {}}",
+      "errors": [
+        [
+          "categories",
+          "Input should be a valid array"
+        ]
+      ]
+    },
+    {
+      "model": "CategoricalEvalResult",
+      "json": "{\"reasoning\": \"r\", \"categories\": [[\"a\"]]}",
+      "errors": [
+        [
+          "categories.0",
+          "Input should be a valid string"
+        ]
+      ]
+    },
+    {
+      "model": "CategoricalEvalResult",
+      "json": "{\"reasoning\": \"r\", \"categories\": [true]}",
+      "errors": [
+        [
+          "categories.0",
+          "Input should be a valid string"
+        ]
+      ]
+    },
+    {
+      "model": "CategoricalWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"categories\": null}",
+      "dump": {
+        "reasoning": "r",
+        "categories": null
+      }
+    },
+    {
+      "model": "CategoricalWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"categories\": []}",
+      "dump": {
+        "reasoning": "r",
+        "categories": []
+      }
+    },
+    {
+      "model": "CategoricalWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"categories\": \"a\"}",
+      "errors": [
+        [
+          "categories",
+          "Input should be a valid array"
+        ]
+      ]
+    },
+    {
+      "model": "CategoricalWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\", \"categories\": [1]}",
+      "errors": [
+        [
+          "categories.0",
+          "Input should be a valid string"
+        ]
+      ]
+    },
+    {
+      "model": "CategoricalWithNAEvalResult",
+      "json": "{\"reasoning\": \"r\"}",
+      "errors": [
+        [
+          "categories",
+          "Field required"
+        ]
+      ]
+    }
+  ],
+  "prompts": [
+    {
+      "prompt": "Is the response polite?",
+      "output_type": "boolean",
+      "output_config": {},
+      "system": "You are an evaluator. Evaluate the following generation according to this criteria:\n\nIs the response polite?\n\nProvide a brief reasoning (1 sentence) and a boolean verdict (true/false).",
+      "response_format": "BooleanEvalResult"
+    },
+    {
+      "prompt": "Is the response polite?",
+      "output_type": "boolean",
+      "output_config": {
+        "allows_na": true
+      },
+      "system": "You are an evaluator. Evaluate the following generation according to this criteria:\n\nIs the response polite?\n\nFirst, determine if this evaluation criteria is applicable to the given input/output. If the criteria doesn't apply to this case mark it as not applicable.\n\nNote: If the criteria above instructs you to return \"N/A\", \"not applicable\", or similar, return an outcome of \"not_applicable\".\n\nReturn:\n- reasoning: a brief explanation (1 sentence)\n- outcome: \"pass\" if the generation meets the criteria, \"fail\" if it does not, \"not_applicable\" if the criteria doesn't apply to this input/output",
+      "response_format": "BooleanWithNAEvalResult"
+    },
+    {
+      "prompt": "Is the response polite?",
+      "output_type": "numeric",
+      "output_config": {},
+      "system": "You are an evaluator. Evaluate the following generation according to this criteria:\n\nIs the response polite?\n\nProvide a brief reasoning (1 sentence) and a finite numeric score.",
+      "response_format": "NumericEvalResult"
+    },
+    {
+      "prompt": "Is the response polite?",
+      "output_type": "numeric",
+      "output_config": {
+        "min": 0,
+        "max": 1
+      },
+      "system": "You are an evaluator. Evaluate the following generation according to this criteria:\n\nIs the response polite?\n\nProvide a brief reasoning (1 sentence) and a finite numeric score. The score must be at least 0.0. The score must be at most 1.0.",
+      "response_format": "NumericEvalResult"
+    },
+    {
+      "prompt": "Is the response polite?",
+      "output_type": "numeric",
+      "output_config": {
+        "min": 1,
+        "max": 10,
+        "step": 0.5,
+        "allows_na": true
+      },
+      "system": "You are an evaluator. Evaluate the following generation according to this criteria:\n\nIs the response polite?\n\nProvide a brief reasoning (1 sentence) and a finite numeric score. The score must be at least 1.0. The score must be at most 10.0. Suggested score increment: 0.5; do not round an otherwise valid score. Return score=null when the criteria does not apply.",
+      "response_format": "NumericWithNAEvalResult"
+    },
+    {
+      "prompt": "Is the response polite?",
+      "output_type": "numeric",
+      "output_config": {
+        "min": -2.5,
+        "step": 1e-05
+      },
+      "system": "You are an evaluator. Evaluate the following generation according to this criteria:\n\nIs the response polite?\n\nProvide a brief reasoning (1 sentence) and a finite numeric score. The score must be at least -2.5. Suggested score increment: 1e-05; do not round an otherwise valid score.",
+      "response_format": "NumericEvalResult"
+    },
+    {
+      "prompt": "Is the response polite?",
+      "output_type": "numeric",
+      "output_config": {
+        "max": 1e+16
+      },
+      "system": "You are an evaluator. Evaluate the following generation according to this criteria:\n\nIs the response polite?\n\nProvide a brief reasoning (1 sentence) and a finite numeric score. The score must be at most 1e+16.",
+      "response_format": "NumericEvalResult"
+    },
+    {
+      "prompt": "Is the response polite?",
+      "output_type": "numeric",
+      "output_config": {
+        "min": 0,
+        "max": 100,
+        "step": 1
+      },
+      "system": "You are an evaluator. Evaluate the following generation according to this criteria:\n\nIs the response polite?\n\nProvide a brief reasoning (1 sentence) and a finite numeric score. The score must be at least 0.0. The score must be at most 100.0. Suggested score increment: 1.0; do not round an otherwise valid score.",
+      "response_format": "NumericEvalResult"
+    },
+    {
+      "prompt": "Is the response polite?",
+      "output_type": "categorical",
+      "output_config": {
+        "options": [
+          {
+            "key": "resolved",
+            "label": "  Resolved issue  "
+          },
+          {
+            "key": "needs-follow_up",
+            "label": "Needs follow-up “soon”"
+          }
+        ]
+      },
+      "system": "You are an evaluator. Evaluate the following generation according to this criteria:\n\nIs the response polite?\n\nProvide a brief reasoning (1 sentence) and categories containing exactly one category key from these options: [{\"key\": \"resolved\", \"label\": \"Resolved issue\"}, {\"key\": \"needs-follow_up\", \"label\": \"Needs follow-up \\u201csoon\\u201d\"}]. Return keys, not display labels.",
+      "response_format": "CategoricalEvalResult"
+    },
+    {
+      "prompt": "Is the response polite?",
+      "output_type": "categorical",
+      "output_config": {
+        "options": [
+          {
+            "key": "resolved",
+            "label": "  Resolved issue  "
+          },
+          {
+            "key": "needs-follow_up",
+            "label": "Needs follow-up “soon”"
+          }
+        ],
+        "allows_na": true
+      },
+      "system": "You are an evaluator. Evaluate the following generation according to this criteria:\n\nIs the response polite?\n\nProvide a brief reasoning (1 sentence) and categories containing exactly one category key from these options: [{\"key\": \"resolved\", \"label\": \"Resolved issue\"}, {\"key\": \"needs-follow_up\", \"label\": \"Needs follow-up \\u201csoon\\u201d\"}]. Return keys, not display labels. Return categories=null when the criteria does not apply.",
+      "response_format": "CategoricalWithNAEvalResult"
+    },
+    {
+      "prompt": "Is the response polite?",
+      "output_type": "categorical",
+      "output_config": {
+        "options": [
+          {
+            "key": "resolved",
+            "label": "  Resolved issue  "
+          },
+          {
+            "key": "needs-follow_up",
+            "label": "Needs follow-up “soon”"
+          }
+        ],
+        "selection_mode": "multiple"
+      },
+      "system": "You are an evaluator. Evaluate the following generation according to this criteria:\n\nIs the response polite?\n\nProvide a brief reasoning (1 sentence) and categories containing zero or more distinct category keys from these options: [{\"key\": \"resolved\", \"label\": \"Resolved issue\"}, {\"key\": \"needs-follow_up\", \"label\": \"Needs follow-up \\u201csoon\\u201d\"}]. Return keys, not display labels. An empty list means no categories apply.",
+      "response_format": "CategoricalEvalResult"
+    },
+    {
+      "prompt": "Is the response polite?",
+      "output_type": "categorical",
+      "output_config": {
+        "options": [
+          {
+            "key": "resolved",
+            "label": "  Resolved issue  "
+          },
+          {
+            "key": "needs-follow_up",
+            "label": "Needs follow-up “soon”"
+          }
+        ],
+        "selection_mode": "multiple",
+        "allows_na": true
+      },
+      "system": "You are an evaluator. Evaluate the following generation according to this criteria:\n\nIs the response polite?\n\nProvide a brief reasoning (1 sentence) and categories containing zero or more distinct category keys from these options: [{\"key\": \"resolved\", \"label\": \"Resolved issue\"}, {\"key\": \"needs-follow_up\", \"label\": \"Needs follow-up \\u201csoon\\u201d\"}]. Return keys, not display labels. Return categories=null when the criteria does not apply. An empty list means no categories apply.",
+      "response_format": "CategoricalWithNAEvalResult"
+    },
+    {
+      "prompt": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+      "output_type": "boolean",
+      "output_config": {},
+      "system": "You are an evaluator. Evaluate the following generation according to this criteria:\n\nÉvalue la réponse — sois strict.\nReturn N/A for greetings.\n\nProvide a brief reasoning (1 sentence) and a boolean verdict (true/false).",
+      "response_format": "BooleanEvalResult"
+    },
+    {
+      "prompt": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+      "output_type": "boolean",
+      "output_config": {
+        "allows_na": true
+      },
+      "system": "You are an evaluator. Evaluate the following generation according to this criteria:\n\nÉvalue la réponse — sois strict.\nReturn N/A for greetings.\n\nFirst, determine if this evaluation criteria is applicable to the given input/output. If the criteria doesn't apply to this case mark it as not applicable.\n\nNote: If the criteria above instructs you to return \"N/A\", \"not applicable\", or similar, return an outcome of \"not_applicable\".\n\nReturn:\n- reasoning: a brief explanation (1 sentence)\n- outcome: \"pass\" if the generation meets the criteria, \"fail\" if it does not, \"not_applicable\" if the criteria doesn't apply to this input/output",
+      "response_format": "BooleanWithNAEvalResult"
+    },
+    {
+      "prompt": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+      "output_type": "numeric",
+      "output_config": {},
+      "system": "You are an evaluator. Evaluate the following generation according to this criteria:\n\nÉvalue la réponse — sois strict.\nReturn N/A for greetings.\n\nProvide a brief reasoning (1 sentence) and a finite numeric score.",
+      "response_format": "NumericEvalResult"
+    },
+    {
+      "prompt": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+      "output_type": "numeric",
+      "output_config": {
+        "min": 0,
+        "max": 1
+      },
+      "system": "You are an evaluator. Evaluate the following generation according to this criteria:\n\nÉvalue la réponse — sois strict.\nReturn N/A for greetings.\n\nProvide a brief reasoning (1 sentence) and a finite numeric score. The score must be at least 0.0. The score must be at most 1.0.",
+      "response_format": "NumericEvalResult"
+    },
+    {
+      "prompt": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+      "output_type": "numeric",
+      "output_config": {
+        "min": 1,
+        "max": 10,
+        "step": 0.5,
+        "allows_na": true
+      },
+      "system": "You are an evaluator. Evaluate the following generation according to this criteria:\n\nÉvalue la réponse — sois strict.\nReturn N/A for greetings.\n\nProvide a brief reasoning (1 sentence) and a finite numeric score. The score must be at least 1.0. The score must be at most 10.0. Suggested score increment: 0.5; do not round an otherwise valid score. Return score=null when the criteria does not apply.",
+      "response_format": "NumericWithNAEvalResult"
+    },
+    {
+      "prompt": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+      "output_type": "numeric",
+      "output_config": {
+        "min": -2.5,
+        "step": 1e-05
+      },
+      "system": "You are an evaluator. Evaluate the following generation according to this criteria:\n\nÉvalue la réponse — sois strict.\nReturn N/A for greetings.\n\nProvide a brief reasoning (1 sentence) and a finite numeric score. The score must be at least -2.5. Suggested score increment: 1e-05; do not round an otherwise valid score.",
+      "response_format": "NumericEvalResult"
+    },
+    {
+      "prompt": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+      "output_type": "numeric",
+      "output_config": {
+        "max": 1e+16
+      },
+      "system": "You are an evaluator. Evaluate the following generation according to this criteria:\n\nÉvalue la réponse — sois strict.\nReturn N/A for greetings.\n\nProvide a brief reasoning (1 sentence) and a finite numeric score. The score must be at most 1e+16.",
+      "response_format": "NumericEvalResult"
+    },
+    {
+      "prompt": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+      "output_type": "numeric",
+      "output_config": {
+        "min": 0,
+        "max": 100,
+        "step": 1
+      },
+      "system": "You are an evaluator. Evaluate the following generation according to this criteria:\n\nÉvalue la réponse — sois strict.\nReturn N/A for greetings.\n\nProvide a brief reasoning (1 sentence) and a finite numeric score. The score must be at least 0.0. The score must be at most 100.0. Suggested score increment: 1.0; do not round an otherwise valid score.",
+      "response_format": "NumericEvalResult"
+    },
+    {
+      "prompt": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+      "output_type": "categorical",
+      "output_config": {
+        "options": [
+          {
+            "key": "resolved",
+            "label": "  Resolved issue  "
+          },
+          {
+            "key": "needs-follow_up",
+            "label": "Needs follow-up “soon”"
+          }
+        ]
+      },
+      "system": "You are an evaluator. Evaluate the following generation according to this criteria:\n\nÉvalue la réponse — sois strict.\nReturn N/A for greetings.\n\nProvide a brief reasoning (1 sentence) and categories containing exactly one category key from these options: [{\"key\": \"resolved\", \"label\": \"Resolved issue\"}, {\"key\": \"needs-follow_up\", \"label\": \"Needs follow-up \\u201csoon\\u201d\"}]. Return keys, not display labels.",
+      "response_format": "CategoricalEvalResult"
+    },
+    {
+      "prompt": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+      "output_type": "categorical",
+      "output_config": {
+        "options": [
+          {
+            "key": "resolved",
+            "label": "  Resolved issue  "
+          },
+          {
+            "key": "needs-follow_up",
+            "label": "Needs follow-up “soon”"
+          }
+        ],
+        "allows_na": true
+      },
+      "system": "You are an evaluator. Evaluate the following generation according to this criteria:\n\nÉvalue la réponse — sois strict.\nReturn N/A for greetings.\n\nProvide a brief reasoning (1 sentence) and categories containing exactly one category key from these options: [{\"key\": \"resolved\", \"label\": \"Resolved issue\"}, {\"key\": \"needs-follow_up\", \"label\": \"Needs follow-up \\u201csoon\\u201d\"}]. Return keys, not display labels. Return categories=null when the criteria does not apply.",
+      "response_format": "CategoricalWithNAEvalResult"
+    },
+    {
+      "prompt": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+      "output_type": "categorical",
+      "output_config": {
+        "options": [
+          {
+            "key": "resolved",
+            "label": "  Resolved issue  "
+          },
+          {
+            "key": "needs-follow_up",
+            "label": "Needs follow-up “soon”"
+          }
+        ],
+        "selection_mode": "multiple"
+      },
+      "system": "You are an evaluator. Evaluate the following generation according to this criteria:\n\nÉvalue la réponse — sois strict.\nReturn N/A for greetings.\n\nProvide a brief reasoning (1 sentence) and categories containing zero or more distinct category keys from these options: [{\"key\": \"resolved\", \"label\": \"Resolved issue\"}, {\"key\": \"needs-follow_up\", \"label\": \"Needs follow-up \\u201csoon\\u201d\"}]. Return keys, not display labels. An empty list means no categories apply.",
+      "response_format": "CategoricalEvalResult"
+    },
+    {
+      "prompt": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+      "output_type": "categorical",
+      "output_config": {
+        "options": [
+          {
+            "key": "resolved",
+            "label": "  Resolved issue  "
+          },
+          {
+            "key": "needs-follow_up",
+            "label": "Needs follow-up “soon”"
+          }
+        ],
+        "selection_mode": "multiple",
+        "allows_na": true
+      },
+      "system": "You are an evaluator. Evaluate the following generation according to this criteria:\n\nÉvalue la réponse — sois strict.\nReturn N/A for greetings.\n\nProvide a brief reasoning (1 sentence) and categories containing zero or more distinct category keys from these options: [{\"key\": \"resolved\", \"label\": \"Resolved issue\"}, {\"key\": \"needs-follow_up\", \"label\": \"Needs follow-up \\u201csoon\\u201d\"}]. Return keys, not display labels. Return categories=null when the criteria does not apply. An empty list means no categories apply.",
+      "response_format": "CategoricalWithNAEvalResult"
+    }
+  ],
+  "clef": [
+    {
+      "prompt": "Is the response polite?",
+      "output_type": "boolean",
+      "output_config": {},
+      "questions": {
+        "verdict": {
+          "type": "noul",
+          "instructions": "Is the response polite?"
+        }
+      },
+      "levels": null
+    },
+    {
+      "prompt": "Is the response polite?",
+      "output_type": "boolean",
+      "output_config": {
+        "allows_na": true
+      },
+      "questions": {
+        "verdict": {
+          "type": "noul",
+          "instructions": "Is the response polite?"
+        },
+        "applicable": {
+          "type": "noul",
+          "instructions": "Do these evaluation criteria apply to this input? Answer true when the criteria can be evaluated, even if they are not met. Answer false only when they are not relevant.\n\nIs the response polite?"
+        }
+      },
+      "levels": null
+    },
+    {
+      "prompt": "Is the response polite?",
+      "output_type": "numeric",
+      "output_config": {
+        "min": 0,
+        "max": 1
+      },
+      "questions": {
+        "score": {
+          "type": "score",
+          "instructions": "Is the response polite?",
+          "criteria": [
+            "The score according to the evaluation criteria is 0.0.",
+            "The score according to the evaluation criteria is 0.1111111111111111.",
+            "The score according to the evaluation criteria is 0.2222222222222222.",
+            "The score according to the evaluation criteria is 0.3333333333333333.",
+            "The score according to the evaluation criteria is 0.4444444444444444.",
+            "The score according to the evaluation criteria is 0.5555555555555556.",
+            "The score according to the evaluation criteria is 0.6666666666666666.",
+            "The score according to the evaluation criteria is 0.7777777777777778.",
+            "The score according to the evaluation criteria is 0.8888888888888888.",
+            "The score according to the evaluation criteria is 1.0."
+          ]
+        }
+      },
+      "levels": [
+        0.0,
+        0.1111111111111111,
+        0.2222222222222222,
+        0.3333333333333333,
+        0.4444444444444444,
+        0.5555555555555556,
+        0.6666666666666666,
+        0.7777777777777778,
+        0.8888888888888888,
+        1.0
+      ]
+    },
+    {
+      "prompt": "Is the response polite?",
+      "output_type": "numeric",
+      "output_config": {
+        "min": 1,
+        "max": 10,
+        "step": 0.5,
+        "allows_na": true
+      },
+      "questions": {
+        "score": {
+          "type": "score",
+          "instructions": "Is the response polite?\nSuggested score increment: 0.5; do not round an otherwise valid score.",
+          "criteria": [
+            "The score according to the evaluation criteria is 1.0.",
+            "The score according to the evaluation criteria is 2.0.",
+            "The score according to the evaluation criteria is 3.0.",
+            "The score according to the evaluation criteria is 4.0.",
+            "The score according to the evaluation criteria is 5.0.",
+            "The score according to the evaluation criteria is 6.0.",
+            "The score according to the evaluation criteria is 7.0.",
+            "The score according to the evaluation criteria is 8.0.",
+            "The score according to the evaluation criteria is 9.0.",
+            "The score according to the evaluation criteria is 10.0."
+          ]
+        },
+        "applicable": {
+          "type": "noul",
+          "instructions": "Do these evaluation criteria apply to this input? Answer true when the criteria can be evaluated, even if they are not met. Answer false only when they are not relevant.\n\nIs the response polite?\nSuggested score increment: 0.5; do not round an otherwise valid score."
+        }
+      },
+      "levels": [
+        1.0,
+        2.0,
+        3.0,
+        4.0,
+        5.0,
+        6.0,
+        7.0,
+        8.0,
+        9.0,
+        10.0
+      ]
+    },
+    {
+      "prompt": "Is the response polite?",
+      "output_type": "numeric",
+      "output_config": {
+        "min": 0,
+        "max": 100,
+        "step": 1
+      },
+      "questions": {
+        "score": {
+          "type": "score",
+          "instructions": "Is the response polite?\nSuggested score increment: 1.0; do not round an otherwise valid score.",
+          "criteria": [
+            "The score according to the evaluation criteria is 0.0.",
+            "The score according to the evaluation criteria is 11.11111111111111.",
+            "The score according to the evaluation criteria is 22.22222222222222.",
+            "The score according to the evaluation criteria is 33.333333333333336.",
+            "The score according to the evaluation criteria is 44.44444444444444.",
+            "The score according to the evaluation criteria is 55.55555555555556.",
+            "The score according to the evaluation criteria is 66.66666666666667.",
+            "The score according to the evaluation criteria is 77.77777777777777.",
+            "The score according to the evaluation criteria is 88.88888888888889.",
+            "The score according to the evaluation criteria is 100.0."
+          ]
+        }
+      },
+      "levels": [
+        0.0,
+        11.11111111111111,
+        22.22222222222222,
+        33.333333333333336,
+        44.44444444444444,
+        55.55555555555556,
+        66.66666666666667,
+        77.77777777777777,
+        88.88888888888889,
+        100.0
+      ]
+    },
+    {
+      "prompt": "Is the response polite?",
+      "output_type": "categorical",
+      "output_config": {
+        "options": [
+          {
+            "key": "resolved",
+            "label": "  Resolved issue  "
+          },
+          {
+            "key": "needs-follow_up",
+            "label": "Needs follow-up “soon”"
+          }
+        ]
+      },
+      "questions": {
+        "category": {
+          "type": "choice",
+          "instructions": "Is the response polite?",
+          "criteria": {
+            "resolved": "Resolved issue",
+            "needs-follow_up": "Needs follow-up “soon”"
+          }
+        }
+      },
+      "levels": null
+    },
+    {
+      "prompt": "Is the response polite?",
+      "output_type": "categorical",
+      "output_config": {
+        "options": [
+          {
+            "key": "resolved",
+            "label": "  Resolved issue  "
+          },
+          {
+            "key": "needs-follow_up",
+            "label": "Needs follow-up “soon”"
+          }
+        ],
+        "allows_na": true
+      },
+      "questions": {
+        "category": {
+          "type": "choice",
+          "instructions": "Is the response polite?",
+          "criteria": {
+            "resolved": "Resolved issue",
+            "needs-follow_up": "Needs follow-up “soon”"
+          }
+        },
+        "applicable": {
+          "type": "noul",
+          "instructions": "Do these evaluation criteria apply to this input? Answer true when the criteria can be evaluated, even if they are not met. Answer false only when they are not relevant.\n\nIs the response polite?"
+        }
+      },
+      "levels": null
+    },
+    {
+      "prompt": "Is the response polite?",
+      "output_type": "categorical",
+      "output_config": {
+        "options": [
+          {
+            "key": "resolved",
+            "label": "  Resolved issue  "
+          },
+          {
+            "key": "needs-follow_up",
+            "label": "Needs follow-up “soon”"
+          }
+        ],
+        "selection_mode": "multiple"
+      },
+      "questions": {
+        "category_0": {
+          "type": "noul",
+          "instructions": "Is the response polite?",
+          "criteria": {
+            "true": "Matches category: Resolved issue",
+            "false": "Does not match category: Resolved issue"
+          }
+        },
+        "category_1": {
+          "type": "noul",
+          "instructions": "Is the response polite?",
+          "criteria": {
+            "true": "Matches category: Needs follow-up “soon”",
+            "false": "Does not match category: Needs follow-up “soon”"
+          }
+        }
+      },
+      "levels": null
+    },
+    {
+      "prompt": "Is the response polite?",
+      "output_type": "categorical",
+      "output_config": {
+        "options": [
+          {
+            "key": "resolved",
+            "label": "  Resolved issue  "
+          },
+          {
+            "key": "needs-follow_up",
+            "label": "Needs follow-up “soon”"
+          }
+        ],
+        "selection_mode": "multiple",
+        "allows_na": true
+      },
+      "questions": {
+        "category_0": {
+          "type": "noul",
+          "instructions": "Is the response polite?",
+          "criteria": {
+            "true": "Matches category: Resolved issue",
+            "false": "Does not match category: Resolved issue"
+          }
+        },
+        "category_1": {
+          "type": "noul",
+          "instructions": "Is the response polite?",
+          "criteria": {
+            "true": "Matches category: Needs follow-up “soon”",
+            "false": "Does not match category: Needs follow-up “soon”"
+          }
+        },
+        "applicable": {
+          "type": "noul",
+          "instructions": "Do these evaluation criteria apply to this input? Answer true when the criteria can be evaluated, even if they are not met. Answer false only when they are not relevant.\n\nIs the response polite?"
+        }
+      },
+      "levels": null
+    },
+    {
+      "prompt": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+      "output_type": "boolean",
+      "output_config": {},
+      "questions": {
+        "verdict": {
+          "type": "noul",
+          "instructions": "Évalue la réponse — sois strict.\nReturn N/A for greetings."
+        }
+      },
+      "levels": null
+    },
+    {
+      "prompt": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+      "output_type": "boolean",
+      "output_config": {
+        "allows_na": true
+      },
+      "questions": {
+        "verdict": {
+          "type": "noul",
+          "instructions": "Évalue la réponse — sois strict.\nReturn N/A for greetings."
+        },
+        "applicable": {
+          "type": "noul",
+          "instructions": "Do these evaluation criteria apply to this input? Answer true when the criteria can be evaluated, even if they are not met. Answer false only when they are not relevant.\n\nÉvalue la réponse — sois strict.\nReturn N/A for greetings."
+        }
+      },
+      "levels": null
+    },
+    {
+      "prompt": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+      "output_type": "numeric",
+      "output_config": {
+        "min": 0,
+        "max": 1
+      },
+      "questions": {
+        "score": {
+          "type": "score",
+          "instructions": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+          "criteria": [
+            "The score according to the evaluation criteria is 0.0.",
+            "The score according to the evaluation criteria is 0.1111111111111111.",
+            "The score according to the evaluation criteria is 0.2222222222222222.",
+            "The score according to the evaluation criteria is 0.3333333333333333.",
+            "The score according to the evaluation criteria is 0.4444444444444444.",
+            "The score according to the evaluation criteria is 0.5555555555555556.",
+            "The score according to the evaluation criteria is 0.6666666666666666.",
+            "The score according to the evaluation criteria is 0.7777777777777778.",
+            "The score according to the evaluation criteria is 0.8888888888888888.",
+            "The score according to the evaluation criteria is 1.0."
+          ]
+        }
+      },
+      "levels": [
+        0.0,
+        0.1111111111111111,
+        0.2222222222222222,
+        0.3333333333333333,
+        0.4444444444444444,
+        0.5555555555555556,
+        0.6666666666666666,
+        0.7777777777777778,
+        0.8888888888888888,
+        1.0
+      ]
+    },
+    {
+      "prompt": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+      "output_type": "numeric",
+      "output_config": {
+        "min": 1,
+        "max": 10,
+        "step": 0.5,
+        "allows_na": true
+      },
+      "questions": {
+        "score": {
+          "type": "score",
+          "instructions": "Évalue la réponse — sois strict.\nReturn N/A for greetings.\nSuggested score increment: 0.5; do not round an otherwise valid score.",
+          "criteria": [
+            "The score according to the evaluation criteria is 1.0.",
+            "The score according to the evaluation criteria is 2.0.",
+            "The score according to the evaluation criteria is 3.0.",
+            "The score according to the evaluation criteria is 4.0.",
+            "The score according to the evaluation criteria is 5.0.",
+            "The score according to the evaluation criteria is 6.0.",
+            "The score according to the evaluation criteria is 7.0.",
+            "The score according to the evaluation criteria is 8.0.",
+            "The score according to the evaluation criteria is 9.0.",
+            "The score according to the evaluation criteria is 10.0."
+          ]
+        },
+        "applicable": {
+          "type": "noul",
+          "instructions": "Do these evaluation criteria apply to this input? Answer true when the criteria can be evaluated, even if they are not met. Answer false only when they are not relevant.\n\nÉvalue la réponse — sois strict.\nReturn N/A for greetings.\nSuggested score increment: 0.5; do not round an otherwise valid score."
+        }
+      },
+      "levels": [
+        1.0,
+        2.0,
+        3.0,
+        4.0,
+        5.0,
+        6.0,
+        7.0,
+        8.0,
+        9.0,
+        10.0
+      ]
+    },
+    {
+      "prompt": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+      "output_type": "numeric",
+      "output_config": {
+        "min": 0,
+        "max": 100,
+        "step": 1
+      },
+      "questions": {
+        "score": {
+          "type": "score",
+          "instructions": "Évalue la réponse — sois strict.\nReturn N/A for greetings.\nSuggested score increment: 1.0; do not round an otherwise valid score.",
+          "criteria": [
+            "The score according to the evaluation criteria is 0.0.",
+            "The score according to the evaluation criteria is 11.11111111111111.",
+            "The score according to the evaluation criteria is 22.22222222222222.",
+            "The score according to the evaluation criteria is 33.333333333333336.",
+            "The score according to the evaluation criteria is 44.44444444444444.",
+            "The score according to the evaluation criteria is 55.55555555555556.",
+            "The score according to the evaluation criteria is 66.66666666666667.",
+            "The score according to the evaluation criteria is 77.77777777777777.",
+            "The score according to the evaluation criteria is 88.88888888888889.",
+            "The score according to the evaluation criteria is 100.0."
+          ]
+        }
+      },
+      "levels": [
+        0.0,
+        11.11111111111111,
+        22.22222222222222,
+        33.333333333333336,
+        44.44444444444444,
+        55.55555555555556,
+        66.66666666666667,
+        77.77777777777777,
+        88.88888888888889,
+        100.0
+      ]
+    },
+    {
+      "prompt": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+      "output_type": "categorical",
+      "output_config": {
+        "options": [
+          {
+            "key": "resolved",
+            "label": "  Resolved issue  "
+          },
+          {
+            "key": "needs-follow_up",
+            "label": "Needs follow-up “soon”"
+          }
+        ]
+      },
+      "questions": {
+        "category": {
+          "type": "choice",
+          "instructions": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+          "criteria": {
+            "resolved": "Resolved issue",
+            "needs-follow_up": "Needs follow-up “soon”"
+          }
+        }
+      },
+      "levels": null
+    },
+    {
+      "prompt": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+      "output_type": "categorical",
+      "output_config": {
+        "options": [
+          {
+            "key": "resolved",
+            "label": "  Resolved issue  "
+          },
+          {
+            "key": "needs-follow_up",
+            "label": "Needs follow-up “soon”"
+          }
+        ],
+        "allows_na": true
+      },
+      "questions": {
+        "category": {
+          "type": "choice",
+          "instructions": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+          "criteria": {
+            "resolved": "Resolved issue",
+            "needs-follow_up": "Needs follow-up “soon”"
+          }
+        },
+        "applicable": {
+          "type": "noul",
+          "instructions": "Do these evaluation criteria apply to this input? Answer true when the criteria can be evaluated, even if they are not met. Answer false only when they are not relevant.\n\nÉvalue la réponse — sois strict.\nReturn N/A for greetings."
+        }
+      },
+      "levels": null
+    },
+    {
+      "prompt": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+      "output_type": "categorical",
+      "output_config": {
+        "options": [
+          {
+            "key": "resolved",
+            "label": "  Resolved issue  "
+          },
+          {
+            "key": "needs-follow_up",
+            "label": "Needs follow-up “soon”"
+          }
+        ],
+        "selection_mode": "multiple"
+      },
+      "questions": {
+        "category_0": {
+          "type": "noul",
+          "instructions": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+          "criteria": {
+            "true": "Matches category: Resolved issue",
+            "false": "Does not match category: Resolved issue"
+          }
+        },
+        "category_1": {
+          "type": "noul",
+          "instructions": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+          "criteria": {
+            "true": "Matches category: Needs follow-up “soon”",
+            "false": "Does not match category: Needs follow-up “soon”"
+          }
+        }
+      },
+      "levels": null
+    },
+    {
+      "prompt": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+      "output_type": "categorical",
+      "output_config": {
+        "options": [
+          {
+            "key": "resolved",
+            "label": "  Resolved issue  "
+          },
+          {
+            "key": "needs-follow_up",
+            "label": "Needs follow-up “soon”"
+          }
+        ],
+        "selection_mode": "multiple",
+        "allows_na": true
+      },
+      "questions": {
+        "category_0": {
+          "type": "noul",
+          "instructions": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+          "criteria": {
+            "true": "Matches category: Resolved issue",
+            "false": "Does not match category: Resolved issue"
+          }
+        },
+        "category_1": {
+          "type": "noul",
+          "instructions": "Évalue la réponse — sois strict.\nReturn N/A for greetings.",
+          "criteria": {
+            "true": "Matches category: Needs follow-up “soon”",
+            "false": "Does not match category: Needs follow-up “soon”"
+          }
+        },
+        "applicable": {
+          "type": "noul",
+          "instructions": "Do these evaluation criteria apply to this input? Answer true when the criteria can be evaluated, even if they are not met. Answer false only when they are not relevant.\n\nÉvalue la réponse — sois strict.\nReturn N/A for greetings."
+        }
+      },
+      "levels": null
+    }
+  ],
+  "scores": [
+    {
+      "min": 0,
+      "max": 10,
+      "index": 0,
+      "score": 0.0,
+      "levels": [
+        0.0,
+        1.1111111111111112,
+        2.2222222222222223,
+        3.3333333333333335,
+        4.444444444444445,
+        5.555555555555555,
+        6.666666666666667,
+        7.777777777777778,
+        8.88888888888889,
+        10.0
+      ]
+    },
+    {
+      "min": 0,
+      "max": 10,
+      "index": 9,
+      "score": 10.0,
+      "levels": [
+        0.0,
+        1.1111111111111112,
+        2.2222222222222223,
+        3.3333333333333335,
+        4.444444444444445,
+        5.555555555555555,
+        6.666666666666667,
+        7.777777777777778,
+        8.88888888888889,
+        10.0
+      ]
+    },
+    {
+      "min": 1,
+      "max": 10,
+      "index": 6,
+      "score": 7.0,
+      "levels": [
+        1.0,
+        2.0,
+        3.0,
+        4.0,
+        5.0,
+        6.0,
+        7.0,
+        8.0,
+        9.0,
+        10.0
+      ]
+    },
+    {
+      "min": 1,
+      "max": 100,
+      "index": 3,
+      "score": 34.0,
+      "levels": [
+        1.0,
+        12.0,
+        23.0,
+        34.0,
+        45.0,
+        56.0,
+        67.0,
+        78.0,
+        89.0,
+        100.0
+      ]
+    },
+    {
+      "min": 1,
+      "max": 100,
+      "index": 7,
+      "score": 78.0,
+      "levels": [
+        1.0,
+        12.0,
+        23.0,
+        34.0,
+        45.0,
+        56.0,
+        67.0,
+        78.0,
+        89.0,
+        100.0
+      ]
+    },
+    {
+      "min": 0,
+      "max": 1.9,
+      "index": 9,
+      "score": 1.9,
+      "levels": [
+        0.0,
+        0.2111111111111111,
+        0.4222222222222222,
+        0.6333333333333333,
+        0.8444444444444444,
+        1.0555555555555556,
+        1.2666666666666666,
+        1.4777777777777776,
+        1.6888888888888889,
+        1.9
+      ]
+    },
+    {
+      "min": 3.7,
+      "max": 10,
+      "index": 0,
+      "score": 3.7,
+      "levels": [
+        3.7,
+        4.4,
+        5.1000000000000005,
+        5.800000000000001,
+        6.5,
+        7.199999999999999,
+        7.8999999999999995,
+        8.600000000000001,
+        9.3,
+        10.0
+      ]
+    },
+    {
+      "min": 0,
+      "max": 10,
+      "index": 6.75,
+      "score": 7.5,
+      "levels": [
+        0.0,
+        1.1111111111111112,
+        2.2222222222222223,
+        3.3333333333333335,
+        4.444444444444445,
+        5.555555555555555,
+        6.666666666666667,
+        7.777777777777778,
+        8.88888888888889,
+        10.0
+      ]
+    },
+    {
+      "min": -2,
+      "max": 4,
+      "index": 2.25,
+      "score": -0.5,
+      "levels": [
+        -2.0,
+        -1.3333333333333333,
+        -0.6666666666666666,
+        0.0,
+        0.6666666666666666,
+        1.3333333333333333,
+        2.0,
+        2.6666666666666665,
+        3.3333333333333335,
+        4.0
+      ]
+    },
+    {
+      "min": 0.1,
+      "max": 0.2,
+      "index": 4.5,
+      "score": 0.15000000000000002,
+      "levels": [
+        0.1,
+        0.1111111111111111,
+        0.12222222222222223,
+        0.13333333333333336,
+        0.14444444444444446,
+        0.15555555555555556,
+        0.16666666666666669,
+        0.17777777777777778,
+        0.1888888888888889,
+        0.2
+      ]
+    },
+    {
+      "min": 1000000,
+      "max": 1000001,
+      "index": 4.5,
+      "score": 1000000.5,
+      "levels": [
+        1000000.0,
+        1000000.1111111111,
+        1000000.2222222222,
+        1000000.3333333334,
+        1000000.4444444445,
+        1000000.5555555555,
+        1000000.6666666666,
+        1000000.7777777778,
+        1000000.8888888889,
+        1000001.0
+      ]
+    },
+    {
+      "min": -1e+308,
+      "max": 1e+308,
+      "index": 4.5,
+      "score": 0.0,
+      "levels": [
+        -1e+308,
+        -7.777777777777777e+307,
+        -5.555555555555556e+307,
+        -3.333333333333334e+307,
+        -1.1111111111111116e+307,
+        1.1111111111111116e+307,
+        3.3333333333333327e+307,
+        5.555555555555556e+307,
+        7.777777777777777e+307,
+        1e+308
+      ]
+    },
+    {
+      "min": 0,
+      "max": 1,
+      "index": 0.5,
+      "score": 0.05555555555555555,
+      "levels": [
+        0.0,
+        0.1111111111111111,
+        0.2222222222222222,
+        0.3333333333333333,
+        0.4444444444444444,
+        0.5555555555555556,
+        0.6666666666666666,
+        0.7777777777777778,
+        0.8888888888888888,
+        1.0
+      ]
+    },
+    {
+      "min": -5e+307,
+      "max": 1.7e+308,
+      "index": 8.999,
+      "score": 1.6997555555555557e+308,
+      "levels": [
+        -5e+307,
+        -2.5555555555555555e+307,
+        -1.1111111111111146e+306,
+        2.333333333333332e+307,
+        4.777777777777777e+307,
+        7.222222222222222e+307,
+        9.666666666666664e+307,
+        1.2111111111111111e+308,
+        1.4555555555555554e+308,
+        1.7e+308
+      ]
+    }
+  ]
+}

@@ -1,0 +1,396 @@
+/**
+ * Symbol sets found, fetched, saved and failed as cymbal's saving layer does
+ * it, held to its tests (`symbol_store/saving.rs` at `6e7cc9f`), with the
+ * issue store and R2 in memory and a server in memory. And frames kept: a
+ * second batch reads what the first resolved.
+ */
+
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import type { FetchContext } from "./fetcher.ts";
+import { processExceptions } from "./process.ts";
+import { frameCache, type SymbolBucket, SymbolCaches, symbolResolver } from "./resolver.ts";
+import { memoryIssueStore } from "./store.ts";
+import { writeSourceAndMap } from "./symboldata.ts";
+
+const fixture = (name: string) =>
+	readFileSync(new URL(`./fixtures/sourcemaps/${name}`, import.meta.url).pathname, "utf8");
+
+const SOURCE = fixture("js-source-scopes/simple/minified.js");
+const MAP = fixture("js-source-scopes/simple/minified.js.map");
+const URL_ = "https://cdn.example.com/static/chunk.js";
+const NOW = Date.parse("2026-10-02T12:00:00Z");
+
+function bucket() {
+	const objects = new Map<string, Uint8Array>();
+	const symbols: SymbolBucket = {
+		get: async (key) => {
+			const found = objects.get(key);
+			return found ? { size: found.length, read: async () => found } : null;
+		},
+		put: async (key, data) => {
+			objects.set(key, data);
+		},
+		delete: async (key) => {
+			objects.delete(key);
+		},
+	};
+	return { objects, symbols };
+}
+
+function server(routes: Record<string, { status?: number; body?: string }>) {
+	const hits: string[] = [];
+	const fetch: FetchContext = {
+		fetch: async (request) => {
+			hits.push(`${request.method} ${request.url}`);
+			const route = routes[`${request.method} ${request.url}`];
+			return route
+				? new Response(route.body ?? "", { status: route.status ?? 200 })
+				: new Response("", { status: 404 });
+		},
+	};
+	return { hits, fetch };
+}
+
+const scriptAndMap = {
+	[`GET ${URL_}`]: { body: `${SOURCE}\n//# sourceMappingURL=chunk.js.map\n` },
+	[`GET ${URL_}.map`]: { body: MAP },
+};
+
+function setup(routes: Record<string, { status?: number; body?: string }> = scriptAndMap) {
+	const store = memoryIssueStore();
+	const r2 = bucket();
+	const web = server(routes);
+	const resolverOf = (caches = new SymbolCaches()) =>
+		symbolResolver({ store, bucket: r2.symbols, fetch: web.fetch, caches, now: () => NOW });
+	return { store, r2, web, resolverOf };
+}
+
+describe("the saving layer (`saving.rs`)", () => {
+	it("test_successful_lookup: fetched once, saved, then read from R2", async () => {
+		const { store, r2, web, resolverOf } = setup();
+		const first = await resolverOf().resolve({ url: URL_ }, 0, 10);
+		expect(first).toMatchObject({ line: 1, column: 9, scope: { kind: "named", name: "abcd" } });
+		expect(web.hits).toEqual([`GET ${URL_}`, `GET ${URL_}.map`]);
+		const [row] = store.symbols.sets();
+		expect(row).toMatchObject({ ref: URL_, failure_reason: null });
+		expect(row?.storage_key).toMatch(/^symbolsets\//u);
+		expect(r2.objects.get(row?.storage_key as string)).toEqual(
+			writeSourceAndMap({
+				minifiedSource: `${SOURCE}\n//# sourceMappingURL=chunk.js.map\n`,
+				sourcemap: MAP,
+			}),
+		);
+		// A new isolate: no fetch, the saved set read.
+		expect(await resolverOf().resolve({ url: URL_ }, 0, 10)).toMatchObject({ line: 1 });
+		expect(web.hits).toHaveLength(2);
+	});
+
+	it("test_symbol_set_404_handling: the failure is kept, and not fetched again for a day", async () => {
+		const { store, web, resolverOf } = setup({ [`GET ${URL_}`]: { status: 404 } });
+		const error = {
+			kind: "other",
+			message: `HTTP error 404 while fetching: HTTP status client error (404 Not Found) for url (${URL_})`,
+		};
+		expect(await resolverOf().resolve({ url: URL_ }, 0, 10)).toEqual(error);
+		expect(await resolverOf().resolve({ url: URL_ }, 0, 10)).toEqual(error);
+		expect(web.hits).toHaveLength(1);
+		const [row] = store.symbols.sets();
+		expect(row).toMatchObject({
+			ref: URL_,
+			storage_key: null,
+			failure_reason: JSON.stringify(error),
+		});
+		// A day on, tried again.
+		store.symbols.putSet({ ...(row as NonNullable<typeof row>), last_used: NOW - 25 * 3_600_000 });
+		await resolverOf().resolve({ url: URL_ }, 0, 10);
+		expect(web.hits).toHaveLength(2);
+	});
+
+	it("test_invalid_sourcemap_handling: a map that does not decode is a kept failure", async () => {
+		const { store, web, resolverOf } = setup({
+			[`GET ${URL_}`]: scriptAndMap[`GET ${URL_}`],
+			[`GET ${URL_}.map`]: { body: "" },
+		});
+		const first = await resolverOf().resolve({ url: URL_ }, 0, 10);
+		expect(first).toMatchObject({
+			kind: "other",
+			message: expect.stringMatching(/^Invalid source map: bad json/u),
+		});
+		expect(await resolverOf().resolve({ url: URL_ }, 0, 10)).toEqual(first);
+		expect(web.hits).toHaveLength(2);
+		expect(store.symbols.sets()[0]?.storage_key).toBeNull();
+	});
+
+	it("test_parse_failure_does_not_overwrite_existing_blob", async () => {
+		const { store, r2, resolverOf } = setup();
+		store.symbols.putSet({
+			id: "0192d0a8-0000-7000-8000-000000000001",
+			ref: URL_,
+			storage_key: "symbolsets/existing",
+			content_hash: "fake-hash",
+			failure_reason: null,
+			release_id: null,
+			created_at: NOW,
+			last_used: NOW,
+			upload_token: null,
+			upload_expires: null,
+			upload_length: null,
+			download_token: null,
+			download_expires: null,
+		});
+		r2.objects.set("symbolsets/existing", new TextEncoder().encode("not a sourcemap"));
+		expect(await resolverOf().resolve({ url: URL_ }, 0, 10)).toEqual({
+			kind: "other",
+			message: "JSDataError: Data too short, expected 26, got 15",
+		});
+		expect(store.symbols.sets()[0]).toMatchObject({
+			storage_key: "symbolsets/existing",
+			failure_reason: null,
+		});
+	});
+
+	it("test_uploaded_chunk_id_data_wins_over_cached_url_failure", async () => {
+		const { store, r2, resolverOf } = setup({});
+		store.symbols.putSet({
+			id: "0192d0a8-0000-7000-8000-000000000002",
+			ref: "chunk-1",
+			storage_key: "symbolsets/uploaded",
+			content_hash: "fake-hash",
+			failure_reason: null,
+			release_id: null,
+			created_at: NOW,
+			last_used: NOW,
+			upload_token: null,
+			upload_expires: null,
+			upload_length: null,
+			download_token: null,
+			download_expires: null,
+		});
+		r2.objects.set(
+			"symbolsets/uploaded",
+			writeSourceAndMap({ minifiedSource: SOURCE, sourcemap: MAP }),
+		);
+		const caches = new SymbolCaches();
+		caches.keepFailure(URL_, { kind: "no_sourcemap", url: URL_ }, NOW);
+		expect(
+			await resolverOf(caches).resolve({ chunkId: "chunk-1", url: URL_ }, 0, 10),
+		).toMatchObject({
+			scope: { kind: "named", name: "abcd" },
+		});
+	});
+
+	it("an upload whose bytes are gone: its row goes, and the frame says nothing was uploaded", async () => {
+		const { store, resolverOf } = setup({});
+		store.symbols.putSet({
+			id: "0192d0a8-0000-7000-8000-000000000003",
+			ref: "chunk-2",
+			storage_key: "symbolsets/missing",
+			content_hash: "hash",
+			failure_reason: null,
+			release_id: null,
+			created_at: NOW,
+			last_used: NOW,
+			upload_token: null,
+			upload_expires: null,
+			upload_length: null,
+			download_token: null,
+			download_expires: null,
+		});
+		expect(await resolverOf().resolve({ chunkId: "chunk-2" }, 0, 10)).toEqual({
+			kind: "other",
+			message: "No sourcemap uploaded for chunk id: chunk-2",
+		});
+		expect(store.symbols.sets()).toEqual([]);
+	});
+
+	it("a bare chunk id with nothing uploaded writes no failure; an unfinished upload is no upload", async () => {
+		const { store, resolverOf } = setup({});
+		store.symbols.putSet({
+			id: "0192d0a8-0000-7000-8000-000000000004",
+			ref: "pending",
+			storage_key: "symbolsets/pending",
+			content_hash: null,
+			failure_reason: null,
+			release_id: null,
+			created_at: NOW,
+			last_used: null,
+			upload_token: null,
+			upload_expires: null,
+			upload_length: null,
+			download_token: null,
+			download_expires: null,
+		});
+		for (const chunk of ["nothing", "pending"]) {
+			expect(await resolverOf().resolve({ chunkId: chunk }, 0, 10)).toEqual({
+				kind: "other",
+				message: `No sourcemap uploaded for chunk id: ${chunk}`,
+			});
+		}
+		expect(store.symbols.sets()).toHaveLength(1);
+	});
+
+	it("a script naming an uploaded chunk id is read from the upload: the rescue", async () => {
+		const { r2, store, web, resolverOf } = setup({
+			[`GET ${URL_}`]: {
+				body: `${SOURCE}\n//# sourceMappingURL=chunk.js.map\n//# chunkId=chunk-3\n`,
+			},
+		});
+		store.symbols.putSet({
+			id: "0192d0a8-0000-7000-8000-000000000005",
+			ref: "chunk-3",
+			storage_key: "symbolsets/chunk-3",
+			content_hash: "hash",
+			failure_reason: null,
+			release_id: null,
+			created_at: NOW,
+			last_used: NOW,
+			upload_token: null,
+			upload_expires: null,
+			upload_length: null,
+			download_token: null,
+			download_expires: null,
+		});
+		r2.objects.set(
+			"symbolsets/chunk-3",
+			writeSourceAndMap({ minifiedSource: SOURCE, sourcemap: MAP }),
+		);
+		expect(await resolverOf().resolve({ url: URL_ }, 0, 10)).toMatchObject({ line: 1, column: 9 });
+		expect(web.hits).toEqual([`GET ${URL_}`]);
+	});
+});
+
+describe("the failures' throttle (`test_repeat_failure_only_writes_once_the_throttle_window_passes`)", () => {
+	it("writes a repeated failure again only once 12 hours have passed", async () => {
+		const store = memoryIssueStore();
+		await store.saveSymbolSetFailure(URL_, '{"kind":"no_sourcemap"}', NOW);
+		const [first] = store.symbols.sets();
+		await store.saveSymbolSetFailure(URL_, '{"kind":"no_sourcemap"}', NOW + 1000);
+		expect(store.symbols.sets()).toEqual([first]);
+		await store.saveSymbolSetFailure(URL_, '{"kind":"no_sourcemap"}', NOW + 13 * 3_600_000);
+		expect(store.symbols.sets()[0]?.last_used).toBe(NOW + 13 * 3_600_000);
+		expect(store.symbols.sets()[0]?.id).toBe(first?.id);
+	});
+});
+
+describe("frames kept (`symbol/local.rs`)", () => {
+	const event = {
+		$exception_list: [
+			{
+				type: "Error",
+				value: "wat",
+				stacktrace: {
+					type: "raw",
+					frames: [
+						{
+							platform: "web:javascript",
+							filename: URL_,
+							function: "t",
+							lineno: 1,
+							colno: 11,
+							in_app: true,
+						},
+					],
+				},
+			},
+		],
+	};
+
+	it("a second batch reads the frames the first resolved, and their set", async () => {
+		const { store, web, resolverOf } = setup();
+		const run = async () => {
+			const caches = new SymbolCaches();
+			const resolver = resolverOf(caches);
+			const [one] = await processExceptions(
+				[{ uuid: "0192d0a8-0000-7000-8000-0000000000a1", timestamp: NOW, properties: event }],
+				{
+					rules: [],
+					resolver,
+					link: (items) => store.link(items, NOW),
+					now: NOW,
+					frames: frameCache(store, caches, () => NOW),
+					symbolSetIdOf: resolver.symbolSetIdOf,
+				},
+			);
+			return one;
+		};
+		const first = await run();
+		expect(first).toMatchObject({ kind: "processed" });
+		const frames = (
+			first as unknown as {
+				properties: { $exception_list: Array<{ stacktrace: { frames: unknown[] } }> };
+			}
+		).properties.$exception_list[0]?.stacktrace.frames;
+		expect(frames).toEqual([
+			expect.objectContaining({ resolved_name: "abcd", line: 1, column: 9, resolved: true }),
+		]);
+		const [kept] = [...store.symbols.frameRows.values()];
+		expect(kept).toMatchObject({
+			part: 0,
+			resolved: true,
+			symbol_set_id: store.symbols.sets()[0]?.id,
+			context: { line: { number: 2, line: "function abcd() {}" } },
+		});
+		expect(web.hits).toHaveLength(2);
+		// A new isolate: the frame is read, nothing fetched or loaded.
+		const second = await run();
+		const framesOf = (one: unknown) =>
+			(one as { properties: { $exception_list: Array<{ stacktrace: unknown }> } }).properties
+				.$exception_list[0]?.stacktrace;
+		expect(framesOf(second)).toEqual(framesOf(first));
+		expect((second as { issueId: string }).issueId).toBe((first as { issueId: string }).issueId);
+		expect(web.hits).toHaveLength(2);
+	});
+});
+
+describe("retention (PostHog's symbol set cleanup)", () => {
+	it("deletes sets unused for 30 days, or never used and 30 days old, keeping resolved frames unlinked", async () => {
+		const store = memoryIssueStore();
+		const day = 24 * 3_600_000;
+		const row = (
+			ref: string,
+			created_at: number,
+			last_used: number | null,
+			storage_key: string | null,
+		) => ({
+			id: `0192d0a8-0000-7000-8000-${ref.padStart(12, "0")}`,
+			ref,
+			storage_key,
+			content_hash: storage_key ? "h" : null,
+			failure_reason: storage_key ? null : '{"kind":"other","message":"x"}',
+			release_id: null,
+			created_at,
+			last_used,
+			upload_token: null,
+			upload_expires: null,
+			upload_length: null,
+			download_token: null,
+			download_expires: null,
+		});
+		store.symbols.putSet(row("1", NOW - 40 * day, NOW - 31 * day, "symbolsets/old"));
+		store.symbols.putSet(row("2", NOW - 40 * day, NOW - 29 * day, "symbolsets/used"));
+		store.symbols.putSet(row("3", NOW - 31 * day, null, null));
+		store.symbols.putSet(row("4", NOW - 29 * day, null, "symbolsets/new"));
+		const frame = (raw_id: string, resolved: boolean) => ({
+			id: `f-${raw_id}`,
+			raw_id,
+			part: 0,
+			contents: {} as never,
+			resolved,
+			context: null,
+			symbol_set_id: "0192d0a8-0000-7000-8000-000000000001",
+			created_at: NOW,
+		});
+		await store.saveFrames([frame("resolved", true), frame("unresolved", false)]);
+		expect(await store.sweepSymbolSets(NOW, 1000)).toEqual(["symbolsets/old"]);
+		expect(
+			store.symbols
+				.sets()
+				.map((one) => one.ref)
+				.sort(),
+		).toEqual(["2", "4"]);
+		expect(
+			[...store.symbols.frameRows.values()].map((one) => [one.raw_id, one.symbol_set_id]),
+		).toEqual([["resolved", null]]);
+	});
+});

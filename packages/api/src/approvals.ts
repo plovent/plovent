@@ -1,0 +1,749 @@
+/**
+ * Approvals (API.md §5.45; research/agent-writes-design-2026-10-08.md §8):
+ * an escalation path, not a gate. A change within an agent's limits never
+ * waits for anyone. What the agent policy refuses an agent becomes, where
+ * the project has approvals on, a change request a person approves instead:
+ * the agent is answered 202 with the request and the page a person approves
+ * it on, and nothing is changed until one does.
+ *
+ * The request keeps the call as the agent made it and the version of the
+ * object it would change. An approval makes the call again, through the
+ * same route, as the person approving: so it is recorded as theirs, linked
+ * to the request, and held to every check a person's own call is. It is
+ * made once, and only while the object is at the version the request was
+ * asked against: one changed since is refused, and the agent asks again.
+ *
+ * An agent never approves a request, its own or another's: a person does,
+ * on the approval page the auth Worker serves, or with their own token. A
+ * refusal of the policy's own switch (`agent_writes.enabled`,
+ * `AGENT_WRITES=off`) and of a change to the policy itself is never asked
+ * of anyone: those stand. Nor is one whose answer is waiting (the dwell
+ * between increases, increases an hour, makes a day): the guardrails the
+ * dwell gives time to read their checks would be skipped by an approval. A
+ * guardrail's own hold (`agent_guardrail_pending`, `agent_guardrail_breached`)
+ * is asked of a person like any other refusal.
+ */
+
+import {
+	type ActivityScope,
+	type ChangeRequest,
+	type FlagStore,
+	LINK_KINDS,
+	MAX_REQUEST_BODY,
+	type Principal,
+	REQUEST_STATUSES,
+	type RequestQuery,
+	type RequestStatus,
+	SERVER_LINKS,
+} from "@plovent/flags";
+import * as v from "valibot";
+import { agentWritesOf } from "./agentpolicy.ts";
+import {
+	INTENT_HEADER,
+	LINKS_HEADER,
+	noteOf,
+	type PolicyRefusal,
+	type Via,
+	type WritesAsked,
+} from "./agentwrites.ts";
+import { type Caller, isLimited } from "./auth.ts";
+import { ApiError, conflict, invalid, json, notConfigured, notFound } from "./errors.ts";
+import { problemOf } from "./issues.ts";
+import { ApprovalDecisionRequest } from "./schema.ts";
+
+/** Requests a project keeps waiting at most: past it, the policy's refusal stands. */
+export const MAX_PENDING_REQUESTS = 100;
+
+/** The policy's refusals no person is asked to lift: its own switches, and changes to it. */
+const STANDING = new Set(["agent_writes_off", "agent_no_limits"]);
+
+/**
+ * Refusals waiting answers, where no person is asked either: the dwell, which
+ * guardrails' checks lean on, the hourly rate and the daily creates. A
+ * guardrail's hold, though it says when to try again, is a person's to lift.
+ */
+const WAITED = new Set(["agent_dwell", "agent_rate", "agent_creates"]);
+
+/** What a refused call is asked of a person with: the call, and who made it how. */
+export interface Escalation {
+	/** The operation refused: its `operationId`. */
+	operation: string;
+	store: FlagStore;
+	/** A copy of the call as the agent sent it, its body unread. */
+	request: Request;
+	/** Its URL as its handler read it: the project's `?project=` taken off. */
+	url: URL;
+	/** The path's `{key}` or `{id}`. */
+	id: string;
+	caller: Caller;
+	via?: Via;
+	now: () => number;
+	/** `AGENT_WRITES=off`. */
+	killed: boolean;
+	/** The project it acts on. */
+	project: string;
+	/** Where a person approves a request, where the deployment has the auth Worker. */
+	page?: (id: number, project: string) => string;
+}
+
+/** The object a request is asked against: one that exists, at a version; or one it would make. */
+interface Bound {
+	scope: ActivityScope;
+	item_id: string | null;
+	item_key: string;
+	version: number | null;
+	/** What owns the flag it is asked against: `survey/<id>`, `early_access_feature/<id>`. */
+	owner?: string;
+}
+
+type Body = Record<string, unknown>;
+
+const flagByKey = async (e: Pick<Escalation, "store" | "id">): Promise<Bound | null> => {
+	const flag = await e.store.get(e.id);
+	return flag
+		? {
+				scope: "FeatureFlag",
+				item_id: String(flag.id),
+				item_key: flag.key,
+				version: flag.version ?? null,
+			}
+		: null;
+};
+
+async function experimentById(store: FlagStore, given: string): Promise<Bound | null> {
+	const id = Number(given);
+	if (!Number.isSafeInteger(id) || id <= 0) return null;
+	const read = await store.experiments({ op: "get", id });
+	return read
+		? {
+				scope: "Experiment",
+				item_id: String(id),
+				item_key: read.experiment.name,
+				version: read.experiment.version,
+			}
+		: null;
+}
+
+const experimentOf = (e: Pick<Escalation, "store" | "id">) => experimentById(e.store, e.id);
+
+/** A flag by its id, as an entry names it. */
+async function flagById(store: FlagStore, id: string): Promise<Bound | null> {
+	const flag = (await store.list()).flags.find((one) => String(one.id) === id);
+	return flag
+		? {
+				scope: "FeatureFlag",
+				item_id: String(flag.id),
+				item_key: flag.key,
+				version: flag.version ?? null,
+			}
+		: null;
+}
+
+/** A cohort by its id, as a path or an entry names it. */
+async function cohortById(store: FlagStore, given: string): Promise<Bound | null> {
+	const id = Number(given);
+	if (!Number.isSafeInteger(id) || id <= 0) return null;
+	const cohort = await store.getCohort(id);
+	return cohort
+		? {
+				scope: "Cohort",
+				item_id: String(cohort.id),
+				item_key: cohort.name !== "" ? cohort.name : `cohort ${cohort.id}`,
+				version: cohort.version,
+			}
+		: null;
+}
+
+const cohortOf = (e: Pick<Escalation, "store" | "id">) => cohortById(e.store, e.id);
+
+/**
+ * A survey's request is asked against the flag whose reach it widens, the
+ * survey's audience: its targeting flag, or its own where it has none.
+ */
+async function surveyFlagOf(e: Pick<Escalation, "store" | "id">): Promise<Bound | null> {
+	const survey = await e.store.getSurvey(e.id);
+	if (!survey) return null;
+	const id = survey.targeting_flag_id ?? survey.internal_targeting_flag_id;
+	const flag = id === null ? null : await flagById(e.store, String(id));
+	return flag ? { ...flag, owner: `survey/${survey.id}` } : null;
+}
+
+/** An early access feature's request is asked against its flag. */
+async function featureFlagOf(e: Pick<Escalation, "store" | "id">): Promise<Bound | null> {
+	const feature = await e.store.getFeature(e.id);
+	if (!feature?.feature_flag_id) return null;
+	const flag = await flagById(e.store, String(feature.feature_flag_id));
+	return flag ? { ...flag, owner: `early_access_feature/${feature.id}` } : null;
+}
+
+/** Something new a write through an owner would make, by the name it is given. */
+const toBeMade =
+	(scope: ActivityScope, what: string) =>
+	async (_e: Escalation, body: Body): Promise<Bound> => ({
+		scope,
+		item_id: null,
+		item_key: typeof body.name === "string" ? body.name : what,
+		version: null,
+	});
+
+/**
+ * The operations whose refusals can be asked of a person, each with how it
+ * finds the object it changes. One not listed is refused as before.
+ */
+const BINDINGS: Record<string, (e: Escalation, body: Body) => Promise<Bound | null>> = {
+	createFlag: async (_e, body) =>
+		typeof body.key === "string"
+			? { scope: "FeatureFlag", item_id: null, item_key: body.key, version: null }
+			: null,
+	updateFlag: flagByKey,
+	deleteFlag: flagByKey,
+	setFlagRollout: flagByKey,
+	enableFlag: flagByKey,
+	disableFlag: flagByKey,
+	createExperiment: async (_e, body) => ({
+		scope: "Experiment",
+		item_id: null,
+		item_key: typeof body.name === "string" ? body.name : "a new experiment",
+		version: null,
+	}),
+	duplicateExperiment: async (e) => {
+		const copied = await experimentOf(e);
+		return copied
+			? {
+					scope: "Experiment",
+					item_id: null,
+					item_key: `a copy of ${copied.item_key}`,
+					version: null,
+				}
+			: null;
+	},
+	updateExperiment: experimentOf,
+	launchExperiment: experimentOf,
+	pauseExperiment: experimentOf,
+	resumeExperiment: experimentOf,
+	endExperiment: experimentOf,
+	shipExperimentVariant: experimentOf,
+	resetExperiment: experimentOf,
+	archiveExperiment: experimentOf,
+	unarchiveExperiment: experimentOf,
+	setExperimentRollout: experimentOf,
+	revertActivity: async (e) => {
+		const id = Number(e.id);
+		const entry =
+			Number.isSafeInteger(id) && id > 0 ? await e.store.activity({ op: "get", id }) : null;
+		if (!entry) return null;
+		return entry.scope === "FeatureFlag"
+			? flagById(e.store, entry.item_id)
+			: entry.scope === "Cohort"
+				? cohortById(e.store, entry.item_id)
+				: experimentById(e.store, entry.item_id);
+	},
+	// What owns flags, or what flags read (`ownerpolicy.ts`): web experiments are experiments.
+	createWebExperiment: toBeMade("Experiment", "a new web experiment"),
+	updateWebExperiment: experimentOf,
+	deleteWebExperiment: experimentOf,
+	launchWebExperiment: experimentOf,
+	endWebExperiment: experimentOf,
+	createSurvey: toBeMade("FeatureFlag", "a new survey"),
+	updateSurvey: surveyFlagOf,
+	launchSurvey: surveyFlagOf,
+	createFeature: toBeMade("FeatureFlag", "a new early access feature"),
+	updateFeature: featureFlagOf,
+	updateCohort: cohortOf,
+	addCohortPersons: cohortOf,
+	removeCohortPersons: cohortOf,
+};
+
+/**
+ * The operations whose body takes the version its writer read: an approval
+ * sends the version its request was asked against, so a change made since
+ * is refused by the write itself, not only by the check before it.
+ */
+const TAKES_VERSION = new Set([
+	"updateFlag",
+	"setFlagRollout",
+	"enableFlag",
+	"disableFlag",
+	"setExperimentRollout",
+	"launchExperiment",
+	"pauseExperiment",
+	"resumeExperiment",
+	"endExperiment",
+	"shipExperimentVariant",
+]);
+
+/** The operations that answer a dry run: what a request's preview shows. */
+const DRY_RUNS = new Set([
+	"setFlagRollout",
+	"enableFlag",
+	"disableFlag",
+	"setExperimentRollout",
+	"revertActivity",
+	"shipExperimentVariant",
+]);
+
+const iso = (at: number | null) => (at === null ? null : new Date(at).toISOString());
+
+/** The scopes approving or denying a request can need: the write scopes of what requests change. */
+export type RequestScope =
+	| "feature_flag:write"
+	| "experiment:write"
+	| "cohort:write"
+	| "survey:write"
+	| "early_access_feature:write";
+
+/** What each operation a request makes again needs, where it is not its object's scope's. */
+const OPERATION_SCOPES: Readonly<Record<string, RequestScope>> = {
+	createSurvey: "survey:write",
+	updateSurvey: "survey:write",
+	launchSurvey: "survey:write",
+	createFeature: "early_access_feature:write",
+	updateFeature: "early_access_feature:write",
+};
+
+/** The write scope a request's decision needs: its call's. */
+function scopeNeeded(request: Pick<ChangeRequest, "operation" | "scope">): RequestScope {
+	return (
+		OPERATION_SCOPES[request.operation] ??
+		(request.scope === "FeatureFlag"
+			? "feature_flag:write"
+			: request.scope === "Cohort"
+				? "cohort:write"
+				: "experiment:write")
+	);
+}
+
+/** A request as the API shows one: its times as ISO 8601, its body as JSON, and where to approve it. */
+export function requestJson(
+	request: ChangeRequest,
+	page?: (id: number, project: string) => string,
+	project?: string,
+) {
+	let body: unknown = request.body;
+	try {
+		body = request.body === null ? null : JSON.parse(request.body);
+	} catch {
+		// Kept as sent.
+	}
+	return {
+		...request,
+		at: iso(request.at),
+		expires_at: iso(request.expires_at),
+		decided_at: iso(request.decided_at),
+		body,
+		approve_url:
+			request.status === "pending" && page && project !== undefined
+				? page(request.id, project)
+				: null,
+	};
+}
+
+/**
+ * A refusal of the agent policy, asked of a person instead where it may be:
+ * the 202 answer with the request, or null where the refusal stands. A dry
+ * run asks nothing of anyone.
+ */
+export async function escalate(e: Escalation, refusal: PolicyRefusal): Promise<Response | null> {
+	if (!isLimited(e.caller) || STANDING.has(refusal.refused.code) || e.killed) return null;
+	if (WAITED.has(refusal.refused.code)) return null;
+	const requests = e.store.requests?.bind(e.store);
+	const bind = BINDINGS[e.operation];
+	if (!requests || !bind) return null;
+	const settings = agentWritesOf((await e.store.projectSettings()).agent_writes);
+	if (!settings.enabled || !settings.approvals) return null;
+	const text = await e.request.text().catch(() => "");
+	if (text.length > MAX_REQUEST_BODY) return null;
+	let body: Body = {};
+	if (text.trim() !== "") {
+		try {
+			const parsed = JSON.parse(text) as unknown;
+			if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+			body = parsed as Body;
+		} catch {
+			return null;
+		}
+	}
+	if (body.dry_run === true || e.url.searchParams.get("dry_run") === "true") return null;
+	const bound = await bind(e, body);
+	if (!bound) return null;
+	const note = noteOf({
+		caller: e.caller,
+		request: e.request,
+		...(e.via ? { via: e.via } : {}),
+	} as WritesAsked);
+	const links = { ...note.links, ...(bound.owner ? { owner: bound.owner } : {}) };
+	if (body.links && typeof body.links === "object") {
+		for (const [kind, value] of Object.entries(body.links as Body)) {
+			if (
+				typeof value === "string" &&
+				LINK_KINDS.includes(kind as never) &&
+				!SERVER_LINKS.has(kind)
+			)
+				(links as Record<string, string>)[kind] = value;
+		}
+	}
+	const reason =
+		typeof body.reason === "string" && body.reason.trim() !== "" ? body.reason : note.reason;
+	const now = e.now();
+	const made = await requests({
+		op: "make",
+		draft: {
+			scope: bound.scope,
+			item_id: bound.item_id,
+			item_key: bound.item_key,
+			version: bound.version,
+			operation: e.operation,
+			method: e.request.method,
+			path: `${e.url.pathname}${e.url.search}`,
+			body: text.trim() === "" ? null : text,
+			refused: { code: refusal.refused.code, detail: refusal.refused.detail },
+			note: { ...note, ...(reason ? { reason } : {}), links },
+			ttl_ms: settings.approval_ttl_minutes * 60_000,
+		},
+		now,
+		max_pending: MAX_PENDING_REQUESTS,
+	});
+	if ("refused" in made) {
+		// Too many waiting already: the policy's refusal stands, and says so.
+		throw new ApiError(
+			refusal.status,
+			{ ...refusal.body, detail: `${refusal.body.detail} And ${made.refused.detail}.` },
+			refusal.headers,
+		);
+	}
+	const shown = requestJson(made.request, e.page, e.project);
+	const where = shown.approve_url
+		? `Show your user this page, where they approve or deny it: ${shown.approve_url}`
+		: `A person approves it with \`POST /v0/approvals/${made.request.id}/approve\`, or denies it with \`…/deny\`.`;
+	return json(
+		{
+			approval_required: true,
+			detail: `Not changed: ${refusal.refused.detail} This project asks a person instead: change request ${made.request.id} waits for one until ${shown.expires_at}. ${where} Nothing changes unless a person approves it, and \`change_request\` (\`GET /v0/approvals/${made.request.id}\`) says what came of it.`,
+			request: shown,
+		},
+		202,
+	);
+}
+
+/** What the routes are given. */
+export interface ApprovalsAsked {
+	store: FlagStore;
+	request: Request;
+	url: URL;
+	id: string;
+	caller: Caller;
+	now: () => number;
+	project: string;
+	page?: (id: number, project: string) => string;
+	/**
+	 * The request's call made again, through its own route, as the caller:
+	 * held to the version it was asked against, or only to see what it would
+	 * do (`dry_run`). What the route answered, whatever it was.
+	 */
+	replay(request: ChangeRequest, dryRun: boolean): Promise<Response>;
+}
+
+function storeOf(a: Pick<ApprovalsAsked, "store">) {
+	const requests = a.store.requests?.bind(a.store);
+	if (!requests) {
+		throw notConfigured(
+			"change requests are kept in the project's flags object, which this deployment has not bound",
+		);
+	}
+	return requests;
+}
+
+/** A request's id from its path. */
+function idOf(given: string): number {
+	const id = Number(given);
+	if (!Number.isSafeInteger(id) || id <= 0) throw notFound(`there is no change request ${given}`);
+	return id;
+}
+
+/** The request a path names. */
+async function requestAt(a: ApprovalsAsked): Promise<ChangeRequest> {
+	const found = await storeOf(a)({ op: "get", id: idOf(a.id), now: a.now() });
+	if (!found) throw notFound(`there is no change request ${a.id}`);
+	return found;
+}
+
+/**
+ * The scope approving or denying a request needs: the write scope of what
+ * it changes, the call's own; a survey's or a feature's, theirs.
+ */
+export async function requestScope(a: ApprovalsAsked): Promise<RequestScope> {
+	return scopeNeeded(await requestAt(a));
+}
+
+/** A refusal of a call on a request, as the API answers it. */
+function refusedError(refused: { status: 404 | 409 | 429; code: string; detail: string }) {
+	if (refused.status === 404) return notFound(refused.detail);
+	const error = conflict(refused.detail);
+	error.body.code = refused.code;
+	return error;
+}
+
+/** A limited credential never decides a request: full access does (§5.45). */
+function refuseAgents(caller: Caller): void {
+	if (!isLimited(caller)) return;
+	throw new ApiError(403, {
+		type: "permission_denied",
+		code: "agent_cannot_approve",
+		detail: `A limited credential never approves or denies a change request, its own or another's: this one is on the \`${caller.template ?? "custom"}\` template. One with full access does, on the approval page or with its own token.`,
+		extra: { template: caller.template ?? "custom", limited: true },
+	});
+}
+
+/** `GET /v0/approvals`: the project's change requests, newest first. */
+export async function listRequests(a: ApprovalsAsked): Promise<Response> {
+	const p = a.url.searchParams;
+	const status = p.get("status");
+	if (status !== null && !(REQUEST_STATUSES as readonly string[]).includes(status)) {
+		throw invalid(
+			"invalid_choice",
+			`\`status\` is one of ${REQUEST_STATUSES.join(", ")}`,
+			"status",
+		);
+	}
+	const scope = p.get("scope");
+	if (scope !== null && scope !== "FeatureFlag" && scope !== "Experiment" && scope !== "Cohort") {
+		throw invalid("invalid_choice", "`scope` is FeatureFlag, Experiment or Cohort", "scope");
+	}
+	const whole = (name: string, low: number, high: number) => {
+		const given = p.get(name);
+		if (given === null) return undefined;
+		const n = Number(given);
+		if (!Number.isSafeInteger(n) || n < low || n > high)
+			throw invalid("invalid_value", `\`${name}\` is a whole number from ${low} to ${high}`, name);
+		return n;
+	};
+	const principal = p.get("principal");
+	const cursor = whole("cursor", 1, Number.MAX_SAFE_INTEGER);
+	const query: RequestQuery = {
+		limit: whole("limit", 1, 500) ?? 100,
+		...(status ? { status: status as RequestStatus } : {}),
+		...(scope ? { scope: scope as ActivityScope } : {}),
+		...(p.get("item_id") ? { item_id: p.get("item_id") as string } : {}),
+		// `me`: the caller's own requests.
+		...(principal ? { principal: principal === "me" ? a.caller.id : principal } : {}),
+		...(cursor === undefined ? {} : { before_id: cursor }),
+	};
+	const { requests, next } = await storeOf(a)({ op: "list", query, now: a.now() });
+	return json({
+		requests: requests.map((request) => requestJson(request, a.page, a.project)),
+		next,
+	});
+}
+
+/**
+ * `GET /v0/approvals/{id}`: one request; with `preview=true`, for a person,
+ * what approving it would do now: its call's dry run, made as the caller.
+ */
+export async function oneRequest(a: ApprovalsAsked): Promise<Response> {
+	const request = await requestAt(a);
+	const shown = requestJson(request, a.page, a.project);
+	if (a.url.searchParams.get("preview") !== "true") return json(shown);
+	let preview: Record<string, unknown>;
+	if (isLimited(a.caller)) {
+		preview = { available: false, detail: "a preview is shown to a person deciding the request" };
+	} else if (request.status !== "pending") {
+		preview = { available: false, detail: `the request is ${request.status}` };
+	} else if (!DRY_RUNS.has(request.operation)) {
+		preview = {
+			available: false,
+			detail: "this call answers no dry run: its body says what it would do",
+		};
+	} else {
+		const answered = await a.replay(request, true);
+		const body = await answered.json().catch(() => null);
+		preview = answered.ok
+			? { available: true, answer: body }
+			: {
+					available: false,
+					detail:
+						(body as { detail?: unknown } | null)?.detail ??
+						`its route answered ${answered.status}`,
+				};
+	}
+	return json({ ...shown, preview });
+}
+
+async function decisionOf(a: ApprovalsAsked): Promise<string | null> {
+	const text = await a.request.text();
+	if (text.length > 64 * 1024) {
+		throw new ApiError(413, {
+			type: "invalid_request",
+			code: "too_large",
+			detail: "the body is over 65536 bytes",
+		});
+	}
+	let body: unknown = {};
+	if (text.trim() !== "") {
+		try {
+			body = JSON.parse(text);
+		} catch {
+			throw invalid("invalid_json", "the body is not JSON");
+		}
+	}
+	const parsed = v.safeParse(ApprovalDecisionRequest, body);
+	if (!parsed.success) throw problemOf(parsed.issues, "a decision");
+	return parsed.output.note ?? null;
+}
+
+/** The object a request was asked against, as it is now: why it may not be applied, or null where it may. */
+async function drift(store: FlagStore, request: ChangeRequest): Promise<string | null> {
+	if (request.item_id === null) return null;
+	const now =
+		request.scope === "FeatureFlag"
+			? await flagById(store, request.item_id)
+			: request.scope === "Cohort"
+				? await cohortById(store, request.item_id)
+				: await experimentById(store, request.item_id);
+	if (!now) return `${request.item_key} is gone`;
+	if (request.version !== null && now.version !== request.version) {
+		return `${request.item_key} changed since the request was made: it was at version ${request.version}, and is at ${now.version}. The agent can ask again`;
+	}
+	return null;
+}
+
+/**
+ * `POST /v0/approvals/{id}/approve`: the request's call made again as the
+ * caller, a person, once, while its object is as it was asked against.
+ */
+export async function approveRequest(a: ApprovalsAsked): Promise<Response> {
+	refuseAgents(a.caller);
+	const note = await decisionOf(a);
+	const requests = storeOf(a);
+	const by: Principal = {
+		id: a.caller.id,
+		label: a.caller.label,
+		template: a.caller.template ?? "custom",
+	};
+	const claimed = await requests({ op: "claim", id: idOf(a.id), by, note, now: a.now() });
+	if ("refused" in claimed) throw refusedError(claimed.refused);
+	const request = claimed.request;
+	const changed = await drift(a.store, request);
+	if (changed) {
+		const settled = await requests({
+			op: "settle",
+			id: request.id,
+			outcome: { status: "failed", why: changed },
+			now: a.now(),
+		});
+		const error = conflict(`Not made: ${changed}.`);
+		error.body.code = "request_stale";
+		error.body.extra = { request: settled ? requestJson(settled) : null };
+		throw error;
+	}
+	let answered: Response;
+	try {
+		answered = await a.replay(request, false);
+	} catch (error) {
+		const why = error instanceof Error ? error.message : "it could not be made";
+		await requests({
+			op: "settle",
+			id: request.id,
+			outcome: { status: "failed", why },
+			now: a.now(),
+		});
+		throw error;
+	}
+	const text = await answered.text();
+	let body: unknown = text;
+	try {
+		body = text ? JSON.parse(text) : null;
+	} catch {
+		// Kept as it came.
+	}
+	const result = { status: answered.status, body };
+	if (!answered.ok) {
+		const detail = (body as { detail?: unknown } | null)?.detail;
+		const why = typeof detail === "string" ? detail : `its route answered ${answered.status}`;
+		const settled = await requests({
+			op: "settle",
+			id: request.id,
+			outcome: { status: "failed", why, result },
+			now: a.now(),
+		});
+		const error = conflict(`Approved, and not made: ${why}`);
+		error.body.code = "request_failed";
+		error.body.extra = { request: settled ? requestJson(settled) : null, answer: body };
+		throw error;
+	}
+	const entry = (body as { activity_id?: unknown } | null)?.activity_id;
+	const settled = await requests({
+		op: "settle",
+		id: request.id,
+		outcome: {
+			status: "applied",
+			entry: typeof entry === "number" ? entry : null,
+			result,
+		},
+		now: a.now(),
+	});
+	return json({
+		applied: true,
+		request: settled ? requestJson(settled) : null,
+		answer: body,
+	});
+}
+
+/** `POST /v0/approvals/{id}/deny`: the request turned down, and recorded so. */
+export async function denyRequest(a: ApprovalsAsked): Promise<Response> {
+	refuseAgents(a.caller);
+	const note = await decisionOf(a);
+	const denied = await storeOf(a)({
+		op: "deny",
+		id: idOf(a.id),
+		by: { id: a.caller.id, label: a.caller.label, template: a.caller.template ?? "custom" },
+		note,
+		now: a.now(),
+	});
+	if ("refused" in denied) throw refusedError(denied.refused);
+	return json({ applied: false, request: requestJson(denied.request) });
+}
+
+/**
+ * The call a request makes again, as its route reads one: its path, its
+ * method, and its body with the version it was asked against where the
+ * route takes one; and the agent's reason and links in their headers, so
+ * the change is recorded with them.
+ */
+export function replayed(
+	request: ChangeRequest,
+	dryRun: boolean,
+): { path: string; method: string; headers: Record<string, string>; body: string | null } {
+	let body: Body | null = null;
+	if (request.body !== null) {
+		try {
+			const parsed = JSON.parse(request.body) as unknown;
+			if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed))
+				body = parsed as Body;
+		} catch {
+			// A body that does not read is sent as it was: its route refuses it.
+		}
+	}
+	const versioned = TAKES_VERSION.has(request.operation) && request.version !== null;
+	if (versioned || dryRun) {
+		body = {
+			...body,
+			...(versioned ? { expected_version: request.version } : {}),
+			...(dryRun ? { dry_run: true } : {}),
+		};
+	}
+	const links = Object.fromEntries(
+		Object.entries(request.links).filter(([kind]) => !SERVER_LINKS.has(kind)),
+	);
+	return {
+		path: request.path,
+		method: request.method,
+		headers: {
+			"content-type": "application/json",
+			...(request.reason ? { [INTENT_HEADER]: encodeURIComponent(request.reason) } : {}),
+			...(Object.keys(links).length
+				? { [LINKS_HEADER]: encodeURIComponent(JSON.stringify(links)) }
+				: {}),
+		},
+		body: body === null ? (request.body ?? null) : JSON.stringify(body),
+	};
+}

@@ -1,0 +1,179 @@
+{
+  "fields": [
+    {
+      "name": "event_id",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "project_id",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "event",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "timestamp",
+      "type": "timestamp",
+      "required": true
+    },
+    {
+      "name": "ingested_at",
+      "type": "timestamp",
+      "required": true
+    },
+    {
+      "name": "distinct_id",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "person_id",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "person_key",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "session_id",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "window_id",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "properties",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "person_properties",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "person_created_at",
+      "type": "timestamp",
+      "required": false
+    },
+    {
+      "name": "person_mode",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "groups",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "elements_chain",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "lib",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "lib_version",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "url",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "host",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "pathname",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "referrer",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "country",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "region",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "city",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "browser",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "os",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "device_type",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "referring_domain",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "utm_source",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "utm_medium",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "utm_campaign",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "utm_term",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "utm_content",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "decision_id",
+      "type": "string",
+      "required": false
+    }
+  ]
+}

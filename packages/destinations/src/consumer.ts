@@ -1,0 +1,469 @@
+/**
+ * Running what ingest queued (`dispatch.ts`), as PostHog's CDP worker runs
+ * a function's invocations: each project's batch first admitted, as
+ * PostHog's invocation pipeline admits invocations (the watcher's state, a
+ * disabled function's dropped; the masking counts, a masked one dropped),
+ * then held to the function's delivery limits where it has them (plovent's
+ * own), then run, each with its inputs built from the function as it is
+ * now, its secrets opened only here, its fetch retried as PostHog retries;
+ * and what the runs logged, counted and cost reported to the project's
+ * object.
+ *
+ * A project whose batch fails as a whole is retried by the queue; one
+ * invocation's failure is that invocation's, logged and counted.
+ */
+
+import type { InvocationMessage, OutcomeMessage } from "./dispatch.ts";
+import { type ExecutorDeps, runInvocation } from "./executor.ts";
+import type { Fetcher } from "./fetch.ts";
+import { filterFunction } from "./filtering.ts";
+import { filterGlobals } from "./globals.ts";
+import type { StoredHogFunction } from "./hogfunction.ts";
+import { sanitizeLogMessage } from "./logs.ts";
+import { allowedExecutions, maskHash, maskTtl } from "./masking.ts";
+import type { DeliveryRefusal, DestinationsObject, LogRow, MetricRow, Report } from "./object.ts";
+import type { SecretBox } from "@plovent/secrets";
+import type {
+	CapturedEvent,
+	DeliveryLimits,
+	Inputs,
+	Invocation,
+	InvocationGlobals,
+	InvocationResult,
+	LogEntry,
+	RunnableFunction,
+} from "./types.ts";
+import { WatcherState } from "./watcher.ts";
+
+/** A queue's message, as a consumer is handed it. */
+export interface QueuedMessage {
+	readonly body: unknown;
+	ack(): void;
+	retry(): void;
+}
+
+export interface ConsumerDeps {
+	/** The project's functions that run, from the definitions copy. */
+	functions(project: string): Promise<readonly StoredHogFunction[]>;
+	/** What opens functions' secret inputs; null where the deployment has no key. */
+	box: SecretBox | null;
+	destinations(project: string): DestinationsObject;
+	fetch: Fetcher;
+	/** Invocations too big to queue, put in R2 by ingest. */
+	spilled?: { get(key: string): Promise<string | null>; delete(key: string): Promise<void> };
+	/** Events functions captured with `postHogCapture`, to ingest into the project. */
+	capture?: (project: string, events: CapturedEvent[]) => Promise<void>;
+	/** Runs in flight at once: a Worker opens six connections at a time. */
+	concurrency?: number;
+	now?: () => number;
+	wait?: ExecutorDeps["wait"];
+	random?: () => number;
+	uuid?: () => string;
+}
+
+/** A function as the runtime reads it: its secret inputs opened. */
+export async function runnableOf(
+	fn: StoredHogFunction,
+	project: string,
+	box: SecretBox | null,
+): Promise<RunnableFunction> {
+	let secrets: Inputs = {};
+	if (fn.encrypted_inputs) {
+		if (!box)
+			throw new Error(
+				"The function's secret inputs cannot be read: the ENCRYPTION_KEY secret is not set.",
+			);
+		secrets = await box.open<Inputs>(fn.encrypted_inputs, fn.id);
+	}
+	return {
+		id: fn.id,
+		project_id: project,
+		name: fn.name,
+		type: fn.type,
+		template_id: fn.template_id,
+		bytecode: fn.bytecode ?? [],
+		inputs_schema: fn.inputs_schema,
+		inputs: fn.inputs,
+		encrypted_inputs: secrets,
+		filters: fn.filters,
+		mappings: fn.mappings,
+		masking: fn.masking,
+	};
+}
+
+interface Prepared {
+	message: InvocationMessage;
+	fn: StoredHogFunction;
+	globals: InvocationGlobals;
+	mask?: { key: string; threshold: number | null };
+}
+
+/** Runs `work` over `items`, `limit` at a time. */
+async function pool<T>(
+	items: readonly T[],
+	limit: number,
+	work: (item: T) => Promise<void>,
+): Promise<void> {
+	let next = 0;
+	await Promise.all(
+		Array.from({ length: Math.min(limit, items.length) }, async () => {
+			for (let index = next++; index < items.length; index = next++) await work(items[index] as T);
+		}),
+	);
+}
+
+function logRows(fnId: string, instanceId: string, logs: readonly LogEntry[]): LogRow[] {
+	return logs.map((log) => ({
+		functionId: fnId,
+		instanceId,
+		timestamp: log.timestamp,
+		level: log.level,
+		message: log.message,
+	}));
+}
+
+/** A function's delivery limits, where it has any. */
+const limitsOf = (fn: StoredHogFunction): DeliveryLimits | null =>
+	fn.delivery_limits &&
+	(fn.delivery_limits.per_day !== null || fn.delivery_limits.per_subject !== null)
+		? fn.delivery_limits
+		: null;
+
+/** What a function's log says of a delivery its limits held back, as PostHog's workflows say theirs. */
+function heldBack(item: Prepared, refusal: DeliveryRefusal): string {
+	const limits = limitsOf(item.fn) as DeliveryLimits;
+	const limit =
+		refusal === "per_day"
+			? `${limits.per_day} a day`
+			: `${limits.per_subject?.count} per subject every ${limits.per_subject?.period_hours} hours`;
+	return `Invocation dropped by the function's delivery limit (${limit}) for [Subject:${item.globals.event.distinct_id}] on [Event:${item.globals.event.uuid}]`;
+}
+
+/** One project's messages: admitted, run, reported, then acknowledged. */
+async function consumeProject(
+	project: string,
+	messages: readonly QueuedMessage[],
+	deps: ConsumerDeps,
+): Promise<void> {
+	const now = deps.now ?? Date.now;
+	const report: Report = { results: [], logs: [], metrics: [] };
+	const count = (functionId: string, kind: MetricRow["kind"], name: string, n = 1) =>
+		report.metrics.push({ functionId, kind, name, count: n, timestamp: now() });
+
+	const invocations: InvocationMessage[] = [];
+	for (const { body } of messages) {
+		const message = body as InvocationMessage | OutcomeMessage;
+		if (message.kind === "outcome") {
+			report.logs.push(...message.logs);
+			report.metrics.push(...message.metrics);
+		} else {
+			invocations.push(message);
+		}
+	}
+
+	const functions = new Map((await deps.functions(project)).map((fn) => [fn.id, fn]));
+	const prepared: Prepared[] = [];
+	const masks = new Map<
+		string,
+		{ functionId: string; hash: string; ttl: number; increment: number; threshold: number | null }
+	>();
+	for (const message of invocations) {
+		// Deleted or turned off since it was matched: nothing to run.
+		const fn = functions.get(message.function_id);
+		if (!fn) continue;
+		let globals = message.globals;
+		if (!globals && message.spilled) {
+			const kept = await deps.spilled?.get(message.spilled);
+			if (kept) globals = JSON.parse(kept) as InvocationGlobals;
+		}
+		if (!globals) {
+			count(fn.id, "failure", "failed");
+			report.logs.push({
+				functionId: fn.id,
+				instanceId: message.id,
+				timestamp: now(),
+				level: "error",
+				message: "The event this invocation was for could not be read back, so it was not sent.",
+			});
+			continue;
+		}
+		const item: Prepared = { message, fn, globals };
+		if (fn.masking) {
+			const hash = maskHash(fn.masking, globals as unknown as Record<string, unknown>);
+			if (hash !== null) {
+				const key = `${fn.id}:${hash}`;
+				const mask = masks.get(key) ?? {
+					functionId: fn.id,
+					hash,
+					ttl: maskTtl(fn.masking),
+					increment: 0,
+					threshold: fn.masking.threshold,
+				};
+				mask.increment++;
+				masks.set(key, mask);
+				item.mask = { key, threshold: fn.masking.threshold };
+			}
+		}
+		prepared.push(item);
+	}
+
+	const object = deps.destinations(project);
+	const asked = [...masks.entries()];
+	const admitted =
+		prepared.length > 0
+			? await object.admit({
+					states: [...new Set(prepared.map((item) => item.fn.id))],
+					masks: asked.map(([, mask]) => ({
+						functionId: mask.functionId,
+						hash: mask.hash,
+						ttl: mask.ttl,
+						increment: mask.increment,
+					})),
+				})
+			: { states: {}, counts: [] };
+	const allowance = new Map(
+		asked.map(([key, mask], index) => [
+			key,
+			allowedExecutions(admitted.counts[index] ?? 0, mask.increment, mask.threshold),
+		]),
+	);
+
+	const admittedRuns: Prepared[] = [];
+	for (const item of prepared) {
+		const state = admitted.states[item.fn.id]?.state ?? WatcherState.healthy;
+		if (state === WatcherState.disabled) {
+			count(item.fn.id, "failure", "disabled_permanently");
+			continue;
+		}
+		if (item.mask) {
+			const left = allowance.get(item.mask.key) ?? 0;
+			if (left <= 0) {
+				count(item.fn.id, "other", "masked");
+				continue;
+			}
+			allowance.set(item.mask.key, left - 1);
+		}
+		admittedRuns.push(item);
+	}
+
+	// Delivery limits, where a function has them: reserved in its object, which no two
+	// consumers share at once, each invocation once however often the queue retries it.
+	const limited = admittedRuns.filter((item) => limitsOf(item.fn) !== null);
+	const refused = new Set<Prepared>();
+	if (limited.length > 0) {
+		const { refusals } = await object.reserve(
+			limited.map((item) => ({
+				functionId: item.fn.id,
+				invocationId: item.message.id,
+				subject: item.globals.event.distinct_id,
+				limits: limitsOf(item.fn) as DeliveryLimits,
+			})),
+		);
+		for (const [index, item] of limited.entries()) {
+			const refusal = refusals[index] ?? null;
+			if (refusal === null) continue;
+			refused.add(item);
+			count(item.fn.id, "failure", "rate_limited");
+			report.logs.push({
+				functionId: item.fn.id,
+				instanceId: item.message.id,
+				timestamp: now(),
+				level: "warn",
+				message: heldBack(item, refusal),
+			});
+		}
+	}
+	const runs = admittedRuns.filter((item) => !refused.has(item));
+	for (const item of runs) count(item.fn.id, "other", "triggered");
+
+	const captured: CapturedEvent[] = [];
+	const executor: ExecutorDeps = {
+		fetch: deps.fetch,
+		...(deps.now ? { now: deps.now } : {}),
+		...(deps.wait ? { wait: deps.wait } : {}),
+		...(deps.random ? { random: deps.random } : {}),
+		...(deps.uuid ? { uuid: deps.uuid } : {}),
+	};
+	await pool(runs, deps.concurrency ?? 6, async ({ message, fn, globals }) => {
+		const invocation: Invocation = {
+			id: message.id,
+			project_id: project,
+			function_id: fn.id,
+			globals,
+			timings: [],
+			attempts: 0,
+		};
+		let result: InvocationResult;
+		try {
+			const runnable = await runnableOf(fn, project, deps.box);
+			const mapping = message.mapping === undefined ? undefined : fn.mappings?.[message.mapping];
+			// A mapping that is no longer there: every matching mapping's inputs, as PostHog resolves them.
+			result = await runInvocation(
+				runnable,
+				invocation,
+				executor,
+				mapping ? (mapping.inputs ?? {}) : undefined,
+			);
+		} catch (error) {
+			result = {
+				invocation,
+				finished: true,
+				error: error instanceof Error ? error.message : String(error),
+				logs: [
+					{
+						level: "error",
+						timestamp: now(),
+						message: sanitizeLogMessage([
+							`Error executing function: ${error instanceof Error ? error.message : String(error)}`,
+						]),
+					},
+				],
+				metrics: [],
+				capturedEvents: [],
+			};
+		}
+		report.logs.push(...logRows(fn.id, message.id, result.logs));
+		for (const metric of result.metrics)
+			count(fn.id, metric.metric_kind, metric.metric_name, metric.count);
+		if (result.finished || result.error)
+			count(fn.id, result.error ? "failure" : "success", result.error ? "failed" : "succeeded");
+		report.results.push({
+			functionId: fn.id,
+			finished: result.finished,
+			timings: result.invocation.timings,
+		});
+		captured.push(...result.capturedEvents);
+	});
+
+	if (captured.length > 0 && deps.capture) await deps.capture(project, captured);
+	if (report.results.length > 0 || report.logs.length > 0 || report.metrics.length > 0)
+		await object.report(report);
+	for (const message of invocations) {
+		if (message.spilled) await deps.spilled?.delete(message.spilled).catch(() => undefined);
+	}
+}
+
+/** A batch from the queue, by project; each project's acknowledged once reported, or retried. */
+export async function consume(
+	messages: readonly QueuedMessage[],
+	deps: ConsumerDeps,
+): Promise<void> {
+	const byProject = new Map<string, QueuedMessage[]>();
+	for (const message of messages) {
+		const project = (message.body as { project?: unknown } | null)?.project;
+		if (typeof project !== "string") {
+			// Not ours to read: dropped rather than retried forever.
+			message.ack();
+			continue;
+		}
+		byProject.set(project, [...(byProject.get(project) ?? []), message]);
+	}
+	await Promise.all(
+		[...byProject].map(async ([project, batch]) => {
+			try {
+				await consumeProject(project, batch, deps);
+				for (const message of batch) message.ack();
+			} catch (error) {
+				console.error(
+					"destination invocations not run",
+					error instanceof Error ? error.message : error,
+				);
+				for (const message of batch) message.retry();
+			}
+		}),
+	);
+}
+
+export interface TestLog {
+	level: string;
+	timestamp: string;
+	message: string;
+}
+
+export interface TestOutcome {
+	result: null;
+	status: "success" | "error" | "skipped";
+	errors: string[];
+	logs: TestLog[];
+}
+
+/**
+ * A test invocation (`POST /hog_functions/{id}/invocations`, PostHog's
+ * `postFunctionInvocation`): the function's filters run against the globals,
+ * and where they match, the function runs, its `fetch` mocked unless asked
+ * for real.
+ */
+export async function testInvocation(
+	fn: RunnableFunction & { name: string | null },
+	globals: InvocationGlobals,
+	options: {
+		mock: boolean;
+		fetch: Fetcher;
+		invocationId: string;
+		now?: () => number;
+		uuid?: () => string;
+		wait?: ExecutorDeps["wait"];
+	},
+): Promise<TestOutcome> {
+	const now = options.now ?? Date.now;
+	const logs: LogEntry[] = [];
+	const errors: string[] = [];
+	const source = {
+		name: fn.name ?? `Hog function: ${fn.id}`,
+		url: `${globals.project.url}/functions/${fn.id}/configuration/`,
+	};
+	const forFilters = filterGlobals(globals);
+	const passes = (filters: RunnableFunction["filters"] | undefined) => {
+		const result = filterFunction(filters, forFilters, now);
+		if (result.metrics.some((metric) => metric.metric_name === "filtered")) {
+			logs.push({
+				level: "info",
+				timestamp: now(),
+				message: "Mapping trigger not matching filters was ignored.",
+			});
+		}
+		logs.push(...result.logs);
+		return result.match;
+	};
+	const runs: (Inputs | undefined)[] = [];
+	if (passes(fn.filters)) {
+		if (!fn.mappings) runs.push(undefined);
+		else
+			for (const mapping of fn.mappings)
+				if (passes(mapping.filters)) runs.push(mapping.inputs ?? {});
+	}
+	for (const additional of runs) {
+		const invocation: Invocation = {
+			id: options.invocationId,
+			project_id: fn.project_id,
+			function_id: fn.id,
+			globals: { ...globals, source },
+			timings: [],
+			attempts: 0,
+		};
+		const result = await runInvocation(
+			fn,
+			invocation,
+			{
+				fetch: options.fetch,
+				mockFetch: options.mock,
+				now,
+				...(options.uuid ? { uuid: options.uuid } : {}),
+				...(options.wait ? { wait: options.wait } : {}),
+			},
+			additional,
+		);
+		logs.push(...result.logs);
+		if (result.error) errors.push(String(result.error));
+	}
+	return {
+		result: null,
+		status: errors.length > 0 ? "error" : runs.length === 0 ? "skipped" : "success",
+		errors,
+		logs: logs.map((log) => ({
+			level: log.level,
+			timestamp: new Date(log.timestamp).toISOString(),
+			message: log.message,
+		})),
+	};
+}

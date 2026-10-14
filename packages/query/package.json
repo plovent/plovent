@@ -1,0 +1,24 @@
+{
+  "name": "@plovent/query",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./duckdb": "./src/duckdb.ts",
+    "./fixture": "./src/questions.fixture.ts",
+    "./made": "./src/made.fixture.ts",
+    "./elements": "./src/elements.fixture.ts",
+    "./logs-fixture": "./src/logs.fixture.ts",
+    "./metrics-fixture": "./src/metrics.fixture.ts",
+    "./traces-fixture": "./src/traces.fixture.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@plovent/schema": "workspace:*",
+    "re2js": "catalog:"
+  }
+}

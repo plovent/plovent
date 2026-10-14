@@ -1,0 +1,2934 @@
+{
+  "sdk": {
+    "name": "posthog-ruby-async",
+    "version": "3.26.2",
+    "type": "server",
+    "capabilities": [
+      "capture_v0",
+      "encoding_gzip"
+    ]
+  },
+  "protocol": "v0",
+  "fidelity": "wire",
+  "harness": {
+    "repo": "https://github.com/PostHog/posthog-sdk-test-harness",
+    "commit": "e32f08bd30fab57ce543da5808a668d0fda697b0",
+    "license": "MIT, (c) PostHog Inc."
+  },
+  "recorded_at": "2026-10-01T18:45:05+00:00",
+  "summary": {
+    "passed": 30,
+    "failed": 0,
+    "skipped": 0
+  },
+  "tests": {
+    "capture/batch_format.flush_with_no_events_sends_nothing": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Flushing with no pending events should not send a request",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 0
+          }
+        }
+      ],
+      "requests": []
+    },
+    "capture/batch_format.multiple_events_batched_together": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Multiple events should be sent in a single batch request",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "flush_at": 10
+          }
+        },
+        {
+          "action": "capture_multiple",
+          "params": {
+            "count": 5,
+            "params": {
+              "distinct_id": "test_user",
+              "event": "test_event_{index}"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        },
+        {
+          "action": "assert_batch_format",
+          "params": {
+            "has_batch_array": true
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880296140,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIACiqvmoAA8WSTWrDMBCF7yK6zATrX/I5umopZiSNGtEmMbYcCCF3r2zo3rtsBPNm9J4+Rg+GYxl+6M56Np7iUGmuW3lgAWs8sf7zwWo5NxnPYxsSnTDAO+j4O3e9Ur02Ry7sR7uQylzLJdahpDa4OS0zTa0zTteRplpoZv2Dvf2WsMZd53q6fsO0hDVuVYcbTXO5XlpXHoU5ilUv89BcWof1dVroeWDLsiVkCjm7EAGdT6CSNeA6aaDLQnDvBWoMzaDeR2rTEce6TNQEutGl/r9wK4aOPQ97OP1LOA3XQRoJSfAMKkoPQWOGFGxW7XDc252cfB+nFK/gDJjQiGTA+C6CkijAZa0gKEEcM8po9+5T7OSUr+A0JIP3hJCdbP9WmwyeSAJ6F31KUUcvdnLKnZzmFZwycBMcWbC+LVVlL8FZdCARyUahrdFqJ6diz6/nH/Lf+FusBAAA",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:44:56.127Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "febff8bc-a89d-4d76-8036-0f221992a5ab",
+              "type": "capture",
+              "event": "test_event_0"
+            },
+            {
+              "timestamp": "2026-10-01T18:44:56.129Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "f615b363-d21f-4c39-b5af-db7f4db78197",
+              "type": "capture",
+              "event": "test_event_1"
+            },
+            {
+              "timestamp": "2026-10-01T18:44:56.132Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "bada62d6-690c-43a2-8f54-b42e1afa3c7b",
+              "type": "capture",
+              "event": "test_event_2"
+            },
+            {
+              "timestamp": "2026-10-01T18:44:56.133Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "6e3b99ea-f83d-456f-9ee3-a98c9ddc5c92",
+              "type": "capture",
+              "event": "test_event_3"
+            },
+            {
+              "timestamp": "2026-10-01T18:44:56.136Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "3b16b8e7-79d6-4f93-87a8-3aae7c257654",
+              "type": "capture",
+              "event": "test_event_4"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/batch_format.uses_proper_batch_structure": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should send events in proper batch format with api_key and batch array",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_batch_format",
+          "params": {
+            "has_api_key_field": true,
+            "has_batch_array": true
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880295992,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIACeqvmoAAzWOUW+EIBCE/8umj4dBKsrxO/rUpiEo20p6pwSWSy7G/97Vpo/zzezMbuBTdD/4BAtpnhxhoVNeYPQ0zWA/NqB4Z+zviUNKql60Usj2rTW266zWzdX073wQYqG4TORi4ODZVAtmdlJeE2aKWMBu8HKL4zG3FprXb5HreMwd1D0wl7gu7L42qm/UwWNx3MIOWMoV9wvUei6gViGY0QsVTCs6FZS4em3EoAf5NWgltfdcQM+EnJ58opqRAT5wof8P/8T+uf8C9KFDpgoBAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:44:55.986Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "e52dd8ba-2d81-42d2-9a58-7570f75205aa",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/compression.sends_gzip_when_enabled": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should send gzip-compressed data when compression is enabled",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "enable_compression": true
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_request_has_header",
+          "params": {
+            "header": "Content-Encoding",
+            "expected": "gzip"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880295862,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIACeqvmoAAzWO0W7DIAxF/8XaY4lCAlHKd/RpU4UIsRa0NUFgKlVR/r0m097sc6/v9Q4uBvuDLzAQF28JM53rBSZHfgHztQOFB2P3iGzq2m4QshWtvMnRKGW0bkY9fPLBHDKF1ZMNMxvPpJIxsRLTFjFRwAxmh4/fMNW6LdOyfYtUplpXqX1iymFbWe2bbmi6ykO2nMIKGEoFjwuUcjYgOvT96ITu1SyUlkpcJU8e9Tz5q9SzqgH0ishu7yKVhAzwiSv9f/i3HPfjDWRa4JEKAQAA",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:44:55.856Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "eeaec38a-534d-4514-914d-ce5dbc915d42",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.different_events_have_different_uuids": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Different events should have different UUIDs",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event",
+            "properties": {
+              "key": "value"
+            }
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event",
+            "properties": {
+              "key": "value"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_different_uuids"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880295737,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIACeqvmoAA8VPy26FIBT8F9KlGEHk4Xd01aYxgLSS3qsEDibG+O9Fb7u/uy7ncWbO7EgHP3y7DfUoTHYAl+CCFTIa7IT69x2Bvxda30Mx0YZyTBrckFcie8b6rqtFS97KwegT+NnC4MdivJJycrEoIS7BRfAuoX5Hj7ZV37Ir2svNm7N8STAtXzhms/2yw+pi8stc1LamvKYn79NQMouCeojZHRXK+eoTjeRSfHJsmWox40RhKZXBhprOCaka2p4BsAVX3FYHyPHsd6ub4e/fBziqZzaz/9+sBZGStRxzwzvMLJVYd6PFQsmRqpEYJcSzmz+OH6ilAGIMAgAA",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:44:55.731Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "key": "value",
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "708687f6-c493-4619-889b-b2b5e7890232",
+              "type": "capture",
+              "event": "test_event"
+            },
+            {
+              "timestamp": "2026-10-01T18:44:55.734Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "key": "value",
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "a7188436-6b65-4c28-a5dc-798d29d1b977",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.generates_unique_uuids": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Each event should have a unique UUID",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture_multiple",
+          "params": {
+            "count": 5,
+            "params": {
+              "distinct_id": "test_user",
+              "event": "test_event_{index}"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_all_uuids_unique"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880274712,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIABKqvmoAA8WT3WrDMAyF38XssiqWLcdxnmNXGyP4R17N1jYkTqGUvvvcwu5z10udI+voA/km/FTGH76KQUyHOFZe6rPcieBrPIjh8yZqOTbZH6fWpKTqACVIfMd+IBo07a3sPtqDVJZaTrGOJbXG56R14bk503yeeK6FFzHcxNtvCY+481IP52+Y1/CIe6jjheelnE/N1XvV7dVDL8vYpjRHDHVe+b4T6/pMSF3uTQ4emKMF8kZD79tqvfaIJhIm69uAep24dUc/1XXmJvCFT/V/w2cxSnHfbeG0r+AMkhRbkwFNn4AcBQi6y0DGBhdQoo+4kRM3cvav4DTsrSVkcKHXQNErcKkRS4U6BWd6tG4jp9rI6V7BmV270GAsxGAQCEMGn6OByIlj6AwpjBs59TZOlK/gtKnTJmYDXc4MxA4hOCuBZPuv1I7WabuRk8T96/4HNPGt9qwEAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:44:34.706Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "d6f85fba-eec7-4a53-8a10-83a115c41d7a",
+              "type": "capture",
+              "event": "test_event_0"
+            },
+            {
+              "timestamp": "2026-10-01T18:44:34.707Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "b042e75f-158d-494b-b36f-457b9b101ac1",
+              "type": "capture",
+              "event": "test_event_1"
+            },
+            {
+              "timestamp": "2026-10-01T18:44:34.708Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "5ea7741e-9b83-4ca2-9d8d-0213db958179",
+              "type": "capture",
+              "event": "test_event_2"
+            },
+            {
+              "timestamp": "2026-10-01T18:44:34.709Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "f983ab57-cb51-41bf-afc5-cedecb65421c",
+              "type": "capture",
+              "event": "test_event_3"
+            },
+            {
+              "timestamp": "2026-10-01T18:44:34.710Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "7d635cf5-6ffe-4e91-b970-40ec74ac1937",
+              "type": "capture",
+              "event": "test_event_4"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.no_duplicate_events_in_batch": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "A batch request should not contain duplicate events",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "flush_at": 10
+          }
+        },
+        {
+          "action": "capture_multiple",
+          "params": {
+            "count": 5,
+            "params": {
+              "distinct_id": "test_user",
+              "event": "test_event_{index}"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 1
+          }
+        },
+        {
+          "action": "assert_no_duplicate_events_in_batch"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880295614,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIACeqvmoAA8WSS27DMAxE7yJ0GQb6ULTkc3TVojD0oRuhTWLYcoEiyN0rB+jeuyw5HJF8GN1EmMrwxb+iF9MpDZWX+igPIoaaTqJ/v4lazk0O56mZtNQESoJUr8r1iL21R5LdW3uQy1LLJdWh5GZ8TFoXnltnmq8Tz7XwIvqbePkucVt3Xerp+gnzGrd1mzr88LyU66V1zVHTUW96WYY2pXVEX+eV7wexro8NNibTOcugsjOAo/XgnDbgSFvdaSZM24D6O3FzpzDVdeYm8A9f6v+Fj2KQ4n7Yw+mewYkqjp4pQCY9AnorwVu0wN6GbI0zCeNOTrWPU8mncBJTJ2UHnQkBUI3YokwOyOQxIquO0O7k1Ds51TM4yXkXNXrAlBMgkYLgUktWEeXUErV57781Ozn1MzizS9Jy8KC2KDF7BE82gJfBakpJxeh2cqK4f9z/AH9itRCsBAAA",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:44:55.607Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "5bc3785e-1d83-4f59-8823-8625272e64c2",
+              "type": "capture",
+              "event": "test_event_0"
+            },
+            {
+              "timestamp": "2026-10-01T18:44:55.608Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "41bf9e6a-d62f-4950-9545-e95ad5383c4b",
+              "type": "capture",
+              "event": "test_event_1"
+            },
+            {
+              "timestamp": "2026-10-01T18:44:55.610Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "46e67007-73aa-41f4-86c8-63dfb4e17645",
+              "type": "capture",
+              "event": "test_event_2"
+            },
+            {
+              "timestamp": "2026-10-01T18:44:55.611Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "6898b249-4cdc-4661-a8cf-4166dcd535d2",
+              "type": "capture",
+              "event": "test_event_3"
+            },
+            {
+              "timestamp": "2026-10-01T18:44:55.612Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "d8c05ea9-11f4-4d94-965a-90a526cc1bb8",
+              "type": "capture",
+              "event": "test_event_4"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.preserves_uuid_and_timestamp_on_batch_retry": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "All events in a batch should keep their original UUIDs and timestamps across retries",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init",
+          "params": {
+            "flush_at": 10
+          }
+        },
+        {
+          "action": "capture_multiple",
+          "params": {
+            "count": 3,
+            "params": {
+              "distinct_id": "test_user",
+              "event": "test_event_{index}"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_uuid_preserved_on_retry"
+        },
+        {
+          "action": "assert_timestamp_preserved_on_retry"
+        },
+        {
+          "action": "assert_no_duplicate_events_in_batch"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880290392,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIACKqvmoAA8WPzW7DIBCE3wX1mLUA82P8HD21qizA6xq1iRHgSFHkdy+21LtvOe7MMMP3JDaG4QcfpCdx9kPBXI7zQpwtfib955OUcK2yvcYa4pQrYBQoe2ddL0QvadN26qM+GEMu4ebLEMYaPJrWjKk6MS0RUwmYSf8kb7/B7XNLLvPyDWl1+9yuDndMOSy36rYNVw3f9ZCH2lId0pe04nYh63os8EkKNSoOyDQHoSUHqyUFboXvJkSllKsF5RGxpr2NZU1YBbzjrfz/8DgGSrbLGc7uFZzd6JhXRkBrKQPhJwVOtBxaJ7RzaIzS/CQnO8dp6Cs4leGdpVqARGugElowwjMYUWphmR+nSZ7k5GT72v4AuTmnr9wCAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:44:50.386Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "2f546d62-e172-4752-a750-2a4c8fee666b",
+              "type": "capture",
+              "event": "test_event_0"
+            },
+            {
+              "timestamp": "2026-10-01T18:44:50.388Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "8db1c694-3a01-4cf6-b432-3b47bbe99672",
+              "type": "capture",
+              "event": "test_event_1"
+            },
+            {
+              "timestamp": "2026-10-01T18:44:50.390Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "6928a074-5ea9-432a-94c1-de574a1cdff5",
+              "type": "capture",
+              "event": "test_event_2"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880290523,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIACKqvmoAA8WPzW7DIBCE3wX1mLUA82P8HD21qizA6xq1iRHgSFHkdy+21LtvOe7MMMP3JDaG4QcfpCdx9kPBXI7zQpwtfib955OUcK2yvcYa4pQrYBQoe2ddL0QvadN26qM+GEMu4ebLEMYaPJrWjKk6MS0RUwmYSf8kb7/B7XNLLvPyDWl1+9yuDndMOSy36rYNVw3f9ZCH2lId0pe04nYh63os8EkKNSoOyDQHoSUHqyUFboXvJkSllKsF5RGxpr2NZU1YBbzjrfz/8DgGSrbLGc7uFZzd6JhXRkBrKQPhJwVOtBxaJ7RzaIzS/CQnO8dp6Cs4leGdpVqARGugElowwjMYUWphmR+nSZ7k5GT72v4AuTmnr9wCAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:44:50.386Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "2f546d62-e172-4752-a750-2a4c8fee666b",
+              "type": "capture",
+              "event": "test_event_0"
+            },
+            {
+              "timestamp": "2026-10-01T18:44:50.388Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "8db1c694-3a01-4cf6-b432-3b47bbe99672",
+              "type": "capture",
+              "event": "test_event_1"
+            },
+            {
+              "timestamp": "2026-10-01T18:44:50.390Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "6928a074-5ea9-432a-94c1-de574a1cdff5",
+              "type": "capture",
+              "event": "test_event_2"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.preserves_uuid_and_timestamp_on_retry": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Both UUID and timestamp should remain identical across retry attempts",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 10000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 3
+          }
+        },
+        {
+          "action": "assert_uuid_preserved_on_retry"
+        },
+        {
+          "action": "assert_timestamp_preserved_on_retry"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880280051,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIABiqvmoAAzWOUW+EIBCE/8umj4dBoN7J7+hTm4YgrpW0pwSWSy7G/97Vpo/zzezMbuBTdN/4BAtpDo6w0CkvMHgKM9iPDSjeGft74pCSqhOtFLJ9a2/WGGtkI831nQ/GWCgugVwcOXg21YKZnZTXhJkiFrAbvPzE4ZhbC83rl8h1OOYO6h6YS1wXdnWjukYdPBbHLeyApVxxv0Ct54KSLer2tRMj6iCMHr0Ybv0krr1W3RSkn/qJC+iZkNPBJ6oZGeADF/r/8E/sn/svVWRyZgoBAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:44:40.047Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "201e3156-de3c-43da-b89f-79326fc0af9f",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880280166,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIABiqvmoAAzWOUW+EIBCE/8umj4dBoN7J7+hTm4YgrpW0pwSWSy7G/97Vpo/zzezMbuBTdN/4BAtpDo6w0CkvMHgKM9iPDSjeGft74pCSqhOtFLJ9a2/WGGtkI831nQ/GWCgugVwcOXg21YKZnZTXhJkiFrAbvPzE4ZhbC83rl8h1OOYO6h6YS1wXdnWjukYdPBbHLeyApVxxv0Ct54KSLer2tRMj6iCMHr0Ybv0krr1W3RSkn/qJC+iZkNPBJ6oZGeADF/r/8E/sn/svVWRyZgoBAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:44:40.047Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "201e3156-de3c-43da-b89f-79326fc0af9f",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880280323,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIABiqvmoAAzWOUW+EIBCE/8umj4dBoN7J7+hTm4YgrpW0pwSWSy7G/97Vpo/zzezMbuBTdN/4BAtpDo6w0CkvMHgKM9iPDSjeGft74pCSqhOtFLJ9a2/WGGtkI831nQ/GWCgugVwcOXg21YKZnZTXhJkiFrAbvPzE4ZhbC83rl8h1OOYO6h6YS1wXdnWjukYdPBbHLeyApVxxv0Ct54KSLer2tRMj6iCMHr0Ybv0krr1W3RSkn/qJC+iZkNPBJ6oZGeADF/r/8E/sn/svVWRyZgoBAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:44:40.047Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "201e3156-de3c-43da-b89f-79326fc0af9f",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.preserves_uuid_on_retry": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "UUIDs should be preserved when retrying",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_uuid_preserved_on_retry"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880274827,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIABKqvmoAAzWOwW7DIBBE/2XVY7AAEyflO3pqFSGM1zVqYyNYIkWW/z1rVz3Om9mZXcGn6H7wCRbSFBxhoUOeoPcUJrBfK1C8M/b3xCEtdSeUFFJ9qKs1xramuWrzyQdDLBTnQC4OHDyaasHMTspLwkwRC9gV3n5jv88thablW+Ta73M7dQ/MJS4zu22ju0bvPBbHLeyApVxxO0Gtx0InL7LXOIrQvith0Bvhz4hikDjqizmPelBcQM+EnA4+Uc3IAB840/+Hf2K7bS/SIXTqCgEAAA==",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:44:34.824Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "6070b2ef-c391-4ea4-a5ee-d0ef2745f2d1",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880274967,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIABKqvmoAAzWOwW7DIBBE/2XVY7AAEyflO3pqFSGM1zVqYyNYIkWW/z1rVz3Om9mZXcGn6H7wCRbSFBxhoUOeoPcUJrBfK1C8M/b3xCEtdSeUFFJ9qKs1xramuWrzyQdDLBTnQC4OHDyaasHMTspLwkwRC9gV3n5jv88thablW+Ta73M7dQ/MJS4zu22ju0bvPBbHLeyApVxxO0Gtx0InL7LXOIrQvith0Bvhz4hikDjqizmPelBcQM+EnA4+Uc3IAB840/+Hf2K7bS/SIXTqCgEAAA==",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:44:34.824Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "6070b2ef-c391-4ea4-a5ee-d0ef2745f2d1",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/error_handling.does_not_retry_on_403": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should not retry on 403 Forbidden",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 403,
+                "body": "{\"error\": \"Forbidden\"}"
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 2000
+          }
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880296271,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIACiqvmoAAzWOwW7DIBBE/2XVY4hsgt2Y78gpVYUAb2vUxEawRIos/3sXRznOm9mZXcHGYP7wCRri5A1hpl0ewFnyE+ivFSjcGdt75JBsZC/aRjTtpT1rpXTXH2XfXflgDJnC7MmEkYN7U8mY2IlpiZgoYAa9wsctuDq3ZJqWX5GKq3OVmgemHJaZ3RO3HmXlIRtuYQc0pYLbAUrZF6x0/qS6UQzeeaEsOuHOn62Q46AG522vfpAL6BmR095GKqkCfOBM7w9fYvve/gGIJAhXCgEAAA==",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:44:56.265Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "a2bc345d-9cbc-4aeb-b871-2d949bca64fe",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 403,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Forbidden\"}"
+        }
+      ]
+    },
+    "capture/error_handling.does_not_retry_on_413": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should not retry on 413 Payload Too Large",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 413,
+                "body": "{\"error\": \"Payload too large\"}"
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 2000
+          }
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880298398,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIACqqvmoAAzWO0W6FIBBE/4X08WJEkCrf0ac2DQFcK2mvElhucmP89642fZwzszO7M5ei/YYnMywtwSIUvOSNeYdhYeZjZxjvhN09UahrO81Fy1vxJgajlOmHRo7qnQ6mWDCuAW2cKHg11QKZnJS3BBkjFGZ29vIT/Tm3FVy2L56rP+dOah+QS9xWcmXT6aY7eSyWWshhBnOF48ZqvRbGQbdBj6+8n6XnapIz98FLDrPqhzEI7YKgAnwmoHRwCWsGAvCAFf8//BPH5/ELKnI5WwoBAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:44:58.394Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "9860c697-5f3b-4d3f-bcb3-ef4589c16ac1",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 413,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Payload too large\"}"
+        }
+      ]
+    },
+    "capture/error_handling.retries_on_408": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should retry on 408 Request Timeout",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 408,
+                "body": "{\"error\": \"Request timeout\"}"
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_final_success"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880300513,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIACyqvmoAAzWO0W7DIAxF/wXtsUQ4JVnKd+xpU4WAOgvamiAwlaoo/14n014s+dzre70Kl6L9wacwIk3BEhY61pPwjsIkzNcqKN4Zu3tiU6vaXoKSCj5gMLozSjUdqE8+uMVCcQ5k442NR1ItmFlJeUmYKWIRZhVvv9HvdUuhafmWufq9bqf2gbnEZWb13LR90+48FssprAhDueJ2ErUeDf2ozw60lwOMTurgQXrFAwaA97HT3eUSOICeCdkdXKKakQE+cKb/D/+W7bq9AIjYp14KAQAA",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:45:00.510Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "6f43a14b-81fa-4cb1-b0b1-18117f54599c",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 408,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Request timeout\"}"
+        },
+        {
+          "received_at_ms": 1790880300654,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIACyqvmoAAzWO0W7DIAxF/wXtsUQ4JVnKd+xpU4WAOgvamiAwlaoo/14n014s+dzre70Kl6L9wacwIk3BEhY61pPwjsIkzNcqKN4Zu3tiU6vaXoKSCj5gMLozSjUdqE8+uMVCcQ5k442NR1ItmFlJeUmYKWIRZhVvv9HvdUuhafmWufq9bqf2gbnEZWb13LR90+48FssprAhDueJ2ErUeDf2ozw60lwOMTurgQXrFAwaA97HT3eUSOICeCdkdXKKakQE+cKb/D/+W7bq9AIjYp14KAQAA",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:45:00.510Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "6f43a14b-81fa-4cb1-b0b1-18117f54599c",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.custom_properties_preserved": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Custom properties should be sent to server unchanged",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event",
+            "properties": {
+              "custom_string": "hello",
+              "custom_number": 42,
+              "custom_bool": true
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_property",
+          "params": {
+            "property": "custom_string",
+            "expected": "hello"
+          }
+        },
+        {
+          "action": "assert_event_property",
+          "params": {
+            "property": "custom_number",
+            "expected": 42
+          }
+        },
+        {
+          "action": "assert_event_property",
+          "params": {
+            "property": "custom_bool",
+            "expected": true
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880209881,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIANGpvmoAAz2P3W6FIBCE34X0UoyiR488R6/aNAZweyRVIbCYnBjfvYv9uZxvZyazB1Pejl/wZJL52YwIES9ZMK3QzEy+HwztSlitnkyiEh2vK17Vr/Vdto0UQ3nvhzcKTDai3QyOdiLj1ZQiBLr44DwEtBCZPJhJEd06Rgx2e5BzhmVx5PrlW1o1pWQr/pF2bmESQ4KCvSxW57Eu4uwePCSdx2Y67hCidRtdm1J0pcjcxpE27Lkw58+CpXTt090kpuomeN993njbKsMH1TdcdaavJ2iNqRUV4NMDuY3ymAIQgB02/PvvR5wf5zcIef0wSAEAAA==",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:43:29.879Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "custom_string": "hello",
+                "custom_number": 42,
+                "custom_bool": true,
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "b6d2d052-76f5-44ac-9a73-a6c71de4cc1a",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.distinct_id_is_string": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "distinct_id should be a string or stringifiable (server SDKs)",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user_123",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_field",
+          "params": {
+            "field": "distinct_id",
+            "expected": "test_user_123"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880209660,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIANGpvmoAAzWOwW7DIBBE/wX1GCwDDrH5jp5aVQjwukZNbARLpMjyv3ftqsd5MzuzG3Mp2h94McPSHCxCwVNemHcYZmY+N4bxQdg9EoVkKzUXLW/Fu+hNp4wcGn0dPuhgjAXjEtDGkYJnUy2QrZCK3JTXBBkjFGY29naP/phcC87rN8/VH5MHtU/IJa4LuaqRupEHj8VSEznMYK6wX1it58o0Qd92QvKbGBXvvPe8n64dD4N3w00JpbSmAnwloHRwCWsGAvCEBf+//BP71/4LWuC4WQ4BAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:43:29.659Z",
+              "distinct_id": "test_user_123",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "ffe80412-71d3-4bbb-8f54-c9ba97313366",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.event_has_lib_properties": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Events must have $lib and $lib_version properties",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_property",
+          "params": {
+            "property": "$lib",
+            "exists": true
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880209548,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIANGpvmoAAzWOwW6DMBBE/8XqMUZgwDH+jp4aRZbBS7GagGWvI0WIf++aqrfdN7MzuzMbvPmBN9MsLJNBSHiuFzZanBambztD/yRsn4FMohaSNzWvm89G6a7VYqj6rv+iA+cT+nVC4x0Zz6ScIJIS4hYgoofE9M4+Hn4sdVvCZfvmMY+lrlDzgpj8tpLaVkJWonCfDKWQwjTGDMeF5Xw2yEFdJagrV/M8865zitu+pcm5aZjHXrq2BOA7ALknGzBHIAAvWPH/w7/luB+/Uf9njgoBAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:43:29.545Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "69876e87-8fff-44d8-a53f-4ddc9fb56d32",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.event_has_required_fields": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Events must have 'event' and 'distinct_id' fields (server SDKs)",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "flush_at": 1
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        },
+        {
+          "action": "assert_event_field",
+          "params": {
+            "field": "event",
+            "expected": "test_event"
+          }
+        },
+        {
+          "action": "assert_event_field",
+          "params": {
+            "field": "distinct_id",
+            "expected": "test_user"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880209318,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIANGpvmoAAzWOwW7DIBBE/2XVY7AAu07Md/TUKkJA1jVqYyNYIkWW/z1rVz3Om9mZXcGlaH/wCQbSFCxhoUOewDsKE5ivFSjeGbt74pCWuhdKCqk+1MV0rdFD06r+kw9usVCcA9l44+DRVAtmdlJeEmaKWMCs8PYb/T63FJqWb5Gr3+d2ah+YS1xmdttG943eeSyWW9gBQ7nidoJaj4XuPIyD77RQzjnR9dKLy/sohfPdOCh5dioELqBnQk4Hl6hmZIAPnOn/wz+xXbcXfuhp4QoBAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:43:29.316Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "479f9b42-1aaa-460b-85f0-ab4f9107a1cc",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.event_has_timestamp": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Events should have a timestamp field",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_has_field",
+          "params": {
+            "field": "timestamp"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880210000,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIANGpvmoAAzWOzWrEMAyE30X0uA62E/Lj5+ippZjYVhvTbmJseWEJefcqKb0I9M1oRjvMKdpvfIKBtHhLWOhab+Bm8guY9x0o3hnP98QmLXUvlBRSvarRdK3RUzNNwxsfhFgorp5sDGy8kmrBzErKW8JMEQuYHV5+ojvrtkLL9iVydWfdSe0Dc4nbymrb6L7RJ4/FcgorYChXPG5Q69Ug0U0hfA7CO+dEp3olRjnwaHung3S+HTsOoGdCdvs5Uc3IAB+40v+Hf8vxcfwC4ODqogoBAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:43:29.997Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "0eb9ddf7-cbbb-4161-8071-836b2d0bc384",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.event_has_uuid": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Events must have a valid UUID",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_has_field",
+          "params": {
+            "field": "uuid"
+          }
+        },
+        {
+          "action": "assert_uuid_format",
+          "params": {
+            "field": "uuid"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880209433,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIANGpvmoAAzWOwW7DIBBE/2XVY7AwtlzDd+TUKkKAtzVqYyNYIkWW/z1rVz3um9mZ2cClaH/wCQbSHCxhofO8gHcUZjCfG1C8M3b3xCYl1SBaKWR7bUfTd0bpplf6gx+mWCgugWyc2Hgm1YKZlZTXhJkiFjAbvP1Gf9Stheb1W+Tqj7qD2gfmEteF1a5RQ6MOHovlFFbAUK64X6DWs8G3qvP+feQ5gxP99KWFlkEJJTuncVQheOQAeiZkd3CJaj4APnCh/4V/x37bX8m3fS0KAQAA",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:43:29.429Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "b123bb78-106a-4df9-90c2-203a9e82ccbe",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.non_utc_event_timestamp_is_converted_to_utc": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "A timestamp override with a non-UTC offset preserves its instant and is sent in UTC",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "flush_at": 1
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event",
+            "timestamp": "2025-01-02T08:34:05+05:30",
+            "properties": {
+              "timestamp_like": "2025-01-02T08:34:05+05:30"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_field_is_rfc3339",
+          "params": {
+            "field": "timestamp",
+            "expected": "2025-01-02T03:04:05Z"
+          }
+        },
+        {
+          "action": "assert_event_property",
+          "params": {
+            "property": "timestamp_like",
+            "expected": "2025-01-02T08:34:05+05:30"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880210118,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIANKpvmoAA12P0W6DMAxF/yXa2xpkCKGQ7+jTpikKYI2oLUSJUwlV/PsM26Rpj773+vj6KVzw9oqrMCJMgyVMdIwn0TsaJmHen4L8nWV3DxyqoNISSgnVBZSB2oAuAOCNF0afyM8DWT9y8CDlhJGdEJeAkTwmYf7g7M1f8R+zNWpnvoI2Cnj15eb7vduSaFo+Zcz9+qPaB8bkl5ldVVRNUe26T5ZPsiMMxYzbSeR81OlUg+exbGRdgpJ1rQfZNaWWnWodnnXd9qVjAK1hbzS4QDkiC/jAmX7f+R62j+0LQZx37DcBAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2025-01-02T03:04:05.000Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "timestamp_like": "2025-01-02T08:34:05+05:30",
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "936e7d16-4103-445c-9615-938ae7548b1a",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.token_is_present": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "API token/key must be present in request (server SDKs)",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "api_key": "phc_test_key"
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_token_present",
+          "params": {
+            "expected": "phc_test_key"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880209769,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIANGpvmoAAzWOwW6DMBBE/2XVY4ywoWD8HT01iixjtsVqApa9jhQh/r0LVY/zZnZmN3Ax2B98gYE4e0uY6ZQXGB35Gcx1AwoPxu4ROaRq1QlZi1p+SG3axqih6rv+kw+mkCksnmyYOHg2lYyJnZjWiIkCZjAbvN3DeMytmeb1W6QyHnMHtU9MOawLu02lukodPGTLLeyAoVRwv0Ap50KtJz28ayeUlihaHBrhZIuiG7wclRt6139xAb0ictq7SCUhA3ziQv8f/on9tv8CdMbX1AoBAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:43:29.767Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "08d8958a-281e-4e93-a14e-69c1b2a97a7f",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.does_not_retry_on_400": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should not retry on 400 Bad Request",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 400,
+                "body": "{\"error\": \"Bad request\"}"
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 2000
+          }
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880215468,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIANepvmoAAzWOwW6DMBBE/2XVY4ywIYT4O3pqFVm2swQrDVj2OlKE+PcsVDnOm9mZXcDGYO74Ag1x9IYw0y4P4Cz5EfTvAhQejO0jckjVqhOyFrX8lr1uG90cq7ZTP3xwDZnC5MmEKwf3ppIxsRPTHDFRwAx6ga+/4La5OdM430QqbpvbqHliymGe2G0q1VVq4yEbbmEHNKWC6wFK2Rf6VsrhLAfRDN6K9tRLYVkL6ZSV9RmPXjkuoFdETnsbqSRkgE+c6PPhv1gv6xvjnAlGCgEAAA==",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:43:35.462Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "8411f91f-3fca-4781-af91-1b2a109e5c2b",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 400,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Bad request\"}"
+        }
+      ]
+    },
+    "capture/retry_behavior.does_not_retry_on_401": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should not retry on 401 Unauthorized",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 401,
+                "body": "{\"error\": \"Unauthorized\"}"
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 2000
+          }
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880217582,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIANmpvmoAAzWOwW6EMAxE/8XqcYMCYcOS79hTqwoZYpWoXYgSZ6UV4t9rqHqcN+MZb4AxDN/0AgdxngamzKe8wIg8zeA+NuDwEIyPKKFGN1bVWun6Xt9ca5zpqmt3e5cDHzKHZeIheAmeTSVTEiemNVLiQBncBm8/YTzm1szz+qVSGY+5gw5PSjmsi7imamzVHDzkQVrEAcep0H6BUs4Fb3vUWLeqp16rloxX2BqrcLxq6xG1MZ0U8CuSpCeMXBIJoCct/P/hn9g/919W8e2SCgEAAA==",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:43:37.578Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "d69a0a14-9e90-4e3d-a436-ab506daa0337",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 401,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Unauthorized\"}"
+        }
+      ]
+    },
+    "capture/retry_behavior.implements_backoff": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should implement exponential backoff",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 15000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 3
+          }
+        },
+        {
+          "action": "assert_backoff_implemented",
+          "params": {
+            "min_first_delay_ms": 100
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880227728,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIAOOpvmoAAzWOwW7DIBBE/wX1GCwMLnb5jp4aRQjwukZNbARLpMjyv3ftqsd5MzuzG3Mp2h94McPSHCxCwVNemHcYZmauG8P4IOweiUJSSM1bwUX72Q6mU6brm16+f9HBGAvGJaCNIwXPplogk5PymiBjhMLMxt7u0R9za8F5/ea5+mPuoPYJucR1IVc1Ujfy4LFYaiGHGcwV9gur9VxQUvV60oq3/dTyznvFP8LguB7UqMKghRYTFeArAaWDS1gzEIAnLPj/4Z/Yb/svH9S2DQoBAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:43:47.725Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "32376f63-17f1-4bb3-9c8a-683d3c86060f",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880227839,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIAOOpvmoAAzWOwW7DIBBE/wX1GCwMLnb5jp4aRQjwukZNbARLpMjyv3ftqsd5MzuzG3Mp2h94McPSHCxCwVNemHcYZmauG8P4IOweiUJSSM1bwUX72Q6mU6brm16+f9HBGAvGJaCNIwXPplogk5PymiBjhMLMxt7u0R9za8F5/ea5+mPuoPYJucR1IVc1Ujfy4LFYaiGHGcwV9gur9VxQUvV60oq3/dTyznvFP8LguB7UqMKghRYTFeArAaWDS1gzEIAnLPj/4Z/Yb/svH9S2DQoBAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:43:47.725Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "32376f63-17f1-4bb3-9c8a-683d3c86060f",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880227986,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIAOOpvmoAAzWOwW7DIBBE/wX1GCwMLnb5jp4aRQjwukZNbARLpMjyv3ftqsd5MzuzG3Mp2h94McPSHCxCwVNemHcYZmauG8P4IOweiUJSSM1bwUX72Q6mU6brm16+f9HBGAvGJaCNIwXPplogk5PymiBjhMLMxt7u0R9za8F5/ea5+mPuoPYJucR1IVc1Ujfy4LFYaiGHGcwV9gur9VxQUvV60oq3/dTyznvFP8LguB7UqMKghRYTFeArAaWDS1gzEIAnLPj/4Z/Yb/svH9S2DQoBAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:43:47.725Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "32376f63-17f1-4bb3-9c8a-683d3c86060f",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880228184,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIAOSpvmoAAzWOwW7DIBBE/wX1GCwMLnb5jp4aRQjwukZNbARLpMjyv3ftqsd5MzuzG3Mp2h94McPSHCxCwVNemHcYZmauG8P4IOweiUJSSM1bwUX72Q6mU6brm16+f9HBGAvGJaCNIwXPplogk5PymiBjhMLMxt7u0R9za8F5/ea5+mPuoPYJucR1IVc1Ujfy4LFYaiGHGcwV9gur9VxQUvV60oq3/dTyznvFP8LguB7UqMKghRYTFeArAaWDS1gzEIAnLPj/4Z/Yb/svH9S2DQoBAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:43:47.725Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "32376f63-17f1-4bb3-9c8a-683d3c86060f",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.max_retries_respected": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should stop retrying after max_retries attempts",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              }
+            ]
+          }
+        },
+        {
+          "action": "init",
+          "params": {
+            "max_retries": 3
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 15000
+          }
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 4
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880258959,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIAAKqvmoAAzWOwW7DIBBE/2XVY7BsQgjmO3pqVCGwtzVqYiNYIkWW/71rVz3Om9mZXcGn6H7wBRbSNDjCQoc8QfA0TGBvK1B8MPaPxCHZSi26VrTde2esUrYzTX/RH3wwxkJxHsjFkYNHUy2Y2Ul5SZgpYgG7wts9hn1uKTQt3yLXsM/t1D0xl7jM7J4bqRu581gct7ADlnLF7QS1Hgvaq/7LXK+iG1UQqpdGGD+gaMdeBaN8e+k1F9ArIacHn6hmZIBPnOn/wz+xfW6/5jvGKAoBAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:44:18.956Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "6a49f877-1d4b-4928-8ace-0d94b84a0596",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880259116,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIAAOqvmoAAzWOwW7DIBBE/2XVY7BsQgjmO3pqVCGwtzVqYiNYIkWW/71rVz3Om9mZXcGn6H7wBRbSNDjCQoc8QfA0TGBvK1B8MPaPxCHZSi26VrTde2esUrYzTX/RH3wwxkJxHsjFkYNHUy2Y2Ul5SZgpYgG7wts9hn1uKTQt3yLXsM/t1D0xl7jM7J4bqRu581gct7ADlnLF7QS1Hgvaq/7LXK+iG1UQqpdGGD+gaMdeBaN8e+k1F9ArIacHn6hmZIBPnOn/wz+xfW6/5jvGKAoBAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:44:18.956Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "6a49f877-1d4b-4928-8ace-0d94b84a0596",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880259349,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIAAOqvmoAAzWOwW7DIBBE/2XVY7BsQgjmO3pqVCGwtzVqYiNYIkWW/71rVz3Om9mZXcGn6H7wBRbSNDjCQoc8QfA0TGBvK1B8MPaPxCHZSi26VrTde2esUrYzTX/RH3wwxkJxHsjFkYNHUy2Y2Ul5SZgpYgG7wts9hn1uKTQt3yLXsM/t1D0xl7jM7J4bqRu581gct7ADlnLF7QS1Hgvaq/7LXK+iG1UQqpdGGD+gaMdeBaN8e+k1F9ArIacHn6hmZIBPnOn/wz+xfW6/5jvGKAoBAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:44:18.956Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "6a49f877-1d4b-4928-8ace-0d94b84a0596",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880259659,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIAAOqvmoAAzWOwW7DIBBE/2XVY7BsQgjmO3pqVCGwtzVqYiNYIkWW/71rVz3Om9mZXcGn6H7wBRbSNDjCQoc8QfA0TGBvK1B8MPaPxCHZSi26VrTde2esUrYzTX/RH3wwxkJxHsjFkYNHUy2Y2Ul5SZgpYgG7wts9hn1uKTQt3yLXsM/t1D0xl7jM7J4bqRu581gct7ADlnLF7QS1Hgvaq/7LXK+iG1UQqpdGGD+gaMdeBaN8e+k1F9ArIacHn6hmZIBPnOn/wz+xfW6/5jvGKAoBAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:44:18.956Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "6a49f877-1d4b-4928-8ace-0d94b84a0596",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.respects_retry_after_header": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should respect Retry-After header",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 429,
+                "headers": {
+                  "Retry-After": "3"
+                },
+                "body": "{\"error\": \"Rate limited\"}"
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_retry_delay",
+          "params": {
+            "min_delay_ms": 2500
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880219698,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIANupvmoAAzWOwW6DMBBE/2XVY4zAJAb8HT01iixjb4rVBCx7HSlC/HsXqh7nzezMrmBjMD/4Bg1xcoYw0yFPMFpyE+jrChSejO0zckjWUommFnXz2fT63Op2qNRw+eIDHzKF2ZEJnoNHU8mY2IlpiZgoYAa9wscjjPvckmlavkUq4z63U/PClMMys9tWUlVy5yEbbmEHNKWC2wlKORaUdb7pByU666U4S6+E7e5KqHbo+3vtLr6ruYDeETntbKSSkAG+cKb/D//Edtt+AYg91zkKAQAA",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:43:39.695Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "6acd1896-7ad2-42d6-a7f6-63988f0c5d70",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 429,
+          "mock_response_headers": {
+            "Retry-After": "3"
+          },
+          "mock_response_body": "{\"error\": \"Rate limited\"}"
+        },
+        {
+          "received_at_ms": 1790880222703,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIAN6pvmoAAzWOwW6DMBBE/2XVY4zAJAb8HT01iixjb4rVBCx7HSlC/HsXqh7nzezMrmBjMD/4Bg1xcoYw0yFPMFpyE+jrChSejO0zckjWUommFnXz2fT63Op2qNRw+eIDHzKF2ZEJnoNHU8mY2IlpiZgoYAa9wscjjPvckmlavkUq4z63U/PClMMys9tWUlVy5yEbbmEHNKWC2wlKORaUdb7pByU666U4S6+E7e5KqHbo+3vtLr6ruYDeETntbKSSkAG+cKb/D//Edtt+AYg91zkKAQAA",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:43:39.695Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "6acd1896-7ad2-42d6-a7f6-63988f0c5d70",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.retries_on_500": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should retry on 500 Internal Server Error",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 500,
+                "body": "{\"error\": \"Internal server error\"}"
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_final_success"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880243281,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIAPOpvmoAAzWOwW7DIBBE/wX1GCLAJAS+o6dGEcJ4U6MmNoIlUmT537t21ctK+2Z2ZhcWcvI/8GaO5TF6hIr7emB9wDgyd10Ypifh8MxkUkKduRRcyE95cVo70R2VMV90MKSKaYro00DGPalVKKTkMmcomKAyt7CPR+q3urniOH/z0vqtbqP+BaWmeSKVUs9HtfFUPaWQwhyWBuuBtbY3WH3SMZwsj8IqrmUXue1o3K0cjDU6XMydAvCdgdwxZGwFCMALJvz/8G9Zb+sv6VduvgoBAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:44:03.277Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "9454ca59-c092-413c-933c-f91d7974a87f",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 500,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Internal server error\"}"
+        },
+        {
+          "received_at_ms": 1790880243420,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIAPOpvmoAAzWOwW7DIBBE/wX1GCLAJAS+o6dGEcJ4U6MmNoIlUmT537t21ctK+2Z2ZhcWcvI/8GaO5TF6hIr7emB9wDgyd10Ypifh8MxkUkKduRRcyE95cVo70R2VMV90MKSKaYro00DGPalVKKTkMmcomKAyt7CPR+q3urniOH/z0vqtbqP+BaWmeSKVUs9HtfFUPaWQwhyWBuuBtbY3WH3SMZwsj8IqrmUXue1o3K0cjDU6XMydAvCdgdwxZGwFCMALJvz/8G9Zb+sv6VduvgoBAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:44:03.277Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "9454ca59-c092-413c-933c-f91d7974a87f",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.retries_on_502": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should retry on 502 Bad Gateway",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 502,
+                "body": "{\"error\": \"Bad gateway\"}"
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_final_success"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880248502,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIAPipvmoAAzWOwW7DIBBE/2XVY7AwgeDwHT01ihB2NjVqYiNYIkWW/71rVz3Om9mZXSCk6H/wDQ7SOHjCQrs8QB9oGMFdFqD4ZByeiUNKqpNopZDtZ9s5rZ3sGiPlFx/cYqE4DeTjjYN7Uy2Y2Ul5TpgpYgG3wMcj9tvcXGicv0Wu/Ta3Uf/CXOI8sXts1KlRG4/Fcws74ChXXA9Q674QgpYKLQp7RCN0H6w4a22FUUabuzrfu2C5gN4JOT2ERDUjA3zhRP8f/on1uv4Chxm4jAoBAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:44:08.500Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "aa402e7e-73e5-4ba7-9447-52545f29f8a7",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 502,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Bad gateway\"}"
+        },
+        {
+          "received_at_ms": 1790880248640,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIAPipvmoAAzWOwW7DIBBE/2XVY7AwgeDwHT01ihB2NjVqYiNYIkWW/71rVz3Om9mZXSCk6H/wDQ7SOHjCQrs8QB9oGMFdFqD4ZByeiUNKqpNopZDtZ9s5rZ3sGiPlFx/cYqE4DeTjjYN7Uy2Y2Ul5TpgpYgG3wMcj9tvcXGicv0Wu/Ta3Uf/CXOI8sXts1KlRG4/Fcws74ChXXA9Q674QgpYKLQp7RCN0H6w4a22FUUabuzrfu2C5gN4JOT2ERDUjA3zhRP8f/on1uv4Chxm4jAoBAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:44:08.500Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "aa402e7e-73e5-4ba7-9447-52545f29f8a7",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.retries_on_503": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should retry on 503 Service Unavailable",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503,
+                "body": "{\"error\": \"Service unavailable\"}"
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 3
+          }
+        },
+        {
+          "action": "assert_final_success"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880210129,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIANKpvmoAAzWOwW7DIBBE/2XVY7AAU9fiO3JqFSGM1zVqYyNYIkWW/z1rVz3Om9mZ3cCn6H7wCRbSHBxhoVNeYPAUZrBfG1C8M/b3xCEtdSeUFFJdVW9Na1vZKN198sEYC8UlkIsjB8+mWjCzk/KaMFPEAnaDt984HHNroXn9FrkOx9xB3QNzievCbtvortEHj8VxCztgKVfcL1DruTB+9IOfplYYg50wwQTRv0svBjN5VJP2agxcQM+EnA4+Uc3IAB+40P+Hf2K/7S//x/ibCgEAAA==",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:43:30.126Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "d78baff3-44e6-4c4c-850a-b4fae1f2a1dc",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Service unavailable\"}"
+        },
+        {
+          "received_at_ms": 1790880210244,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIANKpvmoAAzWOwW7DIBBE/2XVY7AAU9fiO3JqFSGM1zVqYyNYIkWW/z1rVz3Om9mZ3cCn6H7wCRbSHBxhoVNeYPAUZrBfG1C8M/b3xCEtdSeUFFJdVW9Na1vZKN198sEYC8UlkIsjB8+mWjCzk/KaMFPEAnaDt984HHNroXn9FrkOx9xB3QNzievCbtvortEHj8VxCztgKVfcL1DruTB+9IOfplYYg50wwQTRv0svBjN5VJP2agxcQM+EnA4+Uc3IAB+40P+Hf2K/7S//x/ibCgEAAA==",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:43:30.126Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "d78baff3-44e6-4c4c-850a-b4fae1f2a1dc",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880210400,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIANKpvmoAAzWOwW7DIBBE/2XVY7AAU9fiO3JqFSGM1zVqYyNYIkWW/z1rVz3Om9mZ3cCn6H7wCRbSHBxhoVNeYPAUZrBfG1C8M/b3xCEtdSeUFFJdVW9Na1vZKN198sEYC8UlkIsjB8+mWjCzk/KaMFPEAnaDt984HHNroXn9FrkOx9xB3QNzievCbtvortEHj8VxCztgKVfcL1DruTB+9IOfplYYg50wwQTRv0svBjN5VJP2agxcQM+EnA4+Uc3IAB+40P+Hf2K/7S//x/ibCgEAAA==",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:43:30.126Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "d78baff3-44e6-4c4c-850a-b4fae1f2a1dc",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.retries_on_504": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should retry on 504 Gateway Timeout",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 504,
+                "body": "{\"error\": \"Gateway timeout\"}"
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_final_success"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880253730,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIAP2pvmoAAzWOwW7DIBBE/wX1GCyb2GDzHT21ihDgbY3a2AiWSJHlf8/iqsd5MzuzO7MxmB94Ms3i4g1CxlNemLPoF6Y/d4bhTtjeI4VEKyTvWt52792o+15310YJ+UEHc8gYVo8mzBQ8m0qGRE5MW4SEATLTO3v7Da7ObRmX7Zun4upcpeYBKYdtJffaCNmIykM21EIO05gKHBdWyrkgB9db5Ubupknxfp4GPsl25OBB+XH4UsoDFeAzAqW9jVhSBfCAFf8//BPH7XgBbeG2PgoBAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:44:13.726Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "65b4a7b8-b997-4d95-9608-ece7c85f77ce",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 504,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Gateway timeout\"}"
+        },
+        {
+          "received_at_ms": 1790880253880,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "application/json",
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-ruby/3.26.2"
+          },
+          "body_base64": "H4sIAP2pvmoAAzWOwW7DIBBE/wX1GCyb2GDzHT21ihDgbY3a2AiWSJHlf8/iqsd5MzuzO7MxmB94Ms3i4g1CxlNemLPoF6Y/d4bhTtjeI4VEKyTvWt52792o+15310YJ+UEHc8gYVo8mzBQ8m0qGRE5MW4SEATLTO3v7Da7ObRmX7Zun4upcpeYBKYdtJffaCNmIykM21EIO05gKHBdWyrkgB9db5Ubupknxfp4GPsl25OBB+XH4UsoDFeAzAqW9jVhSBfCAFf8//BPH7XgBbeG2PgoBAAA=",
+          "mock_parsed_events": [
+            {
+              "timestamp": "2026-10-01T18:44:13.726Z",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-ruby",
+                "$lib_version": "3.26.2",
+                "$is_server": true
+              },
+              "uuid": "65b4a7b8-b997-4d95-9608-ece7c85f77ce",
+              "type": "capture",
+              "event": "test_event"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    }
+  }
+}

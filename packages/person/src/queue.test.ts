@@ -1,0 +1,417 @@
+/**
+ * The erasure queue's lists and its schema, on the real object in workerd,
+ * its SQL held to Cloudflare's limits (`SQL_LIMITS_STRICT`): a statement
+ * binding a value past the hundredth is refused here as Cloudflare refuses
+ * it, so each list is written in parts at the edge of what one takes.
+ */
+
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	ERASURE_PAGE,
+	type ErasureCursor,
+	type ErasureDO,
+	type ErasurePage,
+	type ErasureSummary,
+	IN_FLIGHT_MS,
+	MIGRATIONS,
+	migrate,
+	type QueueMigration,
+	WIPE_GRACE_MS,
+	WIPE_PAGE,
+} from "./queue.ts";
+import { SUBREQUESTS } from "./subrequests.ts";
+import type { CountedErasureDO } from "../test/worker.ts";
+
+const NOW = Date.parse("2026-10-07T12:00:00Z");
+const HOUR = 3_600_000;
+const LATER = NOW + IN_FLIGHT_MS;
+
+let queue: DurableObjectStub<ErasureDO>;
+
+beforeEach(() => {
+	queue = env.ERASURE_QUEUE.getByName(`queue-${crypto.randomUUID()}`);
+});
+
+/**
+ * The queue's counts, as `GET /v0/erasures` reads them. A report is
+ * `unknown`, which RPC's types cannot carry, so the stub's own type for
+ * the call is `never`.
+ */
+const summary = (now: number) => queue.summary(now) as Promise<ErasureSummary>;
+
+/** Person ids as the route sends them: UUIDs, here in the order they sort in. */
+const people = (n: number, from = 0) =>
+	Array.from(
+		{ length: n },
+		(_, i) => `00000000-0000-4000-8000-${(from + i).toString(16).padStart(12, "0")}`,
+	);
+const hours = (n: number, from = 0) =>
+	Array.from({ length: n }, (_, i) => Date.parse("2013-01-01T00:00:00Z") + (from + i) * HOUR);
+
+/** Every page of a list, and how many it took. */
+async function all<T extends string | number>(
+	read: (after: ErasureCursor | null) => Promise<ErasurePage<T>>,
+): Promise<{ values: T[]; pages: number }> {
+	const values: T[] = [];
+	let pages = 0;
+	let after: ErasureCursor | null = null;
+	do {
+		const page: ErasurePage<T> = await read(after);
+		pages++;
+		values.push(...page.values);
+		after = page.next;
+	} while (after);
+	return { values, pages };
+}
+
+describe("a request's lists", () => {
+	it("are held to Cloudflare's limits here", () => {
+		expect(env.SQL_LIMITS_STRICT).toBe("true");
+	});
+
+	// 99 values and the request fill a statement; 100 take two. One value too
+	// many in a part is a statement Cloudflare refuses, and these fail.
+	for (const n of [1, 99, 100, 198, 199, 2 * ERASURE_PAGE + 1]) {
+		it(`keeps ${n} of each whole, written in parts and read in pages`, async () => {
+			const id = await queue.enqueue(people(n), NOW, hours(n));
+			const ids = await all((after) => queue.idsOf([id], after));
+			expect(ids.values).toEqual(people(n));
+			expect(ids.pages).toBe(Math.floor(n / ERASURE_PAGE) + 1);
+			const kept = await all((after) => queue.hoursOf([id], after));
+			expect(kept.values).toEqual(hours(n));
+		});
+	}
+
+	it("pages to any size asked for, and to no more than a page", async () => {
+		const id = await queue.enqueue(people(23), NOW, hours(21));
+		for (const limit of [1, 7, 22, 23, 24]) {
+			const ids = await all((after) => queue.idsOf([id], after, limit));
+			expect(ids.values, `limit ${limit}`).toEqual(people(23));
+			// A full page says where it ended; the page after it may be empty.
+			expect(ids.pages, `limit ${limit}`).toBe(Math.floor(23 / limit) + 1);
+			const kept = await all((after) => queue.hoursOf([id], after, limit));
+			expect(kept.values, `limit ${limit}`).toEqual(hours(21));
+		}
+		const big = await queue.enqueue(people(ERASURE_PAGE + 5), NOW);
+		const first = await queue.idsOf([big], null, ERASURE_PAGE * 10);
+		expect(first.values).toHaveLength(ERASURE_PAGE);
+		expect(first.next).toEqual({ request: big, value: people(1, ERASURE_PAGE - 1)[0] });
+	});
+
+	it("adds to an outstanding request each value once, and nothing to one that is done", async () => {
+		const id = await queue.enqueue(people(150), NOW, hours(150));
+		await queue.addPersonIds(id, people(150, 100));
+		await queue.addHours(id, hours(150, 100));
+		expect((await all((after) => queue.idsOf([id], after))).values).toEqual(people(250));
+		expect((await all((after) => queue.hoursOf([id], after))).values).toEqual(hours(250));
+
+		// Done only once every object is wiped.
+		expect(await queue.complete([id], JSON.stringify({ people: 250 }), LATER)).toBe(0);
+		expect(await queue.wiped(id, people(250))).toBe(0);
+		expect(await queue.complete([id], JSON.stringify({ people: 250 }), LATER)).toBe(1);
+		// Done, it forgets whom it was for, and is given nothing more to keep.
+		await queue.addPersonIds(id, people(3, 900));
+		await queue.addHours(id, hours(3, 900));
+		await queue.addHours(crypto.randomUUID(), hours(3));
+		expect(await queue.idsOf([id])).toEqual({ values: [], next: null });
+		expect(await queue.hoursOf([id])).toEqual({ values: [], next: null });
+		await runInDurableObject(queue, (_object, state) => {
+			const left = state.storage.sql
+				.exec(
+					"SELECT (SELECT count(*) FROM erasure_ids) AS ids, (SELECT count(*) FROM erasure_hours) AS hours",
+				)
+				.one();
+			expect(left).toEqual({ ids: 0, hours: 0 });
+		});
+	});
+
+	it("pages a batch's ids across its requests in order, and only its own", async () => {
+		const a = await queue.enqueue(people(3), NOW);
+		const b = await queue.enqueue([], NOW);
+		const c = await queue.enqueue(people(5, 3), NOW);
+		await queue.wiped(a, people(3));
+		await queue.wiped(c, people(5, 3));
+		const claim = await queue.claim(LATER);
+		// After the claim: the next batch's.
+		await queue.enqueue(people(2, 50), LATER);
+		expect(Object.fromEntries(claim.requests.map((r) => [r.id, r.person_ids]))).toEqual({
+			[a]: 3,
+			[b]: 0,
+			[c]: 5,
+		});
+		const order = [a, c].sort();
+		const expected = order.flatMap((request) => (request === a ? people(3) : people(5, 3)));
+		for (const limit of [1, 2, 4, 8, 9]) {
+			const ids = await all((after) => queue.batchIds(claim.batch, after, limit));
+			expect(ids.values, `limit ${limit}`).toEqual(expected);
+		}
+		expect(await queue.batchIds(crypto.randomUUID())).toEqual({ values: [], next: null });
+		// A page ended at a request since done goes on from the next.
+		const first = await queue.batchIds(claim.batch, null, 1);
+		await queue.complete([first.next?.request as string], "{}", LATER);
+		const rest = await all((after) => queue.batchIds(claim.batch, after ?? first.next));
+		expect(rest.values).toEqual(order[1] === a ? people(3) : people(5, 3));
+	});
+});
+
+/** The queue's table as the first deployments made it: a request's person ids JSON in its row. */
+const FIRST_SHAPE = `
+	CREATE TABLE requests (
+		id           TEXT PRIMARY KEY,
+		requested_at INTEGER NOT NULL,
+		-- JSON. Cleared when the tables are done.
+		person_ids   TEXT,
+		claimed_at   INTEGER,
+		completed_at INTEGER,
+		report       TEXT
+	)`;
+
+/** Columns added to it after, by deployments since: the second hiding's, and the hours as JSON. */
+const ADDED_AFTER = [
+	"ALTER TABLE requests ADD COLUMN rehidden_at INTEGER",
+	"ALTER TABLE requests ADD COLUMN hours TEXT",
+];
+
+describe("the queue's schema", () => {
+	const columns = (sql: SqlStorage) =>
+		sql
+			.exec<{ name: string }>("PRAGMA table_info(requests)")
+			.toArray()
+			.map((c) => c.name);
+
+	it("moves an old-shaped request's lists into rows of their own, intact", async () => {
+		// The most the old row held: 40,000 ids and 20,000 hours, 1.84 MB of it.
+		const outstanding = { id: crypto.randomUUID(), ids: people(40_000), hours: hours(20_000) };
+		const held = { id: crypto.randomUUID(), ids: people(3, 40_000), hours: hours(2, 20_000) };
+		const done = crypto.randomUUID();
+		await runInDurableObject(queue, (_object, state) => {
+			const sql = state.storage.sql;
+			sql.exec(FIRST_SHAPE);
+			for (const statement of ADDED_AFTER) sql.exec(statement);
+			const insert =
+				"INSERT INTO requests (id, requested_at, person_ids, claimed_at, completed_at, report, rehidden_at, hours) VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
+			sql.exec(
+				insert,
+				outstanding.id,
+				NOW,
+				JSON.stringify(outstanding.ids),
+				null,
+				null,
+				null,
+				null,
+				JSON.stringify(outstanding.hours),
+			);
+			// Claimed by a batch still within its lease, and hidden again.
+			sql.exec(
+				insert,
+				held.id,
+				NOW - HOUR,
+				JSON.stringify(held.ids),
+				NOW,
+				null,
+				null,
+				NOW - 30 * 60_000,
+				JSON.stringify(held.hours),
+			);
+			// Done: the old queue cleared its ids and kept its hours.
+			sql.exec(
+				insert,
+				done,
+				NOW - 2 * HOUR,
+				null,
+				NOW - HOUR,
+				NOW - 10 * 60_000,
+				JSON.stringify({ events: 4 }),
+				NOW - 90 * 60_000,
+				JSON.stringify(hours(5)),
+			);
+		});
+
+		expect(await summary(NOW)).toEqual({
+			pending: 2,
+			claimed: 1,
+			oldest_pending_at: NOW - HOUR,
+			recent: [
+				{
+					id: done,
+					requested_at: NOW - 2 * HOUR,
+					completed_at: NOW - 10 * 60_000,
+					report: { events: 4 },
+				},
+			],
+			// The old queue was given a person only once their objects were wiped.
+			wiping: [],
+		});
+		for (const request of [outstanding, held]) {
+			expect((await all((after) => queue.idsOf([request.id], after))).values).toEqual(request.ids);
+			expect((await all((after) => queue.hoursOf([request.id], after))).values).toEqual(
+				request.hours,
+			);
+		}
+		expect(await queue.hoursOf([done])).toEqual({ values: [], next: null });
+		await runInDurableObject(queue, (_object, state) => {
+			const sql = state.storage.sql;
+			expect(columns(sql)).toEqual([
+				"id",
+				"requested_at",
+				"claimed_at",
+				"completed_at",
+				"report",
+				"rehidden_at",
+				"batch",
+			]);
+			expect(sql.exec("SELECT version, name FROM migrations ORDER BY version").toArray()).toEqual([
+				{ version: 1, name: "requests" },
+				{ version: 2, name: "lists" },
+			]);
+		});
+		// Each request where it was: the held one still the batch's, until its
+		// six hours' lease runs out.
+		expect((await queue.claim(LATER)).requests.map((r) => r.id)).toEqual([outstanding.id]);
+		expect((await queue.claim(NOW + 6 * HOUR + 5 * 60_000)).requests).toEqual([
+			{ id: held.id, requested_at: NOW - HOUR, person_ids: 3 },
+		]);
+	});
+
+	it("brings the first deployments' shape, without the columns added since, to the same", async () => {
+		const first = { id: crypto.randomUUID(), ids: people(250) };
+		await runInDurableObject(queue, (_object, state) => {
+			state.storage.sql.exec(FIRST_SHAPE);
+			state.storage.sql.exec(
+				"INSERT INTO requests (id, requested_at, person_ids) VALUES (?, ?, ?)",
+				first.id,
+				NOW,
+				JSON.stringify(first.ids),
+			);
+		});
+		// Due its second hiding, as nothing says it had one.
+		expect(await queue.dueForRehide(LATER, IN_FLIGHT_MS)).toEqual([first.id]);
+		expect((await all((after) => queue.idsOf([first.id], after))).values).toEqual(first.ids);
+		await queue.addHours(first.id, hours(3));
+		expect((await queue.hoursOf([first.id])).values).toEqual(hours(3));
+		await runInDurableObject(queue, (_object, state) => {
+			expect(columns(state.storage.sql)).toEqual([
+				"id",
+				"requested_at",
+				"claimed_at",
+				"completed_at",
+				"report",
+				"rehidden_at",
+				"batch",
+			]);
+		});
+	});
+
+	it("applies each migration once, in order, and refuses a list with a gap", async () => {
+		await summary(NOW);
+		await runInDurableObject(queue, (_object, state) => {
+			const sql = state.storage.sql;
+			const transact = (apply: () => void) => state.storage.transactionSync(apply);
+			expect(migrate(sql, transact, NOW)).toBe(MIGRATIONS.length);
+			expect(sql.exec("SELECT count(*) AS n FROM migrations").one()).toEqual({
+				n: MIGRATIONS.length,
+			});
+			const [first, second] = MIGRATIONS as [QueueMigration, QueueMigration];
+			expect(() => migrate(sql, transact, NOW, [first, { ...second, version: 3 }])).toThrow(
+				"is version 3, not 2",
+			);
+		});
+	});
+});
+
+describe("the wipes", () => {
+	let counted: DurableObjectStub<CountedErasureDO>;
+	/** The counted queue's own instance: what its alarms did. */
+	const inside = <R>(look: (object: CountedErasureDO) => R) =>
+		runInDurableObject(counted, (object) => look(object as unknown as CountedErasureDO));
+	beforeEach(() => {
+		counted = env.COUNTED_ERASURE_QUEUE.getByName(`counted-${crypto.randomUUID()}`);
+	});
+
+	/**
+	 * Runs the queue's first alarm, set a minute on, now; each sets the next
+	 * for at once, which runs on its own. Until none is left due, at once.
+	 */
+	async function drain(stub: DurableObjectStub<ErasureDO>): Promise<void> {
+		await runDurableObjectAlarm(stub);
+		await vi.waitFor(
+			async () => {
+				const at = await runInDurableObject(stub, (_object, state) => state.storage.getAlarm());
+				expect(at === null || at > Date.now() + 30_000).toBe(true);
+			},
+			{ timeout: 60_000, interval: 20 },
+		);
+	}
+	const seen = () =>
+		inside((object) => ({ alarms: [...object.alarms], wipes: new Map(object.wipes) }));
+	const wiping = async (stub: DurableObjectStub<ErasureDO>, now = NOW) =>
+		(await (stub.summary(now) as Promise<ErasureSummary>)).wiping;
+
+	it("records a request with every object still to wipe, and wakes its alarm", async () => {
+		const before = Date.now();
+		const id = await queue.enqueue(people(3), NOW, hours(2));
+		expect(await wiping(queue)).toEqual([{ id, requested_at: NOW, objects: 3, wiped: 0 }]);
+		const at = await runInDurableObject(queue, (_object, state) => state.storage.getAlarm());
+		expect(at).toBeGreaterThanOrEqual(before + WIPE_GRACE_MS);
+		expect(at).toBeLessThanOrEqual(Date.now() + WIPE_GRACE_MS);
+	});
+
+	it("wipes the rest a page an alarm, each within its subrequests, and says how far it has got", async () => {
+		const id = await counted.enqueue(people(2_501), NOW);
+		// The route wiped the first thousand, its own first.
+		expect(await counted.wiped(id, people(WIPE_PAGE))).toBe(1_501);
+		expect(await wiping(counted)).toEqual([
+			{ id, requested_at: NOW, objects: 2_501, wiped: WIPE_PAGE },
+		]);
+		// Done only once all are: no batch takes it before.
+		expect((await counted.claim(LATER)).requests).toEqual([]);
+
+		await drain(counted);
+		const { alarms: calls, wipes } = await seen();
+		expect(calls).toEqual([WIPE_PAGE, 501]);
+		expect(Math.max(...calls)).toBeLessThanOrEqual(SUBREQUESTS / 10);
+		// Each object the route left, once; none it wiped.
+		expect([...wipes.keys()].sort()).toEqual(people(1_501, WIPE_PAGE));
+		expect([...wipes.values()].every((n) => n === 1)).toBe(true);
+		expect(await wiping(counted)).toEqual([]);
+		expect((await counted.claim(LATER)).requests).toEqual([
+			{ id, requested_at: NOW, person_ids: 2_501 },
+		]);
+	});
+
+	it("tries a page's failed wipes again, and a page done twice wipes nothing new", async () => {
+		const id = await counted.enqueue(people(5), NOW);
+		const [down] = people(1, 2);
+		await inside((object) => object.failing.add(down as string));
+		await drain(counted);
+		// The one that failed is still to wipe: tried again at once, as the page did
+		// something, then a minute on, as the next did nothing.
+		expect(await wiping(counted)).toEqual([{ id, requested_at: NOW, objects: 5, wiped: 4 }]);
+		expect((await seen()).alarms).toEqual([5, 1]);
+		await inside((object) => object.failing.clear());
+		await drain(counted);
+		expect(await wiping(counted)).toEqual([]);
+
+		// The same page again, as an alarm retried after its calls and before it marked
+		// them: the objects are wiped a second time, which changes nothing.
+		await runInDurableObject(counted, async (_object, state) => {
+			state.storage.sql.exec("UPDATE erasure_ids SET wiped = 0 WHERE request = ?", id);
+			await state.storage.setAlarm(Date.now() + WIPE_GRACE_MS);
+		});
+		await drain(counted);
+		const { wipes } = await seen();
+		expect(Object.fromEntries(wipes)).toEqual(Object.fromEntries(people(5).map((p) => [p, 2])));
+		expect(await wiping(counted)).toEqual([]);
+		expect(await counted.complete([id], "{}", LATER)).toBe(1);
+	});
+
+	it("hands out at most a pass's share of requests to hide again, the oldest first", async () => {
+		const ids = [];
+		for (let i = 0; i < 3; i++) ids.push(await queue.enqueue(people(1, i), NOW + i));
+		expect(await queue.dueForRehide(LATER + 2, IN_FLIGHT_MS, 2)).toEqual(ids.slice(0, 2));
+		expect(await queue.dueForRehide(LATER + 2, IN_FLIGHT_MS, 2)).toEqual(ids.slice(2));
+		expect(await queue.dueForRehide(LATER + 2, IN_FLIGHT_MS, 2)).toEqual([]);
+	});
+});

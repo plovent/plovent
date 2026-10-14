@@ -1,0 +1,23 @@
+# A workspace of its own, so the SDK versions under test stay pinned here and
+# out of plovent's main install.
+packages: []
+
+# The project's release-age policy, a week (the root pnpm-workspace.yaml).
+minimumReleaseAge: 10080
+
+# The SDKs under test are pinned to exact versions, often recorded the day
+# they are released. Exempt PostHog's own packages from the release-age
+# policy rather than relax it for everything else.
+minimumReleaseAgeExclude:
+  - posthog-js
+  - posthog-node
+  - '@posthog/browser-common'
+  - '@posthog/core'
+  - '@posthog/types'
+
+allowBuilds:
+  # A dependency of posthog-js whose postinstall only prints a banner.
+  core-js: false
+  # Bundles PostHog's unreleased @posthog/browser from source for the Chrome
+  # adapter. Its postinstall checks the platform binary is present.
+  esbuild: true

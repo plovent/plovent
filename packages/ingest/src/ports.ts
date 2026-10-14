@@ -1,0 +1,386 @@
+/**
+ * Ports: everything the ingest core needs from its host, and nothing about how
+ * the host provides it. `edge-self` binds these to env vars and the
+ * deployer's own projects; `edge-hosted` binds them to a tenant registry with
+ * metering in the request path. The core never learns which it is running
+ * under.
+ */
+
+import type {
+	Event,
+	HeatmapRow,
+	LogRow,
+	MetricRow,
+	PersonStep,
+	Properties,
+	RecordingRetention,
+	RollupRow,
+	SpanRow,
+} from "@plovent/schema";
+
+export interface Tenant {
+	project_id: string;
+	/** Rejected before any work is done when false. */
+	enabled: boolean;
+	/** Hosted only. `null` means unmetered (self-deploy). */
+	quota: TenantQuota | null;
+	/**
+	 * PostHog's opt-in `$feature_flag_called` default: such an event is
+	 * processed without a person unless its distinct id already has one, so
+	 * server-side flag evaluation does not create a person for every id it
+	 * sees. Off unless set, as in PostHog.
+	 */
+	flag_called_personless?: boolean;
+	/**
+	 * PostHog's per-project `person_processing_opt_out`: every event is
+	 * processed as if the SDK had sent `$process_person_profile: false`. No
+	 * person is created or updated, identity events are dropped, and an event
+	 * whose distinct id already has a person takes that person's id but is
+	 * never a `force_upgrade`. Off unless set, as in PostHog.
+	 */
+	person_processing_opt_out?: boolean;
+	/**
+	 * PostHog's `extra_settings.person_last_seen_at_enabled`: each event moves
+	 * its person's `last_seen_at` forward to the event's hour, unless it says
+	 * `$update_person_last_seen_at: false` — at most one person write an hour
+	 * per active person. Without it, `last_seen_at` stays the hour the person
+	 * was created. Off unless set, as in PostHog.
+	 */
+	person_last_seen_at_enabled?: boolean;
+	/**
+	 * Session replay (REPLAY.md): PostHog's `session_recording_opt_in`, with
+	 * its `session_recording_retention_period` and `capture_console_log_opt_in`.
+	 * Off unless set, as in PostHog.
+	 */
+	session_recording?: SessionRecordingSettings | null;
+	/**
+	 * PostHog's `heatmaps_opt_in` (API.md §5.17): posthog-js records heatmaps,
+	 * and the points it sends, and page views' scroll depths, are kept. Off
+	 * unless set: PostHog's SDK records none for a project that has not said,
+	 * and here none are kept for it either.
+	 */
+	heatmaps_opt_in?: boolean;
+	/**
+	 * PostHog's `capture_dead_clicks`: remote config's `captureDeadClicks`,
+	 * which turns posthog-js's `$dead_click` events on where the site has not
+	 * said. Off unless set, as in PostHog.
+	 */
+	capture_dead_clicks?: boolean;
+}
+
+export interface SessionRecordingSettings {
+	/** How long recordings are kept; PostHog's default is 30 days. */
+	retention: RecordingRetention;
+	/** Console lines recorded and counted; PostHog's default is on. */
+	console_logs: boolean;
+}
+
+export interface TenantQuota {
+	events_remaining: number;
+	/** When exhausted, the SDK is told so rather than being silently dropped. */
+	over_limit: boolean;
+}
+
+export interface TenantResolver {
+	/** Returns null for an unknown or revoked token. */
+	byToken(token: string): Promise<Tenant | null>;
+}
+
+export interface PersonRef {
+	person_id: string;
+	properties: Properties;
+	/** When the person was created, epoch ms. */
+	created_at: number;
+	/**
+	 * The person's `last_seen_at` as stored, epoch ms, where known. The layer
+	 * checks an event's against it to tell whether the event needs a write.
+	 */
+	last_seen_at?: number | null;
+}
+
+export interface PersonOutcome {
+	/**
+	 * One per step, in order: the person each event belongs to, and the
+	 * properties that event is stamped with — its snapshot.
+	 */
+	results: PersonRef[];
+	/** Answered from cache, with no Durable Object touched. */
+	cached: boolean;
+}
+
+/**
+ * The person layer, as the ingest core sees it.
+ *
+ * It gets one distinct id's personful events at a time, in order, because the
+ * order is the semantics: a merge must land before the property writes that
+ * follow it, and each event's snapshot is the person as of that event.
+ *
+ * Overrides do not pass through here. Each identity object writes an override
+ * in the same write as the mapping change it records, and delivers it itself.
+ */
+/**
+ * Where pre-aggregated rows go. Optional: a deployment without one still
+ * ingests and still answers every dashboard, from raw events.
+ *
+ * Separate from `EventSink` because the two are sent in parallel and fail
+ * independently — a rollup that does not land costs a slower dashboard, where
+ * an event that does not land is gone.
+ */
+export interface RollupSink {
+	emit(rows: RollupRow[]): Promise<void>;
+}
+
+/**
+ * Where heatmap rows go (`heatmaps.ts`). Optional: without one, a project's
+ * heatmaps are off whatever it says, and `$$heatmap` events are dropped.
+ */
+export interface HeatmapSink {
+	emit(rows: HeatmapRow[]): Promise<void>;
+}
+
+/**
+ * Where OpenTelemetry log rows go (API.md §5.23). Optional: without one,
+ * `/i/v1/logs` answers that logs are not served here.
+ */
+export interface LogSink {
+	emit(rows: LogRow[]): Promise<void>;
+}
+
+/**
+ * Where OpenTelemetry span rows go (API.md §5.38). Optional: without one,
+ * `/i/v1/traces` answers that traces are not served here.
+ */
+export interface TraceSink {
+	emit(rows: SpanRow[]): Promise<void>;
+}
+
+/**
+ * Where OpenTelemetry metric rows go (API.md §5.24). Optional: without one,
+ * `/i/v1/metrics` answers that metrics are not served here.
+ */
+export interface MetricSink {
+	emit(rows: MetricRow[]): Promise<void>;
+}
+
+export interface PersonResolver {
+	process(projectId: string, distinctId: string, steps: PersonStep[]): Promise<PersonOutcome>;
+	/**
+	 * The person a distinct id already belongs to, if any — PostHog's
+	 * `fetchForChecking`, for personless events. Creates nothing, and caches
+	 * the answer either way.
+	 */
+	lookup(projectId: string, distinctId: string): Promise<PersonRef | null>;
+	/**
+	 * Durable Object touches this resolver has made, cumulative. A resolver is
+	 * created per request. The ratio of this to events is the number the cost
+	 * model hangs on, which is why every object call is counted — a merge fans
+	 * out to several.
+	 */
+	readonly touches: number;
+}
+
+export interface EventSink {
+	/**
+	 * Hand canonical events to durable storage, in order. Implementations should
+	 * batch.
+	 *
+	 * An event too big for the storage on its own can never be stored, so it is
+	 * not sent: the sink names it in `too_big`, and it is dropped rather than
+	 * handed back to an SDK that would only send it again.
+	 *
+	 * On failure, throw — with a numeric `delivered` on the error if some of the
+	 * events, from the first, are settled (landed, or too big to send), and
+	 * with `too_big` as above. Those not delivered go back to the SDK to be
+	 * sent again.
+	 */
+	emit(events: Event[]): Promise<EmitReport | undefined>;
+}
+
+/** What a sink has to say about a batch besides that it landed. */
+export interface EmitReport {
+	/** The `event_id`s of events too big to ever store. They were not sent. */
+	too_big?: ReadonlySet<string>;
+}
+
+/** No-op in self-deploy. In hosted, this is where usage becomes money. */
+export interface Meter {
+	record(projectId: string, usage: UsageRecord): void;
+}
+
+export interface UsageRecord {
+	events: number;
+	bytes_in: number;
+	do_touches: number;
+}
+
+export interface Clock {
+	now(): number;
+}
+
+export const systemClock: Clock = { now: () => Date.now() };
+
+/**
+ * Where a `$groupidentify` goes: one object per group, which merges what the
+ * event set into the group's properties. Absent in a deployment that keeps no
+ * group state, and then those events are stored like any other and nothing is
+ * written about the group itself.
+ */
+export interface GroupResolver {
+	identify(
+		projectId: string,
+		groupType: string,
+		groupKey: string,
+		set: Properties,
+		timestamp: number,
+	): Promise<void>;
+}
+
+/**
+ * Where the group types events name go: the project's group type mapping,
+ * which gives each an index, 0 to 4, on first sight, as PostHog's ingestion
+ * does, so a group flag can name it (FLAGS.md §4). Told every batch's types,
+ * it keeps its work off the response path.
+ */
+export interface GroupTypeRegistry {
+	see(projectId: string, groupTypes: readonly string[]): void;
+}
+
+/**
+ * Where stored events are counted for the realtime cohorts flags name
+ * (FLAGS.md §5): each tally the project keeps, folded into the objects of the
+ * people whose events it counts. Told every batch's stored events, it keeps
+ * its work off the response path.
+ */
+export interface TallyCounter {
+	count(projectId: string, events: readonly Event[]): void;
+}
+
+/**
+ * Where stored events are matched to the project's destinations (API.md
+ * §5.25): each match queued for the consumer that runs them. Told every
+ * batch's stored events, it keeps its work off the response path.
+ */
+export interface DestinationDispatcher {
+	dispatch(projectId: string, events: readonly Event[]): void;
+}
+
+/**
+ * Where stored generations are sampled for the project's AI evaluations
+ * (API.md §5.43): each match queued for the consumer that judges it. Told
+ * every batch's stored events, it keeps its work off the response path.
+ */
+export interface EvaluationDispatcher {
+	dispatch(projectId: string, events: readonly Event[]): void;
+}
+
+/** An `$exception` event, as error tracking takes it. */
+export interface ExceptionEvent {
+	uuid: string;
+	/** The event's time, epoch ms. */
+	timestamp: number;
+	properties: Record<string, unknown>;
+	/** Who sent it: its issue's latest occurrence names them. */
+	distinct_id?: string;
+}
+
+/**
+ * An internal event error tracking emits as it processes an exception: an
+ * issue made, a resolved one reopened, or one spiking (PostHog's
+ * `$error_tracking_issue_*`), for the project's internal destinations.
+ */
+export interface IssueLifecycleEvent {
+	event: string;
+	uuid: string;
+	distinct_id: string;
+	timestamp: string;
+	properties: Record<string, unknown>;
+}
+
+/**
+ * What error tracking made of one: the properties to store — processed, or
+ * as sent with why they did not read in `$cymbal_errors` — or dropped, by a
+ * suppression rule or a suppressed issue, as PostHog drops it unstored; and
+ * the internal events its issue's link set off.
+ */
+export type ExceptionOutcome =
+	| {
+			kind: "processed" | "failed";
+			properties: Record<string, unknown>;
+			lifecycle?: readonly IssueLifecycleEvent[];
+	  }
+	| { kind: "dropped" };
+
+/**
+ * Where error tracking's internal events go: the project's internal
+ * destinations, off the response path. Absent: they are not sent.
+ */
+export interface IssueLifecycleDispatcher {
+	dispatch(projectId: string, events: readonly IssueLifecycleEvent[]): void;
+}
+
+/**
+ * Error tracking (`@plovent/error-tracking`): each `$exception` processed as
+ * PostHog's cymbal processes it, its issue found or made. Absent: exceptions
+ * are stored as sent.
+ */
+export interface ExceptionProcessor {
+	process(projectId: string, events: readonly ExceptionEvent[]): Promise<ExceptionOutcome[]>;
+}
+
+export interface IngestDeps {
+	tenants: TenantResolver;
+	people: PersonResolver;
+	groups?: GroupResolver;
+	groupTypes?: GroupTypeRegistry;
+	tallies?: TallyCounter;
+	/** Destinations, if the deployment runs them. */
+	destinations?: DestinationDispatcher;
+	/** AI evaluations, if the deployment runs them. */
+	evaluations?: EvaluationDispatcher;
+	sink: EventSink;
+	/**
+	 * Where pre-aggregated rows go, if the deployment has a rollup table.
+	 * Without one, dashboards read raw events — slower, and correct.
+	 */
+	rollup?: RollupSink;
+	/** Where heatmap rows go, if the deployment has the table. */
+	heatmaps?: HeatmapSink;
+	/** Where OpenTelemetry log rows go, if the deployment has the table. */
+	logs?: LogSink;
+	/** Where OpenTelemetry metric rows go, if the deployment has the table. */
+	metrics?: MetricSink;
+	/** Where OpenTelemetry span rows go, if the deployment has the table. */
+	traces?: TraceSink;
+	/** Error tracking, if the deployment keeps issues. */
+	exceptions?: ExceptionProcessor;
+	/** Where error tracking's internal events go, if the deployment runs destinations. */
+	issueEvents?: IssueLifecycleDispatcher;
+	meter: Meter;
+	clock: Clock;
+	/** Geo from the Cloudflare request object. Absent in tests and in Node. */
+	geo?: GeoContext;
+	/**
+	 * For work that must finish but need not finish first — `ctx.waitUntil` in
+	 * a Worker. The rollup uses it. Without one, that work is awaited, which is
+	 * what the tests want and what a Node caller gets.
+	 */
+	waitUntil?: (promise: Promise<unknown>) => void;
+	/**
+	 * How many person reads a batch may have in flight. Defaults to 32, capped
+	 * at 256 — a Durable Object call is a subrequest, and a Worker has a budget
+	 * of them.
+	 *
+	 * **Raising it is not known to help.** Measured against a real deployment,
+	 * 500 brand-new visitors took 17.3 s at 128 and 16.1 s at 32: the limit is
+	 * how fast Durable Objects can be created, not how many reads are queued.
+	 * Returning visitors come from the colo cache and never queue at all. The
+	 * knob is here to be re-measured, not because it is a lever.
+	 */
+	lookup_concurrency?: number;
+}
+
+export interface GeoContext {
+	country: string | null;
+	region: string | null;
+	city: string | null;
+}

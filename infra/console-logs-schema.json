@@ -1,0 +1,49 @@
+{
+  "fields": [
+    {
+      "name": "project_id",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "session_id",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "distinct_id",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "person_id",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "timestamp",
+      "type": "timestamp",
+      "required": true
+    },
+    {
+      "name": "level",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "message",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "block_key",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "retention_period_days",
+      "type": "int32",
+      "required": true
+    }
+  ]
+}

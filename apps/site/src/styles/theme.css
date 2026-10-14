@@ -1,0 +1,320 @@
+/*
+ * The theme: the only file that names a colour, a size or a curve.
+ *
+ * Two tiers. The palette and each mode's values are plain variables on :root;
+ * only semantic names reach Tailwind (@theme inline below), so a component can
+ * say `bg-raised` but never `bg-orange-500`, and dark mode is an edit here.
+ *
+ * Palette: cloudflare.com's marketing tokens (flaming orange #ff5e1f, warm
+ * darks) around Kumo, Cloudflare's dashboard library, whose own tokens the
+ * dashboard demo uses as shipped. Event stages borrow Kumo's status colours:
+ * recorded is its warning amber, sent its info blue, landed its success green.
+ */
+
+/* Tailwind's palette goes. Kumo's tokens, imported after this file, stay. */
+@theme {
+	--color-*: initial;
+	/* Kumo's badges set their text in these two. */
+	--color-white: #fff;
+	--color-black: #000;
+
+	/* type: cloudflare.com's hero scale (h1 2.75 → 4rem, leading .99, tracking -.025em,
+	   weight 500), as role-named steps. Kumo's xs to lg are its own, for the demo. */
+	--font-display:
+		"Inter Tight Variable", "Inter Tight Fallback", ui-sans-serif, system-ui, sans-serif;
+	--font-sans:
+		"Inter Variable", "Inter Fallback", ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+		sans-serif;
+	--font-mono:
+		"JetBrains Mono Variable", "JetBrains Mono Fallback", ui-monospace, "SF Mono", Menlo, monospace;
+	--text-micro: 0.6875rem;
+	--text-label: 0.75rem;
+	--text-code: 0.8125rem;
+	--text-small: 0.875rem;
+	--text-body: 1rem;
+	--text-cta: 1.0625rem;
+	--text-logo: 1.1875rem;
+	--text-count: 1.25rem;
+	--text-stat: 2rem;
+	--text-lede: clamp(1.05rem, 1rem + 0.25vw, 1.125rem);
+	--text-h2: clamp(2rem, 1.4rem + 2.4vw, 3.5rem);
+	--text-h1: clamp(2.75rem, 1.9rem + 3.2vw, 4rem);
+	--leading-h1: 0.99;
+	--leading-label: 1.2;
+	--leading-note: 1.35;
+	--leading-body: 1.5;
+	--tracking-head: -0.025em;
+	--tracking-label: 0.06em;
+
+	/*
+	 * spacing, by intent: Box's gap, padding and margin take these names, never
+	 * pixels. Each is space-<name>, not a bare <name>: Tailwind reads --spacing-*
+	 * for widths and line heights as well, so a bare none or xs would turn
+	 * leading-none into line-height: 0 and max-w-xs into 4px, Kumo's included.
+	 */
+	--spacing-space-none: 0px;
+	--spacing-space-2xs: 2px;
+	--spacing-space-xs: 4px;
+	--spacing-space-s: 8px;
+	--spacing-space-m: 12px;
+	--spacing-space-l: 16px;
+	--spacing-space-xl: 24px;
+	--spacing-space-2xl: 32px;
+	--spacing-space-3xl: 48px;
+	--spacing-space-4xl: 64px;
+	--spacing-space-5xl: 96px;
+
+	/* layout */
+	--spacing-gutter: clamp(16px, 4vw, 32px);
+	--spacing-nav: 64px;
+	--spacing-hero-top: calc(var(--spacing-nav) + clamp(32px, 6vw, 80px));
+	--spacing-hero-bottom: clamp(56px, 7vw, 96px);
+	--spacing-hero: clamp(32px, 5vw, 72px);
+	--spacing-flow: clamp(16px, 2.6vw, 28px);
+	--spacing-demo: clamp(8px, 2vw, 24px);
+	--container-content: 1200px;
+	/* Measures in em, so they hold while the webfont loads: about 52 characters of Inter. */
+	--container-lede: 32.5em;
+	--container-hint: 29em;
+	--container-measure: 45em;
+	/* Where the two-column layouts stack, and where the install command tightens. */
+	--breakpoint-split: 60rem;
+	--breakpoint-xs: 26.25rem;
+	--blur-flow: 18px;
+
+	/* motion: cloudflare.com's strong ease-out, Emil Kowalski's ease-in-out for movement,
+	   and the browser's own ease for colour and opacity */
+	--ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+	--ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+	--ease-gentle: ease;
+}
+
+:root {
+	/* palette */
+	--cf-accent-100: #ff5e1f;
+	--cf-accent-200: #ff7038;
+	--cf-dark-accent: #d63c01;
+	--cf-compute: #0a95ff;
+	--cf-storage: #ee0ddb;
+
+	/* surfaces and text */
+	--page: #fff;
+	--raised: #f9f7f6;
+	--line: #e3e0de;
+	--line-strong: #ccc;
+	--ink: #262626;
+	--strong: #111;
+	--muted: #707070;
+	--accent: var(--cf-accent-100);
+	--accent-ink: var(--cf-dark-accent);
+	--hero-ink: #111;
+	--hero-copy: #262626;
+	--dot: #0000001f;
+	--compute: var(--cf-compute);
+	--storage: var(--cf-storage);
+
+	/* controls */
+	--action: var(--cf-accent-100);
+	--action-ink: #fff;
+	--action-ring: inset 0 0 0 1.5px #0000;
+	--action-hover: var(--cf-accent-200);
+	--action-hover-ink: #fff;
+	--action-hover-ring: inset 0 0 0 1.5px #0000;
+	--ghost: #ffffff99;
+	--ghost-hover: #ffffffd9;
+
+	/* glass and cards */
+	--card: #fff;
+	--card-ring: oklch(14.5% 0 0 / 0.1);
+	--shadow: oklch(0% 0 0 / 0.08);
+	--panel: #ffffffa6;
+	--panel-shadow: #3a2a2033;
+	--glass: #ffffffd9;
+	--glass-rim: #ffffffe6;
+	--veil-side: #ffffffe6;
+	--veil-mid: #ffffffa3;
+	--veil-foot: #fff;
+	/* what @liquidglassjs/core tints and rims its surfaces with */
+	--glass-paper: #fff;
+	--glass-ink: #000;
+
+	/* status (Kumo) */
+	--good: oklch(43.2% 0.095 166.913);
+	--good-tint: oklch(96.2% 0.043 156.7 / 0.57);
+	--info: oklch(42.4% 0.199 265.638);
+	--info-tint: oklch(93.2% 0.032 255.6 / 0.45);
+	--warn: oklch(50% 0.13 55);
+	--warn-tint: oklch(93.1% 0.107 94.6 / 0.35);
+	--prop: var(--cf-dark-accent);
+
+	/* an event's stage, as a droplet colour */
+	--stage-recorded: oklch(64.5% 0.168 50);
+	--stage-sent: oklch(62.3% 0.214 259.815);
+	--stage-landed: oklch(59.6% 0.145 163.225);
+
+	/* the wordmark's orb, until public/mark.svg paints its sunset over it */
+	--orb: #ff8a3d;
+	/* WeatherHero's clock-based fallback, independent of the page's colour scheme. */
+	--weather-day-zenith: #8dbbe0;
+	--weather-day-horizon: #cbdce5;
+	--weather-night-zenith: #101c38;
+	--weather-night-horizon: #26314b;
+
+	/* a droplet's highlight, and selected text */
+	--shine: #fff;
+	--selection: #ffe9e0;
+	--selection-ink: #c33d08;
+
+	/* dashboard demo: Kumo's chart palette (Kumo's own tokens style the rest) */
+	--series-1: #4290f0;
+	--series-2: #f5b647;
+
+	color-scheme: light dark;
+}
+
+/* Dark: cloudflare.com's warm darks; the dashboard keeps Kumo's own. */
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) {
+		--page: #151414;
+		--raised: #2a2927;
+		--line: #f0e3de24;
+		--line-strong: #f0e3de40;
+		--ink: #f0e3de;
+		--strong: #fffbf5;
+		--muted: #9a9390;
+		--accent-ink: #ff7038;
+		--hero-ink: #fffbf5;
+		--hero-copy: #f0e3de;
+		--dot: #f0e3de1f;
+		--action: #fffbf5;
+		--action-ink: #1f1f1f;
+		--action-ring: inset 0 0 0 1.5px #fffbf500;
+		--action-hover: transparent;
+		--action-hover-ink: #fffbf5;
+		--action-hover-ring: inset 0 0 0 1.5px #fffbf580;
+		--ghost: #fffbf50f;
+		--ghost-hover: #fffbf51f;
+		--card: #1c1b1a;
+		--card-ring: #f0e3de24;
+		--shadow: oklch(0% 0 0 / 0.3);
+		--panel: #15141470;
+		--panel-shadow: #000000b3;
+		--glass: #151414d1;
+		--glass-rim: #fffbf533;
+		--veil-side: #151414e0;
+		--veil-mid: #151414ad;
+		--veil-foot: #151414;
+		--glass-paper: #151414;
+		--glass-ink: #fffbf5;
+		--good: oklch(76.5% 0.177 163.223);
+		--good-tint: oklch(39.3% 0.096 152.3 / 0.24);
+		--info: oklch(70.7% 0.165 254.624);
+		--info-tint: oklch(38% 0.145 265.5 / 0.24);
+		--warn: oklch(80% 0.15 70);
+		--warn-tint: oklch(35.3% 0.079 65 / 0.37);
+		--prop: #fcad32;
+		--stage-recorded: oklch(73.9% 0.177 58.2);
+		--stage-sent: oklch(70.7% 0.165 254.624);
+		--stage-landed: oklch(76.5% 0.177 163.223);
+		--series-2: #eeb720;
+		color-scheme: dark;
+	}
+}
+:root[data-theme="dark"] {
+	--page: #151414;
+	--raised: #2a2927;
+	--line: #f0e3de24;
+	--line-strong: #f0e3de40;
+	--ink: #f0e3de;
+	--strong: #fffbf5;
+	--muted: #9a9390;
+	--accent-ink: #ff7038;
+	--hero-ink: #fffbf5;
+	--hero-copy: #f0e3de;
+	--dot: #f0e3de1f;
+	--action: #fffbf5;
+	--action-ink: #1f1f1f;
+	--action-ring: inset 0 0 0 1.5px #fffbf500;
+	--action-hover: transparent;
+	--action-hover-ink: #fffbf5;
+	--action-hover-ring: inset 0 0 0 1.5px #fffbf580;
+	--ghost: #fffbf50f;
+	--ghost-hover: #fffbf51f;
+	--card: #1c1b1a;
+	--card-ring: #f0e3de24;
+	--shadow: oklch(0% 0 0 / 0.3);
+	--panel: #15141470;
+	--panel-shadow: #000000b3;
+	--glass: #151414d1;
+	--glass-rim: #fffbf533;
+	--veil-side: #151414e0;
+	--veil-mid: #151414ad;
+	--veil-foot: #151414;
+	--glass-paper: #151414;
+	--glass-ink: #fffbf5;
+	--good: oklch(76.5% 0.177 163.223);
+	--good-tint: oklch(39.3% 0.096 152.3 / 0.24);
+	--info: oklch(70.7% 0.165 254.624);
+	--info-tint: oklch(38% 0.145 265.5 / 0.24);
+	--warn: oklch(80% 0.15 70);
+	--warn-tint: oklch(35.3% 0.079 65 / 0.37);
+	--prop: #fcad32;
+	--stage-recorded: oklch(73.9% 0.177 58.2);
+	--stage-sent: oklch(70.7% 0.165 254.624);
+	--stage-landed: oklch(76.5% 0.177 163.223);
+	--series-2: #eeb720;
+	color-scheme: dark;
+}
+:root[data-theme="light"] {
+	color-scheme: light;
+}
+
+/* The semantic names, the only colours, shadows and frosts a component can name. */
+@theme inline {
+	--color-page: var(--page);
+	--color-raised: var(--raised);
+	--color-line: var(--line);
+	--color-line-strong: var(--line-strong);
+	--color-ink: var(--ink);
+	--color-strong: var(--strong);
+	--color-muted: var(--muted);
+	--color-accent: var(--accent);
+	--color-accent-ink: var(--accent-ink);
+	--color-hero-ink: var(--hero-ink);
+	--color-hero-copy: var(--hero-copy);
+	--color-dot: var(--dot);
+	--color-compute: var(--compute);
+	--color-storage: var(--storage);
+	--color-action: var(--action);
+	--color-action-ink: var(--action-ink);
+	--color-action-hover: var(--action-hover);
+	--color-action-hover-ink: var(--action-hover-ink);
+	--color-ghost: var(--ghost);
+	--color-ghost-hover: var(--ghost-hover);
+	--color-card: var(--card);
+	--color-panel: var(--panel);
+	--color-glass: var(--glass);
+	--color-good: var(--good);
+	--color-good-tint: var(--good-tint);
+	--color-info: var(--info);
+	--color-info-tint: var(--info-tint);
+	--color-warn: var(--warn);
+	--color-warn-tint: var(--warn-tint);
+	--color-prop: var(--prop);
+	--color-stage-recorded: var(--stage-recorded);
+	--color-stage-sent: var(--stage-sent);
+	--color-stage-landed: var(--stage-landed);
+	--color-orb: var(--orb);
+	--color-series-1: var(--series-1);
+	--color-series-2: var(--series-2);
+
+	--shadow-hairline: 0 1px 0 var(--line);
+	--shadow-glow: 0 0 12px var(--accent);
+	--shadow-action: var(--action-ring);
+	--shadow-action-hover: var(--action-hover-ring);
+	--shadow-node: 0 0 0 1px var(--card-ring), 0 1px 2px var(--shadow);
+	--shadow-panel: inset 0 1px 0 var(--glass-rim), 0 40px 90px -40px var(--panel-shadow);
+	--shadow-tip: 0 12px 30px -10px var(--panel-shadow);
+	--shadow-toast: 0 10px 30px -8px var(--shadow), 0 2px 6px var(--shadow);
+	--shadow-demo: 0 0 0 1px var(--color-kumo-line), 0 18px 48px -12px var(--color-kumo-shadow-drop);
+}

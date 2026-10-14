@@ -1,0 +1,9 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    // Both: bench runs in node, but it imports adapters, whose KV tenant
+    // resolver references Workers types even though bench never uses it.
+    "types": ["node", "@cloudflare/workers-types"]
+  },
+  "include": ["src/**/*.ts"]
+}

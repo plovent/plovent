@@ -1,0 +1,110 @@
+/*
+ * Ported from PostHog (MIT, (c) PostHog Inc.), commit
+ * dea3a53a4094c7bef72ab60f0e365a68000dfd75:
+ * posthog-js packages/browser-next/src/index.ts.
+ *
+ * Changed for plovent: the web context (web/web.ts) is installed by
+ * default, as posthog-js has it.
+ */
+
+import { isAnalyticsExtension } from "./analytics-internal.ts";
+import { analytics } from "./automatic-analytics.ts";
+import { createPostHogCore } from "./posthog.ts";
+import type { PostHog, PostHogOptions } from "./types.ts";
+import { WebAnalytics, webAnalytics } from "./web/web.ts";
+
+/**
+ * Creates a browser client with first-party analytics delivery loaded lazily
+ * by default, and the web context installed.
+ */
+export const createPostHog = async (options: PostHogOptions): Promise<PostHog> => {
+	const extensions = [...(options?.extensions ?? [])];
+	let loadingError: unknown;
+	// The web context, ahead of the configured extensions so that their
+	// properties win over its own. The core still captures the initial
+	// pageview; this adds a single-page app's navigation.
+	if (!extensions.some((extension) => extension.name === WebAnalytics)) {
+		let web: PostHogOptions["web"] = {};
+		let capturePageview: PostHogOptions["capturePageview"];
+		let capturePageleave: PostHogOptions["capturePageleave"];
+		let storage: PostHogOptions["storage"];
+		try {
+			web = options?.web ?? web;
+			capturePageview = options?.capturePageview;
+			capturePageleave = options?.capturePageleave;
+			storage = options?.storage;
+		} catch {
+			// Unavailable configuration uses defaults.
+		}
+		if (web !== false) {
+			try {
+				extensions.unshift(
+					webAnalytics({
+						...web,
+						...(capturePageview === undefined ? {} : { capturePageview }),
+						...(capturePageleave === undefined ? {} : { capturePageleave }),
+						// A client told to keep nothing in storage keeps nothing in sessionStorage either.
+						...(storage === false && web.sessionStorage === undefined
+							? { sessionStorage: false }
+							: {}),
+					}),
+				);
+			} catch (error) {
+				loadingError = error;
+			}
+		}
+	}
+	if (!extensions.some(isAnalyticsExtension)) {
+		let configuration: PostHogOptions["analytics"] = { load: "lazy" };
+		try {
+			configuration = options?.analytics ?? configuration;
+		} catch {
+			// Unavailable configuration uses defaults.
+		}
+		if (configuration !== false) {
+			try {
+				extensions.unshift(analytics(configuration));
+			} catch (error) {
+				loadingError = error;
+			}
+		}
+	}
+	const client = await createPostHogCore(options, extensions);
+	if (loadingError) {
+		client.logger.error("Automatic analytics loading failed", loadingError);
+	}
+	return client;
+};
+
+export type {
+	AnalyticsConfiguration,
+	AnalyticsOptions,
+	ApiResponse,
+	AutomaticAnalyticsOptions,
+	BrowserClient,
+	BrowserFetch,
+	BrowserNavigator,
+	CaptureOptions,
+	CaptureOutcome,
+	CaptureOutcomeStatus,
+	CapturePageview,
+	CaptureSummary,
+	CorePostHogOptions,
+	Disposable,
+	EventPropertyContext,
+	Extension,
+	GroupInfo,
+	IdentifyInfo,
+	LoadStrategy,
+	NewSessionInfo,
+	NewSessionReason,
+	PersonProfiles,
+	PostHog,
+	PostHogOptions,
+	RemoteConfig,
+	SendRequestInit,
+	SessionContext,
+	StorageLike,
+	WebContextOptions,
+} from "./types.ts";
+export { version } from "./version.ts";

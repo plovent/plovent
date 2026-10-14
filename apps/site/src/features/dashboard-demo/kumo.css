@@ -1,0 +1,18 @@
+/*
+ * The dashboard demo's stylesheet: the page's own, whole, then Kumo's component
+ * styles and the classes its components carry. The demo's lazy chunk imports
+ * it, so the page's first paint does not wait on a dashboard's worth of CSS.
+ *
+ * It is the whole page's stylesheet, not only Kumo's part, because two Tailwind
+ * builds on one page must not disagree on order: a class both emit, flex-col
+ * say, arrives again in the later sheet and overrides the earlier sheet's
+ * variants of it, max-md:flex-row among them. As a superset, this sheet's order
+ * is the only order once it arrives.
+ *
+ * Of Kumo, only the chunks of the components the demo uses are scanned. A demo
+ * that takes up another Kumo component adds its chunk to the list.
+ */
+@import "../../styles/app.css";
+@import "@cloudflare/kumo/styles/tailwind";
+
+@source "../../../node_modules/@cloudflare/kumo/dist/chunks/{badge,button,checkbox,label,layer-card,loader,meter,MeterLabel,table,tabs,TabsList,text,tooltip,TooltipPopup}-*.js";

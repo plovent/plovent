@@ -1,0 +1,12 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "plovent-group-test",
+  "main": "test/worker.ts",
+  "compatibility_date": "2026-08-15",
+  "durable_objects": {
+    "bindings": [{ "name": "GROUP", "class_name": "GroupDO" }],
+  },
+  "exports": {
+    "GroupDO": { "type": "durable-object", "storage": "sqlite" },
+  },
+}

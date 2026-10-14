@@ -1,0 +1,58 @@
+The plovent Commercial License
+
+Copyright (c) 2026 Amir Abushanab. All rights reserved.
+
+This license governs only the contents of the "commercial/" directory. Every
+other part of this repository is licensed under the Apache License 2.0; see the
+LICENSE file at the repository root. Nothing in this license restricts the
+rights granted there.
+
+WHAT THIS DIRECTORY CONTAINS
+
+The commercial/ directory holds the parts of plovent that exist to
+operate the software as a service for other people, rather than to run it for
+yourself: the multi-tenant control plane, usage metering and billing, and
+metered AI features.
+
+It deliberately does not contain anything needed to deploy, run or get full
+value from plovent in your own infrastructure. The ingest pipeline, the
+storage schema, the query layer and the client-facing surface are all Apache
+2.0. A self-deployed plovent is a complete product, not a trial.
+
+GRANT
+
+Subject to the restrictions below, you are granted a non-exclusive,
+non-transferable, revocable license to:
+
+  (a) copy, modify, and use the Software in the commercial/ directory for
+      development, testing, evaluation, and security review, without charge and
+      without a subscription; and
+
+  (b) use the Software in production only if you have a valid commercial
+      agreement with the copyright holder covering such use, and only in
+      accordance with that agreement.
+
+RESTRICTIONS
+
+Except as expressly permitted above, you may not sell, sublicense, distribute,
+publish, or otherwise make the Software in this directory available to third
+parties, whether modified or unmodified, and whether or not for a fee.
+
+Modifications to and patches for this Software are the property of the
+copyright holder, and may only be used, copied, modified, displayed,
+distributed, or otherwise exploited under a valid commercial agreement.
+
+You may not remove or obscure any licensing, copyright, or other notices.
+
+WARRANTY AND LIABILITY
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+This is not legal advice and has not been reviewed by a lawyer. Have counsel
+review it before relying on it commercially.

@@ -1,0 +1,879 @@
+/**
+ * The HTTP surface a PostHog SDK sees. Shared by both deploy shapes — the only
+ * difference between them is how `IngestDeps` gets built.
+ *
+ * Current SDKs disagree about paths — posthog-js uses `/e/`, the server SDKs
+ * `/batch/`, PostHog's documented capture API `/i/v0/e/` — so all three carry
+ * the same payload. What no current SDK uses is not routed: `/decide/`, which
+ * posthog-js replaced with `/flags/` in 2025 (only the deprecated posthog-java
+ * still calls it), and the Mixpanel-era `/capture/`, `/track/` and `/engage/`.
+ * See decode.ts for the payload forms left out on the same terms.
+ */
+
+import {
+	answerFlags,
+	type FlagsPort,
+	FlagsRequestError,
+	readFlagsRequest,
+	runtimeOf,
+} from "@plovent/flags/portable";
+import { type EventOutcome, type IngestDeps, IngestError, ingest } from "@plovent/ingest";
+import {
+	DEFAULT_DEPLOYMENT_RETENTION,
+	type DeploymentRetention,
+	type LogsDocument,
+	processLogRows,
+	type RateLimiter,
+} from "@plovent/logs/portable";
+import {
+	AI_LIMITS,
+	ANALYTICS_LIMITS,
+	capturePerformanceConfig,
+	captureOk,
+	corsHeaders,
+	type DecodeLimits,
+	decodeRequest,
+	decodeJson,
+	errorResponse,
+	FLAGS_LIMITS,
+	flagsResponse,
+	OTLP_PATHS,
+	onlyAiEvents,
+	otlpOk,
+	otlpRejected,
+	preflight,
+	quotaLimited,
+	readOtlpExport,
+	readV1Batch,
+	readV1Context,
+	configTokenProblem,
+	type RemoteConfigOptions,
+	type ReplayTeamSettings,
+	remoteConfigResponse,
+	remoteConfigScriptResponse,
+	HEATMAPS_CONFIG,
+	BadSignalInput,
+	decodeLogs,
+	LOGS_PATHS,
+	logRows,
+	decodeMetrics,
+	decodeTraces,
+	METRICS_PATHS,
+	metricRows,
+	signalAnswer,
+	signalBody,
+	signalToken,
+	sessionRecordingConfig,
+	spanRows,
+	TRACES_PATHS,
+	V1_AI_LIMITS,
+	V1_AI_PATHS,
+	V1_LIMITS,
+	V1_PATHS,
+	V1Error,
+	type V1Outcome,
+	v1ErrorResponse,
+	v1Preflight,
+	v1Response,
+	WireDecodeError,
+} from "@plovent/wire-posthog";
+import { handleRecordings, type RecordingsPort } from "./recordings.ts";
+import { handleScript, isScriptPath, type ScriptFetcher } from "./scripts.ts";
+import { v2Details, v3Records } from "./records.ts";
+
+/**
+ * Every path that carries events in the first protocol. All equivalent, but
+ * that `/i/v0/ai/batch/` takes AI-sized batches. It stays only because
+ * posthog-node and posthog-python still send AI events there; it goes once
+ * they move to `/i/v1/ai/events`.
+ */
+const CAPTURE_PATHS = new Set([
+	"/e",
+	"/e/",
+	"/i/v0/e",
+	"/i/v0/e/",
+	"/batch",
+	"/batch/",
+	"/i/v0/ai/batch",
+	"/i/v0/ai/batch/",
+]);
+
+/** The AI endpoint of the first protocol, which takes AI-sized batches. */
+const V0_AI_PATHS = new Set(["/i/v0/ai/batch", "/i/v0/ai/batch/"]);
+
+const FLAGS_PATHS = new Set(["/flags", "/flags/"]);
+
+/** Session replay's recordings (REPLAY.md). */
+const SNAPSHOT_PATHS = new Set(["/s", "/s/"]);
+
+export interface EdgeOptions {
+	deps: IngestDeps;
+	/** For non-blocking work; `ctx.waitUntil` in a Worker. */
+	waitUntil?: (promise: Promise<unknown>) => void;
+	/** Feature flags, for a project, where the deployment has them (FLAGS.md). */
+	flags?: (project: string) => FlagsPort;
+	/**
+	 * Where recordings are kept, where the deployment keeps them (REPLAY.md).
+	 * Without it, `/s/` tells every SDK it is over quota, and remote config
+	 * says recording is off.
+	 */
+	recordings?: RecordingsPort;
+	/**
+	 * How the scripts posthog-js loads from here are fetched from npm: `fetch`,
+	 * cached by Cloudflare, unless a test says otherwise.
+	 */
+	fetchScript?: ScriptFetcher;
+	/**
+	 * The suppression rules posthog-js applies itself, for a project, where
+	 * the deployment tracks errors: remote config's `errorTracking`.
+	 */
+	exceptionRules?: (project: string) => Promise<Record<string, unknown>[]>;
+	/**
+	 * Logs' rules and settings at intake (API.md §5.23). Without it, every
+	 * record is kept, unscrubbed, for the default days.
+	 */
+	logsRules?: LogsRulesPort;
+}
+
+/** What logs' intake applies its rules with. */
+export interface LogsRulesPort {
+	/** A project's rules and settings; throws where they cannot be read. Absent, none are kept. */
+	document?: (project: string) => Promise<LogsDocument>;
+	/** A project's rate-limit buckets. Absent, a rate limit keeps up to its burst a request. */
+	limiter?: (project: string) => RateLimiter;
+	/** The deployment's `LOGS_RETENTION_DAYS` and `LOGS_MAX_RETENTION_DAYS`. */
+	retention: DeploymentRetention;
+}
+
+/**
+ * Where PostHog's SDK protocol is served: its own paths, at its own versions,
+ * under this prefix, so an SDK's host setting names it
+ * (`https://analytics.example.com/posthog`). The rest of the root is ours
+ * (API.md §3.1).
+ */
+export const POSTHOG_PREFIX = "/posthog";
+
+/**
+ * Paths PostHog's SDKs reach at the root whatever their host setting says.
+ * posthog-ruby's capture keeps only the host of its URL (`transport.rb`), so
+ * its batches come to `/batch/`; its flags keep the prefix.
+ */
+const ROOT_PATHS = new Set(["/batch", "/batch/"]);
+
+/** The PostHog path a request asks for, or null for one outside PostHog's protocol. */
+function posthogPath(pathname: string): string | null {
+	if (pathname.startsWith(`${POSTHOG_PREFIX}/`)) return pathname.slice(POSTHOG_PREFIX.length);
+	return ROOT_PATHS.has(pathname) ? pathname : null;
+}
+
+export async function handleRequest(request: Request, options: EdgeOptions): Promise<Response> {
+	const url = new URL(request.url);
+	if (url.pathname === "/" || url.pathname === "/_health") {
+		return new Response(JSON.stringify({ service: "plovent", status: "ok" }), {
+			status: 200,
+			headers: { "content-type": "application/json" },
+		});
+	}
+	const path = posthogPath(url.pathname);
+	if (path === null) return errorResponse(request, 404, "Not found");
+
+	// PostHog's v1 protocol keeps its own CORS, and takes POST only.
+	if (V1_PATHS.has(path) || V1_AI_PATHS.has(path)) {
+		if (request.method === "OPTIONS") return v1Preflight(request);
+		if (request.method !== "POST") return errorResponse(request, 405, "Method not allowed");
+		return handleV1Capture(request, options, V1_AI_PATHS.has(path));
+	}
+
+	// Preflight first: an SDK that cannot preflight cannot send anything at all,
+	// and uncompressed JSON POSTs always preflight.
+	if (request.method === "OPTIONS") return preflight(request);
+
+	if (CAPTURE_PATHS.has(path)) {
+		return handleCapture(request, options, V0_AI_PATHS.has(path) ? AI_LIMITS : ANALYTICS_LIMITS);
+	}
+
+	if (OTLP_PATHS.has(path)) return handleOtlp(request, options);
+
+	if (LOGS_PATHS.has(path)) return handleLogs(request, options);
+	if (METRICS_PATHS.has(path)) return handleMetrics(request, options);
+	if (TRACES_PATHS.has(path)) return handleTraces(request, options);
+
+	if (FLAGS_PATHS.has(path)) return handleFlags(request, options);
+
+	if (SNAPSHOT_PATHS.has(path)) return handleRecordings(request, options.deps, options.recordings);
+
+	if (isScriptPath(path)) return handleScript(request, path, options.fetchScript);
+
+	const configMatch = /^\/array\/([^/]*)\/config(\.js)?$/.exec(path);
+	if (configMatch)
+		return handleRemoteConfig(request, options, configMatch[1] as string, !!configMatch[2]);
+
+	// Endpoints whose features are off in v0. An empty, well-formed body stops
+	// the SDK retrying and stops it logging errors at the customer.
+	if (SURVEYS_PATHS.has(path)) return handleSurveys(request, options);
+	if (path === "/api/early_access_features" || path === "/api/early_access_features/") {
+		return handleFeatures(request, options);
+	}
+	if (path === "/api/web_experiments" || path === "/api/web_experiments/") {
+		return handleWebExperiments(request, options);
+	}
+	if (path.startsWith("/api/product_tours")) return emptyJson(request, { product_tours: [] });
+
+	return errorResponse(request, 404, "Not found");
+}
+
+async function handleCapture(
+	request: Request,
+	options: EdgeOptions,
+	limits: DecodeLimits,
+): Promise<Response> {
+	try {
+		const payload = await decodeRequest(request, limits);
+		const result = await ingest(payload, options.deps);
+
+		// Over quota is not a failure. A 4xx here would make posthog-js discard
+		// the events permanently; `quota_limited` makes it pause and keep them.
+		if (result.over_limit) return quotaLimited(request, ["events"]);
+
+		// v0 cannot say which events to send again, so any the sink refused
+		// means the whole batch: a 503, which the SDK retries. Events that did
+		// land are written twice; event_id is what deduplicates them.
+		if (result.unsent > 0) return errorResponse(request, 503, "Temporarily unavailable");
+
+		// An event too big to ever store gets PostHog's EventTooBig: 413 for the
+		// request, after the rest of the batch is stored. posthog-node halves the
+		// batch and sends it again until the event is alone, then drops it; its
+		// resends of the rest are written twice, and event_id deduplicates them.
+		// posthog-python and posthog-js drop the batch, which is already stored.
+		// After the 503: a retry could still save the unsent.
+		if (result.too_big > 0) {
+			return errorResponse(request, 413, "maximum event size exceeded");
+		}
+
+		return captureOk(request);
+	} catch (error) {
+		return toResponse(request, error);
+	}
+}
+
+/**
+ * PostHog's Capture V1: validate the request and each event, send the events
+ * that pass through the same pipeline as v0, and answer for every event by its
+ * uuid. An event the sink did not take is `retry`, so the SDK sends back just
+ * those — v0's whole-batch retry, which writes the rest twice, is not needed.
+ */
+async function handleV1Capture(
+	request: Request,
+	options: EdgeOptions,
+	aiOnly: boolean,
+): Promise<Response> {
+	try {
+		const context = readV1Context(request.headers);
+		const batch = await readV1Batch(request, context, aiOnly ? V1_AI_LIMITS : V1_LIMITS);
+		const events = aiOnly ? onlyAiEvents(batch.events) : batch.events;
+		const kept = events.flatMap((event) => (event.wire ? [event.wire] : []));
+
+		let outcomes = new Map<string, EventOutcome>();
+		if (kept.length > 0) {
+			const result = await ingest(
+				{
+					token: context.token,
+					events: kept,
+					sent_at: context.sentAt,
+					bytes: batch.bytes,
+					force_personless: batch.personless,
+				},
+				options.deps,
+			);
+			if (result.over_limit) {
+				throw new V1Error(
+					"billing_limit_exceeded",
+					402,
+					"billing limit exceeded",
+					"Billing quota exceeded. Events are being dropped.",
+				);
+			}
+			outcomes = result.outcomes;
+		}
+
+		return v1Response(
+			request,
+			events.map((event) => ({
+				uuid: event.uuid,
+				outcome: event.wire ? afterIngest(event.outcome, outcomes.get(event.uuid)) : event.outcome,
+			})),
+		);
+	} catch (error) {
+		return v1ErrorResponse(request, asV1Error(error));
+	}
+}
+
+/** What the pipeline did to an event that passed validation, as v1 says it. */
+function afterIngest(validated: V1Outcome, outcome: EventOutcome | undefined): V1Outcome {
+	if (outcome === "unsent") return { result: "retry", details: "not_persisted" };
+	// Too big to ever store: as PostHog answers an event its broker refuses.
+	if (outcome === "too_big") return { result: "drop", details: "event_too_big" };
+	// An identity event that asked for no person is dropped in ingestion, as
+	// PostHog's is (`normalize-process-person-flag-step.ts`), after its capture
+	// has answered `ok`: server SDKs send exactly that for `identify()` without
+	// an id (sdk-specs `server-identify-id-fallback`), and posthog-go 2 and
+	// posthog-rs 1 would report a `drop` as a failure.
+	return validated;
+}
+
+function asV1Error(error: unknown): V1Error {
+	if (error instanceof V1Error) return error;
+	if (error instanceof IngestError) {
+		// An unknown or disabled project: v1 has one answer for both.
+		return new V1Error(
+			"invalid_api_token",
+			401,
+			`API token is not valid: ${error.message}`,
+			"The provided API token is not valid.",
+		);
+	}
+	console.error("v1 capture failed", error);
+	return new V1Error("service_unavailable", 503, "service unavailable", "Service Unavailable");
+}
+
+/**
+ * Status codes carry meaning to the SDKs, and the wrong one loses data:
+ * 4xx makes posthog-js drop events permanently, 5xx makes it retry, and 413
+ * makes posthog-node halve its batch rather than give up on it — though not
+ * posthog-python, which drops it (see `DecodeLimits`).
+ */
+function toResponse(request: Request, error: unknown): Response {
+	if (error instanceof WireDecodeError) {
+		return errorResponse(request, error.status, error.message);
+	}
+	if (error instanceof IngestError) {
+		return errorResponse(request, error.status, error.message);
+	}
+	// Anything unrecognised is treated as transient. Being wrong in this
+	// direction costs a retry; being wrong the other way costs the customer's data.
+	return errorResponse(request, 503, "Temporarily unavailable");
+}
+
+/** These are fetched by the browser SDK, so they need CORS like any other route. */
+/** The request's `X-Request-Id` if it is a UUID, as PostHog's service keeps it; else a new one. */
+function requestIdOf(request: Request): string {
+	const given = request.headers.get("x-request-id");
+	return given && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(given)
+		? given
+		: crypto.randomUUID();
+}
+
+/** PostHog's JSON error, as its `/flags` service answers a 401. */
+function flagsAuthError(request: Request, code: string, detail: string): Response {
+	return new Response(JSON.stringify({ type: "authentication_error", code, detail, attr: null }), {
+		status: 401,
+		headers: { "content-type": "application/json", ...corsHeaders(request) },
+	});
+}
+
+/** What remote config says of a project's flags, surveys and exceptions, from the definitions' copy. */
+interface Published {
+	hasFeatureFlags: boolean;
+	/** posthog-js's switch: the running surveys, or false for none, or for a project not opted in. */
+	surveys: Record<string, unknown>[] | false;
+	/** The project's `autocapture_exceptions_opt_in`. */
+	autocaptureExceptions: boolean;
+	/** The project's `autocapture_opt_out`: click autocapture off. */
+	autocaptureOptOut: boolean;
+	/** The suppression rules posthog-js applies, PostHog's client-safe ones. */
+	suppressionRules: Record<string, unknown>[];
+	/** The project's `logs_capture_console_logs`. */
+	captureConsoleLogs: boolean;
+	/** The project's replay settings, which its `sessionRecording` block is built from. */
+	replay: ReplayTeamSettings;
+	/** The project's `capture_performance_opt_in`. */
+	capturePerformance: boolean;
+}
+
+const NOTHING_PUBLISHED: Published = {
+	hasFeatureFlags: false,
+	surveys: false,
+	autocaptureExceptions: false,
+	autocaptureOptOut: false,
+	suppressionRules: [],
+	captureConsoleLogs: false,
+	replay: {},
+	capturePerformance: false,
+};
+
+async function publishedOf(
+	port: FlagsPort | undefined,
+	rules?: () => Promise<Record<string, unknown>[]>,
+): Promise<Published> {
+	// None where they cannot be read: posthog-js then suppresses nothing itself.
+	const suppressionRules = rules ? await rules().catch(() => []) : [];
+	if (!port) return { ...NOTHING_PUBLISHED, suppressionRules };
+	try {
+		const definitions = await port.definitions(Date.now());
+		return {
+			suppressionRules,
+			hasFeatureFlags: definitions.flags.some((flag) => flag.active),
+			// PostHog's `build_config`: opted in and some running, or false.
+			surveys:
+				definitions.surveysOptIn && definitions.surveys.length > 0 ? definitions.surveys : false,
+			autocaptureExceptions: definitions.autocaptureExceptions === true,
+			autocaptureOptOut: definitions.autocaptureOptOut === true,
+			captureConsoleLogs: definitions.captureConsoleLogs === true,
+			// As the API checked them (API.md §5.16).
+			replay: (definitions.sessionReplay ?? {}) as ReplayTeamSettings,
+			capturePerformance: definitions.capturePerformance === true,
+		};
+	} catch {
+		return { ...NOTHING_PUBLISHED, suppressionRules };
+	}
+}
+
+/**
+ * `/api/surveys`, as PostHog's `hypercache-server` answers it: the project's
+ * running surveys for posthog-js, by project token from the query, or from a
+ * POST's form; the token checked first; and for a token no project has, or a
+ * read that fails, none, which an SDK reads as none to show.
+ */
+async function handleSurveys(request: Request, options: EdgeOptions): Promise<Response> {
+	if (request.method === "HEAD") {
+		return new Response(null, {
+			status: 200,
+			headers: { "content-type": "application/json", ...corsHeaders(request) },
+		});
+	}
+	const url = new URL(request.url);
+	let token = url.searchParams.get("token") || url.searchParams.get("api_key") || "";
+	if (!token && request.method === "POST") {
+		const type = request.headers.get("content-type") ?? "";
+		if (type.includes("application/x-www-form-urlencoded")) {
+			const form = new URLSearchParams(await request.text());
+			token = form.get("token") || form.get("api_key") || "";
+		}
+	}
+	const problem = configTokenProblem(token);
+	if (problem) return errorResponse(request, problem.status, problem.message);
+	const tenant = await options.deps.tenants.byToken(token);
+	const port = tenant ? options.flags?.(tenant.project_id) : undefined;
+	if (!port) return emptyJson(request, { surveys: [] });
+	try {
+		return emptyJson(request, { surveys: (await port.definitions(Date.now())).surveys });
+	} catch {
+		return emptyJson(request, { surveys: [] });
+	}
+}
+
+const SURVEYS_PATHS = new Set(["/api/surveys", "/api/surveys/", "/surveys", "/surveys/"]);
+
+/** PostHog's 401s for its early access and web experiment endpoints: its error body, with the token's problem. */
+function tokenAuthError(request: Request, code: string, detail: string): Response {
+	return new Response(JSON.stringify({ type: "authentication_error", code, detail, attr: null }), {
+		status: 401,
+		headers: { "content-type": "application/json", ...corsHeaders(request) },
+	});
+}
+
+/**
+ * `/api/early_access_features`, as PostHog's `early_access_features` view
+ * answers posthog-js: by project token, from a GET's query or another
+ * method's form; the stages asked, `beta` unless said; each feature as its
+ * `MinimalEarlyAccessFeatureSerializer` gives it.
+ */
+async function handleFeatures(request: Request, options: EdgeOptions): Promise<Response> {
+	const url = new URL(request.url);
+	const token = await projectTokenOf(request, url);
+	if (!token) {
+		return tokenAuthError(
+			request,
+			"missing_api_key",
+			"Project token not provided. You can find your project token in PostHog project settings.",
+		);
+	}
+	const tenant = await options.deps.tenants.byToken(token);
+	if (!tenant) {
+		return tokenAuthError(
+			request,
+			"invalid_api_key",
+			"Project token invalid. You can find your project token in PostHog project settings.",
+		);
+	}
+	const stages = url.searchParams.getAll("stage");
+	const asked = new Set(stages.length > 0 ? stages : ["beta"]);
+	const port = options.flags?.(tenant.project_id);
+	let features: Record<string, unknown>[] = [];
+	try {
+		features = port ? ((await port.definitions(Date.now())).earlyAccessFeatures ?? []) : [];
+	} catch {
+		// posthog-js shows nothing for none, and nothing at all for an answer it cannot read.
+	}
+	return emptyJson(request, {
+		earlyAccessFeatures: features.filter((feature) => asked.has(String(feature.stage))),
+	});
+}
+
+/** The project token PostHog's `get_token` reads: a GET's query's, or another method's form's. */
+async function projectTokenOf(request: Request, url: URL): Promise<string> {
+	if (request.method === "GET" || request.method === "HEAD") {
+		return url.searchParams.get("token") || url.searchParams.get("api_key") || "";
+	}
+	if ((request.headers.get("content-type") ?? "").includes("application/x-www-form-urlencoded")) {
+		const form = await request.formData().catch(() => null);
+		const token = form?.get("api_key") || form?.get("token");
+		return typeof token === "string" ? token : "";
+	}
+	return "";
+}
+
+/**
+ * `/api/web_experiments`, as PostHog's `web_experiments` view answers
+ * posthog-js: by project token, the project's drafts and running web
+ * experiments, newest first, each as its `WebExperimentsAPISerializer` gives
+ * it. Its 401s say "your PostHog project settings", as PostHog's do.
+ */
+async function handleWebExperiments(request: Request, options: EdgeOptions): Promise<Response> {
+	const token = await projectTokenOf(request, new URL(request.url));
+	if (!token) {
+		return tokenAuthError(
+			request,
+			"missing_api_key",
+			"Project token not provided. You can find your project token in your PostHog project settings.",
+		);
+	}
+	const tenant = await options.deps.tenants.byToken(token);
+	if (!tenant) {
+		return tokenAuthError(
+			request,
+			"invalid_api_key",
+			"Project token invalid. You can find your project token in your PostHog project settings.",
+		);
+	}
+	const port = options.flags?.(tenant.project_id);
+	let experiments: Record<string, unknown>[] = [];
+	try {
+		experiments = port ? ((await port.definitions(Date.now())).webExperiments ?? []) : [];
+	} catch {
+		// posthog-js applies nothing for none, and nothing for an answer it cannot read.
+	}
+	return emptyJson(request, { experiments });
+}
+
+/**
+ * `/flags` (FLAGS.md §3). A POST is evaluated. A GET is answered with no
+ * flags and no token needed, as PostHog's service answers one.
+ * - **v3 is the response**, the Rules v2 record (`records.ts`): for `v=3`
+ *   or later, and for a request that names no version.
+ * - **`v=2` is a legacy projection**, kept only because every PostHog SDK
+ *   still asks for it. It goes when they ask for v3 (FLAGS.md §3).
+ * - Nothing older is served.
+ */
+async function handleFlags(request: Request, options: EdgeOptions): Promise<Response> {
+	const now = Date.now();
+	const requestId = requestIdOf(request);
+	const url = new URL(request.url);
+	// An empty version is no version, as PostHog reads it (`empty_string_as_none`).
+	const version = url.searchParams.get("v") || url.searchParams.get("version") || null;
+	// Remote config comes with the flags only when asked.
+	const wantsConfig = queryFlag(url, "config");
+	if (request.method === "GET" || request.method === "HEAD") {
+		return flagsResponse(request, { requestId, now });
+	}
+	if (request.method !== "POST") return errorResponse(request, 405, "Method not allowed");
+	const asked = version === null ? 3 : Number.parseInt(version, 10);
+	if (!(asked >= 2)) {
+		return errorResponse(request, 400, "Only the v=3 response, and the legacy v=2, are served");
+	}
+	let ask: ReturnType<typeof readFlagsRequest>;
+	try {
+		ask = {
+			...readFlagsRequest(await decodeJson(request, FLAGS_LIMITS)),
+			surveysOnly: queryFlag(url, "only_evaluate_survey_feature_flags"),
+		};
+	} catch (error) {
+		if (error instanceof WireDecodeError)
+			return errorResponse(request, error.status, error.message);
+		if (error instanceof FlagsRequestError) return errorResponse(request, 400, error.message);
+		throw error;
+	}
+	if (!ask.token) {
+		return flagsAuthError(request, "not_authenticated", "send the project token as `token`");
+	}
+	const tenant = await options.deps.tenants.byToken(ask.token);
+	if (!tenant) {
+		return flagsAuthError(request, "authentication_failed", "that is not a project token here");
+	}
+	const port = options.flags?.(tenant.project_id);
+	if (!port) {
+		return flagsResponse(request, {
+			requestId,
+			now,
+			...(wantsConfig ? { config: configFor(tenant, options, NOTHING_PUBLISHED) } : {}),
+		});
+	}
+	const evaluation = await answerFlags(ask, runtimeOf(ask.runtime, request.headers), port, now);
+	return flagsResponse(request, {
+		requestId,
+		now,
+		flags: asked >= 3 ? v3Records(evaluation.flags) : v2Details(evaluation.flags),
+		errors: evaluation.errors,
+		...(wantsConfig
+			? {
+					config: configFor(
+						tenant,
+						options,
+						await publishedOf(port, rulesOf(options, tenant.project_id)),
+					),
+				}
+			: {}),
+	});
+}
+
+/**
+ * `/array/<token>/config` and `config.js`, as PostHog's `hypercache-server`
+ * answers them: the token checked before anything is looked up, and 404 for
+ * one no project has. A lookup that fails throws, and is answered 5xx: never
+ * a 404 or a default, which would turn a stored setting off for new visitors.
+ */
+async function handleRemoteConfig(
+	request: Request,
+	options: EdgeOptions,
+	raw: string,
+	script: boolean,
+): Promise<Response> {
+	if (request.method !== "GET" && request.method !== "HEAD") {
+		return errorResponse(request, 405, "Method not allowed");
+	}
+	let token: string;
+	try {
+		token = decodeURIComponent(raw);
+	} catch {
+		return errorResponse(request, 400, "Invalid token format");
+	}
+	const problem = configTokenProblem(token);
+	if (problem) return errorResponse(request, problem.status, problem.message);
+	const tenant = await options.deps.tenants.byToken(token);
+	if (!tenant) return errorResponse(request, 404, "Not found");
+	const config = configFor(
+		tenant,
+		options,
+		await publishedOf(options.flags?.(tenant.project_id), rulesOf(options, tenant.project_id)),
+	);
+	return script
+		? remoteConfigScriptResponse(request, token, config)
+		: remoteConfigResponse(request, config);
+}
+
+/**
+ * What remote config says of a project: its flags and surveys, whether it
+ * records and how, its heatmaps and dead clicks, and whether it autocaptures.
+ */
+function configFor(
+	tenant: {
+		session_recording?: { console_logs: boolean } | null;
+		heatmaps_opt_in?: boolean;
+		capture_dead_clicks?: boolean;
+	},
+	options: EdgeOptions,
+	published: Published,
+): RemoteConfigOptions {
+	const recording = options.recordings ? tenant.session_recording : null;
+	return {
+		hasFeatureFlags: published.hasFeatureFlags,
+		surveys: published.surveys,
+		sessionRecording: recording
+			? sessionRecordingConfig(recording.console_logs, published.replay)
+			: false,
+		capturePerformance: capturePerformanceConfig(published.capturePerformance),
+		// Only where the points can be kept: the heatmaps table bound.
+		heatmaps: tenant.heatmaps_opt_in === true && options.deps.heatmaps ? HEATMAPS_CONFIG : false,
+		captureDeadClicks: tenant.capture_dead_clicks === true,
+		// PostHog's `bool(team.autocapture_opt_out)`: true only where the project opted out.
+		autocapture_opt_out: published.autocaptureOptOut,
+		autocaptureExceptions: published.autocaptureExceptions,
+		errorTracking: {
+			autocaptureExceptions: published.autocaptureExceptions,
+			suppressionRules: published.suppressionRules,
+		},
+		// Only where the lines can be kept: the logs table bound.
+		logs: { captureConsoleLogs: published.captureConsoleLogs && options.deps.logs !== undefined },
+	};
+}
+
+/** A project's client suppression rules, where the deployment tracks errors. */
+const rulesOf = (options: EdgeOptions, project: string) =>
+	options.exceptionRules
+		? () => (options.exceptionRules as NonNullable<EdgeOptions["exceptionRules"]>)(project)
+		: undefined;
+
+/**
+ * A yes-or-no query parameter as PostHog's flags service reads one
+ * (`deserialize_optional_bool`): there means yes, unless it says `false`,
+ * `0`, `no` or `off`.
+ */
+function queryFlag(url: URL, name: string): boolean {
+	const value = url.searchParams.get(name);
+	return value !== null && !["false", "0", "no", "off"].includes(value.toLowerCase());
+}
+
+function emptyJson(request: Request, body: unknown): Response {
+	return new Response(JSON.stringify(body), {
+		status: 200,
+		headers: { "content-type": "application/json", ...corsHeaders(request) },
+	});
+}
+
+/**
+ * OpenTelemetry logs (API.md §5.23), as PostHog's capture-logs takes them:
+ * the token checked and its project found before the body is read, then
+ * every record a row. Answers are capture-logs' `{}` and `{"error"}`, but
+ * for a token no project has, refused 401 as capture refuses it where
+ * PostHog takes the export and drops it; and a failure to store, 503, which
+ * OTLP exporters retry, where PostHog's 500 is not.
+ */
+async function handleLogs(request: Request, options: EdgeOptions): Promise<Response> {
+	if (request.method !== "POST") return signalAnswer(request, 405, "Method not allowed");
+	const sink = options.deps.logs;
+	if (!sink) return signalAnswer(request, 404, "logs are not served here");
+	try {
+		const token = signalToken(request);
+		const tenant = await options.deps.tenants.byToken(token);
+		if (!tenant) return signalAnswer(request, 401, "Unknown project token");
+		if (!tenant.enabled) return signalAnswer(request, 403, "Project disabled");
+		const body = await signalBody(request);
+		const exported = decodeLogs(body);
+		const { rows } = await logRows(exported, tenant.project_id, options.deps.clock.now());
+		if (rows.length === 0) return signalAnswer(request, 200);
+		const rules = options.logsRules;
+		let document: LogsDocument | null = null;
+		if (rules?.document) {
+			try {
+				document = await rules.document(tenant.project_id);
+			} catch (error) {
+				// Whether to scrub unknown, nothing is kept: the exporter sends it again, as
+				// PostHog's consumer retries a message whose team it cannot read.
+				console.error("logs rules unread", error instanceof Error ? error.message : error);
+				return signalAnswer(request, 503, "Temporarily unavailable");
+			}
+		}
+		// Scrubbed where the project says, then its rules; what is dropped is never stored.
+		const { kept } = await processLogRows(rows, {
+			document,
+			limiter: rules?.limiter?.(tenant.project_id) ?? null,
+			retention: rules?.retention ?? DEFAULT_DEPLOYMENT_RETENTION,
+			bodyBytes: body.byteLength,
+		});
+		if (kept.length === 0) return signalAnswer(request, 200);
+		try {
+			await sink.emit(kept);
+		} catch {
+			return signalAnswer(request, 503, "Temporarily unavailable");
+		}
+		return signalAnswer(request, 200);
+	} catch (error) {
+		if (error instanceof WireDecodeError) return signalAnswer(request, error.status, error.message);
+		if (error instanceof BadSignalInput) return signalAnswer(request, 400, error.message);
+		throw error;
+	}
+}
+
+/**
+ * `/i/v1/metrics`, as capture-logs' `export_metrics_http` takes it, but a
+ * project token that names no project is refused here rather than taken and
+ * dropped, as the logs intake's is.
+ */
+async function handleMetrics(request: Request, options: EdgeOptions): Promise<Response> {
+	if (request.method !== "POST") return signalAnswer(request, 405, "Method not allowed");
+	const sink = options.deps.metrics;
+	if (!sink) return signalAnswer(request, 404, "metrics are not served here");
+	try {
+		const token = signalToken(request);
+		const tenant = await options.deps.tenants.byToken(token);
+		if (!tenant) return signalAnswer(request, 401, "Unknown project token");
+		if (!tenant.enabled) return signalAnswer(request, 403, "Project disabled");
+		const body = await signalBody(request);
+		const exported = decodeMetrics(body);
+		const { rows } = metricRows(exported, tenant.project_id, options.deps.clock.now());
+		if (rows.length === 0) return signalAnswer(request, 200);
+		try {
+			await sink.emit(rows);
+		} catch {
+			return signalAnswer(request, 503, "Temporarily unavailable");
+		}
+		return signalAnswer(request, 200);
+	} catch (error) {
+		if (error instanceof WireDecodeError) return signalAnswer(request, error.status, error.message);
+		if (error instanceof BadSignalInput) return signalAnswer(request, 400, error.message);
+		throw error;
+	}
+}
+
+/**
+ * `/i/v1/traces` and OTLP's `/v1/traces` (API.md §5.38), as capture-logs'
+ * `export_traces_http` takes them, and as the logs intake answers: a token
+ * no project has, 401; a failure to store, 503, which OTLP exporters retry.
+ * Without a sink, refused as PostHog's own intake was, so an SDK drops the
+ * batch rather than retrying it.
+ */
+async function handleTraces(request: Request, options: EdgeOptions): Promise<Response> {
+	if (request.method !== "POST") return signalAnswer(request, 405, "Method not allowed");
+	const sink = options.deps.traces;
+	if (!sink) return signalAnswer(request, 404, "traces are not served here");
+	try {
+		const token = signalToken(request);
+		const tenant = await options.deps.tenants.byToken(token);
+		if (!tenant) return signalAnswer(request, 401, "Unknown project token");
+		if (!tenant.enabled) return signalAnswer(request, 403, "Project disabled");
+		const body = await signalBody(request);
+		const exported = decodeTraces(body);
+		const { rows } = await spanRows(exported, tenant.project_id, options.deps.clock.now());
+		if (rows.length === 0) return signalAnswer(request, 200);
+		try {
+			await sink.emit(rows);
+		} catch {
+			return signalAnswer(request, 503, "Temporarily unavailable");
+		}
+		return signalAnswer(request, 200);
+	} catch (error) {
+		if (error instanceof WireDecodeError) return signalAnswer(request, error.status, error.message);
+		if (error instanceof BadSignalInput) return signalAnswer(request, 400, error.message);
+		throw error;
+	}
+}
+
+/**
+ * PostHog's OTLP trace endpoint, `/i/v0/ai/otel`: each AI span in an export
+ * becomes an `$ai_*` event and goes through the same pipeline. An OTLP exporter
+ * retries only 429, 502, 503 and 504, so a request that can never succeed is a
+ * 4xx and a sink failure a 503.
+ */
+async function handleOtlp(request: Request, options: EdgeOptions): Promise<Response> {
+	if (request.method !== "POST") return errorResponse(request, 405, "Method not allowed");
+	try {
+		const otlp = await readOtlpExport(request);
+		if (otlp.events.length === 0) return otlpOk(request);
+
+		const result = await ingest(
+			{
+				token: otlp.token,
+				events: otlp.events,
+				sent_at: null,
+				bytes: otlp.bytes,
+				force_personless: otlp.personless,
+			},
+			options.deps,
+		);
+
+		// Over quota, PostHog refuses the whole export with a 400, which the
+		// exporter does not retry.
+		if (result.over_limit) return otlpRejected(request, "quota exceeded");
+
+		// The exporter sends the whole export again. Spans that did land come
+		// back under the same event ids, and event_id deduplicates them.
+		if (result.unsent > 0) return errorResponse(request, 503, "Temporarily unavailable");
+
+		// A span too big to store is shed and the export still succeeds, as
+		// PostHog sheds one past its size ceiling: refusing would make the
+		// exporter retry, stalling every span behind one that can never fit.
+		return otlpOk(request);
+	} catch (error) {
+		return toResponse(request, error);
+	}
+}

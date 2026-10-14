@@ -1,0 +1,388 @@
+/**
+ * Insight alerts' requests and answers (API.md §5.29), PostHog's shapes
+ * (`AlertSerializer`, `AlertCheckSerializer`, `ThresholdSerializer`, the
+ * simulate and test delivery serializers in
+ * `products/alerts/backend/presentation/views/alert.py`, and `posthog/schema.py`'s
+ * alert configs, at `6e7cc9f`), for the OpenAPI document and the MCP
+ * server's tools. A request is read by `alerts.ts`, as PostHog's serializer
+ * reads it: these say what it takes.
+ */
+
+import * as v from "valibot";
+
+const describe = <T extends v.GenericSchema>(schema: T, text: string) =>
+	v.pipe(schema, v.description(text));
+
+const integer = (min: number, max?: number) =>
+	max === undefined
+		? v.pipe(v.number(), v.integer(), v.minValue(min))
+		: v.pipe(v.number(), v.integer(), v.minValue(min), v.maxValue(max));
+
+export const AlertCondition = describe(
+	v.strictObject({
+		type: v.picklist(["absolute_value", "relative_increase", "relative_decrease"]),
+	}),
+	"How the value is compared: as it is, or as its increase or decrease from the interval before",
+);
+
+export const InsightThreshold = describe(
+	v.strictObject({
+		type: describe(
+			v.picklist(["absolute", "percentage"]),
+			"Whether bounds are compared as absolute values or as percentage change from the previous interval.",
+		),
+		bounds: v.optional(
+			v.nullable(
+				v.strictObject({
+					lower: v.optional(
+						v.nullable(describe(v.number(), "Alert fires when the value drops below this number.")),
+					),
+					upper: v.optional(
+						v.nullable(describe(v.number(), "Alert fires when the value exceeds this number.")),
+					),
+				}),
+			),
+		),
+	}),
+	"A percentage's bounds are fractions: 0.2 is 20%",
+);
+
+export const AlertThresholdRequest = v.strictObject({
+	name: v.optional(v.pipe(v.string(), v.maxLength(255))),
+	configuration: describe(
+		InsightThreshold,
+		"For an alert without `detector_config`, at least one of `lower` and `upper` is set",
+	),
+});
+
+export const TrendsAlertConfig = v.strictObject({
+	type: v.literal("TrendsAlertConfig"),
+	series_index: describe(
+		integer(0),
+		"Zero-based index of the series in the insight's query to monitor: its formulas' where it has any. With a breakdown every line is checked.",
+	),
+	check_ongoing_interval: v.optional(
+		v.nullable(
+			describe(
+				v.boolean(),
+				"When true, evaluate the current (still incomplete) time interval in addition to completed ones. Only with an upper bound. Left out, it is on where the alert is checked more often than the insight's interval groups.",
+			),
+		),
+	),
+});
+
+export const FunnelsAlertConfig = v.strictObject({
+	type: v.literal("FunnelsAlertConfig"),
+	metric: v.picklist(["conversion_from_start", "conversion_from_previous"]),
+	funnel_step: v.optional(
+		v.nullable(
+			describe(
+				integer(0),
+				"Zero-based step index to evaluate. Null = the last step (overall conversion).",
+			),
+		),
+	),
+	check_ongoing_interval: v.optional(
+		v.nullable(
+			describe(
+				v.boolean(),
+				"A historical-trend funnel: evaluate the current (still in-progress) period; by default only completed periods are used.",
+			),
+		),
+	),
+});
+
+export const AlertConfig = describe(
+	v.variant("type", [TrendsAlertConfig, FunnelsAlertConfig]),
+	"Per insight kind: a trend's `TrendsAlertConfig`, a funnel's `FunnelsAlertConfig`",
+);
+
+const Preprocessing = v.strictObject({
+	diffs_n: v.optional(
+		v.nullable(describe(integer(0), "Any non-zero value takes first differences, once")),
+	),
+	smooth_n: v.optional(v.nullable(describe(integer(0, 30), "A trailing moving average's window"))),
+	lags_n: v.optional(
+		v.nullable(describe(integer(0, 10), "Lag features: here they only lengthen the history read")),
+	),
+});
+
+const statistical = {
+	threshold: v.optional(
+		v.nullable(
+			describe(
+				v.pipe(v.number(), v.minValue(0), v.maxValue(1)),
+				"The anomaly probability a point must exceed; 0.95 by default",
+			),
+		),
+	),
+	window: v.optional(
+		v.nullable(describe(integer(5, 1000), "The points a point is measured against; 30 by default")),
+	),
+	preprocessing: v.optional(v.nullable(Preprocessing)),
+};
+
+const ZScoreDetector = v.strictObject({ type: v.literal("zscore"), ...statistical });
+const MADDetector = v.strictObject({ type: v.literal("mad"), ...statistical });
+const IQRDetector = v.strictObject({
+	type: v.literal("iqr"),
+	multiplier: v.optional(
+		v.nullable(
+			describe(
+				v.pipe(v.number(), v.minValue(0.5), v.maxValue(10)),
+				"The fences' distance from the quartiles; 1.5 by default",
+			),
+		),
+	),
+	window: statistical.window,
+	preprocessing: statistical.preprocessing,
+});
+const ThresholdDetector = v.strictObject({
+	type: v.literal("threshold"),
+	lower_bound: v.optional(v.nullable(v.number())),
+	upper_bound: v.optional(v.nullable(v.number())),
+	preprocessing: v.optional(v.nullable(Preprocessing)),
+});
+const SingleDetector = v.variant("type", [
+	ZScoreDetector,
+	MADDetector,
+	IQRDetector,
+	ThresholdDetector,
+]);
+
+export const DetectorConfig = describe(
+	v.variant("type", [
+		ZScoreDetector,
+		MADDetector,
+		IQRDetector,
+		ThresholdDetector,
+		v.strictObject({
+			type: v.literal("ensemble"),
+			operator: describe(v.picklist(["and", "or"]), "`and`: every detector fires; `or`: any"),
+			detectors: v.pipe(v.array(SingleDetector), v.minLength(2)),
+		}),
+	]),
+	"An anomaly detector in place of the threshold: `zscore`, `mad`, `iqr`, `threshold`, or an `ensemble` of them. PostHog's PyOD detectors and `llm` are refused, naming these. Always send `type`.",
+);
+
+const ScheduleRestriction = describe(
+	v.strictObject({
+		blocked_windows: v.pipe(
+			v.array(
+				v.strictObject({
+					start: describe(v.string(), "Local `HH:MM`, inclusive"),
+					end: describe(v.string(), "Local `HH:MM`, exclusive; `00:00` is midnight"),
+				}),
+			),
+			v.maxLength(5),
+		),
+	}),
+	"Quiet hours, in the project's time zone: at most five windows, each at least 30 minutes, merged where they overlap; never the whole day. A check due inside one waits for its end",
+);
+
+const CALCULATION_INTERVAL = describe(
+	v.picklist(["real_time", "every_15_minutes", "hourly", "daily", "weekly", "monthly"]),
+	"How often it is checked: every 2 minutes, every 15, hourly, daily, weekly or monthly; daily by default",
+);
+
+const ALERT_FIELDS = {
+	insight: describe(
+		v.union([integer(1), v.string()]),
+		"The saved insight it watches, by id: a trend or a funnel",
+	),
+	name: v.optional(v.pipe(v.string(), v.maxLength(255))),
+	enabled: v.optional(v.boolean()),
+	condition: AlertCondition,
+	config: AlertConfig,
+	threshold: AlertThresholdRequest,
+	detector_config: v.optional(v.nullable(DetectorConfig)),
+	calculation_interval: v.optional(CALCULATION_INTERVAL),
+	evaluation_delay_intervals: v.optional(
+		describe(
+			integer(0, 100),
+			"Skip this many completed insight intervals after the ongoing one, for late data. Time-series trends only, and without `check_ongoing_interval`",
+		),
+	),
+	skip_weekend: v.optional(
+		v.nullable(describe(v.boolean(), "No checks on Saturday and Sunday, in the project's zone")),
+	),
+	schedule_restriction: v.optional(v.nullable(ScheduleRestriction)),
+	schedule_start_time: v.optional(
+		v.nullable(describe(v.string(), "Local `HH:MM` that anchors its checks")),
+	),
+	snoozed_until: v.optional(
+		v.nullable(
+			describe(
+				v.string(),
+				"Snooze it until then: a time from now, `2h`, `1d`, `1w` (to the hour, or midnight UTC), or an ISO 8601 date-time with an offset. Null ends a snooze",
+			),
+		),
+	),
+};
+
+export const AlertRequest = v.strictObject(ALERT_FIELDS);
+
+export const AlertChange = v.strictObject({
+	insight: v.optional(ALERT_FIELDS.insight),
+	name: ALERT_FIELDS.name,
+	enabled: ALERT_FIELDS.enabled,
+	condition: v.optional(AlertCondition),
+	config: v.optional(AlertConfig),
+	threshold: v.optional(
+		describe(
+			v.strictObject({
+				name: AlertThresholdRequest.entries.name,
+				configuration: v.optional(InsightThreshold),
+			}),
+			"`{}` removes it",
+		),
+	),
+	detector_config: ALERT_FIELDS.detector_config,
+	calculation_interval: ALERT_FIELDS.calculation_interval,
+	evaluation_delay_intervals: ALERT_FIELDS.evaluation_delay_intervals,
+	skip_weekend: ALERT_FIELDS.skip_weekend,
+	schedule_restriction: ALERT_FIELDS.schedule_restriction,
+	schedule_start_time: ALERT_FIELDS.schedule_start_time,
+	snoozed_until: ALERT_FIELDS.snoozed_until,
+});
+
+const Instant = describe(v.string(), "ISO 8601");
+
+export const AlertDelivery = v.object({
+	channel: v.literal("hog_function"),
+	target: describe(v.string(), "The destination's name, URLs reduced to their host"),
+	target_id: v.nullable(v.string()),
+	template: describe(v.nullable(v.string()), "`webhook`, `slack`, `discord` or `teams`"),
+	status: v.literal("accepted"),
+	at: v.nullable(v.string()),
+	display_label: v.string(),
+});
+
+export const AlertCheck = v.object({
+	id: v.string(),
+	created_at: Instant,
+	calculated_value: describe(
+		v.nullable(v.number()),
+		"The value compared; null where there was none, or it was infinite (a change from 0)",
+	),
+	state: v.picklist(["Firing", "Not firing", "Errored", "Snoozed"]),
+	error: describe(
+		v.nullable(v.object({ code: v.optional(v.string()), message: v.string() })),
+		"The reason, where it is written for the alert's owner (`invalid_configuration`); else a generic sentence",
+	),
+	targets_notified: describe(v.boolean(), "Whether a destination took its event"),
+	anomaly_scores: v.nullable(v.array(v.nullable(v.number()))),
+	triggered_points: v.nullable(v.array(v.number())),
+	triggered_dates: v.nullable(v.array(v.string())),
+	interval: v.nullable(v.string()),
+	triggered_metadata: v.nullable(v.record(v.string(), v.unknown())),
+	notification_sent_at: v.nullable(Instant),
+	deliveries: describe(
+		v.nullable(v.array(AlertDelivery)),
+		"A receipt for each destination that took its event; null where none did",
+	),
+});
+
+export const Alert = v.object({
+	id: v.string(),
+	created_by: describe(v.string(), "The token that made it, or `oauth:<id>`"),
+	created_at: Instant,
+	insight: describe(v.number(), "The saved insight's id"),
+	insight_short_id: v.string(),
+	insight_display_name: v.string(),
+	name: v.string(),
+	threshold: v.nullable(
+		v.object({
+			id: v.string(),
+			created_at: Instant,
+			name: v.string(),
+			configuration: v.record(v.string(), v.unknown()),
+		}),
+	),
+	condition: v.record(v.string(), v.unknown()),
+	state: describe(
+		v.picklist(["Firing", "Not firing", "Errored", "Snoozed"]),
+		"`Firing` notifies on every breached check; recovery is silent",
+	),
+	enabled: v.boolean(),
+	last_notified_at: v.nullable(Instant),
+	last_checked_at: v.nullable(Instant),
+	schedule_start_time: v.nullable(v.string()),
+	next_check_at: describe(
+		v.nullable(Instant),
+		"When it is next due; null before its first check, which is due at once",
+	),
+	checks: v.optional(
+		describe(
+			v.array(AlertCheck),
+			"One alert's: newest first, as the checks parameters ask. A list's: those that flagged anomalous points",
+		),
+	),
+	checks_total: v.optional(describe(v.number(), "One alert's: how many checks the dates select")),
+	config: v.record(v.string(), v.unknown()),
+	detector_config: v.nullable(v.record(v.string(), v.unknown())),
+	evaluation_delay_intervals: v.number(),
+	calculation_interval: v.string(),
+	snoozed_until: v.nullable(Instant),
+	skip_weekend: v.nullable(v.boolean()),
+	schedule_restriction: v.nullable(v.record(v.string(), v.unknown())),
+	last_value: describe(v.nullable(v.number()), "The newest check's value"),
+	search_match_type: v.optional(v.picklist(["exact", "similar"])),
+});
+
+export const AlertList = v.object({ alerts: v.array(Alert) });
+
+export const AlertSimulateRequest = v.strictObject({
+	insight: describe(v.union([integer(1), v.string()]), "The saved insight, by id or short id"),
+	detector_config: v.optional(
+		describe(
+			DetectorConfig,
+			'Left out, a daily z-score: `{"type": "zscore", "threshold": 0.95, "window": 90, "preprocessing": {"diffs_n": 1}}`',
+		),
+	),
+	series_index: v.optional(describe(v.number(), "Which series, without a breakdown; 0 by default")),
+	date_from: v.optional(
+		v.nullable(
+			describe(
+				v.string(),
+				"How far back, a relative date such as `-30d`: the detector's own history where that reaches further",
+			),
+		),
+	),
+	config: v.optional(v.nullable(v.unknown())),
+	evaluation_delay_intervals: ALERT_FIELDS.evaluation_delay_intervals,
+});
+
+const SimulatedSeries = {
+	data: v.array(v.nullable(v.number())),
+	dates: v.array(v.string()),
+	scores: describe(v.array(v.nullable(v.number())), "Null where a point was not scored"),
+	triggered_indices: v.array(v.number()),
+	triggered_dates: v.array(v.string()),
+	total_points: v.number(),
+	anomaly_count: v.number(),
+	sub_detector_scores: v.optional(
+		v.array(v.object({ type: v.string(), scores: v.array(v.nullable(v.number())) })),
+	),
+};
+
+export const AlertSimulation = v.object({
+	...SimulatedSeries,
+	interval: v.nullable(v.string()),
+	breakdown_results: v.optional(
+		describe(
+			v.array(v.object({ label: v.string(), ...SimulatedSeries })),
+			"With a breakdown: each value's, 25 at most",
+		),
+	),
+	evaluation_delay_intervals: v.optional(v.number()),
+	evaluated_interval_start: v.optional(v.string()),
+	evaluated_interval_end: v.optional(v.string()),
+	evaluated_interval_timezone: v.optional(v.string()),
+});
+
+export const AlertTestDelivery = v.object({
+	destination_count: describe(v.number(), "The alert's active destinations it was sent to"),
+	email_recipient_count: describe(v.literal(0), "Always 0: there is no email here"),
+	failed_delivery_channels: v.array(v.string()),
+});

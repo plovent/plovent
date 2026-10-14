@@ -1,0 +1,554 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["pyspark==4.1.3"]
+#
+# [tool.uv]
+# exclude-newer = "7 days"
+# ///
+"""
+Erases people from plovent's Iceberg tables: every table keyed by a person.
+
+    # The daily batch: everything the Worker has queued, in one pass.
+    uv run scripts/erase.py --account <id> --bucket <bucket> \\
+        --token-file infra/.catalog-token \\
+        --queue https://<worker>/_plovent/erase --queue-token-file <erasure token>
+
+    # By hand, for particular people.
+    uv run scripts/erase.py --account <id> --bucket <bucket> \\
+        --token-file infra/.catalog-token --person-id <uuid> [--person-id ...] [--dry-run]
+
+Needs a JVM (Java 17 or 21). Run it with `--dry-run` first: it says what it
+would erase, table by table, and changes nothing.
+
+## The batch
+
+`POST /v0/persons/erase` wipes a person's Durable Objects at once and
+queues them for the tables. With `--queue`, this claims everything queued,
+erases it in one pass — one rewrite of each file, however many people were in
+it — and reports back what it did, in counts, which is all the queue keeps
+once a request is done. If the people are not all gone it reports nothing: the
+claim lapses and the next batch tries again. Run it daily; GDPR allows a month,
+and one rewrite for a day's erasures is much cheaper than one each.
+
+The claim names the requests and how many person ids each holds; the ids
+come after it from `/ids`, 10,000 a page, however many a person had. A run
+handed fewer than the claim counted erases nobody and reports nothing. The
+ids reach Spark as a view, not as text in the SQL: measured on a local Spark,
+300,000 ids written into a query ran its driver out of memory, and a view of
+600,000 took under a second a query.
+
+## Three operations, not one
+
+Measured on a real deployment (research/data-residency.md §6b):
+
+1. **Hide.** A delete file hides the rows from R2 SQL and Spark at once. The
+   Worker's erase route writes one itself — an equality delete per partition
+   the person is in — so by the time this runs they are usually hidden
+   already; this deletes whatever is still visible, such as events that were
+   in flight when the route ran. Copy-on-write rewrites the files instead,
+   which is steps 1 and 2 together.
+2. **Rewrite** the data files that hold hidden rows, applying the deletes —
+   in every table, whatever its delete mode, since the Worker's equality
+   deletes are in all four. Without this the rows stay in the live files: all
+   52,690 of an erased person's events were still in R2 a day later, masked
+   only by the delete file and readable by anything that reads Parquet
+   directly. Only those files: an equality delete applies to every older file
+   in its partition, so rewriting what it applies to would rewrite the
+   partition whole, where Iceberg's `_deleted` column finds the few files a
+   person is actually in — measured, 2 of 8 on a day of the test deployment.
+3. **Snapshot expiration** removes the files from before the rewrite. R2 Data
+   Catalog's maintenance does it when enabled, and its retention is how long an
+   erased person's bytes stay in R2: a number for the DPA. This script does not
+   expire snapshots itself, so as not to race the catalog's own maintenance —
+   which, measured, ran about every two hours rather than hourly.
+
+The rewrite is the cost: erasing 27 events rewrote the 54.3 MB file they were
+in. Batch erasures, a day's at a time, rather than running this per request.
+
+## Recordings: rewritten, never deleted here
+
+A recording is blocks in R2, a row per block in `session_replay_events`, and
+its console lines in `console_logs`. Only the Worker reaches the blocks, so it
+erases a person's recordings itself: their blocks deleted, then their rows and
+lines hidden, at the erasure, again with the second hiding, and again when
+this reports back. This rewrites the
+rows it hid out of the files, as it does every table's, and deletes none: a
+row still visible is one whose block is still in R2, which the Worker finds
+again by that row.
+
+Rows are counted in the files, not in what a query sees: Iceberg's `_deleted`
+column keeps hidden rows in a scan, marked, so "gone" below means gone from
+every live data file, not merely hidden.
+
+## Six tables, and everyone merged into the person
+
+`events` by `person_id`; `person_event_daily` by `person_key`, which the
+rollup is keyed on — an erasure that missed it left all 52,690 of a person's
+events there; `person_event_first`, each person's first events, by
+`person_id` as events are; `person_overrides` on either side;
+`person_distinct_ids`, each of their distinct ids, by `person_id`; and
+`persons` by `id`; and `person_event_revenue`, each revenue event once, by
+`person_id` as events are, where the deployment keeps it. A person that was
+merged into another is the same human: an override re-points their events,
+so they are erased with them. The count table holds no one, and is mended by
+reconciliation instead.
+
+## Delete files are retired too
+
+A delete file outlives the rows it deleted — Iceberg retires one only when
+nothing older in its partition is left, and an equality delete holds the ids
+it deletes. So once a partition's files hide no row, read at one pinned
+snapshot, every delete file in it is removed from the table, and expiration
+then takes them out of R2 with everything else. A partition where something
+was hidden again meanwhile keeps its deletes for the next run.
+
+## Where it runs
+
+`containers/daily/` packs this, and `compact_rollup.py` after it, with a JVM
+and the Iceberg jars as a Cloudflare Container, which the Worker's cron starts
+every day at 03:00 UTC — so erasure needs nothing outside the deployment's own
+account.
+
+## Before this: the person's Durable Objects
+
+`PersonDO` holds their properties and distinct ids, and only a Worker can reach
+it. `POST /v0/persons/erase` with any of their distinct ids wipes those
+objects and answers with the `--person-id`s to pass here — every id the tables
+may know the person by.
+
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import sys
+import time
+import urllib.request
+import uuid
+from pathlib import Path
+
+from r2_spark import session
+
+TABLES = (
+    "events",
+    "person_event_daily",
+    "person_event_first",
+    "person_overrides",
+    "person_distinct_ids",
+    "persons",
+)
+
+# Kept by reconciliation where the deployment streams revenue events
+# (`packages/rollup/src/revenue.ts`): erased as events are, where it is.
+OPTIONAL = ("person_event_revenue",)
+
+# Hidden rows rewritten out of the files, but never deleted here: a
+# recording's blocks are in R2, which only the Worker reaches, so it hides a
+# recording's rows once their blocks are gone — and a row this deleted
+# would leave its block where nothing could find it.
+HIDDEN_ONLY = ("session_replay_events", "console_logs")
+
+
+def person_key(person_id: str) -> str:
+    """`personKeyFor` in packages/schema/src/person.ts: the XOR of the id's halves."""
+    raw = uuid.UUID(person_id).bytes
+    return bytes(a ^ b for a, b in zip(raw[:8], raw[8:])).hex()
+
+
+# The TypeScript implementation's own test vectors: a key computed differently
+# here would erase someone else's rollup rows, or nobody's.
+assert person_key("0192f3a1-5b2c-7d3e-8f40-a1b2c3d4e5f6") == "8ed2521398f898c8"
+assert person_key("932979b4-65c3-4424-8467-0b66ec27bc22") == "174e72d289e4f806"
+
+
+def people(spark, view: str, ids: list[str]) -> None:
+    """These people as a view of their ids and keys, which the SQL below reads by name."""
+    spark.createDataFrame(
+        [(i, person_key(i)) for i in ids], "person_id STRING, person_key STRING"
+    ).createOrReplaceTempView(view)
+
+
+# The people being erased, as `people` makes them.
+ERASED = "erased"
+
+
+def where(table: str) -> str:
+    """The rows of `table` that belong to the people in `ERASED`."""
+    ids = f"(SELECT person_id FROM {ERASED})"
+    if table in (
+        "events",
+        "person_event_first",
+        "person_event_revenue",
+        "person_distinct_ids",
+        "session_replay_events",
+        "console_logs",
+    ):
+        return f"person_id IN {ids}"
+    if table == "person_event_daily":
+        return f"person_key IN (SELECT person_key FROM {ERASED})"
+    if table == "person_overrides":
+        return f"person_id IN {ids} OR from_person_id IN {ids}"
+    return f"id IN {ids}"
+
+
+def merged_into(spark, namespace: str, ids: list[str]) -> list[str]:
+    """Every person merged into these, followed until nothing new turns up."""
+    found = set(ids)
+    frontier = set(ids)
+    while frontier:
+        people(spark, "frontier", sorted(frontier))
+        # `_deleted` keeps rows a delete file hides: the route hides a
+        # person's overrides at once, and the merges are still to be followed.
+        rows = spark.sql(
+            f"SELECT DISTINCT from_person_id, _deleted FROM r2.{namespace}.person_overrides "
+            "WHERE person_id IN (SELECT person_id FROM frontier)"
+        ).collect()
+        frontier = {r[0] for r in rows} - found
+        found |= frontier
+    return sorted(found)
+
+
+def count(spark, namespace: str, table: str) -> tuple[int, int]:
+    """The erased people's rows still in the table's live files: (visible, hidden by a delete file)."""
+    # Selecting Iceberg's `_deleted` makes the scan keep rows a delete file
+    # hides, marked, instead of dropping them.
+    row = spark.sql(
+        f"SELECT count_if(NOT _deleted) AS visible, count_if(_deleted) AS hidden "
+        f"FROM r2.{namespace}.{table} WHERE {where(table)}"
+    ).collect()[0]
+    return row["visible"] or 0, row["hidden"] or 0
+
+
+def delete_mode(spark, namespace: str, table: str) -> str:
+    props = {r[0]: r[1] for r in spark.sql(f"SHOW TBLPROPERTIES r2.{namespace}.{table}").collect()}
+    return props.get("write.delete.mode", "copy-on-write")
+
+
+EPOCH = dt.date(1970, 1, 1)
+
+
+def ntz(at: dt.datetime) -> str:
+    return f"TIMESTAMP_NTZ '{at:%Y-%m-%d %H:%M:%S.%f}'"
+
+
+def day_range(day: dt.date) -> str:
+    """The rows of one partition: every table is laid out by `days(__ingest_ts)`."""
+    start = dt.datetime.combine(day, dt.time())
+    return f"(__ingest_ts >= {ntz(start)} AND __ingest_ts < {ntz(start + dt.timedelta(days=1))})"
+
+
+def merged(ranges: list[tuple[dt.datetime, dt.datetime]]) -> list[tuple[dt.datetime, dt.datetime]]:
+    """Overlapping ranges as one: fewer terms for the planner to test each file against."""
+    out: list[list[dt.datetime]] = []
+    for lo, hi in sorted(ranges):
+        if out and lo <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], hi)
+        else:
+            out.append([lo, hi])
+    return [(lo, hi) for lo, hi in out]
+
+
+def rewrite_hidden(spark, namespace: str, table: str) -> dict:
+    """
+    Takes hidden rows out of the files, rewriting only the files that hold
+    them, then retires every delete file that no longer hides anything.
+
+    An equality delete — what the Worker writes — applies to every older file
+    in its partition, so `rewrite_data_files` with a delete threshold would
+    rewrite each such partition whole. Iceberg's `_deleted` column says which
+    files actually hold hidden rows; they are selected by the arrival range
+    their statistics give (`rewrite_data_files` takes no file list, and a file
+    whose range overlaps is rewritten too, harmlessly). Then, at one pinned
+    snapshot, a partition whose files hide no row keeps no delete file: each
+    is removed, the ids in the Worker's with them.
+    """
+    t = f"r2.{namespace}.{table}"
+    report = {
+        "targeted_files": 0,
+        "targeted_bytes": 0,
+        "rewritten_files": 0,
+        "rewritten_bytes": 0,
+        "delete_files_retired": 0,
+    }
+    days = sorted(
+        r[0]
+        for r in spark.sql(
+            f"SELECT DISTINCT partition.__ingest_ts_day FROM {t}.delete_files"
+        ).collect()
+    )
+    if not days:
+        return report
+    scope = " OR ".join(day_range(d) for d in days)
+
+    targets = spark.sql(
+        f"""SELECT f.file_path AS path, f.partition.__ingest_ts_day AS day, f.file_size_in_bytes AS bytes,
+                   f.readable_metrics.__ingest_ts.lower_bound AS lo, f.readable_metrics.__ingest_ts.upper_bound AS hi
+            FROM {t}.files f JOIN (SELECT DISTINCT _file FROM {t} WHERE _deleted AND ({scope})) h
+              ON f.file_path = h._file"""
+    ).collect()
+    report["targeted_files"] = len(targets)
+    report["targeted_bytes"] = sum(r["bytes"] for r in targets)
+    if targets:
+        # A file without statistics is selected by its whole partition.
+        ranges = merged(
+            [
+                (r["lo"], r["hi"])
+                if r["lo"] and r["hi"]
+                else (
+                    dt.datetime.combine(r["day"], dt.time()),
+                    dt.datetime.combine(r["day"] + dt.timedelta(days=1), dt.time()),
+                )
+                for r in targets
+            ]
+        )
+        where = " OR ".join(
+            f"(__ingest_ts >= {ntz(lo)} AND __ingest_ts <= {ntz(hi)})" for lo, hi in ranges
+        )
+        # The size bounds are opened wide so nothing else is selected for size:
+        # compacting small files is the catalog's compaction's job.
+        result = spark.sql(
+            f"""CALL r2.system.rewrite_data_files(table => '{namespace}.{table}', where => "{where}",
+                options => map('delete-file-threshold', '1', 'min-file-size-bytes', '0',
+                               'max-file-size-bytes', '{2**40}'))"""
+        ).collect()[0]
+        report["rewritten_files"] = result["rewritten_data_files_count"]
+        report["rewritten_bytes"] = result["rewritten_bytes_count"]
+        # Iceberg 1.11's rewrite retires, in the same commit, the deletes it
+        # leaves applying to nothing; the rest are retired below.
+        report["delete_files_retired"] += result.asDict().get("removed_delete_files_count") or 0
+
+    jvm = spark._jvm
+    loaded = jvm.org.apache.iceberg.spark.Spark3Util.loadIcebergTable(spark._jsparkSession, t)
+    loaded.refresh()
+    snapshot = loaded.currentSnapshot()
+    still = {
+        r[0]
+        for r in spark.sql(
+            f"SELECT DISTINCT to_date(__ingest_ts) FROM {t} VERSION AS OF {snapshot.snapshotId()} "
+            f"WHERE _deleted AND ({scope})"
+        ).collect()
+    }
+    # Hidden rows left — deleted by something committed since the rewrite
+    # began — keep that partition's deletes for the next run.
+    clean = {(d - EPOCH).days for d in days if d not in still}
+    retire = loaded.newRewrite().validateFromSnapshot(snapshot.snapshotId())
+    integer = jvm.java.lang.Class.forName("java.lang.Integer")
+    for manifest in snapshot.deleteManifests(loaded.io()):
+        reader = jvm.org.apache.iceberg.ManifestFiles.readDeleteManifest(
+            manifest, loaded.io(), loaded.specs()
+        )
+        try:
+            files = reader.iterator()
+            while files.hasNext():
+                delete_file = files.next()
+                if delete_file.partition().get(0, integer) in clean:
+                    retire.deleteFile(delete_file.copy())
+                    report["delete_files_retired"] += 1
+        finally:
+            reader.close()
+    if report["delete_files_retired"]:
+        retire.commit()
+    return report
+
+
+def queue_call(url: str, token: str, body: dict, timeout: int = 60) -> dict:
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode(),
+        method="POST",
+        headers={
+            "authorization": f"Bearer {token}",
+            "content-type": "application/json",
+            # Cloudflare's edge refuses urllib's own user agent with a 403
+            # before the Worker sees the request.
+            "user-agent": "plovent-erase",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read())
+
+
+# `/done` looks for the people's recordings once more, a page of their ids at a
+# time, before the queue forgets them: minutes, for a person of many ids.
+DONE_TIMEOUT = 600
+
+
+def claim(queue: str, token: str) -> tuple[list[dict], list[str]]:
+    """
+    Everything queued: the requests claimed, and their person ids, a page at a
+    time. Fewer ids than the claim counted is a fault, raised before anyone is
+    erased: reported done, the queue would forget the rest.
+    """
+    claimed = queue_call(queue + "/claim", token, {})
+    requests = claimed["requests"]
+    owed = sum(request["person_ids"] for request in requests)
+    ids: set[str] = set()
+    handed = 0
+    after = None
+    while requests:
+        page = queue_call(queue + "/ids", token, {"batch": claimed["batch"], "after": after})
+        handed += len(page["person_ids"])
+        ids.update(page["person_ids"])
+        after = page["next"]
+        if after is None:
+            break
+    if handed != owed:
+        raise RuntimeError(f"the queue handed over {handed} of the {owed} person ids it claimed")
+    return requests, sorted(ids)
+
+
+# A run of many people lists the first few by id, and counts the rest.
+LISTED = 20
+
+
+def erase(spark, ns: str, asked: list[str], dry_run: bool) -> tuple[int, dict]:
+    """Erases these people and everyone merged into them. Returns an exit code and counts."""
+    ids = merged_into(spark, ns, asked)
+    people(spark, ERASED, ids)
+    print(f"people: {len(asked)} asked, {len(ids)} with those merged into them")
+    for person in ids[:LISTED]:
+        print(f"  {person}  key {person_key(person)}")
+    if len(ids) > LISTED:
+        print(f"  and {len(ids) - LISTED} more")
+
+    tables = TABLES + tuple(t for t in OPTIONAL if spark.catalog.tableExists(f"r2.{ns}.{t}"))
+    before = {table: count(spark, ns, table) if ids else (0, 0) for table in tables}
+    modes = {table: delete_mode(spark, ns, table) for table in tables}
+    for table in tables:
+        visible, hidden = before[table]
+        print(
+            f"{table:20} {visible + hidden:>9} rows in its files, {hidden} of them already hidden   "
+            f"delete mode: {modes[table]}"
+        )
+    report = {
+        "people": len(ids),
+        "rows": {t: sum(n) for t, n in before.items()},
+        "already_hidden": {t: n[1] for t, n in before.items()},
+        "targeted_files": 0,
+        "targeted_bytes": 0,
+        "rewritten_files": 0,
+        "rewritten_bytes": 0,
+        "delete_files_retired": 0,
+    }
+    if dry_run:
+        print("dry run: nothing changed")
+        return 0, report
+
+    for table in tables:
+        visible, _ = before[table]
+        if visible > 0:
+            spark.sql(f"DELETE FROM r2.{ns}.{table} WHERE {where(table)}")
+            if modes[table] != "merge-on-read":
+                # Copy-on-write already rewrote the files the rows were in.
+                print(f"{table:20} deleted, copy-on-write: the files holding them were rewritten")
+        done = rewrite_hidden(spark, ns, table)
+        for key, value in done.items():
+            report[key] += value
+        if done["rewritten_files"]:
+            print(
+                f"{table:20} rewrote {done['rewritten_files']} files ({done['rewritten_bytes'] / 1e6:.1f} MB) "
+                f"to reach the {done['targeted_files']} holding hidden rows ({done['targeted_bytes'] / 1e6:.1f} MB)"
+            )
+        if done["delete_files_retired"]:
+            print(
+                f"{table:20} retired {done['delete_files_retired']} delete files that hide nothing any more"
+            )
+
+    report["recordings_left"] = 0
+    for table in HIDDEN_ONLY:
+        if not spark.catalog.tableExists(f"r2.{ns}.{table}"):
+            continue
+        done = rewrite_hidden(spark, ns, table)
+        for key, value in done.items():
+            report[key] += value
+        if done["rewritten_files"]:
+            print(f"{table:20} rewrote {done['rewritten_files']} files holding hidden rows")
+        # Rows the Worker has not hidden, because their blocks are not gone
+        # yet: it looks again when this reports back.
+        visible, _ = count(spark, ns, table) if ids else (0, 0)
+        report["recordings_left"] += visible
+        if visible:
+            print(
+                f"{table:20} {visible} rows of their recordings still visible: the Worker deletes "
+                "their blocks and hides them when this reports back"
+            )
+
+    after = {table: count(spark, ns, table) if ids else (0, 0) for table in tables}
+    left = {table: sum(n) for table, n in after.items() if sum(n)}
+    if left:
+        print(f"STILL IN THE FILES: {left}", file=sys.stderr)
+        return 1, report
+    if ids:
+        print("gone from every table's live files. The files from before the rewrite leave R2")
+        print("when snapshot expiration next runs; until then they are reachable by time travel.")
+    return 0, report
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--account", required=True)
+    parser.add_argument("--bucket", required=True)
+    parser.add_argument(
+        "--token-file", required=True, help="An R2 Data Catalog token with write access"
+    )
+    parser.add_argument("--namespace", default="plovent")
+    who = parser.add_mutually_exclusive_group(required=True)
+    who.add_argument("--person-id", action="append", dest="ids")
+    who.add_argument("--queue", help="The Worker's /_plovent/erase, to drain its queue")
+    parser.add_argument("--queue-token-file", help="ERASURE_TOKEN, for --queue")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="Say what would be erased; change nothing"
+    )
+    args = parser.parse_args()
+
+    claimed: list[dict] = []
+    queue_token = ""
+    if args.queue:
+        if not args.queue_token_file:
+            print("--queue needs --queue-token-file", file=sys.stderr)
+            return 2
+        if args.dry_run:
+            print(
+                "a dry run cannot claim the queue: it would hold the requests for hours",
+                file=sys.stderr,
+            )
+            return 2
+        queue_token = Path(args.queue_token_file).read_text().strip()
+        try:
+            claimed, asked = claim(args.queue.rstrip("/"), queue_token)
+        except Exception as error:  # noqa: BLE001 — any failure to reach the queue ends the run
+            print(f"could not claim the queue: {error}", file=sys.stderr)
+            return 3
+        print(f"queue: {len(claimed)} erasures claimed, {len(asked)} person ids")
+    else:
+        asked = args.ids
+
+    # Validated before anything is asked: anything but a person id is a fault.
+    for person in asked:
+        try:
+            uuid.UUID(person)
+        except ValueError:
+            print(f"not a person id: {person}", file=sys.stderr)
+            return 2
+
+    started = time.monotonic()
+    token = Path(args.token_file).read_text().strip()
+    spark = session(args.account, args.bucket, token, "plovent-erase")
+    code, report = erase(spark, args.namespace, [p.lower() for p in asked], args.dry_run)
+    report["seconds"] = round(time.monotonic() - started)
+
+    if claimed and code == 0:
+        done = queue_call(
+            args.queue.rstrip("/") + "/done",
+            queue_token,
+            {"ids": [request["id"] for request in claimed], "report": report},
+            timeout=DONE_TIMEOUT,
+        )
+        print(f"queue: {done['completed']} erasures recorded as done")
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,59 @@
+/*
+ * The docs' stylesheet: the page's own, whole, then Fumadocs' UI. The docs
+ * route links it after app.css. It imports all of app.css rather than adding
+ * to it because two partial Tailwind builds on one page disagree on order: see
+ * features/dashboard-demo/kumo.css.
+ *
+ * Fumadocs' colours are the site's tokens, so the docs follow the system's light
+ * or dark as the landing page does, with no theme script for the CSP to allow.
+ * Fumadocs marks dark with a `.dark` class that nothing here sets, so its dark
+ * variant and its code blocks' dark theme are restated on the site's terms.
+ */
+@import "../../styles/app.css";
+@import "@fumadocs/base-ui/css/neutral.css";
+@import "@fumadocs/base-ui/css/preset.css";
+
+:root {
+	--color-fd-background: var(--page);
+	--color-fd-foreground: var(--ink);
+	--color-fd-muted: var(--raised);
+	--color-fd-muted-foreground: var(--muted);
+	--color-fd-popover: var(--card);
+	--color-fd-popover-foreground: var(--ink);
+	--color-fd-card: var(--card);
+	--color-fd-card-foreground: var(--ink);
+	--color-fd-border: var(--line);
+	--color-fd-primary: var(--accent-ink);
+	--color-fd-primary-foreground: var(--action-ink);
+	--color-fd-secondary: var(--raised);
+	--color-fd-secondary-foreground: var(--ink);
+	--color-fd-accent: var(--raised);
+	--color-fd-accent-foreground: var(--strong);
+	--color-fd-ring: var(--accent);
+}
+
+/* Dark as styles/theme.css has it: the system's, unless the page says light; or the page's say-so. */
+@custom-variant dark {
+	@media (prefers-color-scheme: dark) {
+		&:where(:root:not([data-theme="light"]) *) {
+			@slot;
+		}
+	}
+	&:where([data-theme="dark"] *) {
+		@slot;
+	}
+}
+
+/* Code in Shiki's dark theme, as Fumadocs' `.dark` rules have it. */
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) .shiki:not(.not-fumadocs-codeblock *) code span,
+	:root:not([data-theme="light"]) code.shiki:not(.not-fumadocs-code *) span {
+		color: var(--shiki-dark);
+		font-style: var(--shiki-dark-font-style);
+	}
+}
+[data-theme="dark"] .shiki:not(.not-fumadocs-codeblock *) code span,
+[data-theme="dark"] code.shiki:not(.not-fumadocs-code *) span {
+	color: var(--shiki-dark);
+	font-style: var(--shiki-dark-font-style);
+}

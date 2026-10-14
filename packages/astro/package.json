@@ -1,0 +1,39 @@
+{
+  "name": "@plovent/astro",
+  "version": "0.0.0",
+  "private": true,
+  "description": "plovent's Astro integration: source maps uploaded for error tracking, the build's release, and the browser's capture started, for Astro sites on Cloudflare.",
+  "keywords": [
+    "analytics",
+    "astro-integration",
+    "cloudflare",
+    "error-tracking",
+    "plovent",
+    "withastro"
+  ],
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./middleware": "./src/middleware.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@plovent/vite": "workspace:*",
+    "@plovent/worker": "workspace:*"
+  },
+  "devDependencies": {
+    "@astrojs/cloudflare": "catalog:",
+    "@cloudflare/workers-types": "catalog:",
+    "@plovent/api": "workspace:*",
+    "@plovent/browser": "workspace:*",
+    "@plovent/error-tracking": "workspace:*",
+    "@types/node": "catalog:",
+    "astro": "catalog:",
+    "vite": "catalog:",
+    "wrangler": "catalog:"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "fields": [
+    {
+      "name": "project_id",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "distinct_id",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "person_id",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "person_key",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "version",
+      "type": "int64",
+      "required": true
+    }
+  ]
+}

@@ -1,0 +1,107 @@
+/**
+ * The release and symbol set calls against plovent's own handlers, served
+ * over HTTP (`tests/deployment.ts`), with a token holding
+ * `error_tracking:write` and nothing else.
+ */
+
+import { readSourceAndMap } from "@plovent/error-tracking";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { DeploymentError, resolveRelease, uploadSymbolSets } from "./api.ts";
+import { releaseHashId } from "./release.ts";
+import { encodeSourceAndMap } from "./symbol-data.ts";
+import { startDeployment, type TestDeployment } from "./tests/deployment.ts";
+
+const RELEASE = {
+	name: "site",
+	version: "abc123",
+	hashId: releaseHashId("site", "abc123"),
+	git: { branch: "main", commit_id: "abc123", repo_name: "site" },
+};
+
+const set = (chunkId: string, source: string, hash = `hash-of-${source}`) => ({
+	chunkId,
+	data: encodeSourceAndMap(
+		source,
+		JSON.stringify({ version: 3, sources: ["a.ts"], names: [], mappings: "AAAA" }),
+	),
+	contentHash: hash,
+});
+
+describe("calls to a deployment", () => {
+	let deployment: TestDeployment;
+	beforeEach(async () => {
+		deployment = await startDeployment();
+	});
+	afterEach(async () => {
+		await deployment.close();
+	});
+	const target = () => ({ host: deployment.url, token: deployment.token });
+
+	it("makes the release once, and finds it after, however many builds ask at once", async () => {
+		const ids = await Promise.all([
+			resolveRelease(target(), RELEASE),
+			resolveRelease(target(), RELEASE),
+		]);
+		expect(ids[0]).toBe(ids[1]);
+		expect(await resolveRelease(target(), RELEASE)).toBe(ids[0]);
+		expect(await deployment.issues.releases()).toMatchObject([
+			{
+				id: ids[0],
+				project: "site",
+				version: "abc123",
+				hash_id: RELEASE.hashId,
+				metadata: { git: RELEASE.git },
+			},
+		]);
+	});
+
+	it("uploads what the deployment lacks, and nothing it holds", async () => {
+		expect(await uploadSymbolSets(target(), [set("c1", "one()"), set("c2", "two()")])).toEqual({
+			uploaded: 2,
+			present: 0,
+		});
+		deployment.requests.length = 0;
+		expect(await uploadSymbolSets(target(), [set("c1", "one()"), set("c3", "three()")])).toEqual({
+			uploaded: 1,
+			present: 1,
+		});
+		expect(deployment.requests.filter((request) => request.startsWith("PUT "))).toHaveLength(1);
+		const row = deployment.issues.symbols.sets().find((one) => one.ref === "c3");
+		expect(
+			readSourceAndMap(deployment.objects.get(row?.storage_key as string) as Uint8Array)
+				.minifiedSource,
+		).toBe("three()");
+	});
+
+	it("replaces a set whose content changed under the same chunk id", async () => {
+		await uploadSymbolSets(target(), [set("c1", "one()")]);
+		expect(await uploadSymbolSets(target(), [set("c1", "changed()")])).toEqual({
+			uploaded: 1,
+			present: 0,
+		});
+		const row = deployment.issues.symbols.sets().find((one) => one.ref === "c1");
+		expect(row?.content_hash).toBe("hash-of-changed()");
+	});
+
+	it("says why it was refused, without the token", async () => {
+		const wrong = "prc_wrong_token_value";
+		const error = await uploadSymbolSets({ host: deployment.url, token: wrong }, [
+			set("c1", "one()"),
+		]).catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(DeploymentError);
+		expect((error as DeploymentError).status).toBe(401);
+		expect((error as DeploymentError).message).toContain("is the token right");
+		expect((error as DeploymentError).message).not.toContain(wrong);
+	});
+
+	it("gives up on a deployment that is not there, saying where it called", async () => {
+		const error = await resolveRelease(
+			{ host: "http://127.0.0.1:9", token: "prc_x" },
+			RELEASE,
+		).catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(DeploymentError);
+		expect((error as Error).message).toMatch(
+			/^GET \/v0\/error_tracking\/releases\/hash\/[0-9a-f]+ failed/u,
+		);
+	}, 30_000);
+});

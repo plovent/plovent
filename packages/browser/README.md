@@ -1,0 +1,580 @@
+# @plovent/browser
+
+plovent's browser client. It speaks PostHog's Capture V1
+(`POST /i/v1/analytics/events`), which answers for every event, so only the
+events that did not land are sent again.
+
+It is a port of PostHog's next browser client, `@posthog/browser`
+(posthog-js `packages/browser-next`, MIT), which is private and unreleased.
+The port adds what a website needs and `@posthog/browser` leaves out, taken
+from posthog-js:
+
+- every event carries posthog-js's page, device and browser context
+  (`$current_url`, `$host`, `$pathname`, `$browser`, `$os`, `$device_type`,
+  `$screen_*`, `$viewport_*`, `$timezone`, `$browser_language`, …), the tab's
+  referrer, search keyword and campaign parameters, and the session's
+  `$session_entry_*`;
+- a `$pageview` carries its `title` and the previous page's `$prev_pageview_*`,
+  and a single-page app's navigation is a `$pageview`
+  (`capturePageview: 'history_change'`, the default);
+- `$pageleave` when the page is hidden for good, with the last page's
+  duration and scroll;
+- posthog-js's person profiles: an anonymous visitor's events create no
+  person until they are identified or join a group
+  (`personProfiles: 'identified_only'`, the default).
+
+```ts
+import { createPostHog } from "@plovent/browser";
+
+const posthog = await createPostHog({
+	projectToken: "phc_…",
+	apiHost: "https://ingest.example.com/posthog", // your plovent deployment, PostHog's protocol
+});
+posthog.capture("signed_up", { plan: "pro" });
+await posthog.identify("user-42", { email: "person@example.com" });
+```
+
+Or, without a bundler:
+
+```html
+<script src="plovent-browser.min.js"></script>
+<script>
+	plovent
+		.createPostHog({ projectToken: "phc_…", apiHost: "https://ingest.example.com/posthog" })
+		.then((posthog) => (window.posthog = posthog));
+</script>
+```
+
+`apiHost` is required: the client sends nothing anywhere it was not told to.
+Its API is `@posthog/browser`'s, so code written for one runs on the other.
+The script, about 28 KB gzipped, carries the client, and `plovent.errors()`,
+`plovent.flags()`, `plovent.sessionReplay()`, `plovent.autocapture()`,
+`plovent.heatmaps()`, `plovent.deadClicks()`, `plovent.tracingHeaders()` and
+`plovent.identityCookie()` for its `extensions`: each imports its module from
+beside the script as the client sets it up (`plovent-errors.min.mjs`,
+`plovent-flags.min.mjs`, `plovent-replay.min.mjs`,
+`plovent-autocapture.min.mjs`, `plovent-heatmaps.min.mjs`,
+`plovent-dead-clicks.min.mjs`, `plovent-tracing.min.mjs`,
+`plovent-cookie.min.mjs`), and they their own lazy parts from beside
+themselves in turn (`plovent-errors-processing.min.mjs`,
+`plovent-recorder.min.mjs`, `plovent-replay-*.min.mjs`,
+`plovent-autocapture-capture.min.mjs`, `plovent-heatmaps-collector.min.mjs`,
+`plovent-dead-clicks-detector.min.mjs`). Serve them all from the same place
+as the script. `createPostHog` resolves once its extensions have loaded;
+until then, `captureException` waits for errors to load, a flag reads as not
+loaded, replay as waiting, and autocapture, heatmaps and dead clicks as off.
+
+## Entry points
+
+| Import                             | What it is                                                                           |
+| ---------------------------------- | ------------------------------------------------------------------------------------ |
+| `@plovent/browser`           | The client, with delivery loaded on the first event and the web context installed    |
+| `@plovent/browser/core`      | The client alone: events are buffered until an `analytics()` extension delivers them |
+| `@plovent/browser/analytics` | `analytics()`, delivery included statically                                          |
+| `@plovent/browser/web`       | `webAnalytics()`, the web context as an extension                                    |
+| `@plovent/browser/replay`    | `sessionReplay()`: session replay, its recorder and each of its parts loaded only when a recording uses them |
+| `@plovent/browser/errors`    | `errors()`: exceptions, uncaught and by hand, for error tracking, their processing loaded when the page is idle |
+| `@plovent/browser/flags`     | `flags()`: feature flags from `/flags` v3; `fetchFlags()` for a server rendering the page |
+| `@plovent/browser/autocapture` | `autocapture()`: clicks, changes and submits as `$autocapture`, and rage clicks, the part that captures loaded once the project allows it |
+| `@plovent/browser/heatmaps`  | `heatmaps()`: click, rage click, dead click and mouse points for heatmaps, their collector loaded only while they are on |
+| `@plovent/browser/dead-clicks` | `deadClicks()`: clicks that change nothing, as `$dead_click`, the detector loaded only while they are on |
+| `@plovent/browser/tracing`   | `tracingHeaders()`: the visitor, session and window on the page's own requests, for the site's server |
+| `@plovent/browser/cookie`    | `identityCookie()`: the visitor and session in a first-party cookie, for the site's server; `readIdentityCookie()` |
+
+## Session replay
+
+```ts
+import { createPostHog } from "@plovent/browser";
+import { sessionReplay } from "@plovent/browser/replay";
+
+const posthog = await createPostHog({
+	projectToken: "phc_…",
+	apiHost: "https://ingest.example.com/posthog",
+	extensions: [sessionReplay()],
+});
+```
+
+It records once the deployment's remote config says the project records
+(`SESSION_RECORDING`), with upstream rrweb, and sends to plovent's `/s/` as
+posthog-js does: `$snapshot` events, their full snapshots and mutations
+compressed as posthog-js compresses them (`cv: "2024-10"`), each request
+gzipped as `gzip-js` where the browser can, retried as the client's own
+deliveries are, and paused a minute when plovent answers `quota_limited`
+(REPLAY.md §3). It is a port of posthog-js's recorder (packages/browser,
+`lazy-loaded-session-recorder.ts`, MIT), and it behaves as that does:
+
+- **Lazy, in parts:** the entry adds about 5 KB gzipped. The recorder,
+  rrweb with it, about 38 KB gzipped, is a chunk the entry imports only when
+  a session is to be recorded, never for a project that does not record. Each
+  of its optional parts is a chunk of its own, which the entry loads, in
+  parallel with the recorder and before rrweb starts, only where the
+  recording uses it: console logs (about 3 KB), network capture (about 6 KB),
+  JSON-LD (about 3 KB) and trigger groups (about 3 KB beyond the recorder).
+  fflate's synchronous gzip (about 4 KB) loads when the page is next idle once
+  recording has started, off the path to the first snapshot: until it has,
+  the browser's own gzip compresses what is sent, and a closing page's beacon
+  goes in gzip's container uncompressed, so it must fit the budget as it is.
+  On a browser without its own gzip, fflate loads before rrweb starts. A part
+  a page cannot load, say for a content blocker, is left out of the
+  recording, but for trigger groups, without which nothing is recorded. The
+  one script imports the entry, the recorder and the parts from beside
+  itself.
+- **Private by default:** every input is masked, passwords always; elements
+  with `plovent-no-capture` (or posthog-js's `ph-no-capture`) are left out,
+  and `plovent-mask` (or `ph-mask`) masks an element's text. `maskAllText`,
+  `maskTextSelector`, `blockSelector` and `maskInputFn` mask more; remote
+  config's masking applies where these are not set.
+- **Sessions:** a recording belongs to the client's session and window; a
+  user's input counts as activity, as an event does, so a session stays alive
+  while someone uses the page. A new session ends the old recording and
+  starts the next with a full snapshot, linked by `$session_ending` and
+  `$session_starting` events. Five minutes without input pause it.
+- **Held until someone is there:** a recording is sent once the user first
+  interacts, or as a page that was seen closes, so a tab no one looked at is
+  not recorded. What a closing page sends goes as a beacon, gzipped, within
+  the browser's 64 KB budget for it (`unloadBudgetBytes`).
+- **Minimum duration:** what a recording holds until the project's minimum
+  is met, a closing page parks in the tab's sessionStorage, and the next page
+  in the tab sends it with its own once the minimum is met
+  (`sessionStorage: false` parks nothing). `strictMinimumDuration` measures
+  what was recorded rather than the session's age, as posthog-js's does.
+- **Remote config:** sample rate (decided once a session), minimum duration,
+  URL blocklist, console logs, network capture and canvas; and posthog-js's
+  triggers, URL and event triggers and a linked flag, matched `any` or `all`
+  as the project says, or its trigger groups, each with its own sample rate.
+  A linked flag needs `flags()` among the extensions. `sampleRate`,
+  `minimumDurationMilliseconds`, `urlBlocklist` and `captureConsoleLogs`
+  override it.
+- **Network:** where the project turns it on, each request's timing, and its
+  headers and bodies, as posthog-js's network plugin records them: headers
+  that carry credentials and bodies of more than 1 MB are left out, and
+  nothing sent to plovent itself is kept. `capturePerformance`,
+  `recordHeaders` and `recordBody` set to `false` turn them off whatever the
+  project says; `maskCapturedNetworkRequestFn` masks each request, and every
+  URL a recording keeps. Each request's Cloudflare Ray ID (`cf-ray`) is kept
+  whether or not headers are, so a failed request in a recording leads to
+  its Worker's logs and traces: from the response's headers where the page
+  can read them, else from `Server-Timing: cf-ray;desc="…"`, which
+  `@plovent/worker` adds to each response, and the browser exposes for the
+  page itself and its requests to its own origin.
+- **URLs:** `maskPersonalDataProperties` (with `customPersonalDataProperties`)
+  masks campaign parameters that can be personal data in the URLs a
+  recording keeps, and `disableCaptureUrlHashes` leaves out their fragments.
+- **Canvas:** where the project turns it on, what canvases draw, as WebP
+  frames; `captureCanvas` sets the frame rate and quality.
+- **JSON-LD:** `captureJsonLd` keeps the page's schema.org JSON-LD as
+  `$json_ld` events.
+- **Consent:** opting in mid-page starts recording at once; opting out stops
+  it, and nothing held is sent.
+- **Controls:** `client.getExtension(SessionReplay)` has `status`,
+  `startRecording()`, `stopRecording()` and `addCustomEvent()`.
+  `startRecording({ sampling: true, linked_flag: true, url_trigger: true, event_trigger: true })`
+  records the session whatever those say. Every event carries
+  `$recording_status`, and a recorded session's events
+  `$session_recording_start_reason`; posthog-js's `$sdk_debug_*` properties
+  ride on `$` events, at most every 30 seconds.
+
+## Error tracking
+
+```ts
+import { createPostHog } from "@plovent/browser";
+import { errors, ErrorsExtension } from "@plovent/browser/errors";
+
+const posthog = await createPostHog({
+	projectToken: "phc_…",
+	apiHost: "https://ingest.example.com/posthog",
+	extensions: [errors()],
+});
+posthog.getExtension(ErrorsExtension)?.captureException(error, { step: "payment" });
+```
+
+It sends what posthog-js sends: a `$exception` event whose
+`$exception_list` holds each exception's type, value, mechanism and stack
+frames, delivered over Capture V1, where plovent's ingest groups it into an
+issue and resolves its frames (API.md §5.22). It is a port of posthog-js's
+exception autocapture and error tracking (packages/browser
+`posthog-exceptions.ts` and `exception-autocapture`, packages/core
+`error-tracking`, MIT, at `524cc47`), with posthog-js's tests:
+
+- **What it captures:** uncaught errors and unhandled rejections when the
+  deployment's remote config turns exception autocapture on. `capture: true`
+  captures both whatever it says, `false` neither, and `{ unhandledErrors,
+  unhandledRejections, consoleErrors }` picks. `captureException(error,
+  properties)` captures one by hand, always.
+- **Chunk ids and releases:** a frame in a chunk `@plovent/vite` built
+  carries the chunk's id, read from `_ploventChunkIds` (and posthog-cli's
+  `_posthogChunkIds`), so plovent resolves it through the source map
+  uploaded for that chunk; each exception carries the release the build
+  pinned (`_ploventReleaseId`, else `_posthogReleaseId`) as `$release_id`.
+- **Rules:** remote config's suppression rules drop matching exceptions in
+  the browser, as posthog-js does, and so are errors thrown by browser
+  extensions, unless `captureExtensionExceptions`.
+- **A rate limit:** autocapture keeps ten exceptions of a type, then one
+  more every ten seconds (`rateLimiterBucketSize`, `rateLimiterRefillRate`).
+  `captureException` is not limited.
+- **The Ray ID:** each exception names the Ray ID of the request that served
+  the page as `$cf_ray`, read from the document's `Server-Timing`, where the
+  site's Worker runs `@plovent/worker`, so plovent's issue leads to what
+  Cloudflare kept of that request; one passed to `captureException` wins.
+  There is no `$trace_id`: an exception belongs to no one request the page
+  made, and the Worker cannot read its own trace's id yet.
+- **The anonymous id:** each exception carries the visitor's anonymous id
+  as `$anonymous_id`, the random id `@plovent/worker` names them by on the
+  Worker's spans, so plovent joins its issue to their errors at Cloudflare
+  even once they have signed in; one passed to `captureException` wins.
+
+It adds about 2 KB gzipped to the client: the handlers, which go in at once.
+What they catch is built into `$exception_list`, rate limited and sent by
+its processing, about 6 KB gzipped more, the stack parsers with it, a chunk
+the extension loads when the page is next idle, or on the first exception if
+that comes sooner. What is caught before processing has loaded waits for it,
+a hundred at most, and goes with the time it was caught; `ready()` resolves
+once it has loaded. The trade-off: an exception raised as a page closes,
+before processing has loaded, can be lost, as the chunk may not arrive
+before the page goes; past the first idle moment it is loaded already. Not
+yet: posthog-js's exception steps.
+
+## Feature flags
+
+```ts
+import { createPostHog } from "@plovent/browser";
+import { FeatureFlagsExtension, flags } from "@plovent/browser/flags";
+
+const posthog = await createPostHog({
+	projectToken: "phc_…",
+	apiHost: "https://ingest.example.com/posthog",
+	extensions: [flags()],
+});
+const featureFlags = posthog.getExtension(FeatureFlagsExtension);
+featureFlags?.onFeatureFlags(() => {
+	featureFlags.isFeatureEnabled("new-checkout"); // true, false, or undefined for no such flag
+	featureFlags.getFeatureFlagValue("layout"); // a typed value: { columns: 3 }
+});
+```
+
+It asks plovent's `/flags` for v3 (FLAGS.md §3), one typed value a flag (a
+boolean, a string, a number, an object or null) with its reason and
+metadata, and never PostHog's legacy `?v=2`. It is a port of posthog-js's
+feature flags client (packages/browser-common `feature-flags.ts` and
+browser-next's `flags.ts`, MIT, at `524cc47`), with posthog-js's tests:
+
+- **Reads:** `isFeatureEnabled(key, { defaultValue })`,
+  `getFeatureFlagValue(key)`, `getFeatureFlag(key)` (the whole result: the
+  value, the variant, the experiment's variant key, the payload, the reason
+  and the metadata), `getFeatureFlagPayload(key)` and `getAllFeatureFlags()`.
+  With `{ fresh: true }` a read answers from this page's `/flags` answer
+  only, not one kept from an earlier page.
+- **Exposures:** a read reports `$feature_flag_called` once a flag and value
+  (once a session too, with `deduplicateCallsPerSession`), which plovent's
+  experiments count (`experiment_exposures`), with the Rules v2 contract's
+  context as `/flags` decided it: `$feature_flag_reason_code`,
+  `$feature_flag_config_version`, and, where the server's metadata has them,
+  `$feature_flag_rule_id`, `$feature_flag_rule_type`,
+  `$feature_flag_experiment_id`, `$feature_flag_variant` (the variant's key)
+  and `$feature_flag_holdout_id`. `$feature_flag_response` is a boolean or a
+  non-empty string, as the contract's first event release has it: a number
+  or an object is reported as `true`, as PostHog's SDKs report one, its
+  variant told by its key; a flag without a value as `false`.
+  `{ sendEvent: false }` reports nothing; `getFeatureFlagPayload` and
+  `getAllFeatureFlags` never do.
+- **When it asks:** on setup; after `identify`, `group` and `reset`, and
+  `setPersonPropertiesForFlags` and `setGroupPropertiesForFlags`, which add
+  properties `/flags` evaluates with before ingestion has them; on
+  `reloadFeatureFlags()`, which resolves once the answer is in; and every
+  five minutes, less often while nobody uses the page
+  (`refreshIntervalMs`). `onFeatureFlags` hears every change.
+- **Kept** with the client's state, so the next page starts with the last
+  answer; with `storage: false`, in memory only.
+
+It adds about 6 KB gzipped to the client. Not here: posthog-js's early
+access features, survey flags and the toolbar's overrides.
+
+### A server-rendered page
+
+The server rendering a page can ask first, so the page starts with the
+flags it was rendered with. On Workers, `@plovent/worker` does it for a
+returning visitor, whom it knows by their identity cookie (below), and
+`@plovent/vite` and `@plovent/astro` install it; by hand:
+
+```ts
+// On the server: in TanStack Start, Astro or a Worker. About 0.6 KB gzipped.
+import { fetchFlags } from "@plovent/browser/flags";
+
+const response = await fetchFlags({ apiHost, projectToken, distinctId });
+// Written into the page as window.__PLOVENT_BOOTSTRAP__ = { distinctId, isIdentified: false, response }
+
+// In the browser
+const bootstrap = window.__PLOVENT_BOOTSTRAP__;
+const posthog = await createPostHog({
+	projectToken,
+	apiHost,
+	bootstrap,
+	extensions: [flags({ bootstrap })],
+});
+```
+
+The bootstrap (`FlagsBootstrap`) is `{ distinctId?, isIdentified?,
+featureFlags?, response? }`: `response` is a `/flags` v3 answer as
+`fetchFlags` returns it, used whole, reasons and all; `featureFlags`, values
+alone, where there is none. The client takes its visitor on a first visit
+only, and its flags only while the client is the visitor they were
+evaluated for, so a returning visitor keeps their own until `/flags`
+answers. `fetchFlags` imports nothing of the browser client, never throws,
+and answers `undefined` where it could not ask.
+
+## Autocapture
+
+```ts
+import { createPostHog } from "@plovent/browser";
+import { autocapture } from "@plovent/browser/autocapture";
+
+const posthog = await createPostHog({
+	projectToken: "phc_…",
+	apiHost: "https://ingest.example.com/posthog",
+	extensions: [autocapture()],
+});
+```
+
+It captures what posthog-js's autocapture does: clicks, changes and submits
+as `$autocapture`, with the element and its ancestors as `$elements_chain`,
+which plovent's actions match by selector, text, `href` and URL (API.md
+§5.14); three clicks in a second in the same place as `$rageclick`; and, with
+`captureCopiedText`, a cut, copy or paste as `$copy_autocapture`, with what
+was cut or copied, never what was pasted. It is a port of
+posthog-js's autocapture (packages/browser `autocapture.ts`, browser-common's
+`autocapture-utils.ts`, and `rageclick.ts`, MIT, at `524cc47`), with
+posthog-js's tests:
+
+- **Remote config:** it waits for the project's, which may opt the project
+  out (`autocapture_opt_out`), as posthog-js does.
+  `waitForRemoteConfig: false` starts at once, for a client that loads none.
+  What the project said is kept, so the next page starts as this one left off,
+  whether or not the part that captures loaded: once the project opts out, no
+  later page fetches it.
+- **Private by default:** an input's value is never captured, nor a
+  password or hidden field's details, values that look like card or social
+  security numbers, or the text and attributes of what is inside
+  `plovent-sensitive` (or `ph-sensitive`). Elements with
+  `plovent-no-capture` (or `ph-no-capture`) and their children are left out;
+  `plovent-no-autocapture` (or `ph-no-autocapture`, and `data-` attributes of
+  either) leaves an element out of autocapture only, `plovent-no-rageclick`
+  of rage clicks. `maskAllText`, `maskAllElementAttributes` and
+  `elementAttributeIgnorelist` mask more.
+- **Your properties:** `data-plovent-capture-attribute-<name>` (or posthog-js's
+  `data-ph-capture-attribute-<name>`) on an element adds `<name>` to its event.
+- **Where:** `urlAllowlist`, `urlIgnorelist`, `domEventAllowlist`,
+  `elementAllowlist`, `cssSelectorAllowlist` and `cssSelectorIgnorelist` pick
+  what is captured; `rageclick: false` turns rage clicks off, and an object
+  tunes them (`thresholdPx`, `timeoutMs`, `clickCount`,
+  `cssSelectorIgnorelist`, `contentIgnorelist`, `ignoreTextSelection`).
+- **The chain alone:** plovent's remote config asks for the chain as a string
+  (`elementsChainAsString`), so posthog-js's `$elements` list is not sent.
+
+It adds about 1 KB gzipped to the client. The part that captures, about 7 KB
+gzipped, is a chunk the extension imports once the project's remote config
+lets it capture, or when the page is next idle where the last page's did.
+
+## Heatmaps
+
+```ts
+import { heatmaps } from "@plovent/browser/heatmaps";
+
+createPostHog({ projectToken, apiHost, extensions: [heatmaps()] });
+```
+
+Where visitors click, rage click, dead click and rest the mouse, as points:
+each where it was, the viewport, and whether the element was fixed, never
+the element or its text. They are buffered and sent every five seconds as
+one `$$heatmap` event, and as the page closes; plovent keeps them as points
+of its `heatmaps` table, never as events, and answers the `heatmap` question
+from them (API.md §5.17). Scroll depth needs nothing more: every page view
+carries the last page's (`$prev_pageview_max_scroll`), which plovent keeps as
+`scrolldepth` points. It is a port of posthog-js's heatmaps (packages/browser
+`heatmaps.ts`, MIT, at `524cc47`), with posthog-js's tests:
+
+- **When:** where the project records heatmaps (`HEATMAPS_OPT_IN`, remote
+  config's `heatmaps`), kept for the next page; `enabled: true` or `false`
+  decides whatever the project says.
+- **Options:** `flushIntervalMilliseconds`, `rageclick` (as autocapture's),
+  `scrollRootSelector`, `disableCaptureUrlHashes`, and
+  `maskPersonalDataProperties` (with `customPersonalDataProperties`) for the
+  click ids in the pages' URLs.
+
+It adds about 1 KB gzipped to the client. The collector, with the
+dead-click detector it marks dead clicks with, about 11 KB gzipped, is loaded
+only while heatmaps are on. With dead clicks on too, the two share the page's
+one detector (below).
+
+## Dead clicks
+
+```ts
+import { deadClicks } from "@plovent/browser/dead-clicks";
+
+createPostHog({ projectToken, apiHost, extensions: [deadClicks()] });
+```
+
+A click after which nothing happens, no change to the page, no scroll and no
+selection, is captured as `$dead_click` with the element it landed on, as
+autocapture's are, and web analytics' frustration metrics count it (API.md
+§5.13); a touch swipe after which nothing happens, as `$dead_swipe`. It is a
+port of posthog-js's dead clicks autocapture (packages/browser
+`extensions/dead-clicks-autocapture.ts` and its detector, MIT, at `524cc47`),
+with posthog-js's tests:
+
+- **When:** where the project captures them (`CAPTURE_DEAD_CLICKS`, remote
+  config's `captureDeadClicks`), kept for the next page; `enabled: true` or
+  `false` decides whatever the project says. Unlike posthog-js, the
+  thresholds below can be tuned while the project still decides.
+- **Options:** `mutationThresholdMs` (2.5 s), `scrollThresholdMs`,
+  `selectionChangeThresholdMs`, `captureClicksWithModifierKeys`,
+  `captureDeadSwipes`, `swipeThresholdPx`, `maxDeadSwipesPerPageLoad`,
+  `cssSelectorIgnorelist` (unset, `plovent-no-deadclick` and
+  `plovent-no-capture`, and posthog-js's `ph-` classes), and autocapture's
+  masking.
+
+It adds about 1 KB gzipped to the client; the detector, about 8 KB gzipped,
+is a chunk loaded only while dead clicks are on. With autocapture and
+heatmaps, the three add about 2 KB up front and about 15 KB once on.
+
+- **One detector a page:** heatmaps and dead clicks subscribe to the same
+  detector (`shareDeadClicksDetector`), where posthog-js starts one each: one
+  mutation observer and one set of listeners, each click judged once, and a
+  click dead or alive alike for both. Dead clicks' thresholds are the ones it
+  runs with; heatmaps never take swipes. It starts with the first subscriber
+  and stops with the last. Sharing costs about 0.3 KB gzipped in the detector
+  chunk.
+
+## Tracing headers
+
+```ts
+import { tracingHeaders } from "@plovent/browser/tracing";
+
+createPostHog({ projectToken, apiHost, extensions: [tracingHeaders()] });
+```
+
+The page's requests to its own host carry who sent them, so the site's
+server (`@plovent/worker`) can set them on its trace: `x-plovent-distinct-id`,
+`x-plovent-anonymous-id`, `x-plovent-session-id` and `x-plovent-window-id`.
+The Worker puts the random ones on its spans, never the distinct id. It is a
+port of posthog-js's tracing headers (`entrypoints/tracing-headers.ts`, MIT,
+at `524cc47`), with its tests: `fetch` and `XMLHttpRequest` are wrapped, and
+requests to plovent itself carry none.
+
+- **Named for plovent,** not posthog-js's `x-posthog-*`: a server that reads
+  plovent's headers can tell them from a posthog-js page's. `@plovent/worker`
+  reads both, so a site moving from posthog-js keeps its traces.
+- **Only the page's own host, unless told** (`hosts`, hostnames): a custom
+  header on a request to another origin makes the browser ask that origin
+  first (a CORS preflight), which fails where the origin does not allow it.
+  posthog-js sends them to none unless told; the site's own server is the
+  point of them, so plovent sends them there by default. `hosts: []` sends
+  none.
+- **`traceparent: true`** adds a W3C `traceparent` to the same requests,
+  sampled, with a new trace id each, where the request has none of its own:
+  where the site's Worker continues an incoming trace, the page's request
+  starts it. Off by default, until a deployment shows whether Cloudflare's
+  Workers tracing continues one.
+- **No visitor, no headers:** nothing is sent while the visitor has opted
+  out; the session and window ids only once they exist.
+
+It adds about 1.2 KB gzipped to the client.
+
+## Identity cookie
+
+```ts
+import { identityCookie, readIdentityCookie } from "@plovent/browser/cookie";
+
+createPostHog({
+	projectToken,
+	apiHost,
+	// another subdomain's visitor, on their first page here
+	bootstrap: window.__PLOVENT_BOOTSTRAP__ ?? readIdentityCookie(document.cookie, projectToken),
+	extensions: [identityCookie()],
+});
+```
+
+The visitor and their session in a first-party cookie, so the site's server
+knows them on the first request of a page: `@plovent/worker` reads it to set
+the visitor on the request's trace and to write a returning visitor's flags
+into their page. The client keeps its state in localStorage as before; the
+cookie is a copy of the little a server needs.
+
+- **Name:** `plovent_<project token>`, with `+`, `/` and `=` spelled out
+  (`PL`, `SL`, `EQ`), as posthog-js names its cookie `ph_<token>_posthog`.
+- **Value:** JSON with short keys, URI-encoded: `{"d": distinct id, "i": 1
+  where identified, "a": the anonymous id where it is not the distinct id,
+  "s": session id, "st": its start, "la": its last activity}`, about 240
+  bytes with UUIDs. The anonymous id is random, made on the first visit, at
+  each `reset()`, and when a signed-in visitor is identified as someone
+  else, so it is never an earlier person's; the Worker puts it on its
+  spans, never the distinct id.
+  A visitor whose distinct id is over 200 characters has none, and a line
+  over 3,686 bytes is not written.
+- **Attributes:** posthog-js's: `path=/`, `SameSite=Lax`, `Secure` on https,
+  a year (`days`), and the site's top domain that takes cookies
+  (`domain=.example.com`, probed as posthog-js probes it), so every
+  subdomain's server reads the same visitor; `crossSubdomain: false` keeps it
+  to the page's host, as do herokuapp.com, vercel.app and netlify.app
+  subdomains. Not `HttpOnly`: the page writes it.
+- **When:** written as the client starts and when its visitor or session
+  changes; for activity alone, at most once a minute.
+- **Never** where storage is off (`storage: false`) or the visitor opted
+  out: the cookie is removed as they opt out, and not written again until
+  they opt in.
+
+It adds about 1.4 KB gzipped to the client.
+
+## What it does not do yet
+
+Surveys; and the first page posthog-js remembers for a person's `$initial_*`
+properties.
+Without it, those come from the first event that has a person — for an
+anonymous visitor, the page where they were identified — as plovent's
+server copies them from events.
+
+## Where it differs from `@posthog/browser`
+
+- `apiHost` is required; there is no default host.
+- It names itself `plovent-browser` in the PostHog-Sdk-Info header.
+- Remote configuration is fetched from `/array/<project token>/config` unless
+  it is supplied, so compression turns on without integrator code.
+  `remoteConfigLoader: false` turns the request off.
+- Property producers are told which event they are building
+  (`EventPropertyContext`); producers written for `@posthog/browser`, which
+  take no argument, still work.
+- Person profiles, as above.
+
+Both clients keep their state in `ph_<project token>_posthog_browser_v2`, so
+a site can move between them without losing its visitors. A site moving from
+posthog-js keeps its visitors too: while this client has no state of its own,
+it takes the visitor posthog-js left under `ph_<project token>_posthog`, in
+localStorage or its cookie — distinct id, device id, whether they were
+identified, and their groups. Only the identity comes across, not the session,
+and a posthog-js set up with its own `persistence_name` is not found. An
+opt-out made under posthog-js (`__ph_opt_in_out_<project token>`) still holds.
+
+## Development
+
+```sh
+pnpm --filter @plovent/browser build   # dist/: ESM, CommonJS, one script, types
+pnpm vitest run --project browser             # the tests, some in jsdom
+```
+
+The tests are `@posthog/browser`'s and posthog-js's, ported case by case, plus
+`tests/plovent.spec.ts` and `tests/web/web.test.ts` for what this port
+adds; `tests/replay/` holds posthog-js's replay tests and the recorder's
+own, and `conformance/plovent-browser-replay.test.ts` records a page with
+real rrweb through plovent's own `/s/`, end to end. `tests/errors/` and
+`tests/flags/` hold posthog-js's error tracking and feature flags tests,
+flags' on `/flags` v3; `conformance/plovent-browser-errors.test.ts` follows a
+thrown error to its issue, its frames resolved through an uploaded symbol
+set, and `conformance/plovent-browser-flags.test.ts` reads `/flags` v3 and
+counts an exposure in the `experiment_exposures` question. `tests/dom/`,
+`tests/autocapture/`, `tests/heatmaps/` and `tests/dead-clicks/` hold
+posthog-js's autocapture, rage click, heatmaps and dead clicks tests, and
+`tests/dom/lazy-loading.spec.ts` checks that no entry pulls their parts up
+front; `conformance/plovent-browser-autocapture.test.ts` clicks a page and
+counts the click by an action, the point in the `heatmap` question and the
+dead click in web stats' frustration metrics. `conformance/` records it under PostHog's Capture V1 compliance
+contracts in headless Chrome, and `conformance/adapters/chrome/check-web.mjs`
+checks its web context there.

@@ -1,0 +1,462 @@
+/**
+ * Ingest's matching (`dispatch.ts`) and the queue's consumer
+ * (`consumer.ts`), end to end over a destinations object on `node:sqlite`:
+ * what PostHog's invocation pipeline and CDP worker do with an event, from
+ * its filters to its fetch, its logs and its metrics.
+ */
+
+import type { Event } from "@plovent/schema";
+import { describe, expect, it } from "vitest";
+import { type QueuedMessage, consume, testInvocation } from "./consumer.ts";
+import { type DestinationMessage, destinationDispatcher, matchEvents } from "./dispatch.ts";
+import type { FilterContext } from "./filters.ts";
+import { saveHogFunction, type StoredHogFunction } from "./hogfunction.ts";
+import { MAX_LOG_LENGTH } from "./logs.ts";
+import { SqlDestinations } from "./object.ts";
+import { type SecretBox, secretBox } from "@plovent/secrets";
+import { nodeSql } from "./sql.fixture.ts";
+import { WatcherState } from "./watcher.ts";
+
+const NOW = Date.UTC(2026, 9, 2, 12);
+const KEY = btoa(String.fromCharCode(...Array.from({ length: 32 }, (_, i) => i)));
+const CONTEXT: FilterContext = { actions: new Map() };
+
+function event(overrides: Partial<Event> = {}): Event {
+	return {
+		event_id: "0199a3c1-0000-7000-8000-000000000001",
+		project_id: "p",
+		event: "$pageview",
+		timestamp: NOW - 1000,
+		ingested_at: NOW,
+		distinct_id: "ada",
+		person_id: "0199a3c1-0000-7000-8000-0000000000aa",
+		person_key: "abc",
+		session_id: null,
+		window_id: null,
+		properties: JSON.stringify({ plan: "pro" }),
+		person_properties: JSON.stringify({ email: "ada@example.com" }),
+		person_created_at: null,
+		person_mode: "full",
+		groups: "{}",
+		elements_chain: null,
+		lib: null,
+		lib_version: null,
+		url: "https://example.com/pricing",
+		host: null,
+		pathname: null,
+		referrer: null,
+		country: null,
+		region: null,
+		city: null,
+		browser: null,
+		os: null,
+		device_type: null,
+		referring_domain: null,
+		utm_source: null,
+		utm_medium: null,
+		utm_campaign: null,
+		utm_term: null,
+		utm_content: null,
+		decision_id: null,
+		...overrides,
+	} as Event;
+}
+
+let ids = 0;
+async function destination(body: Record<string, unknown>): Promise<StoredHogFunction> {
+	const saved = saveHogFunction(
+		{ type: "destination", enabled: true, ...body },
+		{
+			current: null,
+			filters: CONTEXT,
+			template: () => undefined,
+			newId: () => `fn-${++ids}`,
+			by: "test",
+			now: NOW,
+		},
+	);
+	const box = await secretBox(KEY);
+	return {
+		...saved.fn,
+		encrypted_inputs:
+			Object.keys(saved.secrets).length > 0 ? await box.seal(saved.secrets, saved.fn.id) : null,
+	};
+}
+
+const WEBHOOK = {
+	hog: "let res := fetch(inputs.url, {'method': 'POST', 'body': {'event': event.event, 'email': person.properties.email}, 'headers': {'Authorization': f'Bearer {inputs.token}'}}); print(res.status)",
+	inputs_schema: [
+		{ key: "url", type: "string", label: "URL", required: true },
+		{ key: "token", type: "string", label: "Token", secret: true },
+	],
+	inputs: { url: { value: "https://hooks.example.com/{event.event}" }, token: { value: "s3cret" } },
+};
+
+function queued(messages: DestinationMessage[]) {
+	const acked: number[] = [];
+	const retried: number[] = [];
+	const batch: QueuedMessage[] = messages.map((body, index) => ({
+		body: structuredClone(body),
+		ack: () => acked.push(index),
+		retry: () => retried.push(index),
+	}));
+	return { batch, acked, retried };
+}
+
+describe("matching events at ingest", () => {
+	it("queues an invocation for each function whose filters pass, and counts the rest as filtered", async () => {
+		const pageviews = await destination({
+			...WEBHOOK,
+			filters: { events: [{ id: "$pageview", type: "events" }] },
+		});
+		const signups = await destination({
+			...WEBHOOK,
+			filters: { events: [{ id: "signed_up", type: "events" }] },
+		});
+		const matched = matchEvents(
+			"p",
+			[event(), event({ event: "signed_up" })],
+			[pageviews, signups],
+			{
+				name: "Project",
+				siteUrl: "https://plovent.example",
+				groupTypes: {},
+				now: NOW,
+				uuid: () => "inv",
+			},
+		);
+		expect(
+			matched.invocations.map((invocation) => [
+				invocation.function_id,
+				invocation.globals?.event.event,
+			]),
+		).toEqual([
+			[pageviews.id, "$pageview"],
+			[signups.id, "signed_up"],
+		]);
+		expect(matched.invocations[0]?.globals).toMatchObject({
+			project: { id: "p", name: "Project", url: "https://plovent.example/project/p" },
+			source: {
+				name: pageviews.name ?? `Hog function: ${pageviews.id}`,
+				url: `https://plovent.example/project/p/functions/${pageviews.id}/configuration/`,
+			},
+			event: {
+				uuid: "0199a3c1-0000-7000-8000-000000000001",
+				event: "$pageview",
+				properties: { plan: "pro", $current_url: "https://example.com/pricing" },
+			},
+			person: { properties: { email: "ada@example.com" } },
+		});
+		// No input, and so no secret, travels through the queue.
+		expect(JSON.stringify(matched)).not.toContain("s3cret");
+		expect(matched.outcome.metrics).toEqual([
+			{ functionId: signups.id, kind: "other", name: "filtered", count: 1, timestamp: NOW },
+			{ functionId: pageviews.id, kind: "other", name: "filtered", count: 1, timestamp: NOW },
+		]);
+	});
+
+	it("queues one invocation per mapping that matches", async () => {
+		const mapped = await destination({
+			...WEBHOOK,
+			mappings: [
+				{
+					name: "Pageviews",
+					filters: { events: [{ id: "$pageview", type: "events" }] },
+					inputs_schema: [],
+					inputs: {},
+				},
+				{
+					name: "Signups",
+					filters: { events: [{ id: "signed_up", type: "events" }] },
+					inputs_schema: [],
+					inputs: {},
+				},
+			],
+		});
+		const matched = matchEvents("p", [event()], [mapped], {
+			name: "p",
+			siteUrl: "",
+			groupTypes: {},
+			now: NOW,
+			uuid: () => "inv",
+		});
+		expect(matched.invocations.map((invocation) => invocation.mapping)).toEqual([0]);
+	});
+
+	it("dispatches off the response path, in queue-sized batches, big ones through R2", async () => {
+		const fn = await destination({ ...WEBHOOK, filters: {} });
+		const sent: DestinationMessage[][] = [];
+		const spilled = new Map<string, string>();
+		let waiting: Promise<unknown> = Promise.resolve();
+		const dispatcher = destinationDispatcher({
+			definitions: async () => ({ destinations: [fn], groupTypes: {} }),
+			send: async (messages) => void sent.push(messages),
+			spill: async (key, body) => void spilled.set(key, body),
+			waitUntil: (promise) => {
+				waiting = promise;
+			},
+			project: () => ({ name: "p", siteUrl: "https://plovent.example" }),
+			now: () => NOW,
+		});
+		const events = Array.from({ length: 150 }, (_, i) => event({ event_id: `e${i}` }));
+		events.push(
+			event({ event_id: "big", properties: JSON.stringify({ blob: "x".repeat(200_000) }) }),
+		);
+		dispatcher.dispatch("p", events);
+		await waiting;
+		expect(sent.map((batch) => batch.length)).toEqual([100, 51]);
+		const big = sent.flat().find((message) => message.kind === "invocation" && message.spilled);
+		expect(big).toMatchObject({
+			kind: "invocation",
+			spilled: expect.stringMatching(/^destinations\/spill\/p\//),
+		});
+		expect(spilled.size).toBe(1);
+	});
+});
+
+describe("consuming the queue", () => {
+	async function setup(
+		fns: StoredHogFunction[],
+		responses: (url: string) => Response = () => new Response("{}", { status: 200 }),
+	) {
+		const object = new SqlDestinations(nodeSql(), () => NOW);
+		const fetched: { url: string; init: RequestInit | undefined }[] = [];
+		const captured: unknown[] = [];
+		const deps = {
+			functions: async () => fns,
+			box: await secretBox(KEY),
+			destinations: () => object,
+			fetch: async (url: string, init?: RequestInit) => {
+				fetched.push({ url, init });
+				return responses(url);
+			},
+			capture: async (_project: string, events: unknown[]) => void captured.push(...events),
+			now: () => NOW,
+			wait: async () => undefined,
+			random: () => 0,
+		};
+		const run = async (messages: DestinationMessage[]) => {
+			const { batch, acked, retried } = queued(messages);
+			await consume(batch, deps);
+			return { acked, retried };
+		};
+		return { object, fetched, captured, run };
+	}
+
+	function matched(fns: StoredHogFunction[], events: Event[] = [event()]) {
+		let n = 0;
+		const out = matchEvents("p", events, fns, {
+			name: "p",
+			siteUrl: "https://plovent.example",
+			groupTypes: {},
+			now: NOW,
+			uuid: () => `0199a3c1-0000-7000-8000-${String(++n).padStart(12, "0")}`,
+		});
+		return [...out.invocations, out.outcome];
+	}
+
+	it("runs each invocation with its secrets opened, and reports what it logged and counted", async () => {
+		const fn = await destination(WEBHOOK);
+		const { object, fetched, run } = await setup([fn]);
+		const { acked, retried } = await run(matched([fn]));
+		expect(retried).toEqual([]);
+		expect(acked).toEqual([0, 1]);
+		expect(fetched).toHaveLength(1);
+		expect(fetched[0]?.url).toBe("https://hooks.example.com/$pageview");
+		expect(JSON.parse(String(fetched[0]?.init?.body))).toEqual({
+			event: "$pageview",
+			email: "ada@example.com",
+		});
+		expect((fetched[0]?.init?.headers as Record<string, string> | undefined)?.Authorization).toBe(
+			"Bearer s3cret",
+		);
+		const logs = object.state.logs(fn.id, { limit: 50, after: 0 });
+		expect(logs.map((log) => log.message)).toContain("200");
+		expect(logs.every((log) => !log.message.includes("s3cret"))).toBe(true);
+		const totals = Object.fromEntries(
+			object.state.metrics(fn.id, { breakdownBy: "name" }).map((row) => [row.breakdown, row.count]),
+		);
+		expect(totals).toMatchObject({ triggered: 1, succeeded: 1 });
+	});
+
+	it("keeps a function's failure in its log cut as every log line is, however long its error", async () => {
+		const fn = await destination(WEBHOOK);
+		const { object } = await setup([fn]);
+		// Its secrets fail to open, with 3 MB of an error: past what one row of the object holds.
+		const huge = new Error(`unreadable ${"x".repeat(3_000_000)}`);
+		const real = await secretBox(KEY);
+		const failing: SecretBox = { seal: real.seal, open: async () => Promise.reject(huge) };
+		const { batch } = queued(matched([fn]));
+		await consume(batch, {
+			functions: async () => [fn],
+			box: failing,
+			destinations: () => object,
+			fetch: async () => new Response("{}"),
+			capture: async () => undefined,
+			now: () => NOW,
+			wait: async () => undefined,
+			random: () => 0,
+		});
+		const [line] = object.state.logs(fn.id, { limit: 50, after: 0, levels: ["ERROR"] });
+		expect(line?.message.startsWith("Error executing function: unreadable xxx")).toBe(true);
+		expect(line?.message).toHaveLength(MAX_LOG_LENGTH + "... (truncated)".length);
+	});
+
+	it("drops a disabled function's invocations, counting them", async () => {
+		const fn = await destination(WEBHOOK);
+		const { object, fetched, run } = await setup([fn]);
+		object.state.setStatus(fn.id, WatcherState.forcefully_disabled);
+		await run(matched([fn]));
+		expect(fetched).toHaveLength(0);
+		const totals = Object.fromEntries(
+			object.state.metrics(fn.id, { breakdownBy: "name" }).map((row) => [row.breakdown, row.count]),
+		);
+		expect(totals).toEqual({ disabled_permanently: 1 });
+	});
+
+	it("masks what a function's masking says, counting it", async () => {
+		const fn = await destination({
+			...WEBHOOK,
+			masking: { ttl: 60, threshold: null, hash: "{person.id}" },
+		});
+		const { object, fetched, run } = await setup([fn]);
+		await run(
+			matched(
+				[fn],
+				[event(), event({ event_id: "e2" }), event({ event_id: "e3", person_id: "someone-else" })],
+			),
+		);
+		expect(fetched).toHaveLength(2);
+		const totals = Object.fromEntries(
+			object.state.metrics(fn.id, { breakdownBy: "name" }).map((row) => [row.breakdown, row.count]),
+		);
+		expect(totals).toMatchObject({ masked: 1, triggered: 2, succeeded: 2 });
+	});
+
+	it("retries a failing request, and counts the run failed after the last try", async () => {
+		const fn = await destination(WEBHOOK);
+		const { object, fetched, run } = await setup([fn], () => new Response("down", { status: 503 }));
+		await run(matched([fn]));
+		// Three tries, as PostHog's fetch makes on a 5xx.
+		expect(fetched).toHaveLength(3);
+		const totals = Object.fromEntries(
+			object.state.metrics(fn.id, { breakdownBy: "name" }).map((row) => [row.breakdown, row.count]),
+		);
+		expect(totals).toEqual({ triggered: 1, fetch: 1, failed: 1 });
+	});
+
+	it("skips what a deleted or disabled function was matched for", async () => {
+		const fn = await destination(WEBHOOK);
+		const { fetched, run } = await setup([]);
+		const { acked } = await run(matched([fn]));
+		expect(fetched).toHaveLength(0);
+		expect(acked).toEqual([0, 1]);
+	});
+
+	it("retries the project's messages when its object fails", async () => {
+		const fn = await destination(WEBHOOK);
+		const { batch, acked, retried } = queued(matched([fn]));
+		await consume(batch, {
+			functions: async () => [fn],
+			box: await secretBox(KEY),
+			destinations: () => ({
+				admit: async () => {
+					throw new Error("down");
+				},
+				reserve: async () => ({ refusals: [] }),
+				report: async () => [],
+				statuses: async () => ({}),
+				setStatus: async () => ({ state: 1, tokens: 0 }),
+				logs: async () => [],
+				metrics: async () => [],
+			}),
+			fetch: async () => new Response("{}"),
+		});
+		expect(acked).toEqual([]);
+		expect(retried).toEqual([0, 1]);
+	});
+});
+
+describe("test invocations", () => {
+	it("mocks fetch, logging what it was asked", async () => {
+		const fn = await destination(WEBHOOK);
+		const box = await secretBox(KEY);
+		const outcome = await testInvocation(
+			{
+				...fn,
+				project_id: "p",
+				type: "destination",
+				bytecode: fn.bytecode ?? [],
+				encrypted_inputs: await box.open(fn.encrypted_inputs as string, fn.id),
+			},
+			{
+				project: { id: "p", name: "p", url: "https://plovent.example/project/p" },
+				event: {
+					uuid: "e",
+					event: "$pageview",
+					distinct_id: "ada",
+					properties: {},
+					elements_chain: "",
+					timestamp: new Date(NOW).toISOString(),
+					url: "",
+				},
+				person: { id: "ada", name: "ada", url: "", properties: { email: "ada@example.com" } },
+			},
+			{
+				mock: true,
+				fetch: async () => new Response("{}"),
+				invocationId: "0199a3c1-0000-7000-8000-000000000000",
+				now: () => NOW,
+			},
+		);
+		expect(outcome.status).toBe("success");
+		expect(outcome.logs.map((log) => log.message)).toContain(
+			"Async function 'fetch' was mocked with arguments:",
+		);
+		expect(
+			outcome.logs.some((log) =>
+				log.message.startsWith("fetch('https://hooks.example.com/$pageview'"),
+			),
+		).toBe(true);
+		// The secret is redacted where the mock logs it.
+		expect(JSON.stringify(outcome.logs)).not.toContain("s3cret");
+	});
+
+	it("is skipped where the filters do not pass", async () => {
+		const fn = await destination({
+			...WEBHOOK,
+			filters: { events: [{ id: "signed_up", type: "events" }] },
+		});
+		const outcome = await testInvocation(
+			{
+				...fn,
+				project_id: "p",
+				type: "destination",
+				bytecode: fn.bytecode ?? [],
+				encrypted_inputs: {},
+			},
+			{
+				project: { id: "p", name: "p", url: "" },
+				event: {
+					uuid: "e",
+					event: "$pageview",
+					distinct_id: "ada",
+					properties: {},
+					elements_chain: "",
+					timestamp: new Date(NOW).toISOString(),
+					url: "",
+				},
+			},
+			{
+				mock: true,
+				fetch: async () => new Response("{}"),
+				invocationId: "0199a3c1-0000-7000-8000-000000000000",
+				now: () => NOW,
+			},
+		);
+		expect(outcome).toMatchObject({ status: "skipped", errors: [] });
+		expect(outcome.logs.map((log) => log.message)).toEqual([
+			"Mapping trigger not matching filters was ignored.",
+		]);
+	});
+});

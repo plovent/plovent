@@ -1,0 +1,351 @@
+/**
+ * Products a deployment parks (API.md §3.12): every route and question of
+ * one refused, before anything of it is read, as an unbound product is,
+ * saying how to offer it; the loop's answered as before; and `GET /v0`
+ * honest about which are offered.
+ */
+
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { MemoryFlagStore } from "@plovent/flags";
+import { PRODUCTS, type Product } from "@plovent/schema";
+import { useParser } from "@plovent/sql";
+import { describe, expect, it } from "vitest";
+import { type ApiEnv, type ApiOptions, handleApi } from "./api.ts";
+import { OPERATIONS } from "./operations.ts";
+import {
+	KIND_PRODUCTS,
+	offeredScopes,
+	PARKED_SCOPES,
+	PATH_PRODUCTS,
+	pathProduct,
+} from "./products.ts";
+import { OAUTH_SCOPES, type Scope } from "./scopes.ts";
+import { MemoryTokenStore } from "./tokens.ts";
+
+useParser(
+	readFileSync(
+		createRequire(import.meta.url).resolve(
+			"@guanmingchiu/sqlparser-ts/wasm/sqlparser_rs_wasm_bg.wasm",
+		),
+	),
+);
+
+const ADMIN = "admin-secret-for-tests";
+const NOW = Date.parse("2026-10-08T12:00:00Z");
+const ENV: ApiEnv = { ADMIN_TOKEN: ADMIN, PROJECT_ID: "test", PROJECT_TOKEN: "phc_test" };
+const WINDOW = { from: "2026-10-08T09:00:00Z", to: "2026-10-08T11:00:00Z" };
+
+/** The loop's paths, by their first segment under `/v0`: every other is a parked product's. */
+const LOOP_SEGMENTS = new Set<string | undefined>([
+	undefined,
+	"openapi.json",
+	"events",
+	"properties",
+	"schema",
+	"query",
+	"paths",
+	"sql",
+	"exports",
+	"persons",
+	"erasures",
+	"flags",
+	"cohorts",
+	"actions",
+	"insights",
+	"dashboards",
+	"alerts",
+	"annotations",
+	"session_recording_playlists",
+	"skills",
+	"recordings",
+	"web_experiments",
+	"experiments",
+	"experiment_saved_metrics",
+	"experiment_holdouts",
+	"error_tracking",
+	"project",
+	"group_types",
+	"ingestion_warnings",
+	"tokens",
+	"hog_functions",
+	"hog_function_templates",
+	// The activity record of flags, experiments and cohorts (§5.45): the loop's, as they are.
+	"activity",
+	// Their change requests and whom a condition reaches (§5.45), likewise.
+	"approvals",
+	"blast_radius",
+]);
+
+function setup(products: ReadonlySet<Product> | undefined, extra: Partial<ApiOptions> = {}) {
+	const options: ApiOptions = {
+		tokens: new MemoryTokenStore(),
+		now: () => NOW,
+		engine: { run: async () => ({ rows: [], scanned_bytes: 0, files_scanned: 0 }) },
+		flags: new MemoryFlagStore(),
+		...(products ? { products } : {}),
+		...extra,
+	};
+	const call = async (
+		method: string,
+		path: string,
+		body?: unknown,
+		token: string | null = ADMIN,
+	) => {
+		const response = await handleApi(
+			new Request(`https://example.com${path}`, {
+				method,
+				headers: {
+					...(token === null ? {} : { authorization: `Bearer ${token}` }),
+					"content-type": "application/json",
+				},
+				...(body === undefined ? {} : { body: JSON.stringify(body) }),
+			}),
+			ENV,
+			options,
+		);
+		if (!response) throw new Error(`${path} is not the API's`);
+		const text = await response.text();
+		return {
+			status: response.status,
+			body: (text ? JSON.parse(text) : null) as Record<string, unknown>,
+		};
+	};
+	return { call };
+}
+
+/** An operation's path with every parameter filled in. */
+const filled = (path: string) => path.replace(/\{[^}]+\}/g, "x");
+
+const isParked = (body: Record<string, unknown> | null, product: Product) =>
+	body?.code === "not_configured" &&
+	String(body.detail).includes(`\`${product}\` is parked`) &&
+	String(body.detail).includes("PRODUCTS");
+
+describe("a parked product's routes", () => {
+	it("are every operation whose path is not the loop's: each path says which it is", () => {
+		const segments = new Set(OPERATIONS.map((operation) => operation.path.split("/")[2]));
+		for (const segment of segments) {
+			const known =
+				LOOP_SEGMENTS.has(segment) || (segment !== undefined && segment in PATH_PRODUCTS);
+			expect(known, `/v0/${segment ?? ""} is neither the loop's nor a parked product's`).toBe(true);
+		}
+		expect(new Set(Object.values(PATH_PRODUCTS))).toEqual(
+			new Set(PRODUCTS.filter((p) => !["ai_observability", "revenue_analytics"].includes(p))),
+		);
+	});
+
+	it("are each refused, `not_configured`, saying how to offer it, before anything of it is read", async () => {
+		const { call } = setup(new Set());
+		const parked = OPERATIONS.filter((operation) => pathProduct(operation.path) !== undefined);
+		expect(parked.length).toBeGreaterThan(100);
+		for (const operation of parked) {
+			const product = pathProduct(operation.path) as Product;
+			const body = ["GET", "DELETE"].includes(operation.method) ? undefined : {};
+			const token = operation.needs === "nothing" ? null : ADMIN;
+			const answer = await call(operation.method, filled(operation.path), body, token);
+			expect(answer.status, `${operation.method} ${operation.path}`).toBe(404);
+			expect(isParked(answer.body, product), `${operation.method} ${operation.path}`).toBe(true);
+		}
+	});
+
+	it("are answered as before where the deployment offers them, or names none", async () => {
+		for (const products of [undefined, new Set<Product>(PRODUCTS)]) {
+			const { call } = setup(products);
+			// Unbound here, so refused for that: not for being parked.
+			const surveys = await call("GET", "/v0/surveys");
+			expect(isParked(surveys.body, "surveys")).toBe(false);
+			const notebooks = await call("GET", "/v0/notebooks");
+			expect(notebooks.body?.code).toBe("not_configured");
+			expect(isParked(notebooks.body, "notebooks")).toBe(false);
+		}
+		// A product named is offered; the others stay parked.
+		const { call } = setup(new Set<Product>(["notebooks"]));
+		expect(isParked((await call("GET", "/v0/notebooks")).body, "notebooks")).toBe(false);
+		expect(isParked((await call("GET", "/v0/endpoints")).body, "endpoints")).toBe(true);
+	});
+
+	it("include PostHog's prompt fetch, a 404 the SDKs read as no such prompt", async () => {
+		const { call } = setup(new Set());
+		const fetched = await call(
+			"GET",
+			"/posthog/api/environments/@current/llm_prompts/name/greeting/?token=phc_test",
+		);
+		expect(fetched.status).toBe(404);
+		expect(isParked(fetched.body, "prompts")).toBe(true);
+	});
+});
+
+describe("a parked product's questions", () => {
+	const question = (kind: string): Record<string, unknown> => ({ kind, window: WINDOW });
+
+	it("are refused wherever they are asked, by kind", async () => {
+		const { call } = setup(new Set());
+		let refused = 0;
+		for (const [kind, product] of Object.entries(KIND_PRODUCTS)) {
+			const answer = await call("POST", "/v0/query", question(kind));
+			// A question its schema refuses is refused for that first: either way, never answered.
+			if (answer.status === 400) continue;
+			expect(answer.status, kind).toBe(404);
+			expect(isParked(answer.body, product), kind).toBe(true);
+			refused += 1;
+		}
+		expect(refused).toBeGreaterThanOrEqual(Object.keys(KIND_PRODUCTS).length - 3);
+		const counted = await call("POST", "/v0/query", { kind: "logs_count", window: WINDOW });
+		expect(isParked(counted.body, "logs")).toBe(true);
+	});
+
+	it("are refused saved as an insight too, as asking them is", async () => {
+		const { call } = setup(new Set());
+		const saved = await call("POST", "/v0/insights", {
+			name: "Latency",
+			question: { kind: "metrics", window: WINDOW, metric_name: "latency" },
+		});
+		expect(isParked(saved.body, "metrics")).toBe(true);
+		// A loop's insight is refused only for want of the library object here.
+		const trend = await call("POST", "/v0/insights", {
+			name: "Views",
+			question: { kind: "trend", window: WINDOW, series: [{ event: "$pageview" }] },
+		});
+		expect(trend.body?.code).toBe("not_configured");
+		expect(isParked(trend.body, "metrics")).toBe(false);
+	});
+
+	it("leave the loop's questions alone", async () => {
+		const { call } = setup(new Set());
+		const trend = await call("POST", "/v0/query", {
+			kind: "trend",
+			window: WINDOW,
+			series: [{ event: "$pageview" }],
+		});
+		expect(trend.status).toBe(200);
+	});
+
+	it("include revenue analytics: a converted amount, and a person's revenue now", async () => {
+		const { call } = setup(new Set());
+		const converted = await call("POST", "/v0/query", {
+			kind: "trend",
+			window: WINDOW,
+			series: [
+				{
+					event: "purchase",
+					math: "sum",
+					math_property: "amount",
+					math_property_type: "event_properties",
+					math_property_revenue_currency: { static: "USD" },
+				},
+			],
+		});
+		expect(isParked(converted.body, "revenue_analytics")).toBe(true);
+		const revenue = await call("POST", "/v0/query", {
+			kind: "trend",
+			window: WINDOW,
+			series: [{ event: "$pageview" }],
+			filters: [{ type: "person", key: "$virt_revenue", operator: "gt", value: 0 }],
+		});
+		expect(isParked(revenue.body, "revenue_analytics")).toBe(true);
+		const sql = await call("POST", "/v0/sql", {
+			query: "SELECT id, revenue FROM persons",
+			window: WINDOW,
+		});
+		expect(sql.status).toBeGreaterThanOrEqual(400);
+		expect(String(sql.body?.detail)).toContain("`revenue_analytics` is parked");
+	});
+});
+
+describe("GET /v0", () => {
+	it("says which parked products are offered, and keeps every feature of a parked one false", async () => {
+		const bound: Partial<ApiOptions> = { library: {} as never };
+		const parked = await setup(new Set(), bound).call("GET", "/v0");
+		expect(parked.status).toBe(200);
+		expect(parked.body.parked).toEqual([...PRODUCTS]);
+		expect(parked.body.features).toMatchObject({
+			query: true,
+			flags: true,
+			insights: true,
+			library: true,
+			notebooks: false,
+			endpoints: false,
+			prompts: false,
+			surveys: false,
+			early_access_features: false,
+			logs: false,
+			logs_rules: false,
+			metrics: false,
+			tracing: false,
+			ai_observability: false,
+			revenue_analytics: false,
+		});
+
+		const offered = await setup(new Set<Product>(["notebooks", "logs"]), bound).call("GET", "/v0");
+		expect(offered.body.parked).not.toContain("notebooks");
+		expect(offered.body.features).toMatchObject({
+			notebooks: true,
+			logs: true,
+			logs_rules: true,
+			endpoints: false,
+		});
+
+		const unsaid = await setup(undefined, bound).call("GET", "/v0");
+		expect(unsaid.body.parked).toEqual([]);
+		expect(unsaid.body.features).toMatchObject({ notebooks: true, surveys: true, tracing: true });
+	});
+});
+
+describe("a parked product's scopes", () => {
+	/** What deciding a change request needs: the write scope of what the request changes (§5.45). */
+	const DECIDING = new Set(["approveApproval", "denyApproval"]);
+
+	it("are asked for by its own routes alone, or to decide its own change requests", () => {
+		for (const operation of OPERATIONS) {
+			const needs = operation.needs as unknown;
+			const named: string[] =
+				typeof needs === "string"
+					? [needs]
+					: Array.isArray(needs)
+						? needs
+						: needs && typeof needs === "object"
+							? [
+									(needs as { scope: string }).scope,
+									...((needs as { also?: string[] }).also ?? []),
+									...((needs as { and?: string[] }).and ?? []),
+								]
+							: [];
+			for (const scope of named) {
+				if (!Object.hasOwn(PARKED_SCOPES, scope)) continue;
+				if (DECIDING.has(operation.id)) continue;
+				expect(pathProduct(operation.path), `${operation.id} asks ${scope}`).toBe(
+					PARKED_SCOPES[scope as Scope],
+				);
+			}
+		}
+		// Deciding a request asks only writes, and a product's only of its own requests.
+		for (const operation of OPERATIONS.filter((one) => DECIDING.has(one.id))) {
+			for (const scope of operation.needs as readonly string[]) {
+				if (Object.hasOwn(PARKED_SCOPES, scope)) expect(scope).toMatch(/:write$/);
+			}
+		}
+	});
+
+	it("are offered by OAuth only where the deployment offers the product, or names none", () => {
+		const parkedAll = new Set<Product>();
+		const offered = offeredScopes(OAUTH_SCOPES, parkedAll);
+		expect(offered).not.toContain("survey:write");
+		expect(offered).not.toContain("survey:read");
+		expect(offered).not.toContain("early_access_feature:write");
+		expect(offered).not.toContain("notebook:read");
+		// The loop's, cohorts' among them, are offered whatever is parked.
+		expect(offered).toContain("cohort:write");
+		expect(offered).toContain("feature_flag:write");
+		expect(offered).toContain("query:read");
+		expect(offeredScopes(["full_access", "offline_access", "constructor"], parkedAll)).toEqual([
+			"full_access",
+			"offline_access",
+			"constructor",
+		]);
+		const surveys = offeredScopes(OAUTH_SCOPES, new Set<Product>(["surveys"]));
+		expect(surveys).toContain("survey:write");
+		expect(surveys).not.toContain("early_access_feature:write");
+		expect(offeredScopes(OAUTH_SCOPES, undefined)).toEqual([...OAUTH_SCOPES]);
+	});
+});

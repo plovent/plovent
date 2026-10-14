@@ -1,0 +1,437 @@
+/**
+ * An experiment's results from its variants' sums, as PostHog's runner makes
+ * them (`products/experiments/backend/hogql_queries/utils.py` at `6e7cc9f`):
+ * the baseline and each test variant checked for enough data, then each test
+ * variant compared with the baseline by `experiment-stats.ts`, Bayesian or
+ * frequentist. A variant without enough data, or whose statistic cannot be
+ * made, keeps its sums and has no statistics.
+ *
+ * Beside PostHog's fields, each test variant's `delta`: the middle of its
+ * interval, the lift PostHog's interface shows (`getDelta`).
+ *
+ * `experimentAnswer` is its runner's `_calculate` over the query's rows:
+ * the variants no one saw added, and with breakdowns each combination's
+ * results beside the overall ones.
+ */
+
+import {
+	bayesianTest,
+	type CupedCovariate,
+	cupedAdjust,
+	type DifferenceType,
+	frequentistTest,
+	proportion,
+	ratio,
+	sampleMean,
+	type Statistic,
+	StatisticError,
+} from "./experiment-stats.ts";
+import type { BrokenDownSums, VariantSums } from "./experiments.ts";
+
+/** Why a variant has no statistics: PostHog's `ExperimentStatsValidationFailure`. */
+export type ValidationFailure =
+	| "not-enough-exposures"
+	| "not-enough-metric-data"
+	| "baseline-mean-is-zero";
+
+/** Fewer exposures than this, and a variant has no statistics. */
+export const MINIMUM_EXPOSURES = 50;
+/** A funnel's or retention's conversions, likewise. */
+export const MINIMUM_CONVERSIONS = 5;
+
+/** What a metric is, as the statistics read it. */
+export interface MetricKind {
+	kind: "mean" | "funnel" | "ratio" | "retention";
+	/** A mean with a threshold is a proportion. */
+	threshold?: boolean;
+	/** CUPED's covariate sums are in the rows, for a mean or a funnel. */
+	cuped?: boolean;
+}
+
+/** A variant's sums, and why it has no statistics, if it has none. */
+export interface ValidatedSums extends VariantSums {
+	validation_failures: ValidationFailure[];
+}
+
+export interface BayesianVariant extends ValidatedSums {
+	method: "bayesian";
+	chance_to_win: number | null;
+	credible_interval: [number, number] | null;
+	significant: boolean | null;
+	delta: number | null;
+}
+
+export interface FrequentistVariant extends ValidatedSums {
+	method: "frequentist";
+	p_value: number | null;
+	confidence_interval: [number, number] | null;
+	significant: boolean | null;
+	delta: number | null;
+}
+
+export type VariantResult = BayesianVariant | FrequentistVariant;
+
+/** How the statistics are run: PostHog's `stats_config`, checked. */
+export interface StatsSettings {
+	method: "bayesian" | "frequentist";
+	/** Bayesian: the credible interval's level. */
+	ci_level: number;
+	/** Frequentist: the significance level. */
+	alpha: number;
+	difference_type: DifferenceType;
+	sequential: boolean;
+	tuning_parameter: number;
+}
+
+export interface ExperimentResults {
+	baseline: ValidatedSums;
+	variant_results: VariantResult[];
+}
+
+/** One combination of breakdown values' own results: PostHog's `ExperimentBreakdownResult`. */
+export interface BreakdownResult {
+	breakdown_value: string[];
+	baseline: ValidatedSums;
+	variants: VariantResult[];
+}
+
+export interface ExperimentAnswer extends ExperimentResults {
+	/** With breakdowns, each combination's, in the order of their values. */
+	breakdown_results?: BreakdownResult[];
+}
+
+/** PostHog's `validate_variant_result`. */
+export function validateVariant(
+	sums: VariantSums,
+	metric: MetricKind,
+	isBaseline = false,
+): ValidatedSums {
+	const failures: ValidationFailure[] = [];
+	if (sums.number_of_samples < MINIMUM_EXPOSURES) failures.push("not-enough-exposures");
+	if ((metric.kind === "funnel" || metric.kind === "retention") && sums.sum < MINIMUM_CONVERSIONS) {
+		failures.push("not-enough-metric-data");
+	}
+	// A ratio is undefined without its denominator.
+	if (metric.kind === "ratio" && !sums.denominator_sum) failures.push("not-enough-metric-data");
+	if (isBaseline && sums.sum === 0) failures.push("baseline-mean-is-zero");
+	return { ...sums, validation_failures: failures };
+}
+
+/** PostHog's `metric_variant_to_statistic`: what the sums are, as a statistic. */
+export function statisticOf(metric: MetricKind, sums: VariantSums): Statistic {
+	const n = sums.number_of_samples;
+	if (metric.kind === "mean") {
+		return metric.threshold
+			? proportion(n, Math.trunc(sums.sum))
+			: sampleMean(n, sums.sum, sums.sum_squares);
+	}
+	if (metric.kind === "funnel") return proportion(n, Math.trunc(sums.sum));
+	// A ratio; and retention as one, so its variance holds both sides'.
+	return ratio(
+		n,
+		sampleMean(n, sums.sum, sums.sum_squares),
+		sampleMean(n, sums.denominator_sum ?? 0, sums.denominator_sum_squares ?? 0),
+		sums.numerator_denominator_sum_product ?? 0,
+	);
+}
+
+function covariateOf(sums: ValidatedSums): CupedCovariate {
+	return {
+		pre: sampleMean(
+			sums.number_of_samples,
+			sums.covariate_sum ?? 0,
+			sums.covariate_sum_squares ?? 0,
+		),
+		sum_of_cross_products: sums.covariate_sum_product ?? 0,
+	};
+}
+
+/**
+ * The test variant against the baseline, CUPED-adjusted where asked: the
+ * statistics, or null where they cannot be made.
+ */
+function compare(
+	metric: MetricKind,
+	settings: StatsSettings,
+	baseline: ValidatedSums,
+	baselineStat: Statistic,
+	variant: ValidatedSums,
+): { value: number; interval: [number, number]; significant: boolean } | null {
+	try {
+		let treatment = statisticOf(metric, variant);
+		let control = baselineStat;
+		let unadjustedMean: number | undefined;
+		if (
+			metric.cuped &&
+			(metric.kind === "mean" || metric.kind === "funnel") &&
+			treatment.kind !== "ratio" &&
+			control.kind !== "ratio"
+		) {
+			const adjusted = cupedAdjust(treatment, control, covariateOf(variant), covariateOf(baseline));
+			treatment = adjusted.treatment_adjusted;
+			control = adjusted.control_adjusted;
+			unadjustedMean = adjusted.control_unadjusted_mean;
+		}
+		if (settings.method === "bayesian") {
+			const result = bayesianTest(
+				treatment,
+				control,
+				{
+					ci_level: settings.ci_level,
+					inverse: false,
+					difference_type: settings.difference_type,
+					prior: { mean: 0, variance: 1, proper: false },
+				},
+				unadjustedMean,
+			);
+			return {
+				value: result.chance_to_win,
+				interval: result.credible_interval,
+				significant: result.is_decisive,
+			};
+		}
+		const result = frequentistTest(
+			treatment,
+			control,
+			{
+				alpha: settings.alpha,
+				difference_type: settings.difference_type,
+				sequential: settings.sequential,
+				tuning_parameter: settings.tuning_parameter,
+			},
+			unadjustedMean,
+		);
+		return {
+			value: result.p_value,
+			interval: result.confidence_interval,
+			significant: result.is_significant,
+		};
+	} catch (error) {
+		if (error instanceof StatisticError) return null;
+		throw error;
+	}
+}
+
+/** A number, or null where it is not finite, as PostHog's `sanitize_non_finite` stores it. */
+const finite = (value: number) => (Number.isFinite(value) ? value : null);
+
+function intervalOf(interval: [number, number]): [number, number] | null {
+	const [low, high] = interval.map(finite);
+	return low === null || high === null || low === undefined || high === undefined
+		? null
+		: [low, high];
+}
+
+/**
+ * The results: `baseline` and each other variant compared with it, in the
+ * order given, as PostHog's `get_bayesian_experiment_result` and
+ * `get_frequentist_experiment_result` make them.
+ */
+export function experimentResults(
+	metric: MetricKind,
+	variants: readonly (VariantSums & Partial<ValidatedSums>)[],
+	baselineKey: string,
+	settings: StatsSettings,
+): ExperimentResults {
+	const baselineSums = variants.find((variant) => variant.key === baselineKey);
+	if (!baselineSums) {
+		throw new StatisticError(
+			`No exposures for the '${baselineKey}' variant yet. Results can be calculated once it has data.`,
+		);
+	}
+	const baseline = validateVariant(baselineSums, metric, true);
+	let baselineStat: Statistic | null = null;
+	if (baseline.validation_failures.length === 0) {
+		try {
+			baselineStat = statisticOf(metric, baseline);
+		} catch (error) {
+			if (!(error instanceof StatisticError)) throw error;
+		}
+	}
+	const variant_results = variants
+		.filter((variant) => variant.key !== baselineKey)
+		.map((sums): VariantResult => {
+			const validated = validateVariant(sums, metric);
+			const compared =
+				baselineStat && validated.validation_failures.length === 0
+					? compare(metric, settings, baseline, baselineStat, validated)
+					: null;
+			const interval = compared ? intervalOf(compared.interval) : null;
+			const delta = interval ? (interval[0] + interval[1]) / 2 : null;
+			if (settings.method === "bayesian") {
+				return {
+					...validated,
+					method: "bayesian",
+					chance_to_win: compared ? finite(compared.value) : null,
+					credible_interval: interval,
+					significant: compared ? compared.significant : null,
+					delta,
+				};
+			}
+			return {
+				...validated,
+				method: "frequentist",
+				p_value: compared ? finite(compared.value) : null,
+				confidence_interval: interval,
+				significant: compared ? compared.significant : null,
+				delta,
+			};
+		});
+	return { baseline, variant_results };
+}
+
+/**
+ * The baseline: the one asked; else `control` where the flag has it, else
+ * its first variant. PostHog's `get_baseline_variant_key`.
+ */
+export function baselineOf(asked: string | undefined, keys: readonly string[]): string {
+	if (asked) return asked;
+	if (keys.length === 0 || keys.includes("control")) return "control";
+	return keys[0] as string;
+}
+
+const zeroSums = (key: string): VariantSums => ({
+	key,
+	number_of_samples: 0,
+	sum: 0,
+	sum_squares: 0,
+});
+
+/**
+ * PostHog's `_add_missing_variants`: a variant with no row at all gets one
+ * of nothing, after the rest — in every combination of breakdown values
+ * there is, or alone where there is none.
+ */
+export function addMissingVariants(
+	rows: readonly BrokenDownSums[],
+	keys: readonly string[],
+): BrokenDownSums[] {
+	const seen = new Set(rows.map((row) => row.sums.key));
+	const combinations: string[][] = [];
+	for (const row of rows) {
+		if (row.breakdown === null) continue;
+		const tuple = row.breakdown;
+		if (!combinations.some((one) => sameTuple(one, tuple))) combinations.push(tuple);
+	}
+	const missing: BrokenDownSums[] = [];
+	for (const key of keys) {
+		if (seen.has(key)) continue;
+		if (combinations.length === 0) missing.push({ breakdown: null, sums: zeroSums(key) });
+		else for (const tuple of combinations) missing.push({ breakdown: tuple, sums: zeroSums(key) });
+	}
+	return [...rows, ...missing];
+}
+
+const sameTuple = (a: readonly string[], b: readonly string[]) =>
+	a.length === b.length && a.every((value, i) => value === b[i]);
+
+/** Python's order of strings: by code point. */
+function compareText(a: string, b: string): number {
+	const points = (text: string) => Array.from(text, (char) => char.codePointAt(0) ?? 0);
+	const [x, y] = [points(a), points(b)];
+	for (let i = 0; i < Math.min(x.length, y.length); i++) {
+		const d = (x[i] as number) - (y[i] as number);
+		if (d !== 0) return d;
+	}
+	return x.length - y.length;
+}
+
+/** Python's order of tuples of strings. */
+function compareTuples(a: readonly string[], b: readonly string[]): number {
+	for (let i = 0; i < Math.min(a.length, b.length); i++) {
+		const d = compareText(a[i] as string, b[i] as string);
+		if (d !== 0) return d;
+	}
+	return a.length - b.length;
+}
+
+/**
+ * PostHog's `aggregate_variants_across_breakdowns`: each variant's sums over
+ * every combination, in the order the variants first come. Step counts and
+ * a ratio's or CUPED's sums only where the first of a variant's rows has
+ * them, as PostHog's.
+ */
+export function aggregateAcrossBreakdowns(rows: readonly BrokenDownSums[]): VariantSums[] {
+	const byKey = new Map<string, VariantSums[]>();
+	for (const { sums } of rows) byKey.set(sums.key, [...(byKey.get(sums.key) ?? []), sums]);
+	return [...byKey].map(([key, list]) => {
+		const first = list[0] as VariantSums;
+		const total = (pick: (sums: VariantSums) => number | undefined) =>
+			list.reduce((sum, sums) => sum + (pick(sums) ?? 0), 0);
+		const aggregated: VariantSums = {
+			key,
+			number_of_samples: total((sums) => sums.number_of_samples),
+			sum: total((sums) => sums.sum),
+			sum_squares: total((sums) => sums.sum_squares),
+		};
+		if (first.step_counts !== undefined) {
+			const counted = list.flatMap((sums) => (sums.step_counts?.length ? [sums.step_counts] : []));
+			// Python's `zip`: as long as the shortest.
+			const length = Math.min(...counted.map((counts) => counts.length));
+			aggregated.step_counts = Array.from({ length }, (_, i) =>
+				counted.reduce((sum, counts) => sum + (counts[i] as number), 0),
+			);
+		}
+		if (first.denominator_sum !== undefined) {
+			aggregated.denominator_sum = total((sums) => sums.denominator_sum);
+			aggregated.denominator_sum_squares = total((sums) => sums.denominator_sum_squares);
+			aggregated.numerator_denominator_sum_product = total(
+				(sums) => sums.numerator_denominator_sum_product,
+			);
+		}
+		if (first.covariate_sum !== undefined) {
+			aggregated.covariate_sum = total((sums) => sums.covariate_sum);
+			aggregated.covariate_sum_squares = total((sums) => sums.covariate_sum_squares);
+			aggregated.covariate_sum_product = total((sums) => sums.covariate_sum_product);
+		}
+		return aggregated;
+	});
+}
+
+/**
+ * An experiment's answer from its rows, as PostHog's runner makes it
+ * (`experiment_query_runner.py`'s `_calculate`): the variants no one saw
+ * added; with breakdowns, each combination's own results, its missing
+ * variants added after the rest, and the overall results from every
+ * combination's sums.
+ */
+export function experimentAnswer(
+	metric: MetricKind,
+	rows: readonly BrokenDownSums[],
+	keys: readonly string[],
+	baselineKey: string,
+	settings: StatsSettings,
+): ExperimentAnswer {
+	const all = addMissingVariants(rows, keys);
+	if (!all.some((row) => row.breakdown !== null)) {
+		return experimentResults(
+			metric,
+			all.map((row) => row.sums),
+			baselineKey,
+			settings,
+		);
+	}
+	const combinations: string[][] = [];
+	for (const row of all) {
+		const tuple = row.breakdown as string[];
+		if (!combinations.some((one) => sameTuple(one, tuple))) combinations.push(tuple);
+	}
+	combinations.sort(compareTuples);
+	const breakdown_results = combinations.map((tuple): BreakdownResult => {
+		const variants = all
+			.filter((row) => sameTuple(row.breakdown as string[], tuple))
+			.map((row) => row.sums);
+		const present = new Set(variants.map((sums) => sums.key));
+		for (const key of keys) if (!present.has(key)) variants.push(zeroSums(key));
+		const results = experimentResults(metric, variants, baselineKey, settings);
+		return {
+			breakdown_value: tuple,
+			baseline: results.baseline,
+			variants: results.variant_results,
+		};
+	});
+	return {
+		...experimentResults(metric, aggregateAcrossBreakdowns(all), baselineKey, settings),
+		breakdown_results,
+	};
+}

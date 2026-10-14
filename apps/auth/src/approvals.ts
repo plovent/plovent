@@ -1,0 +1,309 @@
+/**
+ * The approval page (API.md §5.45): where a person, signed in here, approves
+ * or denies what an agent asked of them, a change the project's agent policy
+ * would not let the agent make alone. An MCP client shows the page as a URL
+ * elicitation; any other agent shows its user the link.
+ *
+ * The page asks the deployment's API as the person, never as the agent: for
+ * each call it makes them a token of its own, signed with the keys the JWKS
+ * publishes, five minutes long, for `/v0/approvals` alone (its audience) and
+ * `purpose: "approval"`, carrying no more than the person may grant of the
+ * writes an approval needs. The API decides whether they may: an approval
+ * needs the write scope of what it changes, in the request's project, and is
+ * made once, while the object is as the agent asked against.
+ *
+ * The URL holds the request's id and project, nothing of the person, and is
+ * no credential: whoever opens it must be signed in, and is shown who asked
+ * for what before deciding. A decision is posted from the page itself, its
+ * origin checked, with the session's cookie.
+ */
+
+import { type Auth, BASE_PATH } from "./auth.ts";
+import type { Env } from "./env.ts";
+import { escape, page } from "./pages.ts";
+import { parseProjects } from "./projects.ts";
+import { FULL, parseScopes } from "./scopes.ts";
+
+/**
+ * What an approval's token may carry: the writes an approval needs — a
+ * flag's, an experiment's, and a survey's, an early access feature's or a
+ * cohort's for theirs — reading the record, and full access, which deciding
+ * a request needs (API.md §5.45): each only where the person may grant it.
+ * The API checks the one the request needs.
+ */
+const APPROVAL_SCOPES = [
+	"feature_flag:write",
+	"experiment:write",
+	"survey:write",
+	"early_access_feature:write",
+	"cohort:write",
+	"activity_log:read",
+	FULL,
+];
+
+/** What a request would make, by the call it is: what the page names it. */
+const MADE: Readonly<Record<string, string>> = {
+	createFlag: "the flag",
+	createExperiment: "the experiment",
+	createWebExperiment: "the web experiment",
+	createSurvey: "the survey",
+	createFeature: "the early access feature",
+};
+
+/** What owns a flag a request changes, by its link's kind: what the page says it goes through. */
+const OWNERS: Readonly<Record<string, string>> = {
+	survey: "its survey",
+	early_access_feature: "its early access feature",
+};
+
+/**
+ * What a request asks, in words: to make something, to change a flag
+ * through what owns it, or to change a flag, an experiment or a cohort.
+ */
+function asksTo(r: {
+	scope: string;
+	item_id?: string | null;
+	item_key: string;
+	operation: string;
+	links?: { owner?: string } | null;
+}): { heading: string; what: string; making: boolean } {
+	const what =
+		r.scope === "FeatureFlag" ? "the flag" : r.scope === "Cohort" ? "the cohort" : "the experiment";
+	const made = MADE[r.operation];
+	if ((r.item_id === null || r.item_id === undefined) && made) {
+		return { heading: `asks to make ${made} ${r.item_key}`, what: made, making: true };
+	}
+	const owner = OWNERS[r.links?.owner?.split("/")[0] ?? ""];
+	return {
+		heading: `asks to change ${what} ${r.item_key}${owner ? `, through ${owner}` : ""}`,
+		what,
+		making: false,
+	};
+}
+const PROJECT = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+const TOKEN_SECONDS = 300;
+
+/** The audience an approval's token is for: the API's change requests, where the MCP endpoint is. */
+export const approvalAudience = (env: Pick<Env, "MCP_RESOURCE">) =>
+	new URL("/v0/approvals", env.MCP_RESOURCE).toString();
+
+type User = { id: string; name: string; scopes?: string; projects?: unknown };
+
+/** A token for the person, for their approval's calls alone. */
+async function approvalToken(env: Env, auth: Auth, user: User): Promise<string> {
+	const may = new Set(parseScopes(user.scopes));
+	const projects = parseProjects(user.projects);
+	const now = Math.floor(Date.now() / 1000);
+	const { token } = await auth.api.signJWT({
+		body: {
+			payload: {
+				sub: user.id,
+				iss: `${env.AUTH_URL}${BASE_PATH}`,
+				aud: approvalAudience(env),
+				iat: now,
+				exp: now + TOKEN_SECONDS,
+				purpose: "approval",
+				name: user.name,
+				scope: APPROVAL_SCOPES.filter((scope) => may.has(scope)).join(" "),
+				...(projects === null ? {} : { projects }),
+			},
+		},
+	});
+	return token;
+}
+
+/** The API, asked as the person, in the request's project. */
+async function askApi(
+	env: Env,
+	token: string,
+	project: string,
+	path: string,
+	init: RequestInit = {},
+): Promise<{ status: number; body: Record<string, unknown> }> {
+	const response = await env.API.fetch(`https://api.internal${path}`, {
+		...init,
+		headers: {
+			authorization: `Bearer ${token}`,
+			"x-plovent-project": project,
+			"content-type": "application/json",
+		},
+	});
+	const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+	return { status: response.status, body };
+}
+
+/** The page's query: the request and its project, checked. */
+function asked(url: URL): { id: number; project: string } | null {
+	const id = Number(url.searchParams.get("request"));
+	const project = url.searchParams.get("project") ?? "";
+	if (!Number.isSafeInteger(id) || id <= 0 || !PROJECT.test(project)) return null;
+	return { id, project };
+}
+
+const pretty = (value: unknown) => escape(JSON.stringify(value, null, 2));
+
+/** A preview's changes, field by field. */
+function changesTable(answer: Record<string, unknown> | undefined): string {
+	const changes = (answer?.changes as { field: string; before: unknown; after: unknown }[]) ?? [];
+	if (changes.length === 0) return "";
+	return `<table class="changes"><thead><tr><th>Field</th><th>Now</th><th>Approved</th></tr></thead><tbody>${changes
+		.map(
+			(change) =>
+				`<tr><td><code>${escape(change.field)}</code></td><td><pre>${pretty(change.before)}</pre></td><td><pre>${pretty(change.after)}</pre></td></tr>`,
+		)
+		.join("")}</tbody></table>`;
+}
+
+/** What approving it would reach, where the dry run says. */
+function reachOf(answer: Record<string, unknown> | undefined): string {
+	const reach = answer?.reach as
+		| { before?: number; after?: number; total?: number; method?: string; detail?: string }
+		| undefined;
+	if (reach && typeof reach.after !== "number" && typeof reach.detail === "string") {
+		return `<p class="muted">Whom it would reach: ${escape(reach.detail)}</p>`;
+	}
+	if (!reach || typeof reach.after !== "number") return "";
+	const of = typeof reach.total === "number" ? ` of ${reach.total.toLocaleString("en")}` : "";
+	return `<p><strong>About ${reach.after.toLocaleString("en")} people${of}</strong> would get it, from about ${(reach.before ?? 0).toLocaleString("en")} now.${reach.method ? ` <small class="muted">${escape(reach.method)}</small>` : ""}</p>`;
+}
+
+/** `GET /approve?request=…&project=…`: the request, for the person signed in to decide. */
+export async function approvalPage(request: Request, env: Env, auth: Auth): Promise<Response> {
+	const url = new URL(request.url);
+	const wanted = asked(url);
+	if (!wanted) {
+		return page(
+			"No such request",
+			`<h1>No such request</h1><p class="lead">This link names no change request.</p>`,
+		);
+	}
+	const session = await auth.api.getSession({ headers: request.headers });
+	if (!session) {
+		const next = `/approve?${new URLSearchParams({ request: String(wanted.id), project: wanted.project })}`;
+		return Response.redirect(
+			new URL(`/sign-in?${new URLSearchParams({ next })}`, url).toString(),
+			302,
+		);
+	}
+	const token = await approvalToken(env, auth, session.user as User);
+	const read = await askApi(env, token, wanted.project, `/v0/approvals/${wanted.id}?preview=true`);
+	if (read.status !== 200) {
+		const detail =
+			typeof read.body.detail === "string" ? read.body.detail : `the API answered ${read.status}`;
+		return page(
+			"Not available",
+			`<h1>This request is not yours to see</h1><p class="lead">${escape(detail)}</p><p class="muted">Signed in as ${escape(session.user.name)}.</p>`,
+		);
+	}
+	const r = read.body as Record<string, unknown> & {
+		id: number;
+		status: string;
+		item_id?: string | null;
+		item_key: string;
+		links?: { owner?: string } | null;
+		scope: string;
+		operation: string;
+		method: string;
+		path: string;
+		body: unknown;
+		reason: string | null;
+		refused: { code: string; detail: string };
+		principal: { label: string };
+		client: string | null;
+		expires_at: string;
+		decided_by: { label: string } | null;
+		preview?: { available: boolean; answer?: Record<string, unknown>; detail?: unknown };
+	};
+	const { heading, what, making } = asksTo(r);
+	const waiting = r.status === "pending";
+	const preview = r.preview?.available
+		? `<section><strong>If you approve it now</strong>${reachOf(r.preview.answer)}${changesTable(r.preview.answer)}${
+				r.preview.answer?.exposure
+					? `<p class="muted">Exposure: ${escape(r.preview.answer.exposure)}</p>`
+					: ""
+			}</section>`
+		: r.preview?.detail
+			? `<p class="muted">${escape(r.preview.detail)}</p>`
+			: "";
+	const decided =
+		r.status === "pending"
+			? ""
+			: `<p class="lead">This request is <strong>${escape(r.status)}</strong>${r.decided_by ? ` (by ${escape(r.decided_by.label)})` : ""}: there is nothing to decide.</p>`;
+	return page(
+		"Approve a change",
+		`<h1>${escape(r.principal.label)} ${escape(heading)}</h1>
+<p class="lead">This project lets agents make changes like this only with a person's approval. ${escape(r.refused.detail)}</p>
+${decided}
+<section><strong>What it asks</strong><p><code>${escape(r.method)} ${escape(r.path)}</code></p><pre>${pretty(r.body)}</pre>
+${r.reason ? `<p><strong>Its reason, as it gave it</strong> <small class="muted">(the agent's words, not plovent's)</small></p><blockquote>${escape(r.reason)}</blockquote>` : ""}
+<p class="muted">Asked${r.client ? ` through ${escape(r.client)}` : ""}; it waits until ${escape(r.expires_at)}.</p></section>
+${preview}
+${
+	waiting
+		? `<form id="decide"><label for="note">A note, kept with your decision</label><input id="note" name="note" type="text" maxlength="2000" autocomplete="off">
+<button>Approve</button> <button type="button" id="deny" class="danger">Deny</button></form>`
+		: ""
+}
+<p class="muted">Signed in as ${escape(session.user.name)}. Approving makes ${making ? `${what} as you, recorded as yours` : `the change as you, recorded as yours, and only if ${what} is still as it was when the agent asked`}.</p>`,
+		waiting
+			? `
+const form = document.getElementById("decide");
+const decide = async (decision) => {
+  const r = await fetch("/approve", { method: "POST", headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({ request: ${JSON.stringify(wanted.id)}, project: ${JSON.stringify(wanted.project)}, decision, note: new FormData(form).get("note") || undefined }) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || data.message || "That did not work (" + r.status + ")");
+  form.remove();
+  document.getElementById("error").textContent = decision === "approve" ? "Approved, and made." : "Denied.";
+};
+form.addEventListener("submit", async (e) => { e.preventDefault(); try { await decide("approve"); } catch (err) { fail(err); } });
+document.getElementById("deny").addEventListener("click", async () => { try { await decide("deny"); } catch (err) { fail(err); } });`
+			: "",
+	);
+}
+
+/**
+ * `POST /approve`: the page's decision, from the page itself, for the person
+ * signed in. The API makes it, as them, and says what came of it.
+ */
+export async function decide(request: Request, env: Env, auth: Auth): Promise<Response> {
+	const reply = (body: unknown, status: number) =>
+		new Response(JSON.stringify(body), {
+			status,
+			headers: { "content-type": "application/json", "cache-control": "no-store" },
+		});
+	// A decision comes from the page, never from another site's form.
+	if (request.headers.get("origin") !== new URL(env.AUTH_URL).origin) {
+		return reply({ detail: "a decision comes from the approval page itself" }, 403);
+	}
+	if (!/^application\/json\b/i.test(request.headers.get("content-type") ?? "")) {
+		return reply({ detail: "send the decision as JSON" }, 415);
+	}
+	const session = await auth.api.getSession({ headers: request.headers });
+	if (!session) return reply({ detail: "sign in to decide a request" }, 401);
+	const body = (await request.json().catch(() => null)) as {
+		request?: unknown;
+		project?: unknown;
+		decision?: unknown;
+		note?: unknown;
+	} | null;
+	const id = Number(body?.request);
+	const project = typeof body?.project === "string" ? body.project : "";
+	const decision = body?.decision;
+	if (!Number.isSafeInteger(id) || id <= 0 || !PROJECT.test(project)) {
+		return reply({ detail: "name the request and its project" }, 400);
+	}
+	if (decision !== "approve" && decision !== "deny") {
+		return reply({ detail: "decide `approve` or `deny`" }, 400);
+	}
+	const note =
+		typeof body?.note === "string" && body.note.trim() !== ""
+			? body.note.slice(0, 2000)
+			: undefined;
+	const token = await approvalToken(env, auth, session.user as User);
+	const answered = await askApi(env, token, project, `/v0/approvals/${id}/${decision}`, {
+		method: "POST",
+		body: JSON.stringify(note === undefined ? {} : { note }),
+	});
+	return reply(answered.body, answered.status);
+}

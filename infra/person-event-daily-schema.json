@@ -1,0 +1,44 @@
+{
+  "fields": [
+    {
+      "name": "project_id",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "day",
+      "type": "timestamp",
+      "required": true
+    },
+    {
+      "name": "person_key",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "event",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "events",
+      "type": "int64",
+      "required": true
+    },
+    {
+      "name": "first_ts",
+      "type": "timestamp",
+      "required": true
+    },
+    {
+      "name": "last_ts",
+      "type": "timestamp",
+      "required": true
+    },
+    {
+      "name": "slice",
+      "type": "timestamp",
+      "required": true
+    }
+  ]
+}

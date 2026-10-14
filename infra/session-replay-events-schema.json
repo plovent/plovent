@@ -1,0 +1,124 @@
+{
+  "fields": [
+    {
+      "name": "session_id",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "project_id",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "distinct_id",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "person_id",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "first_timestamp",
+      "type": "timestamp",
+      "required": true
+    },
+    {
+      "name": "last_timestamp",
+      "type": "timestamp",
+      "required": true
+    },
+    {
+      "name": "block_key",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "first_url",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "urls",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "click_count",
+      "type": "int64",
+      "required": true
+    },
+    {
+      "name": "keypress_count",
+      "type": "int64",
+      "required": true
+    },
+    {
+      "name": "mouse_activity_count",
+      "type": "int64",
+      "required": true
+    },
+    {
+      "name": "active_milliseconds",
+      "type": "int64",
+      "required": true
+    },
+    {
+      "name": "console_log_count",
+      "type": "int64",
+      "required": true
+    },
+    {
+      "name": "console_warn_count",
+      "type": "int64",
+      "required": true
+    },
+    {
+      "name": "console_error_count",
+      "type": "int64",
+      "required": true
+    },
+    {
+      "name": "size",
+      "type": "int64",
+      "required": true
+    },
+    {
+      "name": "event_count",
+      "type": "int64",
+      "required": true
+    },
+    {
+      "name": "message_count",
+      "type": "int64",
+      "required": true
+    },
+    {
+      "name": "snapshot_source",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "snapshot_library",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "snapshot_mode",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "retention_period_days",
+      "type": "int32",
+      "required": true
+    },
+    {
+      "name": "is_deleted",
+      "type": "int32",
+      "required": true
+    }
+  ]
+}

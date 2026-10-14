@@ -1,0 +1,30 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+worker-configuration.d.ts
+*.tsbuildinfo
+.DS_Store
+bench/results/
+.env
+.env.*
+!.env.example
+
+# The R2 API token provision.sh needs. Never committed.
+infra/.catalog-token
+# The query route's bearer token for the test deployment. Never committed.
+infra/.query-token
+# The rollup admin token for the test deployment. Never committed.
+infra/.admin-token
+# The erasure token for the test deployment. Never committed.
+infra/.erasure-token
+# The v1 API's ADMIN_TOKEN for the test deployment. Never committed.
+infra/.api-token
+
+# Python's caches and environments: the Spark scripts', ruff's
+# (scripts/ruff.sh) and the conformance harness's.
+__pycache__/
+.ruff_cache/
+.venv/

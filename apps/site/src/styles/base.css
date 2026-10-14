@@ -1,0 +1,197 @@
+/*
+ * Page-wide basics, and the shared pieces one utility class can't say: the
+ * blueprint frame, glass layers, droplets, press feedback and first-view motion.
+ */
+
+/* Hover only for a real pointer, so a tap never leaves a control looking hovered. */
+@custom-variant hover {
+	@media (hover: hover) and (pointer: fine) {
+		&:hover {
+			@slot;
+		}
+	}
+}
+
+@layer base {
+	html {
+		background: var(--page);
+	}
+	/* No rubber band at the page's ends with a mouse or trackpad: the fixed nav and the
+	   hero's rain stay put. Touch keeps it, and with it pull-to-refresh. The y axis only:
+	   on x, none would also stop Chrome's two-finger swipe back and forward. */
+	@media (pointer: fine) {
+		html {
+			overscroll-behavior-y: none;
+		}
+	}
+	body {
+		background: var(--page);
+		color: var(--ink);
+		font-family: var(--font-sans);
+		font-size: var(--text-body);
+		line-height: var(--leading-body);
+		-webkit-font-smoothing: antialiased;
+	}
+	::selection {
+		background: var(--selection);
+		color: var(--selection-ink);
+	}
+	:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 3px;
+	}
+	/* Base UI hides a scroll area's native scrollbars with a <style> it renders inline,
+	   which the CSP (src/start.ts) blocks. Its CSPProvider's disableStyleElements turns
+	   that off, and these rules, Base UI's own, take its place. */
+	.base-ui-disable-scrollbar {
+		scrollbar-width: none;
+	}
+	.base-ui-disable-scrollbar::-webkit-scrollbar {
+		display: none;
+	}
+}
+
+/* cloudflare.com's blueprint motif: a dashed hairline frame with crosshair corners.
+   `frame` draws the top two; a `frame-foot` span inside it draws the bottom two. */
+@utility frame {
+	position: relative;
+	border: 1px dashed var(--line-strong);
+	&::before,
+	&::after {
+		content: "";
+		position: absolute;
+		inset-block-start: -7px;
+		inline-size: 13px;
+		block-size: 13px;
+		background:
+			linear-gradient(var(--muted), var(--muted)) center / 1px 100% no-repeat,
+			linear-gradient(var(--muted), var(--muted)) center / 100% 1px no-repeat;
+	}
+	&::before {
+		inset-inline-start: -7px;
+	}
+	&::after {
+		inset-inline-end: -7px;
+	}
+}
+@utility frame-foot {
+	&::before,
+	&::after {
+		content: "";
+		position: absolute;
+		inset-block-end: -7px;
+		inline-size: 13px;
+		block-size: 13px;
+		background:
+			linear-gradient(var(--muted), var(--muted)) center / 1px 100% no-repeat,
+			linear-gradient(var(--muted), var(--muted)) center / 100% 1px no-repeat;
+	}
+	&::before {
+		inset-inline-start: -7px;
+	}
+	&::after {
+		inset-inline-end: -7px;
+	}
+}
+
+/* The blueprint's dot grid. */
+@utility bg-dots {
+	background-image: radial-gradient(var(--dot) 1px, transparent 1px);
+	background-size: 16px 16px;
+}
+
+/* Liquid glass (@liquidglassjs/core) as a layer under its host's content. */
+@utility glass-layer {
+	position: absolute;
+	inset: 0;
+	z-index: -1;
+	pointer-events: none;
+}
+/* What the glass is frosted with: `frost-glass`, `frost-ghost`, `hover:frost-ghost-hover`. */
+@utility frost-* {
+	--glass-frost-bg: --value(--color-*);
+}
+
+/* An event's droplet: point up, coloured by how far it has got. Its stage is a data
+   attribute, since the pipeline's flights change it outside React. */
+@utility droplet {
+	flex: none;
+	display: block;
+	overflow: visible;
+	--stage-color: var(--stage-recorded);
+	&[data-stage="sent"] {
+		--stage-color: var(--stage-sent);
+	}
+	&[data-stage="landed"] {
+		--stage-color: var(--stage-landed);
+	}
+	& .droplet-body {
+		fill: var(--stage-color);
+		transition: fill 200ms ease;
+	}
+	& .droplet-shine {
+		fill: var(--shine);
+		opacity: 0.6;
+	}
+}
+
+/* Press feedback: 160ms on the strong ease-out, colours eased apart from it. */
+@utility press {
+	-webkit-tap-highlight-color: transparent;
+	transition:
+		transform 160ms var(--ease-out),
+		background-color 200ms ease,
+		color 200ms ease,
+		box-shadow 200ms ease;
+	&:active {
+		transform: scale(0.97);
+	}
+	@media (prefers-reduced-motion: reduce) {
+		transition:
+			background-color 200ms ease,
+			color 200ms ease,
+			box-shadow 200ms ease;
+		&:active {
+			transform: none;
+		}
+	}
+}
+@utility tap-none {
+	-webkit-tap-highlight-color: transparent;
+}
+@utility pt-safe {
+	padding-block-start: env(safe-area-inset-top, 0px);
+}
+
+/* First view only: a short stagger, time-based so nothing waits on an observer.
+   Each element's delay, in ms, is its --d. */
+@keyframes rise {
+	from {
+		opacity: 0;
+		transform: translateY(10px);
+		filter: blur(6px);
+	}
+}
+@keyframes materialize {
+	from {
+		opacity: 0;
+		transform: translateY(16px) scale(0.98);
+	}
+}
+@keyframes fade {
+	from {
+		opacity: 0;
+	}
+}
+@utility enter {
+	animation: rise 640ms var(--ease-out) calc(var(--d, 0) * 1ms) backwards;
+	@media (prefers-reduced-motion: reduce) {
+		animation: fade 200ms ease backwards;
+	}
+}
+@utility enter-materialize {
+	animation: materialize 760ms var(--ease-out) calc(var(--d, 0) * 1ms) backwards;
+	@media (prefers-reduced-motion: reduce) {
+		animation: fade 200ms ease backwards;
+	}
+}

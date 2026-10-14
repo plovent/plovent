@@ -1,0 +1,19 @@
+{
+  "name": "@plovent/library",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@plovent/alerts": "workspace:*",
+    "@plovent/query": "workspace:*",
+    "@plovent/schema": "workspace:*",
+    "@plovent/skills": "workspace:*"
+  }
+}

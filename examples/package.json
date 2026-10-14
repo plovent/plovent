@@ -1,0 +1,10 @@
+{
+  "name": "@plovent/examples",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "trace": "node --experimental-strip-types trace.ts",
+    "typecheck": "tsc --noEmit"
+  }
+}

@@ -1,0 +1,180 @@
+/**
+ * The copies of a project's flags and cohorts that evaluation reads
+ * (FLAGS.md §2, decision 4). Asking the project's object on every `/flags` request would
+ * put a round trip to wherever it lives in front of every page, so a copy is
+ * kept for 30 seconds, counted from when it was read from the object:
+ * - in the isolate, which works on any host;
+ * - in the location's cache, shared by the isolates there. On a
+ *   `*.workers.dev` host that cache keeps nothing.
+ *
+ * A change made through the API drops both copies where it was made. Other
+ * locations see it within the 30 seconds.
+ */
+
+import type { StoredTally } from "./behaviour.ts";
+import { checkCohortFilters, withActions } from "./cohorts.ts";
+import { checkConfig } from "./config.ts";
+import type { FlagStore, StoredCohort, StoredFlag, StoredHogFunctionDoc } from "./store.ts";
+import type { ListedEvaluations } from "./evaluations.ts";
+import { sdkFeatures } from "./features.ts";
+import { sdkSurveys, surveyFlagIds } from "./surveys.ts";
+import { sdkWebExperiments } from "./webexperiments.ts";
+
+export const DEFINITIONS_TTL_MS = 30_000;
+
+/**
+ * The project's settings remote config's `sessionRecording` block reads,
+ * PostHog's team's (API.md §5.16).
+ */
+export const REPLAY_SETTINGS = [
+	"session_recording_sample_rate",
+	"session_recording_minimum_duration_milliseconds",
+	"session_recording_linked_flag",
+	"session_recording_network_payload_capture_config",
+	"session_recording_masking_config",
+	"session_recording_url_trigger_config",
+	"session_recording_url_blocklist_config",
+	"session_recording_event_trigger_config",
+	"session_recording_trigger_match_type_config",
+	"session_recording_trigger_groups",
+	"session_replay_config",
+] as const;
+
+/** Those of `REPLAY_SETTINGS` the project has set. */
+function replaySettingsOf(settings: Readonly<Record<string, unknown>>): Record<string, unknown> {
+	const set: Record<string, unknown> = {};
+	for (const name of REPLAY_SETTINGS) {
+		if (settings[name] !== undefined) set[name] = settings[name];
+	}
+	return set;
+}
+
+export interface Definitions {
+	flags: StoredFlag[];
+	cohorts: StoredCohort[];
+	/** The project's group types, by index: `{"0": "company"}`. */
+	groupTypes: Record<string, string>;
+	/** The tallies the flags' behavioural cohorts read, which ingest counts (`behaviour.ts`). */
+	tallies: StoredTally[];
+	/** The zone behavioural conditions are answered in: the one those tallies count days in. */
+	tallyZone: string;
+	/** What posthog-js reads from `/api/surveys`: the running surveys, as PostHog serves them. */
+	surveys: Record<string, unknown>[];
+	/** Whether remote config turns surveys on: the project's `surveys_opt_in`. */
+	surveysOptIn: boolean;
+	/** Whether remote config turns exception autocapture on: the project's `autocapture_exceptions_opt_in`. */
+	autocaptureExceptions?: boolean;
+	/** Whether remote config turns click autocapture off: the project's `autocapture_opt_out`. */
+	autocaptureOptOut?: boolean;
+	/** Whether remote config turns console capture to logs on: the project's `logs_capture_console_logs`. */
+	captureConsoleLogs?: boolean;
+	/**
+	 * The project's replay settings, under PostHog's names (`REPLAY_SETTINGS`),
+	 * which remote config's `sessionRecording` block is built from: those set.
+	 */
+	sessionReplay?: Record<string, unknown>;
+	/** Whether remote config turns network timing in recordings on: the project's `capture_performance_opt_in`. */
+	capturePerformance?: boolean;
+	/** The flags surveys own, by id, which servers' local evaluation leaves out, as PostHog's does. */
+	surveyFlags?: number[];
+	/** What posthog-js lists from `/api/early_access_features`, every stage: the endpoint keeps those asked. */
+	earlyAccessFeatures?: Record<string, unknown>[];
+	/** What posthog-js reads from `/api/web_experiments`: the drafts and running ones. */
+	webExperiments?: Record<string, unknown>[];
+	/** The hog functions that run, which ingest matches events to (`@plovent/destinations`). */
+	destinations?: StoredHogFunctionDoc[];
+	/**
+	 * The running AI evaluations, which ingest samples generations for, and
+	 * the provider keys, sealed, and active key the queue's consumer judges
+	 * with (`@plovent/evaluations`).
+	 */
+	evaluations?: ListedEvaluations;
+	revision: number;
+	/** When they were read from the object, epoch ms. */
+	read_at: number;
+}
+
+const kept = new Map<string, Definitions>();
+
+const cacheKey = (project: string) =>
+	new Request(`https://flags.plovent.invalid/${encodeURIComponent(project)}`);
+
+export async function definitionsOf(
+	store: FlagStore,
+	project: string,
+	now: number,
+	cache?: Cache,
+): Promise<Definitions> {
+	const fresh = (d: Definitions | undefined) =>
+		d !== undefined && now - d.read_at < DEFINITIONS_TTL_MS;
+	const inIsolate = kept.get(project);
+	if (fresh(inIsolate)) return inIsolate as Definitions;
+	if (cache) {
+		const hit = await cache.match(cacheKey(project)).catch(() => undefined);
+		const cached = hit
+			? ((await hit.json().catch(() => undefined)) as Definitions | undefined)
+			: undefined;
+		// A copy from before cohorts, group types, tallies and surveys were kept is as stale as an old one.
+		if (
+			fresh(cached) &&
+			Array.isArray(cached?.cohorts) &&
+			cached?.groupTypes &&
+			Array.isArray(cached?.tallies) &&
+			typeof cached?.tallyZone === "string" &&
+			Array.isArray(cached?.surveys) &&
+			Array.isArray(cached?.destinations)
+		) {
+			kept.set(project, cached as Definitions);
+			return cached as Definitions;
+		}
+	}
+	const listed = await store.list();
+	// What was written was checked; a document this server cannot read is left
+	// out, as PostHog's builders do. A flag naming a cohort left out fails.
+	const flags = listed.flags.filter((flag) => checkConfig(flag.filters).config !== null);
+	// Each with the actions it names filled in, as evaluation reads it.
+	const actions = new Map(listed.actions.map((action) => [action.id, action]));
+	const cohorts = listed.cohorts
+		.filter((cohort) => cohort.is_static || checkCohortFilters(cohort.filters, false).length === 0)
+		.map((cohort) => withActions(cohort, actions));
+	const definitions: Definitions = {
+		flags,
+		cohorts,
+		groupTypes: listed.groupTypes,
+		tallies: listed.tallies,
+		tallyZone: listed.tallyZone,
+		surveys: sdkSurveys(listed.surveys, listed.flags, listed.actions),
+		surveysOptIn: listed.settings.surveys_opt_in === true,
+		autocaptureExceptions: listed.settings.autocapture_exceptions_opt_in === true,
+		autocaptureOptOut: listed.settings.autocapture_opt_out === true,
+		captureConsoleLogs: listed.settings.logs_capture_console_logs === true,
+		sessionReplay: replaySettingsOf(listed.settings),
+		capturePerformance: listed.settings.capture_performance_opt_in === true,
+		surveyFlags: listed.surveys.flatMap(surveyFlagIds),
+		earlyAccessFeatures: sdkFeatures(listed.features, listed.flags),
+		webExperiments: sdkWebExperiments(listed.webExperiments, listed.flags),
+		destinations: listed.hogFunctions,
+		...(listed.evaluations ? { evaluations: listed.evaluations } : {}),
+		revision: listed.revision,
+		read_at: now,
+	};
+	kept.set(project, definitions);
+	if (cache) {
+		const seconds = Math.ceil(DEFINITIONS_TTL_MS / 1000);
+		await cache
+			.put(
+				cacheKey(project),
+				new Response(JSON.stringify(definitions), {
+					headers: { "content-type": "application/json", "cache-control": `max-age=${seconds}` },
+				}),
+			)
+			.catch(() => undefined);
+	}
+	return definitions;
+}
+
+/** Drops this isolate's and this location's copies, after a change here. */
+export async function forgetDefinitions(project: string, cache?: Cache): Promise<void> {
+	kept.delete(project);
+	await cache?.delete(cacheKey(project)).catch(() => false);
+}

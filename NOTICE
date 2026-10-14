@@ -1,0 +1,1631 @@
+plovent
+Copyright (c) 2026 Amir Abushanab
+
+This product includes software developed by Amir Abushanab and the
+plovent contributors.
+
+Licensed under the Apache License, Version 2.0, except for the contents of the
+"commercial/" directory, which are licensed separately under commercial/LICENSE.
+See the LICENSE file at the repository root.
+
+---
+
+THIRD-PARTY NOTICES
+
+plovent accepts the wire protocol of PostHog's SDKs so that they can send
+data to it unmodified. It is an independent implementation, built with close
+reference to PostHog's open-source code and tested against PostHog's own
+compliance contracts. Where PostHog's code is used directly, it is listed here
+and credited in the file itself. No code from the proprietary `ee/`
+directory of PostHog's repository is used or has been read; only its licence
+file was, to establish its terms.
+
+"PostHog" is a trademark of PostHog Inc. It is used here only to describe
+interoperability, and does not imply endorsement or affiliation.
+
+PostHog SDK Test Harness — https://github.com/PostHog/posthog-sdk-test-harness
+  MIT License, Copyright (c) 2025 PostHog Inc.
+  See conformance/LICENSE-posthog-sdk-test-harness.
+  Run unmodified by conformance/record.py to record SDK traffic. The recorded
+  corpus in conformance/corpus/ embeds the steps of the harness's contract
+  tests, and conformance/replay.test.ts evaluates their assertions.
+  conformance/flag-rules/ holds part of its Feature Flag Rules v2 contract
+  byte for byte, from commit 6054eaa7972980ceb3b991f9535b488880978ddc (the
+  flag hash vectors, the person boolean evaluation corpus, the config schema
+  and fixtures, the /flags?v=3 schemas, presence matrix and response
+  fixtures, and the definitions feed schemas and fixtures), with its checksum
+  index and the licence beside them; packages/flags and packages/edge are
+  tested against them. packages/query/src/experiments.ts and
+  packages/api/src/experiments.ts read a flag call's variant key and
+  experiment id by the names the contract's feature_flag_called_context and
+  experiment_exposure_properties schemas give them, at commit
+  e32f08bd30fab57ce543da5808a668d0fda697b0, as its README has equal-valued
+  arms told apart by their keys.
+
+posthog-js — https://github.com/PostHog/posthog-js
+  Apache License 2.0
+  Copyright 2020 Posthog / Hiberly, Inc.
+  Copyright 2015 Mixpanel, Inc.
+  conformance/adapters/node/adapter.js is PostHog's SDK compliance adapter for
+  posthog-node, vendored with the modifications it states at its top.
+  conformance/adapters/chrome/adapter.js, build.mjs and check-web.mjs are
+  plovent's own: they build PostHog's @posthog/browser client
+  (packages/browser-next, MIT, (c) PostHog Inc.) from source at record time,
+  and do not vendor it. conformance/adapters/chrome/posthog-js.js is
+  plovent's own too, and follows the endpoint semantics of PostHog's
+  posthog-js compliance adapter (compliance/browser/adapter.js); it runs the
+  published posthog-js package, installed from npm.
+
+  packages/browser is a port, from commit
+  dea3a53a4094c7bef72ab60f0e365a68000dfd75, each file credited at its top:
+
+    MIT License, Copyright (c) PostHog Inc. (@posthog/browser, @posthog/browser-common,
+    @posthog/core):
+    packages/browser/src/*.ts and src/extensions/registry.ts
+      packages/browser-next/src/, with the changes each file states
+    packages/browser/src/common/
+      the extension surface of packages/browser-common/src/ (client.ts,
+      extension.ts, disposable.ts, pubsub.ts, token.ts, persistence.ts,
+      types/compression.ts, types/remote-config.ts)
+    packages/browser/src/web/event-properties.ts, request-utils.ts, helpers.ts
+      packages/browser-common/src/utils/event-utils.ts, request-utils.ts,
+      cookie-utils.ts and general-utils.ts; packages/core/src/utils/
+      type-utils.ts, string-utils.ts, number-utils.ts and index.ts
+    packages/browser/src/web/user-agent.ts and webview-app.ts
+      packages/core/src/utils/user-agent-utils.ts and webview-app-utils.ts
+    packages/browser/tests/*.spec.ts, tests/common/, tests/web/webview-app.test.ts
+      packages/browser-next/tests/, packages/browser-common/tests/ (pubsub,
+      disposable, the client conformance suite, request-utils), and
+      packages/core/src/utils/webview-app-utils.spec.ts
+
+    Apache License 2.0 (posthog-js packages/browser):
+    packages/browser/src/state.ts (postHogJsVisitor)
+      where posthog-js keeps its visitor: parseName in posthog-persistence.ts,
+      the keys in constants.ts, and the cookie's precedence in storage.ts
+    packages/browser/src/web/page-view.ts, scroll-manager.ts, history.ts,
+    session-props.ts, tab-session.ts, patch.ts
+      page-view.ts, scroll-manager.ts, extensions/history-autocapture.ts,
+      session-props.ts, the session-persistence steps of posthog-persistence.ts
+      and posthog-core.ts, and extensions/replay/rrweb-plugins/patch.ts — which
+      is itself from rrweb (MIT) and in part from getsentry/sentry-javascript
+      (MIT, Copyright (c) 2012 Functional Software, Inc. dba Sentry)
+    packages/browser/tests/web/*.test.ts
+      __tests__/utils/event-utils.test.ts, utils/user-agent-utils.test.ts,
+      page-view.test.ts, extensions/history-autocapture.test.ts,
+      session-props.test.ts and request-utils.test.ts
+
+ua-parser-js — https://github.com/faisalman/ua-parser-js
+  MIT License, Copyright (c) Faisal Salman
+  packages/browser/tests/web/fixtures/device.test.json and os-test.json are
+  its test cases, as posthog-js copied and edited them.
+
+posthog-python — https://github.com/PostHog/posthog-python
+  MIT License
+  Copyright (c) 2023 PostHog (part of Hiberly Inc)
+  Copyright (c) 2013 Segment Inc. <friends@segment.com>
+  conformance/adapters/python/adapter.py is PostHog's SDK compliance adapter
+  for posthog-python (sdk_compliance_adapter/adapter.py at the posthog-v7.62.0
+  tag), vendored with the one change it states at its top; its licence is
+  beside it, in conformance/adapters/python/LICENSE.
+
+OpenRouter model prices — https://openrouter.ai/api/v1/models
+  packages/ai-costs/src/providers/llm-costs.json and canonical-providers.ts are
+  PostHog's generated snapshot of OpenRouter's public model and provider
+  catalog ("Auto-generated from OpenRouter API", generated 2026-09-17), taken
+  byte for byte from PostHog's repository at the commit above so that it stays
+  diffable against later snapshots. It reaches plovent under PostHog's
+  MIT licence; this entry is provenance, not a second grant. Prices are a
+  point-in-time copy of a third-party catalog: they are not a quote, and they
+  go stale as providers change what they charge. `scripts/refresh-ai-costs.ts`
+  refreshes them. Model rows PostHog maintains by hand are in
+  manual-providers.ts.
+
+posthog-go, posthog-ruby, posthog-php, posthog-dotnet, posthog-rs
+  MIT License, Copyright (c) PostHog
+  conformance/adapters/{go,ruby,php,dotnet,rust} are each SDK's own compliance
+  adapter, vendored from its repository at the version recorded beside it, with
+  the changes each file states at its top, and that SDK's licence in the same
+  directory.
+
+PostHog's product analytics queries — https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) PostHog Inc.
+  Ported from commit 6e7cc9fffbd5e1ec4e3aa947adea9de46aa962c2, each credited
+  at the point of use:
+
+    packages/query/src/stickiness.ts, lifecycle.ts, paths.ts
+      the definitions in products/product_analytics/backend/hogql_queries/
+      stickiness/stickiness_query_runner.py, lifecycle/lifecycle_query_runner.py
+      and paths/paths_query_runner.py
+    packages/query/src/stickiness.test.ts, lifecycle.test.ts, paths.test.ts
+      their tests' cases: test_stickiness_query_runner.py,
+      test_lifecycle_query_runner.py, test_paths_query_runner.py and
+      test_paths_query_runner_ee.py (in paths/test/, not under ee/)
+    packages/query/src/funnels.ts
+      the funnel functions in funnel-udf/src/steps.rs (ordered and strict,
+      first ported at 73676d4), unordered_steps.rs, trends.rs and
+      unordered_trends.rs; the binning of products/product_analytics/backend/
+      hogql_queries/funnels/funnel_time_to_convert.py; and the exclusion
+      rules of funnel_validation_rules.py
+    packages/query/src/funnels.test.ts, funnel-udf.fixture.ts
+      line-for-line ports of those four functions (steps.rs and
+      unordered_steps.rs in the fixture), and the cases of
+      funnels/test/test_funnel.py, test_funnel_strict.py,
+      test_funnel_unordered.py, test_funnel_time_to_convert.py and
+      test_funnel_trends.py
+    packages/query/src/actions.ts, packages/flags/src/actions.ts,
+    packages/api/src/actions.ts
+      actions: the step model of products/actions/backend/models/action.py,
+      the checks of products/actions/backend/api/action.py, steps_to_expr of
+      posthog/hogql/property.py, and Selector and build_selector_regex of
+      posthog/models/event/event.py and posthog/models/property/util.py
+    packages/query/src/actions.test.ts
+      the cases of posthog/models/event/test/test_event_model.py
+      (TestSelectors, TestSelectorRegexMatching) and
+      posthog/hogql/test/test_action_to_expr.py; and the elements chain's
+      texts, first href and elements as
+      posthog/clickhouse/migrations/0064_materialize_elements_chain.py reads them
+    packages/api/src/actions.ts (tags), packages/api/src/api.test.ts
+      `tagify` of posthog/models/tag.py and posthog/api/tagged_item.py, the
+      pin rule of products/actions/backend/api/action.py, and the cases of
+      products/actions/backend/api/test/test_action.py
+    packages/flags/src/actions.test.ts
+      the cases of posthog/hogql/test/test_action_to_expr.py,
+      posthog/cdp/test/test_filters.py and
+      nodejs/src/cdp/utils/hog-function-filtering.test.ts
+    packages/api/src/question.ts (covers)
+      is_equal and is_superset of posthog/hogql_queries/utils/entities.py
+    packages/query/src/groups.ts, packages/api/src/groups.ts, question.ts
+      group analytics: the group property chain of posthog/hogql/property.py,
+      the groups table's latest version of posthog/hogql/database/schema/
+      groups.py, is_groups_math and the group maths of products/
+      product_analytics/backend/hogql_queries/trends/ (utils.py,
+      aggregation_operations.py, trends_query_builder.py), and the group
+      aggregation of the stickiness, lifecycle, retention and funnel runners
+    packages/query/src/compare.ts, compare.test.ts
+      the period before: QueryPreviousPeriodDateRange and
+      QueryCompareToDateRange of posthog/hogql_queries/utils/, and
+      get_compare_period_dates and the relative dates of posthog/utils.py;
+      the cases of their tests, test_query_previous_period_date_range.py and
+      test_query_compare_to_date_range.py
+    packages/query/src/formula.ts, formula.test.ts
+      FormulaAST of posthog/hogql_queries/utils/formula_ast.py, and
+      apply_formula of trends/trends_query_runner.py; the cases of
+      test_formula_ast.py
+    packages/query/src/funnels.ts (shared bins)
+      compute_shared_bin_boundaries of funnels/funnel_time_to_convert_bins.py
+    packages/query/src/actors.ts, and the actor rows of trends.ts,
+    funnels.ts, retention.ts, stickiness.ts, lifecycle.ts and paths.ts
+      who is behind a number: InsightActorsQueryRunner and ActorsQueryRunner
+      of posthog/hogql_queries/, trends/trends_actors_query_builder.py, and
+      the to_actors_query of the funnels, retention, stickiness, lifecycle
+      and paths runners
+    packages/api/src/insights.node.test.ts
+      the cases of trends/test/test_trends_persons.py,
+      stickiness/test/test_stickiness_insight_actors.py,
+      lifecycle/test/test_lifecycle_insight_actors.py,
+      funnels/test/test_funnel_insight_actors.py and
+      test_funnel_trends_actors.py; and the cases of
+      trends/test/test_formula.py, the compare and cumulative
+      cases of test_trends.py and test_trends_query_runner.py, of
+      stickiness/test/test_stickiness_query_runner.py, and of funnels/test/
+      test_funnel.py, test_funnel_trends.py and test_funnel_time_to_convert.py
+    packages/query/src/trends.test.ts, funnels.test.ts, retention.test.ts,
+    stickiness.test.ts, lifecycle.test.ts (groups)
+      the group cases of trends/test/test_trends.py, funnels/test/
+      test_funnel.py and breakdown_cases.py, retention/test/
+      test_retention_query_runner.py, stickiness/test/
+      test_stickiness_query_runner.py and lifecycle/test/
+      test_lifecycle_query_runner.py
+    packages/query/src/correlation.ts, funnel-udf.fixture.ts (its
+    correlation), packages/api/src/question.ts and lists.ts (funnel
+    correlation), from commit 938cae8f0d403267592e654158ea34577669c714
+      funnel correlation: the stretches, step names, counts, odds ratio,
+      significance, skew, ranking and actors of products/
+      product_analytics/backend/hogql_queries/funnels/
+      funnel_correlation_query_runner.py
+    packages/query/src/correlation.test.ts, packages/api/src/
+    correlation.node.test.ts, at that commit
+      the cases of funnels/test/test_funnel_correlation.py,
+      test_funnel_correlation_actors.py and the correlation case of
+      test_funnel_validation_rules.py
+
+PostHog's experiments — https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) PostHog Inc.
+  Ported from commit 019dfc51092f0ffbee804bc3f7156de9402ef964, each credited
+  at the point of use; nothing under ee/, where PostHog's experiments API,
+  holdouts and shared metrics viewsets are, was read:
+
+    packages/flags/src/experiments.ts, experimentdesk.ts, packages/api/src/
+    savedexperiments.ts, experimentschema.ts
+      saved experiments, their shared metrics and holdouts: the service's
+      rules and messages, from products/experiments/backend/
+      experiment_service.py, experiment_saved_metric_service.py,
+      metric_validation.py and metric_resolution.py, the model of
+      models/experiment.py, the shapes of presentation/serializers.py, and
+      the flag writes of products/feature_flags/backend/facade/api.py
+    packages/flags/src/experimentquestions.ts, points.ts
+      a metric's resolution and its significance event, from
+      products/experiments/backend/metric_resolution.py and
+      posthog/temporal/experiments/utils.py (check_significance_transition);
+      the day-by-day points' retries and backfill, from
+      posthog/temporal/experiments/activities.py, models.py and
+      products/experiments/backend/timeseries_backfill.py
+    packages/api/src/savedexperiments.node.test.ts,
+    savedexperimentlifecycle.node.test.ts
+      the cases of products/experiments/backend/test/test_presentation_api.py
+    packages/api/src/experimentservice.node.test.ts,
+    experimentservicelifecycle.node.test.ts, experimentservicemetrics.node.test.ts
+      the cases of products/experiments/backend/test/test_experiment_service.py
+    packages/api/src/sharedmetrics.node.test.ts
+      the cases of products/experiments/backend/test/
+      test_experiment_saved_metric_service.py, test_metric_resolution.py and
+      test_metric_utils.py
+    packages/api/src/experimentflags.node.test.ts
+      the cases of products/experiments/backend/test/test_facade.py and
+      test_experiment_psak_auth.py; of products/feature_flags/backend/api/
+      test/test_feature_flag.py's running-experiment tests; and of
+      products/feature_flags/backend/test/test_facade.py's TestRollOutVariant
+      and test_set_holdout
+    packages/api/src/experimentpoints.node.test.ts
+      the cases of posthog/temporal/experiments/
+      test_significance_transition.py, test_cache_warming.py and
+      test_recalculation_time_filter.py; of products/experiments/backend/
+      test/test_timeseries_backfill.py; and test_experiment_service.py's
+      timeseries tests
+    packages/flags/src/experimentquestions.ts (POINT_BREAKDOWN_LIMIT,
+    topBreakdowns)
+      a day's point's 25 breakdown combinations, the rest as one
+      $$_posthog_breakdown_other_$$ row, from products/experiments/backend/
+      hogql_queries/experiment_breakdown_attribution_query_builder.py
+      (_top_breakdowns_subquery), experiment_breakdown_attribution_query_
+      context.py (breakdown_limit) and posthog/hogql/constants.py
+      (BREAKDOWN_VALUES_LIMIT)
+
+PostHog's event and property definitions — https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) PostHog Inc.
+  Ported from commit 019dfc51092f0ffbee804bc3f7156de9402ef964, each credited
+  at the point of use. Its enterprise definitions, under ee/, were not read:
+  description, verified, hidden and owner are built here from the MIT code
+  that names them.
+
+    packages/library/src/definitions.ts, packages/api/src/definitions.ts
+    and discovery.ts (what is written)
+      the fields and keys of products/event_definitions/backend/models/
+      (event_definition.py, property_definition.py, property_type.py), and
+      the rules of posthog/api/event_definition.py and posthog/taxonomy/
+      property_definition_api.py: hidden and verified excluding each other,
+      verification's stamps, a type's is_numerical, the lists' filters, and
+      the event properties always left out; a hidden property's values, of
+      posthog/api/event.py; tags as posthog/models/tag.py and
+      posthog/api/tagged_item.py keep them
+    packages/api/src/discovery.ts (a property's type) and
+    packages/query/src/discovery.ts (boolean_like)
+      detect_property_type, and the person properties it never defines, of
+      rust/property-defs-rs/src/types.rs
+    packages/api/src/definitions.node.test.ts
+      the cases of posthog/api/test/test_event_definition.py and
+      test_property_definition.py, and of services/mcp/tests/unit/
+      event-definition-tag-length.test.ts
+    packages/api/src/discovery.test.ts (a property's type)
+      the cases of rust/property-defs-rs/tests/types.rs
+    packages/query/src/filters.fixture.ts, filters.test.ts and
+    filters-dialect.test.ts
+      the cases of posthog/hogql/test/test_property.py:
+      test_property_to_expr_boolean, test_property_to_expr_group_booleans,
+      test_property_to_expr_numeric_value_on_string_property (person, event,
+      group), TestPropertyDateOperatorsWithData's
+      test_is_date_operator_on_datetime_event_property and
+      test_is_date_operator_on_datetime_event_property_non_utc_team, and
+      TestNegativeOperatorNullParityWithData's
+      test_between_operators_treat_uncoercible_value_as_out_of_range
+    packages/query/src/instant.ts (wallTimeAt), property.ts (date filters)
+    and filters.ts (not_between)
+      a date filter's date-time without an offset read in the team's zone,
+      and "NaN" in neither between set, from posthog/hogql/property.py and
+      posthog/hogql/printer/clickhouse.py
+
+PostHog's web analytics — https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) PostHog Inc.
+  Ported from commit 6e7cc9fffbd5e1ec4e3aa947adea9de46aa962c2, each credited
+  at the point of use:
+
+    packages/query/src/channel-definitions.json
+      posthog/models/channel_type/channel_definitions.json, byte for byte
+    packages/query/src/channels.ts
+      the default rules of posthog/hogql/database/schema/channel_type.py;
+      the list of public suffixes it holds is from the Public Suffix List
+      (https://publicsuffix.org, Mozilla Public License 2.0), its ICANN
+      section as read on 2026-10-01
+    packages/query/src/sessions.ts, session-properties.ts
+      posthog/models/raw_sessions/sessions_v3.py and
+      posthog/hogql/database/schema/sessions_v3.py
+    packages/query/src/web.ts
+      products/web_analytics/backend/hogql_queries/web_overview.py,
+      stats_table.py and stats_table_strategies.py
+    packages/query/src/channels.test.ts, sessions.test.ts, web.test.ts
+      their tests' cases: test_channel_type.py, test_sessions_v3.py,
+      test_web_overview.py and test_web_stats_table.py
+
+PostHog's session replay — https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) PostHog Inc.
+  Ported from commit 6e7cc9fffbd5e1ec4e3aa947adea9de46aa962c2, each credited
+  at the point of use (REPLAY.md §1):
+
+    packages/replay/src/request.ts
+      what /s/ accepts and refuses, from rust/capture/src/events/recordings.rs
+      and rust/capture/src/payload/recordings.rs
+    packages/replay/src/block.ts, console.ts, rrweb.ts, segmentation.ts
+      each event's checks, the clock skew, the block's lines and every count,
+      from nodejs/src/ingestion/pipelines/sessionreplay/ (parse-message-step.ts,
+      sessions/session-block-recorder.ts, sessions/session-console-log-recorder.ts,
+      rrweb-types.ts, segmentation.ts)
+    packages/replay/src/*.test.ts
+      their tests' cases; src/fixtures/single_replay_event_payload.json is
+      rust/capture/tests/fixtures/single_replay_event_payload.json, byte for byte
+    packages/replay/src/playback.ts, packages/api/src/recordings.ts
+      how the recordings API reads a recording out and deletes it, from
+      posthog/session_recordings/session_recording_api.py and the Node
+      recording-api's deletion row (nodejs/src/session-replay/shared/metadata/
+      session-block-metadata.ts), with test_session_recording_snapshots_api_blob_v2.py
+      and test_session_recordings.py's cases
+    packages/query/src/recordings.ts
+      how a session's blocks add up, from posthog/session_recordings/queries/
+      session_recording_list_from_query.py, with its test_basic_query and
+      test_duration_metrics_stay_in_valid_range
+    packages/wire-posthog/src/responses.ts (sessionRecordingConfig)
+      the sessionRecording block of posthog/models/remote_config.py
+    packages/edge/src/router.ts (autocapture_opt_out)
+      remote config's autocapture_opt_out, from posthog/models/remote_config.py
+      at commit 88b920df153c26b23f6bcbb0fd7eed73ebfcf6a7, with its
+      test_autocapture_opt_out_toggle
+
+PostHog's logs — https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
+  PostHog Inc. Ported from commit 6e7cc9fffbd5e1ec4e3aa947adea9de46aa962c2,
+  each credited at the point of use (API.md §5.23):
+
+    packages/wire-posthog/src/otel/ (logs.ts, logs-json.ts, logs-protobuf.ts,
+    logs-model.ts, otlp-json.ts, signal.ts, jsontext.ts)
+      the OTLP logs intake of rust/capture-logs/src/ (service.rs,
+      authorizer.rs, middleware.rs, log_record.rs) and rust/capture/src/
+      token.rs, and the attribute decoding of posthog/clickhouse/logs/
+      logs34.py
+    packages/schema/src/logs.ts
+      the logs34 and log_attributes3 tables and the views that fill
+      log_attributes3, of posthog/clickhouse/logs/
+    packages/query/src/logs.ts, packages/api/src/logs.ts, scripts/expire_signals.py
+      the logs, count, sparkline, count ranges, attributes, values and
+      has-logs runners and views of products/logs/backend/, and the logs
+      retention of nodejs/src/logs/
+    packages/wire-posthog/src/otel/logs.test.ts, packages/api/src/
+    logs.node.test.ts, packages/query/src/logs-dialect.test.ts
+      their tests' cases, from rust/capture-logs/tests/ and src/, and
+      products/logs/backend/test/
+    packages/query/src/fixtures/logs/test_logs.jsonnd.gz
+      products/logs/backend/test/test_logs.jsonnd, byte for byte, gzipped
+
+PostHog's logs rules, retention and PII scrubbing — https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
+  PostHog Inc.; its text is packages/logs/LICENSES/posthog. Ported from commit
+  019dfc51092f0ffbee804bc3f7156de9402ef964, each credited at the point of use
+  (API.md §5.23):
+
+    packages/logs/src/ (filters.ts, sampling.ts, retention.ts, pii.ts,
+    stages.ts, document.ts, limiter-core.ts, limiter.ts)
+      the matcher, the drop, sampling and rate-limit rules, the retention
+      rules and stamp, the PII scrub and the stages of nodejs/src/logs/
+      (sampling/, retention/, log-pii-scrub.ts, log-record-avro.ts,
+      pipeline/log-processing-pipeline.ts), and the token bucket of
+      nodejs/src/common/redis/redis-token-bucket-v3.lua.ts and
+      nodejs/src/common/services/keyed-rate-limiter.service.ts
+    packages/api/src/logs-rules.ts, packages/flags/src/logsrules.ts
+      the rules' and settings' API and checks, from products/logs/backend/
+      (models.py, presentation/views/sampling_api.py, retention_api.py,
+      presentation/filter_group_validation.py), posthog/api/team.py
+      (validate_logs_settings) and posthog/models/team/logs_retention.py
+    scripts/expire_signals.py
+      each record's retention, as nodejs/src/logs/retention/ stamps it
+    packages/logs/src/*.test.ts, packages/api/src/logs-rules.node.test.ts
+      their tests' cases, from nodejs/src/logs/ (sampling/*.test.ts,
+      retention/*.test.ts, log-pii-scrub.test.ts,
+      pipeline/log-processing-pipeline.test.ts, log-record-avro.test.ts,
+      logs-ingestion-consumer.test.ts), products/logs/backend/test/
+      (test_sampling_rules_api.py, test_retention_rules_api.py) and
+      posthog/api/test/test_team.py
+
+PostHog's traces — https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
+  PostHog Inc. Ported from commit 056762243c882d4a998a5e8e4fb8bcab9c294fb0,
+  each credited at the point of use (API.md §5.38):
+
+    packages/wire-posthog/src/otel/ (traces.ts, traces-json.ts,
+    traces-protobuf.ts, traces-model.ts)
+      the OTLP traces intake of rust/capture-logs/src/ (service.rs, its
+      export_traces_http and parse_otel_traces_message, and trace_record.rs,
+      its KafkaTraceRow::new and compute_kafka_trace_row_bytes)
+    packages/schema/src/traces.ts
+      the span row of trace_record.rs and traces_avro_schema.rs
+    packages/wire-posthog/src/otel/traces.test.ts
+      its tests' cases, from trace_record.rs
+    packages/query/src/traces.ts, packages/api/src/traces.ts
+      the trace list, the flat span list, one trace, the count, sparkline,
+      duration histogram, has-spans, attribute, value and service-name
+      queries, and the self time, window shorthand and filter translation
+      of products/tracing/backend/ (logic.py, count_query_runner.py,
+      sparkline_query_runner.py, duration_histogram_query_runner.py,
+      has_spans_query_runner.py, self_time.py, ai_events.py,
+      presentation/views.py and presentation/date_window.py), and its
+      trace_spans table's is_root_span, of posthog/clickhouse/traces/
+      spans.py
+    packages/mcp/src/tools.ts (traces, spans, trace, spans_count,
+    spans_sparkline, spans_duration_histogram, span_attributes, span_values,
+    span_services)
+      the tools of products/tracing/mcp/tools.yaml and its prompts
+    packages/api/src/traces.node.test.ts
+      its tests' cases, from products/tracing/backend/tests/
+      (test_count_query_runner.py, test_keyset_pagination.py,
+      test_root_spans_filter.py, test_flat_span_query.py,
+      test_span_attribute_filter.py, test_exclude_attributes.py,
+      test_trace_pagination.py, test_self_time.py, test_sparkline.py,
+      test_duration_histogram.py, test_attribute_value_search.py,
+      test_date_window.py, test_trace_ai_events.py and test_logic.py)
+
+PostHog's metrics — https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
+  PostHog Inc. Ported from commit 6e7cc9fffbd5e1ec4e3aa947adea9de46aa962c2,
+  each credited at the point of use (API.md §5.24):
+
+    packages/wire-posthog/src/otel/ (metrics.ts, metrics-json.ts,
+    metrics-protobuf.ts, metrics-model.ts, siphash.ts)
+      the OTLP metrics intake of rust/capture-logs/src/ (service.rs, its
+      patch_otel_json and parse_otel_metrics_message, and metric_record.rs,
+      its flatten_metric and compute_series_fingerprint)
+    packages/schema/src/metrics.ts
+      the metrics4 tables and the views that fill them, of
+      posthog/clickhouse/hcl/roles/apm/shared/
+    packages/query/src/metrics.ts, packages/api/src/metrics.ts,
+    scripts/expire_signals.py
+      the metric query, formula, names, attributes, attribute values,
+      samples, overview and has-metrics runners and facade of
+      products/metrics/backend/, and the metrics retention of
+      nodejs/src/ingestion/pipelines/metrics/
+    packages/wire-posthog/src/otel/metrics.test.ts, packages/api/src/
+    metrics.node.test.ts, packages/query/src/metrics.fixture.ts
+      their tests' cases, from rust/capture-logs/tests/metrics_test.rs and
+      src/metric_record.rs, and products/metrics/backend/tests/, its seeder
+      included
+
+PostHog's error tracking — https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
+  PostHog Inc.; its text is packages/error-tracking/LICENSES/posthog. Ported
+  from commit 6e7cc9fffbd5e1ec4e3aa947adea9de46aa962c2, each credited at the
+  point of use (API.md §5.22):
+
+    packages/error-tracking/src/ (serde.ts, exceptions.ts, frames.ts,
+    hash.ts, fingerprint.ts, rules.ts, process.ts, processor.ts, store.ts)
+      cymbal, PostHog's exception processor: an $exception's parsing,
+      sanitizing, frames and their ids, fingerprints, rules, issues and the
+      properties it writes, from rust/cymbal/src/
+    packages/error-tracking/src/ (fetcher.ts, resolver.ts, symbols.ts,
+    release.ts, symboldata.ts, symbolstore.ts)
+      how cymbal finds, fetches, saves and fails a symbol set, and picks an
+      event's release, from rust/cymbal/src/core/symbolication/ and
+      types/frames/releases.rs, rust/cymbal/src/modes/processing/stages/
+      resolution/event_release.rs, rust/common/symbol_data/ and rust/common/
+      dns/; and the upload, release and frame logic of products/
+      error_tracking/backend/logic/
+    packages/api/src/errortracking.ts, errorissues.ts, issuepanels.ts,
+    symbolsets.ts and packages/query/src/issues.ts
+      the issue, rule, symbol set, release and stack frame views of
+      products/error_tracking/backend/presentation/views/, the issue list of
+      hogql_queries/error_tracking_query_runner.py, and the breakdowns,
+      releases and issue correlation of hogql_queries/
+      error_tracking_{breakdowns,releases,issue_correlation}_query_runner.py
+    packages/error-tracking/src/*.test.ts, packages/api/src/
+    errortracking.node.test.ts, errorissues.node.test.ts,
+    issuepanels.node.test.ts and symbolsets.node.test.ts
+      their tests' cases, from rust/cymbal/tests/, the units of rust/cymbal/
+      src/ and rust/common/, and products/error_tracking/backend/tests/ and
+      hogql_queries/test/
+    packages/error-tracking/src/fixtures/*.json and fixtures/sourcemaps/cymbal/
+      rust/cymbal/tests/static/, byte for byte; 1234.js and its map are
+      gzipped, and are a build of monaco-editor (MIT License, Copyright (c)
+      2016 - present Microsoft Corporation)
+    packages/error-tracking/src/ (exceptions.ts keptFrames, resolver.ts
+    keptFailure, symbolstore.ts keptRelease and keptUpload)
+      what is kept of an event's frames and an upload, at commit
+      019dfc51092f0ffbee804bc3f7156de9402ef964: cymbal's context lines
+      (rust/cymbal/src/core/config.rs, core/types/langs/java.rs), its
+      exception value length (modes/processing/types/exception_event.rs),
+      release text and metadata (core/types/frames/releases.rs), refs and
+      failures (core/symbolication/symbol_store/saving.rs), and the content
+      hash of products/error_tracking/backend/logic/symbol_sets.py
+
+PostHog's Hog, its destinations and its batch exports —
+https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
+  PostHog Inc.; its text is packages/hog/LICENSES/posthog, packages/
+  destinations/LICENSES/posthog and packages/batch-exports/LICENSES/posthog.
+  From commit 6e7cc9fffbd5e1ec4e3aa947adea9de46aa962c2, each credited at the
+  point of use (API.md §5.25 and §5.26):
+
+    packages/hog/src/vm/
+      PostHog's Hog VM, common/hogvm/typescript/src/, vendored, with its
+      tests; changed where its files say: its limits read from operations
+      counted, as a Worker's clock does not move while code runs
+    packages/hog/src/compiler/ (lexer.ts, parser.ts, ast.ts, walk.ts)
+      PostHog's HogQL parser for Hog, rust/hogql/parser/src/ (lex.rs,
+      parse.rs, parse/expr.rs, parse/program.rs, parse/template.rs), and
+      posthog/hogql/visitor.py's traversal
+    packages/hog/src/compiler/bytecode.ts
+      the Hog bytecode compiler, posthog/hogql/compiler/bytecode.py
+    packages/hog/src/compiler/*.test.ts, packages/hog/src/fixtures/golden/,
+    packages/hog/src/compiler/fixtures/parser-ast.json
+      their tests' cases: posthog/hogql/test/_test_parser.py,
+      _test_parse_string.py and __snapshots__/parser_ast.ambr,
+      posthog/hogql/compiler/test/test_bytecode.py, and common/hogvm/
+      __tests__/ (its .hog programs and their .hoge bytecode, byte for byte)
+    packages/destinations/src/ (executor.ts, fetch.ts, inputs.ts, logs.ts,
+    globals.ts, filtering.ts, watcher.ts, masking.ts, consumer.ts,
+    dispatch.ts, types.ts)
+      PostHog's CDP: its executor, fetch and its retries, inputs, log
+      redaction, globals, filtering, HogWatcher and its token bucket
+      (common/redis/redis-token-bucket-v3.lua.ts), HogMasker, invocation
+      pipeline and test invocations, from nodejs/src/cdp/
+    packages/destinations/src/ (filters.ts, filter-globals.json,
+    validation.ts, hogfunction.ts) and packages/api/src/hogfunctions.ts
+      filter compilation, validation and the hog function API, from
+      posthog/cdp/filters.py, validation.py, products/cdp/backend/api/
+      hog_function.py, hog_function_template.py, products/cdp/backend/
+      models/hog_functions/hog_function.py, posthog/api/log_entries.py and
+      app_metrics2.py
+    packages/destinations/src/templates/
+      the destination templates, their code and inputs as PostHog ships
+      them, from posthog/cdp/templates/ and nodejs/src/cdp/templates/
+    packages/destinations/src/*.test.ts, templates/*.test.ts, examples.
+    fixture.ts, fixtures/hog-bytecode/, and packages/api/src/
+    hogfunctions.node.test.ts
+      their tests' cases, from nodejs/src/cdp/ and its templates' tests,
+      posthog/cdp/test/ and templates/*/test_*.py, products/cdp/backend/api/
+      test/, and nodejs/tests/fixtures/hog-bytecode/ (the bytecode PostHog's
+      compiler wrote, byte for byte)
+    packages/batch-exports/src/ (save.ts, interval.ts, keys.ts, rows.ts,
+    run.ts, workflow.ts, object.ts, store.ts, integrations.ts) and
+    packages/api/src/batchexports.ts
+      the batch export serializer and API, intervals and schedules,
+      backfills, object keys and manifests, the S3 export's rows, files and
+      retries, run updates and auto-pause, from products/batch_exports/
+      backend/api/, service.py, models/ and temporal/ (batch_exports.py,
+      backfill_batch_export.py, pipeline/, destinations/s3_batch_export.py,
+      destinations/utils.py); and the S3 integrations, from posthog/api/
+      integration.py and posthog/models/integration/aws.py
+    packages/query/src/batchexport.ts
+      the events model's query, from products/batch_exports/backend/
+      temporal/sql/
+    packages/batch-exports/src/*.test.ts and packages/api/src/
+    batchexports.node.test.ts
+      their tests' cases, from products/batch_exports/backend/tests/ (api/,
+      temporal/) and posthog/api/test/test_integration.py
+    packages/batch-exports/src/store.ts (keptText), packages/destinations/
+    src/logs.ts (keptLogMessage), packages/warehouse/src/kept-text.ts and
+    packages/library/src/alerts.ts
+      the cap on a log line, and on an error kept from elsewhere,
+      MAX_LOG_LENGTH of nodejs/src/cdp/utils.ts, at commit
+      019dfc51092f0ffbee804bc3f7156de9402ef964
+
+PostHog's data warehouse imports — https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
+  PostHog Inc.; its text is packages/warehouse/LICENSES/posthog. From commit
+  6e7cc9fffbd5e1ec4e3aa947adea9de46aa962c2, each credited at the point of use
+  (API.md §5.27):
+
+    packages/warehouse/src/ (naming.ts, tables.ts, prefix.ts,
+    source-schema.ts, cursor.ts, schedule.ts, source-config.ts, types.ts,
+    url-pattern.ts)
+      identifier normalisation (PostHog's port of dlt's snake_case), table
+      and folder names, source prefixes, default sync settings, incremental
+      cursors, frequencies and schedules (its seeded jitter, as Python's
+      random generator draws it), source settings and error matching, and
+      warehouse table URL checks, from products/warehouse_sources/backend/
+      (models/, facade/, temporal/data_imports/) and products/
+      data_warehouse/backend/logic/data_load/
+    packages/warehouse/src/ (stripe.ts, curated.ts, curated-stripe.ts,
+    stripe-read.ts, stripe-credentials.ts, source-errors.ts)
+      the Stripe source: its endpoints, settings, curated tables, reading,
+      credential checks and error classification, from products/
+      warehouse_sources/backend/temporal/data_imports/sources/stripe/,
+      models/external_table_definitions.py and external_data_job.py
+    packages/warehouse/src/ (records.ts, store.ts, object.ts, sync.ts,
+    load.ts, workflow.ts)
+      the sources, schemas, jobs and tables PostHog keeps, its schedules'
+      rules and its import workflow's steps, retries and after-run rules,
+      from products/warehouse_sources/backend/models/ and temporal/
+      data_imports/external_data_job.py
+    packages/warehouse/src/*.test.ts and packages/api/src/
+    warehouse.node.test.ts
+      their tests' cases, from products/warehouse_sources/backend/tests/,
+      temporal/data_imports/tests/ and sources/stripe/tests/, products/
+      data_warehouse/backend/logic/data_load/test/, and the Stripe payload
+      fixtures in temporal/data_imports/tests/e2e/conftest.py
+
+PostHog's Stripe webhooks for data warehouse imports — https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
+  PostHog Inc.; its text is packages/warehouse/LICENSES/posthog. From commit
+  938cae8f0d403267592e654158ea34577669c714, each credited at the point of use
+  (API.md §5.27):
+
+    packages/warehouse/src/stripe.ts (STRIPE_OBJECT_TYPES,
+    STRIPE_WEBHOOK_ENDPOINT_EVENTS) and stripe-webhook.ts
+      the object types webhooks route by, the events an endpoint is sent,
+      the template's checks and answers, the endpoint's making, reconciling
+      and deleting and their messages, the setup's blocked reasons, and
+      when a webhook table's run drains, from products/warehouse_sources/
+      backend/temporal/data_imports/sources/stripe/ (constants.py,
+      webhook_template.py, stripe.py, source.py) and sources/common/
+      (base.py, webhook_s3.py)
+    packages/api/src/webhooks.ts and packages/api/src/warehouse.ts
+      create_webhook, webhook_info, update_webhook_inputs and
+      delete_webhook, a new source's webhook, a table switched to webhook
+      and a webhook table turned on again, and a deleted source's endpoint,
+      from products/warehouse_sources/backend/presentation/views/
+      (external_data_source/webhook_setup.py, external_data_source/
+      source_setup.py, external_data_schema.py) and products/
+      data_warehouse/backend/logic/external_data_source/webhooks.py; the
+      route's body limit and answers, from nodejs/src/cdp/cdp-api.ts and
+      consumers/cdp-source-webhooks.consumer.ts
+    packages/warehouse/src/stripe-webhook.test.ts, drain.test.ts and
+    packages/api/src/warehouse-webhooks.node.test.ts
+      their tests' cases, from products/warehouse_sources/backend/
+      temporal/data_imports/sources/stripe/tests/ (test_webhook_template.py,
+      test_stripe_source.py), sources/common/test/test_webhook_s3.py,
+      temporal/data_imports/tests/e2e/ (stripe/test_stripe_source.py,
+      test_end_to_end.py), tests/api/ (test_external_data_source.py,
+      test_external_data_schema.py), products/data_warehouse/backend/
+      (logic/external_data_source/test/test_webhooks.py,
+      tests/test_webhook_subscription_stale_check.py) and nodejs/src/cdp/
+      (consumers/cdp-dwh-source-webhooks.consumer.test.ts,
+      services/warehouse/warehouse-webhooks.service.test.ts)
+
+stripe-python — https://github.com/stripe/stripe-python
+  MIT License, Copyright (c) 2010-2018 Stripe; its text is packages/
+  warehouse/LICENSES/stripe-python. Version 12.2.0, PostHog's pin:
+
+    packages/warehouse/src/stripe-webhook.ts
+      the webhook signature's check (stripe/_webhook.py's
+      WebhookSignature: every v1, the timestamp and its tolerance)
+    packages/warehouse/src/stripe.ts (STRIPE_WEBHOOK_ENDPOINT_EVENTS)
+      the endpoint's events, from stripe/_webhook_endpoint_service.py's
+      enabled_events literal
+    packages/warehouse/src/stripe-webhook.test.ts
+      tests/test_webhook.py's cases, its dummy payload and secret
+
+PostHog's saved insights, dashboards, alerts, annotations, notebooks, recording playlists and endpoints — https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
+  PostHog Inc.; its text is packages/library/LICENSES/posthog and packages/
+  alerts/LICENSES/posthog. From commit
+  6e7cc9fffbd5e1ec4e3aa947adea9de46aa962c2, each credited at the point of use
+  (API.md §5.28):
+
+    packages/library/src/ (insights.ts, dashboards.ts, layouts.ts, object.ts)
+    and packages/api/src/ (savedinsights.ts, dashboards.ts, answers.ts,
+    references.ts)
+      saved insights, dashboards, tiles and texts as PostHog keeps and checks
+      them, their soft deletes, restores, duplication and tile moves, and an
+      action's references, from products/product_analytics/backend/
+      (models/insight.py, presentation/insight.py), products/dashboards/
+      backend/ (models/dashboard_tile.py, api/dashboard.py) and products/
+      actions/backend/api/action.py
+    packages/api/src/overlay.ts
+      dashboard filters laid over a question, from posthog/hogql_queries/
+      apply_dashboard_filters.py and utils/dashboard_filter_conflicts.py
+    packages/library/src/ (alerts.ts, alert-checks.ts)
+      alerts, thresholds and checks as PostHog keeps them, written as its
+      serializer's create and update write them, and checks run, recorded
+      and notified as its Temporal activities run them, from
+      products/alerts/backend/models/alert.py, products/alerts/backend/
+      presentation/views/alert.py and posthog/temporal/alerts/
+      (activities.py, workflows.py, retry_policy.py)
+    packages/api/src/ (alerts.ts, alertschema.ts)
+      the alerts API, its fields, answers and refusals, from products/alerts/
+      backend/presentation/views/alert.py, and relative dates from
+      posthog/utils.py (relative_date_parse)
+    packages/destinations/src/ (internal.ts, hogfunction.ts, validation.ts)
+      internal destinations and internal events, from posthog/cdp/
+      (validation.py, internal_events.py), nodejs/src/cdp/ (utils.ts,
+      consumers/cdp-internal-event.consumer.ts, schema/hogflow.ts) and
+      products/alerts/backend/ (facade/destinations.py, logic/destinations.py)
+    packages/alerts/src/
+      alerts' comparator, lookbacks, delays, state machine, schedules,
+      schedule restrictions and checks, from products/alerts/backend/
+      (evaluation/, insight_alert_state_machine.py, facade/) and posthog/
+      tasks/alerts/ (utils.py, schedule_restriction.py), and its threshold,
+      z-score, MAD, IQR and ensemble detectors with their preprocessing,
+      from posthog/tasks/alerts/detectors/; detector configs checked as
+      PostHog's view checks them, a snooze's end (posthog/utils.py),
+      breakdown labels (posthog/hogql_queries/utils/breakdowns.py), and the
+      trends helpers of posthog/tasks/alerts/ (trends.py, detector.py)
+    packages/library/src/annotations.ts and packages/api/src/annotations.ts
+      annotations as PostHog keeps and checks them, their scopes, soft
+      deletes and soft-deleted parents, from products/annotations/backend/
+      (models/annotation.py, api/annotation.py), and the chart overlay's
+      rules for `?insight=`, from frontend/src/lib/components/
+      AnnotationsOverlay/annotationsOverlayLogic.ts (relevantAnnotations)
+    packages/library/src/markdown.ts
+      notebooks' component tag scanner, the references and inline queries
+      it reads, and the single-span UTF-16 diff, its replay and CRC, from
+      products/notebooks/backend/util.py and markdown_collab.py, and the tag
+      table of frontend/src/scenes/notebooks/Notebook/
+      markdownNotebookRegistry.tsx and frontend/src/scenes/notebooks/types.ts
+    packages/library/src/notebooks.ts and packages/api/src/notebooks.ts
+      notebooks as PostHog keeps them, their versioned saves, conflicts and
+      stale saves, and their list's `contains` and search, from
+      products/notebooks/backend/presentation/views/notebook.py,
+      markdown_collab.py and collab_stream.py
+    packages/library/src/playlists.ts, packages/api/src/playlists.ts and
+    packages/query/src/frustrated.ts
+      recording playlists as PostHog keeps and checks them, their pins,
+      merged list and order, and the "Frustration signals" collection, from
+      posthog/session_recordings/ (models/session_recording_playlist.py,
+      models/session_recording_playlist_item.py,
+      session_recording_playlist_api.py, synthetic_playlists.py)
+    packages/query/src/recordings.ts and packages/api/src/lists.ts
+      the recordings list's property, action, test account and visited
+      page filters, from posthog/session_recordings/queries/
+      (session_recording_list_from_query.py, utils.py, sub_queries/
+      base_query.py, events_subquery.py, person_props_subquery.py,
+      cohort_subquery.py) and posthog/hogql/property.py (visited_page)
+    packages/library/src/*.test.ts, packages/alerts/src/**/*.test.ts,
+    packages/api/src/ (savedinsights, dashboards, answers, references,
+    alerts, alerts-evaluation, alerts-flow, annotations, notebooks,
+    playlists, recordingfilters).node.test.ts and overlay.test.ts, and
+    packages/destinations/src/internal.test.ts and the internal
+    destination cases of validation.test.ts and hogfunctions.node.test.ts
+      their tests' cases, from products/product_analytics/backend/tests/ and
+      models/test/, products/dashboards/backend/ (api/test/, test/), posthog/
+      api/test/dashboards/, posthog/hogql_queries/test/ and utils/test/,
+      products/actions/backend/api/test/test_action.py, products/alerts/
+      backend/ (test/, evaluation/test/), posthog/tasks/alerts/ (test/,
+      detectors/test/), products/annotations/backend/api/test/
+      test_annotation.py, frontend/src/lib/components/AnnotationsOverlay/
+      annotationsOverlayLogic.test.ts, posthog/api/test/notebooks/
+      (test_notebook.py, test_notebook_filtering.py), products/notebooks/
+      backend/test/, products/alerts/backend/tests/api/test_alert.py,
+      posthog/temporal/tests/ (test_alerts_activities.py,
+      test_alerts_workflows.py, test_alerts_retrieval.py), products/alerts/
+      backend/test/test_destinations.py, products/cdp/backend/api/test/
+      test_hog_function.py, posthog/cdp/test/test_validation.py,
+      nodejs/src/cdp/consumers/cdp-internal-events-consumer.test.ts,
+      posthog/session_recordings/test/
+      (test_session_recording_playlist.py, test_synthetic_playlists.py) and
+      posthog/session_recordings/queries/test/listing_recordings/
+    packages/library/src/endpoints.ts and packages/api/src/ (endpoints.ts,
+    endpointschema.ts), from commit 938cae8f0d403267592e654158ea34577669c714
+    (API.md §5.36)
+      endpoints as PostHog keeps them: their names, versions and data
+      freshness, a run's refusals, its insight variables and pagination's
+      ceiling, its log line and duration buckets, and each endpoint's
+      OpenAPI document, from products/endpoints/backend/ (models.py,
+      constants.py, logs.py, metrics.py, openapi.py, logic/crud.py,
+      logic/validation.py, logic/execution.py, logic/strategies.py,
+      logic/pagination.py, presentation/views/api.py), and the five variable
+      types of products/product_analytics/backend/facade/enums.py
+    packages/api/src/endpoints.node.test.ts, at that commit
+      the cases of products/endpoints/backend/tests/ (test_endpoint.py,
+      test_endpoint_versioning.py, test_endpoint_execution.py,
+      test_endpoint_psak_auth.py, test_endpoint_logs.py,
+      test_openapi_spec.py)
+    From commit 019dfc51092f0ffbee804bc3f7156de9402ef964 (API.md §5.29,
+    §5.41), each credited at the point of use:
+    packages/alerts/src/schedule.ts
+      each alert's check offset within its cadence's window and its local
+      periods' starts, as PostHog's commit 39d86ba8e4 made them, from
+      posthog/scheduling/jitter.py and products/alerts_platform/backend/
+      facade/scheduling.py
+    packages/alerts/src/ (sql.ts, metrics.ts, validation.ts, question.ts,
+    evaluate.ts, late.ts, simulate.ts) and packages/sql/src/compile.ts
+      SQL alerts, their rows read by evaluation, column and labels and their
+      LIMIT probed, and metrics alerts, their series read by bucket, from
+      products/alerts/backend/evaluation/ (hogql.py, metrics.py,
+      validation.py) and posthog/hogql_queries/paginators.py
+    packages/alerts/src/ (lifecycle.ts, state.ts)
+      the alerts platform's lifecycle machine and its insight and logs
+      policies, from products/alerts_platform/backend/facade/lifecycle.py,
+      products/alerts/backend/insight_alert_state_machine.py and
+      products/logs/backend/alert_state_machine.py
+    packages/alerts/src/ (logs-alerts.ts, logs-notifications.ts)
+      logs alerts' rules: the grid, a team's slot and quiet hours, due
+      alerts, breaches N of M, errors classified, the logs scene's URL,
+      internal events and webhook destinations, the state timeline and the
+      simulation's replay, from products/alerts_platform/backend/facade/
+      scheduling.py, products/logs/backend/ (alert_utils.py,
+      alert_error_classifier.py, logs_url_params.py, alert_destinations.py,
+      temporal/activities.py, presentation/views/alerts_api.py, models.py),
+      products/alerts_platform/backend/facade/contracts.py and products/
+      alerts/backend/ (logic/destination_configs.py, facade/destinations.py)
+    packages/library/src/ (logs-alerts.ts, logs-alert-checks.ts)
+      logs alerts and their events as PostHog keeps them, written as its
+      serializer writes them, and a project's due alerts checked, notified
+      and recorded as its Temporal workflow and activities do it, from
+      products/logs/backend/ (models.py, presentation/views/alerts_api.py,
+      temporal/workflow.py, temporal/activities.py, temporal/constants.py)
+    packages/api/src/ (logs-alerts.ts, logsalertschema.ts)
+      the logs alerts API, its fields, answers and refusals, and an alert's
+      destinations and their groups, from products/logs/backend/
+      presentation/views/alerts_api.py and products/alerts/backend/logic/
+      (destinations.py, destination_configs.py)
+    packages/query/src/logs.ts
+      a logs alert's check, batched, its rolling windows and their
+      freshness, and a simulation's buckets, from products/logs/backend/
+      alert_check_query.py and presentation/views/alerts_api.py
+    packages/destinations/src/internal.ts
+      logs alerts' internal events, from products/logs/backend/
+      alert_destinations.py
+    packages/alerts/src/ (schedule, schedule-restriction, intervals, sql,
+    metrics, validation, detection, question, lifecycle, logs-alerts).test.ts,
+    packages/sql/src/probe.test.ts, packages/query/src/ (logs-alerts,
+    logs-alerts-dialect).test.ts, and packages/api/src/ (alerts-sql,
+    alerts-metrics, logs-alerts, logs-alerts-simulate,
+    logs-alert-checks).node.test.ts
+      their tests' cases, from posthog/scheduling/test/test_jitter.py,
+      products/alerts_platform/backend/tests/ (test_scheduling.py,
+      test_grid_scheduling.py, test_state_machine.py), posthog/api/test/
+      test_alert_15_minute_interval.py, posthog/tasks/alerts/test/
+      (test_schedule_restriction.py, test_validate_alert_config.py,
+      test_metrics_alerts.py, test_detector_breakdowns.py), products/
+      alerts/backend/evaluation/test/ (test_hogql_extractor.py,
+      test_hogql_detector.py, test_hogql_extractor_clickhouse.py),
+      posthog/hogql_queries/test/test_paginators.py, products/alerts/
+      backend/tests/api/test_alert.py, products/alerts/backend/test/
+      test_insight_alert_state_machine.py and products/logs/backend/test/
+      (test_alert_state_machine.py, test_alert_check_query.py,
+      test_alert_hoisting_sweep.py, test_logs_url_params.py,
+      test_due_alerts_q.py, test_shard_offset.py,
+      test_alert_error_classifier.py, test_alert_destinations.py,
+      test_alerts_api.py, test_logs_alerting_activities.py)
+    packages/library/src/rrule.ts (API.md §5.40)
+      a subscription's next delivery date, never within 15 minutes and
+      never for a daily rule that cannot land on its weekdays, and its
+      summary in PostHog's words, from products/exports/backend/models/
+      subscription.py; the rule itself is python-dateutil's, below
+    packages/library/src/ (subscriptions.ts, subscription-deliveries.ts) and
+    packages/api/src/ (subscriptions.ts, subscriptionschema.ts)
+      subscriptions and their deliveries as PostHog keeps them: their cap,
+      their insights resolved, a delivery recorded, its steps retried as its
+      activities are, its date moved on, from products/exports/backend/
+      (models/subscription.py, temporal/subscriptions/activities.py,
+      workflows.py, insight_snapshot.py, retry_policy.py, types.py) and
+      posthog/temporal/exports/retry_policy.py; the API's fields, filters
+      and routes, from products/subscriptions/ (frontend/generated/
+      api.schemas.ts and api.ts, mcp/tools.yaml, skills/
+      managing-subscriptions/)
+    packages/library/src/ (rrule, subscriptions, subscription-deliveries)
+    .test.ts and packages/api/src/subscriptions.node.test.ts
+      their tests' cases, from posthog/models/test/
+      test_subscription_model.py, posthog/temporal/tests/
+      test_subscriptions_workflows.py, products/exports/backend/temporal/
+      subscriptions/test_insight_snapshot.py, products/product_analytics/
+      backend/tests/api/test_insight.py and products/subscriptions/
+      frontend/components/Subscriptions/utils.test.ts
+
+PostHog's AI observability — https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
+  PostHog Inc. Ported from commit 938cae8f0d403267592e654158ea34577669c714,
+  each credited at the point of use (API.md §5.34):
+
+    packages/ai-costs/src/trace-properties.ts and tool-calls.ts
+      the trace ids made text, from normalizeTraceProperties in
+      nodejs/src/ingestion/pipelines/ai/process-ai-event.ts, and the tools a
+      generation called, from nodejs/src/ingestion/pipelines/ai/tools/
+      (extract-tool-calls.ts, index.ts)
+    packages/query/src/aitree.ts
+      a trace's events, tree, roll-ups, totals, timeline, thread and person,
+      from the trace redesign's products/ai_observability/backend/logic/
+      traces/ (event.py, usage.py, tree.py, timeline.py, thread.py,
+      person.py, trace.py, trace_queries.py), and the trace list's fields,
+      from posthog/hogql_queries/ai/traces_query_runner.py
+    packages/query/src/aitraces.ts and packages/api/src/aitraces.ts
+      the trace list, one trace and one session's traces, from posthog/
+      hogql_queries/ai/ (traces_query_runner.py, trace_query_runner.py,
+      session_query_runner.py); the sessions list, from products/
+      ai_observability/backend/queries/sessions.sql; and the users view,
+      from products/ai_observability/frontend/tabs/
+      aiObservabilityUsersLogic.ts
+    packages/ai-costs/src/trace-properties.test.ts and tool-calls.test.ts,
+    packages/query/src/aitree.test.ts and packages/api/src/
+    aitraces.node.test.ts
+      their tests' cases, from nodejs/src/ingestion/pipelines/ai/
+      process-ai-event.test.ts and tools/extract-tool-calls.test.ts,
+      products/ai_observability/backend/tests/ (logic/traces/,
+      test_trace_views.py, test_facade_api.py), and posthog/hogql_queries/
+      ai/test/ (test_traces_query_runner.py, test_trace_query_runner.py,
+      test_session_query_runner.py, test_sessions_aggregation.py)
+
+PostHog's revenue analytics — https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
+  PostHog Inc.; its text is packages/warehouse/LICENSES/posthog. From commit
+  938cae8f0d403267592e654158ea34577669c714, each credited at the point of use
+  (API.md §5.35):
+
+    packages/warehouse/src/rates.ts
+      the exchange rates: posthog/models/exchange_rate/historical.csv,
+      fetched from PostHog's repository at that commit and checked by its
+      SHA-256, read as posthog/models/exchange_rate/sql.py reads it; and
+      their refresh from Open Exchange Rates, from products/
+      revenue_analytics/dags/exchange_rate.py
+    packages/warehouse/src/rates.fixture.ts
+      six lines of historical.csv, byte for byte
+    packages/schema/src/currency.ts
+      the 152 currency codes, from posthog/schema.py's CurrencyCode, and
+      Stripe's zero-decimal currencies, from products/revenue_analytics/
+      backend/views/sources/helpers.py
+    packages/warehouse/src/revenue-lines.ts
+      an invoice's lines split by month, from products/revenue_analytics/
+      backend/views/sources/stripe/revenue_item.py
+    packages/query/src/revenue.ts
+      the currency conversion, from convertCurrency in posthog/hogql/
+      functions/posthog.py and posthog/hogql/printer/clickhouse.py; and a
+      Stripe source's six views and their names, from products/
+      revenue_analytics/backend/views/ (core.py, schemas/, sources/
+      helpers.py, sources/stripe/)
+    packages/query/src/revenue-events.ts
+      a revenue event's six views, and their names, from products/
+      revenue_analytics/backend/views/sources/events/ and posthog/hogql/
+      database/schema/exchange_rate.py
+    packages/query/src/person-revenue.ts, virtual-revenue.ts and
+    packages/rollup/src/revenue.ts
+      a person's and a group's revenue and MRR now, `$virt_revenue` and
+      `$virt_mrr`, from posthog/hogql/database/schema/
+      persons_revenue_analytics.py and groups_revenue_analytics.py
+    packages/query/src/lists.ts and packages/api/src/revenue.ts
+      an events list's `person.properties.$virt_revenue` read as the
+      person's revenue now, from map_virtual_properties in posthog/hogql/
+      utils.py
+    packages/sql/src/compile.ts
+      `convertCurrency` written in a query, from posthog/hogql/printer/
+      clickhouse.py
+    packages/api/src/revenue.ts, packages/api/src/settings.ts and
+    packages/warehouse/src/records.ts
+      which views a source has, from products/revenue_analytics/backend/
+      views/orchestrator.py; the revenue settings and their defaults, from
+      posthog/schema.py's RevenueAnalyticsEventItem and posthog/api/team.py;
+      and a source's revenue config, from products/data_warehouse/backend/
+      models/revenue_analytics_config.py
+    packages/warehouse/src/revenue.fixture.ts
+      the Stripe test data of products/revenue_analytics/backend/views/test/
+      data/ (stripe_charges.csv, stripe_customers.csv, stripe_invoices.csv,
+      stripe_products.csv, stripe_subscriptions.csv), as rows
+    packages/warehouse/src/revenue-lines.test.ts, rates.test.ts,
+    packages/query/src/revenue.test.ts and packages/api/src/
+    revenue.node.test.ts
+      their tests' cases, from products/revenue_analytics/backend/views/
+      (sources/test/stripe/test_stripe_revenue_item.py,
+      test_stripe_customer.py, test_stripe_customer_metadata_resolution.py,
+      test/test_core.py, test_mrr_views.py, test_orchestrator.py),
+      products/revenue_analytics/dags/tests/test_exchange_rate.py, posthog/
+      models/exchange_rate/test/test_sql.py, posthog/hogql/test/
+      test_query.py (test_currency_conversion*) and posthog/hogql/database/
+      schema/test/test_persons_revenue_analytics.py
+    packages/sql/src/views.test.ts and packages/rollup/src/revenue.test.ts
+      the cases of posthog/hogql/test/test_query.py
+      (test_currency_conversion*), test_mrr_views.py's events cases, and
+      posthog/hogql/database/schema/test/test_groups_revenue_analytics.py's
+      events cases, the last two through packages/api/src/revenue.node.test.ts
+
+  historical.csv's own sources, as sql.py names them: freechange's
+  usd_to_xxx_by_day.csv (https://github.com/xriss/freechange, MIT License,
+  as its package.json says, from the IMF's, FRED's, CodeforIATI's and the
+  OECD's rates); rates from fxtop.com's historical currency converter; and
+  Bitcoin's from Bitcoin-price-visualization
+  (https://github.com/Habrador/Bitcoin-price-visualization, MIT License,
+  Copyright (c) 2023 Erik Nordeus). The CSV is fetched by each deployment,
+  not shipped: what is shipped is the six lines above.
+
+PostHog's data modeling — https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
+  PostHog Inc.; its text is packages/modeling/LICENSES/posthog. From commit
+  938cae8f0d403267592e654158ea34577669c714, each credited at the point of use:
+
+    packages/modeling/src/freshness.ts
+      declared targets, effective cadences, source floors and consumer
+      ceilings with their blame, target bounds and their refusals, clamping
+      and drift, from products/data_modeling/backend/logic/freshness.py
+    packages/modeling/src/tiers.ts
+      cadence tiers, their anchors, labels and keys, and the reconcile plan,
+      from products/data_modeling/backend/logic/cohort_scheduling.py and
+      schedule_reconcile.py
+    packages/modeling/src/node-frequency.ts
+      a graph's targets, anchors and sources' intervals, and a view's bounds,
+      from products/data_modeling/backend/logic/node_frequency.py
+    packages/modeling/src/schedule.ts
+      a tier's spread and pinned schedules, from products/data_modeling/
+      backend/schedule.py
+    packages/modeling/src/sync-cadence.ts
+      a view's sync_frequency choices and bounds, from products/
+      data_warehouse/backend/presentation/views/saved_query/sync_cadence.py
+      and products/warehouse_sources/backend/models/external_data_schema.py
+    packages/modeling/src/behind-schedule.ts
+      when a materialized view is behind schedule, from products/
+      data_modeling/frontend/freshness.ts
+    packages/modeling/src/incremental.ts
+      an incremental view's config, state, watermark rules, window start and
+      write plan, from products/data_modeling/backend/logic/incremental.py
+      and posthog/temporal/data_modeling/activities/ (materialize_view.py's
+      plan and reasons, incremental_write.py's max_of)
+    packages/sql/src/incremental.ts
+      incremental eligibility, its rules and words, the window's filter and
+      the definition's fingerprint, from products/data_modeling/backend/
+      logic/ (incremental_eligibility.py, incremental_filter.py,
+      incremental.py)
+    packages/modeling/src/ (freshness, tiers, node-frequency, schedule,
+    behind-schedule).test.ts
+      their tests' cases, from products/data_modeling/backend/test/
+      (test_freshness.py, test_cohort_scheduling.py, test_schedule.py, and
+      the pure cases of test_node_frequency.py and
+      test_schedule_reconcile.py) and products/data_modeling/frontend/
+      freshness.test.ts
+    packages/modeling/src/incremental.test.ts and packages/sql/src/
+    incremental.test.ts
+      their tests' cases, from products/data_modeling/backend/test/
+      (test_incremental_config.py, test_incremental_eligibility.py,
+      test_incremental_filter.py) and the plan's cases of posthog/temporal/
+      tests/data_modeling/test_materialize_view_incremental.py
+
+PostHog's views and their materialization — https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
+  PostHog Inc.; its text is packages/warehouse/LICENSES/posthog. From commit
+  938cae8f0d403267592e654158ea34577669c714, each credited at the point of use
+  (API.md §5.37):
+
+    packages/warehouse/src/views.ts and models.ts
+      views as PostHog keeps them: a saved query's fields, its revision and
+      conflict token, its upsert, a delete or rename refused while another
+      reads it; the lineage graph, a cycle refused, the run's execution
+      levels and its walks up and down; jobs, their statuses and first
+      endings, preemption and abandonment, skipped jobs and their reasons,
+      suspension after five failures with its markers and resets, a success
+      clearing Modified, a revert and a cancel, from products/data_modeling/
+      backend/ (models/, logic/node_suspension.py, saved_query_dag_sync.py,
+      graph_traversal.py, node_materialization.py, saved_query_freshness.py,
+      graph.py) and posthog/temporal/data_modeling/activities/
+      (preempt_dag_run.py, create_data_modeling_job.py,
+      fail_materialization.py, succeed_materialization.py,
+      prepare_queryable_table.py, utils.py)
+    packages/warehouse/src/model-run.ts
+      a run's order, skip rules, results and retries, from posthog/temporal/
+      data_modeling/workflows/ (execute_dag.py, materialize_view.py); output
+      names that repeat and unsigned integers past a long refused, in its
+      words, from activities/materialize_view.py
+    packages/api/src/views.ts and viewschema.ts
+      the saved query API — its routes, fields, checks and words, its state
+      from the serving run, nodes, lineage, logs and jobs — from products/
+      data_warehouse/backend/presentation/views/ (saved_query/,
+      data_modeling_job.py) and products/data_modeling/backend/presentation/
+      views/node.py; a view's parents, and views inside views resolved to a
+      bound, from products/data_modeling/backend/models/modeling.py
+    packages/warehouse/src/views.test.ts, models.test.ts and model-run.test.ts
+      their tests' cases, from products/data_modeling/backend/test/
+      (test_cycle_detection.py, test_node_suspension.py) and posthog/
+      temporal/tests/data_modeling/ (test_execute_dag_workflow.py,
+      test_preempt_dag_run.py, test_record_skipped_jobs.py,
+      test_materialize_view_activities.py, test_unsigned_transform.py,
+      test_log_routing.py)
+    packages/api/src/views.node.test.ts, views-sql.node.test.ts and
+    models.node.test.ts
+      their tests' cases, from products/data_warehouse/backend/tests/api/
+      (test_saved_query.py, test_saved_query_conflict_token.py,
+      test_saved_query_write_fields.py, test_datamodelingjob.py), products/
+      data_warehouse/backend/test/test_saved_query_dag_sync_integration.py,
+      products/data_warehouse/backend/models/test/ (test_modeling.py,
+      test_saved_query.py), products/data_modeling/backend/test/
+      (test_saved_query_dag_sync.py, test_node.py,
+      test_saved_query_materialized_at.py), products/data_modeling/backend/
+      tests/api/test_node_api.py and posthog/hogql/database/test/
+      (test_view.py, test_database.py)
+    packages/warehouse/src/tiers.ts, and the tiers' part of models.ts
+      cadence tiers as the object keeps, reconciles and fires them, and the
+      freshness graph read off its views, lineage and synced tables, from
+      products/data_modeling/backend/logic/ (schedule_reconcile.py,
+      node_frequency.py) and products/data_modeling/backend/models/
+      datawarehouse_saved_query.py (schedule_materialization)
+    packages/api/src/view-tiers.ts
+      a node's cadence and when it is behind schedule, from products/
+      data_modeling/frontend/freshness.ts
+    packages/warehouse/src/tiers.test.ts and packages/api/src/
+    tiers.node.test.ts
+      their tests' cases, from products/data_modeling/backend/test/
+      (test_node_frequency.py, test_schedule_reconcile.py,
+      test_schedule_materialization.py, test_node.py) and products/
+      data_warehouse/backend/tests/api/test_saved_query.py
+    packages/warehouse/src/model-run.ts and models.ts, their incremental
+    parts
+      an incremental view's run: its rows held to the unique key, a quiet
+      window writing nothing, columns unlike the table's, an update that
+      cannot be applied dropping its watermark and saying why, the reason a
+      rebuild records, and compaction past 200 files, from posthog/temporal/
+      data_modeling/activities/ (incremental_write.py, materialize_view.py)
+    packages/api/src/view-incremental.ts
+      an incremental view's setting, its progress as answered, a save's
+      eligibility check and check_incremental, from products/
+      data_warehouse/backend/presentation/views/saved_query/
+      (incremental_config.py, editing.py, viewset.py)
+    packages/warehouse/src/model-run-incremental.test.ts and packages/api/
+    src/views-incremental.node.test.ts
+      their tests' cases, from posthog/temporal/tests/data_modeling/
+      (test_materialize_view_incremental.py, test_incremental_write.py) and
+      products/data_warehouse/backend/tests/api/
+      test_saved_query_incremental.py
+
+PostHog's skills — https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
+  PostHog Inc.; its text is packages/skills/LICENSES/posthog and packages/
+  library/LICENSES/posthog. From commit
+  019dfc51092f0ffbee804bc3f7156de9402ef964, each credited at the point of use
+  (API.md §5.44):
+
+    packages/skills/src/format.ts, packages/library/src/skills.ts and
+    packages/api/src/skills.ts
+      a skill's fields, names, paths and their problems, its rendered
+      SKILL.md and digest, its versions, edits, files, archive, duplicate and
+      rename, its body's pages and outline, its misses' near names, and its
+      checks' words, from products/skills/backend/ (models/skills.py,
+      api/skill_services.py, api/skill_serializers.py, api/skills.py,
+      marketplace/packaging.py) and products/ai_observability/backend/
+      markdown_outline.py
+    packages/skills/scripts/build.ts
+      the build of a skill directory and its lint — frontmatter, entry
+      point, bundled files, binary files and reference links — from
+      products/posthog_ai/scripts/build_skills/ (frontmatter.py,
+      skill_builder.py, linting.py, reference_links.py)
+    packages/skills/src/examples.ts
+      the tool reference check's words, from products/posthog_ai/scripts/
+      build_skills/tool_references.py
+    packages/skills/skills/
+      text adapted, each skill crediting its source in its metadata:
+      querying-plovent-data and writing-plovent-sql from products/posthog_ai/
+      skills/querying-posthog-data/ (SKILL.md, references/guidelines.md);
+      modeling-plovent-views from products/data_modeling/skills/ (modeling-
+      warehouse-foundations, modeling-revenue-metrics, modeling-conversion-
+      metrics, modeling-activation-metrics, modeling-product-usage-metrics,
+      modeling-dimension-tables); publishing-plovent-endpoints from
+      products/endpoints/skills/ (creating-an-endpoint, managing-endpoint-
+      versions, consuming-endpoints-from-client-code)
+    packages/api/src/skills.node.test.ts, packages/skills/src/
+    (format.test.ts, catalog.test.ts, examples.test.ts)
+      their tests' cases, from products/skills/backend/api/test/
+      (test_skills.py, test_marketplace_endpoints.py,
+      test_marketplace_packaging.py) and products/posthog_ai/scripts/test/
+      test_build_skills.py
+
+PostHog's prompts — https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
+  PostHog Inc.; its text is packages/library/LICENSES/posthog. From commit
+  019dfc51092f0ffbee804bc3f7156de9402ef964, each credited at the point of use
+  (API.md §5.42):
+
+    packages/library/src/prompts.ts and packages/api/src/prompts.ts
+      a prompt's fields, names, labels and versions, its edits, configs,
+      archive and duplicate, its references — their grammar, checks, splicing
+      and limits — its fetch by name, version and label, its list, its pages
+      and its misses, and their words, from products/ai_observability/
+      backend/ (models/llm_prompt.py, prompt_references.py,
+      markdown_outline.py) and posthog/ (llm_prompt.py, api/llm_prompt.py,
+      api/llm_prompt_serializers.py, api/services/llm_prompt.py,
+      storage/llm_prompt_cache.py, storage/llm_prompt_cache_payloads.py)
+    packages/api/src/prompts.node.test.ts and packages/library/src/
+    prompts.test.ts
+      their tests' cases, from posthog/api/test/test_llm_prompt.py,
+      posthog/models/test/test_llm_prompt.py, posthog/storage/test/
+      test_llm_prompt_cache.py and products/ai_observability/backend/test/
+      test_prompt_references.py
+
+PostHog's SDKs' prompt clients
+  Not vendored: conformance/adapters/python/prompts.py and node/prompts.js
+  drive the published packages, and conformance/prompts/ keeps what each
+  sent plovent and was answered, recorded by conformance/record-prompts.ts.
+  posthog 7.62.0 (PyPI, https://github.com/PostHog/posthog-python), MIT
+  License, Copyright (c) 2023 PostHog (part of Hiberly Inc) and Copyright (c)
+  2013 Segment Inc. @posthog/ai 8.13.3 (npm, https://github.com/PostHog/
+  posthog-js), whose package names the MIT License and ships the Apache
+  License 2.0's text, Copyright 2020 Posthog / Hiberly, Inc. and Copyright
+  2015 Mixpanel, Inc.
+
+PostHog's AI evaluations — https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
+  PostHog Inc.; its text is packages/evaluations/LICENSES/posthog. From commit
+  019dfc51092f0ffbee804bc3f7156de9402ef964, each credited at the point of use
+  (API.md §5.43):
+
+    packages/evaluations/src/configs.ts, evaluation.ts and templates.ts
+      an evaluation's configs, targets and save rules, from
+      products/ai_observability/backend/models/ (evaluation_configs.py,
+      evaluations.py), and the eight templates of products/ai_observability/
+      frontend/evaluations/templates.ts
+    packages/evaluations/src/dispatch.ts
+      matching and sampling generations, from nodejs/src/ai-observability/
+      evaluation-scheduler/evaluation-scheduler.ts and the settle configs of
+      services/temporal.service.ts
+    packages/evaluations/src/consumer.ts, event.ts, errors.ts and results.ts
+      a run, its errors and the $ai_evaluation it emits, from
+      posthog/temporal/ai_observability/ (run_evaluation.py,
+      evaluation_workflow_activities.py, evaluation_errors.py,
+      evaluation_types.py)
+    packages/evaluations/src/judge.ts and resolution.ts
+      the LLM judge, from evaluation_llm_judge.py and model_resolution.py,
+      and Clef asked as products/ai_observability/backend/llm/system_one.py
+      asks System One
+    packages/evaluations/src/models/
+      the provider adapters, their errors and the client, from
+      products/ai_observability/backend/llm/ (client.py, errors.py,
+      system_one.py, providers/)
+    packages/evaluations/src/messages.ts, eventio.ts, textsampling.ts,
+    textrepr.ts and textrepr/
+      what a judge reads, from posthog/temporal/ai_observability/
+      (message_utils.py, evaluation_event_io.py) and products/
+      ai_observability/backend/text_repr/formatters/
+    packages/evaluations/src/hog.ts and hogsamples.ts
+      Hog evaluations, from evaluation_hog.py, the trace and session Hog
+      globals, api/evaluations.py's test_hog and tools/run_hog_eval.py's
+      samples
+    packages/evaluations/src/sentiment.ts
+      sentiment's extraction and labels, from posthog/temporal/
+      ai_observability/sentiment/ and evaluation_sentiment.py, and its read
+      onto traces, from posthog/hogql_queries/ai/ (sentiment_evaluations.py,
+      sentiment_labeling.py)
+    packages/evaluations/src/aggregate.ts, units.ts, unitinputs.ts,
+    unitreads.ts, trace.ts, session.ts, payload.ts, unitevent.ts and
+    unitruns.ts, packages/query/src/aievalunits.ts and packages/api/src/
+    evaluationunits.ts
+      trace and session targets, from run_aggregate_evaluation.py,
+      run_trace_evaluation.py, run_session_evaluation.py and
+      evaluation_payload.py
+    packages/evaluations/src/backfill.ts, packages/query/src/
+    evaluationbackfill.ts and packages/api/src/evaluationbackfills.ts
+      backfills, from evaluation_backfill.py and products/ai_observability/
+      backend/ (backfill_candidates.py, models/evaluation_backfill.py,
+      api/evaluation_backfills.py)
+    packages/evaluations/src/scorers.ts and packages/api/src/
+    scoredefinitions.ts
+      scorers, from products/ai_observability/backend/ (models/
+      score_definitions.py, score_definition_configs.py,
+      score_validation.py, api/score_definitions.py)
+    packages/query/src/aievaluations.ts and packages/api/src/aievaluations.ts
+      results, from products/ai_observability/frontend/evaluations/
+      (constants.ts, evaluationMetricsLogic.ts, utils.ts)
+    packages/api/src/evaluations.ts and providerkeys.ts
+      the API, from products/ai_observability/backend/api/ (evaluations.py,
+      evaluation_runs.py, evaluation_directories.py, evaluation_config.py,
+      models.py, provider_keys.py)
+    packages/evaluations/src/fixtures/hogEvalExamples.json
+      products/ai_observability/frontend/evaluations/hogEvalExamples.json,
+      byte for byte
+    packages/evaluations/src/fixtures/judge-oracle.json
+      values computed by PostHog's own judge result models and prompt
+      builders, copied unchanged into a script that is not kept
+    the test files beside each of these
+      their tests' cases, from PostHog's tests of the same modules
+    packages/evaluations/src/errors.ts (keyErrorMessage)
+      a provider key's error, kept cut as its state's reason is, from
+      update_key_state_activity in posthog/temporal/ai_observability/
+      evaluation_workflow_activities.py
+
+PostHog's ingestion warnings — https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
+  PostHog Inc.; its text is packages/logs/LICENSES/posthog. Ported from commit
+  019dfc51092f0ffbee804bc3f7156de9402ef964, each credited at the point of use
+  (API.md §4.7):
+
+    packages/schema/src/ingestion-warnings.ts
+      a warning's shape, its type's category and severity written after its
+      fields, and person_properties_size_violation's message, from
+      nodejs/src/ingestion/common/ingestion-warnings.ts,
+      ingestion-warning-types.ts and persons/batch-writing-person-store.ts;
+      the limiter, from nodejs/src/common/utils/token-bucket.ts
+    packages/person/src/core.ts
+      person_properties_size_violation's fields, from
+      batch-writing-person-store.ts and person-create-service.ts
+    packages/flags/src/warnings.ts, packages/api/src/api.ts
+      the list: 30 days, 50 examples a type, its days and q, from
+      posthog/api/ingestion_warnings.py
+    packages/api/src/scopes.ts
+      the ingestion_warning scope, from posthog/scopes.py and
+      posthog/api/ingestion_warnings_v2.py
+    packages/flags/src/warnings.test.ts,
+    packages/api/src/ingestion-warnings.node.test.ts
+      its tests' cases, from posthog/api/test/test_ingestion_warnings.py
+
+The Model Context Protocol conformance suite —
+https://github.com/modelcontextprotocol/conformance
+  MIT License, Copyright (c) 2024-2025 Model Context Protocol a Series of LF
+  Projects, LLC., its contributions moving to the Apache License 2.0; the
+  package @modelcontextprotocol/conformance by Anthropic, PBC; its text is
+  packages/mcp/LICENSES/mcp-conformance. packages/mcp/src/skills.test.ts
+  ports the server checks of version 0.2.0-alpha.12's SEP-2640 scenarios,
+  sep-2640-skills-enumeration and sep-2640-skills-manifest, each named by
+  its id, their URI and naming rules and their probe of an unserved URI.
+
+Temporal — https://github.com/temporalio/temporal
+  MIT License, Copyright (c) 2025 Temporal Technologies Inc. and Copyright
+  (c) 2020 Uber Technologies, Inc.; its text is packages/modeling/LICENSES/
+  temporal. packages/modeling/src/calendar.ts is a port of its scheduler's
+  next fire time (service/worker/scheduler/calendar.go and spec.go, from
+  commit 92aff3961b3842a3573cac1a96c9d627b6e2cd0d), with the calendar
+  defaults of its Python SDK (temporalio/sdk-python 1.33.0,
+  temporalio/client/_schedule.py, MIT License); the fire times in
+  packages/modeling/src/calendar.test.ts are what that code computes.
+
+golang/snappy — https://github.com/golang/snappy
+  BSD 3-Clause License, Copyright (c) 2011 The Snappy-Go Authors; its text is
+  packages/iceberg/LICENSES/snappy-go. packages/iceberg/src/snappy.ts is a
+  port of its encoder (encode.go and encode_other.go at 9ae09f5), writing the
+  raw Snappy blocks Parquet's SNAPPY codec reads.
+
+LZ4 — https://github.com/lz4/lz4
+  BSD 2-Clause License, Copyright (c) 2011-2020 Yann Collet; its text is
+  packages/iceberg/LICENSES/lz4. packages/iceberg/src/lz4.ts is a port of
+  version 1.10.0's block compressor (`LZ4_compress_generic` in lib/lz4.c),
+  writing the blocks Parquet's LZ4_RAW codec reads.
+
+python-dateutil — https://github.com/dateutil/dateutil
+  Apache License 2.0 for contributions since 2017-12-01, BSD 3-Clause
+  License for those before, Copyright (c) 2003-2011 Gustavo Niemeyer, 2012-
+  2014 Tomi Pieviläinen, 2014-2016 Yaron de Leeuw, 2015- Paul Ganssle and
+  dateutil's contributors; its text is packages/library/LICENSES/dateutil.
+  packages/library/src/rrule.ts ports version 2.9.0.post0's recurrence
+  rules (`rrule._iter` and `_iterinfo` in dateutil/rrule.py) for the
+  frequencies, interval, count, end, weekdays and monthly position PostHog's
+  subscriptions use (API.md §5.40); scripts/dateutil_rrule.py runs dateutil
+  itself, to hold the port to it.
+
+js-source-scopes — https://github.com/getsentry/js-source-scopes
+  Apache License 2.0, Copyright (c) Sentry; its text is packages/
+  error-tracking/LICENSES/js-source-scopes. packages/error-tracking/src/
+  scopes.ts is a port of version 0.7.1 (swc.rs, scope_name.rs,
+  scope_index.rs, source.rs, name_resolver.rs), changed to read acorn's
+  syntax tree where it read SWC's, as the file states;
+  packages/error-tracking/src/sourcemaps.test.ts ports its tests/extract.rs,
+  tests/integration.rs and units, with its fixtures in fixtures/sourcemaps/
+  js-source-scopes/, byte for byte.
+
+symbolic — https://github.com/getsentry/symbolic
+  MIT License, Copyright (c) 2017 Sentry and individual contributors; its
+  text is packages/error-tracking/LICENSES/symbolic. packages/error-tracking/
+  src/smcache.ts is a port of symbolic-sourcemapcache 12.17.2 (writer.rs and
+  lookup.rs); packages/error-tracking/src/sourcemaps.test.ts ports its
+  tests/integration.rs, with its fixtures in fixtures/sourcemaps/symbolic/,
+  byte for byte (preact.module.js is a build of preact, MIT License,
+  Copyright (c) 2015-present Jason Miller).
+
+rust-sourcemap — https://github.com/getsentry/rust-sourcemap
+  BSD 3-Clause License, Copyright (c) 2016 by Armin Ronacher; its text is
+  packages/error-tracking/LICENSES/rust-sourcemap. packages/error-tracking/
+  src/sourcemap.ts is a port of version 9.3.2's decoding (decoder.rs, vlq.rs,
+  and the token lookup and index map flattening of types.rs).
+
+PostgreSQL — https://www.postgresql.org/
+  PostgreSQL Licence, Portions Copyright (c) 1996-2026, PostgreSQL Global
+  Development Group, Portions Copyright (c) 1994, The Regents of the
+  University of California; its text is packages/library/LICENSES/postgresql
+  and packages/api/LICENSES/postgresql. packages/library/src/english.ts is a
+  port of PostgreSQL 15's English full-text search, from REL_15_STABLE at
+  commit 3693e2bc00396d55581d9c40c7bd6d768f61d9d3: the default text search
+  parser (src/backend/tsearch/wparser_def.c), the english configuration's
+  token mappings (src/backend/snowball/snowball.sql.in), the simple and
+  snowball dictionaries (src/backend/tsearch/dict_simple.c, src/backend/
+  snowball/dict_snowball.c), and to_tsvector, plainto_tsquery and @@
+  (src/backend/tsearch/ts_parse.c and to_tsany.c, src/backend/utils/adt/
+  tsvector_op.c); packages/library/src/english.test.ts holds examples from
+  its documentation (doc/src/sgml/textsearch.sgml). packages/api/src/
+  search.ts ports pg_trgm's similarity functions (contrib/pg_trgm/
+  trgm_op.c: generate_trgm_only, cnt_sml, calc_word_similarity and
+  iterate_word_similarity).
+
+Snowball — https://snowballstem.org/
+  BSD 3-Clause License, Copyright (c) 2001, Dr Martin Porter, Copyright (c)
+  2004,2005, Richard Boulton, Copyright (c) 2013, Yoshiki Shibukawa,
+  Copyright (c) 2006,2007,2009,2010,2011,2014-2019, Olly Betts; its text is
+  packages/library/LICENSES/snowball. packages/library/src/english.ts ports
+  version 2.2.0's English (Porter2) stemmer (algorithms/english.sbl), as
+  PostgreSQL 15 to 17 ship it, and holds Snowball's English stop word list
+  as PostgreSQL ships it (src/backend/snowball/stopwords/english.stop).
+  packages/library/src/english.test.ts holds a sample of the snowball-data
+  repository's English vocabulary and stems (english/voc.txt and output.txt
+  at commit 4412ee8084eb986d03e9bbd5fc56557ca0d54403; BSD 3-Clause License,
+  Copyright (c) 2001, Dr Martin Porter, Copyright (c) 2004,2005, Richard
+  Boulton; its text is packages/library/LICENSES/snowball-data).
+
+Django REST framework — https://www.django-rest-framework.org/
+  BSD 3-Clause License, Copyright (c) 2011-present, Encode OSS Ltd.; its text
+  is packages/api/LICENSES/django-rest-framework. packages/api/src/drf.ts
+  ports version 3.17.2's `search_smart_split` (rest_framework/filters.py),
+  how an annotations search splits its terms, and holds its fields'
+  messages.
+
+Django — https://www.djangoproject.com/
+  BSD 3-Clause License, Copyright (c) Django Software Foundation and
+  individual contributors; its text is packages/api/LICENSES/django.
+  packages/api/src/drf.ts ports version 5.2.17's `smart_split` and
+  `unescape_string_literal` (django/utils/text.py).
+
+CPython — https://www.python.org/
+  PSF License Agreement, Copyright (c) 2001 Python Software Foundation; All
+  Rights Reserved; its text is packages/library/LICENSES/cpython.
+  packages/library/src/markdown.ts's unescaping of a tag's quoted props
+  follows CPython 3.14's `html.unescape` (Lib/html/__init__.py) and holds
+  its HTML 4.01 entity table (Lib/html/entities.py).
+
+posthog-ios — https://github.com/PostHog/posthog-ios
+  MIT License, Copyright (c) 2023 PostHog
+  conformance/session-replay/posthog-ios-9269f84.session-replay-request.json is
+  its golden /s/ request, PostHogTests/Resources/session-replay-request.json at
+  commit 9269f84085fe32c3192c3c460e1bc72355d0a95f, byte for byte; its licence
+  is beside it.
+
+posthog-android — https://github.com/PostHog/posthog-android
+  MIT License, Copyright (c) 2023 PostHog
+  conformance/session-replay/posthog-android-9812772.session-replay-request.json
+  is its golden /s/ request, posthog-android/src/test/resources/json/snapshots/
+  session-replay-request.json at commit 9812772bd9bfd782b5e0040dfed9674f25da3b02,
+  byte for byte; its licence is beside it.
+
+PostHog — https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) PostHog Inc.
+  The reference for the wire protocol and for person semantics: request
+  decoding, clock-skew correction, personless events, person id derivation,
+  merge rules and the person table. Ported from commit
+  5a40956369fb2eac8ff4c1569416c9c94715322f, each credited at the point of use:
+
+    packages/ingest/src/identity.ts
+      uuidFromDistinctId (its namespace and name format) and the illegal
+      distinct id lists, from nodejs/src/ingestion/common/persons/
+      person-uuid.ts and nodejs/src/common/persons/person-utils.ts
+    packages/ingest/src/person-ops.ts
+      $set / $set_once / $unset semantics, which changes are worth a write,
+      how last_seen_at advances, and the snapshot stamped on each event, from
+      nodejs/src/ingestion/common/persons/person-update.ts and
+      batch-writing-person-store.ts, nodejs/src/common/persons/
+      person-property-utils.ts, and create-event.ts
+    packages/wire-posthog/src/prepare.ts
+      the server's preparation of event properties, and the device, page and
+      campaign properties it copies onto the person, from nodejs/src/common/
+      utils/event.ts, db/utils.ts and person-property-utils.ts
+    packages/wire-posthog/src/v1.ts
+      the Capture V1 protocol — its headers, limits and decompression, batch
+      and event validation, options, known-bad distinct ids, what reaches
+      ingestion, the per-event response, and the AI endpoint — from
+      rust/capture/src/v1/ (context.rs, util.rs, error.rs, and
+      analytics/types.rs, process.rs, response.rs, constants.rs), and the AI
+      event names from rust/capture/src/v0_request.rs
+    packages/wire-posthog/src/otel/ (ingestion.ts, protobuf.ts and json.ts,
+    providers.ts, identity.ts, error-status.ts, attributes.ts, fan-out.ts,
+    endpoint.ts)
+      the OTLP trace endpoint for LLM analytics — body decoding and
+      patch_otel_json, which spans are AI spans and which event each becomes,
+      whose span it is, error status, the fan-out of spans into events, and
+      the handler's caps and answers — from rust/capture/src/otel/
+      (ingestion.rs, providers.rs, identity.rs, error_status.rs, fan_out.rs,
+      filtering.rs, mod.rs) and rust/capture/src/token.rs
+    packages/wire-posthog/src/otel/attribute-mapping.ts, convert.ts and
+    middleware/
+      OTel GenAI attributes as $ai_* properties, and the pydantic-ai,
+      Traceloop and Vercel AI conventions, from nodejs/src/ingestion/pipelines/
+      ai/otel/ (attribute-mapping.ts, index.ts, middleware/*.ts) and
+      convert-raw-event.ts, with COSTED_AI_EVENT_TYPES (nodejs/src/ingestion/
+      common/ai-event-types.ts), finiteNumberOrUndefined (pipelines/ai/costs/
+      cost-utils.ts) and mustAddReasoningCost (pipelines/ai/costs/
+      output-costs.ts)
+    packages/ai-costs/src/
+      what an LLM call cost: the cost lane of nodejs/src/ingestion/pipelines/
+      ai/costs/ (index.ts's processCost, cost-model-matching.ts,
+      provider-matching.ts, input-costs.ts, output-costs.ts,
+      modality-tokens.ts, request-costs.ts, web-search-costs.ts,
+      cost-utils.ts, providers/), with COSTED_AI_EVENT_TYPES from
+      nodejs/src/ingestion/common/ai-event-types.ts. Its metrics counters and
+      logging are not ported, and neither is process-ai-event.ts's error
+      normalization; its trace properties and tool calls are under PostHog's
+      AI observability, above. `js-big-decimal` is replaced by
+      packages/ai-costs/src/decimal.ts, plovent's own.
+    packages/wire-posthog/src/ai.ts, and withoutPersonUpdates in normalize.ts
+      which events are AI events, and that they only read their person, from
+      AI_EVENT_NAMES in rust/capture/src/v0_request.rs and nodejs/src/
+      ingestion/pipelines/ai/pipeline.ts, with strip-person-update-properties-
+      step.ts and fetch-person-chunk-step.ts (common/steps/event-processing/)
+    packages/wire-posthog/src/normalize.ts ($geoip_disable)
+      that an event can ask not to be located, from the GeoIP transformation,
+      nodejs/src/cdp/templates/_transformations/geoip/geoip.template.ts
+    packages/wire-posthog/src/elements.ts
+      the autocapture element chain, from nodejs/src/common/utils/
+      elements-chain.ts and create-event.ts
+    packages/wire-posthog/src/normalize.ts (extractDistinctId)
+      where an event's distinct id is found, and how it is cut, from
+      rust/common/types/src/event.rs
+    packages/wire-posthog/src/normalize.ts
+      which person writes an event carries and keeps, the
+      $feature_flag_called personless default, the per-project opt-out from
+      person processing, and when an event moves last_seen_at, from
+      nodejs/src/common/utils/event.ts, person-update.ts,
+      flag-called-personless.ts, person-property-service.ts, and
+      steps/event-preprocessing/apply-person-processing-restrictions.ts
+    packages/edge/src/router.ts (handleCapture, afterIngest)
+      what an event that did not land, or never can, is answered: v1's
+      per-event results from merge_sink_results in rust/capture/src/v1/
+      analytics/process.rs, and the first protocol's 413 for EventTooBig from
+      rust/capture/src/api.rs
+    packages/ingest/src/pipeline.ts
+      personless lookups, force_upgrade and person_created_at, from
+      nodejs/src/ingestion/common/steps/event-processing/
+      process-personless-step.ts and create-event.ts
+    packages/group/src/core.ts, packages/schema/src/group.ts and the
+    $groupidentify handling in packages/ingest/src/pipeline.ts
+      what a $groupidentify writes: its group's properties merged key by key
+      with a deep comparison, the event dropped when $group_set is not an
+      object, no group for a personless event, and the table of
+      posthog/models/group/sql.py — from nodejs/src/ingestion/common/groups/
+      group-update.ts and steps/event-processing/process-groups-step.ts
+    packages/person/src/layer.ts and core.ts
+      when and how persons merge, from nodejs/src/ingestion/common/persons/
+      person-merge-service.ts and person-merge-postgres.ts; a person's
+      last_seen_at at creation and across a merge, from nodejs/src/common/
+      persons/repositories/postgres-person-repository.ts and personhog's
+      FoldPersonDocumentResponse
+    packages/schema/src/person.ts and iceberg.ts, packages/person/src/core.ts
+      the persons table: the columns of posthog/models/person/sql.py, the
+      message of generateKafkaPersonUpdateMessage (nodejs/src/common/utils/
+      db/utils.ts), and the tombstone of tombstonePersons
+      (postgres-person-repository.ts)
+    packages/edge/test/router.test.ts ("v1's AI endpoint")
+      the AI endpoint's tests, from rust/capture/src/v1/analytics/process.rs
+    packages/wire-posthog/src/otel/*.test.ts and middleware/*.test.ts, and
+    packages/edge/test/otlp.test.ts
+      the tests of those files, ported case by case: the #[cfg(test)] modules
+      of rust/capture/src/otel/*.rs, rust/capture/tests/
+      integration_otel_endpoint.rs, and nodejs/src/ingestion/pipelines/ai/
+      otel/**/*.test.ts and convert-raw-event.test.ts
+    packages/wire-posthog/src/otel/fixtures.ts and packages/edge/test/
+    otlp-fixtures.ts
+      OTLP exports recorded from @posthog/ai 8.13.0 and posthog-python 7.58.0
+      (both MIT, (c) PostHog Inc.) and OpenTelemetry's JavaScript exporters
+      (Apache-2.0), around the Vercel AI SDK (Apache-2.0)
+    packages/wire-posthog/src/ai.test.ts, and the AI-event and $geoip_disable
+    cases in packages/ingest/src/pipeline.test.ts
+      strip-person-update-properties-step.test.ts, the AI pipeline's
+      pipeline.test.ts, geoip.template.test.ts and the legacy GeoIP plugin's
+      index.test.ts
+    packages/wire-posthog/src/v1.test.ts and elements.test.ts
+      the tests of those files, ported case by case: rust/capture/src/v1/
+      context.rs, util.rs and analytics/*.rs, rust/capture/src/v0_request.rs
+      and events/analytics.rs; elements-chain.test.ts and create-event.test.ts
+    packages/ai-costs/src/*.test.ts
+      the tests of those files, ported case by case: costs/*.test.ts,
+      costs/providers/manual-providers.test.ts, and the cost cases of
+      process-ai-event.test.ts
+    packages/group/src/core.test.ts and the $groupidentify cases in
+    packages/ingest/src/pipeline.test.ts
+      ported from batch-writing-group-store.test.ts and
+      process-groups-step.test.ts
+    packages/person/src/posthog-person-state.test.ts, packages/wire-posthog/
+    src/prepare.test.ts, and the PostHog cases in packages/ingest/src/*.test.ts
+      scenarios ported from nodejs/tests/ingestion/person-state-batch.serial.
+      test.ts, person-updates-e2e.test.ts, process-persons-step.integration.
+      test.ts, process-personless-step.test.ts, flag-called-personless.test.ts,
+      apply-person-processing-restrictions.test.ts, create-event.test.ts,
+      person-uuid.test.ts, person-update.test.ts, batch-writing-person-store.
+      test.ts, nodejs/tests/utils/db/utils.test.ts and nodejs/src/common/utils/
+      event.test.ts
+
+  Feature flags are ported from commit
+  c298eda5f534c939d86796f13c7a15a8ce0b6a7a (2026-09-28), each credited at the
+  point of use:
+
+    packages/flags/src/
+      the flag hash, property matching with its semver, date and regex
+      handling, Rules v2 rule evaluation, request parsing, person property
+      merging and runtime detection, from rust/feature-flags/src/flags/
+      (evaluate_v2.rs, config_v2/, flag_matching.rs, flag_matching_utils.rs,
+      v1_bucketing.rs, flag_request.rs) and rust/feature-flags/src/
+      properties/ (property_matching.rs, relative_date.rs); the checks of a
+      written config and the server-owned rule ids and seeds, from
+      products/feature_flags/backend/facade/config_validation.py and
+      config_writes.py
+    packages/flags/src/properties.test.ts
+      the tests of rust/feature-flags/src/properties/property_matching.rs,
+      ported case by case

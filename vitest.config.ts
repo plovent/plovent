@@ -1,0 +1,47 @@
+import { defineConfig } from "vitest/config";
+
+// Projects because they need different runtimes: the core packages are pure
+// and run in node, anything touching a Durable Object has to run in real
+// workerd via the Cloudflare pool, and the browser client runs its own tests,
+// some of them in jsdom.
+export default defineConfig({
+	test: {
+		projects: [
+			{
+				resolve: {
+					alias: {
+						"cloudflare:workers": new URL("./vitest.workers-shim.ts", import.meta.url).pathname,
+					},
+				},
+				test: {
+					name: "core",
+					// These shell out to DuckDB, and a run of every test file at once
+					// took one past the default 5 s (6.3 s): slow, not wrong.
+					testTimeout: 60_000,
+					include: [
+						"packages/{schema,wire-posthog,ingest,adapters,query,ai-costs,rollup,iceberg,sql,mcp,flags,replay,error-tracking,hog,destinations,batch-exports,warehouse,library,alerts,modeling,openfeature,evaluations,skills,logs,vite,astro,worker}/src/**/*.test.ts",
+						// The API's own tests run in workerd; these need DuckDB, which runs in Node.
+						"packages/api/src/**/*.node.test.ts",
+						"conformance/**/*.test.ts",
+						"scripts/**/*.test.ts",
+						// The cost model's bill, against Cloudflare's own figures.
+						"bench/src/**/*.test.ts",
+						// The site's pure logic; its components are checked in a browser.
+						"apps/site/src/**/*.test.ts",
+						// The daily job's object, against a stand-in container.
+						"apps/edge-self/src/**/*.test.ts",
+					],
+				},
+			},
+			"packages/person/vitest.config.ts",
+			"packages/api/vitest.config.ts",
+			"packages/adapters/vitest.config.ts",
+			"packages/group/vitest.config.ts",
+			"packages/rollup/vitest.config.ts",
+			"packages/edge/vitest.config.ts",
+			"packages/browser/vitest.config.ts",
+			"packages/worker/vitest.config.ts",
+			"apps/auth/vitest.config.ts",
+		],
+	},
+});

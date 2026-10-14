@@ -1,0 +1,292 @@
+/**
+ * Guardrails on widenings, as the API answers them (API.md §5.45;
+ * `@plovent/flags`' `guardrails.ts`): a flag's or an experiment's own
+ * guardrails and its watch read and set, and the gate an agent's widening
+ * passes — no rung while the last one's guardrails are unchecked, and none
+ * after a guardrail put the change back, until a person decides.
+ */
+
+import {
+	type ActivityScope,
+	type FlagStore,
+	type GuardrailConfig,
+	type GuardrailWatch,
+	guardrailsWatch,
+	metricNameOf,
+	resolvedMetrics,
+} from "@plovent/flags";
+import * as v from "valibot";
+import { mayTouch, type Refused } from "./agentpolicy.ts";
+import type { WritesAsked } from "./agentwrites.ts";
+import { isLimited } from "./auth.ts";
+import { ApiError, invalid, json, notFound } from "./errors.ts";
+import { problemOf } from "./issues.ts";
+import { GuardrailsRequest } from "./schema.ts";
+
+/** The store's guardrails, where it keeps them. */
+function guardrailsOf(store: FlagStore) {
+	const call = store.guardrails;
+	if (!call) {
+		throw new ApiError(404, {
+			type: "invalid_request",
+			code: "not_configured",
+			detail: "this deployment keeps no guardrails",
+		});
+	}
+	return call.bind(store);
+}
+
+const iso = (at: number | null | undefined) =>
+	at === null || at === undefined ? null : new Date(at).toISOString();
+
+/** A watch as the API answers it: its times as ISO 8601. */
+export function watchJson(watch: GuardrailWatch | null) {
+	if (!watch) return null;
+	return {
+		...watch,
+		started_at: iso(watch.started_at),
+		last_increase_at: iso(watch.last_increase_at),
+		next_check_at: iso(watch.next_check_at),
+		updated_at: iso(watch.updated_at),
+		last_check: watch.last_check ? { ...watch.last_check, at: iso(watch.last_check.at) } : null,
+		rollback: watch.rollback ? { ...watch.rollback, at: iso(watch.rollback.at) } : null,
+	};
+}
+
+/** What a flag or an experiment is guarded by, its own and the project's together. */
+async function answerOf(
+	w: WritesAsked,
+	scope: ActivityScope,
+	itemId: string,
+	key: string,
+	metrics: { uuid: string; name: string; goal: string; role: string }[] | null,
+) {
+	const { config, watch, settings } = await guardrailsOf(w.store)({
+		op: "status",
+		scope,
+		item_id: itemId,
+	});
+	const chosen =
+		metrics === null
+			? []
+			: metrics.filter((metric) =>
+					config.metrics ? config.metrics.includes(metric.uuid) : metric.role === "secondary",
+				);
+	return {
+		scope,
+		item_id: itemId,
+		item_key: key,
+		config,
+		effective: {
+			watches: {
+				limited: guardrailsWatch(settings, config, true),
+				full_access: guardrailsWatch(settings, config, false),
+			},
+			metrics: chosen,
+			exceptions: config.exceptions ?? settings.exceptions,
+			alerts: config.alerts,
+			alpha: settings.alpha,
+			min_exposures: settings.min_exposures,
+			check_minutes: settings.check_minutes,
+			watch_hours: settings.watch_hours,
+		},
+		// Checks run only where the deployment binds the Workflow that runs them.
+		checks_run: w.guardrailsRun === true,
+		watch: watchJson(watch),
+	};
+}
+
+async function flagOf(w: WritesAsked) {
+	const flag = await w.store.get(w.id);
+	if (!flag) throw notFound(`there is no flag with the key ${w.id}`);
+	return flag;
+}
+
+async function experimentOf(w: WritesAsked) {
+	const id = Number(w.id);
+	const found =
+		Number.isSafeInteger(id) && id > 0 ? await w.store.experiments({ op: "get", id }) : null;
+	if (!found) throw notFound(`there is no experiment with the id ${w.id}`);
+	return found;
+}
+
+/** An experiment's metrics as guardrails can name them. */
+function metricsOf(found: Awaited<ReturnType<typeof experimentOf>>) {
+	return resolvedMetrics(found.experiment, found.saved).map((metric) => ({
+		uuid: metric.uuid,
+		name: metricNameOf(metric),
+		goal: metric.goal,
+		role: metric.role,
+	}));
+}
+
+/** `GET /v0/flags/{key}/guardrails`. */
+export async function flagGuardrails(w: WritesAsked): Promise<Response> {
+	const flag = await flagOf(w);
+	return json(await answerOf(w, "FeatureFlag", String(flag.id), flag.key, null));
+}
+
+/** `GET /v0/experiments/{id}/guardrails`. */
+export async function experimentGuardrails(w: WritesAsked): Promise<Response> {
+	const found = await experimentOf(w);
+	return json(
+		await answerOf(
+			w,
+			"Experiment",
+			String(found.experiment.id),
+			found.experiment.name,
+			metricsOf(found),
+		),
+	);
+}
+
+async function readConfig(request: Request): Promise<Partial<GuardrailConfig>> {
+	const text = await request.text();
+	if (text.length > 64 * 1024) {
+		throw new ApiError(413, {
+			type: "invalid_request",
+			code: "too_large",
+			detail: "the body is over 65536 bytes",
+		});
+	}
+	let body: unknown = {};
+	if (text.trim() !== "") {
+		try {
+			body = JSON.parse(text);
+		} catch {
+			throw invalid("invalid_json", "the body is not JSON");
+		}
+	}
+	const parsed = v.safeParse(GuardrailsRequest, body);
+	if (!parsed.success) throw problemOf(parsed.issues, "guardrails");
+	return parsed.output as Partial<GuardrailConfig>;
+}
+
+/**
+ * What an agent may set of an object's guardrails: of what it may change
+ * at all, only more of them. Taking one away, or turning them off, is a
+ * person's.
+ */
+async function judgeAgentConfig(
+	w: WritesAsked,
+	scope: ActivityScope,
+	itemId: string,
+	thing: string,
+	change: Partial<GuardrailConfig>,
+): Promise<void> {
+	if (!isLimited(w.caller)) return;
+	const access = await w.store.activity({ op: "access", scope, item_id: itemId });
+	const refused = mayTouch(access, "any", thing);
+	if (refused) {
+		throw new ApiError(refused.status, {
+			type: "permission_denied",
+			code: refused.code,
+			detail: refused.detail,
+		});
+	}
+	const { config } = await guardrailsOf(w.store)({ op: "status", scope, item_id: itemId });
+	const fewer = (kept: readonly string[] | null, sent: readonly string[] | null | undefined) =>
+		sent !== undefined && kept !== null && !kept.every((one) => (sent ?? []).includes(one));
+	if (
+		change.enabled === false ||
+		change.exceptions === false ||
+		fewer(config.alerts, change.alerts) ||
+		fewer(config.metrics, change.metrics)
+	) {
+		throw new ApiError(403, {
+			type: "permission_denied",
+			code: "agent_no_limits",
+			detail:
+				"A limited credential adds guardrails, and never takes one away or turns them off: one with full access can.",
+		});
+	}
+}
+
+/** `PUT /v0/flags/{key}/guardrails`: its own guardrails, each field sent replacing its own. */
+export async function setFlagGuardrails(w: WritesAsked): Promise<Response> {
+	const change = await readConfig(w.request);
+	const flag = await flagOf(w);
+	if (change.metrics !== undefined && change.metrics !== null && change.metrics.length > 0) {
+		throw invalid(
+			"invalid_value",
+			"a flag has no metrics of its own: name an experiment's metrics on the experiment",
+			"metrics",
+		);
+	}
+	await judgeAgentConfig(w, "FeatureFlag", String(flag.id), `The flag ${flag.key}`, change);
+	await guardrailsOf(w.store)({
+		op: "configure",
+		scope: "FeatureFlag",
+		item_id: String(flag.id),
+		config: change,
+	});
+	return json(await answerOf(w, "FeatureFlag", String(flag.id), flag.key, null));
+}
+
+/** `PUT /v0/experiments/{id}/guardrails`. */
+export async function setExperimentGuardrails(w: WritesAsked): Promise<Response> {
+	const change = await readConfig(w.request);
+	const found = await experimentOf(w);
+	const metrics = metricsOf(found);
+	for (const [i, uuid] of (change.metrics ?? []).entries()) {
+		if (!metrics.some((metric) => metric.uuid === uuid)) {
+			throw invalid(
+				"invalid_value",
+				`the experiment has no metric ${uuid}: name its metrics by their \`uuid\``,
+				`metrics[${i}]`,
+			);
+		}
+	}
+	const itemId = String(found.experiment.id);
+	await judgeAgentConfig(
+		w,
+		"Experiment",
+		itemId,
+		`The experiment ${found.experiment.name}`,
+		change,
+	);
+	await guardrailsOf(w.store)({
+		op: "configure",
+		scope: "Experiment",
+		item_id: itemId,
+		config: change,
+	});
+	return json(await answerOf(w, "Experiment", itemId, found.experiment.name, metrics));
+}
+
+/**
+ * The gate an agent's widening passes, where the deployment checks
+ * guardrails: none after a guardrail put the change back, until a person
+ * changes it; and none while the last widening's guardrails are unchecked.
+ * Unclear evidence holds nothing up. A refusal is the policy's, which a
+ * project with approvals asks of a person instead (`approvals.ts`).
+ */
+export async function guardrailGate(
+	w: WritesAsked,
+	scope: ActivityScope,
+	itemId: string,
+	thing: string,
+): Promise<Refused | null> {
+	if (!isLimited(w.caller) || !w.guardrailsRun || !w.store.guardrails) return null;
+	const { watch } = await w.store.guardrails({ op: "status", scope, item_id: itemId });
+	if (!watch) return null;
+	if (watch.status === "rolled_back" || watch.status === "rolling_back") {
+		return {
+			code: "agent_guardrail_breached",
+			status: 403,
+			detail: `Guardrails rolled ${thing} back at ${iso(watch.rollback?.at ?? watch.updated_at)}: ${watch.rollback?.breach.detail ?? "a guardrail breached."} Full access decides whether it goes out again: a change made with it lifts this.`,
+			extra: { watch: watchJson(watch) },
+		};
+	}
+	if (watch.status !== "watching") return null;
+	const checked = watch.last_check !== null && watch.last_check.at >= watch.last_increase_at;
+	if (checked) return null;
+	const at = watch.next_check_at ?? w.now() + 60_000;
+	return {
+		code: "agent_guardrail_pending",
+		status: 429,
+		detail: `${thing}'s guardrails have not been checked since it was last widened, at ${iso(watch.last_increase_at)}: the next check is due at ${iso(at)}. Widen it again once one has.`,
+		retryAt: at,
+		extra: { next_check_at: iso(at) },
+	};
+}

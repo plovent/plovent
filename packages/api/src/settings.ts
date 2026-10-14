@@ -1,0 +1,485 @@
+/**
+ * The project's settings (API.md §5.16): what its questions read when they
+ * ask, as PostHog's team keeps them. `test_account_filters` are added to a
+ * question asking `filter_test_accounts`; `path_cleaning_filters` clean
+ * journeys' labels unless one asks `apply_project_path_cleaning: false`, and
+ * the pages of one asking `path_replacements`, `do_path_cleaning` or
+ * `breakdown_path_cleaning`; `custom_channel_type_rules`, PostHog's
+ * `customChannelTypeRules` modifier, come before its default rules wherever
+ * a session's channel type is read. Kept in the project's flags object as
+ * checked, and fetched before a question that reads one.
+ */
+
+import { type GuardrailSettings, guardrailSettingsOf } from "@plovent/flags";
+import { type ChannelRule, FilterProblem, type PathCleaning, patternOf } from "@plovent/query";
+import { type CurrencyCode, DEFAULT_BASE_CURRENCY, isCurrencyCode } from "@plovent/schema";
+import type * as v from "valibot";
+import { invalid } from "./errors.ts";
+import { checkFilters } from "./filters.ts";
+import { type AgentWritesSettings, agentWritesOf } from "./agentpolicy.ts";
+import type { ProjectSettingsRequest } from "./schema.ts";
+import type { Clock } from "./time.ts";
+
+/** The project's settings, as a question reads them. */
+export interface ProjectSettings {
+	/** As sent: each filter read with the question that asks for them. */
+	test_account_filters: unknown[];
+	path_cleaning_filters: PathCleaning[];
+	custom_channel_type_rules: ChannelRule[];
+	/** Whether remote config turns posthog-js's surveys on (§5.19). */
+	surveys_opt_in: boolean;
+	/** Whether remote config turns posthog-js's exception autocapture on (§5.22). */
+	autocapture_exceptions_opt_in: boolean;
+	/** Whether remote config turns click autocapture off, so no SDK loads or runs it (§5.16). */
+	autocapture_opt_out: boolean;
+	/** Whether remote config turns posthog-js's console capture to logs on (§5.23). */
+	logs_capture_console_logs: boolean;
+	/** How many days log records are kept; null for the deployment's (§5.23). */
+	logs_retention_days: number | null;
+	/** When `logs_retention_days` last changed, which a change must be a day after; null for never. */
+	logs_retention_updated_at: string | null;
+	/** Whether intake redacts secrets and emails in log records (§5.23). */
+	logs_pii_scrub: boolean;
+	/** The currency revenue is converted to (§5.35). */
+	base_currency: CurrencyCode;
+	/** The events that are revenue, and whether their views leave out test accounts (§5.35). */
+	revenue_analytics: RevenueAnalytics;
+	/** The share of sessions recorded, a decimal string in hundredths; null for all. */
+	session_recording_sample_rate: string | null;
+	session_recording_minimum_duration_milliseconds: number | null;
+	session_recording_linked_flag: { id: number; key: string; variant?: string | null } | null;
+	session_recording_network_payload_capture_config: {
+		recordHeaders?: boolean;
+		recordBody?: boolean;
+	} | null;
+	session_recording_masking_config: {
+		maskAllInputs?: boolean;
+		maskTextSelector?: string;
+		blockSelector?: string;
+	} | null;
+	session_recording_url_trigger_config: ReplayUrl[];
+	session_recording_url_blocklist_config: ReplayUrl[];
+	session_recording_event_trigger_config: string[];
+	session_recording_trigger_match_type_config: "all" | "any" | null;
+	/** Version 2's trigger groups, as sent. */
+	session_recording_trigger_groups: Record<string, unknown> | null;
+	session_replay_config: { record_canvas?: boolean | null } | null;
+	/** Whether remote config turns network timing in recordings on. */
+	capture_performance_opt_in: boolean;
+	/** What agents may change of flags and experiments, and how fast (§5.45). */
+	agent_writes: AgentWritesSettings;
+	/** What a widening's guardrails are, and how they are checked (§5.45). */
+	guardrails: GuardrailSettings;
+}
+
+/** A page a recording starts or pauses on, by a regular expression. */
+export interface ReplayUrl {
+	url: string;
+	matching: "regex";
+}
+
+/** One revenue event, PostHog's `RevenueAnalyticsEventItem`, its defaults filled in. */
+export interface RevenueEventSettings {
+	event: string;
+	revenue_property: string;
+	currency: { property: string } | { static: CurrencyCode };
+	currency_aware_decimal: boolean;
+	product_property: string | null;
+	coupon_property: string | null;
+	subscription_property: string | null;
+	subscription_dropoff_days: number;
+	subscription_dropoff_mode: "last_event" | "after_dropoff_period";
+}
+
+export interface RevenueAnalytics {
+	filter_test_accounts: boolean;
+	events: RevenueEventSettings[];
+}
+
+/**
+ * A revenue event as kept, PostHog's defaults where it said nothing
+ * (`RevenueAnalyticsEventItem`): the amount in dollars, not in cents; a
+ * subscription lapsed 45 days after its last event, and ended at it; and an
+ * empty property none, as PostHog's setter makes it.
+ */
+function revenueEventOf(given: Record<string, unknown>): RevenueEventSettings {
+	const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : null);
+	const currency = given.currency as { property?: unknown; static?: unknown } | undefined;
+	return {
+		event: String(given.event),
+		revenue_property: String(given.revenue_property),
+		currency:
+			typeof currency?.property === "string"
+				? { property: currency.property }
+				: {
+						static:
+							typeof currency?.static === "string" && isCurrencyCode(currency.static)
+								? currency.static
+								: "USD",
+					},
+		currency_aware_decimal: given.currency_aware_decimal === true,
+		product_property: text(given.product_property),
+		coupon_property: text(given.coupon_property),
+		subscription_property: text(given.subscription_property),
+		subscription_dropoff_days:
+			typeof given.subscription_dropoff_days === "number" ? given.subscription_dropoff_days : 45,
+		subscription_dropoff_mode:
+			given.subscription_dropoff_mode === "after_dropoff_period"
+				? "after_dropoff_period"
+				: "last_event",
+	};
+}
+
+/** The revenue settings as kept, or none yet: PostHog's defaults. */
+function revenueAnalyticsOf(stored: unknown): RevenueAnalytics {
+	const given = (stored ?? {}) as { filter_test_accounts?: unknown; events?: unknown };
+	return {
+		filter_test_accounts: given.filter_test_accounts === true,
+		events: Array.isArray(given.events)
+			? given.events.map((event) => revenueEventOf(event as Record<string, unknown>))
+			: [],
+	};
+}
+
+/** The settings the flags object keeps, each as set, or none yet. */
+export function settingsOf(stored: Readonly<Record<string, unknown>>): ProjectSettings {
+	const listed = <T>(value: unknown) => (Array.isArray(value) ? (value as T[]) : []);
+	return {
+		test_account_filters: listed(stored.test_account_filters),
+		path_cleaning_filters: listed(stored.path_cleaning_filters),
+		custom_channel_type_rules: listed(stored.custom_channel_type_rules),
+		surveys_opt_in: stored.surveys_opt_in === true,
+		autocapture_exceptions_opt_in: stored.autocapture_exceptions_opt_in === true,
+		autocapture_opt_out: stored.autocapture_opt_out === true,
+		logs_capture_console_logs: stored.logs_capture_console_logs === true,
+		logs_retention_days:
+			typeof stored.logs_retention_days === "number" ? stored.logs_retention_days : null,
+		logs_retention_updated_at:
+			typeof stored.logs_retention_updated_at === "string"
+				? stored.logs_retention_updated_at
+				: null,
+		logs_pii_scrub: stored.logs_pii_scrub === true,
+		base_currency:
+			typeof stored.base_currency === "string" && isCurrencyCode(stored.base_currency)
+				? stored.base_currency
+				: DEFAULT_BASE_CURRENCY,
+		revenue_analytics: revenueAnalyticsOf(stored.revenue_analytics),
+		session_recording_sample_rate:
+			typeof stored.session_recording_sample_rate === "string"
+				? stored.session_recording_sample_rate
+				: null,
+		session_recording_minimum_duration_milliseconds:
+			typeof stored.session_recording_minimum_duration_milliseconds === "number"
+				? stored.session_recording_minimum_duration_milliseconds
+				: null,
+		session_recording_linked_flag: recordOrNull<
+			NonNullable<ProjectSettings["session_recording_linked_flag"]>
+		>(stored.session_recording_linked_flag),
+		session_recording_network_payload_capture_config: recordOrNull(
+			stored.session_recording_network_payload_capture_config,
+		),
+		session_recording_masking_config: recordOrNull(stored.session_recording_masking_config),
+		session_recording_url_trigger_config: listed(stored.session_recording_url_trigger_config),
+		session_recording_url_blocklist_config: listed(stored.session_recording_url_blocklist_config),
+		session_recording_event_trigger_config: listed(stored.session_recording_event_trigger_config),
+		session_recording_trigger_match_type_config:
+			stored.session_recording_trigger_match_type_config === "all" ||
+			stored.session_recording_trigger_match_type_config === "any"
+				? stored.session_recording_trigger_match_type_config
+				: null,
+		session_recording_trigger_groups: recordOrNull(stored.session_recording_trigger_groups),
+		session_replay_config: recordOrNull(stored.session_replay_config),
+		capture_performance_opt_in: stored.capture_performance_opt_in === true,
+		agent_writes: agentWritesOf(stored.agent_writes),
+		guardrails: guardrailSettingsOf(stored.guardrails),
+	};
+}
+
+/** A setting kept as an object, or none. */
+function recordOrNull<T extends object = Record<string, unknown>>(value: unknown): T | null {
+	return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as T) : null;
+}
+
+type Change = v.InferOutput<typeof ProjectSettingsRequest>;
+
+/**
+ * A change, checked as questions will read it: each filter as an action's
+ * step's are, each regular expression RE2's, and each condition of a rule
+ * with a value where its operator compares one.
+ */
+export function checkSettings(change: Change, clock: Clock): void {
+	checkRevenueEvents(change);
+	checkReplaySettings(change);
+	if (change.test_account_filters) {
+		checkFilters(change.test_account_filters, "test_account_filters", clock, {
+			behavioral:
+				"the project's test account filters do not filter by what a person did: a question's own filters do",
+			sessions: true,
+		});
+	}
+	for (const [i, cleaning] of (change.path_cleaning_filters ?? []).entries()) {
+		pattern(cleaning.regex, `path_cleaning_filters[${i}].regex`);
+	}
+	for (const [i, rule] of (change.custom_channel_type_rules ?? []).entries()) {
+		for (const [j, item] of rule.items.entries()) {
+			const at = `custom_channel_type_rules[${i}].items[${j}].value`;
+			if (item.op === "is_set" || item.op === "is_not_set") continue;
+			const given = item.value;
+			const values =
+				given === undefined || given === null ? [] : typeof given === "string" ? [given] : given;
+			// PostHog leaves such a condition out, so that its rule holds for every session.
+			if (values.length === 0) {
+				throw invalid(
+					"invalid_value",
+					`\`${item.op}\` compares a value: \`${at}\` must be one, or a list of them`,
+					at,
+				);
+			}
+			if (item.op !== "regex" && item.op !== "not_regex") continue;
+			for (const [k, value] of values.entries()) {
+				pattern(value, typeof given === "string" ? at : `${at}[${k}]`);
+			}
+		}
+	}
+}
+
+/** The settings after a change: each setting sent replaces the one kept. */
+export function changedSettings(kept: ProjectSettings, change: Change): ProjectSettings {
+	return {
+		test_account_filters: change.test_account_filters ?? kept.test_account_filters,
+		path_cleaning_filters: change.path_cleaning_filters ?? kept.path_cleaning_filters,
+		custom_channel_type_rules: change.custom_channel_type_rules ?? kept.custom_channel_type_rules,
+		surveys_opt_in: change.surveys_opt_in ?? kept.surveys_opt_in,
+		autocapture_exceptions_opt_in:
+			change.autocapture_exceptions_opt_in ?? kept.autocapture_exceptions_opt_in,
+		autocapture_opt_out: change.autocapture_opt_out ?? kept.autocapture_opt_out,
+		logs_capture_console_logs: change.logs_capture_console_logs ?? kept.logs_capture_console_logs,
+		logs_retention_days:
+			change.logs_retention_days === undefined
+				? kept.logs_retention_days
+				: change.logs_retention_days,
+		logs_retention_updated_at: kept.logs_retention_updated_at,
+		logs_pii_scrub: change.logs_pii_scrub ?? kept.logs_pii_scrub,
+		base_currency: change.base_currency ?? kept.base_currency,
+		revenue_analytics: change.revenue_analytics
+			? revenueAnalyticsOf({ ...kept.revenue_analytics, ...change.revenue_analytics })
+			: kept.revenue_analytics,
+		...replaySettingsOf(settingsOf({ ...kept, ...withReplayKept(change, { ...kept }) })),
+		agent_writes: change.agent_writes
+			? agentWritesOf({ ...kept.agent_writes, ...change.agent_writes })
+			: kept.agent_writes,
+		guardrails: change.guardrails
+			? guardrailSettingsOf({ ...kept.guardrails, ...change.guardrails })
+			: kept.guardrails,
+	};
+}
+
+/**
+ * The revenue events, checked as PostHog's UI checks them where its API
+ * does not: each event once, as a second of the same name would only count
+ * its revenue twice; and a currency from a property or a static one, not both.
+ */
+function checkRevenueEvents(change: Change): void {
+	const seen = new Set<string>();
+	for (const [i, event] of (change.revenue_analytics?.events ?? []).entries()) {
+		const at = `revenue_analytics.events[${i}]`;
+		if (seen.has(event.event)) {
+			throw invalid(
+				"invalid_value",
+				`\`${event.event}\` is a revenue event already: each event once`,
+				`${at}.event`,
+			);
+		}
+		seen.add(event.event);
+		const currency = event.currency;
+		if (currency && (currency.property === undefined) === (currency.static === undefined)) {
+			throw invalid(
+				"invalid_value",
+				"an event's currency is a `property` naming it or one `static` currency: one of the two",
+				`${at}.currency`,
+			);
+		}
+	}
+}
+
+/**
+ * A change to the revenue settings merged over those kept, as PostHog's
+ * serializer merges `revenue_analytics_config`: each of its two fields sent
+ * replaces its own, the other kept.
+ */
+export function withRevenueKept(change: Change, kept: Readonly<Record<string, unknown>>): Change {
+	if (!change.revenue_analytics) return change;
+	const before = revenueAnalyticsOf(kept.revenue_analytics);
+	return {
+		...change,
+		revenue_analytics: revenueAnalyticsOf({ ...before, ...change.revenue_analytics }),
+	};
+}
+
+/**
+ * PostHog's revenue settings' fields that are not this API's, refused by
+ * name before the rest is read: the base currency is the project's own, and
+ * goals went with PostHog's revenue dashboard.
+ */
+export function refuseRevenueSettings(body: unknown): void {
+	const revenue = (body as { revenue_analytics?: unknown } | null)?.revenue_analytics;
+	if (revenue === null || typeof revenue !== "object" || Array.isArray(revenue)) return;
+	if ("base_currency" in revenue) {
+		throw invalid(
+			"unknown_field",
+			"the base currency is the project's, not revenue analytics': send it as `base_currency`, as PostHog's team now keeps it",
+			"revenue_analytics.base_currency",
+		);
+	}
+	if ("goals" in revenue) {
+		throw invalid(
+			"unknown_field",
+			"PostHog deleted revenue goals with its revenue dashboard on 2026-07-24: there are none to set",
+			"revenue_analytics.goals",
+		);
+	}
+}
+
+/** The replay settings (API.md §5.16), under PostHog's team's names. */
+const REPLAY_SETTING_NAMES = [
+	"session_recording_sample_rate",
+	"session_recording_minimum_duration_milliseconds",
+	"session_recording_linked_flag",
+	"session_recording_network_payload_capture_config",
+	"session_recording_masking_config",
+	"session_recording_url_trigger_config",
+	"session_recording_url_blocklist_config",
+	"session_recording_event_trigger_config",
+	"session_recording_trigger_match_type_config",
+	"session_recording_trigger_groups",
+	"session_replay_config",
+	"capture_performance_opt_in",
+] as const;
+
+type ReplaySettings = Pick<ProjectSettings, (typeof REPLAY_SETTING_NAMES)[number]>;
+
+function replaySettingsOf(settings: ProjectSettings): ReplaySettings {
+	const picked: Partial<Record<keyof ReplaySettings, unknown>> = {};
+	for (const name of REPLAY_SETTING_NAMES) picked[name] = settings[name];
+	return picked as ReplaySettings;
+}
+
+/** Whether a change touches what remote config's `sessionRecording` or `capturePerformance` says. */
+export function changesReplay(change: Change): boolean {
+	return REPLAY_SETTING_NAMES.some((name) => change[name] !== undefined);
+}
+
+/** The sample rate as a number of hundredths, or why it is none (PostHog's `DecimalField` messages). */
+function hundredthsOf(rate: number | string): number | string {
+	const share = typeof rate === "number" ? rate : rate.trim() === "" ? Number.NaN : Number(rate);
+	if (!Number.isFinite(share)) return "A valid number is required.";
+	if (share < 0) return "Ensure this value is greater than or equal to 0.";
+	if (share > 1) return "Ensure this value is less than or equal to 1.";
+	const hundredths = Math.round(share * 100);
+	if (Math.abs(share * 100 - hundredths) > 1e-9) {
+		return "Ensure that there are no more than 2 decimal places.";
+	}
+	return hundredths;
+}
+
+/**
+ * The replay settings, checked as PostHog's team serializer checks them,
+ * and as the SDK that reads them will: each URL's regular expression one
+ * JavaScript compiles, where PostHog's compiles it in Python.
+ */
+function checkReplaySettings(change: Change): void {
+	const rate = change.session_recording_sample_rate;
+	if (rate !== undefined && rate !== null) {
+		const hundredths = hundredthsOf(rate);
+		if (typeof hundredths === "string") {
+			throw invalid("invalid_value", hundredths, "session_recording_sample_rate");
+		}
+	}
+	const urls = (list: readonly ReplayUrl[] | undefined, at: string) => {
+		for (const [i, url] of (list ?? []).entries()) javascriptPattern(url.url, `${at}[${i}].url`);
+	};
+	urls(change.session_recording_url_trigger_config, "session_recording_url_trigger_config");
+	urls(change.session_recording_url_blocklist_config, "session_recording_url_blocklist_config");
+	for (const [i, group] of (change.session_recording_trigger_groups?.groups ?? []).entries()) {
+		urls(group.conditions.urls, `session_recording_trigger_groups.groups[${i}].conditions.urls`);
+	}
+}
+
+function javascriptPattern(value: string, attr: string): RegExp {
+	try {
+		return new RegExp(value);
+	} catch {
+		throw invalid(
+			"invalid_value",
+			`\`${value}\` is not a regular expression JavaScript reads`,
+			attr,
+		);
+	}
+}
+
+/**
+ * A replay change as it is kept: the sample rate a decimal string in
+ * hundredths, as PostHog's API answers it; a linked flag's numeric string id
+ * a number, as PostHog's validator makes it; and `session_replay_config`
+ * merged one level deep over the one kept, as PostHog's serializer merges it.
+ */
+export function withReplayKept(change: Change, kept: Readonly<Record<string, unknown>>): Change {
+	const made: Record<string, unknown> = { ...change };
+	const rate = change.session_recording_sample_rate;
+	if (rate !== undefined && rate !== null) {
+		made.session_recording_sample_rate = ((hundredthsOf(rate) as number) / 100).toFixed(2);
+	}
+	const linked = change.session_recording_linked_flag;
+	if (linked) made.session_recording_linked_flag = { ...linked, id: Number(linked.id) };
+	const replay = change.session_replay_config;
+	const before = kept.session_replay_config;
+	if (replay && before !== null && typeof before === "object" && !Array.isArray(before)) {
+		made.session_replay_config = { ...before, ...replay };
+	}
+	return made as Change;
+}
+
+function pattern(value: string, attr: string): void {
+	try {
+		patternOf(value, attr);
+	} catch (error) {
+		if (error instanceof FilterProblem) throw invalid(error.code, error.message, attr);
+		throw error;
+	}
+}
+
+/** What asks for a setting: a flag naming one, as PostHog's queries name them. */
+const ASKS = [
+	"filter_test_accounts",
+	"path_replacements",
+	"do_path_cleaning",
+	"breakdown_path_cleaning",
+];
+
+/** Whether a question, or one within it, asks for its project's test account filters. */
+export function filtersTestAccounts(value: unknown): boolean {
+	if (Array.isArray(value)) return value.some(filtersTestAccounts);
+	if (value === null || typeof value !== "object") return false;
+	const record = value as Record<string, unknown>;
+	return record.filter_test_accounts === true || Object.values(record).some(filtersTestAccounts);
+}
+
+/**
+ * Whether a question, or an action it names, reads the project's settings:
+ * one asking for them by a flag, or reading a session's channel type, which
+ * the project's own rules can name.
+ */
+export function readsSettings(value: unknown): boolean {
+	if (Array.isArray(value)) return value.some(readsSettings);
+	if (value === null || typeof value !== "object") return false;
+	const record = value as Record<string, unknown>;
+	if (ASKS.some((flag) => record[flag] === true)) return true;
+	// Journeys clean their labels by the project's rules unless asked not to.
+	if (record.kind === "paths" && record.apply_project_path_cleaning !== false) return true;
+	if (record.key === "$channel_type" || record.property === "$channel_type") return true;
+	if (record.operator === "is_cleaned_path_exact") return true;
+	if (record.kind === "web_stats" && record.breakdown === "initial_channel_type") return true;
+	// A revenue conversion is to the project's base currency.
+	if (record.math_property_revenue_currency !== undefined) return true;
+	return Object.values(record).some(readsSettings);
+}

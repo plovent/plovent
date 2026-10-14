@@ -1,0 +1,19 @@
+{
+  "name": "@plovent/commercial-edge-hosted",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Multi-tenant hosted control plane. NOT Apache-2.0 - see commercial/LICENSE.",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --var SQL_LIMITS_STRICT:true",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@plovent/adapters": "workspace:*",
+    "@plovent/edge": "workspace:*",
+    "@plovent/ingest": "workspace:*",
+    "@plovent/person": "workspace:*",
+    "@plovent/schema": "workspace:*"
+  }
+}

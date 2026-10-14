@@ -1,0 +1,433 @@
+# conformance
+
+plovent, tested against **PostHog's own compliance contracts**, using
+**real SDK traffic**, in both of PostHog's capture protocols: the first one,
+which every PostHog SDK sends by default, and **Capture V1**
+(`POST /i/v1/analytics/events`), its clean-slate replacement. What these
+recordings show is what [COMPATIBILITY.md](../COMPATIBILITY.md) promises.
+
+PostHog keeps its SDKs in agreement with a language-agnostic
+[test harness](https://github.com/PostHog/posthog-sdk-test-harness): each SDK
+runs through an HTTP adapter against a mock PostHog server, and declarative
+contracts check what it sends. Its `capture` suite pins down the first
+protocol's batches, and `capture_ai` the AI endpoint. Its `capture_v1` suite —
+104 contracts, in `contracts/capture_analytics_v1_tests.yaml` — pins down
+Capture V1: the
+endpoint, the required headers, the `{created_at, batch}` envelope, the event
+fields and `options`, the per-event results in the response, and which
+failures are retried.
+
+The harness tests SDKs, not servers, so it cannot be pointed at plovent.
+But its mock keeps every request it receives, byte for byte, and the response
+it gave. So we run it unmodified, keep those bytes, and replay them through
+plovent.
+
+```sh
+pnpm test                    # includes conformance/replay.test.ts
+./conformance/record.sh      # re-record every SDK
+```
+
+`replay.test.ts` replays each recorded request through plovent and checks
+it against the contract that produced it; its header says exactly what it
+checks.
+
+## The corpus
+
+<!-- recordings:start: generated from the recordings by conformance/compatibility.ts -->
+| SDK | Build | Protocol | Runs in | Contracts passed / failed / skipped | Requests | Recorded |
+|---|---|---|---|---|---|---|
+| posthog-js | 1.435.6 (npm) | First (v0) | headless Chrome | 26 / 1 / 0 | 42 | 2026-10-01 |
+| posthog-node | 5.55.0 (npm), by default | First (v0) | Node | 35 / 0 / 0 | 54 | 2026-10-01 |
+| posthog-python | 7.62.0 (PyPI), by default | First (v0) | Python | 35 / 0 / 0 | 51 | 2026-10-01 |
+| posthog-go | 1.28.1 (Go modules), by default | First (v0) | Go | 30 / 0 / 0 | 51 | 2026-10-01 |
+| posthog-ruby | 3.26.2 (RubyGems), its async consumer, the default | First (v0) | Ruby | 30 / 0 / 0 | 46 | 2026-10-01 |
+| posthog-php | 4.14.1 (Packagist), its libcurl consumer, the default | First (v0) | PHP | 30 / 0 / 0 | 46 | 2026-10-01 |
+| posthog-dotnet | 2.15.7 (NuGet), by default | First (v0) | .NET | 30 / 0 / 0 | 46 | 2026-10-01 |
+| posthog-rs | 0.27.0 (crates.io), by default | First (v0) | Rust | 29 / 0 / 1 | 44 | 2026-10-01 |
+| posthog-node | 5.55.0 (npm), `POSTHOG_CAPTURE_MODE=v1` | Capture V1 | Node | 100 / 0 / 9 | 131 | 2026-10-01 |
+| posthog-python | 7.62.0 (PyPI), `capture_mode="v1"` | Capture V1 | Python | 100 / 0 / 9 | 128 | 2026-10-01 |
+| posthog-go | 1.28.1 (Go modules), `CaptureModeAnalyticsV1` | Capture V1 | Go | 95 / 0 / 9 | 127 | 2026-10-01 |
+| posthog-rs | 0.27.0 (crates.io), its `capture-v1` feature | Capture V1 | Rust | 93 / 0 / 11 | 120 | 2026-10-01 |
+| @posthog/browser | 0.0.3 at posthog-js `c7bf8ca`, **unreleased** | Capture V1 | headless Chrome | 90 / 2 / 12 | 117 | 2026-10-01 |
+| @plovent/browser | 0.1.0, this repository's `packages/browser` | Capture V1 | headless Chrome | 90 / 2 / 12 | 117 | 2026-10-01 |
+<!-- recordings:end -->
+
+All fourteen are **wire** recordings: the SDK's own transport sent every byte,
+with its own queue, retries, backoff and compression.
+
+Replayed through plovent, every request of the 799 contracts that passed
+and sent anything is accepted; every event is stored with the uuid, name and
+distinct id PostHog's mock read; the contracts' own assertions hold on the
+stored events; and wherever a contract did not script the mock's answer,
+plovent's per-event answer is exactly the mock's.
+
+Each corpus file records the harness commit it was made with and, for every
+contract, the harness's own verdict, the contract's steps, every request —
+method, path, query, headers, raw body — and the mock's response to it: status,
+headers and body. Under Capture V1 the response is part of the protocol: it
+carries a result per event, `ok`, `warning`, `drop` or `retry`, and the SDK's
+next request depends on it.
+
+Requests from a contract the SDK itself failed are kept but are not requests
+plovent must accept. Contracts that did not run are listed as skipped,
+with the reason:
+
+- **Capabilities the adapter does not advertise** — the harness's own rule,
+  from each contract's `requires`:
+  - Under Capture V1, no SDK sends deflate, brotli or zstd, so
+    `sends_deflate_content_encoding`, `sends_br_content_encoding` and
+    `sends_zstd_content_encoding` are skipped. posthog-rs's adapter takes its
+    compression from `COMPRESSION` at start-up, which `record.sh` leaves
+    unset, so its two gzip contracts are skipped too; every other SDK gzips.
+  - The six `event_options` contracts that need the `event_options`
+    capability (harness 1.11.0): that an SDK passes each option on unchanged,
+    an unknown one or a lenient boolean included, and how an option and its
+    legacy `$` property combine. No adapter we run advertises it yet. The
+    server's reading of lenient options is tested from PostHog's own cases
+    (`packages/wire-posthog/src/v1.test.ts`).
+- **Settings the SDK has no option for.** Neither browser client has a
+  retry-count, historical-migration or GeoIP-disable option, so `max_retries_respected`,
+  `historical_migration_set_in_body` and `geoip_disable_injected_into_properties`
+  are skipped (`record.sh`, `--skip-if-init`). The adapter refuses those
+  settings rather than ignoring them, so a contract cannot pass by accident.
+
+One contract failed that is not about a server: posthog-js's
+`respects_retry_after_header`. posthog-js never retries a 429 — its retry
+queue retries only status 0 and 5xx (`retry-queue.ts`) — so the second request
+the contract expects is never sent. It is why plovent answers an
+over-quota project with a 200 and never a 429: to posthog-js, a 429 is a
+silent drop.
+
+### posthog-js
+
+posthog-js 1.435.6, the browser SDK websites run today, in the first protocol,
+the only one it speaks. `adapters/chrome/posthog-js.js` runs the published
+bundle in headless Chrome with its own queue, retries and compression, and
+proxies what it sends to the harness's mock byte for byte. Its traffic is gzip
+labelled `text/plain`, with no `Content-Encoding` header and no `compression`
+parameter, to `/e/`: nothing in the request says it is gzip, which is why this
+recording matters. The adapter's header explains each difference from
+PostHog's own browser adapter, which runs posthog-js in jsdom with compression
+off and sends events itself.
+
+Two of its wire paths are not in the corpus: `sendBeacon` on page unload, and
+the uncompressed JSON and form-encoded base64 it falls back to when remote
+config cannot be fetched. Both are covered by hand-written tests in
+`packages/wire-posthog`.
+
+### posthog-python
+
+posthog-python 7.62.0 from PyPI, in the first protocol, its default. The
+adapter is PostHog's own (`adapters/python/adapter.py`, from the SDK's
+repository at its 7.62.0 tag), run by `uv` with the SDK pinned in the script's
+header; it wraps the SDK's `batch_post` to note each request, and the SDK's
+own transport sends it. Its AI events go to `/i/v0/ai/batch/`.
+
+It is recorded in Capture V1 too, its client made with `capture_mode="v1"`
+(the adapter's `CAPTURE_MODE=v1`). Its AI events still go to
+`/i/v0/ai/batch/` then, as posthog-node's do.
+
+### posthog-go, posthog-ruby, posthog-php, posthog-dotnet and posthog-rs
+
+Each in the first protocol, its default, under PostHog's own adapter from that
+SDK's repository, vendored beside the published package it drives:
+
+| SDK                   | Adapter                                | Pinned by                     |
+| --------------------- | -------------------------------------- | ----------------------------- |
+| posthog-go 1.28.1     | `adapters/go/main.go`                  | `go.mod`                      |
+| posthog-ruby 3.26.2   | `adapters/ruby/adapter.rb`             | `Gemfile`                     |
+| posthog-php 4.14.1    | `adapters/php/{adapter.php,server.py}` | `composer.json`               |
+| posthog-dotnet 2.15.7 | `adapters/dotnet/Program.cs`           | `SdkComplianceAdapter.csproj` |
+| posthog-rs 0.27.0     | `adapters/rust/src/main.rs`            | `Cargo.toml`                  |
+
+Each adapter's header says what was changed, and each SDK's licence sits
+beside it. PostHog's adapters reference their own checkout of the SDK; ours
+reference the released package, which is what a customer installs. Three of
+them needed nothing else: Go, Ruby and .NET. PHP's adapter is two processes —
+a Python controller driving a PHP worker over a pipe — so its controller is
+vendored too, pointed at this directory's `vendor/`. posthog-rs advertises its
+compression from its own start-up configuration rather than per client, so the
+gzip contract is recorded as skipped rather than run against a client that
+cannot answer it.
+
+posthog-go and posthog-rs are recorded in Capture V1 too: posthog-go with
+`CaptureModeAnalyticsV1` (the adapter's `CAPTURE_MODE=v1`), and posthog-rs
+built with its `capture-v1` feature, into its own target directory, when its
+adapter reports itself as `posthog-rs-v1`. Neither sends AI events in it.
+
+The one SDK family left unrecorded that has an adapter is posthog-elixir: it
+needs an Erlang runtime, which this machine does not have. The mobile SDKs
+(Android, iOS, Flutter, React Native) would need emulators.
+
+### posthog-node
+
+posthog-node 5.55.0 is recorded twice: as installed, in the first protocol,
+and with `POSTHOG_CAPTURE_MODE=v1`, in Capture V1 — its source says V1 becomes
+the default later. The adapter is PostHog's own (`adapters/node/adapter.js`),
+which advertises `capture_v0` or `capture_v1`, and `capture_ai_v0`, so the
+matching suites run.
+
+Not everything it sends is V1. `$ai_*` events stay on the v0 transport in V1
+mode "until AI v1 is designed" (`packages/node/src/capture-v1/routing.ts`): a
+plain `capture()` of one goes to `/batch/`, and `captureAi()` to
+`/i/v0/ai/batch/`, both with the v0 `{api_key, sent_at, batch}` body. Those 5
+requests are in the corpus under `capture_ai/`. plovent also serves
+PostHog's V1 AI endpoint, `/i/v1/ai/events`, but no released SDK sends there
+yet, so nothing here exercises it; its tests are ported from PostHog's server.
+For the same reason the harness's `capture_ai_v1` suite (1.11.0) is not
+recorded: no adapter we run advertises it.
+
+### @posthog/browser
+
+@posthog/browser is PostHog's next browser client, `packages/browser-next` in
+the posthog-js monorepo, and the only browser client that speaks Capture V1.
+posthog-js itself — what websites run today — speaks only v0. @posthog/browser
+is **private, unreleased and marked experimental** (0.0.3): there is no npm
+package, its API and its traffic may change before it ships, and nothing in
+this recording is what a website sends today. It is here because it is the
+only way to hold plovent to what a browser will send under V1.
+
+`adapters/chrome/build.mjs` builds it from source at a pinned commit: it
+fetches just the four packages it needs (`browser-next`, and the workspace
+packages it imports: `browser-common`, `core`, `types`) into `.posthog-js/`,
+and bundles them with esbuild into one script, reproducing the version defines
+of PostHog's rslib config. To rebuild at another commit, change `COMMIT` in
+`build.mjs` and re-record. Neither the checkout nor the bundle is committed.
+
+`adapters/chrome/adapter.js` serves that bundle to a page in headless Chrome
+and drives the client through its public API. How each harness action maps
+onto it, and why, is in the adapter's header; in short, `init` is
+`createPostHog` with analytics loaded eagerly, `capture` is `identify` then
+`capture`, `flush` is `flush()`, and `reset` discards the page.
+
+Its two failures are the same behaviour: `sends_gzip_content_encoding` and
+`compressed_body_is_decompressible` send one small event, and the client only
+compresses a body of 1 KiB or more (`CAPTURE_V1_COMPRESSION_THRESHOLD_BYTES`
+in `capture-v1.ts`). Every gzipped request in the recording is at least 1,047
+bytes before compression; every plain one at most 739.
+
+What its events look like, compared with posthog-node's: `session_id` and
+`window_id` at the root of every event; properties carry only `$device_id` and
+`$groups` beyond what the caller set — no page, browser or device context,
+which the client leaves to optional extensions; no `$lib` or `$lib_version`,
+since both SDKs move their identity into the `PostHog-Sdk-Info` header, which
+this one sends as `posthog-js/0.0.3`.
+
+### @plovent/browser
+
+plovent's own browser client, `packages/browser`: a port of
+@posthog/browser with what a website needs added from posthog-js — its page,
+device and campaign context on every event, pageviews on single-page
+navigation, `$pageleave`, and person profiles for anonymous visitors. It is
+recorded to hold the port to the contracts its original passes.
+
+`adapters/chrome/build.mjs plovent` bundles it from this repository's
+source, and the Chrome adapter drives it exactly as it drives @posthog/browser
+(`CLIENT=plovent`), with two differences, both of them how the client
+ships: it requests remote config itself, rather than through the adapter's
+loader, and its web context is on.
+
+Its verdicts are @posthog/browser's, contract for contract: the same two
+failures, from the same 1 KiB compression threshold, which the port keeps; and
+the same six skips. Its events differ as a website's would: they carry
+`$current_url`, `$browser`, `$os` and the rest of posthog-js's context, and the
+`PostHog-Sdk-Info` header says `plovent-browser/0.1.0`.
+
+`adapters/chrome/check-web.mjs` checks the web context itself in headless
+Chrome, which the contracts do not: a page opened from a search result with
+campaign parameters, a `pushState` navigation, and the tab closing must arrive
+as posthog-js would send them — two `$pageview`s and a `$pageleave`, with the
+URL, referrer, search keyword, campaign, device, title and previous-page
+properties.
+
+```sh
+cd conformance/adapters && node chrome/build.mjs plovent && node chrome/check-web.mjs
+```
+
+`adapters/chrome/plovent-replay.js` checks @plovent/browser's session replay
+in real browsers, against plovent's edge router under `wrangler dev` on
+another origin (`chrome/plovent-replay/worker.ts`). It checks that the one
+script imports its recorder from beside it and that `/s/` takes a gzipped
+`text/plain` POST with no CORS preflight. It reads back what plovent kept:
+console lines, network requests, a canvas, a masked input, and each
+request's Ray ID, read from the `Server-Timing` the page and its API are
+served with, as `@plovent/worker` names it, with no headers recorded. Then
+it plays the recording back with upstream rrweb's Replayer. Chrome is driven by
+puppeteer-core. Firefox and WebKit run only where Playwright's cache holds
+them and `PLAYWRIGHT_CORE` names a matching playwright-core; nothing is
+downloaded.
+
+```sh
+(cd packages/browser && node scripts/build.mjs)
+cd conformance/adapters && PLAYWRIGHT_CORE=… node chrome/plovent-replay.js
+```
+
+`adapters/chrome/plovent-clicks.js` checks @plovent/browser's autocapture,
+heatmaps and dead clicks the same way, against a project with heatmaps and
+dead clicks on (`chrome/plovent-clicks/worker.ts`). Each extension imports
+its module from beside the script, and that what does its work once remote
+config turns it on. A click becomes `$autocapture` with its element chain
+and no `$elements` list, three fast clicks a `$rageclick`, and a click that
+changes nothing a `$dead_click`; the points reach the heatmaps table by
+type, never as events. Heatmaps and dead clicks share the page's one
+dead-click detector.
+
+```sh
+cd conformance/adapters && PLAYWRIGHT_CORE=… node chrome/plovent-clicks.js
+```
+
+`adapters/chrome/plovent-site.js` checks a site on Workers with
+`@plovent/worker`: one Worker under `wrangler dev`
+(`chrome/plovent-site/worker.ts`) serving the site's page through `handle`
+and plovent's router at `/posthog`, given two subdomains by a forward proxy
+in the check. A first visit keeps the visitor in the identity cookie, on the
+site's top domain; the page's own requests (fetch and XHR) carry the tracing
+headers and `traceparent`, a request to another origin none, and nothing
+goes with a preflight. The next page, on the other subdomain, is served with
+the visitor's flags by the site's server and starts as the same visitor,
+asking `/flags` nothing; opting out removes the cookie, and storage off sets
+none. Each page's Ray ID is read from its navigation timing.
+
+```sh
+cd conformance/adapters && PLAYWRIGHT_CORE=… node chrome/plovent-site.js
+```
+
+## Session replay
+
+PostHog's harness has no session replay contracts, so replay is recorded on
+its own (REPLAY.md §7), in `session-replay/`, and replayed by
+`session-replay.test.ts`:
+
+- **posthog-js 1.435.6 recording in headless Chrome**
+  (`adapters/chrome/session-replay.js`, `pnpm --dir conformance/adapters
+  session-replay`). A page loads `array.js` with `api_host` at its own
+  `/posthog`; plovent's remote config turns recording on, plovent's script
+  route serves the recorder posthog-js asks for
+  (`/static/1.435.6/lazy-recorder.js`), from the installed package in place
+  of jsDelivr. The page is clicked, typed into, scrolled, logs to its console
+  and loads a second page in the same tab; every request to `/s/` is kept as
+  sent: two, one session and one window. Replayed at the time each was sent,
+  every one is answered as PostHog's capture answers it, every rrweb event is
+  stored in order and unchanged, the clicks, console lines and pages are
+  counted as the page made them, and the API plays it back.
+- **The iOS and Android SDKs' golden requests**, from their own snapshot
+  tests, byte for byte, with their licences beside them: posthog-ios at
+  `9269f84`, posthog-android at `9812772`. Not recordings of the SDKs
+  running: test vectors of the request each sends. Android's test builds its
+  event without `$snapshot_source`, which capture reads as `web`, as
+  PostHog's does; it is also replayed with the `mobile` its replay
+  integration sets.
+
+## Prompts
+
+PostHog's harness has no prompt contracts either, and prompts are fetched,
+not captured: the SDK asks plovent and reads what it is answered. So
+`record-prompts.ts` serves plovent's own router over HTTP on 127.0.0.1, with
+the prompts a scenario reads (`prompts.fixture.ts`), and each SDK's own
+`Prompts`, driven by an adapter of ours, fetches from it through its own
+transport, a step at a time (API.md §5.42):
+
+- **posthog-python 7.62.0**, the version the capture recordings pin, by
+  `adapters/python/prompts.py`, run by `uv` with the SDK pinned in its header;
+- **`@posthog/ai` 8.13.3**, the newest a week old on 2026-10-07, by
+  `adapters/node/prompts.js`, pinned in `adapters/package.json`.
+
+Each fetches by name, version and label; a JSON prompt; a prompt with a
+reference spliced in; from its own cache; a miss, with a fallback and
+without; `get_all` over two pages and by label; and with a token lacking
+`llm_prompt:read`, one never issued, and another project's token. Every
+request is kept under its step, with plovent's answer and what the SDK made
+of it, in `prompts/<sdk>@<version>.json`. `prompts.test.ts` replays every
+request through a deployment built the same way, at the URL it was sent to,
+and requires the same answer, ids aside; and holds each step's outcome to
+what the SDK should have made of it.
+
+```sh
+RECORD_PROMPTS=1 pnpm exec vitest run --project core conformance/prompts.test.ts
+```
+
+It records under vitest, which serves the router's `cloudflare:workers` from
+the tests' stand-in; `RECORD_PROMPTS=posthog-python` or `posthog-ai` records
+one.
+
+## How recording works
+
+`record.sh` runs each SDK in turn. For each, it starts the adapter on its own
+port, checks the adapter reports the SDK it expects, runs the harness via
+`record.py`, and stops the adapter by PID.
+
+The SDKs are recorded pointed at the mock's root, and replayed at the same
+paths under `/posthog/`, where plovent serves PostHog's protocol.
+
+`record.py` runs the harness exactly as PostHog does, from a checkout pinned to
+a specific commit, and takes nothing released in the last week (`exclude-newer`,
+held by `scripts/check-versions.ts`). The pin is harness 1.13.1, taken the day
+it was released, 2026-10-01, by decision rather than a week on; its own
+dependencies still wait the week. The corpus was recorded with it. It runs it with two
+wrappers: one tags each request the mock records
+with the contract in flight, and one keeps each contract's steps and result —
+or, for a contract that sets an option the SDK lacks, records it as skipped
+instead of running it. Contracts run one at a time so that tagging is
+unambiguous. No Docker is needed: `uv` fetches the harness's pinned Python
+and runs the Python adapter, Node runs the others, and the Chrome adapters
+drive an installed Chrome (`CHROME_PATH` to override).
+
+Things learned the hard way, recorded so nobody relearns them:
+
+- PostHog's mock only gunzips a body when a `Content-Encoding` header says to.
+  posthog-js's traffic sends none, so `record.py` sniffs the gzip magic bytes
+  for the mock, as PostHog's capture server does; the corpus keeps the raw
+  bytes either way.
+- posthog-js only compresses once remote config says the server takes gzip,
+  and the mock has no remote config. The Chrome adapter answers
+  `/array/<token>/config` with plovent's own handler, so the recording
+  is of posthog-js in production mode.
+- posthog-js drops every event from a detected bot, and headless Chrome is
+  detected three ways (user agent, Client Hints brands, `navigator.webdriver`).
+  The adapter sets posthog-js's own `opt_out_useragent_filter`, whose only
+  payload effect is an added `$browser_type: "bot"` property.
+- Closing a page makes posthog-js flush what it still holds, and that traffic
+  would land in the next contract. The Chrome adapter gives each page its own
+  path prefix and drops requests from a discarded one.
+- posthog-js depends on `core-js`, whose install script pnpm blocks until
+  someone decides; `adapters/pnpm-workspace.yaml` declines it, as it only
+  prints a banner.
+
+- @posthog/browser only gzips once remote config lists `gzip-js`, and it has no
+  remote-config request of its own: the integrator passes a
+  `remoteConfigLoader`. The adapter's loader fetches `/array/<token>/config`,
+  which it answers with plovent's own handler — so the recording is of
+  the client in production mode, and checks that plovent's remote config
+  turns gzip on. Even then it only compresses a body of at least 1 KiB, so a
+  batch of one small event goes uncompressed.
+- It drops every event from a detected bot, and headless Chrome is detected
+  twice over — `HeadlessChrome` in the user agent, and `navigator.webdriver`.
+  The adapter sets its `disableBotDetection`, which does not touch the payload.
+- The contracts set a distinct id per event; the client has one identity, and
+  `identify()` from an anonymous one emits `$identify`. From an identified one
+  it switches silently, so each page starts with an identified state.
+- A proxy that forwards request bytes must not use `express.raw()`: body-parser
+  gunzips any body labelled `Content-Encoding: gzip` — every compressed V1
+  request — and with `inflate: false` refuses it with a 415. The adapter reads
+  the raw stream.
+- An adapter left running from an earlier recording will answer in place of
+  the next one. `record.py --expect-sdk` refuses to record if the adapter is
+  not the SDK it was asked for, and `record.sh` stops each adapter even when a
+  recording fails.
+- The SDKs under test are pinned to versions often only hours old, which
+  the project's week's wait refuses to install. `adapters/pnpm-workspace.yaml`
+  exempts PostHog's own npm packages by name, and nothing else; the Python
+  adapter's uv header exempts `posthog` the same way
+  (`exclude-newer-package`). Go, Ruby, PHP, .NET and Rust take no such wait.
+
+## Credit
+
+The harness is MIT, © 2025 PostHog Inc. (`LICENSE-posthog-sdk-test-harness`).
+The node adapter is Apache-2.0, © 2020 Posthog / Hiberly, Inc. and © 2015
+Mixpanel, Inc., and the Python adapter is MIT, © 2023 PostHog (part of
+Hiberly Inc) and © 2013 Segment Inc.; each says so, and what was changed, at
+the top of the file. The Chrome adapters, the build script and the web check
+are plovent's; the @posthog/browser source they build is MIT, © PostHog
+Inc., and is fetched at record time rather than vendored. The golden requests
+in `session-replay/` are MIT, © 2023 PostHog, from posthog-ios and
+posthog-android. See the repository's `NOTICE`.

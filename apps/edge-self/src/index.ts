@@ -1,0 +1,2444 @@
+/**
+ * Self-deploy entrypoint: the customer's own Cloudflare account, serving one
+ * site or several, each a project (`PROJECTS`, API.md §3.2).
+ *
+ * Everything here is dependency construction. The routing lives in
+ * `@plovent/edge` and the pipeline in `@plovent/ingest`, both of
+ * which are identical to what the hosted build runs — this file only decides
+ * where the projects come from (vars), where events go (the customer's
+ * streams, which every project shares; PersonDO sends overrides and persons to
+ * the other two itself), and that nothing is metered (there is nobody to
+ * bill).
+ */
+
+import {
+	CacheApiQueryCache,
+	type ConsoleLogRecord,
+	type EventRecord,
+	NoopMeter,
+	PipelinesConsoleLogSink,
+	PipelinesHeatmapSink,
+	PipelinesLogSink,
+	PipelinesMetricSink,
+	PipelinesTraceSink,
+	PipelinesRecordingSink,
+	PipelinesRollupSink,
+	R2RecordingStore,
+	type HeatmapRecord,
+	type LogAttributeRecord,
+	type LogRecordRow,
+	type MetricAttributeRecord,
+	type SpanRecordRow,
+	type MetricRecordRow,
+	type RecordingRecord,
+	type RollupRecord,
+	PipelinesSink,
+	StaticProjectRegistry,
+} from "@plovent/adapters";
+import {
+	type ApiOptions,
+	type ApiProject,
+	type Caller,
+	FULL_ACCESS,
+	SCOPES,
+	askLogsAlertCounts,
+	askSaved,
+	askSavedSql,
+	askSubscribed,
+	cacheApiEndpointCache,
+	handleApi,
+	modelPlanner,
+	offeredScopes,
+	projectEnv,
+	OAUTH_SCOPES,
+	type Recordings,
+	revenueEventNames,
+	surveyTasks,
+	sweepExports,
+	TokenDO,
+} from "@plovent/api";
+import {
+	DEFAULT_EVALUATION_DAILY_RUNS,
+	evaluationBackfillReads,
+	type EvaluationsDeps,
+	evaluationUnitReadsOf,
+} from "@plovent/api";
+import type { JSONWebKeySet } from "jose";
+import {
+	handleMcp,
+	looksLikeJwt,
+	metadataPath,
+	type OAuthResource,
+	protectedResourceMetadata,
+	verifyAccessToken,
+} from "@plovent/mcp";
+import { handleRequest, type LogsRulesPort } from "@plovent/edge";
+import {
+	DEFAULT_MAX_RETENTION_DAYS,
+	DEFAULT_RETENTION_DAYS,
+	daysOf,
+	LogsLimiterDO,
+	logsDocumentOf,
+	objectLogsLimiter,
+} from "@plovent/logs";
+import { GroupDO, GroupLayer, type GroupStream, groupProperties } from "@plovent/group";
+import { r2ObjectStore, RestCatalog, tableFiles } from "@plovent/iceberg";
+import { type IngestDeps, ingest, systemClock } from "@plovent/ingest";
+import {
+	BatchExportRunWorkflow as BatchExportRunWorkflowBase,
+	BatchExportsDO as BatchExportsObject,
+	objectBatchExports,
+} from "@plovent/batch-exports";
+import {
+	type AlertCheckParams,
+	alertCheckWorkflow,
+	LibraryDO as LibraryObject,
+	type LogsAlertCheckParams,
+	logsAlertCheckWorkflow,
+	objectLibrary,
+	type SubscriptionDeliveryParams,
+	subscriptionDeliveryWorkflow,
+} from "@plovent/library";
+import {
+	type ModelRunParams,
+	modelRunWorkflow,
+	objectWarehouse,
+	r2Files,
+	type SyncParams,
+	sourceChecks,
+	sourceKits,
+	WAREHOUSE_NAMESPACE,
+	WarehouseDO as WarehouseObject,
+	warehouseSyncWorkflow,
+} from "@plovent/warehouse";
+import {
+	type CapturedEvent,
+	consume,
+	type DestinationMessage,
+	destinationDispatcher,
+	DestinationsDO,
+	internalEvents,
+	listeningDestinations,
+	objectDestinations,
+	type SecretBox,
+	secretBox,
+	type StoredHogFunction,
+} from "@plovent/destinations";
+import {
+	type AggregateDeps,
+	type AiBinding,
+	backfillInstanceId,
+	callLlmJudge,
+	consumeEvaluations,
+	DailyCapReached,
+	type EvaluationBackfillParams,
+	evaluationBackfillsWorkflow,
+	type EvaluationConsumerDeps,
+	type EvaluationEvent,
+	evaluationDispatcher,
+	type EvaluationRunMessage,
+	evaluationRunners,
+	evaluationUnitsWorkflow,
+	markKeysUsed,
+	type ModelTransport,
+	runGeneration,
+	type StoredEvaluation,
+	type StoredProviderKey,
+	type UnitParams,
+	unitEmitter,
+	unitExecutors,
+	utcDay,
+} from "@plovent/evaluations";
+import {
+	DOPersonResolver,
+	ErasureDO,
+	type ErasureOptions,
+	eraseRecordings,
+	erasureStatus,
+	handleErasure,
+	type HideDeps,
+	hideFromTables,
+	hideSession,
+	type IngestionWarningSink,
+	type OverrideStream,
+	PersonDO as PersonObject,
+	type DistinctIdStream,
+	type PersonStream,
+	observeTallies,
+	personByDistinctId,
+	personById,
+	rehideTick,
+	requestErasure,
+	seedTally,
+	setCohortMembership,
+} from "@plovent/person";
+import {
+	arrivalHours,
+	type Catalog,
+	isSynced,
+	type QueryPlan,
+	R2SqlEngine,
+	type Scan,
+	type TableFiles,
+	textStreamOf,
+} from "@plovent/query";
+import {
+	CONSOLE_LOGS_TABLE,
+	COUNTS_TABLE,
+	EVENTS_NAMESPACE,
+	EVENTS_TABLE,
+	FIRSTS_TABLE,
+	GROUPS_TABLE,
+	REVENUE_EVENTS_TABLE,
+	PERSON_DISTINCT_IDS_TABLE,
+	PERSON_OVERRIDES_TABLE,
+	PERSONS_TABLE,
+	HEATMAPS_TABLE,
+	LOG_ATTRIBUTES_TABLE,
+	LOGS_TABLE,
+	METRIC_ATTRIBUTES_TABLE,
+	METRICS_TABLE,
+	RECORDINGS_TABLE,
+	ROLLUP_TABLE,
+	SPANS_TABLE,
+} from "@plovent/schema";
+import {
+	type CountsStream,
+	countsTick,
+	type FirstsStream,
+	firstsTick,
+	handleRollupAdmin,
+	type RevenueStream,
+	revenueTick,
+	reconcileStore,
+	reconcileTick,
+	rememberedCoverage,
+	rememberedLate,
+	RollupDO,
+	tick,
+} from "@plovent/rollup";
+import { useWorkerParser } from "@plovent/sql/worker";
+import {
+	type AlertState,
+	backfillInstance,
+	definitionsOf,
+	experimentDailyBytes,
+	type ExperimentPointsHook,
+	experimentPointsWorkflow,
+	type ActivityArchive,
+	FlagsDO as FlagStoreDO,
+	type FlagsPort,
+	geoipProperties,
+	groupTypeRegistry,
+	objectFlagStore,
+	type PointParams,
+	r2ActivityArchive,
+	type PointsKit,
+	renewEveryOf,
+	type Seeding,
+	tallyCounter,
+} from "@plovent/flags";
+import { forgetDefinitions } from "@plovent/flags";
+import { DEFAULT_CATALOG, DIALECTS, knownZone, RAW_LAG_MS } from "@plovent/query";
+import { offers } from "@plovent/schema";
+import {
+	type CloudflareEvent,
+	exceptionProcessor,
+	IssuesDO,
+	objectIssueStore,
+	r2Symbols,
+} from "@plovent/error-tracking";
+
+import { DAILY_JOB_NAME, DailyJob } from "./daily-job.ts";
+import { offeredEnv, productsFor, publishedDefinitions } from "./products.ts";
+
+export { DailyJob, DestinationsDO, ErasureDO, GroupDO, IssuesDO, LogsLimiterDO, RollupDO, TokenDO };
+
+/**
+ * A project's batch exports (`@plovent/batch-exports`): while the product is
+ * parked, its alarm starts no run, its Workflow left out (API.md §3.12).
+ */
+export class BatchExportsDO extends BatchExportsObject<Env> {
+	constructor(ctx: DurableObjectState, env: Env) {
+		super(ctx, offeredEnv(env));
+	}
+}
+
+/**
+ * A project's imports and views (`@plovent/warehouse`): while either is
+ * parked, its alarm starts none of its Workflow's runs (API.md §3.12).
+ */
+export class WarehouseDO extends WarehouseObject<Env> {
+	constructor(ctx: DurableObjectState, env: Env) {
+		super(ctx, offeredEnv(env));
+	}
+}
+
+/** A batch export's run (`@plovent/batch-exports`), as this Worker's Workflow. */
+export class BatchExportRunWorkflow extends BatchExportRunWorkflowBase<Env> {}
+
+/**
+ * An import's sync (`@plovent/warehouse`), as this Worker's Workflow: Stripe
+ * read into an Iceberg table of the deployment's own catalog, in the
+ * `warehouse` namespace, which the Worker writes with `R2_CATALOG_TOKEN`.
+ */
+export const WarehouseSyncWorkflow = warehouseSyncWorkflow<Env>(
+	() => sourceKits({ fetch: (url, init) => fetch(url, init) }),
+	(env) => {
+		const tables = warehouseTables(env);
+		if (!tables) {
+			throw new Error(
+				"imports write Iceberg tables: set TABLES, R2_CATALOG_TOKEN, R2_SQL_ACCOUNT_ID and R2_SQL_BUCKET",
+			);
+		}
+		return tables;
+	},
+);
+
+/**
+ * A run of views (API.md §5.37, `@plovent/warehouse`'s `model-run.ts`), as
+ * this Worker's Workflow: each view's query planned as `/v0/sql` compiles it
+ * and priced from the manifests, its rows read from R2 SQL as text and
+ * written into a table of the `models` namespace of the deployment's own
+ * catalog, which the Worker writes with `R2_CATALOG_TOKEN`.
+ */
+export const ModelRunWorkflow = modelRunWorkflow<Env>((env, project) => {
+	const tables = warehouseTables(env);
+	const { WAREHOUSE, TABLES, R2_SQL_ACCOUNT_ID, R2_SQL_BUCKET, R2_SQL_TOKEN } = env;
+	if (!tables || !WAREHOUSE || !TABLES || !R2_SQL_ACCOUNT_ID || !R2_SQL_BUCKET || !R2_SQL_TOKEN) {
+		throw new Error(
+			"views' runs read R2 SQL and write Iceberg tables: set TABLES, R2_CATALOG_TOKEN, R2_SQL_ACCOUNT_ID, R2_SQL_BUCKET and R2_SQL_TOKEN",
+		);
+	}
+	const engine = new R2SqlEngine({
+		account_id: R2_SQL_ACCOUNT_ID,
+		bucket: R2_SQL_BUCKET,
+		token: R2_SQL_TOKEN,
+	});
+	const options: ApiOptions = {
+		...questionOptions(env, project),
+		warehouse: {
+			store: projectWarehouse(env, WAREHOUSE, project),
+			box: null,
+			...sourceChecks({ fetch: (url, init) => fetch(url, init) }),
+		},
+	};
+	return {
+		planner: modelPlanner(varsOf(env, project), options),
+		query: (plan) => textStreamOf(engine, plan as QueryPlan),
+		catalog: tables.catalog,
+		store: tables.store,
+		files: r2Files(TABLES, R2_SQL_BUCKET),
+	};
+});
+
+/**
+ * An insight alert's check (`@plovent/library`), as this Worker's Workflow:
+ * its insight's question asked as `/v0/query` answers it — an SQL insight's
+ * as `/v0/sql` does — through R2 SQL and the query cache, as the project, no
+ * token's hour metered but the project's daily budget for alert checks held
+ * to; its events handed to the project's internal destinations on the
+ * destinations' queue.
+ */
+export const AlertCheckWorkflow = alertCheckWorkflow<Env>((env, project) => ({
+	ask: (question, options) =>
+		askSaved(varsOf(env, project), questionOptions(env, project), question, options ?? {}),
+	askSql: (question, options) =>
+		askSavedSql(varsOf(env, project), questionOptions(env, project), question, options ?? {}),
+	emit: async (event) => (await internalEventsOf(env)?.emit(project, event)) ?? [],
+}));
+
+/**
+ * A project's logs alerts' tick (`@plovent/library`, API.md §5.41), as this
+ * Worker's Workflow: every due alert's windows counted by one R2 SQL query
+ * as the project, held to its daily budget for alert checks and to
+ * LOGS_ALERT_MAX_BYTES a check; its notifications handed to the project's
+ * internal destinations on the destinations' queue.
+ */
+export const LogsAlertCheckWorkflow = logsAlertCheckWorkflow<Env>((env, project) => ({
+	count: (requests, now, options) =>
+		askLogsAlertCounts(varsOf(env, project), questionOptions(env, project), requests, now, options),
+	emit: async (event) => (await internalEventsOf(env)?.emit(project, event)) ?? [],
+}));
+
+/**
+ * A subscription's delivery (`@plovent/library`, API.md §5.40), as this
+ * Worker's Workflow: each insight's question asked as `/v0/query` answers it
+ * — a dashboard tile's with the dashboard's filters and its own laid over it
+ * — through R2 SQL and the query cache, as the project, no token's hour
+ * metered; who listens read from the project's destinations, as its internal
+ * events are matched; its event handed to them on the destinations' queue.
+ */
+export const SubscriptionDeliveryWorkflow = subscriptionDeliveryWorkflow<Env>((env, project) => ({
+	ask: (asked, options) =>
+		askSubscribed(varsOf(env, project), questionOptions(env, project), asked, options),
+	listening: async (subscriptionId) => {
+		const { FLAGS } = env;
+		if (!FLAGS) return [];
+		const { destinations } = await definitionsOf(
+			objectFlagStore(FLAGS, project),
+			project,
+			Date.now(),
+			caches.default,
+		);
+		return listeningDestinations(destinations ?? [], subscriptionId);
+	},
+	emit: async (event) => (await internalEventsOf(env)?.emit(project, event)) ?? [],
+}));
+
+/**
+ * A saved experiment's day of points (`@plovent/flags`' `points.ts`, API.md
+ * §5.39), as this Worker's Workflow: each metric's question priced dry and
+ * held to EXPERIMENT_DAILY_BYTES, then asked as `/v0/query` asks it, through
+ * R2 SQL and the query cache, as the project; a newly significant variant's
+ * event handed to the project's internal destinations.
+ */
+export const ExperimentPointsWorkflow = experimentPointsWorkflow<Env>((env, project) => ({
+	ask: (question) => askSaved(varsOf(env, project), questionOptions(env, project), question),
+	price: async (question) => {
+		try {
+			const dry = (await askSaved(varsOf(env, project), questionOptions(env, project), {
+				...question,
+				dry_run: true,
+			})) as { meta?: { estimate?: { bytes?: number } } };
+			return dry.meta?.estimate?.bytes ?? null;
+		} catch {
+			// Unpriced where the manifests cannot be read: admitted as nothing, as views' runs are.
+			return null;
+		}
+	},
+	emit: async (event) => (await internalEventsOf(env)?.emit(project, event)) ?? [],
+	dailyBytes: experimentDailyBytes(env.EXPERIMENT_DAILY_BYTES),
+	zone: projectZone(varsOf(env, project)),
+	// A guardrail's rollback marked on the charts, and the alerts guardrails name (API.md §5.45).
+	...(env.LIBRARY ? guardrailKitOf(env.LIBRARY, project) : {}),
+}));
+
+/** What guardrail checks read and write of the project's library: annotations, and its alerts. */
+function guardrailKitOf(
+	namespace: NonNullable<Env["LIBRARY"]>,
+	project: string,
+): Pick<PointsKit, "annotate" | "alerts"> {
+	const library = objectLibrary(namespace, project);
+	return {
+		annotate: async (content, at) => {
+			const outcome = await library.createAnnotation({
+				content,
+				date_marker: at,
+				scope: "project",
+				insight_id: null,
+				dashboard_id: null,
+				emoji: null,
+				creation_type: "USR",
+				hidden_in_user_interface: null,
+				by: "system",
+				now: Date.now(),
+			});
+			return "annotation" in outcome ? String(outcome.annotation.id) : null;
+		},
+		alerts: async (ids) => {
+			const states: Record<string, AlertState | null> = {};
+			for (const id of ids) {
+				const view = await library.alert(id);
+				states[id] = view
+					? {
+							name: view.alert.name,
+							state: view.alert.state,
+							last_notified_at: view.alert.last_notified_at,
+						}
+					: null;
+			}
+			return states;
+		},
+	};
+}
+
+/**
+ * How long an event takes, at most, to land in the events table once it
+ * arrived: the streams' roll interval (`--roll-interval` in
+ * `infra/provision.sh`). A unit's settle probe pads its quiet period by it,
+ * so arrivals still on their way do not read as quiet.
+ */
+const PIPELINES_ROLL_MS = 300_000;
+
+/**
+ * A trace or session unit's run (`@plovent/evaluations`' `aggregate.ts`,
+ * API.md §5.43), as this Worker's Workflow: settled by probes of its latest
+ * arrival, then read and judged whole, through R2 SQL as the project, its
+ * `$ai_evaluation` ingested as the queue's consumer ingests one; the daily
+ * cap held to, and a user's error turning the evaluation off as a run's does.
+ */
+export const EvaluationUnitsWorkflow = evaluationUnitsWorkflow<Env>((env, project) => {
+	const { FLAGS } = env;
+	if (!FLAGS) throw new Error("a unit's run needs the FLAGS object");
+	const store = objectFlagStore(FLAGS, project);
+	const reads = evaluationUnitReadsOf(varsOf(env, project), questionOptions(env, project));
+	const transport = modelTransportOf(env);
+	const deps: AggregateDeps = {
+		evaluation: async (_project, id) =>
+			(await store.evaluationDoc("evaluation", id)) as unknown as StoredEvaluation | null,
+		latestArrival: (probe) => reads.latestArrival(probe),
+		unitTimestamps: (params, from, to) => reads.unitTimestamps(params, from, to),
+		execute: unitExecutors({
+			reads,
+			judge: async (call) => {
+				const now = Date.now();
+				const definitions = (await definitionsOf(store, project, now, caches.default)).evaluations;
+				const used = new Set<string>();
+				const result = await callLlmJudge(
+					call,
+					{
+						keys: (definitions?.keys ?? []) as unknown as StoredProviderKey[],
+						activeKeyId:
+							(definitions?.config?.active_provider_key_id as string | null | undefined) ?? null,
+						keyUsed: (id) => used.add(id),
+					},
+					{ transport, box: await boxOf(env) },
+				);
+				if (used.size > 0) await markKeysUsed(store, used, now).catch(() => undefined);
+				return result;
+			},
+			now: Date.now,
+		}),
+		emit: unitEmitter({
+			capture: async (asked, events) => {
+				// A step has no request to outlive: what ingest leaves running is awaited here.
+				const pending: Promise<unknown>[] = [];
+				const ctx = {
+					waitUntil: (promise: Promise<unknown>) => void pending.push(promise),
+					passThroughOnException: () => undefined,
+					props: {},
+				} as unknown as ExecutionContext;
+				await evaluationCapture(env, ctx)(asked, events);
+				await Promise.allSettled(pending);
+			},
+			now: Date.now,
+		}),
+		admit: async (_project, wanted) =>
+			(await store.admitEvaluationRuns(utcDay(Date.now()), wanted, dailyRunsOf(env))).admitted >=
+			wanted,
+		store,
+		forget: (asked) => forgetDefinitions(asked, caches.default),
+		internal: async (asked, event) => (await internalEventsOf(env)?.emit(asked, event)) ?? [],
+		landingLagMs: PIPELINES_ROLL_MS,
+		now: Date.now,
+	};
+	return deps;
+});
+
+/**
+ * An evaluation's backfill (`@plovent/evaluations`' `backfill.ts`, API.md
+ * §5.43), as this Worker's Workflow: a page of the window's units a minute,
+ * read as questions are read, through R2 SQL and the query cache, as the
+ * project; each generation queued for the consumer, each trace or session a
+ * unit's Workflow instance, the daily cap held to.
+ */
+export const EvaluationBackfillsWorkflow = evaluationBackfillsWorkflow<Env>((env, project) => {
+	const { FLAGS, EVALUATIONS_QUEUE, EVALUATION_UNITS, TABLES } = env;
+	if (!FLAGS) throw new Error("a backfill needs the FLAGS object");
+	return {
+		store: objectFlagStore(FLAGS, project),
+		reads: evaluationBackfillReads(varsOf(env, project), questionOptions(env, project)),
+		send: async (messages) => {
+			if (!EVALUATIONS_QUEUE) throw new Error("a backfill needs EVALUATIONS_QUEUE");
+			await EVALUATIONS_QUEUE.sendBatch(messages.map((body) => ({ body })));
+		},
+		...(TABLES
+			? { spill: async (key: string, body: string) => void (await TABLES.put(key, body)) }
+			: {}),
+		createUnits: async (batch) => {
+			if (!EVALUATION_UNITS) throw new Error("a trace or session backfill needs EVALUATION_UNITS");
+			return (await EVALUATION_UNITS.createBatch(batch)).map((instance) => instance.id);
+		},
+		dailyRuns: dailyRunsOf(env),
+		now: Date.now,
+	};
+});
+
+/** What a project's question asked outside a request reads with: the query cache, the rollup's and late index's reports, the manifests, its flags object. */
+function questionOptions(env: Env, project: string): ApiOptions {
+	const { ROLLUP_CURSOR, FLAGS } = env;
+	const files = pricing(env);
+	return {
+		cache: new CacheApiQueryCache({ cache: caches.default }),
+		// A parked product's questions refused here as in a request (API.md §3.12).
+		products: productsFor(env),
+		...(ROLLUP_CURSOR
+			? {
+					rollup_covers: rememberedCoverage(reconcileStore({ ROLLUP_CURSOR }), {
+						cache: caches.default,
+					}),
+					late_index: rememberedLate(reconcileStore({ ROLLUP_CURSOR }), { cache: caches.default }),
+				}
+			: {}),
+		...(files ? { tableFiles: files } : {}),
+		...(FLAGS ? { flags: objectFlagStore(FLAGS, project), flagsCache: caches.default } : {}),
+	};
+}
+
+/**
+ * The project's internal events (`@plovent/destinations`): an alert's,
+ * matched to its internal destinations and queued as ingest queues events'
+ * matches. Undefined without destinations.
+ */
+function internalEventsOf(env: Env) {
+	const { FLAGS, DESTINATIONS, DESTINATIONS_QUEUE, TABLES } = env;
+	if (!FLAGS || !DESTINATIONS || !DESTINATIONS_QUEUE) return undefined;
+	return internalEvents({
+		functions: async (project, now) =>
+			(await definitionsOf(objectFlagStore(FLAGS, project), project, now, caches.default))
+				.destinations ?? [],
+		send: async (messages) => {
+			await DESTINATIONS_QUEUE.sendBatch(messages.map((body) => ({ body })));
+		},
+		...(TABLES
+			? { spill: async (key: string, body: string) => void (await TABLES.put(key, body)) }
+			: {}),
+		project: (project) => ({
+			name: projectsOf(env).byId(project)?.name ?? project,
+			siteUrl: (env.PUBLIC_URL ?? "").replace(/\/+$/, ""),
+		}),
+	});
+}
+
+/** The API's way to the project's internal destinations, where there are destinations. */
+function internalEventsOptionOf(env: Env): Pick<ApiOptions, "internalEvents"> {
+	const events = internalEventsOf(env);
+	return events ? { internalEvents: (project, event) => events.emit(project, event) } : {};
+}
+
+/**
+ * Where error tracking's internal events go as ingest makes them (API.md
+ * §5.22): each emitted to the project's internal destinations after the
+ * response, its definitions read from the colo's cache. Nothing is read or
+ * queued for a batch that set none off; none without destinations.
+ */
+function issueEventsOf(env: Env, ctx: ExecutionContext): Pick<IngestDeps, "issueEvents"> {
+	const events = internalEventsOf(env);
+	if (!events) return {};
+	return {
+		issueEvents: {
+			dispatch: (project, sent) => {
+				ctx.waitUntil(
+					Promise.allSettled(sent.map((event) => events.emit(project, event))).then((results) => {
+						for (const result of results) {
+							if (result.status === "rejected") {
+								console.error("error tracking's internal event not sent", result.reason);
+							}
+						}
+					}),
+				);
+			},
+		},
+	};
+}
+
+/** Where the deployment's model calls go (§5.43): the network, the `AI` binding, and AI Gateway where named. */
+function modelTransportOf(env: Env): ModelTransport {
+	return {
+		fetch: (url, init) => fetch(url, init),
+		...(env.AI ? { ai: env.AI } : {}),
+		...(env.AI_GATEWAY
+			? {
+					gateway: {
+						id: env.AI_GATEWAY,
+						...(env.AI_GATEWAY_TOKEN ? { token: env.AI_GATEWAY_TOKEN } : {}),
+					},
+				}
+			: {}),
+	};
+}
+
+/** The judged runs a project may make a UTC day: `EVALUATION_DAILY_RUNS`, 10,000 unless set to a whole number. */
+function dailyRunsOf(env: Pick<Env, "EVALUATION_DAILY_RUNS">): number {
+	const raw = env.EVALUATION_DAILY_RUNS;
+	const set =
+		typeof raw === "number"
+			? raw
+			: raw === undefined || raw.trim() === ""
+				? Number.NaN
+				: Number(raw);
+	return Number.isFinite(set) && set >= 0 ? Math.floor(set) : DEFAULT_EVALUATION_DAILY_RUNS;
+}
+
+/**
+ * `$ai_evaluation` events ingested into their project as its SDKs would send
+ * them, each with its own uuid; thrown where any did not land, so the runs
+ * are tried again and the uuids count each once.
+ */
+function evaluationCapture(env: Env, ctx: ExecutionContext) {
+	return async (project: string, events: readonly EvaluationEvent[]): Promise<void> => {
+		const target = projectsOf(env).byId(project);
+		if (!target) return;
+		const { FLAGS } = env;
+		const definitions = FLAGS
+			? (asked: string, now: number) =>
+					definitionsOf(objectFlagStore(FLAGS, asked), asked, now, caches.default)
+			: undefined;
+		const ingested = await ingest(
+			{
+				token: target.token,
+				events: events.map((event) => ({
+					event: event.event,
+					uuid: event.uuid,
+					distinct_id: event.distinct_id,
+					properties: event.properties,
+					timestamp: event.timestamp,
+				})),
+				sent_at: null,
+				bytes: JSON.stringify(events).length,
+			},
+			ingestDepsOf(env, ctx, definitions, exceptionsOf(env), undefined),
+		);
+		if (ingested.unsent > 0)
+			throw new Error(`${ingested.unsent} $ai_evaluation events did not land`);
+	};
+}
+
+/**
+ * Cloudflare Workers Issues' events (§5.22) ingested into the project whose
+ * connection read them, as its SDKs would send them, each with its own
+ * uuid; thrown where any did not land, so the delivery is answered as not
+ * recorded, Cloudflare sends it again, and the uuids count each once.
+ */
+function cloudflareCapture(env: Env, ctx: ExecutionContext, project: ApiProject) {
+	return async (events: readonly CloudflareEvent[]): Promise<void> => {
+		const { FLAGS } = env;
+		const definitions = FLAGS
+			? (asked: string, now: number) =>
+					definitionsOf(objectFlagStore(FLAGS, asked), asked, now, caches.default)
+			: undefined;
+		const ingested = await ingest(
+			{
+				token: project.token,
+				events: events.map((event) => ({
+					event: event.event,
+					uuid: event.uuid,
+					distinct_id: event.distinct_id,
+					properties: event.properties,
+					timestamp: event.timestamp,
+				})),
+				sent_at: null,
+				bytes: JSON.stringify(events).length,
+			},
+			ingestDepsOf(env, ctx, definitions, exceptionsOf(env), undefined),
+		);
+		if (ingested.unsent > 0) throw new Error(`${ingested.unsent} Cloudflare events did not land`);
+	};
+}
+
+/** What the queue's consumer judges with, and where its results go (§5.43); undefined without FLAGS. */
+async function evaluationConsumerOf(
+	env: Env,
+	ctx: ExecutionContext,
+): Promise<EvaluationConsumerDeps | undefined> {
+	const { FLAGS, TABLES, EVALUATION_UNITS } = env;
+	if (!FLAGS) return undefined;
+	const box = await boxOf(env);
+	return {
+		definitions: async (project, now) =>
+			(await definitionsOf(objectFlagStore(FLAGS, project), project, now, caches.default))
+				.evaluations,
+		store: (project) => objectFlagStore(FLAGS, project),
+		forget: (project) => forgetDefinitions(project, caches.default),
+		runners: evaluationRunners({ transport: modelTransportOf(env), box }),
+		dailyRuns: dailyRunsOf(env),
+		...(TABLES
+			? {
+					spilled: {
+						get: async (key: string) => (await TABLES.get(key))?.text() ?? null,
+						delete: (key: string) => TABLES.delete(key),
+					},
+				}
+			: {}),
+		capture: evaluationCapture(env, ctx),
+		internal: async (project, event) => (await internalEventsOf(env)?.emit(project, event)) ?? [],
+		...(EVALUATION_UNITS
+			? { units: { createBatch: (batch) => EVALUATION_UNITS.createBatch(batch) } }
+			: {}),
+	};
+}
+
+/**
+ * What the API's evaluations need besides the flags object (§5.43): the
+ * key provider keys are sealed with, where model calls go, and a one-off
+ * run, judged here as the queue's consumer judges and held to the same
+ * daily cap.
+ */
+function evaluationsOf(env: Env, box: SecretBox | null, ctx: ExecutionContext): EvaluationsDeps {
+	return {
+		box,
+		transport: modelTransportOf(env),
+		queued: env.EVALUATIONS_QUEUE !== undefined,
+		dailyRuns: dailyRunsOf(env),
+		runNow: async (project, evaluation, generation, runId) => {
+			const consumer = await evaluationConsumerOf(env, ctx);
+			if (!consumer) return null;
+			const now = Date.now();
+			if (evaluation.evaluation_type !== "hog") {
+				const admitted = await consumer
+					.store(project)
+					.admitEvaluationRuns(utcDay(now), 1, consumer.dailyRuns);
+				if (admitted.admitted === 0) throw new DailyCapReached(consumer.dailyRuns);
+			}
+			const definitions = await consumer.definitions(project, now);
+			const used = new Set<string>();
+			const outcome = await runGeneration(
+				evaluation,
+				generation,
+				{ run_id: runId },
+				{
+					project,
+					keys: (definitions?.keys ?? []) as unknown as StoredProviderKey[],
+					activeKeyId:
+						(definitions?.config?.active_provider_key_id as string | null | undefined) ?? null,
+					now,
+					keyUsed: (id) => used.add(id),
+				},
+				consumer,
+			);
+			if (used.size > 0)
+				await markKeysUsed(consumer.store(project), used, now).catch(() => undefined);
+			if (outcome.kind !== "emit") return null;
+			await consumer.capture(project, [outcome.event]);
+			return { uuid: outcome.event.uuid, properties: outcome.event.properties };
+		},
+		...(env.EVALUATION_BACKFILLS
+			? { backfills: evaluationBackfillsOf(env.EVALUATION_BACKFILLS) }
+			: {}),
+	};
+}
+
+/** Starts and stops a backfill's Workflow instance, one a backfill (§5.43). */
+function evaluationBackfillsOf(
+	workflow: Workflow<EvaluationBackfillParams>,
+): NonNullable<EvaluationsDeps["backfills"]> {
+	return {
+		start: async (project, evaluation, backfill) => {
+			await workflow.create({
+				id: backfillInstanceId(backfill),
+				params: { project, evaluation, backfill },
+			});
+		},
+		cancel: async (_project, backfill) => {
+			try {
+				await (await workflow.get(backfillInstanceId(backfill))).terminate();
+			} catch (error) {
+				// The walk stops at the cancelled document on its next tick anyway.
+				console.error(
+					"evaluation backfill not terminated",
+					error instanceof Error ? error.message : "error",
+				);
+			}
+		},
+	};
+}
+
+/**
+ * What the API's alerts need besides the library object: their test
+ * deliveries sent, where there are destinations; and whether metrics are
+ * served here, which metrics alerts need.
+ */
+function alertsOf(env: Env): NonNullable<ApiOptions["alerts"]> {
+	const events = internalEventsOf(env);
+	return {
+		...(events ? { emit: (project, event) => events.emit(project, event) } : {}),
+		metrics: env.METRICS !== undefined,
+		logs: env.LOGS_ALERT_CHECKS !== undefined,
+	};
+}
+
+/**
+ * Logs' rules at intake (API.md §5.23): each project's rules and settings,
+ * from its flags object, kept 30 seconds as its definitions are; its
+ * rate-limit buckets; and the deployment's days.
+ */
+function logsRulesOf(env: Env): LogsRulesPort {
+	const { FLAGS, LOGS_LIMITER } = env;
+	return {
+		...(FLAGS
+			? {
+					document: (project: string) =>
+						logsDocumentOf(
+							{
+								logsDocument: () => objectFlagStore(FLAGS, project).logsRules({ op: "document" }),
+							},
+							project,
+							Date.now(),
+							caches.default,
+						),
+				}
+			: {}),
+		...(LOGS_LIMITER
+			? { limiter: (project: string) => objectLogsLimiter(LOGS_LIMITER, project) }
+			: {}),
+		retention: {
+			days: daysOf(env.LOGS_RETENTION_DAYS, DEFAULT_RETENTION_DAYS),
+			cap: daysOf(env.LOGS_MAX_RETENTION_DAYS, DEFAULT_MAX_RETENTION_DAYS),
+		},
+	};
+}
+
+/** Where the API starts a saved experiment's backfill: an `EXPERIMENT_POINTS` instance of its own (§5.39). */
+function experimentPointsOf(
+	workflow: Workflow<PointParams>,
+): NonNullable<ApiOptions["experimentPoints"]> {
+	return {
+		start: async (project, backfill, experimentId) => {
+			await workflow.create({
+				id: backfillInstance(project, backfill.id),
+				params: { project, experimentId, day: backfill.from_day, as_of: 0, backfill: backfill.id },
+			});
+		},
+	};
+}
+
+/** Where imports' tables are written: the `warehouse` namespace of `TABLES`' catalog; undefined without it. */
+function warehouseTables(env: Env) {
+	const { TABLES, R2_CATALOG_TOKEN, R2_SQL_ACCOUNT_ID, R2_SQL_BUCKET } = env;
+	if (!TABLES || !R2_CATALOG_TOKEN || !R2_SQL_ACCOUNT_ID || !R2_SQL_BUCKET) return undefined;
+	return {
+		catalog: new RestCatalog({
+			endpoint: `https://catalog.cloudflarestorage.com/${R2_SQL_ACCOUNT_ID}/${R2_SQL_BUCKET}`,
+			warehouse: `${R2_SQL_ACCOUNT_ID}_${R2_SQL_BUCKET}`,
+			token: R2_CATALOG_TOKEN,
+		}),
+		store: r2ObjectStore(TABLES, R2_SQL_BUCKET),
+		namespace: WAREHOUSE_NAMESPACE,
+	};
+}
+
+/**
+ * Imports in the API (§5.27): the project's object, the key sources'
+ * secrets are sealed with, Stripe's checks of a key, and the catalog a
+ * deleted table's data is dropped from, files and all, where the Worker
+ * can write it.
+ */
+function warehouseApi(
+	env: Env,
+	namespace: DurableObjectNamespace<WarehouseDO>,
+	project: string,
+	box: SecretBox | null,
+): NonNullable<ApiOptions["warehouse"]> {
+	const tables = warehouseTables(env);
+	return {
+		store: projectWarehouse(env, namespace, project),
+		box,
+		...sourceChecks({ fetch: (url, init) => fetch(url, init) }),
+		// A source's webhook endpoint at Stripe, made, read and deleted (§5.27).
+		stripeFetch: (url, init) => fetch(url, init),
+		...(tables
+			? {
+					dropTable: async (table) => {
+						await tables.catalog.dropTable(table.namespace, table.table, true);
+					},
+				}
+			: {}),
+	};
+}
+
+/**
+ * A project's imports object, with the deployment's exchange rates: kept by
+ * its default project's object, which the hourly cron refreshes, and read by
+ * every project's questions (API.md §3.2, §5.35).
+ */
+function projectWarehouse(
+	env: Env,
+	namespace: DurableObjectNamespace<WarehouseDO>,
+	project: string,
+): ReturnType<typeof objectWarehouse> {
+	const store = objectWarehouse(namespace, project);
+	const keeper = projectsOf(env).defaultProject.id;
+	if (keeper === project) return store;
+	const rates = objectWarehouse(namespace, keeper);
+	return { ...store, ratesMeta: () => rates.ratesMeta() };
+}
+
+/**
+ * Error tracking for this isolate: one, so each project's rules are read
+ * once in 30 seconds whatever the requests (`@plovent/error-tracking`).
+ */
+let exceptions: ReturnType<typeof exceptionProcessor> | undefined;
+
+function exceptionsOf(env: Env): ReturnType<typeof exceptionProcessor> | undefined {
+	const { ISSUES, SYMBOL_SETS } = env;
+	if (!ISSUES) return undefined;
+	exceptions ??= exceptionProcessor({
+		issues: (project) => objectIssueStore(ISSUES, project),
+		// Source maps as PostHog finds them: uploaded with posthog-cli, else fetched from the script's URL.
+		symbols: {
+			...(SYMBOL_SETS ? { bucket: () => r2Symbols(SYMBOL_SETS) } : {}),
+			fetch: {},
+		},
+	});
+	return exceptions;
+}
+
+/**
+ * A project's flags object, told the project's zone, which its tallies
+ * count days in, and how to seed them: the events table through R2 SQL, and
+ * each person's object (FLAGS.md §5). Without R2 SQL, a tally is never
+ * ready, and a flag naming a cohort that asks what the person did fails.
+ */
+export class FlagsDO extends FlagStoreDO<Env> {
+	/** The project it keeps the flags of: its name says, `flags:<project>`. */
+	private project(): string {
+		return projectNamed(this.env, this.ctx.id.name, "flags:");
+	}
+
+	protected override zone(): string {
+		return projectZone(varsOf(this.env, this.project()));
+	}
+
+	protected override renewEvery(): number | null {
+		return renewEveryOf(this.env.TALLY_RENEW_HOURS);
+	}
+
+	/**
+	 * Where the activity record's oldest entries go past its budget (API.md
+	 * §5.45): the `TABLES` bucket, under a prefix of the project's own, kept
+	 * as long as the bucket is. Without it, they are dropped.
+	 */
+	protected override activityArchive(): ActivityArchive | null {
+		const { TABLES } = this.env;
+		return TABLES ? r2ActivityArchive(TABLES, `activity/${this.project()}/`) : null;
+	}
+
+	/** Saved experiments' points (API.md §5.39): each due experiment-day an `EXPERIMENT_POINTS` instance. */
+	protected override experimentPoints(): ExperimentPointsHook | null {
+		const { EXPERIMENT_POINTS } = this.env;
+		return EXPERIMENT_POINTS ? { workflow: EXPERIMENT_POINTS, project: this.project() } : null;
+	}
+
+	protected override seeding(): Seeding | null {
+		const { R2_SQL_ACCOUNT_ID, R2_SQL_BUCKET, R2_SQL_TOKEN, PERSON } = this.env;
+		if (!R2_SQL_ACCOUNT_ID || !R2_SQL_BUCKET || !R2_SQL_TOKEN) return null;
+		return {
+			engine: new R2SqlEngine({
+				account_id: R2_SQL_ACCOUNT_ID,
+				bucket: R2_SQL_BUCKET,
+				token: R2_SQL_TOKEN,
+			}),
+			tables: {
+				project: this.project(),
+				catalog: DEFAULT_CATALOG,
+				dialect: DIALECTS.r2sql,
+				lag: RAW_LAG_MS,
+			},
+			fold: async (personId, key, since, counts) => {
+				await seedTally(PERSON, personId, key, since, counts);
+			},
+		};
+	}
+}
+
+/**
+ * A person's object, told where its ingestion warnings go: what it drops for
+ * size goes to its project's flags object, which keeps and lists them
+ * (API.md §4.7). Without `FLAGS`, nowhere.
+ */
+export class PersonDO extends PersonObject<Env> {
+	constructor(ctx: DurableObjectState, env: Env) {
+		// Parked batch exports' table is fed nothing (API.md §3.12).
+		super(ctx, offeredEnv(env));
+	}
+
+	protected override warnings(): IngestionWarningSink | null {
+		const { FLAGS } = this.env;
+		if (!FLAGS) return null;
+		return {
+			record: async (project, warnings) => {
+				await objectFlagStore(FLAGS, project).recordIngestionWarnings(warnings, Date.now());
+			},
+		};
+	}
+}
+
+/**
+ * A project's insights, dashboards and alerts (`@plovent/library`): its
+ * alerts' schedules kept in its project's zone.
+ */
+export class LibraryDO extends LibraryObject<Env> {
+	constructor(ctx: DurableObjectState, env: Env) {
+		// A parked product's Workflows out: its alarm schedules none of them (API.md §3.12).
+		super(ctx, offeredEnv(env));
+	}
+
+	protected override alertVars(): Env {
+		return varsOf(this.env, projectNamed(this.env, this.ctx.id.name, "library:"));
+	}
+}
+
+/** The project's time zone, for flags; UTC when unset, or one the API reports unknown (§3.4). */
+function projectZone(env: Pick<Env, "PROJECT_TIMEZONE">): string {
+	const zone = env.PROJECT_TIMEZONE?.trim() || "UTC";
+	return knownZone(zone) ? zone : "UTC";
+}
+
+/** The deployment's projects, read once an isolate: workerd hands every request the same `env`. */
+const registries = new WeakMap<Env, StaticProjectRegistry>();
+
+/**
+ * The deployment's projects (API.md §3.2): `PROJECTS`, or the one
+ * `PROJECT_TOKEN` and `PROJECT_ID` name. A mistake in them is thrown on the
+ * first request, before anything is written under a wrong project.
+ */
+function projectsOf(env: Env): StaticProjectRegistry {
+	let projects = registries.get(env);
+	if (!projects) {
+		projects = StaticProjectRegistry.fromVars(env);
+		registries.set(env, projects);
+	}
+	return projects;
+}
+
+/** Whether the deployment lists its projects, rather than naming its one. */
+const listsProjects = (env: Env) => env.PROJECTS !== undefined && env.PROJECTS !== "";
+
+/** A project's vars: the deployment's, with the project's own over them. */
+function varsOf(env: Env, project: string): Env {
+	const found = projectsOf(env).byId(project);
+	return found ? projectEnv(env, found) : { ...env, PROJECT_ID: project };
+}
+
+/** The project an object keeps: its name's, `<prefix><project>`; the default, for one named otherwise. */
+function projectNamed(env: Env, name: string | undefined, prefix: string): string {
+	return name?.startsWith(prefix) ? name.slice(prefix.length) : projectsOf(env).defaultProject.id;
+}
+
+// `POST /v0/sql`'s parser: handed its module now, instantiated on the first query.
+useWorkerParser();
+
+/** Where MCP clients connect: one endpoint, POST only. */
+const MCP_PATH = "/v0/mcp";
+
+/**
+ * The auth Worker's published keys, kept a few minutes: they change only when
+ * it rotates them, and a token signed by a new one waits at most that long.
+ */
+let keysCache: { at: number; keys: Promise<JSONWebKeySet> } | undefined;
+const KEYS_TTL_MS = 5 * 60_000;
+
+/**
+ * The approval page's own calls on change requests (API.md §5.45): the auth
+ * Worker signs a person in and makes them a token for these routes alone,
+ * minutes long, `purpose: "approval"`, its audience `/v0/approvals`, so it
+ * opens nothing else and no access token opens these as theirs. The person
+ * where it verifies, with full access only where their own role has it, which
+ * an approval needs; null where it does not verify.
+ */
+async function approverOf(request: Request, oauth: OAuthResource): Promise<Caller | null> {
+	const bearer = /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
+	if (!bearer || !looksLikeJwt(bearer)) return null;
+	const claims = await verifyAccessToken(bearer, {
+		...oauth,
+		resource: new URL("/v0/approvals", oauth.resource).toString(),
+	});
+	if (!claims?.sub || claims.purpose !== "approval") return null;
+	const granted = (typeof claims.scope === "string" ? claims.scope : "").split(" ");
+	const full = granted.includes(FULL_ACCESS);
+	return {
+		id: `oauth:${claims.sub}`,
+		label: typeof claims.name === "string" && claims.name !== "" ? claims.name : "a person",
+		scopes: granted.filter((scope): scope is (typeof SCOPES)[number] =>
+			(SCOPES as readonly string[]).includes(scope),
+		),
+		template: full ? "full_access" : "agent",
+		limited: !full,
+		...(Array.isArray(claims.projects)
+			? {
+					projects: claims.projects.filter(
+						(project): project is string => typeof project === "string",
+					),
+				}
+			: {}),
+	};
+}
+
+/** OAuth at `/v0/mcp`, when the deployment has an authorization server. */
+function oauthOf(env: Env): OAuthResource | null {
+	const { AUTH, AUTH_ISSUER, MCP_RESOURCE } = env;
+	if (!AUTH || !AUTH_ISSUER || !MCP_RESOURCE) return null;
+	return {
+		resource: MCP_RESOURCE,
+		issuer: AUTH_ISSUER,
+		// Every read, the writes OAuth offers an assistant, full access for a person whose own
+		// role has it, and a refresh token (§9, §5.45); none only a parked product asks (§3.12).
+		scopes: offeredScopes([...OAUTH_SCOPES, FULL_ACCESS, "offline_access"], productsFor(env)),
+		keys: () => {
+			if (!keysCache || Date.now() - keysCache.at > KEYS_TTL_MS) {
+				const keys = AUTH.fetch(`${AUTH_ISSUER}/jwks`).then(async (response) => {
+					if (!response.ok)
+						throw new Error(`the auth Worker answered ${response.status} for its keys`);
+					return (await response.json()) as JSONWebKeySet;
+				});
+				keys.catch(() => {
+					keysCache = undefined;
+				});
+				keysCache = { at: Date.now(), keys };
+			}
+			return keysCache.keys;
+		},
+	};
+}
+
+interface Env {
+	PERSON: DurableObjectNamespace<PersonDO>;
+	/** One object per group, written by `$groupidentify`. */
+	GROUP: DurableObjectNamespace<GroupDO>;
+	STREAM: { send(records: EventRecord[]): Promise<void> };
+	/**
+	 * Where each merged distinct id's events belong: the `person_overrides`
+	 * table. Read by PersonDO, which delivers overrides itself, from an alarm.
+	 */
+	OVERRIDES: OverrideStream;
+	/** People's current properties: the `persons` table. Also PersonDO's. */
+	PERSONS: PersonStream;
+	/**
+	 * Which person each distinct id belongs to: the `person_distinct_ids`
+	 * table, which a persons batch export reads (API.md §5.26). Also
+	 * PersonDO's; without it, each id's latest home waits in its object.
+	 */
+	PERSON_DISTINCT_IDS?: DistinctIdStream;
+	/** Groups' current properties: the `groups` table. Read by GroupDO. */
+	GROUPS: GroupStream;
+	/** The project token you put in your SDK's `api_key`. Not a secret. */
+	PROJECT_TOKEN?: string;
+	/** The project's id: with `PROJECTS`, the one a request that names none acts on. */
+	PROJECT_ID?: string;
+	/**
+	 * Several sites in one deployment (API.md §3.2): a JSON array, each entry
+	 * `{"id", "token", "name"?, "timezone"?, "week_start"?}` and any of the
+	 * person and recording switches below, by their lower-case names. Unset,
+	 * the deployment has one project, `PROJECT_TOKEN`'s.
+	 */
+	PROJECTS?: string | readonly object[];
+	/**
+	 * The parked products this deployment offers (API.md §3.12): a
+	 * comma-separated list of their names, or `all`. Unset, none: the loop
+	 * alone — capture, persons and groups, product and web analytics, saved
+	 * insights and dashboards, annotations, replay, error tracking, flags and
+	 * experiments, insight alerts and destinations, MCP and Skills. A name that
+	 * is no product is thrown on the first request.
+	 */
+	PRODUCTS?: string | readonly string[];
+	/**
+	 * The pre-aggregated table and the object that remembers how far the
+	 * rollup job has got. Both optional: without them the deployment still
+	 * ingests and still answers every dashboard, from raw events — the rollup
+	 * makes a trend ~25x cheaper to read, it is not required to read one.
+	 */
+	ROLLUP?: { send(records: RollupRecord[]): Promise<void> };
+	ROLLUP_CURSOR?: DurableObjectNamespace<RollupDO>;
+	/**
+	 * Session replay's summary rows (REPLAY.md §4). With `TABLES`, where the
+	 * blocks go under `recordings/`, what hiding rows takes (`R2_CATALOG_TOKEN`
+	 * and R2 SQL's settings), and `SESSION_RECORDING` set, the project
+	 * records: only where a recording can be deleted and erased too. Without
+	 * them, `/s/` tells SDKs to pause, and remote config says recording is off.
+	 */
+	RECORDINGS?: { send(records: RecordingRecord[]): Promise<void> };
+	/**
+	 * Recordings' console lines, which a recordings question searches
+	 * (REPLAY.md §4). Without it, lines are counted and not kept.
+	 */
+	CONSOLE_LOGS?: { send(records: ConsoleLogRecord[]): Promise<void> };
+	/** How long recordings are kept: 30d, 90d, 1y, 5y, true, or false for none. */
+	SESSION_RECORDING?: string | boolean;
+	/** Console lines in recordings: on unless false, as in PostHog. */
+	SESSION_RECORDING_CONSOLE_LOGS?: string | boolean;
+	/**
+	 * Heatmaps' points (API.md §5.17). With `HEATMAPS_OPT_IN` set, posthog-js
+	 * records heatmaps and the points are kept: only where they can be.
+	 */
+	HEATMAPS?: { send(records: HeatmapRecord[]): Promise<void> };
+	/** PostHog's `heatmaps_opt_in`: off unless true. */
+	HEATMAPS_OPT_IN?: string | boolean;
+	/**
+	 * OpenTelemetry logs (API.md §5.23): what `/i/v1/logs` keeps. Without it,
+	 * the path answers that logs are not served here.
+	 */
+	LOGS?: { send(records: LogRecordRow[]): Promise<void> };
+	/** Each logged attribute counted, which logs' key and value suggestions read. */
+	LOG_ATTRIBUTES?: { send(records: LogAttributeRecord[]): Promise<void> };
+	/**
+	 * Logs' rate-limit rules' buckets (API.md §5.23): one object per project.
+	 * Without it, a rate limit keeps up to its burst of each request.
+	 */
+	LOGS_LIMITER?: DurableObjectNamespace<LogsLimiterDO>;
+	/** How many days a project's log records are kept until it says: 14 unless set. */
+	LOGS_RETENTION_DAYS?: string | number;
+	/** The most days any log record is kept, whatever a project or rule says: 30 unless set. */
+	LOGS_MAX_RETENTION_DAYS?: string | number;
+	/** `off`: no agent writes flags or experiments anywhere here, whatever a project says (§5.45). */
+	AGENT_WRITES?: string;
+	/** How many days spans are kept, and their attributes counted: 14 unless set. */
+	TRACES_RETENTION_DAYS?: string | number;
+	/**
+	 * OpenTelemetry metrics (API.md §5.24): what `/i/v1/metrics` keeps. Without
+	 * it, the path answers that metrics are not served here.
+	 */
+	METRICS?: { send(records: MetricRecordRow[]): Promise<void> };
+	/** Each point's attributes counted, which metric names and attribute suggestions read. */
+	METRIC_ATTRIBUTES?: { send(records: MetricAttributeRecord[]): Promise<void> };
+	/**
+	 * OpenTelemetry traces (API.md §5.38): what `/i/v1/traces` and OTLP's
+	 * `/v1/traces` keep, each span's attributes counted in LOG_ATTRIBUTES.
+	 * Without it, the paths answer that traces are not served here.
+	 */
+	TRACES?: { send(records: SpanRecordRow[]): Promise<void> };
+	/**
+	 * The count table's stream: events per quarter hour, which reconciliation
+	 * writes and mends (`packages/rollup/src/counts.ts`). Optional: without it,
+	 * a count of events in a zone other than UTC, or by the hour, reads raw
+	 * events.
+	 */
+	COUNTS?: CountsStream;
+	/**
+	 * The first-seen table's stream: each person's first event of each name,
+	 * which reconciliation writes and mends (`packages/rollup/src/firsts.ts`).
+	 * Optional: without it, a first-time question reads every event there is.
+	 */
+	FIRSTS?: FirstsStream;
+	/**
+	 * The revenue table's stream: each of the project's revenue events once,
+	 * which reconciliation writes and mends (`packages/rollup/src/revenue.ts`).
+	 * Optional: without it, a person's revenue reads every event there is
+	 * (API.md §5.35).
+	 */
+	REVENUE_EVENTS?: RevenueStream;
+	/** R2 SQL, where the rollup's aggregate runs. A read-only token is enough. */
+	R2_SQL_ACCOUNT_ID?: string;
+	R2_SQL_BUCKET?: string;
+	R2_SQL_TOKEN?: string;
+	/** How far back a first rollup run reaches. Default an hour; see `tick`. */
+	ROLLUP_START_BEHIND_MS?: string | number;
+	/**
+	 * Enables the rollup admin paths. A secret of its own — never
+	 * `PROJECT_TOKEN`, which ships in the page and grants only writing events.
+	 * Unset, those paths 404.
+	 *
+	 *   wrangler secret put ROLLUP_ADMIN_TOKEN
+	 */
+	ROLLUP_ADMIN_TOKEN?: string;
+	/**
+	 * Runs the backfill job on the cron as well as reconciliation. Off by
+	 * default: the rollup is built at ingest, and the job is only for events
+	 * ingested before it existed. See `scheduled` below.
+	 */
+	ROLLUP_BACKFILL?: boolean | string;
+	/** Fraction of settled cache hits to check against R2 SQL. Default 0. */
+	QUERY_CACHE_VERIFY_FRACTION?: string | number;
+	/**
+	 * Switches on the API (`/v0`, see API.md): every scope, and the token
+	 * that issues the rest. A secret of its own. Unset, `/v0` says it is off.
+	 *
+	 *   wrangler secret put ADMIN_TOKEN
+	 */
+	ADMIN_TOKEN?: string;
+	/**
+	 * Tool calls to `/v0/mcp`, counted per token: the MCP spec asks a server to
+	 * rate limit them. Without it, the API's hourly budget still limits what
+	 * they read.
+	 */
+	MCP_RATE?: RateLimit;
+	/**
+	 * Origins a browser-based MCP client may call `/v0/mcp` from, besides this
+	 * Worker's own: comma-separated. Clients that are not pages send none.
+	 */
+	MCP_ORIGINS?: string;
+	/**
+	 * OAuth at `/v0/mcp`, beside API tokens: the auth Worker (`apps/auth`), its
+	 * issuer, and this endpoint's canonical URL, which every token it issues
+	 * names as its audience. All three, or OAuth is off.
+	 */
+	AUTH?: Fetcher;
+	AUTH_ISSUER?: string;
+	MCP_RESOURCE?: string;
+	/** The tokens `ADMIN_TOKEN` issues, hashed. Without it, only `ADMIN_TOKEN` works. */
+	TOKENS?: DurableObjectNamespace<TokenDO>;
+	/**
+	 * Feature flags (FLAGS.md): one object per project. Without it, `/flags`
+	 * answers that there are none and `/v0/flags` says flags are not set up.
+	 */
+	FLAGS?: DurableObjectNamespace<FlagsDO>;
+	/**
+	 * Error tracking (API.md §5.22): one object per project, its issues and
+	 * rules. Without it, exceptions are stored as sent.
+	 */
+	ISSUES?: DurableObjectNamespace<IssuesDO>;
+	/**
+	 * Symbol sets' files (API.md §5.22): source maps posthog-cli uploads, and
+	 * those fetched from scripts' URLs, under `symbolsets/`. Without it, maps
+	 * are still fetched, but not kept, and nothing can be uploaded.
+	 */
+	SYMBOL_SETS?: R2Bucket;
+	/** The project's time zone, for flags' dates without an offset; UTC when unset. */
+	PROJECT_TIMEZONE?: string;
+	/** How often, in hours, flags' tallies are made again; 24 unless set, 0 never. */
+	TALLY_RENEW_HOURS?: string | number;
+	/** The day weeks start on: `sunday`, PostHog's default, or `monday`. */
+	WEEK_START?: string;
+	/**
+	 * The daily job's secret, for taking erasures and reporting them back on
+	 * `/_plovent/erase/claim`, `/ids` and `/done`. Erasing is the API's, with
+	 * `person:write` (API.md §7.4). Unset, those paths are 404.
+	 *
+	 *   wrangler secret put ERASURE_TOKEN
+	 */
+	ERASURE_TOKEN?: string;
+	/**
+	 * The erasures owed to the tables, which `scripts/erase.py --queue` drains
+	 * in a daily batch. Without it an erasure still wipes the person's objects,
+	 * and the tables are left to whoever runs the script by hand.
+	 */
+	ERASURE_QUEUE?: DurableObjectNamespace<ErasureDO>;
+	/**
+	 * The daily job, as a Container: the queued erasures, then the rollup's
+	 * settled days compacted — see `daily-job.ts`. Started every day at
+	 * `DAILY_JOB_HOUR` UTC, or now with `POST /v0/erasures/run`. It
+	 * needs a catalog token that can write, and this Worker's own address to
+	 * report erasures back through:
+	 *
+	 *   wrangler secret put R2_CATALOG_TOKEN
+	 */
+	DAILY_JOB?: DurableObjectNamespace<DailyJob>;
+	R2_CATALOG_TOKEN?: string;
+	/**
+	 * The bucket the tables live in — `R2_SQL_BUCKET`'s. With it and
+	 * `R2_CATALOG_TOKEN`, an erasure also hides the person from every query at
+	 * once, with an equality delete in each table, rather than when the daily
+	 * job rewrites the files; see `hide.ts` in `@plovent/person`.
+	 */
+	TABLES?: R2Bucket;
+	/**
+	 * Where `POST /v0/exports` writes each query's rows, under `exports/`, a
+	 * day each: the hourly cron deletes them after. Without it, 404.
+	 */
+	EXPORTS?: R2Bucket;
+	PUBLIC_URL?: string;
+	/**
+	 * Destinations (API.md §5.25): one object per project, their health,
+	 * masking, logs and metrics; the queue ingest puts each matched event on,
+	 * which this Worker consumes; and the key their secret inputs are sealed
+	 * with, 32 random bytes in base64. All three, or hog functions are off:
+	 *
+	 *   wrangler queues create <the queue wrangler.jsonc names>
+	 *   openssl rand -base64 32 | wrangler secret put ENCRYPTION_KEY
+	 */
+	DESTINATIONS?: DurableObjectNamespace<DestinationsDO>;
+	DESTINATIONS_QUEUE?: Queue<DestinationMessage>;
+	ENCRYPTION_KEY?: string;
+	/**
+	 * Batch exports (API.md §5.26): one object per project, its exports, runs,
+	 * backfills, logs and integrations, its alarm the schedule; and the
+	 * Workflow that runs each run, staging its rows in `TABLES`, reading them
+	 * through R2 SQL's settings above. Their credentials are sealed with
+	 * `ENCRYPTION_KEY`.
+	 */
+	BATCH_EXPORTS?: DurableObjectNamespace<BatchExportsDO>;
+	BATCH_EXPORT_RUNS?: Workflow<{ project: string; exportId: string; runId: string }>;
+	/**
+	 * Imports (API.md §5.27): one object per project, its sources, the
+	 * tables it syncs, their jobs and logs, its alarm the schedules; and the
+	 * Workflow that runs each sync, writing Iceberg tables in the `warehouse`
+	 * namespace of `TABLES`' catalog with `R2_CATALOG_TOKEN`. Sources'
+	 * secrets are sealed with `ENCRYPTION_KEY`.
+	 */
+	WAREHOUSE?: DurableObjectNamespace<WarehouseDO>;
+	WAREHOUSE_SYNCS?: Workflow<SyncParams>;
+	/**
+	 * Views (API.md §5.37) live in the imports object above. Materializing
+	 * one needs this Workflow, which runs each run of views, reading R2 SQL
+	 * and writing Iceberg tables in the `models` namespace of `TABLES`'
+	 * catalog with `R2_CATALOG_TOKEN`; and holds the project's scheduled runs
+	 * to MODELING_DAILY_BYTES a UTC day, 100 GB unless set.
+	 */
+	MODEL_RUNS?: Workflow<ModelRunParams>;
+	MODELING_DAILY_BYTES?: string;
+	/**
+	 * Revenue analytics' exchange rates (API.md §5.35) come from Open
+	 * Exchange Rates with this key, PostHog's source, and from the European
+	 * Central Bank without it. Kept fresh by the imports object, in the
+	 * catalog's `warehouse` namespace:
+	 *
+	 *   wrangler secret put OPEN_EXCHANGE_RATES_APP_ID
+	 */
+	OPEN_EXCHANGE_RATES_APP_ID?: string;
+	/**
+	 * Saved insights and dashboards (API.md §5.28): one object per project,
+	 * its insights, dashboards, tiles and texts, written together, as
+	 * PostHog's are, and its alerts (`ALERT_CHECKS`, below), annotations,
+	 * notebooks and recording playlists (§5.30 to §5.32). Their answers are
+	 * asked as `/v0/query`'s, through R2 SQL and the query cache above.
+	 * Without it, each of them says it is not configured.
+	 */
+	LIBRARY?: DurableObjectNamespace<LibraryDO>;
+	/**
+	 * Insight alerts (API.md §5.29), kept in `LIBRARY`, whose alarm is their
+	 * schedule: each check a Workflow instance, asking its insight's question
+	 * through R2 SQL as the project, and telling the project's internal
+	 * destinations through `DESTINATIONS_QUEUE`. Without it, alerts are kept
+	 * and never checked, and `GET /v0` says `alerts: false`.
+	 */
+	ALERT_CHECKS?: Workflow<AlertCheckParams>;
+	/** The most alerts a project keeps: 200 unless set. */
+	ALERTS_MAX?: string | number;
+	/** The most enabled real-time alerts a project keeps, each checked every 2 minutes: 10 unless set. */
+	REAL_TIME_ALERTS_MAX?: string | number;
+	/**
+	 * The most a project's alert checks read a UTC day, every kind's, in
+	 * bytes: 100 GB unless set. A check over what is left errs, and is due
+	 * again as scheduled (API.md §5.29).
+	 */
+	ALERTS_DAILY_BYTES?: string | number;
+	/**
+	 * Logs alerts (API.md §5.41), kept in `LIBRARY` beside insight alerts,
+	 * whose alarm is their schedule too: a project's due alerts a Workflow
+	 * instance each five-minute tick, counted by one R2 SQL query as the
+	 * project and told to its internal destinations. Served beside
+	 * `ALERT_CHECKS`; without it, `GET /v0` says `logs_alerts: false`.
+	 */
+	LOGS_ALERT_CHECKS?: Workflow<LogsAlertCheckParams>;
+	/** The most logs alerts a project keeps: 20 unless set, PostHog's. */
+	LOGS_ALERTS_MAX?: string | number;
+	/** The most one logs alert's check may read, in bytes: 5 GiB unless set, PostHog's. */
+	LOGS_ALERT_MAX_BYTES?: string | number;
+	/**
+	 * Insight and dashboard subscriptions (API.md §5.40), kept in `LIBRARY`,
+	 * whose alarm is their schedule too: each delivery a Workflow instance,
+	 * asking its insights' questions through R2 SQL as the project and
+	 * handing the answers to the project's internal destinations as
+	 * `$subscription_delivered`. Without it, subscriptions are kept and never
+	 * sent, and `GET /v0` says `subscriptions: false`.
+	 */
+	SUBSCRIPTION_DELIVERIES?: Workflow<SubscriptionDeliveryParams>;
+	/** The most subscriptions a project keeps, paused ones among them: 200 unless set. */
+	SUBSCRIPTIONS_MAX?: string | number;
+	/**
+	 * Saved experiments' day-by-day points (API.md §5.39), kept in `FLAGS`,
+	 * whose alarm starts each due experiment-day as a Workflow instance; and
+	 * each backfill. Without it, no point is asked, and `GET /v0` says
+	 * `experiment_points: false`.
+	 */
+	EXPERIMENT_POINTS?: Workflow<PointParams>;
+	/** The most a project's points read in a UTC day, in bytes: 100 GB unless set. */
+	EXPERIMENT_DAILY_BYTES?: string | number;
+	/** The UTC hour the daily job runs. Default 3. */
+	DAILY_JOB_HOUR?: string | number;
+	/** Person reads in flight per batch. Default 32; see `IngestDeps`. */
+	LOOKUP_CONCURRENCY?: string | number;
+	/** PostHog's per-project person switches; see `wrangler.jsonc`. */
+	FLAG_CALLED_PERSONLESS?: boolean | string;
+	PERSON_PROCESSING_OPT_OUT?: boolean | string;
+	PERSON_LAST_SEEN_AT_ENABLED?: boolean | string;
+	/** PostHog's `capture_dead_clicks`: posthog-js's `$dead_click` events, where a site has not said. */
+	CAPTURE_DEAD_CLICKS?: boolean | string;
+	/**
+	 * AI evaluations (API.md §5.43), kept in `FLAGS`: each generation an
+	 * evaluation samples at ingest is queued here and judged by this Worker's
+	 * consumer, its `$ai_evaluation` ingested as an SDK's event would be. With
+	 * `AI` or `ENCRYPTION_KEY`, or evaluations are off. Made once:
+	 *
+	 *   wrangler queues create <the queue wrangler.jsonc names>
+	 */
+	EVALUATIONS_QUEUE?: Queue<EvaluationRunMessage>;
+	/**
+	 * Workers AI: the judges that need no key, the default
+	 * `@cf/google/gemma-4-26b-a4b-it` among them, and Clef for sentiment,
+	 * billed to this account. Provider keys are sealed with `ENCRYPTION_KEY`.
+	 */
+	AI?: AiBinding;
+	/**
+	 * Cloudflare AI Gateway's name: every judge's call goes through it, for
+	 * its logs, rate limits, retries and spend limits, payloads not logged.
+	 * An authenticated gateway's token is a secret of its own:
+	 *
+	 *   wrangler secret put AI_GATEWAY_TOKEN
+	 */
+	AI_GATEWAY?: string;
+	AI_GATEWAY_TOKEN?: string;
+	/** The judged runs a project may make a UTC day: 10,000 unless set. */
+	EVALUATION_DAILY_RUNS?: string | number;
+	/**
+	 * Trace and session targets (§5.43): each unit a Workflow instance that
+	 * waits for it to settle, then judges it whole. Without it, those
+	 * evaluations match and are dropped.
+	 */
+	EVALUATION_UNITS?: Workflow<UnitParams>;
+	/**
+	 * Evaluations' backfills (§5.43): each a Workflow instance walking its
+	 * window a page a minute. Without it, a backfill can be estimated but not
+	 * started.
+	 */
+	EVALUATION_BACKFILLS?: Workflow<EvaluationBackfillParams>;
+}
+
+/** The key destinations' secret inputs are sealed with, read once an isolate; null without it. */
+let box: { key: string; box: Promise<SecretBox> } | undefined;
+
+async function boxOf(env: Pick<Env, "ENCRYPTION_KEY">): Promise<SecretBox | null> {
+	const key = env.ENCRYPTION_KEY;
+	if (!key) return null;
+	if (box?.key !== key) box = { key, box: secretBox(key) };
+	return box.box;
+}
+
+/** Events a destination captured, as a batch an SDK would send them in. */
+function capturedPayload(token: string, events: readonly CapturedEvent[]) {
+	return {
+		token,
+		events: events.map((event) => ({
+			event: event.event,
+			distinct_id: event.distinct_id,
+			properties: event.properties,
+			timestamp: event.timestamp,
+		})),
+		sent_at: null,
+		bytes: JSON.stringify(events).length,
+	};
+}
+
+type Definitions = (project: string, now: number) => ReturnType<typeof definitionsOf>;
+
+/**
+ * What ingesting a batch takes: the tenant from vars, people's and groups'
+ * objects, flags' group types and realtime cohorts, destinations, and the
+ * streams events and what is derived from them go to.
+ */
+function ingestDepsOf(
+	env: Env,
+	ctx: ExecutionContext,
+	definitions: Definitions | undefined,
+	errorTracking: ReturnType<typeof exceptionsOf>,
+	cf: IncomingRequestCfProperties | undefined,
+): IngestDeps {
+	const { FLAGS, DESTINATIONS_QUEUE, DESTINATIONS, TABLES } = env;
+	return {
+		tenants: projectsOf(env),
+		people: new DOPersonResolver({
+			namespace: env.PERSON,
+			waitUntil: (promise) => ctx.waitUntil(promise),
+			...(env.LOOKUP_CONCURRENCY === undefined
+				? {}
+				: { lookup_concurrency: Number(env.LOOKUP_CONCURRENCY) }),
+			// Colo-local, free, and survives isolate churn. The layer that
+			// keeps most events off the Durable Object entirely.
+			cache: caches.default,
+		}),
+		// One object per group, and no cache: a group is written by
+		// `$groupidentify` and never read on the hot path.
+		groups: new GroupLayer({ objects: (name) => env.GROUP.getByName(name) }),
+		// Each group type events name gets its index there, for group flags; and
+		// what is stored is counted for the realtime cohorts flags name.
+		...(FLAGS && definitions
+			? {
+					groupTypes: groupTypeRegistry(
+						(project) => objectFlagStore(FLAGS, project),
+						(promise) => ctx.waitUntil(promise),
+					),
+					tallies: tallyCounter(
+						definitions,
+						(personId, deltas) => observeTallies(env.PERSON, personId, deltas),
+						(promise) => ctx.waitUntil(promise),
+					),
+				}
+			: {}),
+		// And matched to the project's destinations, each match queued.
+		...(definitions && DESTINATIONS_QUEUE && DESTINATIONS
+			? {
+					destinations: destinationDispatcher({
+						definitions,
+						send: async (messages) => {
+							await DESTINATIONS_QUEUE.sendBatch(messages.map((body) => ({ body })));
+						},
+						...(TABLES
+							? { spill: async (key: string, body: string) => void (await TABLES.put(key, body)) }
+							: {}),
+						waitUntil: (promise) => ctx.waitUntil(promise),
+						project: (project) => ({
+							name: projectsOf(env).byId(project)?.name ?? project,
+							siteUrl: (env.PUBLIC_URL ?? "").replace(/\/+$/, ""),
+						}),
+					}),
+				}
+			: {}),
+		// And sampled for the project's AI evaluations, each match queued (§5.43).
+		...(definitions && env.EVALUATIONS_QUEUE
+			? {
+					evaluations: evaluationDispatcher({
+						definitions,
+						send: async (messages) => {
+							await env.EVALUATIONS_QUEUE?.sendBatch(messages.map((body) => ({ body })));
+						},
+						...(TABLES
+							? { spill: async (key: string, body: string) => void (await TABLES.put(key, body)) }
+							: {}),
+						waitUntil: (promise) => ctx.waitUntil(promise),
+					}),
+				}
+			: {}),
+		sink: new PipelinesSink({ stream: env.STREAM }),
+		// Built from the batch this request is already holding and sent
+		// beside the events, not after them. Absent binding, absent rollup:
+		// dashboards then read raw events, which is slower and correct.
+		...(env.ROLLUP ? { rollup: new PipelinesRollupSink({ stream: env.ROLLUP }) } : {}),
+		...(env.HEATMAPS ? { heatmaps: new PipelinesHeatmapSink(env.HEATMAPS) } : {}),
+		...(env.LOGS ? { logs: new PipelinesLogSink(env.LOGS, env.LOG_ATTRIBUTES) } : {}),
+		...(env.METRICS
+			? { metrics: new PipelinesMetricSink(env.METRICS, env.METRIC_ATTRIBUTES) }
+			: {}),
+		...(env.TRACES
+			? {
+					traces: new PipelinesTraceSink(
+						env.TRACES,
+						env.LOG_ATTRIBUTES,
+						// Their attribute counts share `log_attributes`, whose rows each say their days.
+						daysOf(env.TRACES_RETENTION_DAYS, DEFAULT_RETENTION_DAYS),
+					),
+				}
+			: {}),
+		...(errorTracking ? { exceptions: errorTracking } : {}),
+		// An issue made, reopened or spiking, told to the project's internal
+		// destinations as it happens (API.md §5.22), off the response path.
+		...issueEventsOf(env, ctx),
+		// The rollup send runs here rather than before the response: it is
+		// derived data, and paying for it twice on every ingest was measured
+		// at 0.4–1.4 s.
+		waitUntil: (promise) => ctx.waitUntil(promise),
+		...(env.LOOKUP_CONCURRENCY === undefined
+			? {}
+			: { lookup_concurrency: Number(env.LOOKUP_CONCURRENCY) }),
+		meter: new NoopMeter(),
+		clock: systemClock,
+		// Geo comes from the request Cloudflare already resolved. No
+		// third-party enrichment, no extra hop, nothing leaves the account.
+		geo: {
+			country: (cf?.country as string | undefined) ?? null,
+			region: (cf?.region as string | undefined) ?? null,
+			city: (cf?.city as string | undefined) ?? null,
+		},
+	};
+}
+
+export default {
+	async fetch(request: Request, deployed: Env, ctx: ExecutionContext): Promise<Response> {
+		// A parked product's own bindings out, whatever is bound (API.md §3.12).
+		const env = offeredEnv(deployed);
+		const products = productsFor(env);
+		// Before the SDK surface: an operator's control, with its own token, and
+		// no business sharing the router's CORS or its project token.
+		const admin = await handleRollupAdmin(request, env);
+		if (admin) return admin;
+		const { DAILY_JOB } = env;
+		const hide = hider(env);
+		const replay = replayOf(env);
+		const { ISSUES } = env;
+		const erasing: ErasureOptions = {
+			cache: caches.default,
+			...(hide ? { hide } : {}),
+			...(replay ? { recordings: replay.erase } : {}),
+			// The project's error tracking forgets them too: the links between their ids and
+			// sessions and the Worker's errors at Cloudflare (research/dpa-erasure.md).
+			...(ISSUES
+				? {
+						issues: async (projectId: string, distinctIds: string[]) => ({
+							...(await objectIssueStore(ISSUES, projectId).eraseVisitors(distinctIds)),
+						}),
+					}
+				: {}),
+			...recounting(env),
+		};
+		// The daily job's report-back paths, under ERASURE_TOKEN. Erasing is /v0's.
+		const erasure = await handleErasure(request, env, erasing);
+		if (erasure) return erasure;
+		const { ROLLUP_CURSOR } = env;
+		// The rollup answers only what reconciliation checked and found to agree
+		// with the events table. Without the object, it never answers.
+		const rollup_covers = ROLLUP_CURSOR
+			? rememberedCoverage(reconcileStore({ ROLLUP_CURSOR }), { cache: caches.default })
+			: undefined;
+		// Where windows' events arrived after their lag, which questions read
+		// too. Without the object, only what arrived within it.
+		const late_index = ROLLUP_CURSOR
+			? rememberedLate(reconcileStore({ ROLLUP_CURSOR }), { cache: caches.default })
+			: undefined;
+		const files = pricing(env);
+		const projects = projectsOf(env);
+		const sealed = await boxOf(env);
+		const runErasures = DAILY_JOB ? () => DAILY_JOB.getByName(DAILY_JOB_NAME).run() : undefined;
+		// What one project's requests are answered with: its own objects, and its own people.
+		const projectOptions = (project: ApiProject): ApiOptions => {
+			const vars = projectEnv(env, project);
+			return {
+				...(env.FLAGS
+					? { flags: objectFlagStore(env.FLAGS, project.id), flagsCache: caches.default }
+					: {}),
+				...(env.ISSUES ? { issues: objectIssueStore(env.ISSUES, project.id) } : {}),
+				// Its Workers' errors as Cloudflare's Issues deliver them, read back with its connection (§5.22).
+				...(env.ISSUES
+					? {
+							cloudflare: {
+								box: sealed,
+								fetch: (url, init) => fetch(url, init),
+								capture: cloudflareCapture(env, ctx, project),
+							},
+						}
+					: {}),
+				...(env.BATCH_EXPORTS
+					? {
+							batchExports: {
+								store: objectBatchExports(env.BATCH_EXPORTS, project.id),
+								box: sealed,
+								fetch: (url, init) => fetch(url, init),
+							},
+						}
+					: {}),
+				...(env.WAREHOUSE
+					? { warehouse: warehouseApi(env, env.WAREHOUSE, project.id, sealed) }
+					: {}),
+				...(env.LIBRARY ? { library: objectLibrary(env.LIBRARY, project.id) } : {}),
+				...(env.FLAGS && offers(products, "evaluations")
+					? { evaluations: evaluationsOf(env, sealed, ctx) }
+					: {}),
+				...(env.DESTINATIONS
+					? {
+							destinations: {
+								object: objectDestinations(env.DESTINATIONS, project.id),
+								box: sealed,
+								fetch: (url, init) => fetch(url, init),
+							},
+						}
+					: {}),
+				people: {
+					byDistinctId: (distinctId) => personByDistinctId(env.PERSON, project.id, distinctId),
+					// Another project's person is none of this one's.
+					byId: (id) => personById(env.PERSON, id, project.id),
+					erase: (distinctId) => requestErasure(vars, distinctId, erasing),
+					erasures: () => erasureStatus(env),
+					...(runErasures ? { runErasures } : {}),
+					cohortMembership: (personId, cohortId, member) =>
+						setCohortMembership(env.PERSON, personId, cohortId, member, project.id),
+				},
+			};
+		};
+		const apiOptions: ApiOptions = {
+			// The parked products offered: any other refused (API.md §3.12).
+			products,
+			// Colo-local and free: a reload is served from the colo that ran it.
+			cache: new CacheApiQueryCache({ cache: caches.default }),
+			tokenCache: caches.default,
+			// Endpoints' definitions a minute, and their answers their freshness (API.md §5.36).
+			endpointCache: cacheApiEndpointCache(caches.default),
+			// What was written about events and properties, a minute (API.md §4.6).
+			definitionCache: cacheApiEndpointCache(caches.default),
+			// What PostHog's SDKs fetch prompts by, a minute (API.md §5.42).
+			promptCache: cacheApiEndpointCache(caches.default),
+			waitUntil: (promise) => ctx.waitUntil(promise),
+			...(rollup_covers ? { rollup_covers } : {}),
+			...(late_index ? { late_index } : {}),
+			...(files ? { tableFiles: files } : {}),
+			...(env.EXPORTS ? { exports: env.EXPORTS } : {}),
+			...(env.SYMBOL_SETS ? { symbolSets: env.SYMBOL_SETS } : {}),
+			...(replay ? { recordings: replay.api } : {}),
+			// Views are materialized where their runs can read R2 SQL and write the catalog (§5.37).
+			models: {
+				materializes: Boolean(
+					env.WAREHOUSE && env.MODEL_RUNS && env.R2_SQL_TOKEN && warehouseTables(env),
+				),
+			},
+			// Alerts are checked where checks can run; a test delivery needs the destinations too.
+			...(env.LIBRARY && env.ALERT_CHECKS ? { alerts: alertsOf(env) } : {}),
+			// An issue a person reopens, told to the project's internal destinations (§5.22).
+			...internalEventsOptionOf(env),
+			// Subscriptions are sent where their deliveries can run (§5.40).
+			...(env.LIBRARY && env.SUBSCRIPTION_DELIVERIES
+				? { subscriptions: { deliveries: env.SUBSCRIPTION_DELIVERIES } }
+				: {}),
+			// Saved experiments' backfills run where their points do (§5.39).
+			...(env.EXPERIMENT_POINTS
+				? { experimentPoints: experimentPointsOf(env.EXPERIMENT_POINTS) }
+				: {}),
+			// Where a person approves a change request: the auth Worker's page (§5.45).
+			...(env.AUTH && env.AUTH_ISSUER
+				? {
+						approvalPage: (id: number, project: string) =>
+							`${new URL(env.AUTH_ISSUER as string).origin}/approve?request=${id}&project=${encodeURIComponent(project)}`,
+					}
+				: {}),
+			...projectOptions(projects.defaultProject),
+			// Several sites: each request acts on the one it names (API.md §3.2).
+			...(listsProjects(env)
+				? {
+						projects: {
+							list: () => projects.list(),
+							defaultProject: projects.defaultProject,
+							optionsFor: projectOptions,
+						},
+					}
+				: {}),
+		};
+		const apiEnv = projectEnv(env, projects.defaultProject);
+		// The MCP server: the API's questions as tools, each answered by the API
+		// itself, here, as the caller (API.md §9).
+		const pathname = new URL(request.url).pathname;
+		const oauth = oauthOf(env);
+		if (
+			oauth &&
+			(pathname === metadataPath(oauth.resource) ||
+				pathname === "/.well-known/oauth-protected-resource")
+		) {
+			return Response.json(protectedResourceMetadata(oauth), {
+				headers: { "cache-control": "public, max-age=300", "access-control-allow-origin": "*" },
+			});
+		}
+		if (pathname === MCP_PATH) {
+			const { MCP_RATE } = env;
+			return handleMcp(request, {
+				// The caller where OAuth named it, and how the call came: its tool and client (§5.45).
+				api: async (asked, caller, via) =>
+					(await handleApi(asked, apiEnv, {
+						...apiOptions,
+						...(caller ? { caller } : {}),
+						...(via ? { via } : {}),
+					})) ?? new Response(null, { status: 404 }),
+				...(oauth ? { oauth } : {}),
+				origins: (env.MCP_ORIGINS ?? "")
+					.split(",")
+					.map((origin) => origin.trim())
+					.filter(Boolean),
+				...(MCP_RATE ? { allowCall: async (key) => (await MCP_RATE.limit({ key })).success } : {}),
+				// What signs a change request's request state: the deployment's own secret (§5.45).
+				...(env.ADMIN_TOKEN ? { stateSecret: env.ADMIN_TOKEN } : {}),
+			});
+		}
+		// The approval page's calls: a person the auth Worker signed in (§5.45).
+		if (oauth && pathname.startsWith("/v0/approvals")) {
+			const person = await approverOf(request, oauth);
+			if (person) {
+				return (
+					(await handleApi(request, apiEnv, { ...apiOptions, caller: person })) ??
+					new Response(null, { status: 404 })
+				);
+			}
+		}
+		const api = await handleApi(request, apiEnv, apiOptions);
+		if (api) return api;
+
+		const cf = request.cf as IncomingRequestCfProperties | undefined;
+		const { FLAGS } = env;
+		const definitions = FLAGS
+			? (project: string, now: number) =>
+					definitionsOf(objectFlagStore(FLAGS, project), project, now, caches.default)
+			: undefined;
+		const flags =
+			definitions && FLAGS
+				? (project: string): FlagsPort => {
+						const vars = varsOf(env, project);
+						return {
+							// What it tells the SDKs, less a parked product's surveys and features (§3.12).
+							definitions: async (now) =>
+								publishedDefinitions(await definitions(project, now), products),
+							person: (distinctId) => personByDistinctId(env.PERSON, project, distinctId),
+							group: (type, key) => groupProperties(env.GROUP, project, type, key),
+							timezone: projectZone(vars),
+							weekStart: vars.WEEK_START?.toLowerCase() === "monday" ? "monday" : "sunday",
+							geoip: geoipProperties(cf),
+						};
+					}
+				: undefined;
+
+		const errorTracking = exceptionsOf(env);
+		return handleRequest(request, {
+			waitUntil: (promise) => ctx.waitUntil(promise),
+			...(flags ? { flags } : {}),
+			...(errorTracking ? { exceptionRules: (project) => errorTracking.clientRules(project) } : {}),
+			logsRules: logsRulesOf(env),
+			// Recorded only where recordings can be deleted and erased too.
+			...(replay
+				? {
+						recordings: {
+							store: replay.api.store,
+							rows: replay.api.rows,
+							...(env.CONSOLE_LOGS
+								? { console: new PipelinesConsoleLogSink(env.CONSOLE_LOGS) }
+								: {}),
+						},
+					}
+				: {}),
+			deps: ingestDepsOf(env, ctx, definitions, errorTracking, cf),
+		});
+	},
+
+	/**
+	 * Destinations' queue: what ingest matched, run as PostHog's CDP worker
+	 * runs it (`@plovent/destinations`' `consume`), a batch at a time; what a
+	 * function captured with `postHogCapture` ingested as if sent.
+	 */
+	async queue(batch: MessageBatch, deployed: Env, ctx: ExecutionContext): Promise<void> {
+		const env = offeredEnv(deployed);
+		// AI evaluations' queue (§5.43): every message of a batch is one queue's.
+		if (
+			batch.messages.some(
+				(message) => (message.body as { kind?: unknown } | null)?.kind === "evaluation_run",
+			)
+		) {
+			// Parked, nothing judges them: acknowledged and dropped, rather than retried to no end (§3.12).
+			if (!offers(productsFor(env), "evaluations")) {
+				console.log("evaluations are parked: runs dropped", batch.messages.length);
+				batch.ackAll();
+				return;
+			}
+			const consumer = await evaluationConsumerOf(env, ctx);
+			if (!consumer) {
+				batch.retryAll();
+				return;
+			}
+			await consumeEvaluations(batch.messages, consumer);
+			return;
+		}
+		const { FLAGS, DESTINATIONS, TABLES } = env;
+		if (!FLAGS || !DESTINATIONS) {
+			// Nothing to run them with: the queue keeps them for when there is.
+			batch.retryAll();
+			return;
+		}
+		const definitions = (project: string, now: number) =>
+			definitionsOf(objectFlagStore(FLAGS, project), project, now, caches.default);
+		await consume(batch.messages, {
+			functions: async (project) =>
+				((await definitions(project, Date.now())).destinations ??
+					[]) as unknown as StoredHogFunction[],
+			box: await boxOf(env),
+			destinations: (project) => objectDestinations(DESTINATIONS, project),
+			fetch: (url, init) => fetch(url, init),
+			...(TABLES
+				? {
+						spilled: {
+							get: async (key) => (await TABLES.get(key))?.text() ?? null,
+							delete: (key) => TABLES.delete(key),
+						},
+					}
+				: {}),
+			capture: async (project, events) => {
+				// Into the project whose function captured them, as its SDKs would send them.
+				const target = projectsOf(env).byId(project);
+				if (!target) return;
+				await ingest(
+					capturedPayload(target.token, events),
+					ingestDepsOf(env, ctx, definitions, exceptionsOf(env), undefined),
+				);
+			},
+		});
+	},
+
+	/**
+	 * The cron, hourly at a quarter past: reconciliation, the derived tables'
+	 * ledgers, the backfill job when it is switched on, and the rest of the
+	 * hourly work; and the late index's alarm set, should it have stopped.
+	 *
+	 * The late index walks itself every five minutes, on the rollup object's
+	 * alarm, so a late event counts in questions minutes after it lands
+	 * (`late.ts` in `@plovent/rollup`). Not on a cron every five
+	 * minutes: changed to one, this Worker's trigger never fired
+	 * (`RollupDO.armLate`).
+	 *
+	 * Reconciliation compares each settled hour of arrivals in the rollup with
+	 * the events table and records where they disagree; the query route lets
+	 * the rollup answer only where they agree. Hourly is enough — an hour is
+	 * checked a quarter of an hour after it ends — and a run with nothing new
+	 * to check costs one Durable Object call. A cron that fires more often
+	 * than hourly does the hourly work only at a quarter past.
+	 *
+	 * The backfill job walks the events table and appends what it finds to the
+	 * rollup. The rollup is built at ingest now, so the job is only for events
+	 * ingested before it existed; it runs only with `ROLLUP_BACKFILL` set, since
+	 * the cron now always runs and a backfill over hours ingest already rolled
+	 * up would count them twice.
+	 *
+	 * Silent when R2 SQL is not configured, rather than throwing every hour: a
+	 * deployment that has not set up the rollup is a working deployment.
+	 */
+	async scheduled(controller: ScheduledController, deployed: Env, ctx: ExecutionContext) {
+		// A parked product's own bindings out: its hourly work is not done (API.md §3.12).
+		const env = offeredEnv(deployed);
+		const products = productsFor(env);
+		const { ROLLUP, ROLLUP_CURSOR, R2_SQL_ACCOUNT_ID, R2_SQL_BUCKET, R2_SQL_TOKEN } = env;
+		const sql =
+			ROLLUP_CURSOR && R2_SQL_ACCOUNT_ID && R2_SQL_BUCKET && R2_SQL_TOKEN
+				? { R2_SQL_ACCOUNT_ID, R2_SQL_BUCKET, R2_SQL_TOKEN }
+				: null;
+		// The late index's alarm, should it have stopped.
+		if (ROLLUP_CURSOR && sql) {
+			ctx.waitUntil(
+				reconcileStore({ ROLLUP_CURSOR })
+					.armLate()
+					.catch((error: unknown) => {
+						console.error("late index not armed", error);
+					}),
+			);
+		}
+		if (new Date(controller.scheduledTime).getUTCMinutes() !== HOURLY_MINUTE) return;
+
+		ctx.waitUntil(runDaily(controller, env));
+
+		// Erasures hidden once more, for the events that were still in Pipelines
+		// when the route hid them.
+		const hide = hider(env);
+		if (hide) {
+			const replay = replayOf(env);
+			const options = { ...recounting(env), ...(replay ? { recordings: replay.erase } : {}) };
+			ctx.waitUntil(
+				rehideTick(env, hide, Date.now(), options).catch((error: unknown) => {
+					console.error("erasures not hidden again", error instanceof Error ? error.name : "error");
+				}),
+			);
+		}
+
+		const projects = projectsOf(env).list();
+
+		// PostHog's survey tasks, each project's: limits reached, iterations moved on, sampling kept.
+		const { FLAGS } = env;
+		if (
+			FLAGS &&
+			R2_SQL_ACCOUNT_ID &&
+			R2_SQL_BUCKET &&
+			R2_SQL_TOKEN &&
+			offers(products, "surveys")
+		) {
+			for (const project of projects) {
+				ctx.waitUntil(
+					surveyTasks(varsOf(env, project.id), {
+						flags: objectFlagStore(FLAGS, project.id),
+						flagsCache: caches.default,
+					}).then(
+						(report) => {
+							if (report) console.log("surveys kept", project.id, JSON.stringify(report));
+						},
+						(error: unknown) => {
+							console.error(
+								"surveys not kept",
+								project.id,
+								error instanceof Error ? error.name : "error",
+							);
+						},
+					),
+				);
+			}
+		}
+
+		// Revenue analytics' exchange rates: yesterday's, once a day, the deployment's, kept by
+		// its default project's imports object, which every project's questions read.
+		if (env.WAREHOUSE && offers(products, "revenue_analytics")) {
+			ctx.waitUntil(
+				objectWarehouse(env.WAREHOUSE, projectsOf(env).defaultProject.id)
+					.refreshRates()
+					.then(
+						(outcome) => {
+							if (outcome.status !== "checked")
+								console.log("exchange rates", JSON.stringify(outcome));
+						},
+						(error: unknown) => {
+							console.error(
+								"exchange rates not refreshed",
+								error instanceof Error ? error.name : "error",
+							);
+						},
+					),
+			);
+		}
+
+		// Exports past their day: personal data, which erasure does not reach.
+		if (env.EXPORTS) {
+			ctx.waitUntil(
+				sweepExports(env.EXPORTS, Date.now()).then(
+					(deleted) => {
+						if (deleted > 0) console.log("exports deleted", deleted);
+					},
+					(error: unknown) => {
+						console.error("exports not swept", error instanceof Error ? error.name : "error");
+					},
+				),
+			);
+		}
+
+		// Symbol sets unused for 30 days, and their files: PostHog's cleanup, each project's.
+		if (env.ISSUES && env.SYMBOL_SETS) {
+			const { ISSUES, SYMBOL_SETS: bucket } = env;
+			for (const project of projects) {
+				ctx.waitUntil(
+					objectIssueStore(ISSUES, project.id)
+						.sweepSymbolSets(Date.now(), 1000)
+						.then(async (keys) => {
+							if (keys.length === 0) return;
+							await bucket.delete(keys);
+							console.log("symbol sets deleted", project.id, keys.length);
+						})
+						.catch((error: unknown) => {
+							console.error(
+								"symbol sets not swept",
+								project.id,
+								error instanceof Error ? error.name : "error",
+							);
+						}),
+				);
+			}
+		}
+
+		if (!ROLLUP_CURSOR || !sql) return;
+
+		ctx.waitUntil(
+			reconcileTick({ ROLLUP_CURSOR, ...sql, ...(ROLLUP ? { ROLLUP } : {}) }).then(
+				(report) => {
+					// One line an operator can read. A rollup that has stopped
+					// agreeing is invisible otherwise: the route quietly reads raw.
+					console.log("rollup reconciled", JSON.stringify(report));
+				},
+				(error: unknown) => {
+					console.error("rollup reconciliation failed", error);
+				},
+			),
+		);
+		const { COUNTS } = env;
+		if (COUNTS) {
+			ctx.waitUntil(
+				countsTick({ ROLLUP_CURSOR, COUNTS, ...sql }).then(
+					(report) => {
+						console.log("counts kept", JSON.stringify(report));
+					},
+					(error: unknown) => {
+						console.error("counts not kept", error);
+					},
+				),
+			);
+		}
+		const { FIRSTS } = env;
+		if (FIRSTS) {
+			ctx.waitUntil(
+				firstsTick({ ROLLUP_CURSOR, FIRSTS, ...sql }).then(
+					(report) => {
+						console.log("firsts kept", JSON.stringify(report));
+					},
+					(error: unknown) => {
+						console.error("firsts not kept", error);
+					},
+				),
+			);
+		}
+		// The revenue table, for the revenue events any project's settings name (API.md §5.35):
+		// each project's questions read their own names' rows.
+		const { REVENUE_EVENTS } = env;
+		if (REVENUE_EVENTS && FLAGS) {
+			ctx.waitUntil(
+				Promise.all(
+					projects.map((project) => revenueEventNames(objectFlagStore(FLAGS, project.id))),
+				)
+					.then((names) =>
+						revenueTick({ ROLLUP_CURSOR, REVENUE_EVENTS, ...sql }, [...new Set(names.flat())]),
+					)
+					.then(
+						(report) => {
+							if (report.queries > 0) console.log("revenue events kept", JSON.stringify(report));
+						},
+						(error: unknown) => {
+							console.error("revenue events not kept", error);
+						},
+					),
+			);
+		}
+
+		if (!ROLLUP || !isOn(env.ROLLUP_BACKFILL)) return;
+		ctx.waitUntil(
+			tick({
+				ROLLUP,
+				ROLLUP_CURSOR,
+				...sql,
+				...(env.ROLLUP_START_BEHIND_MS === undefined
+					? {}
+					: { ROLLUP_START_BEHIND_MS: env.ROLLUP_START_BEHIND_MS }),
+			}).then(
+				(result) => {
+					console.log("rollup tick", JSON.stringify(result));
+				},
+				(error: unknown) => {
+					// The watermark did not move, so the next tick repeats the
+					// slice. Logged rather than swallowed so that repeating shows up.
+					console.error("rollup tick failed", error);
+				},
+			),
+		);
+	},
+} satisfies ExportedHandler<Env>;
+
+/**
+ * What an erasure needs to keep the count table exact: where the person's
+ * events arrived, asked of R2 SQL while it still holds them, and the object
+ * that has those hours counted again. Nothing, where either is missing.
+ */
+function recounting(env: Env): Pick<ErasureOptions, "arrivals" | "recount"> {
+	const { ROLLUP_CURSOR, COUNTS, R2_SQL_ACCOUNT_ID, R2_SQL_BUCKET, R2_SQL_TOKEN } = env;
+	if (!ROLLUP_CURSOR || !COUNTS || !R2_SQL_ACCOUNT_ID || !R2_SQL_BUCKET || !R2_SQL_TOKEN) return {};
+	const engine = new R2SqlEngine({
+		account_id: R2_SQL_ACCOUNT_ID,
+		bucket: R2_SQL_BUCKET,
+		token: R2_SQL_TOKEN,
+	});
+	return {
+		arrivals: async (keys) =>
+			(await engine.run(arrivalHours(keys))).rows.map((row) => Date.parse(String(row.hour))),
+		recount: (hours) => reconcileStore({ ROLLUP_CURSOR }).markCountsDirty(hours),
+	};
+}
+
+/** Each of the catalog's tables, by the name Iceberg knows it by. */
+const ICEBERG_TABLES: Record<keyof Catalog, string> = {
+	events: EVENTS_TABLE,
+	person_overrides: PERSON_OVERRIDES_TABLE,
+	persons: PERSONS_TABLE,
+	person_distinct_ids: PERSON_DISTINCT_IDS_TABLE,
+	groups: GROUPS_TABLE,
+	rollup: ROLLUP_TABLE,
+	counts: COUNTS_TABLE,
+	firsts: FIRSTS_TABLE,
+	revenue_events: REVENUE_EVENTS_TABLE,
+	recordings: RECORDINGS_TABLE,
+	console_logs: CONSOLE_LOGS_TABLE,
+	heatmaps: HEATMAPS_TABLE,
+	logs: LOGS_TABLE,
+	log_attributes: LOG_ATTRIBUTES_TABLE,
+	metrics: METRICS_TABLE,
+	metric_attributes: METRIC_ATTRIBUTES_TABLE,
+	spans: SPANS_TABLE,
+};
+
+let priced: { key: string; files: (table: Scan["table"]) => Promise<TableFiles> } | null = null;
+
+/**
+ * What prices a question before it runs: each table's live files, from its
+ * manifests, through the catalog and the bucket binding; a synced table's
+ * from its own namespace. Kept for the isolate, so the manifests read for
+ * one question serve the next; without the bucket or the catalog token,
+ * questions run unpriced and dry runs say why.
+ */
+function pricing(env: Env): ((table: Scan["table"]) => Promise<TableFiles>) | undefined {
+	const { TABLES, R2_CATALOG_TOKEN, R2_SQL_ACCOUNT_ID, R2_SQL_BUCKET } = env;
+	if (!TABLES || !R2_CATALOG_TOKEN || !R2_SQL_ACCOUNT_ID || !R2_SQL_BUCKET) return undefined;
+	const key = `${R2_SQL_ACCOUNT_ID}/${R2_SQL_BUCKET}`;
+	if (priced?.key !== key) {
+		const catalog = new RestCatalog({
+			endpoint: `https://catalog.cloudflarestorage.com/${R2_SQL_ACCOUNT_ID}/${R2_SQL_BUCKET}`,
+			warehouse: `${R2_SQL_ACCOUNT_ID}_${R2_SQL_BUCKET}`,
+			token: R2_CATALOG_TOKEN,
+		});
+		const store = r2ObjectStore(TABLES, R2_SQL_BUCKET);
+		const readers = new Map<string, (table: string) => Promise<TableFiles>>();
+		const read = (namespace: string, table: string) => {
+			let reader = readers.get(namespace);
+			if (!reader) {
+				reader = tableFiles({ catalog, store, namespace, cache: caches.default });
+				readers.set(namespace, reader);
+			}
+			return reader(table);
+		};
+		priced = {
+			key,
+			files: (table) => {
+				if (!isSynced(table)) return read(EVENTS_NAMESPACE, ICEBERG_TABLES[table]);
+				// `warehouse:<namespace>.<table>`, as the compiler names a synced table's scans.
+				const location = table.slice("warehouse:".length);
+				const dot = location.indexOf(".");
+				return read(location.slice(0, dot), location.slice(dot + 1));
+			},
+		};
+	}
+	return priced.files;
+}
+
+/**
+ * What hiding rows from every query at once takes: R2 SQL to find where they
+ * are, the catalog to commit to, and the bucket for the files. Anything
+ * missing, and erasures leave queries when the daily job runs instead.
+ */
+function hideDepsOf(env: Env): HideDeps | undefined {
+	const { TABLES, R2_CATALOG_TOKEN, R2_SQL_ACCOUNT_ID, R2_SQL_BUCKET, R2_SQL_TOKEN } = env;
+	if (!TABLES || !R2_CATALOG_TOKEN || !R2_SQL_ACCOUNT_ID || !R2_SQL_BUCKET || !R2_SQL_TOKEN)
+		return undefined;
+	return {
+		engine: new R2SqlEngine({
+			account_id: R2_SQL_ACCOUNT_ID,
+			bucket: R2_SQL_BUCKET,
+			token: R2_SQL_TOKEN,
+		}),
+		catalog: new RestCatalog({
+			endpoint: `https://catalog.cloudflarestorage.com/${R2_SQL_ACCOUNT_ID}/${R2_SQL_BUCKET}`,
+			warehouse: `${R2_SQL_ACCOUNT_ID}_${R2_SQL_BUCKET}`,
+			token: R2_CATALOG_TOKEN,
+		}),
+		store: r2ObjectStore(TABLES, R2_SQL_BUCKET),
+	};
+}
+
+/** How an erasure hides a person from every query at once, where it can. */
+function hider(env: Env): ErasureOptions["hide"] | undefined {
+	const deps = hideDepsOf(env);
+	return deps ? (personIds, allowance) => hideFromTables(personIds, deps, allowance) : undefined;
+}
+
+/**
+ * Session replay's part in the API and in erasure (REPLAY.md §5), where the
+ * deployment records and can hide rows: recordings read, played back and
+ * deleted, and an erased person's deleted with them.
+ */
+function replayOf(
+	env: Env,
+): { api: Recordings; erase: NonNullable<ErasureOptions["recordings"]> } | undefined {
+	const deps = hideDepsOf(env);
+	if (!deps || !env.RECORDINGS || !env.TABLES) return undefined;
+	const store = new R2RecordingStore(env.TABLES);
+	return {
+		api: {
+			store,
+			rows: new PipelinesRecordingSink(env.RECORDINGS),
+			hide: (sessionId, arrivals) => hideSession(sessionId, arrivals, deps),
+		},
+		erase: (personIds, allowance) =>
+			eraseRecordings(
+				personIds,
+				{ ...deps, deleteBlocks: (keys) => store.delete(keys) },
+				allowance,
+			),
+	};
+}
+
+/**
+ * The minute past each hour the cron does the hourly work at: a quarter past,
+ * so an hour of arrivals has landed in both tables before it is checked.
+ */
+const HOURLY_MINUTE = 15;
+
+/**
+ * The daily job, from the hourly cron at `DAILY_JOB_HOUR` UTC: queued erasures,
+ * then the rollup compacted. Every day, not only when erasures are waiting —
+ * there is a settled day of rollup to compact every day. A deployment without
+ * the job has nothing to do here.
+ */
+async function runDaily(controller: ScheduledController, env: Env): Promise<void> {
+	const { DAILY_JOB } = env;
+	if (!DAILY_JOB) return;
+	const configured = Number(env.DAILY_JOB_HOUR ?? 3);
+	const hour = Number.isInteger(configured) && configured >= 0 && configured < 24 ? configured : 3;
+	if (new Date(controller.scheduledTime).getUTCHours() !== hour) return;
+
+	try {
+		const outcome = await DAILY_JOB.getByName(DAILY_JOB_NAME).run();
+		console.log("daily job", JSON.stringify(outcome));
+	} catch (error) {
+		// Tomorrow's run takes whatever is still queued, and compacts whatever
+		// is still uncompacted; the month GDPR allows is thirty of these.
+		console.error("daily job not started", error);
+	}
+}
+
+function isOn(value: boolean | string | undefined): boolean {
+	return value === true || value === "true";
+}

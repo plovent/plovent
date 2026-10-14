@@ -1,0 +1,433 @@
+/**
+ * A flag as PostHog's Feature Flag Rules v2 stores it: its `filters`, config
+ * version 2, and the fields beside them that evaluation reads (FLAGS.md §5).
+ * The names are the contract's (`contracts/feature_flag_rules_v2` in
+ * PostHog's SDK test harness), so a document PostHog writes reads as it is.
+ */
+
+import type { ActionStepFields } from "./actions.ts";
+
+import type { WeekStart } from "@plovent/query";
+import type { TallyState } from "@plovent/schema";
+
+/** The operators a person property filter may use (FLAGS.md §4). */
+export const OPERATORS = [
+	"exact",
+	"is_not",
+	"icontains",
+	"not_icontains",
+	"icontains_multi",
+	"not_icontains_multi",
+	"starts_with",
+	"not_starts_with",
+	"ends_with",
+	"not_ends_with",
+	"regex",
+	"not_regex",
+	"gt",
+	"gte",
+	"lt",
+	"lte",
+	"semver_gt",
+	"semver_gte",
+	"semver_lt",
+	"semver_lte",
+	"semver_eq",
+	"semver_neq",
+	"semver_tilde",
+	"semver_caret",
+	"semver_wildcard",
+	"is_set",
+	"is_not_set",
+	"is_date_exact",
+	"is_date_after",
+	"is_date_before",
+] as const;
+
+export type Operator = (typeof OPERATORS)[number];
+
+/**
+ * A JSON object, as a flag's value: nested 20 deep at most, which the writer
+ * checks. Not typed deeper, which the Workers RPC types cannot follow.
+ */
+export type JsonObject = Record<string, unknown>;
+
+/**
+ * A flag's value: a boolean, a non-empty string, a number within ±(2^53 − 1),
+ * or an object (contract 2.3.0).
+ */
+export type FlagValue = boolean | string | number | JsonObject;
+
+export type ReturnType = "boolean" | "string" | "number" | "object";
+
+/** Presentation fields any predicate may carry. Evaluation reads none of them. */
+interface Labelled {
+	label?: string | null;
+	cohort_name?: string | null;
+	group_key_names?: Record<string, string> | null;
+}
+
+/** A condition on one of the person's properties. */
+export interface PersonPredicate extends Labelled {
+	type: "person";
+	key: string;
+	/** `exact` when absent or null. */
+	operator?: Operator | null;
+	value?: unknown;
+	/** Inverts a conclusive result once; absent or null is false. */
+	negation?: boolean | null;
+	group_type_index?: null;
+}
+
+/** A condition on another flag's value: its key, and `true`, `false` or a string value. */
+export interface FlagPredicate extends Labelled {
+	type: "flag";
+	key: string;
+	operator: "flag_evaluates_to";
+	value: boolean | string;
+	negation?: boolean | null;
+	group_type_index?: null;
+}
+
+/** A condition on a cohort: whether the person is `in` it (`exact` and null read as `in`) or `not_in` it. */
+export interface CohortPredicate extends Labelled {
+	type: "cohort";
+	key: "id";
+	/** The cohort's id. */
+	value: number;
+	operator?: "in" | "not_in" | null;
+	negation?: boolean | null;
+	group_type_index?: null;
+}
+
+/**
+ * A condition on one of a group's properties: the group of the flag's own
+ * type, whose key the request names.
+ */
+export interface GroupPredicate extends Labelled {
+	type: "group";
+	key: string;
+	/** `exact` when absent or null. */
+	operator?: Operator | null;
+	value?: unknown;
+	negation?: boolean | null;
+	/** The flag's `aggregation_group_type_index`, or null for the flag's. */
+	group_type_index?: number | null;
+}
+
+export type Predicate = PersonPredicate | FlagPredicate | CohortPredicate | GroupPredicate;
+
+/**
+ * A cohort, in PostHog's names (FLAGS.md §5): the people who match its
+ * `filters`, or, static, the people added to it by hand.
+ */
+export interface CohortDefinition {
+	id: number;
+	name: string;
+	description: string;
+	is_static: boolean;
+	/** Null for a static cohort. */
+	filters: CohortFilters | null;
+	version: number;
+}
+
+/** PostHog's cohort filters: one group of conditions, nested as deep as ten. */
+export interface CohortFilters {
+	properties: CohortGroup;
+}
+
+export interface CohortGroup {
+	type: "AND" | "OR";
+	values: (CohortGroup | CohortCondition)[];
+}
+
+/** A condition in a cohort: a person property, another cohort, or what the person did. */
+export type CohortCondition =
+	| {
+			type: "person";
+			key: string;
+			operator?: Operator | null;
+			value?: unknown;
+			negation?: boolean | null;
+	  }
+	| {
+			type: "cohort";
+			key: "id";
+			value: number;
+			operator?: "in" | "not_in" | null;
+			negation?: boolean | null;
+	  }
+	| BehaviouralCondition;
+
+/** What a behavioural condition asks of the person's events, PostHog's `BehavioralPropertyType`. */
+export const BEHAVIOURS = [
+	"performed_event",
+	"performed_event_multiple",
+	"performed_event_first_time",
+	"performed_event_sequence",
+	"performed_event_regularly",
+	"stopped_performing_event",
+	"restarted_performing_event",
+] as const;
+
+export type Behaviour = (typeof BEHAVIOURS)[number];
+
+/** A behavioural condition's periods. PostHog also takes `minute`, which its dates read as a month. */
+export const INTERVALS = ["hour", "day", "week", "month", "year"] as const;
+
+export type Interval = (typeof INTERVALS)[number];
+
+/**
+ * A condition on what the person did, in PostHog's names and fields
+ * (`posthog/hogql_queries/hogql_cohort_query.py`). Worked out from events,
+ * so in questions, not in flags (FLAGS.md §5).
+ */
+export interface BehaviouralCondition {
+	type: "behavioral";
+	/** The event; or, with `event_type: "actions"`, the action's id, as PostHog's. */
+	key: string | number;
+	value: Behaviour;
+	/** `actions`: `key` is an action's id (`/v0/actions`). */
+	event_type?: "events" | "actions";
+	negation?: boolean | null;
+	/** The window, `time_value` `time_interval`s back from now, or `explicit_datetime` on. */
+	time_value?: number | null;
+	time_interval?: Interval | null;
+	explicit_datetime?: string | null;
+	explicit_datetime_to?: string | null;
+	/** How many times: `performed_event_multiple`, and a period's for `performed_event_regularly`. */
+	operator?: "gt" | "gte" | "lt" | "lte" | "exact" | null;
+	operator_value?: number | null;
+	/** The event after, for a sequence; or an action's id, by `seq_event_type`. */
+	seq_event?: string | number | null;
+	seq_event_type?: "events" | "actions" | null;
+	/** A sequence's second event within this of the first; the recent window, for stopped and restarted. */
+	seq_time_value?: number | null;
+	seq_time_interval?: Interval | null;
+	/** Regularly: in at least `min_periods` of the last `total_periods`. */
+	min_periods?: number | null;
+	total_periods?: number | null;
+	/** The event's properties, as a question's event filters: each must hold. */
+	event_filters?: Record<string, unknown>[] | null;
+	/**
+	 * The actions `key` and `seq_event` name, filled in where the cohort is read
+	 * (`withActions`): never sent, never kept.
+	 */
+	action?: NamedAction;
+	seq_action?: NamedAction;
+}
+
+/** An action as a cohort's condition reads it: its steps (`actions.ts`). */
+export interface NamedAction {
+	id: number;
+	steps: ActionStepFields[];
+}
+
+interface RuleBase {
+	/** A UUID the server assigns, which identifies the rule wherever it moves. */
+	id: string;
+	targeting: { properties: Predicate[] };
+	description?: string;
+	/** Opaque to evaluation. */
+	metadata?: Record<string, unknown>;
+}
+
+/** How a randomized rule assigns people. */
+interface Assignment {
+	rollout_percentage: number;
+	/** Whether a person outside the rollout goes on to the next rule or gets the default. */
+	on_rollout_miss: "continue" | "return_default";
+	assignment_algorithm: "sha1_60_v1";
+	/** What the hash is keyed by, which the server assigns and never sends to SDKs. */
+	seed: string;
+	assign_by?: "person";
+}
+
+export interface TargetedRelease extends RuleBase {
+	rule_type: "targeted_release";
+	value: FlagValue;
+}
+
+export interface PercentageRollout extends RuleBase, Assignment {
+	rule_type: "percentage_rollout";
+	value: FlagValue;
+}
+
+export interface Variant {
+	/** Letters, digits, `_` and `-`: what the experiment's results are grouped by. */
+	key: string;
+	/** A percentage of the people the rule enrolls; the weights add up to exactly 100. */
+	weight: number;
+	value: FlagValue;
+}
+
+export interface Holdout {
+	id: number;
+	/** Shared by every rule with the holdout's id, so they hold out the same people. */
+	seed: string;
+	exclusion_percentage: number;
+}
+
+export interface Experiment extends RuleBase, Assignment {
+	rule_type: "experiment";
+	experiment_id: number;
+	/** A paused experiment gives everyone it targets the default. */
+	paused: boolean;
+	variants: Variant[];
+	holdout?: Holdout;
+}
+
+export type Rule = TargetedRelease | PercentageRollout | Experiment;
+
+export type RuleType = Rule["rule_type"];
+
+/** A flag's `filters`: its rules, tried in order, and what it gives when none decides. */
+export interface Config {
+	version: 2;
+	return_type: ReturnType;
+	/** Null leaves the answer to the SDK caller's own default. */
+	default_value: FlagValue | null;
+	rules: Rule[];
+	/**
+	 * A group flag's group type, by index (0 to 4): it assigns groups of that
+	 * type, by the key the request names, rather than people.
+	 */
+	aggregation_group_type_index?: number;
+}
+
+export interface FlagDefinition {
+	id: number;
+	key: string;
+	filters: Config;
+	active: boolean;
+	deleted?: boolean;
+	version?: number | null;
+	/** `all`, `client` or `server`; absent is `all`. */
+	evaluation_runtime?: string | null;
+	evaluation_contexts?: string[] | null;
+}
+
+/** The rule that decided a result: where it stood when it did. */
+export interface DecidingRule {
+	id: string;
+	rule_type: RuleType;
+	index: number;
+}
+
+/**
+ * Why evaluation failed. The first three are the contract's; the last two
+ * are the service's, when the person's or the group's stored properties
+ * could not be read.
+ */
+export type EvaluationError =
+	| "missing_context"
+	| "invalid_property"
+	| "invalid_regex"
+	| "person_unavailable"
+	| "group_unavailable";
+
+/** What evaluating one flag for one person came to: the contract's reason codes. */
+export type Outcome =
+	| { reason: "targeting_match"; value: FlagValue; rule: DecidingRule }
+	| {
+			reason: "experiment_split";
+			value: FlagValue;
+			rule: DecidingRule;
+			experiment_id: number;
+			variant_key: string;
+	  }
+	| {
+			reason: "rollout_miss";
+			value: FlagValue | null;
+			rule: DecidingRule;
+			/** For an experiment's rule. */
+			experiment_id?: number;
+	  }
+	| {
+			reason: "experiment_paused";
+			value: FlagValue | null;
+			rule: DecidingRule;
+			experiment_id: number;
+	  }
+	| {
+			reason: "holdout";
+			value: FlagValue | null;
+			rule: DecidingRule;
+			experiment_id: number;
+			holdout_id: number;
+	  }
+	| { reason: "no_rule_match"; value: FlagValue | null }
+	/** A group flag whose group the request does not name: the SDK caller's default. */
+	| { reason: "missing_group_key" }
+	| { reason: "error"; error: EvaluationError }
+	/**
+	 * A flag or cohort this one depends on is unknown, in a cycle, or failed:
+	 * the flag's key, or `cohort:` and the cohort's id.
+	 */
+	| { reason: "dependency_error"; dependency: string };
+
+export type ReasonCode = Outcome["reason"];
+
+/** A flag's outcome, and what a response says beside it. */
+export interface FlagResult {
+	key: string;
+	id: number;
+	version: number;
+	/** Whether some rule is an experiment. */
+	has_experiment: boolean;
+	outcome: Outcome;
+}
+
+/** Who is asking, as the request and the stores describe them. */
+export interface Subject {
+	distinctId: string;
+	/** The person's properties (`mergePersonProperties`); null when they could not be read. */
+	personProperties: Record<string, unknown> | null;
+	/** Whether a property missing from `personProperties` is known to be missing. */
+	complete: boolean;
+	/**
+	 * The ids of the static cohorts the person was added to; absent or null
+	 * when not known, which fails a flag that asks.
+	 */
+	staticCohorts?: readonly number[] | null;
+	/** The groups the request names: each group type's key, as sent. */
+	groups?: Readonly<Record<string, unknown>>;
+	/** Each named group's properties, by group type, and whether they are all of them. */
+	groupProperties?: Readonly<Record<string, GroupProperties>>;
+	/**
+	 * The person's tallies of their events, by key, each its incarnations
+	 * newest first (`behaviour.ts`): empty for
+	 * nobody stored; absent or null when not known, which fails a flag whose
+	 * cohort asks what the person did.
+	 */
+	tallies?: Readonly<Record<string, readonly TallyState[]>> | null;
+}
+
+/** A group's properties as evaluation reads them; null when they could not be read. */
+export interface GroupProperties {
+	properties: Record<string, unknown> | null;
+	/** Whether a property missing is known to be missing: the stored group was read. */
+	complete: boolean;
+}
+
+export interface EvaluationContext {
+	/** The project's IANA time zone, for dates without an offset. */
+	timezone: string;
+	now: number;
+	/** PostHog's `property_matching_version: 2`; false keeps its legacy truthiness. */
+	explicitExactMatching: boolean;
+	/** The project's cohorts, which cohort predicates name. */
+	cohorts?: readonly CohortDefinition[];
+	/** The project's group types, by index: `{"0": "company"}`. */
+	groupTypes?: Readonly<Record<string, string>>;
+	/** The project's tallies, by key: which are ready, and their incarnations. */
+	tallies?: ReadonlyMap<string, { since: number; ready: boolean }>;
+	/**
+	 * The zone behavioural conditions are answered in, the one those tallies
+	 * count days in: `timezone` unless it changed and they are not seeded in it
+	 * yet.
+	 */
+	tallyZone?: string;
+	/** The day weeks start on, for a relative date that names a week's start. */
+	weekStart?: WeekStart;
+}

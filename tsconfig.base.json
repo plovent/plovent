@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "module": "Preserve",
+    "moduleResolution": "bundler",
+    "moduleDetection": "force",
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    // `bench`, `trace`, `provision` and the conformance scripts run their
+    // TypeScript straight through Node's type stripping, which erases types and
+    // nothing else. An `enum`, a `namespace` or a constructor parameter
+    // property compiles fine and then fails at runtime with
+    // ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX, so the type checker refuses them here
+    // instead — twice now they have arrived in a port and broken `pnpm bench`.
+    "erasableSyntaxOnly": true,
+    "resolveJsonModule": true,
+    "allowImportingTsExtensions": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "noEmit": true
+  }
+}

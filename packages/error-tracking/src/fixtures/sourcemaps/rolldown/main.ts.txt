@@ -1,0 +1,17 @@
+export function checkout(cart: { items: number[] }) {
+	const total = cart.items.reduce((sum, item) => sum + item, 0);
+	if (total > 100) throw new Error(`too much: ${total}`);
+	return total;
+}
+
+class Basket {
+	items: number[] = [];
+	addItem(price: number) {
+		this.items.push(price);
+		return checkout(this);
+	}
+}
+
+const handler = () => new Basket().addItem(Math.random() * 200);
+(window as unknown as { go: () => number }).go = handler;
+export default handler;

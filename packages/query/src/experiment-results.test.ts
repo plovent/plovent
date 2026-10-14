@@ -1,0 +1,393 @@
+/**
+ * An experiment's results from its sums, held to PostHog's tests (MIT,
+ * (c) PostHog Inc.), commit 6e7cc9fffbd5e1ec4e3aa947adea9de46aa962c2,
+ * `products/experiments/backend/hogql_queries/test/`: `test_stats_config.py`
+ * and `test_experiment_utils.py`, `experiment_query_runner/test_add_missing_variants.py`,
+ * and to what its code gives on their inputs with SciPy 1.18.1. PostHog falls back to defaults where its stored config
+ * is out of range; this API refuses such a question instead
+ * (`experiments.node.test.ts`).
+ */
+
+import { describe, expect, it } from "vitest";
+import {
+	addMissingVariants,
+	aggregateAcrossBreakdowns,
+	baselineOf,
+	type BayesianVariant,
+	experimentAnswer,
+	experimentResults,
+	type FrequentistVariant,
+	type StatsSettings,
+	statisticOf,
+	validateVariant,
+} from "./experiment-results.ts";
+import { DEFAULT_SEQUENTIAL_TUNING_PARAMETER, StatisticError } from "./experiment-stats.ts";
+import type { BrokenDownSums, VariantSums } from "./experiments.ts";
+
+const BAYESIAN: StatsSettings = {
+	method: "bayesian",
+	ci_level: 0.95,
+	alpha: 0.05,
+	difference_type: "relative",
+	sequential: false,
+	tuning_parameter: DEFAULT_SEQUENTIAL_TUNING_PARAMETER,
+};
+const FREQUENTIST: StatsSettings = { ...BAYESIAN, method: "frequentist" };
+
+const sums = (key: string, n: number, sum: number, sumSquares: number): VariantSums => ({
+	key,
+	number_of_samples: n,
+	sum,
+	sum_squares: sumSquares,
+});
+
+/** Within 1e-12 of SciPy's, relatively. */
+function scipy(got: number | null | undefined, want: number): void {
+	expect(Math.abs((got as number) - want) / Math.abs(want), `${got} against ${want}`).toBeLessThan(
+		1e-12,
+	);
+}
+
+const MEAN = { kind: "mean" } as const;
+const SET_A = [sums("control", 1000, 100, 10500), sums("test", 1000, 120, 14500)];
+const SET_B = [sums("control", 1000, 1000, 105000), sums("test", 1000, 1200, 145000)];
+
+describe("the statistics a metric's sums give: test_stats_config.py", () => {
+	it("frequentist, by default: a confidence interval and a p-value", () => {
+		const result = experimentResults(MEAN, SET_A, "control", FREQUENTIST);
+		expect(result.baseline.key).toBe("control");
+		const test = result.variant_results[0] as FrequentistVariant;
+		expect(test.method).toBe("frequentist");
+		scipy(test.p_value, 0.9075006441725391);
+		scipy(test.confidence_interval?.[0], -3.1753323392051653);
+		scipy(test.confidence_interval?.[1], 3.575332339205165);
+		expect(test.significant).toBe(false);
+		scipy(test.delta, (-3.1753323392051653 + 3.575332339205165) / 2);
+	});
+
+	it("Bayesian, by default: the chance to win and a credible interval", () => {
+		const test = experimentResults(MEAN, SET_A, "control", BAYESIAN)
+			.variant_results[0] as BayesianVariant;
+		expect(test.method).toBe("bayesian");
+		scipy(test.chance_to_win, 0.5462556665278941);
+		scipy(test.credible_interval?.[0], -3.173235292984205);
+		scipy(test.credible_interval?.[1], 3.5732352929842044);
+	});
+
+	it("test_bayesian_custom_ci_level: 0.99 wider than 0.90", () => {
+		const at = (ci_level: number) =>
+			(
+				experimentResults(MEAN, SET_B, "control", { ...BAYESIAN, ci_level })
+					.variant_results[0] as BayesianVariant
+			).credible_interval as [number, number];
+		const [low90, high90] = at(0.9);
+		const [low99, high99] = at(0.99);
+		scipy(low90, -0.6912824413986919);
+		scipy(high90, 1.0912824413986915);
+		scipy(low99, -1.1957420846913374);
+		scipy(high99, 1.5957420846913373);
+		expect(high99 - low99).toBeGreaterThan(high90 - low90);
+	});
+
+	it("sequential: a wider interval than the fixed test's, and its own p-value", () => {
+		const fixed = experimentResults(MEAN, SET_B, "control", FREQUENTIST)
+			.variant_results[0] as FrequentistVariant;
+		scipy(fixed.p_value, 0.7120946548202403);
+		scipy(fixed.confidence_interval?.[0], -0.8626887297780894);
+		scipy(fixed.confidence_interval?.[1], 1.2626887297780893);
+		const sequential = experimentResults(MEAN, SET_B, "control", {
+			...FREQUENTIST,
+			sequential: true,
+		}).variant_results[0] as FrequentistVariant;
+		expect(sequential.p_value).toBe(1);
+		scipy(sequential.confidence_interval?.[0], -1.492654841499876);
+		scipy(sequential.confidence_interval?.[1], 1.8926548414998758);
+	});
+
+	it.each([
+		["very_small_sample", sums("control", 1, 0.5, 0.25), sums("test", 1, 0.3, 0.09)],
+		["zero_baseline_sum", sums("control", 100, 0, 0), sums("test", 100, 50, 2600)],
+		["zero_variance", sums("control", 100, 100, 100), sums("test", 100, 100, 100)],
+	])("%s: the sums, and no statistics", (_name, control, test) => {
+		for (const settings of [FREQUENTIST, BAYESIAN]) {
+			const result = experimentResults(MEAN, [control, test], "control", settings);
+			const variant = result.variant_results[0] as unknown as Record<string, unknown>;
+			expect(variant).toMatchObject({ sum: test.sum, number_of_samples: test.number_of_samples });
+			expect(variant.significant).toBeNull();
+			expect(variant.delta).toBeNull();
+			if (settings.method === "frequentist") {
+				expect([variant.p_value, variant.confidence_interval]).toEqual([null, null]);
+			} else {
+				expect([variant.chance_to_win, variant.credible_interval]).toEqual([null, null]);
+			}
+		}
+	});
+
+	it("the baseline: the one asked, else control where there is one, else the first", () => {
+		expect(baselineOf(undefined, ["control", "test"])).toBe("control");
+		expect(baselineOf("test", ["control", "test"])).toBe("test");
+		expect(baselineOf(undefined, ["variant_a", "variant_b"])).toBe("variant_a");
+		expect(baselineOf(undefined, ["test", "control"])).toBe("control");
+		const result = experimentResults(MEAN, SET_A, "test", FREQUENTIST);
+		expect([result.baseline.key, result.variant_results.map((v) => v.key)]).toEqual([
+			"test",
+			["control"],
+		]);
+		expect(() => experimentResults(MEAN, SET_A, "nonexistent", FREQUENTIST)).toThrow(
+			new StatisticError(
+				"No exposures for the 'nonexistent' variant yet. Results can be calculated once it has data.",
+			),
+		);
+	});
+});
+
+describe("what a variant needs for statistics: test_experiment_utils.py's TestValidateVariantResult", () => {
+	it.each([
+		[
+			"retention with 4 conversions",
+			{ kind: "retention" },
+			{ ...sums("t", 100, 4, 4), denominator_sum: 100 },
+			["not-enough-metric-data"],
+		],
+		[
+			"retention with 5",
+			{ kind: "retention" },
+			{ ...sums("t", 100, 5, 5), denominator_sum: 100 },
+			[],
+		],
+		["a funnel with 3", { kind: "funnel" }, sums("t", 100, 3, 3), ["not-enough-metric-data"]],
+		[
+			"a ratio without a denominator",
+			{ kind: "ratio" },
+			{ ...sums("t", 100, 50, 75), denominator_sum: 0 },
+			["not-enough-metric-data"],
+		],
+		[
+			"a ratio with none at all",
+			{ kind: "ratio" },
+			sums("t", 100, 50, 75),
+			["not-enough-metric-data"],
+		],
+		[
+			"a ratio with one",
+			{ kind: "ratio" },
+			{ ...sums("t", 100, 50, 75), denominator_sum: 200 },
+			[],
+		],
+		["a mean of 2.5", { kind: "mean" }, sums("t", 100, 2.5, 10), []],
+		[
+			"retention of 30",
+			{ kind: "retention" },
+			{ ...sums("t", 30, 10, 10), denominator_sum: 30 },
+			["not-enough-exposures"],
+		],
+	] as const)("%s", (_name, metric, variant, failures) => {
+		expect(validateVariant(variant, metric).validation_failures).toEqual(failures);
+	});
+
+	it("a baseline whose sum is 0", () => {
+		expect(validateVariant(sums("c", 100, 0, 0), MEAN, true).validation_failures).toEqual([
+			"baseline-mean-is-zero",
+		]);
+	});
+
+	it("TestMetricVariantToStatistic: a threshold is a proportion, its sum whole", () => {
+		expect(statisticOf({ kind: "mean", threshold: true }, sums("t", 10, 4, 4))).toEqual({
+			kind: "proportion",
+			n: 10,
+			sum: 4,
+		});
+		expect(statisticOf(MEAN, sums("t", 10, 4, 4))).toEqual({
+			kind: "mean",
+			n: 10,
+			sum: 4,
+			sum_squares: 4,
+		});
+	});
+});
+
+const row = (breakdown: string[] | null, sums: VariantSums): BrokenDownSums => ({
+	breakdown,
+	sums,
+});
+
+describe("the variants no one saw: test_add_missing_variants.py", () => {
+	const KEYS = ["control", "test"];
+
+	it("test_no_missing_variants, test_preserves_existing_variants", () => {
+		const rows = [
+			row(null, sums("control", 100, 250, 750)),
+			row(null, sums("test", 150, 400, 1200)),
+		];
+		expect(addMissingVariants(rows, KEYS)).toEqual(rows);
+	});
+
+	it("test_missing_variant_without_breakdown: after the rest, none of anything", () => {
+		expect(addMissingVariants([row(null, sums("control", 100, 250, 750))], KEYS)).toEqual([
+			row(null, sums("control", 100, 250, 750)),
+			row(null, sums("test", 0, 0, 0)),
+		]);
+	});
+
+	it("test_multiple_missing_variants_without_breakdown", () => {
+		const got = addMissingVariants(
+			[row(null, sums("control", 100, 250, 750))],
+			["control", "test", "test-2"],
+		);
+		expect(got.map((one) => one.sums.key)).toEqual(["control", "test", "test-2"]);
+	});
+
+	it.each([
+		["test_missing_variant_with_single_breakdown", [["Chrome"], ["Safari"]]],
+		[
+			"test_missing_variant_with_multiple_breakdowns",
+			[
+				["MacOS", "Chrome"],
+				["Windows", "Firefox"],
+			],
+		],
+	])("%s: in every combination there is", (_name, combinations) => {
+		const rows = combinations.map((tuple) => row(tuple, sums("control", 50, 100, 300)));
+		const got = addMissingVariants(rows, KEYS);
+		expect(got.slice(2)).toEqual(combinations.map((tuple) => row(tuple, sums("test", 0, 0, 0))));
+	});
+
+	it("test_empty_variants_list, with a breakdown or none: alone", () => {
+		expect(addMissingVariants([], KEYS)).toEqual([
+			row(null, sums("control", 0, 0, 0)),
+			row(null, sums("test", 0, 0, 0)),
+		]);
+	});
+
+	it("test_creates_unique_objects_per_breakdown", () => {
+		const rows = ["Chrome", "Safari", "Firefox"].map((browser) =>
+			row([browser], sums("control", 50, 100, 300)),
+		);
+		const added = addMissingVariants(rows, KEYS).slice(3);
+		expect(new Set(added.map((one) => one.sums)).size).toBe(3);
+	});
+
+	it("test_with_holdout_variant: only the flag's variants, a holdout none", () => {
+		const got = addMissingVariants([row(null, sums("control", 100, 250, 750))], KEYS);
+		expect(got.map((one) => one.sums.key)).toEqual(["control", "test"]);
+	});
+});
+
+describe("each variant's sums over every combination: TestAggregateVariantsAcrossBreakdowns", () => {
+	it("test_aggregate_mean_metrics_multiple_breakdowns", () => {
+		const got = aggregateAcrossBreakdowns([
+			row(["Chrome"], sums("control", 100, 250, 750)),
+			row(["Chrome"], sums("test", 120, 300, 900)),
+			row(["Safari"], sums("control", 80, 200, 600)),
+			row(["Safari"], sums("test", 90, 220, 700)),
+		]);
+		expect(got).toEqual([sums("control", 180, 450, 1350), sums("test", 210, 520, 1600)]);
+	});
+
+	it("test_aggregate_funnel_metrics_step_counts: step by step", () => {
+		const got = aggregateAcrossBreakdowns([
+			row(["Chrome"], { ...sums("control", 100, 80, 80), step_counts: [100, 85, 80] }),
+			row(["Safari"], { ...sums("control", 80, 60, 60), step_counts: [80, 70, 60] }),
+		]);
+		expect(got).toEqual([{ ...sums("control", 180, 140, 140), step_counts: [180, 155, 140] }]);
+	});
+
+	it("test_aggregate_ratio_metrics_denominator_fields", () => {
+		const ratio = (n: number, s: number, ss: number, ds: number, dss: number, p: number) => ({
+			...sums("control", n, s, ss),
+			denominator_sum: ds,
+			denominator_sum_squares: dss,
+			numerator_denominator_sum_product: p,
+		});
+		expect(
+			aggregateAcrossBreakdowns([
+				row(["Chrome"], ratio(100, 50, 75, 200, 500, 120)),
+				row(["Safari"], ratio(80, 40, 60, 150, 400, 90)),
+			]),
+		).toEqual([ratio(180, 90, 135, 350, 900, 210)]);
+	});
+
+	it("test_aggregate_multiple_variants_multiple_breakdowns", () => {
+		const got = aggregateAcrossBreakdowns([
+			row(["Chrome"], sums("control", 100, 250, 750)),
+			row(["Chrome"], sums("test", 120, 300, 900)),
+			row(["Chrome"], sums("test-2", 110, 280, 850)),
+			row(["Safari"], sums("control", 80, 200, 600)),
+			row(["Safari"], sums("test", 90, 220, 700)),
+			row(["Safari"], sums("test-2", 85, 210, 650)),
+		]);
+		expect(got.map((one) => [one.key, one.number_of_samples, one.sum])).toEqual([
+			["control", 180, 450],
+			["test", 210, 520],
+			["test-2", 195, 490],
+		]);
+	});
+
+	it("test_single_breakdown_no_aggregation_needed, test_none_breakdown_values_ignored_in_grouping", () => {
+		for (const breakdown of [["Chrome"], null]) {
+			const got = aggregateAcrossBreakdowns([
+				row(breakdown, sums("control", 100, 250, 750)),
+				row(breakdown, sums("test", 120, 300, 900)),
+			]);
+			expect(got).toEqual([sums("control", 100, 250, 750), sums("test", 120, 300, 900)]);
+		}
+	});
+
+	it("test_empty_variants_list", () => {
+		expect(aggregateAcrossBreakdowns([])).toEqual([]);
+	});
+
+	it("test_preserves_variant_key_grouping, test_aggregate_multiple_breakdown_dimensions", () => {
+		expect(
+			aggregateAcrossBreakdowns(
+				["Chrome", "Safari", "Firefox"].map((browser) =>
+					row([browser], sums("control", 50, 100, 200)),
+				),
+			),
+		).toEqual([sums("control", 150, 300, 600)]);
+		expect(
+			aggregateAcrossBreakdowns([
+				row(["MacOS", "Chrome"], sums("control", 50, 100, 200)),
+				row(["MacOS", "Safari"], sums("control", 40, 80, 160)),
+				row(["Windows", "Chrome"], sums("control", 60, 120, 240)),
+				row(["Windows", "Firefox"], sums("control", 30, 60, 120)),
+			]),
+		).toEqual([sums("control", 180, 360, 720)]);
+	});
+
+	it("a variant's first row without steps, as one added for no one: none of them, PostHog's", () => {
+		const got = aggregateAcrossBreakdowns([
+			row(["Chrome"], sums("test", 0, 0, 0)),
+			row(["Safari"], { ...sums("test", 10, 4, 4), step_counts: [4] }),
+		]);
+		expect(got).toEqual([sums("test", 10, 4, 4)]);
+	});
+});
+
+describe("an answer with breakdowns: experiment_query_runner.py's _calculate", () => {
+	it("each combination in its values' order, its missing variants after the rest; the overall of all", () => {
+		const got = experimentAnswer(
+			MEAN,
+			[
+				row(["Safari"], sums("control", 1, 20, 400)),
+				row(["Chrome"], sums("control", 2, 20, 200)),
+				row(["Chrome"], sums("test", 2, 30, 450)),
+			],
+			["control", "test"],
+			"control",
+			FREQUENTIST,
+		);
+		expect(got.breakdown_results?.map((one) => one.breakdown_value)).toEqual([
+			["Chrome"],
+			["Safari"],
+		]);
+		const safari = got.breakdown_results?.[1];
+		expect([
+			safari?.baseline.number_of_samples,
+			safari?.variants.map((v) => [v.key, v.number_of_samples]),
+		]).toEqual([1, [["test", 0]]]);
+		expect([got.baseline.number_of_samples, got.baseline.sum, got.variant_results[0]?.sum]).toEqual(
+			[3, 40, 30],
+		);
+	});
+});

@@ -1,0 +1,20 @@
+{
+  "name": "@plovent/openfeature",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@cloudflare/flagship": "catalog:",
+    "@openfeature/core": "catalog:",
+    "@openfeature/server-sdk": "catalog:",
+    "@openfeature/web-sdk": "catalog:",
+    "@plovent/wire-posthog": "workspace:*"
+  }
+}

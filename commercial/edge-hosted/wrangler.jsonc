@@ -1,0 +1,31 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "plovent-hosted",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-15",
+  "observability": { "enabled": true },
+
+  "durable_objects": {
+    "bindings": [{ "name": "PERSON", "class_name": "PersonDO" }],
+  },
+
+  "exports": {
+    "PersonDO": { "type": "durable-object", "storage": "sqlite" },
+  },
+
+  // Token -> tenant registry. Eventually consistent, which is fine for ingest
+  // (worst case: a few minutes of events from a project that just lapsed) and
+  // is not fine for anything that reads data.
+  "kv_namespaces": [{ "binding": "TENANTS", "id": "<KV_NAMESPACE_ID>" }],
+
+  // Usage counters. Write-only and fire-and-forget, so metering never adds
+  // latency to ingest and never fails a request.
+  "analytics_engine_datasets": [{ "binding": "USAGE", "dataset": "plovent_usage" }],
+
+  "pipelines": [
+    { "binding": "STREAM", "stream": "<EVENTS_STREAM_ID>" },
+    { "binding": "OVERRIDES", "stream": "<PERSON_OVERRIDES_STREAM_ID>" },
+    { "binding": "PERSONS", "stream": "<PERSONS_STREAM_ID>" },
+    { "binding": "PERSON_DISTINCT_IDS", "stream": "<PERSON_DISTINCT_IDS_STREAM_ID>" },
+  ],
+}

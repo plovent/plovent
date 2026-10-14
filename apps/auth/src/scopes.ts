@@ -1,0 +1,81 @@
+import {
+	expandScopes,
+	FULL_ACCESS,
+	FULL_ACCESS_PRESETS,
+	OAUTH_SCOPES,
+	OAUTH_WRITES,
+	type Preset,
+	PRESET_NAMES,
+	PRESETS,
+	type Scope,
+} from "@plovent/api/scopes";
+
+/**
+ * What a grant may carry: every one of the API's read scopes; the writes
+ * OAuth offers (API.md §5.45, §9): annotations, which only add, flags and
+ * experiments, and surveys, early access features and cohorts, which the
+ * project's agent policy holds; `full_access`, which lifts that policy, for
+ * a person whose own role has it; and `offline_access`, for a refresh token.
+ * No other write is offered.
+ */
+export const API_SCOPES: readonly Scope[] = OAUTH_SCOPES;
+export type ApiScope = Scope;
+/** The writes among them. */
+export const WRITES: readonly Scope[] = OAUTH_WRITES;
+export const OFFLINE = "offline_access";
+/** Full access (API.md §3.2): a grant, not an API scope. Never ticked unasked. */
+export const FULL = FULL_ACCESS;
+export const SCOPES: readonly string[] = [...API_SCOPES, FULL, OFFLINE];
+
+/**
+ * Whether names given for a person's cap give them full access to grant:
+ * a full-access template (`editor`, `admin`, `all_access`), `*`, or
+ * `full_access` itself (API.md §3.2).
+ */
+export const givesFullAccess = (names: readonly string[]): boolean =>
+	names.some(
+		(name) =>
+			name === FULL ||
+			name === "*" ||
+			(Object.hasOwn(PRESETS, name) && FULL_ACCESS_PRESETS.includes(name as Preset)),
+	);
+
+/**
+ * The API scopes a plovent token's grants cover, as the API reads them
+ * (`packages/api/src/scopes.ts`): `*` is everything, and `x:write` holds
+ * `x:read`.
+ */
+export function coveredBy(grants: readonly string[]): ApiScope[] {
+	return API_SCOPES.filter(
+		(scope) =>
+			grants.includes("*") ||
+			grants.includes(scope) ||
+			grants.includes(scope.replace(/:read$/, ":write")),
+	);
+}
+
+/** A person's cap, as stored: space-separated. */
+export const parseScopes = (text: unknown): string[] =>
+	typeof text === "string" ? text.split(/\s+/).filter(Boolean) : [];
+
+/**
+ * Scopes and presets (`packages/api/src/scopes.ts`) as what OAuth offers:
+ * each scope as itself, each preset as what it covers of them, so `editor`
+ * and `admin` give the analyst's reads and the writes OAuth offers, and full
+ * access where the names give it (`givesFullAccess`); and the names that are
+ * neither.
+ */
+export function oauthScopes(names: readonly string[]): { scopes: string[]; unknown: string[] } {
+	const unknown = names.filter(
+		(name) =>
+			name !== FULL &&
+			!(API_SCOPES as readonly string[]).includes(name) &&
+			!Object.hasOwn(PRESETS, name),
+	);
+	const known = names.filter((name) => !unknown.includes(name) && name !== FULL);
+	const covered: string[] = coveredBy(expandScopes(known));
+	return { scopes: givesFullAccess(names) ? [...covered, FULL] : covered, unknown };
+}
+
+/** What a name that is neither scope nor preset is told: what there is. */
+export const NAMEABLE = `${API_SCOPES.join(", ")}, ${FULL}, or the presets ${PRESET_NAMES.join(", ")}`;

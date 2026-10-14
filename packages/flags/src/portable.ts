@@ -1,0 +1,102 @@
+/**
+ * Flags without the Workers runtime: everything but the flag object and the
+ * stores, for Node, and for what only reads flags: the SDK routes, the trace.
+ */
+
+export {
+	answerBehaviour,
+	type BehaviourReading,
+	behaviourOf,
+	cohortTallyKeys,
+	currentTallies,
+	dayOf,
+	type LeafPlan,
+	leafPlan,
+	neededTallies,
+	planTallies,
+	type StoredTally,
+	TALLY_PROPAGATION_MS,
+	TALLY_SETTLE_MS,
+	type TallyDelta,
+	tallyDeltas,
+	type TallyPlan,
+	tallyKey,
+	type TallyReading,
+	tallyProblems,
+} from "./behaviour.ts";
+export { type EventRow, eventRow, matchEvent, runnable } from "./match.ts";
+export { type TallyCounter, tallyCounter } from "./counter.ts";
+export { type Seeding, SEED_PEOPLE, SEED_ROWS, seedPage } from "./seed.ts";
+export {
+	type CohortContext,
+	type CohortFailure,
+	checkCohortFilters,
+	cohortReferences,
+	inCohort,
+	MAX_COHORT_DEPTH,
+} from "./cohorts.ts";
+export {
+	type Checked,
+	checkConfig,
+	cohortsOf,
+	type ConfigProblem,
+	GROUP_TYPES,
+	dependenciesOf,
+	hasExperiment,
+	LIMITS,
+	type ProblemCode,
+} from "./config.ts";
+export {
+	type Evaluation,
+	evaluateFlags,
+	evaluateRules,
+	flagsFor,
+	groupKeyOf,
+	groupOf,
+	groupReads,
+	needsStoredPerson,
+	type RuleContext,
+	type Selection,
+	SURVEY_TARGETING_PREFIX,
+} from "./evaluate.ts";
+export {
+	type DefinitionsEntry,
+	type DefinitionsFeed,
+	definitionsFeed,
+	legacyFeed,
+} from "./feed.ts";
+export { forgetGroupTypesSent, type GroupTypeRegistry, groupTypeRegistry } from "./grouptypes.ts";
+export { hash01 } from "./hash.ts";
+export { holdoutSeedsOf, resolveIdentity } from "./identity.ts";
+export { mergePersonProperties } from "./person.ts";
+export { type MatchError, matchProperty } from "./properties.ts";
+export { type Pattern, pattern } from "./regex.ts";
+export { BEHAVIOURS, INTERVALS, OPERATORS } from "./types.ts";
+export type * from "./types.ts";
+export {
+	type Definitions,
+	DEFINITIONS_TTL_MS,
+	definitionsOf,
+	forgetDefinitions,
+} from "./definitions.ts";
+export type {
+	CohortFields,
+	CohortWritten,
+	Deleted,
+	FlagFields,
+	FlagStore,
+	Listed,
+	Refusal,
+	StoredCohort,
+	StoredFlag,
+	Written,
+} from "./store.ts";
+export { type CloudflareLocation, geoipProperties } from "./geo.ts";
+export { type Runtime, runtimeOf } from "./runtime.ts";
+export {
+	answerFlags,
+	type FlagsAsk,
+	type FlagsPort,
+	FlagsRequestError,
+	readFlagsRequest,
+} from "./serve.ts";

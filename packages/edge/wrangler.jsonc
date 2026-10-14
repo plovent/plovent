@@ -1,0 +1,16 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "plovent-edge-test",
+  "main": "test/worker.ts",
+  "compatibility_date": "2026-08-15",
+  "durable_objects": {
+    "bindings": [
+      { "name": "PERSON", "class_name": "PersonDO" },
+      { "name": "GROUP", "class_name": "GroupDO" },
+    ],
+  },
+  "exports": {
+    "PersonDO": { "type": "durable-object", "storage": "sqlite" },
+    "GroupDO": { "type": "durable-object", "storage": "sqlite" },
+  },
+}

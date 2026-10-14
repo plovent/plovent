@@ -1,0 +1,1740 @@
+import type { Event, PersonStep, RollupRow } from "@plovent/schema";
+import type { WirePayload } from "@plovent/wire-posthog";
+import { beforeEach, describe, expect, it } from "vitest";
+import { personIdFor } from "./identity.ts";
+import { applyPersonSteps } from "./person-ops.ts";
+import { IngestError, ingest } from "./pipeline.ts";
+import type { IngestDeps, PersonOutcome, PersonRef, Tenant, UsageRecord } from "./ports.ts";
+
+const NOW = Date.parse("2026-09-17T12:00:00.000Z");
+const TOKEN = "phc_test";
+
+/**
+ * Records what the pipeline hands the person layer. The layer's own semantics
+ * are tested against real objects in packages/person; this is about the
+ * pipeline's side of the contract. It answers from `known` as the real layer's
+ * cache would: without a touch when nothing is worth writing.
+ */
+class FakePeople {
+	readonly calls: Array<{ distinctId: string; steps: PersonStep[] }> = [];
+	readonly lookups: string[] = [];
+	touches = 0;
+	private readonly known = new Map<string, PersonRef>();
+
+	seed(
+		distinctId: string,
+		personId: string,
+		properties: Record<string, unknown> = {},
+		createdAt = NOW,
+	) {
+		this.known.set(distinctId, { person_id: personId, properties, created_at: createdAt });
+	}
+
+	async process(_project: string, distinctId: string, steps: PersonStep[]): Promise<PersonOutcome> {
+		this.calls.push({ distinctId, steps });
+		const known = this.known.get(distinctId);
+		const applied = applyPersonSteps(
+			steps.map((s) => s.ops),
+			known?.properties ?? {},
+		);
+		if (known && !applied.write && steps.every((s) => !s.merge)) {
+			return {
+				results: applied.snapshots.map((properties) => ({ ...known, properties })),
+				cached: true,
+			};
+		}
+		this.touches++;
+		const person = known ?? { person_id: `person_${distinctId}`, properties: {}, created_at: NOW };
+		this.known.set(distinctId, { ...person, properties: applied.properties });
+		return {
+			results: applied.snapshots.map((properties) => ({ ...person, properties })),
+			cached: false,
+		};
+	}
+
+	/** Always asks the object, as the real layer does on a cache miss. */
+	async lookup(_project: string, distinctId: string): Promise<PersonRef | null> {
+		this.lookups.push(distinctId);
+		this.touches++;
+		return this.known.get(distinctId) ?? null;
+	}
+}
+
+function deps(overrides: { tenant?: Tenant | null; people?: FakePeople } = {}) {
+	const people = overrides.people ?? new FakePeople();
+	const emitted: Event[] = [];
+	const usage: UsageRecord[] = [];
+	const tenant =
+		overrides.tenant === undefined
+			? { project_id: "proj_1", enabled: true, quota: null }
+			: overrides.tenant;
+
+	const d: IngestDeps = {
+		tenants: { byToken: async (t) => (t === TOKEN ? tenant : null) },
+		people,
+		sink: { emit: async (events) => void emitted.push(...events) },
+		meter: { record: (_p, u) => usage.push(u) },
+		clock: { now: () => NOW },
+		geo: { country: "GB", region: "England", city: "London" },
+	};
+	return { deps: d, people, emitted, usage };
+}
+
+function payload(events: WirePayload["events"], sentAt: string | null = null): WirePayload {
+	return { token: TOKEN, events, sent_at: sentAt, bytes: 512 };
+}
+
+function pageview(distinctId: string, extra: Record<string, unknown> = {}) {
+	return {
+		event: "$pageview",
+		properties: {
+			distinct_id: distinctId,
+			$current_url: "https://example.com/pricing?utm_source=hn",
+			$session_id: "sess_1",
+			$lib: "web",
+			$lib_version: "1.200.0",
+			...extra,
+		},
+	};
+}
+
+/** An event with nothing the server lifts onto the person. */
+function plain(name: string, distinctId: string, properties: Record<string, unknown> = {}) {
+	return { event: name, properties: { distinct_id: distinctId, ...properties } };
+}
+
+describe("ingest", () => {
+	let ctx: ReturnType<typeof deps>;
+	beforeEach(() => {
+		ctx = deps();
+	});
+
+	it("rejects an unknown token with 401 rather than dropping silently", async () => {
+		await expect(
+			ingest({ ...payload([pageview("a")]), token: "phc_wrong" }, ctx.deps),
+		).rejects.toBeInstanceOf(IngestError);
+	});
+
+	it("reads the token from the event when the envelope has none", async () => {
+		const result = await ingest(
+			{ ...payload([{ ...pageview("a"), api_key: TOKEN }]), token: null },
+			ctx.deps,
+		);
+		expect(result.accepted).toBe(1);
+	});
+
+	it("promotes hot properties to columns and leaves the rest in JSON", async () => {
+		await ingest(
+			payload([pageview("a", { plan: "pro", $host: "example.com", $pathname: "/pricing" })]),
+			ctx.deps,
+		);
+		const event = ctx.emitted[0];
+		expect(event?.url).toBe("https://example.com/pricing?utm_source=hn");
+		expect(event?.host).toBe("example.com");
+		expect(event?.pathname).toBe("/pricing");
+		expect(event?.session_id).toBe("sess_1");
+		expect(event?.lib).toBe("web");
+		expect(event?.country).toBe("GB");
+
+		const props = JSON.parse(event?.properties ?? "{}");
+		expect(props.plan).toBe("pro");
+		// Promoted keys must not be duplicated into the JSON blob.
+		expect(props.$current_url).toBeUndefined();
+		expect(props.$pathname).toBeUndefined();
+		expect(props.distinct_id).toBeUndefined();
+	});
+
+	it("keeps `$host` and `$pathname` as the SDK sent them, not as the URL has them", async () => {
+		await ingest(payload([pageview("a")]), ctx.deps);
+		// A URL alone says neither: PostHog's event would have no `$pathname`.
+		expect([ctx.emitted[0]?.host, ctx.emitted[0]?.pathname]).toEqual([null, null]);
+	});
+
+	// react-native autocapture sends only $elements; posthog-android sends both.
+	it("builds the element chain from $elements, as PostHog's server does", async () => {
+		const elements = [{ tag_name: "button", nth_child: 1, nth_of_type: 1, $el_text: "Buy" }];
+		await ingest(
+			payload([
+				plain("$autocapture", "a", { $elements: elements }),
+				plain("$autocapture", "b", { $elements: elements, $elements_chain: 'a:nth-child="1"' }),
+			]),
+			ctx.deps,
+		);
+		expect(ctx.emitted.map((e) => e.elements_chain)).toEqual([
+			'button:nth-child="1"nth-of-type="1"text="Buy"',
+			'a:nth-child="1"',
+		]);
+		for (const e of ctx.emitted) expect(JSON.parse(e.properties).$elements).toBeUndefined();
+	});
+
+	it("hands the person layer one visitor's events at once, in order", async () => {
+		const events = Array.from({ length: 50 }, (_, i) => pageview("visitor_1", { n: i }));
+		const result = await ingest(payload(events), ctx.deps);
+
+		expect(result.accepted).toBe(50);
+		expect(ctx.people.calls).toHaveLength(1);
+		expect(ctx.people.calls[0]?.steps).toHaveLength(50);
+		expect(result.do_touches).toBe(1);
+	});
+
+	// PostHog's personInitialAndUTMProperties, as the stored event shows it.
+	it("copies page and campaign properties onto the person, as PostHog's server does", async () => {
+		await ingest(payload([pageview("a", { $browser: "Chrome", utm_source: "hn" })]), ctx.deps);
+
+		const ops = ctx.people.calls[0]?.steps[0]?.ops;
+		expect(ops?.set).toMatchObject({
+			$current_url: "https://example.com/pricing?utm_source=hn",
+			$browser: "Chrome",
+			utm_source: "hn",
+		});
+		expect(ops?.set_once).toMatchObject({
+			$initial_current_url: "https://example.com/pricing?utm_source=hn",
+			$initial_browser: "Chrome",
+			$initial_utm_source: "hn",
+		});
+		// The copies drive the person; the stored event keeps only what the SDK
+		// sent, which here was nothing.
+		const stored = JSON.parse(ctx.emitted[0]?.properties ?? "{}");
+		expect(stored.$set).toBeUndefined();
+		expect(stored.$set_once).toBeUndefined();
+		// `$browser` and the campaign in columns of their own.
+		expect(ctx.emitted[0]?.browser).toBe("Chrome");
+		expect(ctx.emitted[0]?.utm_source).toBe("hn");
+		expect(stored.$browser).toBeUndefined();
+		expect(stored.utm_source).toBeUndefined();
+	});
+
+	it("stamps each event with its own snapshot of the person", async () => {
+		await ingest(
+			payload([plain("a", "a"), plain("b", "a", { $set: { plan: "pro" } }), plain("c", "a")]),
+			ctx.deps,
+		);
+		expect(ctx.emitted.map((e) => JSON.parse(e.person_properties).plan)).toEqual([
+			undefined,
+			"pro",
+			"pro",
+		]);
+		expect(ctx.emitted.every((e) => e.person_id === "person_a" && e.person_mode === "full")).toBe(
+			true,
+		);
+	});
+
+	it("counts a visitor answered from cache, with no Durable Object touch", async () => {
+		ctx.people.seed("visitor_1", "person_known");
+		const result = await ingest(payload([plain("clicked", "visitor_1")]), ctx.deps);
+
+		expect(result.do_touches).toBe(0);
+		expect(result.cache_hits).toBe(1);
+		expect(ctx.emitted[0]?.person_id).toBe("person_known");
+	});
+
+	// PostHog's write filtering: a new $current_url is not worth a write.
+	it("stays on the cache when the only change is a filtered property", async () => {
+		ctx.people.seed("visitor_1", "person_known", {
+			$current_url: "https://example.com/",
+			$initial_current_url: "https://example.com/",
+		});
+		const result = await ingest(payload([pageview("visitor_1")]), ctx.deps);
+
+		expect(result.cache_hits).toBe(1);
+		expect(result.do_touches).toBe(0);
+		// The event still shows the page it was on.
+		expect(JSON.parse(ctx.emitted[0]?.person_properties ?? "{}").$current_url).toBe(
+			"https://example.com/pricing?utm_source=hn",
+		);
+	});
+
+	it("passes an identify's merge and its writes as one step", async () => {
+		await ingest(
+			payload([
+				{
+					event: "$identify",
+					uuid: "0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b",
+					timestamp: "2026-09-17T11:00:00.000Z",
+					properties: {
+						distinct_id: "user_1",
+						$anon_distinct_id: "anon_1",
+						$set: { email: "a@example.com" },
+						$set_once: { email: "ignored@example.com", source: "hn" },
+					},
+				},
+			]),
+			ctx.deps,
+		);
+		expect(ctx.people.calls[0]?.steps).toEqual([
+			{
+				timestamp: Date.parse("2026-09-17T11:00:00.000Z"),
+				merge: { kind: "identify", other_distinct_id: "anon_1" },
+				// A $set of the same key in the same event shadows the $set_once.
+				ops: {
+					set: { email: "a@example.com" },
+					set_once: { source: "hn" },
+					unset: [],
+					denied: false,
+					force: true,
+				},
+			},
+		]);
+	});
+
+	it("reads alias merges from $create_alias and $merge_dangerously", async () => {
+		await ingest(
+			payload([
+				plain("$create_alias", "user_1", { alias: "anon_1" }),
+				plain("$merge_dangerously", "user_2", { alias: "anon_2" }),
+			]),
+			ctx.deps,
+		);
+		expect(ctx.people.calls.map((c) => c.steps[0]?.merge)).toEqual([
+			{ kind: "alias", other_distinct_id: "anon_1" },
+			{ kind: "merge_dangerously", other_distinct_id: "anon_2" },
+		]);
+	});
+
+	it("reads $unset as a list or as an object's keys, as PostHog does", async () => {
+		await ingest(
+			payload([
+				plain("e", "a", { $unset: ["plan", "trial_ends"] }),
+				plain("e", "b", { $unset: { plan: true } }),
+			]),
+			ctx.deps,
+		);
+		expect(ctx.people.calls.map((c) => c.steps[0]?.ops.unset)).toEqual([
+			["plan", "trial_ends"],
+			["plan"],
+		]);
+	});
+
+	it("folds a top-level $set into properties, the top level winning", async () => {
+		await ingest(
+			payload([
+				{
+					...plain("e", "a", { $set: { plan: "free", seats: 1 } }),
+					$set: { plan: "pro" },
+				} as WirePayload["events"][number],
+			]),
+			ctx.deps,
+		);
+		expect(ctx.people.calls[0]?.steps[0]?.ops.set).toEqual({ plan: "pro", seats: 1 });
+		expect(JSON.parse(ctx.emitted[0]?.properties ?? "{}").$set).toEqual({ plan: "pro", seats: 1 });
+	});
+
+	it("marks the events about the person, whose every change is written", async () => {
+		await ingest(
+			payload([plain("$set", "a", { $set: { plan: "pro" } }), plain("clicked", "b")]),
+			ctx.deps,
+		);
+		expect(ctx.people.calls.map((c) => c.steps[0]?.ops.force)).toEqual([true, false]);
+	});
+
+	it("keeps the person writes an SDK sent on a stored personful event, as PostHog does", async () => {
+		await ingest(
+			payload([
+				pageview("a", { $set: { plan: "pro" }, $unset: ["trial"] }),
+				{
+					event: "$identify",
+					properties: { distinct_id: "b", $current_url: "https://example.com/" },
+					$set: { email: "b@example.com" },
+					$set_once: { first_seen: "today" },
+				},
+			]),
+			ctx.deps,
+		);
+		const [pageview_, identify] = ctx.emitted.map((e) => JSON.parse(e.properties));
+		// Not the copies of $current_url and friends the server made for the person.
+		expect(pageview_.$set).toEqual({ plan: "pro" });
+		expect(pageview_.$set_once).toBeUndefined();
+		expect(pageview_.$unset).toEqual(["trial"]);
+		// posthog-js puts an identify's at the top level.
+		expect(identify.$set).toEqual({ email: "b@example.com" });
+		expect(identify.$set_once).toEqual({ first_seen: "today" });
+	});
+
+	it("refuses person writes from $exception, but still shows them on the event", async () => {
+		await ingest(
+			payload([
+				plain("$exception", "a", { $set: { plan: "pro" } }),
+				// Never an event, nor a person's: heatmap points (`heatmaps.test.ts`).
+				plain("$$heatmap", "b", { $set: { plan: "pro" } }),
+			]),
+			ctx.deps,
+		);
+		expect(ctx.people.calls.map((c) => c.steps[0]?.ops.denied)).toEqual([true]);
+		// PostHog's snapshot overlays the event's own $set, applied or not.
+		expect(ctx.emitted.map((e) => JSON.parse(e.person_properties).plan)).toEqual(["pro"]);
+	});
+
+	it("gives a $groupidentify the visitor's person but none of its person writes", async () => {
+		const result = await ingest(
+			payload([
+				plain("$groupidentify", "user_1", {
+					$group_type: "organization",
+					$group_key: "org_42",
+					$group_set: { name: "Acme" },
+					$set: { should_not: "apply" },
+				}),
+			]),
+			ctx.deps,
+		);
+
+		expect(result.accepted).toBe(1);
+		expect(ctx.emitted[0]?.person_id).toBe("person_user_1");
+		expect(ctx.people.calls[0]?.steps[0]?.ops).toEqual({
+			set: {},
+			set_once: {},
+			unset: [],
+			denied: false,
+			force: false,
+		});
+		const props = JSON.parse(ctx.emitted[0]?.properties ?? "{}");
+		expect(props.$set).toBeUndefined();
+		expect(props.$group_set).toEqual({ name: "Acme" });
+	});
+
+	it("drops an identity event that asks for no person, as PostHog does", async () => {
+		const result = await ingest(
+			payload([
+				plain("$identify", "user_1", {
+					$anon_distinct_id: "anon_1",
+					$process_person_profile: false,
+				}),
+			]),
+			ctx.deps,
+		);
+		expect(result).toMatchObject({ accepted: 0, dropped: 1, rejected: 0 });
+		expect(ctx.people.calls).toEqual([]);
+	});
+
+	it("rejects events with no distinct_id instead of corrupting person queries", async () => {
+		const result = await ingest(payload([{ event: "$pageview", properties: {} }]), ctx.deps);
+		expect(result.accepted).toBe(0);
+		expect(result.rejected).toBe(1);
+		expect(ctx.emitted).toHaveLength(0);
+	});
+
+	it("corrects clock skew across the whole batch from sent_at", async () => {
+		const events = [
+			{ ...pageview("a"), timestamp: "2026-09-17T13:59:00.000Z" },
+			{ ...pageview("a"), timestamp: "2026-09-17T13:59:30.000Z" },
+		];
+		// Client clock is two hours fast.
+		await ingest(payload(events, "2026-09-17T14:00:00.000Z"), ctx.deps);
+
+		expect(ctx.emitted[0]?.timestamp).toBe(NOW - 60_000);
+		expect(ctx.emitted[1]?.timestamp).toBe(NOW - 30_000);
+		// The person layer sees corrected times: a person is created at them.
+		expect(ctx.people.calls[0]?.steps.map((s) => s.timestamp)).toEqual([
+			NOW - 60_000,
+			NOW - 30_000,
+		]);
+	});
+
+	it("accepts nothing and reports over_limit instead of erroring when out of quota", async () => {
+		const over = deps({
+			tenant: {
+				project_id: "proj_1",
+				enabled: true,
+				quota: { events_remaining: 0, over_limit: true },
+			},
+		});
+		const result = await ingest(payload([pageview("a")]), over.deps);
+
+		expect(result.over_limit).toBe(true);
+		expect(result.accepted).toBe(0);
+		expect(over.emitted).toHaveLength(0);
+	});
+
+	it("carries the decision id through so exposures join to conversions", async () => {
+		await ingest(payload([pageview("a", { $plovent_decision_id: "dec_abc" })]), ctx.deps);
+		expect(ctx.emitted[0]?.decision_id).toBe("dec_abc");
+	});
+
+	describe("personless events", () => {
+		// What posthog-js sends for every anonymous visitor under its default
+		// person_profiles: 'identified_only'.
+		const anonymous = (id: string, extra: Record<string, unknown> = {}) =>
+			pageview(id, { $process_person_profile: false, ...extra });
+
+		it("look the visitor up once, and derive the person id when there is none", async () => {
+			const result = await ingest(payload([anonymous("anon_1"), anonymous("anon_1")]), ctx.deps);
+
+			expect(result).toMatchObject({ accepted: 2, personless: 1, cache_hits: 0 });
+			expect(ctx.people.calls).toEqual([]);
+			expect(ctx.people.lookups).toEqual(["anon_1"]);
+
+			const expected = await personIdFor("proj_1", "anon_1");
+			expect(ctx.emitted.map((e) => e.person_id)).toEqual([expected, expected]);
+			expect(ctx.emitted.every((e) => e.person_properties === "{}")).toBe(true);
+			expect(ctx.emitted.every((e) => e.person_mode === "propertyless")).toBe(true);
+		});
+
+		// PostHog's process-personless-step: 'returns existing person with empty
+		// properties when person exists', and the force_upgrade cases.
+		it("take the existing person's id, and upgrade when it predates them by over a minute", async () => {
+			ctx.people.seed("user_1", "person_known", { plan: "pro" }, NOW - 10 * 60_000);
+			await ingest(
+				payload([
+					{ ...anonymous("user_1"), timestamp: new Date(NOW - 10 * 60_000 + 30_000).toISOString() },
+					{ ...anonymous("user_1"), timestamp: new Date(NOW).toISOString() },
+				]),
+				ctx.deps,
+			);
+			expect(ctx.emitted.map((e) => [e.person_id, e.person_properties, e.person_mode])).toEqual([
+				["person_known", "{}", "propertyless"],
+				["person_known", "{}", "force_upgrade"],
+			]);
+		});
+
+		it("store no person writes, and record that they asked for no person", async () => {
+			await ingest(
+				payload([anonymous("anon_1", { $set: { plan: "pro" }, $unset: ["trial"] })]),
+				ctx.deps,
+			);
+			const props = JSON.parse(ctx.emitted[0]?.properties ?? "{}");
+			expect(props.$set).toBeUndefined();
+			expect(props.$set_once).toBeUndefined();
+			expect(props.$unset).toBeUndefined();
+			expect(props.$process_person_profile).toBe(false);
+		});
+
+		it("take the visitor's person, and no snapshot, beside a personful event", async () => {
+			ctx.people.seed("user_1", "person_known", { plan: "pro" });
+			const result = await ingest(
+				payload([anonymous("user_1"), plain("clicked", "user_1")]),
+				ctx.deps,
+			);
+
+			expect(result.personless).toBe(0);
+			expect(ctx.people.lookups).toEqual([]);
+			expect(ctx.emitted.map((e) => [e.person_id, e.person_properties, e.person_mode])).toEqual([
+				["person_known", "{}", "propertyless"],
+				["person_known", '{"plan":"pro"}', "full"],
+			]);
+		});
+	});
+
+	// PostHog's opt-in default, from process-personless-step.test.ts
+	// ('$feature_flag_called personless default').
+	describe("$feature_flag_called personless default", () => {
+		let flags: ReturnType<typeof deps>;
+		beforeEach(() => {
+			flags = deps({
+				tenant: { project_id: "proj_1", enabled: true, quota: null, flag_called_personless: true },
+			});
+		});
+		const flagCalled = (id: string, extra: Record<string, unknown> = {}) =>
+			plain("$feature_flag_called", id, {
+				$feature_flag: "new-homepage",
+				$feature_flag_response: "test",
+				...extra,
+			});
+
+		it("defaults to personless when no person exists", async () => {
+			await ingest(payload([flagCalled("u", { $set: { email: "user@example.com" } })]), flags.deps);
+			const event = flags.emitted[0];
+			expect(event?.person_mode).toBe("propertyless");
+			expect(event?.person_id).toBe(await personIdFor("proj_1", "u"));
+			// Re-normalized as personless: $set stripped, the stamp added.
+			const props = JSON.parse(event?.properties ?? "{}");
+			expect(props.$set).toBeUndefined();
+			expect(props.$process_person_profile).toBe(false);
+			expect(flags.people.calls).toEqual([]);
+		});
+
+		it("keeps the event personful when a person already exists", async () => {
+			flags.people.seed("u", "person_known");
+			await ingest(payload([flagCalled("u")]), flags.deps);
+			expect(flags.emitted[0]?.person_mode).toBe("full");
+		});
+
+		it("keeps the event personful when it carries group keys", async () => {
+			await ingest(payload([flagCalled("u", { $groups: { organization: "org-1" } })]), flags.deps);
+			expect(flags.emitted[0]?.person_mode).toBe("full");
+			expect(flags.people.lookups).toEqual([]);
+		});
+
+		it("still defaults to personless when $groups is empty", async () => {
+			await ingest(payload([flagCalled("u", { $groups: {} })]), flags.deps);
+			expect(flags.emitted[0]?.person_mode).toBe("propertyless");
+		});
+
+		it("keeps the event personful when the default is disabled", async () => {
+			await ingest(payload([flagCalled("u")]), ctx.deps);
+			expect(ctx.emitted[0]?.person_mode).toBe("full");
+			expect(ctx.people.lookups).toEqual([]);
+		});
+
+		it("keeps the event personful when $process_person_profile was explicitly true", async () => {
+			await ingest(payload([flagCalled("u", { $process_person_profile: true })]), flags.deps);
+			expect(flags.emitted[0]?.person_mode).toBe("full");
+			expect(flags.people.lookups).toEqual([]);
+		});
+
+		// Not a PostHog test, but PostHog's behaviour: it processes a batch in
+		// order, so an earlier personful event has created the person by then.
+		it("keeps the event personful behind an earlier personful event in the batch", async () => {
+			await ingest(payload([plain("signed_up", "u"), flagCalled("u")]), flags.deps);
+			expect(flags.emitted.map((e) => e.person_mode)).toEqual(["full", "full"]);
+			expect(flags.people.lookups).toEqual([]);
+		});
+	});
+
+	// PostHog's person_created_at: create-event.test.ts, and the persons
+	// process-personless-step.test.ts hands createEvent.
+	describe("person_created_at", () => {
+		const created = Date.parse("2024-01-01T00:00:00.000Z");
+
+		// 'uses person created_at'
+		it("is the person's creation on a personful event", async () => {
+			ctx.people.seed("user_1", "person_known", {}, created);
+			await ingest(payload([plain("clicked", "user_1")]), ctx.deps);
+			expect(ctx.emitted[0]?.person_created_at).toBe(created);
+		});
+
+		// 'returns fake person when no existing person found'. PostHog stamps its
+		// fake person's 1970-01-01T00:00:05Z here, because its ClickHouse column
+		// cannot be null; this one can.
+		it("is null on a personless event with no person", async () => {
+			await ingest(payload([pageview("anon_1", { $process_person_profile: false })]), ctx.deps);
+			expect(ctx.emitted[0]?.person_created_at).toBeNull();
+		});
+
+		// 'returns existing person with empty properties when person exists'
+		it("is the existing person's creation on a personless event", async () => {
+			ctx.people.seed("user_1", "person_known", { plan: "pro" }, created);
+			await ingest(payload([pageview("user_1", { $process_person_profile: false })]), ctx.deps);
+			expect(ctx.emitted[0]?.person_created_at).toBe(created);
+		});
+	});
+
+	// PostHog's per-project person_processing_opt_out, from
+	// apply-person-processing-restrictions.test.ts and
+	// process-personless-step.test.ts.
+	describe("person processing opt-out", () => {
+		let optedOut: ReturnType<typeof deps>;
+		beforeEach(() => {
+			optedOut = deps({
+				tenant: {
+					project_id: "proj_1",
+					enabled: true,
+					quota: null,
+					person_processing_opt_out: true,
+				},
+			});
+		});
+
+		// 'should set $process_person_profile to false but not
+		// force_disable_person_processing if team opted out of person processing'
+		it("processes every event as if it had asked for no person", async () => {
+			await ingest(payload([pageview("user_1", { $set: { plan: "pro" } })]), optedOut.deps);
+			const event = optedOut.emitted[0];
+			expect(event?.person_mode).toBe("propertyless");
+			expect(event?.person_id).toBe(await personIdFor("proj_1", "user_1"));
+			const props = JSON.parse(event?.properties ?? "{}");
+			expect(props.$process_person_profile).toBe(false);
+			expect(props.$set).toBeUndefined();
+			// Nothing is created or written. The visitor is still looked up — the
+			// header-driven skip in PostHog's step is what skips that, not this.
+			expect(optedOut.people.calls).toEqual([]);
+			expect(optedOut.people.lookups).toEqual(["user_1"]);
+		});
+
+		// 'should preserve existing properties when setting $process_person_profile'
+		it("keeps the event's own properties", async () => {
+			await ingest(
+				payload([plain("clicked", "user_1", { customProp: "customValue" })]),
+				optedOut.deps,
+			);
+			expect(JSON.parse(optedOut.emitted[0]?.properties ?? "{}")).toMatchObject({
+				customProp: "customValue",
+				$process_person_profile: false,
+			});
+		});
+
+		it("overrides an SDK that asked for a person", async () => {
+			await ingest(
+				payload([plain("clicked", "user_1", { $process_person_profile: true })]),
+				optedOut.deps,
+			);
+			expect(optedOut.emitted[0]?.person_mode).toBe("propertyless");
+			expect(optedOut.people.calls).toEqual([]);
+		});
+
+		// normalize-process-person-flag-step.ts, reached through the opt-out.
+		it.each(["$identify", "$create_alias", "$merge_dangerously", "$groupidentify"])(
+			"drops %s",
+			async (name) => {
+				const result = await ingest(
+					payload([plain(name, "user_1", { $anon_distinct_id: "anon_1", alias: "anon_1" })]),
+					optedOut.deps,
+				);
+				expect(result).toMatchObject({ accepted: 0, dropped: 1 });
+				expect(optedOut.people.calls).toEqual([]);
+			},
+		);
+
+		// 'ignores force_upgrade when team.person_processing_opt_out=true'
+		it("gives an existing person's id, but never upgrades", async () => {
+			optedOut.people.seed("user_1", "person_known", { plan: "pro" }, NOW - 10 * 60_000);
+			await ingest(payload([plain("clicked", "user_1")]), optedOut.deps);
+			expect(
+				optedOut.emitted.map((e) => [
+					e.person_id,
+					e.person_properties,
+					e.person_mode,
+					e.person_created_at,
+				]),
+			).toEqual([["person_known", "{}", "propertyless", NOW - 10 * 60_000]]);
+		});
+	});
+
+	// PostHog's extra_settings.person_last_seen_at_enabled, as
+	// PersonPropertyService.updatePersonProperties applies it. What the person
+	// does with the hour is tested in packages/person, against
+	// person-updates-e2e.test.ts.
+	describe("last-seen", () => {
+		let seen: ReturnType<typeof deps>;
+		beforeEach(() => {
+			seen = deps({
+				tenant: {
+					project_id: "proj_1",
+					enabled: true,
+					quota: null,
+					person_last_seen_at_enabled: true,
+				},
+			});
+		});
+		const timed = (event: ReturnType<typeof plain>) => ({
+			...event,
+			timestamp: "2026-09-17T11:42:13.500Z",
+		});
+		const lastSeen = (d: ReturnType<typeof deps>) =>
+			d.people.calls.flatMap((call) => call.steps.map((step) => step.ops.last_seen_at));
+
+		it("hands the person layer the hour of each personful event", async () => {
+			await ingest(payload([timed(plain("clicked", "u"))]), seen.deps);
+			expect(lastSeen(seen)).toEqual([Date.parse("2026-09-17T11:00:00.000Z")]);
+		});
+
+		// 'should not update last_seen_at when $update_person_last_seen_at is false'
+		it("leaves it out for an event that says not to", async () => {
+			await ingest(
+				payload([timed(plain("clicked", "u", { $update_person_last_seen_at: false }))]),
+				seen.deps,
+			);
+			expect(lastSeen(seen)).toEqual([undefined]);
+		});
+
+		// 'should not update last_seen_at when person_last_seen_at_enabled is not set'
+		it("leaves it out unless the project records last-seen", async () => {
+			await ingest(payload([timed(plain("clicked", "u"))]), ctx.deps);
+			expect(lastSeen(ctx)).toEqual([undefined]);
+		});
+
+		// 'denied ops still contribute their scalars'
+		it("keeps it on an event whose property writes are refused", async () => {
+			await ingest(payload([timed(plain("$exception", "u", { $set: { a: 1 } }))]), seen.deps);
+			expect(seen.people.calls[0]?.steps[0]?.ops).toMatchObject({
+				denied: true,
+				last_seen_at: Date.parse("2026-09-17T11:00:00.000Z"),
+			});
+		});
+	});
+
+	it("drops the default $process_person_profile from a personful event", async () => {
+		await ingest(payload([pageview("a", { $process_person_profile: true })]), ctx.deps);
+		expect(JSON.parse(ctx.emitted[0]?.properties ?? "{}").$process_person_profile).toBeUndefined();
+	});
+
+	describe("distinct_id handling", () => {
+		// PostHog stringifies non-string ids rather than rejecting them, and
+		// server SDK users pass numbers constantly.
+		it("accepts a numeric distinct_id instead of dropping the event", async () => {
+			const result = await ingest(
+				payload([{ event: "signed_up", distinct_id: 42 as unknown as string, properties: {} }]),
+				ctx.deps,
+			);
+			expect(result.accepted).toBe(1);
+			expect(ctx.emitted[0]?.distinct_id).toBe("42");
+		});
+
+		// Grouping by an unsanitized id used to send a padded id and its trimmed
+		// twin to two different Durable Objects — two people for one visitor.
+		it("treats a padded id and its trimmed form as the same visitor", async () => {
+			await ingest(payload([pageview("  user_1  "), pageview("user_1")]), ctx.deps);
+
+			expect(ctx.people.calls.map((c) => c.distinctId)).toEqual(["user_1"]);
+			expect(ctx.emitted.map((e) => e.distinct_id)).toEqual(["user_1", "user_1"]);
+		});
+
+		// PostHog's extract_distinct_id: the top level first, properties only
+		// when it is absent or null, and nothing else.
+		it("prefers the top-level distinct_id, as PostHog's capture does", async () => {
+			await ingest(
+				payload([
+					{ event: "a", distinct_id: "top", properties: { distinct_id: "nested" } },
+					{
+						event: "b",
+						distinct_id: null as unknown as string,
+						properties: { distinct_id: "nested" },
+					},
+				]),
+				ctx.deps,
+			);
+			expect(ctx.emitted.map((e) => e.distinct_id)).toEqual(["top", "nested"]);
+		});
+
+		it("has no distinct id from anything else, such as $device_id", async () => {
+			const result = await ingest(
+				payload([{ event: "a", properties: { $device_id: "device" } }]),
+				ctx.deps,
+			);
+			expect(result).toMatchObject({ accepted: 0, rejected: 1 });
+		});
+
+		it("refuses a whitespace-only distinct_id", async () => {
+			const result = await ingest(
+				payload([{ event: "a", distinct_id: " \t\n", properties: {} }]),
+				ctx.deps,
+			);
+			expect(result.rejected).toBe(1);
+		});
+
+		// test_extract_distinct_id_checked_reports_truncation_only_when_chars_were_cut
+		it.each([
+			["short", "short"],
+			["y".repeat(200), "y".repeat(200)],
+			["x".repeat(250), "x".repeat(200)],
+			["\u20AC".repeat(150), "\u20AC".repeat(150)],
+			["\u20AC".repeat(250), "\u20AC".repeat(200)],
+			// Characters, never UTF-16 units: an emoji is not cut in half.
+			["\u{1F600}".repeat(250), "\u{1F600}".repeat(200)],
+		])("cuts a distinct_id to 200 characters: %#", async (input, expected) => {
+			await ingest(payload([{ event: "a", distinct_id: input, properties: {} }]), ctx.deps);
+			expect(ctx.emitted[0]?.distinct_id).toBe(expected);
+		});
+	});
+
+	it("lowercases a UUID $session_id, as PostHog does", async () => {
+		await ingest(
+			payload([pageview("a", { $session_id: "0199A1B2-3C4D-7E5F-8A9B-0C1D2E3F4A5B" })]),
+			ctx.deps,
+		);
+		expect(ctx.emitted[0]?.session_id).toBe("0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b");
+	});
+
+	it("keeps $anon_distinct_id on the stored $identify, as PostHog does", async () => {
+		await ingest(
+			payload([plain("$identify", "user_1", { $anon_distinct_id: "anon_1" })]),
+			ctx.deps,
+		);
+		expect(JSON.parse(ctx.emitted[0]?.properties ?? "{}").$anon_distinct_id).toBe("anon_1");
+	});
+
+	it("meters events, bytes and Durable Object touches together", async () => {
+		await ingest(payload([pageview("a"), pageview("b")]), ctx.deps);
+		expect(ctx.usage).toEqual([{ events: 2, bytes_in: 512, do_touches: 2 }]);
+	});
+});
+
+// What v1 needs of the pipeline: its known-bad distinct ids processed without
+// a person, an answer per event, and a sink failure it can pass back per event.
+describe("for a protocol that answers per event", () => {
+	let ctx: ReturnType<typeof deps>;
+	beforeEach(() => {
+		ctx = deps();
+	});
+
+	const withUuid = (uuid: string, event: ReturnType<typeof plain>) => ({ ...event, uuid });
+
+	// PostHog's force_disable_person_processing: no lookup, no person, and —
+	// unlike an event's own request — no identity event dropped.
+	it("processes a forced distinct id without a person, and without looking one up", async () => {
+		const result = await ingest(
+			{
+				...payload([
+					withUuid("u1", plain("clicked", "null", { $set: { plan: "pro" } })),
+					// Asked for no person itself, too: forced, it is still kept.
+					withUuid(
+						"u2",
+						plain("$identify", "null", {
+							$anon_distinct_id: "anon",
+							$process_person_profile: false,
+						}),
+					),
+				]),
+				force_personless: new Set(["null"]),
+			},
+			ctx.deps,
+		);
+		expect(ctx.people.calls).toEqual([]);
+		expect(ctx.people.lookups).toEqual([]);
+		expect(result.dropped).toBe(0);
+		const expected = await personIdFor("proj_1", "null");
+		expect(ctx.emitted.map((e) => [e.event, e.person_id, e.person_mode])).toEqual([
+			["clicked", expected, "propertyless"],
+			["$identify", expected, "propertyless"],
+		]);
+		expect(JSON.parse(ctx.emitted[0]?.properties ?? "{}").$set).toBeUndefined();
+	});
+
+	it("says what became of each event, by its uuid", async () => {
+		const result = await ingest(
+			payload([
+				withUuid("kept", plain("clicked", "a")),
+				withUuid("contradiction", plain("$identify", "a", { $process_person_profile: false })),
+				{ uuid: "nobody", event: "clicked", properties: {} },
+			]),
+			ctx.deps,
+		);
+		expect(Object.fromEntries(result.outcomes)).toEqual({
+			kept: "stored",
+			contradiction: "dropped",
+			nobody: "dropped",
+		});
+		expect(result.unsent).toBe(0);
+	});
+
+	it("reports the events a failing sink did not take, rather than throwing", async () => {
+		const failing = deps();
+		failing.deps.sink = {
+			emit: async () => {
+				throw Object.assign(new Error("stream down after one chunk"), { delivered: 1 });
+			},
+		};
+		const result = await ingest(
+			payload([withUuid("first", plain("a", "x")), withUuid("second", plain("b", "y"))]),
+			failing.deps,
+		);
+		expect(result).toMatchObject({ accepted: 1, unsent: 1 });
+		expect(Object.fromEntries(result.outcomes)).toEqual({ first: "stored", second: "unsent" });
+		expect(failing.usage[0]?.events).toBe(1);
+	});
+
+	it("drops an event the sink can never store, and never asks for it back", async () => {
+		const sink = deps();
+		const emitted: string[] = [];
+		sink.deps.sink = {
+			emit: async (events) => {
+				emitted.push(...events.map((e) => e.event_id));
+				return { too_big: new Set(["second"]) };
+			},
+		};
+		const result = await ingest(
+			payload([withUuid("first", plain("a", "x")), withUuid("second", plain("b", "y"))]),
+			sink.deps,
+		);
+		expect(result).toMatchObject({ accepted: 1, unsent: 0, too_big: 1 });
+		expect(Object.fromEntries(result.outcomes)).toEqual({ first: "stored", second: "too_big" });
+		// Only what was stored is metered.
+		expect(sink.usage[0]?.events).toBe(1);
+	});
+
+	it("keeps an event too big to store apart from those a failing sink did not take", async () => {
+		const failing = deps();
+		failing.deps.sink = {
+			emit: async () => {
+				throw Object.assign(new Error("stream down after one chunk"), {
+					delivered: 2,
+					too_big: new Set(["second"]),
+				});
+			},
+		};
+		const result = await ingest(
+			payload([
+				withUuid("first", plain("a", "x")),
+				withUuid("second", plain("b", "y")),
+				withUuid("third", plain("c", "z")),
+			]),
+			failing.deps,
+		);
+		expect(result).toMatchObject({ accepted: 1, unsent: 1, too_big: 1 });
+		expect(Object.fromEntries(result.outcomes)).toEqual({
+			first: "stored",
+			second: "too_big",
+			third: "unsent",
+		});
+		expect(failing.usage[0]?.events).toBe(1);
+	});
+
+	it("takes a sink that says nothing about how far it got to have landed nothing", async () => {
+		const failing = deps();
+		failing.deps.sink = {
+			emit: async () => {
+				throw new Error("down");
+			},
+		};
+		const result = await ingest(payload([withUuid("only", plain("a", "x"))]), failing.deps);
+		expect(result).toMatchObject({ accepted: 0, unsent: 1 });
+	});
+});
+
+// normalize_timestamp in PostHog's v1 process.rs, as the v1 route sets the
+// pipeline up: the request's own timestamp header as sent_at.
+describe("v1 skew correction", () => {
+	const at = (iso: string) => Date.parse(iso);
+
+	async function stored(event: string, sentAt: string, ignore?: boolean) {
+		const ctx = deps();
+		ctx.deps.clock = { now: () => at("2026-03-19T12:00:00Z") };
+		await ingest(
+			{
+				token: TOKEN,
+				events: [
+					{
+						event: "e",
+						distinct_id: "u",
+						timestamp: event,
+						properties: ignore === undefined ? {} : { $ignore_sent_at: ignore },
+					},
+				],
+				sent_at: at(sentAt),
+				bytes: 0,
+			},
+			ctx.deps,
+		);
+		return new Date(ctx.emitted[0]?.timestamp ?? 0).toISOString();
+	}
+
+	it("normalize_positive_skew_client_ahead", async () => {
+		expect(await stored("2026-03-19T11:00:00Z", "2026-03-19T12:00:10Z")).toBe(
+			"2026-03-19T10:59:50.000Z",
+		);
+	});
+
+	it("normalize_negative_skew_client_behind", async () => {
+		expect(await stored("2026-03-19T11:00:00Z", "2026-03-19T11:59:50Z")).toBe(
+			"2026-03-19T11:00:10.000Z",
+		);
+	});
+
+	it("normalize_clamps_far_future", async () => {
+		expect(await stored("2026-03-21T12:00:00Z", "2026-03-19T12:00:00Z")).toBe(
+			"2026-03-19T12:00:00.000Z",
+		);
+	});
+
+	it("normalize_allows_near_future", async () => {
+		expect(await stored("2026-03-20T10:00:00Z", "2026-03-19T12:00:00Z")).toBe(
+			"2026-03-20T10:00:00.000Z",
+		);
+	});
+
+	it("normalize_disable_skew_correction_skips_adjustment", async () => {
+		expect(await stored("2026-03-19T11:00:00Z", "2026-03-19T12:00:10Z", true)).toBe(
+			"2026-03-19T11:00:00.000Z",
+		);
+	});
+
+	it("normalize_disable_skew_correction_false_still_adjusts", async () => {
+		expect(await stored("2026-03-19T11:00:00Z", "2026-03-19T12:00:10Z", false)).toBe(
+			"2026-03-19T10:59:50.000Z",
+		);
+	});
+});
+
+// The GeoIP transformation's tests, nodejs/src/cdp/templates/_transformations/
+// geoip/geoip.template.test.ts and the legacy plugin's index.test.ts: where
+// plovent's geo comes from the request, not from $ip.
+describe("$geoip_disable", () => {
+	it("should skip processing when $geoip_disable is true", async () => {
+		const { deps: d, emitted } = deps();
+		await ingest(payload([plain("$pageview", "a", { $geoip_disable: true })]), d);
+		expect(emitted[0]).toMatchObject({ country: null, region: null, city: null });
+		// Kept on the event, as PostHog keeps it.
+		expect(JSON.parse(emitted[0]?.properties ?? "{}")).toMatchObject({ $geoip_disable: true });
+	});
+
+	it("locates an event that does not ask, or asks with false", async () => {
+		const { deps: d, emitted } = deps();
+		await ingest(
+			payload([plain("$pageview", "a"), plain("$pageview", "b", { $geoip_disable: false })]),
+			d,
+		);
+		for (const event of emitted) {
+			expect(event).toMatchObject({ country: "GB", region: "England", city: "London" });
+		}
+	});
+});
+
+// PostHog's AI lane (nodejs/src/ingestion/pipelines/ai/pipeline.ts and its
+// pipeline.test.ts), with createEvent's person fields
+// (steps/event-processing/create-event.ts): AI events only read their person.
+describe("AI events", () => {
+	it("fetches person data read-only and never writes persons or groups", async () => {
+		const { deps: d, people, emitted } = deps();
+		await ingest(payload([plain("$ai_generation", "user-1", { $ai_model: "m" })]), d);
+		expect(people.calls).toEqual([]);
+		expect(people.lookups).toEqual(["user-1"]);
+		expect(emitted[0]).toMatchObject({
+			person_id: await personIdFor("proj_1", "user-1"),
+			person_properties: "{}",
+			person_created_at: null,
+			person_mode: "full",
+		});
+		// Nothing was created: the id is the one a person would get, later.
+		expect(await people.lookup("proj_1", "user-1")).toBeNull();
+	});
+
+	it("takes the person and a snapshot of it when there is one", async () => {
+		const { deps: d, people, emitted } = deps();
+		people.seed("user-1", "person_known", { plan: "free" }, NOW - 86_400_000);
+		await ingest(payload([plain("$ai_span", "user-1")]), d);
+		expect(emitted[0]).toMatchObject({
+			person_id: "person_known",
+			person_properties: JSON.stringify({ plan: "free" }),
+			person_created_at: NOW - 86_400_000,
+			// Never upgraded, however old the person: nothing on the lane upgrades.
+			person_mode: "full",
+		});
+	});
+
+	it("drops the $set it carries, and the person does not change", async () => {
+		const { deps: d, people, emitted } = deps();
+		people.seed("user-1", "person_known", { plan: "free" });
+		await ingest(
+			payload([
+				{
+					event: "$ai_generation",
+					distinct_id: "user-1",
+					$set: { plan: "pro" },
+					properties: { $set_once: { first: "x" }, $ai_model: "m" },
+				},
+			]),
+			d,
+		);
+		expect(people.calls).toEqual([]);
+		const stored = JSON.parse(emitted[0]?.properties ?? "{}");
+		expect(stored).not.toHaveProperty("$set");
+		expect(stored).not.toHaveProperty("$set_once");
+		expect(stored.$ai_model).toBe("m");
+		expect(emitted[0]?.person_properties).toBe(JSON.stringify({ plan: "free" }));
+	});
+
+	it("goes without a person when it asks to, and is never upgraded", async () => {
+		const { deps: d, people, emitted } = deps();
+		people.seed("user-1", "person_known", { plan: "free" }, NOW - 86_400_000);
+		await ingest(
+			payload([plain("$ai_generation", "user-1", { $process_person_profile: false })]),
+			d,
+		);
+		// PostHog's personless path does the same for any event but upgrades
+		// here; the AI lane's read-only fetch never marks a person for upgrade.
+		expect(emitted[0]).toMatchObject({ person_id: "person_known", person_mode: "propertyless" });
+	});
+
+	it("reads the person the visitor's other events wrote, and writes nothing itself", async () => {
+		const { deps: d, people, emitted } = deps();
+		await ingest(
+			payload([
+				plain("$ai_generation", "user-1"),
+				plain("$pageview", "user-1", { $set: { plan: "pro" } }),
+			]),
+			d,
+		);
+		expect(people.calls).toHaveLength(1);
+		expect(people.calls[0]?.steps).toHaveLength(1);
+		const ai = emitted.find((e) => e.event === "$ai_generation");
+		expect(ai).toMatchObject({ person_id: "person_user-1", person_mode: "full" });
+		expect(JSON.parse(ai?.person_properties ?? "{}")).toMatchObject({ plan: "pro" });
+	});
+
+	// PostHog's prefix rule (ai-event-types.ts): a custom `$ai_*` event sent
+	// with capture() is an AI event, on its old list of names or not.
+	it("is any event whose name starts with $ai_, and only that", async () => {
+		const { deps: d, people, emitted } = deps();
+		await ingest(payload([plain("$ai_call", "user-1", { $set: { plan: "pro" } })]), d);
+		expect(people.calls).toEqual([]);
+		expect(people.lookups).toEqual(["user-1"]);
+		expect(JSON.parse(emitted[0]?.properties ?? "{}")).not.toHaveProperty("$set");
+
+		for (const name of ["$AI_call", "$aicall", "ai_call"]) {
+			const other = deps();
+			await ingest(payload([plain(name, "user-1")]), other.deps);
+			expect(other.people.calls, name).toHaveLength(1);
+		}
+	});
+
+	it("creates no person ahead of a $feature_flag_called, so the flag call stays personless", async () => {
+		const tenant = {
+			project_id: "proj_1",
+			enabled: true,
+			quota: null,
+			flag_called_personless: true,
+		};
+		const { deps: d, people, emitted } = deps({ tenant });
+		await ingest(
+			payload([plain("$ai_generation", "user-1"), plain("$feature_flag_called", "user-1")]),
+			d,
+		);
+		expect(people.calls).toEqual([]);
+		expect(emitted.find((e) => e.event === "$feature_flag_called")?.person_mode).toBe(
+			"propertyless",
+		);
+	});
+});
+
+// PostHog's AI cost lane (nodejs/src/ingestion/pipelines/ai/costs), through
+// `ingest()` against the real cost table: a call that cost money reaches the
+// table with what it cost, or LLM analytics shows no spend.
+describe("AI costs", () => {
+	it("stores a $ai_generation with its cost, worked out from the table", async () => {
+		const { deps: d, emitted } = deps();
+		await ingest(
+			payload([
+				plain("$ai_generation", "user-1", {
+					$ai_model: "gpt-4o",
+					$ai_provider: "openai",
+					$ai_input_tokens: 1000,
+					$ai_output_tokens: 500,
+				}),
+			]),
+			d,
+		);
+
+		// gpt-4o on openai: $2.50/M in, $10/M out.
+		const stored = JSON.parse(emitted[0]?.properties ?? "{}");
+		expect(stored.$ai_input_cost_usd).toBeCloseTo(0.0025, 9);
+		expect(stored.$ai_output_cost_usd).toBeCloseTo(0.005, 9);
+		expect(stored.$ai_total_cost_usd).toBeCloseTo(0.0075, 9);
+		expect(stored.$ai_model_cost_used).toBe("openai/gpt-4o");
+		expect(stored.$ai_cost_model_provider).toBe("openai");
+	});
+
+	it("keeps a cost the client already worked out", async () => {
+		const { deps: d, emitted } = deps();
+		await ingest(
+			payload([
+				plain("$ai_generation", "user-1", {
+					$ai_model: "gpt-4o",
+					$ai_provider: "openai",
+					$ai_input_tokens: 1000,
+					$ai_output_tokens: 500,
+					$ai_input_cost_usd: 0.4,
+					$ai_output_cost_usd: 0.1,
+				}),
+			]),
+			d,
+		);
+
+		const stored = JSON.parse(emitted[0]?.properties ?? "{}");
+		expect(stored.$ai_input_cost_usd).toBe(0.4);
+		expect(stored.$ai_total_cost_usd).toBe(0.5);
+		expect(stored.$ai_cost_model_source).toBe("passthrough");
+	});
+
+	it("stores no cost for an AI event that carries nothing to price", async () => {
+		const { deps: d, emitted } = deps();
+		await ingest(payload([plain("$ai_generation", "user-1", { $ai_model: "gpt-4o" })]), d);
+
+		// Absent, not zero: nobody said this call was free.
+		const stored = JSON.parse(emitted[0]?.properties ?? "{}");
+		expect(stored).not.toHaveProperty("$ai_total_cost_usd");
+	});
+
+	// The costed events stay an exact list, as PostHog keeps them, however
+	// wide what counts as an AI event: a custom `$ai_*` event is not priced.
+	it.each(["$ai_span", "$ai_custom_call"])(
+		"leaves an AI event that is not costed alone: %s",
+		async (name) => {
+			const { deps: d, emitted } = deps();
+			await ingest(
+				payload([
+					plain(name, "user-1", {
+						$ai_model: "gpt-4o",
+						$ai_provider: "openai",
+						$ai_input_tokens: 1000,
+					}),
+				]),
+				d,
+			);
+
+			const stored = JSON.parse(emitted[0]?.properties ?? "{}");
+			expect(stored).not.toHaveProperty("$ai_input_cost_usd");
+		},
+	);
+
+	it("does not mutate the event the caller handed in, so a replay stores the same row", async () => {
+		const { deps: d, emitted } = deps();
+		const wire = plain("$ai_generation", "user-1", {
+			$ai_model: "gpt-4o",
+			$ai_provider: "openai",
+			$ai_input_tokens: 1000,
+			$ai_output_tokens: 500,
+		});
+		await ingest(payload([wire]), d);
+		await ingest(payload([wire]), d);
+
+		expect(wire.properties).not.toHaveProperty("$ai_total_cost_usd");
+		const totals = emitted.map((e) => JSON.parse(e.properties ?? "{}").$ai_total_cost_usd);
+		expect(totals[0]).toBe(totals[1]);
+	});
+});
+
+// The rest of PostHog's `processAiEvent` this pipeline runs (API.md §5.34):
+// a trace's ids stored as text, and the tools a generation called.
+describe("AI trace properties and tool calls", () => {
+	it("stores every AI event's trace ids as text, and drops one that names nothing", async () => {
+		const { deps: d, emitted } = deps();
+		await ingest(
+			payload([
+				plain("$ai_span", "user-1", {
+					$ai_trace_id: 12345,
+					$ai_parent_id: true,
+					$ai_span_id: { not: "an id" },
+				}),
+			]),
+			d,
+		);
+
+		const stored = JSON.parse(emitted[0]?.properties ?? "{}");
+		expect(stored.$ai_trace_id).toBe("12345");
+		expect(stored.$ai_parent_id).toBe("true");
+		expect(stored).not.toHaveProperty("$ai_span_id");
+	});
+
+	it("stores the tools a generation called, from its output choices", async () => {
+		const { deps: d, emitted } = deps();
+		await ingest(
+			payload([
+				plain("$ai_generation", "user-1", {
+					$ai_output_choices: [
+						{ message: { content: [{ type: "tool_use", name: "web_search" }] } },
+						{ type: "function_call", name: "get_weather" },
+					],
+				}),
+			]),
+			d,
+		);
+
+		const stored = JSON.parse(emitted[0]?.properties ?? "{}");
+		expect(stored.$ai_tools_called).toBe("web_search,get_weather");
+		expect(stored.$ai_tool_call_count).toBe(2);
+	});
+});
+
+// PostHog's processGroupsStep (nodejs/src/ingestion/common/steps/
+// event-processing/process-groups-step.ts) and its tests, and the groups a
+// personless event carries in createEvent.
+describe("group types", () => {
+	it("tells the registry every group type a batch names, each once, for group flags", async () => {
+		const { deps: d } = deps();
+		const seen: [string, readonly string[]][] = [];
+		d.groupTypes = { see: (projectId, names) => void seen.push([projectId, names]) };
+		await ingest(
+			payload([
+				pageview("u1", { $groups: { company: "acme", team: "t-1" } }),
+				pageview("u2", { $groups: { company: "globex" } }),
+				pageview("u3", { $groups: ["not", "an", "object"] }),
+				{
+					event: "$groupidentify",
+					properties: { distinct_id: "u1", $group_type: "workspace", $group_key: "w-1" },
+				},
+			]),
+			d,
+		);
+		expect(seen).toEqual([["proj_1", ["company", "team", "workspace"]]]);
+	});
+
+	it("tells it nothing for a batch that names no group", async () => {
+		const { deps: d } = deps();
+		const seen: unknown[] = [];
+		d.groupTypes = { see: (...args) => void seen.push(args) };
+		await ingest(payload([pageview("u1")]), d);
+		expect(seen).toEqual([]);
+	});
+});
+
+// Realtime cohorts in flags count what questions count: the stored events.
+describe("tallies", () => {
+	const withUuid = (uuid: string, event: ReturnType<typeof plain>) => ({ ...event, uuid });
+
+	it("are told the events stored, and not those the sink did not take or can never store", async () => {
+		const { deps: d } = deps();
+		const counted: [string, string[]][] = [];
+		d.tallies = {
+			count: (projectId, events) => void counted.push([projectId, events.map((e) => e.event_id)]),
+		};
+		d.sink = {
+			emit: async () => {
+				throw Object.assign(new Error("stream down after one chunk"), {
+					delivered: 2,
+					too_big: new Set(["second"]),
+				});
+			},
+		};
+		await ingest(
+			payload([
+				withUuid("first", plain("a", "x")),
+				withUuid("second", plain("b", "y")),
+				withUuid("third", plain("c", "z")),
+			]),
+			d,
+		);
+		expect(counted).toEqual([["proj_1", ["first"]]]);
+	});
+
+	it("are told nothing for a batch with nothing stored", async () => {
+		const { deps: d } = deps();
+		const counted: unknown[] = [];
+		d.tallies = { count: (...args) => void counted.push(args) };
+		d.sink = {
+			emit: async () => {
+				throw new Error("stream down");
+			},
+		};
+		await ingest(payload([plain("a", "x")]), d);
+		expect(counted).toEqual([]);
+	});
+});
+
+describe("$groupidentify", () => {
+	function withGroups() {
+		const base = deps();
+		const identified: Array<Record<string, unknown>> = [];
+		base.deps.groups = {
+			identify: async (projectId, groupType, groupKey, set, timestamp) => {
+				identified.push({ projectId, groupType, groupKey, set, timestamp });
+			},
+		};
+		return { ...base, identified };
+	}
+
+	const groupIdentify = (properties: Record<string, unknown>) => ({
+		event: "$groupidentify",
+		properties: { distinct_id: "someone", ...properties },
+	});
+
+	it("calls upsertGroup for $groupidentify events", async () => {
+		const { deps: d, identified, emitted } = withGroups();
+		await ingest(
+			payload([
+				groupIdentify({
+					$group_type: "organization",
+					$group_key: "org::5",
+					$group_set: { foo: "bar" },
+				}),
+			]),
+			d,
+		);
+		expect(identified).toEqual([
+			{
+				projectId: "proj_1",
+				groupType: "organization",
+				groupKey: "org::5",
+				set: { foo: "bar" },
+				timestamp: expect.any(Number),
+			},
+		]);
+		// The event is stored too, as PostHog stores it.
+		expect(emitted.map((e) => e.event)).toEqual(["$groupidentify"]);
+	});
+
+	it("upserts with empty properties when $group_set is null", async () => {
+		const { deps: d, identified } = withGroups();
+		await ingest(
+			payload([groupIdentify({ $group_type: "organization", $group_key: "org::5" })]),
+			d,
+		);
+		expect(identified[0]).toMatchObject({ set: {} });
+	});
+
+	it.each([
+		["missing $group_type", { $group_key: "org::5", $group_set: { foo: "bar" } }],
+		["missing $group_key", { $group_type: "organization", $group_set: { foo: "bar" } }],
+	])("does not call upsertGroup for $groupidentify when %s", async (_name, properties) => {
+		const { deps: d, identified, emitted } = withGroups();
+		await ingest(payload([groupIdentify(properties)]), d);
+		expect(identified).toEqual([]);
+		expect(emitted).toHaveLength(1);
+	});
+
+	it.each([
+		["a string", "some-random-token"],
+		["a number", 42],
+		["a boolean", true],
+		["an array", ["a", "b"]],
+	])("drops the event when $group_set is %s", async (_name, groupSet) => {
+		const { deps: d, identified, emitted } = withGroups();
+		const result = await ingest(
+			payload([
+				{
+					uuid: "bad",
+					...groupIdentify({
+						$group_type: "organization",
+						$group_key: "org::5",
+						$group_set: groupSet,
+					}),
+				},
+			]),
+			d,
+		);
+		expect(emitted).toEqual([]);
+		expect(identified).toEqual([]);
+		expect(result.dropped).toBe(1);
+		// PostHog's capture answered before its ingestion dropped this, so the
+		// client is told what capture would have said.
+		expect(result.outcomes.get("bad")).toBe("dropped_in_ingestion");
+	});
+
+	it("takes a group key that is not a string as its string form", async () => {
+		const { deps: d, identified } = withGroups();
+		await ingest(
+			payload([groupIdentify({ $group_type: "organization", $group_key: 42, $group_set: {} })]),
+			d,
+		);
+		expect(identified[0]).toMatchObject({ groupKey: "42" });
+	});
+
+	it("does not call upsertGroup for non-$groupidentify events", async () => {
+		const { deps: d, identified } = withGroups();
+		await ingest(payload([plain("$pageview", "a", { $groups: { organization: "org::5" } })]), d);
+		expect(identified).toEqual([]);
+	});
+
+	it("writes no group for a personless $groupidentify, which is dropped anyway", async () => {
+		const { deps: d, identified, emitted } = withGroups();
+		const result = await ingest(
+			payload([
+				groupIdentify({
+					$group_type: "organization",
+					$group_key: "org::5",
+					$group_set: { foo: "bar" },
+					$process_person_profile: false,
+				}),
+			]),
+			d,
+		);
+		// An identity event that asks for no person is a contradiction PostHog
+		// drops, `$groupidentify` included — so it never reaches the group either.
+		expect(identified).toEqual([]);
+		expect(emitted).toEqual([]);
+		expect(result.dropped).toBe(1);
+	});
+
+	it("stores an event's groups, and none for a personless one", async () => {
+		const { deps: d, emitted } = withGroups();
+		await ingest(
+			payload([
+				plain("$pageview", "a", { $groups: { organization: "org::5" } }),
+				plain("$pageview", "b", {
+					$groups: { organization: "org::5" },
+					$process_person_profile: false,
+				}),
+			]),
+			d,
+		);
+		expect(JSON.parse(emitted[0]?.groups ?? "{}")).toEqual({ organization: "org::5" });
+		expect(JSON.parse(emitted[1]?.groups ?? "{}")).toEqual({});
+	});
+
+	it("keeps the group's events out of the person layer, as any $groupidentify is", async () => {
+		const { deps: d, people } = withGroups();
+		await ingest(
+			payload([
+				groupIdentify({ $group_type: "organization", $group_key: "org::5", $group_set: {} }),
+			]),
+			d,
+		);
+		// PostHog writes no person properties from a $groupidentify; the person
+		// layer still sees the event, as it does there.
+		expect(people.calls.flatMap((call) => call.steps.map((s) => s.ops.set))).toEqual([{}]);
+	});
+});
+
+describe("the rollup rows a batch produces", () => {
+	/**
+	 * The rollup is compared with the events table hour by hour, so it must hold
+	 * exactly the events that table holds: what was stored, no more.
+	 */
+	function withRollup(sink: IngestDeps["sink"]) {
+		const ctx = deps();
+		const rows: RollupRow[] = [];
+		ctx.deps.sink = sink;
+		ctx.deps.rollup = { emit: async (emitted) => void rows.push(...emitted) };
+		return { ...ctx, rows };
+	}
+	const total = (rows: RollupRow[]) => rows.reduce((sum, row) => sum + row.events, 0);
+	const withUuid = (uuid: string, event: ReturnType<typeof plain>) => ({ ...event, uuid });
+	const three = () =>
+		payload([
+			withUuid("first", plain("a", "x")),
+			withUuid("second", plain("b", "y")),
+			withUuid("third", plain("c", "z")),
+		]);
+
+	it("counts every event of a batch that was stored whole", async () => {
+		const ctx = withRollup({ emit: async () => {} });
+		await ingest(three(), ctx.deps);
+		expect(total(ctx.rows)).toBe(3);
+	});
+
+	it("leaves out an event too big to store, which the events table never holds", async () => {
+		const ctx = withRollup({ emit: async () => ({ too_big: new Set(["second"]) }) });
+		await ingest(three(), ctx.deps);
+		expect(total(ctx.rows)).toBe(2);
+		expect(ctx.rows.map((row) => row.event).sort()).toEqual(["a", "c"]);
+	});
+
+	it("leaves out an event the sink did not take, so its retry is not counted twice", async () => {
+		// The SDK sends the whole batch again after a 503. Counted here too, the
+		// unsent event would be in the rollup twice and the events table once.
+		const ctx = withRollup({
+			emit: async () => {
+				throw Object.assign(new Error("stream down after one chunk"), { delivered: 1 });
+			},
+		});
+		await ingest(three(), ctx.deps);
+		expect(total(ctx.rows)).toBe(1);
+		expect(ctx.rows[0]?.event).toBe("a");
+	});
+
+	it("sends nothing when nothing was stored", async () => {
+		const ctx = withRollup({
+			emit: async () => {
+				throw Object.assign(new Error("stream down"), { delivered: 0 });
+			},
+		});
+		await ingest(three(), ctx.deps);
+		expect(ctx.rows).toEqual([]);
+	});
+
+	it("stamps every row with the request's receive time, the clock ingested_at is on", async () => {
+		// Reconciliation compares the two tables by arrival hour, so a row's
+		// `slice` and its events' `ingested_at` must be the same instant.
+		const ctx = withRollup({ emit: async () => {} });
+		const at = NOW + 25 * 60_000 + 1_234;
+		ctx.deps.clock = { now: () => at };
+		await ingest(three(), ctx.deps);
+		expect(new Set(ctx.rows.map((row) => row.slice))).toEqual(new Set([at]));
+	});
+});
+
+describe("error tracking: `$exception` events", () => {
+	const exception = (uuid: string, properties: Record<string, unknown>) => ({
+		event: "$exception",
+		uuid,
+		distinct_id: "ada",
+		timestamp: "2026-09-17T11:59:00.000Z",
+		properties,
+	});
+
+	it("each is stored as error tracking made it, a dropped one not at all", async () => {
+		const { deps: d, emitted } = deps();
+		const seen: Array<{ uuid: string; timestamp: number }> = [];
+		d.exceptions = {
+			process: async (_project, events) =>
+				events.map((one) => {
+					seen.push({ uuid: one.uuid, timestamp: one.timestamp });
+					return one.properties.drop === true
+						? { kind: "dropped" as const }
+						: {
+								kind: "processed" as const,
+								properties: { ...one.properties, $exception_issue_id: "issue-1" },
+							};
+				}),
+		};
+		const result = await ingest(
+			payload([
+				exception("e-1", { $exception_list: [], $set: { plan: "pro" }, $set_once: { a: 1 } }),
+				exception("e-2", { $exception_list: [], drop: true }),
+				{ event: "$pageview", uuid: "p-1", distinct_id: "ada", properties: {} },
+			]),
+			d,
+		);
+		expect(seen).toEqual([
+			{ uuid: "e-1", timestamp: Date.parse("2026-09-17T11:59:00.000Z") },
+			{ uuid: "e-2", timestamp: Date.parse("2026-09-17T11:59:00.000Z") },
+		]);
+		expect(emitted.map((event) => event.event_id)).toEqual(["e-1", "p-1"]);
+		const stored = JSON.parse((emitted[0] as Event).properties) as Record<string, unknown>;
+		expect(stored.$exception_issue_id).toBe("issue-1");
+		// PostHog's pipeline takes them off: an exception writes no person.
+		expect(stored).not.toHaveProperty("$set");
+		expect(stored).not.toHaveProperty("$set_once");
+		expect([result.outcomes.get("e-2"), result.outcomes.get("e-1"), result.dropped]).toEqual([
+			"dropped_in_ingestion",
+			"stored",
+			1,
+		]);
+	});
+
+	it("should processing fail, exceptions are stored as sent", async () => {
+		const { deps: d, emitted } = deps();
+		d.exceptions = {
+			process: async () => {
+				throw new Error("issue store down");
+			},
+		};
+		const result = await ingest(
+			payload([exception("e-1", { $exception_list: [{ type: "E" }] })]),
+			d,
+		);
+		expect(result.outcomes.get("e-1")).toBe("stored");
+		expect(JSON.parse((emitted[0] as Event).properties)).toMatchObject({
+			$exception_list: [{ type: "E" }],
+		});
+	});
+
+	it("tells the project's destinations of each issue made, reopened or spiking, once a batch", async () => {
+		const { deps: d } = deps();
+		const told = (uuid: string, event: string) => ({
+			event,
+			uuid,
+			distinct_id: "issue-1",
+			timestamp: "2026-09-17T11:59:00.000Z",
+			properties: { name: "TypeError" },
+		});
+		const handed: Array<{ distinct_id?: string }> = [];
+		d.exceptions = {
+			process: async (_project, events) =>
+				events.map((one, n) => {
+					handed.push(one.distinct_id ? { distinct_id: one.distinct_id } : {});
+					return {
+						kind: "processed" as const,
+						properties: one.properties,
+						...(n === 0
+							? {
+									lifecycle: [
+										told("n-1", "$error_tracking_issue_created"),
+										told("n-2", "$error_tracking_issue_spiking"),
+									],
+								}
+							: {}),
+					};
+				}),
+		};
+		const dispatched: Array<{ project: string; events: string[] }> = [];
+		d.issueEvents = {
+			dispatch: (project, events) =>
+				void dispatched.push({ project, events: events.map((one) => one.event) }),
+		};
+		const posthogJs = {
+			event: "$exception",
+			uuid: "e-2",
+			timestamp: "2026-09-17T11:59:00.000Z",
+			properties: { distinct_id: "grace", $exception_list: [] },
+		};
+		await ingest(payload([exception("e-1", { $exception_list: [] }), posthogJs]), d);
+		expect(dispatched).toEqual([
+			{
+				project: "proj_1",
+				events: ["$error_tracking_issue_created", "$error_tracking_issue_spiking"],
+			},
+		]);
+		// Whoever saw it, as the SDK names them: at the top, or in its properties as posthog-js does.
+		expect(handed).toEqual([{ distinct_id: "ada" }, { distinct_id: "grace" }]);
+		dispatched.length = 0;
+		await ingest(payload([exception("e-3", { $exception_list: [] })]), d);
+		await ingest(
+			payload([{ event: "$pageview", uuid: "p-1", distinct_id: "ada", properties: {} }]),
+			d,
+		);
+		expect(dispatched).toEqual([
+			{
+				project: "proj_1",
+				events: ["$error_tracking_issue_created", "$error_tracking_issue_spiking"],
+			},
+		]);
+	});
+});

@@ -1,0 +1,661 @@
+/**
+ * Experiments' SQL as Basin SQL takes it: every metric's shape checked
+ * against the dialect, and run in DataFusion, Basin SQL's engine, over the
+ * rows DuckDB answers from, with the same answers. PostHog's own cases are
+ * the API's (`experiments.node.test.ts`).
+ */
+
+import { afterAll, describe, expect, it } from "vitest";
+import { LOCAL_CATALOG } from "./catalog.ts";
+import { checkDialect } from "./dialect.ts";
+import { EXPRESSION_ROW } from "./filters.ts";
+import { comparable, datafusionWith, hasDuckDb, hasUv } from "./engines.fixture.ts";
+import {
+	experimentExposuresQuery,
+	type ExperimentMetric,
+	experimentQuery,
+	type ExperimentScope,
+	type ExperimentSource,
+} from "./experiments.ts";
+import {
+	type Made,
+	type MadeGroup,
+	madeEngine,
+	madeFusionTables,
+	sessionId,
+} from "./made.fixture.ts";
+import type { BuildOptions, QueryPlan } from "./types.ts";
+import { unkept } from "./project.fixture.ts";
+
+const FLAG = "f";
+/** A plain flag rolled out to some: its misses are its control where guardrails ask. */
+const ROLLOUT_FLAG = "g";
+/** An experiment's flag whose variants only their keys tell: numbers, an object, a shared value. */
+const TYPED_FLAG = "v";
+
+const SCOPE: ExperimentScope = {
+	flag: FLAG,
+	arms: [
+		{ key: "control", value: "control" },
+		{ key: "test", value: "test" },
+	],
+	from: new Date("2020-01-10T00:00:00Z"),
+	to: new Date("2020-01-15T00:00:00Z"),
+	multiple_variants: "exclude",
+	tests: {
+		type: "person",
+		key: "email",
+		operator: "not_icontains",
+		value: ["@posthog.com"],
+	},
+	now: new Date("2020-01-15T12:00:00Z"),
+};
+
+const AMOUNT: ExperimentSource = { event: "purchase", math: "sum", property: "amount" };
+const STEPS = [{ event: "signup" }, { event: "purchase" }];
+
+const SHAPES: Array<[string, ExperimentMetric, Partial<ExperimentScope>?]> = [
+	["a sum", { kind: "mean", source: AMOUNT, window_s: 0 }],
+	[
+		"a count in a day's window",
+		{ kind: "mean", source: { event: "purchase", math: "total" }, window_s: 86_400 },
+	],
+	["an average", { kind: "mean", source: { ...AMOUNT, math: "avg" }, window_s: 0 }],
+	["the least and the most", { kind: "mean", source: { ...AMOUNT, math: "min" }, window_s: 0 }],
+	[
+		"sessions",
+		{ kind: "mean", source: { event: "$pageview", math: "unique_session" }, window_s: 0 },
+	],
+	["people", { kind: "mean", source: { event: "purchase", math: "dau" }, window_s: 0 }],
+	[
+		"sessions' durations",
+		{
+			kind: "mean",
+			source: { event: "$pageview", math: "sum", property: "$session_duration", session: true },
+			window_s: 0,
+		},
+	],
+	[
+		"sessions' page views, in a day's window, clamped",
+		{
+			kind: "mean",
+			source: { event: "$pageview", math: "avg", property: "$pageview_count", session: true },
+			window_s: 86_400,
+			outliers: { upper: 0.5 },
+		},
+	],
+	[
+		"a sum in SQL",
+		{
+			kind: "mean",
+			source: {
+				event: "purchase",
+				math: "sql",
+				sql: {
+					sql: {
+						duckdb: `sum(try_cast(json_extract_string(${EXPRESSION_ROW}properties, '$.amount') AS DOUBLE))`,
+						r2sql: `sum(try_cast(json_as_text(${EXPRESSION_ROW}properties, 'amount') AS DOUBLE))`,
+					},
+					columns: ["properties"],
+				},
+			},
+			window_s: 0,
+		},
+	],
+	["clamped", { kind: "mean", source: AMOUNT, window_s: 0, outliers: { lower: 0.2, upper: 0.8 } }],
+	["a threshold", { kind: "mean", source: AMOUNT, window_s: 0, threshold: 10 }],
+	["CUPED", { kind: "mean", source: AMOUNT, window_s: 0, cuped: { lookback_days: 7 } }],
+	[
+		"CUPED, of sessions in a window",
+		{
+			kind: "mean",
+			source: { event: "$pageview", math: "unique_session" },
+			window_s: 86_400,
+			cuped: { lookback_days: 3 },
+		},
+	],
+	[
+		"CUPED, clamped",
+		{
+			kind: "mean",
+			source: AMOUNT,
+			window_s: 0,
+			outliers: { upper: 0.75 },
+			cuped: { lookback_days: 7 },
+		},
+	],
+	[
+		"the first variant, matured",
+		{ kind: "mean", source: AMOUNT, window_s: 86_400 },
+		{ multiple_variants: "first_seen", matured: true },
+	],
+	[
+		"a custom exposure",
+		{ kind: "mean", source: AMOUNT, window_s: 0 },
+		{ exposure: { event: "$pageview" } },
+	],
+	[
+		"groups",
+		{
+			kind: "mean",
+			source: { event: "purchase", math: "unique_group", group: "organization" },
+			window_s: 0,
+		},
+		{ group: "organization" },
+	],
+	[
+		"activated",
+		{ kind: "mean", source: AMOUNT, window_s: 0 },
+		{ activation: { event: "activated" } },
+	],
+	[
+		"activated, a funnel",
+		{ kind: "funnel", steps: STEPS, order: "ordered", window_s: 0 },
+		{ activation: { event: "activated" } },
+	],
+	[
+		"activated, an unordered funnel, matured",
+		{ kind: "funnel", steps: STEPS, order: "unordered", window_s: 86_400 },
+		{ activation: { event: "activated" }, matured: true },
+	],
+	[
+		"by browser",
+		{ kind: "mean", source: AMOUNT, window_s: 0 },
+		{ breakdowns: [{ type: "event", key: "$browser" }] },
+	],
+	[
+		"by browser and country, clamped, CUPED",
+		{
+			kind: "mean",
+			source: AMOUNT,
+			window_s: 0,
+			outliers: { lower: 0.1, upper: 0.6 },
+			cuped: { lookback_days: 7 },
+		},
+		{
+			breakdowns: [
+				{ type: "event", key: "$browser" },
+				{ type: "person", key: "country" },
+			],
+		},
+	],
+	[
+		"by organization, a count",
+		{ kind: "mean", source: { event: "purchase", math: "total" }, window_s: 0 },
+		{ breakdowns: [{ type: "group", key: "name", group_type: "organization" }] },
+	],
+	[
+		"by browser, a funnel",
+		{ kind: "funnel", steps: STEPS, order: "ordered", window_s: 0 },
+		{ breakdowns: [{ type: "event", key: "$browser" }] },
+	],
+	[
+		"by browser, an unordered funnel, activated",
+		{ kind: "funnel", steps: STEPS, order: "unordered", window_s: 0 },
+		{ breakdowns: [{ type: "event", key: "$browser" }], activation: { event: "activated" } },
+	],
+	[
+		"by browser, a ratio, clamped",
+		{
+			kind: "ratio",
+			numerator: AMOUNT,
+			denominator: { event: "$pageview", math: "total" },
+			window_s: 0,
+			numerator_outliers: { upper: 0.5 },
+			denominator_outliers: { lower: 0.5 },
+		},
+		{ breakdowns: [{ type: "event", key: "$browser" }] },
+	],
+	[
+		"by country, retention",
+		{
+			kind: "retention",
+			start: { event: "signup" },
+			completion: { event: "purchase" },
+			retention: { start: 0, end: 2, unit: "day" },
+			start_handling: "first_seen",
+			window_s: 0,
+			zone: "UTC",
+		},
+		{ breakdowns: [{ type: "person", key: "country" }] },
+	],
+	["a funnel", { kind: "funnel", steps: STEPS, order: "ordered", window_s: 0 }],
+	["a funnel in a day", { kind: "funnel", steps: STEPS, order: "ordered", window_s: 86_400 }],
+	["an unordered funnel", { kind: "funnel", steps: STEPS, order: "unordered", window_s: 0 }],
+	[
+		"an unordered funnel in a day",
+		{ kind: "funnel", steps: STEPS, order: "unordered", window_s: 86_400 },
+	],
+	[
+		"a funnel, CUPED",
+		{ kind: "funnel", steps: STEPS, order: "ordered", window_s: 0, cuped: { lookback_days: 7 } },
+	],
+	[
+		"a ratio",
+		{
+			kind: "ratio",
+			numerator: AMOUNT,
+			denominator: { event: "$pageview", math: "total" },
+			window_s: 0,
+			numerator_outliers: { upper: 0.9 },
+		},
+	],
+	[
+		"retention by days",
+		{
+			kind: "retention",
+			start: { event: "signup" },
+			completion: { event: "purchase" },
+			retention: { start: 0, end: 2, unit: "day" },
+			start_handling: "first_seen",
+			window_s: 0,
+			zone: "Europe/Paris",
+		},
+	],
+	[
+		"retention from the exposure, by months",
+		{
+			kind: "retention",
+			start: "exposure",
+			completion: { event: "purchase" },
+			retention: { start: 0, end: 1, unit: "month" },
+			start_handling: "first_seen",
+			window_s: 0,
+			zone: "UTC",
+		},
+	],
+	[
+		"retention from the last start, by hours",
+		{
+			kind: "retention",
+			start: { event: "signup" },
+			completion: { event: "purchase" },
+			retention: { start: 1, end: 30, unit: "hour" },
+			start_handling: "last_seen",
+			window_s: 86_400 * 2,
+			zone: "Asia/Kolkata",
+		},
+	],
+];
+
+/** A plain flag's rollout against its own misses: guardrails' exceptions per exposed one (§5.45). */
+const MISSES: Partial<ExperimentScope> = {
+	flag: ROLLOUT_FLAG,
+	arms: [
+		{ key: "not_served", value: "not_served" },
+		{ key: "true", value: "true" },
+	],
+	rollout_misses: "not_served",
+};
+const EXCEPTIONS: ExperimentMetric = {
+	kind: "mean",
+	source: { event: "$exception", math: "total" },
+	window_s: 0,
+};
+/** Guardrails' since a Cloudflare connection: the server's errors, as its Workers' Issues read them, too. */
+const SERVER_EXCEPTIONS: ExperimentMetric = {
+	kind: "mean",
+	source: {
+		event: null,
+		filters: {
+			type: "event_metadata",
+			key: "event",
+			operator: "exact",
+			value: ["$exception", "$cloudflare_issue_occurrence"],
+		},
+		math: "total",
+	},
+	window_s: 0,
+};
+
+/**
+ * An experiment of the typed flag (API.md §5.18): `three` and `five` numbers,
+ * `panel` an object, `copy-a` and `copy-b` sharing a value, none of them told
+ * by a response; `blue`, a string reported as `navy`; and `off`, a boolean.
+ */
+const TYPED: Partial<ExperimentScope> = {
+	flag: TYPED_FLAG,
+	arms: [
+		{ key: "three", value: null },
+		{ key: "five", value: null },
+		{ key: "panel", value: null },
+		{ key: "copy-a", value: null },
+		{ key: "copy-b", value: null },
+		{ key: "blue", value: "navy" },
+		{ key: "off", value: "false" },
+	],
+	experiment_id: 7,
+};
+const PURCHASES: ExperimentMetric = {
+	kind: "mean",
+	source: { event: "purchase", math: "total" },
+	window_s: 0,
+};
+
+function plans(given: BuildOptions): Array<[string, QueryPlan]> {
+	return [
+		["a rollout against its misses", experimentQuery({ ...SCOPE, ...MISSES }, EXCEPTIONS, given)],
+		[
+			"a rollout against its misses, the server's errors too",
+			experimentQuery({ ...SCOPE, ...MISSES }, SERVER_EXCEPTIONS, given),
+		],
+		["variants told by their keys", experimentQuery({ ...SCOPE, ...TYPED }, PURCHASES, given)],
+		[
+			"variants told by their keys, by day",
+			experimentExposuresQuery({ ...SCOPE, ...TYPED }, "UTC", given),
+		],
+		...SHAPES.map(([name, metric, more]): [string, QueryPlan] => [
+			name,
+			experimentQuery({ ...SCOPE, ...more }, metric, given),
+		]),
+		["the exposures, by day", experimentExposuresQuery(SCOPE, "Europe/Paris", given)],
+		[
+			"the activated, by day",
+			experimentExposuresQuery(
+				{ ...SCOPE, activation: { event: "activated" } },
+				"Asia/Kolkata",
+				given,
+			),
+		],
+	];
+}
+
+describe("experiments' SQL, as Basin SQL takes it", () => {
+	for (const [name, plan] of plans({ project: "test", dialect: "r2sql" })) {
+		it(name, () => {
+			expect(checkDialect(plan.sql)).toEqual([]);
+			// And keeps every read to its project, as the tables hold every project's.
+			expect(unkept(plan)).toEqual([]);
+		});
+	}
+});
+
+/** Sessions PostHog makes sessions of: UUIDv7s. */
+const SESSION = [1, 2, 3, 4, 5].map((n) => sessionId(n, "2020-01-09"));
+
+/** An exposure to the flag: `$feature_flag_called`, the variant its response. */
+const expo = (
+	person: string,
+	variant: string,
+	at: string,
+	more: Record<string, unknown> = {},
+): Made => ({
+	person,
+	event: "$feature_flag_called",
+	at,
+	properties: {
+		$feature_flag: FLAG,
+		$feature_flag_response: variant,
+		[`$feature/${FLAG}`]: variant,
+		...more,
+	},
+	groups: { organization: `org-${person}` },
+});
+
+const made = (person: string, event: string, at: string, more: Partial<Made> = {}): Made => ({
+	person,
+	event,
+	at,
+	groups: { organization: `org-${person.slice(0, 3)}` },
+	...more,
+});
+
+const buy = (person: string, at: string, amount: number) =>
+	made(person, "purchase", at, { properties: { amount, [`$feature/${FLAG}`]: "ignored" } });
+
+/** A call to the rolled-out flag: served `true`, or missed by its rollout, as each client says so. */
+const rolled = (person: string, at: string, more: Record<string, unknown>): Made => ({
+	person,
+	event: "$feature_flag_called",
+	at,
+	properties: { $feature_flag: ROLLOUT_FLAG, ...more },
+	groups: { organization: `org-${person}` },
+});
+
+const exception = (person: string, at: string) => made(person, "$exception", at);
+
+/** A call to the typed flag, as each client says it. */
+const typed = (person: string, at: string, more: Record<string, unknown>): Made => ({
+	person,
+	event: "$feature_flag_called",
+	at,
+	properties: { $feature_flag: TYPED_FLAG, $feature_flag_reason_code: "experiment_split", ...more },
+	groups: { organization: `org-${person}` },
+});
+
+/** Every shape's ground: before and after exposures, both variants, and those left out. */
+const EVENTS: Made[] = [
+	// c1: bought before, signed up and bought after, twice in a session.
+	buy("c1", "2020-01-08T12:00:00Z", 4),
+	made("c1", "$pageview", "2020-01-09T09:00:00Z", { session: SESSION[0] }),
+	expo("c1", "control", "2020-01-10T12:00:00Z", { $browser: "Chrome" }),
+	made("c1", "$pageview", "2020-01-10T12:30:00Z", {
+		session: SESSION[1],
+		properties: { [`$feature/${FLAG}`]: "control" },
+	}),
+	made("c1", "signup", "2020-01-10T13:00:00Z"),
+	buy("c1", "2020-01-10T14:00:00Z", 10),
+	buy("c1", "2020-01-12T14:00:00Z", 25.5),
+	// Activations: c1's after its exposure, t1's before and after, c3's after its first.
+	made("c1", "activated", "2020-01-10T12:20:00Z"),
+	made("t1", "activated", "2020-01-10T08:00:00Z"),
+	made("t1", "activated", "2020-01-10T09:15:00Z"),
+	made("c3", "activated", "2020-01-12T00:10:00Z"),
+	made("m1", "activated", "2020-01-11T10:30:00Z"),
+	// c2: a purchase only, a day and more after.
+	expo("c2", "control", "2020-01-11T08:00:00Z", { $browser: "Safari" }),
+	buy("c2", "2020-01-12T09:00:00Z", 3),
+	// c3: exposed twice, the second time later; a signup before.
+	made("c3", "signup", "2020-01-09T10:00:00Z"),
+	buy("c3", "2020-01-09T11:00:00Z", 7),
+	expo("c3", "control", "2020-01-11T23:30:00Z", { $browser: "Safari" }),
+	made("c3", "signup", "2020-01-12T00:30:00Z"),
+	expo("c3", "control", "2020-01-13T10:00:00Z", { $browser: "Chrome" }),
+	buy("c3", "2020-01-13T11:00:00Z", 12),
+	// t1: signed up, bought within the hour.
+	buy("t1", "2020-01-05T12:00:00Z", 1),
+	expo("t1", "test", "2020-01-10T09:00:00Z", { $browser: "Chrome" }),
+	made("t1", "signup", "2020-01-10T09:10:00Z"),
+	buy("t1", "2020-01-10T09:20:00Z", 30),
+	made("t1", "$pageview", "2020-01-10T09:30:00Z", {
+		session: SESSION[2],
+		properties: { [`$feature/${FLAG}`]: "test" },
+	}),
+	// t2: bought first, then signed up: the ordered funnel's miss.
+	expo("t2", "test", "2020-01-12T15:00:00Z"),
+	buy("t2", "2020-01-12T15:30:00Z", 8),
+	made("t2", "signup", "2020-01-12T16:00:00Z"),
+	made("t2", "$pageview", "2020-01-12T16:30:00Z", { session: SESSION[3] }),
+	made("t2", "$pageview", "2020-01-13T16:30:00Z", { session: SESSION[4] }),
+	// t3: nothing after.
+	buy("t3", "2020-01-09T12:00:00Z", 5),
+	expo("t3", "test", "2020-01-14T23:59:00Z"),
+	// m1: both variants.
+	expo("m1", "control", "2020-01-10T10:00:00Z"),
+	expo("m1", "test", "2020-01-11T10:00:00Z"),
+	buy("m1", "2020-01-11T11:00:00Z", 50),
+	// x1: a test account; x2: held out; x3: after the end; x4: another flag.
+	expo("x1", "test", "2020-01-10T10:00:00Z"),
+	buy("x1", "2020-01-10T11:00:00Z", 100),
+	expo("x2", "control", "2020-01-10T10:00:00Z", {
+		$feature_flag_reason: "Holdout condition value",
+	}),
+	expo("x3", "test", "2020-01-15T00:00:01Z"),
+	{
+		...expo("x4", "test", "2020-01-10T10:00:00Z"),
+		properties: { $feature_flag: "other", $feature_flag_response: "test" },
+	},
+	// The rolled-out flag: r1 and r2 served, r1 failing twice; n1 to n3 missed, as plovent's
+	// client, posthog-js and a description say it, n1 failing once; d1 off, which is no miss.
+	rolled("r1", "2020-01-10T10:00:00Z", { $feature_flag_response: true }),
+	exception("r1", "2020-01-10T10:05:00Z"),
+	exception("r1", "2020-01-11T10:05:00Z"),
+	rolled("r2", "2020-01-10T11:00:00Z", { $feature_flag_response: true }),
+	rolled("n1", "2020-01-10T10:00:00Z", {
+		$feature_flag_response: false,
+		$feature_flag_reason_code: "rollout_miss",
+	}),
+	exception("n1", "2020-01-10T12:00:00Z"),
+	rolled("n2", "2020-01-10T10:00:00Z", {
+		$feature_flag_response: false,
+		$feature_flag_reason: "Out of rollout bound",
+	}),
+	// n2's request failing at the server: a Worker's error, as a Cloudflare connection records it.
+	made("n2", "$cloudflare_issue_occurrence", "2020-01-10T10:30:00Z"),
+	rolled("n3", "2020-01-11T10:00:00Z", {
+		$feature_flag_response: false,
+		$feature_flag_reason: "Rule 1 rollout miss",
+	}),
+	rolled("d1", "2020-01-11T10:00:00Z", {
+		$feature_flag_response: false,
+		$feature_flag_reason_code: "flag_disabled",
+	}),
+	exception("d1", "2020-01-11T11:00:00Z"),
+	// The typed flag. k1: the contract's key, its response `true`; k2: the key with a
+	// response the number itself; k3: an object's key; k4 and k5: a shared value's keys;
+	// k6: a string reported by its value alone; k7: a boolean by its value alone.
+	typed("k1", "2020-01-10T10:00:00Z", {
+		$feature_flag_variant: "three",
+		$feature_flag_response: true,
+		$feature_flag_experiment_id: 7,
+	}),
+	buy("k1", "2020-01-10T11:00:00Z", 2),
+	buy("k1", "2020-01-11T11:00:00Z", 2),
+	typed("k2", "2020-01-10T10:00:00Z", {
+		$feature_flag_variant: "five",
+		$feature_flag_response: 5,
+		$feature_flag_experiment_id: 7,
+	}),
+	buy("k2", "2020-01-10T12:00:00Z", 9),
+	typed("k3", "2020-01-11T10:00:00Z", {
+		$feature_flag_variant: "panel",
+		$feature_flag_response: true,
+		$feature_flag_experiment_id: 7,
+	}),
+	typed("k4", "2020-01-11T10:00:00Z", {
+		$feature_flag_variant: "copy-a",
+		$feature_flag_response: "Buy",
+		$feature_flag_experiment_id: 7,
+	}),
+	typed("k5", "2020-01-11T10:00:00Z", {
+		$feature_flag_variant: "copy-b",
+		$feature_flag_response: "Buy",
+		$feature_flag_experiment_id: 7,
+	}),
+	typed("k6", "2020-01-12T10:00:00Z", { $feature_flag_response: "navy" }),
+	typed("k7", "2020-01-12T10:00:00Z", { $feature_flag_response: false }),
+	// None of theirs: a v1 client's `true` for a number, under a key by a name the contract
+	// does not give it; its shared value; another experiment's call; a key of no variant
+	// here; and a holdout's.
+	typed("u1", "2020-01-10T10:00:00Z", {
+		$feature_flag_variant_key: "three",
+		$feature_flag_response: true,
+	}),
+	typed("u2", "2020-01-10T10:00:00Z", { $feature_flag_response: "Buy" }),
+	typed("u3", "2020-01-10T10:00:00Z", {
+		$feature_flag_variant: "three",
+		$feature_flag_response: true,
+		$feature_flag_experiment_id: 8,
+	}),
+	typed("u4", "2020-01-10T10:00:00Z", {
+		$feature_flag_variant: "gone",
+		$feature_flag_response: true,
+		$feature_flag_experiment_id: 7,
+	}),
+	typed("u5", "2020-01-10T10:00:00Z", {
+		$feature_flag_response: "navy",
+		$feature_flag_reason_code: "holdout",
+		$feature_flag_experiment_id: 7,
+	}),
+	buy("u1", "2020-01-10T11:00:00Z", 1),
+].map((event) =>
+	event.person === "x1"
+		? { ...event, person_properties: { email: "x1@posthog.com" } }
+		: ["c1", "t1", "t2"].includes(event.person)
+			? { ...event, person_properties: { country: event.person === "t2" ? "UK" : "US" } }
+			: event,
+);
+
+/** Organizations, some named: what a group breakdown reads. */
+const GROUPS: MadeGroup[] = [
+	{ type: "organization", key: "org-c1", properties: { name: "Acme" }, at: "2020-01-01" },
+	{ type: "organization", key: "org-t1", properties: { name: "Beta" }, at: "2020-01-01" },
+	{ type: "organization", key: "org-c3", properties: { name: "Acme" }, at: "2020-01-01" },
+];
+
+describe.skipIf(!hasDuckDb() || !hasUv())("experiments' SQL, in both engines", () => {
+	const { engine, done } = madeEngine(EVENTS, GROUPS);
+	afterAll(done);
+	const local = { project: "test", catalog: LOCAL_CATALOG } as const;
+	const duckPlans = plans({ ...local, dialect: "duckdb" });
+	const fusionPlans = plans({ ...local, dialect: "r2sql" });
+	const tables = madeFusionTables(EVENTS, GROUPS);
+
+	it("tells variants by their keys, the contract's and plovent's browser library's, and the rest by their responses", async () => {
+		const plan = experimentQuery({ ...SCOPE, ...TYPED }, PURCHASES, {
+			...local,
+			dialect: "duckdb",
+		});
+		const rows = (await engine.run(plan)).rows as Array<Record<string, unknown>>;
+		const by = Object.fromEntries(rows.map((row) => [String(row.variant), row]));
+		const users = Object.fromEntries(
+			Object.entries(by).map(([key, row]) => [key, Number(row.num_users)]),
+		);
+		expect(users).toEqual({
+			three: 1,
+			five: 1,
+			panel: 1,
+			"copy-a": 1,
+			"copy-b": 1,
+			blue: 1,
+			off: 1,
+		});
+		expect(Number(by.three?.total_sum)).toBe(2);
+		expect(Number(by.five?.total_sum)).toBe(1);
+	});
+
+	it("counts a rollout's misses as its control, each one once, and a flag turned off as nobody", async () => {
+		const plan = experimentQuery({ ...SCOPE, ...MISSES }, EXCEPTIONS, {
+			...local,
+			dialect: "duckdb",
+		});
+		const rows = (await engine.run(plan)).rows as Array<Record<string, unknown>>;
+		const by = Object.fromEntries(rows.map((row) => [String(row.variant), row]));
+		expect(Number(by.not_served?.num_users)).toBe(3);
+		expect(Number(by.not_served?.total_sum)).toBe(1);
+		expect(Number(by.true?.num_users)).toBe(2);
+		expect(Number(by.true?.total_sum)).toBe(2);
+	});
+
+	it("counts the server's errors beside the client's where the metric names both, and reads no other", async () => {
+		const plan = experimentQuery({ ...SCOPE, ...MISSES }, SERVER_EXCEPTIONS, {
+			...local,
+			dialect: "duckdb",
+		});
+		// The exposures' scan kept to the flag's calls, and the metric's to the two errors' names.
+		const names = (plan.scans ?? [])
+			.filter((scan) => scan.table === "events")
+			.map((scan) => scan.names);
+		expect(names).toEqual([
+			["$feature_flag_called"],
+			["$exception", "$cloudflare_issue_occurrence"],
+		]);
+		const rows = (await engine.run(plan)).rows as Array<Record<string, unknown>>;
+		const by = Object.fromEntries(rows.map((row) => [String(row.variant), row]));
+		expect(Number(by.not_served?.num_users)).toBe(3);
+		expect(Number(by.not_served?.total_sum)).toBe(2);
+		expect(Number(by.true?.num_users)).toBe(2);
+		expect(Number(by.true?.total_sum)).toBe(2);
+	});
+
+	for (const [i, [name, plan]] of duckPlans.entries()) {
+		it(name, async () => {
+			const duck = comparable((await engine.run(plan)).rows);
+			const fusion = comparable(
+				datafusionWith((fusionPlans[i] as [string, QueryPlan])[1].sql, tables),
+			);
+			expect(duck.length, "rows").toBeGreaterThan(0);
+			expect(fusion).toEqual(duck);
+		});
+	}
+});

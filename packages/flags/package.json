@@ -1,0 +1,22 @@
+{
+  "name": "@plovent/flags",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./portable": "./src/portable.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@plovent/query": "workspace:*",
+    "@plovent/schema": "workspace:*",
+    "re2js": "catalog:"
+  },
+  "devDependencies": {
+    "@cfworker/json-schema": "catalog:"
+  }
+}

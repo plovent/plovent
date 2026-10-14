@@ -1,0 +1,20 @@
+{
+  "name": "@plovent/error-tracking",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@plovent/flags": "workspace:*",
+    "@plovent/query": "workspace:*",
+    "@plovent/schema": "workspace:*",
+    "acorn": "catalog:",
+    "fzstd": "catalog:"
+  }
+}

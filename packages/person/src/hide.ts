@@ -1,0 +1,556 @@
+/**
+ * Hiding an erased person from every query, at once; and a recording, its
+ * rows and its console lines, when it is deleted or its person erased
+ * (`hideSession`, `eraseRecordings`).
+ *
+ * `erasePerson` wipes the objects; the tables wait for the daily batch, which
+ * needs a JVM to rewrite the files a person sits in. Until it runs, the person
+ * would still be in every dashboard and every `persons` listing. So the route
+ * also commits an equality delete to each table (`@plovent/iceberg`) —
+ * a file of the person's ids in each partition they are in — which R2 SQL
+ * honours from the moment it lands: measured on the test deployment, the next
+ * query after the commit already returned none of them.
+ *
+ * ## Only where they are
+ *
+ * A delete applies within its own partition, so it goes where the rows are:
+ * R2 SQL names the days of arrival each table holds them in, and nowhere else
+ * gets one. That is also the batch's cost — an equality delete applies to
+ * every older file in its partition, so the batch rewrites each such
+ * partition whole, and a delete in a partition the person is not in would buy
+ * a rewrite for nothing.
+ *
+ * One query asks every table, as a `UNION ALL`: measured, four queries sent
+ * at once took 5.6 s, as R2 SQL answered them one after another, and the one
+ * query 3.6 s. If it fails — a deployment without the rollup has no
+ * `person_event_daily` to ask — each table is asked on its own, so the
+ * others are still hidden.
+ *
+ * ## Twice
+ *
+ * Events sent in the minutes before an erasure are still in Pipelines, which
+ * commits every few minutes, and land after the delete — which applies only
+ * to rows written before it. So each request is hidden again once they have
+ * landed (`rehideTick`, from the hourly cron): the same query finds whatever
+ * arrived since, and only that.
+ *
+ * ## Not needed for the erasure
+ *
+ * If hiding fails — R2 SQL refusing the scan, the catalog unreachable — the
+ * batch still erases the rows; the answer says which tables were not hidden.
+ * Nothing it reports or logs names anyone.
+ *
+ * ## However many ids
+ *
+ * A person's ids go to Basin SQL in statements of at most `STATEMENT_BYTES`,
+ * as many as it takes, and what they find is merged: each table still gets
+ * one delete file a partition, holding every id. And a call spends no more
+ * of its invocation's subrequests than its `Allowance` holds: a table whose
+ * commit would pass it is left to the batch, as one in too many partitions
+ * is.
+ */
+
+import { commitEqualityDeletes, type ObjectStore, type RestCatalog } from "@plovent/iceberg";
+import { type QueryEngine, timestamp } from "@plovent/query";
+import {
+	CONSOLE_LOGS_TABLE,
+	EVENTS_NAMESPACE,
+	EVENTS_TABLE,
+	FIRSTS_TABLE,
+	PERSON_DISTINCT_IDS_TABLE,
+	PERSON_OVERRIDES_TABLE,
+	PERSONS_TABLE,
+	personKeyFor,
+	RECORDINGS_TABLE,
+	REVENUE_EVENTS_TABLE,
+	ROLLUP_TABLE,
+	utf8Bytes,
+} from "@plovent/schema";
+import { Allowance } from "./subrequests.ts";
+
+export interface HideDeps {
+	/** R2 SQL, which finds the partitions. */
+	engine: QueryEngine;
+	/** R2 Data Catalog, which takes the commit. */
+	catalog: RestCatalog;
+	/** The tables' bucket, which takes the files. */
+	store: ObjectStore;
+}
+
+/** Where each table keeps a person, and by which of their ids. */
+const TABLES: ReadonlyArray<{
+	table: string;
+	columns: ReadonlyArray<{ column: string; by: "ids" | "keys" }>;
+}> = [
+	{ table: EVENTS_TABLE, columns: [{ column: "person_id", by: "ids" }] },
+	{ table: ROLLUP_TABLE, columns: [{ column: "person_key", by: "keys" }] },
+	// Rows of events: whose they are, as the events table says it.
+	{ table: FIRSTS_TABLE, columns: [{ column: "person_id", by: "ids" }] },
+	{ table: REVENUE_EVENTS_TABLE, columns: [{ column: "person_id", by: "ids" }] },
+	{
+		table: PERSON_OVERRIDES_TABLE,
+		columns: [
+			{ column: "person_id", by: "ids" },
+			{ column: "from_person_id", by: "ids" },
+		],
+	},
+	// Each of their distinct ids, whose it was or is.
+	{ table: PERSON_DISTINCT_IDS_TABLE, columns: [{ column: "person_id", by: "ids" }] },
+	{ table: PERSONS_TABLE, columns: [{ column: "id", by: "ids" }] },
+];
+
+/** The partition field of every table: `days(__ingest_ts)`, as Pipelines creates them. */
+const PARTITION_FIELD = "__ingest_ts_day";
+
+/**
+ * More partitions than this in one table and it is left to the batch: a file
+ * each is a subrequest each, and Workers allow 10,000 per invocation on the
+ * paid plan. Three years of daily activity fits.
+ */
+export const MAX_HIDE_PARTITIONS = 1_100;
+
+/**
+ * The most bytes of SQL one statement to Basin SQL carries here. Basin SQL
+ * documents no limit on a statement (its limitations page, updated
+ * 2026-10-01), and its engine is not the bound: DataFusion 54, as
+ * `scripts/datafusion_sql.py` pins it, parsed, planned and ran this file's
+ * discovery statement at 1 MB in 88 ms and at 18 MB in 1.7 s, measured
+ * 2026-10-07. Each statement scans the tables' id columns again, and is
+ * billed for it, so the fewer the better: 1 MB holds 3,300 ids in the
+ * discovery, 60,000 in 19 statements, where the 100 KB a statement that
+ * D1 and Durable Objects document would take 180. What Basin's API takes
+ * in one request is unmeasured (research/follow-ups.md).
+ */
+export const STATEMENT_BYTES = 1_000_000;
+
+/**
+ * Subrequests one call's hiding may spend, when not handed an `Allowance`
+ * of its invocation's: with the route's wipes and the rest, well inside
+ * `SUBREQUESTS` (`erase.ts`).
+ */
+export const HIDING_SUBREQUESTS = 5_500;
+
+/**
+ * The calls one table's commit makes besides a put for each delete file, at
+ * most: over its five attempts, the table loaded, the manifest written, and
+ * each attempt's list read, written and committed, or cleared.
+ */
+export const COMMIT_CALLS = 32;
+
+/**
+ * `values` in runs, in order, as long as each run's statement — `build`
+ * writes it — keeps within `budget` bytes. Each value is reckoned at what
+ * the widest adds; a statement past the budget after all is a fault, thrown.
+ */
+export function statementRuns<T extends string>(
+	values: readonly T[],
+	build: (run: readonly T[]) => string,
+	budget: number = STATEMENT_BYTES,
+): T[][] {
+	if (values.length === 0) return [];
+	const widest = values.reduce((a, b) => (utf8Bytes(b) > utf8Bytes(a) ? b : a));
+	const one = utf8Bytes(build([widest]));
+	const each = utf8Bytes(build([widest, widest])) - one;
+	const size = Math.floor((budget - one + each) / each);
+	if (size < 1) throw new Error(`hide: a statement of one value is ${one} bytes, past ${budget}`);
+	const runs: T[][] = [];
+	for (let at = 0; at < values.length; at += size) {
+		const run = values.slice(at, at + size);
+		const bytes = utf8Bytes(build(run));
+		if (bytes > budget) throw new Error(`hide: a statement of ${bytes} bytes, past ${budget}`);
+		runs.push(run);
+	}
+	return runs;
+}
+
+export type Hidden =
+	/** Hidden. `rows` is how many a query saw before; zero means there was nothing to hide. */
+	| { rows: number; partitions: number; delete_files: number }
+	/** Left to the batch. */
+	| { rows: number; partitions: number; skipped: string }
+	| { error: string };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const KEY = /^[0-9a-f]{16}$/;
+
+/** An error's message, with anything that could be a person's id taken out. */
+function scrub(error: unknown): string {
+	const message = error instanceof Error ? error.message : String(error);
+	return message
+		.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "<id>")
+		.replace(/\b[0-9a-f]{16}\b/gi, "<key>")
+		.slice(0, 300);
+}
+
+/** Days since the epoch, from R2 SQL's rendering of a day: `2026-09-23T00:00:00.000000Z`. */
+function epochDay(value: unknown): number {
+	const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value));
+	if (!match) throw new Error(`R2 SQL answered a day as ${String(value).slice(0, 40)}`);
+	return Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) / 86_400_000;
+}
+
+type Target = {
+	table: string;
+	columns: ReadonlyArray<{ column: string; by: "ids" | "keys" }>;
+};
+type Values = { ids: string[]; keys: string[] };
+type Found = Array<{ day: number; n: number }>;
+
+function discovery(target: Target, values: Values): string {
+	const list = (v: string[]) => v.map((x) => `'${x}'`).join(", ");
+	const where = target.columns.map((c) => `${c.column} IN (${list(values[c.by])})`).join(" OR ");
+	return (
+		`SELECT '${target.table}' AS t, date_trunc('day', __ingest_ts) AS day, count(*) AS n ` +
+		`FROM ${EVENTS_NAMESPACE}.${target.table} WHERE ${where} GROUP BY date_trunc('day', __ingest_ts)`
+	);
+}
+
+/** A run of ids, as the statements below take them: the ids, and each one's key, in order. */
+const valuesOf = (ids: readonly string[]): Values => ({
+	ids: [...ids],
+	keys: ids.map(personKeyFor).sort(),
+});
+
+/** The statement that asks `targets` where these people are. */
+const asking = (targets: readonly Target[], values: Values): string =>
+	targets.map((t) => discovery(t, values)).join(" UNION ALL ");
+
+async function ask(
+	targets: readonly Target[],
+	values: Values,
+	engine: QueryEngine,
+): Promise<Map<string, Found>> {
+	const { rows } = await engine.run({
+		sql: asking(targets, values),
+		reads: ["__ingest_ts"],
+		tables: [],
+		source: "raw",
+	});
+	const found = new Map<string, Found>(targets.map((t) => [t.table, []]));
+	for (const row of rows)
+		found.get(String(row.t))?.push({ day: epochDay(row.day), n: Number(row.n ?? 0) });
+	return found;
+}
+
+/** What a table that was not looked for says: the allowance went first. */
+const NOT_ASKED = { error: "not looked for: past what this invocation spends hiding" };
+
+/**
+ * The days each table holds these people in: a statement a run of their
+ * ids, each run one query, or one per table where that fails; what each
+ * run finds joined. A table that fails, or is not asked, says so.
+ */
+async function locate(
+	ids: readonly string[],
+	engine: QueryEngine,
+	allowance: Allowance,
+): Promise<Map<string, Found | { error: string }>> {
+	const located = new Map<string, Found | { error: string }>(TABLES.map((t) => [t.table, []]));
+	const join = (table: string, found: Found | { error: string }) => {
+		const was = located.get(table);
+		if (!Array.isArray(was)) return;
+		located.set(table, Array.isArray(found) ? [...was, ...found] : found);
+	};
+	for (const run of statementRuns(ids, (r) => asking(TABLES, valuesOf(r)))) {
+		const values = valuesOf(run);
+		if (!allowance.take(1)) {
+			for (const target of TABLES) join(target.table, NOT_ASKED);
+			break;
+		}
+		try {
+			for (const [table, found] of await ask(TABLES, values, engine)) join(table, found);
+			continue;
+		} catch {
+			// Each on its own below, so the others are still found.
+		}
+		await Promise.all(
+			TABLES.map(async (target) => {
+				if (!allowance.take(1)) return join(target.table, NOT_ASKED);
+				try {
+					join(target.table, (await ask([target], values, engine)).get(target.table) ?? []);
+				} catch (error) {
+					join(target.table, { error: scrub(error) });
+				}
+			}),
+		);
+	}
+	return located;
+}
+
+async function hideIn(
+	target: Target,
+	found: Found,
+	values: Values,
+	deps: HideDeps,
+	allowance: Allowance,
+): Promise<Hidden> {
+	const days = [...new Set(found.map((f) => f.day))].sort((a, b) => a - b);
+	const seen = found.reduce((n, f) => n + f.n, 0);
+	if (days.length === 0) return { rows: 0, partitions: 0, delete_files: 0 };
+	if (days.length > MAX_HIDE_PARTITIONS) {
+		return {
+			rows: seen,
+			partitions: days.length,
+			skipped: `more than ${MAX_HIDE_PARTITIONS} partitions: the batch erases them`,
+		};
+	}
+	if (!allowance.take(days.length * target.columns.length + COMMIT_CALLS)) {
+		return {
+			rows: seen,
+			partitions: days.length,
+			skipped: "past what this invocation spends hiding: the batch erases them",
+		};
+	}
+	const committed = await commitEqualityDeletes({
+		catalog: deps.catalog,
+		store: deps.store,
+		namespace: EVENTS_NAMESPACE,
+		table: target.table,
+		deletes: days.flatMap((day) =>
+			target.columns.map((c) => ({
+				partition: { [PARTITION_FIELD]: day },
+				column: c.column,
+				values: values[c.by],
+			})),
+		),
+		summary: { "engine-name": "plovent", "plovent.operation": "hide-erased" },
+	});
+	return { rows: seen, partitions: days.length, delete_files: committed?.delete_files ?? 0 };
+}
+
+/**
+ * Hides these people from every table, each table on its own: one failing
+ * leaves the others hidden. Returns what happened per table, in counts.
+ */
+export async function hideFromTables(
+	personIds: readonly string[],
+	deps: HideDeps,
+	allowance: Allowance = new Allowance(HIDING_SUBREQUESTS),
+): Promise<Record<string, Hidden>> {
+	const ids = [...new Set(personIds.map((id) => id.toLowerCase()))].sort();
+	// Written into SQL below: nothing but ids of the shape this code makes.
+	if (ids.length === 0 || !ids.every((id) => UUID.test(id)))
+		throw new Error("hide: person ids must be UUIDs");
+	const keys = [...new Set(ids.map(personKeyFor))].sort();
+	if (!keys.every((key) => KEY.test(key)))
+		throw new Error("hide: a person key is not 16 hex digits");
+
+	// Found a run at a time; hidden with every id at once, a file a partition.
+	const values = { ids, keys };
+	const located = await locate(ids, deps.engine, allowance);
+	const results = await Promise.all(
+		TABLES.map(async (target) => {
+			const found = located.get(target.table) ?? [];
+			if (!Array.isArray(found)) return [target.table, found] as const;
+			try {
+				return [target.table, await hideIn(target, found, values, deps, allowance)] as const;
+			} catch (error) {
+				return [target.table, { error: scrub(error) }] as const;
+			}
+		}),
+	);
+	return Object.fromEntries(results);
+}
+
+/** A session id as capture keeps one: what is written into SQL below. */
+const SESSION = /^[A-Za-z0-9-]{1,70}$/;
+
+/** The days a table holds a session's rows in, of those that arrived between `arrivals`. */
+async function sessionDays(
+	table: string,
+	sessionId: string,
+	arrivals: { from: number; to: number },
+	engine: QueryEngine,
+): Promise<Found> {
+	const { rows } = await engine.run({
+		sql:
+			`SELECT date_trunc('day', __ingest_ts) AS day, count(*) AS n ` +
+			`FROM ${EVENTS_NAMESPACE}.${table} WHERE session_id = '${sessionId}' ` +
+			`AND __ingest_ts >= ${timestamp(new Date(arrivals.from))} AND __ingest_ts < ${timestamp(new Date(arrivals.to))} ` +
+			`GROUP BY date_trunc('day', __ingest_ts)`,
+		reads: ["__ingest_ts"],
+		tables: [],
+		source: "raw",
+	});
+	return rows.map((row) => ({ day: epochDay(row.day), n: Number(row.n ?? 0) }));
+}
+
+/**
+ * A recording's console lines, hidden as its rows are, but on their own: a
+ * deployment may keep none, and a line no row is left for is in no list,
+ * so a failure is said rather than thrown.
+ */
+async function hideLines(hide: () => Promise<Hidden>): Promise<Hidden> {
+	try {
+		return await hide();
+	} catch (error) {
+		return { error: scrub(error) };
+	}
+}
+
+/**
+ * Hides one session's recording from every query: an equality delete on
+ * `session_id` in each day its rows, and then its console lines, arrived,
+ * between `arrivals`, epoch ms. What deleting a recording does before it
+ * deletes the blocks. Says what it did per table.
+ */
+export async function hideSession(
+	sessionId: string,
+	arrivals: { from: number; to: number },
+	deps: HideDeps,
+): Promise<Record<string, Hidden>> {
+	if (!SESSION.test(sessionId)) throw new Error("hide: not a session id");
+	const values = { ids: [sessionId], keys: [] };
+	const allowance = new Allowance(HIDING_SUBREQUESTS);
+	const bySession = (table: string): Target => ({
+		table,
+		columns: [{ column: "session_id", by: "ids" }],
+	});
+	const rows = await hideIn(
+		bySession(RECORDINGS_TABLE),
+		await sessionDays(RECORDINGS_TABLE, sessionId, arrivals, deps.engine),
+		values,
+		deps,
+		allowance,
+	);
+	const lines = await hideLines(async () =>
+		hideIn(
+			bySession(CONSOLE_LOGS_TABLE),
+			await sessionDays(CONSOLE_LOGS_TABLE, sessionId, arrivals, deps.engine),
+			values,
+			deps,
+			allowance,
+		),
+	);
+	return { [RECORDINGS_TABLE]: rows, [CONSOLE_LOGS_TABLE]: lines };
+}
+
+/** Blocks a page: their keys are short, so a page is small. */
+const BLOCKS_PAGE = 10_000;
+
+/** Block keys a call to delete them takes: R2's 1,000 (`packages/adapters/src/recordings.ts`). */
+const BLOCKS_A_DELETE = 1_000;
+
+/**
+ * The statement that finds a page of these people's blocks, after `after`.
+ * Reckoned for the run's size with the longest key R2 keeps, 1,024 bytes,
+ * every one of its characters a quote doubled.
+ */
+function blocksQuery(ids: readonly string[], after: string | null): string {
+	return (
+		`SELECT block_key, min(__ingest_ts) AS first, max(__ingest_ts) AS last, count(*) AS n ` +
+		`FROM ${EVENTS_NAMESPACE}.${RECORDINGS_TABLE} ` +
+		`WHERE person_id IN (${ids.map((id) => `'${id}'`).join(", ")}) AND block_key IS NOT NULL` +
+		(after === null ? "" : ` AND block_key > '${after.replaceAll("'", "''")}'`) +
+		` GROUP BY block_key ORDER BY block_key LIMIT ${BLOCKS_PAGE}`
+	);
+}
+const LONGEST_KEY = "'".repeat(1_024);
+
+/**
+ * A person's recordings: each block's key, and the days its rows arrived;
+ * a statement a run of their ids, a page of blocks at a time. `complete`
+ * where every page was read, which the allowance can stop first.
+ */
+async function recordingBlocks(
+	ids: readonly string[],
+	engine: QueryEngine,
+	allowance: Allowance,
+): Promise<{ keys: string[]; days: number[]; rows: number; complete: boolean }> {
+	const keys: string[] = [];
+	const days = new Set<number>();
+	let seen = 0;
+	const found = (complete: boolean) => ({
+		keys,
+		days: [...days].sort((a, b) => a - b),
+		rows: seen,
+		complete,
+	});
+	for (const run of statementRuns(ids, (r) => blocksQuery(r, LONGEST_KEY))) {
+		let after: string | null = null;
+		for (;;) {
+			if (!allowance.take(1)) return found(false);
+			const { rows } = await engine.run({
+				sql: blocksQuery(run, after),
+				reads: ["block_key", "__ingest_ts"],
+				tables: [],
+				source: "raw",
+			});
+			for (const row of rows) {
+				keys.push(String(row.block_key));
+				seen += Number(row.n ?? 0);
+				for (let day = epochDay(row.first); day <= epochDay(row.last); day++) days.add(day);
+			}
+			if (rows.length < BLOCKS_PAGE) break;
+			after = keys[keys.length - 1] as string;
+		}
+	}
+	return found(true);
+}
+
+export interface ErasedRecordings {
+	blocks_deleted: number;
+	hidden: Hidden;
+	/** Their console lines, hidden by `person_id` wherever they are still seen. */
+	console_logs: Hidden;
+}
+
+/**
+ * Erases a person's recordings: every block recorded under these person ids
+ * deleted, then their rows hidden, by `person_id`, in the days they arrived,
+ * then their console lines, in the days R2 SQL still sees them. In that
+ * order, and on their own rather than with the other tables: a failure part
+ * way leaves the rows to be found again, by the second hiding, and nothing
+ * hides a row whose block is still in R2 — so where the allowance stops the
+ * search for blocks before the last, nothing is done, for the next look.
+ */
+export async function eraseRecordings(
+	personIds: readonly string[],
+	deps: HideDeps & { deleteBlocks(keys: string[]): Promise<void> },
+	allowance: Allowance = new Allowance(HIDING_SUBREQUESTS),
+): Promise<ErasedRecordings> {
+	const ids = [...new Set(personIds.map((id) => id.toLowerCase()))].sort();
+	if (ids.length === 0 || !ids.every((id) => UUID.test(id)))
+		throw new Error("hide: person ids must be UUIDs");
+	const { keys, days, rows, complete } = await recordingBlocks(ids, deps.engine, allowance);
+	const later = (why: string): ErasedRecordings => ({
+		blocks_deleted: 0,
+		hidden: { error: why },
+		console_logs: { error: why },
+	});
+	// Every block found, or nothing done: the next look starts over.
+	if (!complete)
+		return later(
+			"their blocks not all found: past what this invocation spends; the next look does it",
+		);
+	if (keys.length > 0) {
+		if (!allowance.take(Math.ceil(keys.length / BLOCKS_A_DELETE)))
+			return later("not deleted: past what this invocation spends; the next look does it");
+		await deps.deleteBlocks(keys);
+	}
+	const values = { ids, keys: [] };
+	const hidden = await hideIn(
+		{ table: RECORDINGS_TABLE, columns: [{ column: "person_id", by: "ids" }] },
+		days.map((day) => ({ day, n: 0 })),
+		values,
+		deps,
+		allowance,
+	);
+	const lines: Target = {
+		table: CONSOLE_LOGS_TABLE,
+		columns: [{ column: "person_id", by: "ids" }],
+	};
+	const console_logs = await hideLines(async () => {
+		const found: Found = [];
+		for (const run of statementRuns(ids, (r) => asking([lines], valuesOf(r)))) {
+			if (!allowance.take(1)) return { error: "not looked for: past what this invocation spends" };
+			found.push(...((await ask([lines], valuesOf(run), deps.engine)).get(lines.table) ?? []));
+		}
+		return hideIn(lines, found, values, deps, allowance);
+	});
+	return {
+		blocks_deleted: keys.length,
+		hidden: "rows" in hidden ? { ...hidden, rows } : hidden,
+		console_logs,
+	};
+}

@@ -1,0 +1,55 @@
+/*
+ * What the layout primitives (src/components/ui) need from Tailwind.
+ *
+ * Box writes its spacing classes from its props, so Tailwind cannot find them
+ * in the source: they are generated here instead, every spacing prop at every
+ * spacing token. components/ui/box.test.ts checks this list against Box's.
+ */
+@source inline("{gap,gap-x,gap-y,p,px,py,pt,pb,ps,pe,mt,mb}-{space-none,px,space-2xs,space-xs,space-s,space-m,space-l,space-xl,space-2xl,space-3xl,space-4xl,space-5xl,gutter,nav,hero,hero-top,hero-bottom}");
+
+/* Grid presets, each knowing where it stacks to one column. */
+@utility grid-cols-hero {
+	/* the pitch beside the pipeline */
+	grid-template-columns: minmax(0, 1fr) minmax(0, 0.92fr);
+	@variant max-split {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+@utility grid-cols-section {
+	/* a heading beside its note */
+	grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
+	@variant max-split {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+/* Effects: Box's `effect` prop. */
+/* Keeps the hero's type legible where it sits on the glass. */
+@utility hero-veil {
+	&::before {
+		content: "";
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		pointer-events: none;
+		background:
+			linear-gradient(
+				180deg,
+				var(--veil-side) 0 var(--spacing-nav),
+				transparent calc(var(--spacing-nav) + var(--spacing-space-4xl))
+			),
+			linear-gradient(90deg, var(--veil-side) 0%, var(--veil-mid) 48%, transparent 72%),
+			linear-gradient(0deg, var(--veil-foot) 0%, transparent 18%);
+	}
+	@variant max-split {
+		&::before {
+			background: linear-gradient(
+				0deg,
+				var(--veil-foot) 0%,
+				var(--veil-mid) 30%,
+				var(--veil-mid) 70%,
+				var(--veil-side) 100%
+			);
+		}
+	}
+}

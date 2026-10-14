@@ -1,0 +1,37 @@
+{
+  "name": "@plovent/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./scopes": "./src/scopes.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@plovent/batch-exports": "workspace:*",
+    "@plovent/destinations": "workspace:*",
+    "@plovent/error-tracking": "workspace:*",
+    "@plovent/evaluations": "workspace:*",
+    "@plovent/flags": "workspace:*",
+    "@plovent/library": "workspace:*",
+    "@plovent/logs": "workspace:*",
+    "@plovent/modeling": "workspace:*",
+    "@plovent/query": "workspace:*",
+    "@plovent/replay": "workspace:*",
+    "@plovent/schema": "workspace:*",
+    "@plovent/secrets": "workspace:*",
+    "@plovent/skills": "workspace:*",
+    "@plovent/sql": "workspace:*",
+    "@plovent/warehouse": "workspace:*",
+    "@valibot/to-json-schema": "catalog:",
+    "parse5": "catalog:",
+    "valibot": "catalog:"
+  },
+  "devDependencies": {
+    "yaml": "catalog:"
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  // The authorization server MCP clients send people to (API.md §9):
+  // optional, beside the deployment's own Worker. Without it, /v0/mcp takes API
+  // tokens alone.
+  "name": "plovent-test-auth",
+  "main": "src/index.ts",
+  // Node compat is default-on for dates >= 2026-08-04, which Better Auth needs.
+  "compatibility_date": "2026-08-15",
+  "observability": { "enabled": true },
+
+  "vars": {
+    // This Worker's own origin, and the MCP endpoint its tokens are for.
+    "AUTH_URL": "https://plovent-test-auth.example.workers.dev",
+    "MCP_RESOURCE": "https://plovent-test.example.workers.dev/v0/mcp",
+    // Dynamic Client Registration, which MCP 2026-07-28 deprecated in favour
+    // of Client ID Metadata Documents: on, for clients from before it.
+    "ALLOW_DYNAMIC_REGISTRATION": "true",
+    // Cloudflare Access as a way in: the secrets ACCESS_DISCOVERY_URL,
+    // ACCESS_CLIENT_ID and ACCESS_CLIENT_SECRET, from an Access for SaaS
+    // OIDC application whose redirect URL is
+    // <AUTH_URL>/api/auth/callback/cloudflare-access.
+    // `scripts/setup-access.ts --allow-email you@example.com` sets it all up.
+    // What everyone Access lets in may grant, and what each IdP group, as
+    // Access names it, adds; set each time Access vouches for them. Scopes, or
+    // presets (API.md §3.2): "viewer" is the viewer's reads, "analyst" every read.
+    // "ACCESS_SCOPES": "query:read",
+    // "ACCESS_GROUP_SCOPES": "{\"analysts\": \"analyst\", \"support\": \"query:read person:read\"}",
+    // In a deployment of several sites (API.md §3.2), which projects they act
+    // on, the same way: the default site alone, unless ACCESS_GROUP_PROJECTS
+    // gives groups some, and then only their groups' and ACCESS_PROJECTS
+    // ("*" for every site).
+    // "ACCESS_PROJECTS": "",
+    // "ACCESS_GROUP_PROJECTS": "{\"shop-team\": \"shop\", \"agency\": \"shop blog\"}",
+  },
+  // BETTER_AUTH_SECRET: `wrangler secret put BETTER_AUTH_SECRET`, 32 random bytes or more.
+
+  // People, sessions, passkeys, OAuth clients and grants.
+  // `wrangler d1 create plovent-test-auth`, then
+  // `wrangler d1 migrations apply plovent-test-auth --remote`.
+  "d1_databases": [
+    {
+      "binding": "AUTH_DB",
+      "database_name": "plovent-test-auth",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations",
+    },
+  ],
+  // The deployment's Worker: it says what an API token is, for signing in with one.
+  "services": [{ "binding": "API", "service": "plovent-test" }],
+}

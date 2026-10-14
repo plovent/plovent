@@ -1,0 +1,572 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  // Formatting is oxfmt's (.oxfmtrc.json); this is only about what the code
+  // does. `pnpm check` runs both, `pnpm check:types` adds the rules that need
+  // a type checker — floating promises above all, in a codebase whose every
+  // interesting call is async.
+  // Rules that find a bug, not rules that have an opinion: the correctness,
+  // suspicious and perf categories, every one an error, less the few of them
+  // that are opinions here (named, with why, under "rules"). `curly`,
+  // `no-null`, explicit return types and the like stay off: they would restyle
+  // thousands of lines and find nothing. `no-underscore-dangle` and
+  // `no-await-in-loop` stay off too: this code awaits in a loop on purpose — a
+  // Pipelines stream is rate-limited, so its chunks go one at a time — and the
+  // ported browser client names its privates with an underscore.
+  // Imports and cycles are dependency-cruiser's (.dependency-cruiser.mjs).
+  // The site's design system, enforced: @shadcn/lint for theme tokens, and the
+  // site's own plugin for arbitrary variants and physical direction. Both run on
+  // apps/site only (the override at the end); the theme is apps/site/components.json's.
+  "jsPlugins": ["@shadcn/lint", "./apps/site/lint/design.mjs"],
+  "settings": {
+    "shadcn": {
+      "componentImports": ["^@cloudflare/kumo/components/"],
+      "note": "Tokens live in apps/site/src/styles/theme.css; compound pieces are @utility classes in the CSS beside them."
+    }
+  },
+  "plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "promise", "vitest"],
+  "categories": {
+    "correctness": "error",
+    "perf": "error",
+    "suspicious": "error",
+    "pedantic": "off",
+    "style": "off",
+    "restriction": "off",
+    "nursery": "off"
+  },
+  "rules": {
+    // Node built-ins are imported as `node:fs`, never `fs`.
+    "unicorn/prefer-node-protocol": "error",
+    // What the pipeline hands a Durable Object, a stream or a sink must be
+    // waited on: an unawaited promise is a write that may never happen.
+    "typescript/no-floating-promises": "error",
+    "typescript/no-misused-promises": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/dot-notation": "error",
+    // Biome's noConfusingVoidType, which caught a `Promise<T | void>` here.
+    "typescript/no-invalid-void-type": "error",
+    // Loose equality coerces; `== null`, meaning null or undefined, stays allowed.
+    "eqeqeq": ["error", "always", { "null": "ignore" }],
+
+    // Suspicious and perf rules that are opinions here.
+    "no-await-in-loop": "off",
+    "no-underscore-dangle": "off",
+    "no-shadow": "off",
+    "unicorn/consistent-function-scoping": "off",
+    // Sorting or reversing an array just built is fine; toSorted() is a style.
+    "unicorn/no-array-sort": "off",
+    "unicorn/no-array-reverse": "off",
+    "oxc/no-map-spread": "off",
+    "promise/always-return": "off",
+    // A stylesheet or a polyfill is imported for its effect.
+    "import/no-unassigned-import": "off",
+    // The suspicious category's type-aware cleanups: an `as` that narrows
+    // (thousands, mostly typed JSON.parse results), assertions and conversions
+    // that change nothing, and returns that differ in kind. Tidying, each one,
+    // rather than a bug; a ratchet later if they are worth the churn.
+    "typescript/no-unsafe-type-assertion": "off",
+    "typescript/no-unnecessary-type-assertion": "off",
+    "typescript/no-unnecessary-type-conversion": "off",
+    "typescript/no-unnecessary-type-parameters": "off",
+    "typescript/consistent-return": "off",
+
+    // Tests. Vitest's expect takes a message as its second argument, and
+    // table-driven tests branch on their rows and take their titles from them.
+    "vitest/valid-expect": ["error", { "maxArgs": 2 }],
+    "vitest/expect-expect": "off",
+    "vitest/no-conditional-expect": "off",
+    "vitest/valid-title": "off",
+    "vitest/require-mock-type-parameters": "off",
+    "vitest/require-to-throw-message": "off",
+
+    // The type checker's bugs (pnpm check:types): a thenable awaited that
+    // isn't one, a number array sorted as strings, a switch that misses a
+    // member, "[object Object]" in a string, a method that loses its `this`,
+    // a return in a try block that skips its catch, and their like.
+    "typescript/await-thenable": "error",
+    "typescript/no-array-delete": "error",
+    "typescript/no-base-to-string": "error",
+    "typescript/no-deprecated": "error",
+    "typescript/no-duplicate-type-constituents": "error",
+    "typescript/no-for-in-array": "error",
+    "typescript/no-implied-eval": "error",
+    "typescript/no-meaningless-void-operator": "error",
+    // [...text] splits a string into code points, which is what this code counts.
+    "typescript/no-misused-spread": ["error", { "allow": [{ "from": "lib", "name": "string" }] }],
+    "typescript/no-mixed-enums": "error",
+    "typescript/no-redundant-type-constituents": "error",
+    "typescript/no-unnecessary-boolean-literal-compare": "error",
+    "typescript/no-unnecessary-template-expression": "error",
+    "typescript/no-unsafe-enum-comparison": "error",
+    "typescript/no-unsafe-unary-minus": "error",
+    "typescript/no-useless-default-assignment": "error",
+    "typescript/only-throw-error": "error",
+    "typescript/prefer-promise-reject-errors": "error",
+    "typescript/require-array-sort-compare": "error",
+    "typescript/restrict-plus-operands": "error",
+    "typescript/restrict-template-expressions": "error",
+    "typescript/return-await": "error",
+    // A default branch counts: the bug is a member that falls through silently.
+    "typescript/switch-exhaustiveness-check": [
+      "error",
+      { "considerDefaultExhaustiveForUnions": true }
+    ],
+    "typescript/unbound-method": "error",
+    "typescript/use-unknown-in-catch-callback-variable": "error"
+  },
+  "ignorePatterns": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/worker-configuration.d.ts",
+    "infra/**",
+    "conformance/corpus/**",
+    "conformance/adapters/**",
+    "conformance/.harness/**",
+    "packages/ai-costs/src/providers/llm-costs.json",
+    "packages/error-tracking/src/fixtures/**",
+    "apps/site/src/routeTree.gen.ts"
+  ],
+  "overrides": [
+    {
+      // Most of this package is ported from posthog-js and @posthog/browser,
+      // whose code asserts non-null, uses `any` where it knows better than the
+      // compiler, concatenates strings, aliases `this`, and whose tests reach
+      // private members by string key and poke at `__proto__` on purpose.
+      // Rewriting that would only make the port harder to compare with its
+      // source.
+      "files": ["packages/browser/**"],
+      "rules": {
+        "typescript/no-explicit-any": "off",
+        "typescript/no-non-null-assertion": "off",
+        "typescript/no-this-alias": "off",
+        "typescript/dot-notation": "off",
+        "typescript/no-invalid-void-type": "off",
+        "unicorn/no-useless-spread": "off",
+        // Its teardown hooks are async by design, as upstream's are.
+        "typescript/no-misused-promises": "off",
+        "unicorn/no-useless-fallback-in-spread": "off",
+        // Upstream's habits again: awaiting values that may or may not be
+        // promises, String() on objects, methods passed bare, prototypes
+        // patched for old browsers, onload handlers, assertions started now and
+        // awaited later, and a deprecated API or two.
+        "typescript/await-thenable": "off",
+        "typescript/no-base-to-string": "off",
+        "typescript/unbound-method": "off",
+        "typescript/use-unknown-in-catch-callback-variable": "off",
+        "typescript/no-duplicate-type-constituents": "off",
+        "typescript/no-useless-default-assignment": "off",
+        "typescript/only-throw-error": "off",
+        "typescript/no-deprecated": "off",
+        "no-extend-native": "off",
+        "unicorn/prefer-add-event-listener": "off",
+        "unicorn/prefer-set-has": "off",
+        "vitest/valid-expect": "off"
+      }
+    },
+    {
+      // posthog-js's network plugin and the replay tests ported with it, as
+      // upstream wrote them: rrweb's callback called from promise handlers;
+      // and in the tests, stand-in classes with only a constructor, one built
+      // only to see that it does not throw, and fakes spread from a class
+      // instance's own fields.
+      "files": [
+        "packages/browser/src/replay/network-plugin.ts",
+        "packages/browser/tests/replay/**"
+      ],
+      "rules": {
+        "promise/no-callback-in-promise": "off",
+        "typescript/no-extraneous-class": "off",
+        "no-new": "off",
+        "typescript/no-misused-spread": "off"
+      }
+    },
+    {
+      // PostHog's Hog VM, vendored (common/hogvm/typescript): its assertions and
+      // `any`s kept, and its formatting, so it reads against its source.
+      "files": ["packages/hog/src/vm/**"],
+      "rules": {
+        "typescript/no-explicit-any": "off",
+        "typescript/no-non-null-assertion": "off",
+        // And the same for the rules added since: upstream's == null checks,
+        // sorts, switches and string building, kept as written.
+        "eqeqeq": "off",
+        "typescript/dot-notation": "off",
+        "typescript/no-useless-default-assignment": "off",
+        "typescript/require-array-sort-compare": "off",
+        "typescript/restrict-template-expressions": "off",
+        "typescript/switch-exhaustiveness-check": "off"
+      }
+    },
+    {
+      // The site is Tailwind on its theme's tokens: no palette colours, no
+      // arbitrary values or variants, no inline styles but custom properties, no
+      // classes Tailwind can't generate, start/end rather than left/right.
+      // Kumo's components take layout from the demo, and nothing else.
+      // React's rules and accessibility's come with it, as errors like the rest:
+      // hooks called conditionally, keys missing, alt text missing, a click with
+      // no keyboard path. And the security set (modern-frontend-architecture):
+      // no dangerouslySetInnerHTML, no javascript: URLs, no console in the page.
+      "files": ["apps/site/src/**/*.{ts,tsx}"],
+      "plugins": ["react", "jsx-a11y"],
+      "rules": {
+        // The automatic JSX runtime needs no React in scope.
+        "react/react-in-jsx-scope": "off",
+        // TanStack Router's own idiom: a loader throws notFound() or redirect().
+        "typescript/only-throw-error": [
+          "error",
+          {
+            "allow": [
+              {
+                "from": "package",
+                "package": "@tanstack/router-core",
+                "name": ["NotFoundError", "Redirect"]
+              }
+            ]
+          }
+        ],
+        "react/no-danger": "error",
+        "react/jsx-no-script-url": "error",
+        "no-script-url": "error",
+        "no-console": "error",
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "react",
+                "importNames": ["useMemo", "useCallback", "memo"],
+                "message": "The React Compiler memoizes: write the plain value, function or component."
+              },
+              { "name": "react-hook-form", "message": "Forms are TanStack Form with zod." },
+              { "name": "formik", "message": "Forms are TanStack Form with zod." }
+            ]
+          }
+        ],
+        "shadcn/no-raw-colors": "error",
+        "shadcn/no-arbitrary-values": "error",
+        "shadcn/no-inline-styles": "error",
+        "shadcn/no-unknown-classes": "error",
+        "shadcn/require-static-classes": "error",
+        "shadcn/no-restyle": [
+          "error",
+          {
+            "allow": ["layout"],
+            "contracts": [
+              { "pattern": "^LayerCard(Primary|Secondary)$", "allow": ["layout", "spacing"] },
+              { "pattern": "^TableCell$", "allow": ["layout", "typography"] }
+            ]
+          }
+        ],
+        "design/no-arbitrary-variants": "error",
+        "design/logical-direction": "error"
+      }
+    },
+    {
+      // Kumo's tokens are the palette of the dashboard demo and of the shared
+      // dashboard pieces it is drawn with, Kumo as shipped. @shadcn/lint reads
+      // tokens from the app's own theme only, never a package's.
+      "files": [
+        "apps/site/src/features/dashboard-demo/**",
+        "apps/site/src/components/dashboard/**"
+      ],
+      "rules": {
+        "shadcn/no-raw-colors": ["error", { "allow": ["*-kumo-*"] }]
+      }
+    },
+    {
+      // App code composes. Features and routes build from the layout primitives
+      // (Box, Row, Stack, Grid, Text) and the shared components, never raw
+      // elements, so every layout is on the token scale; markup and its classes
+      // live in src/components, each component owning its own.
+      "files": ["apps/site/src/features/**", "apps/site/src/routes/**"],
+      "plugins": ["react"],
+      "rules": {
+        "react/forbid-elements": [
+          "error",
+          {
+            "forbid": [
+              {
+                "element": "div",
+                "message": "use Box, Row, Stack or Grid (src/components/ui/box.tsx)"
+              },
+              {
+                "element": "span",
+                "message": "use Box, Row, Stack or Grid (src/components/ui/box.tsx)"
+              },
+              {
+                "element": "p",
+                "message": "use Box, Row, Stack or Grid (src/components/ui/box.tsx)"
+              },
+              {
+                "element": "section",
+                "message": "use Box, Row, Stack or Grid (src/components/ui/box.tsx)"
+              },
+              {
+                "element": "header",
+                "message": "use Box, Row, Stack or Grid (src/components/ui/box.tsx)"
+              },
+              {
+                "element": "footer",
+                "message": "use Box, Row, Stack or Grid (src/components/ui/box.tsx)"
+              },
+              {
+                "element": "main",
+                "message": "use Box, Row, Stack or Grid (src/components/ui/box.tsx)"
+              },
+              {
+                "element": "nav",
+                "message": "use Box, Row, Stack or Grid (src/components/ui/box.tsx)"
+              },
+              {
+                "element": "aside",
+                "message": "use Box, Row, Stack or Grid (src/components/ui/box.tsx)"
+              },
+              {
+                "element": "article",
+                "message": "use Box, Row, Stack or Grid (src/components/ui/box.tsx)"
+              },
+              {
+                "element": "figure",
+                "message": "use Box, Row, Stack or Grid (src/components/ui/box.tsx)"
+              },
+              {
+                "element": "figcaption",
+                "message": "use Box, Row, Stack or Grid (src/components/ui/box.tsx)"
+              },
+              {
+                "element": "ul",
+                "message": "use Box, Row, Stack or Grid (src/components/ui/box.tsx)"
+              },
+              {
+                "element": "ol",
+                "message": "use Box, Row, Stack or Grid (src/components/ui/box.tsx)"
+              },
+              {
+                "element": "li",
+                "message": "use Box, Row, Stack or Grid (src/components/ui/box.tsx)"
+              },
+              { "element": "h1", "message": "use Text (src/components/ui/text.tsx)" },
+              { "element": "h2", "message": "use Text (src/components/ui/text.tsx)" },
+              { "element": "h3", "message": "use Text (src/components/ui/text.tsx)" },
+              { "element": "h4", "message": "use Text (src/components/ui/text.tsx)" },
+              { "element": "h5", "message": "use Text (src/components/ui/text.tsx)" },
+              { "element": "h6", "message": "use Text (src/components/ui/text.tsx)" },
+              { "element": "small", "message": "use Text (src/components/ui/text.tsx)" },
+              { "element": "strong", "message": "use Text (src/components/ui/text.tsx)" },
+              { "element": "b", "message": "use Text (src/components/ui/text.tsx)" },
+              { "element": "i", "message": "use Text (src/components/ui/text.tsx)" },
+              { "element": "em", "message": "use Text (src/components/ui/text.tsx)" },
+              {
+                "element": "a",
+                "message": "use a component from src/components, or add one there"
+              },
+              {
+                "element": "button",
+                "message": "use a component from src/components, or add one there"
+              },
+              {
+                "element": "input",
+                "message": "use a component from src/components, or add one there"
+              },
+              {
+                "element": "label",
+                "message": "use a component from src/components, or add one there"
+              },
+              {
+                "element": "form",
+                "message": "use a component from src/components, or add one there"
+              },
+              {
+                "element": "img",
+                "message": "use a component from src/components, or add one there"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      // The primitives write their classes from their token props, which
+      // Tailwind generates from styles/primitives.css: dynamic by design.
+      "files": ["apps/site/src/components/ui/**"],
+      "rules": {
+        "shadcn/require-static-classes": "off",
+        "shadcn/no-arbitrary-values": "off"
+      }
+    },
+    // Debt. What each package already broke when the rule set grew
+    // (2026-10-02), turned off there and nowhere else, so new code everywhere
+    // meets the full set. Most of these packages were mid-change in other
+    // sessions, so their code wasn't touched. Fix a package's findings and
+    // delete its block; never add to one.
+    {
+      "files": ["apps/auth/**"],
+      "rules": {
+        "typescript/no-base-to-string": "off",
+        "typescript/no-deprecated": "off",
+        "typescript/restrict-template-expressions": "off"
+      }
+    },
+    {
+      "files": ["apps/edge-self/**"],
+      "rules": {
+        "typescript/prefer-promise-reject-errors": "off"
+      }
+    },
+    {
+      "files": ["bench/**"],
+      "rules": {
+        "typescript/no-base-to-string": "off"
+      }
+    },
+    {
+      "files": ["conformance/**"],
+      "rules": {
+        "typescript/no-base-to-string": "off",
+        "typescript/restrict-template-expressions": "off"
+      }
+    },
+    {
+      "files": ["packages/ai-costs/**"],
+      "rules": {
+        "typescript/no-base-to-string": "off"
+      }
+    },
+    {
+      "files": ["packages/api/**"],
+      "rules": {
+        "oxc/no-accumulating-spread": "off",
+        "typescript/no-base-to-string": "off",
+        "typescript/require-array-sort-compare": "off",
+        "typescript/restrict-template-expressions": "off",
+        "typescript/unbound-method": "off",
+        "unicorn/no-array-fill-with-reference-type": "off",
+        "unicorn/prefer-array-flat-map": "off"
+      }
+    },
+    {
+      "files": ["packages/batch-exports/**"],
+      "rules": {
+        "no-unmodified-loop-condition": "off",
+        "typescript/await-thenable": "off",
+        "typescript/no-base-to-string": "off",
+        "unicorn/prefer-set-has": "off"
+      }
+    },
+    {
+      "files": ["packages/destinations/**"],
+      "rules": {
+        "oxc/no-accumulating-spread": "off",
+        "preserve-caught-error": "off",
+        "typescript/no-base-to-string": "off",
+        "typescript/no-redundant-type-constituents": "off",
+        "typescript/restrict-template-expressions": "off",
+        "typescript/unbound-method": "off"
+      }
+    },
+    {
+      "files": ["packages/edge/**"],
+      "rules": {
+        "typescript/no-implied-eval": "off"
+      }
+    },
+    {
+      "files": ["packages/error-tracking/**"],
+      "rules": {
+        "oxc/no-accumulating-spread": "off",
+        "typescript/await-thenable": "off",
+        "typescript/no-base-to-string": "off",
+        "typescript/no-useless-default-assignment": "off",
+        "typescript/restrict-template-expressions": "off",
+        "typescript/return-await": "off",
+        "typescript/unbound-method": "off"
+      }
+    },
+    {
+      "files": ["packages/flags/**"],
+      "rules": {
+        "typescript/await-thenable": "off",
+        "typescript/require-array-sort-compare": "off",
+        "typescript/restrict-template-expressions": "off",
+        "typescript/return-await": "off",
+        "typescript/switch-exhaustiveness-check": "off",
+        "unicorn/prefer-set-has": "off"
+      }
+    },
+    {
+      "files": ["packages/iceberg/**"],
+      "rules": {
+        "typescript/no-base-to-string": "off"
+      }
+    },
+    {
+      "files": ["packages/ingest/**"],
+      "rules": {
+        "typescript/no-base-to-string": "off"
+      }
+    },
+    {
+      "files": ["packages/mcp/**"],
+      "rules": {
+        "typescript/no-base-to-string": "off"
+      }
+    },
+    {
+      "files": ["packages/person/**"],
+      "rules": {
+        "typescript/prefer-promise-reject-errors": "off",
+        "typescript/require-array-sort-compare": "off",
+        "typescript/unbound-method": "off",
+        "unicorn/no-array-fill-with-reference-type": "off"
+      }
+    },
+    {
+      "files": ["packages/query/**"],
+      "rules": {
+        "no-unmodified-loop-condition": "off",
+        "preserve-caught-error": "off",
+        "typescript/no-base-to-string": "off",
+        "typescript/no-unnecessary-boolean-literal-compare": "off",
+        "typescript/no-unnecessary-template-expression": "off",
+        "typescript/only-throw-error": "off",
+        "typescript/require-array-sort-compare": "off",
+        "typescript/restrict-template-expressions": "off",
+        "typescript/unbound-method": "off",
+        "unicorn/prefer-set-has": "off"
+      }
+    },
+    {
+      "files": ["packages/replay/**"],
+      "rules": {
+        "unicorn/prefer-set-has": "off"
+      }
+    },
+    {
+      "files": ["packages/rollup/**"],
+      "rules": {
+        "typescript/no-base-to-string": "off",
+        "typescript/no-deprecated": "off",
+        "typescript/no-misused-spread": "off",
+        "typescript/no-unnecessary-template-expression": "off"
+      }
+    },
+    {
+      "files": ["packages/wire-posthog/**"],
+      "rules": {
+        "oxc/approx-constant": "off",
+        "typescript/no-base-to-string": "off",
+        "typescript/no-deprecated": "off",
+        "typescript/require-array-sort-compare": "off"
+      }
+    },
+    {
+      "files": ["scripts/**"],
+      "rules": {
+        "typescript/no-base-to-string": "off",
+        "typescript/no-unnecessary-template-expression": "off",
+        "typescript/restrict-template-expressions": "off",
+        "typescript/unbound-method": "off"
+      }
+    }
+  ]
+}

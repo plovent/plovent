@@ -1,0 +1,49 @@
+{
+  "fields": [
+    {
+      "name": "project_id",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "id",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "key",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "created_at",
+      "type": "timestamp",
+      "required": true
+    },
+    {
+      "name": "properties",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "is_identified",
+      "type": "bool",
+      "required": true
+    },
+    {
+      "name": "is_deleted",
+      "type": "bool",
+      "required": true
+    },
+    {
+      "name": "version",
+      "type": "int64",
+      "required": true
+    },
+    {
+      "name": "last_seen_at",
+      "type": "timestamp",
+      "required": false
+    }
+  ]
+}

@@ -1,0 +1,265 @@
+/**
+ * The integration in a real build: an Astro site on Cloudflare's adapter, a
+ * static page with a script and a server-rendered one, built by Astro's own
+ * CLI in a child process and uploading to a plovent deployment served from
+ * this process. The helpers are `@plovent/vite`'s (`src/tests/`).
+ */
+
+import { identityCookieName, serializeIdentityCookie } from "@plovent/browser/cookie";
+import { readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+	type BuiltChunk,
+	CLICKS_ENTRIES,
+	CLICKS_WORK,
+	clientChunks,
+	firstFrame,
+	lazyChunk,
+	processThrow,
+	runSnippet,
+	uploaded,
+} from "../../vite/src/tests/checks.ts";
+import { startDeployment, type TestDeployment } from "../../vite/src/tests/deployment.ts";
+import {
+	type BuildRun,
+	COMPATIBILITY_DATE,
+	commit,
+	ensureBrowserBuilt,
+	filesUnder,
+	removeProject,
+	runNode,
+	writeProject,
+} from "../../vite/src/tests/projects.ts";
+
+const PACKAGE = join(dirname(fileURLToPath(import.meta.url)), "..");
+const ASTRO = join(PACKAGE, "node_modules", "astro", "bin", "astro.mjs");
+const INTEGRATION = join(PACKAGE, "src", "index.ts");
+const PROJECT_TOKEN = "phc_fixture_astro_token";
+const BUILD_TIMEOUT = 180_000;
+
+function astroSite(): Record<string, string> {
+	return {
+		".gitignore": "node_modules\ndist\n.astro\n.wrangler\n",
+		"package.json": JSON.stringify({
+			name: "fixture-astro",
+			version: "0.1.0",
+			private: true,
+			type: "module",
+		}),
+		"wrangler.jsonc": JSON.stringify({
+			name: "fixture-astro",
+			compatibility_date: COMPATIBILITY_DATE,
+			compatibility_flags: ["nodejs_compat"],
+		}),
+		"astro.config.mjs": `import cloudflare from "@astrojs/cloudflare";
+import { defineConfig } from "astro/config";
+import plovent from ${JSON.stringify(INTEGRATION)};
+
+export default defineConfig({ adapter: cloudflare(), integrations: [plovent()] });
+`,
+		"src/pages/index.astro": `---
+const title = "Fixture";
+---
+<html lang="en">
+	<head><title>{title}</title></head>
+	<body>
+		<button id="boom">Boom</button>
+		<script>
+			const boom = document.getElementById("boom");
+			import("../explode").then(({ explode }) => boom?.addEventListener("click", () => explode("clicked")));
+		</script>
+	</body>
+</html>
+`,
+		"src/pages/small.astro": `<html lang="en">
+	<head><title>Small</title></head>
+	<body><script>console.log("plovent-small-inline-script");</script></body>
+</html>
+`,
+		"src/pages/live.astro": `---
+import { release } from "virtual:plovent/release";
+export const prerender = false;
+---
+<html lang="en"><head><title>Live</title></head><body><p id="release">{release?.version}</p></body></html>
+`,
+		"src/explode.ts": `export function explode(reason: string): never {
+	throw new Error(\`plovent-fixture-boom: \${reason}\`);
+}
+`,
+	};
+}
+
+describe("an Astro site on Cloudflare", () => {
+	let deployment: TestDeployment;
+	let dir: string;
+	let sha: string;
+	let run: BuildRun;
+	let chunks: BuiltChunk[];
+	let clientFiles: string[];
+
+	beforeAll(async () => {
+		ensureBrowserBuilt();
+		deployment = await startDeployment();
+		dir = await writeProject(astroSite(), join(PACKAGE, "node_modules"));
+		sha = commit(dir);
+		run = await runNode(ASTRO, ["build"], dir, {
+			PLOVENT_HOST: deployment.url,
+			PLOVENT_PROJECT_TOKEN: PROJECT_TOKEN,
+			PLOVENT_API_TOKEN: deployment.token,
+			ASTRO_TELEMETRY_DISABLED: "1",
+		});
+		clientFiles = await filesUnder(join(dir, "dist", "client"));
+		chunks = await clientChunks(join(dir, "dist", "client"), clientFiles);
+	}, BUILD_TIMEOUT);
+
+	afterAll(async () => {
+		await deployment?.close();
+		if (dir) await removeProject(dir);
+	});
+
+	it("builds, and its release is made from git", async () => {
+		expect(run.code, run.output).toBe(0);
+		expect(run.output).not.toContain(deployment.token);
+		expect(await deployment.issues.releases()).toMatchObject([
+			{
+				project: "fixture-site",
+				version: sha,
+				metadata: { git: { commit_id: sha, branch: "main" } },
+			},
+		]);
+	});
+
+	it("gives every client chunk with a map a chunk id, uploads it with its map, and leaves no map behind", async () => {
+		expect(chunks.length).toBeGreaterThan(0);
+		expect(clientFiles.filter((file) => file.endsWith(".map"))).toEqual([]);
+		// Vite's preload helper is the one chunk built without a map, so it has nothing to upload.
+		expect(chunks.filter((chunk) => !chunk.chunkId).map((chunk) => chunk.file)).toEqual([
+			expect.stringMatching(/^_astro\/preload-helper\.[\w-]+\.js$/u),
+		]);
+		for (const chunk of chunks.filter((one) => one.chunkId)) {
+			const { row, contents } = uploaded(deployment, chunk.chunkId as string);
+			expect(row, chunk.file).toMatchObject({ failure_reason: null });
+			expect(contents?.minifiedSource).toBe(chunk.code);
+		}
+	});
+
+	it("starts the browser library in every page from a page script, and pins the release", async () => {
+		const html = await readFile(join(dir, "dist", "client", "index.html"), "utf8");
+		const scripts = [...html.matchAll(/<script type="module" src="([^"]+)"/gu)].map(
+			(match) => match[1],
+		);
+		expect(scripts.length).toBeGreaterThan(0);
+		const client = chunks.map((chunk) => chunk.code).join("\n");
+		expect(client).toContain(PROJECT_TOKEN);
+		expect(client).toContain(`${deployment.url}/posthog`);
+		const releaseId = (await deployment.issues.releases())[0]?.id;
+		const pinned = chunks.filter((chunk) => chunk.firstLine.includes("_ploventReleaseId"));
+		expect(pinned.length).toBeGreaterThan(0);
+		for (const chunk of pinned) {
+			expect(runSnippet(chunk.firstLine, `https://astro.example.com/${chunk.file}`).releaseId).toBe(
+				releaseId,
+			);
+		}
+	});
+
+	it("installs autocapture, heatmaps and dead clicks, each one's work in a chunk loaded only once it is on", () => {
+		const client = chunks.map((chunk) => chunk.code).join("\n");
+		for (const kept of CLICKS_ENTRIES) expect(client).toContain(kept);
+		for (const marker of CLICKS_WORK) {
+			expect(lazyChunk(chunks, marker), marker).toEqual({
+				holding: [expect.any(String)],
+				importedStatically: [],
+				named: true,
+			});
+		}
+	});
+
+	it("leaves a script Astro inlines without a chunk id, and its map with nothing", async () => {
+		const html = await readFile(join(dir, "dist", "client", "small", "index.html"), "utf8");
+		const inline = /<script type="module">([\s\S]*?)<\/script>/u.exec(html)?.[1] ?? "";
+		expect(inline).toContain("plovent-small-inline-script");
+		expect(inline).not.toContain("_ploventChunkIds");
+		expect(inline).not.toContain("chunkId=");
+		expect(clientFiles.filter((file) => file.endsWith(".map"))).toEqual([]);
+	});
+
+	it("keeps the client out of the Worker, and gives it the release and plovent's middleware", async () => {
+		const serverFiles = (await filesUnder(join(dir, "dist", "server"))).filter((file) =>
+			/\.m?js$/u.test(file),
+		);
+		const server = (
+			await Promise.all(
+				serverFiles.map((file) => readFile(join(dir, "dist", "server", file), "utf8")),
+			)
+		).join("\n");
+		expect(server).not.toContain("_ploventChunkIds");
+		expect(server).toContain(sha);
+		// the middleware, and `virtual:plovent/server`: the public token and the deployment, nothing secret
+		expect(server).toContain("x-plovent-distinct-id");
+		expect(server).toContain("__PLOVENT_BOOTSTRAP__");
+		expect(server).toMatch(new RegExp(`"?projectToken"?:\\s*"${PROJECT_TOKEN}"`, "u"));
+		expect(server).not.toContain(deployment.token);
+		// and the page's side of it: the ids on its own requests, and the identity cookie
+		const client = chunks.map((chunk) => chunk.code).join("\n");
+		expect(client).toContain("x-plovent-session-id");
+		expect(client).toContain("plovent_");
+	});
+
+	it(
+		"renders a returning visitor's page with their flags, and names the Ray ID, from the built Worker",
+		async () => {
+			const { unstable_startWorker } = await import("wrangler");
+			const worker = await unstable_startWorker({
+				config: join(dir, "dist", "server", "wrangler.json"),
+				dev: { server: { port: 0 }, inspector: false, logLevel: "error" },
+			} as Parameters<typeof unstable_startWorker>[0]);
+			try {
+				await worker.ready;
+				const cookie = `${identityCookieName(PROJECT_TOKEN)}=${encodeURIComponent(
+					serializeIdentityCookie({ distinctId: "visitor-9", isIdentified: true }),
+				)}`;
+				const page = await worker.fetch("http://localhost/live", {
+					headers: { accept: "text/html", cookie, "cf-ray": "8d3f2c1b7a9e1234-LHR" },
+				});
+				const html = await page.text();
+				expect(page.status).toBe(200);
+				expect(html).toContain(
+					'<script>window.__PLOVENT_BOOTSTRAP__={"distinctId":"visitor-9","isIdentified":true,"response":{"flags":{"new-checkout"',
+				);
+				expect(html).toContain('<p id="release">');
+				expect(page.headers.get("server-timing")).toContain('cf-ray;desc="8d3f2c1b7a9e1234-LHR"');
+				// a first visit is rendered as it is
+				const first = await worker.fetch("http://localhost/live", {
+					headers: { accept: "text/html" },
+				});
+				expect(await first.text()).not.toContain("__PLOVENT_BOOTSTRAP__");
+			} finally {
+				await worker.dispose();
+			}
+		},
+		BUILD_TIMEOUT,
+	);
+
+	it("resolves an exception from the page's script to its source, in its release", async () => {
+		const chunk = chunks.find((one) => one.code.includes("plovent-fixture-boom")) as BuiltChunk;
+		const releases = await deployment.issues.releases();
+		const processed = await processThrow(
+			deployment,
+			chunk,
+			`https://astro.example.com/${chunk.file}`,
+			"plovent-fixture-boom",
+			releases[0]?.id,
+		);
+		expect(processed.kind).toBe("processed");
+		expect(processed.properties.$exception_release).toMatchObject({
+			id: releases[0]?.id,
+			version: sha,
+		});
+		const frame = firstFrame(processed.properties);
+		// The throw's line in src/explode.ts, its second, 0-based as cymbal keeps it.
+		expect(frame).toMatchObject({ resolved: true, line: 1 });
+		expect(String(frame.source)).toMatch(/\/src\/explode\.ts$/u);
+	});
+});

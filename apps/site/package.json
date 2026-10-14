@@ -1,0 +1,46 @@
+{
+  "name": "@plovent/site",
+  "version": "0.0.0",
+  "private": true,
+  "description": "plovent's website: the landing page, running the browser client live, with the dashboard demo.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite dev",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "deploy": "vite build && wrangler deploy"
+  },
+  "dependencies": {
+    "@base-ui/react": "catalog:",
+    "@cloudflare/kumo": "catalog:",
+    "@fontsource-variable/inter": "catalog:",
+    "@fontsource-variable/inter-tight": "catalog:",
+    "@fontsource-variable/jetbrains-mono": "catalog:",
+    "@fumadocs/base-ui": "catalog:",
+    "@liquidglassjs/core": "catalog:",
+    "@liquidglassjs/react": "catalog:",
+    "@orb3d/core": "catalog:",
+    "@phosphor-icons/react": "catalog:",
+    "@plovent/browser": "workspace:*",
+    "@tanstack/react-router": "catalog:",
+    "@tanstack/react-start": "catalog:",
+    "fumadocs-core": "catalog:",
+    "fumadocs-mdx": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "catalog:",
+    "@tailwindcss/vite": "catalog:",
+    "@types/mdx": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@vitejs/plugin-react": "catalog:",
+    "oxc-transform-react": "catalog:",
+    "tailwindcss": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "wrangler": "catalog:"
+  }
+}

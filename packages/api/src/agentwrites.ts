@@ -1,0 +1,1300 @@
+/**
+ * Agent writes for flags and experiments, and the activity record's routes
+ * (API.md §5.45; research/agent-writes-design-2026-10-08.md): narrow writes
+ * that change one thing of a flag or an experiment, each taking the version
+ * its writer read; the record of every change, whoever made it; putting a
+ * change back; and the agent policy (`agentpolicy.ts`) every write by an
+ * agent is held to, whichever route it comes by.
+ *
+ * Agents are principals like people: an assistant signed in through OAuth,
+ * or a token issued as an agent's. What differs is only the policy's limits.
+ */
+
+import {
+	type ActivityEntry,
+	type ActivityNote,
+	type ActivityQuery,
+	type ActivityScope,
+	changesOf,
+	type CohortFields,
+	type ExperimentFields,
+	type ExperimentRead,
+	experimentStatus,
+	flagExposure,
+	type FlagStore,
+	type Lifecycle,
+	LINK_KINDS,
+	ruleOf,
+	SERVER_LINKS,
+	sharesOf,
+	type StoredCohort,
+	type StoredExperiment,
+	type StoredFlag,
+} from "@plovent/flags";
+import * as v from "valibot";
+import {
+	admit,
+	type AgentWritesSettings,
+	agentWritesOf,
+	judgeCreate,
+	judgeIncrease,
+	mayTouch,
+	nextRung,
+	type Refused,
+} from "./agentpolicy.ts";
+import { type Caller, isLimited } from "./auth.ts";
+import { ApiError, conflict, invalid, json, notFound } from "./errors.ts";
+import { flagJson } from "./flagjson.ts";
+import { guardrailGate } from "./guardrails.ts";
+import { problemOf } from "./issues.ts";
+import {
+	ExperimentRolloutRequest,
+	FlagRolloutRequest,
+	FlagToggleRequest,
+	RevertRequest,
+} from "./schema.ts";
+
+/** How a write came: through MCP, by which tool, from which client. */
+export interface Via {
+	via: "mcp";
+	tool?: string;
+	client?: string;
+}
+
+/** What an agent write's handler is given. */
+export interface WritesAsked {
+	store: FlagStore;
+	request: Request;
+	url: URL;
+	/** The path's `{key}` or `{id}`. */
+	id: string;
+	caller: Caller;
+	via?: Via;
+	now: () => number;
+	/** `AGENT_WRITES=off`: no agent writes anywhere in the deployment. */
+	killed: boolean;
+	/** The copies of the flags evaluation reads, dropped after a change. */
+	forget(): Promise<void>;
+	/** Marks the project's charts; the annotation's id, or null where the library is not bound. */
+	annotate?(content: string, at: number): Promise<string | null>;
+	/** Whether the deployment checks guardrails: the `EXPERIMENT_POINTS` Workflow bound (§5.45). */
+	guardrailsRun?: boolean;
+	/**
+	 * The change request this write makes, approved (`approvals.ts`): its
+	 * entry links the request, and the caller is the person who approved it.
+	 */
+	approval?: { request: number };
+	/** Whom a flag reaches now, and would once a write is made: a dry run's estimate (`blastradius.ts`). */
+	reach?(before: FlagShape, after: FlagShape): Promise<unknown>;
+}
+
+/** What a flag's reach is read from. */
+type FlagShape = Pick<StoredFlag, "active" | "filters">;
+
+/** A dry run's reach, where the deployment counts it. */
+async function reachOf(w: WritesAsked, before: FlagShape, after: FlagShape) {
+	return w.reach ? { reach: await w.reach(before, after) } : {};
+}
+
+/** How soon a flag's change reaches what it serves: the definitions' cache, then SDKs' own. */
+const LANDS =
+	"Flag evaluation sees it within 30 seconds; SDKs that keep flag values see it when they next ask.";
+
+/** Whether the agent policy applies: a limited credential, whoever is behind it (§3.2). */
+export { isLimited };
+
+/** Why, in the writer's words, percent-encoded UTF-8: what PostHog's `x-posthog-intent` is to it. */
+export const INTENT_HEADER = "x-plovent-intent";
+/** What a write links, as JSON, percent-encoded: `{"issue", "release", "recording", "change"}`. */
+export const LINKS_HEADER = "x-plovent-links";
+
+/** A header's value, percent-decoded where it is; as sent where it does not decode. */
+function decoded(value: string | null): string | null {
+	if (value === null) return null;
+	try {
+		return decodeURIComponent(value);
+	} catch {
+		return value;
+	}
+}
+
+/** What a write says of itself, from its headers and, where it sends them, its body. */
+export function noteOf(w: WritesAsked, extra: Partial<ActivityNote> = {}): ActivityNote {
+	const intent = decoded(w.request.headers.get(INTENT_HEADER))?.trim();
+	const ray = w.request.headers.get("cf-ray");
+	return {
+		principal: { id: w.caller.id, label: w.caller.label },
+		template: w.caller.template ?? "custom",
+		limited: isLimited(w.caller),
+		via: w.via ? "mcp" : "api",
+		...(w.via?.tool ? { tool: w.via.tool } : {}),
+		...(w.via?.client ? { client: w.via.client } : {}),
+		...(intent ? { reason: intent } : {}),
+		links: linksOf(decoded(w.request.headers.get(LINKS_HEADER))),
+		...(ray ? { request: ray } : {}),
+		...extra,
+		...(w.approval
+			? {
+					links: {
+						...linksOf(decoded(w.request.headers.get(LINKS_HEADER))),
+						request: String(w.approval.request),
+					},
+				}
+			: {}),
+	};
+}
+
+/** The links header read; what is not an object of strings, none. */
+function linksOf(header: string | null): NonNullable<ActivityNote["links"]> {
+	if (!header) return {};
+	try {
+		const parsed = JSON.parse(header) as unknown;
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+		const links: Record<string, string> = {};
+		for (const kind of LINK_KINDS) {
+			const value = (parsed as Record<string, unknown>)[kind];
+			// The server's own links are never taken from what a caller sends.
+			if (!SERVER_LINKS.has(kind) && typeof value === "string") links[kind] = value;
+		}
+		return links;
+	} catch {
+		return {};
+	}
+}
+
+/** A note with what the body says of the write over what its headers say. */
+function withBody(
+	note: ActivityNote,
+	body: { reason?: string | undefined; links?: Record<string, string | undefined> | undefined },
+): ActivityNote {
+	const links = { ...note.links };
+	for (const [kind, value] of Object.entries(body.links ?? {})) {
+		if (typeof value === "string") (links as Record<string, string>)[kind] = value;
+	}
+	return { ...note, ...(body.reason ? { reason: body.reason } : {}), links };
+}
+
+/**
+ * The agent policy's refusal, as the API answers it: what `approvals.ts`
+ * turns into a change request a person approves instead, where the project
+ * has approvals on and the refusal is one a person may lift.
+ */
+export class PolicyRefusal extends ApiError {
+	readonly refused: Refused;
+	/** When it was refused: what its retry header counts from. */
+	private readonly at: number;
+
+	constructor(refused: Refused, now: number) {
+		const retry: Record<string, string> =
+			refused.retryAt === undefined
+				? {}
+				: { "retry-after": String(Math.max(1, Math.ceil((refused.retryAt - now) / 1000))) };
+		super(
+			refused.status,
+			{
+				type: refused.status === 429 ? "throttled_error" : "permission_denied",
+				code: refused.code,
+				detail: refused.detail,
+				...(refused.extra ? { extra: refused.extra } : {}),
+			},
+			retry,
+		);
+		this.refused = refused;
+		this.at = now;
+	}
+
+	/**
+	 * The refusal naming the credential's template: what the policy held is
+	 * the credential's, never a guess at who is behind it (§3.2).
+	 */
+	named(caller: Caller): PolicyRefusal {
+		const template = caller.template ?? "custom";
+		return new PolicyRefusal(
+			{
+				...this.refused,
+				detail: `${this.refused.detail} (This credential is on the \`${template}\` template, which the project's limits hold: one with full access can make this change.)`,
+				extra: { ...this.refused.extra, template, limited: true },
+			},
+			this.at,
+		);
+	}
+}
+
+/** The policy's refusal as the API answers it: 403, or 429 with when to try again. */
+export function refusal(refused: Refused, now: number): ApiError {
+	return new PolicyRefusal(refused, now);
+}
+
+export const enforce = (refused: Refused | null, now: number) => {
+	if (refused) throw refusal(refused, now);
+};
+
+/** The project's limits, and whether agents are let in at all. */
+export async function admitted(w: WritesAsked): Promise<AgentWritesSettings> {
+	const settings = agentWritesOf((await w.store.projectSettings()).agent_writes);
+	enforce(admit(settings, w.killed), w.now());
+	return settings;
+}
+
+async function readBody<T extends v.GenericSchema>(
+	request: Request,
+	schema: T,
+	what: string,
+): Promise<v.InferOutput<T>> {
+	const text = await request.text();
+	if (text.length > 64 * 1024) {
+		throw new ApiError(413, {
+			type: "invalid_request",
+			code: "too_large",
+			detail: "the body is over 65536 bytes",
+		});
+	}
+	let body: unknown = {};
+	if (text.trim() !== "") {
+		try {
+			body = JSON.parse(text);
+		} catch {
+			throw invalid("invalid_json", "the body is not JSON");
+		}
+	}
+	const parsed = v.safeParse(schema, body);
+	if (!parsed.success) throw problemOf(parsed.issues, what);
+	return parsed.output;
+}
+
+/** A version the writer read that is not the one kept: a conflict, with the one kept. */
+function stale(thing: string, current: number, expected: number): ApiError {
+	const error = conflict(
+		`${thing} is at version ${current}, not ${expected}: it changed since it was read. Read it again, and decide again.`,
+	);
+	error.body.extra = { current_version: current };
+	return error;
+}
+
+/** A store's refusal as the API answers it. */
+function storeRefused(refused: {
+	status: number;
+	detail?: string;
+	extra?: unknown;
+	problems?: unknown;
+}) {
+	if (refused.status === 409) {
+		const error = conflict(refused.detail ?? "the write conflicts with what is there");
+		if (refused.extra) error.body.extra = refused.extra as Record<string, unknown>;
+		return error;
+	}
+	const problems = (refused.problems ?? []) as { code: string; detail: string; attr?: string }[];
+	const first = problems[0];
+	return invalid(
+		first?.code ?? "invalid_value",
+		first?.detail ?? "the write was refused",
+		first?.attr,
+	);
+}
+
+// ---------------------------------------------------------------------------
+// Flags: one rule's rollout, on, off.
+
+/** A flag as the record keeps it, without its access: what a dry run compares. */
+const snapshot = (flag: StoredFlag) => structuredClone(flag) as unknown as Record<string, unknown>;
+
+/** The largest share any of a flag's rules reaches: how widely it is seen. */
+const widest = (flag: Pick<StoredFlag, "active" | "filters"> & { deleted?: boolean }) =>
+	Math.max(0, ...sharesOf(flag).values());
+
+/** The rule a rollout names: the one sent, else the flag's one rule with a rollout. */
+function rolloutRule(flag: StoredFlag, ruleId: string | undefined) {
+	const rolling = flag.filters.rules.filter(
+		(rule) => rule.rule_type === "percentage_rollout" || rule.rule_type === "experiment",
+	);
+	if (ruleId !== undefined) {
+		const found = flag.filters.rules.find((rule) => rule.id === ruleId);
+		if (!found) throw invalid("invalid_value", `the flag has no rule ${ruleId}`, "rule_id");
+		if (found.rule_type === "targeted_release") {
+			throw invalid(
+				"invalid_value",
+				"a `targeted_release` rule reaches everyone it targets: it has no rollout to set",
+				"rule_id",
+			);
+		}
+		return found as Extract<typeof found, { rollout_percentage: number }>;
+	}
+	if (rolling.length === 1)
+		return rolling[0] as Extract<(typeof rolling)[number], { rollout_percentage: number }>;
+	if (rolling.length === 0) {
+		throw invalid(
+			"invalid_value",
+			`the flag ${flag.key} has no rule with a rollout: only \`percentage_rollout\` and \`experiment\` rules have one`,
+			"rule_id",
+		);
+	}
+	throw invalid(
+		"missing_field",
+		`the flag ${flag.key} has ${rolling.length} rules with a rollout: name one as \`rule_id\` (${rolling.map((rule) => rule.id).join(", ")})`,
+		"rule_id",
+	);
+}
+
+async function liveFlag(w: WritesAsked): Promise<StoredFlag> {
+	const flag = await w.store.get(w.id);
+	if (!flag) throw notFound(`there is no flag with the key ${w.id}`);
+	return flag;
+}
+
+/** The latest entry the record holds of a thing: what a write just made. */
+async function latestEntry(store: FlagStore, scope: ActivityScope, itemId: string) {
+	const { entries } = await store.activity({
+		op: "list",
+		query: { scope, item_id: itemId, limit: 1 },
+	});
+	return entries[0] ?? null;
+}
+
+/** A note on the project's charts for an agent's widening, linked both ways with its entry. */
+async function annotated(
+	w: WritesAsked,
+	entry: ActivityEntry | null,
+	words: string,
+): Promise<string | null> {
+	if (!entry || !entry.limited || entry.exposure !== "increase" || !w.annotate) return null;
+	const reason = entry.reason ? ` Why, as the agent said: ${entry.reason.slice(0, 200)}` : "";
+	const id = await w.annotate(
+		`${entry.principal.label} ${words} (activity ${entry.id}).${reason}`.slice(0, 400),
+		entry.at,
+	);
+	if (id) await w.store.activity({ op: "link", id: entry.id, links: { annotation: id } });
+	return id;
+}
+
+/**
+ * Re-enabling restores at most what the flag reached when it was last turned
+ * off: the record's last entry that turned it off, its share before. None
+ * found, it is a first turn on, from nothing.
+ */
+async function lastLiveShare(store: FlagStore, flag: StoredFlag): Promise<number> {
+	const { entries } = await store.activity({
+		op: "list",
+		query: { scope: "FeatureFlag", item_id: String(flag.id), limit: 100 },
+	});
+	for (const entry of entries) {
+		if (entry.exposure !== "decrease") continue;
+		const whole = await store.activity({ op: "get", id: entry.id });
+		const before = whole?.before as Pick<StoredFlag, "active" | "filters"> | null | undefined;
+		if (before?.active) return widest(before);
+	}
+	return 0;
+}
+
+interface FlagChange {
+	flag: StoredFlag;
+	planned: StoredFlag;
+	fields: { filters?: StoredFlag["filters"]; active?: boolean };
+	activity: "rolled_out" | "enabled" | "disabled";
+	words: string;
+	body: v.InferOutput<typeof FlagToggleRequest>;
+}
+
+/** A flag's narrow write: checked, judged where an agent makes it, then made, or only shown. */
+async function changeFlag(w: WritesAsked, change: FlagChange): Promise<Response> {
+	const { flag, planned, body } = change;
+	if (body.expected_version !== undefined && flag.version !== body.expected_version) {
+		throw stale(`The flag ${flag.key}`, flag.version, body.expected_version);
+	}
+	const exposure = flagExposure(flag, planned);
+	const changes = changesOf(snapshot(flag), snapshot(planned));
+	if (isLimited(w.caller)) {
+		const settings = await admitted(w);
+		const access = await w.store.activity({
+			op: "access",
+			scope: "FeatureFlag",
+			item_id: String(flag.id),
+		});
+		enforce(mayTouch(access, "rollout", `The flag ${flag.key}`), w.now());
+		await judgeFlagIncrease(w, settings, change);
+	}
+	if (body.dry_run) {
+		return json({
+			changed: changes.length > 0,
+			dry_run: true,
+			flag: flagJson(planned),
+			exposure,
+			changes,
+			activity_id: null,
+			...(await reachOf(w, flag, planned)),
+		});
+	}
+	if (changes.length === 0) {
+		return json({
+			changed: false,
+			flag: flagJson(flag),
+			exposure: "none",
+			changes,
+			activity_id: null,
+		});
+	}
+	const written = await w.store.update(flag.key, change.fields, w.now(), {
+		note: withBody(noteOf(w, { activity: change.activity }), body),
+		ifVersion: flag.version,
+	});
+	if (!written) throw notFound(`there is no flag with the key ${flag.key}`);
+	if ("refused" in written) throw storeRefused(written.refused);
+	await w.forget();
+	const entry = await latestEntry(w.store, "FeatureFlag", String(flag.id));
+	const annotation = await annotated(w, entry, change.words);
+	return json({
+		changed: true,
+		flag: flagJson(written.flag),
+		exposure,
+		changes,
+		activity_id: entry?.id ?? null,
+		...(annotation ? { annotation_id: annotation } : {}),
+	});
+}
+
+/** An agent's widening of a flag, judged; narrowing it is never held up. */
+async function judgeFlagIncrease(
+	w: WritesAsked,
+	settings: AgentWritesSettings,
+	change: FlagChange,
+) {
+	const { flag, planned } = change;
+	const stats = await w.store.activity({
+		op: "stats",
+		scope: "FeatureFlag",
+		item_id: String(flag.id),
+		now: w.now(),
+	});
+	const thing = `the flag ${flag.key}`;
+	if (change.activity === "rolled_out") {
+		const id = ruleIdOf(flag, planned);
+		if (id === undefined) return;
+		const before = rolloutRule(flag, id);
+		const after = rolloutRule(planned, id);
+		if (after.rollout_percentage <= before.rollout_percentage) return;
+		// Its guardrails first: no rung after a rollback, nor while the last one is unchecked.
+		if (flag.active)
+			enforce(await guardrailGate(w, "FeatureFlag", String(flag.id), thing), w.now());
+		// Off, its rollout climbs the ladder all the same, so turning it on can only restore.
+		enforce(
+			judgeIncrease(settings, stats, w.now(), {
+				from: before.rollout_percentage,
+				to: after.rollout_percentage,
+				ladder: true,
+				live: flag.active,
+				thing,
+			}),
+			w.now(),
+		);
+		return;
+	}
+	if (change.activity === "enabled" && !flag.active) {
+		const to = widest(planned);
+		const restoring = await lastLiveShare(w.store, flag);
+		enforce(await guardrailGate(w, "FeatureFlag", String(flag.id), thing), w.now());
+		// Back on to what it reached before it was turned off; else a first turn on, from nothing.
+		enforce(
+			judgeIncrease(settings, stats, w.now(), {
+				from: 0,
+				to,
+				ladder: to > restoring,
+				live: true,
+				thing,
+			}),
+			w.now(),
+		);
+	}
+}
+
+/** The one rule whose rollout differs between a flag and its plan. */
+function ruleIdOf(flag: StoredFlag, planned: StoredFlag): string | undefined {
+	return planned.filters.rules.find((rule, i) => {
+		const was = flag.filters.rules[i];
+		return (
+			was &&
+			"rollout_percentage" in rule &&
+			"rollout_percentage" in was &&
+			rule.rollout_percentage !== was.rollout_percentage
+		);
+	})?.id;
+}
+
+/** `POST /v0/flags/{key}/rollout`: one rule's rollout, and nothing else of the flag. */
+export async function setFlagRollout(w: WritesAsked): Promise<Response> {
+	const body = await readBody(w.request, FlagRolloutRequest, "a rollout");
+	const flag = await liveFlag(w);
+	const rule = rolloutRule(flag, body.rule_id);
+	const filters = {
+		...flag.filters,
+		rules: flag.filters.rules.map((one) =>
+			one.id === rule.id ? { ...one, rollout_percentage: body.rollout_percentage } : one,
+		),
+	} as StoredFlag["filters"];
+	return changeFlag(w, {
+		flag,
+		planned: { ...flag, filters },
+		fields: { filters },
+		activity: "rolled_out",
+		words: `rolled the flag ${flag.key} out to ${body.rollout_percentage}%`,
+		body,
+	});
+}
+
+/** `POST /v0/flags/{key}/enable` and `…/disable`: the flag on or off, nothing else of it. */
+export async function toggleFlag(w: WritesAsked, active: boolean): Promise<Response> {
+	const body = await readBody(w.request, FlagToggleRequest, active ? "an enable" : "a disable");
+	const flag = await liveFlag(w);
+	return changeFlag(w, {
+		flag,
+		planned: { ...flag, active },
+		fields: { active },
+		activity: active ? "enabled" : "disabled",
+		words: `turned the flag ${flag.key} on, ${widest({ ...flag, active: true })}% at most`,
+		body,
+	});
+}
+
+// ---------------------------------------------------------------------------
+// The agent policy on the flag routes that write whole configs.
+
+/** `POST /v0/flags` by an agent: within the makes a day, and starting at the ladder's first rung. */
+export async function guardFlagCreate(
+	w: WritesAsked,
+	fields: { filters?: unknown; active?: boolean; agent_access?: unknown },
+): Promise<void> {
+	if (!isLimited(w.caller)) return;
+	const settings = await admitted(w);
+	if (fields.agent_access !== undefined) {
+		throw refusal(
+			{
+				code: "agent_no_limits",
+				status: 403,
+				detail: "`agent_access` is set with full access: a limited credential may not set it.",
+			},
+			w.now(),
+		);
+	}
+	const stats = await w.store.activity({
+		op: "stats",
+		scope: "FeatureFlag",
+		item_id: "",
+		now: w.now(),
+	});
+	enforce(judgeCreate(settings, stats, w.now()), w.now());
+	const to = widest({
+		active: fields.active ?? true,
+		filters: (fields.filters ?? { rules: [] }) as StoredFlag["filters"],
+	});
+	if (to > 0) {
+		enforce(
+			judgeIncrease(settings, stats, w.now(), {
+				from: 0,
+				to,
+				ladder: true,
+				live: false,
+				thing: "a new flag",
+			}),
+			w.now(),
+		);
+	}
+}
+
+/** `PATCH` and `DELETE /v0/flags/{key}` by an agent: neither is its to send. */
+export function guardFlagWhole(w: WritesAsked, deleting: boolean): void {
+	if (!isLimited(w.caller)) return;
+	throw refusal(
+		deleting
+			? {
+					code: "agent_no_delete",
+					status: 403,
+					detail:
+						"A limited credential never deletes flags: one with full access can, or this one can turn the flag off.",
+				}
+			: {
+					code: "agent_narrow_only",
+					status: 403,
+					detail:
+						"A limited credential changes a flag through its narrow writes, never a whole config: `POST /v0/flags/{key}/rollout`, `/enable` and `/disable`.",
+				},
+		w.now(),
+	);
+}
+
+// ---------------------------------------------------------------------------
+// Experiments: the policy on their lifecycle, and their rollout.
+
+/** What the experiments' routes ask of the policy before they write. */
+export interface ExperimentGuard {
+	/** A new experiment, or a copy: within the makes a day, its rollout the ladder's first rung unless sent. */
+	create(fields: ExperimentFields): Promise<ExperimentFields>;
+	/** A change by `PATCH`: an agent's own, never deleting it, never launching or ending it that way. */
+	update(id: number, fields: ExperimentFields): Promise<void>;
+	/** A lifecycle action, judged for what it does to who sees the experiment. */
+	lifecycle(id: number, change: Lifecycle): Promise<void>;
+	/** The note the write is recorded with. */
+	note(): ActivityNote;
+}
+
+export function experimentGuard(w: WritesAsked): ExperimentGuard {
+	const agent = isLimited(w.caller);
+	const read = async (id: number) => {
+		const found = await w.store.experiments({ op: "get", id });
+		if (!found) throw notFound(`there is no experiment with the id ${id}`);
+		return found;
+	};
+	const owned = async (id: number, thing: string) => {
+		const access = await w.store.activity({
+			op: "access",
+			scope: "Experiment",
+			item_id: String(id),
+		});
+		enforce(mayTouch(access, "any", thing), w.now());
+	};
+	return {
+		note: () => noteOf(w),
+		async create(fields) {
+			if (!agent) return fields;
+			const settings = await admitted(w);
+			const stats = await w.store.activity({
+				op: "stats",
+				scope: "Experiment",
+				item_id: "",
+				now: w.now(),
+			});
+			enforce(judgeCreate(settings, stats, w.now()), w.now());
+			const first = nextRung(settings.ladder, 0);
+			const rollout = fields.rollout_percentage ?? first;
+			if (fields.start_date !== undefined && fields.start_date !== null) {
+				enforce(
+					judgeIncrease(settings, stats, w.now(), {
+						from: 0,
+						to: rollout,
+						ladder: true,
+						live: false,
+						thing: "a new experiment",
+					}),
+					w.now(),
+				);
+			}
+			return fields.external ? fields : { ...fields, rollout_percentage: rollout };
+		},
+		async update(id, fields) {
+			if (!agent) return;
+			await admitted(w);
+			await owned(id, `The experiment ${id}`);
+			if (fields.deleted === true || fields.archived === true) {
+				throw refusal(
+					{
+						code: "agent_no_delete",
+						status: 403,
+						detail:
+							"A limited credential never deletes or archives an experiment by an edit: one with full access can, or this one can end or pause it.",
+					},
+					w.now(),
+				);
+			}
+			if (fields.start_date !== undefined || fields.end_date !== undefined) {
+				throw refusal(
+					{
+						code: "agent_narrow_only",
+						status: 403,
+						detail:
+							"A limited credential launches and ends an experiment through `…/launch` and `…/end`, which the policy judges, not by setting its dates.",
+					},
+					w.now(),
+				);
+			}
+		},
+		async lifecycle(id, change) {
+			if (!agent) return;
+			const settings = await admitted(w);
+			const found = await read(id);
+			const thing = `the experiment ${found.experiment.name}`;
+			await owned(id, `The experiment ${found.experiment.name}`);
+			if (change.action === "reset") {
+				throw refusal(
+					{
+						code: "agent_no_reset",
+						status: 403,
+						detail: "A reset drops an experiment's points: only full access resets one.",
+					},
+					w.now(),
+				);
+			}
+			if (change.action === "ship_variant" && settings.ceiling < 100) {
+				throw refusal(
+					{
+						code: "agent_no_ship",
+						status: 403,
+						detail: `Shipping a variant serves it to everyone, past this project's ceiling for limited credentials, ${settings.ceiling}%: one with full access ships it, or raises \`agent_writes.ceiling\` to 100.`,
+						extra: { ceiling: settings.ceiling },
+					},
+					w.now(),
+				);
+			}
+			if (change.action !== "launch" && change.action !== "resume") return;
+			const rule = ruleOf(found.experiment, found.flag ?? undefined);
+			const to = rule?.rollout_percentage ?? 0;
+			const stats = await statsOfExperiment(w, found);
+			enforce(await guardrailGate(w, "Experiment", String(id), thing), w.now());
+			enforce(
+				judgeIncrease(settings, stats, w.now(), {
+					from: 0,
+					to,
+					// A launch is a first widening, from nothing; a resume restores what was paused.
+					ladder: change.action === "launch",
+					live: true,
+					thing,
+				}),
+				w.now(),
+			);
+		},
+	};
+}
+
+/** What the policy reads for an experiment: its own increases, and its flag's. */
+export async function statsOfExperiment(w: WritesAsked, found: ExperimentRead) {
+	const own = await w.store.activity({
+		op: "stats",
+		scope: "Experiment",
+		item_id: String(found.experiment.id),
+		now: w.now(),
+	});
+	if (!found.flag) return own;
+	const flag = await w.store.activity({
+		op: "stats",
+		scope: "FeatureFlag",
+		item_id: String(found.flag.id),
+		now: w.now(),
+	});
+	const last = [own.last_increase_at, flag.last_increase_at].filter(
+		(at): at is number => at !== null,
+	);
+	return { ...own, last_increase_at: last.length ? Math.max(...last) : null };
+}
+
+/** `POST /v0/experiments/{id}/rollout`: the share its rule enrolls, its split unchanged. */
+export async function setExperimentRollout(w: WritesAsked): Promise<Response> {
+	const body = await readBody(w.request, ExperimentRolloutRequest, "a rollout");
+	const id = Number(w.id);
+	const found =
+		Number.isSafeInteger(id) && id > 0 ? await w.store.experiments({ op: "get", id }) : null;
+	if (!found) throw notFound(`there is no experiment with the id ${w.id}`);
+	const { experiment, flag } = found;
+	if (body.expected_version !== undefined && experiment.version !== body.expected_version) {
+		throw stale(`The experiment ${experiment.name}`, experiment.version, body.expected_version);
+	}
+	const rule = ruleOf(experiment, flag ?? undefined);
+	if (!flag || !rule) {
+		throw conflict(
+			`the experiment ${experiment.name} keeps no rule of a flag here: its rollout is another service's, or its rule is gone`,
+		);
+	}
+	const filters = {
+		...flag.filters,
+		rules: flag.filters.rules.map((one) =>
+			one.id === rule.id ? { ...one, rollout_percentage: body.rollout_percentage } : one,
+		),
+	} as StoredFlag["filters"];
+	const planned = { ...flag, filters };
+	const exposure = flagExposure(flag, planned);
+	const changes = changesOf(snapshot(flag), snapshot(planned));
+	if (isLimited(w.caller)) {
+		const settings = await admitted(w);
+		const access = await w.store.activity({
+			op: "access",
+			scope: "Experiment",
+			item_id: String(experiment.id),
+		});
+		enforce(mayTouch(access, "any", `The experiment ${experiment.name}`), w.now());
+		if (body.rollout_percentage > rule.rollout_percentage) {
+			const status = experimentStatus(experiment, rule);
+			if (status === "running") {
+				enforce(
+					await guardrailGate(
+						w,
+						"Experiment",
+						String(experiment.id),
+						`the experiment ${experiment.name}`,
+					),
+					w.now(),
+				);
+			}
+			enforce(
+				judgeIncrease(settings, await statsOfExperiment(w, found), w.now(), {
+					from: rule.rollout_percentage,
+					to: body.rollout_percentage,
+					ladder: true,
+					live: status === "running",
+					thing: `the experiment ${experiment.name}`,
+				}),
+				w.now(),
+			);
+		}
+	}
+	if (body.dry_run) {
+		return json({
+			changed: changes.length > 0,
+			dry_run: true,
+			flag: flagJson(planned),
+			exposure,
+			changes,
+			activity_id: null,
+			...(await reachOf(w, flag, planned)),
+		});
+	}
+	if (changes.length === 0) {
+		return json({
+			changed: false,
+			flag: flagJson(flag),
+			exposure: "none",
+			changes,
+			activity_id: null,
+		});
+	}
+	const written = await w.store.update(flag.key, { filters }, w.now(), {
+		note: withBody(noteOf(w, { activity: "rolled_out", experimentId: experiment.id }), body),
+		ifVersion: flag.version,
+	});
+	if (!written) throw notFound(`there is no flag with the key ${flag.key}`);
+	if ("refused" in written) throw storeRefused(written.refused);
+	await w.forget();
+	const entry = await latestEntry(w.store, "FeatureFlag", String(flag.id));
+	const annotation = await annotated(
+		w,
+		entry,
+		`rolled the experiment ${experiment.name} out to ${body.rollout_percentage}%`,
+	);
+	return json({
+		changed: true,
+		flag: flagJson(written.flag),
+		exposure,
+		changes,
+		activity_id: entry?.id ?? null,
+		...(annotation ? { annotation_id: annotation } : {}),
+	});
+}
+
+/** After an agent's launch, resume or ship: the charts marked, and the entry linked. */
+export async function annotateExperiment(
+	w: WritesAsked,
+	experiment: StoredExperiment,
+	change: Lifecycle,
+): Promise<void> {
+	if (!isLimited(w.caller)) return;
+	const entry = await latestEntry(w.store, "Experiment", String(experiment.id));
+	const words =
+		change.action === "ship_variant"
+			? `shipped ${change.variant_key} of the experiment ${experiment.name}`
+			: `${change.action === "launch" ? "launched" : "resumed"} the experiment ${experiment.name}`;
+	await annotated(w, entry, words);
+}
+
+// ---------------------------------------------------------------------------
+// The record.
+
+const SCOPES_READ = new Set<string>(["FeatureFlag", "Experiment", "Cohort"]);
+
+/** The record's page asked: filters, then a page of 1 to 500, 100 unless sent. */
+function queryOf(url: URL, fixed: Partial<ActivityQuery>): ActivityQuery {
+	const p = url.searchParams;
+	const scope = p.get("scope");
+	if (scope !== null && !SCOPES_READ.has(scope)) {
+		throw invalid("invalid_choice", "`scope` is FeatureFlag, Experiment or Cohort", "scope");
+	}
+	const time = (name: string) => {
+		const given = p.get(name);
+		if (given === null) return undefined;
+		const at = Date.parse(given);
+		if (!Number.isFinite(at))
+			throw invalid("invalid_value", `\`${name}\` is an ISO 8601 time`, name);
+		return at;
+	};
+	const whole = (name: string, low: number, high: number) => {
+		const given = p.get(name);
+		if (given === null) return undefined;
+		const n = Number(given);
+		if (!Number.isSafeInteger(n) || n < low || n > high)
+			throw invalid("invalid_value", `\`${name}\` is a whole number from ${low} to ${high}`, name);
+		return n;
+	};
+	const limited = p.get("limited");
+	if (limited !== null && limited !== "true" && limited !== "false") {
+		throw invalid("invalid_value", "`limited` is true or false", "limited");
+	}
+	const via = p.get("via");
+	if (via !== null && via !== "api" && via !== "mcp") {
+		throw invalid("invalid_choice", "`via` is api or mcp", "via");
+	}
+	const query: ActivityQuery = {
+		limit: whole("limit", 1, 500) ?? 100,
+		...(scope ? { scope: scope as ActivityScope } : {}),
+		...(p.get("item_id") ? { item_id: p.get("item_id") as string } : {}),
+		...(p.get("principal") ? { principal: p.get("principal") as string } : {}),
+		...(limited === null ? {} : { limited: limited === "true" }),
+		...(via ? { via } : {}),
+		...(time("since") === undefined ? {} : { since: time("since") }),
+		...(time("until") === undefined ? {} : { until: time("until") }),
+		...(whole("cursor", 1, Number.MAX_SAFE_INTEGER) === undefined
+			? {}
+			: { before_id: whole("cursor", 1, Number.MAX_SAFE_INTEGER) }),
+		...fixed,
+	};
+	return query;
+}
+
+/** An entry as the API answers it: its time as ISO 8601. */
+export function entryJson(entry: ActivityEntry) {
+	return { ...entry, at: new Date(entry.at).toISOString() };
+}
+
+/** `GET /v0/activity`, and the flag's and the experiment's own. */
+export async function listActivity(w: WritesAsked, fixed: Partial<ActivityQuery> = {}) {
+	const query = queryOf(w.url, fixed);
+	// `me`: the caller's own changes.
+	if (query.principal === "me") query.principal = w.caller.id;
+	const { entries, next } = await w.store.activity({ op: "list", query });
+	return json({ entries: entries.map(entryJson), next });
+}
+
+/** `GET /v0/flags/{key}/activity`. */
+export async function flagActivity(w: WritesAsked) {
+	const flag = await liveFlag(w);
+	return listActivity(w, { scope: "FeatureFlag", item_id: String(flag.id) });
+}
+
+/** `GET /v0/experiments/{id}/activity`: its changes, and its flag's made through it. */
+export async function experimentActivity(w: WritesAsked) {
+	const id = Number(w.id);
+	const found =
+		Number.isSafeInteger(id) && id > 0 ? await w.store.experiments({ op: "get", id }) : null;
+	if (!found) throw notFound(`there is no experiment with the id ${w.id}`);
+	return listActivity(w, { experiment_id: id, scope: undefined, item_id: undefined });
+}
+
+/** The entry a path names. */
+export async function entryAt(store: FlagStore, id: string): Promise<ActivityEntry> {
+	const n = Number(id);
+	const entry =
+		Number.isSafeInteger(n) && n > 0 ? await store.activity({ op: "get", id: n }) : null;
+	if (!entry) throw notFound(`there is no activity entry ${id}`);
+	return entry;
+}
+
+/** `GET /v0/activity/{id}`: the entry whole, what it changed, and whether it can be put back now. */
+export async function activityEntry(w: WritesAsked) {
+	const entry = await entryAt(w.store, w.id);
+	const plan = await planRevert(w.store, entry).catch((error: unknown) =>
+		error instanceof ApiError ? error.body.detail : "it cannot be put back",
+	);
+	return json({
+		...entryJson(entry),
+		changes: changesOf(entry.before ?? entry.flag_before, entry.after ?? entry.flag_after),
+		revertible: typeof plan === "string" ? { now: false, why: plan } : { now: true, why: null },
+	});
+}
+
+// ---------------------------------------------------------------------------
+// Putting a change back.
+
+type RevertPlan =
+	| { kind: "flag"; flag: StoredFlag; fields: Record<string, unknown>; planned: StoredFlag }
+	| { kind: "lifecycle"; read: ExperimentRead; change: Lifecycle }
+	| { kind: "cohort"; cohort: StoredCohort; fields: CohortFields };
+
+/** What putting an entry back would do, or why it cannot: refused as the API answers it. */
+async function planRevert(
+	store: FlagStore,
+	entry: ActivityEntry,
+	force = false,
+): Promise<RevertPlan> {
+	if (entry.reverted_by !== null) {
+		throw conflict(`activity ${entry.id} was put back already, by activity ${entry.reverted_by}`);
+	}
+	if (entry.reversible === false) {
+		throw conflict(entry.irreversible ?? `activity ${entry.id} cannot be put back`);
+	}
+	if (entry.scope === "Cohort") {
+		// A cohort's definition put back: its name, description and conditions as they were.
+		const cohort = await store.getCohort(Number(entry.item_id));
+		if (!cohort)
+			throw conflict(`the cohort ${entry.item_key} is gone: there is nothing to put back`);
+		if (!force && cohort.version !== entry.after_version) throw await changedSince(store, entry);
+		const before = entry.before as Partial<StoredCohort> | null | undefined;
+		if (!before) throw conflict(`activity ${entry.id} keeps no cohort to put back`);
+		return {
+			kind: "cohort",
+			cohort,
+			fields: {
+				...(before.name === undefined ? {} : { name: before.name }),
+				...(before.description === undefined ? {} : { description: before.description }),
+				// A static cohort's people are its members, not conditions.
+				...(cohort.is_static ? {} : { filters: before.filters }),
+			},
+		};
+	}
+	if (entry.scope === "FeatureFlag") {
+		const flag = (await store.list()).flags.find((one) => String(one.id) === entry.item_id);
+		if (!flag) throw conflict(`the flag ${entry.item_key} is gone: there is nothing to put back`);
+		if (!force && flag.version !== entry.after_version) throw await changedSince(store, entry);
+		const before = entry.before as
+			| (Partial<StoredFlag> & { agent_access?: "none" | "rollout" })
+			| null;
+		const fields: Record<string, unknown> =
+			entry.activity === "created" || !before
+				? { active: false }
+				: {
+						name: before.name,
+						filters: before.filters,
+						active: before.active,
+						evaluation_runtime: before.evaluation_runtime,
+						evaluation_contexts: before.evaluation_contexts,
+						...(before.agent_access ? { agent_access: before.agent_access } : {}),
+					};
+		return { kind: "flag", flag, fields, planned: { ...flag, ...(fields as Partial<StoredFlag>) } };
+	}
+	const id = Number(entry.item_id);
+	const read = await store.experiments({ op: "get", id });
+	if (!read)
+		throw conflict(`the experiment ${entry.item_key} is gone: there is nothing to put back`);
+	if (!force && read.experiment.version !== entry.after_version)
+		throw await changedSince(store, entry);
+	if (entry.activity === "shipped") {
+		const flag = read.flag;
+		const before = entry.flag_before as Partial<StoredFlag> | null | undefined;
+		if (!flag || !before?.filters) {
+			throw conflict(
+				`the experiment ${entry.item_key}'s flag is gone: its split cannot be put back`,
+			);
+		}
+		const fields = { filters: before.filters, active: before.active };
+		return { kind: "flag", flag, fields, planned: { ...flag, ...(fields as Partial<StoredFlag>) } };
+	}
+	const inverse: Record<string, Lifecycle | undefined> = {
+		launched: { action: "pause" },
+		resumed: { action: "pause" },
+		paused: { action: "resume" },
+		created: { action: "archive" },
+		archived: { action: "unarchive" },
+		unarchived: { action: "archive" },
+	};
+	const change = inverse[entry.activity];
+	if (!change) throw conflict(entry.irreversible ?? `activity ${entry.id} cannot be put back`);
+	return { kind: "lifecycle", read, change };
+}
+
+/** A change made since an entry's: the newer entries, newest first, to put back first. */
+async function changedSince(store: FlagStore, entry: ActivityEntry): Promise<ApiError> {
+	const newer = await store.activity({
+		op: "newer",
+		scope: entry.scope,
+		item_id: entry.item_id,
+		after_id: entry.id,
+	});
+	const error = new ApiError(409, {
+		type: "invalid_request",
+		code: "changed_since",
+		detail: `${entry.item_key} changed after activity ${entry.id}: put back the newer changes first (${newer.map((one) => one.id).join(", ") || "none recorded"}), or one with full access decides.`,
+		extra: { newer: newer.map(entryJson) },
+	});
+	return error;
+}
+
+/** Whether a revert's scope is a flag's, an experiment's or a cohort's: what it needs to be made. */
+export async function revertScope(store: FlagStore, id: string) {
+	const { scope } = await entryAt(store, id);
+	return scope === "FeatureFlag"
+		? "feature_flag:write"
+		: scope === "Cohort"
+			? "cohort:write"
+			: "experiment:write";
+}
+
+/** `POST /v0/activity/{id}/revert`: a change put back, itself an entry that can be put back. */
+export async function revertActivity(w: WritesAsked): Promise<Response> {
+	const body = await readBody(w.request, RevertRequest, "a revert");
+	const entry = await entryAt(w.store, w.id);
+	const agent = isLimited(w.caller);
+	if (body.force && agent) {
+		throw refusal(
+			{
+				code: "agent_narrow_only",
+				status: 403,
+				detail:
+					"Only full access puts a change back over newer ones: a limited credential puts the newer ones back first.",
+			},
+			w.now(),
+		);
+	}
+	const plan = await planRevert(w.store, entry, body.force === true);
+	const note = withBody(noteOf(w, { activity: "reverted", reverts: entry.id }), body);
+	if (plan.kind === "cohort") {
+		// A cohort's change widens nothing of its own: whom its flags reach is theirs to tell.
+		const changes = changesOf(
+			plan.cohort as unknown as Record<string, unknown>,
+			{ ...plan.cohort, ...plan.fields } as unknown as Record<string, unknown>,
+		);
+		if (body.dry_run) {
+			return json({
+				changed: changes.length > 0,
+				dry_run: true,
+				reverted: entry.id,
+				scope: entry.scope,
+				item_id: entry.item_id,
+				exposure: "none",
+				changes,
+				activity_id: null,
+				lands: LANDS,
+			});
+		}
+		const written = await w.store.updateCohort(plan.cohort.id, plan.fields, w.now(), {
+			note,
+			ifVersion: plan.cohort.version,
+		});
+		if (!written) throw notFound(`there is no cohort with the id ${plan.cohort.id}`);
+		if ("refused" in written) throw storeRefused(written.refused);
+		await w.forget();
+		const made = await latestEntry(w.store, "Cohort", String(plan.cohort.id));
+		return json({
+			changed: true,
+			reverted: entry.id,
+			scope: entry.scope,
+			item_id: entry.item_id,
+			exposure: "none",
+			changes,
+			activity_id: made?.id ?? null,
+			lands: LANDS,
+		});
+	}
+	if (plan.kind === "flag") {
+		const exposure = flagExposure(plan.flag, plan.planned);
+		const changes = changesOf(snapshot(plan.flag), snapshot(plan.planned));
+		if (agent) {
+			const settings = await admitted(w);
+			const access = await w.store.activity({
+				op: "access",
+				scope: "FeatureFlag",
+				item_id: String(plan.flag.id),
+			});
+			const narrow = ["rolled_out", "enabled", "disabled", "reverted"].includes(entry.activity);
+			const experimentOwned =
+				entry.scope === "Experiment"
+					? await w.store.activity({ op: "access", scope: "Experiment", item_id: entry.item_id })
+					: null;
+			enforce(
+				mayTouch(
+					experimentOwned ?? access,
+					narrow ? "rollout" : "any",
+					`The flag ${plan.flag.key}`,
+				),
+				w.now(),
+			);
+			if (exposure === "increase") {
+				const stats = await w.store.activity({
+					op: "stats",
+					scope: "FeatureFlag",
+					item_id: String(plan.flag.id),
+					now: w.now(),
+				});
+				// Putting back restores what was: judged for the ceiling and the dwell, not the ladder.
+				enforce(
+					judgeIncrease(settings, stats, w.now(), {
+						from: widest(plan.flag),
+						to: widest(plan.planned),
+						ladder: false,
+						live: true,
+						thing: `the flag ${plan.flag.key}`,
+					}),
+					w.now(),
+				);
+			}
+		}
+		if (body.dry_run) {
+			return json({
+				changed: changes.length > 0,
+				dry_run: true,
+				reverted: entry.id,
+				scope: entry.scope,
+				item_id: entry.item_id,
+				exposure,
+				changes,
+				activity_id: null,
+				lands: LANDS,
+				...(await reachOf(w, plan.flag, plan.planned)),
+			});
+		}
+		const written = await w.store.update(plan.flag.key, plan.fields, w.now(), {
+			note: {
+				...note,
+				...(entry.scope === "Experiment" ? { experimentId: Number(entry.item_id) } : {}),
+			},
+			ifVersion: plan.flag.version,
+		});
+		if (!written) throw notFound(`there is no flag with the key ${plan.flag.key}`);
+		if ("refused" in written) throw storeRefused(written.refused);
+		await w.forget();
+		const made = await latestEntry(w.store, "FeatureFlag", String(plan.flag.id));
+		return json({
+			changed: true,
+			reverted: entry.id,
+			scope: entry.scope,
+			item_id: entry.item_id,
+			exposure,
+			changes,
+			activity_id: made?.id ?? null,
+			lands: LANDS,
+		});
+	}
+	const { read, change } = plan;
+	const exposure =
+		change.action === "resume" || change.action === "unarchive" ? "increase" : "decrease";
+	if (agent) {
+		await admitted(w);
+		const access = await w.store.activity({
+			op: "access",
+			scope: "Experiment",
+			item_id: String(read.experiment.id),
+		});
+		enforce(mayTouch(access, "any", `The experiment ${read.experiment.name}`), w.now());
+		if (change.action === "resume") {
+			await experimentGuard(w).lifecycle(read.experiment.id, { action: "resume" });
+		}
+	}
+	if (body.dry_run) {
+		return json({
+			changed: true,
+			dry_run: true,
+			reverted: entry.id,
+			scope: entry.scope,
+			item_id: entry.item_id,
+			exposure,
+			changes: [],
+			activity_id: null,
+			lands: LANDS,
+		});
+	}
+	const written = await w.store.experiments({
+		op: "lifecycle",
+		id: read.experiment.id,
+		change,
+		now: w.now(),
+		note,
+		if_version: read.experiment.version,
+	});
+	if (!written) throw notFound(`there is no experiment with the id ${read.experiment.id}`);
+	if ("refused" in written) throw storeRefused(written.refused);
+	await w.forget();
+	const made = await latestEntry(w.store, "Experiment", String(read.experiment.id));
+	return json({
+		changed: true,
+		reverted: entry.id,
+		scope: entry.scope,
+		item_id: entry.item_id,
+		exposure: made?.exposure ?? exposure,
+		changes: changesOf(
+			read.experiment as unknown as Record<string, unknown>,
+			written.read.experiment as unknown as Record<string, unknown>,
+		),
+		activity_id: made?.id ?? null,
+		lands: LANDS,
+	});
+}

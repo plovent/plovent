@@ -1,0 +1,19 @@
+{
+  "name": "@plovent/sql",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./worker": "./src/worker.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@guanmingchiu/sqlparser-ts": "catalog:",
+    "@plovent/query": "workspace:*",
+    "@plovent/schema": "workspace:*"
+  }
+}

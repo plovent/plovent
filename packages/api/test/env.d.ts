@@ -1,0 +1,23 @@
+import type { DestinationsDO } from "@plovent/destinations";
+import type { FlagsDO } from "@plovent/flags";
+import type { TokenDO } from "../src/tokens.ts";
+import type { IssuesDO } from "@plovent/error-tracking";
+import type { ArchivingFlagsDO, LimitedIssuesDO } from "./worker.ts";
+
+declare global {
+	namespace Cloudflare {
+		interface Env {
+			TOKENS: DurableObjectNamespace<TokenDO>;
+			FLAGS: DurableObjectNamespace<FlagsDO>;
+			DESTINATIONS: DurableObjectNamespace<DestinationsDO>;
+			/** A flags object archiving its activity record to `ARCHIVE` past a small budget. */
+			ARCHIVING_FLAGS: DurableObjectNamespace<ArchivingFlagsDO>;
+			ARCHIVE: R2Bucket;
+			ISSUES: DurableObjectNamespace<IssuesDO>;
+			/** An issues object allowing two issue-created notices an hour. */
+			LIMITED_ISSUES: DurableObjectNamespace<LimitedIssuesDO>;
+			/** Set by the test projects' configs: `objectSql` holds each object's SQL to Cloudflare's limits. */
+			SQL_LIMITS_STRICT?: string;
+		}
+	}
+}

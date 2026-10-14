@@ -1,0 +1,9 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    // Node for the replay's file reads; Workers types because the packages it
+    // drives are typed against the Workers runtime.
+    "types": ["node", "@cloudflare/workers-types"]
+  },
+  "include": ["*.ts"]
+}

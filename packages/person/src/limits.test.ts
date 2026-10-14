@@ -1,0 +1,521 @@
+// A person's row within a Durable Object's 2 MB (`SQL_LIMITS`), on the real
+// object in workerd: a write whose properties would pass it is dropped and the
+// person kept as it was, as PostHog drops one past its own limit, rather than
+// failing the object's write. A local workerd takes rows to 2,200,000 bytes;
+// a person is held to the 2,000,000 Cloudflare promises. An erasure, though,
+// is never dropped: a person with more ids and hours than a row holds is
+// erased end to end. And each object's SQL here is held to Cloudflare's
+// limits, which a local workerd alone is not.
+
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { RestCatalog } from "@plovent/iceberg";
+import { emptyTable, MemoryCatalog, MemoryStore } from "@plovent/iceberg/testing";
+import { personIdFor } from "@plovent/ingest";
+import type { QueryEngine } from "@plovent/query";
+import {
+	EVENTS_TABLE,
+	inParts,
+	type PersonOps,
+	type PersonStep,
+	RECORDINGS_TABLE,
+	rowBytes,
+	SQL_LIMITS,
+} from "@plovent/schema";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { PersonDO } from "./do.ts";
+import {
+	erasureStatus,
+	FORGET_INLINE,
+	handleErasure,
+	REHIDE_AFTER_MS,
+	rehideTick,
+	requestErasure,
+	WIPE_INLINE,
+} from "./erase.ts";
+import { eraseRecordings, hideFromTables, STATEMENT_BYTES } from "./hide.ts";
+import { type ErasureDO, IN_FLIGHT_MS, WIPE_PAGE } from "./queue.ts";
+import { type Allowance, CACHE_CALLS, SUBREQUESTS } from "./subrequests.ts";
+import type { CountedErasureDO } from "../test/worker.ts";
+
+let project = "";
+let runs = 0;
+
+beforeEach(() => {
+	runs++;
+	project = `limits${runs}x${Math.floor(Math.random() * 1e9)}`;
+});
+
+async function objectFor(distinctId: string) {
+	const id = await personIdFor(project, distinctId);
+	return { id, stub: env.PERSON.getByName(id) };
+}
+
+function step(set: Record<string, unknown>): PersonStep {
+	const ops: PersonOps = { set, set_once: {}, unset: [], denied: false, force: false };
+	return { timestamp: 1_700_000_000_000, ops, merge: null };
+}
+
+/** An event setting these, as the steps `ensure` takes. */
+const setting = (set: Record<string, unknown>) => JSON.stringify([step(set)]);
+
+const propertiesOf = (result: { kind: string; person?: { properties_json: string } }) =>
+	JSON.parse(result.person?.properties_json ?? "null") as Record<string, string> | null;
+
+describe("a person's row", () => {
+	it("keeps a person as it was where an update would pass 2 MB, and takes the next that fits", async () => {
+		const { stub } = await objectFor("visitor");
+		await stub.ensure(project, "visitor", setting({ a: "x".repeat(1_200_000) }), false, "[]");
+		// 2.1 MB together: within a local workerd's row, past Cloudflare's 2 MB.
+		const over = await stub.ensure(
+			project,
+			"visitor",
+			setting({ b: "y".repeat(900_000) }),
+			true,
+			"[]",
+		);
+		expect(Object.keys(propertiesOf(over) ?? {})).toEqual(["a"]);
+		expect(over.kind === "person" && over.person.is_identified).toBe(false);
+		// Past any row: 3 MB, which the object itself would refuse.
+		const far = await stub.ensure(
+			project,
+			"visitor",
+			setting({ c: "z".repeat(1_800_000) }),
+			false,
+			"[]",
+		);
+		expect(Object.keys(propertiesOf(far) ?? {})).toEqual(["a"]);
+		const fits = await stub.ensure(project, "visitor", setting({ d: "small" }), false, "[]");
+		expect(propertiesOf(fits)).toMatchObject({ d: "small" });
+		const stored = await stub.describe();
+		expect(stored.person?.version).toBe(1);
+		expect((stored.person?.properties_json.length ?? 0) < SQL_LIMITS.rowBytes).toBe(true);
+	});
+
+	it("makes a person whose first event's properties cannot fit without them", async () => {
+		const { stub } = await objectFor("visitor");
+		const made = await stub.ensure(
+			project,
+			"visitor",
+			setting({ a: "x".repeat(2_500_000) }),
+			false,
+			"[]",
+		);
+		expect(made).toMatchObject({ kind: "person", created: true });
+		expect(propertiesOf(made)).toEqual({});
+		expect(await stub.lookup("visitor")).toMatchObject({ kind: "person" });
+	});
+
+	it("keeps a merge's survivor as it was where the two would pass 2 MB, and merges the rest", async () => {
+		const { stub } = await objectFor("survivor");
+		await stub.ensure(project, "survivor", setting({ a: "x".repeat(1_200_000) }), false, "[]");
+		const source = {
+			person_id: await personIdFor(project, "merged"),
+			properties_json: JSON.stringify({ b: "y".repeat(1_200_000) }),
+			is_identified: false,
+			created_at: 1,
+			last_seen_at: null,
+			version: 3,
+			distinct_ids: ["merged"],
+		};
+		const absorbed = await stub.absorb(JSON.stringify(source), JSON.stringify(step({})));
+		expect(absorbed.kind).toBe("person");
+		expect(Object.keys(propertiesOf(absorbed as never) ?? {})).toEqual(["a"]);
+		const stored = await stub.describe();
+		expect(stored.person?.distinct_ids.sort()).toEqual(["merged", "survivor"]);
+		expect(stored.person?.version).toBe(0);
+	});
+});
+
+describe("a person's tallies", () => {
+	// Each event dated an hour ahead waits in its tally until its time comes.
+	const at = Date.now() + 3_600_000;
+	const ahead = (count: number) => Array.from({ length: count }, () => ({ at, day: 20_000 }));
+	const delta = (key: string, count: number) =>
+		JSON.stringify([{ key, since: 1, counts: { ahead: ahead(count) } }]);
+	/** The row a new tally of `count` events ahead makes, as the object writes it. */
+	const rowOf = (key: string, count: number) =>
+		rowBytes(key, JSON.stringify([{ ahead: ahead(count), since: 1 }]));
+
+	it("keeps a tally up to what one row holds, and drops a count, a seed or a merge past it", async () => {
+		const { stub } = await objectFor("visitor");
+		await stub.ensure(project, "visitor", setting({ plan: "pro" }), false, "[]");
+		// Events to fill the row but for a few bytes, each the same size, and a key to fill those to
+		// the byte.
+		const each = rowOf("k", 2) - rowOf("k", 1);
+		const count = 1 + Math.floor((SQL_LIMITS.rowBytes - rowOf("k", 1)) / each);
+		const key = "k".repeat(SQL_LIMITS.rowBytes - rowOf("", count));
+		expect(rowOf(key, count)).toBe(SQL_LIMITS.rowBytes);
+		await stub.observeTallies(delta(`${key}k`, count));
+		await stub.observeTallies(delta(key, count));
+		const tallies = async () => (await stub.describe()).person?.tallies ?? {};
+		expect(Object.keys(await tallies())).toEqual([key]);
+		const kept = JSON.stringify(await tallies());
+
+		// One more event ahead would pass it: dropped, the tally as it was.
+		await stub.observeTallies(delta(key, 1));
+		expect(JSON.stringify(await tallies())).toBe(kept);
+		// So is a seed's, and a merged person's tally joined to it.
+		await stub.seedTally(key, 1, JSON.stringify({ n: 1 }), "seeded-person");
+		expect(JSON.stringify(await tallies())).toBe(kept);
+		const source = {
+			person_id: await personIdFor(project, "merged"),
+			properties_json: "{}",
+			is_identified: false,
+			created_at: 1,
+			last_seen_at: null,
+			version: 0,
+			distinct_ids: ["merged"],
+			tallies: { [key]: [{ since: 1, n: 1, seeded: ["merged-person"] }] },
+		};
+		const absorbed = await stub.absorb(JSON.stringify(source), JSON.stringify(step({})));
+		expect(absorbed.kind).toBe("person");
+		expect(JSON.stringify(await tallies())).toBe(kept);
+		// Another tally, small, is kept beside it.
+		await stub.observeTallies(delta("small", 1));
+		expect(Object.keys(await tallies()).sort()).toEqual([key, "small"]);
+	});
+});
+
+describe("an erasure past what one row holds", () => {
+	const SECRET = "erasure_secret_token";
+	const NOW = Date.parse("2026-10-07T12:00:00Z");
+	const HOUR = 3_600_000;
+	const IDS = 60_000;
+	const HOURS = 120_000;
+	const BUCKET = "s3://tables/__r2_data_catalog/ns";
+	/** Hours their events arrived in, from 2013 on: 120,000 of them reach 2026. */
+	const hours = (n: number, from = 0) =>
+		Array.from({ length: n }, (_, i) => Date.parse("2013-01-01T00:00:00Z") + (from + i) * HOUR);
+	const day = (date: string) => `${date}T00:00:00.000000Z`;
+
+	/**
+	 * Every subrequest an invocation makes, by kind: calls to person objects
+	 * and to the queue, Basin SQL's statements, the catalog's requests, R2's
+	 * reads, writes and deletes, Cache API calls, and the count table's.
+	 */
+	class Invocation {
+		readonly calls: Record<string, number> = {};
+		/** The longest statement sent to Basin SQL, in bytes. */
+		longest = 0;
+		count(kind: string, n = 1): void {
+			this.calls[kind] = (this.calls[kind] ?? 0) + n;
+		}
+		get subrequests(): number {
+			return Object.values(this.calls).reduce((a, b) => a + b, 0);
+		}
+	}
+
+	/**
+	 * A deployment for one person of 60,000 ids, every subrequest counted to
+	 * the invocation it is made in: their person objects, the queue (its
+	 * alarm's wipes counted by `CountedErasureDO`), this colo's cache, and
+	 * Basin SQL, the catalog and R2 as the hiding and recordings reach them,
+	 * each answering as a person found in a few days would.
+	 */
+	async function deployment() {
+		const user = "user";
+		const { id: survivor, stub } = await objectFor(user);
+		await stub.ensure(project, user, setting({ plan: "pro" }), true, "[]");
+		const visitors = Array.from({ length: IDS - 1 }, (_, i) => `visitor-${i}`);
+		await runInDurableObject(stub, (_object, state) => {
+			for (const part of inParts(visitors))
+				state.storage.sql.exec(
+					`INSERT INTO person_distinct_id (distinct_id) VALUES ${part.map(() => "(?)").join(", ")}`,
+					...part,
+				);
+		});
+
+		let now = new Invocation();
+		const counted = <T extends object>(kind: string, target: T): T =>
+			new Proxy(target, {
+				get(object, name) {
+					const value = Reflect.get(object, name) as unknown;
+					if (typeof value !== "function" || typeof name !== "string" || name === "then")
+						return value;
+					// Called by name: a stub's methods are RPC, and know no `apply`.
+					return (...args: unknown[]) => {
+						now.count(kind);
+						return (object as Record<string, (...a: unknown[]) => unknown>)[name]?.(...args);
+					};
+				},
+			});
+		// Each visitor's own object would hold a home pointing to the survivor;
+		// stood in for, as made for real they would be 60,000 objects' databases.
+		const PERSON = {
+			getByName: (name: string) =>
+				counted(
+					"person",
+					name === survivor
+						? env.PERSON.getByName(name)
+						: { erase: async () => ({ home: null, person: null, pending_overrides: [] }) },
+				),
+		} as unknown as DurableObjectNamespace<PersonDO>;
+		const queueName = `erasures-${project}`;
+		const queue = env.COUNTED_ERASURE_QUEUE.getByName(queueName);
+		const ERASURE_QUEUE = {
+			idFromName: () => env.COUNTED_ERASURE_QUEUE.idFromName(queueName),
+			get: (id: DurableObjectId) => counted("queue", env.COUNTED_ERASURE_QUEUE.get(id)),
+		} as unknown as DurableObjectNamespace<ErasureDO>;
+		const cache = counted("cache", {
+			delete: async () => true,
+			match: async () => undefined,
+			put: async () => undefined,
+		}) as unknown as Cache;
+
+		// Basin SQL: the person's events in three days, their other rows in one,
+		// two blocks of a recording; every statement measured.
+		const engine: QueryEngine = {
+			run: async (plan) => {
+				now.count("basin");
+				now.longest = Math.max(now.longest, new TextEncoder().encode(plan.sql).length);
+				if (plan.sql.includes(`FROM plovent.${RECORDINGS_TABLE} WHERE person_id IN`)) {
+					if (!plan.sql.includes(`'${survivor}'`) || plan.sql.includes("block_key >"))
+						return { rows: [] };
+					return {
+						rows: ["a", "b"].map((key) => ({
+							block_key: `recordings/30d/${project}/s/${key}`,
+							first: day("2026-09-21"),
+							last: day("2026-09-21"),
+							n: 1,
+						})),
+					};
+				}
+				const tables = [...plan.sql.matchAll(/FROM plovent\.(\w+)/g)].map((m) => m[1] as string);
+				return {
+					rows: tables.flatMap((t) =>
+						(t === EVENTS_TABLE ? ["2026-09-20", "2026-09-21", "2026-09-22"] : ["2026-09-21"]).map(
+							(date) => ({ t, day: day(date), n: 2 }),
+						),
+					),
+				};
+			},
+		};
+		const column = (name: string, id: number) => ({ id, name, type: "string" as const });
+		const files = new MemoryStore();
+		const memory = new MemoryCatalog(
+			{
+				events: emptyTable(`${BUCKET}/events`, [column("person_id", 8)]),
+				person_event_daily: emptyTable(`${BUCKET}/rollup`, [column("person_key", 4)]),
+				person_overrides: emptyTable(`${BUCKET}/overrides`, [
+					column("from_person_id", 4),
+					column("person_id", 5),
+				]),
+				persons: emptyTable(`${BUCKET}/persons`, [column("id", 3)]),
+				person_distinct_ids: emptyTable(`${BUCKET}/distinct-ids`, [column("person_id", 3)]),
+				person_event_first: emptyTable(`${BUCKET}/firsts`, [column("person_id", 8)]),
+				person_event_revenue: emptyTable(`${BUCKET}/revenue`, [column("person_id", 8)]),
+				session_replay_events: emptyTable(`${BUCKET}/recordings`, [
+					column("session_id", 1),
+					column("person_id", 4),
+				]),
+				console_logs: emptyTable(`${BUCKET}/console`, [
+					column("session_id", 2),
+					column("person_id", 4),
+				]),
+			},
+			files,
+		);
+		const store = counted("r2", files);
+		const catalog = new RestCatalog({
+			endpoint: "https://catalog.example/a/b",
+			warehouse: "a_b",
+			token: "t",
+			fetch: (input, init) => {
+				now.count("catalog");
+				return memory.fetch(input, init);
+			},
+		});
+		const deps = { engine, catalog, store };
+
+		const hid: number[] = [];
+		const arrivals: number[] = [];
+		const recounted: number[] = [];
+		let found = 0;
+		const options = {
+			cache,
+			hide: (ids: string[], allowance?: Allowance) => {
+				hid.push(ids.length);
+				return hideFromTables(ids, deps, allowance);
+			},
+			recordings: (ids: string[], allowance?: Allowance) =>
+				eraseRecordings(
+					ids,
+					{
+						...deps,
+						deleteBlocks: async (keys: string[]) => {
+							now.count("r2", Math.ceil(keys.length / 1_000));
+						},
+					},
+					allowance,
+				),
+			// At the erasure every hour they arrived in; at the second hiding, a
+			// few that landed since.
+			arrivals: async (keys: string[]) => {
+				now.count("basin");
+				arrivals.push(keys.length);
+				return found++ === 0 ? hours(HOURS) : hours(3, HOURS);
+			},
+			recount: async (counting: number[]) => {
+				now.count("counts");
+				recounted.push(...counting);
+			},
+		};
+		const routeEnv = { PERSON, PROJECT_ID: project, ERASURE_TOKEN: SECRET, ERASURE_QUEUE };
+		return {
+			stub,
+			queue,
+			routeEnv,
+			options,
+			hid,
+			arrivals,
+			recounted,
+			/** Starts counting a new invocation, and hands back the one before. */
+			invocation(): Invocation {
+				const was = now;
+				now = new Invocation();
+				return was;
+			},
+		};
+	}
+
+	it("records, wipes in pages, hides, and hands to the daily job a person of 60,000 ids and 120,000 hours, no invocation past its subrequests", async () => {
+		const d = await deployment();
+		const wiping = async () => (await erasureStatus(d.routeEnv, NOW))?.wiping;
+
+		// The route: recorded first, a thousand objects wiped, and hidden.
+		d.invocation();
+		const erased = await requestErasure(d.routeEnv, "user", { now: () => NOW, ...d.options });
+		const route = d.invocation();
+		const personIds = erased.person_ids as string[];
+		expect([(erased.distinct_ids as string[]).length, personIds.length]).toEqual([IDS, IDS]);
+		// Their lists were once one row of the queue's: twice what one holds.
+		const row = rowBytes(JSON.stringify(personIds), JSON.stringify(hours(HOURS)));
+		expect(row).toBeGreaterThan(2 * SQL_LIMITS.rowBytes);
+		expect(erased).toMatchObject({ objects_erased: 1, objects_left: IDS - WIPE_INLINE });
+		expect((await d.stub.describe()).person).toBeNull();
+		expect(route.calls).toMatchObject({ person: 3 + WIPE_INLINE, cache: FORGET_INLINE });
+		expect(route.subrequests).toBeLessThan(SUBREQUESTS / 4);
+		expect(route.calls.cache).toBeLessThanOrEqual(CACHE_CALLS);
+		// Basin SQL asked in statements a budget's size, the tables hidden whole.
+		expect(route.longest).toBeLessThanOrEqual(STATEMENT_BYTES);
+		expect(d.arrivals.every((n) => n < IDS)).toBe(true);
+		expect(d.hid).toEqual([IDS]);
+		expect(erased.hidden).toMatchObject({
+			events: { partitions: 3, delete_files: 3 },
+			person_overrides: { partitions: 1, delete_files: 2 },
+		});
+
+		// Listed by `GET /v0/erasures`, with how far its wipes have got.
+		const id = erased.request_id as string;
+		expect(await erasureStatus(d.routeEnv, NOW)).toEqual({
+			pending: 1,
+			claimed: 0,
+			oldest_pending_at: NOW,
+			recent: [],
+			wiping: [{ id, requested_at: NOW, objects: IDS, wiped: WIPE_INLINE }],
+		});
+
+		// The rest, a page an alarm, each its own invocation.
+		await runDurableObjectAlarm(d.queue);
+		await vi.waitFor(async () => expect(await wiping()).toEqual([]), {
+			timeout: 120_000,
+			interval: 50,
+		});
+		const { alarms, wipes } = await runInDurableObject(d.queue, (object) => {
+			const counting = object as unknown as CountedErasureDO;
+			return { alarms: [...counting.alarms], wipes: counting.wipes.size };
+		});
+		expect(alarms).toEqual(Array((IDS - WIPE_INLINE) / WIPE_PAGE).fill(WIPE_PAGE));
+		expect(Math.max(...alarms)).toBeLessThan(SUBREQUESTS / 4);
+		expect(wipes).toBe(IDS - WIPE_INLINE);
+
+		// Hidden again, from the hourly cron: their ids at once, its statements paged.
+		d.invocation();
+		expect(await rehideTick(d.routeEnv, d.options.hide, NOW + REHIDE_AFTER_MS, d.options)).toBe(1);
+		const cron = d.invocation();
+		expect(d.hid).toEqual([IDS, IDS]);
+		expect(cron.subrequests).toBeLessThan(SUBREQUESTS / 4);
+		expect(cron.longest).toBeLessThanOrEqual(STATEMENT_BYTES);
+
+		// Handed to the daily job once wiped: claimed, then its ids a page at a time.
+		const post = async (path: string, body: unknown) => {
+			const response = await handleErasure(
+				new Request(`https://example.com/_plovent/erase${path}`, {
+					method: "POST",
+					headers: { authorization: `Bearer ${SECRET}` },
+					body: JSON.stringify(body),
+				}),
+				d.routeEnv,
+				{ now: () => NOW + IN_FLIGHT_MS, ...d.options },
+			);
+			return JSON.parse((await response?.text()) ?? "") as Record<string, unknown>;
+		};
+		const claim = await post("/claim", {});
+		expect(claim.requests).toEqual([{ id, requested_at: NOW, person_ids: IDS }]);
+		const handed: string[] = [];
+		let after: unknown = null;
+		do {
+			const page = await post("/ids", { batch: claim.batch, after });
+			handed.push(...(page.person_ids as string[]));
+			after = page.next;
+		} while (after);
+		expect(handed).toEqual(personIds);
+
+		// Reported done: every hour counted again, the landed ones with them,
+		// before the queue forgets them.
+		d.recounted.length = 0;
+		d.invocation();
+		expect(await post("/done", { ids: [id], report: { people: IDS } })).toEqual({ completed: 1 });
+		expect(d.invocation().subrequests).toBeLessThan(SUBREQUESTS / 4);
+		expect(d.recounted.sort((a, b) => a - b)).toEqual(hours(HOURS + 3));
+		expect(await erasureStatus(d.routeEnv, NOW + IN_FLIGHT_MS)).toMatchObject({
+			pending: 0,
+			recent: [{ id, report: { people: IDS } }],
+		});
+		await runInDurableObject(d.queue, (_object, state) => {
+			const left = state.storage.sql
+				.exec(
+					"SELECT (SELECT count(*) FROM erasure_ids) AS ids, (SELECT count(*) FROM erasure_hours) AS hours",
+				)
+				.one();
+			expect(left).toEqual({ ids: 0, hours: 0 });
+		});
+	}, 180_000);
+});
+
+describe("the suite's SQL", () => {
+	const call = (n: number) =>
+		`SELECT json_array(${Array.from({ length: n }, (_, i) => i).join(", ")}) AS a`;
+
+	/** As a local workerd runs a statement, and as the object does. */
+	function heldBoth(workerd: SqlStorage, held: SqlStorage) {
+		// A local workerd calls a function with 127 arguments and binds 2,200,000 bytes.
+		expect(workerd.exec(call(33)).toArray()).toHaveLength(1);
+		expect(workerd.exec("SELECT length(?) AS n", "x".repeat(2_000_001)).toArray()).toEqual([
+			{ n: 2_000_001 },
+		]);
+		// Cloudflare, and the object, 32 and 2,000,000.
+		expect(held.exec(call(32)).toArray()).toHaveLength(1);
+		expect(() => held.exec(call(33))).toThrow(
+			"too many arguments on function json_array at offset 7: SQLITE_ERROR",
+		);
+		expect(() => held.exec("SELECT length(?) AS n", "x".repeat(2_000_001))).toThrow(
+			"string or blob too big: SQLITE_TOOBIG",
+		);
+	}
+
+	it("is held to Cloudflare's limits in each object, where a local workerd is not", async () => {
+		expect(env.SQL_LIMITS_STRICT).toBe("true");
+		const { stub } = await objectFor("visitor");
+		await runInDurableObject(stub, (object, state) =>
+			heldBoth(
+				state.storage.sql,
+				(object as unknown as { storage: { sql: SqlStorage } }).storage.sql,
+			),
+		);
+		await runInDurableObject(env.ERASURE_QUEUE.getByName(project), (object, state) =>
+			heldBoth(state.storage.sql, (object as unknown as { sql: SqlStorage }).sql),
+		);
+	});
+});

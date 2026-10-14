@@ -1,0 +1,541 @@
+/**
+ * Cloudflare Workers Issues, joined to plovent (API.md §5.22), through the
+ * API: the connection set, read and removed; Cloudflare's deliveries checked
+ * by `cf-webhook-auth`, the test message answered, an issue recorded once
+ * and its occurrences read back page after page, each new one an event
+ * under the span's person and session; a refusal noted; and the occurrences
+ * joined into an issue's answer and listed. Cloudflare's API is stubbed with
+ * what it answered live on 2026-10-09 (`@plovent/error-tracking`'s
+ * `fixtures/cloudflare-issues.json`).
+ */
+
+import { readFileSync } from "node:fs";
+import {
+	type CloudflareEvent,
+	type LinkItem,
+	memoryIssueStore,
+	uuidV7,
+} from "@plovent/error-tracking";
+import { compressBlock, type RecordingStore } from "@plovent/replay";
+import { recordingBlockKey } from "@plovent/schema";
+import { secretBox } from "@plovent/secrets";
+import { describe, expect, it } from "vitest";
+import { type ApiEnv, type ApiOptions, handleApi } from "./api.ts";
+import type { CloudflareDeps } from "./cloudflareissues.ts";
+import type { Recordings } from "./recordings.ts";
+import { MemoryTokenStore } from "./tokens.ts";
+
+const FIXTURES = JSON.parse(
+	readFileSync(
+		new URL("../../error-tracking/src/fixtures/cloudflare-issues.json", import.meta.url).pathname,
+		"utf8",
+	),
+) as {
+	webhook_test_message: { body: Record<string, unknown> };
+	webhook_issue_start: { body: Record<string, unknown> };
+	issues_list_result: unknown[];
+	occurrences_result: Array<Record<string, unknown>>;
+};
+
+type Json = Record<string, unknown>;
+
+const ADMIN = "admin-secret-for-tests";
+const NOW = Date.parse("2026-10-09T17:00:00Z");
+const ACCOUNT = "0123456789abcdef0123456789abcdef";
+const TOKEN = "cloudflare-token-that-reads";
+const SECRET = "a-webhook-secret-long-enough";
+const API = "https://cloudflare.test/client/v4";
+const ISSUE = "92b443ef-cd3f-43c6-8483-ca0e682f342b";
+const ENV: ApiEnv = {
+	ADMIN_TOKEN: ADMIN,
+	PROJECT_ID: "test",
+	PUBLIC_URL: "https://plovent.example.com/",
+};
+/** 32 bytes, base64: `ENCRYPTION_KEY`'s shape. */
+const KEY = btoa(String.fromCharCode(...new Uint8Array(32).map((_, i) => i * 7 + 3)));
+
+const issuePath = `/accounts/${ACCOUNT}/workers/observability/issues`;
+const occurrencesPath = `${issuePath}/${ISSUE}/occurrences`;
+
+interface Cloudflare {
+	/** Each occurrences page by its query, `""` the first. */
+	pages: Map<string, { result: unknown[]; result_info?: Json }>;
+	/** What the occurrences endpoint answers instead, where set. */
+	refuse?: number;
+	asked: string[];
+}
+
+/** Cloudflare's API, as much as the link asks: a token that reads, and an issue's occurrences. */
+function cloudflareApi(cloudflare: Cloudflare): CloudflareDeps["fetch"] {
+	return async (url, init) => {
+		const asked = new URL(url);
+		cloudflare.asked.push(`${asked.pathname}${asked.search}`);
+		const authorization = new Headers(init?.headers).get("authorization");
+		if (authorization !== `Bearer ${TOKEN}`) {
+			return Response.json(
+				{
+					success: false,
+					errors: [{ code: 10000, message: "Authentication error" }],
+					result: null,
+				},
+				{ status: 403 },
+			);
+		}
+		const path = asked.pathname.replace("/client/v4", "");
+		if (path === issuePath) {
+			return Response.json({ success: true, errors: [], result: FIXTURES.issues_list_result });
+		}
+		if (path === occurrencesPath) {
+			if (cloudflare.refuse) {
+				return Response.json(
+					{ success: false, errors: [{ code: 10000, message: "Authentication error" }] },
+					{ status: cloudflare.refuse },
+				);
+			}
+			const page = cloudflare.pages.get(asked.search.replace(/^\?/u, "")) ?? { result: [] };
+			return Response.json({ success: true, errors: [], ...page });
+		}
+		return Response.json(
+			{ success: false, errors: [{ code: 7003, message: "No route" }] },
+			{ status: 404 },
+		);
+	};
+}
+
+async function deployment(
+	options: { box?: boolean; capture?: "fails"; api?: Partial<ApiOptions> } = {},
+) {
+	const issues = memoryIssueStore();
+	const tokens = new MemoryTokenStore();
+	const captured: CloudflareEvent[] = [];
+	const cloudflare: Cloudflare = {
+		pages: new Map([["", { result: FIXTURES.occurrences_result }]]),
+		asked: [],
+	};
+	const deps: CloudflareDeps = {
+		box: options.box === false ? null : await secretBox(KEY),
+		fetch: cloudflareApi(cloudflare),
+		capture: async (events) => {
+			if (options.capture === "fails") throw new Error("ingest refused");
+			captured.push(...events);
+		},
+		apiBase: API,
+	};
+	const ask = async (
+		method: string,
+		path: string,
+		body?: unknown,
+		headers: Record<string, string> = { authorization: `Bearer ${ADMIN}` },
+		more: Partial<ApiOptions> = {},
+	) => {
+		const response = await handleApi(
+			new Request(`https://plovent.example.com${path}`, {
+				method,
+				headers: { "content-type": "application/json", ...headers },
+				...(body === undefined
+					? {}
+					: { body: typeof body === "string" ? body : JSON.stringify(body) }),
+			}),
+			ENV,
+			{ tokens, issues, cloudflare: deps, now: () => NOW, ...options.api, ...more },
+		);
+		if (!response) throw new Error(`nothing answered ${method} ${path}`);
+		const text = await response.text();
+		return { status: response.status, body: (text ? JSON.parse(text) : {}) as Json };
+	};
+	const deliver = (body: unknown, secret: string | null = SECRET, more: Partial<ApiOptions> = {}) =>
+		ask(
+			"POST",
+			"/v0/error_tracking/cloudflare/webhook",
+			body,
+			secret === null ? {} : { "cf-webhook-auth": secret },
+			more,
+		);
+	const connect = () =>
+		ask("PUT", "/v0/error_tracking/cloudflare", {
+			account_id: ACCOUNT,
+			api_token: TOKEN,
+			webhook_secret: SECRET,
+		});
+	return { issues, captured, cloudflare, ask, deliver, connect };
+}
+
+describe("a project's connection to Cloudflare", () => {
+	it("asks Cloudflare whether the token reads the account's issues, and refuses one that cannot", async () => {
+		const { ask, cloudflare } = await deployment();
+		const refused = await ask("PUT", "/v0/error_tracking/cloudflare", {
+			account_id: ACCOUNT,
+			api_token: "a-token-that-cannot",
+		});
+		expect(refused.status).toBe(400);
+		expect(refused.body).toMatchObject({ code: "invalid_value", attr: "api_token" });
+		expect(String(refused.body.detail)).toContain("Workers Observability Read");
+		expect(String(refused.body.detail)).not.toContain("a-token-that-cannot");
+		expect(cloudflare.asked).toEqual([`/client/v4${issuePath}`]);
+		expect((await ask("GET", "/v0/error_tracking/cloudflare")).status).toBe(404);
+	});
+
+	it("keeps the token and the secret sealed, answers neither, and makes a secret where none is given", async () => {
+		const { ask, issues } = await deployment();
+		const made = await ask("PUT", "/v0/error_tracking/cloudflare", {
+			account_id: ACCOUNT,
+			api_token: TOKEN,
+		});
+		expect(made.status).toBe(200);
+		expect(made.body).toMatchObject({
+			account_id: ACCOUNT,
+			webhook_url: "https://plovent.example.com/v0/error_tracking/cloudflare/webhook",
+			api_token_set: true,
+			webhook_secret_set: true,
+			last_delivery_at: null,
+			last_error: null,
+		});
+		expect(String(made.body.webhook_secret)).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+		expect(made.body).not.toHaveProperty("api_token");
+		const sealed = issues.cloudflare.held?.sealed ?? "";
+		expect(sealed.startsWith("v1.")).toBe(true);
+		expect(sealed).not.toContain(TOKEN);
+		const read = await ask("GET", "/v0/error_tracking/cloudflare");
+		expect(read.body).not.toHaveProperty("webhook_secret");
+		expect(read.body).not.toHaveProperty("api_token");
+		// A secret given is the secret kept, and never answered.
+		const given = await ask("PUT", "/v0/error_tracking/cloudflare", {
+			account_id: ACCOUNT,
+			api_token: TOKEN,
+			webhook_secret: SECRET,
+		});
+		expect(given.body).not.toHaveProperty("webhook_secret");
+		expect(given.body.created_at).toBe(made.body.created_at);
+	});
+
+	it("keeps the destination's secret when set again without one, a new token and all", async () => {
+		const { ask, connect, deliver } = await deployment();
+		await connect();
+		const again = await ask("PUT", "/v0/error_tracking/cloudflare", {
+			account_id: ACCOUNT,
+			api_token: TOKEN,
+		});
+		expect(again.status).toBe(200);
+		expect(again.body).not.toHaveProperty("webhook_secret");
+		expect((await deliver(FIXTURES.webhook_test_message.body)).status).toBe(200);
+	});
+
+	it("refuses an account id that is none, and is not configured without ENCRYPTION_KEY", async () => {
+		const { ask } = await deployment();
+		const bad = await ask("PUT", "/v0/error_tracking/cloudflare", {
+			account_id: "not-an-account",
+			api_token: TOKEN,
+		});
+		expect(bad).toMatchObject({ status: 400, body: { attr: "account_id" } });
+		const keyless = await deployment({ box: false });
+		const none = await keyless.connect();
+		expect(none).toMatchObject({ status: 404, body: { code: "not_configured" } });
+	});
+
+	it("is removed, and then is none", async () => {
+		const { ask, connect } = await deployment();
+		await connect();
+		expect((await ask("DELETE", "/v0/error_tracking/cloudflare")).status).toBe(204);
+		expect((await ask("GET", "/v0/error_tracking/cloudflare")).status).toBe(404);
+		expect((await ask("DELETE", "/v0/error_tracking/cloudflare")).status).toBe(404);
+	});
+
+	it("needs project:write to set, and project:read to read", async () => {
+		const { ask } = await deployment();
+		const reader = await ask("POST", "/v0/tokens", {
+			label: "reader",
+			scopes: ["error_tracking:read"],
+		});
+		const token = reader.body.token as string;
+		const as = { authorization: `Bearer ${token}` };
+		expect((await ask("GET", "/v0/error_tracking/cloudflare", undefined, as)).status).toBe(403);
+		expect(
+			(
+				await ask(
+					"PUT",
+					"/v0/error_tracking/cloudflare",
+					{ account_id: ACCOUNT, api_token: TOKEN },
+					as,
+				)
+			).status,
+		).toBe(403);
+	});
+});
+
+describe("Cloudflare's deliveries", () => {
+	it("are refused without the connection's secret, and with another", async () => {
+		const { connect, deliver, captured } = await deployment();
+		expect((await deliver(FIXTURES.webhook_issue_start.body)).status).toBe(404);
+		await connect();
+		const missing = await deliver(FIXTURES.webhook_issue_start.body, null);
+		expect(missing).toMatchObject({ status: 401, body: { code: "unauthorized" } });
+		expect((await deliver(FIXTURES.webhook_issue_start.body, `${SECRET}x`)).status).toBe(401);
+		expect(captured).toEqual([]);
+	});
+
+	it("answer the destination's test message, and pass another alert over", async () => {
+		const { connect, deliver, captured } = await deployment();
+		await connect();
+		expect(await deliver(FIXTURES.webhook_test_message.body)).toEqual({
+			status: 200,
+			body: { status: "ok", test: true },
+		});
+		expect(
+			await deliver({ ...FIXTURES.webhook_issue_start.body, alert_type: "workers_usage_alert" }),
+		).toEqual({ status: 200, body: { status: "ignored", alert_type: "workers_usage_alert" } });
+		expect((await deliver("{not json")).status).toBe(400);
+		expect((await deliver({ hello: "there" })).status).toBe(400);
+		expect(captured).toEqual([]);
+	});
+
+	it("record an issue's start, then each of its occurrences under the span's person and session", async () => {
+		const { connect, deliver, captured, issues, ask } = await deployment();
+		await connect();
+		const delivered = await deliver(FIXTURES.webhook_issue_start.body);
+		expect(delivered).toEqual({
+			status: 200,
+			body: {
+				status: "ok",
+				issue_id: ISSUE,
+				state: "start",
+				duplicate: false,
+				occurrences: { read: 2, recorded: 2, pages: 1, error: null },
+			},
+		});
+		expect(captured.map((event) => event.event)).toEqual([
+			"$cloudflare_issue",
+			"$cloudflare_issue_occurrence",
+			"$cloudflare_issue_occurrence",
+		]);
+		const [issue, ...occurrences] = captured;
+		expect(issue?.distinct_id).toBe(`cloudflare-issue:${ISSUE}`);
+		expect(issue?.properties).toMatchObject({
+			$cloudflare_issue_count: 2,
+			$process_person_profile: false,
+		});
+		for (const occurrence of occurrences) {
+			expect(occurrence.distinct_id).toBe("plovent-probe-visitor");
+			expect(occurrence.properties).toMatchObject({
+				$session_id: "plovent-probe-session",
+				$cloudflare_issue_id: ISSUE,
+				$cloudflare_worker: "plovent-issues-probe",
+				$cloudflare_status_code: 500,
+			});
+		}
+		expect([...issues.cloudflare.rows.keys()].sort()).toEqual([
+			"01M4GQJFHX0000000000000003",
+			"01M4GQJHSJ0000000000000003",
+		]);
+		const read = await ask("GET", "/v0/error_tracking/cloudflare");
+		expect(read.body.last_delivery_at).toBe("2026-10-09T17:00:00Z");
+	});
+
+	it("record an issue once however often Cloudflare sends it, and each occurrence once", async () => {
+		const { connect, deliver, captured } = await deployment();
+		await connect();
+		await deliver(FIXTURES.webhook_issue_start.body);
+		const again = await deliver(FIXTURES.webhook_issue_start.body);
+		expect(again.body).toMatchObject({
+			duplicate: true,
+			occurrences: { read: 2, recorded: 0, pages: 1, error: null },
+		});
+		expect(captured).toHaveLength(3);
+		// The issue's end is another delivery: recorded, its occurrences not again.
+		const ended = await deliver({
+			...FIXTURES.webhook_issue_start.body,
+			alert_event: "ALERT_STATE_EVENT_END",
+		});
+		expect(ended.body).toMatchObject({ state: "end", duplicate: false });
+		expect(captured.map((event) => event.event)).toEqual([
+			"$cloudflare_issue",
+			"$cloudflare_issue_occurrence",
+			"$cloudflare_issue_occurrence",
+			"$cloudflare_issue",
+		]);
+	});
+
+	it("read occurrences page after page, by Cloudflare's cursor", async () => {
+		const { connect, deliver, captured, cloudflare } = await deployment();
+		const [newest, older] = FIXTURES.occurrences_result;
+		cloudflare.pages = new Map([
+			["", { result: [newest], result_info: { cursor: "next page" } }],
+			["cursor=next%20page", { result: [older] }],
+		]);
+		await connect();
+		const delivered = await deliver(FIXTURES.webhook_issue_start.body);
+		expect(delivered.body.occurrences).toEqual({ read: 2, recorded: 2, pages: 2, error: null });
+		expect(cloudflare.asked.slice(-2)).toEqual([
+			`/client/v4${occurrencesPath}`,
+			`/client/v4${occurrencesPath}?cursor=next%20page`,
+		]);
+		expect(captured.filter((event) => event.event === "$cloudflare_issue_occurrence")).toHaveLength(
+			2,
+		);
+	});
+
+	it("note Cloudflare's refusal to read occurrences on the connection, and still record the issue", async () => {
+		const { connect, deliver, captured, cloudflare, ask } = await deployment();
+		await connect();
+		cloudflare.refuse = 403;
+		const delivered = await deliver(FIXTURES.webhook_issue_start.body);
+		expect(delivered.status).toBe(200);
+		expect(delivered.body.occurrences).toEqual({
+			read: 0,
+			recorded: 0,
+			pages: 1,
+			error: "Cloudflare answered 403: Authentication error (code 10000)",
+		});
+		expect(captured.map((event) => event.event)).toEqual(["$cloudflare_issue"]);
+		const read = await ask("GET", "/v0/error_tracking/cloudflare");
+		expect(read.body).toMatchObject({
+			last_error: "Cloudflare answered 403: Authentication error (code 10000)",
+			last_error_at: "2026-10-09T17:00:00Z",
+		});
+		// The next delivery reads them, and the error is gone.
+		cloudflare.refuse = undefined;
+		await deliver({ ...FIXTURES.webhook_issue_start.body, alert_correlation_id: "another" });
+		expect((await ask("GET", "/v0/error_tracking/cloudflare")).body.last_error).toBeNull();
+		expect(captured.filter((event) => event.event === "$cloudflare_issue_occurrence")).toHaveLength(
+			2,
+		);
+	});
+
+	it("give the claim back where the issue cannot be recorded, so Cloudflare's retry is a first", async () => {
+		const failing = await deployment({ capture: "fails" });
+		await failing.connect();
+		const refused = await failing.deliver(FIXTURES.webhook_issue_start.body);
+		expect(refused).toMatchObject({ status: 503, body: { code: "not_recorded" } });
+		expect(failing.issues.cloudflare.deliveries.size).toBe(0);
+	});
+
+	it("read occurrences after the answer, where the Worker lets work outlive it", async () => {
+		const { connect, deliver, captured } = await deployment();
+		await connect();
+		const pending: Array<Promise<unknown>> = [];
+		const delivered = await deliver(FIXTURES.webhook_issue_start.body, SECRET, {
+			waitUntil: (promise) => void pending.push(promise),
+		});
+		expect(delivered.body.occurrences).toBe("reading");
+		await Promise.all(pending);
+		expect(captured.filter((event) => event.event === "$cloudflare_issue_occurrence")).toHaveLength(
+			2,
+		);
+	});
+});
+
+describe("the Worker's errors, joined", () => {
+	it("are listed by session, by person, by issue and since a time", async () => {
+		const { connect, deliver, ask } = await deployment();
+		await connect();
+		await deliver(FIXTURES.webhook_issue_start.body);
+		const bySession = await ask(
+			"GET",
+			"/v0/error_tracking/cloudflare/occurrences?session_id=plovent-probe-session",
+		);
+		expect((bySession.body.results as Json[]).map((one) => one.id)).toEqual([
+			"01M4GQJHSJ0000000000000003",
+			"01M4GQJFHX0000000000000003",
+		]);
+		expect((bySession.body.results as Json[])[0]).toMatchObject({
+			issue_id: ISSUE,
+			error: "Error: plovent probe: a logged error",
+			distinct_id: "plovent-probe-visitor",
+			ray_id: "a47eb9ab6e0fc481",
+			trace_id: "09bb0520c96c5d74d84770f323da8fe0",
+			status: 500,
+			search: ["a47eb9ab6e0fc481", "09bb0520c96c5d74d84770f323da8fe0"],
+		});
+		const byPerson = await ask(
+			"GET",
+			"/v0/error_tracking/cloudflare/occurrences?distinct_id=someone,plovent-probe-visitor&limit=1",
+		);
+		expect(byPerson.body.results).toHaveLength(1);
+		const none = await ask("GET", "/v0/error_tracking/cloudflare/occurrences?issue_id=another");
+		expect(none.body.results).toEqual([]);
+		expect((await ask("GET", "/v0/error_tracking/cloudflare/occurrences?limit=0")).status).toBe(
+			400,
+		);
+		expect(
+			(await ask("GET", "/v0/error_tracking/cloudflare/occurrences?since=yesterday")).status,
+		).toBe(400);
+	});
+
+	it("are joined into an issue's answer, by its latest occurrence's session or person", async () => {
+		const { connect, deliver, ask, issues } = await deployment();
+		await connect();
+		await deliver(FIXTURES.webhook_issue_start.body);
+		const item = (fingerprint: string, occurrence: LinkItem["occurrence"]): LinkItem => ({
+			fingerprint,
+			newIssueId: uuidV7(NOW),
+			name: `Error ${fingerprint}`,
+			description: "boom",
+			firstSeen: NOW,
+			...(occurrence ? { occurrence } : {}),
+		});
+		const [inSession, ofPerson, elsewhere] = await issues.link(
+			[
+				item("a", { session_id: "plovent-probe-session" }),
+				item("b", { distinct_id: "plovent-probe-visitor", session_id: "another" }),
+				item("c", { session_id: "another" }),
+			],
+			NOW,
+		);
+		const issueOf = async (id: string | undefined) =>
+			(await ask("GET", `/v0/error_tracking/issues/${id}`)).body.cloudflare as Json;
+		const joined = (await issueOf(inSession?.issueId)).server_occurrences as Json[];
+		expect(joined.map((one) => [one.id, one.matched_by])).toEqual([
+			["01M4GQJHSJ0000000000000003", "session"],
+			["01M4GQJFHX0000000000000003", "session"],
+		]);
+		const byPerson = (await issueOf(ofPerson?.issueId)).server_occurrences as Json[];
+		expect(byPerson.map((one) => one.matched_by)).toEqual(["person", "person"]);
+		expect(await issueOf(elsewhere?.issueId)).not.toHaveProperty("server_occurrences");
+	});
+
+	it("are in a recording's Cloudflare view, by its session, their Ray IDs among what to search", async () => {
+		const session = "0199a1b2-0000-7000-8000-0000000000aa";
+		const objects = new Map<string, Uint8Array>();
+		const store: RecordingStore = {
+			put: async (key, bytes) => void objects.set(key, bytes),
+			get: async (key) => objects.get(key) ?? null,
+			list: async (prefix) =>
+				[...objects.keys()]
+					.filter((key) => key.startsWith(prefix))
+					.sort()
+					.map((key) => ({ key, uploaded: NOW - 60_000 })),
+			delete: async (keys) => {
+				for (const key of keys) objects.delete(key);
+			},
+		};
+		objects.set(
+			recordingBlockKey("30d", "test", session, NOW - 120_000, NOW - 60_000, "a".repeat(32)),
+			await compressBlock(`["w",{"type":4,"timestamp":${NOW - 110_000}}]\n`),
+		);
+		const recordings: Recordings = {
+			store,
+			rows: { send: async () => {} } as unknown as Recordings["rows"],
+			hide: async () => ({}),
+		};
+		const { connect, deliver, ask, cloudflare } = await deployment({ api: { recordings } });
+		cloudflare.pages = new Map([
+			[
+				"",
+				{
+					result: FIXTURES.occurrences_result.map((one) => ({
+						...one,
+						context: { user: "plovent-probe-visitor", session },
+					})),
+				},
+			],
+		]);
+		await connect();
+		await deliver(FIXTURES.webhook_issue_start.body);
+		const view = await ask("GET", `/v0/recordings/${session}/cloudflare`);
+		expect(view.status).toBe(200);
+		expect((view.body.occurrences as Json[]).map((one) => one.ray_id)).toEqual([
+			"a47eb9ab6e0fc481",
+			"a47eb99cdc207ac0",
+		]);
+		expect(view.body.search).toEqual([session, "a47eb9ab6e0fc481", "a47eb99cdc207ac0"]);
+	});
+});

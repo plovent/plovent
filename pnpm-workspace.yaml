@@ -1,0 +1,129 @@
+packages:
+  - "packages/*"
+  - "apps/*"
+  - "commercial/*"
+  - "bench"
+  - "examples"
+  - "conformance"
+
+# Every dependency's one version, exact: each package.json says `catalog:`,
+# and `scripts/check-versions.ts` refuses anything else.
+catalog:
+  "@astrojs/cloudflare": 14.3.3
+  "@base-ui/react": 1.8.0
+  "@better-auth/cimd": 1.7.6
+  "@better-auth/core": 1.7.6
+  "@better-auth/mcp": 1.7.6
+  "@better-auth/oauth-provider": 1.7.6
+  "@better-auth/passkey": 1.7.6
+  "@better-auth/utils": 0.4.2
+  "@better-fetch/fetch": 1.3.2
+  "@cfworker/json-schema": 4.1.1
+  "@cloudflare/flagship": 0.5.0
+  "@cloudflare/kumo": 2.14.0
+  "@cloudflare/vite-plugin": 1.62.5
+  "@cloudflare/vitest-pool-workers": 0.22.0
+  "@cloudflare/workers-types": 5.20261001.1
+  "@fontsource-variable/inter": 5.3.0
+  "@fontsource-variable/inter-tight": 5.3.0
+  "@fontsource-variable/jetbrains-mono": 5.3.0
+  "@fumadocs/base-ui": 16.15.14
+  "@guanmingchiu/sqlparser-ts": 0.62.0
+  "@liquidglassjs/core": 0.5.3
+  "@liquidglassjs/react": 0.5.3
+  "@modelcontextprotocol/client": 2.1.0
+  "@openfeature/core": 1.12.0
+  "@openfeature/server-sdk": 1.23.0
+  "@openfeature/web-sdk": 1.10.0
+  "@opentelemetry/api": 1.9.1
+  "@orb3d/core": 0.2.2
+  "@phosphor-icons/react": 2.1.10
+  "@rrweb/record": 2.1.6
+  "@rrweb/rrweb-plugin-console-record": 2.1.6
+  "@shadcn/lint": 0.2.0
+  "@tailwindcss/vite": 4.3.3
+  "@tanstack/react-router": 1.170.39
+  "@tanstack/react-start": 1.168.58
+  "@types/luxon": 3.7.5
+  "@types/mdx": 2.0.14
+  "@types/node": 24.13.6
+  "@types/react": 19.3.0
+  "@types/react-dom": 19.3.0
+  "@types/semver": 7.8.0
+  "@valibot/to-json-schema": 1.8.0
+  "@vitejs/plugin-react": 6.1.1
+  "acorn": 8.18.0
+  "astro": 7.3.5
+  "better-auth": 1.7.6
+  "better-call": 1.4.0
+  "dependency-cruiser": 18.4.0
+  "esbuild": 0.28.2
+  "fflate": 0.8.3
+  "fumadocs-core": 16.15.14
+  "fumadocs-mdx": 15.4.4
+  "fzstd": 0.1.1
+  "jose": 6.2.12
+  "jsdom": 30.1.1
+  "kysely": 0.29.6
+  "luxon": 3.7.2
+  "nanostores": 1.5.3
+  "oxc-transform-react": 0.145.0
+  "oxfmt": 0.70.0
+  "oxlint": 1.85.0
+  "oxlint-tsgolint": 7.0.2003
+  "parse5": 8.0.1
+  "re2js": 2.8.6
+  "react": 19.3.0
+  "react-dom": 19.3.0
+  "semver": 7.8.5
+  "tailwindcss": 4.3.3
+  "typescript": 7.0.2
+  "valibot": 1.5.0
+  "vite": 8.3.1
+  "vitest": 4.1.11
+  "wrangler": 4.147.0
+  "yaml": 2.9.1
+  "zod": 4.6.5
+
+# The Node every tool and test runs on: package.json's engines, enforced.
+engineStrict: true
+
+# A release is installed only once it is a week old: of ten well-known supply
+# chain attacks, eight were caught within a week, most within hours, and a
+# fixed library bug is rarely exploited that fast (research/dependency-cooldowns-2026-09-26.md).
+# A version that fixes an advisory against what we run may be excepted, by
+# `pnpm update:latest`, naming the advisory. The explicitly requested first-party
+# orb3d release is also excepted; `scripts/check-versions.ts` refuses other exceptions.
+minimumReleaseAge: 10080
+minimumReleaseAgeExclude:
+  - "@orb3d/core@0.2.2" # FIRST-PARTY: Amir's orb3d release, explicitly requested for the logo.
+
+# dependency-cruiser reads TypeScript through the compiler API, which TypeScript
+# 7 no longer has: with only 7 installed it skips every .ts file and reports no
+# violations. It gets 6 of its own until it supports 7; the project's tsc stays
+# on 7. Remove this once a dependency-cruiser release accepts typescript 7.
+packageExtensions:
+  dependency-cruiser:
+    dependencies:
+      typescript: 6.0.3
+
+# The test pool pins its own wrangler and miniflare, and so a workerd from
+# 2026-08-15 (0.22.0 and 0.23.0 alike), older than the one wrangler and the
+# Vite plugin run, and without the span API (`tracing.getActiveSpan()`, in
+# workerd since 2026-09-04) that @plovent/worker sets the visitor with. The
+# pool runs on the catalog's wrangler and that wrangler's own miniflare: one
+# runtime for every test and build, which `scripts/check-versions.ts` holds.
+overrides:
+  "@cloudflare/vitest-pool-workers>wrangler": "catalog:"
+  "@cloudflare/vitest-pool-workers>miniflare": 5.20261001.0-alpha
+
+# pnpm 11 blocks dependency build scripts by default. Wrangler's bundler needs these.
+allowBuilds:
+  esbuild: true
+  workerd: true
+
+# The SQL parser's package exports only its Node and browser loader, which reads
+# the WebAssembly from disk. A Worker is handed the module compiled at upload
+# instead, so the patch exports the WebAssembly and its glue themselves.
+patchedDependencies:
+  "@guanmingchiu/sqlparser-ts@0.62.0": patches/@guanmingchiu__sqlparser-ts@0.62.0.patch

@@ -1,0 +1,3072 @@
+{
+  "sdk": {
+    "name": "posthog-rs-v0",
+    "version": "0.27.0",
+    "type": "server",
+    "capabilities": [
+      "capture_v0"
+    ]
+  },
+  "protocol": "v0",
+  "fidelity": "wire",
+  "harness": {
+    "repo": "https://github.com/PostHog/posthog-sdk-test-harness",
+    "commit": "e32f08bd30fab57ce543da5808a668d0fda697b0",
+    "license": "MIT, (c) PostHog Inc."
+  },
+  "recorded_at": "2026-10-01T18:50:30+00:00",
+  "summary": {
+    "passed": 29,
+    "failed": 0,
+    "skipped": 1
+  },
+  "tests": {
+    "capture/batch_format.flush_with_no_events_sends_nothing": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Flushing with no pending events should not send a request",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 0
+          }
+        }
+      ],
+      "requests": []
+    },
+    "capture/batch_format.multiple_events_batched_together": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Multiple events should be sent in a single batch request",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "flush_at": 10
+          }
+        },
+        {
+          "action": "capture_multiple",
+          "params": {
+            "count": 5,
+            "params": {
+              "distinct_id": "test_user",
+              "event": "test_event_{index}"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        },
+        {
+          "action": "assert_batch_format",
+          "params": {
+            "has_batch_array": true
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880621533,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo1MDoyMS41MzE5NjIrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNkLWEzZDQtNzY4OC1hYTcxLTQ2MDMxNGJkZGM0NCIsImV2ZW50IjoidGVzdF9ldmVudF8wIiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJwcm9wZXJ0aWVzIjp7IiRsaWJfdmVyc2lvbiI6IjAuMjcuMCIsIiRsaWJfdmVyc2lvbl9fbWFqb3IiOjAsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjAsIiRvcyI6Ik1hYyBPUyIsIiRvc192ZXJzaW9uIjoiMjcuMC4wIiwiJGlzX3NlcnZlciI6dHJ1ZSwiJGxpYl92ZXJzaW9uX19taW5vciI6MjcsIiRsaWIiOiJwb3N0aG9nLXJzIn0sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NTA6MjEuNTI0ODQ4WiJ9LHsidXVpZCI6IjAxYTBmOGNkLWEzZDYtNzI1OC04MzIxLTMzMTFlYTMwNGQ3ZCIsImV2ZW50IjoidGVzdF9ldmVudF8xIiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJwcm9wZXJ0aWVzIjp7IiRsaWIiOiJwb3N0aG9nLXJzIiwiJGxpYl92ZXJzaW9uX19wYXRjaCI6MCwiJG9zX3ZlcnNpb24iOiIyNy4wLjAiLCIkbGliX3ZlcnNpb25fX21ham9yIjowLCIkb3MiOiJNYWMgT1MiLCIkbGliX3ZlcnNpb24iOiIwLjI3LjAiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliX3ZlcnNpb25fX21pbm9yIjoyN30sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NTA6MjEuNTI2NDc3WiJ9LHsidXVpZCI6IjAxYTBmOGNkLWEzZDctNzA3Mi1hNTU0LTk4ZjQ2MWQxNmNmNiIsImV2ZW50IjoidGVzdF9ldmVudF8yIiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJwcm9wZXJ0aWVzIjp7IiRvc192ZXJzaW9uIjoiMjcuMC4wIiwiJG9zIjoiTWFjIE9TIiwiJGxpYl92ZXJzaW9uX19tYWpvciI6MCwiJGlzX3NlcnZlciI6dHJ1ZSwiJGxpYl92ZXJzaW9uX19taW5vciI6MjcsIiRsaWJfdmVyc2lvbiI6IjAuMjcuMCIsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjAsIiRsaWIiOiJwb3N0aG9nLXJzIn0sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NTA6MjEuNTI3ODMyWiJ9LHsidXVpZCI6IjAxYTBmOGNkLWEzZDktNzZmMi05YzVjLTI0MjkxNzhiODU0ZiIsImV2ZW50IjoidGVzdF9ldmVudF8zIiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJwcm9wZXJ0aWVzIjp7IiRpc19zZXJ2ZXIiOnRydWUsIiRvcyI6Ik1hYyBPUyIsIiRsaWJfdmVyc2lvbiI6IjAuMjcuMCIsIiRvc192ZXJzaW9uIjoiMjcuMC4wIiwiJGxpYl92ZXJzaW9uX19taW5vciI6MjcsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjAsIiRsaWJfdmVyc2lvbl9fbWFqb3IiOjAsIiRsaWIiOiJwb3N0aG9nLXJzIn0sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NTA6MjEuNTI5MTA3WiJ9LHsidXVpZCI6IjAxYTBmOGNkLWEzZGEtNzU2OC04NGZlLWU2NTZmZDI4NTVhMSIsImV2ZW50IjoidGVzdF9ldmVudF80IiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJwcm9wZXJ0aWVzIjp7IiRsaWIiOiJwb3N0aG9nLXJzIiwiJGxpYl92ZXJzaW9uX19wYXRjaCI6MCwiJG9zIjoiTWFjIE9TIiwiJG9zX3ZlcnNpb24iOiIyNy4wLjAiLCIkbGliX3ZlcnNpb24iOiIwLjI3LjAiLCIkbGliX3ZlcnNpb25fX21ham9yIjowLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliX3ZlcnNpb25fX21pbm9yIjoyN30sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NTA6MjEuNTMwNDU0WiJ9XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cd-a3d4-7688-aa71-460314bddc44",
+              "event": "test_event_0",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib_version": "0.27.0",
+                "$lib_version__major": 0,
+                "$lib_version__patch": 0,
+                "$os": "Mac OS",
+                "$os_version": "27.0.0",
+                "$is_server": true,
+                "$lib_version__minor": 27,
+                "$lib": "posthog-rs"
+              },
+              "timestamp": "2026-10-01T18:50:21.524848Z"
+            },
+            {
+              "uuid": "01a0f8cd-a3d6-7258-8321-3311ea304d7d",
+              "event": "test_event_1",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-rs",
+                "$lib_version__patch": 0,
+                "$os_version": "27.0.0",
+                "$lib_version__major": 0,
+                "$os": "Mac OS",
+                "$lib_version": "0.27.0",
+                "$is_server": true,
+                "$lib_version__minor": 27
+              },
+              "timestamp": "2026-10-01T18:50:21.526477Z"
+            },
+            {
+              "uuid": "01a0f8cd-a3d7-7072-a554-98f461d16cf6",
+              "event": "test_event_2",
+              "distinct_id": "test_user",
+              "properties": {
+                "$os_version": "27.0.0",
+                "$os": "Mac OS",
+                "$lib_version__major": 0,
+                "$is_server": true,
+                "$lib_version__minor": 27,
+                "$lib_version": "0.27.0",
+                "$lib_version__patch": 0,
+                "$lib": "posthog-rs"
+              },
+              "timestamp": "2026-10-01T18:50:21.527832Z"
+            },
+            {
+              "uuid": "01a0f8cd-a3d9-76f2-9c5c-2429178b854f",
+              "event": "test_event_3",
+              "distinct_id": "test_user",
+              "properties": {
+                "$is_server": true,
+                "$os": "Mac OS",
+                "$lib_version": "0.27.0",
+                "$os_version": "27.0.0",
+                "$lib_version__minor": 27,
+                "$lib_version__patch": 0,
+                "$lib_version__major": 0,
+                "$lib": "posthog-rs"
+              },
+              "timestamp": "2026-10-01T18:50:21.529107Z"
+            },
+            {
+              "uuid": "01a0f8cd-a3da-7568-84fe-e656fd2855a1",
+              "event": "test_event_4",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-rs",
+                "$lib_version__patch": 0,
+                "$os": "Mac OS",
+                "$os_version": "27.0.0",
+                "$lib_version": "0.27.0",
+                "$lib_version__major": 0,
+                "$is_server": true,
+                "$lib_version__minor": 27
+              },
+              "timestamp": "2026-10-01T18:50:21.530454Z"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/batch_format.uses_proper_batch_structure": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should send events in proper batch format with api_key and batch array",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_batch_format",
+          "params": {
+            "has_api_key_field": true,
+            "has_batch_array": true
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880621514,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo1MDoyMS41MTMxOTUrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNkLWEzYzctNzY3Yy1iNGQ0LWY5ZGU5NDc1YmUwMCIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkbGliX3ZlcnNpb25fX21ham9yIjowLCIkbGliX3ZlcnNpb25fX21pbm9yIjoyNywiJG9zIjoiTWFjIE9TIiwiJGxpYiI6InBvc3Rob2ctcnMiLCIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjAsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWJfdmVyc2lvbiI6IjAuMjcuMCJ9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjUwOjIxLjUxMTMzOFoifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cd-a3c7-767c-b4d4-f9de9475be00",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib_version__major": 0,
+                "$lib_version__minor": 27,
+                "$os": "Mac OS",
+                "$lib": "posthog-rs",
+                "$os_version": "27.0.0",
+                "$lib_version__patch": 0,
+                "$is_server": true,
+                "$lib_version": "0.27.0"
+              },
+              "timestamp": "2026-10-01T18:50:21.511338Z"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/compression.sends_gzip_when_enabled": {
+      "passed": null,
+      "skipped": true,
+      "message": "init sets enable_compression: the client takes compression from its own configuration at start-up, not per client",
+      "description": "SDK should send gzip-compressed data when compression is enabled",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "enable_compression": true
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_request_has_header",
+          "params": {
+            "header": "Content-Encoding",
+            "expected": "gzip"
+          }
+        }
+      ],
+      "requests": []
+    },
+    "capture/deduplication.different_events_have_different_uuids": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Different events should have different UUIDs",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event",
+            "properties": {
+              "key": "value"
+            }
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event",
+            "properties": {
+              "key": "value"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_different_uuids"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880621505,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo1MDoyMS41MDQxOTIrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNkLWEzYmMtNzE4ZC05NmM1LTY1NjIxM2FiODFlYyIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkbGliX3ZlcnNpb25fX3BhdGNoIjowLCIkbGliX3ZlcnNpb25fX21ham9yIjowLCIkbGliX3ZlcnNpb25fX21pbm9yIjoyNywiJG9zX3ZlcnNpb24iOiIyNy4wLjAiLCIkaXNfc2VydmVyIjp0cnVlLCIkb3MiOiJNYWMgT1MiLCIkbGliIjoicG9zdGhvZy1ycyIsImtleSI6InZhbHVlIiwiJGxpYl92ZXJzaW9uIjoiMC4yNy4wIn0sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NTA6MjEuNTAwNjg1WiJ9LHsidXVpZCI6IjAxYTBmOGNkLWEzYmUtNzUzOC1iMTYxLWEzZjM1ZjNmNGNkMiIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyJrZXkiOiJ2YWx1ZSIsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjAsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWIiOiJwb3N0aG9nLXJzIiwiJGxpYl92ZXJzaW9uX19taW5vciI6MjcsIiRvcyI6Ik1hYyBPUyIsIiRsaWJfdmVyc2lvbiI6IjAuMjcuMCIsIiRsaWJfdmVyc2lvbl9fbWFqb3IiOjAsIiRvc192ZXJzaW9uIjoiMjcuMC4wIn0sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NTA6MjEuNTAyNDkxWiJ9XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cd-a3bc-718d-96c5-656213ab81ec",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib_version__patch": 0,
+                "$lib_version__major": 0,
+                "$lib_version__minor": 27,
+                "$os_version": "27.0.0",
+                "$is_server": true,
+                "$os": "Mac OS",
+                "$lib": "posthog-rs",
+                "key": "value",
+                "$lib_version": "0.27.0"
+              },
+              "timestamp": "2026-10-01T18:50:21.500685Z"
+            },
+            {
+              "uuid": "01a0f8cd-a3be-7538-b161-a3f35f3f4cd2",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "key": "value",
+                "$lib_version__patch": 0,
+                "$is_server": true,
+                "$lib": "posthog-rs",
+                "$lib_version__minor": 27,
+                "$os": "Mac OS",
+                "$lib_version": "0.27.0",
+                "$lib_version__major": 0,
+                "$os_version": "27.0.0"
+              },
+              "timestamp": "2026-10-01T18:50:21.502491Z"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.generates_unique_uuids": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Each event should have a unique UUID",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture_multiple",
+          "params": {
+            "count": 5,
+            "params": {
+              "distinct_id": "test_user",
+              "event": "test_event_{index}"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_all_uuids_unique"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880601412,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo1MDowMS40MTE1MDYrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNkLTU1M2QtNzE3ZC04MWE0LWVjNWNiNTlmNzhiYSIsImV2ZW50IjoidGVzdF9ldmVudF8wIiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJwcm9wZXJ0aWVzIjp7IiRsaWJfdmVyc2lvbl9fbWlub3IiOjI3LCIkaXNfc2VydmVyIjp0cnVlLCIkb3MiOiJNYWMgT1MiLCIkbGliIjoicG9zdGhvZy1ycyIsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjAsIiRvc192ZXJzaW9uIjoiMjcuMC4wIiwiJGxpYl92ZXJzaW9uX19tYWpvciI6MCwiJGxpYl92ZXJzaW9uIjoiMC4yNy4wIn0sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NTA6MDEuNDA1MTQ4WiJ9LHsidXVpZCI6IjAxYTBmOGNkLTU1M2UtNzU5Zi1hYTNlLTcxYzdlZGEwODZjOCIsImV2ZW50IjoidGVzdF9ldmVudF8xIiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJwcm9wZXJ0aWVzIjp7IiRvc192ZXJzaW9uIjoiMjcuMC4wIiwiJGxpYl92ZXJzaW9uX19tYWpvciI6MCwiJGxpYl92ZXJzaW9uX19wYXRjaCI6MCwiJGxpYl92ZXJzaW9uX19taW5vciI6MjcsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWJfdmVyc2lvbiI6IjAuMjcuMCIsIiRsaWIiOiJwb3N0aG9nLXJzIiwiJG9zIjoiTWFjIE9TIn0sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NTA6MDEuNDA2MjY2WiJ9LHsidXVpZCI6IjAxYTBmOGNkLTU1M2YtNzFlOS1hZWJmLWEwNmIwMjgzZGJhOCIsImV2ZW50IjoidGVzdF9ldmVudF8yIiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJwcm9wZXJ0aWVzIjp7IiRsaWIiOiJwb3N0aG9nLXJzIiwiJG9zX3ZlcnNpb24iOiIyNy4wLjAiLCIkb3MiOiJNYWMgT1MiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliX3ZlcnNpb24iOiIwLjI3LjAiLCIkbGliX3ZlcnNpb25fX21ham9yIjowLCIkbGliX3ZlcnNpb25fX21pbm9yIjoyNywiJGxpYl92ZXJzaW9uX19wYXRjaCI6MH0sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NTA6MDEuNDA3NjM2WiJ9LHsidXVpZCI6IjAxYTBmOGNkLTU1NDEtNzU0Ni1hYjA1LTJmNjhlMmY3MTljZSIsImV2ZW50IjoidGVzdF9ldmVudF8zIiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJwcm9wZXJ0aWVzIjp7IiRsaWJfdmVyc2lvbl9fbWlub3IiOjI3LCIkb3MiOiJNYWMgT1MiLCIkbGliX3ZlcnNpb25fX3BhdGNoIjowLCIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWIiOiJwb3N0aG9nLXJzIiwiJGxpYl92ZXJzaW9uX19tYWpvciI6MCwiJGxpYl92ZXJzaW9uIjoiMC4yNy4wIn0sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NTA6MDEuNDA5MDg1WiJ9LHsidXVpZCI6IjAxYTBmOGNkLTU1NDItNzE0NC05YmNkLTM1N2I0ODRiMjUwZiIsImV2ZW50IjoidGVzdF9ldmVudF80IiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJwcm9wZXJ0aWVzIjp7IiRsaWJfdmVyc2lvbiI6IjAuMjcuMCIsIiRsaWIiOiJwb3N0aG9nLXJzIiwiJG9zIjoiTWFjIE9TIiwiJGxpYl92ZXJzaW9uX19taW5vciI6MjcsIiRvc192ZXJzaW9uIjoiMjcuMC4wIiwiJGxpYl92ZXJzaW9uX19wYXRjaCI6MCwiJGxpYl92ZXJzaW9uX19tYWpvciI6MCwiJGlzX3NlcnZlciI6dHJ1ZX0sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NTA6MDEuNDEwMjAzWiJ9XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cd-553d-717d-81a4-ec5cb59f78ba",
+              "event": "test_event_0",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib_version__minor": 27,
+                "$is_server": true,
+                "$os": "Mac OS",
+                "$lib": "posthog-rs",
+                "$lib_version__patch": 0,
+                "$os_version": "27.0.0",
+                "$lib_version__major": 0,
+                "$lib_version": "0.27.0"
+              },
+              "timestamp": "2026-10-01T18:50:01.405148Z"
+            },
+            {
+              "uuid": "01a0f8cd-553e-759f-aa3e-71c7eda086c8",
+              "event": "test_event_1",
+              "distinct_id": "test_user",
+              "properties": {
+                "$os_version": "27.0.0",
+                "$lib_version__major": 0,
+                "$lib_version__patch": 0,
+                "$lib_version__minor": 27,
+                "$is_server": true,
+                "$lib_version": "0.27.0",
+                "$lib": "posthog-rs",
+                "$os": "Mac OS"
+              },
+              "timestamp": "2026-10-01T18:50:01.406266Z"
+            },
+            {
+              "uuid": "01a0f8cd-553f-71e9-aebf-a06b0283dba8",
+              "event": "test_event_2",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-rs",
+                "$os_version": "27.0.0",
+                "$os": "Mac OS",
+                "$is_server": true,
+                "$lib_version": "0.27.0",
+                "$lib_version__major": 0,
+                "$lib_version__minor": 27,
+                "$lib_version__patch": 0
+              },
+              "timestamp": "2026-10-01T18:50:01.407636Z"
+            },
+            {
+              "uuid": "01a0f8cd-5541-7546-ab05-2f68e2f719ce",
+              "event": "test_event_3",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib_version__minor": 27,
+                "$os": "Mac OS",
+                "$lib_version__patch": 0,
+                "$os_version": "27.0.0",
+                "$is_server": true,
+                "$lib": "posthog-rs",
+                "$lib_version__major": 0,
+                "$lib_version": "0.27.0"
+              },
+              "timestamp": "2026-10-01T18:50:01.409085Z"
+            },
+            {
+              "uuid": "01a0f8cd-5542-7144-9bcd-357b484b250f",
+              "event": "test_event_4",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib_version": "0.27.0",
+                "$lib": "posthog-rs",
+                "$os": "Mac OS",
+                "$lib_version__minor": 27,
+                "$os_version": "27.0.0",
+                "$lib_version__patch": 0,
+                "$lib_version__major": 0,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:50:01.410203Z"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.no_duplicate_events_in_batch": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "A batch request should not contain duplicate events",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "flush_at": 10
+          }
+        },
+        {
+          "action": "capture_multiple",
+          "params": {
+            "count": 5,
+            "params": {
+              "distinct_id": "test_user",
+              "event": "test_event_{index}"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 1
+          }
+        },
+        {
+          "action": "assert_no_duplicate_events_in_batch"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880621494,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo1MDoyMS40OTIyNzQrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNkLWEzYTYtNzMxZi1hNWU5LTBjMGNiNDc2MDEzYiIsImV2ZW50IjoidGVzdF9ldmVudF8wIiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJwcm9wZXJ0aWVzIjp7IiRsaWIiOiJwb3N0aG9nLXJzIiwiJG9zIjoiTWFjIE9TIiwiJGlzX3NlcnZlciI6dHJ1ZSwiJGxpYl92ZXJzaW9uX19wYXRjaCI6MCwiJGxpYl92ZXJzaW9uIjoiMC4yNy4wIiwiJGxpYl92ZXJzaW9uX19tYWpvciI6MCwiJG9zX3ZlcnNpb24iOiIyNy4wLjAiLCIkbGliX3ZlcnNpb25fX21pbm9yIjoyN30sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NTA6MjEuNDc5MDIzWiJ9LHsidXVpZCI6IjAxYTBmOGNkLWEzYWEtNzM3NS05OTVhLTI4MjBmZDUwMmM3MiIsImV2ZW50IjoidGVzdF9ldmVudF8xIiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJwcm9wZXJ0aWVzIjp7IiRsaWIiOiJwb3N0aG9nLXJzIiwiJG9zX3ZlcnNpb24iOiIyNy4wLjAiLCIkbGliX3ZlcnNpb25fX21pbm9yIjoyNywiJGxpYl92ZXJzaW9uX19wYXRjaCI6MCwiJGxpYl92ZXJzaW9uIjoiMC4yNy4wIiwiJGlzX3NlcnZlciI6dHJ1ZSwiJGxpYl92ZXJzaW9uX19tYWpvciI6MCwiJG9zIjoiTWFjIE9TIn0sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NTA6MjEuNDgyOTQyWiJ9LHsidXVpZCI6IjAxYTBmOGNkLWEzYWQtNzFkNy1iOTM5LTBkNzliODVkMjJlMSIsImV2ZW50IjoidGVzdF9ldmVudF8yIiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJwcm9wZXJ0aWVzIjp7IiRsaWJfdmVyc2lvbiI6IjAuMjcuMCIsIiRsaWJfdmVyc2lvbl9fbWlub3IiOjI3LCIkaXNfc2VydmVyIjp0cnVlLCIkbGliX3ZlcnNpb25fX3BhdGNoIjowLCIkbGliX3ZlcnNpb25fX21ham9yIjowLCIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRvcyI6Ik1hYyBPUyIsIiRsaWIiOiJwb3N0aG9nLXJzIn0sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NTA6MjEuNDg1NzM4WiJ9LHsidXVpZCI6IjAxYTBmOGNkLWEzYWYtNzA0Mi04NDAzLTlkYmY2YmEyZDhjMSIsImV2ZW50IjoidGVzdF9ldmVudF8zIiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJwcm9wZXJ0aWVzIjp7IiRvc192ZXJzaW9uIjoiMjcuMC4wIiwiJGxpYiI6InBvc3Rob2ctcnMiLCIkbGliX3ZlcnNpb25fX21pbm9yIjoyNywiJG9zIjoiTWFjIE9TIiwiJGxpYl92ZXJzaW9uX19wYXRjaCI6MCwiJGlzX3NlcnZlciI6dHJ1ZSwiJGxpYl92ZXJzaW9uIjoiMC4yNy4wIiwiJGxpYl92ZXJzaW9uX19tYWpvciI6MH0sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NTA6MjEuNDg3OTc5WiJ9LHsidXVpZCI6IjAxYTBmOGNkLWEzYjItNzYzOS04N2JlLTIzMGQ2YWZlNDY5YiIsImV2ZW50IjoidGVzdF9ldmVudF80IiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJwcm9wZXJ0aWVzIjp7IiRsaWJfdmVyc2lvbl9fbWFqb3IiOjAsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWJfdmVyc2lvbl9fbWlub3IiOjI3LCIkb3MiOiJNYWMgT1MiLCIkbGliX3ZlcnNpb24iOiIwLjI3LjAiLCIkbGliX3ZlcnNpb25fX3BhdGNoIjowLCIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRsaWIiOiJwb3N0aG9nLXJzIn0sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NTA6MjEuNDkwMTkyWiJ9XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cd-a3a6-731f-a5e9-0c0cb476013b",
+              "event": "test_event_0",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-rs",
+                "$os": "Mac OS",
+                "$is_server": true,
+                "$lib_version__patch": 0,
+                "$lib_version": "0.27.0",
+                "$lib_version__major": 0,
+                "$os_version": "27.0.0",
+                "$lib_version__minor": 27
+              },
+              "timestamp": "2026-10-01T18:50:21.479023Z"
+            },
+            {
+              "uuid": "01a0f8cd-a3aa-7375-995a-2820fd502c72",
+              "event": "test_event_1",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-rs",
+                "$os_version": "27.0.0",
+                "$lib_version__minor": 27,
+                "$lib_version__patch": 0,
+                "$lib_version": "0.27.0",
+                "$is_server": true,
+                "$lib_version__major": 0,
+                "$os": "Mac OS"
+              },
+              "timestamp": "2026-10-01T18:50:21.482942Z"
+            },
+            {
+              "uuid": "01a0f8cd-a3ad-71d7-b939-0d79b85d22e1",
+              "event": "test_event_2",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib_version": "0.27.0",
+                "$lib_version__minor": 27,
+                "$is_server": true,
+                "$lib_version__patch": 0,
+                "$lib_version__major": 0,
+                "$os_version": "27.0.0",
+                "$os": "Mac OS",
+                "$lib": "posthog-rs"
+              },
+              "timestamp": "2026-10-01T18:50:21.485738Z"
+            },
+            {
+              "uuid": "01a0f8cd-a3af-7042-8403-9dbf6ba2d8c1",
+              "event": "test_event_3",
+              "distinct_id": "test_user",
+              "properties": {
+                "$os_version": "27.0.0",
+                "$lib": "posthog-rs",
+                "$lib_version__minor": 27,
+                "$os": "Mac OS",
+                "$lib_version__patch": 0,
+                "$is_server": true,
+                "$lib_version": "0.27.0",
+                "$lib_version__major": 0
+              },
+              "timestamp": "2026-10-01T18:50:21.487979Z"
+            },
+            {
+              "uuid": "01a0f8cd-a3b2-7639-87be-230d6afe469b",
+              "event": "test_event_4",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib_version__major": 0,
+                "$is_server": true,
+                "$lib_version__minor": 27,
+                "$os": "Mac OS",
+                "$lib_version": "0.27.0",
+                "$lib_version__patch": 0,
+                "$os_version": "27.0.0",
+                "$lib": "posthog-rs"
+              },
+              "timestamp": "2026-10-01T18:50:21.490192Z"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.preserves_uuid_and_timestamp_on_batch_retry": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "All events in a batch should keep their original UUIDs and timestamps across retries",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init",
+          "params": {
+            "flush_at": 10
+          }
+        },
+        {
+          "action": "capture_multiple",
+          "params": {
+            "count": 3,
+            "params": {
+              "distinct_id": "test_user",
+              "event": "test_event_{index}"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_uuid_preserved_on_retry"
+        },
+        {
+          "action": "assert_timestamp_preserved_on_retry"
+        },
+        {
+          "action": "assert_no_duplicate_events_in_batch"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880616457,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo1MDoxNi40NTUwOTIrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNkLThmZmYtNzYwMy05YTRmLWM1NzBiZDZkYjljMyIsImV2ZW50IjoidGVzdF9ldmVudF8wIiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJwcm9wZXJ0aWVzIjp7IiRvcyI6Ik1hYyBPUyIsIiRsaWJfdmVyc2lvbl9fbWlub3IiOjI3LCIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWJfdmVyc2lvbiI6IjAuMjcuMCIsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjAsIiRsaWJfdmVyc2lvbl9fbWFqb3IiOjAsIiRsaWIiOiJwb3N0aG9nLXJzIn0sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NTA6MTYuNDQ3MjIyWiJ9LHsidXVpZCI6IjAxYTBmOGNkLTkwMDItNzBiYS1iZGFiLTRjYjkyNzEzNjRjZCIsImV2ZW50IjoidGVzdF9ldmVudF8xIiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJwcm9wZXJ0aWVzIjp7IiRsaWIiOiJwb3N0aG9nLXJzIiwiJG9zIjoiTWFjIE9TIiwiJGlzX3NlcnZlciI6dHJ1ZSwiJG9zX3ZlcnNpb24iOiIyNy4wLjAiLCIkbGliX3ZlcnNpb25fX21pbm9yIjoyNywiJGxpYl92ZXJzaW9uX19tYWpvciI6MCwiJGxpYl92ZXJzaW9uIjoiMC4yNy4wIiwiJGxpYl92ZXJzaW9uX19wYXRjaCI6MH0sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NTA6MTYuNDUwNzAwWiJ9LHsidXVpZCI6IjAxYTBmOGNkLTkwMDUtNzBmZS05NWUxLWUxNzliNDYyYzdkZCIsImV2ZW50IjoidGVzdF9ldmVudF8yIiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJwcm9wZXJ0aWVzIjp7IiRsaWJfdmVyc2lvbiI6IjAuMjcuMCIsIiRsaWJfdmVyc2lvbl9fbWFqb3IiOjAsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjAsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWIiOiJwb3N0aG9nLXJzIiwiJGxpYl92ZXJzaW9uX19taW5vciI6MjcsIiRvcyI6Ik1hYyBPUyIsIiRvc192ZXJzaW9uIjoiMjcuMC4wIn0sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NTA6MTYuNDUzMTU2WiJ9XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cd-8fff-7603-9a4f-c570bd6db9c3",
+              "event": "test_event_0",
+              "distinct_id": "test_user",
+              "properties": {
+                "$os": "Mac OS",
+                "$lib_version__minor": 27,
+                "$os_version": "27.0.0",
+                "$is_server": true,
+                "$lib_version": "0.27.0",
+                "$lib_version__patch": 0,
+                "$lib_version__major": 0,
+                "$lib": "posthog-rs"
+              },
+              "timestamp": "2026-10-01T18:50:16.447222Z"
+            },
+            {
+              "uuid": "01a0f8cd-9002-70ba-bdab-4cb9271364cd",
+              "event": "test_event_1",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-rs",
+                "$os": "Mac OS",
+                "$is_server": true,
+                "$os_version": "27.0.0",
+                "$lib_version__minor": 27,
+                "$lib_version__major": 0,
+                "$lib_version": "0.27.0",
+                "$lib_version__patch": 0
+              },
+              "timestamp": "2026-10-01T18:50:16.450700Z"
+            },
+            {
+              "uuid": "01a0f8cd-9005-70fe-95e1-e179b462c7dd",
+              "event": "test_event_2",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib_version": "0.27.0",
+                "$lib_version__major": 0,
+                "$lib_version__patch": 0,
+                "$is_server": true,
+                "$lib": "posthog-rs",
+                "$lib_version__minor": 27,
+                "$os": "Mac OS",
+                "$os_version": "27.0.0"
+              },
+              "timestamp": "2026-10-01T18:50:16.453156Z"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880616673,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo1MDoxNi40NTUwOTIrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNkLThmZmYtNzYwMy05YTRmLWM1NzBiZDZkYjljMyIsImV2ZW50IjoidGVzdF9ldmVudF8wIiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJwcm9wZXJ0aWVzIjp7IiRvcyI6Ik1hYyBPUyIsIiRsaWJfdmVyc2lvbl9fbWlub3IiOjI3LCIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWJfdmVyc2lvbiI6IjAuMjcuMCIsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjAsIiRsaWJfdmVyc2lvbl9fbWFqb3IiOjAsIiRsaWIiOiJwb3N0aG9nLXJzIn0sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NTA6MTYuNDQ3MjIyWiJ9LHsidXVpZCI6IjAxYTBmOGNkLTkwMDItNzBiYS1iZGFiLTRjYjkyNzEzNjRjZCIsImV2ZW50IjoidGVzdF9ldmVudF8xIiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJwcm9wZXJ0aWVzIjp7IiRsaWIiOiJwb3N0aG9nLXJzIiwiJG9zIjoiTWFjIE9TIiwiJGlzX3NlcnZlciI6dHJ1ZSwiJG9zX3ZlcnNpb24iOiIyNy4wLjAiLCIkbGliX3ZlcnNpb25fX21pbm9yIjoyNywiJGxpYl92ZXJzaW9uX19tYWpvciI6MCwiJGxpYl92ZXJzaW9uIjoiMC4yNy4wIiwiJGxpYl92ZXJzaW9uX19wYXRjaCI6MH0sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NTA6MTYuNDUwNzAwWiJ9LHsidXVpZCI6IjAxYTBmOGNkLTkwMDUtNzBmZS05NWUxLWUxNzliNDYyYzdkZCIsImV2ZW50IjoidGVzdF9ldmVudF8yIiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJwcm9wZXJ0aWVzIjp7IiRsaWJfdmVyc2lvbiI6IjAuMjcuMCIsIiRsaWJfdmVyc2lvbl9fbWFqb3IiOjAsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjAsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWIiOiJwb3N0aG9nLXJzIiwiJGxpYl92ZXJzaW9uX19taW5vciI6MjcsIiRvcyI6Ik1hYyBPUyIsIiRvc192ZXJzaW9uIjoiMjcuMC4wIn0sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NTA6MTYuNDUzMTU2WiJ9XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cd-8fff-7603-9a4f-c570bd6db9c3",
+              "event": "test_event_0",
+              "distinct_id": "test_user",
+              "properties": {
+                "$os": "Mac OS",
+                "$lib_version__minor": 27,
+                "$os_version": "27.0.0",
+                "$is_server": true,
+                "$lib_version": "0.27.0",
+                "$lib_version__patch": 0,
+                "$lib_version__major": 0,
+                "$lib": "posthog-rs"
+              },
+              "timestamp": "2026-10-01T18:50:16.447222Z"
+            },
+            {
+              "uuid": "01a0f8cd-9002-70ba-bdab-4cb9271364cd",
+              "event": "test_event_1",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-rs",
+                "$os": "Mac OS",
+                "$is_server": true,
+                "$os_version": "27.0.0",
+                "$lib_version__minor": 27,
+                "$lib_version__major": 0,
+                "$lib_version": "0.27.0",
+                "$lib_version__patch": 0
+              },
+              "timestamp": "2026-10-01T18:50:16.450700Z"
+            },
+            {
+              "uuid": "01a0f8cd-9005-70fe-95e1-e179b462c7dd",
+              "event": "test_event_2",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib_version": "0.27.0",
+                "$lib_version__major": 0,
+                "$lib_version__patch": 0,
+                "$is_server": true,
+                "$lib": "posthog-rs",
+                "$lib_version__minor": 27,
+                "$os": "Mac OS",
+                "$os_version": "27.0.0"
+              },
+              "timestamp": "2026-10-01T18:50:16.453156Z"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.preserves_uuid_and_timestamp_on_retry": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Both UUID and timestamp should remain identical across retry attempts",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 10000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 3
+          }
+        },
+        {
+          "action": "assert_uuid_preserved_on_retry"
+        },
+        {
+          "action": "assert_timestamp_preserved_on_retry"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880606428,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo1MDowNi40MjcyMzYrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNkLTY4ZGEtNzE1ZC04MTZhLTBkZjY5NjQwNWJiOSIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkb3MiOiJNYWMgT1MiLCIkbGliX3ZlcnNpb24iOiIwLjI3LjAiLCIkbGliX3ZlcnNpb25fX21ham9yIjowLCIkbGliX3ZlcnNpb25fX3BhdGNoIjowLCIkbGliIjoicG9zdGhvZy1ycyIsIiRsaWJfdmVyc2lvbl9fbWlub3IiOjI3LCIkaXNfc2VydmVyIjp0cnVlLCIkb3NfdmVyc2lvbiI6IjI3LjAuMCJ9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjUwOjA2LjQyNjAxM1oifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cd-68da-715d-816a-0df696405bb9",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$os": "Mac OS",
+                "$lib_version": "0.27.0",
+                "$lib_version__major": 0,
+                "$lib_version__patch": 0,
+                "$lib": "posthog-rs",
+                "$lib_version__minor": 27,
+                "$is_server": true,
+                "$os_version": "27.0.0"
+              },
+              "timestamp": "2026-10-01T18:50:06.426013Z"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880606643,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo1MDowNi40MjcyMzYrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNkLTY4ZGEtNzE1ZC04MTZhLTBkZjY5NjQwNWJiOSIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkb3MiOiJNYWMgT1MiLCIkbGliX3ZlcnNpb24iOiIwLjI3LjAiLCIkbGliX3ZlcnNpb25fX21ham9yIjowLCIkbGliX3ZlcnNpb25fX3BhdGNoIjowLCIkbGliIjoicG9zdGhvZy1ycyIsIiRsaWJfdmVyc2lvbl9fbWlub3IiOjI3LCIkaXNfc2VydmVyIjp0cnVlLCIkb3NfdmVyc2lvbiI6IjI3LjAuMCJ9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjUwOjA2LjQyNjAxM1oifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cd-68da-715d-816a-0df696405bb9",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$os": "Mac OS",
+                "$lib_version": "0.27.0",
+                "$lib_version__major": 0,
+                "$lib_version__patch": 0,
+                "$lib": "posthog-rs",
+                "$lib_version__minor": 27,
+                "$is_server": true,
+                "$os_version": "27.0.0"
+              },
+              "timestamp": "2026-10-01T18:50:06.426013Z"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880607053,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo1MDowNi40MjcyMzYrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNkLTY4ZGEtNzE1ZC04MTZhLTBkZjY5NjQwNWJiOSIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkb3MiOiJNYWMgT1MiLCIkbGliX3ZlcnNpb24iOiIwLjI3LjAiLCIkbGliX3ZlcnNpb25fX21ham9yIjowLCIkbGliX3ZlcnNpb25fX3BhdGNoIjowLCIkbGliIjoicG9zdGhvZy1ycyIsIiRsaWJfdmVyc2lvbl9fbWlub3IiOjI3LCIkaXNfc2VydmVyIjp0cnVlLCIkb3NfdmVyc2lvbiI6IjI3LjAuMCJ9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjUwOjA2LjQyNjAxM1oifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cd-68da-715d-816a-0df696405bb9",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$os": "Mac OS",
+                "$lib_version": "0.27.0",
+                "$lib_version__major": 0,
+                "$lib_version__patch": 0,
+                "$lib": "posthog-rs",
+                "$lib_version__minor": 27,
+                "$is_server": true,
+                "$os_version": "27.0.0"
+              },
+              "timestamp": "2026-10-01T18:50:06.426013Z"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.preserves_uuid_on_retry": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "UUIDs should be preserved when retrying",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_uuid_preserved_on_retry"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880601418,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo1MDowMS40MTc1MzMrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNkLTU1NDgtNzM0ZS1iNWE5LTJhZmExZmVhN2YwNSIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkbGliX3ZlcnNpb25fX21pbm9yIjoyNywiJG9zX3ZlcnNpb24iOiIyNy4wLjAiLCIkb3MiOiJNYWMgT1MiLCIkbGliIjoicG9zdGhvZy1ycyIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjAsIiRsaWJfdmVyc2lvbl9fbWFqb3IiOjAsIiRsaWJfdmVyc2lvbiI6IjAuMjcuMCJ9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjUwOjAxLjQxNjUxNFoifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cd-5548-734e-b5a9-2afa1fea7f05",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib_version__minor": 27,
+                "$os_version": "27.0.0",
+                "$os": "Mac OS",
+                "$lib": "posthog-rs",
+                "$is_server": true,
+                "$lib_version__patch": 0,
+                "$lib_version__major": 0,
+                "$lib_version": "0.27.0"
+              },
+              "timestamp": "2026-10-01T18:50:01.416514Z"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880601623,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo1MDowMS40MTc1MzMrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNkLTU1NDgtNzM0ZS1iNWE5LTJhZmExZmVhN2YwNSIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkbGliX3ZlcnNpb25fX21pbm9yIjoyNywiJG9zX3ZlcnNpb24iOiIyNy4wLjAiLCIkb3MiOiJNYWMgT1MiLCIkbGliIjoicG9zdGhvZy1ycyIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjAsIiRsaWJfdmVyc2lvbl9fbWFqb3IiOjAsIiRsaWJfdmVyc2lvbiI6IjAuMjcuMCJ9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjUwOjAxLjQxNjUxNFoifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cd-5548-734e-b5a9-2afa1fea7f05",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib_version__minor": 27,
+                "$os_version": "27.0.0",
+                "$os": "Mac OS",
+                "$lib": "posthog-rs",
+                "$is_server": true,
+                "$lib_version__patch": 0,
+                "$lib_version__major": 0,
+                "$lib_version": "0.27.0"
+              },
+              "timestamp": "2026-10-01T18:50:01.416514Z"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/error_handling.does_not_retry_on_403": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should not retry on 403 Forbidden",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 403,
+                "body": "{\"error\": \"Forbidden\"}"
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 2000
+          }
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880621540,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo1MDoyMS41Mzk0MTkrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNkLWEzZTItNzNlYy05MjIyLTJmZDFlODA1YTNmZCIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkbGliX3ZlcnNpb25fX21ham9yIjowLCIkbGliX3ZlcnNpb24iOiIwLjI3LjAiLCIkbGliX3ZlcnNpb25fX3BhdGNoIjowLCIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRvcyI6Ik1hYyBPUyIsIiRsaWJfdmVyc2lvbl9fbWlub3IiOjI3LCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1ycyJ9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjUwOjIxLjUzODA5M1oifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cd-a3e2-73ec-9222-2fd1e805a3fd",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib_version__major": 0,
+                "$lib_version": "0.27.0",
+                "$lib_version__patch": 0,
+                "$os_version": "27.0.0",
+                "$os": "Mac OS",
+                "$lib_version__minor": 27,
+                "$is_server": true,
+                "$lib": "posthog-rs"
+              },
+              "timestamp": "2026-10-01T18:50:21.538093Z"
+            }
+          ],
+          "mock_response_status": 403,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Forbidden\"}"
+        }
+      ]
+    },
+    "capture/error_handling.does_not_retry_on_413": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should not retry on 413 Payload Too Large",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 413,
+                "body": "{\"error\": \"Payload too large\"}"
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 2000
+          }
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880623565,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo1MDoyMy41NjIyNDcrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNkLWFiYzYtNzFmOS04ZmRkLTM4MDUyYTk5MjQ4YiIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkaXNfc2VydmVyIjp0cnVlLCIkbGliX3ZlcnNpb24iOiIwLjI3LjAiLCIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRsaWJfdmVyc2lvbl9fbWFqb3IiOjAsIiRsaWIiOiJwb3N0aG9nLXJzIiwiJG9zIjoiTWFjIE9TIiwiJGxpYl92ZXJzaW9uX19taW5vciI6MjcsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjB9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjUwOjIzLjU1ODQ1OVoifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cd-abc6-71f9-8fdd-38052a99248b",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$is_server": true,
+                "$lib_version": "0.27.0",
+                "$os_version": "27.0.0",
+                "$lib_version__major": 0,
+                "$lib": "posthog-rs",
+                "$os": "Mac OS",
+                "$lib_version__minor": 27,
+                "$lib_version__patch": 0
+              },
+              "timestamp": "2026-10-01T18:50:23.558459Z"
+            }
+          ],
+          "mock_response_status": 413,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Payload too large\"}"
+        }
+      ]
+    },
+    "capture/error_handling.retries_on_408": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should retry on 408 Request Timeout",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 408,
+                "body": "{\"error\": \"Request timeout\"}"
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_final_success"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880625575,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo1MDoyNS41NzQ4ODErMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNkLWIzYTUtNzVjNi04YzRkLTZkNzBmMjc4NWUxNSIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRsaWJfdmVyc2lvbl9fbWlub3IiOjI3LCIkaXNfc2VydmVyIjp0cnVlLCIkbGliX3ZlcnNpb25fX3BhdGNoIjowLCIkbGliX3ZlcnNpb25fX21ham9yIjowLCIkbGliIjoicG9zdGhvZy1ycyIsIiRsaWJfdmVyc2lvbiI6IjAuMjcuMCIsIiRvcyI6Ik1hYyBPUyJ9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjUwOjI1LjU3MzY1NFoifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cd-b3a5-75c6-8c4d-6d70f2785e15",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$os_version": "27.0.0",
+                "$lib_version__minor": 27,
+                "$is_server": true,
+                "$lib_version__patch": 0,
+                "$lib_version__major": 0,
+                "$lib": "posthog-rs",
+                "$lib_version": "0.27.0",
+                "$os": "Mac OS"
+              },
+              "timestamp": "2026-10-01T18:50:25.573654Z"
+            }
+          ],
+          "mock_response_status": 408,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Request timeout\"}"
+        },
+        {
+          "received_at_ms": 1790880625786,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo1MDoyNS41NzQ4ODErMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNkLWIzYTUtNzVjNi04YzRkLTZkNzBmMjc4NWUxNSIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRsaWJfdmVyc2lvbl9fbWlub3IiOjI3LCIkaXNfc2VydmVyIjp0cnVlLCIkbGliX3ZlcnNpb25fX3BhdGNoIjowLCIkbGliX3ZlcnNpb25fX21ham9yIjowLCIkbGliIjoicG9zdGhvZy1ycyIsIiRsaWJfdmVyc2lvbiI6IjAuMjcuMCIsIiRvcyI6Ik1hYyBPUyJ9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjUwOjI1LjU3MzY1NFoifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cd-b3a5-75c6-8c4d-6d70f2785e15",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$os_version": "27.0.0",
+                "$lib_version__minor": 27,
+                "$is_server": true,
+                "$lib_version__patch": 0,
+                "$lib_version__major": 0,
+                "$lib": "posthog-rs",
+                "$lib_version": "0.27.0",
+                "$os": "Mac OS"
+              },
+              "timestamp": "2026-10-01T18:50:25.573654Z"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.custom_properties_preserved": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Custom properties should be sent to server unchanged",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event",
+            "properties": {
+              "custom_string": "hello",
+              "custom_number": 42,
+              "custom_bool": true
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_property",
+          "params": {
+            "property": "custom_string",
+            "expected": "hello"
+          }
+        },
+        {
+          "action": "assert_event_property",
+          "params": {
+            "property": "custom_number",
+            "expected": 42
+          }
+        },
+        {
+          "action": "assert_event_property",
+          "params": {
+            "property": "custom_bool",
+            "expected": true
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880542236,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OTowMi4yMzU0ODkrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNjLTZlMWEtNzFmYi04OTAxLWFkMzRiNGU0ZjllYiIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyJjdXN0b21fYm9vbCI6dHJ1ZSwiJGxpYiI6InBvc3Rob2ctcnMiLCJjdXN0b21fc3RyaW5nIjoiaGVsbG8iLCIkb3MiOiJNYWMgT1MiLCIkbGliX3ZlcnNpb24iOiIwLjI3LjAiLCIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRsaWJfdmVyc2lvbl9fbWlub3IiOjI3LCJjdXN0b21fbnVtYmVyIjo0MiwiJGlzX3NlcnZlciI6dHJ1ZSwiJGxpYl92ZXJzaW9uX19wYXRjaCI6MCwiJGxpYl92ZXJzaW9uX19tYWpvciI6MH0sInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDk6MDIuMjM0NTk4WiJ9XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cc-6e1a-71fb-8901-ad34b4e4f9eb",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "custom_bool": true,
+                "$lib": "posthog-rs",
+                "custom_string": "hello",
+                "$os": "Mac OS",
+                "$lib_version": "0.27.0",
+                "$os_version": "27.0.0",
+                "$lib_version__minor": 27,
+                "custom_number": 42,
+                "$is_server": true,
+                "$lib_version__patch": 0,
+                "$lib_version__major": 0
+              },
+              "timestamp": "2026-10-01T18:49:02.234598Z"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.distinct_id_is_string": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "distinct_id should be a string or stringifiable (server SDKs)",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user_123",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_field",
+          "params": {
+            "field": "distinct_id",
+            "expected": "test_user_123"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880542225,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OTowMi4yMjQzODcrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNjLTZlMGYtNzRhMi04NjI4LWFlNzdhYTAwZjhmOCIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyXzEyMyIsInByb3BlcnRpZXMiOnsiJGlzX3NlcnZlciI6dHJ1ZSwiJGxpYiI6InBvc3Rob2ctcnMiLCIkbGliX3ZlcnNpb25fX3BhdGNoIjowLCIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRvcyI6Ik1hYyBPUyIsIiRsaWJfdmVyc2lvbl9fbWlub3IiOjI3LCIkbGliX3ZlcnNpb24iOiIwLjI3LjAiLCIkbGliX3ZlcnNpb25fX21ham9yIjowfSwidGltZXN0YW1wIjoiMjAyNi0xMC0wMVQxODo0OTowMi4yMjMwODRaIn1dfQ==",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cc-6e0f-74a2-8628-ae77aa00f8f8",
+              "event": "test_event",
+              "distinct_id": "test_user_123",
+              "properties": {
+                "$is_server": true,
+                "$lib": "posthog-rs",
+                "$lib_version__patch": 0,
+                "$os_version": "27.0.0",
+                "$os": "Mac OS",
+                "$lib_version__minor": 27,
+                "$lib_version": "0.27.0",
+                "$lib_version__major": 0
+              },
+              "timestamp": "2026-10-01T18:49:02.223084Z"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.event_has_lib_properties": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Events must have $lib and $lib_version properties",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_property",
+          "params": {
+            "property": "$lib",
+            "exists": true
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880542219,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OTowMi4yMTg0NDgrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNjLTZlMDktNzdkMS1hMzNiLTg5ZGRlNzE4Nzk0OSIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRsaWJfdmVyc2lvbiI6IjAuMjcuMCIsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjAsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWJfdmVyc2lvbl9fbWFqb3IiOjAsIiRsaWJfdmVyc2lvbl9fbWlub3IiOjI3LCIkbGliIjoicG9zdGhvZy1ycyIsIiRvcyI6Ik1hYyBPUyJ9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ5OjAyLjIxNzIyMVoifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cc-6e09-77d1-a33b-89dde7187949",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$os_version": "27.0.0",
+                "$lib_version": "0.27.0",
+                "$lib_version__patch": 0,
+                "$is_server": true,
+                "$lib_version__major": 0,
+                "$lib_version__minor": 27,
+                "$lib": "posthog-rs",
+                "$os": "Mac OS"
+              },
+              "timestamp": "2026-10-01T18:49:02.217221Z"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.event_has_required_fields": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Events must have 'event' and 'distinct_id' fields (server SDKs)",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "flush_at": 1
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        },
+        {
+          "action": "assert_event_field",
+          "params": {
+            "field": "event",
+            "expected": "test_event"
+          }
+        },
+        {
+          "action": "assert_event_field",
+          "params": {
+            "field": "distinct_id",
+            "expected": "test_user"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880542207,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OTowMi4yMDQxMjIrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNjLTZkZmMtNzA4Yi04ZDAxLTE0YTJkMDJiYzlkOCIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1ycyIsIiRsaWJfdmVyc2lvbiI6IjAuMjcuMCIsIiRvcyI6Ik1hYyBPUyIsIiRsaWJfdmVyc2lvbl9fbWFqb3IiOjAsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjAsIiRsaWJfdmVyc2lvbl9fbWlub3IiOjI3LCIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRpc19zZXJ2ZXIiOnRydWV9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ5OjAyLjIwNDA4N1oifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cc-6dfc-708b-8d01-14a2d02bc9d8",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-rs",
+                "$lib_version": "0.27.0",
+                "$os": "Mac OS",
+                "$lib_version__major": 0,
+                "$lib_version__patch": 0,
+                "$lib_version__minor": 27,
+                "$os_version": "27.0.0",
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:49:02.204087Z"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.event_has_timestamp": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Events should have a timestamp field",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_has_field",
+          "params": {
+            "field": "timestamp"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880542242,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OTowMi4yNDEzNjgrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNjLTZlMjAtNzQ4NC1iMWY1LTI0ZGJjN2U3NGI3NCIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkaXNfc2VydmVyIjp0cnVlLCIkbGliX3ZlcnNpb25fX21pbm9yIjoyNywiJG9zIjoiTWFjIE9TIiwiJGxpYl92ZXJzaW9uX19wYXRjaCI6MCwiJGxpYiI6InBvc3Rob2ctcnMiLCIkbGliX3ZlcnNpb25fX21ham9yIjowLCIkbGliX3ZlcnNpb24iOiIwLjI3LjAiLCIkb3NfdmVyc2lvbiI6IjI3LjAuMCJ9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ5OjAyLjI0MDE4NVoifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cc-6e20-7484-b1f5-24dbc7e74b74",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$is_server": true,
+                "$lib_version__minor": 27,
+                "$os": "Mac OS",
+                "$lib_version__patch": 0,
+                "$lib": "posthog-rs",
+                "$lib_version__major": 0,
+                "$lib_version": "0.27.0",
+                "$os_version": "27.0.0"
+              },
+              "timestamp": "2026-10-01T18:49:02.240185Z"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.event_has_uuid": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Events must have a valid UUID",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_has_field",
+          "params": {
+            "field": "uuid"
+          }
+        },
+        {
+          "action": "assert_uuid_format",
+          "params": {
+            "field": "uuid"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880542213,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OTowMi4yMTE5OTkrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNjLTZlMDItNzc4MS05ZWY4LTE1MGJhMzYwMmM3ZSIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkb3MiOiJNYWMgT1MiLCIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjAsIiRsaWJfdmVyc2lvbiI6IjAuMjcuMCIsIiRsaWJfdmVyc2lvbl9fbWlub3IiOjI3LCIkbGliIjoicG9zdGhvZy1ycyIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWJfdmVyc2lvbl9fbWFqb3IiOjB9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ5OjAyLjIxMDc2M1oifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cc-6e02-7781-9ef8-150ba3602c7e",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$os": "Mac OS",
+                "$os_version": "27.0.0",
+                "$lib_version__patch": 0,
+                "$lib_version": "0.27.0",
+                "$lib_version__minor": 27,
+                "$lib": "posthog-rs",
+                "$is_server": true,
+                "$lib_version__major": 0
+              },
+              "timestamp": "2026-10-01T18:49:02.210763Z"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.non_utc_event_timestamp_is_converted_to_utc": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "A timestamp override with a non-UTC offset preserves its instant and is sent in UTC",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "flush_at": 1
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event",
+            "timestamp": "2025-01-02T08:34:05+05:30",
+            "properties": {
+              "timestamp_like": "2025-01-02T08:34:05+05:30"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_field_is_rfc3339",
+          "params": {
+            "field": "timestamp",
+            "expected": "2025-01-02T03:04:05Z"
+          }
+        },
+        {
+          "action": "assert_event_property",
+          "params": {
+            "property": "timestamp_like",
+            "expected": "2025-01-02T08:34:05+05:30"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880542246,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OTowMi4yNDU2OTMrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNjLTZlMjUtNzc2Yy05ODUxLTAzODgyYTQ1ZGU4MCIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkb3MiOiJNYWMgT1MiLCIkbGliX3ZlcnNpb25fX21pbm9yIjoyNywidGltZXN0YW1wX2xpa2UiOiIyMDI1LTAxLTAyVDA4OjM0OjA1KzA1OjMwIiwiJGxpYl92ZXJzaW9uX19wYXRjaCI6MCwiJGxpYiI6InBvc3Rob2ctcnMiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliX3ZlcnNpb24iOiIwLjI3LjAiLCIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRsaWJfdmVyc2lvbl9fbWFqb3IiOjB9LCJ0aW1lc3RhbXAiOiIyMDI1LTAxLTAyVDAzOjA0OjA1WiJ9XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cc-6e25-776c-9851-03882a45de80",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$os": "Mac OS",
+                "$lib_version__minor": 27,
+                "timestamp_like": "2025-01-02T08:34:05+05:30",
+                "$lib_version__patch": 0,
+                "$lib": "posthog-rs",
+                "$is_server": true,
+                "$lib_version": "0.27.0",
+                "$os_version": "27.0.0",
+                "$lib_version__major": 0
+              },
+              "timestamp": "2025-01-02T03:04:05Z"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.token_is_present": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "API token/key must be present in request (server SDKs)",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "api_key": "phc_test_key"
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_token_present",
+          "params": {
+            "expected": "phc_test_key"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880542231,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OTowMi4yMzA1MDQrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNjLTZlMTUtNzE2NS1hZjM5LTIwODI2ODdjOGYxZiIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkaXNfc2VydmVyIjp0cnVlLCIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRsaWJfdmVyc2lvbiI6IjAuMjcuMCIsIiRsaWJfdmVyc2lvbl9fbWlub3IiOjI3LCIkb3MiOiJNYWMgT1MiLCIkbGliX3ZlcnNpb25fX3BhdGNoIjowLCIkbGliIjoicG9zdGhvZy1ycyIsIiRsaWJfdmVyc2lvbl9fbWFqb3IiOjB9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ5OjAyLjIyOTQ3MloifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cc-6e15-7165-af39-2082687c8f1f",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$is_server": true,
+                "$os_version": "27.0.0",
+                "$lib_version": "0.27.0",
+                "$lib_version__minor": 27,
+                "$os": "Mac OS",
+                "$lib_version__patch": 0,
+                "$lib": "posthog-rs",
+                "$lib_version__major": 0
+              },
+              "timestamp": "2026-10-01T18:49:02.229472Z"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.does_not_retry_on_400": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should not retry on 400 Bad Request",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 400,
+                "body": "{\"error\": \"Bad request\"}"
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 2000
+          }
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880547276,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OTowNy4yNzM4MTYrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNjLTgxYzYtNzA5Ny1hZWQxLThhYzVjNjc2N2IzYiIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkbGliX3ZlcnNpb25fX21ham9yIjowLCIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRvcyI6Ik1hYyBPUyIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWIiOiJwb3N0aG9nLXJzIiwiJGxpYl92ZXJzaW9uX19wYXRjaCI6MCwiJGxpYl92ZXJzaW9uIjoiMC4yNy4wIiwiJGxpYl92ZXJzaW9uX19taW5vciI6Mjd9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ5OjA3LjI3MDY2N1oifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cc-81c6-7097-aed1-8ac5c6767b3b",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib_version__major": 0,
+                "$os_version": "27.0.0",
+                "$os": "Mac OS",
+                "$is_server": true,
+                "$lib": "posthog-rs",
+                "$lib_version__patch": 0,
+                "$lib_version": "0.27.0",
+                "$lib_version__minor": 27
+              },
+              "timestamp": "2026-10-01T18:49:07.270667Z"
+            }
+          ],
+          "mock_response_status": 400,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Bad request\"}"
+        }
+      ]
+    },
+    "capture/retry_behavior.does_not_retry_on_401": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should not retry on 401 Unauthorized",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 401,
+                "body": "{\"error\": \"Unauthorized\"}"
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 2000
+          }
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880549288,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OTowOS4yODY4NTYrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNjLTg5YTUtNzM4YS1iNGMxLTEwZTdiZWE5YmFmMiIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkbGliX3ZlcnNpb25fX21ham9yIjowLCIkbGliIjoicG9zdGhvZy1ycyIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWJfdmVyc2lvbl9fbWlub3IiOjI3LCIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRsaWJfdmVyc2lvbiI6IjAuMjcuMCIsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjAsIiRvcyI6Ik1hYyBPUyJ9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ5OjA5LjI4NTQwN1oifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cc-89a5-738a-b4c1-10e7bea9baf2",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib_version__major": 0,
+                "$lib": "posthog-rs",
+                "$is_server": true,
+                "$lib_version__minor": 27,
+                "$os_version": "27.0.0",
+                "$lib_version": "0.27.0",
+                "$lib_version__patch": 0,
+                "$os": "Mac OS"
+              },
+              "timestamp": "2026-10-01T18:49:09.285407Z"
+            }
+          ],
+          "mock_response_status": 401,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Unauthorized\"}"
+        }
+      ]
+    },
+    "capture/retry_behavior.implements_backoff": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should implement exponential backoff",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 15000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 3
+          }
+        },
+        {
+          "action": "assert_backoff_implemented",
+          "params": {
+            "min_first_delay_ms": 100
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880556328,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OToxNi4zMjcxNTUrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNjLWE1MjUtNzVhNC1iMzdmLTllODA0NzE2YmU3OSIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkb3MiOiJNYWMgT1MiLCIkbGliX3ZlcnNpb25fX21ham9yIjowLCIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRsaWJfdmVyc2lvbl9fbWlub3IiOjI3LCIkbGliX3ZlcnNpb24iOiIwLjI3LjAiLCIkbGliIjoicG9zdGhvZy1ycyIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjB9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ5OjE2LjMyNTc0MFoifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cc-a525-75a4-b37f-9e804716be79",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$os": "Mac OS",
+                "$lib_version__major": 0,
+                "$os_version": "27.0.0",
+                "$lib_version__minor": 27,
+                "$lib_version": "0.27.0",
+                "$lib": "posthog-rs",
+                "$is_server": true,
+                "$lib_version__patch": 0
+              },
+              "timestamp": "2026-10-01T18:49:16.325740Z"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880556540,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OToxNi4zMjcxNTUrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNjLWE1MjUtNzVhNC1iMzdmLTllODA0NzE2YmU3OSIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkb3MiOiJNYWMgT1MiLCIkbGliX3ZlcnNpb25fX21ham9yIjowLCIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRsaWJfdmVyc2lvbl9fbWlub3IiOjI3LCIkbGliX3ZlcnNpb24iOiIwLjI3LjAiLCIkbGliIjoicG9zdGhvZy1ycyIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjB9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ5OjE2LjMyNTc0MFoifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cc-a525-75a4-b37f-9e804716be79",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$os": "Mac OS",
+                "$lib_version__major": 0,
+                "$os_version": "27.0.0",
+                "$lib_version__minor": 27,
+                "$lib_version": "0.27.0",
+                "$lib": "posthog-rs",
+                "$is_server": true,
+                "$lib_version__patch": 0
+              },
+              "timestamp": "2026-10-01T18:49:16.325740Z"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880556952,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OToxNi4zMjcxNTUrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNjLWE1MjUtNzVhNC1iMzdmLTllODA0NzE2YmU3OSIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkb3MiOiJNYWMgT1MiLCIkbGliX3ZlcnNpb25fX21ham9yIjowLCIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRsaWJfdmVyc2lvbl9fbWlub3IiOjI3LCIkbGliX3ZlcnNpb24iOiIwLjI3LjAiLCIkbGliIjoicG9zdGhvZy1ycyIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjB9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ5OjE2LjMyNTc0MFoifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cc-a525-75a4-b37f-9e804716be79",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$os": "Mac OS",
+                "$lib_version__major": 0,
+                "$os_version": "27.0.0",
+                "$lib_version__minor": 27,
+                "$lib_version": "0.27.0",
+                "$lib": "posthog-rs",
+                "$is_server": true,
+                "$lib_version__patch": 0
+              },
+              "timestamp": "2026-10-01T18:49:16.325740Z"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.max_retries_respected": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should stop retrying after max_retries attempts",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              }
+            ]
+          }
+        },
+        {
+          "action": "init",
+          "params": {
+            "max_retries": 3
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 15000
+          }
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 4
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880586397,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OTo0Ni4zOTU1MzErMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNkLTFhOTktNzRlMi05MDM1LWFmNmZkOWM4Njg4OCIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkbGliX3ZlcnNpb25fX21ham9yIjowLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1ycyIsIiRvcyI6Ik1hYyBPUyIsIiRvc192ZXJzaW9uIjoiMjcuMC4wIiwiJGxpYl92ZXJzaW9uIjoiMC4yNy4wIiwiJGxpYl92ZXJzaW9uX19taW5vciI6MjcsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjB9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ5OjQ2LjM5Mzc0NVoifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cd-1a99-74e2-9035-af6fd9c86888",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib_version__major": 0,
+                "$is_server": true,
+                "$lib": "posthog-rs",
+                "$os": "Mac OS",
+                "$os_version": "27.0.0",
+                "$lib_version": "0.27.0",
+                "$lib_version__minor": 27,
+                "$lib_version__patch": 0
+              },
+              "timestamp": "2026-10-01T18:49:46.393745Z"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880586611,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OTo0Ni4zOTU1MzErMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNkLTFhOTktNzRlMi05MDM1LWFmNmZkOWM4Njg4OCIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkbGliX3ZlcnNpb25fX21ham9yIjowLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1ycyIsIiRvcyI6Ik1hYyBPUyIsIiRvc192ZXJzaW9uIjoiMjcuMC4wIiwiJGxpYl92ZXJzaW9uIjoiMC4yNy4wIiwiJGxpYl92ZXJzaW9uX19taW5vciI6MjcsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjB9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ5OjQ2LjM5Mzc0NVoifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cd-1a99-74e2-9035-af6fd9c86888",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib_version__major": 0,
+                "$is_server": true,
+                "$lib": "posthog-rs",
+                "$os": "Mac OS",
+                "$os_version": "27.0.0",
+                "$lib_version": "0.27.0",
+                "$lib_version__minor": 27,
+                "$lib_version__patch": 0
+              },
+              "timestamp": "2026-10-01T18:49:46.393745Z"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880587024,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OTo0Ni4zOTU1MzErMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNkLTFhOTktNzRlMi05MDM1LWFmNmZkOWM4Njg4OCIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkbGliX3ZlcnNpb25fX21ham9yIjowLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1ycyIsIiRvcyI6Ik1hYyBPUyIsIiRvc192ZXJzaW9uIjoiMjcuMC4wIiwiJGxpYl92ZXJzaW9uIjoiMC4yNy4wIiwiJGxpYl92ZXJzaW9uX19taW5vciI6MjcsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjB9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ5OjQ2LjM5Mzc0NVoifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cd-1a99-74e2-9035-af6fd9c86888",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib_version__major": 0,
+                "$is_server": true,
+                "$lib": "posthog-rs",
+                "$os": "Mac OS",
+                "$os_version": "27.0.0",
+                "$lib_version": "0.27.0",
+                "$lib_version__minor": 27,
+                "$lib_version__patch": 0
+              },
+              "timestamp": "2026-10-01T18:49:46.393745Z"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880587834,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OTo0Ni4zOTU1MzErMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNkLTFhOTktNzRlMi05MDM1LWFmNmZkOWM4Njg4OCIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkbGliX3ZlcnNpb25fX21ham9yIjowLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1ycyIsIiRvcyI6Ik1hYyBPUyIsIiRvc192ZXJzaW9uIjoiMjcuMC4wIiwiJGxpYl92ZXJzaW9uIjoiMC4yNy4wIiwiJGxpYl92ZXJzaW9uX19taW5vciI6MjcsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjB9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ5OjQ2LjM5Mzc0NVoifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cd-1a99-74e2-9035-af6fd9c86888",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib_version__major": 0,
+                "$is_server": true,
+                "$lib": "posthog-rs",
+                "$os": "Mac OS",
+                "$os_version": "27.0.0",
+                "$lib_version": "0.27.0",
+                "$lib_version__minor": 27,
+                "$lib_version__patch": 0
+              },
+              "timestamp": "2026-10-01T18:49:46.393745Z"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.respects_retry_after_header": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should respect Retry-After header",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 429,
+                "headers": {
+                  "Retry-After": "3"
+                },
+                "body": "{\"error\": \"Rate limited\"}"
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_retry_delay",
+          "params": {
+            "min_delay_ms": 2500
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880551315,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OToxMS4zMTI0MTkrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNjLTkxOGMtNzM2OC04MTRkLTcxZjAxMTc4ZDNjMyIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRsaWJfdmVyc2lvbl9fbWFqb3IiOjAsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjAsIiRsaWJfdmVyc2lvbiI6IjAuMjcuMCIsIiRpc19zZXJ2ZXIiOnRydWUsIiRvcyI6Ik1hYyBPUyIsIiRsaWIiOiJwb3N0aG9nLXJzIiwiJGxpYl92ZXJzaW9uX19taW5vciI6Mjd9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ5OjExLjMwODM5OVoifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cc-918c-7368-814d-71f01178d3c3",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$os_version": "27.0.0",
+                "$lib_version__major": 0,
+                "$lib_version__patch": 0,
+                "$lib_version": "0.27.0",
+                "$is_server": true,
+                "$os": "Mac OS",
+                "$lib": "posthog-rs",
+                "$lib_version__minor": 27
+              },
+              "timestamp": "2026-10-01T18:49:11.308399Z"
+            }
+          ],
+          "mock_response_status": 429,
+          "mock_response_headers": {
+            "Retry-After": "3"
+          },
+          "mock_response_body": "{\"error\": \"Rate limited\"}"
+        },
+        {
+          "received_at_ms": 1790880554332,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OToxMS4zMTI0MTkrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNjLTkxOGMtNzM2OC04MTRkLTcxZjAxMTc4ZDNjMyIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRsaWJfdmVyc2lvbl9fbWFqb3IiOjAsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjAsIiRsaWJfdmVyc2lvbiI6IjAuMjcuMCIsIiRpc19zZXJ2ZXIiOnRydWUsIiRvcyI6Ik1hYyBPUyIsIiRsaWIiOiJwb3N0aG9nLXJzIiwiJGxpYl92ZXJzaW9uX19taW5vciI6Mjd9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ5OjExLjMwODM5OVoifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cc-918c-7368-814d-71f01178d3c3",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$os_version": "27.0.0",
+                "$lib_version__major": 0,
+                "$lib_version__patch": 0,
+                "$lib_version": "0.27.0",
+                "$is_server": true,
+                "$os": "Mac OS",
+                "$lib": "posthog-rs",
+                "$lib_version__minor": 27
+              },
+              "timestamp": "2026-10-01T18:49:11.308399Z"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.retries_on_500": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should retry on 500 Internal Server Error",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 500,
+                "body": "{\"error\": \"Internal server error\"}"
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_final_success"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880571342,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OTozMS4zNDAzNTQrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNjLWRmY2EtNzE5NS04NzVmLTY2NmY1YTZhZTVjNiIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1ycyIsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjAsIiRsaWJfdmVyc2lvbiI6IjAuMjcuMCIsIiRsaWJfdmVyc2lvbl9fbWFqb3IiOjAsIiRvcyI6Ik1hYyBPUyIsIiRvc192ZXJzaW9uIjoiMjcuMC4wIiwiJGxpYl92ZXJzaW9uX19taW5vciI6Mjd9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ5OjMxLjMzODMyM1oifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cc-dfca-7195-875f-666f5a6ae5c6",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$is_server": true,
+                "$lib": "posthog-rs",
+                "$lib_version__patch": 0,
+                "$lib_version": "0.27.0",
+                "$lib_version__major": 0,
+                "$os": "Mac OS",
+                "$os_version": "27.0.0",
+                "$lib_version__minor": 27
+              },
+              "timestamp": "2026-10-01T18:49:31.338323Z"
+            }
+          ],
+          "mock_response_status": 500,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Internal server error\"}"
+        },
+        {
+          "received_at_ms": 1790880571546,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OTozMS4zNDAzNTQrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNjLWRmY2EtNzE5NS04NzVmLTY2NmY1YTZhZTVjNiIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1ycyIsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjAsIiRsaWJfdmVyc2lvbiI6IjAuMjcuMCIsIiRsaWJfdmVyc2lvbl9fbWFqb3IiOjAsIiRvcyI6Ik1hYyBPUyIsIiRvc192ZXJzaW9uIjoiMjcuMC4wIiwiJGxpYl92ZXJzaW9uX19taW5vciI6Mjd9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ5OjMxLjMzODMyM1oifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cc-dfca-7195-875f-666f5a6ae5c6",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$is_server": true,
+                "$lib": "posthog-rs",
+                "$lib_version__patch": 0,
+                "$lib_version": "0.27.0",
+                "$lib_version__major": 0,
+                "$os": "Mac OS",
+                "$os_version": "27.0.0",
+                "$lib_version__minor": 27
+              },
+              "timestamp": "2026-10-01T18:49:31.338323Z"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.retries_on_502": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should retry on 502 Bad Gateway",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 502,
+                "body": "{\"error\": \"Bad gateway\"}"
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_final_success"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880576362,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OTozNi4zNTkzOTcrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNjLWYzNjQtNzExNS1iOTM5LTVjZWRiNzc2YWJiYiIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkaXNfc2VydmVyIjp0cnVlLCIkbGliX3ZlcnNpb25fX21pbm9yIjoyNywiJGxpYiI6InBvc3Rob2ctcnMiLCIkbGliX3ZlcnNpb25fX3BhdGNoIjowLCIkb3MiOiJNYWMgT1MiLCIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRsaWJfdmVyc2lvbiI6IjAuMjcuMCIsIiRsaWJfdmVyc2lvbl9fbWFqb3IiOjB9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ5OjM2LjM1NjYwNVoifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cc-f364-7115-b939-5cedb776abbb",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$is_server": true,
+                "$lib_version__minor": 27,
+                "$lib": "posthog-rs",
+                "$lib_version__patch": 0,
+                "$os": "Mac OS",
+                "$os_version": "27.0.0",
+                "$lib_version": "0.27.0",
+                "$lib_version__major": 0
+              },
+              "timestamp": "2026-10-01T18:49:36.356605Z"
+            }
+          ],
+          "mock_response_status": 502,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Bad gateway\"}"
+        },
+        {
+          "received_at_ms": 1790880576576,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OTozNi4zNTkzOTcrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNjLWYzNjQtNzExNS1iOTM5LTVjZWRiNzc2YWJiYiIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkaXNfc2VydmVyIjp0cnVlLCIkbGliX3ZlcnNpb25fX21pbm9yIjoyNywiJGxpYiI6InBvc3Rob2ctcnMiLCIkbGliX3ZlcnNpb25fX3BhdGNoIjowLCIkb3MiOiJNYWMgT1MiLCIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRsaWJfdmVyc2lvbiI6IjAuMjcuMCIsIiRsaWJfdmVyc2lvbl9fbWFqb3IiOjB9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ5OjM2LjM1NjYwNVoifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cc-f364-7115-b939-5cedb776abbb",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$is_server": true,
+                "$lib_version__minor": 27,
+                "$lib": "posthog-rs",
+                "$lib_version__patch": 0,
+                "$os": "Mac OS",
+                "$os_version": "27.0.0",
+                "$lib_version": "0.27.0",
+                "$lib_version__major": 0
+              },
+              "timestamp": "2026-10-01T18:49:36.356605Z"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.retries_on_503": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should retry on 503 Service Unavailable",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503,
+                "body": "{\"error\": \"Service unavailable\"}"
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 3
+          }
+        },
+        {
+          "action": "assert_final_success"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880542251,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OTowMi4yNTExNzcrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNjLTZlMmEtNzU0ZS1hZmJlLTc3OWExNTY1OGU4MCIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1ycyIsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjAsIiRsaWJfdmVyc2lvbiI6IjAuMjcuMCIsIiRvcyI6Ik1hYyBPUyIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWJfdmVyc2lvbl9fbWFqb3IiOjAsIiRsaWJfdmVyc2lvbl9fbWlub3IiOjI3LCIkb3NfdmVyc2lvbiI6IjI3LjAuMCJ9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ5OjAyLjI1MDE3NVoifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cc-6e2a-754e-afbe-779a15658e80",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-rs",
+                "$lib_version__patch": 0,
+                "$lib_version": "0.27.0",
+                "$os": "Mac OS",
+                "$is_server": true,
+                "$lib_version__major": 0,
+                "$lib_version__minor": 27,
+                "$os_version": "27.0.0"
+              },
+              "timestamp": "2026-10-01T18:49:02.250175Z"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Service unavailable\"}"
+        },
+        {
+          "received_at_ms": 1790880542461,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OTowMi4yNTExNzcrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNjLTZlMmEtNzU0ZS1hZmJlLTc3OWExNTY1OGU4MCIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1ycyIsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjAsIiRsaWJfdmVyc2lvbiI6IjAuMjcuMCIsIiRvcyI6Ik1hYyBPUyIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWJfdmVyc2lvbl9fbWFqb3IiOjAsIiRsaWJfdmVyc2lvbl9fbWlub3IiOjI3LCIkb3NfdmVyc2lvbiI6IjI3LjAuMCJ9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ5OjAyLjI1MDE3NVoifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cc-6e2a-754e-afbe-779a15658e80",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-rs",
+                "$lib_version__patch": 0,
+                "$lib_version": "0.27.0",
+                "$os": "Mac OS",
+                "$is_server": true,
+                "$lib_version__major": 0,
+                "$lib_version__minor": 27,
+                "$os_version": "27.0.0"
+              },
+              "timestamp": "2026-10-01T18:49:02.250175Z"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880542877,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OTowMi4yNTExNzcrMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNjLTZlMmEtNzU0ZS1hZmJlLTc3OWExNTY1OGU4MCIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkbGliIjoicG9zdGhvZy1ycyIsIiRsaWJfdmVyc2lvbl9fcGF0Y2giOjAsIiRsaWJfdmVyc2lvbiI6IjAuMjcuMCIsIiRvcyI6Ik1hYyBPUyIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWJfdmVyc2lvbl9fbWFqb3IiOjAsIiRsaWJfdmVyc2lvbl9fbWlub3IiOjI3LCIkb3NfdmVyc2lvbiI6IjI3LjAuMCJ9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ5OjAyLjI1MDE3NVoifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cc-6e2a-754e-afbe-779a15658e80",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib": "posthog-rs",
+                "$lib_version__patch": 0,
+                "$lib_version": "0.27.0",
+                "$os": "Mac OS",
+                "$is_server": true,
+                "$lib_version__major": 0,
+                "$lib_version__minor": 27,
+                "$os_version": "27.0.0"
+              },
+              "timestamp": "2026-10-01T18:49:02.250175Z"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.retries_on_504": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should retry on 504 Gateway Timeout",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 504,
+                "body": "{\"error\": \"Gateway timeout\"}"
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_final_success"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880581380,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OTo0MS4zNzg2OTErMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNkLTA3MDAtNzJmMC04NWJkLWMxYmFmMzlhODI4OSIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkbGliX3ZlcnNpb25fX21pbm9yIjoyNywiJGxpYl92ZXJzaW9uX19tYWpvciI6MCwiJGlzX3NlcnZlciI6dHJ1ZSwiJGxpYiI6InBvc3Rob2ctcnMiLCIkb3MiOiJNYWMgT1MiLCIkbGliX3ZlcnNpb25fX3BhdGNoIjowLCIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRsaWJfdmVyc2lvbiI6IjAuMjcuMCJ9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ5OjQxLjM3NjYzM1oifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cd-0700-72f0-85bd-c1baf39a8289",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib_version__minor": 27,
+                "$lib_version__major": 0,
+                "$is_server": true,
+                "$lib": "posthog-rs",
+                "$os": "Mac OS",
+                "$lib_version__patch": 0,
+                "$os_version": "27.0.0",
+                "$lib_version": "0.27.0"
+              },
+              "timestamp": "2026-10-01T18:49:41.376633Z"
+            }
+          ],
+          "mock_response_status": 504,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Gateway timeout\"}"
+        },
+        {
+          "received_at_ms": 1790880581592,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "user-agent": "posthog-rs/0.27.0"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiaGlzdG9yaWNhbF9taWdyYXRpb24iOmZhbHNlLCJzZW50X2F0IjoiMjAyNi0xMC0wMVQxODo0OTo0MS4zNzg2OTErMDA6MDAiLCJiYXRjaCI6W3sidXVpZCI6IjAxYTBmOGNkLTA3MDAtNzJmMC04NWJkLWMxYmFmMzlhODI4OSIsImV2ZW50IjoidGVzdF9ldmVudCIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwicHJvcGVydGllcyI6eyIkbGliX3ZlcnNpb25fX21pbm9yIjoyNywiJGxpYl92ZXJzaW9uX19tYWpvciI6MCwiJGlzX3NlcnZlciI6dHJ1ZSwiJGxpYiI6InBvc3Rob2ctcnMiLCIkb3MiOiJNYWMgT1MiLCIkbGliX3ZlcnNpb25fX3BhdGNoIjowLCIkb3NfdmVyc2lvbiI6IjI3LjAuMCIsIiRsaWJfdmVyc2lvbiI6IjAuMjcuMCJ9LCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQ5OjQxLjM3NjYzM1oifV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "01a0f8cd-0700-72f0-85bd-c1baf39a8289",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "$lib_version__minor": 27,
+                "$lib_version__major": 0,
+                "$is_server": true,
+                "$lib": "posthog-rs",
+                "$os": "Mac OS",
+                "$lib_version__patch": 0,
+                "$os_version": "27.0.0",
+                "$lib_version": "0.27.0"
+              },
+              "timestamp": "2026-10-01T18:49:41.376633Z"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,473 @@
+/**
+ * The router's answers to what the test worker cannot stage: a sink that fails
+ * part way, and a project over quota.
+ */
+
+import { brotliCompressSync, zstdCompressSync } from "node:zlib";
+import type { IngestDeps, PersonOutcome, PersonRef, Tenant } from "@plovent/ingest";
+import { describe, expect, it } from "vitest";
+import { handleRequest } from "../src/index.ts";
+
+/** A v1 answer's per-event results. */
+async function resultsOf(response: Response): Promise<Record<string, unknown>> {
+	return ((await response.json()) as { results: Record<string, unknown> }).results;
+}
+
+const TOKEN = "phc_router";
+
+function deps(
+	options: {
+		tenant?: Partial<Tenant>;
+		delivered?: number;
+		emitted?: string[];
+		/** Event ids the sink calls too big to ever store. */
+		tooBig?: string[];
+	} = {},
+): IngestDeps {
+	return {
+		tenants: {
+			byToken: async (token) =>
+				token === TOKEN ? { project_id: "p", enabled: true, quota: null, ...options.tenant } : null,
+		},
+		people: {
+			touches: 0,
+			process: async (_project, distinctId, steps): Promise<PersonOutcome> => ({
+				results: steps.map(() => ({
+					person_id: `person_${distinctId}`,
+					properties: {},
+					created_at: 0,
+				})),
+				cached: false,
+			}),
+			lookup: async (): Promise<PersonRef | null> => null,
+		},
+		sink: {
+			emit: async (events) => {
+				options.emitted?.push(...events.map((e) => e.event));
+				const too_big = new Set(options.tooBig);
+				if (options.delivered !== undefined) {
+					throw Object.assign(new Error("stream down"), { delivered: options.delivered, too_big });
+				}
+				return { too_big };
+			},
+		},
+		meter: { record: () => {} },
+		clock: { now: () => Date.now() },
+	};
+}
+
+function v1Request(
+	events: Array<{
+		uuid: string;
+		distinct_id: string;
+		event?: string;
+		properties?: Record<string, unknown>;
+	}>,
+	path = "/i/v1/analytics/events",
+): Request {
+	return new Request(`https://ingest.example.test/posthog${path}`, {
+		method: "POST",
+		body: JSON.stringify({
+			created_at: new Date().toISOString(),
+			batch: events.map((e) => ({ event: "e", timestamp: new Date().toISOString(), ...e })),
+		}),
+		headers: {
+			authorization: `Bearer ${TOKEN}`,
+			"content-type": "application/json",
+			"user-agent": "t",
+			"PostHog-Sdk-Info": "posthog-node/5.52.4",
+			"PostHog-Attempt": "1",
+			"PostHog-Request-Id": crypto.randomUUID(),
+			"PostHog-Request-Timestamp": new Date().toISOString(),
+		},
+	});
+}
+
+/** `request` with `body` in place of its own, labelled `Content-Encoding: encoding`. */
+function withEncodedBody(request: Request, encoding: string, body: Uint8Array): Request {
+	const headers = new Headers(request.headers);
+	headers.set("content-encoding", encoding);
+	return new Request(request.url, { method: "POST", headers, body });
+}
+
+/**
+ * A zstd frame of RLE blocks, each 128 KiB of one byte from four bytes of
+ * body, built by hand, and ending in a block of the reserved type, which fails
+ * whatever reads that far.
+ */
+function zstdRleBombWithCorruptEnd(blocks: number): Uint8Array {
+	// The magic number, no content size, and a 128 KiB window.
+	const header = [0x28, 0xb5, 0x2f, 0xfd, 0x00, (17 - 10) << 3];
+	const out = new Uint8Array(header.length + blocks * 4 + 3);
+	out.set(header);
+	for (let i = 0; i < blocks; i++) {
+		// Block type 1 (RLE), and the size it repeats to.
+		const block = ((128 * 1024) << 3) | (1 << 1);
+		out.set([block & 0xff, (block >> 8) & 0xff, block >> 16, 0], header.length + i * 4);
+	}
+	// Last-block bit, and block type 3, which is reserved.
+	out.set([(3 << 1) | 1, 0, 0], header.length + blocks * 4);
+	return out;
+}
+
+describe("v1, when the sink takes only some of the events", () => {
+	it("asks for exactly the rest again", async () => {
+		const [a, b] = [crypto.randomUUID(), crypto.randomUUID()];
+		const response = await handleRequest(
+			v1Request([
+				{ uuid: a, distinct_id: "x" },
+				{ uuid: b, distinct_id: "y" },
+			]),
+			{ deps: deps({ delivered: 1 }) },
+		);
+		expect(response.status).toBe(200);
+		expect(response.headers.get("retry-after")).toBe("1");
+		expect(await resultsOf(response)).toEqual({
+			[a]: { result: "ok" },
+			[b]: { result: "retry", details: "not_persisted" },
+		});
+	});
+});
+
+// An identity event that asks for no person: PostHog's capture answers ok, and
+// its ingestion drops the event (normalize-process-person-flag-step.ts).
+describe("v1, for an event the pipeline refuses", () => {
+	it("answers ok, as PostHog's capture does, and stores nothing", async () => {
+		const uuid = crypto.randomUUID();
+		const emitted: string[] = [];
+		const request = v1Request([{ uuid, distinct_id: "x" }]);
+		const body = JSON.parse(await request.clone().text());
+		body.batch[0].event = "$identify";
+		body.batch[0].options = { process_person_profile: false };
+		const response = await handleRequest(
+			// The method comes from the request being copied; naming it says so.
+			new Request(request, { method: "POST", body: JSON.stringify(body) }),
+			{ deps: deps({ emitted }) },
+		);
+		expect((await resultsOf(response))[uuid]).toEqual({ result: "ok" });
+		expect(emitted).toEqual([]);
+	});
+});
+
+describe("v1, for a project over quota", () => {
+	it("answers 402, which the SDK does not retry", async () => {
+		const response = await handleRequest(
+			v1Request([{ uuid: crypto.randomUUID(), distinct_id: "x" }]),
+			{
+				deps: deps({ tenant: { quota: { events_remaining: 0, over_limit: true } } }),
+			},
+		);
+		expect(response.status).toBe(402);
+		expect(response.headers.get("retry-after")).toBeNull();
+		expect(await response.json()).toMatchObject({ error: "billing_limit_exceeded" });
+	});
+
+	// PostHog checks quota only once something is left to publish.
+	it("answers 200 with the drops when every event was invalid anyway", async () => {
+		const uuid = crypto.randomUUID();
+		const response = await handleRequest(v1Request([{ uuid, distinct_id: "" }]), {
+			deps: deps({ tenant: { quota: { events_remaining: 0, over_limit: true } } }),
+		});
+		expect(response.status).toBe(200);
+		expect((await resultsOf(response))[uuid]).toEqual({
+			result: "drop",
+			details: "missing_distinct_id",
+		});
+	});
+});
+
+function v0Request(): Request {
+	return new Request("https://ingest.example.test/posthog/batch/", {
+		method: "POST",
+		body: JSON.stringify({
+			api_key: TOKEN,
+			batch: [
+				{
+					event: "a",
+					uuid: "0199a1b2-0000-7000-8000-00000000000a",
+					distinct_id: "x",
+					properties: {},
+				},
+				{
+					event: "b",
+					uuid: "0199a1b2-0000-7000-8000-00000000000b",
+					distinct_id: "y",
+					properties: {},
+				},
+			],
+		}),
+	});
+}
+
+describe("v0, when the sink takes only some of the events", () => {
+	it("answers 503, so the SDK sends the batch again", async () => {
+		const response = await handleRequest(v0Request(), { deps: deps({ delivered: 1 }) });
+		expect(response.status).toBe(503);
+	});
+});
+
+// PostHog's CaptureError::EventTooBig, rust/capture/src/api.rs: 413.
+describe("v0, for an event too big to ever store", () => {
+	it("answers 413, so server SDKs split the batch until they can drop it", async () => {
+		const response = await handleRequest(v0Request(), {
+			deps: deps({ tooBig: ["0199a1b2-0000-7000-8000-00000000000b"] }),
+		});
+		expect(response.status).toBe(413);
+	});
+
+	it("answers 503 first when the sink also failed, since a retry can still save the rest", async () => {
+		const response = await handleRequest(v0Request(), {
+			deps: deps({ delivered: 0, tooBig: ["0199a1b2-0000-7000-8000-00000000000b"] }),
+		});
+		expect(response.status).toBe(503);
+	});
+});
+
+// PostHog's v1 takes gzip, deflate, brotli and zstd (rust/capture/src/v1/util.rs).
+// A Worker's DecompressionStream takes only the first two, so these run the
+// other two through workerd's `node:zlib`, as a deployed Worker does.
+describe("v1, with a brotli or zstd body", () => {
+	const compress = { br: brotliCompressSync, zstd: zstdCompressSync };
+
+	it.each(["br", "zstd"] as const)("inflates %s, and stores the events", async (encoding) => {
+		const uuid = crypto.randomUUID();
+		const emitted: string[] = [];
+		const request = v1Request([{ uuid, distinct_id: "x" }]);
+		const body = compress[encoding](await request.clone().text());
+		const response = await handleRequest(withEncodedBody(request, encoding, body), {
+			deps: deps({ emitted }),
+		});
+		expect(response.status).toBe(200);
+		expect(await resultsOf(response)).toEqual({ [uuid]: { result: "ok" } });
+		expect(emitted).toEqual(["e"]);
+	});
+
+	// workerd's brotli decoder hands back its output without leaving the call
+	// that asked for it; read as it came, a big body would nest a call for
+	// every chunk and overflow the stack.
+	it.each(["br", "zstd"] as const)(
+		"inflates a %s body just under the ceiling",
+		async (encoding) => {
+			const uuid = crypto.randomUUID();
+			const request = v1Request([
+				{ uuid, distinct_id: "x", properties: { pad: "x".repeat(9 * 1024 * 1024) } },
+			]);
+			const body = compress[encoding](await request.clone().text());
+			const response = await handleRequest(withEncodedBody(request, encoding, body), {
+				deps: deps(),
+			});
+			expect(response.status).toBe(200);
+			expect(await resultsOf(response)).toEqual({ [uuid]: { result: "ok" } });
+		},
+	);
+
+	// The zstd one is 32 MiB from 1 KiB, and its last block is corrupt: read
+	// to its end it would be a 400, so a 413 means the decoder stopped at the
+	// ceiling, in workerd as in Node.
+	it.each([
+		["br", () => brotliCompressSync(new Uint8Array(11 * 1024 * 1024))],
+		["zstd", () => zstdRleBombWithCorruptEnd(256)],
+	] as const)(
+		"refuses a %s bomb with 413, which SDKs split rather than drop",
+		async (encoding, bomb) => {
+			const response = await handleRequest(withEncodedBody(v1Request([]), encoding, bomb()), {
+				deps: deps(),
+			});
+			expect(response.status).toBe(413);
+			expect(await response.json()).toMatchObject({ error: "payload_too_large" });
+		},
+	);
+
+	// Not PostHog's, whose decoder allows 128 MiB: six bytes of header would
+	// have the Worker set that much aside.
+	it("refuses a zstd frame that asks for a window over 16 MiB", async () => {
+		const uuid = crypto.randomUUID();
+		const request = v1Request([{ uuid, distinct_id: "x" }]);
+		const json = new TextEncoder().encode(await request.clone().text());
+		/** The body as one raw block, in a frame asking for a window of 2^log bytes. */
+		const frame = (log: number) => {
+			const block = (json.length << 3) | 1;
+			const header = [0x28, 0xb5, 0x2f, 0xfd, 0x00, (log - 10) << 3];
+			return new Uint8Array([...header, block & 0xff, (block >> 8) & 0xff, block >> 16, ...json]);
+		};
+		const refused = await handleRequest(withEncodedBody(request, "zstd", frame(27)), {
+			deps: deps(),
+		});
+		expect(await refused.json()).toMatchObject({ error: "request_decoding_error" });
+		const taken = await handleRequest(withEncodedBody(request, "zstd", frame(24)), {
+			deps: deps(),
+		});
+		expect(await resultsOf(taken)).toEqual({ [uuid]: { result: "ok" } });
+	});
+
+	// PostHog's RequestDecodingError, as decompress_invalid_br_data and
+	// decompress_invalid_zstd_data have it.
+	it.each(["br", "zstd"] as const)(
+		"answers a body that is not %s with 400, as PostHog does",
+		async (encoding) => {
+			const garbage = new TextEncoder().encode(`this is not ${encoding}`);
+			const response = await handleRequest(withEncodedBody(v1Request([]), encoding, garbage), {
+				deps: deps(),
+			});
+			expect(response.status).toBe(400);
+			expect(await response.json()).toMatchObject({ error: "request_decoding_error" });
+		},
+	);
+});
+
+// merge_single_outcome in PostHog's rust/capture/src/v1/analytics/process.rs.
+describe("v1, for an event too big to ever store", () => {
+	it("fatal_event_too_big: drops that one event, and takes the rest", async () => {
+		const [fits, big] = [crypto.randomUUID(), crypto.randomUUID()];
+		const response = await handleRequest(
+			v1Request([
+				{ uuid: fits, distinct_id: "x" },
+				{ uuid: big, distinct_id: "y" },
+			]),
+			{ deps: deps({ tooBig: [big] }) },
+		);
+		expect(response.status).toBe(200);
+		expect(response.headers.get("retry-after")).toBeNull();
+		expect(await resultsOf(response)).toEqual({
+			[fits]: { result: "ok" },
+			[big]: { result: "drop", details: "event_too_big" },
+		});
+	});
+});
+
+// PostHog's AI lane, from rust/capture/src/v1/analytics/process.rs at commit
+// 32e0679b710122a757add9471be29002d32b993c: the same protocol, AI events only,
+// an AI event being any whose name starts with `$ai_`.
+describe("v1's AI endpoint", () => {
+	const AI = "/i/v1/ai/events";
+
+	/** One event of each name, sent to `path`: the answer by name, and what reached the sink. */
+	async function send(path: string, names: string[], tenant?: Partial<Tenant>) {
+		const events = names.map((event) => ({ uuid: crypto.randomUUID(), distinct_id: "x", event }));
+		const emitted: string[] = [];
+		const response = await handleRequest(v1Request(events, path), {
+			deps: deps({ tenant, emitted }),
+		});
+		const results = await resultsOf(response);
+		return {
+			status: response.status,
+			retry: response.headers.get("retry-after"),
+			results: Object.fromEntries(events.map((e) => [e.event, results[e.uuid]])),
+			emitted,
+		};
+	}
+
+	const MISROUTED = { result: "drop", details: "misrouted_event" };
+
+	it("ai_mode_drops_non_ai_events_and_publishes_the_rest", async () => {
+		const sent = await send(AI, ["$ai_generation", "$pageview", "$exception"]);
+		expect(sent.status).toBe(200);
+		expect(sent.results).toEqual({
+			$ai_generation: { result: "ok" },
+			$pageview: MISROUTED,
+			$exception: MISROUTED,
+		});
+		expect(sent.retry).toBeNull();
+		expect(sent.emitted).toEqual(["$ai_generation"]);
+	});
+
+	// ai_mode_gates_on_the_ai_lane_predicate, under the prefix predicate.
+	it("ai_mode_gates_on_the_ai_lane_predicate", async () => {
+		const sent = await send(AI, [
+			"$ai_generation",
+			"$ai_span",
+			"$ai_not_a_real_event",
+			"$pageview",
+			"$exception",
+			"$$heatmap",
+			"$aigeneration",
+		]);
+		expect(sent.results).toEqual({
+			$ai_generation: { result: "ok" },
+			$ai_span: { result: "ok" },
+			$ai_not_a_real_event: { result: "ok" },
+			$pageview: MISROUTED,
+			$exception: MISROUTED,
+			$$heatmap: MISROUTED,
+			$aigeneration: MISROUTED,
+		});
+		expect(sent.emitted).toEqual(["$ai_generation", "$ai_span", "$ai_not_a_real_event"]);
+	});
+
+	it("events_mode_leaves_non_ai_events_alone", async () => {
+		const sent = await send("/i/v1/analytics/events", [
+			"$ai_generation",
+			"$pageview",
+			"$exception",
+		]);
+		expect(sent.results).toEqual({
+			$ai_generation: { result: "ok" },
+			$pageview: { result: "ok" },
+			$exception: { result: "ok" },
+		});
+		expect(sent.emitted).toEqual(["$ai_generation", "$pageview", "$exception"]);
+	});
+
+	// PostHog's third name is `$ai_not_a_real_event`, off its old list; under
+	// the prefix it is an AI event, so a name without the underscore stands in.
+	it("ai_mode_batch_of_only_non_ai_events_returns_200_with_every_event_dropped", async () => {
+		const sent = await send(AI, ["$pageview", "$exception", "$aigeneration"]);
+		expect(sent.status).toBe(200);
+		expect(sent.results).toEqual({
+			$pageview: MISROUTED,
+			$exception: MISROUTED,
+			$aigeneration: MISROUTED,
+		});
+		expect(sent.retry).toBeNull();
+		expect(sent.emitted).toEqual([]);
+	});
+
+	it("does not ask the quota when nothing is left to send", async () => {
+		const sent = await send(AI, ["$pageview"], {
+			quota: { events_remaining: 0, over_limit: true },
+		});
+		expect(sent.status).toBe(200);
+		expect(sent.results).toEqual({ $pageview: MISROUTED });
+	});
+});
+
+// posthog-python's AI batches reach 13 MiB — it sends once a batch passes
+// 5 MiB, and an AI event may be 8 MiB — and it drops a batch refused with 413
+// (consumer.py). The AI endpoints take them; the analytics ones need not.
+describe("an AI-sized batch", () => {
+	const events = () => [
+		...Array.from({ length: 40 }, () => ({
+			uuid: crypto.randomUUID(),
+			distinct_id: "x",
+			event: "$ai_generation",
+			properties: { $ai_input: "x".repeat(128 * 1024) },
+		})),
+		{
+			uuid: crypto.randomUUID(),
+			distinct_id: "x",
+			event: "$ai_generation",
+			properties: { $ai_input: "x".repeat(8 * 1024 * 1024) },
+		},
+	];
+
+	it("is taken at /i/v0/ai/batch/, and refused at /batch/", async () => {
+		const body = JSON.stringify({ api_key: TOKEN, batch: events() });
+		const post = (path: string) =>
+			handleRequest(
+				new Request(`https://ingest.example.test/posthog${path}`, { method: "POST", body }),
+				{
+					deps: deps(),
+				},
+			);
+		expect((await post("/i/v0/ai/batch/")).status).toBe(200);
+		expect((await post("/batch/")).status).toBe(413);
+	});
+
+	it("is taken at /i/v1/ai/events, and refused at /i/v1/analytics/events", async () => {
+		const batch = events();
+		const ai = await handleRequest(v1Request(batch, "/i/v1/ai/events"), { deps: deps() });
+		expect(ai.status).toBe(200);
+		const analytics = await handleRequest(v1Request(batch), { deps: deps() });
+		expect(analytics.status).toBe(413);
+	});
+});

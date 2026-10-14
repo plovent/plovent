@@ -1,0 +1,146 @@
+/**
+ * A guardrail check as a step of the `EXPERIMENT_POINTS` Workflow
+ * (`guardrails.ts`; API.md §5.45): the flags object's alarm starts one for
+ * each watch due, and each runs:
+ * - **plan**: what the watch's guardrails ask now, from the flags object;
+ * - **admit** and **ask**: each metric's question priced and held to the
+ *   project's `EXPERIMENT_DAILY_BYTES`, as points are, then asked as
+ *   `/v0/query` asks it, as the project, with the points' retries;
+ * - **alerts**: the alerts it names, read from the library;
+ * - **record**: the verdicts kept, and on a breach the change put back by
+ *   the flags object itself, recorded as `system`;
+ * - **annotate** and **notify**: the charts marked, and the project's
+ *   internal destinations told, once, whatever the try.
+ */
+
+import type { WorkflowStepConfig } from "cloudflare:workers";
+import type { GuardrailVerdict } from "./guardrails.ts";
+import { judgeAlert, judgeAnswer } from "./guardrails.ts";
+import type { Json } from "./experiments.ts";
+import { mayAnswerLater, pointError } from "./asking.ts";
+import type { PointSteps, PointsKit } from "./points.ts";
+import { sha256Hex } from "./sha256.ts";
+import type { FlagStore } from "./store.ts";
+
+/** What a check reads and writes of the flags object. */
+export type GuardrailRunStore = Pick<FlagStore, "experiments" | "activity"> & {
+	guardrails: NonNullable<FlagStore["guardrails"]>;
+};
+
+const QUICK: WorkflowStepConfig = {
+	retries: { limit: 2, delay: "1 second", backoff: "exponential" },
+	timeout: "30 seconds",
+};
+const ASK: WorkflowStepConfig = {
+	retries: { limit: 2, delay: "10 seconds", backoff: "exponential" },
+	timeout: "5 minutes",
+};
+const NOTIFY: WorkflowStepConfig = {
+	retries: { limit: 4, delay: "5 seconds", backoff: "exponential" },
+	timeout: "45 seconds",
+};
+
+/** A uuid of a name: the same event whatever the try. */
+function uuidOf(name: string): string {
+	const hex = sha256Hex(name);
+	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+export interface GuardrailRun {
+	scope: "FeatureFlag" | "Experiment";
+	item_id: string;
+	check: number;
+}
+
+/** One guardrail check, its steps over the flags object and the deployment given. */
+export async function runGuardrailCheck(
+	steps: PointSteps,
+	store: GuardrailRunStore,
+	kit: PointsKit,
+	run: GuardrailRun,
+	instance: string,
+	now: () => number = Date.now,
+): Promise<void> {
+	const plan = await steps.do("plan", QUICK, () =>
+		store.guardrails({ op: "plan", ...run, now: now() }),
+	);
+	// Ended since it was due, or another check is its own: nothing to ask.
+	if (!plan) return;
+	const results: GuardrailVerdict[] = [];
+	for (const [index, ask] of plan.asks.entries()) {
+		const named = { name: ask.name, kind: ask.kind, id: ask.id };
+		const admitted = await steps.do(`admit ${index}`, QUICK, async () => {
+			const bytes = (await kit.price(ask.question)) ?? 0;
+			return store.experiments({
+				op: "point_admit",
+				bytes,
+				limit: kit.dailyBytes,
+				now: now(),
+			});
+		});
+		if (!admitted.admitted) {
+			results.push({ ...named, verdict: "failed", detail: admitted.detail });
+			continue;
+		}
+		try {
+			const outcome = await steps.do(
+				`ask ${index}`,
+				ASK,
+				async (): Promise<{ answer: Json } | { refused: { code: string; detail: string } }> => {
+					try {
+						return { answer: (await kit.ask(ask.question)) as Json };
+					} catch (thrown) {
+						if (mayAnswerLater(thrown)) throw thrown;
+						return { refused: pointError(thrown) };
+					}
+				},
+			);
+			results.push(
+				"refused" in outcome
+					? { ...named, verdict: "failed", detail: outcome.refused.detail }
+					: judgeAnswer(ask, outcome.answer, plan.min_exposures),
+			);
+		} catch (thrown) {
+			// Never answered: unclear, which puts nothing back.
+			results.push({ ...named, verdict: "failed", detail: pointError(thrown).detail });
+		}
+	}
+	if (plan.alerts.length > 0) {
+		const states = kit.alerts
+			? await steps.do("alerts", QUICK, async () => (await kit.alerts?.(plan.alerts)) ?? {})
+			: {};
+		for (const id of plan.alerts) results.push(judgeAlert(id, states[id] ?? null, plan.since));
+	}
+	const recorded = await steps.do("record", QUICK, () =>
+		store.guardrails({ op: "record", ...run, results, now: now() }),
+	);
+	const marking = recorded.annotation;
+	if (marking && kit.annotate) {
+		await steps.do("annotate", QUICK, async () => {
+			// Marked already, by a try before this one.
+			const entry = await store.activity({ op: "get", id: marking.entry });
+			if (entry?.links.annotation) return entry.links.annotation;
+			const id = (await kit.annotate?.(marking.content, marking.at)) ?? null;
+			if (!id) return null;
+			await store.activity({ op: "link", id: marking.entry, links: { annotation: id } });
+			await store.guardrails({
+				op: "annotated",
+				scope: run.scope,
+				item_id: run.item_id,
+				annotation: id,
+			});
+			return id;
+		});
+	}
+	if (recorded.events.length === 0) return;
+	await steps.do("notify", NOTIFY, async () => {
+		for (const [index, event] of recorded.events.entries()) {
+			await kit.emit({
+				event: event.event,
+				properties: event.properties,
+				uuid: uuidOf(`${instance}/guardrail/${index}`),
+			});
+		}
+		return recorded.events.length;
+	});
+}

@@ -1,0 +1,597 @@
+/**
+ * The person layer: PostHog's person semantics, run across identity objects.
+ *
+ * Ported from PostHog's ingestion (MIT, (c) PostHog Inc.) at commit
+ * 5a40956369fb2eac8ff4c1569416c9c94715322f, and tested against its own
+ * scenarios in `posthog-person-state.test.ts`:
+ *
+ *   nodejs/src/ingestion/common/persons/person-merge-service.ts   when to merge
+ *   nodejs/src/ingestion/common/persons/person-merge-postgres.ts  how
+ *   nodejs/src/ingestion/common/steps/event-processing/process-personless-step.ts
+ *                                                                 lookups
+ *   nodejs/src/common/persons/repositories/postgres-person-repository.ts
+ *                                  last_seen_at at creation; the tombstone
+ *   personhog's FoldPersonDocumentResponse     last_seen_at across a merge
+ *   nodejs/src/common/utils/db/utils.ts        the persons table's rows
+ *
+ * ## The merge table
+ *
+ * `$identify` (with `$anon_distinct_id`), `$create_alias` and
+ * `$merge_dangerously` (with `alias`) ask to merge the *other* distinct id's
+ * person into the event's own. What happens depends on who already has a
+ * person:
+ *
+ *   neither        a person is born on the event's distinct id, identified,
+ *                  with both ids
+ *   only other's   the event's id is **attached to the other's person**, which
+ *                  keeps its id — nothing is merged
+ *   only event's   the other id is attached to the event's person
+ *   same person    nothing
+ *   both, apart    the other person is merged into the event's: the event's
+ *                  person wins property conflicts, keeps the older created_at,
+ *                  and takes every one of the other's distinct ids —
+ *                  **unless the other person is already identified**, in which
+ *                  case nothing is merged (`$merge_dangerously` merges anyway)
+ *
+ * The same id twice, or an illegal id (`null`, `undefined`, blank — see
+ * `isDistinctIdIllegal`), is not merged at all. Otherwise, merged or not, the
+ * event's person is marked identified.
+ *
+ * ## Across objects, without transactions
+ *
+ * PostHog runs each merge in one Postgres transaction. Here the persons involved
+ * live in different Durable Objects, so a merge is a short protocol instead:
+ * each step is atomic in its object, the source object's `mergeAway` is the
+ * commit point, and every other step is idempotent and can be re-run. When a
+ * step finds the world changed under it — an id got a person meanwhile, a
+ * person was merged elsewhere — the merge starts again from fresh lookups,
+ * a bounded number of times; then it is dropped and the event's own person is
+ * used, which is PostHog's answer to a merge that keeps losing a race.
+ *
+ * Two races remain once a merge has committed, and both are closed here. The
+ * survivor can itself be merged away while ids are still moving to it, so the
+ * merge checks the survivor afterwards and follows it, moving the ids again.
+ * And an id can be attached to a person that is merged away before the event's
+ * writes land, so it is moved on to wherever those writes did land.
+ *
+ * Overrides are not collected here. Each object writes one in the same write
+ * as the mapping change it records, and delivers it itself (see do.ts).
+ *
+ * ## Touches
+ *
+ * An event from a person already in cache, whose property writes are not
+ * worth a write and whose hour is not a new last-seen, touches no object.
+ * Otherwise ordinary events touch one object, or two when their distinct id
+ * belongs to a person born on another. A
+ * merge touches both ids' objects, then the objects it writes: four for the
+ * common first `$identify`; when two persons fuse, five — the last checking the
+ * survivor is still live — plus one per further distinct id moved. A personless
+ * event's lookup touches one object, then nothing for as long as the answer
+ * stays cached, whether or not a person was found.
+ */
+
+import {
+	applyPersonSteps,
+	isDistinctIdUnmergeable,
+	type PersonOutcome,
+	type PersonRef,
+	type PersonResolver,
+	personIdFor,
+} from "@plovent/ingest";
+import type { PersonStep, Properties } from "@plovent/schema";
+import type {
+	AbsorbResult,
+	ApplyResult,
+	AttachResult,
+	CreateResult,
+	EnsureResult,
+	LookupResult,
+	MergeAwayResult,
+	MoveResult,
+	PersonState,
+	ReadResult,
+} from "./core.ts";
+
+/** One identity object, however it is reached. */
+export interface PersonObject {
+	lookup(distinctId: string): Promise<LookupResult>;
+	read(): Promise<ReadResult>;
+	ensure(
+		projectId: string,
+		distinctId: string,
+		stepsJson: string,
+		markIdentified: boolean,
+		addIdsJson: string,
+	): Promise<EnsureResult>;
+	apply(stepsJson: string, markIdentified: boolean, addIdsJson: string): Promise<ApplyResult>;
+	createForMerge(
+		projectId: string,
+		targetDistinctId: string,
+		otherDistinctId: string,
+		stepJson: string,
+	): Promise<CreateResult>;
+	attach(projectId: string, distinctId: string, personId: string): Promise<AttachResult>;
+	mergeAway(targetPersonId: string, allowIdentified: boolean): Promise<MergeAwayResult>;
+	absorb(sourceJson: string, stepJson: string): Promise<AbsorbResult>;
+	move(distinctId: string, fromPersonId: string, toPersonId: string): Promise<MoveResult>;
+}
+
+/** The object named by a person id. */
+export type PersonObjects = (personId: string) => PersonObject;
+
+/** A cached answer: the person, or the knowledge that there is none. */
+export interface CacheEntry {
+	person: PersonRef | null;
+}
+
+/**
+ * Where a distinct id's person was last seen — as stored, not as any one
+ * event's snapshot. Stale entries are expected: a cached person that has since
+ * merged is detected and followed.
+ */
+export interface PersonCache {
+	get(projectId: string, distinctId: string): Promise<CacheEntry | null>;
+	set(projectId: string, distinctId: string, person: PersonRef | null): void;
+	delete(projectId: string, distinctId: string): void;
+}
+
+export interface PersonLayerOptions {
+	objects: PersonObjects;
+	cache?: PersonCache;
+}
+
+/** PostHog retries a merge that keeps meeting a changed world, then drops it. */
+const MAX_MERGE_ATTEMPTS = 3;
+
+/** A merged person points at its survivor; chains are short, but bounded anyway. */
+const MAX_HOPS = 8;
+
+interface MergeRequest {
+	other: string;
+	allowIdentified: boolean;
+}
+
+interface Applied {
+	/** The person as stored after the writes. */
+	person: PersonState;
+	results: PersonRef[];
+}
+
+interface MergeOutcome {
+	/** The person the event belongs to now. Null if the merge was dropped. */
+	personId: string | null;
+	/** Set when the merge already applied the event's writes. */
+	applied: Applied | null;
+	/** Ids to list on the survivor, alongside the event's writes. */
+	addIds: string[];
+	/** An id attached to a person, which has to follow that person if it merges. */
+	attached: { distinct_id: string; person_id: string } | null;
+	/** Distinct ids whose person changed, so their cache entries are stale. */
+	moved: string[];
+}
+
+interface Found {
+	person: PersonState;
+	homeVersion: number;
+}
+
+export class PersonLayer implements PersonResolver {
+	touches = 0;
+
+	private readonly objects: PersonObjects;
+	private readonly cache: PersonCache | undefined;
+
+	constructor(options: PersonLayerOptions) {
+		this.objects = options.objects;
+		this.cache = options.cache;
+	}
+
+	async process(
+		projectId: string,
+		distinctId: string,
+		steps: PersonStep[],
+	): Promise<PersonOutcome> {
+		if (steps.length === 0) return { results: [], cached: false };
+
+		const merges = steps.map((step) => mergeRequest(distinctId, step));
+		const entry = this.cache ? await this.cache.get(projectId, distinctId) : null;
+		const cached = entry?.person ?? null;
+
+		// The hot path: a known person, and nothing in these events worth a
+		// write. No object is touched. Changes that are not worth a write — a new
+		// $current_url, say — still reach each event's snapshot. A cached person
+		// whose last-seen is unknown sends any last-seen hour to the object, which
+		// knows.
+		if (cached && merges.every((merge) => merge === null)) {
+			const applied = applyPersonSteps(
+				steps.map((step) => step.ops),
+				cached.properties,
+				cached.last_seen_at ?? null,
+			);
+			if (!applied.write) {
+				const results = applied.snapshots.map((properties) => ({ ...cached, properties }));
+				return { results, cached: true };
+			}
+		}
+
+		const results: PersonRef[] = [];
+		const moved = new Set<string>();
+		let personId = cached?.person_id ?? null;
+		let latest: PersonState | null = null;
+		let pending: PersonStep[] = [];
+
+		const run = async (batch: PersonStep[], markIdentified: boolean, addIds: string[]) => {
+			const applied = await this.applySteps(
+				projectId,
+				distinctId,
+				personId,
+				batch,
+				markIdentified,
+				addIds,
+			);
+			personId = applied.person.person_id;
+			latest = applied.person;
+			results.push(...applied.results);
+		};
+
+		for (const [index, step] of steps.entries()) {
+			const merge = merges[index];
+			if (!merge) {
+				pending.push(step);
+				continue;
+			}
+			if (pending.length > 0) await run(pending, false, []);
+			pending = [];
+
+			const outcome = await this.merge(projectId, distinctId, merge, step);
+			for (const id of outcome.moved) moved.add(id);
+			if (outcome.applied) {
+				personId = outcome.applied.person.person_id;
+				latest = outcome.applied.person;
+				results.push(...outcome.applied.results);
+				continue;
+			}
+			// Attached, refused or dropped: the event's own writes land on the
+			// person it now belongs to, which is marked identified whatever the
+			// merge's outcome. PostHog sets that flag before merging.
+			personId = outcome.personId;
+			await run([step], true, outcome.addIds);
+			const attached = outcome.attached;
+			if (attached && personId !== attached.person_id) {
+				// The person it was attached to merged away before the writes landed.
+				await this.repairHome(
+					projectId,
+					attached.distinct_id,
+					attached.person_id,
+					personId as string,
+				);
+				moved.add(attached.distinct_id);
+			}
+		}
+		if (pending.length > 0) await run(pending, false, []);
+
+		if (this.cache) {
+			for (const id of moved) if (id !== distinctId) this.cache.delete(projectId, id);
+			if (latest) this.cache.set(projectId, distinctId, stored(latest));
+		}
+		return { results, cached: false };
+	}
+
+	async lookup(projectId: string, distinctId: string): Promise<PersonRef | null> {
+		const entry = this.cache ? await this.cache.get(projectId, distinctId) : null;
+		if (entry) return entry.person;
+		const found = await this.find(projectId, distinctId);
+		const person = found ? stored(found.person) : null;
+		// Cached either way: an anonymous visitor's next batch in this colo costs
+		// nothing.
+		this.cache?.set(projectId, distinctId, person);
+		return person;
+	}
+
+	/**
+	 * Applies events' property writes to the distinct id's person, creating it
+	 * on first sight. `hint` is where the person was last seen; it is followed
+	 * if that person has merged since.
+	 */
+	private async applySteps(
+		projectId: string,
+		distinctId: string,
+		hint: string | null,
+		steps: PersonStep[],
+		markIdentified: boolean,
+		addIds: string[],
+	): Promise<Applied> {
+		const stepsJson = JSON.stringify(steps);
+		const addIdsJson = JSON.stringify(addIds);
+
+		if (hint) {
+			const applied = await this.applyAt(hint, stepsJson, markIdentified, addIdsJson);
+			if (applied) {
+				// Followed through a merge: if the id's home still names the old
+				// person, point it at the one the writes landed on.
+				if (applied.person.person_id !== hint) {
+					await this.repairHome(projectId, distinctId, hint, applied.person.person_id);
+				}
+				return applied;
+			}
+			// The hint named no person at all: a stale cache entry for an object
+			// that was never a person. Resolve from scratch.
+		}
+
+		const homeId = await personIdFor(projectId, distinctId);
+		const home = await this.object(homeId).ensure(
+			projectId,
+			distinctId,
+			stepsJson,
+			markIdentified,
+			addIdsJson,
+		);
+		if (home.kind === "person")
+			return { person: home.person, results: refs(home.person, home.snapshots_json) };
+
+		const applied = await this.applyAt(home.person_id, stepsJson, markIdentified, addIdsJson);
+		if (!applied)
+			throw new Error(
+				`Distinct id ${distinctId} points at person ${home.person_id}, which does not exist`,
+			);
+		if (applied.person.person_id !== home.person_id) {
+			// The home pointed at a person merged away since, and the move that
+			// should have followed never landed. Repair it now.
+			await this.repairHome(projectId, distinctId, home.person_id, applied.person.person_id);
+		}
+		return applied;
+	}
+
+	/** Applies at a person, following merges. Null if no person lives there. */
+	private async applyAt(
+		personId: string,
+		stepsJson: string,
+		markIdentified: boolean,
+		addIdsJson: string,
+	): Promise<Applied | null> {
+		let target = personId;
+		for (let hop = 0; hop < MAX_HOPS; hop++) {
+			const result = await this.object(target).apply(stepsJson, markIdentified, addIdsJson);
+			if (result.kind === "person")
+				return { person: result.person, results: refs(result.person, result.snapshots_json) };
+			if (result.kind === "missing") return null;
+			target = result.merged_into;
+		}
+		throw new Error(`Merge chain from person ${personId} is longer than ${MAX_HOPS}`);
+	}
+
+	/** PostHog's mergeSingle. See the table at the top of this file. */
+	private async merge(
+		projectId: string,
+		target: string,
+		request: MergeRequest,
+		step: PersonStep,
+	): Promise<MergeOutcome> {
+		const other = request.other;
+		const targetHome = await personIdFor(projectId, target);
+		const otherHome = await personIdFor(projectId, other);
+		const stepJson = JSON.stringify(step);
+
+		for (let attempt = 0; attempt < MAX_MERGE_ATTEMPTS; attempt++) {
+			const [source, into] = await Promise.all([
+				this.find(projectId, other),
+				this.find(projectId, target),
+			]);
+
+			if (!source && !into) {
+				const created = await this.object(targetHome).createForMerge(
+					projectId,
+					target,
+					other,
+					stepJson,
+				);
+				if (created.kind === "exists") continue;
+				const personId = created.person.person_id;
+				const attached = await this.object(otherHome).attach(projectId, other, personId);
+				// The other id got a person of its own meanwhile; the next attempt
+				// sees two persons and merges them.
+				if (!attached.attached) continue;
+				return {
+					personId,
+					applied: {
+						person: created.person,
+						results: refs(created.person, [created.snapshot_json]),
+					},
+					addIds: [],
+					attached: null,
+					moved: [other],
+				};
+			}
+
+			if (source && !into) {
+				const personId = source.person.person_id;
+				const attached = await this.object(targetHome).attach(projectId, target, personId);
+				if (!attached.attached) continue;
+				return {
+					personId,
+					applied: null,
+					addIds: [target],
+					attached: { distinct_id: target, person_id: personId },
+					moved: [target],
+				};
+			}
+
+			if (!source && into) {
+				const personId = into.person.person_id;
+				const attached = await this.object(otherHome).attach(projectId, other, personId);
+				if (!attached.attached) continue;
+				return {
+					personId,
+					applied: null,
+					addIds: [other],
+					attached: { distinct_id: other, person_id: personId },
+					moved: [other],
+				};
+			}
+
+			if (!source || !into) throw new Error("unreachable");
+			const sourceId = source.person.person_id;
+			const intoId = into.person.person_id;
+			const unmerged: MergeOutcome = {
+				personId: intoId,
+				applied: null,
+				addIds: [],
+				attached: null,
+				moved: [],
+			};
+
+			// Already one person. Nothing to record: the attach or merge that made
+			// it so wrote its overrides, durably, in the same write.
+			if (sourceId === intoId) return unmerged;
+
+			// PostHog's rule against fusing two real users who shared a browser.
+			if (source.person.is_identified && !request.allowIdentified) return unmerged;
+
+			const away = await this.object(sourceId).mergeAway(intoId, request.allowIdentified);
+			if (away.kind === "refused") return unmerged;
+			if (away.kind !== "merged") continue;
+
+			// Committed. From here every step only re-runs if it has to.
+			let survivor = intoId;
+			let absorbed: Applied | null = null;
+			const sourceJson = JSON.stringify(away.source);
+			for (let hop = 0; !absorbed; hop++) {
+				if (hop >= MAX_HOPS)
+					throw new Error(`Merge chain from person ${intoId} is longer than ${MAX_HOPS}`);
+				const result = await this.object(survivor).absorb(sourceJson, stepJson);
+				if (result.kind === "missing") throw new Error(`Merge target ${survivor} does not exist`);
+				if (result.kind === "merged") survivor = result.merged_into;
+				else
+					absorbed = {
+						person: result.person,
+						results: refs(result.person, [result.snapshot_json]),
+					};
+			}
+
+			// Move the source's distinct ids. Its own id already moved to the
+			// target in mergeAway's write; the rest move from the source.
+			const ids = away.source.distinct_ids;
+			const bornHere = away.moved_home?.distinct_id;
+			for (const id of ids) {
+				if (id === bornHere && survivor === intoId) continue;
+				await this.repairHome(projectId, id, id === bornHere ? intoId : sourceId, survivor);
+			}
+
+			// The survivor may itself have merged away while the ids were moving:
+			// follow it until it is live, moving them again each time.
+			for (let hop = 0; ; hop++) {
+				if (hop >= MAX_HOPS)
+					throw new Error(`Merge chain from person ${survivor} is longer than ${MAX_HOPS}`);
+				const read = await this.object(survivor).read();
+				if (read.kind === "person") break;
+				if (read.kind === "missing") throw new Error(`Merge target ${survivor} does not exist`);
+				for (const id of ids) await this.repairHome(projectId, id, survivor, read.merged_into);
+				survivor = read.merged_into;
+			}
+			if (absorbed.person.person_id !== survivor) {
+				absorbed = {
+					...absorbed,
+					results: absorbed.results.map((r) => ({ ...r, person_id: survivor })),
+				};
+			}
+
+			return { personId: survivor, applied: absorbed, addIds: [], attached: null, moved: ids };
+		}
+
+		// Every attempt met a changed world. PostHog drops the merge with a
+		// warning and carries on with the event's own person; so does this.
+		return { personId: null, applied: null, addIds: [], attached: null, moved: [] };
+	}
+
+	/** The person a distinct id belongs to, following merges. Null if none. Reads only, unless repairing. */
+	private async find(projectId: string, distinctId: string): Promise<Found | null> {
+		const homeId = await personIdFor(projectId, distinctId);
+		const home = await this.object(homeId).lookup(distinctId);
+		if (home.kind === "none") return null;
+		if (home.kind === "person") return { person: home.person, homeVersion: home.home_version };
+
+		let personId = home.person_id;
+		for (let hop = 0; hop < MAX_HOPS; hop++) {
+			const read = await this.object(personId).read();
+			if (read.kind === "person") {
+				if (personId === home.person_id)
+					return { person: read.person, homeVersion: home.home_version };
+				// The home pointed at a person merged away since: repair it.
+				const moved = await this.repairHome(projectId, distinctId, home.person_id, personId);
+				return {
+					person: read.person,
+					homeVersion: moved.changed ? moved.version : home.home_version,
+				};
+			}
+			if (read.kind === "missing") {
+				throw new Error(
+					`Distinct id ${distinctId} points at person ${personId}, which does not exist`,
+				);
+			}
+			personId = read.merged_into;
+		}
+		throw new Error(`Merge chain from person ${home.person_id} is longer than ${MAX_HOPS}`);
+	}
+
+	/**
+	 * Points a distinct id's home at `to`, if it is still at `from`. The object
+	 * records the override itself, in the same write.
+	 */
+	private async repairHome(
+		projectId: string,
+		distinctId: string,
+		from: string,
+		to: string,
+	): Promise<MoveResult> {
+		const homeId = await personIdFor(projectId, distinctId);
+		return this.object(homeId).move(distinctId, from, to);
+	}
+
+	/** Every object call is a billed Durable Object request, so every one is counted. */
+	private object(personId: string): PersonObject {
+		this.touches++;
+		return this.objects(personId);
+	}
+}
+
+/**
+ * The merge an event asks for, or null — including when PostHog would refuse
+ * it before looking at any person: the same id twice, or an id that must never
+ * merge. Neither marks the person identified.
+ */
+function mergeRequest(distinctId: string, step: PersonStep): MergeRequest | null {
+	if (!step.merge) return null;
+	const other = step.merge.other_distinct_id;
+	if (other === distinctId) return null;
+	if (isDistinctIdUnmergeable(distinctId) || isDistinctIdUnmergeable(other)) return null;
+	return { other, allowIdentified: step.merge.kind === "merge_dangerously" };
+}
+
+/** A person as stored, for the cache. */
+function stored(person: PersonState): PersonRef {
+	return {
+		person_id: person.person_id,
+		properties: parse(person.properties_json),
+		created_at: person.created_at,
+		last_seen_at: person.last_seen_at,
+	};
+}
+
+function refs(person: PersonState, snapshots: string[]): PersonRef[] {
+	return snapshots.map((json) => ({
+		person_id: person.person_id,
+		properties: parse(json),
+		created_at: person.created_at,
+	}));
+}
+
+function parse(json: string): Properties {
+	try {
+		const value: unknown = JSON.parse(json);
+		return typeof value === "object" && value !== null && !Array.isArray(value)
+			? (value as Properties)
+			: {};
+	} catch {
+		return {};
+	}
+}

@@ -1,0 +1,8 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["@cloudflare/workers-types"]
+  },
+  // What a `.wasm` import is: the SQL parser's WebAssembly, `@plovent/sql/worker`.
+  "include": ["src/**/*.ts", "../../packages/sql/src/wasm.d.ts"]
+}

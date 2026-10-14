@@ -1,0 +1,252 @@
+/**
+ * The agent policy (API.md §5.45; research/agent-writes-design-2026-10-08.md
+ * §0 and §5): what a limited credential may change of a project's flags and
+ * experiments, and how fast. Limits are the credential's, never a guess at
+ * who is behind it: the `agent` template, an OAuth grant without full
+ * access, or any token issued without it (API.md §3.2). Nothing else about
+ * its writes differs.
+ *
+ * The limits are the project's to set, with the user's defaults of
+ * 2026-10-08: on, a 50% ceiling, rungs of 1, 5, 10, 25, 50 and 100%, and 30
+ * minutes between increases. Making exposure safer never waits: turning off,
+ * pausing, lowering a rollout and putting a change back are judged only for
+ * who may touch the object.
+ */
+
+import type { ActivityStats, AgentAccess } from "@plovent/flags";
+
+export interface AgentWritesSettings {
+	enabled: boolean;
+	/** The rungs a rollout rises by, one at a time, rising. */
+	ladder: number[];
+	/** How far an agent may widen a rollout on its own, a percentage. */
+	ceiling: number;
+	dwell_minutes: number;
+	increases_per_hour: number;
+	creates_per_day: number;
+	/**
+	 * Whether what this policy refuses an agent becomes a change request a
+	 * person approves instead (`approvals.ts`): an escalation path, not a gate.
+	 */
+	approvals: boolean;
+	/** How long a request waits for a person. */
+	approval_ttl_minutes: number;
+}
+
+export const AGENT_WRITES_DEFAULTS: AgentWritesSettings = {
+	enabled: true,
+	ladder: [1, 5, 10, 25, 50, 100],
+	ceiling: 50,
+	dwell_minutes: 30,
+	increases_per_hour: 12,
+	creates_per_day: 20,
+	approvals: true,
+	approval_ttl_minutes: 24 * 60,
+};
+
+const numberIn = (value: unknown, low: number, high: number, fallback: number) =>
+	typeof value === "number" && Number.isFinite(value) && value >= low && value <= high
+		? value
+		: fallback;
+
+/** The project's limits as kept, each one not kept, or not one, its default. */
+export function agentWritesOf(stored: unknown): AgentWritesSettings {
+	const kept =
+		stored !== null && typeof stored === "object" && !Array.isArray(stored)
+			? (stored as Record<string, unknown>)
+			: {};
+	const ladder =
+		Array.isArray(kept.ladder) &&
+		kept.ladder.length > 0 &&
+		kept.ladder.every(
+			(rung, i, all) =>
+				typeof rung === "number" &&
+				rung >= 0 &&
+				rung <= 100 &&
+				(i === 0 || rung > (all[i - 1] as number)),
+		)
+			? (kept.ladder as number[])
+			: AGENT_WRITES_DEFAULTS.ladder;
+	return {
+		enabled: typeof kept.enabled === "boolean" ? kept.enabled : AGENT_WRITES_DEFAULTS.enabled,
+		ladder: [...ladder],
+		ceiling: numberIn(kept.ceiling, 0, 100, AGENT_WRITES_DEFAULTS.ceiling),
+		dwell_minutes: numberIn(kept.dwell_minutes, 0, 10_080, AGENT_WRITES_DEFAULTS.dwell_minutes),
+		increases_per_hour: numberIn(
+			kept.increases_per_hour,
+			0,
+			10_000,
+			AGENT_WRITES_DEFAULTS.increases_per_hour,
+		),
+		creates_per_day: numberIn(
+			kept.creates_per_day,
+			0,
+			10_000,
+			AGENT_WRITES_DEFAULTS.creates_per_day,
+		),
+		approvals:
+			typeof kept.approvals === "boolean" ? kept.approvals : AGENT_WRITES_DEFAULTS.approvals,
+		approval_ttl_minutes: numberIn(
+			kept.approval_ttl_minutes,
+			1,
+			10_080,
+			AGENT_WRITES_DEFAULTS.approval_ttl_minutes,
+		),
+	};
+}
+
+/** The rung above a rollout: where the next increase may go at most. */
+export function nextRung(ladder: readonly number[], from: number): number {
+	return ladder.find((rung) => rung > from) ?? 100;
+}
+
+/** Why the policy refuses: a code, words a model can act on, and when to try again. */
+export interface Refused {
+	code:
+		| "agent_writes_off"
+		| "agent_not_yours"
+		| "agent_ceiling"
+		| "agent_ladder"
+		| "agent_dwell"
+		| "agent_rate"
+		| "agent_creates"
+		| "agent_no_ship"
+		| "agent_no_reset"
+		| "agent_no_delete"
+		| "agent_narrow_only"
+		| "agent_no_limits"
+		| "agent_guardrail_pending"
+		| "agent_guardrail_breached"
+		| "agent_unmeasured"
+		| "agent_cohort_read";
+	detail: string;
+	/** 429 where waiting is the answer, else 403. */
+	status: 403 | 429;
+	/** When it would be allowed, epoch ms, where waiting is the answer. */
+	retryAt?: number;
+	extra?: Record<string, unknown>;
+}
+
+const iso = (at: number) => new Date(at).toISOString();
+
+/** Off for the deployment, or the project: nothing an agent writes is taken. */
+export function admit(settings: AgentWritesSettings, killed: boolean): Refused | null {
+	if (killed) {
+		return {
+			code: "agent_writes_off",
+			status: 403,
+			detail:
+				"Limited credentials may not change flags or experiments on this deployment: AGENT_WRITES is off. One with full access can.",
+		};
+	}
+	if (!settings.enabled) {
+		return {
+			code: "agent_writes_off",
+			status: 403,
+			detail:
+				"Limited credentials may not change flags or experiments in this project: its `agent_writes.enabled` is false. One with full access can, or can turn it on.",
+		};
+	}
+	return null;
+}
+
+/** Whether a limited credential may change this object: one a limited credential made, or one made with full access opened to them for a rollout. */
+export function mayTouch(
+	access: AgentAccess,
+	what: "any" | "rollout",
+	thing: string,
+): Refused | null {
+	if (access.owner === "limited") return null;
+	if (what === "rollout" && access.access === "rollout") return null;
+	return {
+		code: "agent_not_yours",
+		status: 403,
+		detail:
+			access.access === "rollout"
+				? `${thing} was made with full access, and opened to limited credentials for its rollout and on/off only: this change needs full access.`
+				: `${thing} was made with full access, and not opened to limited credentials: one with full access can make this change, or set its \`agent_access\` to \`rollout\`.`,
+	};
+}
+
+/**
+ * An increase in who sees something, judged: at most the ceiling; where it
+ * climbs the ladder, at most the rung above where it was; and, where it
+ * reaches people now, after the dwell since the last increase, and within the
+ * project's increases an hour.
+ */
+export function judgeIncrease(
+	settings: AgentWritesSettings,
+	stats: ActivityStats,
+	now: number,
+	increase: { from: number; to: number; ladder: boolean; live: boolean; thing: string },
+): Refused | null {
+	const { from, to, thing } = increase;
+	if (to > settings.ceiling) {
+		return {
+			code: "agent_ceiling",
+			status: 403,
+			detail: `${to}% is past this project's ceiling for limited credentials, ${settings.ceiling}%: one with full access must take ${thing} further, or raise \`agent_writes.ceiling\`.`,
+			extra: { ceiling: settings.ceiling },
+		};
+	}
+	if (increase.ladder) {
+		const rung = nextRung(settings.ladder, from);
+		if (to > rung) {
+			return {
+				code: "agent_ladder",
+				status: 403,
+				detail: `A limited credential widens ${thing} one rung at a time: from ${from}%, the next rung is ${rung}%.`,
+				extra: { next_rung: rung, ladder: settings.ladder },
+			};
+		}
+	}
+	if (!increase.live) return null;
+	const dwell = settings.dwell_minutes * 60_000;
+	if (stats.last_increase_at !== null && now - stats.last_increase_at < dwell) {
+		const at = stats.last_increase_at + dwell;
+		return {
+			code: "agent_dwell",
+			status: 429,
+			detail: `${thing} was last widened at ${iso(stats.last_increase_at)}; the next increase may come at ${iso(at)}, ${settings.dwell_minutes} minutes on, so that its alerts and metrics can see the last one.`,
+			retryAt: at,
+			extra: { allowed_at: iso(at) },
+		};
+	}
+	if (stats.increases_last_hour >= settings.increases_per_hour) {
+		return {
+			code: "agent_rate",
+			status: 429,
+			detail: `Limited credentials have widened ${settings.increases_per_hour} things in this project in the last hour, its limit: try again later, or one with full access can.`,
+			retryAt: now + 10 * 60_000,
+		};
+	}
+	return null;
+}
+
+/** A flag or an experiment an agent makes: within the project's makes a day. */
+export function judgeCreate(
+	settings: AgentWritesSettings,
+	stats: ActivityStats,
+	now: number,
+): Refused | null {
+	if (stats.creates_last_day < settings.creates_per_day) return null;
+	return {
+		code: "agent_creates",
+		status: 429,
+		detail: `Limited credentials have made ${settings.creates_per_day} flags and experiments in this project in the last day, its limit: try again later, or one with full access can.`,
+		retryAt: now + 60 * 60_000,
+	};
+}
+
+/**
+ * A widening no rung measures: one that lets a survey, an early access
+ * feature or a flag reach people by rules, a launch to everyone it targets,
+ * or anything but shares rising (API.md §5.45). A person decides it.
+ */
+export function unmeasured(why: string): Refused {
+	return {
+		code: "agent_unmeasured",
+		status: 403,
+		detail: `This change ${why}: a widening with no percentage to take one rung at a time, which one with full access makes.`,
+	};
+}

@@ -1,0 +1,5087 @@
+/**
+ * The API: every path under `/v0`, on the deployment's Worker. API.md.
+ *
+ * ## Off until switched on
+ *
+ * Without the `ADMIN_TOKEN` secret there is no token that could be issued or
+ * checked, so every path but the OpenAPI document answers `not_configured`,
+ * saying how to switch it on. Issued tokens need the `TOKENS` Durable Object;
+ * questions need R2 SQL. `GET /v0` says which of those a deployment has.
+ *
+ * ## Routed by a table
+ *
+ * `operations.ts` lists every operation: method, path and what it needs. The
+ * router authenticates first, then checks the scope the operation declares,
+ * then calls its handler here; no handler checks a scope itself. An operation
+ * whose scope depends on what is asked (`/v0/query`, a property's values)
+ * reads that first and names the scope, which must be one its operation
+ * lists. The OpenAPI document's `security` is built from the same table.
+ *
+ * ## No CORS
+ *
+ * A token that reads events belongs on a server, not in a page, so nothing
+ * here answers a preflight. A browser dashboard talks to its own server.
+ */
+
+import {
+	AnswerError,
+	type BuildOptions,
+	type Coverage,
+	type RevenueReads,
+	type DerivedTable,
+	firstEventPlan,
+	knownZone,
+	type LateIndex,
+	type QueryCache,
+	type QueryEngine,
+	R2SqlEngine,
+	type Scan,
+	type SqlView,
+	type TableFiles,
+	type TimeWindow,
+	UTC,
+	type WeekStart,
+	Zone,
+} from "@plovent/query";
+import {
+	type ActivityNote,
+	type ChangeRequest,
+	cohortTallyKeys,
+	type CohortWritten,
+	currentTallies,
+	definitionsFeed,
+	definitionsOf,
+	type FlagStore,
+	forgetDefinitions,
+	guardrailSettingsOf,
+	legacyFeed,
+	type Listed,
+	MEMBERS_PER_CALL,
+	type Refusal,
+	type StoredCohort,
+	type StoredFeature,
+	type StoredFlag,
+	type StoredWebExperiment,
+	surveyFlagIds,
+	truthy,
+	webExperimentJson,
+	webExperimentStatus,
+	withActions,
+	type Written,
+} from "@plovent/flags";
+import type { InternalEvent } from "@plovent/destinations";
+import type { IssueStore, RuleKind } from "@plovent/error-tracking";
+import type { BackfillReads } from "@plovent/evaluations";
+import { type EvaluationUnitReads, evaluationUnitReads } from "./evaluationunits.ts";
+import { EXTERNAL_COPIES, externalCopiesOf } from "./externalcopies.ts";
+import * as v from "valibot";
+import { authenticate, type Caller, forgetCached, isLimited, need } from "./auth.ts";
+import {
+	fingerprintJson,
+	issueIdOf,
+	issueJson,
+	issuesOf,
+	noIssue,
+	noRule,
+	ruleIdOf,
+	ruleJson,
+	ruleTree,
+} from "./errortracking.ts";
+import {
+	type CloudflareDeps,
+	cloudflareOccurrenceJson,
+	cloudflareWebhookUrl,
+	deleteCloudflareConnection,
+	getCloudflareConnection,
+	listCloudflareOccurrences,
+	rayTerm,
+	receiveCloudflareDelivery,
+	serverOccurrences,
+	setCloudflareConnection,
+} from "./cloudflareissues.ts";
+import {
+	CLOUDFLARE_OBSERVABILITY,
+	issuesAnswered,
+	readSpikeConfigChange,
+	readThresholdConfigChange,
+	reopenedByPerson,
+	spikeConfigJson,
+	spikeEventsAnswer,
+	thresholdConfigJson,
+} from "./issuelifecycle.ts";
+import {
+	ApiError,
+	conflict,
+	invalid,
+	json,
+	methodNotAllowed,
+	missingScope,
+	notConfigured,
+	notFound,
+	tooLarge,
+} from "./errors.ts";
+import { type Operation, type Operations, operationsAt } from "./operations.ts";
+import {
+	eventDefinition,
+	listEvents,
+	listProperties,
+	propertyDefinition,
+	propertyValues,
+	valuesType,
+	type WrittenDefinitions,
+} from "./discovery.ts";
+import {
+	forgetEventDefinition,
+	forgetPropertyDefinition,
+	ownerOf,
+	writeEventDefinition,
+	writePropertyDefinition,
+	writtenDefinitions,
+} from "./definitions.ts";
+import { problemOf } from "./issues.ts";
+import { agentWritesOf } from "./agentpolicy.ts";
+import * as agentWrites from "./agentwrites.ts";
+import * as approvals from "./approvals.ts";
+import * as ownerPolicy from "./ownerpolicy.ts";
+import * as blastRadius from "./blastradius.ts";
+import * as guardrails from "./guardrails.ts";
+import { openApi } from "./openapi.ts";
+import {
+	ask,
+	type Answering,
+	engineError,
+	MAX_CELLS,
+	type Meter,
+	questionScope,
+	readQuestion,
+} from "./question.ts";
+import {
+	type AlertView,
+	checkQuestionAt,
+	type LibraryClient,
+	type LogsAlertCountRequest,
+	type LogsAlertCountResult,
+	type Writer,
+} from "@plovent/library";
+import {
+	dashboardAnswers,
+	insightAnswerJson,
+	laidQuestion,
+	readInsightAnswer,
+	type SqlAsked,
+} from "./answers.ts";
+import {
+	copyTile,
+	createDashboard,
+	createInsightTile,
+	createTextTile,
+	dashboardAt,
+	dashboardJson,
+	deleteTile,
+	listDashboards,
+	moveTile,
+	reorderTiles,
+	tileJson,
+	updateDashboard,
+	updateTextTile,
+} from "./dashboards.ts";
+import { referenceCounts, referencesTo } from "./references.ts";
+import {
+	alertAt,
+	alertDestinationsNotBuilt,
+	alertJson,
+	type AlertsDeps,
+	checkEstimateJson,
+	createAlert,
+	deleteAlert,
+	listAlerts,
+	metricsAlertsServed,
+	type Priced,
+	pricedAtWrite,
+	questionOfWrite,
+	readAlertChange,
+	readNewAlert,
+	readSimulation,
+	savedQuestionScope,
+	simulateAlert,
+	testAlertDelivery,
+	updateAlert,
+	withAlertsSwept,
+} from "./alerts.ts";
+import {
+	createSubscription,
+	listSubscriptions,
+	readNewSubscription,
+	readSubscriptionChange,
+	subscriptionAt,
+	subscriptionDeliveries,
+	subscriptionDeliveryAt,
+	type SubscriptionsContext,
+	type SubscriptionsDeps,
+	testSubscriptionDelivery,
+	updateSubscription,
+	withSubscriptionsSwept,
+} from "./subscriptions.ts";
+import {
+	createInsight,
+	currentQuestion,
+	insightAt,
+	insightJson,
+	listInsights,
+	type SqlReader,
+	updateInsight,
+} from "./savedinsights.ts";
+import {
+	annotationAt,
+	annotationJson,
+	createAnnotation,
+	listAnnotations,
+	updateAnnotation,
+} from "./annotations.ts";
+import {
+	createNotebook,
+	listNotebooks,
+	MAX_NOTEBOOK_BODY_BYTES,
+	notebookAt,
+	notebookJson,
+	notebookRevision,
+	notebookRevisions,
+	readNotebookBody,
+	updateNotebook,
+} from "./notebooks.ts";
+import {
+	createPlaylist,
+	listPlaylists,
+	NO_RECORDINGS,
+	pinRecording,
+	pinRecordings,
+	playlistAt,
+	playlistJson,
+	playlistQuestion,
+	syntheticCount,
+	unpinRecording,
+	unpinRecordings,
+	updatePlaylist,
+} from "./playlists.ts";
+import {
+	createEndpoint,
+	endpointAt,
+	endpointDocument,
+	type EndpointCache,
+	endpointJson,
+	endpointLogs,
+	endpointScope,
+	endpointUsage,
+	endpointVersions,
+	forgetEndpoint,
+	listEndpoints,
+	runEndpoint,
+	runInputOf,
+	updateEndpoint,
+	versionJson,
+	type RunDeps,
+	type WriteContext,
+} from "./endpoints.ts";
+import {
+	archiveSkill,
+	createSkill,
+	createSkillFile,
+	deleteSkillFile,
+	duplicateSkill,
+	listSkills,
+	publishSkill,
+	renameSkill,
+	renameSkillFile,
+	type SkillsContext,
+	skillAt,
+	skillFile,
+	skillsMaxBytes,
+	skillVersions,
+} from "./skills.ts";
+import * as promptsApi from "./prompts.ts";
+import { actionFieldsOf, actionIdsIn, actionJson, listedActions, loadActions } from "./actions.ts";
+import { cohortIdsIn, loadCohorts } from "./cohorts.ts";
+import { groupTypesOf, namesGroupTypes } from "./groups.ts";
+import { checkBehaviour, readFilters } from "./filters.ts";
+import { flagJson } from "./flagjson.ts";
+import { askActors, askEvents, askPersons, askRecordings } from "./lists.ts";
+import { askLogs, hasLogs, logAttributes, logValues } from "./logs.ts";
+import {
+	changesLogsIntake,
+	createLogsRule,
+	deleteLogsRule,
+	forgetLogsSettings,
+	listLogsRules,
+	logsRule,
+	logsSettingsChange,
+	maxRetentionDaysOf,
+	reorderLogsRules,
+	updateLogsRule,
+} from "./logs-rules.ts";
+import {
+	countLogsAlerts,
+	createLogsAlert,
+	createLogsAlertDestination,
+	deleteLogsAlert,
+	deleteLogsAlertDestinations,
+	listLogsAlerts,
+	logsAlertAt,
+	logsAlertEvents,
+	logsAlertMaxBytes,
+	type LogsAlertsContext,
+	resetLogsAlert,
+	simulateLogsAlertHistory,
+	updateLogsAlert,
+} from "./logs-alerts.ts";
+import {
+	askSpans,
+	askSpansCount,
+	askSpansDurationHistogram,
+	askSpansSparkline,
+	askTrace,
+	askTraces,
+	hasSpans,
+	traceAttributes,
+	traceServices,
+	traceValues,
+} from "./traces.ts";
+import { askAiSessions, askAiTrace, askAiTraces, askAiUsers } from "./aitraces.ts";
+import { askAiEvaluationRuns, askAiEvaluationSummary } from "./aievaluations.ts";
+import {
+	hasMetrics,
+	metricAttributes,
+	metricAttributeValues,
+	metricNames,
+	metricsOverview,
+	metricValues,
+	metricValuesBatch,
+} from "./metrics.ts";
+import {
+	getRecording,
+	recordingCloudflare,
+	type Recordings,
+	recordingSnapshots,
+	removeRecording,
+} from "./recordings.ts";
+import { owedJson, type People, personJson } from "./people.ts";
+import {
+	CohortChange,
+	CohortPersonsRequest,
+	ActionChange,
+	ActionRequest,
+	CohortRequest,
+	ErasureRequest,
+	Events,
+	type EventsQuestion,
+	Export,
+	FlagChange,
+	PathsFunnel,
+	type QuestionInput,
+	FlagRequest,
+	GroupTypesRequest,
+	PAGE,
+	ProjectSettingsRequest,
+	ArchivedResponseRequest,
+	FeatureChange,
+	FeatureRequest,
+	MetricValuesBatch,
+	Sql,
+	SurveyChange,
+	SurveyRequest,
+	TokenRequest,
+	WebExperimentChange,
+	WebExperimentRequest,
+	GroupingRuleChange,
+	GroupingRuleRequest,
+	IssueBulk,
+	IssueChange,
+	IssueMerge,
+	IssueSplit,
+	RuleReorder,
+	SeverityRuleChange,
+	SeverityRuleRequest,
+	SuppressionRuleChange,
+	SuppressionRuleRequest,
+} from "./schema.ts";
+import {
+	globalSurveyStats,
+	listedSurveys,
+	noSurvey,
+	questionLabels,
+	responsesCount,
+	responseUuidOf,
+	type SurveyContext,
+	surveyContextOf,
+	surveyFieldsOf,
+	surveyJson,
+	surveyResponses,
+	surveyStats,
+	type SurveyTickReport,
+	surveyTick,
+	uuidOf,
+} from "./surveys.ts";
+import {
+	changesReplay,
+	checkSettings,
+	filtersTestAccounts,
+	type ProjectSettings,
+	readsSettings,
+	refuseRevenueSettings,
+	settingsOf,
+	withReplayKept,
+	withRevenueKept,
+} from "./settings.ts";
+import {
+	convertsRevenue,
+	type EventsAsked,
+	ratesFor,
+	readsRevenue,
+	revenueGroupIndexes,
+	revenueReads,
+	sqlViews,
+	type ViewsAsked,
+} from "./revenue.ts";
+import {
+	askSql,
+	readSqlDefinition,
+	runSqlDefinition,
+	type SqlDefinition,
+	type SqlProbe,
+	sqlClock,
+	sqlDefaults,
+} from "./sql.ts";
+import {
+	type DestinationsDeps,
+	hogFunctionAt,
+	hogFunctionLogs,
+	hogFunctionMetrics,
+	hogFunctionMetricsTotals,
+	hogFunctionOut,
+	invokeHogFunction,
+	leavesOutTestAccounts,
+	listHogFunctions,
+	listTemplates,
+	MAX_HOG_FUNCTION_BODY_BYTES,
+	namesAction,
+	refreshHogFunctions,
+	templateAt,
+	writeHogFunction,
+} from "./hogfunctions.ts";
+import { offers, parkedOf, type Product, uuidT } from "@plovent/schema";
+import { kindProduct, parked, pathProduct, refuseParked } from "./products.ts";
+import {
+	backfillAt,
+	type BatchExportsDeps,
+	batchExportLogs,
+	cancelBackfill,
+	cancelRun,
+	createBackfill,
+	createIntegration,
+	deleteIntegration,
+	exportAt,
+	exportOut,
+	integrationAt,
+	listBackfills,
+	listBatchExports,
+	listIntegrations,
+	listRuns,
+	pauseBatchExport,
+	retryRun,
+	runAt,
+	unpauseBatchExport,
+	writeBatchExport,
+} from "./batchexports.ts";
+import { backfillJson, integrationJson, runJson } from "@plovent/batch-exports";
+import * as warehouse from "./warehouse.ts";
+import * as views from "./views.ts";
+import { CHECK_INCREMENTAL_MAX_QUERY_LENGTH } from "./view-incremental.ts";
+import * as webhooks from "./webhooks.ts";
+import * as experimentsApi from "./savedexperiments.ts";
+import { journeySegmentFunnel } from "./journeys.ts";
+import { askExport, getExport } from "./exports.ts";
+import type { ModelPlanner } from "@plovent/warehouse";
+import { accessOf, beyond, expandScopes, type Grant, grants, type Scope } from "./scopes.ts";
+import { type Clock, instantOf, iso, readTime } from "./time.ts";
+import { sqlSchema } from "./virtual.ts";
+import * as symbols from "./symbolsets.ts";
+import { hasParser, type WarehouseTableRef } from "@plovent/sql";
+import {
+	EVERY_PROJECT,
+	hashOf,
+	hourOf,
+	maskOf,
+	newSecret,
+	newTokenId,
+	objectTokenStore,
+	type TokenDO,
+	type TokenRecord,
+	type TokenStore,
+} from "./tokens.ts";
+import {
+	type ApiProject,
+	namedProject,
+	namesOf,
+	ownProjects,
+	type ProjectList,
+	projectByToken,
+	projectEnv,
+	projectFor,
+	projectJson,
+	reaches,
+	wrongProject,
+} from "./projects.ts";
+import type { EvaluationRoute, EvaluationsDeps } from "./evaluationroutes.ts";
+import * as evaluationsApi from "./evaluations.ts";
+import * as evaluationBackfillsApi from "./evaluationbackfills.ts";
+import * as providerKeysApi from "./providerkeys.ts";
+import * as scoreDefinitionsApi from "./scoredefinitions.ts";
+
+export interface ApiEnv {
+	/** Switches the API on: every scope, and the token that issues the rest. */
+	ADMIN_TOKEN?: string;
+	/** Issued tokens. Without it, only `ADMIN_TOKEN` works. */
+	TOKENS?: DurableObjectNamespace<TokenDO>;
+	PROJECT_ID?: string;
+	/** The project's token, which SDKs send `/flags/definitions` as `?token=`. */
+	PROJECT_TOKEN?: string;
+	/** `sunday`, PostHog's default, or `monday`. */
+	WEEK_START?: string;
+	/**
+	 * The project's time zone, an IANA name: where a question's periods and
+	 * dates are cut unless it names its own. UTC when unset. Nothing stored
+	 * depends on it, so changing it changes no data.
+	 */
+	PROJECT_TIMEZONE?: string;
+	/** The most one question may read, in bytes. 10 GB when unset. */
+	QUERY_MAX_BYTES?: string | number;
+	/**
+	 * The most one token's questions may read in an hour, in bytes: 20 GB when
+	 * unset, PostHog's for a personal API key. Kept only with `TOKENS`.
+	 */
+	TOKEN_HOURLY_BYTES?: string | number;
+	R2_SQL_ACCOUNT_ID?: string;
+	R2_SQL_BUCKET?: string;
+	R2_SQL_TOKEN?: string;
+	/** Fraction of settled cache hits to check against R2 SQL. Default 0. */
+	QUERY_CACHE_VERIFY_FRACTION?: string | number;
+	/** The deployment's public origin, which destinations' globals link to. */
+	PUBLIC_URL?: string;
+	/** The most days any log record is kept, a project's or a rule's: 30 unless set (§5.23). */
+	LOGS_MAX_RETENTION_DAYS?: string | number;
+	/** The most a project's skills' distinct bodies and files may hold, in bytes: 1 GiB unless set (§5.44). */
+	SKILLS_MAX_BYTES?: string | number;
+	/** The most one logs alert's check may read, in bytes: 5 GiB unless set, PostHog's (§5.41). */
+	LOGS_ALERT_MAX_BYTES?: string | number;
+	/** `off`: no agent writes flags or experiments anywhere in the deployment (§5.45). */
+	AGENT_WRITES?: string;
+}
+
+export interface ApiOptions {
+	/** In place of R2 SQL, for tests. */
+	engine?: QueryEngine;
+	/** Where answers are kept. */
+	cache?: QueryCache;
+	/** The location's cache, for verified tokens. */
+	tokenCache?: Cache;
+	/** In place of the `TOKENS` object, for tests. */
+	tokens?: TokenStore;
+	waitUntil?: (promise: Promise<unknown>) => void;
+	now?: () => number;
+	random?: () => number;
+	/** Whether reconciliation vouches for the rollup over a window. */
+	rollup_covers?: (window: TimeWindow, table?: DerivedTable) => Promise<Coverage>;
+	/** Where windows' events arrived after their lag: the late index. */
+	late_index?: LateIndex;
+	/** A table's live files, from its manifests, for pricing a question: a synced one's too (§5.27). */
+	tableFiles?: (table: Scan["table"]) => Promise<TableFiles>;
+	/** The person objects, and erasure: `/v0/persons` and `/v0/erasures`. */
+	people?: People;
+	/** In place of R2 SQL's catalog and dialect, for lists, for tests. */
+	build?: Pick<BuildOptions, "catalog" | "dialect">;
+	/**
+	 * The caller, authenticated already by what is in front: the MCP endpoint,
+	 * for a person who signed in with OAuth. The request's own credentials
+	 * are then not read. Only an in-process call can set it.
+	 */
+	caller?: Caller;
+	/**
+	 * How the request came, where it came through MCP: the tool and the
+	 * client, kept with what it writes (§5.45). Only an in-process call can
+	 * set it.
+	 */
+	via?: agentWrites.Via;
+	/**
+	 * Where a person approves a change request (§5.45): the auth Worker's
+	 * page, where the deployment has one. Without it, a request is approved
+	 * with its route alone.
+	 */
+	approvalPage?: (id: number, project: string) => string;
+	/** Where exports are written: an R2 bucket. Without it, `POST /v0/exports` is 404. */
+	exports?: R2Bucket;
+	/** The project's feature flags (FLAGS.md). Without them, `/v0/flags` is 404. */
+	flags?: FlagStore;
+	/** The project's error tracking issues and rules (§5.22). Without them, its resources are 501. */
+	issues?: IssueStore;
+	/** Where symbol sets' files are: R2. Without it, nothing can be uploaded or downloaded. */
+	symbolSets?: R2Bucket;
+	/** The location's cache, where `/flags` keeps a copy of the flags: dropped on a change. */
+	flagsCache?: Cache;
+	/** Session replay's blocks, rows and hiding (REPLAY.md §5). Without them, recordings are 404. */
+	recordings?: Recordings;
+	/** Destinations' health, logs and metrics, and their secrets' key (§5.25). Without them, hog functions are 501. */
+	destinations?: DestinationsDeps;
+	/** The project's batch exports object and the key their integrations are sealed with (§5.26). Without it, batch exports and integrations are 501. */
+	batchExports?: BatchExportsDeps;
+	/** Where saved experiments' backfills run: the `EXPERIMENT_POINTS` Workflow (§5.39). Without it, `features.experiment_points` is false. */
+	experimentPoints?: experimentsApi.ExperimentPointsStarter;
+	/** The project's imports object, the key sources' secrets are sealed with, and what checks and discovers a source (§5.27). Without it, imports answer `not_configured`, as batch exports do. */
+	warehouse?: warehouse.WarehouseDeps;
+	/** The project's library object: its insights and dashboards (§5.28). Without it, they answer `not_configured`. */
+	library?: LibraryClient;
+	/** What alerts need besides the library object: their checks run, and their test deliveries sent (§5.29). Without it, `features.alerts` is false. */
+	alerts?: AlertsDeps;
+	/**
+	 * An internal event handed to the project's internal destinations: an
+	 * issue a person reopened (§5.22). Without it, none is sent.
+	 */
+	internalEvents?: (project: string, event: InternalEvent) => Promise<unknown>;
+	/**
+	 * What the link to Cloudflare Workers Issues needs beside the issues
+	 * object: `ENCRYPTION_KEY`'s box, Cloudflare's API, and the project's
+	 * events recorded as its SDKs would send them (§5.22). Without it, a
+	 * connection cannot be set, and deliveries answer `not_configured`.
+	 */
+	cloudflare?: CloudflareDeps;
+	/** Where subscriptions' deliveries run: the `SUBSCRIPTION_DELIVERIES` Workflow (§5.40). Without it, they are kept and never sent, and `features.subscriptions` is false. */
+	subscriptions?: SubscriptionsDeps;
+	/** Where a location keeps endpoints' definitions and answers (§5.36): the Cache API. Without it, every run asks. */
+	endpointCache?: EndpointCache;
+	/** Where a location keeps what was written about events and properties, a minute (§4.6): the Cache API. Without it, every list reads the library object. */
+	definitionCache?: EndpointCache;
+	/** Where a location keeps what PostHog's SDKs fetch prompts by, a minute (§5.42): the Cache API. Without it, every fetch asks the library object. */
+	promptCache?: EndpointCache;
+	/** Whether views can be materialized (§5.37): the `MODEL_RUNS` Workflow, `TABLES` and a catalog token that writes. */
+	models?: { materializes: boolean };
+	/** What AI evaluations need besides the flags object: their keys' seal, model calls, runs and backfills (§5.43). Without it, they answer `not_configured`. */
+	evaluations?: EvaluationsDeps;
+	/**
+	 * The parked products the deployment offers, as its `PRODUCTS` names them
+	 * (§3.12): any other is refused, `not_configured`, whatever is bound.
+	 * Without it, every product is offered as far as its bindings allow.
+	 */
+	products?: ReadonlySet<Product>;
+	/**
+	 * The deployment's projects, where it serves several sites (§3.2): each
+	 * request acts on one, with that project's vars and objects. Without
+	 * them, the deployment's one, `PROJECT_ID`.
+	 */
+	projects?: ApiProjects;
+}
+
+/** A deployment's projects, and what each one's requests are answered with. */
+export interface ApiProjects extends ProjectList {
+	/** The options a project's requests are answered with: its own objects, over the deployment's. */
+	optionsFor(project: ApiProject): ApiOptions;
+}
+
+/**
+ * The vars and options a project's work is done with, outside a request too:
+ * an hourly task's, a workflow's (§3.2).
+ */
+export function forProject(
+	env: ApiEnv,
+	options: ApiOptions,
+	project: ApiProject,
+): { env: ApiEnv; options: ApiOptions } {
+	const own = options.projects?.optionsFor(project) ?? {};
+	return { env: projectEnv(env, project), options: { ...options, ...own } };
+}
+
+/** `QUERY_MAX_BYTES` unless set: 10 GB, R2 SQL's monthly allowance. */
+export const DEFAULT_MAX_BYTES = 10_000_000_000;
+
+/** `TOKEN_HOURLY_BYTES` unless set: 20 GB, what PostHog allows a personal API key an hour. */
+export const DEFAULT_HOURLY_BYTES = 20_000_000_000;
+
+/** A question is small. This is room for a long funnel of long names. */
+export const MAX_BODY_BYTES = 64 * 1024;
+
+/** Handles a request under `/v0`, or returns null for any other path. */
+export async function handleApi(
+	request: Request,
+	env: ApiEnv,
+	options: ApiOptions = {},
+): Promise<Response | null> {
+	// PostHog's paths posthog-cli calls, as this API's own (§5.22).
+	const posthog = await symbols.fromPostHogPath(request);
+	const asked = posthog ?? request;
+	const path = new URL(asked.url).pathname.replace(/\/+$/, "") || "/";
+	// PostHog's path, under the prefix its SDK protocol is served at (API.md §3.1).
+	const definitions = path === "/posthog/flags/definitions";
+	// PostHog's prompt fetch, at the path its SDKs ask (§5.42).
+	const prompts = promptsApi.sdkPromptsRoute(path);
+	if (!definitions && !prompts && path !== "/v0" && !path.startsWith("/v0/")) return null;
+	try {
+		if (prompts) return await promptsForSdk(asked, env, options, prompts);
+		return definitions
+			? await flagDefinitions(asked, env, options)
+			: await route(path, asked, env, options);
+	} catch (error) {
+		if (error instanceof ApiError) return error.response();
+		// Named, not dumped: a request body can hold a person's properties.
+		console.error(
+			"api failed",
+			error instanceof Error ? `${error.name}: ${error.message}` : "error",
+		);
+		return new ApiError(500, {
+			type: "server_error",
+			code: "internal",
+			detail: "something went wrong on the server; its logs say what",
+		}).response();
+	}
+}
+
+/**
+ * `GET /posthog/flags/definitions`: the flags for server SDKs to evaluate themselves
+ * (FLAGS.md §5), asked as PostHog's are: the project's token as `?token=`,
+ * and a token of the API's, with `feature_flag:read`, as the bearer, where
+ * PostHog takes a personal API key. `v=2` gets the contract's feed, and no
+ * version the one every current SDK reads (`feed.ts`). An ETag spares a
+ * poll that finds nothing new, as in PostHog.
+ */
+async function flagDefinitions(
+	request: Request,
+	env: ApiEnv,
+	options: ApiOptions,
+): Promise<Response> {
+	if (request.method !== "GET") throw methodNotAllowed(["GET"]);
+	if (!env.ADMIN_TOKEN) {
+		throw notConfigured(
+			"the API is off until the ADMIN_TOKEN secret is set: `wrangler secret put ADMIN_TOKEN`",
+		);
+	}
+	const now = options.now ?? Date.now;
+	const store = options.tokens ?? (env.TOKENS ? objectTokenStore(env.TOKENS) : undefined);
+	const caller =
+		options.caller ??
+		(await authenticate(request, {
+			adminToken: env.ADMIN_TOKEN,
+			now: now(),
+			...(store ? { store } : {}),
+			...(options.tokenCache ? { cache: options.tokenCache } : {}),
+		}));
+	need(caller, "feature_flag:read");
+	const url = new URL(request.url);
+	const token = url.searchParams.get("token");
+	if (!token) throw invalid("missing_field", "send the project token as `token`", "token");
+	// The project is the token's: one of the deployment's several, or its one.
+	let project = env;
+	let flagStore = options.flags;
+	if (options.projects) {
+		const scoped = forProject(env, options, projectByToken(options.projects, caller, token));
+		project = scoped.env;
+		flagStore = scoped.options.flags;
+	} else if (token !== env.PROJECT_TOKEN) {
+		// 403, which posthog-node stops on: a 404 it would ask again on every flag.
+		throw new ApiError(403, {
+			type: "permission_denied",
+			code: "wrong_project",
+			detail: "that is not this project's token",
+			attr: "token",
+		});
+	}
+	if (!flagStore) {
+		throw notConfigured("flags need the FLAGS Durable Object, which this deployment has not bound");
+	}
+	// An empty version is no version, as PostHog reads it.
+	const version = url.searchParams.get("v") || null;
+	const v2 = version !== null && Number.parseInt(version, 10) >= 2;
+	const { flags, cohorts, groupTypes, revision, surveyFlags } = await definitionsOf(
+		flagStore,
+		projectOf(project),
+		now(),
+		options.flagsCache,
+	);
+	const headers = {
+		etag: v2 ? `W/"v2-${revision}"` : 'W/"legacy"',
+		"cache-control": "private, must-revalidate",
+	};
+	if (request.headers.get("if-none-match") === headers.etag) {
+		return new Response(null, { status: 304, headers });
+	}
+	// What surveys own is theirs: PostHog's local evaluation leaves it out too.
+	const owned = new Set(surveyFlags ?? []);
+	const evaluable = flags.filter((flag) => !owned.has(flag.id));
+	return json(v2 ? definitionsFeed(evaluable, cohorts, groupTypes) : legacyFeed(), 200, headers);
+}
+
+/**
+ * `GET /posthog/api/environments/@current/llm_prompts/name/{name}/` and
+ * `…/llm_prompts/`: prompts as PostHog's SDKs fetch them (§5.42), asked as
+ * `/flags/definitions` is: the project's token as `?token=`, and a token of
+ * the API's, with `llm_prompt:read`, as the bearer, where PostHog takes a
+ * personal API key. A path under it PostHog does not route is its 404.
+ */
+async function promptsForSdk(
+	request: Request,
+	env: ApiEnv,
+	options: ApiOptions,
+	asked: NonNullable<ReturnType<typeof promptsApi.sdkPromptsRoute>>,
+): Promise<Response> {
+	if (asked.kind === "unrouted") return json({ detail: "Not found." }, 404);
+	if (request.method !== "GET") throw methodNotAllowed(["GET"]);
+	// Parked, a 404 the SDKs read as no such prompt: they fall back to their own (§3.12).
+	refuseParked(options.products, "prompts");
+	if (!env.ADMIN_TOKEN) {
+		throw notConfigured(
+			"the API is off until the ADMIN_TOKEN secret is set: `wrangler secret put ADMIN_TOKEN`",
+		);
+	}
+	const now = options.now ?? Date.now;
+	const store = options.tokens ?? (env.TOKENS ? objectTokenStore(env.TOKENS) : undefined);
+	const caller =
+		options.caller ??
+		(await authenticate(request, {
+			adminToken: env.ADMIN_TOKEN,
+			now: now(),
+			...(store ? { store } : {}),
+			...(options.tokenCache ? { cache: options.tokenCache } : {}),
+		}));
+	need(caller, "llm_prompt:read");
+	const url = new URL(request.url);
+	const token = url.searchParams.get("token");
+	if (!token) throw invalid("missing_field", "send the project token as `token`", "token");
+	// The project is the token's: one of the deployment's several, or its one.
+	let project = env;
+	let scoped = options;
+	if (options.projects) {
+		const chosen = forProject(env, options, projectByToken(options.projects, caller, token));
+		project = chosen.env;
+		scoped = chosen.options;
+	} else if (token !== env.PROJECT_TOKEN) {
+		// 403, which both SDKs read as access denied: a 404 would read as no such prompt.
+		throw new ApiError(403, {
+			type: "permission_denied",
+			code: "wrong_project",
+			detail: "that is not this project's token",
+			attr: "token",
+		});
+	}
+	return promptsApi.sdkPrompts(
+		{
+			library: scoped.library,
+			by: caller.id,
+			now: now(),
+			cache: scoped.promptCache,
+			project: projectOf(project),
+		},
+		asked,
+		url,
+	);
+}
+
+/** A request matched to an operation, and authenticated: what its handler is given. */
+interface Asked {
+	request: Request;
+	url: URL;
+	/** The path's `{id}`, decoded, where the operation's path has one. */
+	id: string;
+	/** Each of the path's placeholders, decoded, in order: `{id}`, then one under it. */
+	ids: string[];
+	caller: Caller;
+	/** The deployment's vars, as its project's requests read them. */
+	env: ApiEnv;
+	/** What it is answered with: its project's objects. */
+	options: ApiOptions;
+	store: TokenStore | undefined;
+	now: () => number;
+	/** The project it acts on, where the deployment has several (§3.2); else null. */
+	project: ApiProject | null;
+	/**
+	 * The change request this call makes again, approved (§5.45): what it
+	 * writes is recorded as the caller's, linked to the request.
+	 */
+	approval?: { request: number };
+}
+
+type Handler = (asked: Asked) => Promise<Response> | Response;
+
+/**
+ * Issues a person set active, told to the project's internal destinations
+ * as reopened (§5.22): a failed hand-over is logged, never the change's.
+ */
+async function tellReopened(
+	a: Asked,
+	store: IssueStore,
+	issues: ReadonlyArray<Parameters<typeof reopenedByPerson>[1]>,
+): Promise<void> {
+	const send = a.options.internalEvents;
+	if (!send) return;
+	const project = projectOf(a.env);
+	await Promise.all(
+		issues.map((issue) =>
+			reopenedByPerson(store, issue, a.now(), (event) => send(project, event)).catch(
+				(error: unknown) => {
+					console.error("an issue's reopening not sent to its destinations", error);
+				},
+			),
+		),
+	);
+}
+
+/**
+ * A handler for an operation that needs one of several scopes: it reads what
+ * is asked, names the scope that needs, and answers once the router has
+ * checked it.
+ */
+interface Choosing<I> {
+	read(asked: Asked): Promise<I> | I;
+	scope(input: I): Scope;
+	handle(asked: Asked, input: I): Promise<Response> | Response;
+}
+
+/** A choosing handler, its input's type kept inside it and erased outside. */
+const choosing = <I>(handler: Choosing<I>) => handler as unknown as Choosing<unknown>;
+
+/**
+ * A handler for an operation that needs a scope and then others, which asks
+ * of each thing it answers whether the caller holds what that needs: a
+ * dashboard's tiles, each answered or refused alone. The router answers
+ * `holds`, for the scopes the operation lists and no other.
+ */
+interface Holding {
+	holding(asked: Asked, holds: (scope: Scope) => boolean): Promise<Response> | Response;
+}
+
+/** What an operation that needs nothing is given: no caller, as none was asked for. */
+type Unauthenticated = Omit<Asked, "caller" | "store">;
+
+/**
+ * What each operation's handler is: one of several scopes to choose; a
+ * scope, then one to choose or several to ask about; nothing asked; or none
+ * of these.
+ */
+type HandlerOf<O extends Operations> = O["needs"] extends readonly Scope[]
+	? Choosing<unknown>
+	: O["needs"] extends { readonly scope: Scope | "a token" }
+		? Choosing<unknown> | Holding
+		: O["needs"] extends "nothing"
+			? (asked: Unauthenticated) => Promise<Response> | Response
+			: Handler;
+
+/** Each operation's handler: one for every operation in the table, and no other. */
+const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
+	project: (a) => json(project(a)),
+	openapi: () => json(openApi()),
+	listEvents: async (a) =>
+		json(await listEvents(a.url, answering(a.env, a.options, a.now), definitionsWrittenOf(a))),
+	listProperties: async (a) =>
+		json(await listProperties(a.url, await discovering(a), definitionsWrittenOf(a))),
+	propertyValues: choosing({
+		read: (a) => valuesType(a.url),
+		// A property's values are data: emails, as often as not.
+		scope: (type) =>
+			type === "person" ? "person:read" : type === "group" ? "group:read" : "event:read",
+		handle: async (a) =>
+			json(await propertyValues(a.url, await discovering(a), definitionsWrittenOf(a))),
+	}),
+	// Definitions written (§4.6): kept in the library object, laid over discovery's lists.
+	eventDefinition: async (a) =>
+		json(
+			await eventDefinition(
+				a.url,
+				a.id,
+				answering(a.env, a.options, a.now),
+				definitionsWrittenOf(a),
+			),
+		),
+	updateEventDefinition: async (a) =>
+		json(
+			await writeEventDefinition(
+				definitionStoreOf(a),
+				a.options.definitionCache,
+				projectOf(a.env),
+				a.id,
+				await readBody(a.request),
+				libraryWriterOf(a),
+			),
+		),
+	deleteEventDefinition: async (a) => {
+		await forgetEventDefinition(
+			definitionStoreOf(a),
+			a.options.definitionCache,
+			projectOf(a.env),
+			a.id,
+		);
+		return new Response(null, { status: 204 });
+	},
+	propertyDefinition: async (a) =>
+		json(
+			await propertyDefinition(
+				a.url,
+				a.id,
+				a.ids[1] ?? "",
+				await discovering(a, a.id),
+				definitionsWrittenOf(a),
+			),
+		),
+	updatePropertyDefinition: async (a) =>
+		json(
+			await writePropertyDefinition(
+				definitionStoreOf(a),
+				a.options.definitionCache,
+				projectOf(a.env),
+				ownerOf(a.url, a.id),
+				a.ids[1] ?? "",
+				await readBody(a.request),
+				libraryWriterOf(a),
+			),
+		),
+	deletePropertyDefinition: async (a) => {
+		await forgetPropertyDefinition(
+			definitionStoreOf(a),
+			a.options.definitionCache,
+			projectOf(a.env),
+			ownerOf(a.url, a.id),
+			a.ids[1] ?? "",
+		);
+		return new Response(null, { status: 204 });
+	},
+	sqlSchema: async (a) =>
+		json(
+			sqlSchema(
+				await syncedTablesOf(a),
+				await revenueViewsOf(a),
+				a.options.warehouse && offers(a.options.products, "data_modeling")
+					? await a.options.warehouse.store.views()
+					: [],
+			),
+		),
+	logAttributes: async (a) => json(await logAttributes(a.url, answering(a.env, a.options, a.now))),
+	logValues: async (a) => json(await logValues(a.url, answering(a.env, a.options, a.now))),
+	hasLogs: async (a) => json(await hasLogs(answering(a.env, a.options, a.now))),
+	listLogsSamplingRules: (a) => listLogsRules(a, "sampling"),
+	createLogsSamplingRule: async (a) => createLogsRule(a, "sampling", await readBody(a.request)),
+	reorderLogsSamplingRules: async (a) => reorderLogsRules(a, "sampling", await readBody(a.request)),
+	logsSamplingRule: (a) => logsRule(a, "sampling"),
+	updateLogsSamplingRule: async (a) => updateLogsRule(a, "sampling", await readBody(a.request)),
+	deleteLogsSamplingRule: (a) => deleteLogsRule(a, "sampling"),
+	listLogsRetentionRules: (a) => listLogsRules(a, "retention"),
+	createLogsRetentionRule: async (a) => createLogsRule(a, "retention", await readBody(a.request)),
+	reorderLogsRetentionRules: async (a) =>
+		reorderLogsRules(a, "retention", await readBody(a.request)),
+	logsRetentionRule: (a) => logsRule(a, "retention"),
+	updateLogsRetentionRule: async (a) => updateLogsRule(a, "retention", await readBody(a.request)),
+	deleteLogsRetentionRule: (a) => deleteLogsRule(a, "retention"),
+	// Logs alerts (§5.41): kept in the library object, checked by the LOGS_ALERT_CHECKS Workflow.
+	listLogsAlerts: async (a) => json(await listLogsAlerts(logsAlertsOf(a), a.url)),
+	createLogsAlert: async (a) =>
+		json(await createLogsAlert(logsAlertsOf(a), await readBody(a.request)), 201),
+	simulateLogsAlert: async (a) => {
+		logsAlertsOf(a);
+		return json(await simulateLogsAlertHistory(metered(a), await readBody(a.request)));
+	},
+	logsAlert: async (a) => json(await logsAlertAt(logsAlertsOf(a), a.id)),
+	updateLogsAlert: async (a) =>
+		json(await updateLogsAlert(logsAlertsOf(a), a.id, await readBody(a.request))),
+	deleteLogsAlert: async (a) => {
+		const swept = await deleteLogsAlert(logsAlertsOf(a), a.id);
+		if (swept > 0) await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return new Response(null, { status: 204 });
+	},
+	logsAlertEvents: async (a) => json(await logsAlertEvents(logsAlertsOf(a), a.id, a.url)),
+	resetLogsAlert: async (a) => json(await resetLogsAlert(logsAlertsOf(a), a.id)),
+	createLogsAlertDestination: async (a) => {
+		const made = await createLogsAlertDestination(logsAlertsOf(a), a.id, await readBody(a.request));
+		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return json(made, 201);
+	},
+	deleteLogsAlertDestinations: async (a) => {
+		await deleteLogsAlertDestinations(logsAlertsOf(a), a.id, await readBody(a.request));
+		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return new Response(null, { status: 204 });
+	},
+	metricNames: async (a) => json(await metricNames(a.url, answering(a.env, a.options, a.now))),
+	metricValues: async (a) => json(await metricValues(a.url, answering(a.env, a.options, a.now))),
+	metricValuesBatch: async (a) => {
+		const parsed = v.safeParse(MetricValuesBatch, await readBody(a.request));
+		if (!parsed.success) throw problemOf(parsed.issues, "a batch of metric names");
+		return json(await metricValuesBatch(parsed.output, answering(a.env, a.options, a.now)));
+	},
+	metricAttributes: async (a) =>
+		json(await metricAttributes(a.url, answering(a.env, a.options, a.now))),
+	metricAttributeValues: async (a) =>
+		json(await metricAttributeValues(a.url, answering(a.env, a.options, a.now))),
+	metricsOverview: async (a) => json(await metricsOverview(answering(a.env, a.options, a.now))),
+	hasMetrics: async (a) => json(await hasMetrics(answering(a.env, a.options, a.now))),
+	traceAttributes: async (a) =>
+		json(await traceAttributes(a.url, answering(a.env, a.options, a.now))),
+	traceValues: async (a) => json(await traceValues(a.url, answering(a.env, a.options, a.now))),
+	traceServices: async (a) => json(await traceServices(a.url, answering(a.env, a.options, a.now))),
+	hasSpans: async (a) => json(await hasSpans(answering(a.env, a.options, a.now))),
+	query: choosing({
+		read: async (a) => readQuestion(await readBody(a.request)),
+		// Counts need `query:read`; rows are data, and need their own.
+		scope: questionScope,
+		handle: async (a, question) => {
+			const asking = await prepared(a, question);
+			if (question.kind === "events") return askEvents(question, asking);
+			if (question.kind === "logs") return askLogs(question, asking);
+			// Traces' (§5.38): answered by `traces.ts`, `spans` streamed, as `logs` is.
+			if (question.kind === "spans") return askSpans(question, asking);
+			if (question.kind === "traces") return json(await askTraces(question, asking));
+			if (question.kind === "trace") return json(await askTrace(question, asking));
+			if (question.kind === "spans_count") return json(await askSpansCount(question, asking));
+			if (question.kind === "spans_sparkline") {
+				return json(await askSpansSparkline(question, asking));
+			}
+			if (question.kind === "spans_duration_histogram") {
+				return json(await askSpansDurationHistogram(question, asking));
+			}
+			if (question.kind === "persons") return askPersons(question, asking);
+			if (question.kind === "actors") return askActors(question, asking);
+			if (question.kind === "recordings") {
+				recordingsOf(a.options);
+				return askRecordings(question, asking);
+			}
+			// AI observability's (§5.34): answered whole, by `aitraces.ts`.
+			if (question.kind === "ai_traces") return json(await askAiTraces(question, asking));
+			if (question.kind === "ai_trace") return json(await askAiTrace(question, asking));
+			if (question.kind === "ai_sessions") return json(await askAiSessions(question, asking));
+			if (question.kind === "ai_users") return json(await askAiUsers(question, asking));
+			// AI evaluations' results (§5.43): answered by `aievaluations.ts`.
+			if (question.kind === "ai_evaluation_runs") {
+				return json(await askAiEvaluationRuns(question, asking));
+			}
+			if (question.kind === "ai_evaluation_summary") {
+				return json(await askAiEvaluationSummary(question, asking));
+			}
+			return json(await ask(question, asking));
+		},
+	}),
+	sql: async (a) => {
+		const parsed = v.safeParse(Sql, await readBody(a.request));
+		if (!parsed.success) throw problemOf(parsed.issues, "a SQL question");
+		const synced = await syncedTablesOf(a);
+		const views = await readViews(a, parsed.output.materialized);
+		const revenue = await sqlRevenue(a, parsed.output.query);
+		return askSql(parsed.output, {
+			...metered(a),
+			...(synced.length ? { warehouse: synced } : {}),
+			...(views.length ? { views } : {}),
+			...(revenue ? { revenue } : {}),
+		});
+	},
+	export: async (a) => {
+		const parsed = v.safeParse(Export, await readBody(a.request));
+		if (!parsed.success) throw problemOf(parsed.issues, "an export");
+		const synced = await syncedTablesOf(a);
+		const views = await readViews(a, parsed.output.materialized);
+		const revenue = await sqlRevenue(a, parsed.output.query);
+		return askExport(
+			parsed.output,
+			{
+				...metered(a),
+				...(synced.length ? { warehouse: synced } : {}),
+				...(views.length ? { views } : {}),
+				...(revenue ? { revenue } : {}),
+			},
+			a.options.exports,
+			a.caller,
+		);
+	},
+	pathsFunnel: async (a) => {
+		const parsed = v.safeParse(PathsFunnel, await readBody(a.request));
+		if (!parsed.success) throw problemOf(parsed.issues, "a segment of journeys");
+		const { question, items } = parsed.output;
+		const asking = await prepared(a, question);
+		return json({ funnel: await journeySegmentFunnel(question, items, asking) }, 200);
+	},
+	exportFile: (a) =>
+		getExport(a.id, a.request, a.options.exports, a.env.PROJECT_ID ?? "default", a.now()),
+	personByDistinctId: async (a) => {
+		const distinctId = a.url.searchParams.get("distinct_id");
+		if (!distinctId) {
+			throw invalid(
+				"missing_field",
+				"`?distinct_id=` names the person; for many, ask the `persons` question",
+				"distinct_id",
+			);
+		}
+		const person = await peopleOf(a.options).byDistinctId(distinctId);
+		if (!person) throw notFound("no person has that distinct id");
+		return json({ person: personJson(person) });
+	},
+	person: async (a) => {
+		const found = await peopleOf(a.options).byId(a.id);
+		if (!found) throw notFound("there is no person with that id");
+		return json({ person: personJson(found) });
+	},
+	personEvents: (a) => askEvents(theirEvents(a.url, a.id), metered(a)),
+	erasePerson: async (a) => {
+		const parsed = v.safeParse(ErasureRequest, await readBody(a.request));
+		if (!parsed.success) throw problemOf(parsed.issues, "an erasure");
+		const distinctId = parsed.output.distinct_id;
+		if (distinctId.trim() === "") {
+			throw invalid(
+				"invalid_value",
+				"`distinct_id` must be an id the person was sent under",
+				"distinct_id",
+			);
+		}
+		const erased = await peopleOf(a.options).erase(distinctId);
+		// Refused before anything was touched: more objects than one request wipes, and no queue.
+		if (typeof erased.refused === "string") throw notConfigured(erased.refused);
+		// The materialized views that read people owe a rebuild, read inline until then (§5.37).
+		const owed = await views.oweRebuilds(a.options.warehouse?.store);
+		return json({ ...erasureJson(erased), ...(owed > 0 ? { views_owed: owed } : {}) });
+	},
+	erasures: async (a) => {
+		const owed = await peopleOf(a.options).erasures();
+		if (owed === null) throw notConfigured("nothing queues erasures here: bind ERASURE_QUEUE");
+		// And, where it has views, those still owing a rebuild for an erasure, read inline until then (§5.37).
+		const store = a.options.warehouse?.store;
+		return json({
+			...owedJson(owed),
+			...(store ? { views_owed: await store.owedRebuilds() } : {}),
+			external: EXTERNAL_COPIES,
+		});
+	},
+	runErasures: async (a) => {
+		const run = peopleOf(a.options).runErasures;
+		if (!run) throw notConfigured("there is no daily job here to start: bind DAILY_JOB");
+		const outcome = await run();
+		if (!outcome.started) throw conflict(outcome.reason ?? "the daily job is already running");
+		return json({ started: true }, 202);
+	},
+	listFlags: async (a) => {
+		const listed = await flagsOf(a).list();
+		// A survey's own flags are listed with it, not here: PostHog's list leaves them out.
+		const owned = new Set(listed.surveys.flatMap(surveyFlagIds));
+		return json({ flags: listed.flags.filter((flag) => !owned.has(flag.id)).map(flagJson) });
+	},
+	createFlag: async (a) => {
+		const body = await readBody(a.request);
+		refuseRulesV1(body);
+		const parsed = v.safeParse(FlagRequest, body);
+		if (!parsed.success) throw problemOf(parsed.issues, "a flag");
+		const { key, ...fields } = parsed.output;
+		const w = writesAsked(a);
+		await agentWrites.guardFlagCreate(w, fields);
+		const made = writtenOf(
+			await flagsOf(a).create(key, fields, a.caller.id, a.now(), { note: agentWrites.noteOf(w) }),
+		);
+		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return json(flagJson(made), 201);
+	},
+	flag: async (a) => {
+		const found = await flagsOf(a).get(a.id);
+		if (!found) throw notFound(`there is no flag with the key ${a.id}`);
+		return json(flagJson(found));
+	},
+	updateFlag: async (a) => {
+		const body = await readBody(a.request);
+		refuseRulesV1(body);
+		const parsed = v.safeParse(FlagChange, body);
+		if (!parsed.success) throw problemOf(parsed.issues, "a change to a flag");
+		const w = writesAsked(a);
+		agentWrites.guardFlagWhole(w, false);
+		const { expected_version, ...fields } = parsed.output;
+		const written = await flagsOf(a).update(a.id, fields, a.now(), {
+			note: agentWrites.noteOf(w),
+			...(expected_version === undefined ? {} : { ifVersion: expected_version }),
+		});
+		if (!written) throw notFound(`there is no flag with the key ${a.id}`);
+		const changed = writtenOf(written);
+		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return json(flagJson(changed));
+	},
+	deleteFlag: async (a) => {
+		const w = writesAsked(a);
+		agentWrites.guardFlagWhole(w, true);
+		const deleted = await flagsOf(a).delete(a.id, a.now(), { note: agentWrites.noteOf(w) });
+		if (!deleted) throw notFound(`there is no flag with the key ${a.id}`);
+		if ("refused" in deleted) throw refused(deleted.refused);
+		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return new Response(null, { status: 204 });
+	},
+	setFlagRollout: (a) => agentWrites.setFlagRollout(writesAsked(a)),
+	enableFlag: (a) => agentWrites.toggleFlag(writesAsked(a), true),
+	disableFlag: (a) => agentWrites.toggleFlag(writesAsked(a), false),
+	flagActivity: (a) => agentWrites.flagActivity(writesAsked(a)),
+	flagGuardrails: (a) => guardrails.flagGuardrails(writesAsked(a)),
+	setFlagGuardrails: (a) => guardrails.setFlagGuardrails(writesAsked(a)),
+	listActivity: (a) => agentWrites.listActivity(writesAsked(a)),
+	activityEntry: (a) => agentWrites.activityEntry(writesAsked(a)),
+	revertActivity: choosing({
+		read: (a) => agentWrites.revertScope(flagsOf(a), a.id),
+		scope: (scope) => scope,
+		handle: (a) => agentWrites.revertActivity(writesAsked(a)),
+	}),
+	flagBlastRadius: async (a) => {
+		const flag = await flagsOf(a).get(a.id);
+		if (!flag) throw notFound(`there is no flag with the key ${a.id}`);
+		const reach = await blastRadius.flagReach(reachPrepare(a), flag, a.now(), zoneOf(a.env));
+		return json({ key: flag.key, ...reach });
+	},
+	blastRadius: async (a) =>
+		json(
+			await blastRadius.conditionReachOf(
+				await readBody(a.request),
+				reachPrepare(a),
+				a.now(),
+				zoneOf(a.env),
+			),
+		),
+	listApprovals: (a) => approvals.listRequests(approvalsAsked(a)),
+	approval: (a) => approvals.oneRequest(approvalsAsked(a)),
+	approveApproval: choosing({
+		read: (a) => approvals.requestScope(approvalsAsked(a)),
+		scope: (scope) => scope,
+		handle: (a) => approvals.approveRequest(approvalsAsked(a)),
+	}),
+	denyApproval: choosing({
+		read: (a) => approvals.requestScope(approvalsAsked(a)),
+		scope: (scope) => scope,
+		handle: (a) => approvals.denyRequest(approvalsAsked(a)),
+	}),
+	listCohorts: async (a) => {
+		const listed = await flagsOf(a).list();
+		const realtime = await realtimeOf(a, listed);
+		return json({ cohorts: listed.cohorts.map((cohort) => cohortJson(cohort, realtime)) });
+	},
+	createCohort: async (a) => {
+		const parsed = v.safeParse(CohortRequest, await readBody(a.request));
+		if (!parsed.success) throw problemOf(parsed.issues, "a cohort");
+		checkBehaviour(parsed.output.filters, clockOf(a));
+		const made = cohortWrittenOf(
+			await flagsOf(a).createCohort(parsed.output, a.caller.id, a.now(), recordedAs(a)),
+		);
+		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return json(cohortJson(made, await realtimeOf(a)), 201);
+	},
+	cohort: async (a) => json(cohortJson(await cohortAt(a), await realtimeOf(a))),
+	updateCohort: async (a) => {
+		const id = cohortIdOf(a.id);
+		const parsed = v.safeParse(CohortChange, await readBody(a.request));
+		if (!parsed.success) throw problemOf(parsed.issues, "a change to a cohort");
+		checkBehaviour(parsed.output.filters, clockOf(a));
+		// A limited credential's change to whom a running flag reaches is a person's (§5.45).
+		if (parsed.output.filters !== undefined) {
+			await ownerPolicy.guardCohortChange(writesAsked(a), id, { kind: "definition" });
+		}
+		const written = await flagsOf(a).updateCohort(id, parsed.output, a.now(), recordedAs(a));
+		if (!written) throw noCohort(a.id);
+		const changed = cohortWrittenOf(written);
+		// Destinations leaving out test accounts inline a cohort those filters name.
+		if (await testAccountsName(a, id)) await refreshed(a, leavesOutTestAccounts);
+		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return json(cohortJson(changed, await realtimeOf(a)));
+	},
+	deleteCohort: async (a) => {
+		const deleted = await flagsOf(a).deleteCohort(cohortIdOf(a.id), a.now(), recordedAs(a));
+		if (!deleted) throw noCohort(a.id);
+		if ("refused" in deleted) throw refused(deleted.refused);
+		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return new Response(null, { status: 204 });
+	},
+	cohortPersons: async (a) => {
+		const cohort = staticOnly(await cohortAt(a));
+		const { limit, after } = membersPage(a.url);
+		const page = (await flagsOf(a).members(cohort.id, after, limit + 1)) ?? [];
+		const persons = page.slice(0, limit);
+		return json({
+			persons,
+			next_cursor: page.length > limit ? (persons[persons.length - 1] ?? null) : null,
+		});
+	},
+	addCohortPersons: (a) => changeMembers(a, true),
+	removeCohortPersons: (a) => changeMembers(a, false),
+	listActions: async (a) => {
+		const actions = listedActions(a.url, await flagsOf(a).listActions());
+		// PostHog's: any value asks for each action's references counted.
+		const counts = a.url.searchParams.has("include_reference_count")
+			? await referenceCounts(flagsOf(a), a.options.library)
+			: null;
+		return json({
+			actions: actions.map((action) => ({
+				...actionJson(action, iso),
+				...(counts ? { reference_count: counts.get(action.id) ?? 0 } : {}),
+			})),
+		});
+	},
+	createAction: async (a) => {
+		const parsed = v.safeParse(ActionRequest, await readBody(a.request));
+		if (!parsed.success) throw problemOf(parsed.issues, "an action");
+		const fields = actionFieldsOf(parsed.output, clockOf(a));
+		const written = await flagsOf(a).createAction(fields, a.caller.id, a.now());
+		if ("refused" in written) throw refused(written.refused);
+		await refreshed(a, namesAction(written.action.id));
+		return json(actionJson(written.action, iso), 201);
+	},
+	action: async (a) => {
+		const found = await flagsOf(a).getAction(actionIdOf(a.id));
+		if (!found) throw noAction(a.id);
+		return json(actionJson(found, iso));
+	},
+	updateAction: async (a) => {
+		const id = actionIdOf(a.id);
+		const parsed = v.safeParse(ActionChange, await readBody(a.request));
+		if (!parsed.success) throw problemOf(parsed.issues, "a change to an action");
+		const fields = actionFieldsOf(parsed.output, clockOf(a));
+		const written = await flagsOf(a).updateAction(id, fields, a.now());
+		if (!written) throw noAction(a.id);
+		if ("refused" in written) throw refused(written.refused);
+		// Destinations naming it compile it into their filters.
+		await refreshed(a, namesAction(id));
+		// A cohort naming it is evaluated with it: flags read it anew.
+		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return json(actionJson(written.action, iso));
+	},
+	deleteAction: async (a) => {
+		const deleted = await flagsOf(a).deleteAction(actionIdOf(a.id), a.now());
+		if (!deleted) throw noAction(a.id);
+		if ("refused" in deleted) throw refused(deleted.refused);
+		await refreshed(a, namesAction(actionIdOf(a.id)));
+		return new Response(null, { status: 204 });
+	},
+	actionReferences: async (a) => {
+		const id = actionIdOf(a.id);
+		if (!(await flagsOf(a).getAction(id))) throw noAction(a.id);
+		return json({ references: await referencesTo(id, flagsOf(a), a.options.library) });
+	},
+	listInsights: async (a) => json(await listInsights(libraryOf(a), a.url, clockOf(a))),
+	createInsight: async (a) => {
+		const body = await readBody(a.request);
+		refuseParkedInsight(a, body);
+		return json(
+			insightJson(await createInsight(libraryOf(a), body, libraryWriterOf(a), insightSqlReader(a))),
+			201,
+		);
+	},
+	insight: async (a) => json(insightJson(await insightAt(libraryOf(a), a.id))),
+	updateInsight: async (a) => {
+		const body = await readBody(a.request);
+		refuseParkedInsight(a, body);
+		// Its alerts go with it, or with a question none can watch, and its subscriptions with it
+		// deleted: their destinations too (§5.29, §5.40).
+		const {
+			changed: { changed, swept },
+			swept: subscriptionsSwept,
+		} = await withSubscriptionsSwept(libraryOf(a), a.options.flags, a.id, a.now(), () =>
+			withAlertsSwept(libraryOf(a), a.options.flags, a.id, a.now(), () =>
+				updateInsight(libraryOf(a), a.id, body, libraryWriterOf(a), insightSqlReader(a)),
+			),
+		);
+		if (swept + subscriptionsSwept > 0)
+			await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return json(insightJson(changed));
+	},
+	insightAnswer: choosing({
+		read: (a) => readInsightAnswer(libraryOf(a), a.id, a.url, clockOf(a)),
+		// The insight's own read is checked first; then what its question needs: SQL's, `sql:read`.
+		scope: (asked) => ("sql" in asked ? "sql:read" : questionScope(asked.question)),
+		handle: async (a, asked) =>
+			json(
+				insightAnswerJson(
+					asked,
+					"sql" in asked
+						? await answerInsightSql(a, asked.sql)
+						: await ask(asked.question, await prepared(a, asked.question)),
+				),
+			),
+	}),
+	listDashboards: async (a) => json(await listDashboards(libraryOf(a), a.url)),
+	createDashboard: async (a) =>
+		json(
+			dashboardJson(
+				await createDashboard(
+					libraryOf(a),
+					await readBody(a.request),
+					libraryWriterOf(a),
+					clockOf(a),
+				),
+			),
+			201,
+		),
+	dashboard: async (a) => json(dashboardJson(await dashboardAt(libraryOf(a), a.id))),
+	updateDashboard: async (a) =>
+		json(
+			dashboardJson(
+				await updateDashboard(
+					libraryOf(a),
+					a.id,
+					await readBody(a.request),
+					libraryWriterOf(a),
+					clockOf(a),
+				),
+			),
+		),
+	dashboardAnswers: {
+		// Each tile's question asked, or refused, alone: its scope asked of the router.
+		holding: async (a, holds) => {
+			// A deployment that cannot ask a question says so once, not once a tile.
+			answering(a.env, a.options, a.now);
+			return json(
+				await dashboardAnswers(libraryOf(a), a.id, a.url, clockOf(a), {
+					scopeOf: questionScope,
+					holds,
+					ask: async (question) => ask(question, await prepared(a, question)),
+					askSql: (sql) => answerInsightSql(a, sql),
+				}),
+			);
+		},
+	},
+	createInsightTile: async (a) =>
+		json(
+			tileJson(
+				await createInsightTile(
+					libraryOf(a),
+					a.id,
+					await readBody(a.request),
+					libraryWriterOf(a),
+					clockOf(a),
+				),
+			),
+			201,
+		),
+	createTextTile: async (a) =>
+		json(
+			tileJson(
+				await createTextTile(libraryOf(a), a.id, await readBody(a.request), libraryWriterOf(a)),
+			),
+			201,
+		),
+	updateTextTile: async (a) =>
+		json(
+			tileJson(
+				await updateTextTile(libraryOf(a), a.id, await readBody(a.request), libraryWriterOf(a)),
+			),
+		),
+	deleteTile: async (a) => {
+		await deleteTile(libraryOf(a), a.id, await readBody(a.request));
+		return new Response(null, { status: 204 });
+	},
+	moveTile: async (a) =>
+		json(dashboardJson(await moveTile(libraryOf(a), a.id, await readBody(a.request)))),
+	copyTile: async (a) =>
+		json(dashboardJson(await copyTile(libraryOf(a), a.id, await readBody(a.request)))),
+	reorderTiles: async (a) =>
+		json(dashboardJson(await reorderTiles(libraryOf(a), a.id, await readBody(a.request)))),
+	// Insight alerts (§5.29): one the token may not ask the question of is not there.
+	listAlerts: {
+		holding: async (a, holds) => json(await listAlerts(libraryOf(a), a.url, holds)),
+	},
+	createAlert: choosing({
+		read: async (a) => {
+			const request = readNewAlert(await readBody(a.request), a.now());
+			return { request, question: await questionOfWrite(libraryOf(a), request.input.insight) };
+		},
+		// Making one asks its question at every check: what the question needs, the token needs.
+		scope: (read) => savedQuestionScope(read.question),
+		handle: async (a, read) => {
+			metricsAlertsServed(alertsServing(a), read.question);
+			const library = libraryOf(a);
+			// An SQL or metrics alert is priced as its check would be now, refused over budget before it is kept.
+			const estimate = pricedAtWrite(read.question)
+				? await alertWriteEstimate(
+						a,
+						await createAlert(library, read.request, libraryWriterOf(a), { dry: true }),
+					)
+				: undefined;
+			return json(
+				alertJson(
+					await createAlert(library, read.request, libraryWriterOf(a)),
+					undefined,
+					estimate,
+				),
+				201,
+			);
+		},
+	}),
+	simulateAlert: choosing({
+		read: async (a) => readSimulation(libraryOf(a), await readBody(a.request)),
+		scope: (read) => savedQuestionScope(read.insight.question),
+		handle: async (a, read) => {
+			metricsAlertsServed(alertsServing(a), read.insight.question);
+			const asking = answering(a.env, a.options, a.now);
+			return json(
+				await simulateAlert(
+					read,
+					(question) => askSaved(a.env, a.options, question),
+					{ now: a.now(), zone: asking.zone, weekStart: asking.weekStart },
+					(question, options) => askSavedSql(a.env, a.options, question, options ?? {}),
+				),
+			);
+		},
+	}),
+	alert: {
+		holding: async (a, holds) => json(await alertAt(libraryOf(a), a.id, a.url, a.now(), holds)),
+	},
+	updateAlert: choosing({
+		read: async (a) => {
+			const change = readAlertChange(await readBody(a.request), a.now());
+			return { change, question: await questionOfWrite(libraryOf(a), change.insight, a.id) };
+		},
+		scope: (read) => savedQuestionScope(read.question),
+		handle: async (a, read) => {
+			metricsAlertsServed(alertsServing(a), read.question);
+			const library = libraryOf(a);
+			const estimate = pricedAtWrite(read.question)
+				? await alertWriteEstimate(
+						a,
+						await updateAlert(library, a.id, read.change, libraryWriterOf(a), () => true, {
+							dry: true,
+						}),
+					)
+				: undefined;
+			return json(
+				alertJson(
+					await updateAlert(library, a.id, read.change, libraryWriterOf(a), () => true),
+					undefined,
+					estimate,
+				),
+			);
+		},
+	}),
+	deleteAlert: {
+		holding: async (a, holds) => {
+			const swept = await deleteAlert(libraryOf(a), a.options.flags, a.id, a.now(), holds);
+			if (swept > 0) await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+			return new Response(null, { status: 204 });
+		},
+	},
+	testAlertDelivery: {
+		holding: async (a, holds) =>
+			json(
+				await testAlertDelivery(
+					libraryOf(a),
+					a.options.flags,
+					a.options.alerts,
+					a.id,
+					projectOf(a.env),
+					a.now(),
+					holds,
+				),
+				202,
+			),
+	},
+	createAlertDestination: () => alertDestinationsNotBuilt(),
+	deleteAlertDestinations: () => alertDestinationsNotBuilt(),
+	// Subscriptions (§5.40): kept in the library object, delivered through internal destinations.
+	listSubscriptions: async (a) => json(await listSubscriptions(subscriptionsOf(a), a.url)),
+	createSubscription: {
+		holding: async (a, holds) => {
+			const request = readNewSubscription(await readBody(a.request));
+			return json(
+				await createSubscription(subscriptionsOf(a, holds), request, libraryWriterOf(a)),
+				201,
+			);
+		},
+	},
+	subscription: async (a) => json(await subscriptionAt(subscriptionsOf(a), a.id)),
+	updateSubscription: {
+		holding: async (a, holds) => {
+			const request = readSubscriptionChange(await readBody(a.request));
+			return json(
+				await updateSubscription(subscriptionsOf(a, holds), a.id, request, libraryWriterOf(a)),
+			);
+		},
+	},
+	testSubscriptionDelivery: {
+		holding: async (a, holds) =>
+			json(await testSubscriptionDelivery(subscriptionsOf(a, holds), a.id), 202),
+	},
+	subscriptionDeliveries: async (a) =>
+		json(await subscriptionDeliveries(subscriptionsOf(a), a.id, a.url)),
+	subscriptionDelivery: async (a) =>
+		json(await subscriptionDeliveryAt(subscriptionsOf(a), a.id, a.ids[1] ?? "")),
+	listAnnotations: async (a) => json(await listAnnotations(libraryOf(a), a.url, clockOf(a))),
+	createAnnotation: async (a) =>
+		json(
+			annotationJson(
+				await createAnnotation(libraryOf(a), await readBody(a.request), libraryWriterOf(a)),
+			),
+			201,
+		),
+	annotation: async (a) => json(annotationJson(await annotationAt(libraryOf(a), a.id))),
+	updateAnnotation: async (a) =>
+		json(
+			annotationJson(
+				await updateAnnotation(libraryOf(a), a.id, await readBody(a.request), libraryWriterOf(a)),
+			),
+		),
+	listNotebooks: async (a) =>
+		json(await listNotebooks(libraryOf(a), a.url, clockOf(a), a.caller.id)),
+	createNotebook: async (a) =>
+		json(
+			notebookJson(
+				await createNotebook(libraryOf(a), await readNotebookBody(a.request), libraryWriterOf(a)),
+			),
+			201,
+		),
+	notebook: (a) => notebookAt(libraryOf(a), a.id, a.request),
+	updateNotebook: async (a) =>
+		json(
+			notebookJson(
+				await updateNotebook(
+					libraryOf(a),
+					a.id,
+					await readNotebookBody(a.request),
+					libraryWriterOf(a),
+				),
+			),
+		),
+	notebookRevisions: async (a) => json(await notebookRevisions(libraryOf(a), a.id)),
+	notebookRevision: async (a) => json(await notebookRevision(libraryOf(a), a.id, a.ids[1] ?? "")),
+	listRecordingPlaylists: async (a) =>
+		json(await listPlaylists(libraryOf(a), a.url, clockOf(a), a.caller.id, () => metered(a))),
+	createRecordingPlaylist: async (a) =>
+		json(
+			playlistJson(
+				await createPlaylist(libraryOf(a), await readBody(a.request), libraryWriterOf(a)),
+			),
+			201,
+		),
+	recordingPlaylist: async (a) => {
+		const store = libraryOf(a);
+		const found = await playlistAt(store, a.id, a.now());
+		const sessions = found.is_synthetic
+			? await syntheticCount(store, found.short_id, () => metered(a))
+			: null;
+		return json(playlistJson(found, sessions));
+	},
+	updateRecordingPlaylist: async (a) =>
+		json(
+			playlistJson(
+				await updatePlaylist(libraryOf(a), a.id, await readBody(a.request), libraryWriterOf(a)),
+			),
+		),
+	recordingPlaylistRecordings: async (a) => {
+		const store = libraryOf(a);
+		recordingsOf(a.options);
+		const question = await playlistQuestion(store, a.id, a.url, () => metered(a), clockOf(a));
+		if (!question) return json(NO_RECORDINGS);
+		return askRecordings(question, await prepared(a, question));
+	},
+	pinRecordings: async (a) =>
+		json(
+			await pinRecordings(
+				libraryOf(a),
+				a.id,
+				await readBody(a.request),
+				a.options.recordings,
+				projectOf(a.env),
+				a.now(),
+			),
+		),
+	unpinRecordings: async (a) =>
+		json(await unpinRecordings(libraryOf(a), a.id, await readBody(a.request))),
+	pinRecording: async (a) =>
+		json(
+			await pinRecording(
+				libraryOf(a),
+				a.id,
+				a.ids[1] ?? "",
+				a.options.recordings,
+				projectOf(a.env),
+				a.now(),
+			),
+		),
+	unpinRecording: async (a) => json(await unpinRecording(libraryOf(a), a.id, a.ids[1] ?? "")),
+	// Endpoints (§5.36): kept in the library object; a change is seen here at once.
+	listEndpoints: async (a) => json(await listEndpoints(libraryOf(a), a.url)),
+	createEndpoint: choosing({
+		read: (a) => readBody(a.request),
+		// Making one needs what its query needs: SQL's, or a question's.
+		scope: endpointScope,
+		handle: async (a, body) => {
+			const made = await createEndpoint(libraryOf(a), body, libraryWriterOf(a), endpointWriting(a));
+			await forgetEndpoint(a.options.endpointCache, projectOf(a.env), made.endpoint.name);
+			return json(endpointJson(made), 201);
+		},
+	}),
+	endpoint: async (a) => json(await endpointAt(libraryOf(a), a.id, a.url)),
+	updateEndpoint: {
+		holding: async (a, holds) => {
+			const { view, targeted } = await updateEndpoint(
+				libraryOf(a),
+				a.id,
+				await readBody(a.request),
+				a.url,
+				libraryWriterOf(a),
+				endpointWriting(a),
+				holds,
+			);
+			await forgetEndpoint(a.options.endpointCache, projectOf(a.env), a.id);
+			return json(targeted ? versionJson(view) : endpointJson(view));
+		},
+	},
+	deleteEndpoint: async (a) => {
+		if (!(await libraryOf(a).deleteEndpoint(a.id, a.now())))
+			throw notFound(`there is no endpoint named ${a.id}`);
+		await forgetEndpoint(a.options.endpointCache, projectOf(a.env), a.id);
+		return new Response(null, { status: 204 });
+	},
+	runEndpoint: async (a) =>
+		runEndpoint(a.id, await runInputOf(a.request, a.url, MAX_BODY_BYTES), endpointRunning(a)),
+	runEndpointByGet: async (a) =>
+		runEndpoint(a.id, await runInputOf(a.request, a.url, MAX_BODY_BYTES), endpointRunning(a)),
+	endpointVersions: async (a) => json(await endpointVersions(libraryOf(a), a.id, a.url)),
+	endpointOpenApi: async (a) =>
+		json(await endpointDocument(libraryOf(a), a.id, a.url, siteUrlOf(a))),
+	endpointLogs: async (a) => json(await endpointLogs(libraryOf(a), a.id, a.url, a.now())),
+	endpointUsage: async (a) => json(await endpointUsage(libraryOf(a), a.url, clockOf(a))),
+	// Skills (§5.44): plovent's own to any token; the project's, in the library object, with `llm_skill:read`.
+	listSkills: { holding: async (a, holds) => json(await listSkills(skillsOf(a, holds), a.url)) },
+	createSkill: async (a) =>
+		json(await createSkill(skillsOf(a), await readBody(a.request, MAX_NOTEBOOK_BODY_BYTES)), 201),
+	skill: { holding: async (a, holds) => json(await skillAt(skillsOf(a, holds), a.id, a.url)) },
+	publishSkill: async (a) =>
+		json(await publishSkill(skillsOf(a), a.id, await readBody(a.request, MAX_NOTEBOOK_BODY_BYTES))),
+	archiveSkill: async (a) => {
+		await archiveSkill(skillsOf(a), a.id);
+		return new Response(null, { status: 204 });
+	},
+	skillVersions: async (a) => json(await skillVersions(skillsOf(a), a.id, a.url)),
+	createSkillFile: async (a) =>
+		json(
+			await createSkillFile(skillsOf(a), a.id, await readBody(a.request, MAX_NOTEBOOK_BODY_BYTES)),
+			201,
+		),
+	renameSkillFile: async (a) =>
+		json(await renameSkillFile(skillsOf(a), a.id, await readBody(a.request))),
+	duplicateSkill: async (a) =>
+		json(await duplicateSkill(skillsOf(a), a.id, await readBody(a.request), a.url), 201),
+	renameSkill: async (a) => json(await renameSkill(skillsOf(a), a.id, await readBody(a.request))),
+	skillFile: {
+		holding: async (a, holds) =>
+			json(await skillFile(skillsOf(a, holds), a.id, a.ids[1] ?? "", a.url)),
+	},
+	deleteSkillFile: async (a) =>
+		json(await deleteSkillFile(skillsOf(a), a.id, a.ids[1] ?? "", a.url)),
+	// Prompts (§5.42): kept in the library object, PostHog's managed prompts.
+	listPrompts: async (a) => json(await promptsApi.listPrompts(promptsOf(a), a.url)),
+	createPrompt: async (a) =>
+		json(
+			await promptsApi.createPrompt(
+				promptsOf(a),
+				await readBody(a.request, MAX_NOTEBOOK_BODY_BYTES),
+			),
+			201,
+		),
+	prompt: async (a) => json(await promptsApi.promptAt(promptsOf(a), a.id, a.url)),
+	publishPrompt: async (a) =>
+		json(
+			await promptsApi.publishPrompt(
+				promptsOf(a),
+				a.id,
+				await readBody(a.request, MAX_NOTEBOOK_BODY_BYTES),
+			),
+		),
+	promptVersions: async (a) => json(await promptsApi.promptVersions(promptsOf(a), a.id, a.url)),
+	archivePrompt: async (a) => {
+		await promptsApi.archivePrompt(promptsOf(a), a.id);
+		return new Response(null, { status: 204 });
+	},
+	duplicatePrompt: async (a) =>
+		json(await promptsApi.duplicatePrompt(promptsOf(a), a.id, await readBody(a.request)), 201),
+	setPromptLabel: async (a) => {
+		const set = await promptsApi.setPromptLabel(
+			promptsOf(a),
+			a.id,
+			a.ids[1] ?? "",
+			await readBody(a.request),
+		);
+		return json(set.body, set.status);
+	},
+	deletePromptLabel: async (a) => {
+		await promptsApi.deletePromptLabel(promptsOf(a), a.id, a.ids[1] ?? "");
+		return new Response(null, { status: 204 });
+	},
+	listHogFunctions: async (a) => json(await listHogFunctions(a.url, flagsOf(a), destinationsOf(a))),
+	createHogFunction: async (a) => {
+		const store = flagsOf(a);
+		const deps = destinationsOf(a);
+		const body = await readBody(a.request, MAX_HOG_FUNCTION_BODY_BYTES);
+		const fn = await writeHogFunction(body, null, store, deps, writerOf(a));
+		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return json(await hogFunctionOut(fn, deps), 201);
+	},
+	hogFunction: async (a) =>
+		json(await hogFunctionOut(await hogFunctionAt(flagsOf(a), a.id), destinationsOf(a))),
+	updateHogFunction: async (a) => {
+		const store = flagsOf(a);
+		const deps = destinationsOf(a);
+		const body = await readBody(a.request, MAX_HOG_FUNCTION_BODY_BYTES);
+		// A deleted function is found only to be brought back.
+		const undeleting = (body as { deleted?: unknown } | null)?.deleted === false;
+		const current = await hogFunctionAt(store, a.id, undeleting);
+		const fn = await writeHogFunction(body, current, store, deps, writerOf(a));
+		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return json(await hogFunctionOut(fn, deps));
+	},
+	invokeHogFunction: async (a) => {
+		const store = flagsOf(a);
+		const current = a.id === "new" ? null : await hogFunctionAt(store, a.id);
+		const project = projectOf(a.env);
+		return json(
+			await invokeHogFunction(
+				await readBody(a.request, MAX_HOG_FUNCTION_BODY_BYTES),
+				current,
+				store,
+				destinationsOf(a),
+				{
+					project,
+					projectName: project,
+					siteUrl: siteUrlOf(a),
+					now: a.now(),
+					newId: () => crypto.randomUUID(),
+				},
+			),
+		);
+	},
+	hogFunctionLogs: async (a) =>
+		json(
+			await hogFunctionLogs(
+				a.url,
+				await hogFunctionAt(flagsOf(a), a.id),
+				destinationsOf(a),
+				a.now(),
+			),
+		),
+	hogFunctionMetrics: async (a) =>
+		json(
+			await hogFunctionMetrics(
+				a.url,
+				await hogFunctionAt(flagsOf(a), a.id),
+				destinationsOf(a),
+				clockOf(a),
+			),
+		),
+	hogFunctionMetricsTotals: async (a) =>
+		json(
+			await hogFunctionMetricsTotals(
+				a.url,
+				await hogFunctionAt(flagsOf(a), a.id),
+				destinationsOf(a),
+				clockOf(a),
+			),
+		),
+	listHogFunctionTemplates: async (a) => json(await listTemplates(a.url, flagsOf(a))),
+	listBatchExports: async (a) => json(await listBatchExports(batchExportsOf(a), projectOf(a.env))),
+	createBatchExport: async (a) => {
+		const deps = batchExportsOf(a);
+		const exported = await writeBatchExport(deps, await readBody(a.request), null, writerOf(a));
+		return json(await exportOut(deps, exported, projectOf(a.env)), 201);
+	},
+	batchExport: async (a) => {
+		const deps = batchExportsOf(a);
+		return json(await exportOut(deps, await exportAt(deps, a.id), projectOf(a.env)));
+	},
+	replaceBatchExport: async (a) => {
+		const deps = batchExportsOf(a);
+		const current = await exportAt(deps, a.id);
+		const exported = await writeBatchExport(deps, await readBody(a.request), current, writerOf(a));
+		return json(await exportOut(deps, exported, projectOf(a.env)));
+	},
+	updateBatchExport: async (a) => {
+		const deps = batchExportsOf(a);
+		const current = await exportAt(deps, a.id);
+		const body = await readBody(a.request);
+		const exported = await writeBatchExport(deps, body, current, writerOf(a), true);
+		return json(await exportOut(deps, exported, projectOf(a.env)));
+	},
+	deleteBatchExport: async (a) => {
+		const deps = batchExportsOf(a);
+		await exportAt(deps, a.id);
+		await deps.store.delete(a.id);
+		return new Response(null, { status: 204 });
+	},
+	pauseBatchExport: async (a) => json(await pauseBatchExport(batchExportsOf(a), a.id, a.now())),
+	unpauseBatchExport: async (a) =>
+		json(await unpauseBatchExport(batchExportsOf(a), a.id, await readBody(a.request), a.now())),
+	batchExportLogs: async (a) =>
+		json(await batchExportLogs(batchExportsOf(a), a.id, a.url, a.now())),
+	listBatchExportRuns: async (a) =>
+		json(await listRuns(batchExportsOf(a), a.id, a.url, clockOf(a))),
+	listBatchExportBackfills: async (a) =>
+		json(await listBackfills(batchExportsOf(a), a.id, projectOf(a.env))),
+	createBatchExportBackfill: async (a) =>
+		json(await createBackfill(batchExportsOf(a), a.id, await readBody(a.request), a.now()), 201),
+	batchExportRun: async (a) => json(runJson(await runAt(batchExportsOf(a), a.id))),
+	retryBatchExportRun: async (a) => json(await retryRun(batchExportsOf(a), a.id), 201),
+	cancelBatchExportRun: async (a) => json(await cancelRun(batchExportsOf(a), a.id)),
+	batchExportBackfill: async (a) =>
+		json(backfillJson(await backfillAt(batchExportsOf(a), a.id), projectOf(a.env))),
+	cancelBatchExportBackfill: async (a) => json(await cancelBackfill(batchExportsOf(a), a.id)),
+	listIntegrations: async (a) => json(await listIntegrations(batchExportsOf(a), a.url)),
+	createIntegration: async (a) =>
+		json(await createIntegration(batchExportsOf(a), await readBody(a.request), writerOf(a)), 201),
+	integration: async (a) => json(integrationJson(await integrationAt(batchExportsOf(a), a.id))),
+	deleteIntegration: async (a) => {
+		await deleteIntegration(batchExportsOf(a), a.id);
+		return new Response(null, { status: 204 });
+	},
+	listExternalDataSources: async (a) =>
+		json(await warehouse.listSources(warehouseOf(a), a.url, importerOf(a))),
+	createExternalDataSource: async (a) =>
+		json(
+			await warehouse.createSource(warehouseOf(a), await readBody(a.request), importerOf(a)),
+			201,
+		),
+	externalDataSourceWizard: (a) => {
+		warehouseOf(a);
+		return warehouse.wizard(a.url);
+	},
+	externalDataSourceDatabaseSchema: async (a) =>
+		json(await warehouse.databaseSchema(warehouseOf(a), await readBody(a.request))),
+	externalDataSourcePrefix: async (a) => {
+		await warehouse.checkSourcePrefix(warehouseOf(a), await readBody(a.request));
+		return new Response(null, { status: 200 });
+	},
+	externalDataSource: async (a) =>
+		json(await warehouse.getSource(warehouseOf(a), a.id, importerOf(a))),
+	updateExternalDataSource: async (a) =>
+		json(
+			await warehouse.updateSource(warehouseOf(a), a.id, await readBody(a.request), importerOf(a)),
+		),
+	deleteExternalDataSource: async (a) => {
+		await warehouse.deleteSource(warehouseOf(a), a.id, importerOf(a));
+		return new Response(null, { status: 204 });
+	},
+	reloadExternalDataSource: async (a) => {
+		await warehouse.reloadSource(warehouseOf(a), a.id, importerOf(a));
+		return new Response(null, { status: 200 });
+	},
+	refreshExternalDataSourceSchemas: async (a) =>
+		json(await warehouse.refreshSchemas(warehouseOf(a), a.id, importerOf(a))),
+	updateExternalDataSourceRevenueConfig: async (a) =>
+		json(
+			await warehouse.updateRevenueConfig(
+				warehouseOf(a),
+				a.id,
+				await readBody(a.request),
+				importerOf(a),
+			),
+		),
+	bulkUpdateExternalDataSchemas: async (a) =>
+		json(
+			await warehouse.bulkUpdateSchemas(
+				warehouseOf(a),
+				a.id,
+				await readBody(a.request),
+				importerOf(a),
+			),
+		),
+	externalDataSourceJobs: async (a) =>
+		json(await warehouse.sourceJobs(warehouseOf(a), a.id, a.url)),
+	externalDataSourceWebhookInfo: async (a) =>
+		json(await webhooks.webhookInfo(warehouseOf(a), a.id, importerOf(a))),
+	createExternalDataSourceWebhook: async (a) =>
+		json(
+			await webhooks.createWebhook(
+				warehouseOf(a),
+				a.id,
+				{ publicUrl: a.env.PUBLIC_URL, project: a.project?.id ?? null },
+				importerOf(a),
+			),
+		),
+	updateExternalDataSourceWebhookInputs: async (a) =>
+		json(
+			await webhooks.updateWebhookInputs(
+				warehouseOf(a),
+				a.id,
+				await readBody(a.request),
+				importerOf(a),
+			),
+		),
+	deleteExternalDataSourceWebhook: async (a) =>
+		json(await webhooks.deleteWebhook(warehouseOf(a), a.id, importerOf(a))),
+	// Stripe's deliveries: no token, the signature the credential (§5.27).
+	stripeWebhook: (a) =>
+		webhooks.handleStripeWebhook(
+			a.options.warehouse,
+			a.id,
+			a.request,
+			a.now(),
+			a.project?.id ?? null,
+		),
+	listExternalDataSchemas: async (a) =>
+		json(await warehouse.listSchemas(warehouseOf(a), a.url, importerOf(a))),
+	externalDataSchema: async (a) =>
+		json(await warehouse.getSchema(warehouseOf(a), a.id, importerOf(a))),
+	updateExternalDataSchema: async (a) =>
+		json(
+			await warehouse.updateSchema(warehouseOf(a), a.id, await readBody(a.request), importerOf(a)),
+		),
+	deleteExternalDataSchema: async (a) => {
+		await warehouse.deleteSchema(warehouseOf(a), a.id, importerOf(a));
+		return new Response(null, { status: 204 });
+	},
+	reloadExternalDataSchema: async (a) => {
+		await warehouse.reloadSchema(warehouseOf(a), a.id, importerOf(a));
+		return new Response(null, { status: 200 });
+	},
+	resyncExternalDataSchema: async (a) => {
+		await warehouse.resyncSchema(warehouseOf(a), a.id, importerOf(a));
+		return new Response(null, { status: 200 });
+	},
+	cancelExternalDataSchema: async (a) => {
+		const corrected = await warehouse.cancelSchemaSync(warehouseOf(a), a.id, importerOf(a));
+		return corrected ? json(corrected) : new Response(null, { status: 200 });
+	},
+	deleteExternalDataSchemaData: async (a) => {
+		await warehouse.deleteSchemaData(warehouseOf(a), a.id, importerOf(a));
+		return new Response(null, { status: 200 });
+	},
+	externalDataSchemaIncrementalFields: async (a) =>
+		json(await warehouse.incrementalFields(warehouseOf(a), a.id)),
+	externalDataSchemaLogs: async (a) =>
+		json(await warehouse.schemaLogs(warehouseOf(a), a.id, a.url, a.now())),
+	hogFunctionTemplate: (a) => json(templateAt(a.id)),
+	// AI evaluations (§5.43): each handler is given the request as an `EvaluationRoute`.
+	listEvaluations: async (a) => evaluationsApi.listEvaluations(evaluationRoute(a)),
+	createEvaluation: async (a) => evaluationsApi.createEvaluation(evaluationRoute(a)),
+	testEvaluationHog: readingGenerations(evaluationsApi.testEvaluationHog),
+	evaluation: async (a) => evaluationsApi.evaluation(evaluationRoute(a)),
+	updateEvaluation: async (a) => evaluationsApi.updateEvaluation(evaluationRoute(a)),
+	listEvaluationBackfills: async (a) =>
+		evaluationBackfillsApi.listEvaluationBackfills(evaluationRoute(a)),
+	createEvaluationBackfill: readingGenerations(evaluationBackfillsApi.createEvaluationBackfill),
+	estimateEvaluationBackfill: readingGenerations(evaluationBackfillsApi.estimateEvaluationBackfill),
+	evaluationBackfill: async (a) => evaluationBackfillsApi.evaluationBackfill(evaluationRoute(a)),
+	cancelEvaluationBackfill: async (a) =>
+		evaluationBackfillsApi.cancelEvaluationBackfill(evaluationRoute(a)),
+	runEvaluation: readingGenerations(evaluationsApi.runEvaluation),
+	listEvaluationDirectories: async (a) =>
+		evaluationsApi.listEvaluationDirectories(evaluationRoute(a)),
+	createEvaluationDirectory: async (a) =>
+		evaluationsApi.createEvaluationDirectory(evaluationRoute(a)),
+	updateEvaluationDirectory: async (a) =>
+		evaluationsApi.updateEvaluationDirectory(evaluationRoute(a)),
+	deleteEvaluationDirectory: async (a) =>
+		evaluationsApi.deleteEvaluationDirectory(evaluationRoute(a)),
+	evaluationConfig: async (a) => evaluationsApi.evaluationConfig(evaluationRoute(a)),
+	updateEvaluationConfig: async (a) => evaluationsApi.updateEvaluationConfig(evaluationRoute(a)),
+	listLlmModels: async (a) => evaluationsApi.listLlmModels(evaluationRoute(a)),
+	listEvaluationTemplates: async (a) => evaluationsApi.listEvaluationTemplates(evaluationRoute(a)),
+	listLlmProviderKeys: async (a) => providerKeysApi.listLlmProviderKeys(evaluationRoute(a)),
+	createLlmProviderKey: async (a) => providerKeysApi.createLlmProviderKey(evaluationRoute(a)),
+	llmProviderKey: async (a) => providerKeysApi.llmProviderKey(evaluationRoute(a)),
+	updateLlmProviderKey: async (a) => providerKeysApi.updateLlmProviderKey(evaluationRoute(a)),
+	deleteLlmProviderKey: async (a) => providerKeysApi.deleteLlmProviderKey(evaluationRoute(a)),
+	validateLlmProviderKey: async (a) => providerKeysApi.validateLlmProviderKey(evaluationRoute(a)),
+	llmProviderKeyDependents: async (a) =>
+		providerKeysApi.llmProviderKeyDependents(evaluationRoute(a)),
+	checkLlmProviderKey: async (a) => providerKeysApi.checkLlmProviderKey(evaluationRoute(a)),
+	listScoreDefinitions: async (a) => scoreDefinitionsApi.listScoreDefinitions(evaluationRoute(a)),
+	createScoreDefinition: async (a) => scoreDefinitionsApi.createScoreDefinition(evaluationRoute(a)),
+	scoreDefinition: async (a) => scoreDefinitionsApi.scoreDefinition(evaluationRoute(a)),
+	updateScoreDefinition: async (a) => scoreDefinitionsApi.updateScoreDefinition(evaluationRoute(a)),
+	newScoreDefinitionVersion: async (a) =>
+		scoreDefinitionsApi.newScoreDefinitionVersion(evaluationRoute(a)),
+	scoreDefinitionVersions: async (a) =>
+		scoreDefinitionsApi.scoreDefinitionVersions(evaluationRoute(a)),
+	scoreDefinitionVersion: async (a) =>
+		scoreDefinitionsApi.scoreDefinitionVersion(evaluationRoute(a)),
+	recording: async (a) => json(await getRecording(a.id, recordingsOf(a.options), metered(a))),
+	recordingCloudflare: async (a) => {
+		const answer = await recordingCloudflare(
+			a.id,
+			recordingsOf(a.options),
+			projectOf(a.env),
+			a.now(),
+			CLOUDFLARE_OBSERVABILITY,
+		);
+		// And the Worker's errors in the session, where the project's Cloudflare connection recorded them.
+		const session = answer["session.id"] as string;
+		const rows = a.options.issues
+			? await serverOccurrences(a.options.issues, { session_ids: [session], limit: 100 })
+			: [];
+		const search = new Set(answer.search as string[]);
+		for (const row of rows) if (row.ray_id) search.add(rayTerm(row.ray_id));
+		return json({
+			...answer,
+			occurrences: rows.map(cloudflareOccurrenceJson),
+			search: [...search],
+		});
+	},
+	recordingSnapshots: (a) =>
+		recordingSnapshots(a.id, a.url, recordingsOf(a.options), projectOf(a.env), a.now()),
+	deleteRecording: (a) => removeRecording(a.id, recordingsOf(a.options), projectOf(a.env), a.now()),
+	listFeatures: async (a) => {
+		const store = flagsOf(a);
+		const [features, listed] = await Promise.all([store.listFeatures(), store.list()]);
+		const flags = new Map(listed.flags.map((flag) => [flag.id, flag]));
+		return json({ early_access_features: features.map((one) => featureJson(one, flags)) });
+	},
+	createFeature: async (a) => {
+		const parsed = v.safeParse(FeatureRequest, await readBody(a.request));
+		if (!parsed.success) throw problemOf(parsed.issues, "an early access feature");
+		const { _create_in_folder: _folder, ...fields } = parsed.output;
+		const store = flagsOf(a);
+		// A limited credential's, judged by whom its flag would reach (§5.45).
+		await ownerPolicy.guardOwnerWrite(writesAsked(a), {
+			op: "create_feature",
+			fields,
+			by: a.caller.id,
+			now: a.now(),
+		});
+		const written = await store.createFeature(fields, a.caller.id, a.now(), recordedAs(a));
+		if ("refused" in written) throw refused(written.refused);
+		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return json(await featureAnswer(written.feature, store), 201);
+	},
+	feature: async (a) => {
+		const store = flagsOf(a);
+		const found = await store.getFeature(surveyIdOf(a.id));
+		if (!found) throw noFeature(a.id);
+		return json(await featureAnswer(found, store));
+	},
+	updateFeature: async (a) => {
+		const parsed = v.safeParse(FeatureChange, await readBody(a.request));
+		if (!parsed.success) throw problemOf(parsed.issues, "a change to an early access feature");
+		const store = flagsOf(a);
+		await ownerPolicy.guardOwnerWrite(writesAsked(a), {
+			op: "update_feature",
+			id: surveyIdOf(a.id),
+			fields: parsed.output,
+			by: a.caller.id,
+			now: a.now(),
+		});
+		const written = await store.updateFeature(
+			surveyIdOf(a.id),
+			parsed.output,
+			a.caller.id,
+			a.now(),
+			recordedAs(a),
+		);
+		if (!written) throw noFeature(a.id);
+		if ("refused" in written) throw refused(written.refused);
+		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return json(await featureAnswer(written.feature, store));
+	},
+	deleteFeature: async (a) => {
+		const deleted = await flagsOf(a).deleteFeature(surveyIdOf(a.id), a.now(), recordedAs(a));
+		if (!deleted) throw noFeature(a.id);
+		if ("refused" in deleted) throw refused(deleted.refused);
+		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return new Response(null, { status: 204 });
+	},
+	listWebExperiments: async (a) => {
+		const store = flagsOf(a);
+		const [experiments, listed] = await Promise.all([store.listWebExperiments(), store.list()]);
+		const flags = new Map(listed.flags.map((flag) => [flag.id, flag]));
+		return json({
+			web_experiments: experiments.map((one) => webExperimentAnswerOf(one, flags)),
+		});
+	},
+	createWebExperiment: async (a) => {
+		const parsed = v.safeParse(WebExperimentRequest, await readBody(a.request));
+		if (!parsed.success) throw problemOf(parsed.issues, "a web experiment");
+		const store = flagsOf(a);
+		// A limited credential's: held to the agent policy as an experiment is (§5.45).
+		const fields = await ownerPolicy.webExperimentGuard(writesAsked(a)).create(parsed.output);
+		const written = await store.createWebExperiment(fields, a.caller.id, a.now(), recordedAs(a));
+		if ("refused" in written) throw refused(written.refused);
+		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return json(await webExperimentAnswer(written.experiment, store), 201);
+	},
+	webExperiment: async (a) => {
+		const store = flagsOf(a);
+		const found = await store.getWebExperiment(webExperimentIdOf(a.id));
+		if (!found) throw noWebExperiment(a.id);
+		return json(await webExperimentAnswer(found, store));
+	},
+	updateWebExperiment: async (a) => {
+		const id = webExperimentIdOf(a.id);
+		const parsed = v.safeParse(WebExperimentChange, await readBody(a.request));
+		if (!parsed.success) throw problemOf(parsed.issues, "a change to a web experiment");
+		const store = flagsOf(a);
+		await ownerPolicy.webExperimentGuard(writesAsked(a)).update(id, parsed.output);
+		const written = await store.updateWebExperiment(id, parsed.output, a.now(), recordedAs(a));
+		if (!written) throw noWebExperiment(a.id);
+		if ("refused" in written) throw refused(written.refused);
+		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return json(await webExperimentAnswer(written.experiment, store));
+	},
+	deleteWebExperiment: async (a) => {
+		await ownerPolicy.webExperimentGuard(writesAsked(a)).remove(webExperimentIdOf(a.id));
+		const deleted = await flagsOf(a).deleteWebExperiment(
+			webExperimentIdOf(a.id),
+			a.now(),
+			recordedAs(a),
+		);
+		if (!deleted) throw noWebExperiment(a.id);
+		if ("refused" in deleted) throw refused(deleted.refused);
+		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return new Response(null, { status: 204 });
+	},
+	launchWebExperiment: (a) => webExperimentLifecycle(a, "launch"),
+	endWebExperiment: (a) => webExperimentLifecycle(a, "end"),
+	// Saved experiments (§5.39): `savedexperiments.ts`.
+	listExperiments: (a) => experimentsApi.listExperiments(experimentsAsked(a)),
+	createExperiment: (a) => experimentsApi.createExperiment(experimentsAsked(a)),
+	experiment: (a) => experimentsApi.experimentAt(experimentsAsked(a)),
+	updateExperiment: (a) => experimentsApi.updateExperiment(experimentsAsked(a)),
+	launchExperiment: (a) => experimentsApi.launchExperiment(experimentsAsked(a)),
+	endExperiment: (a) => experimentsApi.endExperiment(experimentsAsked(a)),
+	shipExperimentVariant: (a) => experimentsApi.shipVariant(experimentsAsked(a)),
+	pauseExperiment: (a) => experimentsApi.pauseExperiment(experimentsAsked(a)),
+	setExperimentRollout: (a) => agentWrites.setExperimentRollout(writesAsked(a)),
+	experimentActivity: (a) => agentWrites.experimentActivity(writesAsked(a)),
+	experimentGuardrails: (a) => guardrails.experimentGuardrails(writesAsked(a)),
+	setExperimentGuardrails: (a) => guardrails.setExperimentGuardrails(writesAsked(a)),
+	resumeExperiment: (a) => experimentsApi.resumeExperiment(experimentsAsked(a)),
+	resetExperiment: (a) => experimentsApi.resetExperiment(experimentsAsked(a)),
+	archiveExperiment: choosing({
+		read: (a) => experimentsApi.archiveDisables(a.request),
+		scope: (disables) => (disables ? "feature_flag:write" : "experiment:write"),
+		handle: (a) => experimentsApi.archiveExperiment(experimentsAsked(a)),
+	}),
+	unarchiveExperiment: (a) => experimentsApi.unarchiveExperiment(experimentsAsked(a)),
+	duplicateExperiment: (a) => experimentsApi.duplicateExperiment(experimentsAsked(a)),
+	experimentExposureCohort: choosing({
+		read: () => null,
+		scope: () => "cohort:write",
+		handle: async (a) => {
+			const realtime = await realtimeOf(a);
+			return experimentsApi.exposureCohort(experimentsAsked(a), (cohort) =>
+				cohortJson(cohort as StoredCohort, realtime),
+			);
+		},
+	}),
+	experimentResults: choosing({
+		read: () => null,
+		scope: () => "query:read",
+		handle: (a) => experimentsApi.experimentResults(experimentsAsked(a)),
+	}),
+	experimentTimeseries: choosing({
+		read: () => null,
+		scope: () => "query:read",
+		handle: (a) => experimentsApi.experimentTimeseries(experimentsAsked(a)),
+	}),
+	backfillExperimentTimeseries: choosing({
+		read: () => null,
+		scope: () => "query:read",
+		handle: (a) => experimentsApi.backfillTimeseries(experimentsAsked(a)),
+	}),
+	listSavedMetrics: (a) => experimentsApi.listSavedMetrics(experimentsAsked(a)),
+	createSavedMetric: (a) => experimentsApi.createSavedMetric(experimentsAsked(a)),
+	savedMetric: (a) => experimentsApi.savedMetricAt(experimentsAsked(a)),
+	updateSavedMetric: (a) => experimentsApi.updateSavedMetric(experimentsAsked(a)),
+	deleteSavedMetric: (a) => experimentsApi.deleteSavedMetric(experimentsAsked(a)),
+	listHoldouts: (a) => experimentsApi.listHoldouts(experimentsAsked(a)),
+	createHoldout: (a) => experimentsApi.createHoldout(experimentsAsked(a)),
+	holdout: (a) => experimentsApi.holdoutAt(experimentsAsked(a)),
+	updateHoldout: (a) => experimentsApi.updateHoldout(experimentsAsked(a)),
+	deleteHoldout: (a) => experimentsApi.deleteHoldout(experimentsAsked(a)),
+	listIssues: async (a) => {
+		const { limit, after } = membersPage(a.url);
+		const store = issuesOf(a.options.issues);
+		const all = await store.listIssues();
+		const later = after === null ? all : all.filter((issue) => issue.id < after);
+		const page = later.slice(0, limit);
+		return json({
+			// Each with its counts as exceptions arrive, and where Cloudflare has its latest (§5.22).
+			issues: await issuesAnswered(store, page, a.now()),
+			next_cursor: later.length > limit ? (page[page.length - 1]?.id ?? null) : null,
+		});
+	},
+	issue: async (a) => {
+		const store = issuesOf(a.options.issues);
+		const id = issueIdOf(a.id);
+		// PostHog's: a fingerprint another issue has now says where it went, as a merge leaves it.
+		const fingerprint = a.url.searchParams.get("fingerprint");
+		if (fingerprint) {
+			const owner = await store.issueOfFingerprint(fingerprint);
+			if (owner !== null && owner !== id) return json({ issue_id: owner }, 308);
+		}
+		const found = await store.getIssue(id);
+		if (!found) throw noIssue(a.id);
+		const [answered] = await issuesAnswered(store, [found], a.now());
+		return json(answered);
+	},
+	updateIssue: async (a) => {
+		const id = issueIdOf(a.id);
+		const parsed = v.safeParse(IssueChange, await readBody(a.request));
+		if (!parsed.success) throw problemOf(parsed.issues, "a change to an issue");
+		const store = issuesOf(a.options.issues);
+		// A person setting an issue active reopens it, which its destinations hear, as PostHog's do.
+		const before =
+			parsed.output.status === "active" && a.options.internalEvents
+				? await store.getIssue(id)
+				: null;
+		const changed = await store.updateIssue(id, parsed.output);
+		if (!changed) throw noIssue(a.id);
+		if (before && before.status !== "active") {
+			await tellReopened(a, store, [changed]);
+		}
+		return json(issueJson(changed));
+	},
+	mergeIssues: async (a) => {
+		const id = issueIdOf(a.id);
+		const parsed = v.safeParse(IssueMerge, await readBody(a.request));
+		if (!parsed.success) throw problemOf(parsed.issues, "a merge");
+		const ids = parsed.output.ids.map((raw, i) => {
+			const one = uuidOf(raw);
+			if (!one) throw invalid("invalid_value", "an issue's id is a UUID", `ids[${i}]`);
+			return one;
+		});
+		const result = await issuesOf(a.options.issues).mergeIssues(id, ids);
+		if (result === null) throw noIssue(a.id);
+		return json({ success: result === "merged" });
+	},
+	splitIssue: async (a) => {
+		const id = issueIdOf(a.id);
+		const parsed = v.safeParse(IssueSplit, await readBody(a.request));
+		if (!parsed.success) throw problemOf(parsed.issues, "a split");
+		const made = await issuesOf(a.options.issues).splitIssue(
+			id,
+			parsed.output.fingerprints,
+			a.now(),
+		);
+		if (made === null) throw noIssue(a.id);
+		return json({ success: true, new_issue_ids: made });
+	},
+	bulkIssues: async (a) => {
+		const parsed = v.safeParse(IssueBulk, await readBody(a.request));
+		if (!parsed.success) throw problemOf(parsed.issues, "a bulk change to issues");
+		const ids = parsed.output.ids.flatMap((raw) => uuidOf(raw) ?? []);
+		const store = issuesOf(a.options.issues);
+		const changed = await store.setStatus(ids, parsed.output.status);
+		if (parsed.output.status === "active" && changed.length > 0 && a.options.internalEvents) {
+			const reopened = await Promise.all(changed.map((one) => store.getIssue(one)));
+			await tellReopened(
+				a,
+				store,
+				reopened.filter((issue): issue is NonNullable<typeof issue> => issue !== null),
+			);
+		}
+		return json({ success: true });
+	},
+	spikeDetectionConfig: async (a) =>
+		json(spikeConfigJson(await issuesOf(a.options.issues).spikeConfig())),
+	updateSpikeDetectionConfig: async (a) => {
+		const change = readSpikeConfigChange(await readBody(a.request));
+		return json(spikeConfigJson(await issuesOf(a.options.issues).updateSpikeConfig(change)));
+	},
+	listSpikeEvents: async (a) => json(await spikeEventsAnswer(issuesOf(a.options.issues), a.url)),
+	thresholdConfig: async (a) =>
+		json(thresholdConfigJson(await issuesOf(a.options.issues).thresholdConfig())),
+	updateThresholdConfig: async (a) => {
+		const change = readThresholdConfigChange(await readBody(a.request));
+		return json(
+			thresholdConfigJson(await issuesOf(a.options.issues).updateThresholdConfig(change)),
+		);
+	},
+	cloudflareConnection: (a) =>
+		getCloudflareConnection(
+			issuesOf(a.options.issues),
+			cloudflareWebhookUrl(a.env.PUBLIC_URL, a.project?.id ?? null),
+		),
+	setCloudflareConnection: async (a) =>
+		setCloudflareConnection(
+			issuesOf(a.options.issues),
+			await readBody(a.request),
+			a.options.cloudflare,
+			{
+				project: projectOf(a.env),
+				webhookUrl: cloudflareWebhookUrl(a.env.PUBLIC_URL, a.project?.id ?? null),
+				now: a.now(),
+			},
+		),
+	deleteCloudflareConnection: (a) => deleteCloudflareConnection(issuesOf(a.options.issues)),
+	// Cloudflare's deliveries: no token, `cf-webhook-auth` the credential (§5.22).
+	cloudflareWebhook: (a) =>
+		receiveCloudflareDelivery(
+			a.request,
+			a.options.issues,
+			a.options.cloudflare,
+			projectOf(a.env),
+			a.now(),
+			a.options.waitUntil,
+		),
+	listCloudflareOccurrences: (a) => listCloudflareOccurrences(issuesOf(a.options.issues), a.url),
+	listIssueFingerprints: async (a) => {
+		const raw = a.url.searchParams.get("issue_id");
+		const issueId = raw === null ? undefined : uuidOf(raw);
+		if (issueId === null)
+			throw invalid("invalid_value", "issue_id must be a valid UUID", "issue_id");
+		const rows = await issuesOf(a.options.issues).fingerprints(issueId);
+		return json({ fingerprints: rows.map(fingerprintJson) });
+	},
+	resolveIssueFingerprint: async (a) => {
+		const fingerprint = a.url.searchParams.get("fingerprint");
+		if (!fingerprint) {
+			throw invalid("required", "fingerprint query parameter is required", "fingerprint");
+		}
+		const store = issuesOf(a.options.issues);
+		const owner = await store.issueOfFingerprint(fingerprint);
+		const row =
+			owner === null
+				? undefined
+				: (await store.fingerprints(owner)).find((one) => one.fingerprint === fingerprint);
+		if (!row) throw notFound("Fingerprint not found");
+		return json(fingerprintJson(row));
+	},
+	listSuppressionRules: (a) => listRules(a, "suppression"),
+	createSuppressionRule: (a) => createRule(a, "suppression"),
+	reorderSuppressionRules: (a) => reorderRules(a, "suppression"),
+	suppressionRule: (a) => oneRule(a, "suppression"),
+	updateSuppressionRule: (a) => updateRule(a, "suppression"),
+	deleteSuppressionRule: (a) => deleteRule(a, "suppression"),
+	listGroupingRules: (a) => listRules(a, "grouping"),
+	createGroupingRule: (a) => createRule(a, "grouping"),
+	reorderGroupingRules: (a) => reorderRules(a, "grouping"),
+	groupingRule: (a) => oneRule(a, "grouping"),
+	updateGroupingRule: (a) => updateRule(a, "grouping"),
+	deleteGroupingRule: (a) => deleteRule(a, "grouping"),
+	listSeverityRules: (a) => listRules(a, "severity"),
+	createSeverityRule: (a) => createRule(a, "severity"),
+	reorderSeverityRules: (a) => reorderRules(a, "severity"),
+	severityRule: (a) => oneRule(a, "severity"),
+	updateSeverityRule: (a) => updateRule(a, "severity"),
+	deleteSeverityRule: (a) => deleteRule(a, "severity"),
+	listSymbolSets: (a) => symbols.listSymbolSets(a),
+	bulkCheckUpload: (a) => symbols.bulkCheckUpload(a),
+	bulkStartUpload: (a) => symbols.bulkStartUpload(a),
+	bulkFinishUpload: (a) => symbols.bulkFinishUpload(a),
+	bulkDeleteSymbolSets: (a) => symbols.bulkDeleteSymbolSets(a),
+	symbolSet: (a) => symbols.symbolSet(a),
+	replaceSymbolSet: (a) => symbols.symbolSet(a),
+	updateSymbolSet: (a) => symbols.symbolSet(a),
+	deleteSymbolSet: (a) => symbols.deleteSymbolSet(a),
+	downloadSymbolSet: (a) => symbols.downloadSymbolSet(a),
+	uploadSymbolSet: (a) => symbols.uploadSymbolSet(a),
+	symbolSetFile: (a) => symbols.symbolSetFile(a),
+	listReleases: (a) => symbols.listReleases(a),
+	createRelease: (a) => symbols.createRelease(a),
+	releaseByHash: (a) => symbols.releaseByHash(a),
+	release: (a) => symbols.release(a),
+	replaceRelease: (a) => symbols.updateRelease(a),
+	updateRelease: (a) => symbols.updateRelease(a),
+	deleteRelease: (a) => symbols.deleteRelease(a),
+	batchGetStackFrames: (a) => symbols.batchGetFrames(a),
+	listSurveys: async (a) => {
+		const store = flagsOf(a);
+		const [surveys, context] = await Promise.all([store.listSurveys(), surveyContextOf(store)]);
+		return json({
+			surveys: listedSurveys(a.url, surveys).map(({ survey, match }) =>
+				surveyJson(survey, context, match),
+			),
+		});
+	},
+	createSurvey: async (a) => {
+		const parsed = v.safeParse(SurveyRequest, await readBody(a.request));
+		if (!parsed.success) throw problemOf(parsed.issues, "a survey");
+		const store = flagsOf(a);
+		const fields = surveyFieldsOf(parsed.output);
+		// A limited credential's, judged by whom its flags would reach (§5.45).
+		await ownerPolicy.guardOwnerWrite(writesAsked(a), {
+			op: "create_survey",
+			fields,
+			by: a.caller.id,
+			now: a.now(),
+		});
+		const written = await store.createSurvey(fields, a.caller.id, a.now(), recordedAs(a));
+		if ("refused" in written) throw refused(written.refused);
+		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return json(surveyJson(written.survey, await surveyContextOf(store)), 201);
+	},
+	survey: async (a) => {
+		const store = flagsOf(a);
+		const found = await surveyAt(a, store);
+		return json(surveyJson(found, await surveyContextOf(store)));
+	},
+	updateSurvey: async (a) => {
+		const parsed = v.safeParse(SurveyChange, await readBody(a.request));
+		if (!parsed.success) throw problemOf(parsed.issues, "a change to a survey");
+		const store = flagsOf(a);
+		const fields = surveyFieldsOf(parsed.output);
+		await ownerPolicy.guardOwnerWrite(writesAsked(a), {
+			op: "update_survey",
+			id: surveyIdOf(a.id),
+			fields,
+			by: a.caller.id,
+			now: a.now(),
+		});
+		const written = await store.updateSurvey(
+			surveyIdOf(a.id),
+			fields,
+			a.caller.id,
+			a.now(),
+			recordedAs(a),
+		);
+		if (!written) throw noSurvey(a.id);
+		if ("refused" in written) throw refused(written.refused);
+		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return json(surveyJson(written.survey, await surveyContextOf(store)));
+	},
+	deleteSurvey: async (a) => {
+		const deleted = await flagsOf(a).deleteSurvey(surveyIdOf(a.id), a.now(), recordedAs(a));
+		if (!deleted) throw noSurvey(a.id);
+		if ("refused" in deleted) throw refused(deleted.refused);
+		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return new Response(null, { status: 204 });
+	},
+	launchSurvey: (a) => surveyLifecycle(a, "launch"),
+	stopSurvey: (a) => surveyLifecycle(a, "stop"),
+	surveyStats: async (a) => {
+		const store = flagsOf(a);
+		return json(await surveyStats(await surveyAt(a, store), a.url, store, metered(a)));
+	},
+	surveysStats: async (a) =>
+		json(await globalSurveyStats(await flagsOf(a).listSurveys(), a.url, () => metered(a))),
+	surveyResponsesCount: async (a) => {
+		const store = flagsOf(a);
+		return json(await responsesCount(await store.listSurveys(), a.url, store, () => metered(a)));
+	},
+	surveyResponses: async (a) => {
+		const store = flagsOf(a);
+		return json(await surveyResponses(await surveyAt(a, store), a.url, store, metered(a)));
+	},
+	surveyQuestionLabels: async (a) => json(questionLabels(await flagsOf(a).listSurveys())),
+	archivedSurveyResponses: async (a) => {
+		const uuids = await flagsOf(a).archivedSurveyResponses(surveyIdOf(a.id));
+		if (!uuids) throw noSurvey(a.id);
+		return json({ response_uuids: uuids });
+	},
+	archiveSurveyResponse: (a) => archiveResponse(a, true),
+	unarchiveSurveyResponse: (a) => archiveResponse(a, false),
+	projectSettings: async (a) => json(settingsOf(await flagsOf(a).projectSettings())),
+	updateProjectSettings: async (a) => {
+		const body = await readBody(a.request);
+		refuseRevenueSettings(body);
+		const parsed = v.safeParse(ProjectSettingsRequest, body);
+		if (!parsed.success) throw problemOf(parsed.issues, "project settings");
+		checkSettings(parsed.output, clockOf(a));
+		// The agent policy is full access's to set: its limits each replace their own (§5.45).
+		if (parsed.output.agent_writes && isLimited(a.caller)) {
+			throw new ApiError(403, {
+				type: "permission_denied",
+				code: "agent_no_limits",
+				detail: `The agent policy is set with full access: this credential, on the \`${a.caller.template ?? "custom"}\` template, is limited, and may not change \`agent_writes\`.`,
+				attr: "agent_writes",
+				extra: { template: a.caller.template ?? "custom", limited: true },
+			});
+		}
+		// Revenue analytics' two fields each replace their own, as PostHog's merge has them.
+		const revenue = parsed.output.revenue_analytics
+			? withRevenueKept(parsed.output, await flagsOf(a).projectSettings())
+			: parsed.output;
+		// Replay's are kept as PostHog's API answers them, `session_replay_config` merged.
+		const change = changesReplay(revenue)
+			? withReplayKept(revenue, await flagsOf(a).projectSettings())
+			: revenue;
+		// Logs' period: a tier under the deployment's cap, changed once a day (§5.23).
+		const logsKept =
+			parsed.output.logs_retention_days === undefined
+				? {}
+				: logsSettingsChange(
+						parsed.output,
+						await flagsOf(a).projectSettings(),
+						a.now(),
+						maxRetentionDaysOf(a.env),
+					);
+		const agentsKept = parsed.output.agent_writes
+			? {
+					agent_writes: agentWritesOf({
+						...agentWritesOf((await flagsOf(a).projectSettings()).agent_writes),
+						...parsed.output.agent_writes,
+					}),
+				}
+			: {};
+		// The guardrails are full access's to set too, each setting replacing its own (§5.45).
+		if (parsed.output.guardrails && isLimited(a.caller)) {
+			throw new ApiError(403, {
+				type: "permission_denied",
+				code: "agent_no_limits",
+				detail: `The guardrails are set with full access: this credential, on the \`${a.caller.template ?? "custom"}\` template, is limited, and may not change \`guardrails\`.`,
+				attr: "guardrails",
+				extra: { template: a.caller.template ?? "custom", limited: true },
+			});
+		}
+		const guardsKept = parsed.output.guardrails
+			? {
+					guardrails: guardrailSettingsOf({
+						...guardrailSettingsOf((await flagsOf(a).projectSettings()).guardrails),
+						...parsed.output.guardrails,
+					}),
+				}
+			: {};
+		const changed = await flagsOf(a).changeProjectSettings(
+			{ ...change, ...logsKept, ...agentsKept, ...guardsKept },
+			a.now(),
+		);
+		if ("refused" in changed) throw refused(changed.refused);
+		if (changesLogsIntake(parsed.output)) await forgetLogsSettings(a);
+		// Destinations leaving out test accounts compile the filters for them.
+		const refreshing =
+			parsed.output.test_account_filters !== undefined &&
+			(await refreshed(a, leavesOutTestAccounts)) > 0;
+		// Remote config reads `surveys_opt_in`, the autocapture switches and replay's from the definitions' copy.
+		if (
+			refreshing ||
+			parsed.output.surveys_opt_in !== undefined ||
+			parsed.output.autocapture_exceptions_opt_in !== undefined ||
+			parsed.output.autocapture_opt_out !== undefined ||
+			changesReplay(parsed.output)
+		) {
+			await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		}
+		return json(settingsOf(changed.settings));
+	},
+	groupTypes: async (a) => json(groupTypesJson(await flagsOf(a).listGroupTypes())),
+	// PostHog's ingestion warnings, from the project's flags object, which the person objects tell (§4.7).
+	ingestionWarnings: async (a) => {
+		const q = a.url.searchParams.get("q");
+		return json({ results: await flagsOf(a).ingestionWarnings(q === "" ? null : q, a.now()) });
+	},
+	setGroupTypes: async (a) => {
+		const parsed = v.safeParse(GroupTypesRequest, await readBody(a.request));
+		if (!parsed.success) throw problemOf(parsed.issues, "group types");
+		const next: Record<string, string> = {};
+		for (const [i, { group_type_index, group_type }] of parsed.output.group_types.entries()) {
+			if (Object.hasOwn(next, String(group_type_index))) {
+				throw invalid(
+					"not_unique",
+					`index ${group_type_index} is given twice`,
+					`group_types[${i}].group_type_index`,
+				);
+			}
+			next[String(group_type_index)] = group_type;
+		}
+		const set = await flagsOf(a).setGroupTypes(next, a.now());
+		if ("refused" in set) throw refused(set.refused);
+		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return json(groupTypesJson(set.groupTypes));
+	},
+	// Data modeling (§5.37): views, their lineage and runs.
+	listViews: async (a) => json(await views.listViews(viewsOf(a), a.url)),
+	createView: choosing({
+		read: (a) => readBody(a.request),
+		// A view's query is published rows: making one needs what reading them does.
+		scope: () => "sql:read",
+		handle: async (a, body) => {
+			const made = await views.createView(viewsOf(a), body, a.caller.id);
+			return json(made.body, made.status);
+		},
+	}),
+	resumeViewSchedules: async (a) => {
+		await views.resumeSchedules(viewsOf(a), await readBody(a.request));
+		return new Response(null, { status: 202 });
+	},
+	// A query parsed, never run: PostHog's 256 KiB of it, beside what any body may hold.
+	checkIncrementalView: async (a) =>
+		json(
+			await views.checkIncrementalView(
+				viewsOf(a),
+				await readBody(a.request, MAX_BODY_BYTES + CHECK_INCREMENTAL_MAX_QUERY_LENGTH),
+			),
+		),
+	view: async (a) => json(await views.viewAt(viewsOf(a), a.id)),
+	updateView: {
+		holding: async (a, holds) => {
+			const body = await readBody(a.request);
+			const scope = views.writeScope(body);
+			if (scope && !holds(scope)) throw missingScope(scope);
+			return json(await views.updateView(viewsOf(a), a.id, body, a.caller.id));
+		},
+	},
+	deleteView: async (a) => {
+		await views.deleteView(viewsOf(a), a.id);
+		return new Response(null, { status: 204 });
+	},
+	materializeView: choosing({
+		read: (a) => readBodyOrNothing(a.request),
+		scope: () => "sql:read",
+		handle: async (a, body) =>
+			json(await views.materializeView(viewsOf(a), a.id, body, a.caller.id)),
+	}),
+	revertViewMaterialization: async (a) => json(await views.revertView(viewsOf(a), a.id)),
+	runView: choosing({
+		read: (a) => readBodyOrNothing(a.request),
+		scope: () => "sql:read",
+		handle: async (a, body) => json(await views.runView(viewsOf(a), a.id, body, a.caller.id)),
+	}),
+	cancelView: async (a) => json(await views.cancelView(viewsOf(a), a.id)),
+	resumeView: async (a) => json(await views.resumeView(viewsOf(a), a.id)),
+	viewAncestors: async (a) =>
+		json(await views.ancestors(viewsOf(a), a.id, await readBodyOrNothing(a.request))),
+	viewDescendants: async (a) =>
+		json(await views.descendants(viewsOf(a), a.id, await readBodyOrNothing(a.request))),
+	viewDependencies: async (a) => json(await views.dependencies(viewsOf(a), a.id)),
+	viewRunHistory: async (a) => json(await views.runHistory(viewsOf(a), a.id)),
+	viewLogs: async (a) => json(await views.viewLogs(viewsOf(a), a.id, a.url)),
+	listModelJobs: async (a) => json(await views.listJobs(viewsOf(a), a.url)),
+	runningModelJobs: async (a) => json(await views.runningJobs(viewsOf(a))),
+	recentModelJobs: async (a) => json(await views.recentJobs(viewsOf(a))),
+	modelJob: async (a) => json(await views.jobAt(viewsOf(a), a.id)),
+	listModelNodes: async (a) => json(await views.listNodes(viewsOf(a), a.url)),
+	modelNodeLineage: async (a) => json(await views.nodeLineage(viewsOf(a), a.url)),
+	modelNode: async (a) => json(await views.nodeAt(viewsOf(a), a.id)),
+	runModelNode: choosing({
+		read: (a) => readBodyOrNothing(a.request),
+		scope: () => "sql:read",
+		handle: async (a, body) => json(await views.runNode(viewsOf(a), a.id, body, a.caller.id)),
+	}),
+	listTokens: async (a) =>
+		json({
+			tokens: (await issued(a.store).list())
+				.filter((record) => withinReach(a, record))
+				.map((record) => tokenOf(record, defaultProjectsOf(a))),
+		}),
+	issueToken: (a) => issue(a, issued(a.store)),
+	revokeToken: async (a) => {
+		const store = issued(a.store);
+		// Another project's token is none of this one's business: as if there were none.
+		if (a.options.projects) {
+			const record = (await store.list()).find((candidate) => candidate.id === a.id);
+			if (!record || !withinReach(a, record)) throw notFound("there is no token with that id");
+		}
+		const gone = await store.revoke(a.id);
+		if (!gone) throw notFound("there is no token with that id");
+		await forgetCached(a.options.tokenCache, gone.hash);
+		return new Response(null, { status: 204 });
+	},
+};
+
+async function route(
+	path: string,
+	request: Request,
+	env: ApiEnv,
+	options: ApiOptions,
+): Promise<Response> {
+	const found = operationsAt(path);
+	const operation = found?.operations.find((o) => o.method === request.method);
+	const methods = () => methodNotAllowed(found?.operations.map((o) => o.method) ?? []);
+	// What needs nothing answers before anything else, even with the API off.
+	if (found?.operations.every((o) => o.needs === "nothing")) {
+		if (!operation) throw methods();
+		// A parked product's, refused as an unbound one is (§3.12).
+		refuseParked(options.products, pathProduct(operation.path));
+		const url = new URL(request.url);
+		// What it reads is checked by its own credential: a signature, a URL's token.
+		const scoped = scopeOf(request, url, env, options, null);
+		const unauthenticated: Unauthenticated = {
+			request,
+			url,
+			id: found.id,
+			ids: found.ids,
+			env: scoped.env,
+			options: scoped.options,
+			now: options.now ?? Date.now,
+			project: scoped.project,
+		};
+		return (HANDLERS[operation.id] as (a: Unauthenticated) => Promise<Response> | Response)(
+			unauthenticated,
+		);
+	}
+	if (!env.ADMIN_TOKEN) {
+		throw notConfigured(
+			"the API is off until the ADMIN_TOKEN secret is set: `wrangler secret put ADMIN_TOKEN`",
+		);
+	}
+	const now = options.now ?? Date.now;
+	const store = options.tokens ?? (env.TOKENS ? objectTokenStore(env.TOKENS) : undefined);
+	const caller =
+		options.caller ??
+		(await authenticate(request, {
+			adminToken: env.ADMIN_TOKEN,
+			now: now(),
+			...(store ? { store } : {}),
+			...(options.tokenCache ? { cache: options.tokenCache } : {}),
+		}));
+	if (!found)
+		throw notFound(`there is nothing at ${path}; GET /v0/openapi.json lists what there is`);
+	if (!operation) throw methods();
+	// A parked product's, before anything of it is read (§3.12).
+	refuseParked(options.products, pathProduct(operation.path));
+	const url = new URL(request.url);
+	const scoped = scopeOf(request, url, env, options, caller);
+	const asked: Asked = {
+		request,
+		url,
+		id: found.id,
+		ids: found.ids,
+		caller,
+		env: scoped.env,
+		options: scoped.options,
+		store,
+		now,
+		project: scoped.project,
+	};
+	return answer(operation, asked);
+}
+
+/**
+ * The project a request acts on, and the vars and options it is answered
+ * with (§3.2). `?project=` is the router's, so it is taken off the URL its
+ * handler reads. A deployment that lists no projects has one: naming
+ * another is 404.
+ */
+function scopeOf(
+	request: Request,
+	url: URL,
+	env: ApiEnv,
+	options: ApiOptions,
+	caller: Caller | null,
+): { project: ApiProject | null; env: ApiEnv; options: ApiOptions } {
+	const named = namedProject(request, url);
+	url.searchParams.delete("project");
+	if (!options.projects) {
+		if (named !== null && named !== projectOf(env)) {
+			throw notFound(
+				`there is no project \`${named}\` here; this deployment has one, \`${projectOf(env)}\``,
+			);
+		}
+		return { project: null, env, options };
+	}
+	const project = projectFor(options.projects, caller, named);
+	return { project, ...forProject(env, options, project) };
+}
+
+/**
+ * An operation answered; and a limited credential's write the policy refuses
+ * asked of full access instead, where the project has approvals on (§5.45): a
+ * copy of the call is kept before its handler reads it, for the request to
+ * make again. A refusal that stands names the template behind it.
+ */
+async function answer(operation: Operation, asked: Asked): Promise<Response> {
+	const copy =
+		isLimited(asked.caller) && asked.request.method !== "GET" ? asked.request.clone() : null;
+	try {
+		return await answered(operation, asked);
+	} catch (error) {
+		const store = asked.options.flags;
+		if (!(error instanceof agentWrites.PolicyRefusal)) throw error;
+		if (!copy || !store) throw error.named(asked.caller);
+		const escalated = await approvals.escalate(
+			{
+				operation: operation.id,
+				store,
+				request: copy,
+				url: asked.url,
+				id: asked.id,
+				caller: asked.caller,
+				...(asked.options.via ? { via: asked.options.via } : {}),
+				now: asked.now,
+				killed: asked.env.AGENT_WRITES?.trim().toLowerCase() === "off",
+				project: projectOf(asked.env),
+				...(asked.options.approvalPage ? { page: asked.options.approvalPage } : {}),
+			},
+			error,
+		);
+		if (escalated) return escalated;
+		throw error.named(asked.caller);
+	}
+}
+
+/** The scope the operation declares, checked, then its handler: there is no other check. */
+async function answered(operation: Operation, asked: Asked): Promise<Response> {
+	const { needs } = operation;
+	const handler = HANDLERS[operation.id as Operations["id"]];
+	if (typeof needs === "object" && !Array.isArray(needs)) {
+		// A scope, then the scope of what the handler finds: a saved question's own.
+		const {
+			scope: first,
+			also,
+			and,
+		} = needs as { scope: Scope | "a token"; also?: readonly Scope[]; and: readonly Scope[] };
+		// Any token, then what the handler finds needs: a skill of the project's (§5.44).
+		if (first !== "a token") need(asked.caller, first);
+		for (const scope of also ?? []) need(asked.caller, scope);
+		const listed = (scope: Scope) => {
+			if (!and.includes(scope))
+				throw new Error(`${operation.id} chose ${scope}, which its operation does not list`);
+		};
+		if (typeof handler === "object" && "holding" in handler) {
+			return handler.holding(asked, (scope) => {
+				listed(scope);
+				return grants(asked.caller.scopes, scope);
+			});
+		}
+		const choose = handler as Choosing<unknown>;
+		const input = await choose.read(asked);
+		const scope = choose.scope(input);
+		listed(scope);
+		need(asked.caller, scope);
+		return choose.handle(asked, input);
+	}
+	if (typeof needs !== "string") {
+		const choose = handler as Choosing<unknown>;
+		const input = await choose.read(asked);
+		const scope = choose.scope(input);
+		if (!(needs as readonly Scope[]).includes(scope))
+			throw new Error(`${operation.id} chose ${scope}, which its operation does not list`);
+		need(asked.caller, scope);
+		return choose.handle(asked, input);
+	}
+	if (needs !== "a token" && needs !== "nothing") need(asked.caller, needs);
+	return (handler as Handler)(asked);
+}
+
+/** What a question is answered with, its token's hour metered where tokens are kept. */
+/** Discovery's answering: with the project's group types, where a group's properties are asked for. */
+async function discovering(a: Asked, type = a.url.searchParams.get("type")): Promise<Answering> {
+	const asking = answering(a.env, a.options, a.now);
+	if (type !== "group") return asking;
+	return { ...asking, groupTypes: groupTypesOf(await flagsOf(a).listGroupTypes()) };
+}
+
+/**
+ * What people wrote about events and properties (§4.6), as discovery reads
+ * it: the library object's, kept a minute by the location. None where the
+ * deployment has no library object: the lists answer as before, every
+ * written field at its default.
+ */
+function definitionsWrittenOf(a: Asked): WrittenDefinitions | undefined {
+	const store = a.options.library;
+	return store ? writtenDefinitions(store, a.options.definitionCache, projectOf(a.env)) : undefined;
+}
+
+/** Where definitions are written: the library object, or `not_configured`. */
+function definitionStoreOf(a: Asked): LibraryClient {
+	if (!a.options.library) {
+		throw notConfigured(
+			"what is written about events and properties is kept in the LIBRARY Durable Object, which this deployment has not bound: the lists answer without it",
+		);
+	}
+	return a.options.library;
+}
+
+/**
+ * The project's settings, into what a question is asked with: its own
+ * channel types into every plan built for it. A deployment without the
+ * flags object has none: nothing could have set them.
+ */
+async function settle(asking: Answering, store: FlagStore | undefined): Promise<void> {
+	const settings = settingsOf(store ? await store.projectSettings() : {});
+	asking.settings = settings;
+	if (settings.custom_channel_type_rules.length > 0) {
+		asking.build = { ...asking.build, channel_rules: settings.custom_channel_type_rules };
+	}
+}
+
+function metered({ env, options, caller, store, now }: Asked): Answering {
+	const meter = store ? meterOf(env, caller, store, now(), options.waitUntil) : undefined;
+	return { ...answering(env, options, now), ...(meter ? { meter } : {}) };
+}
+
+function recordingsOf(options: ApiOptions): Recordings {
+	if (!options.recordings) {
+		throw notConfigured(
+			"recordings need the RECORDINGS stream and the TABLES bucket, which this deployment has not bound",
+		);
+	}
+	return options.recordings;
+}
+
+function peopleOf(options: ApiOptions): People {
+	if (!options.people) {
+		throw notConfigured("people need the PERSON objects, which this deployment has not bound");
+	}
+	return options.people;
+}
+
+/**
+ * `GET /v0/persons/{id}/events`, as the `events` question it is: `from`,
+ * `to`, `event` and `column` (either repeated), `order`, `limit`, `cursor`.
+ */
+function theirEvents(url: URL, id: string): EventsQuestion {
+	const params = url.searchParams;
+	const all = (name: string) => params.getAll(name);
+	const one = (name: string) => params.get(name) ?? undefined;
+	const limit = one("limit");
+	const window = { from: one("from"), to: one("to") };
+	const asked = {
+		kind: "events",
+		person_id: id,
+		...(window.from || window.to ? { window: withoutUndefined(window) } : {}),
+		...(all("event").length ? { event: all("event") } : {}),
+		...(all("column").length ? { columns: all("column") } : {}),
+		...(one("order") ? { order: one("order") } : {}),
+		...(limit ? { limit: /^\d+$/.test(limit) ? Number(limit) : limit } : {}),
+		...(one("cursor") ? { cursor: one("cursor") } : {}),
+		...(one("timezone") ? { timezone: one("timezone") } : {}),
+	};
+	const result = v.safeParse(Events, asked);
+	if (!result.success) throw problemOf(result.issues, "a person's events");
+	return result.output;
+}
+
+function withoutUndefined<T extends Record<string, unknown>>(value: T): Partial<T> {
+	return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as Partial<T>;
+}
+
+/** An erasure's answer, as API.md §7.4 shows it: the ids for the script only where nothing queues. */
+function erasureJson(erased: Record<string, unknown>): Record<string, unknown> {
+	return {
+		erased: {
+			person_id: erased.person_id,
+			distinct_ids: erased.distinct_ids,
+			objects: erased.objects_erased,
+			...(typeof erased.objects_left === "number" && erased.objects_left > 0
+				? { objects_left: erased.objects_left }
+				: {}),
+		},
+		...(erased.hidden ? { hidden: erased.hidden } : {}),
+		...(erased.recordings ? { recordings: erased.recordings } : {}),
+		...(erased.issues ? { issues: erased.issues } : {}),
+		...(erased.request_id
+			? { request_id: erased.request_id }
+			: { person_ids: erased.person_ids, next: erased.next }),
+		note: erased.note,
+		// What no erasure reaches, and why the person can no longer be found through it.
+		external: externalCopiesOf(erased.issues),
+	};
+}
+
+/**
+ * What a question reads besides its events, fetched before it is read: the
+ * project's settings, where it reads one; the actions it names and the
+ * cohorts its filters and theirs name; an experiment's flag; and the
+ * project's group types, where any of those names one by its index.
+ */
+async function prepared(a: Asked, question: QuestionInput): Promise<Answering> {
+	return preparing(metered(a), a.options, question);
+}
+
+/** `prepared`'s work, over what is asked with and the deployment's objects: a request's, or none (`askSaved`). */
+async function preparing(
+	asking: Answering,
+	options: ApiOptions,
+	question: QuestionInput,
+): Promise<Answering> {
+	// A parked product's question, refused wherever it is asked from (§3.12).
+	refuseParked(options.products, kindProduct(question.kind));
+	// The project's settings, where it reads one; then its test account filters are its own too.
+	if (readsSettings(question)) await settle(asking, options.flags);
+	// The exchange rates, where it converts amounts to the base currency (§5.35).
+	if (convertsRevenue(question)) {
+		refuseParked(options.products, "revenue_analytics");
+		asking.rates = await ratesFor(options.warehouse);
+	}
+	const tests = asking.settings && filtersTestAccounts(question);
+	const own = [question, ...(tests ? [asking.settings?.test_account_filters] : [])];
+	const actions = actionIdsIn(own);
+	if (actions.length > 0) asking.actions = await loadActions(actions, flagsOf({ options }));
+	const steps = [...(asking.actions?.values() ?? [])];
+	// An action's step can read a session's channel type too.
+	if (!asking.settings && readsSettings(steps)) await settle(asking, options.flags);
+	const named = [...own, ...steps];
+	const cohorts = cohortIdsIn(named);
+	if (cohorts.length > 0) asking.cohorts = await loadCohorts(cohorts, flagsOf({ options }));
+	if (question.kind === "ai_evaluation_runs" || question.kind === "ai_evaluation_summary") {
+		// Their names and current rules: what a result's outcome is judged by now (§5.43).
+		asking.evaluations = options.flags ? await options.flags.evaluationDocs("evaluation") : [];
+	}
+	if (question.kind === "experiment" || question.kind === "experiment_exposures") {
+		// Another service's flag is not this deployment's of the same key.
+		asking.flag =
+			options.flags && !question.external ? await options.flags.get(question.flag) : undefined;
+	}
+	const lists = question.kind === "error_issues" || question.kind === "error_issue_correlation";
+	if (
+		(lists ||
+			question.kind === "error_issue_breakdowns" ||
+			question.kind === "error_issue_releases" ||
+			(question.kind === "events" && question.issue)) &&
+		options.issues
+	) {
+		// One issue's questions read only which fingerprints moved; the list, every issue.
+		const [issues, moved] = await Promise.all([
+			lists ? options.issues.listIssues() : [],
+			options.issues.overrides(),
+		]);
+		asking.issueState = { issues, moved };
+	}
+	const definitions = [...(asking.cohorts?.values() ?? [])].map((c) => c.definition);
+	if (
+		namesGroupTypes(named) ||
+		namesGroupTypes(definitions) ||
+		asking.flag?.filters.aggregation_group_type_index !== undefined
+	) {
+		asking.groupTypes = groupTypesOf(await flagsOf({ options }).listGroupTypes());
+	}
+	// A person's or a group's revenue now, where it, or a cohort or action it names, reads one (§5.35).
+	const reading = [...named, ...definitions];
+	if (readsRevenue(reading)) {
+		refuseParked(options.products, "revenue_analytics");
+		if (!asking.settings) await settle(asking, options.flags);
+		const types = asking.groupTypes;
+		const groups = revenueGroupIndexes(reading).flatMap((index) => types?.get(index) ?? []);
+		const clock: Clock = {
+			now: asking.now(),
+			weekStart: asking.weekStart,
+			zone: Zone.of(asking.zone),
+		};
+		const settings = asking.settings;
+		asking.build = {
+			...asking.build,
+			revenue: await revenueReads(
+				options.warehouse,
+				askedViews(
+					options,
+					asking.now(),
+					asking.zone,
+					clock,
+					settings ? async () => settings : undefined,
+				),
+				async () =>
+					asking.rollup_covers
+						? asking.rollup_covers({ from: new Date(0), to: new Date(asking.now()) }, "revenue")
+						: null,
+				groups,
+			),
+		};
+	}
+	return asking;
+}
+
+async function readBody(request: Request, max = MAX_BODY_BYTES): Promise<unknown> {
+	const text = await request.text();
+	if (text.length > max) throw tooLarge(max);
+	try {
+		return JSON.parse(text) as unknown;
+	} catch {
+		throw invalid("invalid_json", "the body is not JSON");
+	}
+}
+
+function weekStartOf(env: ApiEnv): WeekStart {
+	return env.WEEK_START?.toLowerCase() === "monday" ? "monday" : "sunday";
+}
+
+function zoneOf(env: ApiEnv): string {
+	const zone = env.PROJECT_TIMEZONE?.trim() || "UTC";
+	if (!knownZone(zone)) {
+		throw notConfigured(
+			`PROJECT_TIMEZONE is \`${zone}\`, which is not an IANA time zone; set one such as \`Europe/Berlin\`, or unset it for UTC`,
+		);
+	}
+	return zone;
+}
+
+function maxBytesOf(env: ApiEnv): number {
+	const n = Number(env.QUERY_MAX_BYTES ?? DEFAULT_MAX_BYTES);
+	return Number.isFinite(n) && n > 0 ? Math.floor(n) : DEFAULT_MAX_BYTES;
+}
+
+function hourlyBytesOf(env: ApiEnv): number {
+	const n = Number(env.TOKEN_HOURLY_BYTES ?? DEFAULT_HOURLY_BYTES);
+	return Number.isFinite(n) && n > 0 ? Math.floor(n) : DEFAULT_HOURLY_BYTES;
+}
+
+/** The asking token's hour: what it has read, and what it may. */
+function meterOf(
+	env: ApiEnv,
+	caller: Caller,
+	store: TokenStore,
+	now: number,
+	waitUntil: ((promise: Promise<unknown>) => void) | undefined,
+): Meter {
+	const hour = hourOf(now);
+	return {
+		budget: hourlyBytesOf(env),
+		resets: hour + 3_600_000,
+		used: () => store.used(caller.id, hour),
+		charge: (bytes) => {
+			const charged = store.charge(caller.id, hour, bytes).catch((error: unknown) => {
+				console.error(
+					"could not charge a token's hour",
+					error instanceof Error ? error.message : "error",
+				);
+			});
+			if (waitUntil) waitUntil(charged);
+		},
+	};
+}
+
+function engineOf(env: ApiEnv, options: ApiOptions): QueryEngine | null {
+	if (options.engine) return options.engine;
+	const { R2_SQL_ACCOUNT_ID, R2_SQL_BUCKET, R2_SQL_TOKEN } = env;
+	if (!R2_SQL_ACCOUNT_ID || !R2_SQL_BUCKET || !R2_SQL_TOKEN) return null;
+	return new R2SqlEngine({
+		account_id: R2_SQL_ACCOUNT_ID,
+		bucket: R2_SQL_BUCKET,
+		token: R2_SQL_TOKEN,
+	});
+}
+
+/** How long an isolate keeps the time of the first event: `all` asks it. */
+const FIRST_EVENT_MS = 3_600_000;
+
+/** By engine — a test's, or a deployment's R2 SQL — the project, and the names asked. */
+const firstEvents = new Map<string, { at: number; until: number }>();
+const engineKeys = new WeakMap<QueryEngine, string>();
+
+/**
+ * When the project's first event happened, as `all` asks it: kept an hour,
+ * and only once there is one, so a project with no events yet asks again. It
+ * moves only when an event older than every other arrives, or the oldest are
+ * erased. Kept by project, as projects that share an engine share its tables.
+ */
+async function firstEventOf(
+	engine: QueryEngine,
+	where: string,
+	now: number,
+	events: ReadonlyArray<string | null> | undefined,
+	build: BuildOptions,
+): Promise<number | null> {
+	const key = JSON.stringify([where, build.project, events ?? "any"]);
+	const kept = firstEvents.get(key);
+	if (kept && kept.until > now) return kept.at;
+	// Of the tables the questions read: a test's, or another catalog's.
+	const plan = firstEventPlan(build, events);
+	let first: number | null;
+	try {
+		first = readTime((await engine.run(plan)).rows[0]?.first ?? null);
+	} catch (error) {
+		throw engineError(new AnswerError(plan, error));
+	}
+	if (first !== null) {
+		if (firstEvents.size >= 64) firstEvents.clear();
+		firstEvents.set(key, { at: first, until: now + FIRST_EVENT_MS });
+	}
+	return first;
+}
+
+/** Which engine a first event was asked of: a deployment's bucket, or a test's engine. */
+function engineKey(env: ApiEnv, options: ApiOptions): string {
+	if (!options.engine) return `${env.R2_SQL_ACCOUNT_ID}/${env.R2_SQL_BUCKET}`;
+	let key = engineKeys.get(options.engine);
+	if (!key) {
+		key = `engine-${crypto.randomUUID()}`;
+		engineKeys.set(options.engine, key);
+	}
+	return key;
+}
+
+/**
+ * A saved question asked outside a request, as `POST /v0/query` would answer
+ * it (§5.29): upgraded to the current version, read, and asked with what it
+ * reads besides its events; no token's hour is metered, as no token asks.
+ * An insight alert's check asks its insight's question so, and fails as
+ * `/v0/query` would: an `ApiError` with its status.
+ */
+export async function askSaved(
+	env: ApiEnv,
+	options: ApiOptions,
+	saved: Record<string, unknown>,
+	checking: CheckAsking = {},
+): Promise<unknown> {
+	const { v: _version, ...asked } = currentQuestion(saved);
+	const question = readQuestion(checking.dry_run ? { ...asked, dry_run: true } : asked);
+	if (
+		question.kind === "events" ||
+		question.kind === "persons" ||
+		question.kind === "recordings" ||
+		question.kind === "actors" ||
+		question.kind === "logs" ||
+		question.kind === "traces" ||
+		question.kind === "spans" ||
+		question.kind === "trace" ||
+		question.kind === "spans_count" ||
+		question.kind === "spans_sparkline" ||
+		question.kind === "spans_duration_histogram" ||
+		question.kind === "ai_traces" ||
+		question.kind === "ai_trace" ||
+		question.kind === "ai_sessions" ||
+		question.kind === "ai_users" ||
+		question.kind === "ai_evaluation_runs" ||
+		question.kind === "ai_evaluation_summary"
+	) {
+		throw invalid(
+			"invalid_value",
+			"a saved question counts: lists are asked a page at a time",
+			"kind",
+		);
+	}
+	const now = options.now ?? Date.now;
+	const meter = checkMeter(checking);
+	return heldToBudget(checking, async () =>
+		ask(
+			question,
+			await preparing(
+				{ ...answering(env, options, now), ...(meter ? { meter } : {}) },
+				options,
+				question,
+			),
+		),
+	);
+}
+
+/**
+ * How an alert's check asks (§5.29): held to the project's daily budget for
+ * alert checks (`ALERTS_DAILY_BYTES`), its estimate refused where it does
+ * not fit what is left of the day; each read told as it is made, what the
+ * check records; or priced and not read.
+ */
+export interface CheckAsking {
+	budget?: { daily: number; spent: number; resets: number };
+	read?: (bytes: number) => void;
+	dry_run?: boolean;
+}
+
+/** A check's budget as a token's hour is metered: its day's reads so far, and each of its own told. */
+function checkMeter(checking: CheckAsking): Meter | undefined {
+	const { budget, read } = checking;
+	if (!budget && !read) return undefined;
+	return {
+		budget: budget?.daily ?? Number.MAX_SAFE_INTEGER,
+		resets: budget?.resets ?? 0,
+		used: async () => budget?.spent ?? 0,
+		charge: (bytes) => read?.(bytes),
+	};
+}
+
+/** A check's asking, its meter's refusal said as the daily budget's: the check errs, and is due again as scheduled. */
+async function heldToBudget<T>(checking: CheckAsking, work: () => Promise<T>): Promise<T> {
+	try {
+		return await work();
+	} catch (error) {
+		const { budget } = checking;
+		if (
+			!budget ||
+			!(error instanceof ApiError) ||
+			error.status !== 429 ||
+			error.body.code !== "hourly_budget"
+		)
+			throw error;
+		const extra = error.body.extra as { used?: number; estimate?: { bytes?: number } } | undefined;
+		const used = extra?.used ?? budget.spent;
+		const more = extra?.estimate?.bytes;
+		throw new ApiError(429, {
+			type: "throttled_error",
+			code: "daily_budget",
+			detail: `Over the daily budget: the project's alert checks have read about ${used} bytes today${more === undefined ? "" : `, and this one would read about ${more} more`}: ALERTS_DAILY_BYTES is ${budget.daily}`,
+			extra: { used, budget: budget.daily, ...(more === undefined ? {} : { estimate: more }) },
+		});
+	}
+}
+
+/**
+ * An insight's SQL asked outside a request, as an alert's check asks it
+ * (§5.29): its variables' defaults spliced in, its own `LIMIT` asked one row
+ * more so the answer says whether every row came (`has_more`, null where it
+ * cannot be proven), as the project, no token's hour metered. `probed` is
+ * told what the probe read before anything is priced or read.
+ */
+export async function askSavedSql(
+	env: ApiEnv,
+	options: ApiOptions,
+	saved: Record<string, unknown>,
+	checking: CheckAsking & { probed?: (probe: SqlProbe) => void } = {},
+): Promise<unknown> {
+	if (!hasParser()) {
+		throw notConfigured("SQL needs its parser, which this deployment has not been given");
+	}
+	const { v: _version, ...definition } = saved;
+	const stored = definition as unknown as SqlDefinition;
+	const a = projectAsked(env, options, options.now ?? Date.now);
+	const answering = await sqlAnsweringOf(a, stored.query);
+	const meter = checkMeter(checking);
+	return heldToBudget(checking, () =>
+		runSqlDefinition(
+			stored,
+			{
+				values: sqlDefaults(stored, sqlClock(stored, clockOf(a))),
+				limit: PAGE.default,
+				probe: true,
+				...(checking.probed ? { probed: checking.probed } : {}),
+				dry_run: checking.dry_run,
+			},
+			meter ? { ...answering, meter } : answering,
+		),
+	);
+}
+
+/**
+ * A subscribed insight's question asked outside a request (§5.40), as its
+ * delivery asks it: a dashboard's filters and its tile's laid over it, as
+ * `GET /v0/dashboards/{id}/answers` lays them, then asked as `POST /v0/query`
+ * answers it — an SQL insight's as `/v0/sql` does — as the project, no
+ * token's hour metered, each read told. The question as asked, and its
+ * answer; or the API's error.
+ */
+export async function askSubscribed(
+	env: ApiEnv,
+	options: ApiOptions,
+	asked: {
+		question: Record<string, unknown>;
+		dashboard_filters: Record<string, unknown> | null;
+		tile_filters: Record<string, unknown> | null;
+	},
+	checking: CheckAsking = {},
+): Promise<{ question: Record<string, unknown>; answer: unknown }> {
+	const laid = laidQuestion(asked.question, asked.dashboard_filters, asked.tile_filters);
+	const answer = laid.sql
+		? await askSavedSql(env, options, laid.shown, checking)
+		: await askSaved(env, options, laid.shown, checking);
+	return { question: laid.shown, answer };
+}
+
+/**
+ * What a subscription route is answered with (§5.40): the library object,
+ * the destinations, who asks and when, and how a delivery someone asks for
+ * is priced, dry, as it would be asked, and charged to their token's hour.
+ */
+function subscriptionsOf(
+	a: Asked,
+	holds: (scope: Scope) => boolean = () => true,
+): SubscriptionsContext {
+	return {
+		library: libraryOf(a),
+		flags: a.options.flags,
+		deps: a.options.subscriptions,
+		by: a.caller.id,
+		now: a.now(),
+		project: projectOf(a.env),
+		holds,
+		price: async (asked) => {
+			const dry = await askSubscribed(a.env, a.options, asked, { dry_run: true });
+			const estimate = (dry.answer as { meta?: { estimate?: { bytes?: unknown } } }).meta?.estimate
+				?.bytes;
+			return typeof estimate === "number" ? estimate : null;
+		},
+		meter: a.store ? meterOf(a.env, a.caller, a.store, a.now(), a.options.waitUntil) : undefined,
+	};
+}
+
+/**
+ * A tick's logs alerts counted outside a request (§5.41), as their
+ * Workflow counts them: one query priced and read as a logs question, as
+ * the project, no token's hour metered but the project's daily budget for
+ * alert checks held to, each read told.
+ */
+export async function askLogsAlertCounts(
+	env: ApiEnv,
+	options: ApiOptions,
+	requests: readonly LogsAlertCountRequest[],
+	now: number,
+	checking: CheckAsking = {},
+): Promise<LogsAlertCountResult[]> {
+	const meter = checkMeter(checking);
+	const asking = {
+		...answering(env, options, options.now ?? Date.now),
+		...(meter ? { meter } : {}),
+	};
+	return countLogsAlerts(
+		asking,
+		requests,
+		now,
+		logsAlertMaxBytes(env.LOGS_ALERT_MAX_BYTES),
+		(work) => heldToBudget(checking, work),
+	);
+}
+
+/**
+ * What a logs alert route is answered with (§5.41): the project's library
+ * object, its flags object and what writes its functions where bound, who
+ * asks and when, and its questions, to price a write's check.
+ */
+function logsAlertsOf(a: Asked): LogsAlertsContext {
+	if (!a.options.library || a.options.alerts?.logs !== true) {
+		throw notConfigured(
+			"logs alerts need the LIBRARY Durable Object and the LOGS_ALERT_CHECKS Workflow, which this deployment has not bound",
+		);
+	}
+	let pricing: Answering | undefined;
+	try {
+		pricing = answering(a.env, a.options, a.now);
+	} catch {
+		// Without R2 SQL a write is not priced.
+		pricing = undefined;
+	}
+	return {
+		library: a.options.library,
+		flags: a.options.flags,
+		destinations: a.options.destinations,
+		by: a.caller.id,
+		now: a.now(),
+		maxBytes: logsAlertMaxBytes(a.env.LOGS_ALERT_MAX_BYTES),
+		pricing,
+	};
+}
+
+/** An asking as the project, outside any request, as an alert's check asks: no token, so no hour metered. */
+function projectAsked(env: ApiEnv, options: ApiOptions, now: () => number): Asked {
+	const url = new URL("https://plovent.invalid/v0/alerts");
+	return {
+		request: new Request(url),
+		url,
+		id: "",
+		ids: [],
+		caller: { id: "project", label: "an alert's check", scopes: [] },
+		env,
+		options,
+		store: undefined,
+		now,
+		project: null,
+	};
+}
+
+/**
+ * The hourly survey tasks (API.md §5.19): surveys stopped at their
+ * responses limit or after their last iteration, moved to their next
+ * iteration, and sampled. Null where there is no flags object to keep
+ * surveys in.
+ */
+export async function surveyTasks(
+	env: ApiEnv,
+	options: ApiOptions,
+): Promise<SurveyTickReport | null> {
+	if (!options.flags) return null;
+	const now = options.now ?? Date.now;
+	const report = await surveyTick(options.flags, () => answering(env, options, now), now());
+	const changed =
+		report.stopped.length + report.ended.length + report.iterated.length + report.sampled.length;
+	if (changed > 0) await forgetDefinitions(projectOf(env), options.flagsCache);
+	return report;
+}
+
+function answering(env: ApiEnv, options: ApiOptions, now: () => number): Answering {
+	const engine = engineOf(env, options);
+	if (!engine) {
+		throw notConfigured(
+			"questions need R2 SQL: set R2_SQL_ACCOUNT_ID, R2_SQL_BUCKET and R2_SQL_TOKEN",
+		);
+	}
+	const fraction = Number(env.QUERY_CACHE_VERIFY_FRACTION ?? 0);
+	return {
+		engine,
+		project: env.PROJECT_ID ?? "default",
+		now,
+		weekStart: weekStartOf(env),
+		zone: zoneOf(env),
+		maxBytes: maxBytesOf(env),
+		verify_fraction: Number.isFinite(fraction) ? Math.min(1, Math.max(0, fraction)) : 0,
+		...(options.cache ? { cache: options.cache } : {}),
+		...(options.random ? { random: options.random } : {}),
+		...(options.waitUntil ? { waitUntil: options.waitUntil } : {}),
+		...(options.rollup_covers ? { rollup_covers: options.rollup_covers } : {}),
+		...(options.late_index ? { late_index: options.late_index } : {}),
+		...(options.tableFiles ? { tableFiles: options.tableFiles } : {}),
+		...(options.people ? { people: options.people } : {}),
+		...(options.build ? { build: options.build } : {}),
+		firstEvent: (events) =>
+			firstEventOf(engine, engineKey(env, options), now(), events, {
+				...options.build,
+				project: projectOf(env),
+			}),
+	};
+}
+
+function project({ env, options, caller, store, project: chosen }: Asked) {
+	const { projects, products } = options;
+	// Whether the deployment offers a parked product (§3.12).
+	const on = (product: Product) => offers(products, product);
+	const query = engineOf(env, options) !== null;
+	return {
+		api: "v1",
+		project: {
+			id: env.PROJECT_ID ?? "default",
+			...(chosen ? { name: chosen.name } : {}),
+			timezone: zoneOf(env),
+			week_start: weekStartOf(env),
+		},
+		...(projects
+			? {
+					projects: projects
+						.list()
+						.filter((candidate) => reaches(caller, candidate.id, projects))
+						.map(projectJson),
+				}
+			: {}),
+		features: {
+			query,
+			discovery: query,
+			rollup: options.rollup_covers !== undefined,
+			estimates: options.tableFiles !== undefined,
+			tokens: store !== undefined,
+			people: options.people !== undefined,
+			sql: query && hasParser(),
+			exports: query && hasParser() && options.exports !== undefined,
+			flags: options.flags !== undefined,
+			// Saved experiments' daily points and backfills (§5.39): the `EXPERIMENT_POINTS` Workflow.
+			experiment_points: options.flags !== undefined && options.experimentPoints !== undefined,
+			recordings: options.recordings !== undefined,
+			destinations: options.flags !== undefined && options.destinations !== undefined,
+			insights: options.library !== undefined,
+			// Insight alerts (§5.29): kept in the library object, and checked.
+			alerts: options.library !== undefined && options.alerts !== undefined,
+			// The library object: annotations and recording playlists, and notebooks where offered (§5.30 to §5.32).
+			library: options.library !== undefined,
+			// The project's own skills (§5.44): kept in the library object. plovent's own answer without it.
+			skills: options.library !== undefined,
+			// Each parked product (§3.12): offered, and its machinery bound.
+			batch_exports: options.batchExports !== undefined && on("batch_exports"),
+			warehouse: options.warehouse !== undefined && on("warehouse"),
+			// Views (§5.37): kept in the imports object.
+			data_modeling: options.warehouse !== undefined && on("data_modeling"),
+			// The base currency, the rates and the revenue views (§5.35).
+			revenue_analytics: query && on("revenue_analytics"),
+			// Subscriptions (§5.40): kept in the library object, delivered by the SUBSCRIPTION_DELIVERIES Workflow.
+			subscriptions:
+				options.library !== undefined &&
+				options.subscriptions?.deliveries !== undefined &&
+				on("subscriptions"),
+			notebooks: options.library !== undefined && on("notebooks"),
+			// Endpoints (§5.36): kept in the library object.
+			endpoints: options.library !== undefined && on("endpoints"),
+			// Surveys and early access features (§5.19, §5.20): kept in the flags object.
+			surveys: options.flags !== undefined && on("surveys"),
+			early_access_features: options.flags !== undefined && on("early_access_features"),
+			// OpenTelemetry's logs, metrics and traces (§5.23, §5.24, §5.38), asked as questions.
+			logs: query && on("logs"),
+			metrics: query && on("metrics"),
+			tracing: query && on("tracing"),
+			// Logs' drop, sampling and retention rules (§5.23): kept in the flags object.
+			logs_rules: options.flags !== undefined && on("logs"),
+			// Logs alerts (§5.41): kept in the library object, checked by the LOGS_ALERT_CHECKS Workflow.
+			logs_alerts: options.library !== undefined && options.alerts?.logs === true && on("logs"),
+			// AI observability's trace views (§5.34), over the `$ai_*` events.
+			ai_observability: query && on("ai_observability"),
+			// Prompts (§5.42): kept in the library object, and fetched by PostHog's SDKs.
+			prompts: options.library !== undefined && on("prompts"),
+			// AI evaluations (§5.43): kept in the flags object, sampled at ingest, run from the queue
+			// on the deployment's Workers AI or a provider key sealed with ENCRYPTION_KEY.
+			evaluations:
+				options.flags !== undefined &&
+				options.evaluations !== undefined &&
+				options.evaluations.queued &&
+				(options.evaluations.transport.ai !== undefined || options.evaluations.box !== null) &&
+				on("evaluations"),
+			// Agent writes and the activity record (§5.45): kept in the flags object. `AGENT_WRITES=off`
+			// stops agents' writes, and hides MCP's write tools; each project has its own switch too.
+			agent_writes: options.flags !== undefined && env.AGENT_WRITES?.trim().toLowerCase() !== "off",
+			// Guardrails on widenings (§5.45): checked by the points' Workflow.
+			guardrails: options.flags !== undefined && options.experimentPoints !== undefined,
+		},
+		// The parked products this deployment does not offer, which its PRODUCTS can name (§3.12).
+		parked: parkedOf(products),
+		limits: {
+			max_body_bytes: MAX_BODY_BYTES,
+			// A notebook's write: 1 MiB of markdown, as JSON, and the rest.
+			max_notebook_body_bytes: MAX_NOTEBOOK_BODY_BYTES,
+			max_cells: MAX_CELLS,
+			max_page_rows: PAGE.most,
+			max_bytes: maxBytesOf(env),
+			...(store ? { token_hourly_bytes: hourlyBytesOf(env) } : {}),
+		},
+		token: {
+			id: caller.id,
+			label: caller.label,
+			scopes: caller.scopes,
+			projects: projects ? ownProjects(caller, projects) : (caller.projects ?? [projectOf(env)]),
+			// Its template, and whether the project's limits hold what it changes (§3.2, §5.45).
+			template: caller.template ?? "custom",
+			limited: isLimited(caller),
+		},
+	};
+}
+
+const projectOf = (env: ApiEnv) => env.PROJECT_ID ?? "default";
+
+/** The projects a token issued before tokens had any acts on: the default. */
+const defaultProjectsOf = (a: Asked) => [a.options.projects?.defaultProject.id ?? projectOf(a.env)];
+
+/**
+ * Whether a token is the caller's to see and revoke: any, for a caller on
+ * every project; else one whose projects are all the caller's own.
+ */
+function withinReach(a: Asked, record: TokenRecord): boolean {
+	const { projects } = a.options;
+	if (!projects) return true;
+	const own = ownProjects(a.caller, projects);
+	if (own.includes(EVERY_PROJECT)) return true;
+	const theirs = record.projects ?? defaultProjectsOf(a);
+	return theirs.every((id) => id !== EVERY_PROJECT && own.includes(id));
+}
+
+/**
+ * The projects a new token acts on: those asked for, else the request's
+ * project; never one beyond the issuer's, and `*` only from a token on every
+ * project, and alone.
+ */
+function tokenProjects(a: Asked, asked: readonly string[] | undefined): string[] {
+	const { projects } = a.options;
+	const wanted = [...new Set(asked ?? [a.project?.id ?? projectOf(a.env)])];
+	const own = projects
+		? ownProjects(a.caller, projects)
+		: (a.caller.projects ?? [projectOf(a.env)]);
+	if (wanted.includes(EVERY_PROJECT)) {
+		if (wanted.length > 1)
+			throw invalid("invalid_value", "`*` is every project: name it alone", "projects");
+		if (!own.includes(EVERY_PROJECT))
+			throw wrongProject(
+				`this token acts on ${namesOf(own)}, so cannot grant every project`,
+				"projects",
+			);
+		return wanted;
+	}
+	for (const id of wanted) {
+		if (!projects) {
+			if (id !== projectOf(a.env))
+				throw invalid(
+					"invalid_value",
+					`this deployment has one project, \`${projectOf(a.env)}\``,
+					"projects",
+				);
+			continue;
+		}
+		if (!projects.list().some((candidate) => candidate.id === id))
+			throw invalid("invalid_value", `there is no project \`${id}\` here`, "projects");
+		if (!reaches(a.caller, id, projects))
+			throw wrongProject(
+				`this token cannot grant \`${id}\`, a project it does not act on`,
+				"projects",
+			);
+	}
+	return wanted;
+}
+
+function destinationsOf(a: Asked): DestinationsDeps {
+	if (!a.options.destinations) {
+		throw notConfigured(
+			"hog functions need the DESTINATIONS Durable Object, which this deployment has not bound",
+		);
+	}
+	return a.options.destinations;
+}
+
+/** An evaluation's body may hold a long judge prompt or Hog source, as a hog function's does. */
+const MAX_EVALUATION_BODY_BYTES = 256 * 1024;
+
+/**
+ * An AI evaluations route's request (§5.43): the project's flags object,
+ * what runs and seals for it, and a metered read of its events.
+ */
+function evaluationRoute(a: Asked): EvaluationRoute {
+	const store = flagsOf(a);
+	const project = projectOf(a.env);
+	let body: Promise<unknown> | undefined;
+	return {
+		url: a.url,
+		method: a.request.method,
+		id: a.id,
+		ids: a.ids,
+		body: () => {
+			body ??= readBody(a.request, MAX_EVALUATION_BODY_BYTES);
+			return body;
+		},
+		store,
+		deps: a.options.evaluations ?? null,
+		project: { id: project, name: a.project?.name ?? project, siteUrl: siteUrlOf(a) },
+		by: a.caller.id,
+		holds: (scope) => grants(a.caller.scopes, scope),
+		now: a.now(),
+		newId: () => uuidT(a.now()),
+		answering: () => metered(a),
+		forget: () => forgetDefinitions(project, a.options.flagsCache),
+	};
+}
+
+/**
+ * An evaluations route that reads the project's generations — a Hog dry
+ * run, a one-off run, a backfill's estimate and start — and so needs
+ * `llm_analytics:read` beside its own scope, as reading a trace does.
+ */
+function readingGenerations(
+	handler: (route: EvaluationRoute) => Promise<Response>,
+): Choosing<unknown> {
+	return choosing({
+		read: () => undefined,
+		scope: () => "llm_analytics:read",
+		handle: (a) => handler(evaluationRoute(a)),
+	});
+}
+
+function batchExportsOf(a: Asked): BatchExportsDeps {
+	if (!a.options.batchExports) {
+		throw notConfigured(
+			"batch exports and integrations need the BATCH_EXPORTS Durable Object, which this deployment has not bound",
+		);
+	}
+	return a.options.batchExports;
+}
+
+function warehouseOf(a: Asked): warehouse.WarehouseDeps {
+	if (!a.options.warehouse) {
+		throw notConfigured(
+			"imports need the WAREHOUSE Durable Object, which this deployment has not bound",
+		);
+	}
+	return a.options.warehouse;
+}
+
+/**
+ * What a trace or session unit's Workflow reads outside a request (§5.43):
+ * its settle probes, its quiet point, and the unit itself, each priced as a
+ * question is and held to the project's budget, no token's hour metered.
+ * R2 SQL is asked for at each read, so a deployment without it fails a step
+ * rather than the Workflow.
+ */
+export function evaluationUnitReadsOf(env: ApiEnv, options: ApiOptions): EvaluationUnitReads {
+	let reads: EvaluationUnitReads | undefined;
+	const of = () =>
+		(reads ??= evaluationUnitReads(answering(env, options, options.now ?? Date.now)));
+	return {
+		latestArrival: (probe) => of().latestArrival(probe),
+		unitTimestamps: (unit, from, to) => of().unitTimestamps(unit, from, to),
+		traceEventCount: (traceId, window, events) => of().traceEventCount(traceId, window, events),
+		trace: (traceId, window) => of().trace(traceId, window),
+		sessionEventCount: (sessionId, window) => of().sessionEventCount(sessionId, window),
+		sessionPayloadBytes: (sessionId, window) => of().sessionPayloadBytes(sessionId, window),
+		sessionTraces: (sessionId, window, limit) => of().sessionTraces(sessionId, window, limit),
+		recentTraces: (sample) => of().recentTraces(sample),
+		quietSessions: (sample) => of().quietSessions(sample),
+	};
+}
+
+/**
+ * What an evaluation backfill reads outside a request (§5.43): its
+ * candidates, their count and their generations, priced as questions are
+ * and held to the project's budget, no token's hour metered. The Worker
+ * hands it to its `EvaluationBackfillsWorkflow`. R2 SQL is asked for at each
+ * read, so a deployment without it fails a tick rather than the Workflow.
+ */
+export function evaluationBackfillReads(env: ApiEnv, options: ApiOptions): BackfillReads {
+	const store = options.flags;
+	if (!store) throw new Error("a backfill needs the project's flags object");
+	let reads: BackfillReads | undefined;
+	const of = () =>
+		(reads ??= evaluationBackfillsApi.backfillReads(
+			store,
+			answering(env, options, options.now ?? Date.now),
+		));
+	return {
+		candidates: (read) => of().candidates(read),
+		count: (read) => of().count(read),
+		generations: (units) => of().generations(units),
+	};
+}
+
+/**
+ * What plans a view's run outside a request (§5.37): the deployment's
+ * objects and R2 SQL, the project's clock, and for a person's run their
+ * token's hour. The Worker hands it to its `ModelRunWorkflow`.
+ */
+export function modelPlanner(env: ApiEnv, options: ApiOptions): ModelPlanner {
+	const now = options.now ?? Date.now;
+	return views.viewPlanner({
+		context: async () => {
+			const deps = options.warehouse;
+			if (!deps) throw new Error("a view's run needs the WAREHOUSE object");
+			const zone = zoneOf(env);
+			const clock: Clock = { now: now(), weekStart: weekStartOf(env), zone: Zone.of(zone) };
+			const asked = askedViews(options, clock.now, zone, clock);
+			return {
+				store: deps.store,
+				project: projectOf(env),
+				clock,
+				maxBytes: maxBytesOf(env),
+				warehouse: () =>
+					offers(options.products, "warehouse") ? warehouse.sqlTables(deps) : Promise.resolve([]),
+				revenue: () =>
+					offers(options.products, "revenue_analytics")
+						? sqlViews(deps, asked)
+						: Promise.resolve([]),
+				revenueReads: async (text) => {
+					if (!/\b(revenue|mrr)\b/i.test(text) || !/\b(persons|groups)\b/i.test(text))
+						return undefined;
+					if (!offers(options.products, "revenue_analytics")) {
+						return { refused: parked("revenue_analytics").body.detail };
+					}
+					try {
+						return await revenueReads(deps, asked, async () => null);
+					} catch (error) {
+						if (error instanceof ApiError) return { refused: error.body.detail };
+						throw error;
+					}
+				},
+				materializes: true,
+			};
+		},
+		answering: (params) => {
+			const base = answering(env, options, now);
+			const store = options.tokens ?? (env.TOKENS ? objectTokenStore(env.TOKENS) : undefined);
+			if (params.trigger !== "manual" || !params.by || !store) return base;
+			const caller = { id: params.by } as Caller;
+			return { ...base, meter: meterOf(env, caller, store, now(), options.waitUntil) };
+		},
+	});
+}
+
+/** What views are read, written and run with (§5.37): the project's imports object, its tables, its clock. */
+function viewsOf(a: Asked): views.ViewsContext {
+	if (!a.options.warehouse) {
+		throw notConfigured(
+			"views need the WAREHOUSE Durable Object, which this deployment has not bound",
+		);
+	}
+	return viewsContextOf(a, a.options.warehouse);
+}
+
+function viewsContextOf(a: Asked, deps: warehouse.WarehouseDeps): views.ViewsContext {
+	return {
+		store: deps.store,
+		project: projectOf(a.env),
+		clock: clockOf(a),
+		maxBytes: maxBytesOf(a.env),
+		warehouse: () =>
+			offers(a.options.products, "warehouse") ? warehouse.sqlTables(deps) : Promise.resolve([]),
+		revenue: () => revenueViewsOf(a),
+		revenueReads: (text) => sqlRevenue(a, text),
+		answering: () => metered(a),
+		materializes: a.options.models?.materializes === true,
+	};
+}
+
+/**
+ * The views a query reads (§6.2): `exchange_rate` and the revenue views, and
+ * the project's own, each its table where materialized, unless asked for
+ * their definitions with `"materialized": false` (§5.37).
+ */
+async function readViews(a: Asked, materialized?: boolean) {
+	// The project's own, only where data modeling is offered (§3.12).
+	if (!a.options.warehouse || !offers(a.options.products, "data_modeling")) {
+		return revenueViewsOf(a);
+	}
+	const read = await views.sqlViewsOf(
+		viewsContextOf(a, a.options.warehouse),
+		materialized === undefined ? {} : { materialized },
+	);
+	return read.views;
+}
+
+/** A body that may be empty: PostHog's actions take none. */
+async function readBodyOrNothing(request: Request): Promise<unknown> {
+	const text = await request.text();
+	if (text.trim() === "") return undefined;
+	if (text.length > MAX_BODY_BYTES) throw tooLarge(MAX_BODY_BYTES);
+	try {
+		return JSON.parse(text) as unknown;
+	} catch {
+		throw invalid("invalid_json", "the body is not JSON");
+	}
+}
+
+function libraryOf(a: Asked): LibraryClient {
+	if (!a.options.library) {
+		throw notConfigured(
+			"insights, dashboards, annotations, notebooks and recording playlists need the LIBRARY Durable Object, which this deployment has not bound",
+		);
+	}
+	return a.options.library;
+}
+
+/** Who writes an insight or a dashboard, and when. */
+const libraryWriterOf = (a: Asked): Writer => ({ by: a.caller.id, now: a.now() });
+
+/** An insight saved with a parked product's question, such as `metrics`, refused as asking it is (§3.12). */
+function refuseParkedInsight(a: Asked, body: unknown): void {
+	const kind = (body as { question?: { kind?: unknown } } | null)?.question?.kind;
+	if (typeof kind === "string") refuseParked(a.options.products, kindProduct(kind));
+}
+
+/** What alerts are served with: metrics alerts only where metrics are offered (§3.12). */
+function alertsServing(a: Asked): AlertsDeps | undefined {
+	const { alerts, products } = a.options;
+	return alerts && !offers(products, "metrics") ? { ...alerts, metrics: false } : alerts;
+}
+
+/**
+ * What a skill route is answered with (§5.44): the project's library object,
+ * who writes, its cap, and whether the caller reads the project's skills — as
+ * the router answers it for a read; a write, needing `llm_skill:write`, does.
+ */
+const skillsOf = (a: Asked, holds: (scope: Scope) => boolean = () => true): SkillsContext => ({
+	library: a.options.library,
+	by: a.caller.id,
+	now: a.now(),
+	storeMaxBytes: skillsMaxBytes(a.env.SKILLS_MAX_BYTES),
+	holds,
+});
+
+/** What a prompt route is answered with (§5.42): the project's library object, who writes, and the location's cache a change drops. */
+const promptsOf = (a: Asked): promptsApi.PromptsContext => ({
+	library: a.options.library,
+	by: a.caller.id,
+	now: a.now(),
+	cache: a.options.promptCache,
+	project: projectOf(a.env),
+});
+
+/**
+ * An SQL or metrics alert's write priced as its check would be now (§5.29,
+ * §3.9): its question dry-run as the project; refused over what one question
+ * may read; null where pricing cannot be made here (no manifests).
+ */
+async function alertWriteEstimate(
+	a: Asked,
+	view: AlertView,
+): Promise<ReturnType<typeof checkEstimateJson> | null> {
+	const { alert, insight } = view;
+	const asked = checkQuestionAt(currentQuestion(insight.question), alert, a.now(), zoneOf(a.env));
+	if (!asked) return null;
+	let answer: unknown;
+	try {
+		answer =
+			asked.kind === "sql"
+				? await askSavedSql(a.env, a.options, asked, { dry_run: true })
+				: await askSaved(a.env, a.options, asked, { dry_run: true });
+	} catch (error) {
+		// Pricing needs the tables' manifests: a deployment without them prices nothing.
+		if (error instanceof ApiError && error.body.code === "not_configured") return null;
+		throw error;
+	}
+	const estimate = (answer as { meta?: { estimate?: Priced } } | null)?.meta?.estimate;
+	if (!estimate) return null;
+	const most = maxBytesOf(a.env);
+	if (estimate.bytes > most) {
+		throw new ApiError(422, {
+			type: "invalid_request",
+			code: "over_budget",
+			detail: `each check of this alert would read about ${estimate.bytes} bytes, over the ${most} one question may read: give its insight a shorter window, or less to read`,
+			extra: { estimate, max_bytes: most },
+		});
+	}
+	return checkEstimateJson(estimate, alert.calculation_interval);
+}
+
+/** An insight's SQL, read as an endpoint's query is when it is saved, said of `question` (§5.28). */
+const insightSqlReader =
+	(a: Asked): SqlReader =>
+	async (raw) =>
+		(await readSqlDefinition(raw, endpointWriting(a), {
+			attr: "question",
+			noun: "insight",
+		})) as unknown as Record<string, unknown>;
+
+/**
+ * An insight's SQL answered for a request, as `POST /v0/sql` answers, whole:
+ * its variables' defaults spliced in, 100 rows unless its own `LIMIT` says,
+ * the token's hour metered (§5.28).
+ */
+async function answerInsightSql(a: Asked, sql: SqlAsked): Promise<unknown> {
+	if (!hasParser()) {
+		throw notConfigured("SQL needs its parser, which this deployment has not been given");
+	}
+	const answering = await sqlAnsweringOf(a, sql.definition.query);
+	return runSqlDefinition(
+		sql.definition,
+		{
+			values: sqlDefaults(sql.definition, sqlClock(sql.definition, clockOf(a))),
+			limit: PAGE.default,
+			probe: true,
+			dry_run: sql.dry_run,
+			max_bytes: sql.max_bytes,
+		},
+		answering,
+	);
+}
+
+/** What an endpoint's query is checked with when it is written (§5.36). */
+const endpointWriting = (a: Asked): WriteContext => ({
+	clock: clockOf(a),
+	project: projectOf(a.env),
+	maxBytes: maxBytesOf(a.env),
+	warehouse: () => syncedTablesOf(a),
+	views: () => readViews(a),
+});
+
+/** What an endpoint's run is answered with: the caller's token metered, as `/v0/query` meters it (§5.36). */
+function endpointRunning(a: Asked): RunDeps {
+	const clock = () => clockOf(a);
+	return {
+		store: libraryOf(a),
+		cache: a.options.endpointCache,
+		project: projectOf(a.env),
+		zone: clock().zone?.name ?? "UTC",
+		clock,
+		now: a.now,
+		token: a.caller.id,
+		maxBytes: maxBytesOf(a.env),
+		...(a.options.waitUntil ? { waitUntil: a.options.waitUntil } : {}),
+		askQuestion: async (question) => ask(question, await prepared(a, question)),
+		sqlAnswering: (query) => sqlAnsweringOf(a, query),
+	};
+}
+
+/** What saved SQL is answered with: the asker's answering, and the synced tables, views and revenue it may read. */
+async function sqlAnsweringOf(a: Asked, query: string | undefined): Promise<Answering> {
+	const synced = await syncedTablesOf(a);
+	const views = await readViews(a);
+	const revenue = query === undefined ? undefined : await sqlRevenue(a, query);
+	return {
+		...metered(a),
+		...(synced.length ? { warehouse: synced } : {}),
+		...(views.length ? { views } : {}),
+		...(revenue ? { revenue } : {}),
+	};
+}
+
+/**
+ * What the views over the synced tables are made with (§5.35): the
+ * project's base currency, read only where a source has views or it names
+ * revenue events; its zone; now; and its revenue events, with its test
+ * account filters and its group types where they read them.
+ */
+/**
+ * What SQL reads a person's and a group's revenue now with, where a query
+ * may name one: `persons.revenue`, `groups.mrr` (§5.35); or why it cannot,
+ * which a query naming one is refused with.
+ */
+async function sqlRevenue(
+	a: Asked,
+	query: string,
+): Promise<RevenueReads | { refused: string } | undefined> {
+	if (!/\b(revenue|mrr)\b/i.test(query) || !/\b(persons|groups)\b/i.test(query)) return undefined;
+	if (!offers(a.options.products, "revenue_analytics")) {
+		return { refused: parked("revenue_analytics").body.detail };
+	}
+	try {
+		return await revenueReads(a.options.warehouse, viewsAsked(a), async () =>
+			a.options.rollup_covers
+				? a.options.rollup_covers({ from: new Date(0), to: new Date(a.now()) }, "revenue")
+				: null,
+		);
+	} catch (error) {
+		if (error instanceof ApiError) return { refused: error.body.detail };
+		throw error;
+	}
+}
+
+function viewsAsked(a: Asked): ViewsAsked {
+	return askedViews(a.options, a.now(), zoneOf(a.env), clockOf(a));
+}
+
+/** The synced tables SQL may read: none where imports are parked (§3.12). */
+function syncedTablesOf(a: Asked): Promise<WarehouseTableRef[]> {
+	return offers(a.options.products, "warehouse")
+		? warehouse.sqlTables(a.options.warehouse)
+		: Promise.resolve([]);
+}
+
+/** `exchange_rate` and the revenue views SQL may read: none where revenue analytics is parked (§3.12). */
+function revenueViewsOf(a: Asked): Promise<SqlView[]> {
+	return offers(a.options.products, "revenue_analytics")
+		? sqlViews(a.options.warehouse, viewsAsked(a))
+		: Promise.resolve([]);
+}
+
+/**
+ * `viewsAsked`, from what any request asks with: the deployment's objects,
+ * now, the project's zone and its clock, and its settings where they are
+ * read already.
+ */
+function askedViews(
+	options: ApiOptions,
+	now: number,
+	zone: string,
+	clock: Clock,
+	read?: () => Promise<ProjectSettings>,
+): ViewsAsked {
+	let kept: Promise<ProjectSettings> | undefined;
+	const settings = () =>
+		(kept ??=
+			read?.() ??
+			(async () => settingsOf(options.flags ? await options.flags.projectSettings() : {}))());
+	return {
+		base: async () => (await settings()).base_currency,
+		zone,
+		now,
+		events: async () => {
+			const project = await settings();
+			const events = project.revenue_analytics.events;
+			if (events.length === 0) return null;
+			const types = options.flags ? await options.flags.listGroupTypes() : {};
+			const groupTypes = [0, 1, 2, 3, 4].map((index) => types[String(index)] ?? null);
+			return { events, groupTypes, ...(await revenueTests(options, project, clock)) };
+		},
+	};
+}
+
+/**
+ * The project's test account filters, as its revenue events' views read
+ * them: where its revenue analytics leaves test accounts out. A filter that
+ * cannot be read over events alone, a session's, is said rather than left out.
+ */
+async function revenueTests(
+	options: ApiOptions,
+	project: ProjectSettings,
+	clock: Clock,
+): Promise<Pick<EventsAsked, "test" | "refused">> {
+	const given = project.test_account_filters;
+	if (!project.revenue_analytics.filter_test_accounts || given.length === 0) return { test: null };
+	try {
+		const cohorts = cohortIdsIn([given]);
+		const test = readFilters(given as never, "test_account_filters", clock, {
+			...(cohorts.length > 0 ? { cohorts: await loadCohorts(cohorts, flagsOf({ options })) } : {}),
+			...(namesGroupTypes(given)
+				? { groupTypes: groupTypesOf(await flagsOf({ options }).listGroupTypes()) }
+				: {}),
+		});
+		return { test: test ?? null };
+	} catch (error) {
+		if (!(error instanceof ApiError)) throw error;
+		return {
+			test: null,
+			refused: `the project's test account filters cannot be read over its revenue events: ${error.body.detail}`,
+		};
+	}
+}
+
+/** Who asks of imports, and when: a token that may change them reads them as PostHog's `manager`. */
+const importerOf = (a: Asked): warehouse.WarehouseCaller => ({
+	by: a.caller.id,
+	now: a.now(),
+	newId: () => uuidT(a.now()),
+	level: grants(a.caller.scopes, "external_data_source:write") ? "manager" : "viewer",
+	publicUrl: a.env.PUBLIC_URL ?? null,
+	project: a.project?.id ?? null,
+});
+
+/** Who writes a hog function or a batch export, and when; a new one's id time-ordered, as PostHog's `UUIDTModel`'s are. */
+const writerOf = (a: Asked) => ({ by: a.caller.id, now: a.now(), newId: () => uuidT(a.now()) });
+
+/** The deployment's public origin, which destinations' links are made from. */
+const siteUrlOf = (a: Asked) =>
+	(a.env.PUBLIC_URL ?? new URL(a.request.url).origin).replace(/\/+$/, "");
+
+/**
+ * The project's hog functions `affected` names, their filters compiled again,
+ * and the definitions' copies dropped where one changed. A deployment without
+ * the flags object has none.
+ */
+async function refreshed(
+	a: Asked,
+	affected: Parameters<typeof refreshHogFunctions>[1],
+): Promise<number> {
+	if (!a.options.flags) return 0;
+	const changed = await refreshHogFunctions(a.options.flags, affected, a.now());
+	if (changed > 0) await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+	return changed;
+}
+
+/** Whether the project's test-account filters name the cohort. */
+async function testAccountsName(a: Asked, cohortId: number): Promise<boolean> {
+	const filters = settingsOf(await flagsOf(a).projectSettings()).test_account_filters;
+	return filters.some(
+		(filter) =>
+			(filter as { type?: unknown; value?: unknown } | null)?.type === "cohort" &&
+			Number((filter as { value?: unknown }).value) === cohortId,
+	);
+}
+
+function flagsOf(a: Pick<Asked, "options">): FlagStore {
+	if (!a.options.flags) {
+		throw notConfigured("flags need the FLAGS Durable Object, which this deployment has not bound");
+	}
+	return a.options.flags;
+}
+
+/**
+ * Rules v1's `filters`, refused by name: without a version they would be
+ * refused field by field, which says less.
+ */
+function refuseRulesV1(body: unknown): void {
+	const filters = (body as { filters?: unknown } | null)?.filters;
+	if (filters === null || typeof filters !== "object" || Array.isArray(filters)) return;
+	if ("version" in filters && filters.version === 2) return;
+	throw invalid(
+		"unsupported",
+		"`filters` must be Rules v2, config version 2: `version`, `return_type`, `default_value` and `rules` (FLAGS.md §5). Rules v1's `groups`, `multivariate` and `payloads` are not accepted",
+		"filters.version",
+	);
+}
+
+/** The API's code for a problem with a written flag's or cohort's fields. */
+const CODES: Record<string, string> = { required: "missing_field", invalid: "invalid_value" };
+
+function refused(refusal: Refusal): Error {
+	if (refusal.status === 409) return conflict(refusal.detail);
+	const [first, ...more] = refusal.problems;
+	if (!first) return invalid("invalid_value", "the write was refused");
+	const error = invalid(CODES[first.code] ?? first.code, first.detail, first.attr);
+	// Every problem, where there is more than one: a form can mark each field.
+	if (more.length > 0) {
+		error.body.extra = {
+			problems: refusal.problems.map((p) => ({
+				code: CODES[p.code] ?? p.code,
+				detail: p.detail,
+				attr: p.attr,
+			})),
+		};
+	}
+	return error;
+}
+
+function writtenOf(written: Written): StoredFlag {
+	if ("refused" in written) throw refused(written.refused);
+	return written.flag;
+}
+
+function cohortWrittenOf(written: CohortWritten): StoredCohort {
+	if ("refused" in written) throw refused(written.refused);
+	return written.cohort;
+}
+
+const noCohort = (id: string) => notFound(`there is no cohort with the id ${id}`);
+
+const noFeature = (id: string) => notFound(`there is no early access feature with the id ${id}`);
+
+/**
+ * A feature as PostHog's `EarlyAccessFeatureSerializer` gives it, but for
+ * its owner and access level, which PostHog's users and roles set: its flag
+ * as the flags API gives one.
+ */
+function featureJson(feature: StoredFeature, flags: ReadonlyMap<number, StoredFlag>) {
+	const flag = feature.feature_flag_id === null ? undefined : flags.get(feature.feature_flag_id);
+	return {
+		id: feature.id,
+		feature_flag: flag ? flagJson(flag) : null,
+		name: feature.name,
+		description: feature.description,
+		stage: feature.stage,
+		documentation_url: feature.documentation_url,
+		payload: truthy(feature.payload) ? feature.payload : {},
+		created_at: iso(feature.created_at),
+		created_by: feature.created_by,
+	};
+}
+
+async function featureAnswer(feature: StoredFeature, store: FlagStore) {
+	const listed = await store.list();
+	return featureJson(feature, new Map(listed.flags.map((flag) => [flag.id, flag])));
+}
+
+/** At most this many severity rules a project: PostHog's limit. */
+const MAX_SEVERITY_RULES = 100;
+
+const RULE_REQUESTS = {
+	suppression: SuppressionRuleRequest,
+	grouping: GroupingRuleRequest,
+	severity: SeverityRuleRequest,
+} as const;
+
+const RULE_CHANGES = {
+	suppression: SuppressionRuleChange,
+	grouping: GroupingRuleChange,
+	severity: SeverityRuleChange,
+} as const;
+
+/** A grouping rule's issue: the one its fingerprint, `custom-rule:<id>`, is in. */
+async function groupedIssue(store: IssueStore, ruleId: string) {
+	const owner = await store.issueOfFingerprint(`custom-rule:${ruleId}`);
+	const issue = owner === null ? null : await store.getIssue(owner);
+	return issue ? { id: issue.id, name: issue.name } : null;
+}
+
+async function listRules(a: Asked, kind: RuleKind): Promise<Response> {
+	const store = issuesOf(a.options.issues);
+	const rules = (await store.rules()).filter((rule) => rule.kind === kind);
+	const answered = await Promise.all(
+		rules.map(async (rule) =>
+			ruleJson(rule, kind === "grouping" ? await groupedIssue(store, rule.id) : undefined),
+		),
+	);
+	return json({ rules: answered });
+}
+
+async function oneRule(a: Asked, kind: RuleKind): Promise<Response> {
+	const store = issuesOf(a.options.issues);
+	const id = ruleIdOf(kind, a.id);
+	const rule = (await store.rules()).find((one) => one.id === id && one.kind === kind);
+	if (!rule) throw noRule(kind, a.id);
+	return json(ruleJson(rule, kind === "grouping" ? await groupedIssue(store, rule.id) : undefined));
+}
+
+async function createRule(a: Asked, kind: RuleKind): Promise<Response> {
+	const parsed = v.safeParse(RULE_REQUESTS[kind], await readBody(a.request));
+	if (!parsed.success) throw problemOf(parsed.issues, `a ${kind} rule`);
+	const body = parsed.output as {
+		filters?: v.InferOutput<typeof SuppressionRuleRequest>["filters"];
+		sampling_rate?: number;
+		severity?: "low" | "medium" | "high" | "critical";
+		description?: string | null;
+		order_key?: number;
+	};
+	const filters = body.filters ?? [];
+	const tree = ruleTree(filters, "filters", clockOf(a));
+	// PostHog's: a grouping rule matching everything would make one issue of every exception.
+	if (kind === "grouping" && tree.length === 0) {
+		throw invalid("invalid_value", "Filters must contain at least one filter value.", "filters");
+	}
+	const store = issuesOf(a.options.issues);
+	if (kind === "severity") {
+		const kept = (await store.rules()).filter((rule) => rule.kind === "severity").length;
+		if (kept >= MAX_SEVERITY_RULES) {
+			throw invalid(
+				"limit_exceeded",
+				`A project has at most ${MAX_SEVERITY_RULES} severity rules.`,
+				"filters",
+			);
+		}
+	}
+	const made = await store.createRule(
+		kind,
+		{
+			filters,
+			tree,
+			...(body.order_key === undefined ? {} : { order_key: body.order_key }),
+			...(body.sampling_rate === undefined ? {} : { sampling_rate: body.sampling_rate }),
+			...(body.severity === undefined ? {} : { severity: body.severity }),
+			...(body.description === undefined || body.description === null
+				? {}
+				: { description: body.description }),
+		},
+		a.now(),
+	);
+	return json(ruleJson(made, kind === "grouping" ? null : undefined), 201);
+}
+
+async function updateRule(a: Asked, kind: RuleKind): Promise<Response> {
+	const id = ruleIdOf(kind, a.id);
+	const parsed = v.safeParse(RULE_CHANGES[kind], await readBody(a.request));
+	if (!parsed.success) throw problemOf(parsed.issues, `a change to a ${kind} rule`);
+	const body = parsed.output as {
+		filters?: v.InferOutput<typeof SuppressionRuleRequest>["filters"];
+		sampling_rate?: number;
+		severity?: "low" | "medium" | "high" | "critical";
+		description?: string | null;
+	};
+	const tree =
+		body.filters === undefined ? undefined : ruleTree(body.filters, "filters", clockOf(a));
+	if (kind === "grouping" && tree !== undefined && tree.length === 0) {
+		throw invalid("invalid_value", "Filters must contain at least one filter value.", "filters");
+	}
+	const store = issuesOf(a.options.issues);
+	const changed = await store.updateRule(
+		kind,
+		id,
+		{
+			...(body.filters === undefined || tree === undefined ? {} : { filters: body.filters, tree }),
+			...(body.sampling_rate === undefined ? {} : { sampling_rate: body.sampling_rate }),
+			...(body.severity === undefined ? {} : { severity: body.severity }),
+			...(body.description === undefined || body.description === null
+				? {}
+				: { description: body.description }),
+		},
+		a.now(),
+	);
+	if (!changed) throw noRule(kind, a.id);
+	return json(
+		ruleJson(changed, kind === "grouping" ? await groupedIssue(store, changed.id) : undefined),
+	);
+}
+
+async function deleteRule(a: Asked, kind: RuleKind): Promise<Response> {
+	const id = ruleIdOf(kind, a.id);
+	if (!(await issuesOf(a.options.issues).deleteRule(kind, id))) throw noRule(kind, a.id);
+	return new Response(null, { status: 204 });
+}
+
+async function reorderRules(a: Asked, kind: RuleKind): Promise<Response> {
+	const parsed = v.safeParse(RuleReorder, await readBody(a.request));
+	if (!parsed.success) throw problemOf(parsed.issues, "an order of rules");
+	const orders: Record<string, number> = {};
+	for (const [raw, order] of Object.entries(parsed.output.orders)) {
+		const id = uuidOf(raw);
+		if (id) orders[id] = order;
+	}
+	await issuesOf(a.options.issues).reorderRules(kind, orders, a.now());
+	return new Response(null, { status: 204 });
+}
+
+/**
+ * What a saved experiment's handler is given (§5.39): the project's flags
+ * object, and its questions asked as `/v0/query` asks them, the token's
+ * hour metered.
+ */
+function experimentsAsked(a: Asked): experimentsApi.ExperimentsAsked {
+	return {
+		store: flagsOf(a),
+		url: a.url,
+		request: a.request,
+		id: a.id,
+		by: a.caller.id,
+		now: a.now,
+		zone: zoneOf(a.env),
+		weekStart: weekStartOf(a.env),
+		maxBytes: maxBytesOf(a.env),
+		project: projectOf(a.env),
+		ask: async (question) => ask(question, await prepared(a, question)),
+		...(a.store ? { meter: meterOf(a.env, a.caller, a.store, a.now(), a.options.waitUntil) } : {}),
+		forget: () => forgetDefinitions(projectOf(a.env), a.options.flagsCache),
+		...(a.options.experimentPoints ? { points: a.options.experimentPoints } : {}),
+		guard: agentWrites.experimentGuard(writesAsked(a)),
+		annotate: (experiment, change) =>
+			agentWrites.annotateExperiment(writesAsked(a), experiment, change),
+		reach: (before, after) =>
+			blastRadius.writeReach(reachPrepare(a), before, after, a.now(), zoneOf(a.env)),
+	};
+}
+
+/**
+ * Whom flags reach, counted as a persons question is asked (`blastradius.ts`):
+ * the conditions' cohorts read, and the project's group types for a group
+ * flag; the token's hour metered.
+ */
+function reachPrepare(a: Asked): blastRadius.Prepare {
+	return async (filters, groups) => {
+		const asking = await prepared(a, { kind: "persons", filters } as never);
+		if (groups && !asking.groupTypes) {
+			asking.groupTypes = groupTypesOf(await flagsOf(a).listGroupTypes());
+		}
+		return asking;
+	};
+}
+
+/** What the change requests' routes are given (§5.45). */
+function approvalsAsked(a: Asked): approvals.ApprovalsAsked {
+	return {
+		store: flagsOf(a),
+		request: a.request,
+		url: a.url,
+		id: a.id,
+		caller: a.caller,
+		now: a.now,
+		project: projectOf(a.env),
+		...(a.options.approvalPage ? { page: a.options.approvalPage } : {}),
+		replay: (request, dryRun) => replayRequest(a, request, dryRun),
+	};
+}
+
+/**
+ * A change request's call made again, through its own route and every
+ * check of it, as the caller: approving it, or only seeing what it would do.
+ * What the route answered, refusals as their answers.
+ */
+async function replayRequest(a: Asked, request: ChangeRequest, dryRun: boolean): Promise<Response> {
+	const call = approvals.replayed(request, dryRun);
+	const url = new URL(call.path, a.url.origin);
+	const found = operationsAt(url.pathname);
+	const operation = found?.operations.find((o) => o.method === call.method);
+	if (!found || !operation || operation.id !== request.operation) {
+		return conflict(
+			`this deployment no longer answers ${call.method} ${url.pathname} as ${request.operation}`,
+		).response();
+	}
+	const replay = new Request(url, {
+		method: call.method,
+		headers: call.headers,
+		...(call.body === null ? {} : { body: call.body }),
+	});
+	const asked: Asked = {
+		...a,
+		request: replay,
+		url,
+		id: found.id,
+		ids: found.ids,
+		...(dryRun ? {} : { approval: { request: request.id } }),
+	};
+	try {
+		return await answered(operation, asked);
+	} catch (error) {
+		if (error instanceof ApiError) return error.response();
+		throw error;
+	}
+}
+
+/** What an agent write's handler is given: the project's flags, the caller, and how it came (§5.45). */
+function writesAsked(a: Asked): agentWrites.WritesAsked {
+	return {
+		store: flagsOf(a),
+		request: a.request,
+		url: a.url,
+		id: a.id,
+		caller: a.caller,
+		...(a.options.via ? { via: a.options.via } : {}),
+		now: a.now,
+		killed: a.env.AGENT_WRITES?.trim().toLowerCase() === "off",
+		...(a.approval ? { approval: a.approval } : {}),
+		// Guardrails are checked where the points' Workflow runs (§5.45).
+		guardrailsRun: a.options.experimentPoints !== undefined,
+		reach: (before, after) =>
+			blastRadius.writeReach(reachPrepare(a), before, after, a.now(), zoneOf(a.env)),
+		forget: () => forgetDefinitions(projectOf(a.env), a.options.flagsCache),
+		...(a.options.library
+			? {
+					annotate: async (content: string, at: number) => {
+						const made = await createAnnotation(
+							a.options.library as LibraryClient,
+							{ content, date_marker: new Date(at).toISOString(), creation_type: "USR" },
+							{ by: a.caller.id, now: a.now() },
+						);
+						return String((made as { id: unknown }).id);
+					},
+				}
+			: {}),
+	};
+}
+
+/**
+ * Who makes a write, as the activity record keeps it (API.md §5.45): every
+ * change to a flag, an experiment or a cohort is recorded, whoever makes it,
+ * through whatever owns the flag.
+ */
+function recordedAs(a: Asked): { note: ActivityNote } {
+	return { note: agentWrites.noteOf(writesAsked(a)) };
+}
+
+const noWebExperiment = (id: string) => notFound(`there is no web experiment with the id ${id}`);
+
+/** A web experiment's id from its path: a whole number, or no experiment. */
+function webExperimentIdOf(id: string): number {
+	if (!/^[1-9][0-9]{0,14}$/.test(id)) throw noWebExperiment(id);
+	return Number(id);
+}
+
+/**
+ * A web experiment as PostHog's `WebExperimentsAPISerializer` gives it, and
+ * where it stands, which PostHog's experiments API gives: its status and
+ * dates, and who made it.
+ */
+function webExperimentAnswerOf(
+	experiment: StoredWebExperiment,
+	flags: ReadonlyMap<number, StoredFlag>,
+) {
+	return {
+		...webExperimentJson(experiment, flags, iso),
+		status: webExperimentStatus(experiment),
+		start_date: experiment.start_date === null ? null : iso(experiment.start_date),
+		end_date: experiment.end_date === null ? null : iso(experiment.end_date),
+		created_by: experiment.created_by,
+	};
+}
+
+async function webExperimentAnswer(experiment: StoredWebExperiment, store: FlagStore) {
+	const listed = await store.list();
+	return webExperimentAnswerOf(experiment, new Map(listed.flags.map((flag) => [flag.id, flag])));
+}
+
+/** A web experiment launched or ended now. */
+async function webExperimentLifecycle(a: Asked, change: "launch" | "end"): Promise<Response> {
+	const store = flagsOf(a);
+	await ownerPolicy.webExperimentGuard(writesAsked(a)).lifecycle(webExperimentIdOf(a.id), change);
+	const written = await store.webExperimentLifecycle(
+		webExperimentIdOf(a.id),
+		change,
+		a.now(),
+		recordedAs(a),
+	);
+	if (!written) throw noWebExperiment(a.id);
+	if ("refused" in written) throw refused(written.refused);
+	await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+	return json(await webExperimentAnswer(written.experiment, store));
+}
+
+/** A survey's id from its path: a UUID, in any case, written as surveys keep it. */
+const surveyIdOf = (id: string) => uuidOf(id) ?? id;
+
+async function surveyAt(a: Asked, store: FlagStore) {
+	const found = await store.getSurvey(surveyIdOf(a.id));
+	if (!found) throw noSurvey(a.id);
+	return found;
+}
+
+/** A survey launched or stopped now, its flags with it. */
+async function surveyLifecycle(a: Asked, change: "launch" | "stop"): Promise<Response> {
+	const store = flagsOf(a);
+	// A stop never waits; a launch is judged by whom it reaches (§5.45).
+	if (change === "launch") {
+		await ownerPolicy.guardOwnerWrite(writesAsked(a), {
+			op: "survey_lifecycle",
+			id: surveyIdOf(a.id),
+			change,
+			now: a.now(),
+		});
+	}
+	const written = await store.surveyLifecycle(surveyIdOf(a.id), change, a.now(), recordedAs(a));
+	if (!written) throw noSurvey(a.id);
+	if ("refused" in written) throw refused(written.refused);
+	await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+	const context: SurveyContext = await surveyContextOf(store);
+	return json(surveyJson(written.survey, context));
+}
+
+/** A response archived, or out of the archive: the survey's archive after. */
+async function archiveResponse(a: Asked, archived: boolean): Promise<Response> {
+	const parsed = v.safeParse(ArchivedResponseRequest, await readBody(a.request));
+	if (!parsed.success) throw problemOf(parsed.issues, "an archived response");
+	const uuid = responseUuidOf(parsed.output.response_uuid);
+	const store = flagsOf(a);
+	const id = surveyIdOf(a.id);
+	if (!(await store.archiveSurveyResponse(id, uuid, archived, a.now()))) throw noSurvey(a.id);
+	return json({ response_uuids: (await store.archivedSurveyResponses(id)) ?? [] });
+}
+const noAction = (id: string) => notFound(`there is no action with the id ${id}`);
+
+/** An action's id from its path: a whole number, or no action. */
+function actionIdOf(id: string): number {
+	if (!/^[1-9][0-9]{0,14}$/.test(id)) throw noAction(id);
+	return Number(id);
+}
+
+/** The clock a cohort's dates are checked on: now, in the project's zone. */
+function clockOf(a: Asked): Clock {
+	const zone = a.env.PROJECT_TIMEZONE?.trim() || "UTC";
+	return {
+		now: a.now(),
+		weekStart: weekStartOf(a.env),
+		zone: Zone.of(knownZone(zone) ? zone : "UTC"),
+	};
+}
+
+/** A cohort's id from its path: a whole number, or no cohort. */
+function cohortIdOf(id: string): number {
+	if (!/^[1-9][0-9]{0,14}$/.test(id)) throw noCohort(id);
+	return Number(id);
+}
+
+async function cohortAt(a: Asked): Promise<StoredCohort> {
+	const found = await flagsOf(a).getCohort(cohortIdOf(a.id));
+	if (!found) throw noCohort(a.id);
+	return found;
+}
+
+/** A static cohort; a dynamic one's people are whoever matches, so none are added, taken out or listed. */
+function staticOnly(cohort: StoredCohort): StoredCohort {
+	if (cohort.is_static) return cohort;
+	throw invalid(
+		"invalid_value",
+		`cohort ${cohort.id} is dynamic: its people are whoever matches its filters when a flag asks, so none are added, taken out or listed`,
+	);
+}
+
+/** `?limit=` (1 to 1000, 100 unless asked) and `?cursor=`, for a static cohort's people. */
+function membersPage(url: URL): { limit: number; after: string | null } {
+	const raw = url.searchParams.get("limit");
+	const limit = raw === null ? PAGE.default : Number(raw);
+	if (!Number.isInteger(limit) || limit < 1 || limit > 1000) {
+		throw invalid("invalid_value", "`limit` must be a whole number from 1 to 1000", "limit");
+	}
+	return { limit, after: url.searchParams.get("cursor") || null };
+}
+
+/** How many person objects one call changes at once. */
+const MEMBERS_AT_ONCE = 10;
+
+/**
+ * Adds people to a static cohort, or takes them out: on each person's own
+ * object, which `/flags` reads, then in the cohort's record of who was
+ * added, which counts and lists them.
+ */
+async function changeMembers(a: Asked, member: boolean): Promise<Response> {
+	const cohort = staticOnly(await cohortAt(a));
+	const parsed = v.safeParse(CohortPersonsRequest, await readBody(a.request));
+	if (!parsed.success) throw problemOf(parsed.issues, "people");
+	const named = [
+		...(parsed.output.person_ids ?? []).map((id) => ({ id, byPersonId: true })),
+		...(parsed.output.distinct_ids ?? []).map((id) => ({ id, byPersonId: false })),
+	];
+	if (named.length > MEMBERS_PER_CALL) {
+		throw invalid(
+			"invalid_value",
+			`at most ${MEMBERS_PER_CALL} people a call, by person id and distinct id together`,
+		);
+	}
+	// Before anyone's own object changes: a limited credential's, where running flags read it (§5.45).
+	if (named.length > 0) {
+		await ownerPolicy.guardCohortChange(writesAsked(a), cohort.id, {
+			kind: "members",
+			member,
+			people: named.length,
+		});
+	}
+	const people = peopleOf(a.options);
+	const change = people.cohortMembership;
+	if (!change) {
+		throw notConfigured(
+			"static cohorts need the PERSON objects, which this deployment has not bound",
+		);
+	}
+	const outcomes: (string | null)[] = Array.from({ length: named.length }, () => null);
+	let next = 0;
+	const worker = async () => {
+		for (let i = next++; i < named.length; i = next++) {
+			const { id, byPersonId } = named[i] as { id: string; byPersonId: boolean };
+			const personId = byPersonId ? id : ((await people.byDistinctId(id))?.id ?? null);
+			outcomes[i] = personId === null ? null : await change(personId, cohort.id, member);
+		}
+	};
+	await Promise.all(Array.from({ length: Math.min(MEMBERS_AT_ONCE, named.length) }, worker));
+
+	const changed = new Set<string>();
+	const recorded = new Set<string>();
+	const notFound: string[] = [];
+	for (const [i, outcome] of outcomes.entries()) {
+		const { id, byPersonId } = named[i] as { id: string; byPersonId: boolean };
+		if (outcome === null) {
+			notFound.push(id);
+			continue;
+		}
+		changed.add(outcome);
+		recorded.add(outcome);
+		// Taken out, the id they were added under goes too, where a merge has moved them since.
+		if (!member && byPersonId) recorded.add(id);
+	}
+	const count = await flagsOf(a).recordMembers(
+		cohort.id,
+		[...recorded],
+		member,
+		a.now(),
+		recordedAs(a),
+	);
+	if (!count) throw noCohort(a.id);
+	return json({ count: count.count, persons: [...changed], not_found: notFound });
+}
+
+function groupTypesJson(types: Record<string, string>) {
+	return {
+		group_types: Object.entries(types).map(([index, type]) => ({
+			group_type_index: Number(index),
+			group_type: type,
+		})),
+	};
+}
+
+/** Where flags stand on each of a project's cohorts, from one listing (FLAGS.md §5). */
+type Realtime = (cohort: StoredCohort) => { ready: boolean; since: string } | null;
+
+async function realtimeOf(a: Asked, listed?: Listed): Promise<Realtime> {
+	const { cohorts, actions, tallies, tallyZone } = listed ?? (await flagsOf(a).list());
+	// As evaluation reads them: each with the actions it names filled in.
+	const named = new Map(actions.map((action) => [action.id, action]));
+	const byId = new Map(cohorts.map((cohort) => [cohort.id, withActions(cohort, named)]));
+	// While a tally is made again, the one answering is what flags stand on; and
+	// while the zone changes, the tallies of the zone they answer in.
+	const kept = currentTallies(tallies);
+	const clock = clockOf(a);
+	const zone = knownZone(tallyZone) ? Zone.of(tallyZone) : (clock.zone ?? UTC);
+	return (cohort) => {
+		const keys = cohortTallyKeys(cohort.id, byId, zone, { ...clock, zone });
+		const found = keys.flatMap((key) => kept.get(key) ?? []);
+		if (found.length === 0) return null;
+		return {
+			ready: found.length === keys.length && found.every((tally) => tally.ready),
+			since: iso(Math.max(...found.map((tally) => tally.since))),
+		};
+	};
+}
+
+function cohortJson(cohort: StoredCohort, realtime: Realtime) {
+	return {
+		id: cohort.id,
+		name: cohort.name,
+		description: cohort.description,
+		is_static: cohort.is_static,
+		filters: cohort.filters,
+		count: cohort.count,
+		version: cohort.version,
+		created_at: iso(cohort.created_at),
+		updated_at: iso(cohort.updated_at),
+		created_by: cohort.created_by,
+		realtime: realtime(cohort),
+	};
+}
+
+function issued(store: TokenStore | undefined): TokenStore {
+	if (!store)
+		throw notConfigured(
+			"issued tokens need the TOKENS Durable Object; only ADMIN_TOKEN works here",
+		);
+	return store;
+}
+
+async function issue(a: Asked, store: TokenStore): Promise<Response> {
+	const { caller } = a;
+	const now = a.now();
+	const parsed = v.safeParse(TokenRequest, await readBody(a.request));
+	if (!parsed.success) throw problemOf(parsed.issues, "a token");
+	const { label, expires_at } = parsed.output;
+	// The `agent` template unless the scopes are named: limited, the safe choice.
+	const named = parsed.output.scopes ?? ["agent"];
+	const access = accessOf(named, parsed.output.full_access);
+	if (typeof access === "string") throw invalid("contradictory", access, "full_access");
+	const scopes = expandScopes(named) as Grant[];
+	// Nobody issues more than they have.
+	const refused = beyond(caller.scopes, scopes);
+	if (refused) {
+		throw new ApiError(403, {
+			type: "permission_denied",
+			code: "missing_scope",
+			detail: `this token cannot grant \`${refused}\`, which it does not have`,
+			attr: "scopes",
+			extra: { scope: refused },
+		});
+	}
+	// A limited credential issues only limited ones: never more than it has.
+	if (isLimited(caller) && !access.limited) {
+		throw new ApiError(403, {
+			type: "permission_denied",
+			code: "limited_issuer",
+			detail: `this credential, on the \`${caller.template ?? "custom"}\` template, is limited, so issues only limited tokens: drop \`full_access\`, or a template that gives it`,
+			attr: "full_access",
+			extra: { template: caller.template ?? "custom", limited: true },
+		});
+	}
+	const expires =
+		expires_at === undefined
+			? null
+			: instantOf(expires_at, "to", { now, weekStart: "sunday" }, "expires_at");
+	if (expires !== null && expires <= now)
+		throw invalid("invalid_value", "`expires_at` must be in the future", "expires_at");
+	const projects = tokenProjects(a, parsed.output.projects);
+
+	const secret = newSecret();
+	const record = await store.issue(
+		{
+			id: newTokenId(),
+			hash: await hashOf(secret),
+			label,
+			scopes,
+			mask: maskOf(secret),
+			created_by: caller.id,
+			expires_at: expires,
+			projects,
+			template: access.template,
+			limited: access.limited,
+		},
+		now,
+	);
+	return json(
+		{
+			...tokenOf(record, defaultProjectsOf(a)),
+			token: secret,
+			// Said plainly where it is so: nothing holds what it changes but its scopes.
+			...(access.limited
+				? {}
+				: {
+						warning:
+							"This token has full access: what it changes of flags and experiments skips the project's rollout limits and automatic guardrail rollback, and it may approve change requests. Issue an agent its own token on the `agent` template instead.",
+					}),
+		},
+		201,
+	);
+}
+
+function tokenOf(record: TokenRecord, defaultProjects: string[]) {
+	return {
+		id: record.id,
+		label: record.label,
+		scopes: record.scopes,
+		mask: record.mask,
+		created_at: iso(record.created_at),
+		last_used_at: record.last_used_at === null ? null : iso(record.last_used_at),
+		expires_at: record.expires_at === null ? null : iso(record.expires_at),
+		projects: record.projects ?? defaultProjects,
+		template: record.template,
+		limited: record.limited,
+	};
+}

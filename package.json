@@ -1,0 +1,51 @@
+{
+  "name": "plovent",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Cloudflare-native, PostHog-compatible product analytics with a closed decision loop.",
+  "type": "module",
+  "scripts": {
+    "build": "pnpm -r --filter='./packages/*' build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check": "oxlint && oxfmt --check && pnpm check:deps && sh scripts/ruff.sh",
+    "fix": "oxlint --fix && oxfmt && sh scripts/ruff.sh --fix",
+    "provision": "node --experimental-strip-types scripts/provision.ts",
+    "bench": "node --experimental-strip-types bench/src/run.ts",
+    "bench:cpu": "node --experimental-strip-types bench/src/cpu.ts",
+    "bench:memory": "node --experimental-strip-types bench/src/memory.ts",
+    "bench:rollup": "node --experimental-strip-types bench/src/rollup-ingest.ts",
+    "bench:month": "node --experimental-strip-types bench/src/month.ts",
+    "trace": "node --experimental-strip-types examples/trace.ts",
+    "compatibility": "node --experimental-strip-types conformance/compatibility.ts --write",
+    "refresh-ai-costs": "node --experimental-strip-types scripts/refresh-ai-costs.ts",
+    "check:types": "oxlint --type-aware",
+    "check:deps": "depcruise --config .dependency-cruiser.mjs --ignore-known --output-type err apps packages commercial scripts conformance bench examples",
+    "check:deps:baseline": "depcruise --config .dependency-cruiser.mjs --output-type baseline apps packages commercial scripts conformance bench examples > .dependency-cruiser-known-violations.json",
+    "verify": "sh scripts/verify.sh",
+    "check:r2-sql": "node --experimental-strip-types scripts/check-r2-sql.ts",
+    "check:deployment": "node --experimental-strip-types scripts/check-deployment.ts",
+    "check:latest": "node --experimental-strip-types scripts/update-versions.ts",
+    "update:latest": "node --experimental-strip-types scripts/update-versions.ts --write"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "catalog:",
+    "@cloudflare/workers-types": "catalog:",
+    "@shadcn/lint": "catalog:",
+    "@types/node": "catalog:",
+    "@types/semver": "catalog:",
+    "dependency-cruiser": "catalog:",
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "oxlint-tsgolint": "catalog:",
+    "semver": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "wrangler": "catalog:"
+  },
+  "engines": {
+    "node": "24.x"
+  },
+  "packageManager": "pnpm@12.6.0"
+}

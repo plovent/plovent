@@ -1,0 +1,191 @@
+{
+ "_note": "Captured live on 2026-10-09 from Cloudflare Workers Issues (open beta): an automation's generic-webhook delivery, the destination's test message, and the Issues list and occurrences API answers. Undocumented by Cloudflare at capture time; update when it is documented. Account id and workers.dev subdomain redacted.",
+ "webhook_test_message": {
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": {
+   "text": "Hello World! This is a test message sent from https://cloudflare.com. If you can see this, your webhook is configured correctly."
+  }
+ },
+ "webhook_issue_start": {
+  "headers": {
+   "accept-encoding": "gzip, br",
+   "content-type": "application/json",
+   "user-agent": "Go-http-client/2.0"
+  },
+  "note": "No cf-webhook-auth header: the destination had no secret. With one, Cloudflare sends it as cf-webhook-auth (Notifications docs).",
+  "body": {
+   "name": "plovent probe capture (temporary)",
+   "text": "Real-Time Issue 'plovent probe: a logged error \u00b7 at Object.fetch (probe.js)' detected in plovent-issues-probe.\n\n- Issue ID: 92b443ef-cd3f-43c6-8483-ca0e682f342b\n- Type: Log\n- Status: Active\n- Occurrences: 2\n- First observed: 2026-10-09T16:22:36.349Z\n- Last observed: 2026-10-09T16:22:38.642Z\n\nView the issue and its occurrences in the Cloudflare dashboard:\nhttps://dash.cloudflare.com/<account_id>/workers/services/view/plovent-issues-probe/production/issues/92b443ef-cd3f-43c6-8483-ca0e682f342b\n\nAI-assisted investigation:\n- Use the Cloudflare MCP server to inspect the issue on plovent-issues-probe.\n- List retained occurrences with GET https://api.cloudflare.com/client/v4/accounts/<account_id>/workers/observability/issues/92b443ef-cd3f-43c6-8483-ca0e682f342b/occurrences\n- Query related logs and traces from 2026-10-09T16:22:36.349Z through 2026-10-09T16:22:38.642Z with POST https://api.cloudflare.com/client/v4/accounts/<account_id>/workers/observability/telemetry/query and filter key \"$metadata.service\", operation \"eq\", type \"string\", value \"plovent-issues-probe\".",
+   "data": {
+    "issue": {
+     "count": "2",
+     "fingerprint": "a1cd51cd6ddfbc3bb320e2d3abb25462",
+     "first_observed": "2026-10-09T16:22:36.349Z",
+     "id": "92b443ef-cd3f-43c6-8483-ca0e682f342b",
+     "last_observed": "2026-10-09T16:22:38.642Z",
+     "services": [
+      {
+       "first_observed": "2026-10-09T16:22:36.349Z",
+       "last_observed": "2026-10-09T16:22:38.642Z",
+       "name": "plovent-issues-probe",
+       "type": "SERVICE_TYPE_WORKER"
+      }
+     ],
+     "status": "ISSUE_STATUS_ACTIVE",
+     "title": "plovent probe: a logged error \u00b7 at Object.fetch (probe.js)",
+     "type": "ISSUE_TYPE_LOG"
+    },
+    "state_correlation_id": "bdb2dc02-b5b8-4aed-8713-ca8f4416c1b7",
+    "state_event": "ALERT_STATE_EVENT_START"
+   },
+   "ts": 1791562981,
+   "policy_id": "37ff7d57e1554282a4e4b00d6e864464",
+   "policy_name": "Workers Issues: plovent probe capture (temporary)",
+   "alert_type": "workers_observability_real_time_issue",
+   "alert_event": "ALERT_STATE_EVENT_START",
+   "alert_correlation_id": "bdb2dc02-b5b8-4aed-8713-ca8f4416c1b7"
+  }
+ },
+ "issues_list_result": [
+  {
+   "id": "92b443ef-cd3f-43c6-8483-ca0e682f342b",
+   "service": "plovent-issues-probe",
+   "fingerprint": "a1cd51cd6ddfbc3bb320e2d3abb25462",
+   "title": "plovent probe: a logged error \u00b7 at Object.fetch (probe.js)",
+   "type": "log",
+   "status": "active",
+   "statusUpdated": 1791562974323,
+   "count": 2,
+   "firstObserved": 1791562956349,
+   "lastObserved": 1791562958642,
+   "created": 1791562974323,
+   "updated": 1791562974323,
+   "activity": [
+    {
+     "type": "notification",
+     "id": "bdb2dc02-b5b8-4aed-8713-ca8f4416c1b7",
+     "automationId": "dfa3d2f4-9dea-4efd-a714-cafcabcf38ba",
+     "automationName": "Issue notification",
+     "automationRevision": 1,
+     "policyId": "37ff7d57e1554282a4e4b00d6e864464",
+     "issueId": "92b443ef-cd3f-43c6-8483-ca0e682f342b",
+     "issueCount": 2,
+     "scope": "service",
+     "triggerType": "occurrence_threshold",
+     "threshold": 1,
+     "inactivitySeconds": null,
+     "initiatedBy": "automatic",
+     "status": "succeeded",
+     "lastError": null,
+     "created": 1791562974323,
+     "terminalAt": 1791562975528
+    }
+   ]
+  },
+  {
+   "id": "23e7c616-6aff-4278-a160-413f8075bbe8",
+   "service": "plovent-issues-probe",
+   "fingerprint": "275bc5ba31a37ad345e646883c4d71f1",
+   "title": "plovent probe: an uncaught exception for the Issues payload \u00b7 at Object.fetch (probe.js)",
+   "type": "exception",
+   "status": "active",
+   "statusUpdated": 1791562758522,
+   "count": 4,
+   "firstObserved": 1791562739999,
+   "lastObserved": 1791562957533,
+   "created": 1791562758522,
+   "updated": 1791562974323,
+   "activity": []
+  }
+ ],
+ "occurrences_result": [
+  {
+   "id": "01M4GQJHSJ0000000000000003",
+   "timestamp": 1791562958642,
+   "error": {
+    "name": "Error",
+    "message": "plovent probe: a logged error",
+    "mechanism": "structured-log",
+    "handled": true,
+    "stack": "    at Object.fetch (probe.js:16:21)",
+    "signature": "error|plovent probe: a logged error|at Object.fetch (probe.js)"
+   },
+   "worker": {
+    "scriptName": "plovent-issues-probe",
+    "executionModel": "stateless",
+    "scriptVersion": {
+     "id": "784546f0-694d-4088-b351-ffb7c8e16aae"
+    },
+    "scriptTags": []
+   },
+   "invocation": {
+    "id": "8b72ba8edec90e4e5e3c405e11801f26",
+    "type": "fetch",
+    "traceId": "09bb0520c96c5d74d84770f323da8fe0",
+    "spanId": "c01e0286fbaf1000",
+    "rayId": "a47eb9ab6e0fc481",
+    "statusCode": 500,
+    "url": "https://plovent-issues-probe.<subdomain>.workers.dev/logged",
+    "method": "GET",
+    "path": "/logged"
+   },
+   "request": {
+    "headers": {
+     "cf-ipcountry": "CA",
+     "cf-ray": "a47eb9ab6e0fc481",
+     "user-agent": "curl/8.7.1"
+    }
+   },
+   "context": {
+    "user": "plovent-probe-visitor",
+    "session": "plovent-probe-session"
+   },
+   "trail": []
+  },
+  {
+   "id": "01M4GQJFHX0000000000000003",
+   "timestamp": 1791562956349,
+   "error": {
+    "name": "Error",
+    "message": "plovent probe: a logged error",
+    "mechanism": "structured-log",
+    "handled": true,
+    "stack": "    at Object.fetch (probe.js:16:21)",
+    "signature": "error|plovent probe: a logged error|at Object.fetch (probe.js)"
+   },
+   "worker": {
+    "scriptName": "plovent-issues-probe",
+    "executionModel": "stateless",
+    "scriptVersion": {
+     "id": "784546f0-694d-4088-b351-ffb7c8e16aae"
+    },
+    "scriptTags": []
+   },
+   "invocation": {
+    "id": "7da0971c8b254481206566a2686ec99b",
+    "type": "fetch",
+    "traceId": "cd0f4269a9132da383bf3abcd9df0f98",
+    "spanId": "fa0fd70e34bb4943",
+    "rayId": "a47eb99cdc207ac0",
+    "statusCode": 500,
+    "url": "https://plovent-issues-probe.<subdomain>.workers.dev/logged",
+    "method": "GET",
+    "path": "/logged"
+   },
+   "request": {
+    "headers": {
+     "cf-ipcountry": "CA",
+     "cf-ray": "a47eb99cdc207ac0",
+     "user-agent": "curl/8.7.1"
+    }
+   },
+   "context": {
+    "user": "plovent-probe-visitor",
+    "session": "plovent-probe-session"
+   },
+   "trail": []
+  }
+ ]
+}

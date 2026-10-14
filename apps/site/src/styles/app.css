@@ -1,0 +1,25 @@
+/* The faces, self-hosted variable woff2, and their measured fallbacks. */
+@import "@fontsource-variable/inter/wght.css";
+@import "@fontsource-variable/inter-tight/wght.css";
+@import "@fontsource-variable/jetbrains-mono/wght.css";
+@import "./fonts.css";
+
+/*
+ * Tailwind, in parts, so the order is ours: its default theme, then our theme,
+ * which drops its palette, then Kumo's tokens, which our reset must not drop.
+ * Only Kumo's tokens: the classes its components carry come with the demo, in
+ * features/dashboard-demo/kumo.css.
+ */
+@import "tailwindcss/theme.css" layer(theme);
+@import "./theme.css";
+@import "../../node_modules/@cloudflare/kumo/dist/styles/kumo-binding.css";
+@import "tailwindcss/preflight.css" layer(base);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+/* Liquid glass's own chrome, unlayered as it asks: it sets only defaults, under :where(). */
+@import "@liquidglassjs/core/css";
+
+@import "./base.css";
+@import "./primitives.css";
+@import "./components.css";
+@import "../features/dashboard-demo/dashboard-demo.css";

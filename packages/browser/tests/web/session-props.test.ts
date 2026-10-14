@@ -1,0 +1,191 @@
+// @vitest-environment jsdom
+/*
+ * Ported from PostHog (Apache-2.0, (c) PostHog Inc.), commit
+ * dea3a53a4094c7bef72ab60f0e365a68000dfd75: posthog-js packages/browser/src/__tests__/session-props.test.ts;
+ * and from c360da1e93 (posthog-js#5046), `oppref` among the campaign params.
+ */
+
+import { SessionPropsManager } from "../../src/web/session-props.ts";
+
+describe("Session Props Manager", () => {
+	const createSessionPropsManager = () => {
+		const onSessionId = vi.fn();
+		const generateProps = vi.fn();
+		const persistenceRegister = vi.fn();
+		const sessionIdManager = {
+			onSessionId,
+		};
+		const persistence = {
+			register: persistenceRegister,
+			props: {} as Record<string, any>,
+		};
+		const posthog = {
+			config: {},
+		};
+
+		const sessionPropsManager = new SessionPropsManager(
+			posthog,
+			sessionIdManager,
+			persistence,
+			generateProps,
+		);
+
+		return {
+			onSessionId,
+			sessionPropsManager,
+			persistence,
+			sessionIdManager,
+			generateProps,
+			persistenceRegister,
+		};
+	};
+
+	it("should register a callback with the session id manager", () => {
+		const { onSessionId } = createSessionPropsManager();
+		expect(onSessionId).toHaveBeenCalledTimes(1);
+	});
+
+	it("should update persistence with client session props", () => {
+		// arrange
+		const utmSource = "some-utm-source";
+		const sessionId = "session-id";
+		const { onSessionId, generateProps, persistenceRegister } = createSessionPropsManager();
+		generateProps.mockReturnValue({ utm_source: utmSource });
+		const callback = onSessionId.mock.calls[0]![0];
+
+		// act
+		callback(sessionId);
+
+		//assert
+		expect(generateProps).toHaveBeenCalledTimes(1);
+
+		expect(persistenceRegister).toBeCalledWith({
+			$client_session_props: {
+				props: {
+					utm_source: "some-utm-source",
+				},
+				sessionId: "session-id",
+			},
+		});
+	});
+
+	it("should not update client session props when session id stays the same", () => {
+		// arrange
+		const sessionId1 = "session-id-1";
+		const { onSessionId, persistence, generateProps, persistenceRegister } =
+			createSessionPropsManager();
+		persistence.props = {
+			$client_session_props: {
+				props: {},
+				sessionId: sessionId1,
+			},
+		};
+		const callback = onSessionId.mock.calls[0]![0];
+
+		// act
+		callback(sessionId1);
+
+		//assert
+		expect(generateProps).toHaveBeenCalledTimes(0);
+		expect(persistenceRegister).toHaveBeenCalledTimes(0);
+	});
+
+	it("should update client session props when session id changes", () => {
+		// arrange
+		const sessionId1 = "session-id-1";
+		const sessionId2 = "session-id-2";
+
+		const { onSessionId, persistence, generateProps, persistenceRegister } =
+			createSessionPropsManager();
+		persistence.props = {
+			$client_session_props: {
+				props: {},
+				sessionId: sessionId1,
+			},
+		};
+		const callback = onSessionId.mock.calls[0]![0];
+
+		// act
+		callback(sessionId2);
+
+		//assert
+		expect(generateProps).toHaveBeenCalledTimes(1);
+		expect(persistenceRegister).toHaveBeenCalledTimes(1);
+	});
+
+	// posthog-js's 'should return client session props' reads the legacy format,
+	// which this client never wrote and does not read.
+	it("does not read the legacy stored format", () => {
+		const { persistence, sessionPropsManager } = createSessionPropsManager();
+		persistence.props = {
+			$client_session_props: {
+				props: {
+					utm_source: "some-utm-source",
+				},
+				sessionId: "session-id",
+			},
+		};
+
+		expect(sessionPropsManager.getSetOnceProps()).toEqual({});
+	});
+
+	it("should convert a url and referrer into a full set of props", () => {
+		// arrange
+		const { persistence, sessionPropsManager } = createSessionPropsManager();
+		persistence.props = {
+			$client_session_props: {
+				props: {
+					r: "http://referrer.example.com/referrer",
+					u: "https://app.example.com/page?utm_source=example",
+				},
+				sessionId: "session-id",
+			},
+		};
+
+		// act
+		const setOnceProps = sessionPropsManager.getSetOnceProps();
+		const sessionProps = sessionPropsManager.getSessionProps();
+
+		//assert
+		expect(setOnceProps).toEqual({
+			$current_url: "https://app.example.com/page?utm_source=example",
+			$host: "app.example.com",
+			$pathname: "/page",
+			$referrer: "http://referrer.example.com/referrer",
+			$referring_domain: "referrer.example.com",
+			_kx: null,
+			dclid: null,
+			epik: null,
+			fbclid: null,
+			gad_source: null,
+			gbraid: null,
+			gclid: null,
+			gclsrc: null,
+			igshid: null,
+			irclid: null,
+			li_fat_id: null,
+			mc_cid: null,
+			msclkid: null,
+			oppref: null,
+			qclid: null,
+			rdt_cid: null,
+			sccid: null,
+			ttclid: null,
+			twclid: null,
+			utm_campaign: null,
+			utm_content: null,
+			utm_medium: null,
+			utm_source: "example",
+			utm_term: null,
+			wbraid: null,
+		});
+		expect(sessionProps).toEqual({
+			$session_entry_referring_domain: "referrer.example.com",
+			$session_entry_referrer: "http://referrer.example.com/referrer",
+			$session_entry_url: "https://app.example.com/page?utm_source=example",
+			$session_entry_host: "app.example.com",
+			$session_entry_pathname: "/page",
+			$session_entry_utm_source: "example",
+		});
+	});
+});

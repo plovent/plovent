@@ -1,0 +1,7 @@
+{
+	// The real-browser replay check's local plovent (../plovent-replay.js): `wrangler dev` only, never deployed.
+	"name": "plovent-replay-real-browsers",
+	"main": "worker.ts",
+	// Node compat is default-on for dates >= 2026-08-04, as apps/edge-self's.
+	"compatibility_date": "2026-08-15"
+}

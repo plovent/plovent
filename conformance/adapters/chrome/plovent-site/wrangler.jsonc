@@ -1,0 +1,9 @@
+{
+	// The real-browser site check's local site and plovent (../plovent-site.js): `wrangler dev` only, never deployed.
+	"name": "plovent-site-real-browsers",
+	"main": "worker.ts",
+	// Node compat is default-on for dates >= 2026-08-04, as apps/edge-self's.
+	"compatibility_date": "2026-08-15",
+	// the browser library's one-script build, and the modules it loads from beside itself
+	"assets": { "directory": "../../../../packages/browser/dist" }
+}

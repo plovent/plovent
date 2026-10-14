@@ -1,0 +1,59 @@
+/*
+ * Metric-matched fallbacks: local faces scaled so text takes the same space
+ * before the webfonts arrive as after, and lines break in the same places.
+ *
+ * Measured 2026-10-01 in Chromium on macOS, off the landing page
+ * hero's own text at its own sizes, weights and case, by
+ * scripts/measure-font-fallbacks.js; Inter Tight again on 2026-10-02, when the
+ * wordmark became drawn type and left the headline as its only text. Re-run it
+ * when a webfont or a fallback changes, or the text above the fold does. A
+ * machine without the local face drops the rule and falls through to the next
+ * family in the stack.
+ */
+@font-face {
+	font-family: "Inter Tight Fallback";
+	src: local("Arial");
+	font-weight: 100 900;
+	size-adjust: 98.46%;
+	ascent-override: 98.42%;
+	descent-override: 24.48%;
+	line-gap-override: 0%;
+}
+/* Inter widens as it gets heavier and Arial only has a regular and a bold,
+   so each weight band is matched on its own text. */
+@font-face {
+	font-family: "Inter Fallback";
+	src: local("Arial");
+	font-weight: 100 449;
+	size-adjust: 106.67%;
+	ascent-override: 90.84%;
+	descent-override: 22.59%;
+	line-gap-override: 0%;
+}
+@font-face {
+	font-family: "Inter Fallback";
+	src: local("Arial");
+	font-weight: 450 549;
+	size-adjust: 107.38%;
+	ascent-override: 90.24%;
+	descent-override: 22.44%;
+	line-gap-override: 0%;
+}
+@font-face {
+	font-family: "Inter Fallback";
+	src: local("Arial Bold"), local("Arial-BoldMT");
+	font-weight: 550 900;
+	size-adjust: 111.21%;
+	ascent-override: 87.13%;
+	descent-override: 21.67%;
+	line-gap-override: 0%;
+}
+@font-face {
+	font-family: "JetBrains Mono Fallback";
+	src: local("Courier New"), local("CourierNewPSMT");
+	font-weight: 100 900;
+	size-adjust: 99.98%;
+	ascent-override: 102.02%;
+	descent-override: 30.01%;
+	line-gap-override: 0%;
+}

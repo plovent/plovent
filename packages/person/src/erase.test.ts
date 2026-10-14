@@ -1,0 +1,399 @@
+/**
+ * Erasing a person from the objects that hold them, on real Durable Objects.
+ *
+ * The person is made the way a real one is — events through the ingest
+ * pipeline, an anonymous visit and then an identify that merges it — because
+ * what erasure has to get right is exactly the spread a merge leaves: the
+ * survivor's object, the anonymous id's object with its home, and the ids the
+ * tables know the events by.
+ */
+
+import { runDurableObjectAlarm } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { type IngestDeps, ingest, personIdFor } from "@plovent/ingest";
+import { personKeyFor } from "@plovent/schema";
+import type { WireEvent } from "@plovent/wire-posthog";
+import { beforeEach, describe, expect, it } from "vitest";
+import { erasePerson, erasureStatus, handleErasure, requestErasure } from "./erase.ts";
+import { IN_FLIGHT_MS } from "./queue.ts";
+import { __clearLocalCache, DOPersonResolver } from "./resolver.ts";
+
+const TOKEN = "phc_erasure";
+const SECRET = "erasure_secret_token";
+let project = "";
+let n = 0;
+
+beforeEach(() => {
+	project = `erase${n++}x${Math.floor(Math.random() * 1e9)}`;
+	__clearLocalCache();
+});
+
+function event(
+	name: string,
+	distinctId: string,
+	properties: Record<string, unknown> = {},
+): WireEvent {
+	return {
+		event: name,
+		distinct_id: distinctId,
+		properties,
+		uuid: crypto.randomUUID(),
+		timestamp: "2026-09-22T12:00:00.000Z",
+	};
+}
+
+async function capture(...events: WireEvent[]): Promise<void> {
+	const deps: IngestDeps = {
+		tenants: {
+			byToken: async (token) =>
+				token === TOKEN ? { project_id: project, enabled: true, quota: null } : null,
+		},
+		people: new DOPersonResolver({ namespace: env.PERSON, waitUntil: () => {} }),
+		sink: { emit: async () => {} },
+		meter: { record: () => {} },
+		clock: { now: () => Date.parse("2026-09-22T12:00:01.000Z") },
+	};
+	await ingest({ token: TOKEN, events, sent_at: null, bytes: 256 }, deps);
+}
+
+/** An anonymous visit, then an identify that merges it into the user. */
+async function identified(): Promise<{ anon: string; user: string }> {
+	await capture(event("$pageview", "anon-1", { $set: { plan: "free" } }));
+	await capture(
+		event("$identify", "user-1", { $anon_distinct_id: "anon-1", $set: { email: "a@example.com" } }),
+	);
+	return { anon: "anon-1", user: "user-1" };
+}
+
+const described = async (distinctId: string) =>
+	env.PERSON.getByName(await personIdFor(project, distinctId)).describe();
+
+describe("erasePerson", () => {
+	it("erases the person and every object that points at them, from any of their ids", async () => {
+		const { anon, user } = await identified();
+		// Before: the person born on the anonymous id survived the identify and
+		// holds both ids; the user's own object holds only a home pointing there.
+		const survivor = await described(anon);
+		expect(survivor.person?.distinct_ids.sort()).toEqual([anon, user]);
+		expect((await described(user)).home?.person_id).toBe(await personIdFor(project, anon));
+
+		const erasure = await erasePerson(env.PERSON, project, anon);
+
+		expect(erasure.distinct_ids).toEqual([anon, user]);
+		expect(erasure.objects_erased).toBeGreaterThanOrEqual(2);
+		for (const id of [anon, user]) {
+			const after = await described(id);
+			expect(after.home).toBeNull();
+			expect(after.person).toBeNull();
+			expect(after.pending_overrides).toEqual([]);
+		}
+	});
+
+	it("names every id the tables may know the person's events by", async () => {
+		const { anon, user } = await identified();
+		const erasure = await erasePerson(env.PERSON, project, user);
+		// The survivor, and the id each distinct id had alone — which an event
+		// sent before the merge carries.
+		const expected = [await personIdFor(project, anon), await personIdFor(project, user)].sort();
+		expect(erasure.person_ids).toEqual(expected);
+		expect(erasure.person_keys).toEqual(expected.map(personKeyFor));
+		expect(expected).toContain(erasure.person_id);
+	});
+
+	it("leaves objects that work as new, so a later event is a new person", async () => {
+		const { user } = await identified();
+		await erasePerson(env.PERSON, project, user);
+
+		await capture(event("$pageview", user, { $set: { plan: "pro" } }));
+		const after = await described(user);
+		expect(after.person?.distinct_ids).toEqual([user]);
+		// Nothing of the erased person came back with it.
+		expect(after.person?.properties_json).not.toContain("a@example.com");
+	});
+
+	it("still names the id of a visitor never given a person, whose events carry it", async () => {
+		const erasure = await erasePerson(env.PERSON, project, "never-seen");
+		expect(erasure).toMatchObject({ person_id: null, objects_erased: 0 });
+		expect(erasure.person_ids).toEqual([await personIdFor(project, "never-seen")]);
+	});
+
+	it("forgets the cached person in this isolate", async () => {
+		const { user } = await identified();
+		const resolver = new DOPersonResolver({ namespace: env.PERSON, waitUntil: () => {} });
+		expect(await resolver.lookup(project, user)).not.toBeNull();
+
+		await erasePerson(env.PERSON, project, user);
+		const fresh = new DOPersonResolver({ namespace: env.PERSON, waitUntil: () => {} });
+		expect(await fresh.lookup(project, user)).toBeNull();
+	});
+});
+
+describe("requesting an erasure", () => {
+	const routeEnv = () => ({ PERSON: env.PERSON, PROJECT_ID: project, ERASURE_TOKEN: SECRET });
+
+	it("still erases without a queue, and says the tables are the operator's to do", async () => {
+		const { user } = await identified();
+		const body = await requestErasure(routeEnv(), user);
+		expect(body.request_id).toBeUndefined();
+		expect(String(body.next)).toContain("not queued");
+	});
+
+	it("refuses, touching nothing, a person of more objects than it wipes where nothing queues", async () => {
+		const { user } = await identified();
+		const body = await requestErasure(routeEnv(), user, { wipe: 1 });
+		expect(body).toEqual({ refused: expect.stringContaining("needs ERASURE_QUEUE bound") });
+		expect((await described(user)).home).not.toBeNull();
+		expect((await described("anon-1")).person).not.toBeNull();
+	});
+
+	it("erases, and says what to erase from the tables next", async () => {
+		const { user } = await identified();
+		const body = await requestErasure(routeEnv(), user);
+		expect(body.distinct_ids).toEqual(["anon-1", "user-1"]);
+		expect(String(body.next)).toContain("scripts/erase.py");
+		for (const id of body.person_ids as string[]) expect(String(body.next)).toContain(id);
+		expect((await described(user)).person).toBeNull();
+	});
+
+	it("forgets them in error tracking by every distinct id, the anonymous one the Worker's spans name among them", async () => {
+		const { user } = await identified();
+		const asked: Array<[string, string[]]> = [];
+		const body = await requestErasure(routeEnv(), user, {
+			issues: async (projectId, distinctIds) => {
+				asked.push([projectId, distinctIds]);
+				return { cloudflare_occurrences: 2, activity: 1, thresholds: 0 };
+			},
+		});
+		expect(asked).toEqual([[project, ["anon-1", "user-1"]]]);
+		expect(body.issues).toEqual({ cloudflare_occurrences: 2, activity: 1, thresholds: 0 });
+	});
+
+	it("still erases where error tracking cannot forget them, having tried twice, and says what stays", async () => {
+		const { user } = await identified();
+		let tries = 0;
+		const body = await requestErasure(routeEnv(), user, {
+			issues: async () => {
+				tries++;
+				throw new Error("the issues object is down for a@example.com");
+			},
+		});
+		expect(tries).toBe(2);
+		expect(body.issues).toEqual({ error: expect.stringContaining("expire within 30 days") });
+		expect(JSON.stringify(body)).not.toContain("a@example.com");
+		expect((await described(user)).person).toBeNull();
+	});
+});
+
+describe("the batch's report-back paths", () => {
+	const claim = (token = SECRET, method = "POST") =>
+		new Request("https://example.com/_plovent/erase/claim", {
+			method,
+			headers: { authorization: `Bearer ${token}` },
+		});
+	const withQueue = () => ({
+		PERSON: env.PERSON,
+		PROJECT_ID: project,
+		ERASURE_TOKEN: SECRET,
+		ERASURE_QUEUE: env.ERASURE_QUEUE,
+	});
+
+	it("do not exist without their own token, or without a queue", async () => {
+		expect(
+			(await handleErasure(claim(), { ...withQueue(), ERASURE_TOKEN: undefined }))?.status,
+		).toBe(404);
+		const bare = { PERSON: env.PERSON, PROJECT_ID: project, ERASURE_TOKEN: SECRET };
+		expect((await handleErasure(claim(), bare))?.status).toBe(404);
+	});
+
+	it("refuse any other token, including one of the right length", async () => {
+		const near = `${SECRET.slice(0, -1)}${SECRET.at(-1) === "x" ? "y" : "x"}`;
+		for (const token of ["wrong", near, "phc_public"]) {
+			expect((await handleErasure(claim(token), withQueue()))?.status).toBe(401);
+		}
+	});
+
+	it("take POST only", async () => {
+		expect((await handleErasure(claim(SECRET, "GET"), withQueue()))?.status).toBe(405);
+	});
+
+	it("leave every other path alone, the ones that moved to the API included", async () => {
+		for (const path of [
+			"/batch/",
+			"/_plovent/erase",
+			"/_plovent/erase/run",
+			"/_plovent/erase/ids/",
+		]) {
+			const other = new Request(`https://example.com${path}`, { method: "POST", body: "{}" });
+			expect(await handleErasure(other, withQueue()), path).toBeNull();
+		}
+	});
+});
+
+describe("the queue of erasures owed to the tables", () => {
+	let clock = Date.parse("2026-09-23T00:00:00.000Z");
+	const HOUR = 3_600_000;
+	const call = async (path: "/claim" | "/ids" | "/done", init: RequestInit = {}) => {
+		const response = await handleErasure(
+			new Request(`https://example.com/_plovent/erase${path}`, {
+				...init,
+				headers: { authorization: `Bearer ${SECRET}`, "content-type": "application/json" },
+			}),
+			queueEnv(),
+			{ now: () => clock },
+		);
+		return { status: response?.status, body: (await response?.json()) as Record<string, unknown> };
+	};
+	// A queue per test: the object is named per project here, as nothing else
+	// would keep tests from seeing each other's requests.
+	let queueName = "";
+	const queueEnv = () => ({
+		PERSON: env.PERSON,
+		PROJECT_ID: project,
+		ERASURE_TOKEN: SECRET,
+		ERASURE_QUEUE: {
+			idFromName: () => env.ERASURE_QUEUE.idFromName(queueName),
+			get: (id: DurableObjectId) => env.ERASURE_QUEUE.get(id),
+		} as unknown as DurableObjectNamespace<import("./queue.ts").ErasureDO>,
+	});
+	beforeEach(() => {
+		queueName = `queue-${project}`;
+		clock = Date.parse("2026-09-23T00:00:00.000Z");
+	});
+
+	const erase = (distinctId: string) =>
+		requestErasure(queueEnv(), distinctId, { now: () => clock });
+	const status = () => erasureStatus(queueEnv(), clock);
+	/** Until the events in flight at an erasure have landed. */
+	const landed = () => {
+		clock += IN_FLIGHT_MS;
+	};
+
+	it("queues each erasure for the tables, and says so", async () => {
+		const { user } = await identified();
+		const body = await erase(user);
+		expect(body.request_id).toEqual(expect.any(String));
+		expect(String(body.next)).toContain("queued");
+		expect(await status()).toMatchObject({ pending: 1, claimed: 0, oldest_pending_at: clock });
+	});
+
+	/** Every page of a batch's person ids, as the daily job asks for them. */
+	const idsOf = async (batch: unknown) => {
+		const ids: string[] = [];
+		let after: unknown = null;
+		do {
+			const page = await call("/ids", { method: "POST", body: JSON.stringify({ batch, after }) });
+			ids.push(...(page.body.person_ids as string[]));
+			after = page.body.next;
+		} while (after);
+		return ids;
+	};
+
+	it("hands a batch every outstanding request, with the ids the tables know them by", async () => {
+		const { user } = await identified();
+		const erased = await erase(user);
+		const visitor = await erase("personless-visitor");
+
+		landed();
+		const { body } = await call("/claim", { method: "POST" });
+		const requests = body.requests as Array<{ id: string; person_ids: number }>;
+		const held = Object.fromEntries(requests.map((r) => [r.id, r.person_ids]));
+		expect(held).toEqual({ [String(erased.request_id)]: 2, [String(visitor.request_id)]: 1 });
+		// Their ids come a page at a time, under the name the claim gave the batch.
+		const ids = [...(erased.person_ids as string[]), ...(visitor.person_ids as string[])];
+		expect((await idsOf(body.batch)).sort()).toEqual(ids.sort());
+	});
+
+	it("pages a batch's ids only for its own name, and refuses a page asked for otherwise", async () => {
+		await erase("someone");
+		landed();
+		const { body } = await call("/claim", { method: "POST" });
+		expect(await idsOf(crypto.randomUUID())).toEqual([]);
+		for (const asked of [{}, { batch: 7 }, { batch: body.batch, after: { request: "r" } }]) {
+			const refused = await call("/ids", { method: "POST", body: JSON.stringify(asked) });
+			expect(refused.status, JSON.stringify(asked)).toBe(400);
+		}
+		expect(await idsOf(body.batch)).toHaveLength(1);
+	});
+
+	it("waits for the events in flight at an erasure to land before handing it out", async () => {
+		await erase("someone");
+		// Sent before the erasure, still in Pipelines: a batch now would be done
+		// before they landed, and nothing would hide or erase them.
+		clock += IN_FLIGHT_MS - 1;
+		expect(((await call("/claim", { method: "POST" })).body.requests as unknown[]).length).toBe(0);
+		clock += 1;
+		expect(((await call("/claim", { method: "POST" })).body.requests as unknown[]).length).toBe(1);
+	});
+
+	it("does not hand the same request to a second batch while the first holds it", async () => {
+		await erase("someone");
+		landed();
+		expect(((await call("/claim", { method: "POST" })).body.requests as unknown[]).length).toBe(1);
+		expect(((await call("/claim", { method: "POST" })).body.requests as unknown[]).length).toBe(0);
+		// A batch that died is not waited on for ever.
+		clock += 7 * HOUR;
+		expect(((await call("/claim", { method: "POST" })).body.requests as unknown[]).length).toBe(1);
+	});
+
+	it("keeps what a batch did and forgets whom it did it to", async () => {
+		await erase("someone");
+		landed();
+		const claimed = (await call("/claim", { method: "POST" })).body.requests as Array<{
+			id: string;
+		}>;
+		const ids = claimed.map((r) => r.id);
+		const report = { events: 27, overrides: 1, persons: 1, rewritten_bytes: 54_250_731 };
+
+		const done = await call("/done", { method: "POST", body: JSON.stringify({ ids, report }) });
+		expect(done.body).toEqual({ completed: 1 });
+		// Twice is harmless.
+		expect(
+			(await call("/done", { method: "POST", body: JSON.stringify({ ids, report }) })).body,
+		).toEqual({ completed: 0 });
+
+		const summary = await status();
+		expect(summary?.pending).toBe(0);
+		expect(summary?.recent).toEqual([expect.objectContaining({ id: ids[0], report })]);
+		// Nothing left to claim, and nothing in the summary names anyone.
+		expect(((await call("/claim", { method: "POST" })).body.requests as unknown[]).length).toBe(0);
+		expect(JSON.stringify(summary)).not.toMatch(/person_ids/);
+	});
+
+	it("refuses a report that names someone", async () => {
+		await erase("someone");
+		landed();
+		const { body } = await call("/claim", { method: "POST" });
+		const claimed = body.requests as Array<{ id: string }>;
+		const leaky = { erased: await idsOf(body.batch) };
+		const { status: code } = await call("/done", {
+			method: "POST",
+			body: JSON.stringify({ ids: claimed.map((r) => r.id), report: leaky }),
+		});
+		expect(code).toBe(400);
+	});
+
+	it("records first, wipes the person's own object at once, and the rest from the queue's alarm", async () => {
+		const { anon, user } = await identified();
+		const body = await requestErasure(queueEnv(), user, { now: () => clock, wipe: 1 });
+		const own = await personIdFor(project, anon);
+		expect(body).toMatchObject({ person_id: own, objects_erased: 1, objects_left: 1 });
+		// Their own object, with their properties, at once; the user's home waits for the alarm.
+		expect((await described(anon)).person).toBeNull();
+		expect((await described(user)).home?.person_id).toBe(own);
+		const id = body.request_id as string;
+		expect((await status())?.wiping).toEqual([{ id, requested_at: clock, objects: 2, wiped: 1 }]);
+		// No batch takes it while it is being wiped.
+		landed();
+		expect(((await call("/claim", { method: "POST" })).body.requests as unknown[]).length).toBe(0);
+
+		expect(await runDurableObjectAlarm(env.ERASURE_QUEUE.getByName(queueName))).toBe(true);
+		expect((await described(user)).home).toBeNull();
+		expect((await status())?.wiping).toEqual([]);
+		const { body: claimed } = await call("/claim", { method: "POST" });
+		expect(claimed.requests).toEqual([{ id, requested_at: clock - IN_FLIGHT_MS, person_ids: 2 }]);
+	});
+
+	it("says nothing is owed where no queue is bound", async () => {
+		expect(await erasureStatus({}, clock)).toBeNull();
+	});
+});

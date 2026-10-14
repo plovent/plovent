@@ -1,0 +1,2998 @@
+{
+  "sdk": {
+    "name": "posthog-dotnet",
+    "version": "2.15.7",
+    "type": "server",
+    "capabilities": [
+      "capture_v0",
+      "encoding_gzip"
+    ]
+  },
+  "protocol": "v0",
+  "fidelity": "wire",
+  "harness": {
+    "repo": "https://github.com/PostHog/posthog-sdk-test-harness",
+    "commit": "e32f08bd30fab57ce543da5808a668d0fda697b0",
+    "license": "MIT, (c) PostHog Inc."
+  },
+  "recorded_at": "2026-10-01T18:49:00+00:00",
+  "summary": {
+    "passed": 30,
+    "failed": 0,
+    "skipped": 0
+  },
+  "tests": {
+    "capture/batch_format.flush_with_no_events_sends_nothing": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Flushing with no pending events should not send a request",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 0
+          }
+        }
+      ],
+      "requests": []
+    },
+    "capture/batch_format.multiple_events_batched_together": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Multiple events should be sent in a single batch request",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "flush_at": 10
+          }
+        },
+        {
+          "action": "capture_multiple",
+          "params": {
+            "count": 5,
+            "params": {
+              "distinct_id": "test_user",
+              "event": "test_event_{index}"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        },
+        {
+          "action": "assert_batch_format",
+          "params": {
+            "has_batch_array": true
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880529427,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-f22211e5c43c3974d3ce3c324ffc5f21-400c751c29039242-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE9WTzY7bIBDH3wXtrZ5owNiAn6O3amUNMCSoSWzZZKVVlHcvdtVeNu09Epf5z/dPw13QnMef/CkGMZ/CWHgtu9mIU17LtORA5/GSjwuVPF3FkOi8ciM8lXASw4+7uN1yrMlWd1L1jiH66EBbcuANW5BoyHDbR3ReNII/+Fpq+N5nN0ascqy98jWUca+1O28rL9UzL9PMS8m8iuH+n7i3c/bbDtNaTtMR4lSuXGr+po8fvKz79EIdZHcwm37kKc9jbUz+zGIoy62u9ZbXsfat8b+VRyNKvlQmdJlrdYWqrxsByu/SDro+d9AKUXXfEAdE8Wj+AomBtE/aQKetAu1MB05GBsOhVejakEjVOZ4AkVV+aSASrfwKhKJyBlsGxp5Aa9ZAfR+g9Sw1W+eUap8D2Ti9NBCFzw5EoU6MBgwigla2HghxBzIkS8pR9H18zmPD9NI82tb1Xw/EW0cpqQjRJAt6+2tWUgs6dMnbIE3Cf/wY/epAtLHqD5D3xy89oh21lQUAAA==",
+          "mock_parsed_events": [
+            {
+              "uuid": "8451269e-dbd9-48a9-b7e8-107a7e36d09b",
+              "event": "test_event_0",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:49.420025+00:00"
+            },
+            {
+              "uuid": "dca4bf47-5482-4975-91de-7ec32093cfa2",
+              "event": "test_event_1",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:49.421081+00:00"
+            },
+            {
+              "uuid": "ad29703e-e06a-44e4-a66c-3be14e899223",
+              "event": "test_event_2",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:49.42205+00:00"
+            },
+            {
+              "uuid": "d204fe07-7000-4285-9ae5-1cf8a29adb6d",
+              "event": "test_event_3",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:49.423396+00:00"
+            },
+            {
+              "uuid": "b89aff2d-d7f8-4026-81a3-4c5fb8c17f02",
+              "event": "test_event_4",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:49.424782+00:00"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/batch_format.uses_proper_batch_structure": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should send events in proper batch format with api_key and batch array",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_batch_format",
+          "params": {
+            "has_api_key_field": true,
+            "has_batch_array": true
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880529206,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-938f1bd18d7d2b1af7150568225b60a5-9665234585b969f3-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31QQW6EMAz8i8WtBCVZdgt5R29VFYXEhahAosSsVCH+3sDeK/ky9tgz4x1M9PoHf0FBnKwmzHTBGiafKSRvzawXPyZDPqygvs2csYbBkJ1Afe6wbd6V5VvH71Z2loneGNa2XDLDUTLucHBOmN65d6gBn7hSoV86L1CDK0p+taSvS9doy5gKPaYQMZHHDGr/h1fNfjgThExTGJkLtCKV/bOvn5jy5R1kI+7NaaMaMfioi7AZZgRFaSuhKp910S38V+eogfxSPmKWWK5LLh9McMbFh+hUW6pvJL89ZPvGueIcjq/jD4cC6rtQAQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "3805c28c-19aa-4402-a0e2-0debdd1a9dd7",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:49.203624+00:00"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/compression.sends_gzip_when_enabled": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should send gzip-compressed data when compression is enabled",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "enable_compression": true
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_request_has_header",
+          "params": {
+            "header": "Content-Encoding",
+            "expected": "gzip"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880529095,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-6b102f5a930dd12da619e65c2557899b-b8408926d5af0ec4-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31QQW6EMAz8i7W3EhTSUCDv6K2qogAGogJBiVmpQvy9hr1X8mXGY4/HB7jN2x/8BQPb1FnCRDfMYPKJQvSdm+3ix+jIhxXM4OaEGbSOugnM1wH77nseHrAclEYptKobofFdirZylVBKOVnqyulWQwb4xJVYfvu8QAY9O/m1I3tvult7wsjyLYYNI3lMYI5/dI/Zt1eCkGgKo+gDrUg8f/H2iTHdt4PKizKvLn7E4DfLxq6dEQzFnUM9fLLsy/oXc2ZAfuGPuGXj7UqqD1FIIYvPojaaq8llowpVv0lppITz+/wDkuxYsVABAAA=",
+          "mock_parsed_events": [
+            {
+              "uuid": "fe5f24e0-4289-4e30-b7a7-222a0547a4b4",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:49.092128+00:00"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.different_events_have_different_uuids": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Different events should have different UUIDs",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event",
+            "properties": {
+              "key": "value"
+            }
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event",
+            "properties": {
+              "key": "value"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_different_uuids"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880528983,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-a38b24048796ecd2e8eb545521b37e29-5cd8d5edd6194a59-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE91QSW7DMAz8C9FbrYCW5SV6R29FIWihY6GOZUhygCLI3ys7aG/9QAFeOOQMOXMHvXr1SV8gYZ2sypTy0VYw+ZRD9FbP6uovUWcfFpCjnhNVYHS2E8j3O2ybd4VM567vaLCsNr1lwtieGYE1c7zp2o4jUsOhArrRksv6cefZVODKJb/YrA6lY7QlimV9jWGlmD0lkHd4vnnT80Zl9jfrZfZm9xNSnsKFuZAXyoWx4+pGMR1OgJ/q9tTv+IWCX1UR1GYmkDluxeKLT6p8UfafyKOC7K8lH31dizpH3rEaGdZv9SDFXqdzP7TYviJKRHhUv+Fog9yhaJg22jDR9KaEox3j4xnbbhCjG9vyxz8PZ8CGi59wPh7f/BvjBnsCAAA=",
+          "mock_parsed_events": [
+            {
+              "uuid": "e9676e8c-1b7c-4bc7-b401-d23656200e32",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "key": "value",
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:48.978505+00:00"
+            },
+            {
+              "uuid": "ab02d043-abab-437b-b4ad-2f905684fdf5",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "key": "value",
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:48.980324+00:00"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.generates_unique_uuids": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Each event should have a unique UUID",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture_multiple",
+          "params": {
+            "count": 5,
+            "params": {
+              "distinct_id": "test_user",
+              "event": "test_event_{index}"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_all_uuids_unique"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880503331,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-3e3845b25b3b51ca6455bb1935aeb647-5abf9651798f12eb-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE9WUy6rbMBCG30WcXT1Bd0t+ju5KMSNplIgmsbGVAyXk3Su7cDY13Wc5/9w/NHoynMv4i36zgc2XOFZa62527FLWOi0l4nW8lfOCtUx3NmS8rtSxgDVe2PDjyR6Pklpyb5D6HAkw6QDaR4QgUYAMsjdaead0Zh2jT7rXFr732Y2RNzm1XuUe67jX2p2PlZbmmZdppqUWWtnw/E/cx7WEbYdprZfpDGmqd6otf9PHT1rWfXomT8Kc+k0/01TmsTXGcCU21OXR1voo69j6tvi/yqtjtdwaE7zNrbrk0oLgwMV34QbtBqlOSnLVf+N84Jy9ui8emXMTUWZIKXPQ3BtAJxxYnQhTzjz3oo1xwGOT35qHVlL8C0ToiAJFBJsbBh3QAsYowCuXs/PeZ0PHQOS7A7HamwMgIkQyjYVP3IK2jsD31oE0SSsXtZUCj4GodwfS9/7ghQRvKFNqF+Z1bCcTJXi5fSboQ3QuYrDxGIh+dyCey68/5OfrD95sb2OVBQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "75ae7fce-ad4b-49ca-b2a1-2b275439834f",
+              "event": "test_event_0",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:23.32037+00:00"
+            },
+            {
+              "uuid": "f005ca2f-ddf0-4095-a818-64deadff0f71",
+              "event": "test_event_1",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:23.324321+00:00"
+            },
+            {
+              "uuid": "14ca1a1c-6f18-4ba6-acc1-938ff8999f5e",
+              "event": "test_event_2",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:23.326495+00:00"
+            },
+            {
+              "uuid": "11bce518-9d06-468e-9768-25d438c4621a",
+              "event": "test_event_3",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:23.327791+00:00"
+            },
+            {
+              "uuid": "b95efed6-194c-40c2-924b-4a9bc88cab6c",
+              "event": "test_event_4",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:23.329027+00:00"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.no_duplicate_events_in_batch": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "A batch request should not contain duplicate events",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "flush_at": 10
+          }
+        },
+        {
+          "action": "capture_multiple",
+          "params": {
+            "count": 5,
+            "params": {
+              "distinct_id": "test_user",
+              "event": "test_event_{index}"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 1
+          }
+        },
+        {
+          "action": "assert_no_duplicate_events_in_batch"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880528868,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-7f7d09a77fef4a465c227cd2d00752f9-f3e7c89e70d4506a-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE9WT24rbMBCG30XsXT1hdLTk5+hdWYwOo0Q0iY2tLCwh717Zpb3ZtPcB3cw/54/Rnfm5jD/pkw1sPsWx0lp3s2OnstZpKdGfx0s5Lr6W6cqG7M8rdSz4Gk9s+HFnt1tJLZl8siolA0FYDiqECEEpAhtQu+R90mRZx+iDrrWF7312Y8Qmp9arXGMd91q787bS0jzzMs201EIrG+7/iXs7l7DtMK31NB0hTfVKteVv+vhBy7pPz8SB60O/6Ueayjy2xj6ciQ11ubW13so6tr4t/rfy6Fgtl8bEX+ZWXaAwwBGQf+d2UNs7WG20Nt8QB0T26P4CCVlIHbUHg9mAssaANyaCF1amXqVouWhzPAHCm/zSQKx28isQUig4ygxB6whKiQy+1wjRxZCl9i5H/RzIxumVgRhUQn0F0seAaJwEhyRAUchgiSS0f4RGq+iJ8nMg8tWBCIlPLiT6bHWkHly2FpR0FnwSHHLg2svotFH/uBD16kAU6v7Phbw/fgEKOUZAlgUAAA==",
+          "mock_parsed_events": [
+            {
+              "uuid": "ead84dd6-b281-4bbc-b44e-8b059daad5e8",
+              "event": "test_event_0",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:48.856556+00:00"
+            },
+            {
+              "uuid": "bf235c5a-60f6-4866-a66c-a283d74dc812",
+              "event": "test_event_1",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:48.858593+00:00"
+            },
+            {
+              "uuid": "e402103f-b55c-442f-a750-c9cbf35a9fc5",
+              "event": "test_event_2",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:48.860424+00:00"
+            },
+            {
+              "uuid": "7cb00693-90e2-4ebf-8ee3-84d0654caeef",
+              "event": "test_event_3",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:48.862303+00:00"
+            },
+            {
+              "uuid": "caf85ce7-9f88-4398-ad21-fb15a3c95645",
+              "event": "test_event_4",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:48.864057+00:00"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.preserves_uuid_and_timestamp_on_batch_retry": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "All events in a batch should keep their original UUIDs and timestamps across retries",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init",
+          "params": {
+            "flush_at": 10
+          }
+        },
+        {
+          "action": "capture_multiple",
+          "params": {
+            "count": 3,
+            "params": {
+              "distinct_id": "test_user",
+              "event": "test_event_{index}"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_uuid_preserved_on_retry"
+        },
+        {
+          "action": "assert_timestamp_preserved_on_retry"
+        },
+        {
+          "action": "assert_no_duplicate_events_in_batch"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880522731,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-6375e45c418b64e1f427434e2d17f820-564c4438919c47ca-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE9WSTW7DIBCF74Kyq4kAgzE+R3dVhQYYx6iObRkcqYpy9xJXyqZR95HYzJufN/OJK4El2i/8Jh1ZBm8zpryHFRliyvMaPYz2HE8r5DhPpOthTFgRB9kPpPu4km2LoTR7IQE4OOq4aahUXFJXm57WAnup++C5cqQieMEpl/LdZw8sK3IoXnHy2e6z9uSWcC2ZZZ0XXHPERLrrP3WHMbr7DXPKw3yiYc4T5tJ/1+0F17RvT8SRq6O+6yec42KLMbgRSZfXrZx1iMkW31L/q9wqkuO5MIHzUqYLJhrKGWX8nbedLE8ctag1f2OsY4zcqgcPxyUEpVrq0CCVptcUAmiqWpTeg3MeQ1njCQ9e5JfmoVrR/gXSGOe5kZL2RroCRCIFDUBr1bAA2PRBq+dAxKsD0UY+fsjn7QfR1odkcwMAAA==",
+          "mock_parsed_events": [
+            {
+              "uuid": "c24aa1ab-b196-4514-b39f-32ef47fdc15b",
+              "event": "test_event_0",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:42.72371+00:00"
+            },
+            {
+              "uuid": "b14ad558-be9e-49f7-ada7-58e4ccabbced",
+              "event": "test_event_1",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:42.725828+00:00"
+            },
+            {
+              "uuid": "69bc1944-f94b-494e-a7aa-3560dae6fd75",
+              "event": "test_event_2",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:42.727941+00:00"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880523739,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-6375e45c418b64e1f427434e2d17f820-204a18485c632842-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE9WSTW7DIBCF74Kyq4kAgzE+R3dVhQYYx6iObRkcqYpy9xJXyqZR95HYzJufN/OJK4El2i/8Jh1ZBm8zpryHFRliyvMaPYz2HE8r5DhPpOthTFgRB9kPpPu4km2LoTR7IQE4OOq4aahUXFJXm57WAnup++C5cqQieMEpl/LdZw8sK3IoXnHy2e6z9uSWcC2ZZZ0XXHPERLrrP3WHMbr7DXPKw3yiYc4T5tJ/1+0F17RvT8SRq6O+6yec42KLMbgRSZfXrZx1iMkW31L/q9wqkuO5MIHzUqYLJhrKGWX8nbedLE8ctag1f2OsY4zcqgcPxyUEpVrq0CCVptcUAmiqWpTeg3MeQ1njCQ9e5JfmoVrR/gXSGOe5kZL2RroCRCIFDUBr1bAA2PRBq+dAxKsD0UY+fsjn7QfR1odkcwMAAA==",
+          "mock_parsed_events": [
+            {
+              "uuid": "c24aa1ab-b196-4514-b39f-32ef47fdc15b",
+              "event": "test_event_0",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:42.72371+00:00"
+            },
+            {
+              "uuid": "b14ad558-be9e-49f7-ada7-58e4ccabbced",
+              "event": "test_event_1",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:42.725828+00:00"
+            },
+            {
+              "uuid": "69bc1944-f94b-494e-a7aa-3560dae6fd75",
+              "event": "test_event_2",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:42.727941+00:00"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.preserves_uuid_and_timestamp_on_retry": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Both UUID and timestamp should remain identical across retry attempts",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 10000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 3
+          }
+        },
+        {
+          "action": "assert_uuid_preserved_on_retry"
+        },
+        {
+          "action": "assert_timestamp_preserved_on_retry"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880509596,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-00eaf2078bf415bdab1921307ddd6d28-7b404cea81356255-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE32QTW6FMAyE72KxK0HhP8k5uquqKICBqEBQYp5UIe7ewNt36fHYn8cnmN3qH/wFBfvca8JAT5nCbAM5b3uz6NVO3pB1G6jRLAFT6Az1M6ivE47DDnFYDKKUVT2wrjTIqqoemRhlw/pKoBStabFpIQV84UbR/nDeRQpDJNmtJ/1selpHQB/tu3c7erIYQJ3/+JLFdncCF2h2ExscbUhx/tb1C314bociy+vsPiOZ0NldR7DpFgRF/oihEht05Eb/W7lSILvGj5h1j9sLXjQs54znn7lQlVCFzGpZSpF/cK44h+v7+gNcCwL2UAEAAA==",
+          "mock_parsed_events": [
+            {
+              "uuid": "8d83945d-b3ae-445f-8f96-c48e987a7e67",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:29.593981+00:00"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880510600,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-00eaf2078bf415bdab1921307ddd6d28-a9716ac7be0941ae-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE32QTW6FMAyE72KxK0HhP8k5uquqKICBqEBQYp5UIe7ewNt36fHYn8cnmN3qH/wFBfvca8JAT5nCbAM5b3uz6NVO3pB1G6jRLAFT6Az1M6ivE47DDnFYDKKUVT2wrjTIqqoemRhlw/pKoBStabFpIQV84UbR/nDeRQpDJNmtJ/1selpHQB/tu3c7erIYQJ3/+JLFdncCF2h2ExscbUhx/tb1C314bociy+vsPiOZ0NldR7DpFgRF/oihEht05Eb/W7lSILvGj5h1j9sLXjQs54znn7lQlVCFzGpZSpF/cK44h+v7+gNcCwL2UAEAAA==",
+          "mock_parsed_events": [
+            {
+              "uuid": "8d83945d-b3ae-445f-8f96-c48e987a7e67",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:29.593981+00:00"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880512607,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-00eaf2078bf415bdab1921307ddd6d28-7e26a7fd19f4ace4-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE32QTW6FMAyE72KxK0HhP8k5uquqKICBqEBQYp5UIe7ewNt36fHYn8cnmN3qH/wFBfvca8JAT5nCbAM5b3uz6NVO3pB1G6jRLAFT6Az1M6ivE47DDnFYDKKUVT2wrjTIqqoemRhlw/pKoBStabFpIQV84UbR/nDeRQpDJNmtJ/1selpHQB/tu3c7erIYQJ3/+JLFdncCF2h2ExscbUhx/tb1C314bociy+vsPiOZ0NldR7DpFgRF/oihEht05Eb/W7lSILvGj5h1j9sLXjQs54znn7lQlVCFzGpZSpF/cK44h+v7+gNcCwL2UAEAAA==",
+          "mock_parsed_events": [
+            {
+              "uuid": "8d83945d-b3ae-445f-8f96-c48e987a7e67",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:29.593981+00:00"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.preserves_uuid_on_retry": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "UUIDs should be preserved when retrying",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_uuid_preserved_on_retry"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880503470,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-5848a48de40f2d94450f4a2f9dee8836-49bc07e3515e1902-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Q226EIBD9l8m+VQywoi7f0bemISCskqoQGDdpjP9edN/7OGfOZc7soKNXP+4XJMRpUOgyXmMFk88Ykh/0rBY/Jo0+rCCfes6uAqNxmEB+7bBt3hax6ai9d6wlgzFP0ljxIMYISpgWou0a0ViuoQL3cisW+pXzHiqwJcmvA6rL6Vpt2aVCjylEl9C7DHL/h3ebvTkbhIxTGIkNuDos+hNXL5fydTvwmom6O/HRBR9VCdZmdiAxbaXUzWdVcgv/jRwVoF/KR/QSizunvCWMEso+WS+bXvJ73bRU9PyDUkkpHN/HH8dKFX1QAQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "b70d3716-cbbf-4d59-bb50-1a5567454d2a",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:23.460582+00:00"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880504481,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-5848a48de40f2d94450f4a2f9dee8836-6e3a17b2b949603a-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Q226EIBD9l8m+VQywoi7f0bemISCskqoQGDdpjP9edN/7OGfOZc7soKNXP+4XJMRpUOgyXmMFk88Ykh/0rBY/Jo0+rCCfes6uAqNxmEB+7bBt3hax6ai9d6wlgzFP0ljxIMYISpgWou0a0ViuoQL3cisW+pXzHiqwJcmvA6rL6Vpt2aVCjylEl9C7DHL/h3ebvTkbhIxTGIkNuDos+hNXL5fydTvwmom6O/HRBR9VCdZmdiAxbaXUzWdVcgv/jRwVoF/KR/QSizunvCWMEso+WS+bXvJ73bRU9PyDUkkpHN/HH8dKFX1QAQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "b70d3716-cbbf-4d59-bb50-1a5567454d2a",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:23.460582+00:00"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/error_handling.does_not_retry_on_403": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should not retry on 403 Forbidden",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 403,
+                "body": "{\"error\": \"Forbidden\"}"
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 2000
+          }
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880529536,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-d442cdb3bb72134180193267fa84ed8e-0ac6c7a405811641-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Q0W6DMAz8F6tvIyihQNd8R9+mKUrAhWhAosRUmhD/PkPfJ1myfD7f2d7ARm9+8Bc0xLEzhJnOsoDRZwrJd3Yysx+SJR8W0E87ZSzAWepG0F8brKvvefhW1XhtZS06TqKuGiesU07Ujeyf7b1pb9JCAfjChZh++ryLAnp28ktH5lQ6W2vGxPSYQsREHjPo7R/eZfLuuCBkGsMg+kALEs8fuHlhyufuUJWqKW8HPmDw0bCxdROCprTyURefDfsy/43sBZCf+SN2jqxeyaoVSgqpHupT1xz3srnWqvqQUksJ+/f+B/1w6eVPAQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "724e3604-ce36-425b-ab1b-450df695670a",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:49.53412+00:00"
+            }
+          ],
+          "mock_response_status": 403,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Forbidden\"}"
+        }
+      ]
+    },
+    "capture/error_handling.does_not_retry_on_413": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should not retry on 413 Payload Too Large",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 413,
+                "body": "{\"error\": \"Payload too large\"}"
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 2000
+          }
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880531651,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-90da9d11091a51cda4740b5bdea4a052-e5e4b7b843f11fc5-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Qy26EMAz8F2tvJSiBQCHfsbeqikIwEBUISsxKFeLfG9h7jx7Pw+MDzOb0D/6Cgm2ymjDSPWYwuUg+OGtmvbgxGHJ+BTWYOWIGnSE7gfo6YN9dn8S8kWZoRcEslgWTth2YwaFktWyNEZWseF1BBvjClRL9znkPGfQpya2W9O10r/aIIdG34DcM5DCCOv7hPWbXXQ18pMmPrPe0IiX9hesXhnjfDkUuqvzzwkf0btMp2HQzgqKwp1IPF3XKTfw3cmZAbkkfMcuW3Ate1ExwxsVTNEo2qhJ5LZuiKj84V5zD+X3+AVRunvxQAQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "084af912-ce32-4c9f-aef3-649aa1545065",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:51.648253+00:00"
+            }
+          ],
+          "mock_response_status": 413,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Payload too large\"}"
+        }
+      ]
+    },
+    "capture/error_handling.retries_on_408": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should retry on 408 Request Timeout",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 408,
+                "body": "{\"error\": \"Request timeout\"}"
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_final_success"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880533777,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-dc3abb046be9018c57175348fb379789-c3d8bde246dcb9ed-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Qy26EMAz8F2tvJShAeCjf0VtVRUkwS1QgUWJWqhD/3sDee/R4Hh4foINTP/gLEsJsFWGieyxgdol8dFYvanXPqMn5DeSkl4QFGE12Bvl1wL67MYu7TnR2GgQzjRFMNF3FTDdZZno7ci0GPmALBeALN8r0O+c9FDDmJLdZUrfTvdoTxkwP0QeM5DCBPP7hPRZnrgY+0eyfbPS0IWX9hasXxnTfDnVZtWV/4U/0LqgcrM2CICnuudTDJZVzM/+NnAWQW/NH9Bqye83rjlWc8eqzGqQYZNuUfV/nrh+cS87h/D7/AOcIa0NQAQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "6646cf84-b3b4-4361-b6fc-b7cd0a4808e5",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:53.772436+00:00"
+            }
+          ],
+          "mock_response_status": 408,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Request timeout\"}"
+        },
+        {
+          "received_at_ms": 1790880534782,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-dc3abb046be9018c57175348fb379789-fd2f68edb810e6a9-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Qy26EMAz8F2tvJShAeCjf0VtVRUkwS1QgUWJWqhD/3sDee/R4Hh4foINTP/gLEsJsFWGieyxgdol8dFYvanXPqMn5DeSkl4QFGE12Bvl1wL67MYu7TnR2GgQzjRFMNF3FTDdZZno7ci0GPmALBeALN8r0O+c9FDDmJLdZUrfTvdoTxkwP0QeM5DCBPP7hPRZnrgY+0eyfbPS0IWX9hasXxnTfDnVZtWV/4U/0LqgcrM2CICnuudTDJZVzM/+NnAWQW/NH9Bqye83rjlWc8eqzGqQYZNuUfV/nrh+cS87h/D7/AOcIa0NQAQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "6646cf84-b3b4-4361-b6fc-b7cd0a4808e5",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:53.772436+00:00"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.custom_properties_preserved": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Custom properties should be sent to server unchanged",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event",
+            "properties": {
+              "custom_string": "hello",
+              "custom_number": 42,
+              "custom_bool": true
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_property",
+          "params": {
+            "property": "custom_string",
+            "expected": "hello"
+          }
+        },
+        {
+          "action": "assert_event_property",
+          "params": {
+            "property": "custom_number",
+            "expected": 42
+          }
+        },
+        {
+          "action": "assert_event_property",
+          "params": {
+            "property": "custom_bool",
+            "expected": true
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880419801,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-6c1e22dce7042094117df9f19f0ca0e0-95fb99be556ae62c-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE3WQwW7DIBBE/2WVW02EkbETviO3qkLYbGxUbCxYR6qi/Hs3TttbjzvMvpnlDm4N9hO/wMA6DZaw0D5WMIVCKYfBRTuHMTsKaQFzdbFgBb2jYQLzfodtC56X3XVo9PWkhGoRRdP5Tpx860Xnfa8b3XktNVSAN1yI7XvOa6jAc1JYBrI7aX/aCma2rzmtmClgAXOHYeNGsy2UwzIyZMIYE7t+9GWbe94yjfqT+pQiGMobV/4/5RBD/7w/FZrSKHyiBYm5T93eMJf9clDHWh+7pz5iCqtloOsj/vIPoVhuzf6X8qiAwsz/6eaV6UqqVtRSyPpSn0zTGn0+duezVM2blEZKeHw8vgF6pYY8jgEAAA==",
+          "mock_parsed_events": [
+            {
+              "uuid": "afc45f82-26ee-47d7-8d6d-7ddb5457d505",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "custom_string": "hello",
+                "custom_number": 42,
+                "custom_bool": true,
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:46:59.799024+00:00"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.distinct_id_is_string": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "distinct_id should be a string or stringifiable (server SDKs)",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user_123",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_field",
+          "params": {
+            "field": "distinct_id",
+            "expected": "test_user_123"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880419580,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-ba6519248fe700ed116ebe658e543132-8717413dbd03a589-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE4VQS26EMAy9izW7EpTwy5BzdFdVUQIGogJBiRmpQty9gTlAl35+Hz8fYDanf/AXFGxTpwkj3WMGk4vkg+vMrBc3BkPOr6AGM0fMwBrqJlBfB+y765PYDs+27ivLykogq7hB1j6lZIVth2LoeMW5gQzwhSsl+p3zHjLoU5JbO9K3073aIwYtijJJtuA3DOQwgjr+4T5mZ68mPtLkR9Z7WpGSx4XrF4Z4d4AiF3UuL3xE7zadDjB2RlAU9lTu4aJO+Yn/Rs4MyC3pM2bZknvBi4YJzrj4FE9VNapu81rKUjYfnCvO4fw+/wCoVsaVWAEAAA==",
+          "mock_parsed_events": [
+            {
+              "uuid": "bf895d4b-341e-40ae-9877-2b9f2fc0400a",
+              "event": "test_event",
+              "distinct_id": "test_user_123",
+              "properties": {
+                "distinct_id": "test_user_123",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:46:59.577376+00:00"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.event_has_lib_properties": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Events must have $lib and $lib_version properties",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_property",
+          "params": {
+            "property": "$lib",
+            "exists": true
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880419471,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-54e6a4fd6ba92b08270f3866cda1e892-d4984d922063aed4-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Qy26EMAz8F2tvJShAYCHf0VtVRYEYiAokSsxKFeLfG9h7jx7Pw+MDtLfqB39Bgp8HRRjpHjOYbSQX7KAXtdopaLJuAznqJWIGvaZhBvl1wL5bk8SmrNp6aEam67FhwvQ96wRWDMdR90J0puo4ZIAv3CjR75z3kIFJSXYbSN1O92qPGBLdB+cxkMUI8viH91hsfzVwkWY3MeNoQ0r6C1cvDPG+Hcq8qPPnhU/orFcpWPcLgqSwp1IPG1XKTfw3cmZAdk0f0atP7iUvG1ZwxovPopWikXWXi6Z9VuUH55JzOL/PP6HbjWBQAQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "d2385c6f-a5f6-4dbb-94e3-effab449d390",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:46:59.468732+00:00"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.event_has_required_fields": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Events must have 'event' and 'distinct_id' fields (server SDKs)",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "flush_at": 1
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        },
+        {
+          "action": "assert_event_field",
+          "params": {
+            "field": "event",
+            "expected": "test_event"
+          }
+        },
+        {
+          "action": "assert_event_field",
+          "params": {
+            "field": "distinct_id",
+            "expected": "test_user"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880419228,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-3380758028c77c14b71c7af8f91e3b43-6f80875970f426a7-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Qy26EMAz8F2tvJSg8l+Q7equqKAQDUYFEiVmpQvx7A3vv0eN5eHyA9lb94C9I8LNRhJHuMYPZRnLBGr2o1U5Bk3UbyFEvETPoNZkZ5NcB+26HJDY4iO7ZcFY3jWH1WBVMmEoz3mrRCj42QiNkgC/cKNHvnPeQwZCS7GZI3U73ao8YEt0H5zGQxQjy+If3WGx/NXCRZjexwdGGlPQXrl4Y4n07lHnR5M8Ln9BZr1Kw7hcESWFPpR42qpSb+G/kzIDsmj6iV5/cS162rOCMF59FJ+tWNiIveV3V3QfnknM4v88/txrJflABAAA=",
+          "mock_parsed_events": [
+            {
+              "uuid": "ced98750-455c-4f31-9c3a-06a9690f59ae",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:46:59.204348+00:00"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.event_has_timestamp": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Events should have a timestamp field",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_has_field",
+          "params": {
+            "field": "timestamp"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880419911,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-da8ad189b369662808e423ed7d5f0b2a-4bfe5fbc1ddc650e-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Qy26EMAz8F2tvJShhgV3yHb1VVRQSA1GBRIlZqUL8ewN779HjeXi8gw5O/eAvSAiTUYSJrrGAySXy0Rk9q8WNUZPzK8hBzwkL6DWZCeTXDtvmbBb3pmkrMdyZQdOwuhqQPR9asztabU1nm2fdQQH4wpUy/cp5DwXYnORWQ+pyulZbwpjpIfqAkRwmkPs/vNvs+rOBTzT5kVlPK1LWn7h6YUzX7VCVoikfJz6id0HlYN3PCJLilkvdXFI5N/PfyFEAuSV/RC8hu1e8apngjItP8ZR1K5uu7HhXt+KDc8k5HN/HH8otWYhQAQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "bc5621f3-cec5-42fe-87aa-3edadc9d5849",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:46:59.909461+00:00"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.event_has_uuid": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Events must have a valid UUID",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_has_field",
+          "params": {
+            "field": "uuid"
+          }
+        },
+        {
+          "action": "assert_uuid_format",
+          "params": {
+            "field": "uuid"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880419359,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-805bfcb7a138ef938fc6e7d349951ba1-9f3d4cc297a26678-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Qy26EMAz8F4tbCQosUDbfsbeqivLwQlQgUWJWqhD/3sDee5zx2DPjHVRw8gd/QUCYjCRMdMESJpfIR2fULBc3RkXOryCeak5YglZkJhBfO2ybs3m50Wgs8oaZWzOwdhhqNqA1DK3m2N75E/UnlIAvXCnLL583KMFmJ7caktela7QljFkeog8YyWECsf+jK2anzwY+0eRHZj2tSHn/5OULY7qyQ1PVXXXGKEb0LshsrPSMIChuuVThksy+Wf9mjhLILfkjaglnRd70rOaM1496EG0vunt16zretx+cC87h+D7+ACsQCNdQAQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "2becde02-c328-4881-8edc-edb0e490feb7",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:46:59.355064+00:00"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.non_utc_event_timestamp_is_converted_to_utc": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "A timestamp override with a non-UTC offset preserves its instant and is sent in UTC",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "flush_at": 1
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event",
+            "timestamp": "2025-01-02T08:34:05+05:30",
+            "properties": {
+              "timestamp_like": "2025-01-02T08:34:05+05:30"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_field_is_rfc3339",
+          "params": {
+            "field": "timestamp",
+            "expected": "2025-01-02T03:04:05Z"
+          }
+        },
+        {
+          "action": "assert_event_property",
+          "params": {
+            "property": "timestamp_like",
+            "expected": "2025-01-02T08:34:05+05:30"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880420030,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-3de701b46199b86c7cdec0a4d4c5669b-c73e5af8d4427317-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE42QwWrDMAyG30X0trioTrKuPu4ZdtuGcRy1EU1jYzuFUfruU1LYYTAY+CLp+3/91g1cZHumLzAQB28L5bKWFQycS0js3WgvfEqucJjAHN2YqYLOFT+Aeb/BPHMvYvJ1v/O6Ud3eedUc64NyiAfV1ofnXje9lwcV0JWmIvi651FU0Msmnnyxq9M6mjMlwWMKkVJhymBuUPgi8dwl2pHPJC4adatwp1C/4YupG4Ptx4yoX7E1NYr+R/ELrg0u8BOiwYX7O8Fm5E7EMeQyhJPqQ5moiGLp2yulvF4F9HbXbvdL/0SBoxVD142SsaRZzrXhbOVHwj869/9Gu3/evwHhAm5wowEAAA==",
+          "mock_parsed_events": [
+            {
+              "uuid": "ec3d1c24-b7ac-4f39-a009-5396d24dc4dc",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "timestamp_like": "2025-01-02T08:34:05+05:30",
+                "timestamp": "2025-01-02T03:04:05+00:00",
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2025-01-02T03:04:05+00:00"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.token_is_present": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "API token/key must be present in request (server SDKs)",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "api_key": "phc_test_key"
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_token_present",
+          "params": {
+            "expected": "phc_test_key"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880419689,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-d6acdec8095e6338ac075eb2a371e1b2-4dba370f000ba3fd-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Qy26EMAz8F2tvJShheWTzHb1VVRSIWaICiRKzUoX49wb23qPH8/B4BxOc/sFfUBCmQRMmusYCJpfIRzeYWS/uGQ05v4IazZywgN7QMIH62mHbnM3ivjaybczIeG07Vj+wY9LeBeNWWiE7M7b2DgXgC1fK9CvnPRRgc5JbB9KX07XaEsZMD9EHjOQwgdr/4d1m158NfKLJP5n1tCJl/YnrF8Z03Q5VKZqyO/Enehd0Djb9jKAobrnUzSWdczP/jRwFkFvyR8wSsnvFq5YJzrj4FFLVrWoeZSu7VooPzhXncHwff6cHvANQAQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "b4a865af-04d7-49e7-8d31-0d8d187af6d3",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:46:59.687681+00:00"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.does_not_retry_on_400": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should not retry on 400 Bad Request",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 400,
+                "body": "{\"error\": \"Bad request\"}"
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 2000
+          }
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880428278,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-81a5a105155a615c752d0b4635db4cae-aeb5ff04fa5d4224-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Qy26EMAz8F2tvJShJYcnmO/ZWVVEIBqICQYlZqUL8ewN779HjeXi8g129+cFf0LCOzhAmusYCRp8oRO/sZGY/REs+LKB7OyUsoLXkRtBfO2yb77K4dU70j8ayikvBqs45pnopWa96Vd+5Uu0DoQB84UKZfuW8hwK6nOQXR+ZyulZbwpjpawwrRvKYQO//8G6Tb88GIdEYBtYFWpCy/sTNC2O6bgdZirpsTnzA4FeTg207IWiKWy5188nk3Mx/I0cB5Of8ETuv2V1yeWeCMy6eQumq0VyVsqn4Z/3BueYcju/jD+NhesZQAQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "bcc1f97a-4021-4dcc-8f22-f8f856088b9e",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:47:08.274035+00:00"
+            }
+          ],
+          "mock_response_status": 400,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Bad request\"}"
+        }
+      ]
+    },
+    "capture/retry_behavior.does_not_retry_on_401": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should not retry on 401 Unauthorized",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 401,
+                "body": "{\"error\": \"Unauthorized\"}"
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 2000
+          }
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880430403,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-d11b5a98bee4a355e9e97328e940f32e-4e82010c2d9fa60b-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE32QTW6EMAyF72KxK0EJvyHn6K6qogCeISqQKDEjVYi7NzD7Lv387M/PBxhv9Q/+ggI/j5ow0l3mMNtILtjRLHq1z2DIug3UwywRcxgMjTOorwP23U5p2HSyRiFbNjVNxWp8NKznfcWayZStEbLEsYMc8IUbJfvNeRc5TIlkt5H0velu7RFDsvvgPAayGEEd//iyxQ5XAhdpdk82OdqQ0vyl6xeGeN8OZSGa4joje6KzXiewGRYERWFPoTIbdeIm/1s5cyC7po+Y1aftJS9bJjjj4lNIVXdK8KLqZVfLD84V53B+n38ABDGbUAEAAA==",
+          "mock_parsed_events": [
+            {
+              "uuid": "a784e186-d553-4ef5-9093-5da26a182ec7",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:47:10.398748+00:00"
+            }
+          ],
+          "mock_response_status": 401,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Unauthorized\"}"
+        }
+      ]
+    },
+    "capture/retry_behavior.implements_backoff": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should implement exponential backoff",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 15000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 3
+          }
+        },
+        {
+          "action": "assert_backoff_implemented",
+          "params": {
+            "min_first_delay_ms": 100
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880440672,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-f59ecca25b39e7f5126ddac540e2248c-df774fa8dee72d74-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Qy26EMAz8F2tvJchBvDbf0VtVRQG8i1UgKDErVYh/b2DvPXo8D493cCvbH/oFA+vYW6Eo15jByFF84N5NduZncMJ+AfNwU6QMOif9COZrh23jIYl7LAu6Y6mqZuhU2T1q1Q66Vc5R1bRNiXeNkAG9aJFEv3LeQwZDSuKlF3s5XastUkj0NfiVgjBFMPs/vNvE3dnARxn9Uw1eFpKkP3H7ohCv26HIdZU3J/4kz6tNwa6bCIyELZW6cbQpN/HfyJGB8Jw+4uY1uRdY1EqjQv2pW1M2psC8rqsWqw9EgwjH9/EH634U1VABAAA=",
+          "mock_parsed_events": [
+            {
+              "uuid": "c042e904-57db-4bf6-8d18-aae578740910",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:47:20.665805+00:00"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880441677,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-f59ecca25b39e7f5126ddac540e2248c-3ee01dd7ac151d3c-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Qy26EMAz8F2tvJchBvDbf0VtVRQG8i1UgKDErVYh/b2DvPXo8D493cCvbH/oFA+vYW6Eo15jByFF84N5NduZncMJ+AfNwU6QMOif9COZrh23jIYl7LAu6Y6mqZuhU2T1q1Q66Vc5R1bRNiXeNkAG9aJFEv3LeQwZDSuKlF3s5XastUkj0NfiVgjBFMPs/vNvE3dnARxn9Uw1eFpKkP3H7ohCv26HIdZU3J/4kz6tNwa6bCIyELZW6cbQpN/HfyJGB8Jw+4uY1uRdY1EqjQv2pW1M2psC8rqsWqw9EgwjH9/EH634U1VABAAA=",
+          "mock_parsed_events": [
+            {
+              "uuid": "c042e904-57db-4bf6-8d18-aae578740910",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:47:20.665805+00:00"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880443682,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-f59ecca25b39e7f5126ddac540e2248c-1131d1e8b8900584-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Qy26EMAz8F2tvJchBvDbf0VtVRQG8i1UgKDErVYh/b2DvPXo8D493cCvbH/oFA+vYW6Eo15jByFF84N5NduZncMJ+AfNwU6QMOif9COZrh23jIYl7LAu6Y6mqZuhU2T1q1Q66Vc5R1bRNiXeNkAG9aJFEv3LeQwZDSuKlF3s5XastUkj0NfiVgjBFMPs/vNvE3dnARxn9Uw1eFpKkP3H7ohCv26HIdZU3J/4kz6tNwa6bCIyELZW6cbQpN/HfyJGB8Jw+4uY1uRdY1EqjQv2pW1M2psC8rqsWqw9EgwjH9/EH634U1VABAAA=",
+          "mock_parsed_events": [
+            {
+              "uuid": "c042e904-57db-4bf6-8d18-aae578740910",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:47:20.665805+00:00"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880447687,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-f59ecca25b39e7f5126ddac540e2248c-781f0826429d0d97-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Qy26EMAz8F2tvJchBvDbf0VtVRQG8i1UgKDErVYh/b2DvPXo8D493cCvbH/oFA+vYW6Eo15jByFF84N5NduZncMJ+AfNwU6QMOif9COZrh23jIYl7LAu6Y6mqZuhU2T1q1Q66Vc5R1bRNiXeNkAG9aJFEv3LeQwZDSuKlF3s5XastUkj0NfiVgjBFMPs/vNvE3dnARxn9Uw1eFpKkP3H7ohCv26HIdZU3J/4kz6tNwa6bCIyELZW6cbQpN/HfyJGB8Jw+4uY1uRdY1EqjQv2pW1M2psC8rqsWqw9EgwjH9/EH634U1VABAAA=",
+          "mock_parsed_events": [
+            {
+              "uuid": "c042e904-57db-4bf6-8d18-aae578740910",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:47:20.665805+00:00"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.max_retries_respected": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should stop retrying after max_retries attempts",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              }
+            ]
+          }
+        },
+        {
+          "action": "init",
+          "params": {
+            "max_retries": 3
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 15000
+          }
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 4
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880481189,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-5accacb58214a78711de5d40b2e337e7-df353d90738e6c7e-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Q226EIBD9l8m+VQxY7LJ8R9+ahiCMSqpiYNykMf570X3v45w5lzmzg12D+cFf0LCOzhBmusYKxpAppuDsZOYwJEshLqB7O2WsoLPkRtBfO2xb8EUsH/dGOelYbyUyyV3P1HvvWdNyLxt/x/bRQQX4xIUK/cp5DRX4khQWR+ZyulZbxlToa4orJgqYQe//8G5T6M4GMdMYB+YjLUhFf+LmiSlft0NTi7a+n/iAMaymBNtuQtCUtlLqFrIpuYX/Qo4KKMzlI3Zei3vDmw8mOOPiUygtleaiFqpVrXzjXHMOx/fxB6XPxQlQAQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "49728c4c-fa4e-40cf-83fd-250d42d7e59b",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:01.185854+00:00"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880482193,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-5accacb58214a78711de5d40b2e337e7-ee931c4b77182a4e-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Q226EIBD9l8m+VQxY7LJ8R9+ahiCMSqpiYNykMf570X3v45w5lzmzg12D+cFf0LCOzhBmusYKxpAppuDsZOYwJEshLqB7O2WsoLPkRtBfO2xb8EUsH/dGOelYbyUyyV3P1HvvWdNyLxt/x/bRQQX4xIUK/cp5DRX4khQWR+ZyulZbxlToa4orJgqYQe//8G5T6M4GMdMYB+YjLUhFf+LmiSlft0NTi7a+n/iAMaymBNtuQtCUtlLqFrIpuYX/Qo4KKMzlI3Zei3vDmw8mOOPiUygtleaiFqpVrXzjXHMOx/fxB6XPxQlQAQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "49728c4c-fa4e-40cf-83fd-250d42d7e59b",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:01.185854+00:00"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880484198,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-5accacb58214a78711de5d40b2e337e7-e7bc16bb7dfcfe60-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Q226EIBD9l8m+VQxY7LJ8R9+ahiCMSqpiYNykMf570X3v45w5lzmzg12D+cFf0LCOzhBmusYKxpAppuDsZOYwJEshLqB7O2WsoLPkRtBfO2xb8EUsH/dGOelYbyUyyV3P1HvvWdNyLxt/x/bRQQX4xIUK/cp5DRX4khQWR+ZyulZbxlToa4orJgqYQe//8G5T6M4GMdMYB+YjLUhFf+LmiSlft0NTi7a+n/iAMaymBNtuQtCUtlLqFrIpuYX/Qo4KKMzlI3Zei3vDmw8mOOPiUygtleaiFqpVrXzjXHMOx/fxB6XPxQlQAQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "49728c4c-fa4e-40cf-83fd-250d42d7e59b",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:01.185854+00:00"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880488202,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-5accacb58214a78711de5d40b2e337e7-3415de08054c7417-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Q226EIBD9l8m+VQxY7LJ8R9+ahiCMSqpiYNykMf570X3v45w5lzmzg12D+cFf0LCOzhBmusYKxpAppuDsZOYwJEshLqB7O2WsoLPkRtBfO2xb8EUsH/dGOelYbyUyyV3P1HvvWdNyLxt/x/bRQQX4xIUK/cp5DRX4khQWR+ZyulZbxlToa4orJgqYQe//8G5T6M4GMdMYB+YjLUhFf+LmiSlft0NTi7a+n/iAMaymBNtuQtCUtlLqFrIpuYX/Qo4KKMzlI3Zei3vDmw8mOOPiUygtleaiFqpVrXzjXHMOx/fxB6XPxQlQAQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "49728c4c-fa4e-40cf-83fd-250d42d7e59b",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:48:01.185854+00:00"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.respects_retry_after_header": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should respect Retry-After header",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 429,
+                "headers": {
+                  "Retry-After": "3"
+                },
+                "body": "{\"error\": \"Rate limited\"}"
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_retry_delay",
+          "params": {
+            "min_delay_ms": 2500
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880432531,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-30f2964fbd63abeb94bdb0602b943f4a-f314a098fa7005b4-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Qy26EMAz8F2tvJSgkZFnyHb1VVRTALFGBRIlZqUL8ewN773HG87C9gw3O/OAvaAhTbwgTXbCAySXy0fV2Not7RkvOr6BHOycsoLPUT6C/dtg2N2Rzf29EXdeSSZSK1a1CZh+dZIMcW8yTUakRCsAXrpTlV88bFDDkJrf2ZK6ka7QljFkeog8YyWECvf+ju82uOy/wiSb/ZIOnFSn7T968MKZrdxBlpcrm5J/oXTC52HYzgqa45aNuLpncm/Vv5iiA3JI/YpeQ0wUXd1ZxxqvP6qHrRleiVEI2rfzgXHMOx/fxB4zrwBdQAQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "c6724443-3e35-495e-a8b3-d3f9e244f55f",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:47:12.523793+00:00"
+            }
+          ],
+          "mock_response_status": 429,
+          "mock_response_headers": {
+            "Retry-After": "3"
+          },
+          "mock_response_body": "{\"error\": \"Rate limited\"}"
+        },
+        {
+          "received_at_ms": 1790880435540,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-30f2964fbd63abeb94bdb0602b943f4a-fca0edd13d077983-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Qy26EMAz8F2tvJSgkZFnyHb1VVRTALFGBRIlZqUL8ewN773HG87C9gw3O/OAvaAhTbwgTXbCAySXy0fV2Not7RkvOr6BHOycsoLPUT6C/dtg2N2Rzf29EXdeSSZSK1a1CZh+dZIMcW8yTUakRCsAXrpTlV88bFDDkJrf2ZK6ka7QljFkeog8YyWECvf+ju82uOy/wiSb/ZIOnFSn7T968MKZrdxBlpcrm5J/oXTC52HYzgqa45aNuLpncm/Vv5iiA3JI/YpeQ0wUXd1ZxxqvP6qHrRleiVEI2rfzgXHMOx/fxB4zrwBdQAQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "c6724443-3e35-495e-a8b3-d3f9e244f55f",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:47:12.523793+00:00"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.retries_on_500": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should retry on 500 Internal Server Error",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 500,
+                "body": "{\"error\": \"Internal server error\"}"
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_final_success"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880462807,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-7bacc8796c37b60d9624da22ea447740-68ff59c26b3fc6f0-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Qy26EMAz8F2tvJSgJsOzmO3qrqigBA1GBRIlZqUL8ewN779HjeXi8gwlO/+AvKAhTpwkTXWMBk0vko+vMrBc3RkPOr6AGMycswBrqJlBfO2yb67O46SrR1M+WNbxrWG2HgdmqrZiwz7swkg/CWigAX7hSpl8576GAPie5tSN9OV2rLWHM9BB9wEgOE6j9H95tdvZs4BNNfmS9pxUp609cvzCm63aQpWjK9sRH9C7oHGzsjKAobrnUzSWdczP/jRwFkFvyR8wSsrvk8s4EZ1x8ioeqW1XL8sFlLcQH54pzOL6PP84sR6JQAQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "5c315497-50c5-4bff-b373-1b961a20f1bb",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:47:42.802411+00:00"
+            }
+          ],
+          "mock_response_status": 500,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Internal server error\"}"
+        },
+        {
+          "received_at_ms": 1790880463814,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-7bacc8796c37b60d9624da22ea447740-6f256f7a3715ee7b-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Qy26EMAz8F2tvJSgJsOzmO3qrqigBA1GBRIlZqUL8ewN779HjeXi8gwlO/+AvKAhTpwkTXWMBk0vko+vMrBc3RkPOr6AGMycswBrqJlBfO2yb67O46SrR1M+WNbxrWG2HgdmqrZiwz7swkg/CWigAX7hSpl8576GAPie5tSN9OV2rLWHM9BB9wEgOE6j9H95tdvZs4BNNfmS9pxUp609cvzCm63aQpWjK9sRH9C7oHGzsjKAobrnUzSWdczP/jRwFkFvyR8wSsrvk8s4EZ1x8ioeqW1XL8sFlLcQH54pzOL6PP84sR6JQAQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "5c315497-50c5-4bff-b373-1b961a20f1bb",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:47:42.802411+00:00"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.retries_on_502": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should retry on 502 Bad Gateway",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 502,
+                "body": "{\"error\": \"Bad gateway\"}"
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_final_success"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880468937,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-6a508176c2c9f64637b708d95001126b-16b95cefd78c579f-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Q226EIBD9l8m+VQwCLcp39K1pCOrsSqpCYNykMf570X3v45w5lzmzg4ve/uAvGIjTYAkzXWMFk88Ukh/cbBf/SI58WMHc3Zyxgt7RMIH52mHb/FjEjeKDdKplstV3ptSoWe+kZlp1shUSxx4FVIBPXKnQr5zXUMFYkvw6kL2crtWWMRV6TCFiIo8ZzP4P7zb7/mwQMk3hwcZAK1LRn7h9YsrX7SDq5r3WJ/7A4KMtwa6fEQylrZS6+WxLbuG/kKMC8kv5iFticRdcfLCGM958Nq1R2qi27qToWvHGueEcju/jD5bnlshQAQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "140c3a48-387f-44d7-ba37-7493823edbe2",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:47:48.932982+00:00"
+            }
+          ],
+          "mock_response_status": 502,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Bad gateway\"}"
+        },
+        {
+          "received_at_ms": 1790880469940,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-6a508176c2c9f64637b708d95001126b-6506e06f2be292fe-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Q226EIBD9l8m+VQwCLcp39K1pCOrsSqpCYNykMf570X3v45w5lzmzg4ve/uAvGIjTYAkzXWMFk88Ukh/cbBf/SI58WMHc3Zyxgt7RMIH52mHb/FjEjeKDdKplstV3ptSoWe+kZlp1shUSxx4FVIBPXKnQr5zXUMFYkvw6kL2crtWWMRV6TCFiIo8ZzP4P7zb7/mwQMk3hwcZAK1LRn7h9YsrX7SDq5r3WJ/7A4KMtwa6fEQylrZS6+WxLbuG/kKMC8kv5iFticRdcfLCGM958Nq1R2qi27qToWvHGueEcju/jD5bnlshQAQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "140c3a48-387f-44d7-ba37-7493823edbe2",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:47:48.932982+00:00"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.retries_on_503": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should retry on 503 Service Unavailable",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503,
+                "body": "{\"error\": \"Service unavailable\"}"
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 3
+          }
+        },
+        {
+          "action": "assert_final_success"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880420143,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-e92bc6473cd01d3df28a488288830fc5-b8094698fad552c2-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Qy26EMAz8F2tvBZTwKJDv2FtVRSEJEBVIlJiVKsS/17D3Hmc84/H4ABWc/LG/ICDMWqJNeMMMZpfQR6fVIlc3RYXObyBGtSSbwaBQzyC+Dth3Z8jMVKvLxvDctKzMa1N2ed+PY85Zpauq0f3QccjAvuyGJL9z3iADQ0lu0yjvTfdoTzaSPEQfbERnE4jjH91jccPVwCec/ZQbj5tF8l+8fNmY7tuhLHhTtBc/We+CpGA1LBYExp1KPVySlEv6N3NmgG6lj6g10PaSlZ/UJ2f8yTtRt4KxgteMVe0HYwTg/D7/AIeFUv1QAQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "0a7c25d1-d702-4d28-99ff-103c335c9b81",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:47:00.140037+00:00"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Service unavailable\"}"
+        },
+        {
+          "received_at_ms": 1790880421153,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-e92bc6473cd01d3df28a488288830fc5-d7f7c7db1f871a3d-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Qy26EMAz8F2tvBZTwKJDv2FtVRSEJEBVIlJiVKsS/17D3Hmc84/H4ABWc/LG/ICDMWqJNeMMMZpfQR6fVIlc3RYXObyBGtSSbwaBQzyC+Dth3Z8jMVKvLxvDctKzMa1N2ed+PY85Zpauq0f3QccjAvuyGJL9z3iADQ0lu0yjvTfdoTzaSPEQfbERnE4jjH91jccPVwCec/ZQbj5tF8l+8fNmY7tuhLHhTtBc/We+CpGA1LBYExp1KPVySlEv6N3NmgG6lj6g10PaSlZ/UJ2f8yTtRt4KxgteMVe0HYwTg/D7/AIeFUv1QAQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "0a7c25d1-d702-4d28-99ff-103c335c9b81",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:47:00.140037+00:00"
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880423158,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-e92bc6473cd01d3df28a488288830fc5-d6b69ac17f0e2244-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Qy26EMAz8F2tvBZTwKJDv2FtVRSEJEBVIlJiVKsS/17D3Hmc84/H4ABWc/LG/ICDMWqJNeMMMZpfQR6fVIlc3RYXObyBGtSSbwaBQzyC+Dth3Z8jMVKvLxvDctKzMa1N2ed+PY85Zpauq0f3QccjAvuyGJL9z3iADQ0lu0yjvTfdoTzaSPEQfbERnE4jjH91jccPVwCec/ZQbj5tF8l+8fNmY7tuhLHhTtBc/We+CpGA1LBYExp1KPVySlEv6N3NmgG6lj6g10PaSlZ/UJ2f8yTtRt4KxgteMVe0HYwTg/D7/AIeFUv1QAQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "0a7c25d1-d702-4d28-99ff-103c335c9b81",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:47:00.140037+00:00"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.retries_on_504": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should retry on 504 Gateway Timeout",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 504,
+                "body": "{\"error\": \"Gateway timeout\"}"
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_final_success"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880475071,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-3fa76a0f5bf0c324e0587289042d1a8b-b5f8ac78c26ce6ae-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Qy26EMAz8F2tvJShAeGy+o7eqihIwEBVIlJiVKsS/N7D3Hj2eh8cHaG/VD/6CBD/3ijDSPWYw20gu2F4varVT0GTdBnLUS8QMjKZ+Bvl1wL7bIYlxNG3TCMGaAjUTFXJm+pazynSj4c+yF08BGeALN0r0O+c9ZDCkJLv1pG6ne7VHDInug/MYyGIEefzDeyzWXA1cpNlNbHC0ISX9hasXhnjfDmVe1Hl74RM661UK1mZBkBT2VOpho0q5if9GzgzIrukjevXJveRlwwrOePFZdFK0sq5z3ohKdB+cS87h/D7/AOpkDs5QAQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "efb76644-61ea-43e0-bc70-3b8fb092c494",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:47:55.064348+00:00"
+            }
+          ],
+          "mock_response_status": 504,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Gateway timeout\"}"
+        },
+        {
+          "received_at_ms": 1790880476075,
+          "method": "POST",
+          "path": "/batch",
+          "query": {},
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "traceparent": "00-3fa76a0f5bf0c324e0587289042d1a8b-b53cfc94fcb7768d-00",
+            "user-agent": "posthog-dotnet/2.15.7 (.NET 10.0.11; macOS 27.0.0; Arm64)"
+          },
+          "body_base64": "H4sIAAAAAAAEE31Qy26EMAz8F2tvJShAeGy+o7eqihIwEBVIlJiVKsS/N7D3Hj2eh8cHaG/VD/6CBD/3ijDSPWYw20gu2F4varVT0GTdBnLUS8QMjKZ+Bvl1wL7bIYlxNG3TCMGaAjUTFXJm+pazynSj4c+yF08BGeALN0r0O+c9ZDCkJLv1pG6ne7VHDInug/MYyGIEefzDeyzWXA1cpNlNbHC0ISX9hasXhnjfDmVe1Hl74RM661UK1mZBkBT2VOpho0q5if9GzgzIrukjevXJveRlwwrOePFZdFK0sq5z3ohKdB+cS87h/D7/AOpkDs5QAQAA",
+          "mock_parsed_events": [
+            {
+              "uuid": "efb76644-61ea-43e0-bc70-3b8fb092c494",
+              "event": "test_event",
+              "distinct_id": "test_user",
+              "properties": {
+                "distinct_id": "test_user",
+                "$lib": "posthog-dotnet",
+                "$lib_version": "2.15.7",
+                "$geoip_disable": true,
+                "$is_server": true
+              },
+              "timestamp": "2026-10-01T18:47:55.064348+00:00"
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    }
+  }
+}

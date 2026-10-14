@@ -1,0 +1,1407 @@
+/**
+ * Experiments' results (API.md §5.18): PostHog's `ExperimentQuery`, as its
+ * runner builds it (`products/experiments/backend/hogql_queries/` at
+ * `6e7cc9f`), as SQL. Its statistics are `experiment-stats.ts`'s, and
+ * `experiment-results.ts` brings the two together.
+ *
+ * ## Exposures
+ *
+ * Who saw which variant: each person — or group, for a group experiment — with
+ * a `$feature_flag_called` event of the experiment's flag, from its start to
+ * its end both included, whose `$feature_flag_response` is one of the
+ * variants, the test accounts left out unless asked. Or, with a custom
+ * exposure, its event or action, the variant read from `$feature/<flag>`. One
+ * exposed to two variants is `$multiple`, and left out of the results; or,
+ * with `first_seen`, keeps the first. Their first exposure is when their
+ * metric starts.
+ *
+ * - A call carrying its variant's key — the Rules v2 contract's
+ *   `$feature_flag_variant` — is of that variant, whatever its response:
+ *   number and object variants, and variants sharing a value, are told
+ *   apart by it. A call without, a v1 client's, is of the variant its
+ *   response reports. One naming another experiment in
+ *   `$feature_flag_experiment_id` is that experiment's.
+ * - A response that is no variant is no exposure.
+ * - One whose `$feature_flag_reason` says the flag was not split — a holdout,
+ *   a paused experiment, a rollout's miss, no rule matched — is no exposure
+ *   either: plovent's flags give those the flag's default, which can be a
+ *   variant's value, where PostHog's give `holdout-<id>` or `false`.
+ * - Where plovent's flag's variants have keys other than their values, the
+ *   SDKs report the value, and each is read as its variant's key.
+ * - With an activation event, one is exposed at their first activation from
+ *   their first flag exposure on, in the variant the flag gave them, as
+ *   PostHog's `activation_config`; one who never activates is not exposed.
+ *
+ * ## Metrics
+ *
+ * Each exposed one's value, over the events from their first exposure — for
+ * the conversion window, where one is set — then summed per variant: how
+ * many, the sum of their values, and of the squares; a ratio's denominator's
+ * the same, and the sum of the products.
+ *
+ * - **Mean:** a count, a sum, an average, a minimum or maximum of a property,
+ *   distinct sessions, people or groups, or an aggregate in SQL; none is 0.
+ *   Of a session property, each session's value once, of the sessions whose
+ *   first metric event is from the first exposure on: one with none of those
+ *   is no sample, as in PostHog.
+ *   Clamped to percentiles of everyone's values — each breakdown
+ *   combination's own — `$multiple` included, where asked, as PostHog's
+ *   `quantileExact` takes them; or 1 at a threshold and 0 below it.
+ * - **Funnel:** PostHog's funnel function (`funnels.ts`), the exposure its
+ *   first step, so steps count only after it; within the conversion window,
+ *   or three years.
+ * - **Ratio:** two of the mean's values, each its own.
+ * - **Retention:** of those who did the start event after exposure, whether
+ *   they did the completion event in the retention window from it.
+ *
+ * Metric events are read from the start to the end plus the conversion
+ * window, the end not included, where exposures include it: PostHog's.
+ *
+ * ## Breakdowns
+ *
+ * Up to three properties, each exposed one's as their first exposure — or
+ * activation — had them, the null label where it had none: each row of
+ * sums is a variant's in one combination of their values (PostHog's
+ * `breakdown_value_N`), which `experiment-results.ts` answers each of.
+ *
+ * ## CUPED
+ *
+ * A mean without a threshold or session property, or an ordered funnel
+ * without activation, can carry CUPED's
+ * covariate: each exposed one's metric over the days before their first
+ * exposure — a funnel's, whether they did its last step then — read from
+ * the same events, from that many days before the start. Each variant's
+ * sum of the covariate, of its squares, and of its products with the
+ * metric: PostHog's `covariate_sum`, `covariate_sum_squares` and
+ * `covariate_sum_product`.
+ */
+
+import {
+	type Built,
+	built,
+	overridesCte,
+	overridesSince,
+	PERSON,
+	personJoins,
+	projectArrivalWhere,
+	unique,
+	windowScanOf,
+} from "./common.ts";
+import { literal, timestamp } from "./dialect.ts";
+import {
+	CohortJoins,
+	expressionSql,
+	filterColumns,
+	filterNames,
+	type FilterNode,
+	filterProperties,
+	filterScans,
+	filterSql,
+	type Property,
+	propertyColumns,
+	propertyNumber,
+	propertyText,
+	type RowContext,
+	type SqlExpression,
+} from "./filters.ts";
+import { funnelReachCtes } from "./funnels.ts";
+import { groupAliases, groupJoins, groupKeySql, groupScans, groupTypesOf } from "./groups.ts";
+import { personRevenueJoin } from "./person-revenue.ts";
+import { SESSION_PROPERTIES } from "./session-properties.ts";
+import { sessionsCtes } from "./sessions.ts";
+import { SESSION_MATHS } from "./trends.ts";
+import type { BuildOptions, QueryPlan, Scan, TimeWindow } from "./types.ts";
+
+/** One exposed to more than one variant: PostHog's `MULTIPLE_VARIANT_KEY`. */
+export const MULTIPLE_VARIANT_KEY = "$multiple";
+
+/** A breakdown's value where its property has none: PostHog's `BREAKDOWN_NULL_STRING_LABEL`. */
+export const BREAKDOWN_NULL_LABEL = "$$_posthog_breakdown_null_$$";
+
+/** A funnel's conversion window where none is set: three years, PostHog's. */
+export const FUNNEL_DEFAULT_WINDOW_S = 3 * 365 * 24 * 60 * 60;
+
+/**
+ * `$feature_flag_reason`s, as the SDKs send them — the description, else
+ * the code — of the answers that are no split: the flag's default. With the
+ * Rules v2 contract's other codes that serve no variant, and OpenFeature's
+ * reasons for the same, which an OpenFeature hook may send.
+ */
+export const NOT_SPLIT_REASONS: readonly string[] = [
+	"Holdout condition value",
+	"holdout_condition_value",
+	"holdout",
+	"Experiment paused",
+	"experiment_paused",
+	"Out of rollout bound",
+	"out_of_rollout_bound",
+	"rollout_miss",
+	"No matching condition set",
+	"no_condition_match",
+	"no_rule_match",
+	"flag_disabled",
+	"missing_group_key",
+	"dependency_error",
+	"error",
+	"DEFAULT",
+	"DISABLED",
+	"ERROR",
+];
+
+/**
+ * `/flags` v3's descriptions of the same, `Held out by rule 2` and the like
+ * (`@plovent/edge`'s records): what `@posthog/core` sends as the reason where
+ * a description is given.
+ */
+export const NOT_SPLIT_DESCRIPTIONS: readonly string[] = [
+	"Held out by rule %",
+	"Rule % rollout miss",
+	"Rule %'s experiment is paused",
+	"No rule matched",
+	"The request names no group of the flag's group type",
+];
+
+/** A variant: its key, and what an SDK reports for it. */
+export interface ExperimentArm {
+	key: string;
+	/**
+	 * `$feature_flag_response` for it, as text: its key, for PostHog's flags.
+	 * Null where no report tells it — a number's or an object's, or a value
+	 * another variant shares — so only its variant key does.
+	 */
+	value: string | null;
+}
+
+/**
+ * Where a flag call carries its variant's key: the Rules v2 contract's
+ * `$feature_flag_variant` (`feature_flag_called_context.schema.json`,
+ * harness `e32f08b`), which `@plovent/browser/flags` sends too.
+ */
+export const VARIANT_KEY_PROPERTY = "$feature_flag_variant";
+
+/** An event, an action (among `filters`, with `event` null), or any event, and its filters. */
+export interface EventSpec {
+	event: string | null;
+	filters?: FilterNode;
+}
+
+/** Which exposures count: PostHog's experiment and its `exposure_criteria`. */
+export interface ExperimentScope {
+	flag: string;
+	/** In the flag's order: what results list. */
+	arms: readonly ExperimentArm[];
+	/**
+	 * The flag's experiment rule's id: a flag call naming another experiment
+	 * in `$feature_flag_experiment_id` is none of this one's exposures.
+	 */
+	experiment_id?: number;
+	/** The experiment's start, and its end — or now — both included. */
+	from: Date;
+	to: Date;
+	/** A custom exposure, its variant read from `$feature/<flag>`: `$feature_flag_called` without. */
+	exposure?: EventSpec;
+	/**
+	 * PostHog's `activation_config`, with the flag's own exposure: one counts
+	 * once they do this, from their first exposure on, and is exposed then.
+	 */
+	activation?: EventSpec;
+	multiple_variants: "exclude" | "first_seen";
+	/** The project's test account filters, on exposures only. */
+	tests?: FilterNode;
+	/** A group experiment's group type, by name. */
+	group?: string;
+	/**
+	 * Up to three properties each exposed one is broken down by, as their
+	 * first exposure — their first activation — had them: PostHog's
+	 * `breakdownFilter.breakdowns`.
+	 */
+	breakdowns?: readonly Property[];
+	/**
+	 * PostHog's `only_count_matured_users`: only those whose conversion
+	 * window has passed by `now`.
+	 */
+	matured?: boolean;
+	/**
+	 * The arm those the flag's rollout missed are counted in, by key: a plain
+	 * flag's rollout against its own misses, the flag's previous state for
+	 * them, split by the same hash (plovent's guardrails, API.md §5.45). The
+	 * misses are otherwise no exposures, as PostHog's are not.
+	 */
+	rollout_misses?: string;
+	now: Date;
+}
+
+/** A flag call's reason, in PostHog's words or its code, for one its rollout missed. */
+export const ROLLOUT_MISS_REASONS: readonly string[] = [
+	"Out of rollout bound",
+	"out_of_rollout_bound",
+	"rollout_miss",
+];
+/** Its description, where a client sends one. */
+const ROLLOUT_MISS_DESCRIPTION = "Rule % rollout miss";
+
+/** A mean's math: PostHog's `ExperimentMetricMathType`, `hogql` as `sql`. */
+export type ExperimentMath =
+	| "total"
+	| "sum"
+	| "avg"
+	| "min"
+	| "max"
+	| "unique_session"
+	| "dau"
+	| "unique_group"
+	| "sql";
+
+/** What a mean, or one side of a ratio, takes of each exposed one's events. */
+export interface ExperimentSource extends EventSpec {
+	math: ExperimentMath;
+	/** An event property, for `sum`, `avg`, `min` and `max`: 1 an event without. */
+	property?: string;
+	/** `property` is a session property's, `sessions.ts`'s: each session's value once. */
+	session?: boolean;
+	/** `unique_group`'s group type, by name. */
+	group?: string;
+	/** `sql`'s aggregate over the events; or, `sql_value`, each event's value, summed. */
+	sql?: SqlExpression;
+	sql_value?: boolean;
+}
+
+/** PostHog's outlier handling: percentiles to clamp to, from 0 to 1. */
+export interface Outliers {
+	lower?: number;
+	upper?: number;
+	/** The upper percentile of the values that are not 0. */
+	ignore_zeros?: boolean;
+}
+
+export type RetentionUnit = "second" | "minute" | "hour" | "day" | "week" | "month";
+
+/** CUPED's lookback, PostHog's: 14 days unless said, from 1 to 30. */
+export const DEFAULT_CUPED_LOOKBACK_DAYS = 14;
+export const MAX_CUPED_LOOKBACK_DAYS = 30;
+
+/** CUPED's covariate: the metric over this many days before the first exposure. */
+export interface Cuped {
+	lookback_days: number;
+}
+
+export type ExperimentMetric =
+	| {
+			kind: "mean";
+			source: ExperimentSource;
+			/** Seconds from the first exposure; 0 to the end. */
+			window_s: number;
+			outliers?: Outliers;
+			/** 1 for a value at it or above, 0 below: a proportion. */
+			threshold?: number;
+			cuped?: Cuped;
+	  }
+	| {
+			kind: "funnel";
+			steps: readonly EventSpec[];
+			order: "ordered" | "unordered";
+			window_s: number;
+			cuped?: Cuped;
+	  }
+	| {
+			kind: "ratio";
+			numerator: ExperimentSource;
+			denominator: ExperimentSource;
+			numerator_outliers?: Outliers;
+			denominator_outliers?: Outliers;
+			window_s: number;
+	  }
+	| {
+			kind: "retention";
+			/** The start event; or the exposure itself. */
+			start: EventSpec | "exposure";
+			completion: EventSpec;
+			/** From the start, in `unit`s: day and hour by the calendar's, in `zone`. */
+			retention: { start: number; end: number; unit: RetentionUnit };
+			start_handling: "first_seen" | "last_seen";
+			window_s: number;
+			zone: string;
+	  };
+
+/** Seconds in a unit, as PostHog's `conversion_window_to_seconds`: a month 30 days. */
+export const UNIT_SECONDS: Readonly<Record<RetentionUnit, number>> = {
+	second: 1,
+	minute: 60,
+	hour: 3600,
+	day: 86_400,
+	week: 604_800,
+	month: 2_592_000,
+};
+
+const MS = (date: Date, seconds: number) => new Date(date.getTime() + seconds * 1000);
+const interval = (seconds: number) => `INTERVAL '${Math.round(seconds)} seconds'`;
+
+/** One reading of `events` with its filters: its row, and what it reads. */
+class Reading {
+	readonly row: RowContext;
+	readonly columns = new Set(["project_id", "event", "timestamp", "person_key", "__ingest_ts"]);
+	private readonly b: Built;
+	private readonly joins: CohortJoins;
+	private readonly grouped: string[];
+	/** A person's revenue now, joined where a breakdown reads it (§5.35). */
+	private readonly revenue: ReturnType<typeof personRevenueJoin>;
+
+	constructor(
+		b: Built,
+		nodes: ReadonlyArray<FilterNode | undefined>,
+		properties: readonly Property[] = [],
+	) {
+		this.b = b;
+		this.joins = new CohortJoins(PERSON, b);
+		this.grouped = groupTypesOf([
+			...nodes.flatMap((node) => filterProperties(node)),
+			...properties,
+		]);
+		this.revenue = personRevenueJoin(b, properties, PERSON);
+		this.row = {
+			dialect: b.dialect,
+			events: "e.",
+			person: PERSON,
+			joins: this.joins,
+			groups: groupAliases(this.grouped),
+			...(this.revenue ? { revenue: this.revenue.revenue } : {}),
+		};
+	}
+
+	/** An event spec's condition, its columns read. */
+	spec(spec: EventSpec): string {
+		const parts: string[] = [];
+		if (spec.event !== null) parts.push(`e.event = ${literal(spec.event)}`);
+		if (spec.filters) parts.push(this.filter(spec.filters));
+		if (parts.length === 0) return "TRUE";
+		return parts.length === 1 ? (parts[0] as string) : `(${parts.join(" AND ")})`;
+	}
+
+	filter(node: FilterNode): string {
+		for (const column of filterColumns(node, this.row)) this.columns.add(column);
+		return filterSql(node, this.row);
+	}
+
+	/** A breakdown's value on the row, as PostHog's: its text, or the null label. */
+	breakdown(property: Property): string {
+		for (const column of propertyColumns(property, this.row)) this.columns.add(column);
+		return `coalesce(${propertyText(property, this.row)}, ${literal(BREAKDOWN_NULL_LABEL)})`;
+	}
+
+	/** `FROM`, with the joins the conditions so far need: call it last. */
+	from(): string {
+		const { catalog } = this.b;
+		return `${catalog.events} e${personJoins(catalog, false)}${this.revenue?.join ?? ""}${this.joins.sql()}${groupJoins(this.b, this.grouped, this.row.groups ?? new Map(), "e.")}`;
+	}
+
+	/** What it scans, over `window`, of `names` where known. */
+	scans(window: TimeWindow, names: readonly string[] | null, nodes: Array<FilterNode | undefined>) {
+		const events: Scan = {
+			table: "events",
+			columns: [...this.columns],
+			...windowScanOf(window, this.b.lag, this.b.late),
+			...(names ? { names } : {}),
+		};
+		return [
+			events,
+			...nodes.flatMap((node) => filterScans(node, this.b)),
+			...this.joins.scans(),
+			...groupScans(this.grouped, this.b),
+			...(this.revenue?.scans ?? []),
+		];
+	}
+}
+
+/** The event names a spec can be; null for any. */
+function namesOf(specs: readonly EventSpec[]): string[] | null {
+	const names: string[] = [];
+	for (const spec of specs) {
+		const own = spec.event === null ? filterNames(spec.filters) : [spec.event];
+		if (own === null) return null;
+		names.push(...own);
+	}
+	return unique(names);
+}
+
+/** The breakdowns' columns, PostHog's: `breakdown_value_1` on. */
+function breakdownColumns(scope: Pick<ExperimentScope, "breakdowns">): string[] {
+	return (scope.breakdowns ?? []).map((_, i) => `breakdown_value_${i + 1}`);
+}
+
+/** Columns carried into a select list or a grouping after its first: `, x.c` each. */
+const carry = (columns: readonly string[], from = "") =>
+	columns.map((column) => `, ${from}${column}`).join("");
+
+/** Each breakdown's value at the row first by `order`, as `breakdown_value_N`. */
+function firstBreakdowns(
+	scope: ExperimentScope,
+	b: Built,
+	reading: Reading,
+	order: string,
+): string {
+	return (scope.breakdowns ?? [])
+		.map(
+			(property, i) =>
+				`,\n        ${b.dialect.first(reading.breakdown(property), order)} AS breakdown_value_${i + 1}`,
+		)
+		.join("");
+}
+
+/** Who an events row's metric belongs to: its person, or its group of the experiment's type. */
+function entityOf(scope: ExperimentScope, b: Built, reading: Reading): string {
+	if (scope.group === undefined) return PERSON;
+	reading.columns.add("groups");
+	return groupKeySql(scope.group, "e.", b.dialect);
+}
+
+/**
+ * Whether exposures are flag calls: `$feature_flag_called`, or PostHog's
+ * `$experiment_exposure`, named or by default. Those carry their variant in
+ * `$feature_flag_response` and their flag in `$feature_flag`, as PostHog's
+ * `build_variant_property` reads them; any other event, in `$feature/<flag>`.
+ */
+function flagCalls(scope: ExperimentScope): boolean {
+	const event = scope.exposure?.event;
+	return (
+		event === undefined || event === "$feature_flag_called" || event === "$experiment_exposure"
+	);
+}
+
+/**
+ * The variant an exposure is of, as its arm's key; null for none. A flag call
+ * carrying its variant's key is of that variant, whatever it reports, as the
+ * Rules v2 contract has it ("Equal-valued arms remain separate analytical
+ * identities through their variant keys"); one without, a v1 client's, is of
+ * the variant its response reports.
+ */
+function armSql(scope: ExperimentScope, b: Built): string {
+	const calls = flagCalls(scope);
+	const property = calls ? "$feature_flag_response" : `$feature/${scope.flag}`;
+	const value = b.dialect.jsonText("e.properties", literal(property));
+	const told = scope.arms.filter((arm) => arm.value !== null);
+	const reported =
+		told.length === scope.arms.length && told.every((arm) => arm.key === arm.value)
+			? value
+			: told.length === 0
+				? "CAST(NULL AS VARCHAR)"
+				: `CASE ${value} ${told.map((arm) => `WHEN ${literal(arm.value as string)} THEN ${literal(arm.key)}`).join(" ")} END`;
+	const keyed = b.dialect.jsonText("e.properties", literal(VARIANT_KEY_PROPERTY));
+	const served = calls ? `coalesce(nullif(${keyed}, ''), ${reported})` : reported;
+	if (scope.rollout_misses === undefined || !calls) return served;
+	// Those the rollout missed are the arm named for them, whatever the flag answered them.
+	return `CASE WHEN ${missedSql(b)} THEN ${literal(scope.rollout_misses)} ELSE ${served} END`;
+}
+
+/** Whether a flag call is one the flag's rollout missed: by its reason, its code or its description. */
+function missedSql(b: Built): string {
+	const reason = `coalesce(${b.dialect.jsonText("e.properties", literal("$feature_flag_reason"))}, '')`;
+	const code = `coalesce(${b.dialect.jsonText("e.properties", literal("$feature_flag_reason_code"))}, '')`;
+	const reasons = ROLLOUT_MISS_REASONS.map(literal).join(", ");
+	return `(${reason} IN (${reasons}) OR ${code} IN (${reasons}) OR ${reason} LIKE ${literal(ROLLOUT_MISS_DESCRIPTION)})`;
+}
+
+/** An events row that is an exposure, in [from, to]. */
+function exposureSql(scope: ExperimentScope, b: Built, reading: Reading): string {
+	reading.columns.add("properties");
+	const { dialect } = b;
+	const parts = [
+		`e.timestamp >= ${timestamp(scope.from)}`,
+		`e.timestamp <= ${timestamp(scope.to)}`,
+	];
+	if (flagCalls(scope)) {
+		parts.push(`e.event = ${literal(scope.exposure?.event ?? "$feature_flag_called")}`);
+		parts.push(
+			`${dialect.jsonText("e.properties", literal("$feature_flag"))} = ${literal(scope.flag)}`,
+		);
+		const reason = `coalesce(${dialect.jsonText("e.properties", literal("$feature_flag_reason"))}, '')`;
+		// A rollout's misses, where they are an arm, are exposures too.
+		const misses = scope.rollout_misses !== undefined;
+		const notSplit = NOT_SPLIT_REASONS.filter(
+			(one) => !(misses && ROLLOUT_MISS_REASONS.includes(one)),
+		);
+		parts.push(`${reason} NOT IN (${notSplit.map(literal).join(", ")})`);
+		for (const pattern of NOT_SPLIT_DESCRIPTIONS) {
+			if (misses && pattern === ROLLOUT_MISS_DESCRIPTION) continue;
+			parts.push(`${reason} NOT LIKE ${literal(pattern)}`);
+		}
+		// The contract's own property, where a client sends it beside a description.
+		parts.push(
+			`coalesce(${dialect.jsonText("e.properties", literal("$feature_flag_reason_code"))}, '') NOT IN (${notSplit.map(literal).join(", ")})`,
+		);
+		// A call naming another experiment, of another rule of the flag, is that one's.
+		if (scope.experiment_id !== undefined) {
+			parts.push(
+				`coalesce(${dialect.jsonText("e.properties", literal("$feature_flag_experiment_id"))}, '') IN ('', ${literal(String(scope.experiment_id))})`,
+			);
+		}
+		if (scope.exposure?.filters) parts.push(reading.filter(scope.exposure.filters));
+	} else if (scope.exposure) {
+		parts.push(reading.spec(scope.exposure));
+	}
+	if (scope.tests) parts.push(reading.filter(scope.tests));
+	parts.push(`${armSql(scope, b)} IN (${scope.arms.map((arm) => literal(arm.key)).join(", ")})`);
+	if (scope.group !== undefined) parts.push(`${entityOf(scope, b, reading)} IS NOT NULL`);
+	return parts.join("\n      AND ");
+}
+
+/** An events row that is an activation, in [from, to]: PostHog's `build_activation_predicate`. */
+function activationSql(scope: ExperimentScope, b: Built, reading: Reading): string {
+	const parts = [
+		`e.timestamp >= ${timestamp(scope.from)}`,
+		`e.timestamp <= ${timestamp(scope.to)}`,
+		reading.spec(scope.activation as EventSpec),
+	];
+	if (scope.tests) parts.push(reading.filter(scope.tests));
+	if (scope.group !== undefined) parts.push(`${entityOf(scope, b, reading)} IS NOT NULL`);
+	return parts.join("\n      AND ");
+}
+
+/** The variant of one exposed to some: `$multiple`, or their first. */
+function variantSql(scope: ExperimentScope, b: Built, arm: string, at: string): string {
+	return scope.multiple_variants === "first_seen"
+		? b.dialect.first(arm, `${at}, ${arm}`)
+		: `CASE WHEN min(${arm}) <> max(${arm}) THEN ${literal(MULTIPLE_VARIANT_KEY)} ELSE min(${arm}) END`;
+}
+
+/** The event names exposures can be: null for any. */
+function exposureNames(scope: ExperimentScope): string[] | null {
+	if (flagCalls(scope)) return [scope.exposure?.event ?? "$feature_flag_called"];
+	return namesOf([scope.exposure as EventSpec]);
+}
+
+/** The window exposures are read over: [from, to]. */
+const exposureWindow = (scope: ExperimentScope): TimeWindow => ({
+	from: scope.from,
+	to: new Date(scope.to.getTime() + 1),
+});
+
+/** `exposures`: one row per exposed one, its variant and its first exposure. */
+function exposuresCte(
+	scope: ExperimentScope,
+	b: Built,
+	window_s: number,
+): { cte: string; scans: Scan[] } {
+	// With activation, the breakdowns are the activation's.
+	const reading = new Reading(
+		b,
+		[scope.exposure?.filters, scope.tests],
+		scope.activation ? [] : (scope.breakdowns ?? []),
+	);
+	const entity = entityOf(scope, b, reading);
+	const where = exposureSql(scope, b, reading);
+	reading.columns.add("event_id");
+	const arm = armSql(scope, b);
+	const window = exposureWindow(scope);
+	// PostHog's maturity gate: the conversion window from the first exposure has passed.
+	const matured =
+		scope.matured && window_s > 0
+			? `\n    HAVING min(e.timestamp) + ${interval(window_s)} <= ${timestamp(scope.now)}`
+			: "";
+	const scans = reading.scans(window, exposureNames(scope), [scope.exposure?.filters, scope.tests]);
+	if (scope.activation) {
+		// Each one's variant and first flag exposure; then their activations from it on.
+		const flags = `flag_exposures AS (
+    SELECT ${entity} AS entity_id,
+        ${variantSql(scope, b, arm, "e.timestamp")} AS variant,
+        min(e.timestamp) AS first_flag_time
+    FROM ${reading.from()}
+    WHERE ${projectArrivalWhere(window, b, "e.").join("\n      AND ")}
+      AND ${where}
+    GROUP BY ${entity}
+)`;
+		const activating = new Reading(
+			b,
+			[scope.activation.filters, scope.tests],
+			scope.breakdowns ?? [],
+		);
+		const activator = entityOf(scope, b, activating);
+		const activated = activationSql(scope, b, activating);
+		activating.columns.add("event_id");
+		const breakdowns = firstBreakdowns(scope, b, activating, "e.timestamp, e.event_id");
+		return {
+			cte: `${flags},
+exposures AS (
+    SELECT ${activator} AS entity_id, min(f.variant) AS variant,
+        min(e.timestamp) AS first_exposure_time,
+        ${b.dialect.first("e.event_id", "e.timestamp, e.event_id")} AS exposure_id${breakdowns}
+    FROM ${activating.from()}
+    JOIN flag_exposures f ON f.entity_id = ${activator}
+    WHERE ${projectArrivalWhere(window, b, "e.").join("\n      AND ")}
+      AND ${activated}
+      AND e.timestamp >= f.first_flag_time
+    GROUP BY ${activator}${matured}
+)`,
+			scans: [
+				...scans,
+				...activating.scans(window, namesOf([scope.activation]), [
+					scope.activation.filters,
+					scope.tests,
+				]),
+			],
+		};
+	}
+	const breakdowns = firstBreakdowns(scope, b, reading, "e.timestamp, e.event_id");
+	const cte = `exposures AS (
+    SELECT ${entity} AS entity_id,
+        ${variantSql(scope, b, arm, "e.timestamp")} AS variant,
+        min(e.timestamp) AS first_exposure_time,
+        ${b.dialect.first("e.event_id", "e.timestamp, e.event_id")} AS exposure_id${breakdowns}
+    FROM ${reading.from()}
+    WHERE ${projectArrivalWhere(window, b, "e.").join("\n      AND ")}
+      AND ${where}
+    GROUP BY ${entity}${matured}
+)`;
+	return { cte, scans };
+}
+
+/**
+ * A metric's events window: from the start — CUPED's lookback before it,
+ * where there is one — to the end plus its conversion window, not included.
+ */
+const metricWindow = (scope: ExperimentScope, window_s: number, lookback_s = 0): TimeWindow => ({
+	from: MS(scope.from, -lookback_s),
+	to: MS(scope.to, window_s),
+});
+
+/** CUPED's lookback, in seconds: none without. */
+const lookbackOf = (cuped: Cuped | undefined) => (cuped ? cuped.lookback_days * 86_400 : 0);
+
+/** Events joined to their exposed one, from the first exposure, in the window where there is one. */
+function attachSql(time: string, window_s: number): string {
+	return window_s > 0
+		? `${time} >= x.first_exposure_time AND ${time} < x.first_exposure_time + ${interval(window_s)}`
+		: `${time} >= x.first_exposure_time`;
+}
+
+/** CUPED's pre-exposure window: the lookback before the first exposure, which it does not include. */
+function preSql(time: string, first: string, lookback_s: number): string {
+	return `${time} >= ${first} - ${interval(lookback_s)} AND ${time} < ${first}`;
+}
+
+/** A source's value on each event, as `value`, and its columns read. */
+function eventValueSql(source: ExperimentSource, b: Built, reading: Reading): string {
+	switch (source.math) {
+		case "total":
+			return "1.0";
+		case "sum":
+		case "avg":
+		case "min":
+		case "max": {
+			if (source.property === undefined) return "1.0";
+			const property = { type: "event" as const, key: source.property };
+			for (const column of propertyColumns(property, reading.row)) reading.columns.add(column);
+			return `coalesce(${propertyNumber(property, reading.row)}, 0)`;
+		}
+		case "unique_session":
+			reading.columns.add("session_id");
+			return "CASE WHEN e.session_id IN ('', '00000000-0000-0000-0000-000000000000') THEN NULL ELSE e.session_id END";
+		case "dau":
+			return PERSON;
+		case "unique_group":
+			if (source.group === undefined) throw new Error("A `unique_group` math names its group type");
+			reading.columns.add("groups");
+			return groupKeySql(source.group, "e.", b.dialect);
+		case "sql":
+			throw new Error("A `sql` math is aggregated over its rows");
+	}
+}
+
+/** A source's value per exposed one, over `m.<column>`, its events' values. */
+function entityValueSql(source: ExperimentSource, column: string): string {
+	switch (source.math) {
+		case "total":
+		case "sum":
+			return `coalesce(sum(${column}), 0)`;
+		case "avg":
+			return `coalesce(avg(${column}), 0)`;
+		case "min":
+			return `coalesce(min(${column}), 0)`;
+		case "max":
+			return `coalesce(max(${column}), 0)`;
+		case "unique_session":
+		case "dau":
+		case "unique_group":
+			return `CAST(count(DISTINCT ${column}) AS DOUBLE)`;
+		case "sql":
+			throw new Error("A `sql` math is aggregated over its rows");
+	}
+}
+
+/**
+ * One source's value per exposed one who had any of its events, as
+ * `<name> (entity_id, value)`: its events, then each one's aggregate.
+ */
+function sourceCtes(
+	name: string,
+	scope: ExperimentScope,
+	source: ExperimentSource,
+	b: Built,
+	window_s: number,
+	lookback_s = 0,
+): { ctes: string[]; scans: Scan[] } {
+	const reading = new Reading(b, [source.filters]);
+	const entity = entityOf(scope, b, reading);
+	const condition = reading.spec(source);
+	const window = metricWindow(scope, window_s, lookback_s);
+	const select = [`${entity} AS entity_id`, "e.timestamp AS ts"];
+	let aggregate: string;
+	if (source.math === "sql") {
+		if (!source.sql) throw new Error("A `sql` math is an expression");
+		for (const column of source.sql.columns) {
+			select.push(`e.${column} AS ${column}`);
+			reading.columns.add(column);
+		}
+		const expression = expressionSql(source.sql, "m.", b.dialect);
+		aggregate = source.sql_value
+			? `coalesce(sum(try_cast((${expression}) AS DOUBLE)), 0)`
+			: `coalesce(CAST((${expression}) AS DOUBLE), 0)`;
+	} else {
+		select.push(`${eventValueSql(source, b, reading)} AS value`);
+		aggregate = entityValueSql(source, "m.value");
+	}
+	const aggregated = (cte: string, on: string) => `${cte} AS (
+    SELECT x.entity_id, ${aggregate} AS value
+    FROM exposures x
+    JOIN ${name}_events m ON m.entity_id = x.entity_id AND ${on}
+    GROUP BY x.entity_id
+)`;
+	const ctes = [
+		`${name}_events AS (
+    SELECT ${select.join(", ")}
+    FROM ${reading.from()}
+    WHERE ${projectArrivalWhere(window, b, "e.").join("\n      AND ")}
+      AND e.timestamp >= ${timestamp(window.from)}
+      AND e.timestamp < ${timestamp(window.to)}
+      AND ${condition}
+)`,
+		aggregated(name, attachSql("m.ts", window_s)),
+	];
+	// CUPED's covariate: the same aggregate over the pre-exposure window's events, as `<name>_pre`.
+	if (lookback_s > 0) {
+		ctes.push(aggregated(`${name}_pre`, preSql("m.ts", "x.first_exposure_time", lookback_s)));
+	}
+	return { ctes, scans: reading.scans(window, namesOf([source]), [source.filters]) };
+}
+
+/**
+ * A session property's mean, as PostHog's `get_session_property_ctes`: each
+ * exposed one's sessions with the metric's events, a session from its first
+ * of them, which is from the first exposure on and within the window; the
+ * session's value once each, 0 where it has none; then the math over them.
+ * As `entity_metrics`, of those with such a session only.
+ */
+function sessionValuesCtes(
+	scope: ExperimentScope,
+	source: ExperimentSource,
+	b: Built,
+	window_s: number,
+): { ctes: string[]; scans: Scan[] } {
+	const key = source.property ?? "";
+	const field = SESSION_PROPERTIES[key];
+	if (!field || !SESSION_MATHS.has(key) || !["sum", "avg", "min", "max"].includes(source.math)) {
+		throw new Error(
+			`A session property's mean is a sum, an average, a minimum or maximum of one of ${[...SESSION_MATHS].join(", ")}`,
+		);
+	}
+	const reading = new Reading(b, [source.filters]);
+	const entity = entityOf(scope, b, reading);
+	const condition = reading.spec(source);
+	reading.columns.add("session_id");
+	const window = metricWindow(scope, window_s);
+	const sessions = sessionsCtes(window, b);
+	const bk = breakdownColumns(scope);
+	const ctes = [
+		...sessions.ctes,
+		`metric_sessions AS (
+    SELECT ${entity} AS entity_id, e.session_id AS session_id, min(e.timestamp) AS ts
+    FROM ${reading.from()}
+    WHERE ${projectArrivalWhere(window, b, "e.").join("\n      AND ")}
+      AND e.timestamp >= ${timestamp(window.from)}
+      AND e.timestamp < ${timestamp(window.to)}
+      AND ${condition}
+      AND e.session_id IS NOT NULL AND e.session_id <> ''
+    GROUP BY ${entity}, e.session_id
+)`,
+		`entity_metrics AS (
+    SELECT x.entity_id, x.variant${carry(bk, "x.")}, ${entityValueSql(source, `CAST(coalesce(s.${field.column}, 0) AS DOUBLE)`)} AS value
+    FROM exposures x
+    JOIN metric_sessions m ON m.entity_id = x.entity_id AND ${attachSql("m.ts", window_s)}
+    LEFT JOIN sessions s ON s.sid = lower(m.session_id)
+    GROUP BY x.entity_id, x.variant${carry(bk, "x.")}
+)`,
+	];
+	return {
+		ctes,
+		scans: [...reading.scans(window, namesOf([source]), [source.filters]), sessions.scan],
+	};
+}
+
+/**
+ * PostHog's outlier handling: each value clamped to the percentiles of
+ * everyone's — `quantileExact`'s, the value at ⌊p × n⌋ of them in order —
+ * or to the least and the greatest where none is asked. `ignore_zeros`
+ * takes the upper one of the values that are not 0.
+ */
+function clampCtes(
+	source: string,
+	column: string,
+	outliers: Outliers,
+	name: string,
+	by: readonly string[] = [],
+): { ctes: string[]; clamped: string; join: string } {
+	const rank = (p: number, filtered: string) =>
+		`CASE WHEN CAST(${p} AS DOUBLE) < 1 THEN CAST(floor(CAST(${p} AS DOUBLE) * CAST(${filtered} AS DOUBLE)) AS BIGINT) + 1 ELSE ${filtered} END`;
+	// With breakdowns, each combination's own percentiles, every variant's pooled: PostHog's.
+	const partition = by.length ? `PARTITION BY ${by.join(", ")}` : "";
+	const ordered = (order: string) => `OVER (${partition}${partition ? " " : ""}ORDER BY ${order})`;
+	const ctes = [
+		`${name}_ranked AS (
+    SELECT ${by.map((c) => `${c}, `).join("")}${column} AS v,
+        row_number() ${ordered(column)} AS rn,
+        count(*) OVER (${partition}) AS n,
+        row_number() ${ordered(`CASE WHEN ${column} = 0 THEN 1 ELSE 0 END, ${column}`)} AS nzrn,
+        sum(CASE WHEN ${column} = 0 THEN 0 ELSE 1 END) OVER (${partition}) AS nzn
+    FROM ${source}
+)`,
+	];
+	const lower =
+		outliers.lower === undefined
+			? "min(v)"
+			: `max(CASE WHEN rn = ${rank(outliers.lower, "n")} THEN v END)`;
+	const upper =
+		outliers.upper === undefined
+			? "max(v)"
+			: outliers.ignore_zeros
+				? `max(CASE WHEN v <> 0 AND nzrn = ${rank(outliers.upper, "nzn")} THEN v END)`
+				: `max(CASE WHEN rn = ${rank(outliers.upper, "n")} THEN v END)`;
+	ctes.push(
+		`${name}_bounds AS (SELECT ${by.map((c) => `${c}, `).join("")}${lower} AS lower_bound, ${upper} AS upper_bound FROM ${name}_ranked${by.length ? ` GROUP BY ${by.join(", ")}` : ""})`,
+	);
+	return {
+		ctes,
+		clamped: `least(greatest(${name}_bounds.lower_bound, ${source}.${column}), ${name}_bounds.upper_bound)`,
+		join: by.length
+			? `JOIN ${name}_bounds ON ${by.map((c) => `${name}_bounds.${c} = ${source}.${c}`).join(" AND ")}`
+			: `CROSS JOIN ${name}_bounds`,
+	};
+}
+
+/** CUPED's sums, over `covariate_value` and the metric's value. */
+const covariateSums = (value: string) =>
+	`sum(covariate_value) AS covariate_sum, sum(covariate_value * covariate_value) AS covariate_sum_squares, sum((${value}) * covariate_value) AS covariate_sum_product`;
+
+/**
+ * The final select over `entity_metrics (entity_id, variant, value)`, and
+ * `covariate_value` with CUPED: the variant's sums.
+ */
+function sumsSql(source: string, cuped: boolean, bk: readonly string[]): string {
+	return `SELECT variant${carry(bk)}, count(*) AS num_users, sum(value) AS total_sum, sum(value * value) AS total_sum_of_squares${cuped ? `,\n    ${covariateSums("value")}` : ""}
+FROM ${source}
+GROUP BY variant${carry(bk)}`;
+}
+
+function planOf(ctes: string[], select: string, scans: Scan[], b: Built): QueryPlan {
+	const eventScans = scans.filter((scan) => scan.table === "events");
+	const overrides = overridesCte(b, overridesSince(eventScans));
+	return {
+		sql: `WITH ${[overrides, ...ctes].join(",\n")}\n${select}`,
+		reads: unique(eventScans.flatMap((scan) => scan.columns)),
+		tables: unique(scans.map((scan) => scan.table)),
+		source: "raw",
+		scans,
+	};
+}
+
+function meanPlan(
+	scope: ExperimentScope,
+	metric: Extract<ExperimentMetric, { kind: "mean" }>,
+	b: Built,
+): QueryPlan {
+	if (metric.cuped && (metric.threshold !== undefined || metric.source.session)) {
+		throw new Error("CUPED adjusts a mean without a threshold, of no session property");
+	}
+	const exposures = exposuresCte(scope, b, metric.window_s);
+	const ctes = [exposures.cte];
+	const scans = [...exposures.scans];
+	const { source } = metric;
+	const cuped = metric.cuped !== undefined;
+	const lookback_s = lookbackOf(metric.cuped);
+	const bk = breakdownColumns(scope);
+	if (source.session) {
+		const values = sessionValuesCtes(scope, source, b, metric.window_s);
+		ctes.push(...values.ctes);
+		scans.push(...values.scans);
+	} else if (source.math === "sql") {
+		const values = sourceCtes("mv", scope, source, b, metric.window_s, lookback_s);
+		ctes.push(...values.ctes);
+		scans.push(...values.scans);
+		ctes.push(`entity_metrics AS (
+    SELECT x.entity_id, x.variant${carry(bk, "x.")}, coalesce(mv.value, 0) AS value${cuped ? ", coalesce(mv_pre.value, 0) AS covariate_value" : ""}
+    FROM exposures x
+    LEFT JOIN mv ON mv.entity_id = x.entity_id${cuped ? "\n    LEFT JOIN mv_pre ON mv_pre.entity_id = x.entity_id" : ""}
+)`);
+	} else {
+		const reading = new Reading(b, [source.filters]);
+		const entity = entityOf(scope, b, reading);
+		const condition = reading.spec(source);
+		const value = eventValueSql(source, b, reading);
+		const window = metricWindow(scope, metric.window_s, lookback_s);
+		ctes.push(`metric_events AS (
+    SELECT ${entity} AS entity_id, e.timestamp AS ts, ${value} AS value
+    FROM ${reading.from()}
+    WHERE ${projectArrivalWhere(window, b, "e.").join("\n      AND ")}
+      AND e.timestamp >= ${timestamp(window.from)}
+      AND e.timestamp < ${timestamp(window.to)}
+      AND ${condition}
+)`);
+		scans.push(...reading.scans(window, namesOf([source]), [source.filters]));
+		const post = attachSql("m.ts", metric.window_s);
+		if (cuped) {
+			// One join for both windows, each value of its own: PostHog's single scan.
+			const pre = preSql("m.ts", "x.first_exposure_time", lookback_s);
+			ctes.push(`entity_metrics AS (
+    SELECT x.entity_id, x.variant${carry(bk, "x.")},
+        ${entityValueSql(source, `CASE WHEN ${post} THEN m.value END`)} AS value,
+        ${entityValueSql(source, `CASE WHEN ${pre} THEN m.value END`)} AS covariate_value
+    FROM exposures x
+    LEFT JOIN metric_events m ON m.entity_id = x.entity_id AND ((${post}) OR (${pre}))
+    GROUP BY x.entity_id, x.variant${carry(bk, "x.")}
+)`);
+		} else {
+			ctes.push(`entity_metrics AS (
+    SELECT x.entity_id, x.variant${carry(bk, "x.")}, ${entityValueSql(source, "m.value")} AS value
+    FROM exposures x
+    LEFT JOIN metric_events m ON m.entity_id = x.entity_id AND ${post}
+    GROUP BY x.entity_id, x.variant${carry(bk, "x.")}
+)`);
+		}
+	}
+	if (metric.threshold !== undefined) {
+		const crossed = `CASE WHEN value >= ${Number(metric.threshold)} THEN 1 ELSE 0 END`;
+		return planOf(
+			ctes,
+			`SELECT variant${carry(bk)}, count(*) AS num_users, sum(${crossed}) AS total_sum, sum(${crossed}) AS total_sum_of_squares
+FROM entity_metrics
+GROUP BY variant${carry(bk)}`,
+			scans,
+			b,
+		);
+	}
+	const outliers = metric.outliers;
+	if (outliers && (outliers.lower !== undefined || outliers.upper !== undefined)) {
+		const clamp = clampCtes("entity_metrics", "value", outliers, "w", bk);
+		ctes.push(...clamp.ctes);
+		// The covariate is not clamped: PostHog's.
+		ctes.push(`winsorized AS (
+    SELECT entity_metrics.entity_id, entity_metrics.variant${carry(bk, "entity_metrics.")}, ${clamp.clamped} AS value${cuped ? ", entity_metrics.covariate_value" : ""}
+    FROM entity_metrics ${clamp.join}
+)`);
+		return planOf(ctes, sumsSql("winsorized", cuped, bk), scans, b);
+	}
+	return planOf(ctes, sumsSql("entity_metrics", cuped, bk), scans, b);
+}
+
+function ratioPlan(
+	scope: ExperimentScope,
+	metric: Extract<ExperimentMetric, { kind: "ratio" }>,
+	b: Built,
+): QueryPlan {
+	const exposures = exposuresCte(scope, b, metric.window_s);
+	const numerator = sourceCtes("num", scope, metric.numerator, b, metric.window_s);
+	const denominator = sourceCtes("den", scope, metric.denominator, b, metric.window_s);
+	const ctes = [exposures.cte, ...numerator.ctes, ...denominator.ctes];
+	const scans = [...exposures.scans, ...numerator.scans, ...denominator.scans];
+	const bk = breakdownColumns(scope);
+	ctes.push(`entity_metrics AS (
+    SELECT x.entity_id, x.variant${carry(bk, "x.")}, coalesce(num.value, 0) AS nvalue, coalesce(den.value, 0) AS dvalue
+    FROM exposures x
+    LEFT JOIN num ON num.entity_id = x.entity_id
+    LEFT JOIN den ON den.entity_id = x.entity_id
+)`);
+	let source = "entity_metrics";
+	let n = "nvalue";
+	let d = "dvalue";
+	const clamps: string[] = [];
+	const joins: string[] = [];
+	for (const [outliers, column, name] of [
+		[metric.numerator_outliers, "nvalue", "nw"],
+		[metric.denominator_outliers, "dvalue", "dw"],
+	] as const) {
+		if (!outliers || (outliers.lower === undefined && outliers.upper === undefined)) continue;
+		const clamp = clampCtes("entity_metrics", column, outliers, name, bk);
+		ctes.push(...clamp.ctes);
+		clamps.push(`${clamp.clamped} AS ${column}`);
+		joins.push(clamp.join);
+	}
+	if (clamps.length > 0) {
+		const kept = ["entity_id", "variant", ...bk, "nvalue", "dvalue"]
+			.filter((column) => !clamps.some((clamp) => clamp.endsWith(` AS ${column}`)))
+			.map((column) => `entity_metrics.${column}`);
+		ctes.push(`winsorized AS (
+    SELECT ${[...kept, ...clamps].join(", ")}
+    FROM entity_metrics ${joins.join(" ")}
+)`);
+		source = "winsorized";
+		n = "nvalue";
+		d = "dvalue";
+	}
+	return planOf(
+		ctes,
+		`SELECT variant${carry(bk)}, count(*) AS num_users,
+    sum(${n}) AS total_sum, sum(${n} * ${n}) AS total_sum_of_squares,
+    sum(${d}) AS denominator_sum, sum(${d} * ${d}) AS denominator_sum_squares,
+    sum(${n} * ${d}) AS numerator_denominator_sum_product
+FROM ${source}
+GROUP BY variant${carry(bk)}`,
+		scans,
+		b,
+	);
+}
+
+function funnelPlan(
+	scope: ExperimentScope,
+	metric: Extract<ExperimentMetric, { kind: "funnel" }>,
+	b: Built,
+): QueryPlan {
+	if (metric.steps.length === 0) throw new Error("An experiment's funnel has a step");
+	if (metric.cuped && (metric.order === "unordered" || scope.activation)) {
+		throw new Error("CUPED adjusts an ordered funnel, without activation");
+	}
+	const activation = scope.activation !== undefined;
+	const window_s = metric.window_s > 0 ? metric.window_s : FUNNEL_DEFAULT_WINDOW_S;
+	const cuped = metric.cuped !== undefined;
+	const lookback_s = lookbackOf(metric.cuped);
+	const filterNodes = [
+		activation ? scope.activation?.filters : scope.exposure?.filters,
+		scope.tests,
+		...metric.steps.map((step) => step.filters),
+	];
+	// With activation, the breakdowns are `exposures`'.
+	const reading = new Reading(b, filterNodes, activation ? [] : (scope.breakdowns ?? []));
+	const entity = entityOf(scope, b, reading);
+	// The first step: the exposure; with activation, an activation, whose exposure is `exposures`.
+	const exposure = activation ? activationSql(scope, b, reading) : exposureSql(scope, b, reading);
+	const steps = metric.steps.map((step) => reading.spec(step));
+	reading.columns.add("event_id");
+	const bk = breakdownColumns(scope);
+	// Each row's breakdowns: the first exposure's are its exposure's, PostHog's `argMinIf(…, step_0 = 1)`.
+	const rowBreakdowns = activation
+		? ""
+		: (scope.breakdowns ?? [])
+				.map((property, i) => `, ${reading.breakdown(property)} AS breakdown_value_${i + 1}`)
+				.join("");
+	const n = steps.length + 1;
+	const conditions = [exposure, ...steps];
+	// Steps from the start — CUPED's lookback before it — to the end plus the window, both included.
+	const stepsFrom = MS(scope.from, -lookback_s);
+	const stepsTo = MS(scope.to, metric.window_s > 0 ? metric.window_s : 0);
+	const window: TimeWindow = { from: stepsFrom, to: new Date(stepsTo.getTime() + 1) };
+	const exposures = activation ? exposuresCte(scope, b, metric.window_s) : null;
+	const ctes = [
+		...(exposures ? [exposures.cte] : []),
+		`fev AS (
+    SELECT ${entity} AS person, e.timestamp AS ts, e.event_id AS id${activation ? "" : `, ${armSql(scope, b)} AS arm`}${rowBreakdowns},
+        ${conditions.map((condition, i) => `CASE WHEN ${condition} THEN 1 ELSE 0 END AS s${i + 1}`).join(",\n        ")},
+        CASE ${conditions.map((condition, i) => `WHEN ${condition} THEN ${i + 1}`).join(" ")} ELSE 0 END AS o
+    FROM ${reading.from()}
+    WHERE ${projectArrivalWhere(window, b, "e.").join("\n      AND ")}
+      AND ((${exposure})
+        OR (e.timestamp >= ${timestamp(stepsFrom)} AND e.timestamp <= ${timestamp(stepsTo)} AND (${steps.join(" OR ")})))
+)`,
+	];
+	let source = "fev";
+	if (activation) {
+		// The function cannot tell an activation from its first exposure on:
+		// only events from it count, in either order, as PostHog's.
+		ctes.push(
+			`fsrc AS (SELECT fev.* FROM fev JOIN exposures x ON fev.person = x.entity_id WHERE fev.ts >= x.first_exposure_time)`,
+		);
+		source = "fsrc";
+	} else if (metric.order === "unordered") {
+		// The function takes an unordered funnel's steps in any order: only
+		// events from the first exposure on count.
+		ctes.push(
+			"fexp AS (SELECT person, min(ts) AS first_ts FROM fev WHERE s1 = 1 GROUP BY person)",
+			`fsrc AS (SELECT fev.* FROM fev JOIN fexp ON fev.person = fexp.person WHERE fev.ts >= fexp.first_ts)`,
+		);
+		source = "fsrc";
+	}
+	ctes.push(...funnelReachCtes(n, metric.order, window_s, source));
+	const matured =
+		scope.matured && metric.window_s > 0
+			? `\n    HAVING min(ts) + ${interval(metric.window_s)} <= ${timestamp(scope.now)}`
+			: "";
+	ctes.push(
+		activation
+			? `farm AS (SELECT entity_id AS person, variant${carry(bk)} FROM exposures)`
+			: `farm AS (
+    SELECT person, ${variantSql(scope, b, "arm", "ts")} AS variant${cuped ? ", min(ts) AS first_ts" : ""}${bk.map((column) => `, ${b.dialect.first(column, "ts, id")} AS ${column}`).join("")}
+    FROM fev
+    WHERE s1 = 1
+    GROUP BY person${matured}
+)`,
+	);
+	if (cuped) {
+		// CUPED's covariate: whether they did the last step in the lookback before their first exposure.
+		ctes.push(`fcov AS (
+    SELECT f.person, max(CASE WHEN f.s${n} = 1 AND ${preSql("f.ts", "a.first_ts", lookback_s)} THEN 1 ELSE 0 END) AS covariate
+    FROM fev f
+    JOIN farm a ON a.person = f.person
+    GROUP BY f.person
+)`);
+	}
+	ctes.push(`entity_metrics AS (
+    SELECT a.person AS entity_id, a.variant${carry(bk, "a.")}, coalesce(reach.k, 1) AS k${cuped ? ", coalesce(c.covariate, 0) AS covariate_value" : ""}
+    FROM farm a
+    LEFT JOIN reach ON reach.person = a.person${cuped ? "\n    LEFT JOIN fcov c ON c.person = a.person" : ""}
+)`);
+	const stepCounts = Array.from(
+		{ length: n - 1 },
+		(_, i) => `sum(CASE WHEN k >= ${i + 2} THEN 1 ELSE 0 END) AS step_${i + 1}`,
+	);
+	const stepNames = namesOf(metric.steps);
+	const exposed = activation ? namesOf([scope.activation as EventSpec]) : exposureNames(scope);
+	const names = stepNames && exposed ? unique([...exposed, ...stepNames]) : null;
+	return planOf(
+		ctes,
+		`SELECT variant${carry(bk)}, count(*) AS num_users,
+    sum(CASE WHEN k = ${n} THEN 1 ELSE 0 END) AS total_sum,
+    sum(CASE WHEN k = ${n} THEN 1 ELSE 0 END) AS total_sum_of_squares,
+    ${[...stepCounts, ...(cuped ? [covariateSums(`CASE WHEN k = ${n} THEN 1 ELSE 0 END`)] : [])].join(",\n    ")}
+FROM entity_metrics
+WHERE variant IS NOT NULL AND variant <> ''
+GROUP BY variant${carry(bk)}`,
+		[...(exposures?.scans ?? []), ...reading.scans(window, names, filterNodes)],
+		b,
+	);
+}
+
+/** A time at the start of its retention unit: the day's or hour's in the zone, else itself. */
+function truncSql(unit: RetentionUnit, column: string, zone: string, b: Built): string {
+	return unit === "day" || unit === "hour"
+		? b.dialect.periodStart(unit, column, zone, "sunday")
+		: column;
+}
+
+/** A time plus `n` retention units: a calendar month's, or the unit's seconds. */
+function plusUnits(column: string, n: number, unit: RetentionUnit): string {
+	if (unit === "month") return `${column} + INTERVAL '${Math.trunc(n)} months'`;
+	return `${column} + ${interval(n * UNIT_SECONDS[unit])}`;
+}
+
+function retentionPlan(
+	scope: ExperimentScope,
+	metric: Extract<ExperimentMetric, { kind: "retention" }>,
+	b: Built,
+): QueryPlan {
+	const { retention } = metric;
+	if (
+		metric.start === "exposure" &&
+		(metric.window_s > 0 || metric.start_handling !== "first_seen")
+	) {
+		throw new Error(
+			"A retention started by the exposure has no conversion window, and takes the first",
+		);
+	}
+	const exposures = exposuresCte(scope, b, 0);
+	const ctes = [exposures.cte];
+	const scans = [...exposures.scans];
+	const bk = breakdownColumns(scope);
+	const endSeconds = retention.end * UNIT_SECONDS[retention.unit];
+	const last = metric.start_handling === "last_seen";
+	if (metric.start === "exposure") {
+		const matured = scope.matured
+			? `\n    WHERE ${plusUnits("first_exposure_time", retention.end, retention.unit)} <= ${timestamp(scope.now)}`
+			: "";
+		ctes.push(
+			`start_events AS (SELECT entity_id, first_exposure_time AS start_ts, exposure_id AS start_id FROM exposures${matured})`,
+		);
+	} else {
+		const reading = new Reading(b, [metric.start.filters]);
+		const entity = entityOf(scope, b, reading);
+		const condition = reading.spec(metric.start);
+		reading.columns.add("event_id");
+		const window = metricWindow(scope, metric.window_s);
+		const within =
+			metric.window_s > 0
+				? `\n      AND e.timestamp <= x.first_exposure_time + ${interval(metric.window_s)}`
+				: "";
+		const matured = scope.matured
+			? `\n    HAVING ${plusUnits(last ? "max(e.timestamp)" : "min(e.timestamp)", retention.end, retention.unit)} <= ${timestamp(scope.now)}`
+			: "";
+		ctes.push(`start_events AS (
+    SELECT x.entity_id, ${last ? "max" : "min"}(e.timestamp) AS start_ts,
+        ${b.dialect.first("e.event_id", last ? "e.timestamp DESC, e.event_id DESC" : "e.timestamp, e.event_id")} AS start_id
+    FROM ${reading.from()}
+    JOIN exposures x ON ${entity} = x.entity_id
+    WHERE ${projectArrivalWhere(window, b, "e.").join("\n      AND ")}
+      AND e.timestamp >= ${timestamp(window.from)}
+      AND e.timestamp < ${timestamp(window.to)}
+      AND ${condition}
+      AND e.timestamp >= x.first_exposure_time${within}
+    GROUP BY x.entity_id${matured}
+)`);
+		scans.push(...reading.scans(window, namesOf([metric.start]), [metric.start.filters]));
+	}
+	const reading = new Reading(b, [metric.completion.filters]);
+	const entity = entityOf(scope, b, reading);
+	const condition = reading.spec(metric.completion);
+	reading.columns.add("event_id");
+	const completionWindow = metricWindow(scope, metric.window_s + endSeconds);
+	ctes.push(`completion_events AS (
+    SELECT ${entity} AS entity_id, e.event_id AS completion_id, e.timestamp AS completion_ts
+    FROM ${reading.from()}
+    WHERE ${projectArrivalWhere(completionWindow, b, "e.").join("\n      AND ")}
+      AND e.timestamp >= ${timestamp(completionWindow.from)}
+      AND e.timestamp < ${timestamp(completionWindow.to)}
+      AND ${condition}
+)`);
+	scans.push(
+		...reading.scans(completionWindow, namesOf([metric.completion]), [metric.completion.filters]),
+	);
+	const { unit } = retention;
+	const truncated = (column: string) => truncSql(unit, column, metric.zone, b);
+	// The join's bound, PostHog's: the end in seconds, a day more by the day, an hour by the hour.
+	const slack = unit === "day" ? 86_400 : unit === "hour" ? 3600 : 0;
+	ctes.push(`entity_metrics AS (
+    SELECT x.entity_id, x.variant${carry(bk, "x.")},
+        max(CASE WHEN c.completion_ts IS NOT NULL
+            AND ${truncated("c.completion_ts")} >= ${plusUnits(truncated("s.start_ts"), retention.start, unit)}
+            AND ${truncated("c.completion_ts")} <= ${plusUnits(truncated("s.start_ts"), retention.end, unit)}
+            THEN 1 ELSE 0 END) AS value
+    FROM exposures x
+    JOIN start_events s ON s.entity_id = x.entity_id
+    LEFT JOIN completion_events c ON c.entity_id = x.entity_id
+        AND c.completion_ts >= s.start_ts
+        AND c.completion_ts <= s.start_ts + ${interval(endSeconds + slack)}
+        AND c.completion_id <> s.start_id
+    GROUP BY x.entity_id, x.variant${carry(bk, "x.")}
+)`);
+	return planOf(
+		ctes,
+		`SELECT variant${carry(bk)}, count(*) AS num_users, sum(value) AS total_sum, sum(value * value) AS total_sum_of_squares,
+    count(*) AS denominator_sum, count(*) AS denominator_sum_squares, sum(value) AS numerator_denominator_sum_product
+FROM entity_metrics
+WHERE variant IS NOT NULL AND variant <> ''
+GROUP BY variant${carry(bk)}`,
+		scans,
+		b,
+	);
+}
+
+/** An experiment's metric's sums per variant, `$multiple` among them: `readExperimentRows` reads them. */
+export function experimentQuery(
+	scope: ExperimentScope,
+	metric: ExperimentMetric,
+	given: BuildOptions,
+): QueryPlan {
+	if (scope.arms.length === 0) throw new Error("An experiment has a variant");
+	const b = built(given);
+	switch (metric.kind) {
+		case "mean":
+			return meanPlan(scope, metric, b);
+		case "ratio":
+			return ratioPlan(scope, metric, b);
+		case "funnel":
+			return funnelPlan(scope, metric, b);
+		case "retention":
+			return retentionPlan(scope, metric, b);
+	}
+}
+
+/** A variant's sums: PostHog's `ExperimentStatsBase`. */
+export interface VariantSums {
+	key: string;
+	number_of_samples: number;
+	sum: number;
+	sum_squares: number;
+	/** A funnel's: those who reached each of its steps, or further. */
+	step_counts?: number[];
+	denominator_sum?: number;
+	denominator_sum_squares?: number;
+	numerator_denominator_sum_product?: number;
+	/** CUPED's, where asked. */
+	covariate_sum?: number;
+	covariate_sum_squares?: number;
+	covariate_sum_product?: number;
+}
+
+/** A row's sums, and its breakdown's values: PostHog's `get_variant_result`. */
+export interface BrokenDownSums {
+	/** Each breakdown's value, as text; null without breakdowns. */
+	breakdown: string[] | null;
+	sums: VariantSums;
+}
+
+/**
+ * The rows' sums, as PostHog's runner reads them: `$multiple` left out, the
+ * rest in the flag's order of their variants. A variant no one saw has no
+ * row: `addMissingVariants` (`experiment-results.ts`) gives it one.
+ */
+export function readExperimentRows(
+	scope: Pick<ExperimentScope, "arms" | "breakdowns">,
+	metric: ExperimentMetric,
+	rows: ReadonlyArray<Record<string, unknown>>,
+): BrokenDownSums[] {
+	const number = (value: unknown) => (value === null || value === undefined ? 0 : Number(value));
+	const keys = scope.arms.map((arm) => arm.key);
+	const columns = breakdownColumns(scope);
+	const read: BrokenDownSums[] = [];
+	for (const row of rows) {
+		const key = String(row.variant);
+		if (!keys.includes(key)) continue;
+		const sums: VariantSums = {
+			key,
+			number_of_samples: number(row.num_users),
+			sum: number(row.total_sum),
+			sum_squares: number(row.total_sum_of_squares),
+		};
+		if (metric.kind === "funnel") {
+			sums.step_counts = metric.steps.map((_, i) => number(row[`step_${i + 1}`]));
+		}
+		if (metric.kind === "ratio" || metric.kind === "retention") {
+			sums.denominator_sum = number(row.denominator_sum);
+			sums.denominator_sum_squares = number(row.denominator_sum_squares);
+			sums.numerator_denominator_sum_product = number(row.numerator_denominator_sum_product);
+		}
+		if ((metric.kind === "mean" || metric.kind === "funnel") && metric.cuped) {
+			sums.covariate_sum = number(row.covariate_sum);
+			sums.covariate_sum_squares = number(row.covariate_sum_squares);
+			sums.covariate_sum_product = number(row.covariate_sum_product);
+		}
+		read.push({
+			breakdown: columns.length ? columns.map((column) => String(row[column])) : null,
+			sums,
+		});
+	}
+	// Stably, as PostHog sorts by the variant's place in the flag.
+	return read
+		.map((one, i) => ({ one, i }))
+		.sort((a, b) => keys.indexOf(a.one.sums.key) - keys.indexOf(b.one.sums.key) || a.i - b.i)
+		.map(({ one }) => one);
+}
+
+/**
+ * The exposures chart's rows: each exposed one on the day of their first
+ * exposure, by variant; the day as its start's epoch seconds, which each
+ * engine renders as text in a zone of its own.
+ */
+export function experimentExposuresQuery(
+	scope: ExperimentScope,
+	zone: string,
+	given: BuildOptions,
+): QueryPlan {
+	const b = built(given);
+	const exposures = exposuresCte({ ...scope, matured: false }, b, 0);
+	const day = b.dialect.periodStart("day", "first_exposure_time", zone, "sunday");
+	return planOf(
+		[exposures.cte, `first_exposures AS (SELECT entity_id, variant, ${day} AS day FROM exposures)`],
+		`SELECT CAST(date_part('epoch', day) AS BIGINT) AS day, variant, count(*) AS exposed_count
+FROM first_exposures
+WHERE variant IS NOT NULL AND variant <> ''
+GROUP BY day, variant
+ORDER BY day, variant`,
+		exposures.scans,
+		b,
+	);
+}

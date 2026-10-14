@@ -1,0 +1,254 @@
+/**
+ * `POST /flags` without the HTTP: what a request asks, and the work of
+ * answering it (FLAGS.md §3). The body's fields and their aliases are PostHog's
+ * (`rust/feature-flags/src/flags/flag_request.rs`); so is the order:
+ * - the definitions;
+ * - the request's person properties, with `distinct_id` and the location
+ *   added;
+ * - the stored person, only if a flag reads a property the request did not
+ *   send, or names a cohort: the person's object holds the static cohorts
+ *   they were added to and the tallies of their events, so the one read
+ *   brings all three;
+ * - each group a flag's group properties read, stored, only if one reads a
+ *   property the request did not send for it;
+ * - then evaluation. Rules v2 assigns by the distinct id alone: no device id,
+ *   hash key override or experience continuity.
+ */
+
+import type { WeekStart } from "@plovent/query";
+import type { TallyState } from "@plovent/schema";
+import { currentTallies } from "./behaviour.ts";
+import type { Definitions } from "./definitions.ts";
+import {
+	type Evaluation,
+	evaluateFlags,
+	flagsFor,
+	groupKeyOf,
+	groupReads,
+	needsStoredPerson,
+} from "./evaluate.ts";
+import { mergePersonProperties } from "./person.ts";
+import type { Runtime } from "./runtime.ts";
+import type { EvaluationError, FlagDefinition, GroupProperties } from "./types.ts";
+
+export interface FlagsAsk {
+	token: string | null;
+	distinctId: string;
+	personProperties: Record<string, unknown>;
+	groups: Record<string, unknown>;
+	groupProperties: Record<string, Record<string, unknown>>;
+	keys?: string[];
+	contexts?: string[];
+	/** `evaluation_runtime`, as sent. */
+	runtime?: string;
+	/** From the query: `only_evaluate_survey_feature_flags`. */
+	surveysOnly?: boolean;
+	disableFlags: boolean;
+	geoipDisable: boolean;
+}
+
+export class FlagsRequestError extends Error {}
+
+const record = (value: unknown): Record<string, unknown> =>
+	value !== null && typeof value === "object" && !Array.isArray(value)
+		? (value as Record<string, unknown>)
+		: {};
+
+const strings = (value: unknown): string[] | undefined =>
+	Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : undefined;
+
+/** A distinct id as PostHog takes it: text or a number, cut to 200 characters. */
+function distinctIdOf(value: unknown): string | null {
+	if (typeof value === "number") return String(value);
+	if (typeof value !== "string") return null;
+	return value.length <= 200 ? value : Array.from(value).slice(0, 200).join("");
+}
+
+export function readFlagsRequest(body: unknown): FlagsAsk {
+	const b = record(body);
+	const pick = (...names: string[]) => names.map((n) => b[n]).find((v) => v !== undefined);
+	const token = pick("token", "$token", "api_key");
+	const personProperties = { ...record(pick("person_properties", "$properties")) };
+	const disableFlags = b.disable_flags === true;
+	const distinctId = distinctIdOf(pick("distinct_id", "$distinct_id"));
+	if (distinctId === null && !disableFlags) throw new FlagsRequestError("distinct_id is required");
+	const groupProperties: Record<string, Record<string, unknown>> = {};
+	for (const [type, properties] of Object.entries(
+		record(pick("group_properties", "$group_properties")),
+	)) {
+		groupProperties[type] = { ...record(properties) };
+	}
+	// Each group the request names has its key as `$group_key`, over what the
+	// request sent, as PostHog's service gives it (`get_group_property_overrides`,
+	// rust/feature-flags/src/handler/properties.rs at 2c1850a432).
+	const groups = { ...record(pick("groups", "$groups")) };
+	for (const [type, key] of Object.entries(groups)) {
+		groupProperties[type] = { ...groupProperties[type], $group_key: key };
+	}
+	const keys = strings(pick("flag_keys", "flag_keys_to_evaluate"));
+	const contexts = strings(pick("evaluation_contexts", "evaluation_environments"));
+	const runtime = typeof b.evaluation_runtime === "string" ? b.evaluation_runtime : undefined;
+	return {
+		token: typeof token === "string" && token !== "" ? token : null,
+		distinctId: distinctId ?? "",
+		personProperties,
+		groups,
+		groupProperties,
+		...(keys === undefined ? {} : { keys }),
+		...(contexts === undefined ? {} : { contexts }),
+		...(runtime === undefined ? {} : { runtime }),
+		disableFlags,
+		geoipDisable: b.geoip_disable === true,
+	};
+}
+
+/** What answering needs from the deployment, for the project asked about. */
+export interface FlagsPort {
+	definitions(now: number): Promise<Definitions>;
+	/**
+	 * The person's stored properties, the static cohorts they were added to,
+	 * and the tallies of their events; null for nobody.
+	 */
+	person(distinctId: string): Promise<{
+		properties: Record<string, unknown>;
+		static_cohorts?: number[];
+		tallies?: Record<string, TallyState[]>;
+	} | null>;
+	/**
+	 * A group's stored properties; null for a group never identified. Absent
+	 * where groups are not kept, and then only what a request sends is known.
+	 */
+	group?(type: string, key: string): Promise<Record<string, unknown> | null>;
+	/** The project's IANA time zone. */
+	timezone: string;
+	/** The day the project's weeks start on; Sunday when absent. */
+	weekStart?: WeekStart;
+	/** `$geoip_*` properties for where the request came from. */
+	geoip: Record<string, string>;
+}
+
+export async function answerFlags(
+	ask: FlagsAsk,
+	runtime: Runtime | null,
+	port: FlagsPort,
+	now: number,
+): Promise<Evaluation> {
+	if (ask.disableFlags) return { flags: new Map(), errors: false };
+	const { flags, cohorts, groupTypes, tallies, tallyZone } = await port.definitions(now);
+	const overrides: Record<string, unknown> = { ...ask.personProperties };
+	if (!Object.hasOwn(overrides, "distinct_id")) overrides.distinct_id = ask.distinctId;
+	if (!ask.geoipDisable) {
+		for (const [key, value] of Object.entries(port.geoip)) {
+			if (overrides[key] === undefined || overrides[key] === null) overrides[key] = value;
+		}
+	}
+	const selection = {
+		runtime,
+		...(ask.keys ? { keys: ask.keys } : {}),
+		...(ask.contexts ? { contexts: ask.contexts } : {}),
+		...(ask.surveysOnly ? { surveysOnly: true } : {}),
+	};
+	const selected = flagsFor(flags, selection);
+	const needing = selected.filter((flag) => needsStoredPerson(flag, overrides));
+	const groups = await groupPropertiesFor(ask, selected, groupTypes, port);
+	let stored: Record<string, unknown> | null = null;
+	let staticCohorts: number[] | null = null;
+	let personTallies: Record<string, TallyState[]> | null = null;
+	let read = false;
+	if (needing.length > 0) {
+		try {
+			const person = await port.person(ask.distinctId);
+			stored = person?.properties ?? null;
+			// Nobody stored is in no static cohort, and did nothing a tally counts.
+			staticCohorts = person?.static_cohorts ?? [];
+			personTallies = person?.tallies ?? {};
+			read = true;
+		} catch {
+			// Each flag that needed the person fails, below, as in PostHog.
+		}
+	}
+	const evaluation = await evaluateFlags(
+		flags,
+		{
+			distinctId: ask.distinctId,
+			personProperties: mergePersonProperties(stored, overrides),
+			// Read, the person has every property they have: a missing one is missing.
+			complete: read,
+			staticCohorts,
+			tallies: personTallies,
+			groups: ask.groups,
+			groupProperties: groups.properties,
+		},
+		{
+			timezone: port.timezone,
+			now,
+			explicitExactMatching: true,
+			cohorts,
+			groupTypes,
+			// A copy of the definitions from before tallies has none: its behavioural cohorts fail.
+			tallies: currentTallies(tallies ?? []),
+			...(tallyZone ? { tallyZone } : {}),
+			...(port.weekStart ? { weekStart: port.weekStart } : {}),
+		},
+		selection,
+	);
+	// Each flag that needed what could not be read fails, as in PostHog.
+	const unread: [FlagDefinition, EvaluationError][] = [
+		...(read
+			? []
+			: needing.map((flag) => [flag, "person_unavailable"] as [FlagDefinition, EvaluationError])),
+		...groups.unread.map(
+			(flag) => [flag, "group_unavailable"] as [FlagDefinition, EvaluationError],
+		),
+	];
+	for (const [flag, error] of unread) {
+		const result = evaluation.flags.get(flag.key);
+		if (result) evaluation.flags.set(flag.key, { ...result, outcome: { reason: "error", error } });
+	}
+	return unread.length === 0 ? evaluation : { flags: evaluation.flags, errors: true };
+}
+
+/**
+ * The properties of each group the request names that a flag asked reads:
+ * the stored group's, where a flag reads one the request did not send, with
+ * the request's over them. `unread` are the flags whose group could not be
+ * read.
+ */
+async function groupPropertiesFor(
+	ask: FlagsAsk,
+	flags: readonly FlagDefinition[],
+	groupTypes: Readonly<Record<string, string>> | undefined,
+	port: FlagsPort,
+): Promise<{ properties: Record<string, GroupProperties>; unread: FlagDefinition[] }> {
+	const properties: Record<string, GroupProperties> = {};
+	const reading = new Map<string, { key: string; flags: Set<FlagDefinition> }>();
+	for (const flag of flags) {
+		for (const [index, keys] of groupReads(flag)) {
+			const type = groupTypes?.[String(index)];
+			const key = type === undefined ? null : groupKeyOf(ask.groups, type);
+			if (type === undefined || key === null) continue;
+			const sent = ask.groupProperties[type] ?? {};
+			properties[type] ??= { properties: { ...sent }, complete: false };
+			if (port.group && [...keys].some((name) => !Object.hasOwn(sent, name))) {
+				const entry = reading.get(type) ?? { key, flags: new Set() };
+				entry.flags.add(flag);
+				reading.set(type, entry);
+			}
+		}
+	}
+	const unread: FlagDefinition[] = [];
+	await Promise.all(
+		[...reading].map(async ([type, { key, flags: needing }]) => {
+			try {
+				const stored = (await port.group?.(type, key)) ?? null;
+				properties[type] = {
+					properties: { ...stored, ...ask.groupProperties[type] },
+					complete: true,
+				};
+			} catch {
+				unread.push(...needing);
+			}
+		}),
+	);
+	return { properties, unread };
+}

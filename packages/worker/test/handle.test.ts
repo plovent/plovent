@@ -1,0 +1,204 @@
+/**
+ * `@plovent/worker` in workerd: a returning visitor's flags written into the
+ * page's head as it streams (`HTMLRewriter`), under the page's CSP nonce; a
+ * page waiting no longer than its timeout for them; and `cloudflare:workers`'
+ * tracing, which the visitor's random ids are set on.
+ */
+
+import { identityCookieName, serializeIdentityCookie } from "@plovent/browser/cookie";
+import { exports } from "cloudflare:workers";
+import { describe, expect, it } from "vitest";
+import { annotateSpan, handle, injectBootstrap, visitorOf } from "../src/index.ts";
+
+const TOKEN = "phc_worker_test";
+const RAY = "8d3f2c1b7a9e1234-LHR";
+
+/** Random ids, as the browser library makes them: an anonymous id (version 4), a session and window (7). */
+const ANONYMOUS = "0b3f9a2e-5c1d-4e8f-9a7b-2c4d6e8f0a1b";
+const SESSION = "01928f6e-7a3b-7c2d-9e4f-5a6b7c8d9e0f";
+const WINDOW = "01928f6e-7a3b-7d3e-8f50-6b7c8d9e0f1a";
+
+const cookie = `${identityCookieName(TOKEN)}=${encodeURIComponent(
+	serializeIdentityCookie({ distinctId: "visitor-1", isIdentified: true, anonymousId: ANONYMOUS }),
+)}`;
+
+const page = (headers: Record<string, string> = {}) =>
+	new Response(
+		"<!doctype html><html><head><title>Site</title></head><body><script type=module src=/app.js></script></body></html>",
+		{ headers: { "content-type": "text/html; charset=utf-8", ...headers } },
+	);
+
+const flags = () =>
+	new Response(
+		JSON.stringify({
+			flags: { "new-checkout": { key: "new-checkout", enabled: true, variant: null } },
+			errorsWhileComputingFlags: false,
+			requestId: "r",
+		}),
+		{ headers: { "content-type": "application/json" } },
+	);
+
+const navigation = (headers: Record<string, string> = {}) =>
+	new Request("https://site.example.com/", {
+		headers: { accept: "text/html,application/xhtml+xml", "cf-ray": RAY, ...headers },
+	});
+
+describe("a returning visitor's page", () => {
+	it("starts with their flags, written first into its head", async () => {
+		const response = await handle(navigation({ cookie }), () => page(), {
+			projectToken: TOKEN,
+			host: "https://plovent.example.com",
+			fetch: async () => flags(),
+		});
+		const html = await response.text();
+		expect(html).toMatch(
+			/^<!doctype html><html><head><script>window\.__PLOVENT_BOOTSTRAP__=\{"distinctId":"visitor-1","isIdentified":true,"response":\{"flags":\{"new-checkout"/,
+		);
+		expect(html).toContain("<title>Site</title></head>");
+		expect(response.headers.get("server-timing")).toBe(`cf-ray;desc="${RAY}"`);
+	});
+
+	it("runs the bootstrap under the page's CSP nonce", async () => {
+		const response = await handle(
+			navigation({ cookie }),
+			() => page({ "content-security-policy": "script-src 'nonce-r4nd0m+/=' 'strict-dynamic'" }),
+			{ projectToken: TOKEN, host: "https://plovent.example.com", fetch: async () => flags() },
+		);
+		expect(await response.text()).toContain(
+			'<head><script nonce="r4nd0m+/=">window.__PLOVENT_BOOTSTRAP__=',
+		);
+	});
+
+	it("waits no longer than its timeout for them, then goes without", async () => {
+		const started = Date.now();
+		const response = await handle(navigation({ cookie }), () => page(), {
+			projectToken: TOKEN,
+			host: "https://plovent.example.com",
+			bootstrap: { timeoutMs: 50 },
+			fetch: (_input, init) =>
+				new Promise<Response>((resolve, reject) => {
+					const timer = setTimeout(() => resolve(flags()), 5_000);
+					init?.signal?.addEventListener("abort", () => {
+						clearTimeout(timer);
+						reject(new Error("aborted"));
+					});
+				}),
+		});
+		const html = await response.text();
+		expect(Date.now() - started).toBeLessThan(2_000);
+		expect(html).not.toContain("__PLOVENT_BOOTSTRAP__");
+		expect(html).toContain("<head><title>Site</title>");
+	});
+
+	it("leaves what is not a page alone", async () => {
+		const json = new Response("{}", { headers: { "content-type": "application/json" } });
+		expect(injectBootstrap(json, Promise.resolve("window.x=1;"))).toBe(json);
+	});
+});
+
+describe("a first visit, and the Worker's own handler", () => {
+	it("is served as it is, with the Ray ID", async () => {
+		const response = await exports.default.fetch(
+			new Request("https://site.example.com/", { headers: { accept: "text/html", "cf-ray": RAY } }),
+		);
+		const html = await response.text();
+		expect(html).not.toContain("__PLOVENT_BOOTSTRAP__");
+		expect(response.headers.get("server-timing")).toBe(`cf-ray;desc="${RAY}"`);
+	});
+});
+
+describe("cloudflare:workers' tracing", () => {
+	/** The real API, as this workerd has it (the span API is in workerd since 2026-09-04). */
+	interface RealSpan {
+		readonly isTraced: boolean;
+		setAttributes: (attributes: Record<string, unknown>) => RealSpan;
+	}
+	interface RealTracing {
+		getActiveSpan: () => RealSpan | undefined;
+		startActiveSpan: <T>(name: string, run: (span: RealSpan) => T) => T;
+	}
+	const realTracing = async () =>
+		((await import("cloudflare:workers")) as unknown as { tracing: RealTracing }).tracing;
+
+	/**
+	 * Runs `body` in an active span of the real API, the span's own
+	 * `setAttributes` watched (and still called): the attributes are written
+	 * only, never read back, so this is how a test sees them.
+	 */
+	const watched = async (body: () => Promise<unknown>) => {
+		const tracing = await realTracing();
+		return tracing.startActiveSpan("request", async (span) => {
+			const set: Array<Record<string, unknown>> = [];
+			const returned: unknown[] = [];
+			const original = span.setAttributes;
+			Object.assign(span, {
+				setAttributes(attributes: Record<string, unknown>) {
+					set.push(attributes);
+					const result = original.call(span, attributes);
+					returned.push(result);
+					return result;
+				},
+			});
+			await body();
+			return { set, returned, span };
+		});
+	};
+
+	it("is this runtime's, with the span API", async () => {
+		const tracing = await realTracing();
+		expect(tracing.getActiveSpan).toBeTypeOf("function");
+		expect(tracing.startActiveSpan).toBeTypeOf("function");
+	});
+
+	it("takes the visitor, their session and the release on the active span", async () => {
+		const visitor = visitorOf(navigation({ cookie }), TOKEN);
+		const { set, returned, span } = await watched(() => annotateSpan(visitor, { release: "1.0" }));
+		// The anonymous id, never the distinct id.
+		expect(set).toEqual([
+			{ "user.id": ANONYMOUS, "plovent.identified": true, "plovent.release": "1.0" },
+		]);
+		// The runtime took them: `setAttributes` returns the span, as it does since 2026-08-05.
+		expect(returned).toEqual([span]);
+	});
+
+	it("names the session where the page's tracing headers say it, and never an email", async () => {
+		const visitor = visitorOf(
+			navigation({
+				"x-plovent-distinct-id": "ada@example.com",
+				"x-plovent-anonymous-id": ANONYMOUS,
+				"x-plovent-session-id": SESSION,
+				"x-plovent-window-id": WINDOW,
+			}),
+			TOKEN,
+		);
+		const { set } = await watched(() => annotateSpan(visitor, { release: "1.0" }));
+		expect(set[0]).toMatchObject({
+			"user.id": ANONYMOUS,
+			"session.id": SESSION,
+			"plovent.window_id": WINDOW,
+		});
+		expect(JSON.stringify(set)).not.toContain("ada@example.com");
+	});
+
+	it("names no one where the visitor's anonymous id is unknown", async () => {
+		// An identified visitor's cookie from before anonymous ids were kept.
+		const before = `${identityCookieName(TOKEN)}=${encodeURIComponent(
+			serializeIdentityCookie({ distinctId: "ada@example.com", isIdentified: true }),
+		)}`;
+		const { set } = await watched(() =>
+			annotateSpan(visitorOf(navigation({ cookie: before }), TOKEN), { release: "1.0" }),
+		);
+		expect(set).toEqual([{ "plovent.identified": true, "plovent.release": "1.0" }]);
+	});
+
+	it("sets nothing, and never fails a request, where no span is active", async () => {
+		// Locally, workerd gives no span for the invocation itself (`getActiveSpan()` is
+		// undefined outside a span the code started) and records none (`isTraced` is
+		// false); on Cloudflare, with traces on, it is the invocation's root span, which
+		// Issues and traces show. That half is a deployment's to check.
+		const tracing = await realTracing();
+		expect(tracing.getActiveSpan()).toBeUndefined();
+		const visitor = visitorOf(navigation({ cookie }), TOKEN);
+		await expect(annotateSpan(visitor, { release: "1.0" })).resolves.toBeUndefined();
+	});
+});

@@ -1,0 +1,598 @@
+/**
+ * The SQL plovent may write, and the two engines that run it.
+ *
+ * R2 SQL is the engine in a deployment; DuckDB stands in for it locally, over
+ * the same Parquet layout Pipelines produces (`query-lab/`). They agree on
+ * nearly everything a dashboard needs — CTEs, joins, `GROUP BY`, `HAVING`,
+ * window functions, `date_trunc` — so the queries are written once, and this
+ * names the few places they differ.
+ *
+ * `checkDialect` is the other half: R2 SQL is a documented subset, and a query
+ * that leaves it fails in a deployment and nowhere else. It refuses what the
+ * docs refuse, so a test catches it here instead.
+ *
+ * All of it from Cloudflare's R2 SQL reference and troubleshooting guide,
+ * read 2026-09-19 (pages last updated 2026-08-07). R2 SQL is in beta, and its
+ * grammar is documented as liable to change.
+ */
+
+import { perLine } from "./lines.ts";
+import type { Interval, WeekStart } from "./types.ts";
+
+/** What a period can be cut to. */
+export type PeriodUnit = "hour" | "day" | "week" | "month";
+
+export type DialectName = "r2sql" | "duckdb";
+
+export interface Dialect {
+	readonly name: DialectName;
+	/** A value of `person_properties`, by key, as text. */
+	jsonString(column: string, key: string): string;
+	/**
+	 * Any value of a JSON column, by key, as text: a number as its digits,
+	 * `true` as `true`. Null when the key is absent. `key` is SQL — a literal,
+	 * or a column, as when the keys come from `jsonKeys`.
+	 */
+	jsonText(column: string, key: string): string;
+	/** The keys of a JSON object column, as a list for `unnest`. */
+	jsonKeys(column: string): string;
+	/** Not null exactly when the value at `key` is a JSON number. */
+	jsonNumber(column: string, key: string): string;
+	/** Not null exactly when the value at `key` is a JSON boolean. */
+	jsonBoolean(column: string, key: string): string;
+	/**
+	 * The value at `key` as its raw JSON text — a string with its quotes, an
+	 * object as its JSON — so its type survives: `false`, `0` and `"false"`
+	 * stay apart, and a JSON `null` is the text `null`. Null when the key is
+	 * absent. Basin SQL's `json_get_json`, the slice of the stored text.
+	 */
+	jsonRaw(column: string, key: string): string;
+	/**
+	 * A `timestamp` column — UTC, without a zone — as wall time in `zone`, for
+	 * `date_trunc` and `date_part` to cut in. The first `AT TIME ZONE` says the
+	 * column is UTC: R2 SQL reads a bare `timestamp AT TIME ZONE 'X'` as though
+	 * the column already held X's wall time, measured 2026-09-25, when
+	 * Kolkata's hours came back five and a half hours early.
+	 */
+	local(column: string, zone: string): string;
+	/**
+	 * The start of the period `column` falls in, cut in `zone`, as a value
+	 * whose `date_part('epoch', …)` is that instant.
+	 */
+	periodStart(unit: PeriodUnit, column: string, zone: string, weekStart: WeekStart): string;
+	/** Whether `text` matches a regular expression anywhere: RE2's syntax in both. */
+	regex(text: string, pattern: string): string;
+	/**
+	 * Every match of `pattern`, a regular expression itself rather than SQL,
+	 * in `text` replaced by `replacement`, as ClickHouse's `replaceRegexpAll`
+	 * reads it: `\1` a group, `\0` the match, and `$` as it is. Basin SQL's
+	 * engine reads `$id` as a group, so there it is escaped.
+	 */
+	replaceAll(text: string, pattern: string, replacement: string): string;
+	/**
+	 * Whether a regular expression, `pattern` itself rather than SQL, matches
+	 * any element's text in the elements chain `chain`: PostHog's
+	 * `arrayExists(x -> x =~ pattern, elements_chain_texts)`. `unmatched`:
+	 * whether any element's text does not match it, as PostHog's negative
+	 * operators ask of each text: false where there is no text.
+	 */
+	anyText(chain: string, pattern: string, unmatched?: boolean): string;
+	/** A percentile of `expr`, `fraction` from 0 to 1. Approximate in R2 SQL. */
+	percentile(expr: string, fraction: number): string;
+	/** `expr` from the row first by `order`, as an aggregate. */
+	first(expr: string, order: string): string;
+	/**
+	 * The last value of `expr` that is not null, over a window: `over`, an
+	 * `OVER (…)` clause. `last_value … IGNORE NULLS`, as each engine writes it.
+	 */
+	lastNonNull(expr: string, over: string): string;
+	/** `expr` from the row last by `order`, as an aggregate. */
+	last(expr: string, order: string): string;
+	/**
+	 * A property's text as a time: an ISO 8601 string, or a number of seconds
+	 * since the epoch, as PostHog's date filters read one. Null otherwise.
+	 */
+	parseTime(text: string): string;
+	/** A list of values. */
+	array(...items: string[]): string;
+	/** The start of the UTC quarter hour a `timestamp` column falls in. */
+	quarterHour(column: string): string;
+	/** A text's length in characters: Basin SQL documents `character_length`, not `length`. */
+	textLength(text: string): string;
+}
+
+const UTC_NAMES = new Set(["UTC", "Etc/UTC"]);
+
+/** Whether a zone is UTC, where every cut is the plain one. */
+export function isUtc(zone: string): boolean {
+	return UTC_NAMES.has(zone);
+}
+
+/** `truncate`, over wall time: the Sunday week is the Monday week of the next day, one day back. */
+function truncLocal(unit: PeriodUnit, local: string, weekStart: WeekStart): string {
+	if (unit === "week" && weekStart === "sunday") {
+		return `date_trunc('week', ${local} + INTERVAL '1 day') - INTERVAL '1 day'`;
+	}
+	return `date_trunc(${literal(unit)}, ${local})`;
+}
+
+/** An element's text in a chain, as PostHog's `elements_chain_texts` reads them: up to the next `"`. */
+export const ELEMENT_TEXT = '(?::|")text="([^"]*)"';
+
+const localTime = (column: string, zone: string) =>
+	isUtc(zone) ? column : `((${column} AT TIME ZONE 'UTC') AT TIME ZONE ${literal(zone)})`;
+
+/**
+ * R2 SQL's JSON functions, from the scalar-function reference. Its
+ * troubleshooting guide says JSON path operators (`->>`) are not implemented
+ * and suggests denormalizing instead. `json_get_str` was the one function here
+ * that could not be checked offline; it ran as written against a real
+ * endpoint on 2026-09-22, in both cohort shapes.
+ */
+export const R2SQL: Dialect = {
+	name: "r2sql",
+	jsonString: (column, key) => `json_get_str(${column}, ${literal(key)})`,
+	// `json_get_str` is null for a number; `json_as_text` is not. And every one
+	// of these takes its key from a column as readily as from a literal, which
+	// is what listing a JSON column's keys needs. Both measured 2026-09-25.
+	jsonText: (column, key) => `json_as_text(${column}, ${key})`,
+	jsonKeys: (column) => `json_object_keys(${column})`,
+	jsonNumber: (column, key) => `json_get_float(${column}, ${key})`,
+	jsonBoolean: (column, key) => `json_get_bool(${column}, ${key})`,
+	jsonRaw: (column, key) => `json_get_json(${column}, ${key})`,
+	local: localTime,
+	// Wall time in R2 SQL carries its zone, so the cut is already the instant;
+	// and interval arithmetic on it is calendar arithmetic, so the Sunday week
+	// survives a clock change: 00:30 on the Sunday New York leaves summer time
+	// went to that Sunday's midnight, measured 2026-09-25.
+	periodStart: (unit, column, zone, weekStart) =>
+		isUtc(zone)
+			? truncate(unit, column, weekStart)
+			: truncLocal(unit, localTime(column, zone), weekStart),
+	regex: (text, pattern) => `regexp_like(${text}, ${pattern})`,
+	replaceAll: (text, pattern, replacement) =>
+		`regexp_replace(${text}, ${literal(pattern)}, ${literal(replacement.replaceAll("$", "$$$$"))}, 'g')`,
+	// No function tests each item of a list: the texts go on lines of their
+	// own, and the pattern is kept to one line (`lines.ts`). A line break in
+	// the chain is read as a carriage return first, so the lines are the texts;
+	// and `.` takes one, as ClickHouse's takes a text's own line break.
+	anyText: (chain, pattern, unmatched = false) => {
+		const flat = `translate(${chain}, chr(10), chr(13))`;
+		const each = `regexp_replace(${flat}, ${literal(`(?s).*?${ELEMENT_TEXT}`)}, concat('\\1', chr(10)), 'g')`;
+		const lines = `regexp_replace(${each}, '\\n[^\\n]*$', '')`;
+		if (!unmatched) {
+			return `(regexp_like(${chain}, '(?::|")text="') AND regexp_like(${lines}, ${literal(perLine(pattern))}))`;
+		}
+		// Fewer lines match than there are texts: each line a text, so a line
+		// matches where the pattern does somewhere in it, and only once.
+		const line = `(?m)^[^\\n]*?(?:${perLine(pattern)})[^\\n]*$`;
+		return `(regexp_count(${chain}, ${literal(ELEMENT_TEXT)}) > regexp_count(${lines}, ${literal(line)}))`;
+	},
+	percentile: (expr, fraction) => `approx_percentile_cont(${expr}, ${fraction})`,
+	first: (expr, order) => `first_value(${expr} ORDER BY ${order})`,
+	lastNonNull: (expr, over) => `last_value(${expr}) IGNORE NULLS ${over}`,
+	last: (expr, order) => `last_value(${expr} ORDER BY ${order})`,
+	parseTime: (text) =>
+		`coalesce(try_cast(${text} AS TIMESTAMP), to_timestamp(try_cast(${text} AS DOUBLE)))`,
+	array: (...items) => `make_array(${items.join(", ")})`,
+	quarterHour: (column) =>
+		`date_bin(INTERVAL '15 minutes', ${column}, TIMESTAMP '1970-01-01 00:00:00')`,
+	textLength: (text) => `character_length(${text})`,
+};
+
+/** A JSON path to one key, quoted, from SQL that names the key. */
+const duckPath = (key: string) =>
+	// Its `\` and `"` escaped, or a key holding one ends the path: DuckDB refuses it.
+	`concat('$."', replace(replace(${key}, '\\', '\\\\'), '"', '\\"'), '"')`;
+
+export const DUCKDB: Dialect = {
+	name: "duckdb",
+	jsonString: (column, key) => `json_extract_string(${column}, ${literal(`$.${key}`)})`,
+	jsonText: (column, key) => `json_extract_string(${column}, ${duckPath(key)})`,
+	jsonKeys: (column) => `json_keys(${column})`,
+	jsonNumber: (column, key) =>
+		`CASE WHEN json_type(${column}, ${duckPath(key)}) IN ('DOUBLE', 'BIGINT', 'UBIGINT') THEN 1 END`,
+	jsonBoolean: (column, key) =>
+		`CASE WHEN json_type(${column}, ${duckPath(key)}) = 'BOOLEAN' THEN 1 END`,
+	// Cast: DuckDB's JSON type comes out of its CLI as the value itself, a JSON
+	// `null` as nothing at all.
+	jsonRaw: (column, key) => `CAST(json_extract(${column}, ${duckPath(key)}) AS VARCHAR)`,
+	local: localTime,
+	// DuckDB's wall time has no zone, so the cut goes back through it.
+	periodStart: (unit, column, zone, weekStart) =>
+		isUtc(zone)
+			? truncate(unit, column, weekStart)
+			: `(${truncLocal(unit, localTime(column, zone), weekStart)}) AT TIME ZONE ${literal(zone)}`,
+	regex: (text, pattern) => `regexp_matches(${text}, ${pattern})`,
+	replaceAll: (text, pattern, replacement) =>
+		`regexp_replace(${text}, ${literal(pattern)}, ${literal(replacement)}, 'g')`,
+	anyText: (chain, pattern, unmatched = false) =>
+		`len(list_filter(regexp_extract_all(${chain}, ${literal(ELEMENT_TEXT)}, 1), lambda t: ${unmatched ? "NOT " : ""}regexp_matches(t, ${literal(`(?s)${pattern}`)}))) > 0`,
+	percentile: (expr, fraction) => `quantile_cont(${expr}, ${fraction})`,
+	first: (expr, order) => `first(${expr} ORDER BY ${order})`,
+	lastNonNull: (expr, over) => `last_value(${expr} IGNORE NULLS) ${over}`,
+	last: (expr, order) => `last(${expr} ORDER BY ${order})`,
+	parseTime: (text) =>
+		`coalesce(try_cast(${text} AS TIMESTAMP), epoch_ms(CAST(try_cast(${text} AS DOUBLE) * 1000 AS BIGINT)))`,
+	array: (...items) => `[${items.join(", ")}]`,
+	quarterHour: (column) => `time_bucket(INTERVAL '15 minutes', ${column})`,
+	textLength: (text) => `length(${text})`,
+};
+
+export const DIALECTS: Record<DialectName, Dialect> = { r2sql: R2SQL, duckdb: DUCKDB };
+
+/**
+ * A string as SQL. Single quotes are doubled; nothing else is interpolated.
+ *
+ * That is the whole escape, measured against R2 SQL on 2026-09-22: `'a''b'` is
+ * `a'b`, and a backslash is only a backslash — `'a\'` is `a\`, `'a\nb'` is
+ * four characters, and `'a\'b'` is refused as unterminated. So a name ending
+ * in a backslash cannot reach past its closing quote, and escaping backslashes
+ * as well would change the name being asked for. DuckDB reads its standard
+ * strings the same way. This matters since names arrive over HTTP
+ * (`packages/api`).
+ */
+export function literal(value: string): string {
+	return `'${value.replaceAll("'", "''")}'`;
+}
+
+/**
+ * The start of the period `column` falls in. `date_trunc` starts a week on
+ * Monday in both engines; a week starting on Sunday is the Monday-week of the
+ * next day, one day earlier — measured on R2 SQL and DuckDB alike on
+ * 2026-09-24, where a Wednesday, a Sunday and a Saturday went to the Sundays
+ * before them.
+ */
+export function truncate(
+	interval: Interval | PeriodUnit,
+	column: string,
+	weekStart: WeekStart = "monday",
+): string {
+	if (interval === "week" && weekStart === "sunday") {
+		return `date_trunc('week', ${column} + INTERVAL '1 day') - INTERVAL '1 day'`;
+	}
+	return `date_trunc(${literal(interval)}, ${column})`;
+}
+
+/** A timestamp as SQL, to the millisecond, in UTC. */
+export function timestamp(value: Date): string {
+	return `TIMESTAMP '${value.toISOString().replace("T", " ").replace("Z", "")}'`;
+}
+
+/**
+ * The most rows one answer is asked for. R2 SQL refused a `LIMIT` over 10,000
+ * when this was written ("maximum LIMIT is 10000"); by 2026-09-26 it had no cap
+ * at all (`research/r2-sql-limits-2026-09-26.md`). What binds now is the Worker
+ * holding the answer — 128 MB, and a parsed answer takes two to three times its
+ * JSON — so the limit is set by how wide a row is. This is for grouped rows and
+ * ids, about 100 bytes each: an answer of about 10 MB.
+ */
+export const MAX_LIMIT = 100_000;
+
+/** The same, for rows that are whole events: 1.16 KB of JSON each, about 12 MB. */
+export const MAX_WHOLE_ROWS = 10_000;
+
+/**
+ * Functions Basin SQL documents, and a few it answers that it does not. A
+ * query may use nothing else, because anything else is a 400 from an engine
+ * we cannot run in a test.
+ */
+const ALLOWED_FUNCTIONS = new Set([
+	// Aggregates.
+	"count",
+	"sum",
+	"min",
+	"max",
+	"avg",
+	"median",
+	"approx_distinct",
+	"array_agg",
+	"bool_and",
+	"bool_or",
+	"first_value",
+	"last_value",
+	// Datetime.
+	"current_date",
+	"current_time",
+	"date_bin",
+	"date_part",
+	"datepart",
+	"date_trunc",
+	"datetrunc",
+	"from_unixtime",
+	"make_date",
+	"make_time",
+	"now",
+	"to_char",
+	"to_date",
+	"to_local_time",
+	"to_time",
+	"to_timestamp",
+	"to_unixtime",
+	// Core, and JSON.
+	"coalesce",
+	"greatest",
+	"least",
+	"nullif",
+	"nvl",
+	"nvl2",
+	"json_as_text",
+	"json_contains",
+	"json_get",
+	"json_get_array",
+	"json_get_bool",
+	"json_get_float",
+	"json_get_int",
+	"json_get_json",
+	"json_get_str",
+	"json_length",
+	"substr",
+	"concat",
+	// Measured on R2 SQL on 2026-09-25, though the reference does not list
+	// them: listing a JSON object's keys, and case-insensitive search.
+	"json_object_keys",
+	"unnest",
+	"lower",
+	"strpos",
+	// And these, on 2026-09-25, for the question model: text operators,
+	// regular expressions, numbers and dates read from JSON text, percentiles,
+	// rankings, and the windows funnels and active users are counted with.
+	"starts_with",
+	"ends_with",
+	"regexp_like",
+	"try_cast",
+	"to_timestamp",
+	"round",
+	"approx_percentile_cont",
+	"row_number",
+	"dense_rank",
+	"lag",
+	"lead",
+	"grouping",
+	"make_array",
+	"array_prepend",
+	// Documented by Basin SQL at its general availability, 2026-10-01: every
+	// function its scalar, aggregate and complex-type references name, and the
+	// window functions its SQL reference lists. Not yet measured here
+	// (`pnpm check:r2-sql`); `length` is not among them, `character_length` is.
+	"abs",
+	"acos",
+	"acosh",
+	"approx_median",
+	"approx_percentile_cont_with_weight",
+	"approx_top_k",
+	"array_any_value",
+	"array_append",
+	"array_concat",
+	"array_dims",
+	"array_distinct",
+	"array_element",
+	"array_except",
+	"array_has",
+	"array_has_all",
+	"array_has_any",
+	"array_intersect",
+	"array_length",
+	"array_max",
+	"array_min",
+	"array_ndims",
+	"array_pop_back",
+	"array_pop_front",
+	"array_position",
+	"array_positions",
+	"array_remove",
+	"array_remove_all",
+	"array_remove_n",
+	"array_repeat",
+	"array_replace",
+	"array_replace_all",
+	"array_replace_n",
+	"array_resize",
+	"array_reverse",
+	"array_slice",
+	"array_sort",
+	"array_to_string",
+	"array_union",
+	"arrow_cast",
+	"arrow_typeof",
+	"ascii",
+	"asin",
+	"asinh",
+	"atan",
+	"atan2",
+	"atanh",
+	"bit_and",
+	"bit_length",
+	"bit_or",
+	"bit_xor",
+	"btrim",
+	"cardinality",
+	"cbrt",
+	"ceil",
+	"character_length",
+	"chr",
+	"concat_ws",
+	"contains",
+	"corr",
+	"cos",
+	"cosh",
+	"cot",
+	"covar_pop",
+	"covar_samp",
+	"cume_dist",
+	"decode",
+	"degrees",
+	"digest",
+	"empty",
+	"encode",
+	"exp",
+	"factorial",
+	"find_in_set",
+	"flatten",
+	"floor",
+	"gcd",
+	"generate_series",
+	"get_field",
+	"initcap",
+	"isnan",
+	"iszero",
+	"lcm",
+	"left",
+	"levenshtein",
+	"ln",
+	"log",
+	"log10",
+	"log2",
+	"lpad",
+	"ltrim",
+	"map",
+	"map_extract",
+	"map_keys",
+	"map_values",
+	"md5",
+	"named_struct",
+	"nanvl",
+	"nth_value",
+	"ntile",
+	"octet_length",
+	"overlay",
+	"percent_rank",
+	"percentile_cont",
+	"pi",
+	"power",
+	"radians",
+	"random",
+	"range",
+	"rank",
+	"regexp_count",
+	"regexp_instr",
+	"regexp_match",
+	"regexp_replace",
+	"regr_avgx",
+	"regr_avgy",
+	"regr_count",
+	"regr_intercept",
+	"regr_r2",
+	"regr_slope",
+	"regr_sxx",
+	"regr_sxy",
+	"regr_syy",
+	"repeat",
+	"replace",
+	"reverse",
+	"right",
+	"rpad",
+	"rtrim",
+	"sha224",
+	"sha256",
+	"sha384",
+	"sha512",
+	"signum",
+	"sin",
+	"sinh",
+	"split_part",
+	"sqrt",
+	"stddev",
+	"stddev_pop",
+	"stddev_samp",
+	"string_agg",
+	"string_to_array",
+	"struct",
+	"substr_index",
+	"tan",
+	"tanh",
+	"to_hex",
+	"to_timestamp_micros",
+	"to_timestamp_millis",
+	"to_timestamp_nanos",
+	"to_timestamp_seconds",
+	"translate",
+	"trunc",
+	"upper",
+	"uuid",
+	"var",
+	"var_pop",
+	"var_samp",
+]);
+
+/** Words that can precede a parenthesis and are syntax, not function calls. */
+const KEYWORDS = new Set([
+	"as",
+	"and",
+	"or",
+	"not",
+	"in",
+	"on",
+	"when",
+	"then",
+	"else",
+	"end",
+	"select",
+	"from",
+	"where",
+	"join",
+	"union",
+	"intersect",
+	"except",
+	"group",
+	"order",
+	"having",
+	"qualify",
+	"distinct",
+	"over",
+	"partition",
+	"values",
+	"cast",
+	"case",
+	"exists",
+	"interval",
+	// `GROUP BY CUBE (…)` and `ROLLUP (…)`, as `GROUPING SETS (…)`, which Basin
+	// SQL's reference documents at its general availability, 2026-10-01.
+	"cube",
+	"rollup",
+	"limit",
+	"by",
+	"sets",
+	"filter",
+]);
+
+/** What the troubleshooting guide names as unsupported, and where it says so. */
+const REFUSED: Array<{ pattern: RegExp; why: string }> = [
+	{ pattern: /\bOFFSET\b/i, why: "OFFSET is not supported" },
+	// As a table only. In a select list it runs: measured on 2026-09-24.
+	{ pattern: /\b(?:FROM|JOIN)\s+UNNEST\s*\(/i, why: "UNNEST as a table is not supported" },
+	{ pattern: /\bLATERAL\b/i, why: "LATERAL derived tables are not supported" },
+	{ pattern: /->>?/, why: "JSON path operators are not implemented; use json_get_str" },
+	// `JOIN (SELECT ...)` is a derived table, which is supported; what is not is
+	// a parenthesized join expression, `JOIN (a JOIN b ON ...)`.
+	{
+		pattern: /\bJOIN\s*\(\s*(?!SELECT\b)/i,
+		why: "nested (parenthesized) joins are not supported",
+	},
+];
+
+/**
+ * What in `sql` R2 SQL would refuse. Empty means nothing known: the subset is
+ * documented, not machine-readable, so this is a floor, not a guarantee.
+ */
+export function checkDialect(sql: string): string[] {
+	const problems: string[] = [];
+	for (const { pattern, why } of REFUSED) {
+		if (pattern.test(sql)) problems.push(why);
+	}
+
+	const limit = /\bLIMIT\s+(\d+)/i.exec(sql);
+	if (limit && Number(limit[1]) > MAX_LIMIT) {
+		problems.push(`LIMIT ${limit[1]} is over the ${MAX_LIMIT} rows one answer may hold`);
+	}
+
+	// Calls outside string literals. Quoted text is blanked first, so an event
+	// name like "signed_up(trial)" is not read as a call.
+	const withoutStrings = sql.replaceAll(/'(?:[^']|'')*'/g, "''");
+	for (const [, name] of withoutStrings.matchAll(/\b([a-z_][a-z0-9_]*)\s*\(/gi)) {
+		const lowered = (name as string).toLowerCase();
+		if (KEYWORDS.has(lowered) || ALLOWED_FUNCTIONS.has(lowered)) continue;
+		problems.push(`${lowered}() is not in R2 SQL's documented functions`);
+	}
+	return problems;
+}

@@ -1,0 +1,242 @@
+/*
+ * The compound pieces of the shared components (src/components): what one
+ * utility class can't say. Each block names the component that uses it.
+ */
+
+/* Wordmark: the worker paints over the SVG poster only after its first frame. */
+@utility logo-wordmark {
+	&[data-orb-ready] > .logo-poster {
+		opacity: 0;
+	}
+}
+@utility logo-poster {
+	opacity: 1;
+}
+@utility logo-orb {
+	display: block;
+	inline-size: 100%;
+	block-size: 100%;
+	content-visibility: auto;
+	& > canvas {
+		display: block;
+		inline-size: 100%;
+		block-size: 100%;
+		opacity: 0;
+	}
+	&[data-orb-ready] > canvas {
+		opacity: 1;
+	}
+}
+
+/* WeatherHero: a clock-based sky remains if worker rendering is unavailable. */
+@utility weather-hero {
+	&[data-sky="day"] {
+		background: linear-gradient(var(--weather-day-zenith), var(--weather-day-horizon));
+	}
+	&[data-sky="night"] {
+		background: linear-gradient(var(--weather-night-zenith), var(--weather-night-horizon));
+	}
+	& > canvas {
+		display: block;
+		inline-size: 100%;
+		block-size: 100%;
+		opacity: 0;
+	}
+	&[data-orb-ready] > canvas {
+		opacity: 1;
+	}
+}
+
+/* SiteNav */
+/* The nav's glass shows once the page moves. The layer's parts fade, never the
+   layer, which would cut the glass off from what is behind it. */
+@utility nav-glass {
+	& > .glass-layer > * {
+		transition:
+			opacity 200ms ease,
+			visibility 200ms;
+	}
+	&:not([data-scrolled]) > .glass-layer > * {
+		opacity: 0;
+		visibility: hidden;
+	}
+}
+
+/* Flow (the pipeline), Stat and the event tips and toasts */
+/* A pipeline node: icon, words, count. */
+@utility grid-cols-node {
+	grid-template-columns: auto minmax(0, 1fr) auto;
+}
+@utility grid-cols-facts {
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+}
+
+/* The dashed pipe between two pipeline nodes, under their icons' centre line. */
+@utility connector {
+	&::before {
+		content: "";
+		position: absolute;
+		inset-block: 0;
+		inset-inline-start: 33px;
+		border-inline-start: 1.5px dashed var(--line-strong);
+	}
+}
+
+/* A droplet in flight between nodes, and the ring where one lands. The pipeline
+   places both at points it measured, so they are physical on purpose. */
+@utility flight {
+	position: absolute;
+	z-index: 2;
+	inline-size: 12px;
+	block-size: 12px;
+	margin: -6px 0 0 -6px;
+	pointer-events: none;
+}
+@utility splash {
+	position: absolute;
+	z-index: 2;
+	inline-size: 26px;
+	block-size: 8px;
+	margin: -4px 0 0 -13px;
+	border-radius: 50%;
+	border: 1.5px solid var(--stage-landed);
+	pointer-events: none;
+}
+
+/* Events: a bead on the glass where you acted, a toast for the rest. The glass is
+   a GlassLayer under each one's content. The host only moves; its parts do the
+   fading, because opacity or a filter on the host would cut the glass off from
+   what is behind it until the fade ended. */
+@utility tip {
+	position: fixed;
+	z-index: 40;
+	isolation: isolate;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 7px 8px 7px 9px;
+	border-radius: 999px;
+	box-shadow: 0 12px 30px -10px var(--panel-shadow);
+	color: var(--ink);
+	font: 400 var(--text-label) / var(--leading-note) var(--font-mono);
+	white-space: nowrap;
+	pointer-events: none;
+	--glass-frost-bg: var(--glass);
+	/* --x and --y are the point it came from, in viewport pixels; --nudge keeps it on screen. */
+	left: var(--x);
+	top: var(--y);
+	translate: calc(-50% + var(--nudge, 0px)) calc(-100% - 14px);
+	transition: translate 420ms var(--ease-out);
+	@starting-style {
+		translate: calc(-50% + var(--nudge, 0px)) calc(-100% - 2px);
+	}
+	& > :not(.glass-layer),
+	& > .glass-layer > * {
+		transition: opacity 240ms var(--ease-out);
+		@starting-style {
+			opacity: 0;
+		}
+	}
+	&[data-flip] {
+		translate: calc(-50% + var(--nudge, 0px)) 48px;
+	}
+	/* Sent: the bead lets go and runs down the pane. */
+	&[data-leaving] {
+		translate: calc(-50% + var(--nudge, 0px)) calc(-100% + 48px);
+		transition: translate 560ms var(--ease-in-out);
+	}
+	&[data-leaving] > :not(.glass-layer),
+	&[data-leaving] > .glass-layer > * {
+		opacity: 0;
+		transition-duration: 220ms;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		transition: none;
+		&,
+		&[data-leaving] {
+			translate: calc(-50% + var(--nudge, 0px)) calc(-100% - 14px);
+		}
+		&[data-flip] {
+			translate: calc(-50% + var(--nudge, 0px)) 48px;
+		}
+	}
+}
+@utility toast {
+	position: fixed;
+	z-index: 40;
+	isolation: isolate;
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 10px;
+	inset: auto var(--spacing-gutter) 20px auto;
+	inline-size: min(360px, calc(100vw - 2 * var(--spacing-gutter)));
+	padding: 12px 12px 12px 14px;
+	border-radius: 12px;
+	box-shadow:
+		0 10px 30px -8px var(--shadow),
+		0 2px 6px var(--shadow);
+	color: var(--ink);
+	font: 400 var(--text-small) / var(--leading-note) var(--font-sans);
+	pointer-events: none;
+	--glass-frost-bg: var(--glass);
+	/* --i is its place in the stack, newest at 0. */
+	translate: 0 calc(var(--i, 0) * -66px);
+	transition:
+		translate 400ms ease,
+		scale 400ms ease;
+	@starting-style {
+		translate: 0 100%;
+	}
+	& > :not(.glass-layer),
+	& > .glass-layer > * {
+		transition: opacity 400ms ease;
+		@starting-style {
+			opacity: 0;
+		}
+	}
+	&[data-buried] > :not(.glass-layer),
+	&[data-buried] > .glass-layer > * {
+		opacity: 0;
+	}
+	/* Sent: a toast sinks back the way it came. */
+	&[data-leaving] {
+		translate: 0 calc(var(--i, 0) * -66px + 12px);
+		scale: 0.98;
+		transition-duration: 200ms;
+	}
+	&[data-leaving] > :not(.glass-layer),
+	&[data-leaving] > .glass-layer > * {
+		opacity: 0;
+		transition-duration: 220ms;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		transition: none;
+		&,
+		&[data-leaving] {
+			translate: 0 calc(var(--i, 0) * -66px);
+			scale: none;
+		}
+	}
+}
+
+/* The dashboard's shell */
+/* The nav rail beside the main view. */
+@utility grid-cols-db {
+	grid-template-columns: 176px minmax(0, 1fr);
+}
+/* A funnel step: its meter, then the badge if you reached it. */
+@utility grid-cols-meter {
+	grid-template-columns: minmax(0, 1fr) auto;
+}
+
+/* The roll's countdown as a filling dial; --roll runs from 0 to 1. */
+@utility roll-dot {
+	inline-size: 14px;
+	block-size: 14px;
+	border-radius: 50%;
+	background: conic-gradient(
+		var(--color-kumo-brand) calc(var(--roll, 0) * 360deg),
+		var(--color-kumo-tint) 0
+	);
+}

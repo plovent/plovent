@@ -1,0 +1,20 @@
+[package]
+name = "sdk-adapter"
+# The adapter reports this as the SDK's version (`CARGO_PKG_VERSION`), so it is
+# the version of posthog-rs below: the recording is then named for what was
+# recorded.
+version = "0.27.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+posthog-rs = { version = "0.27.0", features = ["async-client", "test-harness"] }
+axum = "0.8"
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v7"] }
+chrono = "0.4"
+
+[features]
+capture-v1 = ["posthog-rs/capture-v1"]

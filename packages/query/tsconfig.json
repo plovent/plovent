@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // Workers types for `fetch`, which R2 SQL is reached with; Node for the
+    // DuckDB engine, which runs a binary and is never imported by a Worker.
+    "types": ["node", "@cloudflare/workers-types"]
+  },
+  "include": ["src/**/*.ts"]
+}

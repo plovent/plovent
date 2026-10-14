@@ -1,0 +1,17 @@
+{
+  "name": "@plovent/replay",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@plovent/schema": "workspace:*",
+    "@plovent/wire-posthog": "workspace:*"
+  }
+}

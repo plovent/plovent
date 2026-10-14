@@ -1,0 +1,259 @@
+/**
+ * The two things a build asks of a plovent deployment: the release it is, and
+ * the symbol sets of its chunks. Both at plovent's own paths
+ * (`/v0/error_tracking/…`, API.md §5.22), as posthog-cli makes the same calls
+ * at PostHog's (`cli/src/api/releases.rs` and `symbol_sets.rs` in PostHog's
+ * repository, MIT). The token goes in a header and nowhere else, and no error
+ * here carries it.
+ */
+
+import type { ReleaseInfo } from "./release.ts";
+
+export interface Deployment {
+	/** The deployment's origin, without a trailing slash. */
+	host: string;
+	/** A token with `error_tracking:write`. */
+	token: string;
+	/** For a deployment serving several projects, which one (`X-Plovent-Project`). */
+	project?: string;
+	fetch?: typeof fetch;
+}
+
+export class DeploymentError extends Error {
+	override readonly name = "DeploymentError";
+	readonly status: number | undefined;
+	readonly code: string | undefined;
+	constructor(message: string, status?: number, code?: string) {
+		super(message);
+		this.status = status;
+		this.code = code;
+	}
+}
+
+const TIMEOUT_MS = 60_000;
+const ATTEMPTS = 3;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** A request to the deployment, tried again after a network error or a 5xx. */
+async function call(
+	deployment: Deployment,
+	method: string,
+	path: string,
+	body?: unknown,
+): Promise<{ status: number; json: Record<string, unknown> }> {
+	const doFetch = deployment.fetch ?? fetch;
+	const url = `${deployment.host}${path}`;
+	let lastError: unknown;
+	for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+		try {
+			const response = await doFetch(url, {
+				method,
+				headers: {
+					authorization: `Bearer ${deployment.token}`,
+					...(deployment.project ? { "x-plovent-project": deployment.project } : {}),
+					...(body === undefined ? {} : { "content-type": "application/json" }),
+				},
+				...(body === undefined ? {} : { body: JSON.stringify(body) }),
+				signal: AbortSignal.timeout(TIMEOUT_MS),
+			});
+			const text = await response.text();
+			let json: Record<string, unknown> = {};
+			try {
+				json = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+			} catch {
+				json = {};
+			}
+			if (response.status >= 500 && attempt < ATTEMPTS) {
+				lastError = new DeploymentError(
+					`${method} ${path} answered ${response.status}`,
+					response.status,
+				);
+				await sleep(500 * 2 ** (attempt - 1));
+				continue;
+			}
+			return { status: response.status, json };
+		} catch (error) {
+			lastError = error;
+			if (attempt < ATTEMPTS) await sleep(500 * 2 ** (attempt - 1));
+		}
+	}
+	const reason = lastError instanceof Error ? lastError.message : String(lastError);
+	throw new DeploymentError(`${method} ${path} failed: ${reason}`);
+}
+
+function refused(
+	method: string,
+	path: string,
+	answer: { status: number; json: Record<string, unknown> },
+) {
+	const code = typeof answer.json.code === "string" ? answer.json.code : undefined;
+	const detail = typeof answer.json.detail === "string" ? `: ${answer.json.detail}` : "";
+	const hint =
+		answer.status === 401
+			? " (is the token right, and still valid?)"
+			: answer.status === 403
+				? " (does the token hold error_tracking:write, for this project?)"
+				: "";
+	return new DeploymentError(
+		`${method} ${path} answered ${answer.status}${code ? ` ${code}` : ""}${detail}${hint}`,
+		answer.status,
+		code,
+	);
+}
+
+const RELEASES = "/v0/error_tracking/releases";
+
+/**
+ * The release's id: found by its `hash_id`, or made. Made concurrently by
+ * another build, it is found again, as posthog-cli does on
+ * `release_hash_in_use`.
+ */
+export async function resolveRelease(
+	deployment: Deployment,
+	release: ReleaseInfo,
+): Promise<string> {
+	const find = async () => {
+		const path = `${RELEASES}/hash/${release.hashId}`;
+		const answer = await call(deployment, "GET", path);
+		if (answer.status === 404) return undefined;
+		if (answer.status !== 200 || typeof answer.json.id !== "string") {
+			throw refused("GET", `${RELEASES}/hash/…`, answer);
+		}
+		return answer.json.id;
+	};
+	const found = await find();
+	if (found) return found;
+	const made = await call(deployment, "POST", RELEASES, {
+		hash_id: release.hashId,
+		version: release.version,
+		project: release.name,
+		...(release.git ? { metadata: { git: release.git } } : {}),
+	});
+	if (made.status === 201 && typeof made.json.id === "string") return made.json.id;
+	if (made.json.code === "release_hash_in_use") {
+		const again = await find();
+		if (again) return again;
+	}
+	throw refused("POST", RELEASES, made);
+}
+
+/** One chunk's symbol set: its id, its bytes, and the hash that says whether it changed. */
+export interface SymbolSet {
+	chunkId: string;
+	data: Uint8Array;
+	contentHash: string;
+}
+
+export interface UploadSummary {
+	uploaded: number;
+	/** Already held, with the same content. */
+	present: number;
+}
+
+const SETS = "/v0/error_tracking/symbol_sets";
+/** `bulk_check_upload`'s cap. */
+const CHECK_BATCH = 1000;
+/** Upload URLs last five minutes, so a start asks for no more than are put soon. */
+const START_BATCH = 50;
+const CONCURRENCY = 6;
+
+const entry = (set: SymbolSet) => ({
+	chunk_id: set.chunkId,
+	content_hash: set.contentHash,
+	content_length: set.data.length,
+});
+
+/**
+ * Uploads the sets the deployment does not already hold: checked, started,
+ * put and finished, as posthog-cli uploads them. Unbound to a release: each
+ * exception names its own (`$release_id`), so a chunk that does not change
+ * between releases is one set, kept once. A set whose content changed under
+ * the same chunk id is replaced (`force`), as the CLI does in this mode.
+ */
+export async function uploadSymbolSets(
+	deployment: Deployment,
+	sets: readonly SymbolSet[],
+): Promise<UploadSummary> {
+	const needed = new Set<string>();
+	for (let at = 0; at < sets.length; at += CHECK_BATCH) {
+		const batch = sets.slice(at, at + CHECK_BATCH);
+		const answer = await call(deployment, "POST", `${SETS}/bulk_check_upload`, {
+			symbol_sets: batch.map(entry),
+			force: true,
+		});
+		const ids = answer.json.chunk_ids_to_upload;
+		if (answer.status !== 200 || !Array.isArray(ids)) {
+			throw refused("POST", `${SETS}/bulk_check_upload`, answer);
+		}
+		for (const id of ids) if (typeof id === "string") needed.add(id);
+	}
+	const toUpload = sets.filter((set) => needed.has(set.chunkId));
+	let uploaded = 0;
+	for (let at = 0; at < toUpload.length; at += START_BATCH) {
+		const batch = toUpload.slice(at, at + START_BATCH);
+		const started = await call(deployment, "POST", `${SETS}/bulk_start_upload`, {
+			symbol_sets: batch.map(entry),
+			force: true,
+		});
+		const idMap = started.json.id_map as Record<string, Record<string, unknown>> | undefined;
+		if (started.status !== 201 || typeof idMap !== "object" || idMap === null) {
+			throw refused("POST", `${SETS}/bulk_start_upload`, started);
+		}
+		const byChunk = new Map(batch.map((set) => [set.chunkId, set]));
+		const targets = Object.entries(idMap).map(([chunkId, target]) => {
+			const set = byChunk.get(chunkId);
+			const setId = target.symbol_set_id;
+			const putUrl =
+				typeof target.presigned_put_url === "string"
+					? target.presigned_put_url
+					: (target.presigned_url as { url?: unknown } | undefined)?.url;
+			if (!set || typeof setId !== "string" || typeof putUrl !== "string") {
+				throw new DeploymentError(`bulk_start_upload answered an unexpected entry for ${chunkId}`);
+			}
+			return { set, setId, putUrl };
+		});
+		const hashes: Record<string, string> = {};
+		for (let next = 0; next < targets.length; next += CONCURRENCY) {
+			await Promise.all(
+				targets.slice(next, next + CONCURRENCY).map(async ({ set, setId, putUrl }) => {
+					await put(deployment, putUrl, set.data);
+					hashes[setId] = set.contentHash;
+				}),
+			);
+		}
+		if (Object.keys(hashes).length === 0) continue;
+		const finished = await call(deployment, "POST", `${SETS}/bulk_finish_upload`, {
+			content_hashes: hashes,
+		});
+		if (finished.status !== 201) throw refused("POST", `${SETS}/bulk_finish_upload`, finished);
+		uploaded += Object.keys(hashes).length;
+	}
+	return { uploaded, present: sets.length - uploaded };
+}
+
+/** A chunk's bytes to the URL its start gave, whose secret is in its query. */
+async function put(deployment: Deployment, url: string, data: Uint8Array): Promise<void> {
+	const doFetch = deployment.fetch ?? fetch;
+	let lastError: unknown;
+	for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+		try {
+			const response = await doFetch(url, {
+				method: "PUT",
+				headers: { "content-length": String(data.length) },
+				body: data,
+				signal: AbortSignal.timeout(TIMEOUT_MS),
+			});
+			await response.arrayBuffer();
+			if (response.ok) return;
+			lastError = new DeploymentError(`an upload answered ${response.status}`, response.status);
+			if (response.status < 500) break;
+		} catch (error) {
+			lastError = error;
+		}
+		if (attempt < ATTEMPTS) await sleep(500 * 2 ** (attempt - 1));
+	}
+	const reason = lastError instanceof Error ? lastError.message : String(lastError);
+	// The URL carries the upload's secret, so it is not repeated here.
+	throw new DeploymentError(`a symbol set's upload failed: ${reason}`);
+}

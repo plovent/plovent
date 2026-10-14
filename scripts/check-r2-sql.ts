@@ -1,0 +1,408 @@
+/**
+ * What plovent relies on R2 SQL doing, checked against R2 SQL itself.
+ *
+ * R2 SQL is in beta, and changes under us: its 10,000-row cap went away
+ * unannounced (`research/r2-sql-limits-2026-09-26.md`), and between
+ * 2026-09-24 and 2026-09-26 it began accepting a bare `FROM … |>`. The unit
+ * tests run against DuckDB and recorded answers, so they cannot notice. This
+ * asks R2 SQL, one small query per behaviour, and names the code that relies
+ * on each: a DRIFT line is a behaviour that changed, and the code it names is
+ * what to look at.
+ *
+ * It reads a few megabytes, and prints no secret.
+ *
+ * Usage:
+ *   node --experimental-strip-types scripts/check-r2-sql.ts \
+ *     --bucket <bucket> --token-file <R2 SQL token file>
+ *   with CLOUDFLARE_ACCOUNT_ID in the environment or in .env
+ */
+
+import {
+	aggregateSlice,
+	DEFAULT_CATALOG,
+	DIALECTS,
+	eventCells,
+	lateCells,
+	lateSql,
+	overridesCte,
+	RAW_LAG_MS,
+	rollupCells,
+	tallySeedSql,
+	trendQuery,
+} from "../packages/query/src/index.ts";
+import { EVENTS_NAMESPACE } from "../packages/schema/src/index.ts";
+import { option, r2sql } from "./r2-sql-direct.ts";
+
+const USAGE =
+	"node --experimental-strip-types scripts/check-r2-sql.ts --bucket <bucket> --token-file <file>";
+const ask = r2sql(option("bucket", USAGE), option("token-file", USAGE));
+const NS = EVENTS_NAMESPACE;
+const DAY = 86_400_000;
+
+type Verdict = { ok: true; note?: string } | { ok: false; got: string } | { skip: string };
+
+interface Check {
+	name: string;
+	/** The code that relies on it: where to look when it drifts. */
+	reliedOn: string;
+	run(): Promise<Verdict>;
+}
+
+const refused = (sql: string, pattern: RegExp) => async (): Promise<Verdict> => {
+	const answer = await ask(sql);
+	if (!answer.ok && pattern.test(answer.error)) return { ok: true };
+	return { ok: false, got: answer.ok ? "it ran" : answer.error };
+};
+
+const CHECKS: Check[] = [
+	{
+		name: "OFFSET is refused",
+		reliedOn:
+			"lists page by a cursor on the last row: packages/query/src/lists.ts, packages/api/src/lists.ts",
+		run: refused(`SELECT id FROM ${NS}.persons ORDER BY id LIMIT 1 OFFSET 1`, /OFFSET/i),
+	},
+	{
+		name: "an answer has no row cap",
+		reliedOn: "limits in bytes, not rows: packages/query/src/dialect.ts (MAX_LIMIT), API.md §3.10",
+		async run() {
+			const answer = await ask(`SELECT event_id FROM ${NS}.events LIMIT 10001`);
+			if (!answer.ok) return { ok: false, got: answer.error };
+			if (answer.rows.length === 10_001) return { ok: true };
+			if (answer.rows.length === 10_000) return { ok: false, got: "10,000 rows: the cap is back" };
+			return { skip: `the table has ${answer.rows.length} events, fewer than 10,001` };
+		},
+	},
+	{
+		name: "an answer's schema comes before its rows, and its metrics after",
+		reliedOn: "reading answers as they stream: packages/query/src/rows.ts (RowReader)",
+		async run() {
+			const answer = await ask(`SELECT id FROM ${NS}.persons LIMIT 2`);
+			const at = ['"schema"', '"rows"', '"metrics"', '"bytes_scanned"'].map((key) =>
+				answer.text.indexOf(key),
+			);
+			const [schema, rows, metrics, bytes] = at as [number, number, number, number];
+			return schema >= 0 && schema < rows && rows < metrics && metrics < bytes
+				? { ok: true }
+				: { ok: false, got: `positions ${at.join(", ")} in ${answer.text.slice(0, 160)}` };
+		},
+	},
+	{
+		name: "a bare name R2 SQL does not know is read from `default`",
+		reliedOn: "SQL scopes CTE names exactly: packages/sql/src/compile.ts (resolve)",
+		run: refused(`SELECT 1 AS x FROM persons LIMIT 1`, /default\.persons/),
+	},
+	{
+		name: "two output columns of one name keep one value",
+		reliedOn: "SQL refuses them: packages/api/src/sql.ts (answerColumns)",
+		async run() {
+			const answer = await ask(
+				`SELECT a.id, b.id FROM ${NS}.persons a JOIN ${NS}.persons b ON a.id = b.id LIMIT 1`,
+			);
+			if (!answer.ok) return { ok: false, got: answer.error };
+			const names = answer.schema.map((field) => field.name);
+			const keys = Object.keys(answer.rows[0] ?? {});
+			if (answer.rows.length === 0) return { skip: "persons is empty" };
+			return names.length === 2 && keys.length === 1
+				? { ok: true }
+				: {
+						ok: false,
+						got: `schema ${JSON.stringify(names)}, row keys ${JSON.stringify(keys)}: the refusal may no longer be needed`,
+					};
+		},
+	},
+	{
+		name: "SELECT * EXCLUDE is refused",
+		reliedOn: "every column of `events` is offered, not hidden: packages/sql/src/virtual.ts",
+		run: refused(`SELECT * EXCLUDE (key) FROM ${NS}.persons LIMIT 1`, /EXCLUDE/i),
+	},
+	{
+		name: "UNNEST is refused",
+		reliedOn: "SQL refuses it first, with a position: packages/sql/src/compile.ts",
+		run: refused(`SELECT * FROM UNNEST(make_array(1, 2)) AS u(x)`, /UNNEST/i),
+	},
+	{
+		name: "VALUES is refused",
+		reliedOn: "SQL refuses it first: packages/sql/src/compile.ts",
+		run: refused(`SELECT * FROM (VALUES (1), (2)) AS v(x)`, /VALUES/i),
+	},
+	{
+		name: "a query must read a table",
+		reliedOn: "SQL's error for one that does not: packages/sql/src/compile.ts",
+		run: refused(`SELECT 1 AS one`, /at least one table/i),
+	},
+	{
+		name: "pipe syntax runs after SELECT *",
+		reliedOn: "a bare FROM is rewritten to it: packages/sql/src/compile.ts",
+		async run() {
+			const answer = await ask(
+				`SELECT * FROM ${NS}.persons |> WHERE is_identified |> AGGREGATE count(*) AS n`,
+			);
+			if (!answer.ok) return { ok: false, got: answer.error };
+			const bare = await ask(`FROM ${NS}.persons |> AGGREGATE count(*) AS n`);
+			return {
+				ok: true,
+				note: bare.ok ? "a bare FROM runs too, now" : "a bare FROM is refused, as first measured",
+			};
+		},
+	},
+	{
+		name: "json_as_text reads a number as text, and a nested path; json_get_str does not read a number",
+		reliedOn:
+			"property paths: packages/query/src/dialect.ts (jsonText), packages/sql/src/compile.ts (jsonPath)",
+		async run() {
+			const answer = await ask(
+				`SELECT json_as_text('{"a": {"b": 7}, "n": 3}', 'a', 'b') AS nested,
+				        json_as_text('{"n": 3}', 'n') AS number,
+				        json_get_str('{"n": 3}', 'n') AS str
+				 FROM ${NS}.persons LIMIT 1`,
+			);
+			if (!answer.ok) return { ok: false, got: answer.error };
+			const row = answer.rows[0] ?? {};
+			if (answer.rows.length === 0) return { skip: "persons is empty" };
+			return row.nested === "7" && row.number === "3" && row.str === null
+				? { ok: true }
+				: { ok: false, got: JSON.stringify(row) };
+		},
+	},
+	{
+		name: "an ordered first_value is an aggregate",
+		reliedOn: "each row's latest version: packages/query/src/dialect.ts (first), everywhere",
+		async run() {
+			const answer = await ask(
+				`SELECT id, first_value(version ORDER BY version DESC) AS v FROM ${NS}.persons GROUP BY id LIMIT 1`,
+			);
+			return answer.ok ? { ok: true } : { ok: false, got: answer.error };
+		},
+	},
+	{
+		name: "a CTE is evaluated once for each reference to it",
+		reliedOn:
+			"pricing counts each: packages/sql/src/compile.ts (evaluations), packages/query/src/common.ts (sideScans)",
+		async run() {
+			// Queries that must read the data: an aggregate like `max(x)` is
+			// answered from the files' statistics, and reads nothing either way.
+			const once = await ask(
+				`SELECT count(DISTINCT id) AS i, count(DISTINCT properties) AS p FROM ${NS}.persons`,
+			);
+			const twice = await ask(
+				`WITH x AS (SELECT id, properties FROM ${NS}.persons)
+				 SELECT count(DISTINCT a.properties) AS p, count(DISTINCT b.properties) AS q
+				 FROM x a JOIN x b ON a.id = b.id`,
+			);
+			if (!once.ok || !twice.ok) return { ok: false, got: once.error || twice.error };
+			const ratio = twice.bytes / Math.max(once.bytes, 1);
+			const said = `${once.bytes} bytes once, ${twice.bytes} referenced twice`;
+			return ratio > 1.5
+				? { ok: true, note: said }
+				: {
+						ok: false,
+						got: `${said}: R2 SQL may evaluate a CTE once now, and the estimates count it too often`,
+					};
+		},
+	},
+	{
+		name: "NOT IN a subquery is refused over a key that may be NULL, and (x IN (…)) IS NOT TRUE runs",
+		reliedOn:
+			"a cohort filter's `not_in`, and a cohort condition's: packages/query/src/cohorts.ts (`among`)",
+		async run() {
+			const latest = `(SELECT first_value(key ORDER BY version DESC) AS key FROM ${NS}.persons GROUP BY id)`;
+			const notIn = await ask(
+				`SELECT count(*) AS n FROM ${latest} p WHERE p.key NOT IN (SELECT q.key FROM ${latest} q)`,
+			);
+			const isNotTrue = await ask(
+				`SELECT count(*) AS n FROM ${latest} p WHERE (p.key IN (SELECT q.key FROM ${latest} q)) IS NOT TRUE`,
+			);
+			if (!isNotTrue.ok) return { ok: false, got: `IS NOT TRUE refused: ${isNotTrue.error}` };
+			if (notIn.ok) return { ok: true, note: "NOT IN runs now too: `among` could use it" };
+			return { ok: true };
+		},
+	},
+	{
+		name: "IN a subquery is refused in a select list, and runs in a WHERE",
+		reliedOn:
+			"cohorts joined where filters stand in a select list, a funnel's steps and a retention's entities: packages/query/src/filters.ts (`CohortJoins`)",
+		async run() {
+			const keys = `(SELECT DISTINCT person_key FROM ${NS}.events LIMIT 10)`;
+			const inWhere = await ask(
+				`SELECT count(*) AS n FROM ${NS}.events e WHERE e.__ingest_ts >= now() - INTERVAL '1 day' AND e.person_key IN ${keys}`,
+			);
+			if (!inWhere.ok) return { ok: false, got: `IN in a WHERE refused: ${inWhere.error}` };
+			const inSelect = await ask(
+				`SELECT sum(CASE WHEN e.person_key IN ${keys} THEN 1 ELSE 0 END) AS n FROM ${NS}.events e WHERE e.__ingest_ts >= now() - INTERVAL '1 day'`,
+			);
+			if (inSelect.ok) return { ok: true, note: "a select list takes it now: the joins could go" };
+			return { ok: true };
+		},
+	},
+	{
+		name: "a tally's seed runs a page at a time: by person and a zone's day, ordered and cut",
+		reliedOn:
+			"seeding realtime cohorts' tallies: packages/query/src/tally.ts (`tallySeedSql`), read by packages/flags/src/seed.ts",
+		async run() {
+			const now = Date.now();
+			const sql = tallySeedSql(
+				{ kind: "trail", event: "$pageview", filters: null, first: true, days: "Asia/Kolkata" },
+				{ before: now, horizon: now - 30 * 86_400_000 },
+				{ after: null, limit: 10 },
+				{ catalog: DEFAULT_CATALOG, dialect: DIALECTS.r2sql, lag: RAW_LAG_MS },
+			);
+			const answer = await ask(sql);
+			if (!answer.ok) return { ok: false, got: answer.error };
+			const people = answer.rows.map((row) => String(row.person));
+			if (answer.rows.length > 10)
+				return { ok: false, got: `${answer.rows.length} rows, past the page` };
+			if (people.some((person, i) => i > 0 && person < (people[i - 1] as string))) {
+				return { ok: false, got: "rows not in order of person" };
+			}
+			const day = answer.rows.find((row) => row.day !== null)?.day;
+			if (day !== undefined && !/^\d{8}$/.test(String(day))) {
+				return { ok: false, got: `a day of ${String(day)}, not yyyymmdd` };
+			}
+			return answer.rows.length === 0 ? { skip: "no pageviews to read" } : { ok: true };
+		},
+	},
+	{
+		name: "the late index's cells: an interval off a column, grouped by the hour and the day",
+		reliedOn:
+			"the late index's walker: packages/query/src/rollup.ts (`lateCells`), run by packages/rollup/src/late.ts",
+		async run() {
+			const now = Date.now();
+			const answer = await ask(lateCells({ from: new Date(now - 7 * DAY), to: new Date(now) }).sql);
+			if (!answer.ok) return { ok: false, got: answer.error };
+			// An empty answer describes no columns.
+			if (answer.rows.length === 0) return { ok: true, note: "no late events this week" };
+			const names = answer.schema.map((column) => column.name).join(",");
+			if (names !== "arrived,day,first_ts,events") return { ok: false, got: `columns ${names}` };
+			return { ok: true, note: `${answer.rows.length} late cells this week` };
+		},
+	},
+	{
+		name: "arrivals OR'd across ranges prune to each range, not the table",
+		reliedOn:
+			"a window's late arrivals beside its lag: packages/query/src/common.ts (`arrivalWhere`, `lateSql`)",
+		async run() {
+			const now = Date.now();
+			const hour = Math.floor(now / 3_600_000) * 3_600_000;
+			const at = (ms: number) =>
+				`TIMESTAMP '${new Date(ms).toISOString().replace("T", " ").replace("Z", "")}'`;
+			const within = `(__ingest_ts >= ${at(hour - DAY)} AND __ingest_ts < ${at(hour)})`;
+			// A late range as a question writes it: on `__ingest_ts` alone (`lateSql`).
+			const late = lateSql({
+				from: new Date(hour - 4 * DAY),
+				to: new Date(hour - 4 * DAY + 3_600_000),
+			});
+			const count = (where: string) =>
+				ask(`SELECT count(*) AS n, count(DISTINCT event_id) AS u FROM ${NS}.events WHERE ${where}`);
+			const [a, b, both, all] = await Promise.all([
+				count(within),
+				count(late),
+				count(`${within} OR ${late}`),
+				count("TRUE"),
+			]);
+			for (const answer of [a, b, both, all])
+				if (!answer.ok) return { ok: false, got: answer.error };
+			if (Number(both.rows[0]?.n) !== Number(a.rows[0]?.n) + Number(b.rows[0]?.n)) {
+				return { ok: false, got: "the OR's rows are not the two ranges' rows" };
+			}
+			// Each range's own files and manifests, give or take a manifest.
+			if (both.bytes > a.bytes + b.bytes + 65_536) {
+				return {
+					ok: false,
+					got: `${both.bytes} bytes read, against ${a.bytes} + ${b.bytes} apart and ${all.bytes} for the table`,
+				};
+			}
+			return { ok: true };
+		},
+	},
+	{
+		name: "a question's arrivals: within its lag, or late, in one WHERE",
+		reliedOn: "every question's window: packages/query/src/common.ts (`arrivalWhere`)",
+		async run() {
+			const now = Date.now();
+			const day = Math.floor(now / DAY) * DAY;
+			const plan = trendQuery(
+				{
+					window: { from: new Date(day - 7 * DAY), to: new Date(day - 5 * DAY) },
+					interval: "day",
+					zone: "UTC",
+					week_start: "sunday",
+					series: [{ event: "$pageview", math: "dau" }],
+				},
+				{
+					source: "raw",
+					late: () => [{ from: new Date(day - DAY), to: new Date(day - DAY + 7_200_000) }],
+				},
+			);
+			const answer = await ask(plan.sql);
+			return answer.ok ? { ok: true } : { ok: false, got: answer.error };
+		},
+	},
+	{
+		name: "a rollup row of its own: grouped by an expression beside ordinals, and selected as one",
+		reliedOn:
+			"an event dated past its arrival hour kept apart: packages/query/src/rollup.ts (`aggregateSlice`, `eventCells`, `rollupCells`)",
+		async run() {
+			const hour = Math.floor(Date.now() / 3_600_000) * 3_600_000 - 3_600_000;
+			const slice = { from: new Date(hour), to: new Date(hour + 3_600_000) };
+			for (const plan of [aggregateSlice(slice), eventCells(slice), rollupCells(slice)]) {
+				const answer = await ask(plan.sql);
+				if (!answer.ok) return { ok: false, got: answer.error };
+			}
+			return { ok: true };
+		},
+	},
+	{
+		name: "a question's overrides, read from a day on, skip the files of the days before",
+		reliedOn:
+			"every person question's overrides: packages/query/src/common.ts (`overridesSince`, `overridesCte`)",
+		async run() {
+			const since = new Date(Math.floor(Date.now() / DAY) * DAY - 2 * DAY);
+			const read = (bound: Date | null) =>
+				ask(
+					`WITH ${overridesCte(DEFAULT_CATALOG, DIALECTS.r2sql, bound)} SELECT count(*) AS n, count(DISTINCT person_key) AS p FROM overrides`,
+				);
+			const older = await ask(
+				`SELECT count(*) AS n FROM ${DEFAULT_CATALOG.person_overrides} WHERE __ingest_ts < TIMESTAMP '${since.toISOString().replace("T", " ").replace("Z", "")}'`,
+			);
+			const [all, bounded] = await Promise.all([read(null), read(since)]);
+			for (const answer of [older, all, bounded])
+				if (!answer.ok) return { ok: false, got: answer.error };
+			if (!older.ok || !all.ok || !bounded.ok) return { ok: false, got: "unreachable" };
+			if (Number(older.rows[0]?.n) === 0) {
+				return { skip: "no override landed before two days ago, so nothing to skip" };
+			}
+			if (bounded.bytes >= all.bytes) {
+				return {
+					ok: false,
+					got: `${bounded.bytes} bytes read from a day on, ${all.bytes} for them all`,
+				};
+			}
+			return {
+				ok: true,
+				note: `${bounded.bytes} bytes from two days ago on, against ${all.bytes} for them all`,
+			};
+		},
+	},
+];
+
+let drifted = 0;
+for (const check of CHECKS) {
+	let verdict: Verdict;
+	try {
+		verdict = await check.run();
+	} catch (error) {
+		verdict = { ok: false, got: error instanceof Error ? error.message : String(error) };
+	}
+	if ("skip" in verdict) {
+		console.log(`SKIP   ${check.name}: ${verdict.skip}`);
+	} else if (verdict.ok) {
+		console.log(`OK     ${check.name}${verdict.note ? ` (${verdict.note})` : ""}`);
+	} else {
+		drifted++;
+		console.log(
+			`DRIFT  ${check.name}\n       got: ${verdict.got}\n       relied on by ${check.reliedOn}`,
+		);
+	}
+}
+console.log(drifted === 0 ? "R2 SQL behaves as the code expects" : `${drifted} behaviours drifted`);
+process.exit(drifted === 0 ? 0 : 1);

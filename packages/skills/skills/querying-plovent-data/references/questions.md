@@ -1,0 +1,273 @@
+# The question kinds
+
+Each kind's fields, an example, and the shape of its answer. Every question
+also takes the fields of the skill's §3: `window`, `timezone`, `filters`,
+`filter_test_accounts`, `person_properties`, `dry_run`, `max_bytes` and
+`refresh`. Over MCP, the tool of the kind's name takes the same body without
+`kind`.
+
+An action can stand wherever an event does: `{"action": 3}` in place of
+`{"event": "…"}`, its id from `GET /v0/actions`. A group type stands in place
+of people where a field names one by its index (`math_group_type_index`,
+`aggregation_group_type_index`), from `GET /v0/group_types`.
+
+## `trend`
+
+Counts over time. 1 to 10 `series`, each an `event` (or `null` for every
+event) with a `math`, its own `filters` and a `label`.
+
+```json POST /v0/query
+{
+  "kind": "trend",
+  "window": { "from": "-30d" },
+  "interval": "day",
+  "series": [
+    { "event": "$pageview", "math": "dau", "label": "Visitors" },
+    { "event": "purchase", "math": "sum", "math_property": "price", "label": "Revenue" }
+  ],
+  "filters": [{ "type": "person", "key": "plan", "operator": "exact", "value": "pro" }],
+  "breakdowns": [{ "type": "event", "property": "$browser" }],
+  "breakdown_limit": 10
+}
+```
+
+| Field | | Default |
+| --- | --- | --- |
+| `series[].math` | What a period's value is (below) | `total` |
+| `series[].math_property` | The property `sum`, `avg`, `min`, `max` and the percentiles read, as a number | |
+| `series[].math_property_type` | `event_properties`, `person_properties`, or `session_properties` (`$session_duration`, `$pageview_count`, `$is_bounce`, …) | `event_properties` |
+| `interval` | `hour`, `day`, `week`, `month`, or `total`: one value for the whole window | `day` |
+| `breakdowns` | Up to three: `{"type": "event" or "person" or "session", "property"}`, a group's `{"type": "group", "group_type_index", "property"}`, or SQL, `{"type": "sql", "property": "concat(properties.$os, ' ', properties.$browser)"}`; or cohorts, alone | none |
+| `breakdown_limit`, `breakdown_hide_other` | Values kept per series, ranked by total; the rest are one "other" line, unless hidden | 25, `false` |
+| `formulas` | Up to 10 of `{"formula": "A / B", "label"}`: arithmetic over the series, `A` the first | none |
+| `compare`, `compare_to` | The period before too, or the one `compare_to` names (`-1w`, `-1y`) | none |
+| `cumulative` | Each period the running total to it | `false` |
+| `smoothing_intervals` | Each period the average of it and the ones before it, this many in all | 1 |
+| `days_of_week` | Only events on these days count, Monday 1 to Sunday 7 | every day |
+
+**`math`**, as PostHog defines each:
+
+| `math` | A period's value |
+| --- | --- |
+| `total` | Events |
+| `dau` | Unique people in the period, whatever its length |
+| `weekly_active`, `monthly_active` | Unique people active in the 7 or 30 days ending with the period |
+| `unique_session` | Unique sessions; events without a session are not one |
+| `first_time_for_user` | People whose first-ever event of this name falls in the period, if it passes the filters. Reads all history |
+| `first_matching_event_for_user` | People whose first event of this name that passes the filters falls in the period. Reads all history |
+| `sum`, `avg`, `min`, `max` | Of `math_property`; values that are not numbers are skipped |
+| `median`, `p75`, `p90`, `p95`, `p99` | Of `math_property`, approximately |
+| `avg_count_per_actor` … `p99_count_per_actor` | Events per person, averaged or ranked across people |
+| `unique_group` | Unique groups of the type `math_group_type_index` names |
+| `sql` | `math_sql`, an aggregate in plovent's SQL, such as `sum(try_cast(properties.price AS DOUBLE))` |
+
+**The answer:** `periods`, each period's start with its offset; and `series`,
+one line per series and breakdown value: `series` (its index), `label`,
+`math`, `breakdown` (`[value]`, `[null]` for events without the property, or
+`null` and `other: true` for "other"), `values` (one per period, empty ones
+0) and `total`, the math over the whole window. Formulas' lines are in
+`formulas`; the period before's, in `previous`.
+
+A trend that counts one event as a fraction of another:
+
+```json POST /v0/query
+{
+  "kind": "trend",
+  "window": { "from": "-14d" },
+  "interval": "total",
+  "series": [
+    { "event": "$pageview", "math": "dau" },
+    { "event": "signed_up", "math": "dau" }
+  ],
+  "formulas": [{ "formula": "B / A", "label": "Visitors who signed up" }]
+}
+```
+
+## `funnel`
+
+How many people went through 2 to 20 `steps`, in order, within a conversion
+window.
+
+```json POST /v0/query
+{
+  "kind": "funnel",
+  "window": { "from": "-30d" },
+  "steps": [
+    { "event": "$pageview", "filters": [{ "type": "event", "key": "$pathname", "operator": "exact", "value": "/pricing" }] },
+    { "event": "signed_up" },
+    { "event": "purchase" }
+  ],
+  "conversion_window": { "value": 14, "unit": "day" }
+}
+```
+
+| Field | | Default |
+| --- | --- | --- |
+| `steps[]` | An `event` or `action`, its `filters` and `label`; or `any`, 2 to 20 events or actions, any of which is the step. `optional: true` lets people go on without it | required |
+| `conversion_window` | `value` and `unit`: `second`, `minute`, `hour`, `day`, `week` or `month` (31 days), measured from the first step | 14 days |
+| `order` | `ordered`; `strict`, nothing between the steps; `unordered`, in any order | `ordered` |
+| `exclusions` | Events that disqualify a person between `from_step` and `to_step` (1-based) | none |
+| `view` | `steps`; `time_to_convert`, a histogram of times; or `trends`, conversion by the period people entered in | `steps` |
+| `breakdowns`, `breakdown_attribution` | As for trends; which value a person counts under: `first_touch`, `last_touch`, `step` or `all_events` | none, `first_touch` |
+| `aggregation_group_type_index` | Groups go through the funnel in place of people | none |
+
+**The definition is PostHog's.** Every step-1 event starts an attempt; an
+attempt reaches step *k* when step *k*'s event follows step *k*−1's within the
+window; a person counts at every step up to the furthest any attempt reached.
+Later steps must fall inside the question's window too.
+
+**The answer:** `steps`, each with `step` (1-based), `event`, `label`,
+`persons`, `conversion_rate` (from step 1), `step_conversion_rate` (from the
+step before), and `average_seconds` and `median_seconds` from the step before.
+Report both rates when the user asks about drop-off: they answer different
+questions.
+
+## `retention`
+
+Of the people who did `target` in each period, how many did `returning` in
+each period after.
+
+```json POST /v0/query
+{
+  "kind": "retention",
+  "interval": "week",
+  "total_intervals": 6,
+  "retention_type": "retention_first_time",
+  "target": { "event": "signed_up" },
+  "returning": { "event": "$pageview" }
+}
+```
+
+| Field | | Default |
+| --- | --- | --- |
+| `target`, `returning` | Each an `event` (or `null` for any, or an `action`) and its `filters` | required |
+| `retention_type` | `retention_recurring`: a cohort for every period a person did the target; `retention_first_time`: the period of their first target event that passes its filters; `retention_first_ever_occurrence`: the period of their first ever, left out if it fails them | `retention_recurring` |
+| `interval`, `total_intervals` | `hour`, `day`, `week` or `month`; columns counting the cohort's own, 1 to 100 | `day`, 8 |
+| `cumulative` | Retained at an interval when back at it or any later one | `false` |
+| `breakdowns` | One property, or cohorts | none |
+
+The first-time types read all of history. Without a `window`, the question
+reads the last `total_intervals` periods, this one included.
+
+**The answer:** `cohorts`, each with `period`, `persons` and `retained`,
+where `retained[k]` is the people back at interval *k* and `retained[0]` the
+cohort itself. A cohort near the window's end lists only the intervals that
+have happened: there is no padding with zeros to read as churn.
+
+## `stickiness`
+
+How many people did an event in exactly 1 of the window's periods, in 2, and
+so on.
+
+```json POST /v0/query
+{
+  "kind": "stickiness",
+  "window": { "from": "-30d" },
+  "interval": "day",
+  "series": [{ "event": "$pageview" }],
+  "stickiness_criteria": { "operator": "gte", "value": 2 }
+}
+```
+
+`stickiness_criteria` says how many times in a period makes a person active
+in it (once, unless set); `computed_as: "cumulative"` counts those active in
+that many periods or more. The answer is `intervals` (`[1, 2, …]`) and
+`series`, each with `values[i]`, the people active in `intervals[i]` periods,
+and `total`.
+
+## `lifecycle`
+
+In each period, the people who did an event and were new, returning or
+resurrecting, and those who went dormant, counted negative.
+
+```json POST /v0/query
+{
+  "kind": "lifecycle",
+  "window": { "from": "-8w" },
+  "interval": "week",
+  "series": [{ "event": "$pageview" }]
+}
+```
+
+One series. The answer is `periods` and `series`, one per status, in the
+order new, returning, resurrecting, dormant, each with `values` and `total`.
+Read it as a system: dormant growing faster than returning is a leaky bucket.
+
+## `events`
+
+The events themselves, newest first, a page at a time. Needs `event:read`.
+
+```json POST /v0/query
+{
+  "kind": "events",
+  "window": { "from": "-24h" },
+  "event": "purchase",
+  "columns": ["timestamp", "event", "distinct_id", "properties.price", "person.properties.email"],
+  "limit": 100
+}
+```
+
+`columns` are the `events` table's columns or property paths:
+`properties.$browser`, `person.properties.email` (as of the event). `event`
+takes one name or up to 50; `person_id` and `distinct_id` narrow it to one
+person's or one id's. The answer is `columns`, `rows` and `next_cursor`: ask
+again with `cursor` set to it for the next page, `null` on the last. The
+window defaults to the last 24 hours.
+
+## `persons`
+
+People as they are now, a page at a time. Needs `person:read`.
+
+```json POST /v0/query
+{
+  "kind": "persons",
+  "filters": [{ "type": "person", "key": "plan", "operator": "exact", "value": "pro" }],
+  "limit": 100
+}
+```
+
+`search` finds text in `email` or `name`, or an exact person id. A `window`
+keeps only people with an event in it. Each person has `id`, `properties`,
+`created_at`, `is_identified` and `last_seen_at`.
+
+## `actors`
+
+Who is behind one number of another question: the question as it was asked,
+and which number.
+
+```json POST /v0/query
+{
+  "kind": "actors",
+  "question": {
+    "kind": "funnel",
+    "window": { "from": "-30d" },
+    "steps": [{ "event": "$pageview" }, { "event": "signed_up" }]
+  },
+  "step": 2,
+  "dropped": true
+}
+```
+
+| The question | Its number |
+| --- | --- |
+| `trend` | `series` (0 unless set), `period` (one of the answer's `periods`; none for `total`), `breakdown` or `other` |
+| `funnel` | `step`, 1-based; `dropped: true` for those who reached the step before and not it |
+| `retention` | `cohort` (one of the answer's periods) and `interval` |
+| `stickiness` | `series` and `intervals` |
+| `lifecycle` | `period` and `status` |
+
+The answer is `actors`, each a person (`id`, `properties`, `created_at`,
+`events`, `last_seen`) or a group, most events first, and `next_cursor`.
+Needs `person:read`, or `group:read` where the number counts groups.
+
+## Limits
+
+| | Limit |
+| --- | --- |
+| Series in a trend | 10 |
+| Funnel steps | 20 |
+| Filters | 50 in a list, nested 3 deep |
+| Breakdown values | 25 unless set, at most 1,000 |
+| Cells in an answer | 100,000: periods × series × breakdown values, refused before the question runs |
+| Rows in a page | 50,000; 100 unless set |
+| A request's body | 64 KB |

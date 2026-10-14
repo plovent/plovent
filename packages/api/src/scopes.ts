@@ -1,0 +1,402 @@
+/**
+ * What a token may do. Written as PostHog writes its scopes: `object:read` or
+ * `object:write`, a `write` includes the `read`, and `*` is everything. Where
+ * PostHog has the object, the name is PostHog's. API.md §3.2.
+ */
+
+export const SCOPES = [
+	"query:read",
+	"event:read",
+	"person:read",
+	"person:write",
+	"sql:read",
+	"token:write",
+	"feature_flag:read",
+	"feature_flag:write",
+	"cohort:read",
+	"cohort:write",
+	"action:read",
+	"action:write",
+	"group:read",
+	"group:write",
+	"session_recording:read",
+	"session_recording:write",
+	"project:read",
+	"project:write",
+	"ingestion_warning:read",
+	"heatmap:read",
+	"survey:read",
+	"survey:write",
+	"early_access_feature:read",
+	"early_access_feature:write",
+	"experiment:read",
+	"experiment:write",
+	"activity_log:read",
+	"error_tracking:read",
+	"error_tracking:write",
+	"logs:read",
+	"logs:write",
+	"metrics:read",
+	"tracing:read",
+	"llm_analytics:read",
+	"llm_analytics:write",
+	"evaluation:read",
+	"evaluation:write",
+	"llm_provider_key:read",
+	"llm_provider_key:write",
+	"hog_function:read",
+	"hog_function:write",
+	"batch_export:read",
+	"batch_export:write",
+	"integration:read",
+	"integration:write",
+	"external_data_source:read",
+	"external_data_source:write",
+	"insight:read",
+	"insight:write",
+	"dashboard:read",
+	"dashboard:write",
+	"alert:read",
+	"alert:write",
+	"subscription:read",
+	"subscription:write",
+	"annotation:read",
+	"annotation:write",
+	"notebook:read",
+	"notebook:write",
+	"session_recording_playlist:read",
+	"session_recording_playlist:write",
+	"endpoint:read",
+	"endpoint:write",
+	"warehouse_view:read",
+	"warehouse_view:write",
+	"llm_skill:read",
+	"llm_skill:write",
+	"llm_prompt:read",
+	"llm_prompt:write",
+	"event_definition:write",
+	"property_definition:write",
+] as const;
+
+export type Scope = (typeof SCOPES)[number];
+
+/** A scope that only reads. */
+export type ReadScope = Extract<Scope, `${string}:read`>;
+
+/** Every scope that only reads, in the table's order. */
+export const READ_SCOPES = SCOPES.filter((scope): scope is ReadScope => scope.endsWith(":read"));
+
+/**
+ * The writes OAuth offers (API.md §9, §5.45): annotations, which only add;
+ * flags and experiments, held to the project's agent policy unless the person
+ * grants full access, which the `agent` template ticks; and surveys, early
+ * access features and cohorts, held to the same policy wherever they widen
+ * whom flags reach, offered unticked. Each within the person's own cap: an
+ * approval's token carries what a request needs of them (`apps/auth`).
+ */
+export const OAUTH_WRITES = [
+	"annotation:write",
+	"feature_flag:write",
+	"experiment:write",
+	"survey:write",
+	"early_access_feature:write",
+	"cohort:write",
+] as const satisfies readonly Scope[];
+
+/** What OAuth may grant: every read, and the writes it offers. */
+export const OAUTH_SCOPES: readonly Scope[] = [...READ_SCOPES, ...OAUTH_WRITES];
+
+/**
+ * What each scope lets its holder do, in a phrase a consent page can show
+ * (API.md §3.2 says it at length). Every scope has one: a new scope is not
+ * written until it does.
+ */
+export const DESCRIPTIONS: Record<Scope, string> = {
+	"query:read":
+		"Counts: trends, funnels, retention and the rest, and what events and properties are called",
+	"event:read": "Events themselves, and the values properties take",
+	"person:read": "People, and their properties",
+	"person:write": "Erasing people",
+	"sql:read": "Any SQL over events, persons, groups and synced tables",
+	"token:write": "Issuing, listing and revoking API tokens",
+	"feature_flag:read": "Feature flags, and their definitions for server SDKs",
+	"feature_flag:write": "Making, changing and deleting feature flags",
+	"cohort:read": "Cohorts, and a static cohort's people",
+	"cohort:write": "Making and changing cohorts, and who is in a static one",
+	"action:read": "Actions",
+	"action:write": "Making, changing and deleting actions",
+	"group:read": "Group types, and the values of groups' properties",
+	"group:write": "Setting group types by hand",
+	"session_recording:read": "Session recordings: what people did on screen",
+	"session_recording:write": "Deleting session recordings",
+	"project:read": "The project's settings: test account filters, path cleaning and channel types",
+	"project:write": "Changing the project's settings",
+	"ingestion_warning:read":
+		"Ingestion warnings: what ingest dropped for size, naming the people it happened to",
+	"heatmap:read": "Heatmaps and scroll depth",
+	"survey:read": "Surveys, and what people answered",
+	"survey:write": "Making, launching, stopping and deleting surveys",
+	"early_access_feature:read": "Early access features",
+	"early_access_feature:write": "Making, changing and deleting early access features",
+	"experiment:read": "Experiments, web ones among them, their shared metrics and holdouts",
+	"experiment:write":
+		"Making, launching, ending and deleting experiments, and their shared metrics and holdouts",
+	"activity_log:read":
+		"The activity record of flags, experiments and cohorts: every change, who made it, and the object before and after",
+	"error_tracking:read": "Error tracking's issues, their events, rules and source maps",
+	"error_tracking:write": "Changing issues and their rules, and uploading source maps",
+	"logs:read": "Logs: OpenTelemetry log records, and logs alerts",
+	"logs:write":
+		"Making and changing logs' drop, sampling, rate-limit and retention rules, and logs alerts",
+	"metrics:read": "Metrics: OpenTelemetry data points",
+	"tracing:read": "Traces: OpenTelemetry spans",
+	"llm_analytics:read": "LLM traces, their sessions and users: prompts and outputs",
+	"llm_analytics:write": "Making and changing scorers, and their versions",
+	"evaluation:read":
+		"AI evaluations, their folders, backfills and settings: their conditions may name people",
+	"evaluation:write":
+		"Making, changing, running and backfilling AI evaluations, which call models and add events",
+	"llm_provider_key:read": "LLM provider keys, masked",
+	"llm_provider_key:write": "Keeping, checking and deleting LLM provider keys",
+	"hog_function:read": "Destinations, their logs and counts",
+	"hog_function:write": "Making, changing and testing destinations, which can send events anywhere",
+	"batch_export:read": "Batch exports, their runs and logs",
+	"batch_export:write": "Making, changing, pausing and backfilling batch exports",
+	"integration:read": "Integrations, without their secrets",
+	"integration:write": "Keeping and deleting integrations' keys",
+	"external_data_source:read":
+		"Data warehouse sources, their tables and syncs, without their secrets",
+	"external_data_source:write": "Connecting, syncing and deleting data warehouse sources",
+	"insight:read": "Saved insights",
+	"insight:write": "Saving, changing and deleting insights",
+	"dashboard:read": "Dashboards and their tiles",
+	"dashboard:write": "Making, changing and deleting dashboards",
+	"alert:read": "Insight alerts and their checks",
+	"alert:write": "Making, changing, snoozing and deleting alerts",
+	"subscription:read": "Insight and dashboard subscriptions, and their deliveries' history",
+	"subscription:write":
+		"Making, changing, pausing, testing and deleting subscriptions, which send their insights' answers to the project's destinations",
+	"annotation:read": "Annotations",
+	"annotation:write": "Making, changing and deleting annotations",
+	"notebook:read": "Notebooks",
+	"notebook:write": "Making, changing and deleting notebooks",
+	"session_recording_playlist:read": "Recording playlists",
+	"session_recording_playlist:write": "Making and changing recording playlists",
+	"endpoint:read": "Endpoints: saved queries run by name",
+	"endpoint:write": "Making, changing and deleting endpoints",
+	"warehouse_view:read": "Views, their runs and lineage",
+	"warehouse_view:write": "Making, changing, materializing and running views",
+	"llm_skill:read": "The project's skills: instructions its people wrote for agents",
+	"llm_skill:write": "Making, publishing, renaming and archiving the project's skills",
+	"llm_prompt:read":
+		"The project's prompts, their versions and labels: texts its people wrote for models",
+	"llm_prompt:write":
+		"Making, publishing, labeling, duplicating and archiving the project's prompts",
+	"event_definition:write": "Describing, tagging, verifying and hiding events",
+	"property_definition:write": "Describing, typing, tagging, verifying and hiding properties",
+};
+
+/** A scope a token can hold: any of the above, or all of them. */
+export type Grant = Scope | "*";
+
+export const GRANTS: readonly Grant[] = [...SCOPES, "*"];
+
+/** Whether scopes held include `needed`, directly, through `*`, or as the `write` of a `read`. */
+export function grants(held: readonly string[], needed: Scope): boolean {
+	if (held.includes("*") || held.includes(needed)) return true;
+	return needed.endsWith(":read") && held.includes(`${needed.slice(0, -":read".length)}:write`);
+}
+
+/**
+ * The first of `requested` that a token holding `held` cannot pass on, or
+ * null when it can pass on all of them. Nobody issues more than they have.
+ */
+export function beyond(held: readonly string[], requested: readonly Grant[]): Grant | null {
+	for (const scope of requested) {
+		if (scope === "*" ? !held.includes("*") : !grants(held, scope)) return scope;
+	}
+	return null;
+}
+
+const READS = READ_SCOPES;
+
+/** What the team built, and counting questions: no rows of people's data. */
+const VIEWER: readonly Scope[] = [
+	"query:read",
+	"insight:read",
+	"dashboard:read",
+	"alert:read",
+	"subscription:read",
+	"annotation:read",
+	"notebook:read",
+	"feature_flag:read",
+	"experiment:read",
+	"early_access_feature:read",
+	"action:read",
+	"group:read",
+	"llm_skill:read",
+	"llm_prompt:read",
+];
+
+/**
+ * What people build and change, which an editor writes: not people's data,
+ * erasing or deleting it, the project's settings, tokens, or anything that
+ * sends events out or brings data in.
+ */
+const BUILT: readonly Scope[] = [
+	"feature_flag:write",
+	"cohort:write",
+	"action:write",
+	"group:write",
+	"survey:write",
+	"early_access_feature:write",
+	"experiment:write",
+	"error_tracking:write",
+	"logs:write",
+	"insight:write",
+	"dashboard:write",
+	"alert:write",
+	"subscription:write",
+	"annotation:write",
+	"notebook:write",
+	"session_recording_playlist:write",
+	"endpoint:write",
+	"warehouse_view:write",
+	"llm_skill:write",
+	"llm_prompt:write",
+	"llm_analytics:write",
+	"evaluation:write",
+	"event_definition:write",
+	"property_definition:write",
+];
+
+/**
+ * Presets: names for sets of scopes, taken wherever scopes are listed (a
+ * token's, an account's, Access's) and kept as the scopes they stand for,
+ * so changing one here changes no token already issued (API.md §3.2).
+ * Roles first, by what someone does with the project; then PostHog's own API
+ * key presets, where plovent has their scopes (`API_KEY_SCOPE_PRESETS` in
+ * PostHog's `frontend/src/lib/scopes.tsx` at 39a866d).
+ */
+export const PRESETS = {
+	/** Looks at what the team built, and asks counting questions: no rows of people's data. */
+	viewer: VIEWER,
+	/** Reads everything: events, people, recordings, logs, traces and SQL among it. */
+	analyst: READS,
+	/**
+	 * An agent's, and what a credential is issued from unless it says (§3.2,
+	 * §5.45): the viewer's reads, error tracking, the project's settings (its
+	 * limits among them) and the record of changes, to investigate; and flags,
+	 * experiments and annotations to change, held to the project's limits.
+	 * People's data (events, persons, recordings, SQL) only where the maker
+	 * adds its scopes.
+	 */
+	agent: [
+		...VIEWER,
+		"error_tracking:read",
+		"project:read",
+		"activity_log:read",
+		"feature_flag:write",
+		"experiment:write",
+		"annotation:write",
+	],
+	/** An analyst who builds too: insights, dashboards, flags, experiments, surveys and the rest. */
+	editor: [...READS, ...BUILT],
+	/** Everything: `*`. */
+	admin: ["*"],
+	/** PostHog's "Local feature flag evaluation": a server SDK's `/flags/definitions`. */
+	local_evaluation: ["feature_flag:read"],
+	/** PostHog's "Source map upload": posthog-cli's symbol sets (its `organization:read` aside). */
+	source_map_upload: ["error_tracking:write"],
+	/** PostHog's "Performing analytics queries". */
+	analytics: ["query:read"],
+	/** PostHog's "Endpoint execution". */
+	endpoints: ["endpoint:read"],
+	/** PostHog's "Read-only access": the analyst's. */
+	read_only_access: READS,
+	/** PostHog's "All access": the admin's. */
+	all_access: ["*"],
+} as const satisfies Record<string, readonly Grant[]>;
+
+export type Preset = keyof typeof PRESETS;
+
+export const PRESET_NAMES = Object.keys(PRESETS) as Preset[];
+
+/**
+ * The templates that give full access, by choosing them: what their holders
+ * change of flags and experiments skips the project's rollout limits and
+ * guardrail rollback (§5.45). Every other template, and scopes listed by
+ * hand, is limited unless `full_access` is asked for.
+ */
+export const FULL_ACCESS_PRESETS: readonly Preset[] = ["editor", "admin", "all_access"];
+
+/**
+ * The grant that gives an OAuth token full access (§9): offered on the
+ * consent page to a person whose own role has it, unticked. Not an API scope.
+ */
+export const FULL_ACCESS = "full_access";
+
+/** The template a credential was issued from, and whether the project's limits hold it. */
+export interface Access {
+	/** A preset's name; `custom` for scopes listed by hand, or several presets. */
+	template: string;
+	/**
+	 * Whether the project's rollout limits and guardrail rollback hold what it
+	 * changes of flags and experiments, and it may not approve change requests
+	 * or change those limits (§5.45).
+	 */
+	limited: boolean;
+}
+
+/**
+ * A credential's template and limits, from the scopes and presets named and
+ * `full_access` as asked (§3.2): limited unless full access was chosen, by a
+ * full-access template (`editor`, `admin`, `all_access`, or `*`) or by
+ * `full_access: true`. `full_access: false` limits any template. A string
+ * where the two contradict: `agent` is the limited template.
+ */
+export function accessOf(
+	given: readonly string[],
+	fullAccess: boolean | undefined,
+): Access | string {
+	const named = given.filter((name): name is Preset => Object.hasOwn(PRESETS, name));
+	const full = given.includes("*") || named.some((preset) => FULL_ACCESS_PRESETS.includes(preset));
+	if (named.includes("agent") && (full || fullAccess === true)) {
+		return full
+			? "`agent` is the limited template, and the rest named give full access: name one or the other"
+			: "`agent` is the limited template: `full_access` cannot be true with it";
+	}
+	const template =
+		named.length === 1
+			? (named[0] as string)
+			: named.length === 0 && given.length === 1 && given[0] === "*"
+				? "admin"
+				: "custom";
+	return { template, limited: fullAccess === undefined ? !full : !fullAccess };
+}
+
+/**
+ * A credential kept before templates (2026-10-08): `*`, the admin's, has full
+ * access; anything else is limited, the safe reading of a choice never made.
+ */
+export function legacyAccessOf(scopes: readonly string[]): Access {
+	return scopes.includes("*")
+		? { template: "admin", limited: false }
+		: { template: "custom", limited: true };
+}
+
+/**
+ * Scopes as given, each preset among them as the scopes it stands for, each
+ * once, in order; `*` alone where it is among them. A name that is neither
+ * is kept as given, for the caller's check to refuse.
+ */
+export function expandScopes(given: readonly string[]): string[] {
+	const out = new Set<string>();
+	for (const name of given) {
+		const preset: readonly string[] | undefined = Object.hasOwn(PRESETS, name)
+			? PRESETS[name as Preset]
+			: undefined;
+		for (const scope of preset ?? [name]) out.add(scope);
+	}
+	return out.has("*") ? ["*"] : [...out];
+}

@@ -1,0 +1,104 @@
+import { type CSSProperties, useRef, useState } from "react";
+
+import { cx } from "../lib/cx.ts";
+
+/** The labels in the copy cell trade places: the idle one rises out as another rises in. */
+const LABEL =
+	"col-start-1 row-start-1 text-center transition duration-200 ease-out motion-reduce:transition-opacity";
+const HIDDEN = "translate-y-1.25 opacity-0 blur-xs";
+
+interface CopyCommandProps {
+	/** The shell command, shown after a prompt and copied whole. */
+	command: string;
+	/** Arrives on first view after this many ms (the `enter` utility). */
+	enter?: number;
+	/** Told about each copy, before the clipboard is tried. */
+	onCopy?: (button: HTMLButtonElement) => void;
+}
+
+/**
+ * A shell command to copy. If the clipboard is refused the command is selected
+ * instead, and the label says which happened.
+ */
+export function CopyCommand({ command, enter, onCopy }: CopyCommandProps) {
+	const [state, setState] = useState<"copied" | "selected" | undefined>();
+	const [status, setStatus] = useState("");
+	const text = useRef<HTMLSpanElement>(null);
+	const reset = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+	const copy = async (button: HTMLButtonElement) => {
+		onCopy?.(button);
+		try {
+			await navigator.clipboard.writeText(command);
+			setState("copied");
+			setStatus("Copied the command");
+		} catch {
+			const selection = getSelection();
+			if (text.current && selection) {
+				const range = document.createRange();
+				range.selectNodeContents(text.current);
+				selection.removeAllRanges();
+				selection.addRange(range);
+			}
+			setState("selected");
+			setStatus("Selected the command; press Command or Control C to copy it");
+		}
+		clearTimeout(reset.current);
+		reset.current = setTimeout(() => setState(undefined), 1800);
+	};
+
+	return (
+		<>
+			<button
+				className={cx(
+					"group tap-none inline-flex min-h-11 max-w-full cursor-pointer items-center gap-3.5 whitespace-nowrap rounded-sm border border-dashed border-line-strong bg-glass ps-3.5 pe-1.5 text-start font-mono text-small leading-none text-ink backdrop-blur-sm transition-transform duration-160 ease-out active:scale-98 motion-reduce:transition-none motion-reduce:active:scale-100 max-xs:gap-2.5 max-xs:text-label",
+					enter !== undefined && "enter",
+				)}
+				style={enter === undefined ? undefined : ({ "--d": enter } as CSSProperties)}
+				type="button"
+				data-copied={state === "copied" || undefined}
+				data-selected={state === "selected" || undefined}
+				aria-label={`Copy the command, ${command}`}
+				onClick={(event) => void copy(event.currentTarget)}
+			>
+				<span ref={text}>
+					<span className="text-accent">$</span> {command}
+				</span>
+				<span
+					className="grid rounded-sm bg-raised px-2.25 py-1.75 font-mono text-label font-medium uppercase leading-none tracking-label transition-colors duration-200 ease-gentle group-hover:bg-line group-data-copied:bg-good-tint group-data-copied:text-good"
+					aria-hidden="true"
+				>
+					<span
+						className={cx(
+							LABEL,
+							"group-data-copied:-translate-y-1.25 group-data-copied:opacity-0 group-data-copied:blur-xs group-data-selected:-translate-y-1.25 group-data-selected:opacity-0 group-data-selected:blur-xs",
+						)}
+					>
+						Copy
+					</span>
+					<span
+						className={cx(
+							LABEL,
+							HIDDEN,
+							"group-data-copied:translate-y-0 group-data-copied:opacity-100 group-data-copied:blur-none",
+						)}
+					>
+						Copied
+					</span>
+					<span
+						className={cx(
+							LABEL,
+							HIDDEN,
+							"group-data-selected:translate-y-0 group-data-selected:opacity-100 group-data-selected:blur-none",
+						)}
+					>
+						Selected
+					</span>
+				</span>
+			</button>
+			<p className="sr-only" aria-live="polite">
+				{status}
+			</p>
+		</>
+	);
+}

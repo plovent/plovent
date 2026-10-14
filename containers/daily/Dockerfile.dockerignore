@@ -1,0 +1,8 @@
+*
+!scripts/r2_spark.py
+!scripts/erase.py
+!scripts/compact_rollup.py
+!scripts/compact_firsts.py
+!scripts/expire_signals.py
+!scripts/seed_distinct_ids.py
+!containers/daily/run.sh

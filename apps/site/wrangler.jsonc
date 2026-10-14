@@ -1,0 +1,13 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  // The website: the landing page and, later, the docs. Server-rendered on a
+  // Worker so every response can carry its own CSP nonce (src/start.ts).
+  "name": "plovent-site",
+  "main": "@tanstack/react-start/server-entry",
+  "compatibility_date": "2026-08-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "logs": { "invocation_logs": true },
+  },
+}

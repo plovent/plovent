@@ -1,0 +1,1263 @@
+/**
+ * The authorization an MCP client drives, end to end against the Worker on
+ * D1: register, send the person to sign in — by account or by API token —
+ * consent, redeem the code with PKCE, and get a token the MCP endpoint can
+ * check; and every limit on what the token may carry.
+ */
+
+import { PRESETS, OAUTH_WRITES, READ_SCOPES } from "@plovent/api/scopes";
+import { applyD1Migrations, env, SELF } from "cloudflare:test";
+import { createLocalJWKSet, exportJWK, generateKeyPair, jwtVerify, SignJWT } from "jose";
+import type { Auth } from "./auth.ts";
+import { beforeAll, describe, expect, it } from "vitest";
+
+declare global {
+	namespace Cloudflare {
+		interface Env {
+			AUTH_DB: D1Database;
+			TEST_MIGRATIONS: import("cloudflare:test").D1Migration[];
+		}
+	}
+}
+
+const AUTH = "https://auth.test";
+const RESOURCE = "https://mcp.test/mcp";
+const REDIRECT = "https://client.test/callback";
+
+beforeAll(async () => {
+	await applyD1Migrations(env.AUTH_DB, env.TEST_MIGRATIONS);
+});
+
+type Handle = (request: Request) => Promise<Response>;
+
+/** A browser, as far as the flow needs one: its cookies, and redirects left to the test. */
+function browser(
+	handle: Handle = (request) => SELF.fetch(request),
+	jar = new Map<string, string>(),
+) {
+	const go = async (path: string, init: RequestInit = {}) => {
+		const headers = new Headers(init.headers);
+		if (jar.size > 0) headers.set("cookie", [...jar].map(([k, v]) => `${k}=${v}`).join("; "));
+		headers.set("origin", AUTH);
+		const response = await handle(
+			new Request(new URL(path, AUTH), { ...init, headers, redirect: "manual" }),
+		);
+		for (const cookie of response.headers.getSetCookie()) {
+			const [pair] = cookie.split(";");
+			const [name, ...value] = (pair as string).split("=");
+			jar.set(name as string, value.join("="));
+		}
+		return response;
+	};
+	/** The same browser, cookies and all, at another instance of the server. */
+	go.at = (other: Handle) => browser(other, jar);
+	return go;
+}
+
+/** The signed part of a page's query, as the provider's own client passes it on. */
+function signedQuery(location: string): string {
+	const params = new URL(location, AUTH).searchParams;
+	const names = new Set(params.getAll("ba_param"));
+	const out = new URLSearchParams();
+	for (const [k, v] of params)
+		if (k === "sig" || k === "ba_param" || names.has(k)) out.append(k, v);
+	return out.toString();
+}
+
+const b64u = (bytes: ArrayBuffer | Uint8Array) =>
+	btoa(String.fromCharCode(...new Uint8Array(bytes)))
+		.replace(/\+/g, "-")
+		.replace(/\//g, "_")
+		.replace(/=+$/, "");
+
+async function pkce() {
+	const verifier = b64u(crypto.getRandomValues(new Uint8Array(32)).buffer);
+	const challenge = b64u(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
+	return { verifier, challenge };
+}
+
+const json = (body: unknown) => ({
+	method: "POST",
+	headers: { "content-type": "application/json", accept: "application/json" },
+	body: JSON.stringify(body),
+});
+
+async function register(scope: string): Promise<string> {
+	const response = await SELF.fetch(
+		`${AUTH}/api/auth/oauth2/register`,
+		json({
+			client_name: "Test client",
+			redirect_uris: [REDIRECT],
+			token_endpoint_auth_method: "none",
+			grant_types: ["authorization_code", "refresh_token"],
+			response_types: ["code"],
+			scope,
+		}),
+	);
+	const body = (await response.json()) as { client_id?: string };
+	expect(response.status, JSON.stringify(body)).toBeLessThan(300);
+	return body.client_id as string;
+}
+
+/** Signs in one way or another mid-authorization, consents, and redeems the code. */
+async function authorize(options: {
+	scope: string;
+	signIn: (go: ReturnType<typeof browser>, oauth_query: string) => Promise<Response>;
+	grant?: string;
+}) {
+	const go = browser();
+	const clientId = await register(options.scope);
+	const { verifier, challenge } = await pkce();
+	const authorizeUrl = `/api/auth/oauth2/authorize?${new URLSearchParams({
+		response_type: "code",
+		client_id: clientId,
+		redirect_uri: REDIRECT,
+		scope: options.scope,
+		state: "s-1",
+		code_challenge: challenge,
+		code_challenge_method: "S256",
+		resource: RESOURCE,
+	})}`;
+	const toSignIn = await go(authorizeUrl);
+	expect(toSignIn.status, await toSignIn.clone().text()).toBe(302);
+	const signInLocation = toSignIn.headers.get("location") as string;
+	expect(new URL(signInLocation, AUTH).pathname).toBe("/sign-in");
+	const signedIn = await options.signIn(go, signedQuery(signInLocation));
+	// A sign-in the page posts answers where to go next; one that comes back
+	// from an identity provider redirects there.
+	let consentLocation = signedIn.headers.get("location") ?? "";
+	if (!consentLocation) {
+		const next = (await signedIn.json()) as { url?: string; redirect_uri?: string };
+		expect(signedIn.status, JSON.stringify(next)).toBe(200);
+		consentLocation = next.url ?? next.redirect_uri ?? "";
+	}
+	expect(new URL(consentLocation, AUTH).pathname, consentLocation).toBe("/consent");
+	const page = await go(consentLocation);
+	expect(page.status).toBe(200);
+	const consented = await go(
+		"/api/auth/oauth2/consent",
+		json({
+			accept: true,
+			scope: options.grant ?? options.scope,
+			oauth_query: signedQuery(consentLocation),
+		}),
+	);
+	const redirected = (await consented.json()) as { redirect_uri?: string; url?: string };
+	expect(consented.status, JSON.stringify(redirected)).toBe(200);
+	const back = new URL(redirected.redirect_uri ?? redirected.url ?? "");
+	expect(back.origin + back.pathname).toBe(REDIRECT);
+	expect(back.searchParams.get("state")).toBe("s-1");
+	const token = await SELF.fetch(`${AUTH}/api/auth/oauth2/token`, {
+		method: "POST",
+		headers: { "content-type": "application/x-www-form-urlencoded" },
+		body: new URLSearchParams({
+			grant_type: "authorization_code",
+			code: back.searchParams.get("code") ?? "",
+			redirect_uri: REDIRECT,
+			client_id: clientId,
+			code_verifier: verifier,
+			resource: RESOURCE,
+		}),
+	});
+	return {
+		status: token.status,
+		body: (await token.json()) as Record<string, unknown>,
+		consentPage: await page.text(),
+		clientId,
+	};
+}
+
+async function claims(accessToken: string) {
+	const jwks = (await (await SELF.fetch(`${AUTH}/api/auth/jwks`)).json()) as { keys: never[] };
+	return (
+		await jwtVerify(accessToken, createLocalJWKSet(jwks), {
+			issuer: `${AUTH}/api/auth`,
+			audience: RESOURCE,
+		})
+	).payload;
+}
+
+describe("the authorization server", () => {
+	it("publishes its metadata where RFC 8414 puts it, PKCE and client metadata documents among it", async () => {
+		const response = await SELF.fetch(`${AUTH}/.well-known/oauth-authorization-server/api/auth`);
+		expect(response.status).toBe(200);
+		const metadata = (await response.json()) as Record<string, unknown>;
+		expect(metadata).toMatchObject({
+			issuer: `${AUTH}/api/auth`,
+			authorization_endpoint: `${AUTH}/api/auth/oauth2/authorize`,
+			token_endpoint: `${AUTH}/api/auth/oauth2/token`,
+			code_challenge_methods_supported: expect.arrayContaining(["S256"]),
+		});
+		expect(metadata.client_id_metadata_document_supported).toBe(true);
+	});
+
+	it("ticks only the viewer's reads on the consent page, and leaves people's data to be ticked", async () => {
+		const made = await SELF.fetch(
+			`${AUTH}/api/auth/accounts`,
+			json({
+				token: "admin-token",
+				email: "consent@example.com",
+				name: "C",
+				password: "a-long-password-1",
+				scopes: ["analyst"],
+			}),
+		);
+		expect(made.status).toBe(200);
+		const { consentPage } = await authorize({
+			scope: "query:read dashboard:read event:read session_recording:read",
+			signIn: (go, oauth_query) =>
+				go(
+					"/api/auth/sign-in/email",
+					json({ email: "consent@example.com", password: "a-long-password-1", oauth_query }),
+				),
+		});
+		const box = (scope: string) =>
+			new RegExp(`value="${scope}" ?([a-z]*)>`).exec(consentPage)?.[1] ?? "missing";
+		expect(box("query:read")).toBe("checked");
+		expect(box("dashboard:read")).toBe("checked");
+		expect(box("event:read")).toBe("");
+		expect(box("session_recording:read")).toBe("");
+		expect(consentPage).toContain("People's data");
+		// The setup page starts at the viewer's too.
+		const setup = await (await SELF.fetch(`${AUTH}/setup`)).text();
+		expect(setup).toMatch(/value="query:read" checked>/);
+		expect(setup).toMatch(/value="person:read" >/);
+	});
+
+	it("ticks the agent template, within the person's cap, and offers full access unticked to a person with it", async () => {
+		const made = await SELF.fetch(
+			`${AUTH}/api/auth/accounts`,
+			json({
+				token: "admin-token",
+				email: "writes@example.com",
+				name: "W",
+				password: "a-long-password-1",
+				scopes: ["editor"],
+			}),
+		);
+		expect(made.status).toBe(200);
+		const { consentPage } = await authorize({
+			scope:
+				"query:read activity_log:read feature_flag:write experiment:write annotation:write event:read full_access",
+			signIn: (go, oauth_query) =>
+				go(
+					"/api/auth/sign-in/email",
+					json({ email: "writes@example.com", password: "a-long-password-1", oauth_query }),
+				),
+		});
+		const box = (scope: string) =>
+			new RegExp(`value="${scope}" ?([a-z]*)>`).exec(consentPage)?.[1] ?? "missing";
+		// The main feature, the `agent` template: changing flags, experiments and annotations within
+		// the project's limits, and their record (API.md §3.2, §5.45).
+		expect(box("feature_flag:write")).toBe("checked");
+		expect(box("experiment:write")).toBe("checked");
+		expect(box("activity_log:read")).toBe("checked");
+		expect(box("annotation:write")).toBe("checked");
+		expect(box("event:read")).toBe("");
+		// An editor has full access to grant: offered, never ticked unasked, and said plainly.
+		expect(box("full_access")).toBe("");
+		expect(consentPage).toContain("skip this project's limits and automatic rollback");
+		expect(consentPage).toContain("Changes it may make");
+		expect(consentPage).toContain("make the changes you allow below");
+		expect(consentPage).not.toContain("It can only read");
+	});
+
+	it("never lets a person grant a write beyond their cap", async () => {
+		const made = await SELF.fetch(
+			`${AUTH}/api/auth/accounts`,
+			json({
+				token: "admin-token",
+				email: "reader@example.com",
+				name: "R",
+				password: "a-long-password-1",
+				scopes: ["analyst"],
+			}),
+		);
+		expect(made.status).toBe(200);
+		const { consentPage } = await authorize({
+			scope: "query:read feature_flag:write",
+			signIn: (go, oauth_query) =>
+				go(
+					"/api/auth/sign-in/email",
+					json({ email: "reader@example.com", password: "a-long-password-1", oauth_query }),
+				),
+		});
+		expect(consentPage).toMatch(/value="feature_flag:write" disabled>/);
+	});
+
+	it("never offers full access to a person whose own role lacks it", async () => {
+		const made = await SELF.fetch(
+			`${AUTH}/api/auth/accounts`,
+			json({
+				token: "admin-token",
+				email: "agentish@example.com",
+				name: "A",
+				password: "a-long-password-1",
+				scopes: ["agent"],
+			}),
+		);
+		expect(made.status).toBe(200);
+		const { consentPage } = await authorize({
+			scope: "query:read feature_flag:write full_access",
+			signIn: (go, oauth_query) =>
+				go(
+					"/api/auth/sign-in/email",
+					json({ email: "agentish@example.com", password: "a-long-password-1", oauth_query }),
+				),
+		});
+		expect(consentPage).toMatch(/value="feature_flag:write" checked>/);
+		expect(consentPage).not.toContain('value="full_access"');
+	});
+
+	it("offers surveys', early access features' and cohorts' writes unticked, outside the agent template, a parked product's not at all", async () => {
+		const made = await SELF.fetch(
+			`${AUTH}/api/auth/accounts`,
+			json({
+				token: "admin-token",
+				email: "owners@example.com",
+				name: "O",
+				password: "a-long-password-1",
+				scopes: ["editor"],
+			}),
+		);
+		expect(made.status).toBe(200);
+		const { consentPage, status, body } = await authorize({
+			scope:
+				"query:read feature_flag:write cohort:write early_access_feature:write survey:write survey:read",
+			signIn: (go, oauth_query) =>
+				go(
+					"/api/auth/sign-in/email",
+					json({ email: "owners@example.com", password: "a-long-password-1", oauth_query }),
+				),
+			// What a person ticks: one of them.
+			grant: "query:read feature_flag:write cohort:write",
+		});
+		const box = (scope: string) =>
+			new RegExp(`value="${scope}" ?([a-z]*)>`).exec(consentPage)?.[1] ?? "missing";
+		expect(box("feature_flag:write")).toBe("checked");
+		// Offered within the person's cap, never ticked unasked (API.md §9).
+		expect(box("cohort:write")).toBe("");
+		expect(box("early_access_feature:write")).toBe("");
+		expect(consentPage).toContain("Surveys, early access features and cohorts");
+		expect(consentPage).toContain("to a person to approve where it has none");
+		// The stand-in's deployment parks surveys: their scopes are shown, and not grantable.
+		expect(box("survey:write")).toBe("disabled");
+		expect(box("survey:read")).toBe("disabled");
+		expect(consentPage).toContain("this deployment parks it");
+		expect(status, JSON.stringify(body)).toBe(200);
+		expect(String((await claims(body.access_token as string)).scope).split(" ")).toContain(
+			"cohort:write",
+		);
+	});
+
+	it("never lets a person on the agent template grant surveys', features' or cohorts' writes", async () => {
+		const made = await SELF.fetch(
+			`${AUTH}/api/auth/accounts`,
+			json({
+				token: "admin-token",
+				email: "agent-owners@example.com",
+				name: "A",
+				password: "a-long-password-1",
+				scopes: ["agent"],
+			}),
+		);
+		expect(made.status).toBe(200);
+		const { consentPage } = await authorize({
+			scope: "query:read cohort:write early_access_feature:write",
+			signIn: (go, oauth_query) =>
+				go(
+					"/api/auth/sign-in/email",
+					json({ email: "agent-owners@example.com", password: "a-long-password-1", oauth_query }),
+				),
+			grant: "query:read",
+		});
+		expect(consentPage).toMatch(/value="cohort:write" disabled>/);
+		expect(consentPage).toMatch(/value="early_access_feature:write" disabled>/);
+		expect(consentPage).toContain("your sign-in may not grant this");
+	});
+
+	it("gives an editor's and an admin's cap every write OAuth offers, and the agent template's none of surveys', features' or cohorts'", async () => {
+		const scopesOf = async (email: string, scopes: string[]) => {
+			const made = await SELF.fetch(
+				`${AUTH}/api/auth/accounts`,
+				json({ token: "admin-token", email, name: "P", password: "a-long-password-1", scopes }),
+			);
+			expect(made.status, await made.clone().text()).toBe(200);
+			const row = await env.AUTH_DB.prepare("SELECT scopes FROM user WHERE email = ?")
+				.bind(email)
+				.first();
+			return String(row?.scopes).split(" ");
+		};
+		const owners = ["survey:write", "early_access_feature:write", "cohort:write"];
+		for (const cap of [
+			await scopesOf("cap-editor@example.com", ["editor"]),
+			await scopesOf("cap-admin@example.com", ["admin"]),
+		]) {
+			for (const scope of [...OAUTH_WRITES, "full_access"]) expect(cap, scope).toContain(scope);
+		}
+		const agent = await scopesOf("cap-agent@example.com", ["agent"]);
+		for (const scope of owners) expect(agent, scope).not.toContain(scope);
+		expect(agent).toContain("feature_flag:write");
+		expect(PRESETS.agent).not.toContain("cohort:write");
+	});
+
+	it("gives full access to an account only from a token that has it", async () => {
+		const made = await SELF.fetch(
+			`${AUTH}/api/auth/accounts`,
+			json({
+				token: "site-admin-token",
+				email: "editor-b@example.com",
+				name: "E",
+				password: "a-long-password-1",
+				scopes: ["editor"],
+				projects: ["site-b"],
+			}),
+		);
+		expect(made.status).toBe(403);
+		expect(await made.text()).toContain("cannot give full access");
+	});
+
+	it("makes an account from presets, as the reads they cover, and refuses a name that is neither", async () => {
+		const account = (email: string, scopes: string[]) =>
+			SELF.fetch(
+				`${AUTH}/api/auth/accounts`,
+				json({ token: "admin-token", email, name: "P", password: "a-long-password-1", scopes }),
+			);
+		const scopesOf = async (email: string) =>
+			(await env.AUTH_DB.prepare("SELECT scopes FROM user WHERE email = ?").bind(email).first())
+				?.scopes;
+		expect((await account("viewer@example.com", ["viewer"])).status).toBe(200);
+		const viewer = READ_SCOPES.filter((scope) =>
+			(PRESETS.viewer as readonly string[]).includes(scope),
+		);
+		expect(await scopesOf("viewer@example.com")).toBe([...viewer, "offline_access"].join(" "));
+		expect((await account("editor@example.com", ["editor"])).status).toBe(200);
+		// An editor's adds the writes OAuth offers, and full access to grant (API.md §3.2, §5.45).
+		expect(await scopesOf("editor@example.com")).toBe(
+			[...READ_SCOPES, ...OAUTH_WRITES, "full_access", "offline_access"].join(" "),
+		);
+		// The agent template's: limited, so no full access to grant.
+		expect((await account("agent@example.com", ["agent"])).status).toBe(200);
+		expect(String(await scopesOf("agent@example.com")).split(" ")).not.toContain("full_access");
+		// A write preset gives the reads its writes hold.
+		expect((await account("maps@example.com", ["source_map_upload"])).status).toBe(200);
+		expect(await scopesOf("maps@example.com")).toBe("error_tracking:read offline_access");
+		const unknown = await account("nope@example.com", ["nope"]);
+		expect(unknown.status).toBe(400);
+		expect(await unknown.text()).toContain("nope: not one of");
+	});
+
+	it("makes accounts only for a token that may manage tokens", async () => {
+		const made = await SELF.fetch(
+			`${AUTH}/api/auth/accounts`,
+			json({
+				token: "reader-token",
+				email: "no@example.com",
+				name: "No",
+				password: "a-long-password-1",
+				scopes: ["query:read"],
+			}),
+		);
+		expect(made.status).toBe(403);
+	});
+
+	it("issues a token bound to the MCP endpoint to an account, carrying what it consented to", async () => {
+		const made = await SELF.fetch(
+			`${AUTH}/api/auth/accounts`,
+			json({
+				token: "admin-token",
+				email: "ada@example.com",
+				name: "Ada",
+				password: "a-long-password-1",
+				scopes: ["query:read", "event:read"],
+			}),
+		);
+		expect(made.status, await made.clone().text()).toBe(200);
+		const { status, body, consentPage } = await authorize({
+			scope: "query:read event:read offline_access",
+			signIn: (go, oauth_query) =>
+				go(
+					"/api/auth/sign-in/email",
+					json({ email: "ada@example.com", password: "a-long-password-1", oauth_query }),
+				),
+		});
+		expect(consentPage).toContain("Allow Test client?");
+		// Whatever a client calls itself, the page says where the grant goes.
+		expect(consentPage).toContain("access goes to <strong>client.test</strong>");
+		expect(status, JSON.stringify(body)).toBe(200);
+		expect(body.token_type).toMatch(/bearer/i);
+		expect(typeof body.refresh_token).toBe("string");
+		const payload = await claims(body.access_token as string);
+		expect(String(payload.scope).split(" ").sort()).toEqual([
+			"event:read",
+			"offline_access",
+			"query:read",
+		]);
+	});
+
+	it("refuses a token for more than the person may grant, whatever the consent sent", async () => {
+		const { status, body } = await authorize({
+			scope: "query:read sql:read",
+			signIn: (go, oauth_query) =>
+				go(
+					"/api/auth/sign-in/email",
+					json({ email: "ada@example.com", password: "a-long-password-1", oauth_query }),
+				),
+		});
+		expect(status).not.toBe(200);
+		expect(JSON.stringify(body)).toContain("may not grant sql:read");
+	});
+
+	it("signs a person in as an API token, capped at what it holds and with no refresh", async () => {
+		const { status, body } = await authorize({
+			scope: "query:read",
+			signIn: (go, oauth_query) =>
+				go("/api/auth/sign-in/api-token", json({ token: "reader-token", oauth_query })),
+		});
+		expect(status, JSON.stringify(body)).toBe(200);
+		expect((await claims(body.access_token as string)).scope).toBe("query:read");
+		const beyond = await authorize({
+			scope: "query:read offline_access",
+			signIn: (go, oauth_query) =>
+				go("/api/auth/sign-in/api-token", json({ token: "reader-token", oauth_query })),
+		});
+		expect(beyond.status).not.toBe(200);
+		expect(JSON.stringify(beyond.body)).toContain("may not grant offline_access");
+	});
+
+	it("carries the projects of the token a person signed in as into every token issued them", async () => {
+		const { status, body } = await authorize({
+			scope: "query:read",
+			signIn: (go, oauth_query) =>
+				go("/api/auth/sign-in/api-token", json({ token: "reader-token", oauth_query })),
+		});
+		expect(status, JSON.stringify(body)).toBe(200);
+		expect((await claims(body.access_token as string)).projects).toEqual(["site-a"]);
+	});
+
+	it("makes an account for the maker's projects, or some within their reach, and no other", async () => {
+		const account = (token: string, email: string, projects?: string[]) =>
+			SELF.fetch(
+				`${AUTH}/api/auth/accounts`,
+				json({
+					token,
+					email,
+					name: "Site",
+					password: "a-long-password-1",
+					scopes: ["query:read"],
+					...(projects === undefined ? {} : { projects }),
+				}),
+			);
+		const every = await account("site-admin-token", "every@example.com", ["*"]);
+		expect(every.status).toBe(403);
+		expect(await every.text()).toContain(
+			"acts on the projects “site-b” and “site-c”, so cannot give every project",
+		);
+		expect((await account("site-admin-token", "a@example.com", ["site-a"])).status).toBe(403);
+		expect((await account("site-admin-token", "ab@example.com", ["site-b", "site-a"])).status).toBe(
+			403,
+		);
+		expect((await account("admin-token", "z@example.com", ["site-z"])).status).toBe(200);
+		const projectsOf = async (email: string) => {
+			const { status, body } = await authorize({
+				scope: "query:read",
+				signIn: (go, oauth_query) =>
+					go(
+						"/api/auth/sign-in/email",
+						json({ email, password: "a-long-password-1", oauth_query }),
+					),
+			});
+			expect(status, JSON.stringify(body)).toBe(200);
+			return (await claims(body.access_token as string)).projects;
+		};
+		// Named none: one, as a token the API issues, not all the maker's.
+		expect((await account("site-admin-token", "b@example.com")).status).toBe(200);
+		expect(await projectsOf("b@example.com")).toEqual(["site-b"]);
+		expect((await account("admin-token", "default@example.com")).status).toBe(200);
+		expect(await projectsOf("default@example.com")).toEqual(["default"]);
+		expect((await account("site-admin-token", "bc@example.com", ["site-b", "site-c"])).status).toBe(
+			200,
+		);
+		expect(await projectsOf("bc@example.com")).toEqual(["site-b", "site-c"]);
+		expect((await account("site-admin-token", "c@example.com", ["site-c"])).status).toBe(200);
+		expect(await projectsOf("c@example.com")).toEqual(["site-c"]);
+	});
+
+	it("refuses a token it does not know", async () => {
+		const go = browser();
+		const response = await go("/api/auth/sign-in/api-token", json({ token: "nope" }));
+		expect(response.status).toBe(401);
+	});
+});
+
+// ---------------------------------------------------------------------------
+// Cloudflare Access, as far as an OIDC client sees it: the discovery document
+// an Access for SaaS application publishes, its token endpoint (client secret
+// and PKCE checked, refresh tokens that rotate), RS256 ID tokens its key set
+// verifies, and userinfo. Signing in at Access is the person's part: the test
+// plays it, and the code it hands back says who signed in. After that, what
+// Access says of someone is its directory's, which a test may change: their
+// groups, and whether its policy still lets them in.
+
+const ACCESS_CLIENT = "access-client-1";
+const ACCESS_SECRET = "access-secret-1";
+const ACCESS_BASE = `https://team.cloudflareaccess.com/cdn-cgi/access/sso/oidc/${ACCESS_CLIENT}`;
+
+interface AccessPerson {
+	sub: string;
+	email: string;
+	name?: string;
+	/** As Access passes IdP groups on: names, or for some IdPs objects. */
+	groups?: unknown[];
+}
+
+interface FakeAccess {
+	/** What Access knows of each person now, and whether its policy lets them in. */
+	directory: Map<string, AccessPerson & { allowed: boolean }>;
+	/** Refreshes Access has answered. */
+	refreshes: number;
+	/** Whether Access answers at all. */
+	up: boolean;
+	/** Userinfo answering for someone else than the token's holder, as a broken Access might. */
+	answerAs?: string;
+	/** The next refresh loses a race: another has just spent the token, and kept the next. */
+	raceNext?: boolean;
+}
+
+/** Runs `use` with the server set up for Access, and Access answering. */
+async function withAccess<T>(
+	use: (auth: Auth, access: FakeAccess) => Promise<T>,
+	config: Partial<import("./env.ts").Env> = {},
+): Promise<T> {
+	const { privateKey, publicKey } = await generateKeyPair("RS256", { extractable: true });
+	const jwk = { ...(await exportJWK(publicKey)), kid: "access-1", alg: "RS256", use: "sig" };
+	const access: FakeAccess = { directory: new Map(), refreshes: 0, up: true };
+	/** Refresh tokens by person: only the latest works, as rotation has it. */
+	const latest = new Map<string, string>();
+	const tokensFor = (sub: string) => {
+		const refresh_token = `refresh:${sub}:${crypto.randomUUID()}`;
+		latest.set(sub, refresh_token);
+		return { access_token: `access:${sub}`, token_type: "Bearer", expires_in: 300, refresh_token };
+	};
+	const real = globalThis.fetch;
+	globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+		const request = new Request(input, init);
+		if (!request.url.startsWith(`${ACCESS_BASE}/`)) return real(input, init);
+		const path = request.url.slice(ACCESS_BASE.length);
+		if (!access.up && path !== "/.well-known/openid-configuration" && path !== "/jwks")
+			return new Response("Unavailable", { status: 503 });
+		switch (path) {
+			case "/.well-known/openid-configuration":
+				return Response.json({
+					issuer: ACCESS_BASE,
+					authorization_endpoint: `${ACCESS_BASE}/authorization`,
+					token_endpoint: `${ACCESS_BASE}/token`,
+					userinfo_endpoint: `${ACCESS_BASE}/userinfo`,
+					jwks_uri: `${ACCESS_BASE}/jwks`,
+					response_types_supported: ["code"],
+					subject_types_supported: ["public"],
+					id_token_signing_alg_values_supported: ["RS256"],
+					code_challenge_methods_supported: ["S256"],
+					token_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post"],
+				});
+			case "/jwks":
+				return Response.json({ keys: [jwk] });
+			case "/token": {
+				const form = new URLSearchParams(await request.text());
+				const basic = request.headers.get("authorization")?.match(/^Basic (.+)$/)?.[1];
+				const [id, secret] = basic
+					? atob(basic).split(":").map(decodeURIComponent)
+					: [form.get("client_id"), form.get("client_secret")];
+				if (id !== ACCESS_CLIENT || secret !== ACCESS_SECRET)
+					return Response.json({ error: "invalid_client" }, { status: 401 });
+				if (form.get("grant_type") === "refresh_token") {
+					// Access checks the person against its policy before it answers.
+					const given = form.get("refresh_token") ?? "";
+					const sub = given.split(":")[1] ?? "";
+					const person = access.directory.get(sub);
+					if (access.raceNext) {
+						access.raceNext = false;
+						await env.AUTH_DB.prepare(
+							"UPDATE account SET refreshToken = ? WHERE providerId = 'cloudflare-access' AND accountId = ?",
+						)
+							.bind(tokensFor(sub).refresh_token, sub)
+							.run();
+						return Response.json({ error: "invalid_grant" }, { status: 400 });
+					}
+					if (latest.get(sub) !== given || !person?.allowed)
+						return Response.json({ error: "invalid_grant" }, { status: 400 });
+					access.refreshes++;
+					return Response.json(tokensFor(sub));
+				}
+				const said = JSON.parse(atob(form.get("code") ?? "")) as AccessPerson & {
+					nonce: string | null;
+					challenge: string;
+				};
+				const verifier = new TextEncoder().encode(form.get("code_verifier") ?? "");
+				if (b64u(await crypto.subtle.digest("SHA-256", verifier)) !== said.challenge)
+					return Response.json({ error: "invalid_grant" }, { status: 400 });
+				const { sub, challenge: _, nonce, ...claims } = said;
+				access.directory.set(sub, { sub, ...claims, allowed: true });
+				const id_token = await new SignJWT({ ...claims, ...(nonce ? { nonce } : {}) })
+					.setProtectedHeader({ alg: "RS256", kid: "access-1" })
+					.setIssuer(ACCESS_BASE)
+					.setAudience(ACCESS_CLIENT)
+					.setSubject(sub)
+					.setIssuedAt()
+					.setExpirationTime("5m")
+					.sign(privateKey);
+				return Response.json({ ...tokensFor(sub), id_token });
+			}
+			case "/userinfo": {
+				const sub = request.headers.get("authorization")?.match(/^Bearer access:(.+)$/)?.[1];
+				const person = sub ? access.directory.get(sub) : undefined;
+				if (!person) return Response.json({ error: "invalid_token" }, { status: 401 });
+				const { allowed: _, ...claims } = person;
+				return Response.json({ ...claims, ...(access.answerAs ? { sub: access.answerAs } : {}) });
+			}
+			default:
+				return new Response("Not found", { status: 404 });
+		}
+	};
+	try {
+		const { createAuth } = await import("./auth.ts");
+		return await use(
+			createAuth({
+				...(env as unknown as import("./env.ts").Env),
+				ACCESS_DISCOVERY_URL: `${ACCESS_BASE}/.well-known/openid-configuration`,
+				ACCESS_CLIENT_ID: ACCESS_CLIENT,
+				ACCESS_CLIENT_SECRET: ACCESS_SECRET,
+				...config,
+			}),
+			access,
+		);
+	} finally {
+		globalThis.fetch = real;
+	}
+}
+
+/** A refresh, as an MCP client makes one, at the server Access is set up on. */
+async function refresh(auth: Auth, clientId: string, refreshToken: string) {
+	const response = await auth.handler(
+		new Request(`${AUTH}/api/auth/oauth2/token`, {
+			method: "POST",
+			headers: { "content-type": "application/x-www-form-urlencoded" },
+			body: new URLSearchParams({
+				grant_type: "refresh_token",
+				refresh_token: refreshToken,
+				client_id: clientId,
+				resource: RESOURCE,
+			}),
+		}),
+	);
+	return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+}
+
+const capOf = async (email: string) =>
+	(await env.AUTH_DB.prepare("SELECT scopes FROM user WHERE email = ?").bind(email).first())
+		?.scopes;
+
+/** Access, having signed a person in: where it sends them back, with a code saying who. */
+function backFromAccess(authorizationUrl: string, person: AccessPerson): string {
+	const to = new URL(authorizationUrl);
+	const code = btoa(
+		JSON.stringify({
+			...person,
+			nonce: to.searchParams.get("nonce"),
+			challenge: to.searchParams.get("code_challenge"),
+		}),
+	);
+	const back = new URL(to.searchParams.get("redirect_uri") ?? "");
+	back.search = new URLSearchParams({ code, state: to.searchParams.get("state") ?? "" }).toString();
+	return back.toString();
+}
+
+/** Signs in through Access mid-authorization, as the sign-in page's button does. */
+const throughAccess =
+	(auth: Auth, person: AccessPerson) =>
+	async (go: ReturnType<typeof browser>, oauth_query: string) => {
+		const atServer = go.at((request) => auth.handler(request));
+		const started = await atServer(
+			"/api/auth/sign-in/social",
+			json({ provider: "cloudflare-access", callbackURL: "/account", oauth_query }),
+		);
+		const { url } = (await started.json()) as { url: string };
+		// Access sends the browser back: a navigation, as a browser makes one.
+		return atServer(backFromAccess(url, person), {
+			headers: { "sec-fetch-mode": "navigate", accept: "text/html" },
+		});
+	};
+
+describe("Cloudflare Access, as a way in", () => {
+	it("sends a person to Access as an OIDC provider, with PKCE, when it is set up", async () => {
+		await withAccess(async (auth) => {
+			const response = await auth.handler(
+				new Request(`${AUTH}/api/auth/sign-in/social`, {
+					method: "POST",
+					headers: { "content-type": "application/json", origin: AUTH },
+					body: JSON.stringify({ provider: "cloudflare-access", callbackURL: "/account" }),
+				}),
+			);
+			const body = (await response.json()) as { url?: string };
+			expect(response.status, JSON.stringify(body)).toBe(200);
+			const to = new URL(body.url as string);
+			expect(to.origin + to.pathname).toBe(`${ACCESS_BASE}/authorization`);
+			expect(to.searchParams.get("client_id")).toBe(ACCESS_CLIENT);
+			expect(to.searchParams.get("code_challenge_method")).toBe("S256");
+			// Groups, for scopes; offline_access, for a refresh token to ask again with.
+			expect(to.searchParams.get("scope")).toBe("openid email profile groups offline_access");
+			expect(to.searchParams.get("redirect_uri")).toBe(
+				`${AUTH}/api/auth/callback/cloudflare-access`,
+			);
+		});
+	});
+
+	it("signs a person in mid-authorization, to a token no wider than ACCESS_SCOPES, though Access gives no name", async () => {
+		await withAccess(async (auth) => {
+			// One-time PIN proves an email address, and has no name to give.
+			const lin = { sub: "access-lin", email: "lin@example.com" };
+			const { status, body } = await authorize({
+				scope: "query:read offline_access",
+				signIn: throughAccess(auth, lin),
+			});
+			expect(status, JSON.stringify(body)).toBe(200);
+			expect(typeof body.refresh_token).toBe("string");
+			const payload = await claims(body.access_token as string);
+			expect(String(payload.scope).split(" ").sort()).toEqual(["offline_access", "query:read"]);
+			// No projects set for Access: none named, which the API reads as the default alone.
+			expect(payload.projects).toBeUndefined();
+			expect(
+				await env.AUTH_DB.prepare("SELECT name, scopes FROM user WHERE email = ?")
+					.bind(lin.email)
+					.first(),
+			).toEqual({ name: lin.email, scopes: "query:read offline_access" });
+			// Signing in again finds the same person, and the same cap holds.
+			const beyond = await authorize({
+				scope: "query:read sql:read",
+				signIn: throughAccess(auth, lin),
+			});
+			expect(beyond.status).not.toBe(200);
+			expect(JSON.stringify(beyond.body)).toContain("may not grant sql:read");
+		});
+	});
+
+	it("gives each person the projects their groups carry, and no token to one they carry none", async () => {
+		await withAccess(
+			async (auth) => {
+				const shop = { sub: "access-sam", email: "sam@example.com", groups: ["shop-team"] };
+				const got = await authorize({ scope: "query:read", signIn: throughAccess(auth, shop) });
+				expect(got.status, JSON.stringify(got.body)).toBe(200);
+				expect((await claims(got.body.access_token as string)).projects).toEqual(["shop"]);
+				const both = {
+					sub: "access-ana",
+					email: "ana@example.com",
+					groups: ["shop-team", { id: "g-9", name: "agency" }],
+				};
+				const all = await authorize({ scope: "query:read", signIn: throughAccess(auth, both) });
+				expect((await claims(all.body.access_token as string)).projects).toEqual(["shop", "blog"]);
+				// No group gives them one, and ACCESS_PROJECTS gives no one any.
+				const none = { sub: "access-nia", email: "nia@example.com", groups: ["staff"] };
+				const refused = await authorize({ scope: "query:read", signIn: throughAccess(auth, none) });
+				expect(refused.status).not.toBe(200);
+				expect(JSON.stringify(refused.body)).toContain("acts on no project");
+			},
+			{ ACCESS_GROUP_PROJECTS: JSON.stringify({ "shop-team": "shop", agency: ["shop", "blog"] }) },
+		);
+	});
+
+	it("gives each person the scopes their groups carry, as Access names the groups", async () => {
+		await withAccess(
+			async (auth) => {
+				const mei = { sub: "access-mei", email: "mei@example.com", groups: ["analysts", "staff"] };
+				const got = await authorize({
+					scope: "query:read event:read offline_access",
+					signIn: throughAccess(auth, mei),
+				});
+				expect(got.status, JSON.stringify(got.body)).toBe(200);
+				expect(await capOf(mei.email)).toBe("query:read event:read offline_access");
+				// Some IdPs name a group with an object: its name or its id will do.
+				const kai = {
+					sub: "access-kai",
+					email: "kai@example.com",
+					groups: [{ id: "g-7", name: "admins" }],
+				};
+				const all = await authorize({
+					scope: "query:read event:read person:read sql:read",
+					signIn: throughAccess(auth, kai),
+				});
+				expect(all.status, JSON.stringify(all.body)).toBe(200);
+				const beyond = await authorize({
+					scope: "query:read sql:read",
+					signIn: throughAccess(auth, mei),
+				});
+				expect(JSON.stringify(beyond.body)).toContain("may not grant sql:read");
+			},
+			{
+				ACCESS_GROUP_SCOPES: JSON.stringify({
+					analysts: "event:read",
+					admins: ["event:read", "person:read", "sql:read"],
+				}),
+			},
+		);
+	});
+
+	it("asks Access again at a refresh: its groups then, its refusal, and a refresh token kept through both", async () => {
+		await withAccess(
+			async (auth, access) => {
+				const ola = { sub: "access-ola", email: "ola@example.com", groups: ["analysts"] };
+				const granted = await authorize({
+					scope: "query:read event:read offline_access",
+					signIn: throughAccess(auth, ola),
+				});
+				expect(granted.status, JSON.stringify(granted.body)).toBe(200);
+				const { clientId } = granted;
+				let token = granted.body.refresh_token as string;
+
+				// Every refresh asks Access: here it says what it said at sign-in.
+				const soon = await refresh(auth, clientId, token);
+				expect(soon.status, JSON.stringify(soon.body)).toBe(200);
+				expect(access.refreshes).toBe(1);
+				token = soon.body.refresh_token as string;
+
+				// Out of the group at the IdP: the next refresh finds it, and may not
+				// carry event:read any more. The client's refresh token is not spent.
+				(access.directory.get(ola.sub) as AccessPerson).groups = [];
+				const narrower = await refresh(auth, clientId, token);
+				expect(narrower.status).toBe(403);
+				expect(JSON.stringify(narrower.body)).toContain("may not grant event:read");
+				expect(access.refreshes).toBe(2);
+				expect(await capOf(ola.email)).toBe("query:read offline_access");
+
+				// Back in the group: the same refresh token works.
+				(access.directory.get(ola.sub) as AccessPerson).groups = ["analysts"];
+				const again = await refresh(auth, clientId, token);
+				expect(again.status, JSON.stringify(again.body)).toBe(200);
+				token = again.body.refresh_token as string;
+
+				// Access down: refused for now, the refresh token kept.
+				access.up = false;
+				const down = await refresh(auth, clientId, token);
+				expect(down.status).toBe(503);
+				expect(JSON.stringify(down.body)).toContain("temporarily_unavailable");
+				access.up = true;
+
+				// Access's policy no longer lets them in: refused, and signing in again is the way back.
+				const entry = access.directory.get(ola.sub) as { allowed: boolean };
+				entry.allowed = false;
+				const out = await refresh(auth, clientId, token);
+				expect(out.status).toBe(400);
+				expect(out.body).toMatchObject({ error: "invalid_grant" });
+				expect(String(out.body.error_description)).toContain("no longer lets this person in");
+				entry.allowed = true;
+
+				// Access answering for someone else is not taken as an answer.
+				access.answerAs = "access-someone-else";
+				const other = await refresh(auth, clientId, token);
+				expect(other.status).toBe(400);
+				expect(String(other.body.error_description)).toContain("answered for someone else");
+				access.answerAs = undefined;
+				// Access's new tokens were kept all the same: the next refresh asks with them.
+				const next = await refresh(auth, clientId, token);
+				expect(next.status, JSON.stringify(next.body)).toBe(200);
+				token = next.body.refresh_token as string;
+
+				// Another refresh has just spent Access's token and kept the next: its answer stands.
+				access.raceNext = true;
+				const raced = await refresh(auth, clientId, token);
+				expect(raced.status, JSON.stringify(raced.body)).toBe(200);
+				token = raced.body.refresh_token as string;
+
+				const back = await refresh(auth, clientId, token);
+				expect(back.status, JSON.stringify(back.body)).toBe(200);
+				const payload = await claims(back.body.access_token as string);
+				expect(String(payload.scope).split(" ").sort()).toEqual([
+					"event:read",
+					"offline_access",
+					"query:read",
+				]);
+			},
+			{ ACCESS_GROUP_SCOPES: JSON.stringify({ analysts: "event:read" }) },
+		);
+	});
+
+	it("links an account whose email Access vouches for, and takes its scopes from Access from then on", async () => {
+		await withAccess(async (auth) => {
+			// Ada's account, made with a token earlier, may grant event:read.
+			expect(await capOf("ada@example.com")).toBe("query:read event:read offline_access");
+			const ada = { sub: "access-ada", email: "ada@example.com" };
+			const got = await authorize({
+				scope: "query:read offline_access",
+				signIn: throughAccess(auth, ada),
+			});
+			expect(got.status, JSON.stringify(got.body)).toBe(200);
+			expect(await capOf(ada.email)).toBe("query:read offline_access");
+			const accounts = await env.AUTH_DB.prepare(
+				"SELECT providerId FROM account WHERE userId = (SELECT id FROM user WHERE email = ?) ORDER BY providerId",
+			)
+				.bind(ada.email)
+				.all();
+			expect(accounts.results.map((a) => a.providerId)).toEqual([
+				"cloudflare-access",
+				"credential",
+			]);
+		});
+	});
+
+	it("is built once per Worker, asking Access for its discovery once, and again only after that failed", async () => {
+		const { authFor } = await import("./auth.ts");
+		const discovery = `${ACCESS_BASE}/.well-known/openid-configuration`;
+		let asked = 0;
+		let up = false;
+		const real = globalThis.fetch;
+		globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+			if (new Request(input, init).url !== discovery) return real(input, init);
+			asked++;
+			return up
+				? Response.json({
+						issuer: ACCESS_BASE,
+						authorization_endpoint: `${ACCESS_BASE}/authorization`,
+						token_endpoint: `${ACCESS_BASE}/token`,
+						jwks_uri: `${ACCESS_BASE}/jwks`,
+						id_token_signing_alg_values_supported: ["RS256"],
+					})
+				: new Response("Unavailable", { status: 503 });
+		};
+		try {
+			const accessEnv = {
+				...(env as unknown as import("./env.ts").Env),
+				ACCESS_DISCOVERY_URL: discovery,
+				ACCESS_CLIENT_ID: ACCESS_CLIENT,
+				ACCESS_CLIENT_SECRET: ACCESS_SECRET,
+			};
+			// Access is down while the first is built: it leaves Access out, so it is not kept.
+			const first = authFor(accessEnv);
+			await first.$context;
+			up = true;
+			const second = authFor(accessEnv);
+			expect(second).not.toBe(first);
+			await second.$context;
+			for (let i = 0; i < 3; i++) expect(authFor(accessEnv)).toBe(second);
+			expect(asked).toBe(2);
+			const started = await second.handler(
+				new Request(`${AUTH}/api/auth/sign-in/social`, {
+					method: "POST",
+					headers: { "content-type": "application/json", origin: AUTH },
+					body: JSON.stringify({ provider: "cloudflare-access", callbackURL: "/account" }),
+				}),
+			);
+			expect(started.status).toBe(200);
+			expect(asked).toBe(2);
+		} finally {
+			globalThis.fetch = real;
+		}
+	});
+});
+
+// ---------------------------------------------------------------------------
+// Passkeys, with a software authenticator: a real P-256 key, and the bytes a
+// security key sends — attestation "none", as most passkeys give — so the
+// plugin's registration and assertion checks run for real.
+
+/** CBOR, as much as WebAuthn needs: integers, byte and text strings, maps. */
+function cbor(value: unknown): Uint8Array {
+	const head = (major: number, n: number): number[] =>
+		n < 24
+			? [(major << 5) | n]
+			: n < 256
+				? [(major << 5) | 24, n]
+				: [(major << 5) | 25, n >> 8, n & 255];
+	if (typeof value === "number")
+		return Uint8Array.from(value >= 0 ? head(0, value) : head(1, -1 - value));
+	if (value instanceof Uint8Array) return Uint8Array.from([...head(2, value.length), ...value]);
+	if (typeof value === "string") {
+		const bytes = new TextEncoder().encode(value);
+		return Uint8Array.from([...head(3, bytes.length), ...bytes]);
+	}
+	const entries = value instanceof Map ? [...value] : Object.entries(value as object);
+	return Uint8Array.from([
+		...head(5, entries.length),
+		...entries.flatMap(([k, v]) => [...cbor(k), ...cbor(v)]),
+	]);
+}
+
+const concat = (...parts: Uint8Array[]) => Uint8Array.from(parts.flatMap((p) => [...p]));
+const sha256 = async (data: Uint8Array | string) =>
+	new Uint8Array(
+		await crypto.subtle.digest(
+			"SHA-256",
+			typeof data === "string" ? new TextEncoder().encode(data) : data,
+		),
+	);
+const fromB64u = (s: string) =>
+	Uint8Array.from(
+		atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)),
+		(c) => c.charCodeAt(0),
+	);
+
+/** An ECDSA signature as WebAuthn carries it: DER, where WebCrypto gives r ‖ s. */
+function der(raw: Uint8Array): Uint8Array {
+	const int = (bytes: Uint8Array) => {
+		let i = 0;
+		while (i < bytes.length - 1 && bytes[i] === 0) i++;
+		const trimmed = bytes.slice(i);
+		const padded = (trimmed[0] as number) & 0x80 ? concat(Uint8Array.of(0), trimmed) : trimmed;
+		return concat(Uint8Array.of(0x02, padded.length), padded);
+	};
+	const body = concat(int(raw.slice(0, 32)), int(raw.slice(32)));
+	return concat(Uint8Array.of(0x30, body.length), body);
+}
+
+async function authenticator(rpId: string, origin: string) {
+	const keys = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
+		"sign",
+		"verify",
+	])) as CryptoKeyPair;
+	const jwk = (await crypto.subtle.exportKey("jwk", keys.publicKey)) as JsonWebKey;
+	const credentialId = crypto.getRandomValues(new Uint8Array(16));
+	const id = b64u(credentialId.buffer);
+	let counter = 0;
+	let userHandle = "";
+	const authData = async (flags: number, attested?: Uint8Array) =>
+		concat(
+			await sha256(rpId),
+			Uint8Array.of(flags),
+			Uint8Array.of(0, 0, 0, counter++),
+			attested ?? new Uint8Array(),
+		);
+	return {
+		async create(options: { challenge: string; user: { id: string } }) {
+			userHandle = options.user.id;
+			const clientData = JSON.stringify({
+				type: "webauthn.create",
+				challenge: options.challenge,
+				origin,
+				crossOrigin: false,
+			});
+			// COSE: EC2, ES256, P-256, and the point.
+			const cose = cbor(
+				new Map<number, unknown>([
+					[1, 2],
+					[3, -7],
+					[-1, 1],
+					[-2, fromB64u(jwk.x as string)],
+					[-3, fromB64u(jwk.y as string)],
+				]),
+			);
+			const attested = concat(
+				new Uint8Array(16),
+				Uint8Array.of(0, credentialId.length),
+				credentialId,
+				cose,
+			);
+			// User present and verified, with attested credential data.
+			const authenticatorData = await authData(0x45, attested);
+			return {
+				id,
+				rawId: id,
+				type: "public-key",
+				authenticatorAttachment: "platform",
+				response: {
+					clientDataJSON: b64u(new TextEncoder().encode(clientData)),
+					attestationObject: b64u(cbor({ fmt: "none", attStmt: {}, authData: authenticatorData })),
+					transports: ["internal"],
+				},
+			};
+		},
+		async get(options: { challenge: string }) {
+			const clientData = new TextEncoder().encode(
+				JSON.stringify({
+					type: "webauthn.get",
+					challenge: options.challenge,
+					origin,
+					crossOrigin: false,
+				}),
+			);
+			const authenticatorData = await authData(0x05);
+			const signed = concat(authenticatorData, await sha256(clientData));
+			const raw = new Uint8Array(
+				await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, keys.privateKey, signed),
+			);
+			return {
+				id,
+				rawId: id,
+				type: "public-key",
+				authenticatorAttachment: "platform",
+				response: {
+					clientDataJSON: b64u(clientData),
+					authenticatorData: b64u(authenticatorData),
+					signature: b64u(der(raw)),
+					userHandle,
+				},
+			};
+		},
+	};
+}
+
+describe("passkeys", () => {
+	it("registers one to an account, and signs in with it mid-authorization, to a token", async () => {
+		const made = await SELF.fetch(
+			`${AUTH}/api/auth/accounts`,
+			json({
+				token: "admin-token",
+				email: "grace@example.com",
+				name: "Grace",
+				password: "another-long-password",
+				scopes: ["query:read"],
+			}),
+		);
+		expect(made.status, await made.clone().text()).toBe(200);
+		const device = await authenticator("auth.test", AUTH);
+
+		// Signed in with the password, a passkey is added to the account.
+		const account = browser();
+		const signedIn = await account(
+			"/api/auth/sign-in/email",
+			json({ email: "grace@example.com", password: "another-long-password" }),
+		);
+		expect(signedIn.status).toBe(200);
+		const registering = (await (
+			await account("/api/auth/passkey/generate-register-options")
+		).json()) as {
+			challenge: string;
+			rp: { id: string };
+			user: { id: string };
+		};
+		expect(registering.rp.id).toBe("auth.test");
+		const registered = await account(
+			"/api/auth/passkey/verify-registration",
+			json({ response: await device.create(registering), name: "Test device" }),
+		);
+		expect(registered.status, await registered.clone().text()).toBe(200);
+
+		// Later, an MCP client sends Grace to sign in: with the passkey, not the password.
+		const { status, body } = await authorize({
+			scope: "query:read",
+			signIn: async (go, oauth_query) => {
+				const options = (await (
+					await go("/api/auth/passkey/generate-authenticate-options")
+				).json()) as {
+					challenge: string;
+				};
+				return go(
+					"/api/auth/passkey/verify-authentication",
+					json({ response: await device.get(options), oauth_query }),
+				);
+			},
+		});
+		expect(status, JSON.stringify(body)).toBe(200);
+		expect((await claims(body.access_token as string)).scope).toBe("query:read");
+	});
+
+	it("refuses an assertion signed by a key the account never registered", async () => {
+		const stranger = await authenticator("auth.test", AUTH);
+		const go = browser();
+		const options = (await (
+			await go("/api/auth/passkey/generate-authenticate-options")
+		).json()) as { challenge: string };
+		const refused = await go(
+			"/api/auth/passkey/verify-authentication",
+			json({ response: await stranger.get(options) }),
+		);
+		expect(refused.status).not.toBe(200);
+	});
+});

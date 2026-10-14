@@ -1,0 +1,59 @@
+/**
+ * Types for the modules `@plovent/vite` serves. Add them to a project's
+ * types: `"types": ["@plovent/vite/client"]` in tsconfig.json, or
+ * `/// <reference types="@plovent/vite/client" />`.
+ */
+
+declare module "virtual:plovent/release" {
+	/** The build's release, or null where nothing named one. */
+	export const release: {
+		name: string;
+		/** The version, with a build number after a `+` where there is one. */
+		version: string;
+		commit?: string;
+		branch?: string;
+		/** The deployment's id for it: in the browser, where the build made or found it. */
+		id?: string;
+	} | null;
+}
+
+declare module "virtual:plovent/client" {
+	import type { PostHog } from "@plovent/browser";
+
+	/**
+	 * The page's client, `@plovent/browser` started against the deployment: in
+	 * the browser. Undefined on a server, and where capture is off or not
+	 * configured.
+	 */
+	export const plovent: Promise<PostHog> | undefined;
+	export { release } from "virtual:plovent/release";
+}
+
+declare module "virtual:plovent/bootstrap" {
+	/** Where a page leaves its bootstrap for the client: `window.__PLOVENT_BOOTSTRAP__`. */
+	export const BOOTSTRAP_GLOBAL: "__PLOVENT_BOOTSTRAP__";
+	/**
+	 * A script's text that leaves `value` where the client reads it as it
+	 * starts: what a server evaluated for the request, such as its flags. Put
+	 * it in the page's head, before the client's script. Safe to inline.
+	 */
+	export function bootstrapScript(value: unknown): string;
+}
+
+declare module "virtual:plovent/server" {
+	import type { WorkerOptions } from "@plovent/worker";
+
+	/**
+	 * The site's own server's configuration for `@plovent/worker`, from the
+	 * build: the project's public token, the deployment's origin, the release,
+	 * and the server options. Null where the server does nothing, and in the
+	 * browser.
+	 */
+	const config: WorkerOptions | null;
+	export default config;
+}
+
+interface ImportMetaEnv {
+	/** The build's release version, where it has one. */
+	readonly PLOVENT_RELEASE?: string;
+}

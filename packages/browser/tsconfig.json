@@ -1,0 +1,17 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "types": ["vitest/globals"],
+    "exactOptionalPropertyTypes": true,
+    // The base config forbids syntax Node's type stripping cannot erase,
+    // because the repo's scripts run TypeScript through it directly. This
+    // package never does: it is bundled for a browser, and it is a port whose
+    // upstream declares constructor parameter properties throughout. Rewriting
+    // them would only make the port harder to compare with its source — the
+    // same reason `.oxlintrc.json` relaxes several rules here.
+    "erasableSyntaxOnly": false
+  },
+  "include": ["src/**/*.ts", "tests/**/*.ts"]
+}

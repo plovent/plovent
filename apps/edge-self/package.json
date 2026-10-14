@@ -1,0 +1,34 @@
+{
+  "name": "@plovent/edge-self",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --var SQL_LIMITS_STRICT:true",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@plovent/adapters": "workspace:*",
+    "@plovent/api": "workspace:*",
+    "@plovent/batch-exports": "workspace:*",
+    "@plovent/destinations": "workspace:*",
+    "@plovent/edge": "workspace:*",
+    "@plovent/error-tracking": "workspace:*",
+    "@plovent/evaluations": "workspace:*",
+    "@plovent/flags": "workspace:*",
+    "@plovent/group": "workspace:*",
+    "@plovent/iceberg": "workspace:*",
+    "@plovent/ingest": "workspace:*",
+    "@plovent/library": "workspace:*",
+    "@plovent/logs": "workspace:*",
+    "@plovent/mcp": "workspace:*",
+    "@plovent/person": "workspace:*",
+    "@plovent/query": "workspace:*",
+    "@plovent/rollup": "workspace:*",
+    "@plovent/schema": "workspace:*",
+    "@plovent/sql": "workspace:*",
+    "@plovent/warehouse": "workspace:*",
+    "jose": "catalog:"
+  }
+}

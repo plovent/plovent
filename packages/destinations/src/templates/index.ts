@@ -1,0 +1,57 @@
+/**
+ * The destination templates plovent ships: PostHog's that need nothing but
+ * `fetch` (and Clearbit, `postHogCapture`), as PostHog ships them. Chat
+ * clients (Slack, Microsoft Teams, Discord) wait for an integration store.
+ * And plovent's own internal destinations for coding agents
+ * (`agent-alerts.ts`): a webhook, and Claude Code routines, Devin and
+ * Cursor, whose trigger APIs are documented.
+ */
+
+import type { HogFunctionTemplate } from "../types.ts";
+import { template as brevo } from "./brevo.ts";
+import { template as claudeCodeRoutine } from "./claude-code-routine.ts";
+import { template as clearbit } from "./clearbit.ts";
+import { template as codingAgentWebhook } from "./coding-agent-webhook.ts";
+import { template as cursorAgent } from "./cursor-agent.ts";
+import { template as customerio } from "./customerio.ts";
+import { template as devinSession } from "./devin-session.ts";
+import { template as june } from "./june.ts";
+import { template as klaviyoEvent } from "./klaviyo-event.ts";
+import { template as klaviyoUser } from "./klaviyo-user.ts";
+import { template as knock } from "./knock.ts";
+import { template as kudositySms } from "./kudosity-sms.ts";
+import { template as loops } from "./loops.ts";
+import { template as loopsEvent } from "./loops-event.ts";
+import { template as make } from "./make.ts";
+import { template as pagerduty } from "./pagerduty.ts";
+import { template as posthogReplicator } from "./posthog-replicator.ts";
+import { template as webhook } from "./webhook.ts";
+import { template as zapier } from "./zapier.ts";
+
+export const TEMPLATES: readonly HogFunctionTemplate[] = [
+	webhook,
+	zapier,
+	make,
+	posthogReplicator,
+	brevo,
+	customerio,
+	june,
+	klaviyoEvent,
+	klaviyoUser,
+	loops,
+	loopsEvent,
+	pagerduty,
+	kudositySms,
+	knock,
+	clearbit,
+	codingAgentWebhook,
+	claudeCodeRoutine,
+	devinSession,
+	cursorAgent,
+];
+
+const BY_ID = new Map(TEMPLATES.map((template) => [template.id, template]));
+
+export function templateById(id: string): HogFunctionTemplate | undefined {
+	return BY_ID.get(id);
+}

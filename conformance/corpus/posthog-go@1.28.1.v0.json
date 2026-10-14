@@ -1,0 +1,3114 @@
+{
+  "sdk": {
+    "name": "posthog-go",
+    "version": "1.28.1",
+    "type": "server",
+    "capabilities": [
+      "capture_v0",
+      "encoding_gzip"
+    ]
+  },
+  "protocol": "v0",
+  "fidelity": "wire",
+  "harness": {
+    "repo": "https://github.com/PostHog/posthog-sdk-test-harness",
+    "commit": "e32f08bd30fab57ce543da5808a668d0fda697b0",
+    "license": "MIT, (c) PostHog Inc."
+  },
+  "recorded_at": "2026-10-01T18:43:27+00:00",
+  "summary": {
+    "passed": 30,
+    "failed": 0,
+    "skipped": 0
+  },
+  "tests": {
+    "capture/batch_format.flush_with_no_events_sends_nothing": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Flushing with no pending events should not send a request",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 0
+          }
+        }
+      ],
+      "requests": []
+    },
+    "capture/batch_format.multiple_events_batched_together": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Multiple events should be sent in a single batch request",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "flush_at": 10
+          }
+        },
+        {
+          "action": "capture_multiple",
+          "params": {
+            "count": 5,
+            "params": {
+              "distinct_id": "test_user",
+              "event": "test_event_{index}"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        },
+        {
+          "action": "assert_batch_format",
+          "params": {
+            "has_batch_array": true
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880197924,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiJkM2IxZDdlYS1jYWIwLTQ0NGUtYWQ3Ni01OTAwNDgzYTcyZmQiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQzOjE3LjkwNDIzN1oiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudF8wIiwicHJvcGVydGllcyI6eyIkZ2VvaXBfZGlzYWJsZSI6dHJ1ZSwiJGdvX3ZlcnNpb24iOiJnbzEuMjcuMSIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWIiOiJwb3N0aG9nLWdvIiwiJGxpYl92ZXJzaW9uIjoiMS4yOC4xIiwiJG9zIjoiTWFjIE9TIFgiLCIkb3NfdmVyc2lvbiI6IjI3LjAifX0seyJ1dWlkIjoiMzk5NTRkMGYtZjgyNS00YmQzLWI5MjYtMmQyODZhYjcwYmRhIiwidGltZXN0YW1wIjoiMjAyNi0xMC0wMVQxODo0MzoxNy45MDU2NzlaIiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJldmVudCI6InRlc3RfZXZlbnRfMSIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19LHsidXVpZCI6IjI2NTM0N2JiLTIwYmQtNDAyNy04YWU2LTU3NWMwMDE4ZmE0NSIsInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDM6MTcuOTA3MTk4WiIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwiZXZlbnQiOiJ0ZXN0X2V2ZW50XzIiLCJwcm9wZXJ0aWVzIjp7IiRnZW9pcF9kaXNhYmxlIjp0cnVlLCIkZ29fdmVyc2lvbiI6ImdvMS4yNy4xIiwiJGlzX3NlcnZlciI6dHJ1ZSwiJGxpYiI6InBvc3Rob2ctZ28iLCIkbGliX3ZlcnNpb24iOiIxLjI4LjEiLCIkb3MiOiJNYWMgT1MgWCIsIiRvc192ZXJzaW9uIjoiMjcuMCJ9fSx7InV1aWQiOiJlOTRjZmIzZC1iZjk3LTRjZTktYTZlYS04Mjc5YTJjZTA0NTMiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQzOjE3LjkwODU1MloiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudF8zIiwicHJvcGVydGllcyI6eyIkZ2VvaXBfZGlzYWJsZSI6dHJ1ZSwiJGdvX3ZlcnNpb24iOiJnbzEuMjcuMSIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWIiOiJwb3N0aG9nLWdvIiwiJGxpYl92ZXJzaW9uIjoiMS4yOC4xIiwiJG9zIjoiTWFjIE9TIFgiLCIkb3NfdmVyc2lvbiI6IjI3LjAifX0seyJ1dWlkIjoiMjg5NDBiZGUtNTRkNy00NmRiLWE4NTEtOTdlODk4NDdlM2E3IiwidGltZXN0YW1wIjoiMjAyNi0xMC0wMVQxODo0MzoxNy45MDk3NTRaIiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJldmVudCI6InRlc3RfZXZlbnRfNCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "d3b1d7ea-cab0-444e-ad76-5900483a72fd",
+              "timestamp": "2026-10-01T18:43:17.904237Z",
+              "distinct_id": "test_user",
+              "event": "test_event_0",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            },
+            {
+              "uuid": "39954d0f-f825-4bd3-b926-2d286ab70bda",
+              "timestamp": "2026-10-01T18:43:17.905679Z",
+              "distinct_id": "test_user",
+              "event": "test_event_1",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            },
+            {
+              "uuid": "265347bb-20bd-4027-8ae6-575c0018fa45",
+              "timestamp": "2026-10-01T18:43:17.907198Z",
+              "distinct_id": "test_user",
+              "event": "test_event_2",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            },
+            {
+              "uuid": "e94cfb3d-bf97-4ce9-a6ea-8279a2ce0453",
+              "timestamp": "2026-10-01T18:43:17.908552Z",
+              "distinct_id": "test_user",
+              "event": "test_event_3",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            },
+            {
+              "uuid": "28940bde-54d7-46db-a851-97e89847e3a7",
+              "timestamp": "2026-10-01T18:43:17.909754Z",
+              "distinct_id": "test_user",
+              "event": "test_event_4",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/batch_format.uses_proper_batch_structure": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should send events in proper batch format with api_key and batch array",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_batch_format",
+          "params": {
+            "has_api_key_field": true,
+            "has_batch_array": true
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880197894,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiJjZjBkZjAxNi1jYTg1LTRkMzAtOTRmYy05MzE1YTBlZmVmZjYiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQzOjE3Ljg5MTUwM1oiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "cf0df016-ca85-4d30-94fc-9315a0efeff6",
+              "timestamp": "2026-10-01T18:43:17.891503Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/compression.sends_gzip_when_enabled": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should send gzip-compressed data when compression is enabled",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "enable_compression": true
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_request_has_header",
+          "params": {
+            "header": "Content-Encoding",
+            "expected": "gzip"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880197753,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {
+            "compression": "gzip"
+          },
+          "headers": {
+            "content-encoding": "gzip",
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "H4sIAAAAAAAA/0yPzWrrMBCFXyUcspSMx4n/9A6Xu2gXpaUYyZ44Q5NISHKghLx7SUJLlufwfTOcC2yQ4Yu/YRD245A55XtUcDaPe5iPC5ZFJhg0O2p7Rxvd9Jb01nVb3dtdr5uealdPo+Wdg0KWI6dsjwEGVVk1mkpd0it1Zrsx1BZtTXXXv0NhkpTlNObhfv7+ekkcocBnPuXf7hEUQvSBYxZOMBesZ/YShkmSdQeGyXFhhfXshzPHJP4Eg9lTUbUFQWEtaUgczxz/0IO422qf8t7PevY36iDuyaei6h62TzD4Z8fV/5fV26N44qq2KHG9fl5/BgC7TeyBTwEAAA==",
+          "mock_parsed_events": [
+            {
+              "uuid": "6f179b13-69a1-4b84-9af9-6915b5dcaefb",
+              "timestamp": "2026-10-01T18:43:17.751589Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.different_events_have_different_uuids": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Different events should have different UUIDs",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event",
+            "properties": {
+              "key": "value"
+            }
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event",
+            "properties": {
+              "key": "value"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_different_uuids"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880197743,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiIyNWMwM2VhYi1mMjUyLTRjOTQtYWUxNC0wOTk2ZGIyN2M1NTEiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQzOjE3Ljc0MjI4MVoiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIiwia2V5IjoidmFsdWUifX1dfQ==",
+          "mock_parsed_events": [
+            {
+              "uuid": "25c03eab-f252-4c94-ae14-0996db27c551",
+              "timestamp": "2026-10-01T18:43:17.742281Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0",
+                "key": "value"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880197745,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiIxMGM0NzgyNS01YWQ2LTQzYWUtYjZmNC1iNGJiOWVlYjFkMDciLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQzOjE3Ljc0NDgzN1oiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIiwia2V5IjoidmFsdWUifX1dfQ==",
+          "mock_parsed_events": [
+            {
+              "uuid": "10c47825-5ad6-43ae-b6f4-b4bb9eeb1d07",
+              "timestamp": "2026-10-01T18:43:17.744837Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0",
+                "key": "value"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.generates_unique_uuids": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Each event should have a unique UUID",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture_multiple",
+          "params": {
+            "count": 5,
+            "params": {
+              "distinct_id": "test_user",
+              "event": "test_event_{index}"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_all_uuids_unique"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880177298,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiIzNjZmZGFhMi04OTg2LTRjOTMtYTlhYi05ZWVjNDk1ZGZhNzUiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQyOjU3LjI5NTgzMVoiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudF8wIiwicHJvcGVydGllcyI6eyIkZ2VvaXBfZGlzYWJsZSI6dHJ1ZSwiJGdvX3ZlcnNpb24iOiJnbzEuMjcuMSIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWIiOiJwb3N0aG9nLWdvIiwiJGxpYl92ZXJzaW9uIjoiMS4yOC4xIiwiJG9zIjoiTWFjIE9TIFgiLCIkb3NfdmVyc2lvbiI6IjI3LjAifX1dfQ==",
+          "mock_parsed_events": [
+            {
+              "uuid": "366fdaa2-8986-4c93-a9ab-9eec495dfa75",
+              "timestamp": "2026-10-01T18:42:57.295831Z",
+              "distinct_id": "test_user",
+              "event": "test_event_0",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880177301,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiIxOTE3NDdmYS02N2VmLTQxNDItODk2OS1lN2VhMWIzZjQ1MTEiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQyOjU3LjI5OTk3M1oiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudF8xIiwicHJvcGVydGllcyI6eyIkZ2VvaXBfZGlzYWJsZSI6dHJ1ZSwiJGdvX3ZlcnNpb24iOiJnbzEuMjcuMSIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWIiOiJwb3N0aG9nLWdvIiwiJGxpYl92ZXJzaW9uIjoiMS4yOC4xIiwiJG9zIjoiTWFjIE9TIFgiLCIkb3NfdmVyc2lvbiI6IjI3LjAifX1dfQ==",
+          "mock_parsed_events": [
+            {
+              "uuid": "191747fa-67ef-4142-8969-e7ea1b3f4511",
+              "timestamp": "2026-10-01T18:42:57.299973Z",
+              "distinct_id": "test_user",
+              "event": "test_event_1",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880177304,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiI4MGRmYzBlOS01YzBiLTRmNGUtOGRkNC1iZjA1NjA3NDhhMmIiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQyOjU3LjMwMjU4N1oiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudF8yIiwicHJvcGVydGllcyI6eyIkZ2VvaXBfZGlzYWJsZSI6dHJ1ZSwiJGdvX3ZlcnNpb24iOiJnbzEuMjcuMSIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWIiOiJwb3N0aG9nLWdvIiwiJGxpYl92ZXJzaW9uIjoiMS4yOC4xIiwiJG9zIjoiTWFjIE9TIFgiLCIkb3NfdmVyc2lvbiI6IjI3LjAifX1dfQ==",
+          "mock_parsed_events": [
+            {
+              "uuid": "80dfc0e9-5c0b-4f4e-8dd4-bf0560748a2b",
+              "timestamp": "2026-10-01T18:42:57.302587Z",
+              "distinct_id": "test_user",
+              "event": "test_event_2",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880177308,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiIxYmEyYTdjOS0zYzgwLTQ5ZjYtOGMwNS02YjI4NjJhNTYyZWMiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQyOjU3LjMwNjY2MVoiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudF8zIiwicHJvcGVydGllcyI6eyIkZ2VvaXBfZGlzYWJsZSI6dHJ1ZSwiJGdvX3ZlcnNpb24iOiJnbzEuMjcuMSIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWIiOiJwb3N0aG9nLWdvIiwiJGxpYl92ZXJzaW9uIjoiMS4yOC4xIiwiJG9zIjoiTWFjIE9TIFgiLCIkb3NfdmVyc2lvbiI6IjI3LjAifX1dfQ==",
+          "mock_parsed_events": [
+            {
+              "uuid": "1ba2a7c9-3c80-49f6-8c05-6b2862a562ec",
+              "timestamp": "2026-10-01T18:42:57.306661Z",
+              "distinct_id": "test_user",
+              "event": "test_event_3",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880177311,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiJiNDFiYzYzYi1kMGI5LTQ3NDEtYTBhMi04YzAzOTk2YjA1NWUiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQyOjU3LjMwOTc3OVoiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudF80IiwicHJvcGVydGllcyI6eyIkZ2VvaXBfZGlzYWJsZSI6dHJ1ZSwiJGdvX3ZlcnNpb24iOiJnbzEuMjcuMSIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWIiOiJwb3N0aG9nLWdvIiwiJGxpYl92ZXJzaW9uIjoiMS4yOC4xIiwiJG9zIjoiTWFjIE9TIFgiLCIkb3NfdmVyc2lvbiI6IjI3LjAifX1dfQ==",
+          "mock_parsed_events": [
+            {
+              "uuid": "b41bc63b-d0b9-4741-a0a2-8c03996b055e",
+              "timestamp": "2026-10-01T18:42:57.309779Z",
+              "distinct_id": "test_user",
+              "event": "test_event_4",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.no_duplicate_events_in_batch": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "A batch request should not contain duplicate events",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "flush_at": 10
+          }
+        },
+        {
+          "action": "capture_multiple",
+          "params": {
+            "count": 5,
+            "params": {
+              "distinct_id": "test_user",
+              "event": "test_event_{index}"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 1
+          }
+        },
+        {
+          "action": "assert_no_duplicate_events_in_batch"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880197724,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiI5MjhlYzZjOS0xYzQ2LTRiYTEtODY2NS0wOTY5N2FjNWFhNmYiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQzOjE3LjcwNjA3OVoiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudF8wIiwicHJvcGVydGllcyI6eyIkZ2VvaXBfZGlzYWJsZSI6dHJ1ZSwiJGdvX3ZlcnNpb24iOiJnbzEuMjcuMSIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWIiOiJwb3N0aG9nLWdvIiwiJGxpYl92ZXJzaW9uIjoiMS4yOC4xIiwiJG9zIjoiTWFjIE9TIFgiLCIkb3NfdmVyc2lvbiI6IjI3LjAifX0seyJ1dWlkIjoiNzNlMjMxZmQtOGQ3Yy00OWQ1LTlmNzQtODBlYzgyYWJhNWI5IiwidGltZXN0YW1wIjoiMjAyNi0xMC0wMVQxODo0MzoxNy43MDk4NTFaIiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJldmVudCI6InRlc3RfZXZlbnRfMSIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19LHsidXVpZCI6Ijg5NjU2ZTkwLTg3MjEtNDA4MS04ZWUxLThjNjk0ZDBmZDI5OCIsInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDM6MTcuNzEzNDE4WiIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwiZXZlbnQiOiJ0ZXN0X2V2ZW50XzIiLCJwcm9wZXJ0aWVzIjp7IiRnZW9pcF9kaXNhYmxlIjp0cnVlLCIkZ29fdmVyc2lvbiI6ImdvMS4yNy4xIiwiJGlzX3NlcnZlciI6dHJ1ZSwiJGxpYiI6InBvc3Rob2ctZ28iLCIkbGliX3ZlcnNpb24iOiIxLjI4LjEiLCIkb3MiOiJNYWMgT1MgWCIsIiRvc192ZXJzaW9uIjoiMjcuMCJ9fSx7InV1aWQiOiIyYzA1Y2ViMy1lNTYzLTQ4NTQtYmU0Ni01ZGFlNWQ0MWZjNmQiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQzOjE3LjcxNjk3MloiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudF8zIiwicHJvcGVydGllcyI6eyIkZ2VvaXBfZGlzYWJsZSI6dHJ1ZSwiJGdvX3ZlcnNpb24iOiJnbzEuMjcuMSIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWIiOiJwb3N0aG9nLWdvIiwiJGxpYl92ZXJzaW9uIjoiMS4yOC4xIiwiJG9zIjoiTWFjIE9TIFgiLCIkb3NfdmVyc2lvbiI6IjI3LjAifX0seyJ1dWlkIjoiYWU1OTAxZWMtYmQ3MS00NjI4LTk5MDUtY2M1NmI1YjA0NDc4IiwidGltZXN0YW1wIjoiMjAyNi0xMC0wMVQxODo0MzoxNy43MTk5MjhaIiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJldmVudCI6InRlc3RfZXZlbnRfNCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "928ec6c9-1c46-4ba1-8665-09697ac5aa6f",
+              "timestamp": "2026-10-01T18:43:17.706079Z",
+              "distinct_id": "test_user",
+              "event": "test_event_0",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            },
+            {
+              "uuid": "73e231fd-8d7c-49d5-9f74-80ec82aba5b9",
+              "timestamp": "2026-10-01T18:43:17.709851Z",
+              "distinct_id": "test_user",
+              "event": "test_event_1",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            },
+            {
+              "uuid": "89656e90-8721-4081-8ee1-8c694d0fd298",
+              "timestamp": "2026-10-01T18:43:17.713418Z",
+              "distinct_id": "test_user",
+              "event": "test_event_2",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            },
+            {
+              "uuid": "2c05ceb3-e563-4854-be46-5dae5d41fc6d",
+              "timestamp": "2026-10-01T18:43:17.716972Z",
+              "distinct_id": "test_user",
+              "event": "test_event_3",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            },
+            {
+              "uuid": "ae5901ec-bd71-4628-9905-cc56b5b04478",
+              "timestamp": "2026-10-01T18:43:17.719928Z",
+              "distinct_id": "test_user",
+              "event": "test_event_4",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.preserves_uuid_and_timestamp_on_batch_retry": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "All events in a batch should keep their original UUIDs and timestamps across retries",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init",
+          "params": {
+            "flush_at": 10
+          }
+        },
+        {
+          "action": "capture_multiple",
+          "params": {
+            "count": 3,
+            "params": {
+              "distinct_id": "test_user",
+              "event": "test_event_{index}"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_uuid_preserved_on_retry"
+        },
+        {
+          "action": "assert_timestamp_preserved_on_retry"
+        },
+        {
+          "action": "assert_no_duplicate_events_in_batch"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880192586,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiI0ODU0MzFmNS0wYjhhLTRkZTgtOTE2OS0yZTk0M2Y2NWE1YTMiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQzOjEyLjU2NTU4MVoiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudF8wIiwicHJvcGVydGllcyI6eyIkZ2VvaXBfZGlzYWJsZSI6dHJ1ZSwiJGdvX3ZlcnNpb24iOiJnbzEuMjcuMSIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWIiOiJwb3N0aG9nLWdvIiwiJGxpYl92ZXJzaW9uIjoiMS4yOC4xIiwiJG9zIjoiTWFjIE9TIFgiLCIkb3NfdmVyc2lvbiI6IjI3LjAifX0seyJ1dWlkIjoiYzQxY2IwODktYjNlYS00OTU4LWFhN2QtZTdiYTU3MTdlMjYyIiwidGltZXN0YW1wIjoiMjAyNi0xMC0wMVQxODo0MzoxMi41Njc0MjZaIiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJldmVudCI6InRlc3RfZXZlbnRfMSIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19LHsidXVpZCI6IjA2ZGJjYjMxLWI2OTQtNDQyYy05MmY3LWY4ZWRkN2M1NzUwOCIsInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDM6MTIuNTY5MTE5WiIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwiZXZlbnQiOiJ0ZXN0X2V2ZW50XzIiLCJwcm9wZXJ0aWVzIjp7IiRnZW9pcF9kaXNhYmxlIjp0cnVlLCIkZ29fdmVyc2lvbiI6ImdvMS4yNy4xIiwiJGlzX3NlcnZlciI6dHJ1ZSwiJGxpYiI6InBvc3Rob2ctZ28iLCIkbGliX3ZlcnNpb24iOiIxLjI4LjEiLCIkb3MiOiJNYWMgT1MgWCIsIiRvc192ZXJzaW9uIjoiMjcuMCJ9fV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "485431f5-0b8a-4de8-9169-2e943f65a5a3",
+              "timestamp": "2026-10-01T18:43:12.565581Z",
+              "distinct_id": "test_user",
+              "event": "test_event_0",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            },
+            {
+              "uuid": "c41cb089-b3ea-4958-aa7d-e7ba5717e262",
+              "timestamp": "2026-10-01T18:43:12.567426Z",
+              "distinct_id": "test_user",
+              "event": "test_event_1",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            },
+            {
+              "uuid": "06dbcb31-b694-442c-92f7-f8edd7c57508",
+              "timestamp": "2026-10-01T18:43:12.569119Z",
+              "distinct_id": "test_user",
+              "event": "test_event_2",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880192692,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiI0ODU0MzFmNS0wYjhhLTRkZTgtOTE2OS0yZTk0M2Y2NWE1YTMiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQzOjEyLjU2NTU4MVoiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudF8wIiwicHJvcGVydGllcyI6eyIkZ2VvaXBfZGlzYWJsZSI6dHJ1ZSwiJGdvX3ZlcnNpb24iOiJnbzEuMjcuMSIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWIiOiJwb3N0aG9nLWdvIiwiJGxpYl92ZXJzaW9uIjoiMS4yOC4xIiwiJG9zIjoiTWFjIE9TIFgiLCIkb3NfdmVyc2lvbiI6IjI3LjAifX0seyJ1dWlkIjoiYzQxY2IwODktYjNlYS00OTU4LWFhN2QtZTdiYTU3MTdlMjYyIiwidGltZXN0YW1wIjoiMjAyNi0xMC0wMVQxODo0MzoxMi41Njc0MjZaIiwiZGlzdGluY3RfaWQiOiJ0ZXN0X3VzZXIiLCJldmVudCI6InRlc3RfZXZlbnRfMSIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19LHsidXVpZCI6IjA2ZGJjYjMxLWI2OTQtNDQyYy05MmY3LWY4ZWRkN2M1NzUwOCIsInRpbWVzdGFtcCI6IjIwMjYtMTAtMDFUMTg6NDM6MTIuNTY5MTE5WiIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwiZXZlbnQiOiJ0ZXN0X2V2ZW50XzIiLCJwcm9wZXJ0aWVzIjp7IiRnZW9pcF9kaXNhYmxlIjp0cnVlLCIkZ29fdmVyc2lvbiI6ImdvMS4yNy4xIiwiJGlzX3NlcnZlciI6dHJ1ZSwiJGxpYiI6InBvc3Rob2ctZ28iLCIkbGliX3ZlcnNpb24iOiIxLjI4LjEiLCIkb3MiOiJNYWMgT1MgWCIsIiRvc192ZXJzaW9uIjoiMjcuMCJ9fV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "485431f5-0b8a-4de8-9169-2e943f65a5a3",
+              "timestamp": "2026-10-01T18:43:12.565581Z",
+              "distinct_id": "test_user",
+              "event": "test_event_0",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            },
+            {
+              "uuid": "c41cb089-b3ea-4958-aa7d-e7ba5717e262",
+              "timestamp": "2026-10-01T18:43:12.567426Z",
+              "distinct_id": "test_user",
+              "event": "test_event_1",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            },
+            {
+              "uuid": "06dbcb31-b694-442c-92f7-f8edd7c57508",
+              "timestamp": "2026-10-01T18:43:12.569119Z",
+              "distinct_id": "test_user",
+              "event": "test_event_2",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.preserves_uuid_and_timestamp_on_retry": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Both UUID and timestamp should remain identical across retry attempts",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 10000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 3
+          }
+        },
+        {
+          "action": "assert_uuid_preserved_on_retry"
+        },
+        {
+          "action": "assert_timestamp_preserved_on_retry"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880182431,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiJlYTUzMmU1My02N2VjLTRmY2UtODc5MC05YjUwYzYyNTI4OGYiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQzOjAyLjQyOTg2WiIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwiZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkZ2VvaXBfZGlzYWJsZSI6dHJ1ZSwiJGdvX3ZlcnNpb24iOiJnbzEuMjcuMSIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWIiOiJwb3N0aG9nLWdvIiwiJGxpYl92ZXJzaW9uIjoiMS4yOC4xIiwiJG9zIjoiTWFjIE9TIFgiLCIkb3NfdmVyc2lvbiI6IjI3LjAifX1dfQ==",
+          "mock_parsed_events": [
+            {
+              "uuid": "ea532e53-67ec-4fce-8790-9b50c625288f",
+              "timestamp": "2026-10-01T18:43:02.42986Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880182535,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiJlYTUzMmU1My02N2VjLTRmY2UtODc5MC05YjUwYzYyNTI4OGYiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQzOjAyLjQyOTg2WiIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwiZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkZ2VvaXBfZGlzYWJsZSI6dHJ1ZSwiJGdvX3ZlcnNpb24iOiJnbzEuMjcuMSIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWIiOiJwb3N0aG9nLWdvIiwiJGxpYl92ZXJzaW9uIjoiMS4yOC4xIiwiJG9zIjoiTWFjIE9TIFgiLCIkb3NfdmVyc2lvbiI6IjI3LjAifX1dfQ==",
+          "mock_parsed_events": [
+            {
+              "uuid": "ea532e53-67ec-4fce-8790-9b50c625288f",
+              "timestamp": "2026-10-01T18:43:02.42986Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880182741,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiJlYTUzMmU1My02N2VjLTRmY2UtODc5MC05YjUwYzYyNTI4OGYiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQzOjAyLjQyOTg2WiIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwiZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkZ2VvaXBfZGlzYWJsZSI6dHJ1ZSwiJGdvX3ZlcnNpb24iOiJnbzEuMjcuMSIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWIiOiJwb3N0aG9nLWdvIiwiJGxpYl92ZXJzaW9uIjoiMS4yOC4xIiwiJG9zIjoiTWFjIE9TIFgiLCIkb3NfdmVyc2lvbiI6IjI3LjAifX1dfQ==",
+          "mock_parsed_events": [
+            {
+              "uuid": "ea532e53-67ec-4fce-8790-9b50c625288f",
+              "timestamp": "2026-10-01T18:43:02.42986Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/deduplication.preserves_uuid_on_retry": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "UUIDs should be preserved when retrying",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_uuid_preserved_on_retry"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880177318,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiI3YzQzMjFhYi00ZWY1LTRiZjItOWNkMS04MzBjZTdmODEzNGMiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQyOjU3LjMxNzM0MVoiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "7c4321ab-4ef5-4bf2-9cd1-830ce7f8134c",
+              "timestamp": "2026-10-01T18:42:57.317341Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880177421,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiI3YzQzMjFhYi00ZWY1LTRiZjItOWNkMS04MzBjZTdmODEzNGMiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQyOjU3LjMxNzM0MVoiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "7c4321ab-4ef5-4bf2-9cd1-830ce7f8134c",
+              "timestamp": "2026-10-01T18:42:57.317341Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/error_handling.does_not_retry_on_403": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should not retry on 403 Forbidden",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 403,
+                "body": "{\"error\": \"Forbidden\"}"
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 2000
+          }
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880197940,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiJhMTJhNWExNS02OGExLTQzMWMtYjdmNC0xODY1OWEyZWVjY2QiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQzOjE3LjkzOTQ2WiIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwiZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkZ2VvaXBfZGlzYWJsZSI6dHJ1ZSwiJGdvX3ZlcnNpb24iOiJnbzEuMjcuMSIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWIiOiJwb3N0aG9nLWdvIiwiJGxpYl92ZXJzaW9uIjoiMS4yOC4xIiwiJG9zIjoiTWFjIE9TIFgiLCIkb3NfdmVyc2lvbiI6IjI3LjAifX1dfQ==",
+          "mock_parsed_events": [
+            {
+              "uuid": "a12a5a15-68a1-431c-b7f4-18659a2eeccd",
+              "timestamp": "2026-10-01T18:43:17.93946Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 403,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Forbidden\"}"
+        }
+      ]
+    },
+    "capture/error_handling.does_not_retry_on_413": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should not retry on 413 Payload Too Large",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 413,
+                "body": "{\"error\": \"Payload too large\"}"
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 2000
+          }
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880200077,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiJmYmMwMjAyNi1jZGJjLTQxYzctODMxNC01ZjI4ODRmNzg2YmEiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQzOjIwLjA3NTk2NVoiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "fbc02026-cdbc-41c7-8314-5f2884f786ba",
+              "timestamp": "2026-10-01T18:43:20.075965Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 413,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Payload too large\"}"
+        }
+      ]
+    },
+    "capture/error_handling.retries_on_408": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should retry on 408 Request Timeout",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 408,
+                "body": "{\"error\": \"Request timeout\"}"
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_final_success"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880202223,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiIxNThmZmViNi0wZGE1LTRkN2UtYmFlMC0wNjlkZmYyMDI0YWEiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQzOjIyLjIyMDQxM1oiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "158ffeb6-0da5-4d7e-bae0-069dff2024aa",
+              "timestamp": "2026-10-01T18:43:22.220413Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 408,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Request timeout\"}"
+        },
+        {
+          "received_at_ms": 1790880202329,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiIxNThmZmViNi0wZGE1LTRkN2UtYmFlMC0wNjlkZmYyMDI0YWEiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQzOjIyLjIyMDQxM1oiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "158ffeb6-0da5-4d7e-bae0-069dff2024aa",
+              "timestamp": "2026-10-01T18:43:22.220413Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.custom_properties_preserved": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Custom properties should be sent to server unchanged",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event",
+            "properties": {
+              "custom_string": "hello",
+              "custom_number": 42,
+              "custom_bool": true
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_property",
+          "params": {
+            "property": "custom_string",
+            "expected": "hello"
+          }
+        },
+        {
+          "action": "assert_event_property",
+          "params": {
+            "property": "custom_number",
+            "expected": 42
+          }
+        },
+        {
+          "action": "assert_event_property",
+          "params": {
+            "property": "custom_bool",
+            "expected": true
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880117078,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiJiNmI4MjZiMy04MTRhLTQ0Y2ItOTljYS01ZjFmNjAxM2QxMmMiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQxOjU3LjA3ODEzNFoiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIiwiY3VzdG9tX2Jvb2wiOnRydWUsImN1c3RvbV9udW1iZXIiOjQyLCJjdXN0b21fc3RyaW5nIjoiaGVsbG8ifX1dfQ==",
+          "mock_parsed_events": [
+            {
+              "uuid": "b6b826b3-814a-44cb-99ca-5f1f6013d12c",
+              "timestamp": "2026-10-01T18:41:57.078134Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0",
+                "custom_bool": true,
+                "custom_number": 42,
+                "custom_string": "hello"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.distinct_id_is_string": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "distinct_id should be a string or stringifiable (server SDKs)",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user_123",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_field",
+          "params": {
+            "field": "distinct_id",
+            "expected": "test_user_123"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880117072,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiI1Y2ZhNTg1Zi0wYWU4LTRlMGUtYmM1NC1jNTNkMGVmMTgwY2EiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQxOjU3LjA3MTMzMloiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlcl8xMjMiLCJldmVudCI6InRlc3RfZXZlbnQiLCJwcm9wZXJ0aWVzIjp7IiRnZW9pcF9kaXNhYmxlIjp0cnVlLCIkZ29fdmVyc2lvbiI6ImdvMS4yNy4xIiwiJGlzX3NlcnZlciI6dHJ1ZSwiJGxpYiI6InBvc3Rob2ctZ28iLCIkbGliX3ZlcnNpb24iOiIxLjI4LjEiLCIkb3MiOiJNYWMgT1MgWCIsIiRvc192ZXJzaW9uIjoiMjcuMCJ9fV19",
+          "mock_parsed_events": [
+            {
+              "uuid": "5cfa585f-0ae8-4e0e-bc54-c53d0ef180ca",
+              "timestamp": "2026-10-01T18:41:57.071332Z",
+              "distinct_id": "test_user_123",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.event_has_lib_properties": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Events must have $lib and $lib_version properties",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_property",
+          "params": {
+            "property": "$lib",
+            "exists": true
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880117068,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiI3MGI2OGQ4Ni1iMDQ0LTRlZjUtYTAyYi1iN2MxNTZjMmYyZjEiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQxOjU3LjA2NzY2NFoiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "70b68d86-b044-4ef5-a02b-b7c156c2f2f1",
+              "timestamp": "2026-10-01T18:41:57.067664Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.event_has_required_fields": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Events must have 'event' and 'distinct_id' fields (server SDKs)",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "flush_at": 1
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        },
+        {
+          "action": "assert_event_field",
+          "params": {
+            "field": "event",
+            "expected": "test_event"
+          }
+        },
+        {
+          "action": "assert_event_field",
+          "params": {
+            "field": "distinct_id",
+            "expected": "test_user"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880117050,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiIyNTk1MDA4Yi1hMjg0LTRlZTMtOWUwZi1hMjJlMzM1OTk2NGYiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQxOjU3LjAzNjk2M1oiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "2595008b-a284-4ee3-9e0f-a22e3359964f",
+              "timestamp": "2026-10-01T18:41:57.036963Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.event_has_timestamp": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Events should have a timestamp field",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_has_field",
+          "params": {
+            "field": "timestamp"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880117082,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiIyNTYzODJhNS1lMDAwLTQ5NGUtOGJmMC1mNjczMDUxMDFlMzMiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQxOjU3LjA4MTU4NloiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "256382a5-e000-494e-8bf0-f67305101e33",
+              "timestamp": "2026-10-01T18:41:57.081586Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.event_has_uuid": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "Events must have a valid UUID",
+      "steps": [
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_has_field",
+          "params": {
+            "field": "uuid"
+          }
+        },
+        {
+          "action": "assert_uuid_format",
+          "params": {
+            "field": "uuid"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880117064,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiJhNDdhZjkxMy1lZTMyLTQxMDAtOWM3Yy04ZjAyOWQ3ZGY2MjgiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQxOjU3LjA2MzQyNVoiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "a47af913-ee32-4100-9c7c-8f029d7df628",
+              "timestamp": "2026-10-01T18:41:57.063425Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.non_utc_event_timestamp_is_converted_to_utc": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "A timestamp override with a non-UTC offset preserves its instant and is sent in UTC",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "flush_at": 1
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event",
+            "timestamp": "2025-01-02T08:34:05+05:30",
+            "properties": {
+              "timestamp_like": "2025-01-02T08:34:05+05:30"
+            }
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_event_field_is_rfc3339",
+          "params": {
+            "field": "timestamp",
+            "expected": "2025-01-02T03:04:05Z"
+          }
+        },
+        {
+          "action": "assert_event_property",
+          "params": {
+            "property": "timestamp_like",
+            "expected": "2025-01-02T08:34:05+05:30"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880117085,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiI0NzQ2ZjU0Mi1jMGE4LTRjZDMtOTU1Zi1mYjVlNGRlMDIxZmUiLCJ0aW1lc3RhbXAiOiIyMDI1LTAxLTAyVDAzOjA0OjA1WiIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwiZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkZ2VvaXBfZGlzYWJsZSI6dHJ1ZSwiJGdvX3ZlcnNpb24iOiJnbzEuMjcuMSIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWIiOiJwb3N0aG9nLWdvIiwiJGxpYl92ZXJzaW9uIjoiMS4yOC4xIiwiJG9zIjoiTWFjIE9TIFgiLCIkb3NfdmVyc2lvbiI6IjI3LjAiLCJ0aW1lc3RhbXBfbGlrZSI6IjIwMjUtMDEtMDJUMDg6MzQ6MDUrMDU6MzAifX1dfQ==",
+          "mock_parsed_events": [
+            {
+              "uuid": "4746f542-c0a8-4cd3-955f-fb5e4de021fe",
+              "timestamp": "2025-01-02T03:04:05Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0",
+                "timestamp_like": "2025-01-02T08:34:05+05:30"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/format_validation.token_is_present": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "API token/key must be present in request (server SDKs)",
+      "steps": [
+        {
+          "action": "init",
+          "params": {
+            "api_key": "phc_test_key"
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "assert_token_present",
+          "params": {
+            "expected": "phc_test_key"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880117075,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiIyNjgyMDkwOC0yMzlkLTQ2NDMtOTFkNy0yY2NiODlkMDY2NWUiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQxOjU3LjA3NDc3NFoiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "26820908-239d-4643-91d7-2ccb89d0665e",
+              "timestamp": "2026-10-01T18:41:57.074774Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.does_not_retry_on_400": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should not retry on 400 Bad Request",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 400,
+                "body": "{\"error\": \"Bad request\"}"
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 2000
+          }
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880122235,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiI4MzFlOTQ2Mi00MDc4LTQzMTYtYjRkMS05Yjg4MGIxMTk2NzkiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQyOjAyLjIzMzYzOFoiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "831e9462-4078-4316-b4d1-9b880b119679",
+              "timestamp": "2026-10-01T18:42:02.233638Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 400,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Bad request\"}"
+        }
+      ]
+    },
+    "capture/retry_behavior.does_not_retry_on_401": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should not retry on 401 Unauthorized",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 401,
+                "body": "{\"error\": \"Unauthorized\"}"
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 2000
+          }
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 1
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880124375,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiIxYzkxNmZiNS0zZjRjLTQyNDUtYjkzYi0zMDg2MTQ3NDRiMDQiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQyOjA0LjM3MjE4OFoiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "1c916fb5-3f4c-4245-b93b-308614744b04",
+              "timestamp": "2026-10-01T18:42:04.372188Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 401,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Unauthorized\"}"
+        }
+      ]
+    },
+    "capture/retry_behavior.implements_backoff": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should implement exponential backoff",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 15000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 3
+          }
+        },
+        {
+          "action": "assert_backoff_implemented",
+          "params": {
+            "min_first_delay_ms": 100
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880131661,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiI4Y2JjYzYwNi1jYzE5LTRmYjMtYWQ1NC0xNTgyODJhNjcxNzIiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQyOjExLjY1Nzk4NVoiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "8cbcc606-cc19-4fb3-ad54-158282a67172",
+              "timestamp": "2026-10-01T18:42:11.657985Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880131766,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiI4Y2JjYzYwNi1jYzE5LTRmYjMtYWQ1NC0xNTgyODJhNjcxNzIiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQyOjExLjY1Nzk4NVoiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "8cbcc606-cc19-4fb3-ad54-158282a67172",
+              "timestamp": "2026-10-01T18:42:11.657985Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880131969,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiI4Y2JjYzYwNi1jYzE5LTRmYjMtYWQ1NC0xNTgyODJhNjcxNzIiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQyOjExLjY1Nzk4NVoiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "8cbcc606-cc19-4fb3-ad54-158282a67172",
+              "timestamp": "2026-10-01T18:42:11.657985Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880132374,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiI4Y2JjYzYwNi1jYzE5LTRmYjMtYWQ1NC0xNTgyODJhNjcxNzIiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQyOjExLjY1Nzk4NVoiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "8cbcc606-cc19-4fb3-ad54-158282a67172",
+              "timestamp": "2026-10-01T18:42:11.657985Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.max_retries_respected": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should stop retrying after max_retries attempts",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 503
+              }
+            ]
+          }
+        },
+        {
+          "action": "init",
+          "params": {
+            "max_retries": 3
+          }
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 15000
+          }
+        },
+        {
+          "action": "assert_request_count",
+          "params": {
+            "expected": 4
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880162161,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiJkMzgyMDJkZS1iMWM5LTQyMTQtYmFkNy05ZTZjZTBkYWJhYWIiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQyOjQyLjE2MDIyN1oiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "d38202de-b1c9-4214-bad7-9e6ce0dabaab",
+              "timestamp": "2026-10-01T18:42:42.160227Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880162263,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiJkMzgyMDJkZS1iMWM5LTQyMTQtYmFkNy05ZTZjZTBkYWJhYWIiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQyOjQyLjE2MDIyN1oiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "d38202de-b1c9-4214-bad7-9e6ce0dabaab",
+              "timestamp": "2026-10-01T18:42:42.160227Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880162466,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiJkMzgyMDJkZS1iMWM5LTQyMTQtYmFkNy05ZTZjZTBkYWJhYWIiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQyOjQyLjE2MDIyN1oiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "d38202de-b1c9-4214-bad7-9e6ce0dabaab",
+              "timestamp": "2026-10-01T18:42:42.160227Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880162871,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiJkMzgyMDJkZS1iMWM5LTQyMTQtYmFkNy05ZTZjZTBkYWJhYWIiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQyOjQyLjE2MDIyN1oiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "d38202de-b1c9-4214-bad7-9e6ce0dabaab",
+              "timestamp": "2026-10-01T18:42:42.160227Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.respects_retry_after_header": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should respect Retry-After header",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 429,
+                "headers": {
+                  "Retry-After": "3"
+                },
+                "body": "{\"error\": \"Rate limited\"}"
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_retry_delay",
+          "params": {
+            "min_delay_ms": 2500
+          }
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880126511,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiJiZTE1MTJjZC00ZjczLTRmOWQtODZiMC02ZDJmYmM5YzdkNmQiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQyOjA2LjUxMDEzNVoiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "be1512cd-4f73-4f9d-86b0-6d2fbc9c7d6d",
+              "timestamp": "2026-10-01T18:42:06.510135Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 429,
+          "mock_response_headers": {
+            "Retry-After": "3"
+          },
+          "mock_response_body": "{\"error\": \"Rate limited\"}"
+        },
+        {
+          "received_at_ms": 1790880129514,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiJiZTE1MTJjZC00ZjczLTRmOWQtODZiMC02ZDJmYmM5YzdkNmQiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQyOjA2LjUxMDEzNVoiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "be1512cd-4f73-4f9d-86b0-6d2fbc9c7d6d",
+              "timestamp": "2026-10-01T18:42:06.510135Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.retries_on_500": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should retry on 500 Internal Server Error",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 500,
+                "body": "{\"error\": \"Internal server error\"}"
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_final_success"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880146801,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiJlYzk1ZDA0YS1lMjEwLTQwMmItYmUyNC01NDFiNTRiNzdlOWMiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQyOjI2Ljc5ODgyM1oiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "ec95d04a-e210-402b-be24-541b54b77e9c",
+              "timestamp": "2026-10-01T18:42:26.798823Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 500,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Internal server error\"}"
+        },
+        {
+          "received_at_ms": 1790880146905,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiJlYzk1ZDA0YS1lMjEwLTQwMmItYmUyNC01NDFiNTRiNzdlOWMiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQyOjI2Ljc5ODgyM1oiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "ec95d04a-e210-402b-be24-541b54b77e9c",
+              "timestamp": "2026-10-01T18:42:26.798823Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.retries_on_502": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should retry on 502 Bad Gateway",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 502,
+                "body": "{\"error\": \"Bad gateway\"}"
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_final_success"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880151923,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiIyMWU4ZmQ0ZS03ZTZiLTRiOGUtOTg0MS1kNWZiMTM1OTQ4OTkiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQyOjMxLjkyMjE3WiIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwiZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkZ2VvaXBfZGlzYWJsZSI6dHJ1ZSwiJGdvX3ZlcnNpb24iOiJnbzEuMjcuMSIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWIiOiJwb3N0aG9nLWdvIiwiJGxpYl92ZXJzaW9uIjoiMS4yOC4xIiwiJG9zIjoiTWFjIE9TIFgiLCIkb3NfdmVyc2lvbiI6IjI3LjAifX1dfQ==",
+          "mock_parsed_events": [
+            {
+              "uuid": "21e8fd4e-7e6b-4b8e-9841-d5fb13594899",
+              "timestamp": "2026-10-01T18:42:31.92217Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 502,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Bad gateway\"}"
+        },
+        {
+          "received_at_ms": 1790880152026,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiIyMWU4ZmQ0ZS03ZTZiLTRiOGUtOTg0MS1kNWZiMTM1OTQ4OTkiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQyOjMxLjkyMjE3WiIsImRpc3RpbmN0X2lkIjoidGVzdF91c2VyIiwiZXZlbnQiOiJ0ZXN0X2V2ZW50IiwicHJvcGVydGllcyI6eyIkZ2VvaXBfZGlzYWJsZSI6dHJ1ZSwiJGdvX3ZlcnNpb24iOiJnbzEuMjcuMSIsIiRpc19zZXJ2ZXIiOnRydWUsIiRsaWIiOiJwb3N0aG9nLWdvIiwiJGxpYl92ZXJzaW9uIjoiMS4yOC4xIiwiJG9zIjoiTWFjIE9TIFgiLCIkb3NfdmVyc2lvbiI6IjI3LjAifX1dfQ==",
+          "mock_parsed_events": [
+            {
+              "uuid": "21e8fd4e-7e6b-4b8e-9841-d5fb13594899",
+              "timestamp": "2026-10-01T18:42:31.92217Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.retries_on_503": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should retry on 503 Service Unavailable",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 503,
+                "body": "{\"error\": \"Service unavailable\"}"
+              },
+              {
+                "status_code": 503
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 3
+          }
+        },
+        {
+          "action": "assert_final_success"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880117089,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiIyMGIxZWE1NS0xMzY1LTQwZDUtOWU4My0zNzU4YThkZTBkYzYiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQxOjU3LjA4ODQ3N1oiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "20b1ea55-1365-40d5-9e83-3758a8de0dc6",
+              "timestamp": "2026-10-01T18:41:57.088477Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Service unavailable\"}"
+        },
+        {
+          "received_at_ms": 1790880117190,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiIyMGIxZWE1NS0xMzY1LTQwZDUtOWU4My0zNzU4YThkZTBkYzYiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQxOjU3LjA4ODQ3N1oiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "20b1ea55-1365-40d5-9e83-3758a8de0dc6",
+              "timestamp": "2026-10-01T18:41:57.088477Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 503,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        },
+        {
+          "received_at_ms": 1790880117394,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiIyMGIxZWE1NS0xMzY1LTQwZDUtOWU4My0zNzU4YThkZTBkYzYiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQxOjU3LjA4ODQ3N1oiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "20b1ea55-1365-40d5-9e83-3758a8de0dc6",
+              "timestamp": "2026-10-01T18:41:57.088477Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    },
+    "capture/retry_behavior.retries_on_504": {
+      "passed": true,
+      "skipped": false,
+      "message": null,
+      "description": "SDK should retry on 504 Gateway Timeout",
+      "steps": [
+        {
+          "action": "configure_mock_responses",
+          "params": {
+            "responses": [
+              {
+                "status_code": 504,
+                "body": "{\"error\": \"Gateway timeout\"}"
+              },
+              {
+                "status_code": 200
+              }
+            ]
+          }
+        },
+        {
+          "action": "init"
+        },
+        {
+          "action": "capture",
+          "params": {
+            "distinct_id": "test_user",
+            "event": "test_event"
+          }
+        },
+        {
+          "action": "flush"
+        },
+        {
+          "action": "wait",
+          "params": {
+            "duration_ms": 5000
+          }
+        },
+        {
+          "action": "assert_request_count_gte",
+          "params": {
+            "expected": 2
+          }
+        },
+        {
+          "action": "assert_final_success"
+        }
+      ],
+      "requests": [
+        {
+          "received_at_ms": 1790880157038,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiJlZDNlNWExOS1mOGJjLTQzNmMtYWRjZS04MzYzMDg1ZjEyYjciLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQyOjM3LjAzNzA5N1oiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "ed3e5a19-f8bc-436c-adce-8363085f12b7",
+              "timestamp": "2026-10-01T18:42:37.037097Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 504,
+          "mock_response_headers": {},
+          "mock_response_body": "{\"error\": \"Gateway timeout\"}"
+        },
+        {
+          "received_at_ms": 1790880157142,
+          "method": "POST",
+          "path": "/batch/",
+          "query": {},
+          "headers": {
+            "content-type": "application/json",
+            "user-agent": "posthog-go/1.28.1"
+          },
+          "body_base64": "eyJhcGlfa2V5IjoicGhjX3Rlc3Rfa2V5IiwiYmF0Y2giOlt7InV1aWQiOiJlZDNlNWExOS1mOGJjLTQzNmMtYWRjZS04MzYzMDg1ZjEyYjciLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTAxVDE4OjQyOjM3LjAzNzA5N1oiLCJkaXN0aW5jdF9pZCI6InRlc3RfdXNlciIsImV2ZW50IjoidGVzdF9ldmVudCIsInByb3BlcnRpZXMiOnsiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRnb192ZXJzaW9uIjoiZ28xLjI3LjEiLCIkaXNfc2VydmVyIjp0cnVlLCIkbGliIjoicG9zdGhvZy1nbyIsIiRsaWJfdmVyc2lvbiI6IjEuMjguMSIsIiRvcyI6Ik1hYyBPUyBYIiwiJG9zX3ZlcnNpb24iOiIyNy4wIn19XX0=",
+          "mock_parsed_events": [
+            {
+              "uuid": "ed3e5a19-f8bc-436c-adce-8363085f12b7",
+              "timestamp": "2026-10-01T18:42:37.037097Z",
+              "distinct_id": "test_user",
+              "event": "test_event",
+              "properties": {
+                "$geoip_disable": true,
+                "$go_version": "go1.27.1",
+                "$is_server": true,
+                "$lib": "posthog-go",
+                "$lib_version": "1.28.1",
+                "$os": "Mac OS X",
+                "$os_version": "27.0"
+              }
+            }
+          ],
+          "mock_response_status": 200,
+          "mock_response_headers": {},
+          "mock_response_body": null
+        }
+      ]
+    }
+  }
+}

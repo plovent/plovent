@@ -1,0 +1,773 @@
+/**
+ * Experiments (API.md §5.18): PostHog's `ExperimentQuery` and
+ * `ExperimentExposureQuery` (`products/experiments/backend/hogql_queries/` at
+ * `6e7cc9f`), as two questions: `experiment`, one metric's results; and
+ * `experiment_exposures`, who saw which variant, day by day, and whether the
+ * split looks right. `@plovent/query`'s `experiments.ts` builds their SQL,
+ * `experiment-stats.ts` runs their statistics.
+ *
+ * An experiment is its flag's: the variants and their split are its
+ * experiment rule's, unless the question names them, and a group flag's
+ * experiment exposes groups. Its start is the question's `window.from`; its
+ * end its `to`, or now. PostHog keeps the experiment as an object; here, as
+ * every question, it is asked whole.
+ */
+
+import type { Experiment as ExperimentRule, FlagDefinition, FlagValue } from "@plovent/flags";
+import {
+	baselineOf,
+	DEFAULT_CUPED_LOOKBACK_DAYS,
+	type DifferenceType,
+	DEFAULT_SEQUENTIAL_TUNING_PARAMETER,
+	type ExperimentArm,
+	type ExperimentMetric,
+	type ExperimentScope,
+	type ExperimentSource,
+	experimentExposuresQuery,
+	experimentAnswer,
+	experimentQuery,
+	type MetricKind,
+	MULTIPLE_VARIANT_KEY,
+	type Outliers,
+	type Property,
+	readExperimentRows,
+	sampleRatioMismatch,
+	SESSION_MATHS,
+	type StatsSettings,
+	type TimeWindow,
+	UNIT_SECONDS,
+} from "@plovent/query";
+import { namedOf, withAction } from "./actions.ts";
+import { invalid } from "./errors.ts";
+import { askable, expressionOf, readFilters } from "./filters.ts";
+import { groupTypeAt } from "./groups.ts";
+import { type Answering, answerAll, outcomeMeta, type Setting, settingOf } from "./question.ts";
+import type { ExperimentExposuresQuestion, ExperimentQuestion, TrendQuestion } from "./schema.ts";
+import { type Clock, instantOf } from "./time.ts";
+
+type Scoped = ExperimentQuestion | ExperimentExposuresQuestion;
+
+/** The variants asked, the split the flag gives them, and the flag's group type. */
+interface Arms {
+	arms: ExperimentArm[];
+	/** Each variant's share of the split, where the flag says; else an even split. */
+	weights: Record<string, number> | null;
+	group_index?: number;
+	/** The flag's experiment rule's id: exposures naming another experiment are not this one's. */
+	experiment_id?: number;
+}
+
+/** The flag's experiment rule: the one asked, or its only one. */
+function ruleOf(flag: FlagDefinition, experimentId: number | undefined): ExperimentRule | null {
+	const rules = flag.filters.rules.filter(
+		(rule): rule is ExperimentRule => rule.rule_type === "experiment",
+	);
+	if (experimentId !== undefined) {
+		const rule = rules.find((one) => one.experiment_id === experimentId);
+		if (!rule) {
+			throw invalid(
+				"invalid_value",
+				`the flag \`${flag.key}\` has no experiment rule with the id ${experimentId}`,
+				"experiment_id",
+			);
+		}
+		return rule;
+	}
+	if (rules.length > 1) {
+		throw invalid(
+			"missing_field",
+			`the flag \`${flag.key}\` has ${rules.length} experiment rules: \`experiment_id\` names one`,
+			"experiment_id",
+		);
+	}
+	return rules[0] ?? null;
+}
+
+/**
+ * What an SDK reports for a variant's value in `$feature_flag_response`, as
+ * text: a string as itself and a boolean as `true` or `false`. A number or
+ * an object PostHog's SDKs report as a payload, with `true`, and the Rules v2
+ * contract's first event release lets a response be only a boolean or a
+ * non-empty string: no report tells such a variant, null. Its variant key
+ * does, which a client speaking the contract sends as `$feature_flag_variant`.
+ */
+function reportedAs(value: FlagValue): string | null {
+	if (typeof value === "string") return value;
+	if (typeof value === "boolean") return String(value);
+	return null;
+}
+
+/**
+ * Each variant as an arm: its key, and what reports it, where a report tells
+ * it from the others. Equal-valued variants stay apart through their keys,
+ * as the Rules v2 contract has them ("Equal-valued arms remain separate
+ * analytical identities through their variant keys"): an exposure carrying
+ * only their shared value is none of theirs.
+ */
+function armsFromVariants(variants: readonly { key: string; value: FlagValue }[]): ExperimentArm[] {
+	const reported = variants.map((variant) => reportedAs(variant.value));
+	const counts = new Map<string, number>();
+	for (const value of reported) {
+		if (value !== null) counts.set(value, (counts.get(value) ?? 0) + 1);
+	}
+	return variants.map((variant, i) => {
+		const value = reported[i] ?? null;
+		return { key: variant.key, value: value !== null && counts.get(value) === 1 ? value : null };
+	});
+}
+
+/** The split asked: a share for each variant, in its order, adding up to 100. */
+function weightsOf(keys: readonly string[], shares: readonly number[]): Record<string, number> {
+	if (shares.length !== keys.length) {
+		throw invalid(
+			"invalid_value",
+			`\`weights\` gives ${shares.length} shares for ${keys.length} variants: one each`,
+			"weights",
+		);
+	}
+	const total = shares.reduce((sum, share) => sum + share, 0);
+	if (Math.abs(total - 100) > 0.01) {
+		throw invalid("invalid_value", `\`weights\` add up to ${total}, not 100`, "weights");
+	}
+	return Object.fromEntries(keys.map((key, i) => [key, shares[i] ?? 0]));
+}
+
+/**
+ * The variants asked, less those excluded, as PostHog's runner takes the
+ * flag's (`excluded_variants`): their split too.
+ */
+function armsOf(question: Scoped, flag: FlagDefinition | null | undefined): Arms {
+	const all = allArmsOf(question, flag);
+	const excluded = question.excluded_variants;
+	if (!excluded) return all;
+	for (const key of excluded) {
+		if (!all.arms.some((arm) => arm.key === key)) {
+			throw invalid("invalid_value", `\`${key}\` is none of the variants`, "excluded_variants");
+		}
+	}
+	const arms = all.arms.filter((arm) => !excluded.includes(arm.key));
+	if (arms.length === 0) {
+		throw invalid("invalid_value", "every variant is excluded", "excluded_variants");
+	}
+	const weights = all.weights
+		? Object.fromEntries(Object.entries(all.weights).filter(([key]) => !excluded.includes(key)))
+		: null;
+	return { ...all, arms, weights };
+}
+
+function allArmsOf(question: Scoped, stored: FlagDefinition | null | undefined): Arms {
+	if (question.external && !question.variants) {
+		throw invalid("missing_field", "`variants` names an external flag's variants", "variants");
+	}
+	// Another service's flag: this deployment's of the same key is not read.
+	const flag = question.external ? null : stored;
+	const rule = flag ? ruleOf(flag, question.experiment_id) : null;
+	const group_index =
+		question.aggregation_group_type_index ?? flag?.filters.aggregation_group_type_index;
+	const groups = group_index === undefined ? {} : { group_index };
+	if (question.variants) {
+		const keys = question.variants;
+		if (new Set(keys).size !== keys.length) {
+			throw invalid("invalid_value", "each variant is named once", "variants");
+		}
+		const own = rule?.variants;
+		const same = own && own.length === keys.length && own.every((v, i) => v.key === keys[i]);
+		return {
+			// The flag's own variants, by their keys: reported by their values, as the flag serves them.
+			arms: same ? armsFromVariants(own) : keys.map((key) => ({ key, value: key })),
+			weights: question.weights
+				? weightsOf(keys, question.weights)
+				: same
+					? Object.fromEntries(own.map((v) => [v.key, v.weight]))
+					: null,
+			...groups,
+			...(rule ? { experiment_id: rule.experiment_id } : {}),
+		};
+	}
+	if (question.weights) {
+		throw invalid(
+			"missing_field",
+			"`weights` are `variants`' shares: name the variants",
+			"variants",
+		);
+	}
+	if (!rule) {
+		throw invalid(
+			"missing_field",
+			flag
+				? `the flag \`${flag.key}\` has no experiment rule: \`variants\` names the variants`
+				: "`variants` names the variants, where this deployment keeps no such flag",
+			"variants",
+		);
+	}
+	return {
+		arms: armsFromVariants(rule.variants),
+		weights: Object.fromEntries(rule.variants.map((variant) => [variant.key, variant.weight])),
+		...groups,
+		experiment_id: rule.experiment_id,
+	};
+}
+
+/**
+ * Whether exposures are flag calls, which carry their variant's key where a
+ * client speaks the Rules v2 contract: `$feature_flag_called`, or PostHog's
+ * `$experiment_exposure`, named or by default. Any other event tells its
+ * variant only by `$feature/<flag>`, the flag's value.
+ */
+function exposedByFlagCalls(question: Scoped): boolean {
+	const event = question.exposure?.event;
+	return (
+		question.exposure === undefined ||
+		event === "$feature_flag_called" ||
+		event === "$experiment_exposure"
+	);
+}
+
+/**
+ * The experiment's start and end, both included, as PostHog compares them:
+ * an instant as itself, a date as its whole day; the end now unless said.
+ */
+function windowOfExperiment(
+	question: Scoped,
+	clock: Clock,
+): { from: Date; to: Date; ended: boolean } {
+	const { from, to } = question.window;
+	if (from === undefined) {
+		throw invalid("missing_field", "`window.from` is the experiment's start", "window.from");
+	}
+	const start = instantOf(from, "from", clock, "window.from");
+	let end = clock.now;
+	if (to !== undefined) {
+		const after = instantOf(to, "to", clock, "window.to");
+		// A date ends where the next day starts; an instant is itself.
+		end = after === instantOf(to, "from", clock, "window.to") ? after : after - 1;
+	}
+	if (start > end) {
+		throw invalid("invalid_value", "`window.from` must be before `window.to`", "window");
+	}
+	return { from: new Date(start), to: new Date(end), ended: to !== undefined };
+}
+
+/** An event, an action or any event, and its filters, as a step or exposure. */
+function specOf(
+	given: { event?: string | null; action?: number; filters?: TrendQuestion["filters"] },
+	at: string,
+	setting: Setting,
+) {
+	const named = namedOf(given, at, setting.clock, setting.actions, setting.context);
+	const own = readFilters(given.filters, `${at}.filters`, setting.clock, setting.context);
+	return { event: named.event, ...withAction(named, own) };
+}
+
+function scopeOf(
+	question: Scoped,
+	setting: Setting,
+	answering: Answering,
+	arms: Arms,
+	matured: boolean,
+): ExperimentScope {
+	const { from, to } = windowOfExperiment(question, setting.clock);
+	// PostHog leaves activation off with a custom exposure; this API refuses the two.
+	if (question.activation && question.exposure) {
+		throw invalid(
+			"invalid_value",
+			"an activation follows the flag's own exposure: no `exposure` with it",
+			"activation",
+		);
+	}
+	// A custom exposure reads the flag's value, `$feature/<flag>`, which tells no
+	// number or object variant, nor two sharing a value: only a flag call's key does.
+	const untold = arms.arms.filter((arm) => arm.value === null).map((arm) => arm.key);
+	if (untold.length > 0 && !exposedByFlagCalls(question)) {
+		throw invalid(
+			"invalid_value",
+			`a custom exposure reads \`$feature/${question.flag}\`, the flag's value, which cannot tell ${untold.map((key) => `\`${key}\``).join(", ")} from the other variants: their values are numbers, objects, or shared. Use the flag's own exposure, \`$feature_flag_called\`, whose variant key tells them`,
+			"exposure",
+		);
+	}
+	return {
+		flag: question.flag,
+		arms: arms.arms,
+		...(arms.experiment_id === undefined ? {} : { experiment_id: arms.experiment_id }),
+		from,
+		to,
+		...(question.exposure ? { exposure: specOf(question.exposure, "exposure", setting) } : {}),
+		...(question.activation
+			? { activation: specOf(question.activation, "activation", setting) }
+			: {}),
+		multiple_variants: question.multiple_variants ?? "exclude",
+		...(question.rollout_misses_as === undefined
+			? {}
+			: { rollout_misses: rolloutMissesOf(question, arms) }),
+		...(setting.filters ? { tests: setting.filters } : {}),
+		...(arms.group_index === undefined
+			? {}
+			: {
+					group: groupTypeAt(
+						arms.group_index,
+						"aggregation_group_type_index",
+						answering.groupTypes,
+					),
+				}),
+		...("breakdowns" in question && question.breakdowns
+			? { breakdowns: breakdownsOf(question.breakdowns, answering) }
+			: {}),
+		matured,
+		now: new Date(setting.clock.now),
+	};
+}
+
+/** The arm a rollout's misses are counted in: one of the variants, with the flag's own exposure. */
+function rolloutMissesOf(question: Scoped, arms: Arms): string {
+	const key = question.rollout_misses_as as string;
+	if (!question.variants || !arms.arms.some((arm) => arm.key === key)) {
+		throw invalid(
+			"invalid_value",
+			"`rollout_misses_as` names one of `variants`",
+			"rollout_misses_as",
+		);
+	}
+	if (question.exposure) {
+		throw invalid(
+			"invalid_value",
+			"a rollout's misses are flag calls: no custom `exposure` with `rollout_misses_as`",
+			"rollout_misses_as",
+		);
+	}
+	return key;
+}
+
+/** The breakdowns' properties: an event's, a person's, or a group's of the type its index names. */
+function breakdownsOf(
+	given: NonNullable<ExperimentQuestion["breakdowns"]>,
+	answering: Answering,
+): Property[] {
+	return given.map((breakdown, i): Property => {
+		const attr = `breakdowns[${i}]`;
+		if (breakdown.type === "group") {
+			const group_type = groupTypeAt(
+				breakdown.group_type_index,
+				`${attr}.group_type_index`,
+				answering.groupTypes,
+			);
+			return { type: "group", key: breakdown.property, group_type };
+		}
+		const property: Property = { type: breakdown.type ?? "event", key: breakdown.property };
+		askable(property, `${attr}.property`);
+		return property;
+	});
+}
+
+type SourceInput = Extract<ExperimentQuestion["metric"], { type: "mean" }>["source"];
+
+function sourceOf(
+	given: SourceInput,
+	at: string,
+	setting: Setting,
+	answering: Answering,
+): ExperimentSource {
+	const math = given.math ?? "total";
+	const property = given.math_property;
+	// PostHog reads `$session_duration` as a session's without being told.
+	const session =
+		given.math_property_type === "session_properties" ||
+		(given.math_property_type === undefined && property === "$session_duration");
+	if (session) {
+		if (at !== "metric.source") {
+			throw invalid(
+				"invalid_value",
+				"a session property is a mean's: a ratio's sides are of events",
+				`${at}.math_property_type`,
+			);
+		}
+		const mathOk = ["sum", "avg", "min", "max"].includes(math);
+		if (!mathOk || !property || !SESSION_MATHS.has(property)) {
+			throw invalid(
+				"invalid_value",
+				`a session's math is \`sum\`, \`avg\`, \`min\` or \`max\` of \`${[...SESSION_MATHS].join("`, `")}\`, as PostHog's is`,
+				mathOk ? `${at}.math_property` : `${at}.math`,
+			);
+		}
+	} else if (given.math_property_type !== undefined && property === undefined) {
+		throw invalid(
+			"invalid_value",
+			"`math_property_type` is of `math_property`",
+			`${at}.math_property_type`,
+		);
+	}
+	if (["sum", "avg", "min", "max"].includes(math)) {
+		if (property === undefined && math !== "sum") {
+			throw invalid(
+				"missing_field",
+				`\`${math}\` is of an event property: \`math_property\``,
+				`${at}.math_property`,
+			);
+		}
+	} else if (property !== undefined) {
+		throw invalid("invalid_value", `\`${math}\` reads no property`, `${at}.math_property`);
+	}
+	if ((math === "unique_group") !== (given.math_group_type_index !== undefined)) {
+		throw invalid(
+			"invalid_value",
+			"`unique_group` counts the groups of `math_group_type_index`, and it alone takes one",
+			`${at}.math_group_type_index`,
+		);
+	}
+	if ((math === "sql") !== (given.math_sql !== undefined)) {
+		throw invalid(
+			"invalid_value",
+			"`sql` is the aggregate `math_sql`, and it alone takes one",
+			`${at}.math_sql`,
+		);
+	}
+	return {
+		...specOf(given, at, setting),
+		math,
+		...(property === undefined ? {} : { property }),
+		...(session ? { session: true } : {}),
+		...(given.math_group_type_index === undefined
+			? {}
+			: {
+					group: groupTypeAt(
+						given.math_group_type_index,
+						`${at}.math_group_type_index`,
+						answering.groupTypes,
+					),
+				}),
+		...(given.math_sql === undefined ? {} : sqlOf(given.math_sql, `${at}.math_sql`)),
+	};
+}
+
+/**
+ * A math in SQL: an aggregate over an exposed one's events; or, as PostHog
+ * takes an expression with none, a value each event has, summed.
+ */
+function sqlOf(text: string, attr: string): Pick<ExperimentSource, "sql" | "sql_value"> {
+	let value: ExperimentSource["sql"];
+	try {
+		value = expressionOf(text, "value", attr);
+	} catch {
+		return { sql: expressionOf(text, "aggregate", attr) };
+	}
+	return { sql: value, sql_value: true };
+}
+
+function outliersOf(given: {
+	lower_bound_percentile?: number | undefined;
+	upper_bound_percentile?: number | undefined;
+	ignore_zeros?: boolean | undefined;
+}): Outliers | undefined {
+	if (given.lower_bound_percentile === undefined && given.upper_bound_percentile === undefined) {
+		return undefined;
+	}
+	return {
+		...(given.lower_bound_percentile === undefined ? {} : { lower: given.lower_bound_percentile }),
+		...(given.upper_bound_percentile === undefined ? {} : { upper: given.upper_bound_percentile }),
+		...(given.ignore_zeros ? { ignore_zeros: true } : {}),
+	};
+}
+
+/** A conversion window in seconds, PostHog's: a month 30 days; 0 for none. */
+const windowSeconds = (given: { value: number; unit: keyof typeof UNIT_SECONDS } | undefined) =>
+	given ? given.value * UNIT_SECONDS[given.unit] : 0;
+
+function metricOf(
+	question: ExperimentQuestion,
+	setting: Setting,
+	answering: Answering,
+): { metric: ExperimentMetric; kind: MetricKind } {
+	const given = question.metric;
+	const window_s = windowSeconds(given.conversion_window);
+	switch (given.type) {
+		case "mean": {
+			const source = sourceOf(given.source, "metric.source", setting, answering);
+			const outliers = outliersOf(given);
+			if (given.threshold !== undefined) {
+				if (source.math !== "total" && source.math !== "sum") {
+					throw invalid(
+						"invalid_value",
+						"a threshold is of a count or a sum: `total` or `sum`",
+						"metric.threshold",
+					);
+				}
+				if (outliers) {
+					throw invalid("invalid_value", "a threshold takes no percentiles", "metric.threshold");
+				}
+			}
+			if (given.ignore_zeros && given.upper_bound_percentile === undefined) {
+				throw invalid(
+					"invalid_value",
+					"`ignore_zeros` is of the upper percentile",
+					"metric.ignore_zeros",
+				);
+			}
+			return {
+				metric: {
+					kind: "mean",
+					source,
+					window_s,
+					...(outliers ? { outliers } : {}),
+					...(given.threshold === undefined ? {} : { threshold: given.threshold }),
+				},
+				kind: { kind: "mean", threshold: given.threshold !== undefined },
+			};
+		}
+		case "funnel":
+			return {
+				metric: {
+					kind: "funnel",
+					steps: given.steps.map((step, i) => specOf(step, `metric.steps[${i}]`, setting)),
+					order: given.order ?? "ordered",
+					window_s,
+				},
+				kind: { kind: "funnel" },
+			};
+		case "ratio": {
+			const numerator_outliers = given.numerator_outlier_handling
+				? outliersOf(given.numerator_outlier_handling)
+				: undefined;
+			const denominator_outliers = given.denominator_outlier_handling
+				? outliersOf(given.denominator_outlier_handling)
+				: undefined;
+			return {
+				metric: {
+					kind: "ratio",
+					numerator: sourceOf(given.numerator, "metric.numerator", setting, answering),
+					denominator: sourceOf(given.denominator, "metric.denominator", setting, answering),
+					window_s,
+					...(numerator_outliers ? { numerator_outliers } : {}),
+					...(denominator_outliers ? { denominator_outliers } : {}),
+				},
+				kind: { kind: "ratio" },
+			};
+		}
+		case "retention": {
+			const { retention_window: window } = given;
+			if (window.start > window.end) {
+				throw invalid(
+					"invalid_value",
+					"a retention window starts before it ends",
+					"metric.retention_window",
+				);
+			}
+			const start =
+				given.start === "exposure" ? "exposure" : specOf(given.start, "metric.start", setting);
+			const handling = given.start_handling ?? "first_seen";
+			if (start === "exposure" && (window_s > 0 || handling !== "first_seen")) {
+				throw invalid(
+					"invalid_value",
+					"a retention started by the exposure takes no conversion window, and its first exposure",
+					"metric.start",
+				);
+			}
+			return {
+				metric: {
+					kind: "retention",
+					start,
+					completion: specOf(given.completion, "metric.completion", setting),
+					retention: window,
+					start_handling: handling,
+					window_s,
+					zone: setting.zone.name,
+				},
+				kind: { kind: "retention" },
+			};
+		}
+	}
+}
+
+/**
+ * CUPED, where asked: of a mean without a threshold, of no session
+ * property, or an ordered funnel without activation, PostHog's
+ * `_metric_supports_cuped` and its builder's. PostHog leaves it off for another
+ * metric; this API refuses it.
+ */
+function withCuped(
+	question: ExperimentQuestion,
+	asked: { metric: ExperimentMetric; kind: MetricKind },
+): { metric: ExperimentMetric; kind: MetricKind } {
+	const cuped = question.stats?.cuped;
+	if (!cuped?.enabled) return asked;
+	const { metric } = asked;
+	if (
+		!(metric.kind === "mean" && metric.threshold === undefined && !metric.source.session) &&
+		!(metric.kind === "funnel" && metric.order === "ordered" && !question.activation)
+	) {
+		throw invalid(
+			"invalid_value",
+			"CUPED adjusts a mean without a threshold, of no session property, or an ordered funnel without activation",
+			"stats.cuped",
+		);
+	}
+	const lookback_days = cuped.lookback_days ?? DEFAULT_CUPED_LOOKBACK_DAYS;
+	return {
+		metric: { ...metric, cuped: { lookback_days } },
+		kind: { ...asked.kind, cuped: true },
+	};
+}
+
+/** The statistics asked, checked: each method's own settings. */
+function statsOf(question: ExperimentQuestion): StatsSettings {
+	const stats = question.stats ?? {};
+	const method = stats.method ?? "bayesian";
+	if (method === "bayesian") {
+		for (const field of ["alpha", "sequential", "sequential_tuning_parameter"] as const) {
+			if (stats[field] !== undefined) {
+				throw invalid(
+					"invalid_value",
+					`\`${field}\` is the frequentist method's`,
+					`stats.${field}`,
+				);
+			}
+		}
+	} else if (stats.ci_level !== undefined) {
+		throw invalid(
+			"invalid_value",
+			"`ci_level` is the Bayesian method's: `alpha` is its",
+			"stats.ci_level",
+		);
+	}
+	return {
+		method,
+		ci_level: stats.ci_level ?? 0.95,
+		alpha: stats.alpha ?? 0.05,
+		difference_type: (stats.difference ?? "relative") as DifferenceType,
+		sequential: stats.sequential ?? false,
+		tuning_parameter: stats.sequential_tuning_parameter ?? DEFAULT_SEQUENTIAL_TUNING_PARAMETER,
+	};
+}
+
+/**
+ * An `experiment` question read as `askExperiment` reads it, nothing asked:
+ * a saved experiment's metric, exposure and statistics are checked so on
+ * every write (§5.39). Throws what asking it would.
+ */
+export function checkExperiment(question: ExperimentQuestion, answering: Answering): void {
+	const setting = settingOf(question, answering);
+	const arms = armsOf(question, answering.flag);
+	scopeOf(question, setting, answering, arms, question.only_matured === true);
+	withCuped(question, metricOf(question, setting, answering));
+	statsOf(question);
+}
+
+/** `experiment`: one metric's results, each variant against the baseline. */
+export async function askExperiment(question: ExperimentQuestion, answering: Answering) {
+	const setting = settingOf(question, answering);
+	const arms = armsOf(question, answering.flag);
+	const scope = scopeOf(question, setting, answering, arms, question.only_matured === true);
+	const { metric, kind } = withCuped(question, metricOf(question, setting, answering));
+	const keys = arms.arms.map((arm) => arm.key);
+	const baseline = baselineOf(question.baseline, keys);
+	if (!keys.includes(baseline)) {
+		throw invalid("invalid_value", `\`${baseline}\` is none of the variants`, "baseline");
+	}
+	const stats = statsOf(question);
+	const window: TimeWindow = { from: scope.from, to: scope.to };
+	const [outcome] = await answerAll(
+		[{ build: (given) => experimentQuery(scope, metric, given), window }],
+		question,
+		setting,
+		answering,
+	);
+	if (!outcome) throw new Error("an experiment's plan answered nothing");
+	const meta = outcomeMeta(outcome, setting.zone);
+	if (outcome.dry) return { kind: "experiment", results: null, meta };
+	const rows = readExperimentRows(scope, metric, outcome.answered.result.rows);
+	return {
+		kind: "experiment",
+		results: experimentAnswer(kind, rows, keys, baseline, stats),
+		meta,
+	};
+}
+
+/** PostHog's auto-even split: `[50, 50]`, `[34, 33, 33]`. */
+function evenSplit(n: number): number[] {
+	const base = Math.floor(100 / n);
+	return Array.from({ length: n }, (_, i) => base + (i < 100 - base * n ? 1 : 0));
+}
+
+/** `experiment_exposures`: each day's exposures, cumulative, by variant; the split's check. */
+export async function askExperimentExposures(
+	question: ExperimentExposuresQuestion,
+	answering: Answering,
+) {
+	const setting = settingOf(question, answering);
+	const arms = armsOf(question, answering.flag);
+	const scope = scopeOf(question, setting, answering, arms, false);
+	const { ended } = windowOfExperiment(question, setting.clock);
+	const window: TimeWindow = { from: scope.from, to: scope.to };
+	const [outcome] = await answerAll(
+		[{ build: (given) => experimentExposuresQuery(scope, setting.zone.name, given), window }],
+		question,
+		setting,
+		answering,
+	);
+	if (!outcome) throw new Error("an experiment's exposures' plan answered nothing");
+	const meta = outcomeMeta(outcome, setting.zone);
+	if (outcome.dry) return { kind: "experiment_exposures", results: null, meta };
+	// Every day from the start's to the end's, in the zone, for every variant seen or asked.
+	const zone = setting.zone;
+	const days = zone
+		.periods(
+			{ from: scope.from.getTime(), to: scope.to.getTime() + 1 },
+			"day",
+			setting.clock.weekStart,
+		)
+		.map((at) => zone.iso(at).slice(0, 10));
+	const counts = new Map<string, Map<string, number>>();
+	for (const row of outcome.answered.result.rows) {
+		const variant = String(row.variant);
+		const day = zone.iso(Number(row.day) * 1000).slice(0, 10);
+		const byDay = counts.get(variant) ?? new Map<string, number>();
+		byDay.set(day, (byDay.get(day) ?? 0) + Number(row.exposed_count ?? 0));
+		counts.set(variant, byDay);
+	}
+	const variants = [
+		...scope.arms.map((arm) => arm.key),
+		...[...counts.keys()].filter(
+			(key) => key !== MULTIPLE_VARIANT_KEY && !scope.arms.some((arm) => arm.key === key),
+		),
+		...(counts.has(MULTIPLE_VARIANT_KEY) ? [MULTIPLE_VARIANT_KEY] : []),
+	];
+	const timeseries = variants.map((variant) => {
+		let total = 0;
+		const byDay = counts.get(variant);
+		return {
+			variant,
+			days,
+			exposure_counts: days.map((day) => {
+				total += byDay?.get(day) ?? 0;
+				return total;
+			}),
+		};
+	});
+	const total_exposures = Object.fromEntries(
+		timeseries.map((series) => [series.variant, series.exposure_counts.at(-1) ?? 0]),
+	);
+	const shares =
+		arms.weights ??
+		Object.fromEntries(scope.arms.map((arm, i) => [arm.key, evenSplit(scope.arms.length)[i] ?? 0]));
+	const observed = Object.fromEntries(
+		Object.entries(total_exposures).filter(([key]) => key !== MULTIPLE_VARIANT_KEY),
+	);
+	// PostHog's bias risk: while it runs, an uneven split losing more than 0.1% to `$multiple`.
+	const split = scope.arms.map((arm) => shares[arm.key] ?? 0);
+	const even = evenSplit(split.length).every((share, i) => share === split[i]);
+	const all = Object.values(total_exposures).reduce((sum, count) => sum + count, 0);
+	const multiple = total_exposures[MULTIPLE_VARIANT_KEY] ?? 0;
+	const percentage = all > 0 ? (multiple / all) * 100 : 0;
+	const bias_risk =
+		!ended && scope.multiple_variants === "exclude" && !even && percentage > 0.1
+			? { multiple_variant_percentage: percentage }
+			: null;
+	return {
+		kind: "experiment_exposures",
+		results: {
+			timeseries,
+			total_exposures,
+			sample_ratio_mismatch: sampleRatioMismatch(observed, shares),
+			bias_risk,
+		},
+		meta,
+	};
+}

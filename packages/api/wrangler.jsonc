@@ -1,0 +1,29 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "plovent-api-test",
+  "main": "test/worker.ts",
+  // Capped at the newest date the bundled workerd supports, as in the
+  // person package's test config.
+  "compatibility_date": "2026-08-15",
+  "durable_objects": {
+    "bindings": [
+      { "name": "TOKENS", "class_name": "TokenDO" },
+      { "name": "FLAGS", "class_name": "FlagsDO" },
+      { "name": "DESTINATIONS", "class_name": "DestinationsDO" },
+      // A flags object whose activity record moves its oldest to ARCHIVE past a small budget.
+      { "name": "ARCHIVING_FLAGS", "class_name": "ArchivingFlagsDO" },
+      { "name": "ISSUES", "class_name": "IssuesDO" },
+      // An issues object whose project may send two issue-created notices an hour.
+      { "name": "LIMITED_ISSUES", "class_name": "LimitedIssuesDO" },
+    ],
+  },
+  "exports": {
+    "TokenDO": { "type": "durable-object", "storage": "sqlite" },
+    "FlagsDO": { "type": "durable-object", "storage": "sqlite" },
+    "DestinationsDO": { "type": "durable-object", "storage": "sqlite" },
+    "ArchivingFlagsDO": { "type": "durable-object", "storage": "sqlite" },
+    "IssuesDO": { "type": "durable-object", "storage": "sqlite" },
+    "LimitedIssuesDO": { "type": "durable-object", "storage": "sqlite" },
+  },
+  "r2_buckets": [{ "binding": "ARCHIVE", "bucket_name": "plovent-api-test-archive" }],
+}

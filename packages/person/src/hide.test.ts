@@ -1,0 +1,688 @@
+/**
+ * Hiding an erased person from every query, in workerd, against an in-memory
+ * REST catalog: the files and the commit are the real ones, and so is the
+ * JSON that carries 64-bit snapshot ids, which this runtime has to support.
+ */
+
+import { env } from "cloudflare:workers";
+import { RestCatalog, readContainer } from "@plovent/iceberg";
+import { emptyTable, MemoryCatalog, MemoryStore } from "@plovent/iceberg/testing";
+import { QueryError, type QueryEngine, type QueryPlan, type QueryResult } from "@plovent/query";
+import { personKeyFor } from "@plovent/schema";
+import { beforeEach, describe, expect, it } from "vitest";
+import { handleErasure, REHIDE_AFTER_MS, rehideTick, requestErasure } from "./erase.ts";
+import {
+	COMMIT_CALLS,
+	eraseRecordings,
+	type Hidden,
+	hideFromTables,
+	hideSession,
+	MAX_HIDE_PARTITIONS,
+	STATEMENT_BYTES,
+	statementRuns,
+} from "./hide.ts";
+import type { ErasureDO } from "./queue.ts";
+import { Allowance } from "./subrequests.ts";
+
+const ALICE = "0192f3a1-5b2c-7d3e-8f40-a1b2c3d4e5f6";
+const MERGED = "932979b4-65c3-4424-8467-0b66ec27bc22";
+const BUCKET = "s3://tables/__r2_data_catalog/ns";
+
+/**
+ * R2 SQL as the hide step sees it: which days of arrival hold the person, per
+ * table, answered for a `UNION ALL` of several tables as for one. A query
+ * naming a failing table fails whole, as R2 SQL's does.
+ */
+class FakeEngine implements QueryEngine {
+	readonly asked: string[] = [];
+	private readonly days: Record<string, Array<{ day: string; n: number }>>;
+	private readonly failing: Set<string>;
+	constructor(
+		days: Record<string, Array<{ day: string; n: number }>>,
+		failing: Set<string> = new Set(),
+	) {
+		this.days = days;
+		this.failing = failing;
+	}
+	async run(plan: QueryPlan): Promise<QueryResult> {
+		this.asked.push(plan.sql);
+		const tables = [...plan.sql.matchAll(/FROM plovent\.(\w+)/g)].map((m) => m[1] as string);
+		if (tables.some((t) => this.failing.has(t))) {
+			throw new QueryError(`R2 SQL answered 400: over budget scanning for ${ALICE}`, plan, 400);
+		}
+		return { rows: tables.flatMap((t) => (this.days[t] ?? []).map((row) => ({ t, ...row }))) };
+	}
+}
+
+const day = (date: string, n: number) => ({ day: `${date}T00:00:00.000000Z`, n });
+
+let store: MemoryStore;
+let memory: MemoryCatalog;
+let catalog: RestCatalog;
+
+beforeEach(() => {
+	store = new MemoryStore();
+	memory = new MemoryCatalog(
+		{
+			events: emptyTable(`${BUCKET}/events`, [{ id: 8, name: "person_id", type: "string" }]),
+			person_event_daily: emptyTable(`${BUCKET}/rollup`, [
+				{ id: 4, name: "person_key", type: "string" },
+			]),
+			person_overrides: emptyTable(`${BUCKET}/overrides`, [
+				{ id: 4, name: "from_person_id", type: "string" },
+				{ id: 5, name: "person_id", type: "string" },
+			]),
+			persons: emptyTable(`${BUCKET}/persons`, [{ id: 3, name: "id", type: "string" }]),
+			person_distinct_ids: emptyTable(`${BUCKET}/distinct-ids`, [
+				{ id: 2, name: "distinct_id", type: "string" },
+				{ id: 3, name: "person_id", type: "string" },
+			]),
+			person_event_first: emptyTable(`${BUCKET}/firsts`, [
+				{ id: 8, name: "person_id", type: "string" },
+			]),
+			person_event_revenue: emptyTable(`${BUCKET}/revenue`, [
+				{ id: 8, name: "person_id", type: "string" },
+			]),
+			session_replay_events: emptyTable(`${BUCKET}/recordings`, [
+				{ id: 1, name: "session_id", type: "string" },
+				{ id: 4, name: "person_id", type: "string" },
+			]),
+			console_logs: emptyTable(`${BUCKET}/console`, [
+				{ id: 2, name: "session_id", type: "string" },
+				{ id: 4, name: "person_id", type: "string" },
+			]),
+		},
+		store,
+	);
+	catalog = new RestCatalog({
+		endpoint: "https://catalog.example/a/b",
+		warehouse: "a_b",
+		token: "t",
+		fetch: memory.fetch,
+	});
+});
+
+/** The equality delete files a table's current snapshot added: partition day and field ids. */
+async function deletesIn(
+	table: string,
+): Promise<Array<{ day: number; ids: number[]; path: string }>> {
+	const head = memory.current(table);
+	if (!head) return [];
+	const list = await readContainer((await store.get(head["manifest-list"])) as Uint8Array);
+	const manifest = await readContainer(
+		(await store.get((list.records[0] as { manifest_path: string }).manifest_path)) as Uint8Array,
+	);
+	return manifest.records.map((r) => {
+		const file = (
+			r as {
+				data_file: {
+					partition: { __ingest_ts_day: number };
+					equality_ids: number[];
+					file_path: string;
+				};
+			}
+		).data_file;
+		return { day: file.partition.__ingest_ts_day, ids: file.equality_ids, path: file.file_path };
+	});
+}
+
+describe("hideFromTables", () => {
+	it("writes a delete where each table holds the person, and nowhere else", async () => {
+		const engine = new FakeEngine({
+			events: [day("2026-09-21", 40), day("2026-09-23", 2)],
+			person_event_daily: [day("2026-09-21", 9)],
+			person_overrides: [day("2026-09-22", 1)],
+			persons: [day("2026-09-21", 3)],
+			person_event_first: [day("2026-09-22", 4)],
+			person_event_revenue: [day("2026-09-23", 2)],
+			person_distinct_ids: [day("2026-09-21", 2), day("2026-09-22", 1)],
+		});
+		const hidden = await hideFromTables([ALICE, MERGED], { engine, catalog, store });
+
+		expect(hidden).toEqual({
+			events: { rows: 42, partitions: 2, delete_files: 2 },
+			person_event_daily: { rows: 9, partitions: 1, delete_files: 1 },
+			// Their first events, by whose they are; and their revenue events.
+			person_event_first: { rows: 4, partitions: 1, delete_files: 1 },
+			person_event_revenue: { rows: 2, partitions: 1, delete_files: 1 },
+			// Two columns hold a person here: whose override it is, and who was merged.
+			person_overrides: { rows: 1, partitions: 1, delete_files: 2 },
+			// Each of their distinct ids, by whose it was.
+			person_distinct_ids: { rows: 3, partitions: 2, delete_files: 2 },
+			persons: { rows: 3, partitions: 1, delete_files: 1 },
+		});
+		expect(await deletesIn("events")).toEqual([
+			{
+				day: 20717,
+				ids: [8],
+				path: expect.stringContaining("/events/data/__ingest_ts_day=2026-09-21/"),
+			},
+			{
+				day: 20719,
+				ids: [8],
+				path: expect.stringContaining("/events/data/__ingest_ts_day=2026-09-23/"),
+			},
+		]);
+		expect((await deletesIn("person_overrides")).map((d) => d.ids)).toEqual([[5], [4]]);
+		expect((await deletesIn("person_event_daily")).map((d) => d.ids)).toEqual([[4]]);
+		expect((await deletesIn("person_event_first")).map((d) => d.ids)).toEqual([[8]]);
+		expect((await deletesIn("person_event_revenue")).map((d) => d.ids)).toEqual([[8]]);
+		expect((await deletesIn("person_distinct_ids")).map((d) => d.ids)).toEqual([[3], [3]]);
+	});
+
+	it("asks every table in one query, each by the id it keeps", async () => {
+		const engine = new FakeEngine({});
+		await hideFromTables([ALICE, MERGED], { engine, catalog, store });
+		expect(engine.asked).toHaveLength(1);
+		const parts = (engine.asked[0] as string).split(" UNION ALL ");
+		expect(parts).toHaveLength(7);
+		const events = parts.find((sql) => sql.includes("plovent.events"));
+		const rollup = parts.find((sql) => sql.includes("plovent.person_event_daily"));
+		expect(events).toContain(`person_id IN ('${ALICE}', '${MERGED}')`);
+		const keys = [personKeyFor(ALICE), personKeyFor(MERGED)].sort();
+		expect(rollup).toContain(`person_key IN ('${keys[0]}', '${keys[1]}')`);
+		expect(engine.asked.find((sql) => sql.includes("person_overrides"))).toContain(
+			"OR from_person_id IN",
+		);
+	});
+
+	it("commits nothing to a table that does not hold them", async () => {
+		const hidden = await hideFromTables([ALICE], { engine: new FakeEngine({}), catalog, store });
+		expect(Object.values(hidden)).toEqual(
+			Array(7).fill({ rows: 0, partitions: 0, delete_files: 0 }),
+		);
+		expect(memory.commits.size).toBe(0);
+		expect(store.objects.size).toBe(0);
+	});
+
+	it("hides the other tables when one fails, and says which, naming nobody", async () => {
+		const engine = new FakeEngine(
+			{ events: [day("2026-09-21", 1)], persons: [day("2026-09-21", 1)] },
+			new Set(["person_event_daily"]),
+		);
+		memory.failing.set("persons", 503);
+		const hidden = await hideFromTables([ALICE], { engine, catalog, store });
+		expect(hidden.events).toEqual({ rows: 1, partitions: 1, delete_files: 1 });
+		// The one query failed with it, so each table was asked on its own.
+		expect(engine.asked).toHaveLength(8);
+		expect(hidden.person_event_daily).toEqual({ error: expect.stringContaining("over budget") });
+		expect(hidden.persons).toEqual({ error: expect.stringContaining("503") });
+		expect(JSON.stringify(hidden)).not.toContain(ALICE);
+	});
+
+	it("leaves a table spread over too many partitions to the batch", async () => {
+		const days = Array.from({ length: MAX_HIDE_PARTITIONS + 1 }, (_, i) =>
+			day(new Date(Date.UTC(2023, 0, 1) + i * 86_400_000).toISOString().slice(0, 10), 1),
+		);
+		const hidden = await hideFromTables([ALICE], {
+			engine: new FakeEngine({ events: days }),
+			catalog,
+			store,
+		});
+		expect(hidden.events).toMatchObject({
+			partitions: MAX_HIDE_PARTITIONS + 1,
+			skipped: expect.stringContaining("batch"),
+		});
+		expect(memory.commits.get("events")).toBeUndefined();
+	});
+
+	it("will not write anything but a person id into its query", async () => {
+		await expect(
+			hideFromTables(["x' OR 1=1 --"], { engine: new FakeEngine({}), catalog, store }),
+		).rejects.toThrow(/UUIDs/);
+	});
+});
+
+describe("the erasure route, hiding", () => {
+	const SECRET = "erasure_secret_token";
+	let project = "";
+	let queueName = "";
+	let clock = 0;
+	let hides: string[][] = [];
+	const hide = async (ids: string[]): Promise<Record<string, Hidden>> => {
+		hides.push(ids);
+		return { events: { rows: 3, partitions: 1, delete_files: 1 } };
+	};
+	const queueEnv = () => ({
+		PERSON: env.PERSON,
+		PROJECT_ID: project,
+		ERASURE_TOKEN: SECRET,
+		ERASURE_QUEUE: {
+			idFromName: () => env.ERASURE_QUEUE.idFromName(queueName),
+			get: (id: DurableObjectId) => env.ERASURE_QUEUE.get(id),
+		} as unknown as DurableObjectNamespace<ErasureDO>,
+	});
+	const call = async (
+		path: string,
+		body: unknown,
+		options: Parameters<typeof handleErasure>[2] = {},
+	) => {
+		const response = await handleErasure(
+			new Request(`https://example.com/_plovent/erase${path}`, {
+				method: "POST",
+				headers: { authorization: `Bearer ${SECRET}`, "content-type": "application/json" },
+				body: JSON.stringify(body),
+			}),
+			queueEnv(),
+			{ now: () => clock, ...options },
+		);
+		return (await response?.json()) as Record<string, unknown>;
+	};
+	const erase = (distinctId: string, options: Parameters<typeof requestErasure>[2] = {}) =>
+		requestErasure(queueEnv(), distinctId, { now: () => clock, ...options });
+
+	beforeEach(() => {
+		project = `hide${Math.floor(Math.random() * 1e9)}`;
+		queueName = `queue-${project}`;
+		clock = Date.parse("2026-09-23T12:00:00.000Z");
+		hides = [];
+	});
+
+	it("hides the erased person at once, and says where", async () => {
+		const body = await erase("someone", { hide });
+		expect(hides).toEqual([body.person_ids]);
+		expect(body.hidden).toEqual({ events: { rows: 3, partitions: 1, delete_files: 1 } });
+		expect(String(body.next)).toContain("answer no query with them");
+	});
+
+	it("still erases when hiding throws, and says the batch will do it", async () => {
+		const body = await erase("someone", {
+			hide: async () => {
+				throw new Error(`catalog down while hiding ${ALICE}`);
+			},
+		});
+		expect(body.hidden).toEqual({ tables: { error: expect.stringContaining("batch") } });
+		expect(JSON.stringify(body.hidden)).not.toContain(ALICE);
+		expect(body.request_id).toEqual(expect.any(String));
+	});
+
+	it("hides each request once more, after in-flight events have landed", async () => {
+		const body = await erase("someone", { hide });
+		hides = [];
+		// Too soon: Pipelines may still be holding events from before the erasure.
+		expect(await rehideTick(queueEnv(), hide, clock + REHIDE_AFTER_MS - 1)).toBe(0);
+		expect(await rehideTick(queueEnv(), hide, clock + REHIDE_AFTER_MS)).toBe(1);
+		expect(hides).toEqual([body.person_ids]);
+		// Once only: the batch erases whatever lands later.
+		expect(await rehideTick(queueEnv(), hide, clock + 2 * REHIDE_AFTER_MS)).toBe(0);
+	});
+
+	it("does not hide under a batch that holds the request, nor after it is done", async () => {
+		await erase("held", { hide });
+		await call("/claim", {}, { now: () => clock + REHIDE_AFTER_MS });
+		expect(await rehideTick(queueEnv(), hide, clock + REHIDE_AFTER_MS)).toBe(0);
+
+		const { requests } = (await call("/claim", {}, { now: () => clock + 7 * 3_600_000 })) as {
+			requests: Array<{ id: string }>;
+		};
+		await call("/done", { ids: requests.map((r) => r.id), report: { people: 1 } });
+		expect(await rehideTick(queueEnv(), hide, clock + 8 * 3_600_000)).toBe(0);
+	});
+});
+
+describe("recordings, hidden", () => {
+	const SESSION = "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+
+	/** R2 SQL as the recordings' steps see it: whatever rows the test gives it. */
+	const answering = (pages: Array<Array<Record<string, unknown>>>) => {
+		const asked: string[] = [];
+		const engine: QueryEngine = {
+			run: async (plan) => {
+				asked.push(plan.sql);
+				return { rows: pages.shift() ?? [] };
+			},
+		};
+		return { asked, engine };
+	};
+
+	it("hides one session where its rows and its console lines arrived, by session_id", async () => {
+		const { asked, engine } = answering([
+			[day("2026-09-21", 3), day("2026-09-22", 1)],
+			[day("2026-09-21", 7)],
+		]);
+		const from = Date.parse("2026-09-21T10:00:00Z");
+		const hidden = await hideSession(
+			SESSION,
+			{ from, to: from + 86_400_000 },
+			{ engine, catalog, store },
+		);
+		expect(hidden).toEqual({
+			session_replay_events: { rows: 4, partitions: 2, delete_files: 2 },
+			console_logs: { rows: 7, partitions: 1, delete_files: 1 },
+		});
+		expect(asked[0]).toContain(
+			`FROM plovent.session_replay_events WHERE session_id = '${SESSION}'`,
+		);
+		expect(asked[0]).toContain("__ingest_ts >= TIMESTAMP '2026-09-21 10:00:00.000'");
+		expect(asked[0]).toContain("__ingest_ts < TIMESTAMP '2026-09-22 10:00:00.000'");
+		expect(asked[1]).toContain(`FROM plovent.console_logs WHERE session_id = '${SESSION}'`);
+		expect((await deletesIn("session_replay_events")).map((d) => [d.day, d.ids])).toEqual([
+			[20717, [1]],
+			[20718, [1]],
+		]);
+		expect((await deletesIn("console_logs")).map((d) => [d.day, d.ids])).toEqual([[20717, [2]]]);
+		await expect(
+			hideSession("x' OR 1=1 --", { from, to: from }, { engine, catalog, store }),
+		).rejects.toThrow(/session id/);
+	});
+
+	it("still hides a session's rows where its console lines cannot be, and says why", async () => {
+		const asked: string[] = [];
+		const engine: QueryEngine = {
+			run: async (plan) => {
+				asked.push(plan.sql);
+				if (plan.sql.includes("console_logs")) {
+					throw new QueryError(`R2 SQL answered 404: no table, for ${SESSION}`, plan, 404);
+				}
+				return { rows: [day("2026-09-21", 1)] };
+			},
+		};
+		const from = Date.parse("2026-09-21T10:00:00Z");
+		const hidden = await hideSession(SESSION, { from, to: from + 1 }, { engine, catalog, store });
+		expect(hidden.session_replay_events).toEqual({ rows: 1, partitions: 1, delete_files: 1 });
+		expect(hidden.console_logs).toEqual({ error: expect.stringContaining("no table") });
+		expect(JSON.stringify(hidden)).not.toContain(SESSION);
+	});
+
+	it("erases a person's recordings: blocks deleted first, then their rows hidden by person", async () => {
+		const { asked, engine } = answering([
+			[
+				{
+					block_key: "recordings/30d/p/s1/a",
+					first: "2026-09-21T23:59:00.000000Z",
+					last: "2026-09-22T00:01:00.000000Z",
+					n: 2,
+				},
+				{
+					block_key: "recordings/30d/p/s2/b",
+					first: "2026-09-25T08:00:00.000000Z",
+					last: "2026-09-25T08:00:00.000000Z",
+					n: 1,
+				},
+			],
+			// Their console lines, where R2 SQL still sees them.
+			[{ t: "console_logs", ...day("2026-09-22", 5) }],
+		]);
+		const order: string[] = [];
+		const erased = await eraseRecordings([MERGED, ALICE], {
+			engine,
+			catalog,
+			store,
+			deleteBlocks: async (keys) => {
+				order.push(`delete ${keys.join(" ")}`);
+				expect(memory.commits.size).toBe(0);
+			},
+		});
+		order.push("hidden");
+		expect(order).toEqual(["delete recordings/30d/p/s1/a recordings/30d/p/s2/b", "hidden"]);
+		expect(erased).toEqual({
+			blocks_deleted: 2,
+			hidden: { rows: 3, partitions: 3, delete_files: 3 },
+			console_logs: { rows: 5, partitions: 1, delete_files: 1 },
+		});
+		expect(asked[0]).toContain(`WHERE person_id IN ('${ALICE}', '${MERGED}')`);
+		expect(asked[1]).toContain(
+			`FROM plovent.console_logs WHERE person_id IN ('${ALICE}', '${MERGED}')`,
+		);
+		// By person, so a session's other people keep their own.
+		expect((await deletesIn("session_replay_events")).map((d) => [d.day, d.ids])).toEqual([
+			[20717, [4]],
+			[20718, [4]],
+			[20721, [4]],
+		]);
+		expect((await deletesIn("console_logs")).map((d) => [d.day, d.ids])).toEqual([[20718, [4]]]);
+	});
+
+	it("hides nothing while the blocks are still there, so the next try finds them", async () => {
+		const { engine } = answering([
+			[{ block_key: "k", first: "2026-09-21T00:00:00Z", last: "2026-09-21T00:00:00Z", n: 1 }],
+		]);
+		await expect(
+			eraseRecordings([ALICE], {
+				engine,
+				catalog,
+				store,
+				deleteBlocks: async () => {
+					throw new Error("R2 unavailable");
+				},
+			}),
+		).rejects.toThrow(/R2/);
+		expect(memory.commits.size).toBe(0);
+	});
+
+	it("pages through a person's blocks", async () => {
+		const page = Array.from({ length: 10_000 }, (_, i) => ({
+			block_key: `k${String(i).padStart(5, "0")}`,
+			first: "2026-09-21T00:00:00Z",
+			last: "2026-09-21T00:00:00Z",
+			n: 1,
+		}));
+		const { asked, engine } = answering([page, [{ ...page[0], block_key: "k99999" }]]);
+		let deleted = 0;
+		const erased = await eraseRecordings([ALICE], {
+			engine,
+			catalog,
+			store,
+			deleteBlocks: async (keys) => {
+				deleted += keys.length;
+			},
+		});
+		expect([erased.blocks_deleted, deleted]).toEqual([10_001, 10_001]);
+		expect(asked[1]).toContain("AND block_key > 'k09999'");
+	});
+});
+
+describe("the erasure route, recordings", () => {
+	const SECRET = "erasure_secret_token";
+	let project = "";
+	let queueName = "";
+	const clock = Date.parse("2026-09-23T12:00:00.000Z");
+	const queueEnv = () => ({
+		PERSON: env.PERSON,
+		PROJECT_ID: project,
+		ERASURE_TOKEN: SECRET,
+		ERASURE_QUEUE: {
+			idFromName: () => env.ERASURE_QUEUE.idFromName(queueName),
+			get: (id: DurableObjectId) => env.ERASURE_QUEUE.get(id),
+		} as unknown as DurableObjectNamespace<ErasureDO>,
+	});
+
+	beforeEach(() => {
+		project = `rec${Math.floor(Math.random() * 1e9)}`;
+		queueName = `queue-${project}`;
+	});
+
+	function steps() {
+		const order: string[] = [];
+		return {
+			order,
+			hide: async (ids: string[]): Promise<Record<string, Hidden>> => {
+				order.push(`hide ${ids.length}`);
+				return {};
+			},
+			recordings: async (ids: string[]) => {
+				order.push(`recordings ${ids.length}`);
+				return {
+					blocks_deleted: 4,
+					hidden: { rows: 4, partitions: 1, delete_files: 1 },
+					console_logs: { rows: 9, partitions: 1, delete_files: 1 },
+				};
+			},
+		};
+	}
+
+	it("erases recordings before hiding the rest, at the erasure and once more after", async () => {
+		const { order, hide, recordings } = steps();
+		const body = await requestErasure(queueEnv(), "someone", {
+			now: () => clock,
+			hide,
+			recordings,
+		});
+		expect(body.recordings).toEqual({
+			blocks_deleted: 4,
+			hidden: { rows: 4, partitions: 1, delete_files: 1 },
+			console_logs: { rows: 9, partitions: 1, delete_files: 1 },
+		});
+		expect(await rehideTick(queueEnv(), hide, clock + REHIDE_AFTER_MS, { recordings })).toBe(1);
+		const ids = (body.person_ids as string[]).length;
+		expect(order).toEqual([`recordings ${ids}`, `hide ${ids}`, `recordings ${ids}`, `hide ${ids}`]);
+	});
+
+	it("still erases when recordings fail, saying the second hiding tries again", async () => {
+		const { hide } = steps();
+		const body = await requestErasure(queueEnv(), "someone", {
+			now: () => clock,
+			hide,
+			recordings: async () => {
+				throw new Error(`R2 SQL down for ${ALICE}`);
+			},
+		});
+		expect(body.recordings).toEqual({ error: expect.stringContaining("second hiding") });
+		expect(JSON.stringify(body)).not.toContain("R2 SQL down");
+	});
+
+	it("looks for recordings once more when the batch reports, before forgetting who it was", async () => {
+		const { order, hide, recordings } = steps();
+		const body = await requestErasure(queueEnv(), "someone", { now: () => clock, hide });
+		const post = (path: string, payload: unknown) =>
+			handleErasure(
+				new Request(`https://example.com/_plovent/erase${path}`, {
+					method: "POST",
+					headers: { authorization: `Bearer ${SECRET}` },
+					body: JSON.stringify(payload),
+				}),
+				queueEnv(),
+				{ now: () => clock + 7 * 3_600_000, recordings },
+			);
+		const claimed = (await (await post("/claim", {}))?.json()) as {
+			requests: Array<{ id: string }>;
+		};
+		await post("/done", { ids: claimed.requests.map((r) => r.id), report: { people: 1 } });
+		expect(order).toEqual([
+			`hide ${(body.person_ids as string[]).length}`,
+			`recordings ${(body.person_ids as string[]).length}`,
+		]);
+	});
+});
+
+describe("hiding however many ids", () => {
+	/** Person ids as erasure finds them: UUIDs, here in the order they sort in. */
+	const people = (n: number) =>
+		Array.from(
+			{ length: n },
+			(_, i) => `00000000-0000-4000-8000-${i.toString(16).padStart(12, "0")}`,
+		);
+	const quoted = (run: readonly string[]) => `x IN (${run.map((id) => `'${id}'`).join(", ")})`;
+
+	it("cuts a list into runs whose statements fill a budget and none pass it", () => {
+		const ids = people(1_000);
+		// Each id is 40 bytes of the list, the first 38: a budget of exactly 25 ids.
+		const budget = quoted(people(25)).length;
+		const runs = statementRuns(ids, quoted, budget);
+		expect(runs.map((run) => run.length)).toEqual(Array(40).fill(25));
+		expect(runs.flat()).toEqual(ids);
+		// Full: one id more would not fit.
+		expect(quoted(people(26)).length).toBeGreaterThan(budget);
+		expect(statementRuns(ids, quoted, budget - 1).map((run) => run.length)[0]).toBe(24);
+		expect(statementRuns([], quoted, budget)).toEqual([]);
+		expect(() => statementRuns(ids, quoted, 30)).toThrow(/past 30/);
+	});
+
+	it("asks a statement of at most STATEMENT_BYTES at a time, and hides with every id at once", async () => {
+		const ids = people(20_000);
+		const engine = new FakeEngine({
+			events: [day("2026-09-21", 3), day("2026-09-22", 1)],
+			person_overrides: [day("2026-09-21", 1)],
+		});
+		const hidden = await hideFromTables(ids, { engine, catalog, store });
+		// Seven statements, as 3,300 ids fill one.
+		expect(engine.asked).toHaveLength(7);
+		const sizes = engine.asked.map((sql) => new TextEncoder().encode(sql).length);
+		expect(Math.max(...sizes)).toBeLessThanOrEqual(STATEMENT_BYTES);
+		expect(sizes[0]).toBeGreaterThan(STATEMENT_BYTES - 1_000);
+		// Found in every run, joined: a partition each, one file a partition, every id in it.
+		expect(hidden.events).toMatchObject({ partitions: 2, delete_files: 2 });
+		expect(hidden.person_overrides).toMatchObject({ partitions: 1, delete_files: 2 });
+		expect(memory.commits.get("events")).toBe(1);
+		const head = memory.current("events");
+		const list = await readContainer(
+			(await store.get(head?.["manifest-list"] ?? "")) as Uint8Array,
+		);
+		const manifest = await readContainer(
+			(await store.get((list.records[0] as { manifest_path: string }).manifest_path)) as Uint8Array,
+		);
+		const counts = manifest.records.map((r) =>
+			Number((r as { data_file: { record_count: bigint } }).data_file.record_count),
+		);
+		expect(counts).toEqual([20_000, 20_000]);
+	});
+
+	it("leaves to the batch a table whose commit would pass what the invocation spends", async () => {
+		const engine = new FakeEngine({
+			events: [day("2026-09-21", 3), day("2026-09-22", 1)],
+			persons: [day("2026-09-21", 1)],
+		});
+		// The one statement, and a commit of two files: no more.
+		const allowance = new Allowance(1 + 2 + COMMIT_CALLS);
+		const hidden = await hideFromTables([ALICE], { engine, catalog, store }, allowance);
+		expect(hidden.events).toEqual({ rows: 4, partitions: 2, delete_files: 2 });
+		expect(hidden.persons).toEqual({
+			rows: 1,
+			partitions: 1,
+			skipped: "past what this invocation spends hiding: the batch erases them",
+		});
+		expect(memory.commits.get("persons")).toBeUndefined();
+		expect(allowance.left).toBe(0);
+		// Nothing left even to ask: every table says so.
+		const none = await hideFromTables([ALICE], { engine, catalog, store }, new Allowance(0));
+		expect(Object.values(none)).toEqual(
+			Array(7).fill({ error: "not looked for: past what this invocation spends hiding" }),
+		);
+	});
+
+	it("does nothing to recordings whose blocks were not all found, and the next look does it", async () => {
+		const ids = people(30_000);
+		const asked: string[] = [];
+		const engine: QueryEngine = {
+			run: async (plan) => {
+				asked.push(plan.sql);
+				const first = plan.sql.includes(`'${ids[0]}'`) && plan.sql.includes("block_key");
+				return {
+					rows: first
+						? [
+								{
+									block_key: "k1",
+									first: "2026-09-21T00:00:00Z",
+									last: "2026-09-21T00:00:00Z",
+									n: 1,
+								},
+							]
+						: [],
+				};
+			},
+		};
+		const deleted: string[] = [];
+		const deps = {
+			engine,
+			catalog,
+			store,
+			deleteBlocks: async (keys: string[]) => {
+				deleted.push(...keys);
+			},
+		};
+		// 30,000 ids are two statements; the allowance reads the first, and no more.
+		const short = await eraseRecordings(ids, deps, new Allowance(1));
+		expect(short).toEqual({
+			blocks_deleted: 0,
+			hidden: { error: expect.stringContaining("not all found") },
+			console_logs: { error: expect.stringContaining("not all found") },
+		});
+		expect([deleted, asked.length]).toEqual([[], 1]);
+		const whole = await eraseRecordings(ids, deps);
+		expect(whole).toMatchObject({ blocks_deleted: 1, hidden: { partitions: 1, delete_files: 1 } });
+		expect(deleted).toEqual(["k1"]);
+		const blocks = asked.filter((sql) => sql.includes("block_key"));
+		expect(blocks).toHaveLength(3);
+		expect(Math.max(...blocks.map((sql) => sql.length))).toBeLessThanOrEqual(STATEMENT_BYTES);
+	});
+});

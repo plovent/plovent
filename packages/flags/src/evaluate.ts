@@ -1,0 +1,504 @@
+/**
+ * A project's flags for one person, as Rules v2 evaluates them (FLAGS.md §4):
+ * - `evaluateRules` walks one flag's rules in order, as PostHog's
+ *   `rust/feature-flags/src/flags/evaluate_v2.rs` does, held to the
+ *   contract's person boolean corpus by `corpus.test.ts`. Experiments and
+ *   holdouts follow the contract's written rules, which PostHog has no
+ *   corpus or evaluator for yet;
+ * - `evaluateFlags` picks the flags a request is answered with, and
+ *   evaluates each after the flags it depends on.
+ */
+
+import { Zone } from "@plovent/query";
+import { type CohortContext, type CohortFailure, inCohort } from "./cohorts.ts";
+import { dependenciesOf, hasExperiment } from "./config.ts";
+import { hash01, inRollout, selectVariant, truncated } from "./hash.ts";
+import { type MatchContext, type MatchError, matchProperty } from "./properties.ts";
+import { pattern } from "./regex.ts";
+import type {
+	CohortPredicate,
+	Config,
+	DecidingRule,
+	EvaluationContext,
+	FlagDefinition,
+	FlagPredicate,
+	FlagResult,
+	FlagValue,
+	GroupPredicate,
+	GroupProperties,
+	Outcome,
+	PersonPredicate,
+	Rule,
+	Subject,
+} from "./types.ts";
+
+/** `sha1_60_v1`, or a stand-in for tests that need a given hash. */
+export type Hasher = (prefix: string, identifier: string, salt: string) => Promise<number>;
+
+/** A flag's value as another flag's `flag_evaluates_to` reads it; null for a flag that failed. */
+export type DependencyValue = FlagValue | null;
+
+export interface RuleContext {
+	/** Whom the rules assign: the person's distinct id, or a group flag's group key. */
+	identifier: string;
+	/** The person's properties; null when they could not be read. */
+	properties: Readonly<Record<string, unknown>> | null;
+	/** Whether a property missing from `properties` is known to be missing. */
+	complete: boolean;
+	matching: MatchContext;
+	/**
+	 * The value of a flag this one depends on: undefined for a flag that is
+	 * not there, null for one that failed or is in a cycle.
+	 */
+	dependency?: (key: string) => DependencyValue | undefined;
+	/** Whether the person is in a cohort, or why that cannot be worked out. */
+	cohort?: (id: number) => boolean | CohortFailure;
+	/** A group flag's own group type, which a group predicate naming none reads. */
+	aggregation?: number;
+	/**
+	 * The properties of the group the request names for a group type, by the
+	 * type's index; `unknown_type` when no group type has the index.
+	 */
+	groupAt?: (index: number) => GroupProperties | "unknown_type";
+}
+
+type Failure = Extract<Outcome, { reason: "error" | "dependency_error" }>;
+
+/** A person's or a group's property, compared; `properties` null when they could not be read. */
+function compare(
+	predicate: PersonPredicate | GroupPredicate,
+	properties: Readonly<Record<string, unknown>> | null,
+	complete: boolean,
+	context: RuleContext,
+): boolean | Failure {
+	const error = (kind: MatchError): Failure => ({ reason: "error", error: kind });
+	if (properties === null) return error("missing_context");
+	const operator = predicate.operator ?? "exact";
+	// Rules v2 refuses a pattern that does not compile wherever it is reached.
+	if (
+		(operator === "regex" || operator === "not_regex") &&
+		(typeof predicate.value !== "string" || pattern(predicate.value) === null)
+	) {
+		return error("invalid_regex");
+	}
+	const matched = matchProperty(predicate, properties, !complete, context.matching);
+	return typeof matched === "string" ? error(matched) : matched;
+}
+
+const person = (predicate: PersonPredicate, context: RuleContext) =>
+	compare(predicate, context.properties, context.complete, context);
+
+/**
+ * A group's property, as PostHog's mixed targeting reads one
+ * (`filter_needs_partial_props`): the group of the predicate's own type, or
+ * of the flag's when it names none.
+ * - Naming no type in a person flag, it reads no group: nothing is known of
+ *   one, so a property is missing.
+ * - A type no index names yet fails: the request may name the group under
+ *   a type this copy of the definitions does not know.
+ */
+function group(predicate: GroupPredicate, context: RuleContext): boolean | Failure {
+	const index = predicate.group_type_index ?? context.aggregation ?? null;
+	if (index === null) return compare(predicate, {}, true, context);
+	const found = context.groupAt?.(index) ?? "unknown_type";
+	if (found === "unknown_type") return { reason: "error", error: "missing_context" };
+	return compare(predicate, found.properties, found.complete, context);
+}
+
+/** `flag_evaluates_to`: `true` for any value but false and none, `false` for those, or the value. */
+function dependency(predicate: FlagPredicate, context: RuleContext): boolean | Failure {
+	const value = context.dependency?.(predicate.key);
+	if (value === undefined || value === null) {
+		return { reason: "dependency_error", dependency: predicate.key };
+	}
+	if (predicate.value === true) return value !== false;
+	if (predicate.value === false) return value === false;
+	return value === predicate.value;
+}
+
+/**
+ * `in` a cohort, or `not_in` it. Membership reads every property the person
+ * has, so it needs them all: with some unknown, a condition's `negation`
+ * would count a missing one as a match. PostHog refuses the same.
+ */
+function cohort(predicate: CohortPredicate, context: RuleContext): boolean | Failure {
+	if (context.properties === null || !context.complete) {
+		return { reason: "error", error: "missing_context" };
+	}
+	const member = context.cohort?.(predicate.value) ?? "missing";
+	if (member === "unknown_membership" || member === "behavioural" || member === "unready") {
+		return { reason: "error", error: "missing_context" };
+	}
+	if (typeof member === "string") {
+		return { reason: "dependency_error", dependency: `cohort:${predicate.value}` };
+	}
+	return predicate.operator === "not_in" ? !member : member;
+}
+
+/** Whether every predicate holds, in order, stopping at the first that does not or fails. */
+function targets(rule: Rule, context: RuleContext): boolean | Failure {
+	for (const predicate of rule.targeting.properties) {
+		const matched =
+			predicate.type === "flag"
+				? dependency(predicate, context)
+				: predicate.type === "cohort"
+					? cohort(predicate, context)
+					: predicate.type === "group"
+						? group(predicate, context)
+						: person(predicate, context);
+		if (typeof matched !== "boolean") return matched;
+		if (matched === (predicate.negation ?? false)) return false;
+	}
+	return true;
+}
+
+const sha1: Hasher = (prefix, identifier, salt) => hash01(prefix, identifier, salt);
+
+/**
+ * One flag's rules for one person. `hash` stands in for `sha1_60_v1` only in
+ * the corpus's white-box cases; it is not a way to choose an assignment.
+ */
+export async function evaluateRules(
+	config: Config,
+	context: RuleContext,
+	hash: Hasher = sha1,
+): Promise<Outcome> {
+	const subject = truncated(context.identifier);
+	const hashes = new Map<string, Promise<number>>();
+	const hashOf = (prefix: string, salt: string) => {
+		const key = `${prefix}\u0000${salt}`;
+		let hashed = hashes.get(key);
+		if (hashed === undefined) {
+			hashed = hash(prefix, subject, salt);
+			hashes.set(key, hashed);
+		}
+		return hashed;
+	};
+	const fallback = config.default_value;
+
+	for (const [index, rule] of config.rules.entries()) {
+		const targeted = targets(rule, context);
+		if (targeted === false) continue;
+		if (targeted !== true) return targeted;
+		const decided: DecidingRule = { id: rule.id, rule_type: rule.rule_type, index };
+		if (rule.rule_type === "targeted_release") {
+			return { reason: "targeting_match", value: rule.value, rule: decided };
+		}
+		if (rule.rule_type === "experiment" && rule.paused) {
+			return {
+				reason: "experiment_paused",
+				value: fallback,
+				rule: decided,
+				experiment_id: rule.experiment_id,
+			};
+		}
+		// No one to assign: a miss, whatever the percentage.
+		const assignable = subject !== "";
+		if (assignable && rule.rule_type === "experiment" && rule.holdout) {
+			const { id, seed, exclusion_percentage } = rule.holdout;
+			if (await inRollout(exclusion_percentage, () => hashOf(seed, ""))) {
+				return {
+					reason: "holdout",
+					value: fallback,
+					rule: decided,
+					experiment_id: rule.experiment_id,
+					holdout_id: id,
+				};
+			}
+		}
+		const prefix = `${rule.seed}.`;
+		const included =
+			assignable && (await inRollout(rule.rollout_percentage, () => hashOf(prefix, "")));
+		if (!included) {
+			if (rule.on_rollout_miss === "continue") continue;
+			return rule.rule_type === "experiment"
+				? {
+						reason: "rollout_miss",
+						value: fallback,
+						rule: decided,
+						experiment_id: rule.experiment_id,
+					}
+				: { reason: "rollout_miss", value: fallback, rule: decided };
+		}
+		if (rule.rule_type === "percentage_rollout") {
+			return { reason: "targeting_match", value: rule.value, rule: decided };
+		}
+		const variant = selectVariant(await hashOf(prefix, "variant"), rule.variants);
+		return {
+			reason: "experiment_split",
+			value: variant.value,
+			rule: decided,
+			experiment_id: rule.experiment_id,
+			variant_key: variant.key,
+		};
+	}
+	return { reason: "no_rule_match", value: fallback };
+}
+
+/** The key every survey's targeting flag starts with (`SURVEY_TARGETING_FLAG_PREFIX`). */
+export const SURVEY_TARGETING_PREFIX = "survey-targeting-";
+
+/** Which flags a request is answered with. */
+export interface Selection {
+	/** Only these, and what they depend on. */
+	keys?: readonly string[];
+	/**
+	 * Only surveys' targeting flags, which posthog-js asks for alone when it
+	 * loads surveys (`only_evaluate_survey_feature_flags`).
+	 */
+	surveysOnly?: boolean;
+	/** The caller's runtime, if known; flags for the other one are left out. */
+	runtime?: "all" | "client" | "server" | null;
+	/** Only flags sharing one of these tags, among flags that have tags. */
+	contexts?: readonly string[];
+}
+
+export interface Evaluation {
+	flags: Map<string, FlagResult>;
+	/** Some flag failed. */
+	errors: boolean;
+}
+
+/** Whether a flag is left out for the caller's runtime (`collect_excluded_by_runtime`). */
+function excludedByRuntime(flag: FlagDefinition, runtime: Selection["runtime"]): boolean {
+	if (runtime === "all") return false;
+	const own = flag.evaluation_runtime?.toLowerCase();
+	const flagRuntime = own === "client" || own === "server" ? own : null;
+	if (flagRuntime === null) return false;
+	return runtime === undefined || runtime === null || runtime !== flagRuntime;
+}
+
+/** Whether a flag is left out for the request's tags (`collect_excluded_by_tags`). */
+function excludedByContexts(
+	flag: FlagDefinition,
+	contexts: readonly string[] | undefined,
+): boolean {
+	if (!contexts || contexts.length === 0) return false;
+	const tags = flag.evaluation_contexts;
+	if (!tags || tags.length === 0) return false;
+	return !tags.some((tag) => contexts.includes(tag));
+}
+
+function plan(definitions: readonly FlagDefinition[], selection: Selection) {
+	const live = definitions.filter((flag) => !flag.deleted);
+	const byKey = new Map(live.map((flag) => [flag.key, flag]));
+	const candidates = live.filter(
+		(flag) =>
+			flag.active &&
+			(!selection.surveysOnly || flag.key.startsWith(SURVEY_TARGETING_PREFIX)) &&
+			!excludedByRuntime(flag, selection.runtime) &&
+			!excludedByContexts(flag, selection.contexts),
+	);
+	const candidateKeys = new Set(candidates.map((flag) => flag.key));
+
+	// The flags asked for, and everything they depend on.
+	let wanted = candidateKeys;
+	if (selection.keys && selection.keys.length > 0) {
+		wanted = new Set();
+		const visit = (key: string) => {
+			if (wanted.has(key) || !candidateKeys.has(key)) return;
+			wanted.add(key);
+			for (const next of dependenciesOf((byKey.get(key) as FlagDefinition).filters)) visit(next);
+		};
+		for (const key of selection.keys) visit(key);
+	}
+	const toEvaluate = candidates.filter((flag) => wanted.has(flag.key));
+	return { byKey, wanted, toEvaluate };
+}
+
+/** The flags a request evaluates: live, active, for its runtime and tags, asked for or depended on. */
+export function flagsFor(
+	definitions: readonly FlagDefinition[],
+	selection: Selection = {},
+): FlagDefinition[] {
+	return plan(definitions, selection).toEvaluate;
+}
+
+/**
+ * A value for `flag_evaluates_to`: false for no value, so a flag given its
+ * caller's default reads as off.
+ */
+const dependencyValueOf = (outcome: Outcome): DependencyValue =>
+	outcome.reason === "error" || outcome.reason === "dependency_error"
+		? null
+		: "value" in outcome
+			? (outcome.value ?? false)
+			: false;
+
+/**
+ * The key the request names for a group type: a string, or a number taken as
+ * its text, as PostHog takes it (`hashed_identifier`). Null for none.
+ */
+export function groupKeyOf(
+	groups: Readonly<Record<string, unknown>> | undefined,
+	type: string,
+): string | null {
+	const sent = groups && Object.hasOwn(groups, type) ? groups[type] : undefined;
+	const key = typeof sent === "number" && Number.isFinite(sent) ? String(sent) : sent;
+	return typeof key === "string" && key !== "" ? key : null;
+}
+
+/**
+ * A group flag's group: the type its index names in the project, and the key
+ * the request names for that type. Null when there is none to assign.
+ */
+export function groupOf(
+	config: Config,
+	groupTypes: Readonly<Record<string, string>> | undefined,
+	groups: Readonly<Record<string, unknown>> | undefined,
+): { type: string; key: string } | null {
+	const index = config.aggregation_group_type_index;
+	if (index === undefined) return null;
+	const type = groupTypes?.[String(index)];
+	if (type === undefined) return null;
+	const key = groupKeyOf(groups, type);
+	return key === null ? null : { type, key };
+}
+
+export async function evaluateFlags(
+	definitions: readonly FlagDefinition[],
+	subject: Subject,
+	context: EvaluationContext,
+	selection: Selection = {},
+): Promise<Evaluation> {
+	const { byKey, wanted, toEvaluate } = plan(definitions, selection);
+
+	// Dependencies first; a flag in a cycle, or after one, comes last.
+	const order: FlagDefinition[] = [];
+	const pending = new Map(
+		toEvaluate.map((flag) => [
+			flag.key,
+			new Set(dependenciesOf(flag.filters).filter((key) => wanted.has(key))),
+		]),
+	);
+	let progressed = true;
+	while (progressed) {
+		progressed = false;
+		for (const flag of toEvaluate) {
+			const waiting = pending.get(flag.key);
+			if (!waiting || waiting.size > 0) continue;
+			order.push(flag);
+			pending.delete(flag.key);
+			for (const other of pending.values()) other.delete(flag.key);
+			progressed = true;
+		}
+	}
+	const cyclic = new Set(pending.keys());
+	order.push(...toEvaluate.filter((flag) => cyclic.has(flag.key)));
+
+	const matching: MatchContext = {
+		zone: Zone.of(context.timezone),
+		now: context.now,
+		explicit: context.explicitExactMatching,
+	};
+	const values = new Map<string, DependencyValue>();
+	// Each cohort is worked out once per request, however many flags name it.
+	const cohortContext: CohortContext | null =
+		subject.personProperties === null
+			? null
+			: {
+					cohorts: new Map((context.cohorts ?? []).map((c) => [c.id, c])),
+					properties: subject.personProperties,
+					staticCohorts: subject.staticCohorts ? new Set(subject.staticCohorts) : null,
+					matching,
+					behaviour:
+						context.tallies && subject.tallies
+							? {
+									tallies: context.tallies,
+									states: subject.tallies,
+									clock: {
+										now: context.now,
+										weekStart: context.weekStart ?? "sunday",
+										zone: context.tallyZone ? Zone.of(context.tallyZone) : matching.zone,
+									},
+								}
+							: null,
+				};
+	const memberships = new Map<number, boolean | CohortFailure>();
+	const ruleContext: RuleContext = {
+		identifier: subject.distinctId,
+		properties: subject.personProperties,
+		complete: subject.complete,
+		matching,
+		dependency: (key) => {
+			if (cyclic.has(key)) return null;
+			if (values.has(key)) return values.get(key);
+			// A flag that is there but not evaluated here, inactive or another runtime's, is off.
+			return byKey.has(key) ? false : undefined;
+		},
+		cohort: (id) => (cohortContext ? inCohort(id, cohortContext, memberships) : "missing"),
+		groupAt: (index) => {
+			const type = context.groupTypes?.[String(index)];
+			if (type === undefined) return "unknown_type";
+			// A request naming no group of the type claims none: nothing is known of one.
+			if (groupKeyOf(subject.groups, type) === null) return { properties: {}, complete: true };
+			return subject.groupProperties?.[type] ?? { properties: {}, complete: false };
+		},
+	};
+	const flags = new Map<string, FlagResult>();
+	let errors = false;
+	for (const flag of order) {
+		let outcome: Outcome;
+		if (flag.filters.aggregation_group_type_index === undefined) {
+			outcome = await evaluateRules(flag.filters, ruleContext);
+		} else {
+			// A group flag assigns its group, by the key the request names for it.
+			const named = groupOf(flag.filters, context.groupTypes, subject.groups);
+			outcome = named
+				? await evaluateRules(flag.filters, {
+						...ruleContext,
+						identifier: named.key,
+						aggregation: flag.filters.aggregation_group_type_index,
+					})
+				: { reason: "missing_group_key" };
+		}
+		if (outcome.reason === "error" || outcome.reason === "dependency_error") errors = true;
+		values.set(flag.key, dependencyValueOf(outcome));
+		flags.set(flag.key, {
+			key: flag.key,
+			id: flag.id,
+			version: flag.version ?? 0,
+			has_experiment: hasExperiment(flag.filters),
+			outcome,
+		});
+	}
+	return { flags, errors };
+}
+
+/**
+ * The groups a flag's group predicates read, by the index of their type:
+ * each predicate's own, or the flag's when it names none. Each with the
+ * keys it reads.
+ */
+export function groupReads(flag: FlagDefinition): Map<number, Set<string>> {
+	const reads = new Map<number, Set<string>>();
+	for (const rule of flag.filters.rules) {
+		for (const predicate of rule.targeting.properties) {
+			if (predicate.type !== "group") continue;
+			const index = predicate.group_type_index ?? flag.filters.aggregation_group_type_index;
+			if (index === undefined || index === null) continue;
+			const keys = reads.get(index) ?? new Set<string>();
+			keys.add(predicate.key);
+			reads.set(index, keys);
+		}
+	}
+	return reads;
+}
+
+/**
+ * Whether a flag needs the stored person (`requires_db_preparation`): it
+ * reads a person property the request did not send, or names a cohort, whose
+ * membership reads them all.
+ */
+export function needsStoredPerson(
+	flag: FlagDefinition,
+	overrides: Readonly<Record<string, unknown>>,
+): boolean {
+	return flag.filters.rules.some((rule) =>
+		rule.targeting.properties.some(
+			(predicate) =>
+				predicate.type === "cohort" ||
+				(predicate.type === "person" && !Object.hasOwn(overrides, predicate.key)),
+		),
+	);
+}
