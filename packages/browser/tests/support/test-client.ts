@@ -13,6 +13,7 @@ import type { BrowserClient, GroupInfo, IdentifyInfo } from "../../src/browser-c
 import type {
 	ApiResponse,
 	CapturedEventInfo,
+	ConsentChange,
 	CaptureOptions,
 	Client,
 	Disposable,
@@ -46,6 +47,7 @@ export interface TestClientOptions {
 	session?: SessionContext;
 	canCapture?: boolean;
 	persistent?: boolean;
+	cookieless?: boolean;
 	isIngestionEndpoint?: (url: string) => boolean;
 	remoteConfig?: RemoteConfig;
 	logger?: Logger;
@@ -125,6 +127,7 @@ export class TestClient implements BrowserClient {
 	session: SessionContext;
 	canCapture: boolean;
 	persistent: boolean;
+	cookieless: boolean;
 	isIngestionEndpoint: (url: string) => boolean;
 
 	private _remoteConfigResult: RemoteConfigResult | undefined;
@@ -137,7 +140,7 @@ export class TestClient implements BrowserClient {
 	private _identifyPublisher = new Publisher<IdentifyInfo>();
 	private _groupPublisher = new Publisher<GroupInfo>();
 	private _resetPublisher = new Publisher<void>();
-	private _consentPublisher = new Publisher<{ readonly canCapture: boolean }>();
+	private _consentPublisher = new Publisher<ConsentChange>();
 
 	readonly onConsentChange = this._consentPublisher.listener;
 	readonly onEvent = this._eventPublisher.listener;
@@ -165,6 +168,7 @@ export class TestClient implements BrowserClient {
 		};
 		this.canCapture = options.canCapture ?? true;
 		this.persistent = options.persistent ?? true;
+		this.cookieless = options.cookieless ?? false;
 		this.isIngestionEndpoint = options.isIngestionEndpoint ?? (() => false);
 		this._remoteConfigResult = options.remoteConfig
 			? { ok: true, config: options.remoteConfig }
@@ -231,10 +235,21 @@ export class TestClient implements BrowserClient {
 		this._resetPublisher.publish(undefined);
 	}
 
-	/** Consent changes: capture allowed or not, as the client's own `onConsentChange` says. */
-	publishConsent(canCapture: boolean): void {
+	/**
+	 * Consent changes: capture allowed or not, as the client's own
+	 * `onConsentChange` says, and with consent handling whether capture is now
+	 * cookieless, and whether what was kept is to be forgotten.
+	 */
+	publishConsent(
+		canCapture: boolean,
+		change: { readonly cookieless?: boolean; readonly forget?: boolean } = {},
+	): void {
 		this.canCapture = canCapture;
-		this._consentPublisher.publish({ canCapture });
+		if (change.cookieless !== undefined) {
+			this.cookieless = change.cookieless;
+			this.persistent = !change.cookieless;
+		}
+		this._consentPublisher.publish({ canCapture, ...change });
 	}
 
 	dispose(): void {

@@ -1,0 +1,438 @@
+/**
+ * Cookieless mode end to end (API.md §5.46): posthog-js's cookieless events
+ * through the router, every capture protocol, into the sink, with the
+ * deployment's salts and state in the real `CookielessDO`; and `/flags`
+ * evaluating a cookieless visitor under the id ingest stores for them.
+ */
+
+import { MemorySink, NoopMeter, StaticTenantResolver } from "@plovent/adapters";
+import { type CookielessMode, forgetKeptSalts, objectCookielessStore } from "@plovent/cookieless";
+import type { Config, Definitions, FlagsPort, Predicate, StoredFlag } from "@plovent/flags";
+import type { IngestDeps, PersonRef } from "@plovent/ingest";
+import { env } from "cloudflare:workers";
+import { beforeEach, describe, expect, it } from "vitest";
+import { handleRequest } from "../src/router.ts";
+
+const TOKEN = "phc_cookieless_test";
+const ORIGIN = "https://ingest.example.test/posthog";
+const SITE = "https://www.shop.example";
+const UA =
+	"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/130.0 Safari/537.36";
+const ADDRESS = "203.0.113.42";
+const SENTINEL = "$posthog_cookieless";
+const DAY_MS = 86_400_000;
+
+let projects = 0;
+beforeEach(() => forgetKeptSalts());
+
+interface Edge {
+	call: (request: Request) => Promise<Response>;
+	sink: MemorySink;
+	project: string;
+	clock: { at: number };
+}
+
+function edge(
+	options: { mode?: CookielessMode; flags?: StoredFlag[]; warnings?: string[] } = {},
+): Edge {
+	const sink = new MemorySink();
+	const project = `cookieless-${++projects}-${Math.floor(Math.random() * 1e9)}`;
+	const clock = { at: Date.now() };
+	const deps: IngestDeps = {
+		tenants: new StaticTenantResolver(TOKEN, project),
+		people: {
+			touches: 0,
+			process: async (_p, distinctId, steps) => ({
+				results: steps.map((): PersonRef => ({
+					person_id: `person-${distinctId}`,
+					properties: {},
+					created_at: 0,
+				})),
+				cached: true,
+			}),
+			lookup: async () => null,
+		},
+		sink,
+		meter: new NoopMeter(),
+		clock: { now: () => clock.at },
+	};
+	const port: FlagsPort = {
+		definitions: async (now): Promise<Definitions> => ({
+			flags: options.flags ?? [],
+			cohorts: [],
+			tallies: [],
+			tallyZone: "UTC",
+			surveys: [],
+			surveysOptIn: false,
+			groupTypes: {},
+			revision: 1,
+			read_at: now,
+		}),
+		person: async () => null,
+		timezone: "UTC",
+		geoip: {},
+	};
+	const call = (request: Request) =>
+		handleRequest(request, {
+			deps,
+			flags: () => port,
+			cookieless: {
+				store: objectCookielessStore(env.COOKIELESS),
+				mode: async () => options.mode ?? 2,
+				timezone: () => "UTC",
+				warn: (_project, warnings) => options.warnings?.push(...warnings.map((w) => w.type)),
+			},
+		});
+	return { call, sink, project, clock };
+}
+
+/** posthog-js in cookieless mode: the sentinel, `$cookieless_mode`, and what it sends of the page. */
+function pageEvent(at: number, extra: Record<string, unknown> = {}) {
+	return {
+		event: "$pageview",
+		uuid: crypto.randomUUID(),
+		timestamp: new Date(at).toISOString(),
+		properties: {
+			distinct_id: SENTINEL,
+			$cookieless_mode: true,
+			$host: "www.shop.example",
+			$current_url: `${SITE}/pricing`,
+			$raw_user_agent: UA,
+			$timezone: "UTC",
+			$lib: "web",
+			...extra,
+		},
+	};
+}
+
+/** A browser's capture: from `ip`, with its own user agent, as posthog-js posts a batch. */
+function capture(events: unknown[], ip = ADDRESS, userAgent = UA): Request {
+	return new Request(`${ORIGIN}/e/?ver=1.300.0&_=${Date.now()}`, {
+		method: "POST",
+		body: JSON.stringify({ api_key: TOKEN, batch: events }),
+		headers: {
+			"content-type": "application/json",
+			"cf-connecting-ip": ip,
+			"user-agent": userAgent,
+			origin: SITE,
+		},
+	});
+}
+
+/** posthog-js's `/flags` for a cookieless visitor: the sentinel, its time zone, no device id. */
+function flags(
+	body: Record<string, unknown> = {},
+	headers: Record<string, string | null> = {},
+): Request {
+	const sent: Record<string, string> = {
+		"content-type": "application/json",
+		"cf-connecting-ip": ADDRESS,
+		"user-agent": UA,
+		origin: SITE,
+	};
+	for (const [name, value] of Object.entries(headers)) {
+		if (value === null) delete sent[name];
+		else sent[name] = value;
+	}
+	return new Request(`${ORIGIN}/flags/?v=2`, {
+		method: "POST",
+		body: JSON.stringify({ token: TOKEN, distinct_id: SENTINEL, timezone: "UTC", ...body }),
+		headers: sent,
+	});
+}
+
+const ruleId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+function stored(id: number, key: string, filters: Config): StoredFlag {
+	return {
+		id,
+		key,
+		name: "",
+		active: true,
+		deleted: false,
+		version: 1,
+		evaluation_runtime: "all",
+		evaluation_contexts: [],
+		created_at: 0,
+		updated_at: 0,
+		created_by: "admin",
+		filters,
+	};
+}
+
+/** A flag on for exactly one distinct id: which id `/flags` evaluated with. */
+const onlyFor = (id: number, key: string, distinctId: string) =>
+	stored(id, key, {
+		version: 2,
+		return_type: "boolean",
+		default_value: false,
+		rules: [
+			{
+				id: ruleId(id),
+				rule_type: "targeted_release",
+				targeting: {
+					properties: [
+						{
+							type: "person",
+							key: "distinct_id",
+							operator: "exact",
+							value: distinctId,
+						} as Predicate,
+					],
+				},
+				value: true,
+			},
+		],
+	});
+
+/** Half of everyone, by their distinct id. */
+const half = (id: number, key: string) =>
+	stored(id, key, {
+		version: 2,
+		return_type: "boolean",
+		default_value: false,
+		rules: [
+			{
+				id: ruleId(id),
+				rule_type: "percentage_rollout",
+				targeting: { properties: [] },
+				rollout_percentage: 50,
+				on_rollout_miss: "return_default",
+				assignment_algorithm: "sha1_60_v1",
+				seed: `seed-${id}`,
+				value: true,
+			},
+		],
+	});
+
+const enabled = async (response: Response, key: string) => {
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { flags: Record<string, { enabled: boolean }> };
+	return body.flags[key]?.enabled;
+};
+
+describe("cookieless capture", () => {
+	it("gives a visitor a daily id and a session, the same all day, and stores neither address nor user agent", async () => {
+		const { call, sink, clock } = edge();
+		expect((await call(capture([pageEvent(clock.at)]))).status).toBe(200);
+		clock.at += 10 * 60_000;
+		expect(
+			(await call(capture([pageEvent(clock.at, { $current_url: `${SITE}/cart` })]))).status,
+		).toBe(200);
+		const [first, second] = sink.events;
+		expect(first?.distinct_id).toMatch(/^cookieless_[A-Za-z0-9+/]{22}$/);
+		expect(second?.distinct_id).toBe(first?.distinct_id);
+		expect(first?.session_id).toBeTruthy();
+		expect(second?.session_id).toBe(first?.session_id);
+		const properties = JSON.parse(second?.properties ?? "{}") as Record<string, unknown>;
+		expect(properties.$device_id).toMatch(/^cookielessd_/);
+		for (const event of sink.events) {
+			const row = JSON.stringify(event);
+			expect(row).not.toContain(ADDRESS);
+			expect(row).not.toContain(UA);
+			expect(row).not.toContain("$raw_user_agent");
+			expect(row).not.toContain(SENTINEL);
+		}
+	});
+
+	it("gives the same visitor a different id the next day, and another visitor another", async () => {
+		const { call, sink, clock } = edge();
+		await call(capture([pageEvent(clock.at)]));
+		await call(capture([pageEvent(clock.at)], "198.51.100.7"));
+		clock.at += DAY_MS;
+		await call(capture([pageEvent(clock.at)]));
+		const [today, someoneElse, tomorrow] = sink.events.map((event) => event.distinct_id);
+		expect(someoneElse).not.toBe(today);
+		expect(tomorrow).not.toBe(today);
+		expect(tomorrow).toMatch(/^cookieless_/);
+	});
+
+	it("ends a session after 30 minutes without an event", async () => {
+		const { call, sink, clock } = edge();
+		await call(capture([pageEvent(clock.at)]));
+		clock.at += 31 * 60_000;
+		await call(capture([pageEvent(clock.at)]));
+		const [first, second] = sink.events;
+		expect(second?.distinct_id).toBe(first?.distinct_id);
+		expect(second?.session_id).not.toBe(first?.session_id);
+	});
+
+	it("is one session a day in stateless mode", async () => {
+		const { call, sink, clock } = edge({ mode: 1 });
+		await call(capture([pageEvent(clock.at)]));
+		clock.at += 3 * 3_600_000;
+		await call(capture([pageEvent(clock.at)]));
+		const [first, second] = sink.events;
+		expect(second?.distinct_id).toBe(first?.distinct_id);
+		expect(second?.session_id).toBe(first?.session_id);
+	});
+
+	it("drops cookieless events with mode 0, records the warning, and stores the rest", async () => {
+		const warnings: string[] = [];
+		const { call, sink, clock } = edge({ mode: 0, warnings });
+		const plain = {
+			...pageEvent(clock.at),
+			properties: { distinct_id: "known-visitor", $lib: "web" },
+		};
+		expect((await call(capture([pageEvent(clock.at), plain]))).status).toBe(200);
+		expect(sink.events.map((event) => event.distinct_id)).toEqual(["known-visitor"]);
+		expect(warnings).toEqual(["cookieless_team_disabled"]);
+	});
+
+	it("is the same on PostHog's v1 protocol", async () => {
+		const { call, sink, clock } = edge();
+		await call(capture([pageEvent(clock.at)]));
+		const v1 = new Request(`${ORIGIN}/i/v1/analytics/events`, {
+			method: "POST",
+			body: JSON.stringify({
+				created_at: new Date(clock.at).toISOString(),
+				// v1 carries the mode as the event's option, which capture makes `$cookieless_mode`.
+				batch: [
+					{ ...pageEvent(clock.at), distinct_id: SENTINEL, options: { cookieless_mode: true } },
+				],
+			}),
+			headers: {
+				authorization: `Bearer ${TOKEN}`,
+				"content-type": "application/json",
+				"cf-connecting-ip": ADDRESS,
+				"user-agent": UA,
+				"PostHog-Sdk-Info": "posthog-js/1.300.0",
+				"PostHog-Attempt": "1",
+				"PostHog-Request-Id": crypto.randomUUID(),
+				"PostHog-Request-Timestamp": new Date(clock.at).toISOString(),
+			},
+		});
+		expect((await call(v1)).status).toBe(200);
+		expect(sink.events).toHaveLength(2);
+		expect(sink.events[1]?.distinct_id).toBe(sink.events[0]?.distinct_id);
+	});
+});
+
+describe("cookieless /flags", () => {
+	it("evaluates a visitor under the id ingest stores for them that day", async () => {
+		const probe = edge();
+		await probe.call(capture([pageEvent(probe.clock.at)]));
+		const storedId = probe.sink.events[0]?.distinct_id as string;
+		expect(storedId).toMatch(/^cookieless_/);
+
+		// The same project, its flag on for that id alone.
+		const { call } = { call: edgeOf(probe.project, [onlyFor(1, "returning", storedId)]) };
+		expect(await enabled(await call(flags()), "returning")).toBe(true);
+		// Never told the id it was evaluated with.
+		expect(await (await call(flags())).text()).not.toContain(storedId);
+		// Someone else, from another address: another id.
+		expect(
+			await enabled(await call(flags({}, { "cf-connecting-ip": "198.51.100.7" })), "returning"),
+		).toBe(false);
+	});
+
+	it("follows a visitor's identify in stateful mode, as their next anonymous event does", async () => {
+		const probe = edge();
+		const at = probe.clock.at;
+		await probe.call(
+			capture([
+				pageEvent(at),
+				{
+					event: "$identify",
+					uuid: crypto.randomUUID(),
+					timestamp: new Date(at).toISOString(),
+					properties: {
+						distinct_id: "ada@example.com",
+						$anon_distinct_id: SENTINEL,
+						$cookieless_mode: true,
+						$host: "www.shop.example",
+						$raw_user_agent: UA,
+					},
+				},
+				pageEvent(at + 1_000),
+			]),
+		);
+		const [, , afterLogout] = probe.sink.events;
+		const call = edgeOf(probe.project, [onlyFor(2, "after", afterLogout?.distinct_id as string)]);
+		expect(await enabled(await call(flags()), "after")).toBe(true);
+	});
+
+	it("buckets cookieless visitors who differ in address or user agent independently", async () => {
+		const { call } = edge({ flags: [half(3, "half")] });
+		const answers = new Set<boolean | undefined>();
+		for (let i = 0; i < 24; i++) {
+			answers.add(
+				await enabled(await call(flags({}, { "cf-connecting-ip": `198.51.100.${i + 1}` })), "half"),
+			);
+		}
+		expect(answers).toEqual(new Set([true, false]));
+		const browsers = new Set<boolean | undefined>();
+		for (let i = 0; i < 24; i++) {
+			browsers.add(
+				await enabled(await call(flags({}, { "user-agent": `${UA} build/${i}` })), "half"),
+			);
+		}
+		expect(browsers).toEqual(new Set([true, false]));
+	});
+
+	it("evaluates the sentinel itself with mode 0, as PostHog does: one bucket for all", async () => {
+		const { call } = edge({ mode: 0, flags: [onlyFor(4, "sentinel", SENTINEL), half(5, "half")] });
+		expect(await enabled(await call(flags()), "sentinel")).toBe(true);
+		const answers = new Set<boolean | undefined>();
+		for (let i = 0; i < 12; i++) {
+			answers.add(
+				await enabled(await call(flags({}, { "cf-connecting-ip": `198.51.100.${i + 1}` })), "half"),
+			);
+		}
+		expect(answers.size).toBe(1);
+	});
+
+	it("never takes the sentinel as `$anon_distinct_id` for a hash key: a visitor keeps their own bucket", async () => {
+		// PostHog's test_cookieless_sentinel_anon_distinct_id_does_not_share_a_variant.
+		const { call } = edge({ flags: [half(6, "half")] });
+		for (const id of ["visitor-a", "visitor-b", "visitor-c", "visitor-d", "visitor-e"]) {
+			const own = await enabled(await call(flags({ distinct_id: id })), "half");
+			const withSentinel = await enabled(
+				await call(flags({ distinct_id: id, $anon_distinct_id: SENTINEL })),
+				"half",
+			);
+			expect(withSentinel).toBe(own);
+		}
+	});
+
+	it("refuses a cookieless request missing what the hash needs, as PostHog does", async () => {
+		const { call } = edge({ flags: [half(7, "half")] });
+		const noOrigin = await call(flags({}, { origin: null }));
+		expect(noOrigin.status).toBe(400);
+		expect(await noOrigin.text()).toContain("Missing required property: host");
+		const old = await call(flags({ sent_at: new Date(Date.now() - 10 * DAY_MS).toISOString() }));
+		expect(old.status).toBe(400);
+		// A request that turns flags off is not hashed at all.
+		expect((await call(flags({ disable_flags: true }, { origin: null }))).status).toBe(200);
+	});
+});
+
+/** Another edge on the same project, its flags these: so a test reads what an earlier capture stored. */
+function edgeOf(project: string, flags: StoredFlag[]) {
+	const port: FlagsPort = {
+		definitions: async (now): Promise<Definitions> => ({
+			flags,
+			cohorts: [],
+			tallies: [],
+			tallyZone: "UTC",
+			surveys: [],
+			surveysOptIn: false,
+			groupTypes: {},
+			revision: 1,
+			read_at: now,
+		}),
+		person: async () => null,
+		timezone: "UTC",
+		geoip: {},
+	};
+	return (request: Request) =>
+		handleRequest(request, {
+			deps: { tenants: new StaticTenantResolver(TOKEN, project) } as unknown as IngestDeps,
+			flags: () => port,
+			cookieless: {
+				store: objectCookielessStore(env.COOKIELESS),
+				mode: async () => 2,
+				timezone: () => "UTC",
+			},
+		});
+}

@@ -23,7 +23,13 @@ if [ -n "$missing" ]; then
 fi
 
 pnpm install --frozen-lockfile --prefer-offline --silent
+# The site-facing packages' dist/: their dependents, apps/site among them, typecheck
+# against its declarations, as a site that installs them does.
+pnpm --filter=@plovent/browser --filter=@plovent/worker --filter=@plovent/vite --filter=@plovent/astro run build
 node --experimental-strip-types scripts/check-versions.ts
+# The daily job's pushed image against the scripts it runs: a warning here,
+# a refusal in edge-self's deploy (scripts/check-daily-image.ts).
+node --experimental-strip-types --no-warnings scripts/check-daily-image.ts --warn
 pnpm run check
 pnpm -r typecheck
 pnpm run check:types

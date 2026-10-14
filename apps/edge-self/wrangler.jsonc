@@ -25,10 +25,15 @@
     // timezone and week_start, and any switch below by its lower-case name;
     // where it says nothing, the switch here holds. An id is part of every
     // person's id: never rename one.
-    // "PROJECTS": [
-    //   { "id": "default", "token": "phc_REDACTED", "name": "Marketing site" },
-    //   { "id": "app", "token": "phc_…", "name": "App", "timezone": "Europe/Berlin", "session_recording": "90d" }
-    // ],
+    "PROJECTS": [
+      { "id": "default", "token": "phc_REDACTED", "name": "Plovent site" },
+      { "id": "cashx-id", "token": "phc_REDACTED", "name": "Cashx.ID" },
+      {
+        "id": "principlestash",
+        "token": "phc_REDACTED",
+        "name": "Principle Stash",
+      },
+    ],
 
     // The parked products this deployment offers (API.md §3.12; ROADMAP.md,
     // "Refocus, 2026-10-08"): a comma-separated list of ai_observability,
@@ -233,6 +238,11 @@
       { "name": "LIBRARY", "class_name": "LibraryDO" },
       // Logs' rate-limit rules' buckets (API.md §5.23): one object per project.
       { "name": "LOGS_LIMITER", "class_name": "LogsLimiterDO" },
+      // Cookieless mode (API.md §5.46): `salts`, the deployment's daily salts,
+      // each deleted when its day can no longer be hashed; and a project's
+      // visitors' sessions and identifies, an object a day and shard, deleted
+      // with their day's salt. Without it, cookieless events are dropped.
+      { "name": "COOKIELESS", "class_name": "CookielessDO" },
     ],
   },
 
@@ -286,6 +296,7 @@
     "WarehouseDO": { "type": "durable-object", "storage": "sqlite" },
     "LibraryDO": { "type": "durable-object", "storage": "sqlite" },
     "LogsLimiterDO": { "type": "durable-object", "storage": "sqlite" },
+    "CookielessDO": { "type": "durable-object", "storage": "sqlite" },
     // Renamed to DailyJob once it compacted the rollup as well as erasing. A
     // removed class needs a tombstone, which retires its namespace.
     "ErasureJob": { "type": "durable-object", "state": "deleted" },

@@ -32,6 +32,29 @@ export default defineConfig({
 
 For Astro, use [`@plovent/astro`](../astro), which wraps this plugin.
 
+Its peers are Vite 8 and, for `@plovent/vite/tanstack-start`,
+`@tanstack/react-start` 1.168 or later.
+
+### From a tarball, until it is published
+
+`pnpm pack:sites` in plovent's repository packs the site-facing packages into
+its `.tarballs/`. Copy them into the site, say into `vendor/`. A packed
+package names the plovent packages it depends on by version, which no
+registry has yet, so point those at their tarballs first, then add this one:
+
+```yaml
+# pnpm-workspace.yaml
+overrides:
+  "@plovent/worker": file:vendor/plovent-worker-0.1.0.tgz
+  "@plovent/browser": file:vendor/plovent-browser-0.1.0.tgz
+```
+
+```bash
+pnpm add ./vendor/plovent-vite-0.1.0.tgz
+```
+
+Once it is published, drop the overrides and `pnpm add @plovent/vite`.
+
 ## Settings
 
 From the environment, the process's or the project's `.env` files (read as
@@ -74,6 +97,8 @@ Other options:
   clicks only where the project turns them on (`HEATMAPS_OPT_IN`,
   `CAPTURE_DEAD_CLICKS`), unless their `enabled` option says. Each loads what
   does the work only then.
+- `capture.consent`: `"auto"` (the default), `"required"`, `"none"`, `false`,
+  or `{ ask, banner }`. See [Consent and privacy](#consent-and-privacy).
 - `server: false`: give the site's server nothing (`virtual:plovent/server`
   is then null, and the middleware does nothing). `server.bootstrap`:
   `false`, or `{ timeoutMs, flagKeys }` (500 ms, every flag);
@@ -120,12 +145,20 @@ release (`virtual:plovent/server`). For each request it:
   deployment while the page renders, at most 500 ms, so the page starts with
   them and asks `/flags` nothing (a first visit is served as it is, and the
   browser asks);
+- **reads the visitor's consent**: their answer from its cookie, Global
+  Privacy Control (`Sec-GPC`) as a no, and for one who has not answered,
+  whether they must be asked, which it asks the deployment for their country
+  (`?country=`, once a country an isolate, at most 300 ms). Their identity
+  cookie is read only after a yes, or where no one need ask; and each page is
+  told what was decided, so the browser starts with it;
 - **names the Ray ID** in `Server-Timing: cf-ray;desc="…"`, which a session
   recording keeps with each request.
 
 Turn on Workers traces and Issues in the site's own `wrangler.jsonc`, where
-`user.id` and `session.id` then show. To give Cloudflare nothing of the
-visitor, leave the middleware out of `requestMiddleware`:
+`user.id` and `session.id` then show; `observability.issues.enabled` needs
+wrangler 4.134.0 or later, and an older one warns and drops it. To give
+Cloudflare nothing of the visitor, leave the middleware out of
+`requestMiddleware`:
 
 ```jsonc
 {
@@ -139,6 +172,74 @@ visitor, leave the middleware out of `requestMiddleware`:
 The span API (`tracing.getActiveSpan()` from `cloudflare:workers`) is in
 workerd since 2026-09-04, announced on 2026-09-25; on an older runtime nothing
 is set, and the rest still runs. The middleware never fails a request.
+
+## Consent and privacy
+
+plovent handles consent for the site, by default (`capture.consent:
+"auto"`):
+
+- **Asked only where the law asks.** A visitor whose country requires
+  consent, by default the EU, the EEA, the UK and Switzerland and anyone
+  plovent cannot place, as the project's settings decide, is counted
+  cookieless until they say yes: PostHog's cookieless mode, a daily hash
+  plovent cannot reverse, with nothing read from or written to their device
+  but the answer. They are asked with a small banner. Everyone else is
+  captured as before, keeping the identity cookie, and can opt out from the
+  site's "Privacy choices".
+- **Global Privacy Control** is a no everywhere: the visitor is counted
+  cookieless and not asked.
+- **A yes** keeps the visitor from then on, replay and the identity cookie
+  included; **a no** keeps them cookieless, and removes what was kept.
+
+`"required"` asks everyone; `"none"` asks no one, but still honours an
+opt-out and Global Privacy Control; `false` leaves consent to the app.
+
+**The banner**, `<plovent-consent>`, shows only where a visitor must be
+asked: Accept and Reject side by side, of equal weight, and a link to the
+privacy page. It is not a modal, works with the keyboard and screen readers,
+follows the page's theme (its `color-scheme`, or `--plovent-consent-*`
+variables) and `prefers-reduced-motion`. Its code, about 3 KB gzipped, loads
+only when it shows. Options: `capture.consent.banner: { privacyUrl, position,
+text }`, or `false` to place your own. Without `privacyUrl` its link goes to
+the deployment's own notice; point it at the site's privacy page.
+
+**Privacy choices**: anything carrying `data-plovent-consent-open` opens the
+banner, where the visitor can change their answer, as the law asks it be as
+easy to change as to give. In React:
+
+```tsx
+import { ConsentBanner, PrivacyChoices, PrivacyNotice } from "@plovent/vite/react";
+
+<PrivacyChoices />                         // a button, "Privacy choices"
+<ConsentBanner position="bottom-right" />  // to place the banner yourself
+<PrivacyNotice notice={notice} />          // the deployment's notice, in your page
+```
+
+**The privacy notice** is written by the deployment from what the project
+actually does (API.md §5.46): what is collected, the cookie and when it is
+set, cookieless counting, how long data is kept, Cloudflare as processor,
+and erasure. `virtual:plovent/privacy` gives `privacyNotice()`, to fetch it
+in a loader as the page renders, `noticeHtml()` to render its sections into
+the page's own markup, and `privacyUrl`, the deployment's page of it.
+
+```ts
+// src/routes/privacy.tsx
+import { createFileRoute } from "@tanstack/react-router";
+import { createServerFn } from "@tanstack/react-start";
+import { PrivacyNotice } from "@plovent/vite/react";
+import { privacyNotice } from "virtual:plovent/privacy";
+
+const notice = createServerFn().handler(() => privacyNotice());
+
+export const Route = createFileRoute("/privacy")({
+	loader: () => notice(),
+	component: () => <PrivacyNotice notice={Route.useLoaderData()} />,
+});
+```
+
+The site's server reads the answer too (above). These defaults follow the
+common reading of the EU's ePrivacy and data protection rules; they are not
+legal advice.
 
 ## Source maps and chunk ids
 
@@ -231,9 +332,18 @@ an unchanged chunk is one set across releases.
   ```
 
 - `virtual:plovent/server` — the site's server's `@plovent/worker` options,
-  from the build: `{ projectToken, host, release, bootstrap, serverTiming }`,
-  or null in the client and with `server: false`. The public token only: never
-  the API token.
+  from the build: `{ projectToken, host, release, bootstrap, serverTiming,
+  consent }`, or null in the client and with `server: false`. The public token
+  only: never the API token.
+- `virtual:plovent/consent` — the banner, `<plovent-consent>`
+  (`defineConsentElement`, `mountConsent`, `openConsent`), and `options`, the
+  plugin's for it: for a page that places it itself. In a server, the options
+  alone.
+- `virtual:plovent/privacy` — `privacyNotice(format?)`, the deployment's
+  notice for the project (`json` by default, `html` or `markdown`), on a
+  server or in a browser; `noticeHtml(notice)`; and `privacyUrl`.
+- `@plovent/vite/react` — `ConsentBanner`, `PrivacyChoices` and
+  `PrivacyNotice`, above.
 - `@plovent/vite/tanstack-start` — `ploventRequest`, the request middleware
   above, which reads `virtual:plovent/server`.
 
@@ -263,8 +373,9 @@ and heatmaps' collector, about 11 KB with the detector it marks dead clicks
 with, only while each is on, about 15 KB the three, as they share their DOM
 code and one detector. Tracing headers add about 1.2 KB and the identity
 cookie about 1.4 KB at page load, about 39 KB in all with the other six. Turn
-off what a site does not use. The site's server adds `@plovent/worker`, about
-2.5 KB gzipped, to the Worker.
+off what a site does not use. Consent handling adds about 4 KB to the core;
+the banner, about 3 KB, loads only where a visitor is asked. The site's server
+adds `@plovent/worker`, about 3.7 KB gzipped, to the Worker.
 
 ## Tests
 
@@ -282,3 +393,8 @@ own that nothing imports statically. The TanStack Start site runs
 `unstable_startWorker`): a returning visitor's page comes with their flags,
 a first visit's as it is, and each with its Ray ID. The sites build against
 `@plovent/browser`'s `dist/`, rebuilt first whenever its source is newer.
+
+In the repository, this package, `@plovent/astro` and `@plovent/worker` run
+from their source, but their types are their built declarations, as a site
+that installs them gets: `pnpm build` before typechecking what depends on
+them (`pnpm verify` does).

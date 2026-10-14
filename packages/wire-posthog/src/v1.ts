@@ -29,8 +29,10 @@
  * PostHog's latest, work in progress included.
  *
  * Not ported: PostHog's own machinery — its rate limiters, overflow routing,
- * event restrictions, AI lanes and gateway provenance, historical rerouting
- * and cookieless hashing.
+ * event restrictions, AI lanes and gateway provenance, and historical
+ * rerouting. Cookieless hashing is ingest's, for every protocol
+ * (`@plovent/cookieless`, API.md §5.46): this sets `$cookieless_mode` from
+ * the event's option, for it to read.
  *
  * ## Where this differs, and why
  *

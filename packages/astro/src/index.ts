@@ -13,6 +13,7 @@
 
 import { type PloventOptions, plovent as vitePlugin } from "@plovent/vite";
 import type { AstroIntegration } from "astro";
+import { middlewareFile } from "./middleware-file.ts";
 
 export type {
 	CaptureOptions,
@@ -47,9 +48,10 @@ export default function plovent(options: PloventOptions = {}): AstroIntegration 
 				// A module script in every page, bundled with the page's own.
 				if (injects) injectScript("page", `import "virtual:plovent/client";`);
 				// The site's own server: ahead of the site's middleware, so it is around all of it.
-				// By its file, which resolves wherever the site has this package.
+				// By its file, which resolves wherever the site has this package: beside this one,
+				// with its extension, `.ts` in the repository and `.js` once built.
 				if (options.server !== false) {
-					addMiddleware({ entrypoint: new URL("./middleware.ts", import.meta.url), order: "pre" });
+					addMiddleware({ entrypoint: middlewareFile(import.meta.url), order: "pre" });
 				}
 			},
 		},

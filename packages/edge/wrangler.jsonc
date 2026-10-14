@@ -7,10 +7,12 @@
     "bindings": [
       { "name": "PERSON", "class_name": "PersonDO" },
       { "name": "GROUP", "class_name": "GroupDO" },
+      { "name": "COOKIELESS", "class_name": "CookielessDO" },
     ],
   },
   "exports": {
     "PersonDO": { "type": "durable-object", "storage": "sqlite" },
     "GroupDO": { "type": "durable-object", "storage": "sqlite" },
+    "CookielessDO": { "type": "durable-object", "storage": "sqlite" },
   },
 }

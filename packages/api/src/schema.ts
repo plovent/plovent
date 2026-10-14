@@ -5790,6 +5790,36 @@ const SettingsFields = {
 			"PostHog's: whether remote config turns network timing in recordings on. Off unless set, where PostHog's is on",
 		),
 	),
+	cookieless_server_hash_mode: v.pipe(
+		v.picklist([0, 1, 2]),
+		v.description(
+			"PostHog's: how events sent cookieless, posthog-js's `cookieless_mode`, are counted (API.md §5.46). `2`, stateful, unless set: a daily hash of the visitor, with 30-minute sessions and `$identify` joined; `1`, stateless, which PostHog has retired: the day's hash, one session a day, no state, `$identify` dropped; `0`: dropped, PostHog's default",
+		),
+	),
+	consent_required: v.pipe(
+		v.nullable(
+			v.union([
+				v.boolean(),
+				list(
+					v.pipe(
+						v.string(),
+						v.regex(/^[A-Z]{2}$/, "a country is its ISO 3166-1 alpha-2 code, upper case"),
+					),
+					0,
+					300,
+				),
+			]),
+		),
+		v.description(
+			"Where remote config's `consent.required` asks a visitor before anything is stored on their device (API.md §5.46): null, unless set, for the EU, the EEA, the UK and Switzerland; `true` for everywhere; `false` for nowhere; or the countries, by ISO 3166-1 alpha-2 code, which replace the default list",
+		),
+	),
+	consent_required_unknown_country: v.pipe(
+		v.boolean(),
+		v.description(
+			"Whether a visitor whose country is unknown is asked, under the default countries or a list: true unless set",
+		),
+	),
 	agent_writes: v.pipe(
 		v.object({
 			enabled: v.pipe(
@@ -5985,6 +6015,40 @@ export const ProjectSettings = v.object({
 	),
 });
 
+export const PrivacyNotice = v.pipe(
+	v.object({
+		title: v.string(),
+		project: v.object({ id: v.string(), name: v.string() }),
+		sections: v.pipe(
+			v.array(
+				v.object({
+					id: v.pipe(
+						v.string(),
+						v.description(
+							"`collected`, `consent`, `cookie`, `cookieless` where visits are counted before consent, `retention`, `processor` and `erasure`, in that order",
+						),
+					),
+					heading: v.string(),
+					paragraphs: v.pipe(
+						v.array(v.string()),
+						v.description("Markdown: each a paragraph, or a list, one `- ` item a line"),
+					),
+				}),
+			),
+			v.description("The notice, section by section, as the Markdown and HTML forms write it"),
+		),
+		facts: v.pipe(
+			v.record(v.string(), v.unknown()),
+			v.description(
+				"What the sections are written from: `collected`, `consent`, `cookie`, `cookieless`, `retention`, `processor` and `destinations`",
+			),
+		),
+	}),
+	v.description(
+		"A project's privacy notice, written from what it and the deployment do (API.md §5.46)",
+	),
+);
+
 export const ProjectSettingsRequest = v.pipe(
 	v.strictObject({
 		test_account_filters: v.optional(SettingsFields.test_account_filters),
@@ -6022,6 +6086,9 @@ export const ProjectSettingsRequest = v.pipe(
 		session_recording_trigger_groups: v.optional(SettingsFields.session_recording_trigger_groups),
 		session_replay_config: v.optional(SettingsFields.session_replay_config),
 		capture_performance_opt_in: v.optional(SettingsFields.capture_performance_opt_in),
+		cookieless_server_hash_mode: v.optional(SettingsFields.cookieless_server_hash_mode),
+		consent_required: v.optional(SettingsFields.consent_required),
+		consent_required_unknown_country: v.optional(SettingsFields.consent_required_unknown_country),
 		agent_writes: v.optional(AgentWritesChange),
 		guardrails: v.optional(GuardrailsChange),
 	}),

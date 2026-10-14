@@ -28,12 +28,15 @@
  *   started a session yet sends no session or window id rather than starting
  *   one, as `checkAndGetSessionAndWindowId(true)` would.
  * - Nothing is added where the visitor may not be captured, or to the client's
- *   own requests.
+ *   own requests. While the client captures cookieless no id goes, as
+ *   posthog-js sends no sentinel and no session then: the site's server
+ *   learns of no visitor (a `traceparent` still goes).
  * - A W3C `traceparent` can go too (`traceparent: true`), a new trace for each
  *   request that carries none.
  */
 
 import type { Client, Extension, ExtensionToken } from "../common/index.ts";
+import { COOKIELESS_SENTINEL } from "../sentinel.ts";
 import { patch } from "../web/patch.ts";
 
 export const DISTINCT_ID_HEADER = "x-plovent-distinct-id";
@@ -337,14 +340,18 @@ export const tracingSource = (
 			return undefined;
 		}
 		const values: Record<string, string> = {};
-		// Read as it stands: a request is not activity, and starts no session.
-		const { sessionId, windowId } = client.session;
-		if (sessionId) values[SESSION_ID_HEADER] = sessionId;
-		if (windowId) values[WINDOW_ID_HEADER] = windowId;
-		const distinctId = client.distinctId;
-		if (distinctId) values[DISTINCT_ID_HEADER] = distinctId;
-		const anonymousId = client.anonymousId;
-		if (anonymousId) values[ANONYMOUS_ID_HEADER] = anonymousId;
+		if (!client.cookieless) {
+			// Read as it stands: a request is not activity, and starts no session.
+			const { sessionId, windowId } = client.session;
+			if (sessionId) values[SESSION_ID_HEADER] = sessionId;
+			if (windowId) values[WINDOW_ID_HEADER] = windowId;
+			const distinctId = client.distinctId;
+			if (distinctId && distinctId !== COOKIELESS_SENTINEL) values[DISTINCT_ID_HEADER] = distinctId;
+			const anonymousId = client.anonymousId;
+			if (anonymousId && anonymousId !== COOKIELESS_SENTINEL) {
+				values[ANONYMOUS_ID_HEADER] = anonymousId;
+			}
+		}
 		if (traceparent) {
 			const value = newTraceparent();
 			if (value) values[TRACEPARENT_HEADER] = value;

@@ -101,6 +101,12 @@ export interface FlagsBootstrap {
 	readonly featureFlags?: Readonly<Record<string, FlagValue>> | undefined;
 	/** A `/flags` v3 answer, as `fetchFlags` returns it, used whole: exposures then carry its reasons. */
 	readonly response?: FlagsResponse | undefined;
+	/**
+	 * Whether the visitor must be asked for consent, as the server that rendered
+	 * the page decided by their country (`@plovent/worker`): the client starts
+	 * with it rather than waiting for remote config, which still corrects it.
+	 */
+	readonly consent?: { readonly required: boolean; readonly country: string | null } | undefined;
 }
 
 /** How a flag is read. */

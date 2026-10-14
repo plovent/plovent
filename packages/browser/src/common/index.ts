@@ -12,6 +12,7 @@ export type {
 	CapturedEventInfo,
 	CaptureOptions,
 	Client,
+	ConsentChange,
 	DeepReadonly,
 	EventPropertyContext,
 	Logger,

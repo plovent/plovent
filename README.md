@@ -116,9 +116,11 @@ pnpm --filter @plovent/edge-self deploy
 
 The daily job runs in a Cloudflare Container. `sh scripts/push-daily-image.sh`
 builds its image with Apple's `container`, or Docker where that is what runs,
-and pushes it to Cloudflare's registry. Put the name it prints in
-`containers[0].image` in `apps/edge-self/wrangler.jsonc`: a deploy that
-names a pushed image builds nothing.
+pushes it to Cloudflare's registry and names it in `apps/edge-self/wrangler.jsonc`:
+a deploy that names a pushed image builds nothing. The image is tagged with
+the last commit to change what it is built from, and
+`scripts/check-daily-image.ts` compares the two: edge-self's `deploy` refuses
+an image older than its scripts, and `pnpm verify` warns about one.
 
 One deployment serves several sites: list them in `PROJECTS` in
 `wrangler.jsonc`, each with its own project token, and they share its streams

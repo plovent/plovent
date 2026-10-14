@@ -13,12 +13,13 @@ import {
 	NoopMeter,
 	StaticTenantResolver,
 } from "@plovent/adapters";
+import { CookielessDO } from "@plovent/cookieless";
 import { GroupDO, GroupLayer } from "@plovent/group";
 import { systemClock } from "@plovent/ingest";
 import { DOPersonResolver, PersonDO } from "@plovent/person";
 import { handleRequest } from "../src/index.ts";
 
-export { GroupDO, PersonDO };
+export { CookielessDO, GroupDO, PersonDO };
 
 export const sink = new MemorySink();
 export const logSink = new MemoryLogSink();

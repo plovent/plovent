@@ -1,0 +1,229 @@
+/**
+ * Remote config's `consent` (API.md §5.46): whether a visitor is asked
+ * before anything is stored on their device, by their country and the
+ * project's settings; the same answer for everyone in a country, cached as
+ * remote config is, and naming nothing of the visitor but their country.
+ */
+
+import { StaticTenantResolver } from "@plovent/adapters";
+import { definitionsOf, type FlagsPort, MemoryFlagStore } from "@plovent/flags";
+import type { IngestDeps } from "@plovent/ingest";
+import { describe, expect, it } from "vitest";
+import { handleRequest } from "../src/router.ts";
+
+const TOKEN = "phc_consent_config_test";
+const ORIGIN = "https://ingest.example.test/posthog";
+const NOW = Date.UTC(2026, 9, 14);
+
+let projects = 0;
+
+async function edgeWith(settings: Record<string, unknown> = {}) {
+	const flags = new MemoryFlagStore();
+	await flags.changeProjectSettings(settings, NOW);
+	const project = `consent-${++projects}`;
+	const port: FlagsPort = {
+		definitions: (now) => definitionsOf(flags, project, now),
+		person: async () => null,
+		timezone: "UTC",
+		geoip: {},
+	};
+	return (path: string, init: { country?: string; cf?: string; ip?: string; ua?: string } = {}) =>
+		handleRequest(
+			new Request(`${ORIGIN}${path}`, {
+				headers: {
+					origin: "https://www.shop.example",
+					referer: "https://www.shop.example/pricing",
+					"cf-connecting-ip": init.ip ?? "203.0.113.42",
+					"user-agent": init.ua ?? "Mozilla/5.0 Firefox/131.0",
+					...(init.country ? { "cf-ipcountry": init.country } : {}),
+				},
+				...(init.cf ? { cf: { country: init.cf } } : {}),
+			}),
+			{
+				deps: { tenants: new StaticTenantResolver(TOKEN, project) } as unknown as IngestDeps,
+				flags: () => port,
+			},
+		);
+}
+
+const consentOf = async (response: Response) =>
+	((await response.json()) as { consent?: unknown }).consent;
+
+const CONFIG = `/array/${TOKEN}/config`;
+
+describe("remote config's consent", () => {
+	it("asks in the EU, the EEA, the UK and Switzerland by default, and not elsewhere", async () => {
+		const ask = await edgeWith();
+		for (const country of ["DE", "FR", "NO", "GB", "CH"]) {
+			expect(await consentOf(await ask(CONFIG, { country }))).toEqual({ required: true, country });
+		}
+		for (const country of ["US", "BR", "JP"]) {
+			expect(await consentOf(await ask(CONFIG, { country }))).toEqual({ required: false, country });
+		}
+	});
+
+	it("asks a visitor whose country is unknown, unless the project says not to", async () => {
+		expect(await consentOf(await (await edgeWith())(CONFIG))).toEqual({
+			required: true,
+			country: null,
+		});
+		expect(await consentOf(await (await edgeWith())(CONFIG, { country: "XX" }))).toEqual({
+			required: true,
+			country: null,
+		});
+		const relaxed = await edgeWith({ consent_required_unknown_country: false });
+		expect(await consentOf(await relaxed(CONFIG, { country: "T1" }))).toEqual({
+			required: false,
+			country: null,
+		});
+	});
+
+	it("follows the project's setting: everywhere, nowhere, or its own countries", async () => {
+		expect(
+			await consentOf(
+				await (
+					await edgeWith({ consent_required: true })
+				)(CONFIG, { country: "US" }),
+			),
+		).toEqual({ required: true, country: "US" });
+		expect(
+			await consentOf(
+				await (
+					await edgeWith({ consent_required: false })
+				)(CONFIG, { country: "DE" }),
+			),
+		).toEqual({ required: false, country: "DE" });
+		const own = await edgeWith({ consent_required: ["BR", "CA"] });
+		expect(await consentOf(await own(CONFIG, { country: "BR" }))).toEqual({
+			required: true,
+			country: "BR",
+		});
+		expect(await consentOf(await own(CONFIG, { country: "DE" }))).toEqual({
+			required: false,
+			country: "DE",
+		});
+	});
+
+	it("reads Cloudflare's own country before the header", async () => {
+		const ask = await edgeWith();
+		const answer = await ask(CONFIG, { cf: "DE", country: "US" });
+		expect(await consentOf(answer)).toEqual({ required: true, country: "DE" });
+	});
+
+	it("is the same for everyone in a country, names nothing else of them, and is cached by country", async () => {
+		const ask = await edgeWith();
+		const one = await ask(CONFIG, { country: "DE", ip: "203.0.113.42", ua: "Firefox/131.0" });
+		const other = await ask(CONFIG, { country: "DE", ip: "198.51.100.7", ua: "Chrome/130.0" });
+		const [oneBody, otherBody] = [await one.text(), await other.text()];
+		expect(otherBody).toBe(oneBody);
+		for (const fragment of ["203.0.113.42", "198.51.100.7", "Firefox", "Chrome"]) {
+			expect(oneBody).not.toContain(fragment);
+		}
+		expect(one.headers.get("cache-control")).toBe("public, max-age=300");
+		expect(one.headers.get("vary")).toContain("CF-IPCountry");
+		const elsewhere = await (await ask(CONFIG, { country: "US" })).text();
+		expect(elsewhere).not.toBe(oneBody);
+	});
+
+	it("is in config.js, and in /flags' config", async () => {
+		const ask = await edgeWith();
+		const script = await (await ask(`${CONFIG}.js`, { country: "DE" })).text();
+		expect(script).toContain('"consent":{"required":true,"country":"DE"}');
+		const flags = await handleRequest(
+			new Request(`${ORIGIN}/flags/?v=2&config=true`, {
+				method: "POST",
+				body: JSON.stringify({ token: TOKEN, distinct_id: "ada" }),
+				headers: { "content-type": "application/json", "cf-ipcountry": "US" },
+			}),
+			{
+				deps: {
+					tenants: new StaticTenantResolver(TOKEN, "consent-flags"),
+				} as unknown as IngestDeps,
+			},
+		);
+		expect(((await flags.json()) as { consent?: unknown }).consent).toEqual({
+			required: false,
+			country: "US",
+		});
+	});
+});
+
+describe("`?country=`: a site's own server asking for its visitor", () => {
+	it("beats Cloudflare's country and the header", async () => {
+		const ask = await edgeWith();
+		expect(await consentOf(await ask(`${CONFIG}?country=us`, { cf: "DE", country: "DE" }))).toEqual(
+			{
+				required: false,
+				country: "US",
+			},
+		);
+		expect(await consentOf(await ask(`${CONFIG}?country=FR`, { cf: "US", country: "US" }))).toEqual(
+			{
+				required: true,
+				country: "FR",
+			},
+		);
+	});
+
+	it("is unknown when empty, XX or T1, and the project's unknown-country setting answers", async () => {
+		const ask = await edgeWith();
+		for (const value of ["", "XX", "t1", "%20"]) {
+			expect(await consentOf(await ask(`${CONFIG}?country=${value}`, { cf: "US" })), value).toEqual(
+				{
+					required: true,
+					country: null,
+				},
+			);
+		}
+		const relaxed = await edgeWith({ consent_required_unknown_country: false });
+		expect(await consentOf(await relaxed(`${CONFIG}?country=XX`, { cf: "DE" }))).toEqual({
+			required: false,
+			country: null,
+		});
+	});
+
+	it("refuses anything but two letters, 400", async () => {
+		const ask = await edgeWith();
+		for (const value of ["DEU", "D", "1A", "D-", "ü"]) {
+			const answer = await ask(`${CONFIG}?country=${encodeURIComponent(value)}`);
+			expect(answer.status, value).toBe(400);
+			expect(await answer.text()).toContain("ISO 3166-1 alpha-2");
+		}
+		expect((await ask(`${CONFIG}.js?country=DEU`)).status).toBe(400);
+	});
+
+	it("answers what a request from that country is answered, in config.js too", async () => {
+		const ask = await edgeWith();
+		const named = await (
+			await ask(`${CONFIG}?country=DE`, { cf: "US", ip: "198.51.100.7" })
+		).text();
+		const from = await (await ask(CONFIG, { cf: "DE" })).text();
+		expect(named).toBe(from);
+		const namedScript = await (await ask(`${CONFIG}.js?country=de`, { cf: "US" })).text();
+		expect(namedScript).toBe(await (await ask(`${CONFIG}.js`, { cf: "DE" })).text());
+	});
+
+	it("is taken by `/flags` where it asks for config, and refused there too", async () => {
+		const flags = (query: string) =>
+			handleRequest(
+				new Request(`${ORIGIN}/flags/?v=2${query}`, {
+					method: "POST",
+					body: JSON.stringify({ token: TOKEN, distinct_id: "ada" }),
+					headers: { "content-type": "application/json", "cf-ipcountry": "US" },
+				}),
+				{
+					deps: {
+						tenants: new StaticTenantResolver(TOKEN, "consent-flags"),
+					} as unknown as IngestDeps,
+				},
+			);
+		const answer = await flags("&config=true&country=fr");
+		expect(((await answer.json()) as { consent?: unknown }).consent).toEqual({
+			required: true,
+			country: "FR",
+		});
+		expect((await flags("&config=true&country=FRA")).status).toBe(400);
+		// Without config, there is no `consent` to answer, and the parameter is not read.
+		expect((await flags("&country=FRA")).status).toBe(200);
+	});
+});

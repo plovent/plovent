@@ -1,5 +1,7 @@
 // Shader compilation, weather parsing, simulation and WebGL stay off the UI thread.
-import { compileOrb, OrbRuntime, orbShader, VERTEX_SHADER } from "@orb3d/core/program";
+import { isSoftwareRenderer } from "@orb3d/core";
+import { compileOrb, OrbRuntime } from "@orb3d/core/program";
+import { OrbGL } from "@orb3d/core/renderer";
 import {
 	fetchLocalWeather,
 	heroConfig,
@@ -28,22 +30,14 @@ class Scene {
 	readonly target: WeatherTarget;
 	readonly canvas: OffscreenCanvas;
 	readonly gl: WebGL2RenderingContext;
-	readonly vao: WebGLVertexArrayObject | null;
+	/** orb3d's drawing on this context: the shader, its uniform blocks and their uploads. */
+	readonly orb: OrbGL;
 	runtime: OrbRuntime | undefined;
-	program: WebGLProgram | undefined;
-	buffers: {
-		buffer: WebGLBuffer;
-		binding: number;
-		kind: "orb" | "paint";
-		start: number;
-		length: number;
-	}[] = [];
 	observation: ReturnType<typeof localSky>;
 	active = false;
 	reduced: boolean;
 	last = 0;
 	updatedAt = 0;
-	source = "";
 
 	constructor(message: Extract<OrbCommand, { type: "init" }>) {
 		this.id = message.id;
@@ -59,117 +53,43 @@ class Scene {
 			antialias: false,
 			depth: false,
 			stencil: false,
-			failIfMajorPerformanceCaveat: true,
+			failIfMajorPerformanceCaveat: !message.force,
 		});
 		if (!gl) throw new Error("No worker WebGL");
-		this.gl = gl;
-		this.vao = gl.createVertexArray();
-		gl.bindVertexArray(this.vao);
-		this.canvas.addEventListener("webglcontextlost", () => fail(this.id));
-	}
-
-	shader(type: number, source: string) {
-		const gl = this.gl;
-		const shader = gl.createShader(type);
-		if (!shader) throw new Error("No shader");
-		gl.shaderSource(shader, source);
-		gl.compileShader(shader);
-		if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-			gl.deleteShader(shader);
-			throw new Error("Shader unavailable");
+		// orb3d's shell keeps its poster on a software rasterizer, which
+		// failIfMajorPerformanceCaveat does not always refuse; so does this,
+		// unless the page forces it (`?webgl=force`, see weather-scene.ts).
+		if (!message.force && isSoftwareRenderer(gl)) {
+			gl.getExtension("WEBGL_lose_context")?.loseContext();
+			throw new Error("Software WebGL");
 		}
-		return shader;
+		this.gl = gl;
+		this.orb = new OrbGL(gl);
+		this.canvas.addEventListener("webglcontextlost", () => fail(this.id));
 	}
 
 	build() {
 		const observation = { ...this.observation, time: Date.now() };
 		const config = this.target === "hero" ? heroConfig : orbConfig;
 		const data = compileOrb(config(observation, this.reduced));
-		const source = orbShader("glsl", data);
 		this.updatedAt = observation.time;
-		// Clock updates change uniforms, so reuse the GPU program when its shader
-		// is unchanged. Weather transitions preserve the simulation's clocks.
-		if (this.source === source && this.program && this.runtime) {
-			this.runtime.setProgram(data, data.state, true);
-			if (this.reduced) this.runtime.settle();
-			this.draw();
-			return;
-		}
-		const gl = this.gl;
-		const next = gl.createProgram();
-		if (!next) throw new Error("No program");
-		try {
-			const vertex = this.shader(gl.VERTEX_SHADER, VERTEX_SHADER);
-			try {
-				const fragment = this.shader(gl.FRAGMENT_SHADER, source);
-				gl.attachShader(next, vertex);
-				gl.attachShader(next, fragment);
-				gl.linkProgram(next);
-				gl.deleteShader(fragment);
-			} finally {
-				gl.deleteShader(vertex);
-			}
-			if (!gl.getProgramParameter(next, gl.LINK_STATUS)) throw new Error("Shader unavailable");
-		} catch (error) {
-			gl.deleteProgram(next);
-			throw error;
-		}
-		for (const entry of this.buffers) gl.deleteBuffer(entry.buffer);
-		if (this.program) gl.deleteProgram(this.program);
-		this.program = next;
-		this.source = source;
-		this.buffers = [];
-		this.block("OrbData", 0, "orb", 0);
-		// Format 12's second uniform page uses binding 12; paint uses 1–10.
-		this.block("OrbDataExtra", 12, "orb", 1024 * 4);
-		data.paint?.pages.forEach((_, i) => this.block(`OrbPaint${i}`, i + 1, "paint", i * 1024 * 4));
+		// Clock updates change only uniforms, so OrbGL keeps the linked shader unless
+		// the weather needs another. Weather transitions preserve the simulation's clocks.
+		if (this.orb.use(data)) this.last = 0;
 		if (this.runtime) this.runtime.setProgram(data, data.state, true);
 		else this.runtime = new OrbRuntime(data);
 		if (this.reduced) this.runtime.settle();
-		this.last = 0;
 		this.draw();
 	}
 
-	block(name: string, binding: number, kind: "orb" | "paint", start: number) {
-		const { gl, program } = this;
-		if (!program) return;
-		const index = gl.getUniformBlockIndex(program, name);
-		if (index === gl.INVALID_INDEX) return;
-		const buffer = gl.createBuffer();
-		if (!buffer) throw new Error("No buffer");
-		const bytes = gl.getActiveUniformBlockParameter(
-			program,
-			index,
-			gl.UNIFORM_BLOCK_DATA_SIZE,
-		) as number;
-		gl.uniformBlockBinding(program, index, binding);
-		gl.bindBuffer(gl.UNIFORM_BUFFER, buffer);
-		gl.bufferData(gl.UNIFORM_BUFFER, bytes, gl.DYNAMIC_DRAW);
-		this.buffers.push({ buffer, binding, kind, start, length: bytes / 4 });
-	}
-
 	draw() {
-		const { gl, canvas, program, runtime } = this;
-		if (!program || !runtime || gl.isContextLost()) return;
-		gl.viewport(0, 0, canvas.width, canvas.height);
-		gl.useProgram(program);
-		const values = runtime.write(canvas.width, canvas.height);
-		for (const { buffer, binding, kind, start, length } of this.buffers) {
-			gl.bindBuffer(gl.UNIFORM_BUFFER, buffer);
-			gl.bindBufferBase(gl.UNIFORM_BUFFER, binding, buffer);
-			gl.bufferSubData(
-				gl.UNIFORM_BUFFER,
-				0,
-				(kind === "orb" ? values : runtime.paintData).subarray(start, start + length),
-			);
-		}
-		gl.drawArrays(gl.TRIANGLES, 0, 3);
+		const { gl, canvas, runtime } = this;
+		if (!runtime || gl.isContextLost()) return;
+		this.orb.draw(runtime, canvas.width, canvas.height);
 	}
 
 	dispose() {
-		for (const { buffer } of this.buffers) this.gl.deleteBuffer(buffer);
-		if (this.program) this.gl.deleteProgram(this.program);
-		this.gl.deleteVertexArray(this.vao);
+		this.orb.dispose();
 	}
 }
 

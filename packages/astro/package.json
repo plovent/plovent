@@ -1,6 +1,6 @@
 {
   "name": "@plovent/astro",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "plovent's Astro integration: source maps uploaded for error tracking, the build's release, and the browser's capture started, for Astro sites on Cloudflare.",
   "keywords": [
@@ -12,12 +12,59 @@
     "withastro"
   ],
   "license": "Apache-2.0",
+  "files": [
+    "dist",
+    "components",
+    "client.d.ts",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
   "type": "module",
+  "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts",
-    "./middleware": "./src/middleware.ts"
+    ".": {
+      "@plovent/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./src/index.ts"
+    },
+    "./middleware": {
+      "@plovent/source": "./src/middleware.ts",
+      "types": "./dist/middleware.d.ts",
+      "default": "./src/middleware.ts"
+    },
+    "./components/ConsentBanner.astro": "./components/ConsentBanner.astro",
+    "./components/PrivacyChoices.astro": "./components/PrivacyChoices.astro",
+    "./components/PrivacyNotice.astro": "./components/PrivacyNotice.astro",
+    "./client": {
+      "types": "./client.d.ts"
+    }
+  },
+  "publishConfig": {
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./middleware": {
+        "types": "./dist/middleware.d.ts",
+        "default": "./dist/middleware.js"
+      },
+      "./components/ConsentBanner.astro": "./components/ConsentBanner.astro",
+      "./components/PrivacyChoices.astro": "./components/PrivacyChoices.astro",
+      "./components/PrivacyNotice.astro": "./components/PrivacyNotice.astro",
+      "./client": {
+        "types": "./client.d.ts"
+      },
+      "./package.json": "./package.json"
+    }
   },
   "scripts": {
+    "build": "node ../../scripts/build-package.mjs",
+    "prepack": "node ../../scripts/build-package.mjs && node ../../scripts/package-notices.mjs copy",
+    "postpack": "node ../../scripts/package-notices.mjs remove",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
@@ -35,5 +82,14 @@
     "astro": "catalog:",
     "vite": "catalog:",
     "wrangler": "catalog:"
+  },
+  "peerDependencies": {
+    "@astrojs/cloudflare": "^14.2.0",
+    "astro": "^7.2.0"
+  },
+  "peerDependenciesMeta": {
+    "@astrojs/cloudflare": {
+      "optional": true
+    }
   }
 }

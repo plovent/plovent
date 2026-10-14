@@ -30,6 +30,31 @@ export default defineConfig({ adapter: cloudflare(), integrations: [plovent()] }
 
 It takes `@plovent/vite`'s options and variables (`PLOVENT_HOST`,
 `PLOVENT_PROJECT_TOKEN`, `PLOVENT_API_TOKEN`, …); see its README.
+`"@plovent/astro/client"` in tsconfig's `compilerOptions.types` gives the
+virtual modules' types (`virtual:plovent/release`, …). Its peers are Astro
+7.2 or later and `@astrojs/cloudflare` 14.2 or later.
+
+### From a tarball, until it is published
+
+`astro add` needs the package on npm. Until then, `pnpm pack:sites` in
+plovent's repository packs it, and the packages it depends on, into its
+`.tarballs/`. Copy them into the site, say into `vendor/`. A packed package
+names the plovent packages it depends on by version, which no registry has
+yet, so point those at their tarballs first, then add this one:
+
+```yaml
+# pnpm-workspace.yaml
+overrides:
+  "@plovent/vite": file:vendor/plovent-vite-0.1.0.tgz
+  "@plovent/worker": file:vendor/plovent-worker-0.1.0.tgz
+  "@plovent/browser": file:vendor/plovent-browser-0.1.0.tgz
+```
+
+```bash
+pnpm add ./vendor/plovent-astro-0.1.0.tgz
+```
+
+Once it is published, drop the overrides and `pnpm astro add @plovent/astro`.
 
 ## Where it differs from the Vite plugin alone
 
@@ -57,7 +82,8 @@ It takes `@plovent/vite`'s options and variables (`PLOVENT_HOST`,
   `server: false` adds no middleware, and so gives Cloudflare nothing of
   the visitor ([privacy](../worker/README.md#privacy)). Turn on traces and
   Issues in the site's `wrangler.jsonc` (`observability.traces.enabled`,
-  `observability.issues.enabled`); see the Vite plugin's README.
+  `observability.issues.enabled`, which needs wrangler 4.134.0 or later: an
+  older one warns and drops it); see the Vite plugin's README.
 - **Flags without a flicker** come from the middleware for a returning
   visitor. To evaluate them yourself instead (`server: { bootstrap: false }`),
   in a page's frontmatter:
@@ -77,7 +103,43 @@ It takes `@plovent/vite`'s options and variables (`PLOVENT_HOST`,
   {distinctId && <script is:inline set:html={bootstrapScript({ distinctId, response })} />}
   ```
 
-`astro add` needs the package published; until it is, add it by hand.
+  A page that imports `@plovent/browser` itself needs it as a dependency of
+  its own (`pnpm add ./vendor/plovent-browser-0.1.0.tgz` from a tarball).
+
+## Consent and privacy
+
+The integration handles consent as the Vite plugin does (`capture.consent`,
+`"auto"` by default; see its README): a visitor whose country requires it is
+counted cookieless and asked with `<plovent-consent>`, which loads only then;
+everyone else is captured as before. Global Privacy Control is a no
+everywhere. Three components place what a site shows:
+
+```astro
+---
+import ConsentBanner from "@plovent/astro/components/ConsentBanner.astro";
+import PrivacyChoices from "@plovent/astro/components/PrivacyChoices.astro";
+import PrivacyNotice from "@plovent/astro/components/PrivacyNotice.astro";
+---
+
+<PrivacyChoices>Privacy choices</PrivacyChoices>  <!-- in the footer -->
+<ConsentBanner position="bottom-right" privacyUrl="/privacy" />
+<PrivacyNotice />  <!-- on the privacy page -->
+```
+
+- `PrivacyChoices` is a button that opens the visitor's choices, as the law
+  asks the choice be as easy to change as to give; any element carrying
+  `data-plovent-consent-open` does the same.
+- `ConsentBanner` places the banner and chooses its words; without it, the
+  integration adds one where needed.
+- `PrivacyNotice` renders the deployment's notice for the project, written
+  from what it actually does, in the page's own markup: fetched as the page
+  renders, or once at build time for a static page, and a link to the
+  deployment's page of it where the deployment cannot be reached.
+
+For a static site (no server), the browser asks the deployment whether a
+visitor must be asked; on a server-rendered page the middleware tells it.
+These defaults follow the common reading of the EU's ePrivacy and data
+protection rules; they are not legal advice.
 
 ## Tests
 

@@ -743,6 +743,17 @@ const TOOLS_ALL: readonly Tool[] = [
 		request: () => ({ method: "GET", path: "/v0/project/settings", query: [] }),
 	},
 	{
+		name: "privacy_notice",
+		title: "Privacy notice",
+		description:
+			"The project's privacy notice (API.md §5.46), written from what the project and the deployment actually do: what is collected, given the products offered and their settings; consent, where it is asked, and the cookie; counting without cookies before consent; how long each kind of data is kept; Cloudflare as the processor, and where the data is kept; and erasure. Its sections, each a heading and paragraphs in Markdown, and the facts they say. The site publishes it at `/v0/privacy/notice`, which needs no token, as Markdown, HTML or JSON; here it is for whoever may read the project's settings.",
+		scopes: ["project:read"],
+		feature: "flags",
+		inputSchema: { type: "object", additionalProperties: false },
+		outputSchema: answer("PrivacyNotice"),
+		request: () => ({ method: "GET", path: "/v0/privacy/notice", query: [["format", "json"]] }),
+	},
+	{
 		name: "ingestion_warnings",
 		title: "Ingestion warnings",
 		description:

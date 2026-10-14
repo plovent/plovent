@@ -6,9 +6,11 @@
  * Changed for plovent: `apiHost` is required; `personProfiles`,
  * `capturePageleave` and `web` are new; `capturePageview` also takes
  * posthog-js's `'history_change'` and URL-component options;
- * `remoteConfigLoader: false` turns off the default remote config request; and
- * `bootstrap` takes the visitor a server chose. The client is a
- * `BrowserClient`, as browser-next's is from commit
+ * `remoteConfigLoader: false` turns off the default remote config request;
+ * `bootstrap` takes the visitor a server chose; and consent is handled as
+ * posthog-js handles it (`cookielessMode`, `respectDnt`), or as plovent does
+ * (`consent`), with its state and changes public (`getConsent`, `onConsent`).
+ * The client is a `BrowserClient`, as browser-next's is from commit
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a.
  */
 
@@ -31,6 +33,15 @@ import type {
 	SessionContext,
 } from "./common/index.ts";
 import type { BrowserClient, GroupInfo, IdentifyInfo } from "./browser-client.ts";
+import type {
+	CaptureMode,
+	ConsentChoice,
+	ConsentSetting,
+	ConsentStatus,
+	CookielessMode,
+	OptInOptions,
+	PrivacySignal,
+} from "./consent.ts";
 import type { CapturePageview } from "./web/history.ts";
 import type { WebContextOptions } from "./web/web.ts";
 
@@ -46,6 +57,10 @@ export interface BrowserNavigator {
 	readonly userAgent?: string;
 	readonly webdriver?: boolean;
 	readonly onLine?: boolean;
+	/** Global Privacy Control: the visitor's browser asks sites not to sell or share their data. */
+	readonly globalPrivacyControl?: boolean;
+	/** Do Not Track, `"1"` where the visitor turned it on. */
+	readonly doNotTrack?: string | null;
 	sendBeacon?(url: string, data?: BodyInit | null): boolean;
 }
 
@@ -76,6 +91,56 @@ export interface PostHogOptions {
 	persistenceKey?: string;
 	/** Override the consent key verbatim. Defaults to `__ph_opt_in_out_<projectToken>`. */
 	consentPersistenceName?: string;
+	/**
+	 * Where the visitor's answer is kept: `"cookie"`, a first-party cookie of
+	 * the consent key that the site's own server reads too (the default with
+	 * `consent`); `"storage"`, the `storage` option's (the default otherwise);
+	 * or a storage of its own. Only the answer is kept there.
+	 */
+	consentPersistence?: "cookie" | "storage" | StorageLike;
+	/**
+	 * plovent's consent handling, off unless set. Before a visitor's yes,
+	 * nothing is kept on their device: events are sent cookieless, posthog-js's
+	 * cookieless mode, and plovent counts them by a daily hash it cannot
+	 * reverse. On a yes the client keeps the visitor on the device from then
+	 * on; on a no it stays cookieless, and forgets what it kept.
+	 *
+	 * - `"auto"`: ask where the visitor's country requires it, as the
+	 *   deployment's remote config says (`consent.required`), by default the
+	 *   EU, the EEA, the UK and Switzerland. Elsewhere the visitor is captured
+	 *   as without consent handling, and may opt out. Until the client knows,
+	 *   it holds what is captured and keeps nothing.
+	 * - `"required"`: ask everyone.
+	 * - `"none"`: ask no one; an opt-out still makes capture cookieless.
+	 *
+	 * Global Privacy Control is a no wherever it is set, and so is Do Not
+	 * Track unless `respectDnt` is false. The answer is kept in a cookie
+	 * (`consentPersistence`). `optOutByDefault` and `cookielessMode:
+	 * "on_reject"` are not needed with it; `cookielessMode: "always"` still
+	 * makes every event cookieless.
+	 */
+	consent?: ConsentSetting;
+	/**
+	 * Whether consent is required for this visitor, where the page already
+	 * knows: the server that rendered it decided, as `@plovent/worker` writes
+	 * it into the page's bootstrap. The client starts with it rather than
+	 * waiting for remote config, which still corrects it. For `consent: "auto"`.
+	 */
+	consentRequired?: boolean;
+	/**
+	 * posthog-js's `cookieless_mode`. `"always"`: nothing is ever kept on the
+	 * device, and every event is cookieless; the visitor's answer is ignored.
+	 * `"on_reject"`: cookieless after the visitor says no, and before they
+	 * answer with `optOutByDefault`; without it, nothing is captured until
+	 * they answer. A yes captures with the device's storage.
+	 */
+	cookielessMode?: CookielessMode;
+	/**
+	 * posthog-js's `respect_dnt`: Do Not Track and Global Privacy Control
+	 * count as a no. Default: on with `consent`, where Global Privacy Control
+	 * counts whatever this says; off otherwise, as posthog-js has it.
+	 */
+	respectDnt?: boolean;
 	/** Fetch implementation. Pass `false` to disable network requests. */
 	fetch?: BrowserFetch | false;
 	/** Navigator implementation. Pass `false` to disable navigator capabilities. */
@@ -108,10 +173,7 @@ export interface PostHogOptions {
 	 * `__PLOVENT_BOOTSTRAP__` (a `FlagsBootstrap`) can be given as it is; one
 	 * without a distinct id is ignored.
 	 */
-	bootstrap?:
-		| { readonly distinctId?: string | undefined; readonly isIdentified?: boolean | undefined }
-		| null
-		| undefined;
+	bootstrap?: BootstrapOption | (() => BootstrapOption | null | undefined) | null | undefined;
 	/** Disable the default user-agent bot filter. */
 	disableBotDetection?: boolean;
 	/** Add blocked user-agent fragments to the default bot filter. */
@@ -147,6 +209,16 @@ export interface PostHogOptions {
 	 * takes its place.
 	 */
 	web?: false | WebContextOptions;
+}
+
+/**
+ * The visitor a server chose: its distinct id, and whether it is an
+ * identified one. Given as a function, it is read only once the client may
+ * keep the visitor on the device, so a cookie it reads is read then.
+ */
+export interface BootstrapOption {
+	readonly distinctId?: string | undefined;
+	readonly isIdentified?: boolean | undefined;
 }
 
 /** Options for the delivery-free `@plovent/browser/core` entrypoint. */
@@ -196,9 +268,28 @@ export interface PostHog extends BrowserClient, Disposable {
 	flush(): Promise<void>;
 	shutdown(shutdownTimeoutMs?: number): Promise<void>;
 	dispose(): Promise<void>;
-	optIn(): void;
+	/**
+	 * The visitor says yes: they are kept on the device from now on. With
+	 * consent handling (`consent`, `cookielessMode`), an `$opt_in` event
+	 * records it, as posthog-js's `opt_in_capturing` does.
+	 */
+	optIn(options?: OptInOptions): void;
+	/**
+	 * The visitor says no: without consent handling, nothing more is
+	 * captured; with it, capture is cookieless and what was kept is forgotten.
+	 */
 	optOut(): void;
+	/** Whether the visitor said no, or their browser did for them (`respectDnt`). */
 	hasOptedOut(): boolean;
+	/** plovent's: the visitor's consent, as the client sees it now. */
+	getConsent(): ConsentStatus;
+	/** plovent's: told whenever `getConsent()` changes. Does not replay. */
+	onConsent(listener: (status: ConsentStatus) => void): Disposable;
+	/**
+	 * Forgets the visitor's answer, as posthog-js's `clear_opt_in_out_capturing`
+	 * does: they are asked again where consent is required.
+	 */
+	resetConsent(): void;
 	getExtension<T extends Extension>(token: ExtensionToken<T>): T | undefined;
 	getExtension<T extends Extension = Extension>(name: string): T | undefined;
 	getRemoteConfig(): Promise<RemoteConfig | undefined>;
@@ -210,6 +301,13 @@ export type {
 	ApiResponse,
 	AutomaticAnalyticsOptions,
 	BrowserClient,
+	CaptureMode,
+	ConsentChoice,
+	ConsentSetting,
+	ConsentStatus,
+	CookielessMode,
+	OptInOptions,
+	PrivacySignal,
 	CaptureOptions,
 	CapturePageview,
 	Disposable,

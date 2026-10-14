@@ -104,6 +104,13 @@ const POSTHOG_TEST_FILTERS = [
 const TESTS = { test_account_filters: POSTHOG_TEST_FILTERS };
 
 /** Session replay's settings, none set (`replay-settings.node.test.ts`). */
+/** Cookieless mode's and consent's, until set (API.md §5.46): stateful, the default countries, unknown asked. */
+const CONSENT_DEFAULTS = {
+	cookieless_server_hash_mode: 2,
+	consent_required: null,
+	consent_required_unknown_country: true,
+};
+
 const REPLAY_UNSET = {
 	session_recording_sample_rate: null,
 	session_recording_minimum_duration_milliseconds: null,
@@ -139,6 +146,7 @@ describe("the project's settings", () => {
 				base_currency: "USD",
 				revenue_analytics: { filter_test_accounts: false, events: [] },
 				...REPLAY_UNSET,
+				...CONSENT_DEFAULTS,
 				agent_writes: AGENT_WRITES_DEFAULTS,
 				guardrails: GUARDRAIL_DEFAULTS,
 			},
@@ -171,6 +179,7 @@ describe("the project's settings", () => {
 			base_currency: "USD",
 			revenue_analytics: { filter_test_accounts: false, events: [] },
 			...REPLAY_UNSET,
+			...CONSENT_DEFAULTS,
 			agent_writes: AGENT_WRITES_DEFAULTS,
 			guardrails: GUARDRAIL_DEFAULTS,
 		});
@@ -195,6 +204,7 @@ describe("the project's settings", () => {
 			base_currency: "USD",
 			revenue_analytics: { filter_test_accounts: false, events: [] },
 			...REPLAY_UNSET,
+			...CONSENT_DEFAULTS,
 			agent_writes: AGENT_WRITES_DEFAULTS,
 			guardrails: GUARDRAIL_DEFAULTS,
 		});

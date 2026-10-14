@@ -10,6 +10,7 @@
  * checked, and fetched before a question that reads one.
  */
 
+import { type CookielessMode, DEFAULT_COOKIELESS_MODE } from "@plovent/cookieless/portable";
 import { type GuardrailSettings, guardrailSettingsOf } from "@plovent/flags";
 import { type ChannelRule, FilterProblem, type PathCleaning, patternOf } from "@plovent/query";
 import { type CurrencyCode, DEFAULT_BASE_CURRENCY, isCurrencyCode } from "@plovent/schema";
@@ -66,6 +67,12 @@ export interface ProjectSettings {
 	session_replay_config: { record_canvas?: boolean | null } | null;
 	/** Whether remote config turns network timing in recordings on. */
 	capture_performance_opt_in: boolean;
+	/** How events sent cookieless are counted, PostHog's values: 2 stateful, 1 stateless, 0 dropped (§5.46). */
+	cookieless_server_hash_mode: CookielessMode;
+	/** Where consent is asked: null for the default countries, everywhere, nowhere, or these (§5.46). */
+	consent_required: boolean | string[] | null;
+	/** Whether a visitor whose country is unknown is asked, under the default or a list. */
+	consent_required_unknown_country: boolean;
 	/** What agents may change of flags and experiments, and how fast (§5.45). */
 	agent_writes: AgentWritesSettings;
 	/** What a widening's guardrails are, and how they are checked (§5.45). */
@@ -190,8 +197,34 @@ export function settingsOf(stored: Readonly<Record<string, unknown>>): ProjectSe
 		session_recording_trigger_groups: recordOrNull(stored.session_recording_trigger_groups),
 		session_replay_config: recordOrNull(stored.session_replay_config),
 		capture_performance_opt_in: stored.capture_performance_opt_in === true,
+		...consentSettingsOf(stored),
 		agent_writes: agentWritesOf(stored.agent_writes),
 		guardrails: guardrailSettingsOf(stored.guardrails),
+	};
+}
+
+/**
+ * Cookieless mode's and consent's settings as kept, or their defaults: stateful,
+ * the default countries, and a visitor of unknown country asked (§5.46).
+ */
+export function consentSettingsOf(
+	stored: Readonly<Record<string, unknown>>,
+): Pick<
+	ProjectSettings,
+	"cookieless_server_hash_mode" | "consent_required" | "consent_required_unknown_country"
+> {
+	const mode = stored.cookieless_server_hash_mode;
+	const required = stored.consent_required;
+	return {
+		cookieless_server_hash_mode:
+			mode === 0 || mode === 1 || mode === 2 ? mode : DEFAULT_COOKIELESS_MODE,
+		consent_required:
+			typeof required === "boolean"
+				? required
+				: Array.isArray(required)
+					? [...new Set(required.filter((code): code is string => typeof code === "string"))]
+					: null,
+		consent_required_unknown_country: stored.consent_required_unknown_country !== false,
 	};
 }
 
@@ -265,6 +298,16 @@ export function changedSettings(kept: ProjectSettings, change: Change): ProjectS
 			? revenueAnalyticsOf({ ...kept.revenue_analytics, ...change.revenue_analytics })
 			: kept.revenue_analytics,
 		...replaySettingsOf(settingsOf({ ...kept, ...withReplayKept(change, { ...kept }) })),
+		cookieless_server_hash_mode:
+			change.cookieless_server_hash_mode ?? kept.cookieless_server_hash_mode,
+		consent_required:
+			change.consent_required === undefined
+				? kept.consent_required
+				: change.consent_required === null || typeof change.consent_required === "boolean"
+					? change.consent_required
+					: [...new Set(change.consent_required)],
+		consent_required_unknown_country:
+			change.consent_required_unknown_country ?? kept.consent_required_unknown_country,
 		agent_writes: change.agent_writes
 			? agentWritesOf({ ...kept.agent_writes, ...change.agent_writes })
 			: kept.agent_writes,

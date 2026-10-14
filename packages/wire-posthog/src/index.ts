@@ -1,5 +1,6 @@
 export { AI_EVENT_PREFIX, isAiEvent, isAiEventName } from "./ai.ts";
 export { correctTimestamp, parseSentAtQueryParam, parseWireTime } from "./clock.ts";
+export { COOKIELESS_MODE_PROPERTY, COOKIELESS_SENTINEL, isCookieless } from "./cookieless.ts";
 export type { DecodeLimits } from "./decode.ts";
 export { AI_LIMITS, ANALYTICS_LIMITS, decodeJson, decodeRequest, FLAGS_LIMITS } from "./decode.ts";
 export type { Element } from "./elements.ts";

@@ -65,6 +65,8 @@ const LOOP_SEGMENTS = new Set<string | undefined>([
 	"experiment_holdouts",
 	"error_tracking",
 	"project",
+	// The project's privacy notice (§5.46).
+	"privacy",
 	"group_types",
 	"ingestion_warnings",
 	"tokens",

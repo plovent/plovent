@@ -3,7 +3,7 @@
  * dea3a53a4094c7bef72ab60f0e365a68000dfd75:
  * posthog-js packages/browser-common/src/types/remote-config.ts.
  *
- * Only the field this client reads is typed. PostHog's full remote config
+ * Only the fields this client reads are typed. PostHog's full remote config
  * (replay, surveys, toolbar and the rest) is still accepted: every other key
  * passes through untouched for extensions that want it.
  */
@@ -18,6 +18,12 @@ import type { Compression } from "./compression.ts";
 export interface RemoteConfig {
 	/** Supported compression algorithms. */
 	supportedCompression: Compression[];
+	/**
+	 * plovent's: whether this visitor must agree before anything is kept on
+	 * their device, by the country the deployment placed them in (API.md
+	 * §5.46). PostHog's remote config has none.
+	 */
+	consent?: { readonly required: boolean; readonly country: string | null };
 	[key: string]: unknown;
 }
 

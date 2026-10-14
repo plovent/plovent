@@ -41,7 +41,8 @@ export default {
 			from: { pathNot: "(^|/)vitest\\.config\\.ts$" },
 			to: {
 				dependencyTypes: ["npm-no-pkg", "npm-unknown"],
-				dependencyTypesNot: ["triple-slash-type-reference", "triple-slash-directive"],
+				// A peer is declared: the site installs it (React, for `@plovent/vite/react`).
+				dependencyTypesNot: ["triple-slash-type-reference", "triple-slash-directive", "npm-peer"],
 			},
 		},
 		{
@@ -50,7 +51,13 @@ export default {
 			comment:
 				"Shipped code imports a devDependency, which a production install leaves out. Move it to dependencies, or import it from a test.",
 			from: { path: "^(apps|packages|commercial)/[^/]+/src/", pathNot: TESTS },
-			to: { dependencyTypes: ["npm-dev"], dependencyTypesNot: ["type-only", "type-import"] },
+			to: {
+				dependencyTypes: ["npm-dev"],
+				// A peer the site installs, kept as a devDependency for the package's own tests; and
+				// what `@plovent/browser` bundles into its dist (rrweb, fflate), which a site never installs.
+				dependencyTypesNot: ["type-only", "type-import", "npm-peer"],
+				pathNot: "/node_modules/(@rrweb|fflate)/",
+			},
 		},
 		{
 			name: "not-to-test",
@@ -157,13 +164,18 @@ export default {
 				"virtual:plovent/release",
 				"virtual:plovent/bootstrap",
 				"virtual:plovent/server",
+				"virtual:plovent/consent",
+				"virtual:plovent/privacy",
 			],
 		},
 		// Type-only imports count for the layer rules: a shared module typed by a feature still depends on it.
 		tsPreCompilationDeps: true,
 		enhancedResolveOptions: {
 			exportsFields: ["exports"],
-			conditionNames: ["import", "require", "node", "default", "types"],
+			// `@plovent/source`: where a site-facing package (vite, astro, worker) names its
+			// source, ahead of the built declarations its `types` give, so the graph is of the
+			// source, and needs no build.
+			conditionNames: ["@plovent/source", "import", "require", "node", "default", "types"],
 			mainFields: ["module", "main", "types", "typings"],
 			extensions: [".ts", ".tsx", ".mts", ".js", ".mjs", ".cjs", ".json"],
 		},

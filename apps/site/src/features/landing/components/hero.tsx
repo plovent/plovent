@@ -9,12 +9,13 @@ import { Box, Grid, Row } from "../../../components/ui/box.tsx";
 import { Text } from "../../../components/ui/text.tsx";
 import { WeatherHero } from "../../../components/weather-hero.tsx";
 import { live } from "../../../lib/live/live.ts";
+import { RainGauge } from "../rain-gauge/rain-gauge.tsx";
 import { Pipeline } from "./pipeline.tsx";
 
 const HEADLINE = ["Every", "event", "falls", "into", "your", "own", "bucket."];
 
-/** The hero: local weather, the pitch on the left, the pipeline on the glass. */
-export function Hero() {
+/** The hero: local weather, the pitch on the left, the pipeline on the glass, or the rain gauge. */
+export function Hero({ figure }: { figure?: "gauge" }) {
 	return (
 		<Box
 			as="section"
@@ -99,7 +100,7 @@ export function Hero() {
 						</Row>
 					</Text>
 				</Grid>
-				<Pipeline />
+				{figure === "gauge" ? <RainGauge /> : <Pipeline />}
 			</Grid>
 		</Box>
 	);

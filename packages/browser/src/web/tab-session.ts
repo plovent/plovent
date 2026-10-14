@@ -9,6 +9,10 @@
  * packages/browser/src/posthog-persistence.ts (`update_campaign_params`,
  * `update_search_keyword`, `update_referrer_info`) and the calls to them at
  * the start of `capture()` in posthog-core.ts.
+ *
+ * Changed for plovent: the tab's storage can change as consent does
+ * (`setStorage`): none while capture is cookieless, as posthog-js's session
+ * persistence is disabled then, and the tab's own again on a yes.
  */
 
 import type { StorageLike } from "../types.ts";
@@ -22,6 +26,8 @@ export interface TabSessionOptions {
 	customCampaignParams?: string[] | undefined;
 	maskPersonalDataProperties?: boolean | undefined;
 	customPersonalDataProperties?: string[] | undefined;
+	/** Read campaign parameters kept in cookies (LinkedIn's `li_fat_id`). Default true. */
+	readCookies?: boolean | undefined;
 }
 
 export class TabSession {
@@ -31,9 +37,41 @@ export class TabSession {
 	private _campaignParamsUrl: string | undefined;
 
 	constructor(
-		private readonly _storage: StorageLike | undefined,
+		private _storage: StorageLike | undefined,
 		private readonly _key: string,
 	) {}
+
+	/**
+	 * Keeps the tab's properties in `storage` from now on, or in memory. What
+	 * the tab keeps there is read back on the next event, and the current
+	 * page's campaign parameters registered over it again.
+	 */
+	setStorage(storage: StorageLike | undefined): void {
+		if (storage === this._storage) {
+			return;
+		}
+		this._storage = storage;
+		if (storage) {
+			this._loaded = false;
+			this._campaignParamsUrl = undefined;
+		}
+	}
+
+	/**
+	 * Forgets what the tab kept, in memory and in `storage`, which it may no
+	 * longer keep, as posthog-js clears its session persistence on a no. The
+	 * current page's campaign parameters are registered again on the next event.
+	 */
+	forget(storage: StorageLike | undefined): void {
+		this._props = {};
+		this._loaded = true;
+		this._campaignParamsUrl = undefined;
+		try {
+			storage?.removeItem(this._key);
+		} catch {
+			// What cannot be removed dies with the tab.
+		}
+	}
 
 	/** What `capture()` does to posthog-js's session persistence before building an event. */
 	update(options: TabSessionOptions): void {
@@ -71,6 +109,7 @@ export class TabSession {
 			options.customCampaignParams,
 			options.maskPersonalDataProperties,
 			options.customPersonalDataProperties,
+			options.readCookies ?? true,
 		);
 		if (Object.keys(stripEmptyProperties(campaignParams)).length > 0) {
 			this._register(campaignParams);

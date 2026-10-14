@@ -357,6 +357,49 @@ describe("session replay through @plovent/browser", () => {
 		await client.shutdown(10);
 	});
 
+	it("records nothing cookieless, starts on a yes, and drops what it holds unsent on a no", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+		const fetch = vi.fn(async (input: RequestInfo | URL) =>
+			new URL(String(input)).pathname.endsWith("/config")
+				? new Response(JSON.stringify({ supportedCompression: ["gzip-js"], ...RECORDING }), {
+						status: 200,
+					})
+				: new Response('{"status":"Ok"}', { status: 200 }),
+		);
+		const { load, rrweb } = loader();
+		const client = await createPostHog({
+			projectToken: "phc_token",
+			apiHost: "https://ingest.example.com/posthog",
+			fetch,
+			navigator: false,
+			consent: "required",
+			extensions: [sessionReplay({ loadRecorder: load })],
+		});
+		client.capture("$pageview", { $current_url: "https://example.com/" });
+		await vi.advanceTimersByTimeAsync(10);
+		const replay = client.getExtension(SessionReplay);
+		// posthog-js has no recorder in cookieless mode: nor does plovent.
+		expect(client.getConsent().mode).toBe("cookieless");
+		expect(replay?.started).toBe(false);
+		expect(load).not.toHaveBeenCalled();
+
+		client.optIn({ captureEventName: false });
+		await vi.advanceTimersByTimeAsync(10);
+		expect(replay?.started).toBe(true);
+		rrweb.emit(click());
+		// What the tab held for its next page, under the visitor.
+		const held = 'plovent_replay_pending_buffer_["phc_token"]';
+		sessionStorage.setItem(held, "{}");
+
+		client.optOut();
+		expect(replay?.started).toBe(false);
+		expect(sessionStorage.getItem(held)).toBeNull();
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(fetch.mock.calls.filter(([input]) => String(input).includes("/s/"))).toEqual([]);
+		await client.shutdown(10);
+		document.cookie = "__ph_opt_in_out_phc_token=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
+	});
+
 	it("sends recordings to the deployment's /s/, gzipped as posthog-js's gzip-js, with its session", async () => {
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
 		const requests: Array<{ url: URL; init: RequestInit }> = [];

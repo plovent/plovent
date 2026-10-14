@@ -24,6 +24,17 @@
  * Extensions hear identify, group and reset (`onIdentify`, `onGroup`,
  * `onReset`), as posthog-js browser-next has them from commit
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a.
+ *
+ * Consent is handled as posthog-js handles it, from its packages/browser
+ * (Apache-2.0, (c) PostHog Inc.) at commit
+ * 9a196f9143d4434a3f3c650a374c367240c33dff, where browser-next does not:
+ * cookieless mode (`cookielessMode`), its sentinel visitor, and the switch to
+ * and from it as the visitor answers (`opt_in_capturing`,
+ * `opt_out_capturing`, `_enterCookielessMode` and `_syncCookielessIdentity`
+ * in posthog-core.ts), `$opt_in`, and Do Not Track and Global Privacy
+ * Control (`respectDnt`). And as plovent does (`consent`): asked only where
+ * the visitor's country requires it, held until the client knows. See
+ * consent.ts.
  */
 
 import { createAnalyticsExtension } from "./analytics-buffer.ts";
@@ -36,11 +47,29 @@ import {
 } from "./analytics-internal.ts";
 import { isLikelyBot } from "./bot-filter.ts";
 import { captureFailure, EMPTY_CAPTURE_SUMMARY } from "./capture-summary.ts";
+import {
+	type CaptureMode,
+	captureModeOf,
+	type ConsentChoice,
+	type ConsentSetting,
+	type ConsentStatus,
+	consentCookieStore,
+	COOKIELESS_PROPERTY,
+	type CookielessMode,
+	cookielessContext,
+	type OptInOptions,
+	type PrivacySignal,
+	privacySignal,
+	readConsentSetting,
+	readCookielessMode,
+	remoteConsentOf,
+} from "./consent.ts";
 import type {
 	ApiResponse,
 	CapturedEventInfo,
 	CaptureOptions,
 	Client,
+	ConsentChange,
 	Disposable,
 	EventPropertyContext,
 	Extension,
@@ -63,6 +92,7 @@ import {
 	getDefaultStorage,
 } from "./state.ts";
 import type {
+	BootstrapOption,
 	BrowserFetch,
 	BrowserNavigator,
 	CaptureSummary,
@@ -76,6 +106,13 @@ import type {
 import { LIBRARY_NAME, version } from "./version.ts";
 
 const CONSENT_CHANGE_EVENT = "__posthog_browser_consent_change__";
+/** What a client holds while it waits to hear whether consent is required: more is dropped. */
+const MAX_HELD = 100;
+const NO_SESSION: SessionContext = Object.freeze({
+	sessionId: "",
+	windowId: "",
+	sessionStartTimestamp: 0,
+});
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 30_000;
 const CLIENT_RATE_LIMIT_WARNING = "$$client_ingestion_warning";
 
@@ -128,6 +165,16 @@ const readPersonProfiles = (read: () => unknown): PersonProfiles => {
 		return "identified_only";
 	}
 };
+const readBoolean = (read: () => unknown): boolean | undefined => {
+	try {
+		const value = read();
+		return typeof value === "boolean" ? value : undefined;
+	} catch {
+		return undefined;
+	}
+};
+const ALWAYS_COOKIELESS =
+	'Consent opt in/out is not valid with cookielessMode: "always" and is ignored.';
 const eventDate = (timestamp: Date | undefined): Date => {
 	try {
 		if (timestamp instanceof Date && Number.isFinite(timestamp.getTime())) {
@@ -156,6 +203,39 @@ const readBootstrap = (read: () => unknown): BootstrapIdentity | undefined => {
 			return undefined;
 		}
 		return { distinctId: value.distinctId, isIdentified: value.isIdentified === true };
+	} catch {
+		return undefined;
+	}
+};
+
+/**
+ * The bootstrap option as the state reads it: a function stays one, read
+ * only once state may be kept on the device, so a cookie it reads is read
+ * only then.
+ */
+const bootstrapSource = (
+	read: () => unknown,
+): BootstrapIdentity | (() => BootstrapIdentity | undefined) | undefined => {
+	let value: unknown;
+	try {
+		value = read();
+	} catch {
+		return undefined;
+	}
+	if (typeof value === "function") {
+		return () => readBootstrap(() => (value as () => BootstrapOption | null | undefined)());
+	}
+	return readBootstrap(() => value);
+};
+
+/** A page's bootstrap that says whether consent is required for the visitor, as `@plovent/worker` writes it. */
+const bootstrapRequired = (read: () => unknown): boolean | undefined => {
+	try {
+		const value = read();
+		const consent = isRecord(value) ? value.consent : undefined;
+		return isRecord(consent) && typeof consent.required === "boolean"
+			? consent.required
+			: undefined;
 	} catch {
 		return undefined;
 	}
@@ -231,9 +311,13 @@ class PostHogBrowserClient implements PostHog {
 	private readonly _identifyPublisher: Publisher<IdentifyInfo>;
 	private readonly _groupPublisher: Publisher<GroupInfo>;
 	private readonly _resetPublisher: Publisher<void>;
-	private readonly _consentPublisher: Publisher<{ readonly canCapture: boolean }>;
+	private readonly _consentPublisher: Publisher<ConsentChange>;
+	private readonly _consentStatusPublisher: Publisher<ConsentStatus>;
 	// what consent last allowed, so that extensions hear of a change once
 	private _consentAllowsCapture: boolean | undefined;
+	private _consentCookieless: boolean | undefined;
+	// the status listeners last heard, so that they hear of a change once
+	private _lastConsentStatus: ConsentStatus | undefined;
 	// why a session that activity other than an event started is new, which its first event carries
 	private _touchedSession:
 		| { readonly sessionId: string; readonly reason: NewSessionReason }
@@ -262,6 +346,31 @@ class PostHogBrowserClient implements PostHog {
 	private _shutdownPromise: Promise<void> | undefined;
 	private _initialPageviewPending = true;
 	private _pageviewListener: [Document, EventListener] | undefined;
+
+	// Consent handling: posthog-js's cookieless mode, and plovent's `consent`.
+	private readonly _consentSetting: ConsentSetting | undefined;
+	private readonly _cookielessMode: CookielessMode | undefined;
+	/** Whether this client handles consent: cookieless before a yes, and after a no. */
+	private readonly _consentManaged: boolean;
+	private readonly _optOutByDefault: boolean;
+	private readonly _signal: PrivacySignal | undefined;
+	private readonly _browserNavigator: BrowserNavigator | undefined;
+	/** Whether consent is required for this visitor: undefined until the client hears. */
+	private _required: boolean | undefined;
+	/** Who said so: the setting, the page's server, or the deployment, which has the last word. */
+	private _requiredFrom: "setting" | "page" | "remote" | undefined;
+	private _country: string | null | undefined;
+	private _mode: CaptureMode = "full";
+	private _syncingMode = false;
+	private _resyncMode = false;
+	/** Set once extensions are installed: the initial pageview waits for them. */
+	_ready = false;
+	private _optingIn = false;
+	/** What was asked of the client while it waited to hear whether consent is required, in order. */
+	private _held: Array<() => void> = [];
+	private _decided: Promise<void> | undefined;
+	private _resolveDecided: (() => void) | undefined;
+	private _pagehideListener: (() => void) | undefined;
 
 	static create(options: CorePostHogOptions, capture: CaptureSink): PostHogBrowserClient {
 		return new PostHogBrowserClient(options, capture);
@@ -314,9 +423,13 @@ class PostHogBrowserClient implements PostHog {
 		this._consentPublisher = new Publisher((error) =>
 			this.logger.error("A consent listener failed", error),
 		);
+		this._consentStatusPublisher = new Publisher((error) =>
+			this.logger.error("A consent listener failed", error),
+		);
 
 		const browserNavigator: BrowserNavigator | undefined =
 			options.navigator === false ? undefined : (options.navigator ?? getDefaultNavigator());
+		this._browserNavigator = browserNavigator;
 		const browserFetch: BrowserFetch | undefined =
 			options.fetch === false ? undefined : (options.fetch ?? getDefaultFetch());
 		this._blocked =
@@ -328,40 +441,81 @@ class PostHogBrowserClient implements PostHog {
 		const requestedStorage: StorageLike | undefined =
 			options.storage === false ? undefined : (options.storage ?? getDefaultStorage());
 		const storage = this._blocked ? undefined : requestedStorage;
-		this._state = new BrowserState(
+
+		this._consentSetting = readConsentSetting(() => options.consent);
+		this._cookielessMode = readCookielessMode(() => options.cookielessMode);
+		this._consentManaged = this._consentSetting !== undefined || this._cookielessMode !== undefined;
+		this._optOutByDefault = readBoolean(() => options.optOutByDefault) ?? false;
+		const respectDnt = readBoolean(() => options.respectDnt) ?? this._consentSetting !== undefined;
+		// Global Privacy Control is a no wherever plovent's consent handling is on.
+		this._signal = privacySignal(browserNavigator, {
+			gpc: respectDnt || this._consentSetting !== undefined,
+			dnt: respectDnt,
+		});
+		if (this._consentSetting === "required" || this._consentSetting === "none") {
+			this._required = this._consentSetting === "required";
+			this._requiredFrom = "setting";
+		} else if (this._consentSetting === "auto") {
+			const remote = remoteConsentOf(options.remoteConfig);
+			const page =
+				readBoolean(() => options.consentRequired) ?? bootstrapRequired(() => options.bootstrap);
+			if (remote) {
+				this._required = remote.required;
+				this._country = remote.country;
+				this._requiredFrom = "remote";
+			} else if (page !== undefined) {
+				this._required = page;
+				this._requiredFrom = "page";
+			}
+		}
+		let consentPersistence: CorePostHogOptions["consentPersistence"];
+		try {
+			consentPersistence = options.consentPersistence;
+		} catch {
+			consentPersistence = undefined;
+		}
+		consentPersistence ??= this._consentSetting ? "cookie" : "storage";
+		const consentStorage =
+			this._blocked || options.storage === false
+				? undefined
+				: consentPersistence === "cookie"
+					? consentCookieStore()
+					: consentPersistence === "storage"
+						? storage
+						: consentPersistence;
+
+		this._state = new BrowserState({
 			projectToken,
 			storage,
-			options.persistenceKey,
-			options.consentPersistenceName,
-			options.optOutByDefault ?? false,
-			!this._blocked && options.storage === undefined && requestedStorage !== undefined
-				? getDefaultSessionStorage
-				: undefined,
-			(consent) => {
-				if (consent === "denied") {
-					this._immediateAuthority = {};
-					this._captureSink?.purge();
-				}
-				// From the decision itself: reading consent back here would read storage the
-				// decision has not been written to yet. Once a change of whether capture is allowed.
-				const canCapture =
-					consent !== "denied" && !this._closing && !this._disposed && !this._blocked;
-				if (canCapture !== this._consentAllowsCapture) {
-					this._consentAllowsCapture = canCapture;
-					// Remote config refused while capture was not allowed is asked for again now it is.
-					if (canCapture && this._latestRemoteConfigResult?.ok === false) {
-						this._remoteConfigPromise = undefined;
-						void this.getRemoteConfig();
-					}
-					this._consentPublisher.publish({ canCapture });
-				}
+			persistenceKey: options.persistenceKey,
+			consentPersistenceName: options.consentPersistenceName,
+			consentStorage,
+			// A client handling consent decides what no answer means itself.
+			optOutByDefault: this._consentManaged ? false : this._optOutByDefault,
+			windowStorageFactory:
+				!this._blocked && options.storage === undefined && requestedStorage !== undefined
+					? getDefaultSessionStorage
+					: undefined,
+			// From the decision itself, which is written before it is applied.
+			onConsentChange: (consent) => {
+				this._syncMode(consent);
 			},
-			readBootstrap(() => options.bootstrap),
-		);
-		this._consentAllowsCapture = !this._blocked && this._state.consent !== "denied";
+			bootstrap: bootstrapSource(() => options.bootstrap),
+			// A client handling consent keeps nothing on the device until it may.
+			persist: !this._consentManaged,
+		});
+		this._mode = this._computeMode();
+		if (this._mode === "full" && this._state.cookieless) {
+			this._state.persist();
+		}
+		this._consentAllowsCapture = this._mode === "full" || this._mode === "cookieless";
+		this._consentCookieless = this._cookielessNow();
 		this._consentObservation = this._observeConsent(
-			storage,
-			!this._blocked && options.storage === undefined && requestedStorage !== undefined,
+			consentStorage,
+			!this._blocked &&
+				options.storage === undefined &&
+				requestedStorage !== undefined &&
+				consentStorage === storage,
 		);
 		this._requestRuntime = [
 			{
@@ -418,6 +572,10 @@ class PostHogBrowserClient implements PostHog {
 			this.logger,
 		);
 		this._captureSink = capture;
+		if (this._mode === "waiting") {
+			this._startWaiting();
+		}
+		this._lastConsentStatus = this._consentStatus();
 	}
 
 	get distinctId(): string {
@@ -432,7 +590,8 @@ class PostHogBrowserClient implements PostHog {
 
 	get deviceId(): string | undefined {
 		this._state.prepare();
-		return this._state.deviceId;
+		// A cookieless visitor has no device, as posthog-js's `$device_id: null` says.
+		return this._state.cookieless ? undefined : this._state.deviceId;
 	}
 
 	get groups(): Record<string, string> {
@@ -442,11 +601,15 @@ class PostHogBrowserClient implements PostHog {
 
 	get session(): SessionContext {
 		this._state.prepare();
-		return this._state.session;
+		// A cookieless visitor's session is the deployment's to give.
+		return this._state.cookieless ? NO_SESSION : this._state.session;
 	}
 
 	/** Activity at `timestamp` that is not an event, counted towards the session as an event's is. */
 	touchSession(timestamp: number = Date.now()): SessionContext {
+		if (this._state.cookieless) {
+			return NO_SESSION;
+		}
 		if (this._closing || this._disposed || !this._state.prepare()) {
 			return this._state.session;
 		}
@@ -466,7 +629,7 @@ class PostHogBrowserClient implements PostHog {
 			!this._closing &&
 			!this._disposed &&
 			!this._blocked &&
-			!this.hasOptedOut() &&
+			this._capturing() &&
 			this._state.prepare()
 		);
 	}
@@ -485,6 +648,15 @@ class PostHogBrowserClient implements PostHog {
 		options: CaptureOptions = {},
 	): Promise<CaptureSummary> {
 		try {
+			if (this._syncMode() === "waiting") {
+				// When it happened, not when the client heard whether it may keep the visitor.
+				options = {
+					...options,
+					uuid: options.uuid ?? createId(),
+					timestamp: options.timestamp ?? new Date(),
+				};
+				await this._decided;
+			}
 			const authority = this._immediateAuthority;
 			const message = this._admitCapture(event, properties, options, false, true);
 			if (!message) {
@@ -507,6 +679,21 @@ class PostHogBrowserClient implements PostHog {
 		options: CaptureOptions = {},
 		skipRateLimit = false,
 	): boolean {
+		if (this._syncMode() === "waiting") {
+			if (!isNonEmptyString(event) || this._closing || this._disposed) {
+				return false;
+			}
+			// Held as it was asked: its time, its id, and its properties as they were.
+			const held: CaptureOptions = {
+				...options,
+				uuid: options.uuid ?? createId(),
+				timestamp: options.timestamp ?? new Date(),
+			};
+			const heldProperties = properties ? { ...properties } : null;
+			return this._hold(() => {
+				this._capture(event, heldProperties, held, skipRateLimit);
+			});
+		}
 		return this._admitCapture(event, properties, options, skipRateLimit, false) !== undefined;
 	}
 
@@ -522,11 +709,12 @@ class PostHogBrowserClient implements PostHog {
 			this._closing ||
 			this._disposed ||
 			this._blocked ||
-			this.hasOptedOut() ||
+			!this._capturing() ||
 			!this._state.prepare()
 		) {
 			return undefined;
 		}
+		const cookieless = this._mode === "cookieless";
 		if (!skipRateLimit) {
 			const rateLimit = this._rateLimiter.consume();
 			if (!rateLimit.allowed) {
@@ -562,13 +750,16 @@ class PostHogBrowserClient implements PostHog {
 			return undefined;
 		}
 
-		// The session first, so that producers see the one this event will carry.
-		const preparedSession = this._state.prepareSessionForEvent();
-		const session = preparedSession.context;
+		// The session first, so that producers see the one this event will carry. A
+		// cookieless event has none: the deployment gives it one.
+		const preparedSession = cookieless ? undefined : this._state.prepareSessionForEvent();
+		const session = preparedSession?.context ?? NO_SESSION;
 		// A session a recording's input started is new for its first event too: it says why.
 		const touched =
-			this._touchedSession?.sessionId === session.sessionId ? this._touchedSession : undefined;
-		const newSessionReason = preparedSession.reason ?? touched?.reason;
+			!cookieless && this._touchedSession?.sessionId === session.sessionId
+				? this._touchedSession
+				: undefined;
+		const newSessionReason = preparedSession?.reason ?? touched?.reason;
 		const context: EventPropertyContext = {
 			event,
 			uuid,
@@ -628,23 +819,30 @@ class PostHogBrowserClient implements PostHog {
 		const distinctId = this._state.distinctId;
 		const deviceId = this._state.deviceId;
 		const groups = this._state.groups;
+		// A cookieless event names no device, session or window: posthog-js's
+		// sentinel and `$cookieless_mode` tell the deployment to count it by a
+		// daily hash of the page's host, user agent and time zone, which go too.
+		const identity: Record<string, unknown> = cookieless
+			? { [COOKIELESS_PROPERTY]: true }
+			: { $device_id: deviceId, $session_id: session.sessionId, $window_id: session.windowId };
+		const hashed = cookieless ? cookielessContext(this._browserNavigator) : {};
+		for (const [key, value] of Object.entries(hashed)) {
+			if (messageProperties[key] === undefined) messageProperties[key] = value;
+			if (observedProperties[key] === undefined) observedProperties[key] = value;
+		}
 		Object.assign(messageProperties, {
 			token: this.projectToken,
 			distinct_id: distinctId,
-			$device_id: deviceId,
 			$groups: groups,
-			$session_id: session.sessionId,
-			$window_id: session.windowId,
+			...identity,
 			$lib: LIBRARY_NAME,
 			$lib_version: version,
 		});
 		Object.assign(observedProperties, {
 			token: this.projectToken,
 			distinct_id: distinctId,
-			$device_id: deviceId,
 			$groups: { ...groups },
-			$session_id: session.sessionId,
-			$window_id: session.windowId,
+			...identity,
 			$lib: LIBRARY_NAME,
 			$lib_version: version,
 		});
@@ -673,16 +871,18 @@ class PostHogBrowserClient implements PostHog {
 			}
 			return undefined;
 		}
-		if (!this._state.sessionAdmitted(preparedSession)) {
+		if (preparedSession && !this._state.sessionAdmitted(preparedSession)) {
 			if (!immediate) {
 				capture?.discardQueued(message);
 			}
 			return undefined;
 		}
-		// The session's first event has said why it is new; a later one is in a session no longer new.
-		this._touchedSession = undefined;
-		if (preparedSession.reason) {
-			this._newSessionPublisher.publish({ ...session, reason: preparedSession.reason });
+		if (preparedSession) {
+			// The session's first event has said why it is new; a later one is in a session no longer new.
+			this._touchedSession = undefined;
+			if (preparedSession.reason) {
+				this._newSessionPublisher.publish({ ...session, reason: preparedSession.reason });
+			}
 		}
 		this._eventPublisher.publish(deepFreeze({ event, properties: observedProperties }));
 		if (!immediate) {
@@ -698,6 +898,9 @@ class PostHogBrowserClient implements PostHog {
 	): Promise<void> {
 		if (!isValidDistinctId(distinctId) || this._closing || this._disposed) {
 			return;
+		}
+		if (this._syncMode() === "waiting") {
+			return this._holdAsync(() => this.identify(distinctId, set, setOnce));
 		}
 		this._state.prepare();
 		if (!this._requirePersonProcessing("identify")) {
@@ -757,6 +960,9 @@ class PostHogBrowserClient implements PostHog {
 		if (!isNonEmptyString(type) || !isNonEmptyString(key) || this._closing || this._disposed) {
 			return;
 		}
+		if (this._syncMode() === "waiting") {
+			return this._holdAsync(() => this.group(type, key, properties));
+		}
 
 		this._state.prepare();
 		const changed = this._state.group(type, key);
@@ -779,6 +985,10 @@ class PostHogBrowserClient implements PostHog {
 		if (this._closing || this._disposed) {
 			return;
 		}
+		if (this._syncMode() === "waiting") {
+			this._hold(() => this.reset());
+			return;
+		}
 		this._state.prepare();
 		this._state.reset();
 		this._resetPublisher.publish(undefined);
@@ -788,24 +998,379 @@ class PostHogBrowserClient implements PostHog {
 		await this._captureSink?.flush();
 	}
 
-	optIn(): void {
+	optIn(options?: OptInOptions): void {
 		if (this._disposed) {
 			return;
 		}
-		if (this._state.optIn()) {
-			this._dispatchConsentChange();
+		if (this._cookielessMode === "always") {
+			this.logger.warn(ALWAYS_COOKIELESS);
+			return;
+		}
+		this._optingIn = true;
+		try {
+			if (this._state.optIn()) {
+				this._dispatchConsentChange();
+			}
+			this._syncMode();
+		} finally {
+			this._optingIn = false;
+		}
+		// posthog-js's `$opt_in`, under the visitor the yes keeps.
+		if (this._consentManaged) {
+			let name: unknown = "$opt_in";
+			let properties: Record<string, unknown> | null = null;
+			try {
+				if (options && "captureEventName" in options) name = options.captureEventName;
+				properties = options?.captureProperties ?? null;
+			} catch {
+				// Unreadable options record the yes as posthog-js does.
+			}
+			if (isNonEmptyString(name)) {
+				this.capture(name, properties);
+			}
 		}
 		this._startInitialPageview();
 	}
 
 	optOut(): void {
-		if (!this._disposed && this._state.optOut()) {
+		if (this._disposed) {
+			return;
+		}
+		if (this._cookielessMode === "always") {
+			this.logger.warn(ALWAYS_COOKIELESS);
+			return;
+		}
+		if (this._state.optOut()) {
 			this._dispatchConsentChange();
+		}
+		this._syncMode();
+		// Cookieless from now on: the page is counted, if it was not yet.
+		if (this._consentManaged) {
+			this._startInitialPageview();
 		}
 	}
 
 	hasOptedOut(): boolean {
-		return this._state.consent === "denied";
+		return this._consentManaged
+			? this._choiceOf() === "denied"
+			: this._signal !== undefined || this._state.consent === "denied";
+	}
+
+	resetConsent(): void {
+		if (this._disposed) {
+			return;
+		}
+		this._state.clearConsent();
+		this._dispatchConsentChange();
+		this._syncMode();
+	}
+
+	getConsent(): ConsentStatus {
+		this._syncMode();
+		return this._consentStatus();
+	}
+
+	/** The consent status as the client last settled it. */
+	private _consentStatus(): ConsentStatus {
+		const mode = this._mode;
+		const choice = this._choiceOf();
+		const required = !this._consentManaged
+			? false
+			: this._cookielessMode === "always"
+				? false
+				: this._consentSetting
+					? this._required
+					: true;
+		return Object.freeze({
+			choice,
+			signal: choice === "denied" ? this._signal : undefined,
+			required,
+			country: this._country,
+			mode,
+			ask: !this._blocked && choice === "pending" && required === true,
+		});
+	}
+
+	onConsent(listener: (status: ConsentStatus) => void): Disposable {
+		if (this._disposed) {
+			return { dispose() {} };
+		}
+		return this._consentStatusPublisher.listener(listener);
+	}
+
+	/** The visitor's answer: their browser's signal, else theirs as kept, else pending. */
+	private _choiceOf(consent?: "implicit" | "granted" | "denied"): ConsentChoice {
+		if (this._signal) {
+			return "denied";
+		}
+		const state = consent ?? this._state.consent;
+		return state === "implicit" ? "pending" : state;
+	}
+
+	/** How the client captures, from its policy, the answer and whether consent is required. */
+	private _computeMode(consent?: "implicit" | "granted" | "denied"): CaptureMode {
+		if (this._blocked) {
+			return "off";
+		}
+		if (!this._consentManaged) {
+			const optedOut =
+				consent === undefined ? this.hasOptedOut() : consent === "denied" || !!this._signal;
+			return optedOut ? "off" : "full";
+		}
+		return captureModeOf(
+			{
+				setting: this._consentSetting,
+				cookieless: this._cookielessMode,
+				optOutByDefault: this._optOutByDefault,
+			},
+			this._choiceOf(consent),
+			this._required,
+		);
+	}
+
+	/**
+	 * The mode as the answer now stands, read back from where it is kept (in
+	 * another tab too), and the switch to it where it changed. `consent` is a
+	 * decision being applied, which reading back could precede.
+	 */
+	private _syncMode(consent?: "implicit" | "granted" | "denied"): CaptureMode {
+		if (this._disposed) {
+			return "off";
+		}
+		if (this._syncingMode) {
+			// A change while one is being applied is applied once it has been.
+			this._resyncMode = true;
+			return this._mode;
+		}
+		this._syncingMode = true;
+		try {
+			let next = this._computeMode(consent);
+			for (let round = 0; round < 3; round++) {
+				this._resyncMode = false;
+				if (next !== this._mode) {
+					this._transition(next);
+				} else {
+					this._publishConsentStatus();
+				}
+				if (!this._resyncMode) break;
+				next = this._computeMode();
+			}
+		} finally {
+			this._syncingMode = false;
+		}
+		return this._mode;
+	}
+
+	/** Whether events are captured now, with the device's storage or cookieless. */
+	private _capturing(): boolean {
+		const mode = this._syncMode();
+		return mode === "full" || mode === "cookieless";
+	}
+
+	/** Whether nothing is kept on the device now: cookieless, or waiting to hear. */
+	private _cookielessNow(): boolean {
+		return this._consentManaged && this._mode !== "full";
+	}
+
+	/**
+	 * Switches how the client captures. Leaving full capture forgets what was
+	 * kept on the device and drops what was queued under the visitor, as
+	 * posthog-js's `_enterCookielessMode` does; reaching it reads the visitor
+	 * back from the device, carrying over who they were identified as.
+	 */
+	private _transition(next: CaptureMode): void {
+		const previous = this._mode;
+		this._mode = next;
+		const leavingFull = previous === "full" && next !== "full";
+		// What was captured under a yes still goes after a no, as posthog-js sends it; what was
+		// captured where no yes was needed, until the deployment said one was, does not. Without
+		// consent handling an opt-out stops everything, as browser-next does.
+		if (leavingFull && (!this._consentManaged || this._choiceOf() !== "denied")) {
+			this._immediateAuthority = {};
+			this._captureSink?.purge();
+		}
+		let carried: string | undefined;
+		if (this._consentManaged) {
+			if (next === "full") {
+				if (this._state.cookieless) {
+					carried = this._state.isIdentified ? this._state.distinctId : undefined;
+					this._state.persist();
+				}
+			} else if (!this._state.cookieless) {
+				this._state.toMemory(leavingFull);
+			}
+		}
+		this._publishConsentChange(leavingFull && this._consentManaged);
+		this._publishConsentStatus();
+		if (next !== "waiting") {
+			this._settleWaiting();
+		}
+		// The page is counted once it may be, after extensions are installed; a
+		// yes counts it after its `$opt_in`, as posthog-js does.
+		if (
+			this._consentManaged &&
+			(next === "full" || next === "cookieless") &&
+			this._ready &&
+			!this._optingIn
+		) {
+			this._startInitialPageview();
+		}
+		if (carried && carried !== this._state.distinctId) {
+			void this.identify(carried);
+		}
+	}
+
+	private _publishConsentChange(forget: boolean): void {
+		const canCapture =
+			(this._mode === "full" || this._mode === "cookieless") &&
+			!this._closing &&
+			!this._disposed &&
+			!this._blocked;
+		const cookieless = this._cookielessNow();
+		if (
+			canCapture === this._consentAllowsCapture &&
+			cookieless === this._consentCookieless &&
+			!forget
+		) {
+			return;
+		}
+		this._consentAllowsCapture = canCapture;
+		this._consentCookieless = cookieless;
+		// Remote config refused while capture was not allowed is asked for again now it is.
+		if (canCapture && this._latestRemoteConfigResult?.ok === false) {
+			this._remoteConfigPromise = undefined;
+			void this.getRemoteConfig();
+		}
+		this._consentPublisher.publish(
+			this._consentManaged ? { canCapture, cookieless, forget } : { canCapture },
+		);
+	}
+
+	private _publishConsentStatus(): void {
+		const last = this._lastConsentStatus;
+		if (last === undefined) {
+			return;
+		}
+		const status = this._consentStatus();
+		if (
+			status.choice !== last.choice ||
+			status.mode !== last.mode ||
+			status.required !== last.required ||
+			status.country !== last.country ||
+			status.signal !== last.signal ||
+			status.ask !== last.ask
+		) {
+			this._lastConsentStatus = status;
+			this._consentStatusPublisher.publish(status);
+		}
+	}
+
+	/** Holds what is asked while the client waits to hear whether consent is required. */
+	private _hold(action: () => void): boolean {
+		if (this._held.length >= MAX_HELD) {
+			this.logger.warn(
+				"Dropped a call made while waiting to hear whether this visitor must be asked for consent",
+			);
+			return false;
+		}
+		this._held.push(action);
+		return true;
+	}
+
+	private _holdAsync(action: () => Promise<void>): Promise<void> {
+		return new Promise<void>((resolve) => {
+			if (!this._hold(() => void action().then(resolve, resolve))) {
+				resolve();
+			}
+		});
+	}
+
+	/**
+	 * Waits to hear whether consent is required: remote config is asked for
+	 * now, and a page hidden before it answers is counted cookieless, as a
+	 * visitor plovent cannot place is asked.
+	 */
+	private _startWaiting(): void {
+		this._decided = new Promise<void>((resolve) => {
+			this._resolveDecided = resolve;
+		});
+		if (!this._remoteConfigLoader && this._remoteConfig === undefined) {
+			this._decideRequired(undefined);
+			return;
+		}
+		const onHide = (): void => {
+			if (this._mode === "waiting") {
+				this._decideRequired(undefined);
+			}
+		};
+		try {
+			// oxlint-disable-next-line posthog-js/no-add-event-listener
+			globalThis.addEventListener("pagehide", onHide, { capture: true });
+			this._pagehideListener = onHide;
+		} catch {
+			// Remote config, or its timeout, decides.
+		}
+		void this.getRemoteConfig();
+	}
+
+	/** Whether consent is required, from the deployment: unknown is required, as a visitor it cannot place is. */
+	private _decideRequired(config: unknown): void {
+		if (this._consentSetting !== "auto") {
+			return;
+		}
+		const remote = remoteConsentOf(config);
+		if (remote) {
+			if (this._requiredFrom === "page" && this._required !== remote.required) {
+				// A configuration to fix, so said whether or not `debug` is on.
+				try {
+					globalThis.console?.warn?.(
+						"[plovent]",
+						"The site's server and the deployment disagree on whether this visitor must be asked for consent; the deployment's answer stands. Give the site's server the project's countries (capture.consent.countries).",
+					);
+				} catch {
+					// Logging must not affect the host application.
+				}
+			}
+			this._required = remote.required;
+			this._country = remote.country;
+			this._requiredFrom = "remote";
+		} else if (this._required === undefined) {
+			this._required = true;
+			this._requiredFrom = "remote";
+		}
+		this._syncMode();
+	}
+
+	/** The wait is over: what was held is done in order, and whatever awaited it goes on. */
+	private _settleWaiting(): void {
+		this._removePagehideListener();
+		const resolve = this._resolveDecided;
+		this._resolveDecided = undefined;
+		resolve?.();
+		const held = this._held;
+		this._held = [];
+		if (this._mode !== "full" && this._mode !== "cookieless") {
+			return;
+		}
+		for (const action of held) {
+			try {
+				action();
+			} catch (error) {
+				this.logger.error("A call held for consent failed", error);
+			}
+		}
+	}
+
+	private _removePagehideListener(): void {
+		const listener = this._pagehideListener;
+		this._pagehideListener = undefined;
+		if (listener) {
+			try {
+				globalThis.removeEventListener("pagehide", listener, { capture: true });
+			} catch {
+				// Listener cleanup is best effort.
+			}
+		}
 	}
 
 	/**
@@ -877,7 +1442,8 @@ class PostHogBrowserClient implements PostHog {
 			this._requestRuntime,
 			path,
 			init,
-			() => !this._closing && !this._disposed && !this._blocked && !this.hasOptedOut(),
+			// Remote config is asked while the client waits to hear about consent.
+			() => !this._closing && !this._disposed && !this._blocked && this._syncMode() !== "off",
 		);
 	}
 
@@ -934,6 +1500,8 @@ class PostHogBrowserClient implements PostHog {
 					if (remoteConfig) {
 						this._remoteConfig = remoteConfig;
 					}
+					// Whether this visitor must be asked, before extensions hear the rest.
+					this._decideRequired(remoteConfig);
 					this._remoteConfigPublisher.publish(this._latestRemoteConfigResult);
 					return remoteConfig;
 				})
@@ -944,6 +1512,7 @@ class PostHogBrowserClient implements PostHog {
 					}
 					this.logger.error("Remote configuration failed", error);
 					this._latestRemoteConfigResult = { ok: false };
+					this._decideRequired(undefined);
 					this._remoteConfigPublisher.publish(this._latestRemoteConfigResult);
 					return undefined;
 				})
@@ -988,6 +1557,11 @@ class PostHogBrowserClient implements PostHog {
 			} catch {
 				// Shutdown remains bounded when timer cleanup is hostile.
 			}
+			// Nothing more is held: what waited for consent goes on, and finds the client closing.
+			this._removePagehideListener();
+			this._held = [];
+			this._resolveDecided?.();
+			this._resolveDecided = undefined;
 			this._shutdownPromise = this._shutdown(shutdownTimeoutMs, captureFlush);
 		}
 		return this._shutdownPromise;
@@ -1042,6 +1616,7 @@ class PostHogBrowserClient implements PostHog {
 			this._resetPublisher.dispose();
 			this._newSessionPublisher.dispose();
 			this._consentPublisher.dispose();
+			this._consentStatusPublisher.dispose();
 			this._dynamicEventProperties.splice(0);
 			await Promise.race([cleanup, timeout]);
 			if (timedOut) {
@@ -1133,6 +1708,7 @@ class PostHogBrowserClient implements PostHog {
 		const refresh = (): void => {
 			if (!this._disposed) {
 				this._state.refreshConsent();
+				this._syncMode();
 			}
 		};
 		const storageListener = (event: Event): void => {
@@ -1162,6 +1738,26 @@ class PostHogBrowserClient implements PostHog {
 		let adapter: Disposable | undefined;
 		let storageListening = false;
 		let localListening = false;
+		let visibilityListening = false;
+		// An answer kept in a cookie changes in another tab without an event: it is read
+		// again whenever this tab is shown, and on each capture.
+		const visibilityListener = (): void => {
+			try {
+				if (globalThis.document?.visibilityState === "visible") {
+					refresh();
+				}
+			} catch {
+				// Fresh reads remain authoritative.
+			}
+		};
+		if (this._consentManaged) {
+			try {
+				globalThis.document?.addEventListener("visibilitychange", visibilityListener);
+				visibilityListening = true;
+			} catch {
+				// Fresh reads remain authoritative when visibility is unavailable.
+			}
+		}
 		if (observeNativeStorage) {
 			try {
 				// oxlint-disable-next-line posthog-js/no-add-event-listener
@@ -1205,6 +1801,14 @@ class PostHogBrowserClient implements PostHog {
 					adapter?.dispose();
 				} catch {
 					// Adapter cleanup is best effort.
+				}
+				if (visibilityListening) {
+					try {
+						globalThis.document?.removeEventListener("visibilitychange", visibilityListener);
+					} catch {
+						// Listener cleanup is best effort.
+					}
+					visibilityListening = false;
 				}
 			},
 		};
@@ -1257,6 +1861,9 @@ class PostHogBrowserClient implements PostHog {
 			get persistent() {
 				return host._state.persistent;
 			},
+			get cookieless() {
+				return host._consentManaged && host._syncMode() !== "full";
+			},
 			capture: (event, properties, options) => host.capture(event, properties, options),
 			registerDynamicEventProperties: (producer) => host.registerDynamicEventProperties(producer),
 			getExtension: (name) => host.getExtension(name),
@@ -1277,7 +1884,7 @@ class PostHogBrowserClient implements PostHog {
 	}
 
 	_canDeliver(): boolean {
-		return !this._disposed && !this._blocked && !this.hasOptedOut();
+		return !this._disposed && !this._blocked && this._capturing();
 	}
 
 	/** Whether a URL is under one of the configured hosts, each with its path. */
@@ -1326,6 +1933,7 @@ export const createPostHogCore = async (
 	if (analyticsReady) {
 		await analytics.start();
 	}
+	client._ready = true;
 	client._startInitialPageview();
 	return client;
 };

@@ -1352,6 +1352,8 @@ export const OPERATIONS = [
 		needs: "error_tracking:read",
 	},
 	{ id: "projectSettings", method: "GET", path: "/v0/project/settings", needs: "project:read" },
+	// The project's privacy notice (§5.46): public, as the site publishes it.
+	{ id: "privacyNotice", method: "GET", path: "/v0/privacy/notice", needs: "nothing" },
 	{
 		id: "updateProjectSettings",
 		method: "PATCH",

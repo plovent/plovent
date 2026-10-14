@@ -9,5 +9,9 @@
   "observability": {
     "enabled": true,
     "logs": { "invocation_logs": true },
+    // Traces and Issues: plovent's middleware puts the visitor's random ids
+    // on each request's span, so an issue says whom it hit.
+    "traces": { "enabled": true },
+    "issues": { "enabled": true },
   },
 }

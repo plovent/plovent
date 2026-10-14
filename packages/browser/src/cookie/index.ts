@@ -21,7 +21,9 @@
  * Nothing is set where the client keeps nothing (`storage: false`), or where
  * it may not capture: before consent where consent is asked first
  * (`optOutByDefault`), and once the visitor opts out, when the cookie is
- * deleted.
+ * deleted. While the client captures cookieless (`consent`, `cookielessMode`)
+ * the cookie is neither read, written nor deleted, as nothing on the device
+ * is touched before a yes; it is deleted when the visitor says no.
  *
  * Besides the distinct id, which the site's server needs to evaluate the
  * visitor's flags, it holds their anonymous id: the random id the client made
@@ -262,6 +264,10 @@ export const identityCookie = (options: IdentityCookieOptions = {}): IdentityCoo
 		if (disposed || !owner) {
 			return;
 		}
+		// Cookieless: nothing on the device is touched, this cookie included.
+		if (owner.cookieless) {
+			return;
+		}
 		// Nothing kept where the client keeps nothing, or may not capture; nor a visitor no
 		// server would read (`parseIdentityCookie`), lest it read the one before.
 		if (
@@ -328,7 +334,15 @@ export const identityCookie = (options: IdentityCookieOptions = {}): IdentityCoo
 			subscriptions.push(value.onEvent(() => write()));
 			if (browser.onIdentify) subscriptions.push(browser.onIdentify(() => write()));
 			if (browser.onReset) subscriptions.push(browser.onReset(() => write()));
-			if (value.onConsentChange) subscriptions.push(value.onConsentChange(() => write()));
+			if (value.onConsentChange) {
+				subscriptions.push(
+					value.onConsentChange(({ forget }) => {
+						// A no deletes it, whatever else holds.
+						if (forget) remove();
+						write();
+					}),
+				);
+			}
 		},
 		read: () => {
 			const cookies = jar();

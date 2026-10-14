@@ -19,6 +19,13 @@
 
 import type { KeyValueStore } from "../common/index.ts";
 
+/**
+ * Where a held recording waits in the tab's sessionStorage for the tab's next
+ * page: the project's own key, as a tab may hold another project's recording.
+ */
+export const pendingBufferStorageKey = (projectToken: string): string =>
+	`plovent_replay_pending_buffer_${JSON.stringify([projectToken])}`;
+
 /** The extension storage key of the session's properties. */
 export const SESSION_PROPS_KEY = "session_props";
 

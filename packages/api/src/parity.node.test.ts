@@ -167,6 +167,8 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 	"/v0/ingestion_warnings": "what ingest dropped, kept by the person objects: reads no event",
 	"/v0/project/settings":
 		"the project's settings, which read no event; the questions reading them are held to PostHog's tests in `settings.node.test.ts`",
+	"/v0/privacy/notice":
+		"the project's privacy notice, written from its settings and the deployment's (privacy.test.ts): reads no event",
 	"/v0/recordings/{id}": "a recording's summary, which reads no event (recordings.test.ts)",
 	"/v0/recordings/{id}/snapshots": "a recording's blocks, from R2 (recordings.test.ts)",
 	"/v0/tokens": "tokens",

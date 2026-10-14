@@ -1,0 +1,107 @@
+/**
+ * `/flags` for a cookieless visitor: their sentinel distinct id replaced,
+ * before anything is evaluated, by the id ingest gives them that day — the
+ * same salt and inputs — so a rollout or an experiment buckets each visitor
+ * on their own, and their exposures join their conversions (API.md §5.46).
+ *
+ * Ported from PostHog (MIT, (c) PostHog Inc.), at
+ * e9f815a9ced9905af19d3605d86c56aa11adc54d: `handle_distinct_id` in
+ * rust/feature-flags/src/handler/cookieless.rs, and
+ * `compute_cookieless_distinct_id` in rust/common/cookieless/src/manager.rs,
+ * with its errors' statuses and words from rust/feature-flags/src/api/errors.rs.
+ * The inputs are the request's: its address, its `Origin`'s host, its
+ * `User-Agent`, and the body's `timezone` and `cookieless_hash_extra`; the
+ * time, the body's `sent_at`, else the query's, else now.
+ *
+ * In stateless mode `n` is 0, as ingest's is; in stateful mode it is the
+ * count of the visitor's identifies that day, read and never written.
+ */
+
+import { COOKIELESS_SENTINEL } from "@plovent/wire-posthog";
+import {
+	doHash,
+	extractRootDomain,
+	hashToDistinctId,
+	isCalendarDateValid,
+	toYYYYMMDDInTimezoneSafe,
+	unpadded,
+} from "./hash.ts";
+import type { CookielessMode, CookielessStore } from "./step.ts";
+
+/** What a `/flags` request gives the hash. */
+export interface CookielessFlagsInput {
+	/** The distinct id asked about: only the sentinel is replaced. */
+	distinctId: string;
+	project: string;
+	mode: CookielessMode;
+	/** The project's time zone, for a request that names none. */
+	timezone: string;
+	/** `cf-connecting-ip`. */
+	ip: string | null;
+	/** The request's `Origin`, whose root domain is the site. */
+	origin: string | null;
+	/** The request's `User-Agent`. */
+	userAgent: string | null;
+	/** The body's `timezone`, the visitor's. */
+	eventTimeZone?: string | undefined;
+	/** The body's `cookieless_hash_extra`, posthog-js's `$cookieless_extra`. */
+	hashExtra?: string | undefined;
+	/** The body's `sent_at`, else the query's: when the visitor asked, epoch ms. */
+	sentAt: number | null;
+	now: number;
+}
+
+/** The distinct id to evaluate with, or why the request cannot be answered, as PostHog answers it. */
+export type CookielessFlagsId = { distinctId: string } | { status: 400 | 500; message: string };
+
+/**
+ * The id `/flags` evaluates a request with: the sentinel's daily hash, or
+ * the id as asked — for any other id, and wherever the project's mode is 0,
+ * where PostHog evaluates the sentinel itself and every cookieless visitor
+ * shares its bucket. Never answered to the client.
+ */
+export async function cookielessDistinctId(
+	input: CookielessFlagsInput,
+	store: CookielessStore,
+): Promise<CookielessFlagsId> {
+	if (input.mode === 0 || input.distinctId !== COOKIELESS_SENTINEL) {
+		return { distinctId: input.distinctId };
+	}
+	const missing = !input.ip
+		? "ip"
+		: !input.origin
+			? "host"
+			: !input.userAgent
+				? "user_agent"
+				: null;
+	if (missing) return { status: 400, message: `Missing required property: ${missing}` };
+	const ip = input.ip as string;
+	const userAgent = input.userAgent as string;
+	const timestamp = input.sentAt ?? input.now;
+	const day = toYYYYMMDDInTimezoneSafe(timestamp, input.eventTimeZone, input.timezone);
+	const outOfRange = {
+		status: 400,
+		message: "Invalid sent_at: timestamp resolves to a date outside the accepted ingestion window",
+	} as const;
+	if (!isCalendarDateValid(day, input.now)) return outOfRange;
+	let salt: Uint8Array | null;
+	let n = 0;
+	const rootDomain = extractRootDomain(input.origin as string);
+	const extra = input.hashExtra ?? "";
+	try {
+		salt = await store.salt(day, input.now);
+		if (!salt) return outOfRange;
+		const base = doHash(salt, input.project, ip, rootDomain, userAgent, 0, extra);
+		if (input.mode === 2) n = await store.identifies(input.project, day, unpadded(base));
+		if (n === 0) return { distinctId: hashToDistinctId(base) };
+	} catch (error) {
+		console.error(
+			"cookieless flags id unread",
+			error instanceof Error ? `${error.name}: ${error.message}` : "error",
+		);
+		return { status: 500, message: "An internal error occurred while processing your request." };
+	}
+	return {
+		distinctId: hashToDistinctId(doHash(salt, input.project, ip, rootDomain, userAgent, n, extra)),
+	};
+}

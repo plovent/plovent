@@ -3,9 +3,13 @@
  * utility class can't say. Each block names the component that uses it.
  */
 
-/* Wordmark: the worker paints over the SVG poster only after its first frame. */
+/*
+ * Wordmark: the live orb lies over the SVG's o rather than in a foreignObject,
+ * where Safari paints no canvas, and hides the poster once it has drawn.
+ */
 @utility logo-wordmark {
-	&[data-orb-ready] > .logo-poster {
+	position: relative;
+	&:has(> .logo-orb[data-orb-ready]) .logo-poster {
 		opacity: 0;
 	}
 }
@@ -13,9 +17,12 @@
 	opacity: 1;
 }
 @utility logo-orb {
-	display: block;
-	inline-size: 100%;
-	block-size: 100%;
+	/* The artwork's own coordinates, which do not mirror. */
+	position: absolute;
+	left: var(--orb-left);
+	top: var(--orb-top);
+	width: var(--orb-width);
+	height: var(--orb-height);
 	content-visibility: auto;
 	& > canvas {
 		display: block;
@@ -217,6 +224,246 @@
 			translate: 0 calc(var(--i, 0) * -66px);
 			scale: none;
 		}
+	}
+}
+
+/* Drawing: an Anatomy figure (scripts/anatomy), the hero's rain gauge. The kit's
+   classes in its markup, on the --drawing-* tokens in styles/theme.css, and the
+   drops, water and glass the live code moves. */
+@utility drawing-stage {
+	display: block;
+	inline-size: 100%;
+	padding: 0;
+	border: 0;
+	border-radius: 8px;
+	background: none;
+	color: inherit;
+	cursor: pointer;
+	touch-action: pan-y;
+	-webkit-tap-highlight-color: transparent;
+	user-select: none;
+}
+@utility drawing {
+	display: block;
+	inline-size: 100%;
+	block-size: auto;
+	overflow: visible;
+	& :is(path, circle, ellipse) {
+		vector-effect: non-scaling-stroke;
+	}
+
+	/* A stage in the key, or a part pointed at, lights its stage: the rest steps back to its
+	   faintest lines and flat paper, still solid, so nothing shows through it. */
+	& :is(.iso-line, .iso-shade, .iso-top, .tb-shine, .tb-shade, .tb-body) {
+		transition:
+			stroke 220ms var(--ease-gentle),
+			fill 220ms var(--ease-gentle);
+	}
+	&[data-focus="browser"] [data-group]:not([data-group="browser"]),
+	&[data-focus="edge"] [data-group]:not([data-group="edge"]),
+	&[data-focus="stream"] [data-group]:not([data-group="stream"]),
+	&[data-focus="table"] [data-group]:not([data-group="table"]) {
+		--drawing-hi: var(--drawing-faint);
+		--drawing-mid: var(--drawing-faint);
+		--drawing-lo: var(--drawing-faint);
+		--drawing-lit: var(--drawing-faint);
+		--drawing-shade-0: var(--drawing-paper);
+		--drawing-shade-1: var(--drawing-paper);
+		--drawing-shade-2: var(--drawing-paper);
+		--drawing-shade-3: var(--drawing-paper);
+		--drawing-top: var(--drawing-paper);
+		--drawing-lit-top: var(--drawing-paper);
+		--drawing-lit-shade: var(--drawing-paper);
+		--drawing-dot: var(--drawing-faint);
+	}
+
+	/* Solids: a paper fill that hides what is behind, four side tones by facing, a lighter top. */
+	& .iso-fill {
+		fill: var(--drawing-paper);
+		stroke: none;
+	}
+	& .iso-shade,
+	& .iso-top {
+		stroke: none;
+	}
+	& .iso-shade[data-shade="0"] {
+		fill: var(--drawing-shade-0);
+	}
+	& .iso-shade[data-shade="1"] {
+		fill: var(--drawing-shade-1);
+	}
+	& .iso-shade[data-shade="2"] {
+		fill: var(--drawing-shade-2);
+	}
+	& .iso-shade[data-shade="3"] {
+		fill: var(--drawing-shade-3);
+	}
+	& .iso-top {
+		fill: var(--drawing-top);
+	}
+	/* The one lit part: the bucket the events land in. */
+	& .iso-solid[data-lit] > .iso-fill {
+		fill: var(--drawing-face);
+	}
+	& .iso-solid[data-lit] > .iso-top {
+		fill: var(--drawing-lit-top);
+	}
+	& .iso-solid[data-lit] > .iso-shade {
+		fill: var(--drawing-lit-shade);
+	}
+	& .iso-solid[data-lit] > .iso-edge {
+		stroke: var(--drawing-lit);
+	}
+	& .iso-halo {
+		fill: var(--drawing-halo);
+		stroke: none;
+		filter: blur(9px);
+		opacity: var(--drawing-halo-opacity);
+		transform: translateY(3px);
+	}
+
+	/* Lines, by tone. */
+	& .iso-line {
+		fill: none;
+		stroke: var(--drawing-lo);
+		stroke-width: 0.65px;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+	& .iso-line[data-tone="hi"] {
+		stroke: var(--drawing-hi);
+	}
+	& .iso-line[data-tone="mid"] {
+		stroke: var(--drawing-mid);
+	}
+	& .iso-line[data-tone="faint"] {
+		stroke: var(--drawing-faint);
+	}
+	& .iso-line[data-tone="lit"] {
+		stroke: var(--drawing-lit);
+	}
+	& .iso-dots circle {
+		fill: var(--drawing-dot);
+		stroke: none;
+		opacity: 0.32;
+	}
+	& .iso-dots[data-tone="hi"] circle {
+		opacity: 0.85;
+	}
+	& .iso-dots[data-tone="mid"] circle {
+		opacity: 0.45;
+	}
+	& .iso-dots[data-tone="lo"] circle {
+		opacity: 0.22;
+	}
+	& .iso-face-text {
+		fill: var(--drawing-mid);
+		font-family: var(--font-mono);
+		letter-spacing: 0.04em;
+	}
+
+	/* Pipes: a body, a shine toward the light and a shade away from it. */
+	& .tb-body {
+		fill: var(--drawing-shade-2);
+		stroke: none;
+	}
+	& .tb-shine {
+		fill: var(--drawing-top);
+		stroke: none;
+	}
+	& .tb-shade {
+		fill: var(--drawing-shade-0);
+		stroke: none;
+	}
+
+	/* Insides: what you see over a rim or through an opening is darker for being inside. */
+	& .rg-cavity,
+	& .rg-floor > .iso-top {
+		fill: var(--drawing-cavity);
+		stroke: none;
+	}
+	& .rg-hole {
+		fill: var(--drawing-hole);
+		stroke: none;
+	}
+	& .rg-cavity-wall {
+		fill: var(--drawing-cavity-wall);
+		stroke: none;
+	}
+	& .rg-glass > :is(.iso-fill, .iso-shade, .iso-top) {
+		fill-opacity: 0.28;
+	}
+	& .rg-glass > .iso-edge {
+		stroke: var(--drawing-mid);
+	}
+	& .rg-shine {
+		fill: none;
+		stroke: var(--drawing-face);
+		stroke-width: 1.4px;
+		stroke-linecap: round;
+		opacity: 0.8;
+	}
+	& .rg-water {
+		fill: var(--drawing-water);
+		stroke: var(--drawing-lo);
+		stroke-width: 0.4px;
+	}
+
+	/* The meter's register and the timer's dial. */
+	& .rg-window {
+		fill: var(--drawing-cavity);
+		stroke: var(--drawing-lo);
+		stroke-width: 0.3px;
+	}
+	& .rg-digits {
+		fill: var(--drawing-hi);
+		font: 500 3px var(--font-mono);
+	}
+	& .rg-dial {
+		fill: var(--drawing-face);
+		stroke: var(--drawing-lo);
+		stroke-width: 0.3px;
+	}
+	& .rg-hub {
+		fill: var(--drawing-hi);
+	}
+	& .rg-hand {
+		stroke-width: 1px;
+	}
+
+	/* Drops, in their stage's colour, and the ring where one lands. */
+	& .rg-drop > circle:first-child {
+		fill: var(--stage-recorded);
+		stroke: var(--drawing-drop-rim);
+		stroke-width: 0.5px;
+		transition: fill 240ms var(--ease-gentle);
+	}
+	& .rg-drop[data-stage="sent"] > circle:first-child {
+		fill: var(--stage-sent);
+	}
+	& .rg-drop[data-stage="landed"] > circle:first-child {
+		fill: var(--stage-landed);
+	}
+	& .rg-drop-shine {
+		fill: var(--shine);
+		opacity: 0.8;
+	}
+	& .rg-splash {
+		fill: none;
+		stroke: var(--stage-landed);
+		stroke-width: 1px;
+	}
+}
+/* Its key: over the drawing's empty corner where the plate is wide enough, under it where not. */
+@utility drawing-key {
+	display: grid;
+	row-gap: var(--spacing-space-s);
+	margin-block: var(--spacing-space-m);
+	@container (min-width: 28rem) {
+		position: absolute;
+		inset-block-start: var(--spacing-space-xs);
+		inset-inline-end: 0;
+		margin-block: 0;
 	}
 }
 

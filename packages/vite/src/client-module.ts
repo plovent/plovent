@@ -8,8 +8,13 @@
  *   elsewhere, and `release`.
  * - `virtual:plovent/release` is the build's release, wherever it runs.
  * - `virtual:plovent/bootstrap` is for a server rendering a page: what it
- *   evaluated for the request (flags, the person's id) written into the page
- *   as a script, which the client reads as it starts, so nothing flickers.
+ *   evaluated for the request (flags, the person's id, what was decided of
+ *   consent) written into the page as a script, which the client reads as it
+ *   starts, so nothing flickers.
+ * - `virtual:plovent/consent` is the consent banner, `<plovent-consent>`,
+ *   with the plugin's options for it, for a page that places it itself.
+ * - `virtual:plovent/privacy` is the deployment's privacy notice for this
+ *   project: its URL, and `privacyNotice()`, on a server or in the browser.
  *
  * The client is kept small for a content site: the library's core and its web
  * context, with event delivery loaded on the first event. Errors, flags,
@@ -24,6 +29,8 @@ export const CLIENT_ID = "virtual:plovent/client";
 export const RELEASE_ID = "virtual:plovent/release";
 export const BOOTSTRAP_ID = "virtual:plovent/bootstrap";
 export const SERVER_ID = "virtual:plovent/server";
+export const CONSENT_ID = "virtual:plovent/consent";
+export const PRIVACY_ID = "virtual:plovent/privacy";
 
 /** Where a server-rendered page leaves its bootstrap for the client. */
 export const BOOTSTRAP_GLOBAL = "__PLOVENT_BOOTSTRAP__";
@@ -43,6 +50,19 @@ export interface PublicRelease {
 /** An extension's setting: off, on with its defaults, or on with these options. */
 export type ExtensionSetting = boolean | Record<string, unknown>;
 
+/** The consent banner's options, as `@plovent/browser/consent` takes them. */
+export interface BannerOptions {
+	privacyUrl?: string | undefined;
+	position?: "bottom" | "bottom-left" | "bottom-right" | "inline" | undefined;
+	text?: Record<string, string> | undefined;
+}
+
+/** Consent as the client handles it: where it asks, and the banner it shows, if any. */
+export interface ClientConsent {
+	ask: "auto" | "required" | "none";
+	banner: false | BannerOptions;
+}
+
 /** What the browser's client is started with. */
 export interface ClientConfig {
 	projectToken: string;
@@ -60,6 +80,8 @@ export interface ClientConfig {
 	deadClicks: ExtensionSetting;
 	tracing: ExtensionSetting;
 	cookie: ExtensionSetting;
+	/** Consent handling, or `false` for none: `@plovent/browser`'s own behaviour. */
+	consent: false | ClientConsent;
 }
 
 export function releaseModule(release: PublicRelease | undefined): string {
@@ -121,28 +143,103 @@ export function clientExtensions(config: ClientConfig): { imports: string[]; ins
 	return { imports, installs };
 }
 
+/** The deployment's own privacy notice for the project, as a page a banner can link to. */
+export const noticeUrl = (host: string, projectToken: string): string =>
+	`${host}/v0/privacy/notice?token=${encodeURIComponent(projectToken)}&format=html`;
+
+/** The banner's options: the site's privacy page, else the deployment's notice. */
+export const bannerOptions = (
+	config: Pick<ClientConfig, "host" | "projectToken">,
+	banner: BannerOptions,
+) => ({
+	...banner,
+	privacyUrl: banner.privacyUrl ?? noticeUrl(config.host, config.projectToken),
+});
+
 /** The browser's: one client per page, started unless something started it already. */
 export function browserClientModule(config: ClientConfig): string {
+	// In `vite dev` nothing is sent, and no one is asked.
+	const consent = config.quiet ? false : config.consent;
 	const options: Record<string, unknown> = {
 		projectToken: config.projectToken,
 		apiHost: `${config.host}/posthog`,
+		...(consent ? { consent: consent.ask } : {}),
 		...(config.quiet ? { optOutByDefault: true } : {}),
 		...config.options,
 	};
 	const { imports, installs } = clientExtensions(config);
 	// The visitor a server rendered the page for, else the one the identity cookie names, which
-	// another of the site's subdomains may have set: either taken on a first visit only.
+	// another of the site's subdomains may have set: either taken on a first visit only, and read
+	// only once the visitor may be kept on the device.
 	const bootstrap =
 		config.cookie === false
-			? `g.${BOOTSTRAP_GLOBAL}`
-			: `g.${BOOTSTRAP_GLOBAL} ?? readIdentityCookie(g.document?.cookie, ${JSON.stringify(config.projectToken)})`;
+			? `() => b`
+			: `() => (b && b.distinctId ? b : readIdentityCookie(g.document?.cookie, ${JSON.stringify(config.projectToken)}))`;
+	const banner =
+		consent && consent.banner !== false ? bannerOptions(config, consent.banner) : undefined;
 	return [
-		`import { createPostHog } from "@plovent/browser";`,
+		`import { createPostHog${banner ? ", consentBanner" : ""} } from "@plovent/browser";`,
 		...imports,
 		`export { release } from ${JSON.stringify(RELEASE_ID)};`,
 		`const g = typeof window === "undefined" ? undefined : window;`,
-		// Unless the app names its own.
-		`export const plovent = g && (g.${CLIENT_GLOBAL} ??= createPostHog({ bootstrap: ${bootstrap}, ...${JSON.stringify(options)}, extensions: [${installs.join(", ")}] }));`,
+		`const b = g && g.${BOOTSTRAP_GLOBAL};`,
+		// Unless the app names its own. What the page's server decided of consent, the client starts with.
+		`const started = g && (g.${CLIENT_GLOBAL} ??= createPostHog({ bootstrap: ${bootstrap},${consent ? " consentRequired: b && b.consent ? b.consent.required : undefined," : ""} ...${JSON.stringify(options)}, extensions: [${installs.join(", ")}] }));`,
+		`export const plovent = started;`,
+		// The banner, loaded only where a visitor must be asked, or opens their choices.
+		...(banner
+			? [
+					`if (started) Promise.resolve(started).then((client) => consentBanner(client, ${JSON.stringify(banner)})).catch(() => {});`,
+				]
+			: []),
+		"",
+	].join("\n");
+}
+
+/**
+ * `virtual:plovent/consent`: the banner and the plugin's options for it, in a
+ * browser; in a server, the options alone, and nothing to define.
+ */
+export function consentModule(config: ClientConfig | null, browser: boolean): string {
+	const consent = config?.consent;
+	const options =
+		config && consent && consent.banner !== false ? bannerOptions(config, consent.banner) : {};
+	const lines = [`export const options = ${JSON.stringify(options)};`];
+	if (browser) {
+		lines.unshift(
+			`export { CONSENT_ELEMENT, CONSENT_OPEN_ATTRIBUTE, defineConsentElement, mountConsent, openConsent } from "@plovent/browser/consent";`,
+		);
+	} else {
+		lines.push(
+			`export const CONSENT_ELEMENT = "plovent-consent";`,
+			`export const CONSENT_OPEN_ATTRIBUTE = "data-plovent-consent-open";`,
+			`export function defineConsentElement() { return undefined; }`,
+			`export function mountConsent() { return undefined; }`,
+			`export function openConsent() { return undefined; }`,
+		);
+	}
+	return `${lines.join("\n")}\n`;
+}
+
+/**
+ * `virtual:plovent/privacy`: the deployment's privacy notice for the project,
+ * by its public token: where it is, and `privacyNotice()` to fetch it, on a
+ * server rendering a page or building it, or in the browser.
+ */
+export function privacyModule(target: { host?: string; projectToken?: string }): string {
+	const known =
+		target.host && target.projectToken
+			? { host: target.host, projectToken: target.projectToken }
+			: null;
+	return [
+		`import { fetchPrivacyNotice, noticeHtml, privacyNoticeUrl } from "@plovent/browser/privacy";`,
+		`export { noticeHtml };`,
+		`const target = ${JSON.stringify(known)};`,
+		`export const privacyUrl = target ? privacyNoticeUrl(target) : undefined;`,
+		`export function privacyNotice(format = "json") {`,
+		`\tif (!target) return Promise.reject(new Error("plovent: no privacy notice to fetch: set PLOVENT_HOST and PLOVENT_PROJECT_TOKEN"));`,
+		`\treturn fetchPrivacyNotice({ ...target, format });`,
+		`}`,
 		"",
 	].join("\n");
 }
@@ -170,6 +267,8 @@ export interface ServerConfig {
 	release?: { name?: string; version?: string; commit?: string };
 	bootstrap?: boolean | { timeoutMs?: number; flagKeys?: string[] };
 	serverTiming?: boolean;
+	/** Consent as the site's browser library handles it: where it asks, or `false`. */
+	consent?: false | { ask: "auto" | "required" | "none" };
 }
 
 /**

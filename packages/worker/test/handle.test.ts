@@ -18,9 +18,10 @@ const ANONYMOUS = "0b3f9a2e-5c1d-4e8f-9a7b-2c4d6e8f0a1b";
 const SESSION = "01928f6e-7a3b-7c2d-9e4f-5a6b7c8d9e0f";
 const WINDOW = "01928f6e-7a3b-7d3e-8f50-6b7c8d9e0f1a";
 
+// A returning visitor who said yes, as the browser library keeps the answer: their cookie is read.
 const cookie = `${identityCookieName(TOKEN)}=${encodeURIComponent(
 	serializeIdentityCookie({ distinctId: "visitor-1", isIdentified: true, anonymousId: ANONYMOUS }),
-)}`;
+)}; __ph_opt_in_out_${TOKEN}=1`;
 
 const page = (headers: Record<string, string> = {}) =>
 	new Response(
@@ -58,6 +59,34 @@ describe("a returning visitor's page", () => {
 		expect(response.headers.get("server-timing")).toBe(`cf-ray;desc="${RAY}"`);
 	});
 
+	it("tells a framework the page it serves came from the handler's, once its Ray ID is named too", async () => {
+		// As TanStack Start checks a middleware's response: told of, from the handler's own.
+		const told: Array<[Response, Response]> = [];
+		const derive = (source: Response, derived: Response) => {
+			told.push([source, derived]);
+			return derived;
+		};
+		const options = {
+			projectToken: TOKEN,
+			host: "https://plovent.example.com",
+			fetch: async () => flags(),
+			derive,
+		};
+		const handlers = page();
+		const response = await handle(navigation({ cookie }), () => handlers, options);
+		expect(told).toHaveLength(1);
+		expect(told[0]?.[0]).toBe(handlers);
+		expect(told[0]?.[1]).toBe(response);
+		expect(response.headers.get("server-timing")).toBe(`cf-ray;desc="${RAY}"`);
+		expect(await response.text()).toContain("<head><script>window.__PLOVENT_BOOTSTRAP__=");
+		// A first visit's page keeps its own body, under the Ray ID: nothing to tell.
+		told.length = 0;
+		const first = await handle(navigation(), () => page(), options);
+		expect(told).toEqual([]);
+		expect(first.headers.get("server-timing")).toBe(`cf-ray;desc="${RAY}"`);
+		expect(await first.text()).toContain("<head><title>Site</title>");
+	});
+
 	it("runs the bootstrap under the page's CSP nonce", async () => {
 		const response = await handle(
 			navigation({ cookie }),
@@ -93,6 +122,32 @@ describe("a returning visitor's page", () => {
 	it("leaves what is not a page alone", async () => {
 		const json = new Response("{}", { headers: { "content-type": "application/json" } });
 		expect(injectBootstrap(json, Promise.resolve("window.x=1;"))).toBe(json);
+	});
+});
+
+describe("consent", () => {
+	it("tells a visitor's page whether they must be asked, reading no cookie where they must", async () => {
+		const asked: string[] = [];
+		const response = await handle(
+			navigation({ "cf-ipcountry": "DE", cookie: cookie.split(";")[0] as string }),
+			() => page(),
+			{
+				projectToken: TOKEN,
+				host: "https://plovent.example.com",
+				fetch: async (input) => {
+					const url = new URL(input instanceof Request ? input.url : input.toString());
+					asked.push(url.pathname + url.search);
+					return Response.json({
+						supportedCompression: [],
+						consent: { required: true, country: "DE" },
+					});
+				},
+			},
+		);
+		expect(await response.text()).toContain(
+			'<head><script>window.__PLOVENT_BOOTSTRAP__={"consent":{"required":true,"country":"DE"}};</script><title>',
+		);
+		expect(asked).toEqual([`/posthog/array/${TOKEN}/config?country=DE`]);
 	});
 });
 

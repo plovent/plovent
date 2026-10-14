@@ -1,0 +1,281 @@
+/**
+ * The privacy notice and the settings it is written from (API.md §5.46):
+ * `GET /v0/privacy/notice`, public, by the project's token, in Markdown,
+ * HTML and JSON, saying what the project and the deployment actually do;
+ * and cookieless mode's and consent's settings, set through
+ * `/v0/project/settings`.
+ */
+
+import { MemoryFlagStore, type StoredHogFunctionDoc } from "@plovent/flags";
+import type { Product } from "@plovent/schema";
+import { describe, expect, it } from "vitest";
+import { type ApiEnv, type ApiOptions, handleApi } from "./api.ts";
+import type { PrivacyFacts, PrivacyNotice } from "./privacy.ts";
+import { MemoryTokenStore } from "./tokens.ts";
+
+const ADMIN = "admin-secret-for-tests";
+const ENV: ApiEnv = { ADMIN_TOKEN: ADMIN, PROJECT_ID: "shop", PROJECT_TOKEN: "phc_shop" };
+const NOW = Date.parse("2026-10-14T12:00:00Z");
+
+type Json = Record<string, unknown>;
+
+const EVERYTHING: PrivacyFacts = {
+	recordings: { retention: "90d", console_logs: true },
+	heatmaps: true,
+	dead_clicks: true,
+	cookieless: true,
+	logs_retention_days: 14,
+	location: "the EU (R2 location hint eeur)",
+};
+
+class FlagsWithDestinations extends MemoryFlagStore {
+	override async listHogFunctions(): Promise<StoredHogFunctionDoc[]> {
+		return [
+			{ id: "1", enabled: true, deleted: false, updated_at: 0, type: "destination", name: "Slack" },
+			{ id: "2", enabled: false, deleted: false, updated_at: 0, type: "destination", name: "Off" },
+			{
+				id: "3",
+				enabled: true,
+				deleted: false,
+				updated_at: 0,
+				type: "transformation",
+				name: "Clean",
+			},
+		];
+	}
+}
+
+function deployment(extra: Partial<ApiOptions> = {}, env: ApiEnv = ENV) {
+	const flags = extra.flags ?? new MemoryFlagStore();
+	const options: ApiOptions = { tokens: new MemoryTokenStore(), flags, now: () => NOW, ...extra };
+	const call = async (path: string, init: RequestInit = {}) => {
+		const response = await handleApi(new Request(`https://example.com${path}`, init), env, options);
+		if (!response) throw new Error(`nothing answered ${path}`);
+		return response;
+	};
+	const settings = async (body: Json) => {
+		const answer = await call("/v0/project/settings", {
+			method: "PATCH",
+			headers: { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" },
+			body: JSON.stringify(body),
+		});
+		return { status: answer.status, body: (await answer.json()) as Json };
+	};
+	const notice = async (query = "token=phc_shop&format=json") => {
+		const answer = await call(`/v0/privacy/notice?${query}`);
+		expect(answer.status).toBe(200);
+		return (await answer.json()) as PrivacyNotice;
+	};
+	return { call, settings, notice, flags };
+}
+
+const text = (notice: PrivacyNotice) =>
+	notice.sections.map((section) => section.paragraphs.join("\n")).join("\n");
+
+describe("cookieless and consent settings", () => {
+	it("are stateful, the default countries and an unknown country asked, until set", async () => {
+		const { call } = deployment();
+		const answer = await call("/v0/project/settings", {
+			headers: { authorization: `Bearer ${ADMIN}` },
+		});
+		expect(await answer.json()).toMatchObject({
+			cookieless_server_hash_mode: 2,
+			consent_required: null,
+			consent_required_unknown_country: true,
+		});
+	});
+
+	it("are set, each on its own, and reset to the default list with null", async () => {
+		const { settings } = deployment();
+		expect((await settings({ cookieless_server_hash_mode: 1 })).body).toMatchObject({
+			cookieless_server_hash_mode: 1,
+			consent_required: null,
+		});
+		expect((await settings({ consent_required: ["BR", "CA", "BR"] })).body).toMatchObject({
+			cookieless_server_hash_mode: 1,
+			consent_required: ["BR", "CA"],
+		});
+		expect((await settings({ consent_required: true })).body.consent_required).toBe(true);
+		expect((await settings({ consent_required: null })).body.consent_required).toBeNull();
+		expect(
+			(await settings({ consent_required_unknown_country: false })).body
+				.consent_required_unknown_country,
+		).toBe(false);
+	});
+
+	it("refuse a mode PostHog has not, and a country that is no code", async () => {
+		const { settings } = deployment();
+		const mode = await settings({ cookieless_server_hash_mode: 3 });
+		expect(mode.status).toBe(400);
+		expect(mode.body.attr).toBe("cookieless_server_hash_mode");
+		const country = await settings({ consent_required: ["de"] });
+		expect(country.status).toBe(400);
+		expect(String(country.body.attr)).toMatch(/^consent_required/);
+	});
+});
+
+describe("the privacy notice", () => {
+	it("is public, by the project's token, cached, and fetchable from any page", async () => {
+		const { call } = deployment();
+		const answer = await call("/v0/privacy/notice?token=phc_shop&format=markdown");
+		expect(answer.status).toBe(200);
+		expect(answer.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
+		expect(answer.headers.get("cache-control")).toBe("public, max-age=300");
+		expect(answer.headers.get("access-control-allow-origin")).toBe("*");
+		const markdown = await answer.text();
+		expect(markdown.startsWith("# How this site measures its use\n")).toBe(true);
+		for (const heading of [
+			"## What is collected",
+			"## Consent",
+			"## The cookie",
+			"## How long it is kept",
+			"## Who processes it, and where",
+			"## Erasure",
+		]) {
+			expect(markdown).toContain(heading);
+		}
+	});
+
+	it("refuses a token no project has, and a format it does not write", async () => {
+		const { call } = deployment();
+		expect((await call("/v0/privacy/notice?token=phc_other")).status).toBe(404);
+		expect((await call("/v0/privacy/notice?token=phc_shop&format=pdf")).status).toBe(400);
+		// Without a token, the project the request names, else the default; JSON unless asked.
+		const plain = await call("/v0/privacy/notice");
+		expect(plain.status).toBe(200);
+		expect(plain.headers.get("content-type")).toContain("application/json");
+	});
+
+	it("says only what a deployment with nothing on does", async () => {
+		const { notice } = deployment();
+		const answer = await notice();
+		expect(answer.facts.collected).toEqual(["pageviews", "location", "clicks"]);
+		expect(answer.facts.consent).toEqual({
+			required_in: "default",
+			countries: expect.arrayContaining(["DE", "GB", "CH", "NO"]),
+			unknown_country_required: true,
+			before_consent: "nothing",
+		});
+		expect(answer.facts.cookieless).toBeNull();
+		expect(answer.sections.map((section) => section.id)).toEqual([
+			"collected",
+			"consent",
+			"cookie",
+			"retention",
+			"processor",
+			"erasure",
+		]);
+		const said = text(answer);
+		expect(said).toContain("Until you agree, nothing is collected.");
+		expect(said).toContain("`plovent_phc_shop`");
+		expect(said).not.toContain("Recordings");
+		expect(said).toContain("No one else receives it.");
+		expect(said).toContain("where the site placed them");
+	});
+
+	it("says what a project with everything on collects, keeps, and sends on", async () => {
+		const flags = new FlagsWithDestinations();
+		const products = new Set<Product>(["logs", "surveys"]);
+		const { settings, notice } = deployment({
+			flags,
+			privacy: EVERYTHING,
+			products,
+			destinations: {} as ApiOptions["destinations"],
+			issues: {} as ApiOptions["issues"],
+		});
+		for (const change of [
+			{
+				autocapture_exceptions_opt_in: true,
+				surveys_opt_in: true,
+				logs_capture_console_logs: true,
+			},
+			{
+				capture_performance_opt_in: true,
+				session_recording_masking_config: { maskAllInputs: true, blockSelector: ".private" },
+			},
+			{
+				cookieless_server_hash_mode: 1,
+				consent_required: ["BR", "CA"],
+				consent_required_unknown_country: false,
+			},
+		]) {
+			expect((await settings(change)).status).toBe(200);
+		}
+		const answer = await notice();
+		expect(answer.facts.collected).toEqual([
+			"pageviews",
+			"location",
+			"clicks",
+			"dead_clicks",
+			"heatmaps",
+			"recordings",
+			"errors",
+			"console_logs",
+			"surveys",
+		]);
+		expect(answer.facts.consent).toMatchObject({
+			required_in: ["BR", "CA"],
+			unknown_country_required: false,
+			before_consent: "cookieless",
+		});
+		expect(answer.facts.cookieless).toEqual({ mode: "stateless", salt_deleted_after_hours: 108 });
+		expect(answer.facts.retention).toEqual([
+			{ data: "events", days: null },
+			{ data: "people", days: null },
+			{ data: "recordings", days: 90 },
+			{ data: "logs", days: 14 },
+			{ data: "cookieless_salts", days: 4.5 },
+		]);
+		expect(answer.facts.destinations).toEqual(["Slack"]);
+		const said = text(answer);
+		expect(said).toContain("Visitors from `BR` and `CA` are asked");
+		expect(said).toContain("A visitor whose country cannot be told is not asked.");
+		expect(said).toContain("All of a day's visits count as one.");
+		expect(said).toContain("What you type into fields is masked, never recorded.");
+		expect(said).toContain("What matches `.private` is left out.");
+		expect(said).toContain("the timing of the page's network requests");
+		expect(said).toContain("It is kept in the EU (R2 location hint eeur)");
+		expect(said).toContain("sent on to **Slack**");
+		expect(said).toContain("- **Recordings**: 90 days.");
+	});
+
+	it("says a project that turned click capture off captures no clicks, and one that asks nowhere sets its cookie at once", async () => {
+		const { settings, notice } = deployment({ privacy: { ...EVERYTHING, recordings: null } });
+		await settings({ autocapture_opt_out: true, consent_required: false });
+		const answer = await notice();
+		expect(answer.facts.collected).not.toContain("clicks");
+		expect(answer.facts.cookie.set).toBe("on the first page view");
+		expect(text(answer)).toContain("Visitors are not asked before analytics starts");
+		expect(text(answer)).toContain("A visit ends after 30 minutes without activity.");
+	});
+
+	it("writes HTML that escapes what it is given, and a project of several by its token", async () => {
+		const shop = new MemoryFlagStore();
+		const blog = new MemoryFlagStore();
+		await blog.changeProjectSettings({ consent_required: true }, NOW);
+		const projects = [
+			{ id: "shop", token: "phc_shop", name: "Shop" },
+			{ id: "blog", token: "phc_blog", name: "Blog <3" },
+		];
+		const { call } = deployment({
+			flags: shop,
+			privacy: { ...EVERYTHING, location: "<script>alert(1)</script>" },
+			projects: {
+				list: () => projects,
+				defaultProject: projects[0] as (typeof projects)[number],
+				optionsFor: (project) => ({ flags: project.id === "blog" ? blog : shop }),
+			},
+		});
+		const html = await (await call("/v0/privacy/notice?token=phc_blog&format=html")).text();
+		expect(html.startsWith("<!doctype html>")).toBe(true);
+		expect(html).toContain("<h2>Consent</h2>");
+		expect(html).toContain("Every visitor is asked");
+		expect(html).not.toContain("<script>");
+		expect(html).toContain("&lt;script&gt;");
+		const json = (await (
+			await call("/v0/privacy/notice?token=phc_blog&format=json")
+		).json()) as PrivacyNotice;
+		expect(json.project).toEqual({ id: "blog", name: "Blog <3" });
+		expect(json.facts.cookie.name).toBe("plovent_phc_blog");
+	});
+});

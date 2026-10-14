@@ -26,6 +26,7 @@ import {
 	extractDistinctId,
 	isAiEvent,
 	isContradictoryPersonless,
+	isCookieless,
 	isFlagCalledPersonlessCandidate,
 	isPersonless,
 	normalize,
@@ -228,6 +229,19 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 		if (typeof wire.uuid === "string" && wire.uuid !== "") outcomes.set(wire.uuid, "dropped");
 	};
 
+	// PostHog's cookieless mode (API.md §5.46), before anything reads a distinct
+	// id: an event sent cookieless under its daily hash, without what it was
+	// hashed from. A batch without one costs a look at each event, nothing more.
+	const cookieless = await withCookieless(given, deps, tenant, payload.sent_at, now);
+	for (const wire of cookieless.dropped) {
+		if (typeof wire.uuid === "string" && wire.uuid !== "") {
+			outcomes.set(wire.uuid, "dropped_in_ingestion");
+		}
+	}
+	for (const wire of cookieless.unsent) {
+		if (typeof wire.uuid === "string" && wire.uuid !== "") outcomes.set(wire.uuid, "unsent");
+	}
+
 	// Heatmaps (`heatmaps.ts`): a `$$heatmap` is points, never an event, and
 	// any other event is stored without the points it carries, as PostHog's
 	// capture splits them off. The points, and page views' scroll depths, are
@@ -235,7 +249,7 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 	const keepsHeatmaps = tenant.heatmaps_opt_in === true && deps.heatmaps !== undefined;
 	const points: HeatmapRow[] = [];
 	const wireEvents: WireEvent[] = [];
-	for (const wire of given) {
+	for (const wire of cookieless.kept) {
 		const properties = asRecord(wire.properties);
 		const isPoints = wire.event === HEATMAP_EVENT;
 		let kept = false;
@@ -259,7 +273,7 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 		else if (typeof wire.uuid === "string" && wire.uuid !== "") outcomes.set(wire.uuid, "stored");
 	}
 	let rejected = 0;
-	let dropped = 0;
+	let dropped = cookieless.dropped.length;
 	let cacheHits = 0;
 	let personless = 0;
 
@@ -548,10 +562,48 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 		cache_hits: cacheHits,
 		personless,
 		over_limit: false,
-		unsent: counts.unsent,
+		unsent: counts.unsent + cookieless.unsent.length,
 		too_big: counts.too_big,
 		outcomes,
 	};
+}
+
+/**
+ * The batch as cookieless mode leaves it (`CookielessProcessor`): what
+ * goes on, in order; what it dropped; and what the client must send again.
+ * Without the deployment's processor an event sent cookieless is dropped,
+ * as PostHog drops it with cookieless off everywhere: stored, it would make
+ * every cookieless visitor one, the sentinel.
+ */
+async function withCookieless(
+	wires: readonly WireEvent[],
+	deps: IngestDeps,
+	tenant: Tenant,
+	sentAt: string | number | null,
+	now: number,
+): Promise<{ kept: readonly WireEvent[]; dropped: WireEvent[]; unsent: WireEvent[] }> {
+	if (!wires.some(isCookieless)) return { kept: wires, dropped: [], unsent: [] };
+	if (!deps.cookieless) {
+		return {
+			kept: wires.filter((wire) => !isCookieless(wire)),
+			dropped: wires.filter(isCookieless),
+			unsent: [],
+		};
+	}
+	const outcomes = await deps.cookieless.process(tenant, wires, sentAt, now);
+	if (outcomes.length !== wires.length) {
+		throw new Error("Cookieless processing answered for a different number of events");
+	}
+	const kept: WireEvent[] = [];
+	const dropped: WireEvent[] = [];
+	const unsent: WireEvent[] = [];
+	for (const [index, outcome] of outcomes.entries()) {
+		const wire = wires[index] as WireEvent;
+		if (outcome.kind === "kept") kept.push(outcome.event);
+		else if (outcome.kind === "dropped") dropped.push(wire);
+		else unsent.push(wire);
+	}
+	return { kept, dropped, unsent };
 }
 
 /** The group types a batch names: its events' `$groups`, and each `$groupidentify`'s type. */

@@ -7,12 +7,16 @@
 
 import { identityCookieName, serializeIdentityCookie } from "@plovent/browser/cookie";
 import { runInNewContext } from "node:vm";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	ANONYMOUS_ID_HEADER,
 	annotateSpan,
 	bootstrapFor,
+	consentOf,
+	consentRequirement,
+	countryOf,
 	DISTINCT_ID_HEADER,
+	forgetConsentRequirements,
 	handle,
 	isRandomId,
 	SESSION_ID_HEADER,
@@ -430,6 +434,8 @@ describe("handle", () => {
 			host: "https://plovent.example.com",
 			fetch: fetch as unknown as typeof globalThis.fetch,
 			tracing: null,
+			// Flags alone: consent is the next block's.
+			consent: false as const,
 		};
 		const cookie = cookieOf({ distinctId: "visitor-1", isIdentified: false });
 		await handle(
@@ -446,5 +452,182 @@ describe("handle", () => {
 		expect(fetch).not.toHaveBeenCalled();
 		await handle(request({ accept: "text/html", cookie }), () => new Response(""), options);
 		expect(fetch).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("consent", () => {
+	const HOST = "https://plovent.example.com";
+	/** The deployment: remote config's `consent` for the country asked, as API.md §5.46 has it. */
+	const deployment = (decide: (country: string | null) => boolean | undefined, echo = true) => {
+		const asked: string[] = [];
+		const fetch = vi.fn(async (input: RequestInfo | URL) => {
+			const url = new URL(input instanceof Request ? input.url : input.toString());
+			asked.push(`${url.pathname}${url.search}`);
+			if (url.pathname.endsWith("/config")) {
+				const raw = url.searchParams.get("country") ?? "";
+				const country = /^[A-Z]{2}$/.test(raw) && raw !== "XX" && raw !== "T1" ? raw : null;
+				const required = decide(country);
+				return Response.json(
+					{
+						supportedCompression: ["gzip-js"],
+						...(required === undefined
+							? {}
+							: { consent: { required, country: echo ? country : "NL" } }),
+					},
+					{ headers: { "cache-control": "public, max-age=300" } },
+				);
+			}
+			return flagsAnswer();
+		});
+		return { fetch: fetch as unknown as typeof globalThis.fetch, asked, calls: fetch };
+	};
+	const page = (headers: Record<string, string> = {}) =>
+		request({ accept: "text/html", "cf-ray": RAY, ...headers });
+	const html = () =>
+		new Response("<!doctype html><html><head><title>Site</title></head><body></body></html>", {
+			headers: { "content-type": "text/html; charset=utf-8" },
+		});
+	const cookie = cookieOf({ distinctId: "visitor-1", isIdentified: false });
+
+	afterEach(() => forgetConsentRequirements());
+
+	it("reads the visitor's country as the deployment does, and the answer the browser library keeps", async () => {
+		expect(countryOf(request({ "cf-ipcountry": "de" }))).toBe("DE");
+		expect(countryOf(request({ "cf-ipcountry": "XX" }))).toBeNull();
+		expect(countryOf(request({ "cf-ipcountry": "T1" }))).toBeNull();
+		const { fetch } = deployment(() => true);
+		const options = { projectToken: TOKEN, host: HOST, fetch };
+		expect(
+			await consentOf(request({ cookie: `__ph_opt_in_out_${TOKEN}=1` }), options),
+		).toMatchObject({ choice: "granted", mayRead: true, required: undefined });
+		expect(
+			await consentOf(request({ cookie: `__ph_opt_in_out_${TOKEN}=0` }), options),
+		).toMatchObject({ choice: "denied", mayRead: false });
+		// Global Privacy Control is a no, whatever was kept.
+		expect(
+			await consentOf(request({ cookie: `__ph_opt_in_out_${TOKEN}=1`, "sec-gpc": "1" }), options),
+		).toMatchObject({ choice: "denied", signal: "gpc", mayRead: false });
+	});
+
+	it("asks the deployment for a visitor who has not answered, by their country, once a country", async () => {
+		const { fetch, asked } = deployment((country) => country !== "US");
+		const options = { projectToken: TOKEN, host: HOST, fetch };
+		expect(await consentOf(request({ "cf-ipcountry": "US" }), options)).toMatchObject({
+			choice: "pending",
+			required: false,
+			country: "US",
+			mayRead: true,
+		});
+		expect(await consentOf(request({ "cf-ipcountry": "DE" }), options)).toMatchObject({
+			required: true,
+			mayRead: false,
+		});
+		await consentOf(request({ "cf-ipcountry": "US" }), options);
+		expect(asked).toEqual([
+			`/posthog/array/${TOKEN}/config?country=US`,
+			`/posthog/array/${TOKEN}/config?country=DE`,
+		]);
+		// Unknown is asked as unknown.
+		expect(await consentOf(request(), options)).toMatchObject({ country: null, required: true });
+		expect(asked.at(-1)).toBe(`/posthog/array/${TOKEN}/config?country=`);
+	});
+
+	it("takes no answer given for another country than the visitor's: the visitor is then asked", async () => {
+		// A deployment that reads only the request's own country answers for the server's.
+		const { fetch } = deployment(() => false, false);
+		expect(
+			await consentRequirement("US", { projectToken: TOKEN, host: HOST, fetch }),
+		).toBeUndefined();
+		const consent = await consentOf(request({ "cf-ipcountry": "US", cookie }), {
+			projectToken: TOKEN,
+			host: HOST,
+			fetch,
+		});
+		expect(consent).toMatchObject({ required: undefined, mayRead: false });
+	});
+
+	it("leaves the deployment unasked where the site asks everyone, or no one", async () => {
+		const { fetch, calls } = deployment(() => true);
+		expect(
+			await consentOf(request(), {
+				projectToken: TOKEN,
+				host: HOST,
+				fetch,
+				consent: { ask: "required" },
+			}),
+		).toMatchObject({ required: true, mayRead: false });
+		expect(
+			await consentOf(request(), {
+				projectToken: TOKEN,
+				host: HOST,
+				fetch,
+				consent: { ask: "none" },
+			}),
+		).toMatchObject({ required: false, mayRead: true });
+		expect(calls).not.toHaveBeenCalled();
+	});
+
+	it("reads no identity cookie of a visitor who must be asked, and tells the page what was decided", async () => {
+		const { fetch, asked } = deployment((country) => country === "DE");
+		const response = await handle(page({ "cf-ipcountry": "DE", cookie }), html, {
+			projectToken: TOKEN,
+			host: HOST,
+			fetch,
+			tracing: null,
+		});
+		const text = await response.text();
+		if (typeof HTMLRewriter !== "undefined") {
+			expect(text).toContain(
+				'window.__PLOVENT_BOOTSTRAP__={"consent":{"required":true,"country":"DE"}};',
+			);
+		}
+		// The deployment was asked; no flags were, for no one was read.
+		expect(asked).toEqual([`/posthog/array/${TOKEN}/config?country=DE`]);
+	});
+
+	it("bootstraps a visitor who need not be asked, and one who said yes, but never the sentinel", async () => {
+		const { fetch, asked } = deployment(() => false);
+		const script = await bootstrapFor(
+			{ distinctId: "visitor-1", isIdentified: false, source: "cookie" },
+			{ projectToken: TOKEN, host: HOST, fetch },
+			await consentOf(request({ "cf-ipcountry": "US", cookie }), {
+				projectToken: TOKEN,
+				host: HOST,
+				fetch,
+			}),
+		);
+		expect(script).toMatch(
+			/"distinctId":"visitor-1".*"consent":\{"required":false,"country":"US"\}/,
+		);
+		const sentinel = await bootstrapFor(
+			{ distinctId: "$posthog_cookieless", isIdentified: false, source: "cookie" },
+			{ projectToken: TOKEN, host: HOST, fetch },
+		);
+		expect(sentinel).toBeUndefined();
+		expect(asked.filter((path) => path.includes("/flags"))).toHaveLength(1);
+		// Nor does a page's sentinel header name anyone.
+		expect(
+			visitorOf(request({ "x-plovent-distinct-id": "$posthog_cookieless" }), TOKEN, NOW),
+		).toBeUndefined();
+	});
+
+	it("names no one a browser's Global Privacy Control speaks for, nor reads their cookie", async () => {
+		const { fetch, calls } = deployment(() => false);
+		const seen: Array<Record<string, unknown>> = [];
+		const tracing: TracingLike = {
+			getActiveSpan: () => ({
+				setAttributes: (attributes) => {
+					seen.push(attributes);
+				},
+			}),
+		};
+		await handle(page({ "sec-gpc": "1", "cf-ipcountry": "US", cookie }), html, {
+			projectToken: TOKEN,
+			host: HOST,
+			fetch,
+			tracing,
+		});
+		expect(calls).not.toHaveBeenCalled();
+		expect(seen.flatMap((attributes) => Object.keys(attributes))).not.toContain("user.id");
 	});
 });

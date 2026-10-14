@@ -40,6 +40,33 @@ declare module "virtual:plovent/bootstrap" {
 	export function bootstrapScript(value: unknown): string;
 }
 
+declare module "virtual:plovent/consent" {
+	import type { ConsentOptions } from "@plovent/browser";
+
+	/** The plugin's options for the banner: its privacy page, position and words. */
+	export const options: ConsentOptions;
+	export {
+		CONSENT_ELEMENT,
+		CONSENT_OPEN_ATTRIBUTE,
+		defineConsentElement,
+		mountConsent,
+		openConsent,
+	} from "@plovent/browser/consent";
+}
+
+declare module "virtual:plovent/privacy" {
+	import type { NoticeHtmlOptions, PrivacyNotice } from "@plovent/browser/privacy";
+
+	/** The deployment's privacy notice for the project, as a page to link to; undefined without a host and token. */
+	export const privacyUrl: string | undefined;
+	/** The notice, from the deployment: as JSON by default, to render with `noticeHtml`. */
+	export function privacyNotice(format?: "json"): Promise<PrivacyNotice>;
+	/** The notice as a standalone page of HTML, or as Markdown. */
+	export function privacyNotice(format: "html" | "markdown"): Promise<string>;
+	/** The notice's sections as HTML for a page's own markup, escaped. */
+	export function noticeHtml(notice: PrivacyNotice, options?: NoticeHtmlOptions): string;
+}
+
 declare module "virtual:plovent/server" {
 	import type { WorkerOptions } from "@plovent/worker";
 

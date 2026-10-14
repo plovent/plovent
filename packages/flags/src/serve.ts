@@ -12,7 +12,10 @@
  * - each group a flag's group properties read, stored, only if one reads a
  *   property the request did not send for it;
  * - then evaluation. Rules v2 assigns by the distinct id alone: no device id,
- *   hash key override or experience continuity.
+ *   hash key override or experience continuity, so neither `$anon_distinct_id`
+ *   nor posthog-js's cookieless sentinel is ever a hash key. A cookieless
+ *   visitor's sentinel distinct id is replaced before any of this, by the id
+ *   ingest gives them that day (`@plovent/cookieless`, API.md §5.46).
  */
 
 import type { WeekStart } from "@plovent/query";
@@ -45,6 +48,12 @@ export interface FlagsAsk {
 	surveysOnly?: boolean;
 	disableFlags: boolean;
 	geoipDisable: boolean;
+	/** The visitor's time zone, as posthog-js sends it: a cookieless visitor's day is theirs. */
+	timezone?: string;
+	/** posthog-js's `cookieless_hash_extra`, its `$cookieless_extra`. */
+	cookielessHashExtra?: string;
+	/** The body's `sent_at`, epoch ms: when a cookieless visitor asked. */
+	sentAt?: number;
 }
 
 export class FlagsRequestError extends Error {}
@@ -88,6 +97,12 @@ export function readFlagsRequest(body: unknown): FlagsAsk {
 	const keys = strings(pick("flag_keys", "flag_keys_to_evaluate"));
 	const contexts = strings(pick("evaluation_contexts", "evaluation_environments"));
 	const runtime = typeof b.evaluation_runtime === "string" ? b.evaluation_runtime : undefined;
+	// What cookieless mode hashes a visitor by (API.md §5.46), as PostHog's
+	// `FlagRequest` takes them: `timezone`, `cookieless_hash_extra` and `sent_at`.
+	const timezone = typeof b.timezone === "string" && b.timezone !== "" ? b.timezone : undefined;
+	const hashExtra =
+		typeof b.cookieless_hash_extra === "string" ? b.cookieless_hash_extra : undefined;
+	const sentAt = typeof b.sent_at === "string" ? Date.parse(b.sent_at) : Number.NaN;
 	return {
 		token: typeof token === "string" && token !== "" ? token : null,
 		distinctId: distinctId ?? "",
@@ -99,6 +114,9 @@ export function readFlagsRequest(body: unknown): FlagsAsk {
 		...(runtime === undefined ? {} : { runtime }),
 		disableFlags,
 		geoipDisable: b.geoip_disable === true,
+		...(timezone === undefined ? {} : { timezone }),
+		...(hashExtra === undefined ? {} : { cookielessHashExtra: hashExtra }),
+		...(Number.isFinite(sentAt) ? { sentAt } : {}),
 	};
 }
 

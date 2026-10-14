@@ -10,6 +10,11 @@
  * - **JavaScript**: `catalog:` in `pnpm-workspace.yaml`, exact. Every
  *   workspace package says `catalog:` or `workspace:`, nothing else. The
  *   lockfile follows from it (`pnpm install --frozen-lockfile`, in `verify`).
+ *   One exception: a package packed for sites outside the repository (one
+ *   with `publishConfig`) gives its `peerDependencies` caret ranges, because
+ *   packing writes `catalog:` out as an exact version no site could meet.
+ *   Each such peer is also its `catalog:` dev dependency, which the repository
+ *   tests against, and its range admits the catalog's version.
  * - **Spark and Iceberg**: the daily job's `containers/daily/Dockerfile`,
  *   which is what runs. Each script's own `pyspark` pin, and the Iceberg jars
  *   `r2_spark.py` fetches when run by hand, must be the image's.
@@ -98,9 +103,24 @@ for (const [name, version] of catalog) {
 	if (!EXACT.test(version))
 		problem(`the catalog's ${name} is ${version}: an exact version, not a range`);
 }
+/** Whether `version`, exact, is within `range`, a caret range such as `^8.0.0`. */
+function admits(range: string, version: string): boolean {
+	const base = /^\^(\d+)\.(\d+)\.(\d+)$/.exec(range);
+	const exact = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
+	if (!base || !exact) return false;
+	const [from, at] = [base.slice(1).map(Number), exact.slice(1).map(Number)];
+	const [major, minor, patch] = from as [number, number, number];
+	const [x, y, z] = at as [number, number, number];
+	if (x !== major) return false;
+	// Below 1.0.0 a caret holds the minor too, as npm's ranges do.
+	if (major === 0 && y !== minor) return false;
+	return y > minor || (y === minor && z >= patch);
+}
+
 const used = new Set<string>();
 for (const file of workspacePackages()) {
 	const manifest = JSON.parse(read(file)) as Record<string, Record<string, string> | undefined>;
+	const packed = manifest.publishConfig !== undefined;
 	for (const kind of [
 		"dependencies",
 		"devDependencies",
@@ -109,6 +129,20 @@ for (const file of workspacePackages()) {
 	]) {
 		for (const [name, spec] of Object.entries(manifest[kind] ?? {})) {
 			if (spec.startsWith("workspace:")) continue;
+			if (packed && kind === "peerDependencies" && spec !== "catalog:") {
+				const pinned = catalog.get(name);
+				if (manifest.devDependencies?.[name] !== "catalog:" || pinned === undefined) {
+					problem(
+						`${file}: the peer ${name} is "${spec}", and is not also a "catalog:" dev dependency, which the repository tests against`,
+					);
+				} else if (!admits(spec, pinned)) {
+					problem(
+						`${file}: the peer ${name} is "${spec}", a caret range that must admit the catalog's ${pinned}`,
+					);
+				}
+				used.add(name);
+				continue;
+			}
 			if (spec !== "catalog:") {
 				problem(
 					`${file}: ${name} is "${spec}"; write its version in pnpm-workspace.yaml's catalog, and "catalog:" here`,
@@ -255,7 +289,7 @@ const excepted = /^minimumReleaseAgeExclude:\n((?:[ \t]+-.*\n)*)/m.exec(
 	read("pnpm-workspace.yaml"),
 )?.[1];
 for (const line of (excepted ?? "").split("\n").filter((l) => l.trim())) {
-	const firstParty = /^\s*- "@orb3d\/core@0\.2\.2" # FIRST-PARTY: .+/.test(line);
+	const firstParty = /^\s*- "@orb3d\/core@0\.3\.0" # FIRST-PARTY: .+/.test(line);
 	if (
 		!firstParty &&
 		!/-\s+"?[^"\s#]+@\d[^"\s#]*"?\s+#\s*(GHSA|MAL|PYSEC|CVE|OSV|RUSTSEC)-/.test(line)

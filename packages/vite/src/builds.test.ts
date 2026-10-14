@@ -353,11 +353,13 @@ describe("a TanStack Start site on Cloudflare", () => {
 			} as Parameters<typeof unstable_startWorker>[0]);
 			try {
 				await worker.ready;
+				// A returning visitor who said yes, as the browser library keeps the answer: their cookie is read.
 				const cookie = `${identityCookieName(PROJECT_TOKEN)}=${encodeURIComponent(
 					serializeIdentityCookie({ distinctId: "visitor-7", isIdentified: false }),
-				)}`;
+				)}; __ph_opt_in_out_${PROJECT_TOKEN}=1`;
+				// As Cloudflare serves it: a Ray ID on every request, so the bootstrap's body is wrapped again.
 				const page = await worker.fetch("http://localhost/", {
-					headers: { accept: "text/html", cookie },
+					headers: { accept: "text/html", cookie, "cf-ray": "8d3f2c1b7a9e1234-LHR" },
 				});
 				const html = await page.text();
 				expect(page.status).toBe(200);
@@ -365,14 +367,16 @@ describe("a TanStack Start site on Cloudflare", () => {
 					'<script>window.__PLOVENT_BOOTSTRAP__={"distinctId":"visitor-7","isIdentified":false,"response":{"flags":{"new-checkout"',
 				);
 				expect(html).toContain("one-page-for-visitor-7");
+				expect(page.headers.get("server-timing")).toContain('cf-ray;desc="8d3f2c1b7a9e1234-LHR"');
 				// a first visit is rendered as it is
 				const first = await worker.fetch("http://localhost/", { headers: { accept: "text/html" } });
-				expect(await first.text()).not.toContain("__PLOVENT_BOOTSTRAP__");
+				// No one to bootstrap: at most what was decided of consent.
+				expect(await first.text()).not.toContain('"distinctId"');
 				// and every response names its Ray ID, where Cloudflare gave the request one
 				const rayed = await worker.fetch("http://localhost/", {
 					headers: { accept: "text/html", "cf-ray": "8d3f2c1b7a9e1234-LHR" },
 				});
-				await rayed.text();
+				expect(await rayed.text()).toContain('<p id="release">');
 				expect(rayed.headers.get("server-timing")).toContain('cf-ray;desc="8d3f2c1b7a9e1234-LHR"');
 			} finally {
 				await worker.dispose();
@@ -568,6 +572,62 @@ describe("a plain Vite page", () => {
 		expect(frame).toMatchObject({ resolved: true, line: 1 });
 		expect(String(frame.source)).toMatch(/\/src\/explode\.ts$/u);
 	});
+});
+
+describe("a page with a web worker, and a plugin that drops a script's map", () => {
+	let deployment: TestDeployment;
+	let dir: string;
+
+	beforeAll(async () => {
+		ensureBrowserBuilt();
+		deployment = await startDeployment();
+	});
+
+	afterAll(async () => {
+		await deployment?.close();
+		if (dir) await removeProject(dir);
+	});
+
+	it(
+		"leaves no map in the output, the worker's included, uploads the page's, and says what was dropped in its words",
+		async () => {
+			const files = spaSite(
+				`plovent({ release: { name: "spa", version: "2.3.4" } }), { name: "no-map", transform(code, id) { return id.endsWith("explode.ts") ? { code: code + "\\nexport const touched = 1;" } : null; } }`,
+			);
+			files["src/main.ts"] = `import { explode } from "./explode";
+const worker = new Worker(new URL("./count.worker.ts", import.meta.url), { type: "module" });
+worker.postMessage(1);
+document.getElementById("boom")?.addEventListener("click", () => explode("clicked"));
+`;
+			files["src/count.worker.ts"] =
+				"self.onmessage = (event) => self.postMessage(event.data + 1);\n";
+			dir = await writeProject(files, NODE_MODULES);
+			const run = await build(dir, {
+				PLOVENT_HOST: deployment.url,
+				PLOVENT_PROJECT_TOKEN: PROJECT_TOKEN,
+				PLOVENT_API_TOKEN: deployment.token,
+			});
+			expect(run.code, run.output).toBe(0);
+			const built = await filesUnder(join(dir, "dist"));
+			expect(built.some((file) => /count\.worker-[^/]+\.js$/u.test(file))).toBe(true);
+			// No map is left to be served: the page's are uploaded and deleted, the worker's dropped.
+			expect(built.filter((file) => file.endsWith(".map"))).toEqual([]);
+			const chunks = (await clientChunks(join(dir, "dist"), built)).filter(
+				(chunk) => chunk.chunkId,
+			);
+			expect(chunks.length).toBeGreaterThan(0);
+			for (const chunk of chunks) {
+				expect(uploaded(deployment, chunk.chunkId as string).row).toMatchObject({
+					failure_reason: null,
+				});
+			}
+			// Rolldown's own warning is plovent's, once.
+			expect(run.output).not.toContain("SOURCEMAP_BROKEN");
+			expect(run.output).toContain("plovent: no-map changes");
+			expect(run.output.match(/plovent: no-map changes/gu)).toHaveLength(1);
+		},
+		BUILD_TIMEOUT,
+	);
 });
 
 describe("a page that keeps its own maps", () => {

@@ -12,11 +12,14 @@
  * `nodejs/src/ingestion/common/ingestion-warnings.ts`, from the registry in
  * `ingestion-warning-types.ts`).
  *
- * plovent records the two it drops for size today: a person's properties
- * that would pass what the person's row holds, PostHog's
+ * plovent records the two it drops for size: a person's properties that
+ * would pass what the person's row holds, PostHog's
  * `person_properties_size_violation`, and a count for a person's realtime
  * cohorts that would pass its tally's row, which PostHog has no tally to
- * drop, so no type for: `person_tally_size_violation`, named after it.
+ * drop, so no type for: `person_tally_size_violation`, named after it. And
+ * PostHog's cookieless mode's (API.md §5.46): an event sent cookieless that
+ * cannot be counted, its project's mode off or what it is hashed from
+ * missing, under PostHog's own types.
  */
 
 export type IngestionWarningCategory =
@@ -36,6 +39,12 @@ export type IngestionWarningSeverity = "info" | "warning" | "error";
 export const INGESTION_WARNING_TYPES = {
 	person_properties_size_violation: { category: "size", severity: "error" },
 	person_tally_size_violation: { category: "size", severity: "error" },
+	// PostHog's `ingestion-warning-types.ts` at d89edf9d56.
+	cookieless_team_disabled: { category: "event", severity: "error" },
+	cookieless_timestamp_out_of_range: { category: "event", severity: "error" },
+	cookieless_missing_user_agent: { category: "event", severity: "error" },
+	cookieless_missing_ip: { category: "event", severity: "error" },
+	cookieless_missing_host: { category: "event", severity: "error" },
 } as const satisfies Record<
 	string,
 	{ category: IngestionWarningCategory; severity: IngestionWarningSeverity }

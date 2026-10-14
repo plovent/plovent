@@ -84,6 +84,7 @@ export function getCampaignParams(
 	customTrackedParams?: string[],
 	maskPersonalDataProperties?: boolean,
 	customPersonalDataProperties?: string[] | undefined,
+	readCookies = true,
 ): Record<string, string> {
 	const document = globals.document;
 	if (!document) {
@@ -102,7 +103,8 @@ export function getCampaignParams(
 
 	// But some of them can also be found in the cookie store, e.g. LinkedIn's:
 	// https://learn.microsoft.com/en-us/linkedin/marketing/conversions/enabling-first-party-cookies?view=li-lms-2025-05#reading-li_fat_id-from-cookies
-	const cookieCampaignParams = getCampaignParamsFromCookie();
+	// plovent: not while capture is cookieless, as posthog-js reads no click-id cookie then.
+	const cookieCampaignParams = readCookies ? getCampaignParamsFromCookie() : {};
 
 	// The URL's values win where both have one.
 	return extend(cookieCampaignParams, urlCampaignParams);

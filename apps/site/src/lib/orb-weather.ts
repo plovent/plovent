@@ -17,6 +17,8 @@ export type OrbCommand = { id: number } & (
 			time: number;
 			offset: number;
 			reduced: boolean;
+			/** Draw on a software rasterizer too, as orb3d's `webgl: "force"` does. */
+			force: boolean;
 	  }
 	| { type: "resize"; width: number; height: number }
 	| { type: "active"; active: boolean }
@@ -82,30 +84,6 @@ export function localSky(time: number, offset: number) {
 	});
 }
 
-/** Artistic visibility for small orbs and hero backgrounds; provider rates stay unchanged. */
-function visibleWeather(config: ReturnType<typeof weatherConfig>) {
-	const { rain, snow, hail, air } = config.weather;
-	const visible = (value: number, floor: number) =>
-		value > 0 ? floor + (1 - floor) * Math.sqrt(Math.min(1, value)) : 0;
-	if (rain.density > 0) {
-		rain.density = visible(rain.density, 0.75);
-		rain.amount = 0.35 + rain.density * 0.4;
-		rain.size = 1.2 + rain.density * 0.6;
-	}
-	if (snow.amount > 0) {
-		snow.amount = visible(snow.amount, 0.65);
-		snow.density = visible(snow.density, 0.7);
-		snow.size = 2;
-	}
-	if (hail.amount > 0) {
-		hail.amount = visible(hail.amount, 0.65);
-		hail.density = visible(hail.density, 0.7);
-		hail.size = 1.6;
-	}
-	if (rain.density + snow.amount + hail.amount > 0) air.amount = 1;
-	return config;
-}
-
 export function orbConfig(observation: WeatherSnapshot, reduced: boolean) {
 	// The sphere fills the o exactly; exterior halo/shadow would shrink the letter.
 	const base = ensureOrbConfig({
@@ -116,20 +94,16 @@ export function orbConfig(observation: WeatherSnapshot, reduced: boolean) {
 	});
 	base.halo.amount = 0;
 	base.shadow.amount = 0;
-	return visibleWeather(weatherConfig(observation, { reducedMotion: reduced }, base));
+	// Legible: light precipitation still reads on an o this small; the rates stay as observed.
+	return weatherConfig(observation, { reducedMotion: reduced, legible: true }, base);
 }
 
 /** Full-canvas sky and airborne effects, driven by the same snapshot as the logo. */
 export function heroConfig(observation: WeatherSnapshot, reduced: boolean) {
-	return visibleWeather(
-		weatherConfig(
-			observation,
-			{ target: "hero", reducedMotion: reduced },
-			{
-				background: "transparent",
-				speed: 1,
-			},
-		),
+	return weatherConfig(
+		observation,
+		{ target: "hero", reducedMotion: reduced, legible: true },
+		{ background: "transparent", speed: 1 },
 	);
 }
 

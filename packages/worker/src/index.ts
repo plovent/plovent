@@ -23,6 +23,13 @@
  * - **The Ray ID.** Each response names its request's Ray ID in
  *   `Server-Timing`, which a session recording's network capture keeps, so a
  *   failed request in a recording leads to what Cloudflare kept of it.
+ * - **Consent.** The visitor's answer is read from the cookie the browser
+ *   library keeps it in, and a browser's Global Privacy Control (`Sec-GPC`)
+ *   is a no. Where the visitor must be asked and has not said yes, by their
+ *   country (`request.cf.country`) as the deployment decides by default, their
+ *   identity cookie is not read; and each page is told what was decided
+ *   (`__PLOVENT_BOOTSTRAP__.consent`), so the browser starts with it rather
+ *   than waiting to hear from the deployment.
  *
  * `handle(request, next, options)` does all three around a handler, as
  * `@plovent/astro`'s middleware and `@plovent/vite/tanstack-start`'s do; each
@@ -42,6 +49,37 @@ export const WINDOW_ID_HEADER = "x-plovent-window-id";
 const POSTHOG_DISTINCT_ID_HEADER = "x-posthog-distinct-id";
 const POSTHOG_SESSION_ID_HEADER = "x-posthog-session-id";
 const POSTHOG_WINDOW_ID_HEADER = "x-posthog-window-id";
+
+/**
+ * Where the site asks its visitors before keeping anything on their device,
+ * as its browser library does (`capture.consent`).
+ */
+export interface ConsentOptions {
+	/**
+	 * `"auto"` (default): as the deployment decides for the visitor's country,
+	 * from the project's settings; `"required"`: everyone; `"none"`: no one.
+	 */
+	ask?: "auto" | "required" | "none" | undefined;
+	/** How long a page waits for the deployment's word on a country, in milliseconds. Default 300. */
+	timeoutMs?: number | undefined;
+}
+
+/** What a request says of the visitor's consent, and what was decided for them. */
+export interface VisitorConsent {
+	/** Their answer, from the cookie it is kept in; `denied` too where their browser sends Global Privacy Control. */
+	readonly choice: "granted" | "denied" | "pending";
+	/** `gpc` where the no is their browser's. */
+	readonly signal?: "gpc" | undefined;
+	/**
+	 * Whether they must be asked before anything is kept on their device;
+	 * undefined where it was not needed, or the deployment could not say in time.
+	 */
+	readonly required: boolean | undefined;
+	/** Their country, ISO 3166-1 alpha-2, upper case; null where unknown (Cloudflare's `XX`, Tor's `T1`). */
+	readonly country: string | null;
+	/** Whether their identity cookie may be read: a yes, or no answer where none is needed. */
+	readonly mayRead: boolean;
+}
 
 /** The visitor a request is for. */
 export interface Visitor {
@@ -117,9 +155,19 @@ export interface WorkerOptions {
 	/** The `fetch` flags are asked with: the global one by default. */
 	fetch?: typeof fetch | undefined;
 	/**
+	 * Consent, as the site's browser library handles it: the visitor's answer
+	 * read; for one who has not answered, the deployment asked whether they
+	 * must be (by their country, `?country=`), their identity cookie left
+	 * unread unless not, and each page told what was decided. Default
+	 * `{ ask: "auto" }`; `false` reads the cookie whatever the visitor said,
+	 * but for a no.
+	 */
+	consent?: false | ConsentOptions | undefined;
+	/**
 	 * Told of a page that writing its bootstrap gave a new body, with the
-	 * handler's response it came from: for a framework that keeps track of
-	 * which body is the page's own, as TanStack Start does
+	 * handler's response it came from, once the response to serve is final
+	 * (its Ray ID named too): for a framework that keeps track of which body
+	 * is the page's own, as TanStack Start does
 	 * (`transferResponseBodyOwnership`), and would otherwise cancel the page
 	 * it no longer recognises. Returns the response to serve.
 	 */
@@ -145,11 +193,157 @@ function headerId(request: Request, name: string): string | undefined {
 }
 
 /**
- * What posthog-js reads as consent denied: `0`, `false` or `no` (@posthog/core
- * 1.55.3, MIT, (c) PostHog Inc.: `noLikeValues`, which `isNoLike` and so
+ * What posthog-js reads as consent denied: `0`, `false` or `no`, and granted:
+ * `1`, `true` or `yes` (@posthog/core 1.55.3, MIT, (c) PostHog Inc.:
+ * `noLikeValues` and `yesLikeValues`, which `isNoLike`, `isYesLike` and so
  * `ConsentManager` read the stored consent by).
  */
 const DENIED = new Set(["0", "false", "no"]);
+const GRANTED = new Set(["1", "true", "yes"]);
+
+/** posthog-js's distinct id for every cookieless visitor: never anyone's, so never read as a visitor. */
+const COOKIELESS_SENTINEL = "$posthog_cookieless";
+
+/** The answer the browser library keeps for a project, decoded; undefined where it keeps none. */
+function storedAnswer(cookies: string, projectToken: string): "granted" | "denied" | undefined {
+	const name = `__ph_opt_in_out_${projectToken}`;
+	for (const part of cookies.split(";")) {
+		const cookie = part.trimStart();
+		if (cookie.startsWith(`${name}=`)) {
+			let value: string;
+			try {
+				value = decodeURIComponent(cookie.slice(name.length + 1))
+					.trim()
+					.toLowerCase();
+			} catch {
+				return undefined;
+			}
+			return DENIED.has(value) ? "denied" : GRANTED.has(value) ? "granted" : undefined;
+		}
+	}
+	return undefined;
+}
+
+/** A country code as Cloudflare gives it, upper case; null for none, for its `XX`, and for Tor's `T1`. */
+export function countryCode(value: unknown): string | null {
+	if (typeof value !== "string") return null;
+	const code = value.trim().toUpperCase();
+	if (!/^[A-Z]{2}$/.test(code) || code === "XX" || code === "T1") return null;
+	return code;
+}
+
+/**
+ * The visitor's country: Cloudflare's `request.cf.country`, else the
+ * request's `CF-IPCountry`, as the deployment places a browser's own
+ * requests; null when neither says.
+ */
+export function countryOf(request: Request): string | null {
+	const cf = (request as { cf?: { country?: unknown } }).cf;
+	return countryCode(cf?.country) ?? countryCode(request.headers.get("cf-ipcountry"));
+}
+
+interface Requirement {
+	readonly required: boolean | undefined;
+	readonly expires: number;
+}
+
+// The deployment's word on each country, as long as it says it may be kept: one ask a country an isolate.
+const requirements = new Map<string, Requirement>();
+
+/** Forgets what the deployment said of each country: for tests. */
+export const forgetConsentRequirements = (): void => requirements.clear();
+
+const maxAgeOf = (response: Response): number => {
+	const match = /max-age=(\d+)/u.exec(response.headers.get("cache-control") ?? "");
+	return match ? Math.min(Number(match[1]), 3600) * 1000 : 300_000;
+};
+
+/**
+ * Whether the deployment asks a visitor in `country` before keeping anything
+ * on their device: its remote config asked for that country
+ * (`?country=`, API.md §5.46), as the project's settings decide, cached as
+ * long as it says. Undefined where it did not answer in time, or answered for
+ * another country than the visitor's (a deployment that reads only the
+ * request's own, a server's): the visitor is then asked, as one the
+ * deployment cannot place is.
+ */
+export async function consentRequirement(
+	country: string | null,
+	options: Pick<WorkerOptions, "host" | "projectToken" | "fetch"> & {
+		timeoutMs?: number | undefined;
+	},
+): Promise<boolean | undefined> {
+	if (!options.host) {
+		return undefined;
+	}
+	const key = `${options.host}\n${options.projectToken}\n${country ?? ""}`;
+	const known = requirements.get(key);
+	if (known && known.expires > Date.now()) {
+		return known.required;
+	}
+	const fetcher = options.fetch ?? globalThis.fetch;
+	let required: boolean | undefined;
+	let maxAge = 60_000;
+	try {
+		const url = new URL(
+			`/posthog/array/${encodeURIComponent(options.projectToken)}/config`,
+			`${options.host.replace(/\/+$/u, "")}/`,
+		);
+		url.searchParams.set("country", country ?? "");
+		const response = await fetcher(url, { signal: AbortSignal.timeout(options.timeoutMs ?? 300) });
+		if (!response.ok) {
+			return undefined;
+		}
+		maxAge = maxAgeOf(response);
+		const consent = (
+			(await response.json()) as { consent?: { required?: unknown; country?: unknown } }
+		)?.consent;
+		// Said of the visitor's country, or of no one's.
+		if (typeof consent?.required === "boolean" && countryCode(consent.country) === country) {
+			required = consent.required;
+		}
+	} catch {
+		return undefined;
+	}
+	requirements.set(key, { required, expires: Date.now() + maxAge });
+	return required;
+}
+
+/**
+ * What a request says of the visitor's consent: their answer, from the
+ * cookie the browser library keeps it in (`__ph_opt_in_out_<token>`, as
+ * posthog-js names it), or their browser's Global Privacy Control
+ * (`Sec-GPC: 1`), which is a no; and, for a visitor who has not answered,
+ * whether they must be asked, as the deployment decides for their country
+ * (`consentRequirement`). `ask: false` leaves the deployment unasked.
+ */
+export async function consentOf(
+	request: Request,
+	options: Pick<WorkerOptions, "host" | "projectToken" | "fetch" | "consent">,
+	{ ask = true }: { readonly ask?: boolean } = {},
+): Promise<VisitorConsent> {
+	const settings = typeof options.consent === "object" ? options.consent : {};
+	const country = countryOf(request);
+	const gpc = request.headers.get("sec-gpc")?.trim() === "1";
+	const stored = storedAnswer(request.headers.get("cookie") ?? "", options.projectToken);
+	const choice = gpc ? "denied" : (stored ?? "pending");
+	const setting = settings.ask ?? "auto";
+	const required =
+		setting === "required"
+			? true
+			: setting === "none"
+				? false
+				: choice === "pending" && ask
+					? await consentRequirement(country, { ...options, timeoutMs: settings.timeoutMs })
+					: undefined;
+	return {
+		choice,
+		...(gpc ? { signal: "gpc" as const } : {}),
+		required,
+		country,
+		mayRead: choice === "granted" || (choice === "pending" && required === false),
+	};
+}
 
 /**
  * Whether posthog-js's consent cookie says the visitor opted out: where a site
@@ -229,16 +423,21 @@ export function visitorOf(
 	request: Request,
 	projectToken: string,
 	now: number = Date.now(),
+	read: { readonly cookies?: boolean } = {},
 ): Visitor | undefined {
 	const cookies = request.headers.get("cookie") ?? "";
 	if (cookies && optedOut(cookies, projectToken)) {
 		return undefined;
 	}
-	const ploventCookie = cookies ? readIdentityCookie(cookies, projectToken) : undefined;
+	// Where the visitor must be asked and has not said yes, their identity cookie is not read.
+	const readCookies = read.cookies !== false && cookies !== "";
+	const ploventCookie = readCookies ? readIdentityCookie(cookies, projectToken) : undefined;
 	const cookie =
-		ploventCookie ?? (cookies ? postHogCookieVisitor(cookies, projectToken) : undefined);
-	const distinctId =
+		ploventCookie ?? (readCookies ? postHogCookieVisitor(cookies, projectToken) : undefined);
+	const named =
 		headerId(request, DISTINCT_ID_HEADER) ?? headerId(request, POSTHOG_DISTINCT_ID_HEADER);
+	// A cookieless page names no one; posthog-js's sentinel is no one's.
+	const distinctId = named === COOKIELESS_SENTINEL ? undefined : named;
 	if (distinctId) {
 		const sessionId =
 			headerId(request, SESSION_ID_HEADER) ?? headerId(request, POSTHOG_SESSION_ID_HEADER);
@@ -257,7 +456,7 @@ export function visitorOf(
 			source: "headers",
 		};
 	}
-	if (!cookie) {
+	if (!cookie || cookie.distinctId === COOKIELESS_SENTINEL) {
 		return undefined;
 	}
 	const sessionId = liveSessionOf(cookie, now);
@@ -382,25 +581,37 @@ const isPageRequest = (request: Request): boolean =>
 		(request.headers.get("accept") ?? "").includes("text/html"));
 
 const bootstrapOptionsOf = (options: WorkerOptions): BootstrapOptions | undefined =>
-	options.bootstrap === false || !options.host
+	options.bootstrap === false
 		? undefined
 		: typeof options.bootstrap === "object"
 			? options.bootstrap
 			: {};
 
 /**
- * The bootstrap script for a visitor's page: their flags, evaluated now, as
- * `window.__PLOVENT_BOOTSTRAP__`. Undefined where there is no visitor, no
- * host, or `/flags` did not answer in time: the page then loads its flags in
- * the browser.
+ * The bootstrap script for a visitor's page, as `window.__PLOVENT_BOOTSTRAP__`:
+ * what was decided of their consent, where consent is handled, and their
+ * flags, evaluated now, where the visitor is known and there is a host.
+ * Undefined where there is neither, or `/flags` did not answer in time and
+ * there is no consent to tell: the page then loads its flags in the browser.
  */
 export async function bootstrapFor(
 	visitor: Visitor | undefined,
 	options: WorkerOptions,
+	consent?: VisitorConsent,
 ): Promise<string | undefined> {
 	const bootstrap = bootstrapOptionsOf(options);
-	if (!visitor || !bootstrap || !options.host) {
+	if (!bootstrap) {
 		return undefined;
+	}
+	const decided =
+		consent?.required === undefined
+			? {}
+			: { consent: { required: consent.required, country: consent.country } };
+	const consentOnly = decided.consent ? bootstrapScript(decided) : undefined;
+	// Flags only for a visitor with an identity of their own: a server asking for the sentinel would
+	// be hashed as itself, not the visitor.
+	if (!visitor || !options.host || visitor.distinctId === COOKIELESS_SENTINEL) {
+		return consentOnly;
 	}
 	const timeoutMs = bootstrap.timeoutMs ?? 500;
 	const response = await fetchFlags({
@@ -412,12 +623,13 @@ export async function bootstrapFor(
 		...(options.fetch ? { fetch: options.fetch } : {}),
 	});
 	if (!response) {
-		return undefined;
+		return consentOnly;
 	}
 	return bootstrapScript({
 		distinctId: visitor.distinctId,
 		isIdentified: visitor.isIdentified,
 		response,
+		...decided,
 	});
 }
 
@@ -464,29 +676,51 @@ export async function handle(
 	next: () => Promise<Response> | Response,
 	options: WorkerOptions,
 ): Promise<Response> {
-	let visitor: Visitor | undefined;
-	let flags: Promise<string | undefined> | undefined;
+	const page = isPageRequest(request);
+	let consent: Promise<VisitorConsent | undefined> = Promise.resolve(undefined);
 	try {
-		visitor = visitorOf(request, options.projectToken);
-		await annotateSpan(visitor, options);
-		if (visitor && isPageRequest(request) && bootstrapOptionsOf(options)) {
-			// Asked while the page renders, not after.
-			flags = bootstrapFor(visitor, options).catch(() => undefined);
+		if (options.consent !== false) {
+			// A page's first request may need the deployment's word on the visitor's country;
+			// anything else goes by what the request carries.
+			consent = consentOf(request, options, { ask: page }).catch(() => undefined);
 		}
 	} catch {
 		// the page is served whatever happens here
 	}
-	let response = await next();
+	// The page renders while the deployment is asked.
+	const rendering = (async () => next())();
+	rendering.catch(() => {});
+	let visitor: Visitor | undefined;
+	let flags: Promise<string | undefined> | undefined;
+	try {
+		const decided = await consent;
+		// A no, the visitor's or their browser's, names no one.
+		visitor =
+			decided?.choice === "denied"
+				? undefined
+				: visitorOf(request, options.projectToken, Date.now(), {
+						cookies: decided ? decided.mayRead : true,
+					});
+		await annotateSpan(visitor, options);
+		if ((visitor || decided?.required !== undefined) && page && bootstrapOptionsOf(options)) {
+			// Asked while the page renders, not after.
+			flags = bootstrapFor(visitor, options, decided).catch(() => undefined);
+		}
+	} catch {
+		// the page is served whatever happens here
+	}
+	const served = await rendering;
+	let response = served;
 	try {
 		if (flags) {
-			const page = response;
-			response = injectBootstrap(page, flags);
-			if (response !== page && options.derive && page.body && response.body) {
-				response = options.derive(page, response);
-			}
+			response = injectBootstrap(response, flags);
 		}
 		if (options.serverTiming !== false) {
 			response = withRayTiming(request, response);
+		}
+		// Told of the response served, after both: the Ray ID's wraps the bootstrap's body.
+		if (options.derive && served.body && response.body && response.body !== served.body) {
+			response = options.derive(served, response);
 		}
 	} catch {
 		// the page is served whatever happens here

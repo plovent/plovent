@@ -382,12 +382,22 @@ export interface RemoteConfigOptions {
 	errorTracking?: { autocaptureExceptions: boolean; suppressionRules: Record<string, unknown>[] };
 	/** PostHog's `logs` block: whether posthog-js captures console lines as logs (API.md §5.23). */
 	logs?: { captureConsoleLogs: boolean };
+	/**
+	 * plovent's own, which PostHog's config has no field of: whether the
+	 * visitor must be asked before anything is stored on their device, and
+	 * the country that decided it (API.md §5.46).
+	 */
+	consent?: { required: boolean; country: string | null };
 }
 
-/** How long a browser may keep remote config, as PostHog serves it. */
+/**
+ * How long a browser may keep remote config, as PostHog serves it; and, as
+ * `consent` is the visitor's country's, by country, which `CF-IPCountry`
+ * says wherever Cloudflare stands in front: never by visitor.
+ */
 const CONFIG_CACHE_HEADERS = {
 	"cache-control": "public, max-age=300",
-	vary: "Origin, Referer",
+	vary: "Origin, Referer, CF-IPCountry",
 } as const;
 
 /**

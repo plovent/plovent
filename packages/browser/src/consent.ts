@@ -1,0 +1,308 @@
+/*
+ * Consent: how the visitor's answer, their browser's privacy signals and the
+ * place they are in decide how the client captures.
+ *
+ * - **full**: the visitor's identity and session kept on the device, as
+ *   before consent handling existed.
+ * - **cookieless**: PostHog's cookieless mode. Nothing is kept on the device,
+ *   and events carry posthog-js's sentinel as their distinct id with
+ *   `$cookieless_mode: true`, so the deployment counts them by a daily hash of
+ *   who sent them (API.md §5.46).
+ * - **off**: nothing is captured.
+ * - **waiting**: the client does not yet know whether this visitor must be
+ *   asked (`consent: "auto"` before remote config says), so it holds what is
+ *   captured, stores nothing, and decides once it knows.
+ *
+ * Ported from posthog-js (Apache-2.0, (c) PostHog Inc.), commit
+ * 9a196f9143d4434a3f3c650a374c367240c33dff: Global Privacy Control and Do
+ * Not Track as a "no" (`_getDnt` in packages/browser/src/consent.ts, whose
+ * values are @posthog/core's `isYesLike`), the sentinel and the property
+ * (constants.ts), and the modes of `cookieless_mode` (`_inCookielessMode`,
+ * `is_capturing` and `_is_persistence_disabled` in posthog-core.ts).
+ *
+ * plovent's own: `consent`, which asks only where the visitor's country
+ * requires it, and the answer kept in a first-party cookie, which the site's
+ * own server reads (`@plovent/worker`).
+ */
+
+import {
+	type CookieJar,
+	chooseCookieDomain,
+	cookieValue,
+	isCrossDomainCookie,
+} from "./cookie/domain.ts";
+import type { BrowserNavigator, StorageLike } from "./types.ts";
+
+export { COOKIELESS_PROPERTY, COOKIELESS_SENTINEL } from "./sentinel.ts";
+
+/** plovent's consent handling: where the visitor is asked before anything is kept on their device. */
+export type ConsentSetting = "auto" | "required" | "none";
+/** posthog-js's `cookieless_mode`. */
+export type CookielessMode = "always" | "on_reject";
+/** The visitor's answer, or `pending` while they have given none. */
+export type ConsentChoice = "granted" | "denied" | "pending";
+/** How the client captures: see the top of this file. */
+export type CaptureMode = "full" | "cookieless" | "off" | "waiting";
+/** A browser's own "no": Global Privacy Control, or Do Not Track. */
+export type PrivacySignal = "gpc" | "dnt";
+
+/** The visitor's consent, as the client sees it now. */
+export interface ConsentStatus {
+	/**
+	 * The visitor's answer: `granted`, `denied`, or `pending` while they have
+	 * given none. A browser's Global Privacy Control, and Do Not Track where
+	 * it is respected, is a `denied`.
+	 */
+	readonly choice: ConsentChoice;
+	/** The browser signal a `denied` is, where it is one rather than the visitor's own answer. */
+	readonly signal: PrivacySignal | undefined;
+	/**
+	 * Whether this visitor must agree before anything is kept on their device:
+	 * the setting's, or for `consent: "auto"` the deployment's for their
+	 * country. Undefined while the client waits to hear.
+	 */
+	readonly required: boolean | undefined;
+	/** The visitor's country as the deployment placed them, ISO 3166-1 alpha-2; null where it could not. */
+	readonly country: string | null | undefined;
+	/** How the client captures now. */
+	readonly mode: CaptureMode;
+	/**
+	 * Whether to ask the visitor now: they have not answered, their browser has
+	 * not, and consent is required for them. What `<plovent-consent>` shows on.
+	 */
+	readonly ask: boolean;
+}
+
+/** What `optIn` captures: posthog-js's `opt_in_capturing` options. */
+export interface OptInOptions {
+	/** The event that records the yes. Default `$opt_in`; `false` captures none. */
+	captureEventName?: string | false | null;
+	/** Properties for that event. */
+	captureProperties?: Record<string, unknown>;
+}
+
+const CONSENT_SETTINGS: readonly ConsentSetting[] = ["auto", "required", "none"];
+const COOKIELESS_MODES: readonly CookielessMode[] = ["always", "on_reject"];
+
+export const readConsentSetting = (read: () => unknown): ConsentSetting | undefined => {
+	try {
+		const value = read();
+		return CONSENT_SETTINGS.includes(value as ConsentSetting)
+			? (value as ConsentSetting)
+			: undefined;
+	} catch {
+		return undefined;
+	}
+};
+
+export const readCookielessMode = (read: () => unknown): CookielessMode | undefined => {
+	try {
+		const value = read();
+		return COOKIELESS_MODES.includes(value as CookielessMode)
+			? (value as CookielessMode)
+			: undefined;
+	} catch {
+		return undefined;
+	}
+};
+
+/** @posthog/core's `isYesLike`: `true`, `1`, `"1"`, `"true"` and `"yes"`, a string's case aside. */
+export const isYesLike = (value: unknown): boolean => {
+	const normalized = typeof value === "string" ? value.trim().toLowerCase() : value;
+	return (
+		normalized === true ||
+		normalized === 1 ||
+		normalized === "1" ||
+		normalized === "true" ||
+		normalized === "yes"
+	);
+};
+
+interface SignalSources {
+	readonly globalPrivacyControl?: unknown;
+	readonly doNotTrack?: unknown;
+	readonly msDoNotTrack?: unknown;
+}
+
+/**
+ * The browser's own "no", where it says one: Global Privacy Control
+ * (`navigator.globalPrivacyControl`) when `gpc` is respected, and Do Not
+ * Track (`navigator.doNotTrack`, `msDoNotTrack`, `window.doNotTrack`) when
+ * `dnt` is, as posthog-js's `respect_dnt` reads them.
+ */
+export function privacySignal(
+	navigator: BrowserNavigator | undefined,
+	respect: { readonly gpc: boolean; readonly dnt: boolean },
+): PrivacySignal | undefined {
+	try {
+		const sources = (navigator ?? {}) as SignalSources;
+		if (respect.gpc && isYesLike(sources.globalPrivacyControl)) {
+			return "gpc";
+		}
+		if (
+			respect.dnt &&
+			[
+				sources.doNotTrack,
+				sources.msDoNotTrack,
+				(globalThis as { doNotTrack?: unknown }).doNotTrack,
+			].some(isYesLike)
+		) {
+			return "dnt";
+		}
+	} catch {
+		// A hostile navigator says nothing.
+	}
+	return undefined;
+}
+
+export interface ConsentPolicy {
+	readonly setting: ConsentSetting | undefined;
+	readonly cookieless: CookielessMode | undefined;
+	readonly optOutByDefault: boolean;
+}
+
+/**
+ * How a consent-handling client captures, from its policy, the visitor's
+ * answer, and whether consent is required for them (undefined while
+ * unknown). posthog-js's `cookieless_mode` without `consent`: `always` is
+ * cookieless whatever the answer; `on_reject` is cookieless after a no, and
+ * while unanswered with `optOutByDefault`, else captures nothing until the
+ * visitor answers. With `consent`: a yes is full, a no cookieless, and no
+ * answer yet cookieless where consent is required and full where it is not.
+ */
+export function captureModeOf(
+	policy: ConsentPolicy,
+	choice: ConsentChoice,
+	required: boolean | undefined,
+): CaptureMode {
+	if (policy.cookieless === "always") {
+		return "cookieless";
+	}
+	if (choice === "granted") {
+		return "full";
+	}
+	if (choice === "denied") {
+		return "cookieless";
+	}
+	if (policy.setting !== undefined) {
+		return required === undefined ? "waiting" : required ? "cookieless" : "full";
+	}
+	return policy.optOutByDefault ? "cookieless" : "off";
+}
+
+export interface ConsentCookieOptions {
+	/** The cookie jar: the page's `document` by default. */
+	readonly jar?: CookieJar | undefined;
+	/** The page's hostname, for the shared domain: `location.hostname` by default. */
+	readonly hostname?: string | undefined;
+	/** Share the cookie with the site's subdomains. Default: as the identity cookie, posthog-js's `cross_subdomain_cookie`. */
+	readonly crossSubdomain?: boolean | undefined;
+	/** Days the cookie lasts. Default 365, posthog-js's `cookie_expiration`. */
+	readonly days?: number | undefined;
+	/** Mark it `Secure`. Default: on an https page. */
+	readonly secure?: boolean | undefined;
+}
+
+const pageDocument = (): CookieJar | undefined => {
+	try {
+		const document = (globalThis as { document?: { cookie?: unknown } }).document;
+		return document && typeof document.cookie === "string" ? (document as CookieJar) : undefined;
+	} catch {
+		return undefined;
+	}
+};
+
+const pageLocation = (): { hostname?: string; protocol?: string } | undefined => {
+	try {
+		return (globalThis as { location?: { hostname?: string; protocol?: string } }).location;
+	} catch {
+		return undefined;
+	}
+};
+
+/**
+ * The visitor's answer kept in a first-party cookie, as posthog-js keeps it
+ * with `opt_out_capturing_persistence_type: 'cookie'`: `1` or `0` under the
+ * consent key, `SameSite=Lax`, a year, `Secure` on https, and shared across
+ * the site's subdomains as posthog-js's cookies are. A strictly necessary
+ * cookie: it holds the answer and nothing else, and the site's own server
+ * reads it on a page's first request, before any script runs.
+ */
+export function consentCookieStore(options: ConsentCookieOptions = {}): StorageLike {
+	const jar = (): CookieJar | undefined => options.jar ?? pageDocument();
+	const hostname = (): string => options.hostname ?? pageLocation()?.hostname ?? "";
+	const domain = (cookies: CookieJar): string =>
+		chooseCookieDomain(
+			hostname(),
+			options.crossSubdomain ?? isCrossDomainCookie(hostname()),
+			cookies,
+		);
+	return {
+		getItem: (key) => cookieValue(jar()?.cookie, key) ?? null,
+		setItem: (key, value) => {
+			const cookies = jar();
+			if (!cookies) {
+				throw new Error("No cookie jar to keep the answer in");
+			}
+			const days = options.days ?? 365;
+			const expires = new Date(Date.now() + days * 86_400_000).toUTCString();
+			const secure = options.secure ?? pageLocation()?.protocol === "https:";
+			cookies.cookie = `${key}=${encodeURIComponent(value)}; expires=${expires}; SameSite=Lax; path=/${domain(cookies)}${secure ? "; secure" : ""}`;
+		},
+		removeItem: (key) => {
+			const cookies = jar();
+			if (!cookies || cookieValue(cookies.cookie, key) === undefined) {
+				return;
+			}
+			cookies.cookie = `${key}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax; path=/${domain(cookies)}`;
+		},
+	};
+}
+
+/** The deployment's word on consent for this visitor, from remote config's `consent`. */
+export function remoteConsentOf(
+	config: unknown,
+): { required: boolean; country: string | null } | undefined {
+	if (typeof config !== "object" || config === null) {
+		return undefined;
+	}
+	const consent = (config as { consent?: unknown }).consent;
+	if (typeof consent !== "object" || consent === null) {
+		return undefined;
+	}
+	const { required, country } = consent as { required?: unknown; country?: unknown };
+	if (typeof required !== "boolean") {
+		return undefined;
+	}
+	return {
+		required,
+		country: typeof country === "string" && /^[A-Z]{2}$/.test(country) ? country : null,
+	};
+}
+
+/** The page's host, user agent and time zone: what the deployment hashes a cookieless visitor by. */
+export function cookielessContext(navigator: BrowserNavigator | undefined): Record<string, string> {
+	const context: Record<string, string> = {};
+	try {
+		const host = (globalThis as { location?: { host?: string } }).location?.host;
+		if (host) context.$host = host;
+	} catch {
+		// No page, no host.
+	}
+	try {
+		const userAgent = navigator?.userAgent;
+		if (userAgent) {
+			context.$raw_user_agent =
+				userAgent.length > 1000 ? `${userAgent.substring(0, 997)}...` : userAgent;
+		}
+	} catch {
+		// The deployment falls back to the request's User-Agent.
+	}
+	try {
+		const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+		if (timezone) context.$timezone = timezone;
+	} catch {
+		// The deployment falls back to the project's time zone.
+	}
+	return context;
+}

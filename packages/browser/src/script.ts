@@ -31,6 +31,8 @@ import type { SessionReplayExtension, SessionReplayOptions } from "./replay/inde
 import type { TracingHeaders, TracingHeadersOptions } from "./tracing/index.ts";
 
 export { createPostHog, version } from "./index.ts";
+// The consent banner, from `plovent-consent.min.mjs` once a visitor is asked or opens their choices.
+export { CONSENT_OPEN_ATTRIBUTE, consentBanner } from "./consent-banner.ts";
 
 /** The extensions' names, as `getExtension` takes them. */
 export const ErrorsExtension = "errors";

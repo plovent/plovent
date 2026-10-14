@@ -1,0 +1,380 @@
+/**
+ * A project's privacy notice (API.md §5.46), written from what the
+ * deployment and the project actually do, never from a template the site
+ * fills in: what is collected, given the products offered and their
+ * settings; the cookie, and when it is set; counting without it before
+ * consent; how long each kind of data is kept; who processes it and where;
+ * and how erasure works. Plain and short, for a site to publish as it is,
+ * as Markdown or HTML, or to render itself from JSON.
+ */
+
+import { CONSENT_COUNTRIES, type CookielessMode } from "@plovent/cookieless/portable";
+import type { RecordingRetention } from "@plovent/schema";
+import type { ProjectSettings } from "./settings.ts";
+
+/** What the notice needs of the deployment beyond the API's own, per project. */
+export interface PrivacyFacts {
+	/** The project's replay switch, where the deployment records: how long, and console lines. */
+	recordings: { retention: RecordingRetention; console_logs: boolean } | null;
+	/** Heatmaps' points kept: the project's `heatmaps_opt_in`, where the deployment has their table. */
+	heatmaps: boolean;
+	/** posthog-js's dead clicks: the project's `capture_dead_clicks`. */
+	dead_clicks: boolean;
+	/** Whether cookieless counting runs: the `COOKIELESS` object bound. */
+	cookieless: boolean;
+	/** Log records' days, where the project names none: `LOGS_RETENTION_DAYS`. */
+	logs_retention_days: number;
+	/** Where the data is kept, in words: `DATA_LOCATION`; null where not said. */
+	location: string | null;
+}
+
+/** A deployment that says nothing: none of its switches on, none of its objects bound. */
+export const NO_PRIVACY_FACTS: PrivacyFacts = {
+	recordings: null,
+	heatmaps: false,
+	dead_clicks: false,
+	cookieless: false,
+	logs_retention_days: 14,
+	location: null,
+};
+
+export interface PrivacyInput {
+	project: { id: string; name: string; token: string };
+	settings: ProjectSettings;
+	facts: PrivacyFacts;
+	/** Which of the products that collect are offered and bound. */
+	offered: { errors: boolean; logs: boolean; surveys: boolean };
+	/** The names of the destinations events are sent on to. */
+	destinations: string[];
+}
+
+export interface PrivacySection {
+	id: string;
+	heading: string;
+	/** Markdown: a paragraph, or a list, one `- ` item a line. */
+	paragraphs: string[];
+}
+
+export interface PrivacyNotice {
+	title: string;
+	project: { id: string; name: string };
+	sections: PrivacySection[];
+	facts: {
+		collected: string[];
+		consent: {
+			required_in: "default" | "everywhere" | "nowhere" | string[];
+			countries: string[];
+			unknown_country_required: boolean;
+			before_consent: "cookieless" | "nothing";
+		};
+		cookie: {
+			name: string;
+			max_age_days: number;
+			same_site: "Lax";
+			secure: "on https pages";
+			domain: "the site and its subdomains";
+			set: "after consent where it is asked" | "on the first page view";
+		};
+		cookieless: { mode: "stateful" | "stateless"; salt_deleted_after_hours: number } | null;
+		retention: Array<{ data: string; days: number | null }>;
+		processor: { name: "Cloudflare, Inc."; location: string | null };
+		destinations: string[];
+	};
+}
+
+/** Recordings' retention in days. */
+const RETENTION_DAYS: Record<RecordingRetention, number> = {
+	"30d": 30,
+	"90d": 90,
+	"1y": 365,
+	"5y": 1825,
+};
+
+/** A salt's window, from its UTC day's start to its deletion: 14 + 24 + 12 + 72 hours (`saltWindow`). */
+const SALT_HOURS_AFTER_DAY_START = 108;
+
+const MODE_NAMES: Record<Exclude<CookielessMode, 0>, "stateless" | "stateful"> = {
+	1: "stateless",
+	2: "stateful",
+};
+
+/** Countries, as a sentence lists their codes: `BR`, `CA` and `MX`. */
+function listed(codes: readonly string[]): string {
+	const named = codes.map((code) => `\`${code}\``);
+	return named.length <= 1
+		? (named[0] ?? "none")
+		: `${named.slice(0, -1).join(", ")} and ${named.at(-1)}`;
+}
+
+/** The notice, from what the project and the deployment do. */
+export function privacyNotice(input: PrivacyInput): PrivacyNotice {
+	const { settings, facts, offered } = input;
+	const cookieName = `plovent_${input.project.token.replace(/\+/g, "PL").replace(/\//g, "SL").replace(/=/g, "EQ")}`;
+	const mode = facts.cookieless ? settings.cookieless_server_hash_mode : 0;
+	const required = settings.consent_required;
+	const requiredIn =
+		required === true
+			? "everywhere"
+			: required === false
+				? "nowhere"
+				: required === null
+					? "default"
+					: required;
+	const countries = typeof required === "boolean" ? [] : (required ?? [...CONSENT_COUNTRIES]);
+	const unknownAsked =
+		required === true
+			? true
+			: required === false
+				? false
+				: settings.consent_required_unknown_country;
+	const masking = settings.session_recording_masking_config;
+	const recordings = facts.recordings;
+	const logsDays = settings.logs_retention_days ?? facts.logs_retention_days;
+	const consoleLogs = offered.logs && settings.logs_capture_console_logs;
+
+	// What is collected.
+	const collected: string[] = ["pageviews", "location"];
+	const what = [
+		"- **Pages you view**: each page's address and the page you came from, when you viewed it, and your browser, operating system, device type, screen size, language and time zone.",
+		"- **Your approximate location**: country, region and city, which Cloudflare reads from your connection's address. The address itself is not stored.",
+	];
+	if (!settings.autocapture_opt_out) {
+		collected.push("clicks");
+		what.push(
+			"- **What you click**: the element, such as a button or a link, and its text; never what you type into a field.",
+		);
+	}
+	if (facts.dead_clicks) {
+		collected.push("dead_clicks");
+		what.push(
+			"- **Clicks that change nothing** on the page, to find what looks clickable and is not.",
+		);
+	}
+	if (facts.heatmaps) {
+		collected.push("heatmaps");
+		what.push(
+			"- **Where you point, click and scroll** on a page, as positions, for heatmaps of the page.",
+		);
+	}
+	if (recordings) {
+		collected.push("recordings");
+		const masked =
+			masking?.maskAllInputs === false
+				? "What you type into fields is recorded, but for passwords."
+				: "What you type into fields is masked, never recorded.";
+		const text = masking?.maskTextSelector
+			? ` Text matching \`${masking.maskTextSelector}\` is masked.`
+			: "";
+		const blocked = masking?.blockSelector
+			? ` What matches \`${masking.blockSelector}\` is left out.`
+			: "";
+		const extras = [
+			recordings.console_logs ? "the page's console messages" : null,
+			settings.capture_performance_opt_in ? "the timing of the page's network requests" : null,
+		].filter((part): part is string => part !== null);
+		what.push(
+			`- **Recordings of your visit**: what changes on the page, and how you move the pointer, click and scroll, played back as a video${extras.length > 0 ? `, with ${extras.join(" and ")}` : ""}. ${masked}${text}${blocked}`,
+		);
+	}
+	if (offered.errors && settings.autocapture_exceptions_opt_in) {
+		collected.push("errors");
+		what.push("- **Errors the page runs into**: their message, and where in the site's code.");
+	}
+	if (consoleLogs) {
+		collected.push("console_logs");
+		what.push("- **The page's console messages**, as logs.");
+	}
+	if (offered.surveys && settings.surveys_opt_in) {
+		collected.push("surveys");
+		what.push("- **Your answers to a survey**, where you choose to answer one.");
+	}
+	what.push(
+		"If you sign in, the site may link what is collected to your account, with what it knows of you.",
+	);
+
+	// Consent, and counting before it.
+	const where =
+		requiredIn === "everywhere"
+			? "Every visitor is asked before anything is stored on their device."
+			: requiredIn === "nowhere"
+				? "Visitors are not asked before analytics starts: you can opt out at any time, and nothing is collected after."
+				: requiredIn === "default"
+					? "Visitors from the EU, the EEA, the UK and Switzerland are asked before anything is stored on their device. Elsewhere, analytics starts at once, and you can opt out at any time."
+					: `Visitors from ${listed(countries)} are asked before anything is stored on their device. Elsewhere, analytics starts at once, and you can opt out at any time.`;
+	const unknown =
+		requiredIn === "default" || Array.isArray(requiredIn)
+			? unknownAsked
+				? " A visitor whose country cannot be told is asked."
+				: " A visitor whose country cannot be told is not asked."
+			: "";
+	const before =
+		mode === 0
+			? "Until you agree, nothing is collected."
+			: "Until you agree, and if you decline, your visits are counted without cookies or anything else stored on your device, as the next section says.";
+	const consent: PrivacySection = {
+		id: "consent",
+		heading: "Consent",
+		paragraphs: [
+			`${where}${unknown}`,
+			before,
+			"Your choice is kept in your browser, so that you are not asked again.",
+		],
+	};
+
+	const cookie: PrivacySection = {
+		id: "cookie",
+		heading: "The cookie",
+		paragraphs: [
+			`One first-party cookie, \`${cookieName}\`, holds a random id for your browser and your current session, and the site keeps the same in your browser's local storage. It lasts a year, is \`SameSite=Lax\` and \`Secure\` on HTTPS pages, and is shared with the site's subdomains. ${
+				requiredIn === "nowhere"
+					? "It is set on your first page view, and deleted if you opt out."
+					: "Where you are asked, it is set only after you agree, and deleted if you opt out."
+			}`,
+		],
+	};
+
+	const cookieless: PrivacySection | null =
+		mode === 0
+			? null
+			: {
+					id: "cookieless",
+					heading: "Counting without cookies",
+					paragraphs: [
+						"Before you agree, a visit is counted under a daily id instead: a one-way hash of your connection's address, your browser's user agent and the site's domain, keyed with a random salt that is new every day. The address and the user agent are used for the hash and never stored.",
+						`${mode === 2 ? "A visit ends after 30 minutes without activity. " : "All of a day's visits count as one. "}Each day's salt is deleted once that day has ended everywhere in the world and three days have passed, after which the id cannot be traced back to an address. The next day, you are counted as someone new.`,
+					],
+				};
+
+	// How long it is kept.
+	const retention: Array<{ data: string; days: number | null }> = [
+		{ data: "events", days: null },
+		{ data: "people", days: null },
+	];
+	const kept = [
+		"- **What is collected, and the profiles built from it**: until the site deletes it, or you ask for yours to be erased.",
+	];
+	if (recordings) {
+		retention.push({ data: "recordings", days: RETENTION_DAYS[recordings.retention] });
+		kept.push(`- **Recordings**: ${RETENTION_DAYS[recordings.retention]} days.`);
+	}
+	if (consoleLogs) {
+		retention.push({ data: "logs", days: logsDays });
+		kept.push(`- **Console messages**: ${logsDays} days.`);
+	}
+	if (mode !== 0) {
+		retention.push({ data: "cookieless_salts", days: SALT_HOURS_AFTER_DAY_START / 24 });
+		kept.push(
+			"- **The daily salts behind counting without cookies**: four and a half days from the start of their day, in UTC.",
+		);
+	}
+
+	const processor: PrivacySection = {
+		id: "processor",
+		heading: "Who processes it, and where",
+		paragraphs: [
+			`The site runs its analytics in its own Cloudflare account, with plovent: Cloudflare, Inc. processes the data on the site's behalf, as its processor. ${
+				facts.location
+					? `It is kept in ${facts.location}, in Cloudflare R2 and Durable Objects.`
+					: "It is kept in Cloudflare R2 and Durable Objects, where the site placed them."
+			}`,
+			input.destinations.length > 0
+				? `It is also sent on to ${input.destinations.map((name) => `**${name}**`).join(", ")}, as the site has set up.`
+				: "No one else receives it.",
+		],
+	};
+
+	const erasure: PrivacySection = {
+		id: "erasure",
+		heading: "Erasure",
+		paragraphs: [
+			"Ask the site to erase what it has of you. It erases you by any id it knows you by, with every visit merged into you: your profile, events and recordings leave every report at once, and storage within about eight days.",
+			...(mode === 0
+				? []
+				: [
+						"Visits counted without cookies carry no id that leads to you once their day's salt is deleted, so there is nothing to find of them to erase.",
+					]),
+		],
+	};
+
+	const sections: PrivacySection[] = [
+		{
+			id: "collected",
+			heading: "What is collected",
+			paragraphs: [what.slice(0, -1).join("\n"), what.at(-1) as string],
+		},
+		consent,
+		cookie,
+		...(cookieless ? [cookieless] : []),
+		{ id: "retention", heading: "How long it is kept", paragraphs: [kept.join("\n")] },
+		processor,
+		erasure,
+	];
+
+	return {
+		title: "How this site measures its use",
+		project: { id: input.project.id, name: input.project.name },
+		sections,
+		facts: {
+			collected,
+			consent: {
+				required_in: requiredIn,
+				countries,
+				unknown_country_required: unknownAsked,
+				before_consent: mode === 0 ? "nothing" : "cookieless",
+			},
+			cookie: {
+				name: cookieName,
+				max_age_days: 365,
+				same_site: "Lax",
+				secure: "on https pages",
+				domain: "the site and its subdomains",
+				set:
+					requiredIn === "nowhere" ? "on the first page view" : "after consent where it is asked",
+			},
+			cookieless:
+				mode === 0
+					? null
+					: { mode: MODE_NAMES[mode], salt_deleted_after_hours: SALT_HOURS_AFTER_DAY_START },
+			retention,
+			processor: { name: "Cloudflare, Inc.", location: facts.location },
+			destinations: input.destinations,
+		},
+	};
+}
+
+/** The notice as Markdown. */
+export function noticeMarkdown(notice: PrivacyNotice): string {
+	const parts = [`# ${notice.title}`];
+	for (const section of notice.sections) {
+		parts.push(`## ${section.heading}`, ...section.paragraphs);
+	}
+	return `${parts.join("\n\n")}\n`;
+}
+
+const escape = (text: string) =>
+	text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/** The notice's own Markdown, inline: `code` and **strong**, the rest escaped. */
+function inline(text: string): string {
+	return escape(text)
+		.replace(/`([^`]+)`/g, "<code>$1</code>")
+		.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+}
+
+/** The notice as a page of HTML, standalone, to link to or to take the `<main>` of. */
+export function noticeHtml(notice: PrivacyNotice): string {
+	const body = notice.sections
+		.map((section) => {
+			const blocks = section.paragraphs.map((paragraph) =>
+				paragraph.startsWith("- ")
+					? `<ul>${paragraph
+							.split("\n")
+							.map((item) => `<li>${inline(item.replace(/^- /, ""))}</li>`)
+							.join("")}</ul>`
+					: `<p>${inline(paragraph)}</p>`,
+			);
+			return `<section id="${escape(section.id)}"><h2>${escape(section.heading)}</h2>${blocks.join("")}</section>`;
+		})
+		.join("");
+	return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(notice.title)}</title><style>body{font:16px/1.6 system-ui,sans-serif;max-width:42rem;margin:2rem auto;padding:0 1rem;color:#222;background:#fff}code{font-size:.9em}@media (prefers-color-scheme:dark){body{color:#ddd;background:#111}}</style></head><body><main><h1>${escape(notice.title)}</h1>${body}</main></body></html>\n`;
+}

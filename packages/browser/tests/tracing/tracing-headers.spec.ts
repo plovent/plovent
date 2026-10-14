@@ -12,8 +12,9 @@
  * Changed for plovent: the ids come from the client as it stands; the config
  * aliases posthog-js keeps for its deprecated options are not ported. Added:
  * the page's own hostname as the default, the client's own requests and a
- * visitor who may not be captured left alone, no session or window id before
- * a session starts, and the optional `traceparent`.
+ * visitor who may not be captured left alone, no id of a cookieless visitor,
+ * no session or window id before a session starts, and the optional
+ * `traceparent`.
  */
 
 import {
@@ -297,6 +298,34 @@ describe("tracing headers", () => {
 			patched();
 			await window.fetch("https://example.com/path");
 			expect(originalFetch.mock.calls[0]![1]).toBeUndefined();
+		});
+
+		it("sends no id of a visitor captured cookieless, and the sentinel never", async () => {
+			const originalFetch = downstream();
+			client.cookieless = true;
+			client.distinctId = "$posthog_cookieless";
+			client.anonymousId = "$posthog_cookieless";
+			client.session = { sessionId: "", windowId: "", sessionStartTimestamp: 0 };
+			patched(["example.com"], true);
+			await window.fetch("https://example.com/path");
+			const headers = new Headers(originalFetch.mock.calls[0]![1]?.headers);
+			for (const header of [
+				DISTINCT_ID_HEADER,
+				ANONYMOUS_ID_HEADER,
+				SESSION_ID_HEADER,
+				WINDOW_ID_HEADER,
+			]) {
+				expect(headers.has(header)).toBe(false);
+			}
+			// A trace is no one's: it still goes.
+			expect(headers.get("traceparent")).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
+
+			// Identified while cookieless, posthog-js's way: still none, the server learns of no one.
+			client.distinctId = "user-1";
+			await window.fetch("https://example.com/path");
+			expect(new Headers(originalFetch.mock.calls[1]![1]?.headers).has(DISTINCT_ID_HEADER)).toBe(
+				false,
+			);
 		});
 
 		it("sends no session or window id before a session starts, and starts none", async () => {

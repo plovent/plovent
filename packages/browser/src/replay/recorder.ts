@@ -75,6 +75,7 @@ import {
 import { decodeSamplingDecision, encodeSamplingDecision } from "./sampling.ts";
 import {
 	PERSON_PROPERTIES_KEY,
+	pendingBufferStorageKey,
 	registerForSession,
 	SESSION_RECORDING_START_REASON,
 } from "./session-props.ts";
@@ -379,9 +380,7 @@ export class SessionRecorder implements Recorder {
 			_options.unloadBudgetBytes,
 		);
 		// The project's own key: a tab's sessionStorage may hold another project's recording.
-		this._pendingBufferStorageKey = `plovent${PENDING_BUFFER_STORAGE_SUFFIX}_${JSON.stringify([
-			_client.projectToken,
-		])}`;
+		this._pendingBufferStorageKey = pendingBufferStorageKey(_client.projectToken);
 		this._triggerHost = {
 			get: (key) => _client.kv.get(key),
 			set: (values) => _client.kv.set(values),
@@ -494,7 +493,7 @@ export class SessionRecorder implements Recorder {
 		const plugins: RecordPlugin[] = [];
 		if (config.consoleLogs) {
 			if (consoleCapture) {
-				plugins.push(consoleCapture.getRecordConsolePlugin() as unknown as RecordPlugin);
+				plugins.push(consoleCapture.getRecordConsolePlugin());
 			} else {
 				this._logger.warn("console logs are not recorded: their part of the recorder did not load");
 			}

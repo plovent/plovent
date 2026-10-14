@@ -23,6 +23,8 @@ export { groupTypesNamed, IngestError, ingest, rollupRows } from "./pipeline.ts"
 
 export type {
 	Clock,
+	CookielessOutcome,
+	CookielessProcessor,
 	EmitReport,
 	EventSink,
 	ExceptionEvent,

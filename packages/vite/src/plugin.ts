@@ -13,6 +13,11 @@
  *   library, `@plovent/browser`, against the deployment, and is imported into
  *   the client's entries for you. The library comes with this plugin, so an
  *   app installs nothing else.
+ * - **Consent**, by default: a visitor where the law asks for it is counted
+ *   cookieless until they say yes, and asked with `<plovent-consent>`, whose
+ *   code loads only then; everyone else is captured as before, and may opt
+ *   out. `virtual:plovent/consent` and `virtual:plovent/privacy` give a page
+ *   the banner and the deployment's privacy notice to place itself.
  *
  * Server environments (a Worker, SSR) get the release and an empty client
  * module, and none of the rest: Cloudflare keeps a Worker's own logs, traces
@@ -41,12 +46,19 @@ import {
 	createStableChunkId,
 } from "./chunk-ids.ts";
 import {
+	type BannerOptions,
 	BOOTSTRAP_ID,
 	bootstrapModule,
 	browserClientModule,
 	CLIENT_ID,
+	type ClientConfig,
+	type ClientConsent,
+	CONSENT_ID,
+	consentModule,
 	type ExtensionSetting,
 	inertClientModule,
+	PRIVACY_ID,
+	privacyModule,
 	type PublicRelease,
 	RELEASE_ID,
 	releaseModule,
@@ -57,6 +69,25 @@ import {
 import { type Env, ploventEnv } from "./env.ts";
 import { type ReleaseInfo, type ReleaseOptions, releaseInfo } from "./release.ts";
 import { encodeSourceAndMap, MAX_SOURCE_AND_MAP_BYTES } from "./symbol-data.ts";
+
+/**
+ * Where visitors are asked before anything is kept on their device: plovent's
+ * consent handling, which `@plovent/browser` documents (`consent`).
+ */
+export type ConsentSetting = "auto" | "required" | "none";
+
+export interface ConsentOptions {
+	/** Where to ask. Default `"auto"`: where the visitor's country requires it, as the project's settings say. */
+	ask?: ConsentSetting;
+	/**
+	 * The banner, `<plovent-consent>`, shown where a visitor must be asked,
+	 * and opened by anything carrying `data-plovent-consent-open`: its code
+	 * loads only then. Its privacy link goes to the deployment's own notice
+	 * unless `privacyUrl` names the site's page. `false` shows none: the site
+	 * places its own, or asks some other way (`plovent.optIn()`).
+	 */
+	banner?: boolean | BannerOptions;
+}
 
 export interface CaptureOptions {
 	/**
@@ -115,8 +146,32 @@ export interface CaptureOptions {
 	 * consent is asked first. Default `true`.
 	 */
 	cookie?: ExtensionSetting;
+	/**
+	 * Consent, handled for the site. `"auto"` (the default): a visitor whose
+	 * country requires it, by default the EU, the EEA, the UK and Switzerland
+	 * as the project's settings say, is counted cookieless (nothing kept on
+	 * their device) and asked; a yes keeps them from then on. Everyone else is
+	 * captured as without it, and may opt out. Global Privacy Control is a no
+	 * everywhere. `"required"` asks everyone; `"none"` asks no one; `false`
+	 * leaves consent to the app, as `@plovent/browser` does without it. These
+	 * defaults follow the common reading of the EU's rules; they are not legal
+	 * advice.
+	 */
+	consent?: ConsentSetting | false | ConsentOptions;
 	/** More of `createPostHog`'s options, given as JSON. They win over the plugin's. */
 	options?: Record<string, unknown>;
+}
+
+/** The consent the client handles, from the capture options: none where capture is off. */
+function consentOf(capture: CaptureOptions | undefined): false | ClientConsent {
+	const setting = capture?.consent;
+	if (!capture || setting === false) return false;
+	if (typeof setting === "string") return { ask: setting, banner: {} };
+	const banner = setting?.banner;
+	return {
+		ask: setting?.ask ?? "auto",
+		banner: banner === false ? false : typeof banner === "object" ? banner : {},
+	};
 }
 
 export interface ServerOptions {
@@ -185,6 +240,14 @@ export interface IntegrationHints {
 }
 
 const PLACEHOLDER = "/*plovent-chunk-id-snippet*/";
+/** Vite's own test for a stylesheet's module id, `CSS_LANGS_RE`. */
+const CSS_ID = /\.(?:css|less|sass|scss|styl|stylus|pcss|postcss|sss)(?:$|\?)/u;
+/** The modules the plugin serves, by their ids. */
+const VIRTUAL = new Set([CLIENT_ID, RELEASE_ID, BOOTSTRAP_ID, SERVER_ID, CONSENT_ID, PRIVACY_ID]);
+/** Those that import the browser library, resolved from this package. */
+const OWN = new Set([`\0${CLIENT_ID}`, `\0${CONSENT_ID}`, `\0${PRIVACY_ID}`]);
+/** What has been said once in this process: one note however many builds run in it. */
+const said = new Set<string>();
 const JS = /\.(?:js|mjs|cjs)$/u;
 /** This module: where the browser library is resolved from, as a dependency of this package. */
 const SELF = fileURLToPath(import.meta.url);
@@ -258,6 +321,23 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			: typeof options.capture === "object"
 				? options.capture
 				: {};
+	const consent = consentOf(captureOptions);
+	/** What the browser's client is started with, for the deployment and token known. */
+	const clientConfig = (origin: string, token: string): ClientConfig => ({
+		projectToken: token,
+		host: origin,
+		quiet: command === "serve" && !captureOptions?.dev,
+		options: captureOptions?.options ?? {},
+		errors: captureOptions?.errors ?? true,
+		flags: captureOptions?.flags ?? true,
+		replay: captureOptions?.replay ?? true,
+		autocapture: captureOptions?.autocapture ?? true,
+		heatmaps: captureOptions?.heatmaps ?? true,
+		deadClicks: captureOptions?.deadClicks ?? true,
+		tracing: captureOptions?.tracing ?? true,
+		cookie: captureOptions?.cookie ?? true,
+		consent,
+	});
 
 	const host = () => normalizeHost(options.host ?? env.PLOVENT_HOST);
 	const deployment = (): Deployment | undefined => {
@@ -295,6 +375,8 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			...(serverOptions.serverTiming !== undefined
 				? { serverTiming: serverOptions.serverTiming }
 				: {}),
+			// The site's server decides as its pages do, and tells each page what it decided.
+			...(captureOptions ? { consent: consent ? { ask: consent.ask } : (false as const) } : {}),
 		};
 	};
 
@@ -332,7 +414,11 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 				const asked = options.sourcemaps !== undefined;
 				const message = `plovent: source maps not uploaded: set ${host() ? "" : "PLOVENT_HOST and "}PLOVENT_API_TOKEN (a token with error_tracking:write) to upload them.`;
 				if (asked) warnOnce("no-upload", message);
-				else logger.info(message);
+				// A note, once a process: a framework may run several Vite builds in one.
+				else if (!said.has(message)) {
+					said.add(message);
+					logger.info(message);
+				}
 			}
 		},
 
@@ -360,11 +446,11 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 		},
 
 		resolveId(id, importer) {
-			if (id === CLIENT_ID || id === RELEASE_ID || id === BOOTSTRAP_ID || id === SERVER_ID) {
+			if (VIRTUAL.has(id)) {
 				return `\0${id}`;
 			}
 			// The library comes with the plugin, whether or not the app installed it.
-			if (importer === `\0${CLIENT_ID}` && id.startsWith("@plovent/browser")) {
+			if (importer && OWN.has(importer) && id.startsWith("@plovent/browser")) {
 				return this.resolve(id, SELF, { skipSelf: true });
 			}
 			return null;
@@ -378,6 +464,22 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 				return releaseModule(shown && { ...shown, ...known });
 			}
 			if (id === `\0${BOOTSTRAP_ID}`) return bootstrapModule();
+			if (id === `\0${PRIVACY_ID}`) {
+				const token = options.projectToken ?? env.PLOVENT_PROJECT_TOKEN;
+				const origin = host();
+				return privacyModule({
+					...(origin ? { host: origin } : {}),
+					...(token ? { projectToken: token } : {}),
+				});
+			}
+			if (id === `\0${CONSENT_ID}`) {
+				const origin = host();
+				const token = options.projectToken ?? env.PLOVENT_PROJECT_TOKEN;
+				return consentModule(
+					origin && token ? clientConfig(origin, token) : null,
+					isClient(this.environment),
+				);
+			}
 			if (id === `\0${SERVER_ID}`)
 				return serverModule(isClient(this.environment) ? null : serverConfig());
 			if (id !== `\0${CLIENT_ID}`) return null;
@@ -392,20 +494,22 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 				);
 				return inertClientModule();
 			}
-			return browserClientModule({
-				projectToken: token,
-				host: origin,
-				quiet: command === "serve" && !captureOptions.dev,
-				options: captureOptions.options ?? {},
-				errors: captureOptions.errors ?? true,
-				flags: captureOptions.flags ?? true,
-				replay: captureOptions.replay ?? true,
-				autocapture: captureOptions.autocapture ?? true,
-				heatmaps: captureOptions.heatmaps ?? true,
-				deadClicks: captureOptions.deadClicks ?? true,
-				tracing: captureOptions.tracing ?? true,
-				cookie: captureOptions.cookie ?? true,
-			});
+			return browserClientModule(clientConfig(origin, token));
+		},
+
+		onLog(_level, log) {
+			// Maps plovent turned on are its own: a stylesheet's, which it never uploads, being
+			// off concerns no one, and a script's is said in plovent's words, once.
+			if (maps !== "ours" || log.code !== "SOURCEMAP_BROKEN") return;
+			const id = (log as { id?: unknown }).id;
+			const plugin = typeof log.plugin === "string" ? log.plugin : "a plugin";
+			if (typeof id === "string" ? CSS_ID.test(id) : /css/iu.test(plugin)) return false;
+			if (typeof id !== "string") return;
+			warnOnce(
+				`broken-map:${plugin}:${id}`,
+				`plovent: ${plugin} changes ${id} without a source map, so exceptions in it will be shown against the wrong lines of source. Its documentation may say how to turn its source maps on.`,
+			);
+			return false;
 		},
 
 		transformIndexHtml: {
@@ -480,18 +584,6 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			handler(_outputOptions, bundle) {
 				const client = isClient(this.environment);
 				const kept = client && injecting() ? records.get(this.environment.name) : undefined;
-				// A map whose chunk a framework inlined into its pages: ours, and nothing's to upload.
-				if (kept && maps === "ours") {
-					for (const [fileName, output] of Object.entries(bundle)) {
-						if (
-							output.type === "asset" &&
-							fileName.endsWith(".map") &&
-							!bundle[fileName.slice(0, -4)]
-						) {
-							delete bundle[fileName];
-						}
-					}
-				}
 				const rolldown = Boolean((this.meta as { rolldownVersion?: string }).rolldownVersion);
 				for (const chunk of Object.values(bundle)) {
 					if (chunk.type !== "chunk" || !JS.test(chunk.fileName)) continue;
@@ -518,6 +610,20 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 					chunk.code += createChunkIdComment(chunkId);
 					kept.set(chunk.fileName, { chunkId, pristine, withRelease, mapFileName });
 				}
+				// Every map plovent turned on whose script it does not upload goes: a chunk a
+				// framework inlined into its pages, and a web worker's, which Vite emits as an
+				// asset beside its script. plovent's client does not run in workers.
+				if (kept && maps === "ours" && sourcemapOptions?.deleteAfterUpload !== false) {
+					for (const [fileName, output] of Object.entries(bundle)) {
+						if (
+							output.type === "asset" &&
+							fileName.endsWith(".map") &&
+							!kept.has(fileName.slice(0, -4))
+						) {
+							delete bundle[fileName];
+						}
+					}
+				}
 			},
 		},
 
@@ -527,8 +633,18 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 				if (!isClient(this.environment) || !injecting()) return;
 				const kept = records.get(this.environment.name);
 				const target = deployment();
-				if (!kept || kept.size === 0 || !target) return;
 				const dir = outputOptions.dir ?? (outputOptions.file ? dirname(outputOptions.file) : root);
+				// A web worker's map, which Vite adds to the bundle after plovent's look at it: written,
+				// never uploaded (plovent's client does not run in workers), so it goes from disk.
+				if (kept && maps === "ours" && sourcemapOptions?.deleteAfterUpload !== false) {
+					const late = Object.keys(bundle).filter(
+						(fileName) => fileName.endsWith(".map") && !kept.has(fileName.slice(0, -4)),
+					);
+					await Promise.allSettled(
+						late.map((fileName) => rm(join(dir, fileName), { force: true })),
+					);
+				}
+				if (!kept || kept.size === 0 || !target) return;
 				const sets: SymbolSet[] = [];
 				const mapPaths: string[] = [];
 				const deleting = sourcemapOptions?.deleteAfterUpload ?? maps === "ours";

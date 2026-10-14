@@ -10,7 +10,8 @@
  * (`touchSession`), send a body it has gzipped itself (`gzippedBody`), tell
  * the client's own requests from the page's (`isIngestionEndpoint`), hear
  * when consent to capture changes (`onConsentChange`), and know whether the
- * client keeps anything across pages (`persistent`).
+ * client keeps anything across pages (`persistent`) and whether it captures
+ * cookieless (`cookieless`).
  */
 
 import type { Compression } from "./compression.ts";
@@ -140,6 +141,19 @@ export interface SendRequestInit {
 	sentAt?: "body" | "query";
 }
 
+/** A change of consent, as `onConsentChange` tells it. */
+export interface ConsentChange {
+	/** Whether the host now permits capture. */
+	readonly canCapture: boolean;
+	/** Whether it now captures cookieless (`Client.cookieless`). plovent's addition. */
+	readonly cookieless?: boolean;
+	/**
+	 * The visitor said no, or consent was found required after all: what was
+	 * kept on the device goes, an extension's own included. plovent's addition.
+	 */
+	readonly forget?: boolean;
+}
+
 /**
  * The host SDK surface handed to an extension in `setup`. A conforming host
  * provides it as an adapter over its own analytics, transport, persistence,
@@ -179,12 +193,22 @@ export interface Client {
 	readonly persistent?: boolean;
 
 	/**
+	 * Whether the host captures cookieless now, posthog-js's cookieless mode:
+	 * nothing is kept on the device, and events carry nothing that identifies
+	 * the visitor. True too while it waits to hear whether consent is
+	 * required. An extension keeps nothing of its own on the device then,
+	 * reads nothing back, and leaves out what would identify the visitor.
+	 * plovent's addition.
+	 */
+	readonly cookieless?: boolean;
+
+	/**
 	 * Fires when consent to capture changes, opted in or out, in this tab or
 	 * another, with whether the host now permits capture. Does not replay.
 	 * plovent's addition, so that an extension that records, such as session
 	 * replay, starts the moment it may rather than on the next event.
 	 */
-	readonly onConsentChange?: Listener<{ readonly canCapture: boolean }>;
+	readonly onConsentChange?: Listener<ConsentChange>;
 
 	/** Synchronously admits an analytics event to the client's normal pipeline. */
 	capture(event: string, properties?: Properties | null, options?: CaptureOptions): void;

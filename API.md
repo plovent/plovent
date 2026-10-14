@@ -76,7 +76,8 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET /v0/properties/{type}/{key}`; `PATCH`, `DELETE` | `query:read`; `property_definition:write` to write | One property; what people write about it — its type, a description, tags, verified or hidden — and forgetting it (§4.6) **[built]** |
 | | `GET /v0/properties/values` | `event:read`; `person:read` for person properties, `group:read` for group properties | A property's commonest values, with counts; none for an event property the team hid **[built]** |
 | | `GET /v0/schema` | `query:read` | The virtual tables SQL reads **[built]** |
-| | `GET /v0/ingestion_warnings` | `ingestion_warning:read` | What ingest dropped for size, by type, over 30 days, as PostHog's ingestion warnings (§4.7) **[built]** |
+| | `GET /v0/ingestion_warnings` | `ingestion_warning:read` | What ingest dropped for size or could not count without cookies, by type, over 30 days, as PostHog's ingestion warnings (§4.7) **[built]** |
+| Consent | `GET /v0/privacy/notice?token=…&format=…` | none | The project's privacy notice, written from what it and the deployment do, as Markdown, HTML or JSON (§5.46) **[built]** |
 | Questions | `POST /v0/query` | `query:read`; `event:read` for `events`; `person:read` for `persons` and `actors` (`group:read` where they are groups); `session_recording:read` for `recordings`; `heatmap:read` for `heatmap`, `scroll_depth` and `heatmap_events`; `error_tracking:read` for `error_issues`, `error_issue_breakdowns`, `error_issue_releases` and `error_issue_correlation`; `logs:read` for `logs`, `logs_count`, `logs_sparkline` and `logs_count_ranges`; `metrics:read` for `metrics` and `metric_samples`; `tracing:read` for `traces`, `spans`, `trace`, `spans_count`, `spans_sparkline` and `spans_duration_histogram`; `llm_analytics:read` for `ai_traces`, `ai_trace`, `ai_sessions`, `ai_users`, `ai_evaluation_runs` and `ai_evaluation_summary` | Trends, funnels, retention, stickiness, lifecycle, paths, the web overview and stats table, heatmaps, experiments, error tracking's issues; event, person and recording lists; OpenTelemetry traces and spans (§5.38); LLM traces, their sessions and users (§5.34); AI evaluations' results (§5.43); who is behind a number **[built]** |
 | | `POST /v0/paths/funnel` | `query:read` | The funnel question a segment of journeys is (§5.11) **[built]** |
 | | `POST /v0/sql` | `sql:read` | SQL over the virtual tables **[built]** |
@@ -1352,7 +1353,7 @@ its newer list asks, as this one asks none an API key can hold.
   last 30 days, its count each UTC day that had one, oldest first, and its
   50 newest warnings, newest first. `details` are the type's fields, then
   its category, severity and step, as PostHog's producers write them.
-- **Two types, so far**, both size, both errors:
+- **Two types for size**, both errors:
   - `person_properties_size_violation`, PostHog's: a person's properties
     that would pass what their object's row holds, 2 MB (§3.10), dropped
     and the person kept as they were, or a new person made without them.
@@ -1361,6 +1362,13 @@ its newer list asks, as this one asks none an API key can hold.
   - `person_tally_size_violation`, plovent's: a count for a person's
     realtime cohorts (FLAGS.md §5) that would pass its tally's row,
     dropped, with the tally's `key`. PostHog has no tally, so no type.
+- **And PostHog's cookieless types** (§5.46), each an event dropped, with
+  its `eventUuid`, `event` and `distinctId`, category `event` and severity
+  `error`, as PostHog's: `cookieless_team_disabled`, sent cookieless to a
+  project whose mode is `0`; `cookieless_timestamp_out_of_range`, from a
+  day whose salt is gone; and `cookieless_missing_user_agent`,
+  `cookieless_missing_ip` and `cookieless_missing_host`, with the
+  `missingProperty` the hash needed.
 - **`q`** keeps the warnings whose type or details hold it, case and all, as
   PostHog's search does: a distinct id, say. Blank is none.
 - **Sent once an hour**, a project and type, from each isolate, as PostHog's
@@ -3237,7 +3245,7 @@ them (§5.23); and `logs_retention_days`, PostHog's
 `logs_settings.retention_days`, how long the project's log records are
 kept, null for the deployment's, with `logs_retention_updated_at`, when it
 last changed; and `logs_pii_scrub`, PostHog's `pii_scrub_logs`, off until
-set: whether intake redacts secrets and emails in log records (§5.23). And `agent_writes`, plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, how each guardrail is judged and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them.
+set: whether intake redacts secrets and emails in log records (§5.23). And `agent_writes`, plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, how each guardrail is judged and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; and `consent_required_unknown_country`, plovent's own, true until set: whether a visitor whose country is unknown is asked.
 
 ```json
 {
@@ -10319,6 +10327,186 @@ cohort routes, which, unlike a flag's or an experiment's, a limited
 credential changes whoever made them; PostHog's activity-log paths and shapes; a person's listing of whom
 a condition reaches (PostHog's `user_blast_radius_persons`).
 
+### 5.46 Consent: cookieless counting, where to ask, and the privacy notice **[built]**
+
+plovent asks for consent only where it has to, and counts visitors without
+storing anything on their device until they give it. Four parts, each a
+contract the browser library (and posthog-js) builds on: remote config's
+`consent`, cookieless events at ingest, `/flags` for a cookieless visitor,
+and the privacy notice. Code: `@plovent/cookieless`, ported from PostHog
+(MIT) at `d89edf9d56` for ingest and `e9f815a9ce` for `/flags`.
+
+**Where consent is required: remote config's `consent`.** Remote config
+(`/posthog/array/<token>/config`, its `config.js`, and `/flags?config=true`)
+carries, beside PostHog's fields, which have no `consent`:
+
+```json
+"consent": { "required": true, "country": "DE" }
+```
+
+- **`country`**: the visitor's ISO 3166-1 alpha-2 code, upper case, from
+  Cloudflare's `request.cf.country`, else the request's `CF-IPCountry`
+  header; null when unknown, which Cloudflare's `XX` and Tor's `T1` are.
+- **`required`**: whether the visitor must agree before the site stores
+  anything on their device. From the project's settings (§5.16):
+  - `consent_required`: null, the default, for the EU, the EEA, the UK and
+    Switzerland (the 27 member states, Iceland, Liechtenstein, Norway, `GB`
+    and `CH`); `true` for everywhere; `false` for nowhere; or a list of
+    country codes, which replaces the default list.
+  - `consent_required_unknown_country`: the answer for a visitor whose
+    country is unknown, under the default or a list. `true` unless set, so
+    a visitor plovent cannot place is asked. Under `true` or `false` it is
+    that.
+- **The client's part.** Where `required` is true: start cookieless — send
+  events as below, write no cookie and no storage — and ask; on a yes,
+  capture with the cookie from then on; on a no, stay cookieless. Where it
+  is false: capture with the cookie, and offer an opt-out. A visitor's own
+  earlier answer wins over both.
+- **A site's own server asks with `?country=`.** Rendering a page, a
+  site's Worker asks for its visitor, and its subrequest's own `cf.country`
+  is the server's, not the visitor's: `/posthog/array/<token>/config?country=DE`
+  (and `config.js`, and `/flags?config=true&country=DE`) answers for that
+  country instead of the request's own. The code is upper-cased; empty, `XX`
+  and `T1` are unknown, so `consent_required_unknown_country` answers and
+  `country` is null; anything but two letters is 400. The body is exactly
+  what a request from that country gets.
+- **Cached by country, never by visitor.** The body depends on the project
+  and the country alone, and names nothing else of the visitor: no address,
+  no id. It keeps `Cache-Control: public, max-age=300`, and adds
+  `CF-IPCountry` to `Vary`; a body asked with `?country=` is cached by its
+  URL, which names the country. Nothing on the server caches remote config:
+  it is computed for each request, from the project's definitions, whose
+  copy in the isolate and the location's Cache API is keyed by project and
+  holds no country (checked 2026-10-14).
+- **Behind a proxy**, the country is the proxy's: a site that proxies the
+  SDK's requests through its own servers, rather than sending them to the
+  deployment, decides by where those servers are.
+
+**Cookieless events: PostHog's cookieless mode, at ingest.** On every
+capture path (`/e/`, `/batch/`, `/i/v0/e/`, `/i/v0/ai/batch/`, the OTLP AI
+path, and v1's `/i/v1/…`, whose event option `cookieless_mode` is the
+property), an event sent exactly as posthog-js sends it in `cookieless_mode`
+is counted with no identifier from the device:
+
+- **On the wire**: `properties.$cookieless_mode: true`, and the distinct id
+  posthog-js's sentinel, `$posthog_cookieless`; an `$identify` carries it as
+  `$anon_distinct_id`. `properties.$cookieless_extra`, a string, is optional:
+  its first 100 characters join the hash, as PostHog's do. posthog-js
+  also sends `$raw_user_agent`, `$host` and `$timezone`, which are read.
+- **The distinct id is a hash**, PostHog's: SipHash-2-4, 128 bits, keyed
+  with the day's salt, of the project, the request's address
+  (`cf-connecting-ip`, never the event's `$ip`), the root domain of `$host`
+  (else `$current_url`'s), the user agent (`$raw_user_agent`, else the
+  `User-Agent` header) and `$cookieless_extra`. The day is the visitor's, by
+  `$timezone`, else the project's time zone; the time is the event's as
+  stored, its skew corrected. Stored as `cookieless_<hash in base64>`, with
+  `$device_id` `cookielessd_<…>` and a `$session_id`, a UUIDv7. The same
+  visitor is the same id all day, on every subdomain of the site, and a new
+  one the next.
+- **What is never stored**: the address and the user agent past the hash.
+  `$ip`, `$raw_user_agent` and `$cookieless_extra` are taken off the event,
+  and `$raw_user_agent` off its `$set`, `$initial_raw_user_agent` off its
+  `$set_once`, wherever the SDK put them, before anything reads it.
+- **Salts**: 128 random bits a calendar day, made on first use and kept in
+  the deployment's `COOKIELESS` Durable Object, `salts`; each isolate asks
+  it once a day. A salt may be used from when its day begins at UTC+14 until
+  72 hours, PostHog's lag, after it ends at UTC−12 — 108 hours from the
+  start of its UTC day — and is deleted then, by alarm, after which no hash
+  of that day can be recomputed from an address. PostHog's window opens 12
+  hours before the UTC day and closes 86 after, its two time zone limits
+  swapped: it turns away UTC+13 and +14 in the first hours of their day.
+- **Two modes**, the project's `cookieless_server_hash_mode`, PostHog's
+  setting and values:
+  - `2`, stateful, the default: sessions end after 30 minutes without an
+    event, and `$identify` works, a logged-in visitor's events joined to
+    their person; a visitor who logs out on the same device is someone new,
+    as PostHog's is. The state — each visitor's sessions and identifies, by
+    base hash, never their address or user agent — is kept in `COOKIELESS`
+    objects a project, day and shard (16 a day), each deleted with its day's
+    salt: one call per batch with cookieless events, none for a batch
+    without.
+  - `1`, stateless: one session a visitor a day, nothing kept but the salt,
+    and `$identify` dropped. PostHog has retired it, processing every project
+    as stateful; plovent keeps it as the cheapest.
+  - `0`: cookieless events are dropped, as PostHog's default drops them.
+
+  `$create_alias` and `$merge_dangerously` are dropped in both modes.
+- **Dropped events are taken, as PostHog's capture takes them**, and each
+  kind is an ingestion warning (§4.7) once an hour. A salt or state that
+  cannot be read fails the batch's cookieless events closed, as PostHog's
+  dead-letters them: v0 answers 503, which the SDK retries, and v1 `retry`
+  for each. Without `COOKIELESS`, every cookieless event is dropped: stored,
+  they would all be one visitor, the sentinel.
+
+**`/flags` for a cookieless visitor.** posthog-js asks `/flags` in
+cookieless mode with the sentinel as `distinct_id`, its `timezone` and no
+device id. As PostHog's flags service does (`handle_distinct_id`), the
+sentinel is replaced, before anything is evaluated, by the id ingest gives
+that visitor that day: the same salt and mode, from the request's address,
+its `Origin`'s host, its `User-Agent`, the body's `timezone` and its
+optional `cookieless_hash_extra` (posthog-js's `$cookieless_extra`), on the
+day of the body's `sent_at`, else the query's `_`, else now. In stateful
+mode the visitor's identifies that day are counted in, read and never
+written. So each visitor is bucketed on their own, and an experiment's
+exposures join its conversions. The id is never answered to the client.
+Nothing is asked of a request that turns flags off.
+
+- **Mode `0`** evaluates the sentinel itself, as PostHog does: every
+  cookieless visitor in one bucket. So does a deployment without
+  `COOKIELESS`.
+- **Refused as PostHog refuses**: 400 `Missing required property: ip`,
+  `host` or `user_agent`; 400 for a `sent_at` whose day's salt may not be
+  used; 500 where the salt or the state cannot be read.
+- **The sentinel is never a hash key**: plovent's flags take no hash key
+  override, `$anon_distinct_id` or otherwise (FLAGS.md §3), so PostHog's
+  rule that the sentinel is never one holds by construction.
+
+**The privacy notice: `GET /v0/privacy/notice`.** Public, needing no
+credential: `?token=<the project token>`, the one the SDK carries, names the
+project, else the one `X-Plovent-Project` or `?project=` names, else the
+default (§3.2); a token no project has is 404. `format` is `json` (the
+default), `markdown` or `html` (a page, standalone); another is 400. Cached
+five minutes (`public, max-age=300`), and fetchable from any page
+(`Access-Control-Allow-Origin: *`). Written from what the deployment and the
+project actually do:
+
+- **What is collected**: pages and their context, approximate location
+  (the address not stored); clicks unless `autocapture_opt_out`; dead
+  clicks, heatmaps and recordings where the project's switches say and the
+  deployment keeps them, with recordings' masking, console lines and network
+  timing as set; errors where `autocapture_exceptions_opt_in` and error
+  tracking is offered; console lines as logs, and survey answers, where those
+  products are offered and turned on.
+- **Consent and the cookie**: where visitors are asked, by the settings
+  above; the cookie, `plovent_<token>`, a year, `SameSite=Lax`, `Secure` on
+  HTTPS, shared with subdomains, set only after consent where it is asked;
+  and counting without cookies before consent, by mode.
+- **How long each kind is kept**: events and people until deleted or
+  erased; recordings by `SESSION_RECORDING`; logs by the project's days;
+  the daily salts, four and a half days from their day's start.
+- **Who processes it, and where**: Cloudflare, Inc., as the site's
+  processor, in the site's own account; `DATA_LOCATION`, a deployment var,
+  says where in words (such as `the EU (R2 location hint eeur)`); the
+  destinations events are sent on to, by name.
+- **Erasure**: by any id the site knows a person by (§7.4), and why visits
+  counted without cookies have none to find.
+
+`json` gives `title`, `project` (`id`, `name`), `sections` — each an `id`
+(`collected`, `consent`, `cookie`, `cookieless` where visits are counted
+before consent, `retention`, `processor`, `erasure`), a `heading` and its
+`paragraphs` in Markdown, a list one `- ` item a line — and the `facts` they
+are written from: `collected`, `consent` (`required_in`, `countries`,
+`unknown_country_required`, `before_consent`), `cookie`, `cookieless`,
+`retention`, `processor` and `destinations`. The MCP server's
+`privacy_notice` tool reads it (`project:read`).
+
+**Not built:** the IP behind a reverse proxy — a site proxying the SDK's
+requests through its own servers sends the proxy's address, so all its
+visitors hash from one, and are told apart by user agent alone; PostHog's
+heatmaps and replay restrictions for cookieless visitors, which posthog-js
+applies itself (it sends no `$snapshot` in cookieless mode); and a notice in
+any language but English.
+
 ## 6. SQL: `POST /v0/sql` **[built]**
 
 For what the questions cannot say yet. Needs `sql:read`.
@@ -11196,6 +11384,7 @@ the extension.
 | `survey_stats`, `survey_responses` | `GET /v0/surveys/{id}/stats`, `/v0/surveys/stats`, `/v0/surveys/{id}/responses` | `survey:read` |
 | `group_types` | `GET /v0/group_types` | `group:read` |
 | `project_settings` | `GET /v0/project/settings` | `project:read` |
+| `privacy_notice` | `GET /v0/privacy/notice?format=json` | `project:read` |
 | `ingestion_warnings` | `GET /v0/ingestion_warnings` | `ingestion_warning:read` |
 | `insights`, `insight` | `GET /v0/insights`, `/{id}` | `insight:read` |
 | `insight_answer` | `GET /v0/insights/{id}/answer` | `insight:read` and `query:read` |

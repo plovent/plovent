@@ -32,12 +32,18 @@
  *                                   for the site's server (`@plovent/worker`)
  *   cookie .mjs/.cjs                the identity cookie, and its reading for a
  *                                   server rendering a page
+ *   consent .mjs/.cjs               `<plovent-consent>`, the consent banner, which
+ *                                   the core's `consentBanner` imports only when
+ *                                   a visitor must be asked or opens their choices
+ *   privacy .mjs/.cjs               the deployment's privacy notice, fetched and
+ *                                   rendered for a page, on a server too
  *   plovent-browser.min.js          one minified script for a <script> tag,
  *                                   which sets `window.plovent` (src/script.ts):
  *                                   the client, and `errors`, `flags`,
  *                                   `sessionReplay`, `autocapture`, `heatmaps`,
- *                                   `deadClicks`, `tracingHeaders` and
- *                                   `identityCookie`, each of which imports its
+ *                                   `deadClicks`, `tracingHeaders`,
+ *                                   `identityCookie` and `consentBanner`, each of
+ *                                   which imports its
  *                                   module from beside the script when a page
  *                                   installs it, and they their own lazy parts
  *                                   from beside themselves in turn:
@@ -79,6 +85,9 @@ const entryPoints = {
 	// The visitor's ids for the site's own server: on its requests, and in a cookie.
 	tracing: "src/tracing/index.ts",
 	cookie: "src/cookie/index.ts",
+	// The consent banner, loaded only where a visitor is asked; and the privacy notice.
+	consent: "src/consent-ui/index.ts",
+	privacy: "src/privacy/index.ts",
 };
 const shared = {
 	absWorkingDir: ROOT,
@@ -129,6 +138,7 @@ const BESIDE = {
 	"src/dead-clicks/detector.ts": "plovent-dead-clicks-detector.min.mjs",
 	"src/tracing/index.ts": "plovent-tracing.min.mjs",
 	"src/cookie/index.ts": "plovent-cookie.min.mjs",
+	"src/consent-ui/index.ts": "plovent-consent.min.mjs",
 };
 /** A dynamic import of one of BESIDE's sources: the module beside, never bundled in. */
 const besideTheScript = {
@@ -191,6 +201,8 @@ for (const entry of [
 	"dead-clicks.mjs",
 	"tracing.mjs",
 	"cookie.mjs",
+	"consent.mjs",
+	"privacy.mjs",
 ]) {
 	console.log(`  ${size(entry)}`);
 }

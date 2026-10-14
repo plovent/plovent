@@ -1,6 +1,6 @@
 ---
 name: "installing-plovent"
-description: "Install plovent in a Vite site on Cloudflare: TanStack Start with @plovent/vite, Astro with @plovent/astro. Covers the config to add, the PLOVENT_* variables and where each may live (the public project token in pages, the API token only in the build's secrets), what a production build then does (source maps uploaded and deleted, the release from git, plovent's browser client started in every page), the site's own server (the middleware that sets the visitor on Cloudflare's traces and Workers Issues, writes a returning visitor's flags into their page, and names the Ray ID), connecting Workers Issues so the Worker's errors land in plovent under that visitor and session, how to confirm it worked, and what to check when stack frames stay minified. Read it before adding plovent to a project, when connecting Cloudflare's Workers Issues, or when its errors do not resolve to source."
+description: "Install plovent in a Vite site on Cloudflare: TanStack Start with @plovent/vite, Astro with @plovent/astro. Covers the config to add, the PLOVENT_* variables and where each may live (the public project token in pages, the API token only in the build's secrets), what a production build then does (source maps uploaded and deleted, the release from git, plovent's browser client started in every page), the site's own server (the middleware that sets the visitor on Cloudflare's traces and Workers Issues, writes a returning visitor's flags into their page, and names the Ray ID), consent handled by default (a banner only where the law asks), connecting Workers Issues so the Worker's errors land in plovent under that visitor and session, how to confirm it worked, and what to check when stack frames stay minified. Read it before adding plovent to a project, when connecting Cloudflare's Workers Issues, or when its errors do not resolve to source."
 license: "Apache-2.0"
 metadata:
   "adapted-from": "PostHog's diagnosing-stacktrace-symbolication skill (MIT), products/error_tracking/skills at 019dfc5109, for the last section"
@@ -143,11 +143,14 @@ The middleware, for each request:
   plovent alone can say whose they are;
 - writes a returning visitor's flags into their page's head, so the page
   starts with them (a first visit is served as it is);
+- reads the visitor's consent (section 6) and tells the page what it decided,
+  reading no cookie of a visitor who must be asked and has not said yes;
 - adds `Server-Timing: cf-ray;desc="<Ray ID>"`, which session recordings
   keep with each request.
 
 Turn on traces and Issues in the site's own `wrangler.jsonc`; without
-traces there is no span to set:
+traces there is no span to set. `issues` needs wrangler 4.134.0 or later: an
+older one warns and drops it.
 
 ```jsonc
 {
@@ -213,7 +216,32 @@ unless a new `webhook_secret` is given. `DELETE` disconnects it, and what it
 recorded stays. Cloudflare has not documented these deliveries
 yet: plovent reads them as they were observed on 2026-10-09.
 
-## 6. Using it from code
+## 6. Consent: handled by default
+
+Leave it on. With `capture.consent: "auto"`, the default:
+
+- a visitor whose country requires consent (by default the EU, the EEA,
+  the UK and Switzerland, and anyone plovent cannot place, as the project's
+  settings decide) is counted cookieless until they say yes, with nothing
+  read from or written to their device but their answer, and asked by a
+  small banner, `<plovent-consent>`, whose code loads only then;
+- everyone else is captured as before, and may opt out;
+- Global Privacy Control is a no everywhere: counted cookieless, not asked.
+
+Add a way to change the answer, as the law asks it be as easy to change as
+to give: a "Privacy choices" button in the footer (`<PrivacyChoices />` from
+`@plovent/vite/react`, or `@plovent/astro/components/PrivacyChoices.astro`,
+or any element with `data-plovent-consent-open`). Publish the privacy notice
+the deployment writes from what the project actually does
+(`<PrivacyNotice />`, the same packages; `privacyNotice()` from
+`virtual:plovent/privacy` fetches it), and point the banner at that page:
+`capture: { consent: { banner: { privacyUrl: "/privacy" } } }`.
+
+`"required"` asks everyone; `"none"` asks no one; `false` leaves consent to
+the app. Say once, plainly, when it matters: these defaults follow the
+common reading of the EU's rules, and are not legal advice.
+
+## 7. Using it from code
 
 ```ts
 import { plovent, release } from "virtual:plovent/client";
@@ -232,7 +260,7 @@ Options, all optional: `capture: false` to start the client yourself;
 `sourcemaps.failOnError` to fail a build whose upload fails; `release` to
 name the release.
 
-## 7. Confirm it worked
+## 8. Confirm it worked
 
 In the build:
 
@@ -245,10 +273,14 @@ In the build:
 
 On the deployed site:
 
-1. A page's response has `Server-Timing: cf-ray;desc="…"`.
-2. After a first page, the browser holds the cookie `plovent_<project
-   token>`, on the site's top domain; reloading, the page's head starts
-   with `<script>window.__PLOVENT_BOOTSTRAP__=`.
+1. A page's response has `Server-Timing: cf-ray;desc="…"`, and its head
+   starts with `<script>window.__PLOVENT_BOOTSTRAP__={…"consent":{"required":…`.
+2. Where the visitor need not be asked, after a first page the browser holds
+   the cookie `plovent_<project token>`, on the site's top domain. Where they
+   must be asked, it holds nothing until they accept; the banner shows, and
+   events go out with `options.cookieless_mode: true` and the distinct id
+   `$posthog_cookieless`. Accepting sets `__ph_opt_in_out_<project token>=1`
+   and the identity cookie; rejecting sets `=0` only.
 3. In the Cloudflare dashboard, a trace of the Worker has `user.id` on its
    root span, and an issue's occurrences show `user.id` and `session.id`:
    random ids, never an email or the site's own user id.
@@ -277,7 +309,7 @@ and a chunk's symbol set, by the chunk id at the end of its file:
 GET /v0/error_tracking/symbol_sets?ref=0e9b3c7a-5d1f-52a8-b6c4-e2d0f8a17593
 ```
 
-## 8. When frames stay minified
+## 9. When frames stay minified
 
 Treat it as one pipeline: build, the files it wrote, the symbol set the
 deployment holds, and the frame the page sent. Check them in that order.

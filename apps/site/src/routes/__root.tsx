@@ -31,8 +31,8 @@ export const Route = createRootRoute({
 			{ rel: "preload", href: inter, as: "font", type: "font/woff2", crossOrigin: "anonymous" },
 			{ rel: "stylesheet", href: appCss },
 			// The orb: the wordmark's o in the nav above the fold, and the tab's icon.
-			{ rel: "preload", href: "/mark.svg", as: "image", type: "image/svg+xml" },
-			{ rel: "icon", href: "/mark.svg", type: "image/svg+xml" },
+			{ rel: "preload", href: "/mark.png", as: "image", type: "image/png" },
+			{ rel: "icon", href: "/mark.png", type: "image/png" },
 		],
 	}),
 	shellComponent: Document,

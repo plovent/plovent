@@ -28,3 +28,10 @@ infra/.api-token
 __pycache__/
 .ruff_cache/
 .venv/
+
+# The site-facing packages packed for sites outside the repository
+# (scripts/pack-site-packages.sh), and the LICENSE and NOTICE copies each
+# package holds only while it is packed (scripts/package-notices.mjs).
+.tarballs/
+packages/*/LICENSE
+packages/*/NOTICE

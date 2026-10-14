@@ -11,13 +11,25 @@
  */
 
 import {
+	type CookielessMode,
+	type CookielessStore,
+	type ConsentRequired,
+	consentFor,
+	cookielessDistinctId,
+	cookielessProcessor,
+	namedCountry,
+	visitorCountry,
+} from "@plovent/cookieless/portable";
+import {
 	answerFlags,
+	type FlagsAsk,
 	type FlagsPort,
 	FlagsRequestError,
 	readFlagsRequest,
 	runtimeOf,
 } from "@plovent/flags/portable";
 import { type EventOutcome, type IngestDeps, IngestError, ingest } from "@plovent/ingest";
+import type { IngestionWarning } from "@plovent/schema";
 import {
 	DEFAULT_DEPLOYMENT_RETENTION,
 	type DeploymentRetention,
@@ -30,6 +42,7 @@ import {
 	ANALYTICS_LIMITS,
 	capturePerformanceConfig,
 	captureOk,
+	COOKIELESS_SENTINEL,
 	corsHeaders,
 	type DecodeLimits,
 	decodeRequest,
@@ -41,6 +54,7 @@ import {
 	onlyAiEvents,
 	otlpOk,
 	otlpRejected,
+	parseSentAtQueryParam,
 	preflight,
 	quotaLimited,
 	readOtlpExport,
@@ -133,6 +147,25 @@ export interface EdgeOptions {
 	 * record is kept, unscrubbed, for the default days.
 	 */
 	logsRules?: LogsRulesPort;
+	/**
+	 * PostHog's cookieless mode (API.md §5.46), where the deployment keeps its
+	 * salts: each capture's cookieless events under their daily hash, and
+	 * `/flags` evaluating a cookieless visitor under the same id. Without it,
+	 * a cookieless event is dropped, and `/flags` evaluates the sentinel, as
+	 * PostHog does with cookieless mode off everywhere.
+	 */
+	cookieless?: CookielessOptions;
+}
+
+/** What cookieless mode is run with, beside each request's address and user agent. */
+export interface CookielessOptions {
+	store: CookielessStore;
+	/** A project's `cookieless_server_hash_mode`; throws where it cannot be read. */
+	mode(project: string): Promise<CookielessMode>;
+	/** A project's time zone, for a visitor whose own is unknown. */
+	timezone(project: string): string;
+	/** Where ingestion warnings go, off the response path. */
+	warn?: (project: string, warnings: IngestionWarning[]) => void;
 }
 
 /** What logs' intake applies its rules with. */
@@ -222,6 +255,34 @@ export async function handleRequest(request: Request, options: EdgeOptions): Pro
 	return errorResponse(request, 404, "Not found");
 }
 
+/** The address and user agent cookieless mode hashes: the request's, never what an event says. */
+function clientOf(request: Request) {
+	return {
+		ip: request.headers.get("cf-connecting-ip"),
+		userAgent: request.headers.get("user-agent"),
+	};
+}
+
+/**
+ * What one request ingests with: the deployment's deps, and cookieless
+ * mode's processor reading this request's address and user agent (API.md
+ * §5.46), where the deployment keeps its salts and the deps name none.
+ */
+function depsFor(request: Request, options: EdgeOptions): IngestDeps {
+	const cookieless = options.cookieless;
+	if (!cookieless || options.deps.cookieless) return options.deps;
+	return {
+		...options.deps,
+		cookieless: cookielessProcessor({
+			store: cookieless.store,
+			mode: (project) => cookieless.mode(project),
+			timezone: (project) => cookieless.timezone(project),
+			request: clientOf(request),
+			...(cookieless.warn ? { warn: cookieless.warn } : {}),
+		}),
+	};
+}
+
 async function handleCapture(
 	request: Request,
 	options: EdgeOptions,
@@ -229,7 +290,7 @@ async function handleCapture(
 ): Promise<Response> {
 	try {
 		const payload = await decodeRequest(request, limits);
-		const result = await ingest(payload, options.deps);
+		const result = await ingest(payload, depsFor(request, options));
 
 		// Over quota is not a failure. A 4xx here would make posthog-js discard
 		// the events permanently; `quota_limited` makes it pause and keep them.
@@ -283,7 +344,7 @@ async function handleV1Capture(
 					bytes: batch.bytes,
 					force_personless: batch.personless,
 				},
-				options.deps,
+				depsFor(request, options),
 			);
 			if (result.over_limit) {
 				throw new V1Error(
@@ -388,6 +449,9 @@ interface Published {
 	replay: ReplayTeamSettings;
 	/** The project's `capture_performance_opt_in`. */
 	capturePerformance: boolean;
+	/** The project's `consent_required` and `consent_required_unknown_country` (API.md §5.46). */
+	consentRequired: ConsentRequired;
+	consentRequiredUnknownCountry: boolean;
 }
 
 const NOTHING_PUBLISHED: Published = {
@@ -399,6 +463,9 @@ const NOTHING_PUBLISHED: Published = {
 	captureConsoleLogs: false,
 	replay: {},
 	capturePerformance: false,
+	// Consent's defaults: the default countries, and an unknown country asked.
+	consentRequired: null,
+	consentRequiredUnknownCountry: true,
 };
 
 async function publishedOf(
@@ -422,6 +489,8 @@ async function publishedOf(
 			// As the API checked them (API.md §5.16).
 			replay: (definitions.sessionReplay ?? {}) as ReplayTeamSettings,
 			capturePerformance: definitions.capturePerformance === true,
+			consentRequired: definitions.consentRequired ?? null,
+			consentRequiredUnknownCountry: definitions.consentRequiredUnknownCountry !== false,
 		};
 	} catch {
 		return { ...NOTHING_PUBLISHED, suppressionRules };
@@ -601,14 +670,27 @@ async function handleFlags(request: Request, options: EdgeOptions): Promise<Resp
 		return flagsAuthError(request, "authentication_failed", "that is not a project token here");
 	}
 	const port = options.flags?.(tenant.project_id);
+	const country = consentCountry(request, url);
+	if (wantsConfig && country === undefined) return badCountry(request);
 	if (!port) {
 		return flagsResponse(request, {
 			requestId,
 			now,
-			...(wantsConfig ? { config: configFor(tenant, options, NOTHING_PUBLISHED) } : {}),
+			...(wantsConfig
+				? { config: configFor(tenant, options, NOTHING_PUBLISHED, country ?? null) }
+				: {}),
 		});
 	}
-	const evaluation = await answerFlags(ask, runtimeOf(ask.runtime, request.headers), port, now);
+	// A cookieless visitor's sentinel, replaced by the id ingest gives them today (API.md
+	// §5.46), so that each is bucketed on their own. Never answered to the client.
+	const resolved = await withCookielessId(ask, request, url, tenant.project_id, options, now);
+	if ("status" in resolved) return errorResponse(request, resolved.status, resolved.message);
+	const evaluation = await answerFlags(
+		resolved,
+		runtimeOf(resolved.runtime, request.headers),
+		port,
+		now,
+	);
 	return flagsResponse(request, {
 		requestId,
 		now,
@@ -620,10 +702,55 @@ async function handleFlags(request: Request, options: EdgeOptions): Promise<Resp
 						tenant,
 						options,
 						await publishedOf(port, rulesOf(options, tenant.project_id)),
+						country ?? null,
 					),
 				}
 			: {}),
 	});
+}
+
+/**
+ * PostHog's `handle_distinct_id` (rust/feature-flags/src/handler/cookieless.rs
+ * at e9f815a9ce): the request as asked, unless it asks for posthog-js's
+ * cookieless sentinel, whose daily hash it then asks for instead
+ * (`cookielessDistinctId`); or why it cannot be answered, as PostHog answers
+ * it. Nothing is computed for a request that turns flags off, as PostHog's
+ * returns before it.
+ */
+async function withCookielessId(
+	ask: FlagsAsk,
+	request: Request,
+	url: URL,
+	project: string,
+	options: EdgeOptions,
+	now: number,
+): Promise<FlagsAsk | { status: 400 | 500; message: string }> {
+	const cookieless = options.cookieless;
+	if (!cookieless || ask.disableFlags || ask.distinctId !== COOKIELESS_SENTINEL) return ask;
+	let mode: CookielessMode;
+	try {
+		mode = await cookieless.mode(project);
+	} catch {
+		return { status: 500, message: "An internal error occurred while processing your request." };
+	}
+	const client = clientOf(request);
+	const answer = await cookielessDistinctId(
+		{
+			distinctId: ask.distinctId,
+			project,
+			mode,
+			timezone: cookieless.timezone(project),
+			ip: client.ip,
+			origin: request.headers.get("origin"),
+			userAgent: client.userAgent,
+			eventTimeZone: ask.timezone,
+			hashExtra: ask.cookielessHashExtra,
+			sentAt: ask.sentAt ?? parseSentAtQueryParam(url.searchParams.get("_")),
+			now,
+		},
+		cookieless.store,
+	);
+	return "distinctId" in answer ? { ...ask, distinctId: answer.distinctId } : answer;
 }
 
 /**
@@ -649,12 +776,15 @@ async function handleRemoteConfig(
 	}
 	const problem = configTokenProblem(token);
 	if (problem) return errorResponse(request, problem.status, problem.message);
+	const country = consentCountry(request, new URL(request.url));
+	if (country === undefined) return badCountry(request);
 	const tenant = await options.deps.tenants.byToken(token);
 	if (!tenant) return errorResponse(request, 404, "Not found");
 	const config = configFor(
 		tenant,
 		options,
 		await publishedOf(options.flags?.(tenant.project_id), rulesOf(options, tenant.project_id)),
+		country,
 	);
 	return script
 		? remoteConfigScriptResponse(request, token, config)
@@ -662,8 +792,30 @@ async function handleRemoteConfig(
 }
 
 /**
+ * The country remote config's `consent` is answered for (API.md §5.46): the
+ * one the request names, `?country=`, as a site's own server asks for its
+ * visitor, whose own subrequest's `cf.country` is the server's; else the
+ * visitor's. Undefined for a name that is no country code.
+ */
+function consentCountry(request: Request, url: URL): string | null | undefined {
+	const named = url.searchParams.get("country");
+	return named === null ? visitorCountry(request) : namedCountry(named);
+}
+
+function badCountry(request: Request): Response {
+	return errorResponse(
+		request,
+		400,
+		"`country` is an ISO 3166-1 alpha-2 code, two letters; empty, XX or T1 for unknown",
+	);
+}
+
+/**
  * What remote config says of a project: its flags and surveys, whether it
- * records and how, its heatmaps and dead clicks, and whether it autocaptures.
+ * records and how, its heatmaps and dead clicks, whether it autocaptures,
+ * and whether a visitor from `country` is asked for consent (API.md §5.46):
+ * the visitor's country, and nothing else of them, so that an answer is the
+ * same for everyone in a country.
  */
 function configFor(
 	tenant: {
@@ -673,6 +825,7 @@ function configFor(
 	},
 	options: EdgeOptions,
 	published: Published,
+	country: string | null,
 ): RemoteConfigOptions {
 	const recording = options.recordings ? tenant.session_recording : null;
 	return {
@@ -694,6 +847,11 @@ function configFor(
 		},
 		// Only where the lines can be kept: the logs table bound.
 		logs: { captureConsoleLogs: published.captureConsoleLogs && options.deps.logs !== undefined },
+		consent: consentFor(
+			country,
+			published.consentRequired,
+			published.consentRequiredUnknownCountry,
+		),
 	};
 }
 
@@ -858,7 +1016,7 @@ async function handleOtlp(request: Request, options: EdgeOptions): Promise<Respo
 				bytes: otlp.bytes,
 				force_personless: otlp.personless,
 			},
-			options.deps,
+			depsFor(request, options),
 		);
 
 		// Over quota, PostHog refuses the whole export with a 400, which the

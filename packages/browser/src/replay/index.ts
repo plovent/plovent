@@ -14,7 +14,10 @@
  * config is the client's own, read as it arrives each page, not persisted
  * with a time to live; and recording starts the moment consent allows it,
  * and stops, sending nothing more, the moment it is withdrawn, as the client
- * says (`onConsentChange`). Nothing here imports rrweb: a page pays for the
+ * says (`onConsentChange`). Nothing is recorded while the client captures
+ * cookieless, as posthog-js has no recorder in cookieless mode: what was
+ * recorded under the visitor is discarded unsent when capture turns
+ * cookieless, and the tab's held recording removed when they say no. Nothing here imports rrweb: a page pays for the
  * recorder only when it records, and for each of the recorder's optional
  * parts (console logs, network capture, JSON-LD, trigger groups) only when
  * its recording uses it (parts.ts): they load in parallel with the recorder,
@@ -44,6 +47,7 @@ import { type PartName, partsFor, RecorderParts, REQUIRED_PARTS } from "./parts.
 import {
 	isReplayDebugEvent,
 	PERSON_PROPERTIES_KEY,
+	pendingBufferStorageKey,
 	REPLAY_DEBUG_PROPERTIES_INTERVAL_MS,
 	REQUIRED_REPLAY_PROPERTIES,
 	registerForSession,
@@ -171,8 +175,14 @@ class SessionReplayController implements SessionReplayExtension {
 		this._disposables.push(client.onEvent(() => this._startIfEnabled()));
 		if (client.onConsentChange) {
 			this._disposables.push(
-				client.onConsentChange(({ canCapture }) => {
-					if (canCapture) {
+				client.onConsentChange(({ canCapture, cookieless, forget }) => {
+					if (forget) {
+						this._forgetHeldRecording(client);
+					}
+					if (cookieless) {
+						// Recorded under the visitor, it must not go out as anyone else's: dropped unsent.
+						this._recorder?.discard();
+					} else if (canCapture) {
 						this._startIfEnabled();
 					} else {
 						// nothing more is sent: a flush finds capture refused and clears what it holds
@@ -230,6 +240,20 @@ class SessionReplayController implements SessionReplayExtension {
 		return this._recorder?.isStarted ? this._recorder.addCustomEvent(tag, payload) : false;
 	}
 
+	/** Removes the recording the tab held for its next page, which may no longer be kept. */
+	private _forgetHeldRecording(client: Client): void {
+		if (this._options.sessionStorage === false) {
+			return;
+		}
+		try {
+			(this._options.sessionStorage ?? globalThis.sessionStorage)?.removeItem(
+				pendingBufferStorageKey(client.projectToken),
+			);
+		} catch {
+			// What cannot be removed is refused by the next page: its session differs.
+		}
+	}
+
 	private _onRemoteConfig(result: DeepReadonly<RemoteConfigResult>): void {
 		const client = this._client;
 		if (!client || this._disposed) {
@@ -265,7 +289,8 @@ class SessionReplayController implements SessionReplayExtension {
 			this._stoppedByUser ||
 			this._recorder?.isStarted ||
 			this._loadFailed ||
-			!client.canCapture
+			!client.canCapture ||
+			client.cookieless
 		) {
 			return;
 		}

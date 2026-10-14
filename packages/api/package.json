@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@plovent/batch-exports": "workspace:*",
+    "@plovent/cookieless": "workspace:*",
     "@plovent/destinations": "workspace:*",
     "@plovent/error-tracking": "workspace:*",
     "@plovent/evaluations": "workspace:*",

@@ -17,6 +17,7 @@ import type {
 	RollupRow,
 	SpanRow,
 } from "@plovent/schema";
+import type { WireEvent } from "@plovent/wire-posthog";
 
 export interface Tenant {
 	project_id: string;
@@ -327,6 +328,39 @@ export interface ExceptionProcessor {
 	process(projectId: string, events: readonly ExceptionEvent[]): Promise<ExceptionOutcome[]>;
 }
 
+/**
+ * What PostHog's cookieless mode made of an event (API.md §5.46): kept —
+ * as it was, for one not sent cookieless, or under its daily hash, with
+ * what it was hashed from taken off; dropped, as PostHog drops it, with the
+ * ingestion warning PostHog records where it records one; or unsent, where
+ * the state it needs could not be read or written, for the client to send
+ * again, where PostHog's goes to its dead letter queue.
+ */
+export type CookielessOutcome =
+	| { kind: "kept"; event: WireEvent }
+	| {
+			kind: "dropped";
+			reason: string;
+			warning?: { type: string; details: Record<string, unknown> };
+	  }
+	| { kind: "unsent"; reason: string };
+
+/**
+ * PostHog's cookieless mode (`@plovent/cookieless`): every event a batch
+ * holds, each answered in order. The ingest core calls it only for a batch
+ * with an event sent cookieless (`$cookieless_mode`), and before anything
+ * else reads the batch, as PostHog's pipeline does. Absent, such an event is
+ * dropped: stored, it would be every cookieless visitor at once.
+ */
+export interface CookielessProcessor {
+	process(
+		tenant: Tenant,
+		events: readonly WireEvent[],
+		sentAt: string | number | null,
+		now: number,
+	): Promise<CookielessOutcome[]>;
+}
+
 export interface IngestDeps {
 	tenants: TenantResolver;
 	people: PersonResolver;
@@ -353,6 +387,8 @@ export interface IngestDeps {
 	traces?: TraceSink;
 	/** Error tracking, if the deployment keeps issues. */
 	exceptions?: ExceptionProcessor;
+	/** PostHog's cookieless mode, if the deployment keeps its salts (API.md §5.46). */
+	cookieless?: CookielessProcessor;
 	/** Where error tracking's internal events go, if the deployment runs destinations. */
 	issueEvents?: IssueLifecycleDispatcher;
 	meter: Meter;

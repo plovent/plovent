@@ -152,7 +152,7 @@
 	--stage-sent: oklch(62.3% 0.214 259.815);
 	--stage-landed: oklch(59.6% 0.145 163.225);
 
-	/* the wordmark's orb, until public/mark.svg paints its sunset over it */
+	/* the wordmark's orb, until public/mark.png paints its sunset over it */
 	--orb: #ff8a3d;
 	/* WeatherHero's clock-based fallback, independent of the page's colour scheme. */
 	--weather-day-zenith: #8dbbe0;
@@ -168,6 +168,30 @@
 	/* dashboard demo: Kumo's chart palette (Kumo's own tokens style the rest) */
 	--series-1: #4290f0;
 	--series-2: #f5b647;
+
+	/* Drawing (components/drawing.tsx): Anatomy's tones, warmed to the page. */
+	--drawing-paper: #fbfaf9;
+	--drawing-face: #fff;
+	--drawing-top: #fff;
+	--drawing-shade-0: #dcd9d6;
+	--drawing-shade-1: #e5e2df;
+	--drawing-shade-2: #edebe8;
+	--drawing-shade-3: #f5f3f1;
+	--drawing-lit-top: #fff;
+	--drawing-lit-shade: #eeece9;
+	--drawing-hi: #262626;
+	--drawing-mid: #8a8683;
+	--drawing-lo: #b4b0ad;
+	--drawing-faint: #d4d0cd;
+	--drawing-lit: #111;
+	--drawing-dot: #3a3634;
+	--drawing-halo: #8a8580;
+	--drawing-halo-opacity: 0.32;
+	--drawing-cavity: #cbc7c3;
+	--drawing-cavity-wall: #dedad7;
+	--drawing-hole: #9a9591;
+	--drawing-water: color-mix(in oklab, var(--stage-landed) 22%, #e9efea);
+	--drawing-drop-rim: #0000002e;
 
 	color-scheme: light dark;
 }
@@ -217,6 +241,28 @@
 		--stage-sent: oklch(70.7% 0.165 254.624);
 		--stage-landed: oklch(76.5% 0.177 163.223);
 		--series-2: #eeb720;
+		--drawing-paper: #1d1c1b;
+		--drawing-face: #262423;
+		--drawing-top: #282625;
+		--drawing-shade-0: #171615;
+		--drawing-shade-1: #1b1a19;
+		--drawing-shade-2: #1f1e1d;
+		--drawing-shade-3: #242221;
+		--drawing-lit-top: #33302e;
+		--drawing-lit-shade: #2b2827;
+		--drawing-hi: #ebe1db;
+		--drawing-mid: #7f7874;
+		--drawing-lo: #4f4a47;
+		--drawing-faint: #35312f;
+		--drawing-lit: #fffbf5;
+		--drawing-dot: #f0e3de;
+		--drawing-halo: #000;
+		--drawing-halo-opacity: 0.55;
+		--drawing-cavity: #0f0e0e;
+		--drawing-cavity-wall: #151413;
+		--drawing-hole: #050505;
+		--drawing-water: color-mix(in oklab, var(--stage-landed) 26%, #121614);
+		--drawing-drop-rim: #00000066;
 		color-scheme: dark;
 	}
 }
@@ -263,6 +309,28 @@
 	--stage-sent: oklch(70.7% 0.165 254.624);
 	--stage-landed: oklch(76.5% 0.177 163.223);
 	--series-2: #eeb720;
+	--drawing-paper: #1d1c1b;
+	--drawing-face: #262423;
+	--drawing-top: #282625;
+	--drawing-shade-0: #171615;
+	--drawing-shade-1: #1b1a19;
+	--drawing-shade-2: #1f1e1d;
+	--drawing-shade-3: #242221;
+	--drawing-lit-top: #33302e;
+	--drawing-lit-shade: #2b2827;
+	--drawing-hi: #ebe1db;
+	--drawing-mid: #7f7874;
+	--drawing-lo: #4f4a47;
+	--drawing-faint: #35312f;
+	--drawing-lit: #fffbf5;
+	--drawing-dot: #f0e3de;
+	--drawing-halo: #000;
+	--drawing-halo-opacity: 0.55;
+	--drawing-cavity: #0f0e0e;
+	--drawing-cavity-wall: #151413;
+	--drawing-hole: #050505;
+	--drawing-water: color-mix(in oklab, var(--stage-landed) 26%, #121614);
+	--drawing-drop-rim: #00000066;
 	color-scheme: dark;
 }
 :root[data-theme="light"] {

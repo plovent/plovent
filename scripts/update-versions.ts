@@ -125,7 +125,7 @@ const workspace = read("pnpm-workspace.yaml");
 // Keep the requested first-party release installable until it passes the week,
 // then drop its exception just like an aged-out advisory exception.
 const firstParty = [
-	...workspace.matchAll(/^\s*- "(@orb3d\/core@0\.2\.2)" # (FIRST-PARTY: .+)$/gm),
+	...workspace.matchAll(/^\s*- "(@orb3d\/core@0\.3\.0)" # (FIRST-PARTY: .+)$/gm),
 ].map((match) => ({ entry: match[1] as string, fixes: [match[2] as string] }));
 const firstPartyVersions = new Set(firstParty.map(({ entry }) => entry));
 const catalogBlock = /^catalog:\n((?:[ \t]+.*\n)+)/m.exec(workspace)?.[1] ?? "";

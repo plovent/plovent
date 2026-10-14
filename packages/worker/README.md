@@ -38,6 +38,14 @@ export default {
 Nothing here ever fails a request: what cannot be done is left undone, and
 the handler's response is served.
 
+From a tarball, until it is published: `pnpm pack:sites` in plovent's
+repository packs it into its `.tarballs/`. Copy them into the site, say into
+`vendor/`, point the package it depends on at its tarball,
+`"@plovent/browser": file:vendor/plovent-browser-0.1.0.tgz` under
+`overrides` in `pnpm-workspace.yaml`, then
+`pnpm add ./vendor/plovent-worker-0.1.0.tgz`. A site on `@plovent/astro` or
+`@plovent/vite` has it already.
+
 ## Who the visitor is
 
 `visitorOf(request, projectToken)` reads, in order:
@@ -57,9 +65,37 @@ the handler's response is served.
    from it. It keeps no anonymous id for a visitor who signed in.
 
 Ids are stripped of control characters, and one over 200 characters is no
-id. A first visit has none of these: no visitor. Nor does a visitor whose
-posthog-js consent cookie (`__ph_opt_in_out_<project token>`) says they
-opted out.
+id; posthog-js's cookieless sentinel, `$posthog_cookieless`, is no one's. A
+first visit has none of these: no visitor. Nor does a visitor whose consent
+cookie (`__ph_opt_in_out_<project token>`) says they opted out, or whose
+browser sends Global Privacy Control; and the cookies are not read of a
+visitor who must be asked and has not said yes (below).
+
+## Consent
+
+`handle` reads the visitor's consent as the site's browser library keeps it
+(`consentOf`):
+
+- **Their answer**, from its cookie, `__ph_opt_in_out_<project token>`: `1`,
+  `true` or `yes` a yes; `0`, `false` or `no` a no, as posthog-js reads it.
+  **Global Privacy Control** (`Sec-GPC: 1`) is a no, whatever the cookie says.
+- **Whether they must be asked**, for one who has not answered, on a page's
+  first request: asked of the deployment for their country
+  (`consentRequirement`: remote config with `?country=`, from
+  `request.cf.country` or `CF-IPCountry`), as the project's settings decide.
+  Once a country an isolate, for as long as the answer says it may be kept
+  (5 minutes), and at most `consent.timeoutMs` (300 ms) while the page
+  renders. An answer for any other country than the visitor's, or none in
+  time, is taken as required: the visitor is then asked.
+
+Their identity cookie is read only after a yes, or where no one need ask.
+The page is told what was decided, `__PLOVENT_BOOTSTRAP__.consent = {
+required, country }`, so the browser starts with it rather than waiting to
+hear. Flags are written in only for a visitor with an identity of their own:
+the server never asks `/flags` for the sentinel, which the deployment would
+hash as the server, not the visitor. Nothing here writes a cookie.
+`consent: { ask: "required" }` or `"none"` decides without asking;
+`consent: false` reads the cookie whatever the answer, but for a no.
 
 ## On the span
 
@@ -152,7 +188,8 @@ one link to a person is plovent's:
 ## A returning visitor's page
 
 For a `GET` of a page (`Sec-Fetch-Dest: document`, or an `Accept` of
-`text/html`) from a known visitor, with `host` set, `handle` asks the
+`text/html`) from a known visitor whose identity may be read (above), with
+`host` set, `handle` asks the
 deployment's `/flags` for them (`bootstrapFor`, which is `fetchFlags` from
 `@plovent/browser/flags`) while the handler renders. `injectBootstrap` then
 writes `<script>window.__PLOVENT_BOOTSTRAP__=…</script>` first into the
@@ -185,10 +222,11 @@ it. `serverTiming: false` turns it off.
 | `bootstrap` | `false`, or `{ timeoutMs, flagKeys }`. Default on where `host` is set |
 | `serverTiming` | `false` names no Ray ID |
 | `tracing` | `cloudflare:workers`' `tracing`, read from the runtime by default; `null` sets nothing |
-| `fetch` | The `fetch` flags are asked with |
+| `fetch` | The `fetch` flags and consent are asked with |
+| `consent` | `{ ask, timeoutMs }`: `"auto"` (the default) asks the deployment for the visitor's country, `"required"` and `"none"` decide without asking; `false` reads the identity cookie whatever the answer, but for a no |
 | `derive` | Told of a page whose body writing the bootstrap replaced |
 
-It weighs about 2.5 KB gzipped in the Worker.
+It weighs about 3.7 KB gzipped in the Worker.
 
 ## Tests
 

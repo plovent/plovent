@@ -75,6 +75,15 @@ export interface Definitions {
 	sessionReplay?: Record<string, unknown>;
 	/** Whether remote config turns network timing in recordings on: the project's `capture_performance_opt_in`. */
 	capturePerformance?: boolean;
+	/**
+	 * The project's `cookieless_server_hash_mode`, as set, which ingest and
+	 * `/flags` read (API.md §5.46); absent until it is, for stateful.
+	 */
+	cookielessMode?: 0 | 1 | 2;
+	/** The project's `consent_required`, which remote config's `consent` reads; null for the default. */
+	consentRequired?: boolean | string[] | null;
+	/** The project's `consent_required_unknown_country`; absent for true. */
+	consentRequiredUnknownCountry?: boolean;
 	/** The flags surveys own, by id, which servers' local evaluation leaves out, as PostHog's does. */
 	surveyFlags?: number[];
 	/** What posthog-js lists from `/api/early_access_features`, every stage: the endpoint keeps those asked. */
@@ -150,6 +159,7 @@ export async function definitionsOf(
 		captureConsoleLogs: listed.settings.logs_capture_console_logs === true,
 		sessionReplay: replaySettingsOf(listed.settings),
 		capturePerformance: listed.settings.capture_performance_opt_in === true,
+		...consentDefinitionsOf(listed.settings),
 		surveyFlags: listed.surveys.flatMap(surveyFlagIds),
 		earlyAccessFeatures: sdkFeatures(listed.features, listed.flags),
 		webExperiments: sdkWebExperiments(listed.webExperiments, listed.flags),
@@ -171,6 +181,27 @@ export async function definitionsOf(
 			.catch(() => undefined);
 	}
 	return definitions;
+}
+
+/** Cookieless mode's and consent's settings, those the project has set (API.md §5.46). */
+function consentDefinitionsOf(
+	settings: Readonly<Record<string, unknown>>,
+): Pick<Definitions, "cookielessMode" | "consentRequired" | "consentRequiredUnknownCountry"> {
+	const mode = settings.cookieless_server_hash_mode;
+	const required = settings.consent_required;
+	return {
+		...(mode === 0 || mode === 1 || mode === 2 ? { cookielessMode: mode } : {}),
+		...(typeof required === "boolean"
+			? { consentRequired: required }
+			: Array.isArray(required)
+				? {
+						consentRequired: required.filter((code): code is string => typeof code === "string"),
+					}
+				: {}),
+		...(typeof settings.consent_required_unknown_country === "boolean"
+			? { consentRequiredUnknownCountry: settings.consent_required_unknown_country }
+			: {}),
+	};
 }
 
 /** Drops this isolate's and this location's copies, after a change here. */

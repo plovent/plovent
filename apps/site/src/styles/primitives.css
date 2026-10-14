@@ -23,6 +23,11 @@
 	}
 }
 
+/* A key's row: its swatch, what it names, and a count. */
+@utility grid-cols-key {
+	grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
 /* Effects: Box's `effect` prop. */
 /* Keeps the hero's type legible where it sits on the glass. */
 @utility hero-veil {

@@ -6,7 +6,9 @@
   "license": "Apache-2.0",
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "LICENSE",
+    "NOTICE"
   ],
   "type": "module",
   "sideEffects": false,
@@ -73,20 +75,31 @@
       "types": "./dist/cookie/index.d.ts",
       "import": "./dist/cookie.mjs",
       "require": "./dist/cookie.cjs"
-    }
+    },
+    "./consent": {
+      "types": "./dist/consent-ui/index.d.ts",
+      "import": "./dist/consent.mjs",
+      "require": "./dist/consent.cjs"
+    },
+    "./privacy": {
+      "types": "./dist/privacy/index.d.ts",
+      "import": "./dist/privacy.mjs",
+      "require": "./dist/privacy.cjs"
+    },
+    "./package.json": "./package.json"
   },
   "scripts": {
     "build": "node scripts/build.mjs",
+    "prepack": "node scripts/build.mjs && node ../../scripts/package-notices.mjs copy",
+    "postpack": "node ../../scripts/package-notices.mjs remove",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
-  "dependencies": {
+  "devDependencies": {
     "@rrweb/record": "catalog:",
     "@rrweb/rrweb-plugin-console-record": "catalog:",
-    "fflate": "catalog:"
-  },
-  "devDependencies": {
     "esbuild": "catalog:",
+    "fflate": "catalog:",
     "jsdom": "catalog:"
   }
 }

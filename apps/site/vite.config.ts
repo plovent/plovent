@@ -1,4 +1,5 @@
 import { cloudflare } from "@cloudflare/vite-plugin";
+import { plovent } from "@plovent/vite";
 import tailwindcss from "@tailwindcss/vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import react from "@vitejs/plugin-react";
@@ -16,6 +17,14 @@ export default defineConfig({
 	optimizeDeps: { include: ["fumadocs-mdx/runtime/macro"] },
 	environments: { ssr: { optimizeDeps: { include: ["fumadocs-mdx/runtime/macro"] } } },
 	plugins: [
+		// plovent's own capture, dogfooded against the test deployment: the
+		// client's source maps uploaded and deleted (PLOVENT_API_TOKEN, from
+		// .env.local or the build's env), the release, and the browser client
+		// started in every page; src/start.ts adds its server middleware.
+		plovent({
+			host: "https://plovent-test.example.workers.dev",
+			projectToken: "phc_REDACTED",
+		}),
 		// The docs' MDX (content/docs), compiled for features/docs/docs.ts.
 		fumadocsMdx(),
 		tailwindcss(),

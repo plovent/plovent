@@ -1,18 +1,64 @@
 {
   "name": "@plovent/vite",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "plovent's Vite plugin: source maps uploaded for error tracking, the build's release, and the browser's capture started, for Vite sites on Cloudflare.",
   "license": "Apache-2.0",
+  "files": [
+    "dist",
+    "client.d.ts",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
   "type": "module",
+  "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts",
+    ".": {
+      "@plovent/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./src/index.ts"
+    },
+    "./react": {
+      "@plovent/source": "./src/react.ts",
+      "types": "./dist/react.d.ts",
+      "default": "./src/react.ts"
+    },
     "./client": {
       "types": "./client.d.ts"
     },
-    "./tanstack-start": "./src/tanstack-start.ts"
+    "./tanstack-start": {
+      "@plovent/source": "./src/tanstack-start.ts",
+      "types": "./dist/tanstack-start.d.ts",
+      "default": "./src/tanstack-start.ts"
+    }
+  },
+  "publishConfig": {
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./react": {
+        "types": "./dist/react.d.ts",
+        "default": "./dist/react.js"
+      },
+      "./client": {
+        "types": "./client.d.ts"
+      },
+      "./tanstack-start": {
+        "types": "./dist/tanstack-start.d.ts",
+        "default": "./dist/tanstack-start.js"
+      },
+      "./package.json": "./package.json"
+    }
   },
   "scripts": {
+    "build": "node ../../scripts/build-package.mjs",
+    "prepack": "node ../../scripts/build-package.mjs && node ../../scripts/package-notices.mjs copy",
+    "postpack": "node ../../scripts/package-notices.mjs remove",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
@@ -37,10 +83,15 @@
     "wrangler": "catalog:"
   },
   "peerDependencies": {
-    "@tanstack/react-start": "catalog:"
+    "@tanstack/react-start": "^1.168.0",
+    "react": "^19.0.0",
+    "vite": "^8.0.0"
   },
   "peerDependenciesMeta": {
     "@tanstack/react-start": {
+      "optional": true
+    },
+    "react": {
       "optional": true
     }
   }

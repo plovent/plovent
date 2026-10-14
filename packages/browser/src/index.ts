@@ -84,11 +84,17 @@ export type {
 	BrowserClient,
 	BrowserFetch,
 	BrowserNavigator,
+	BootstrapOption,
+	CaptureMode,
 	CaptureOptions,
 	CaptureOutcome,
 	CaptureOutcomeStatus,
 	CapturePageview,
 	CaptureSummary,
+	ConsentChoice,
+	ConsentSetting,
+	ConsentStatus,
+	CookielessMode,
 	CorePostHogOptions,
 	Disposable,
 	EventPropertyContext,
@@ -98,8 +104,10 @@ export type {
 	LoadStrategy,
 	NewSessionInfo,
 	NewSessionReason,
+	OptInOptions,
 	PersonProfiles,
 	PostHog,
+	PrivacySignal,
 	PostHogOptions,
 	RemoteConfig,
 	SendRequestInit,
@@ -108,3 +116,5 @@ export type {
 	WebContextOptions,
 } from "./types.ts";
 export { version } from "./version.ts";
+export { CONSENT_OPEN_ATTRIBUTE, consentBanner } from "./consent-banner.ts";
+export type { ConsentOptions, ConsentPosition, ConsentText } from "./consent-options.ts";

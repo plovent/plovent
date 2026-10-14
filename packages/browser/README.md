@@ -45,6 +45,12 @@ Or, without a bundler:
 </script>
 ```
 
+From a tarball, until it is published: `pnpm pack:sites` in plovent's
+repository packs it into its `.tarballs/`, and
+`pnpm add ./plovent-browser-0.1.0.tgz` adds it; it depends on no other
+plovent package. A site on `@plovent/vite` or `@plovent/astro` has it
+already, through them.
+
 `apiHost` is required: the client sends nothing anywhere it was not told to.
 Its API is `@posthog/browser`'s, so code written for one runs on the other.
 The script, about 28 KB gzipped, carries the client, and `plovent.errors()`,
@@ -80,6 +86,8 @@ loaded, replay as waiting, and autocapture, heatmaps and dead clicks as off.
 | `@plovent/browser/dead-clicks` | `deadClicks()`: clicks that change nothing, as `$dead_click`, the detector loaded only while they are on |
 | `@plovent/browser/tracing`   | `tracingHeaders()`: the visitor, session and window on the page's own requests, for the site's server |
 | `@plovent/browser/cookie`    | `identityCookie()`: the visitor and session in a first-party cookie, for the site's server; `readIdentityCookie()` |
+| `@plovent/browser/consent`   | `<plovent-consent>`, the consent banner: `mountConsent()`, `openConsent()`. The client's `consentBanner()` loads it only where it is needed |
+| `@plovent/browser/privacy`   | The deployment's privacy notice: `fetchPrivacyNotice()`, and `noticeHtml()` to render it into a page; safe on a server |
 
 ## Session replay
 
@@ -520,9 +528,125 @@ cookie is a copy of the little a server needs.
   changes; for activity alone, at most once a minute.
 - **Never** where storage is off (`storage: false`) or the visitor opted
   out: the cookie is removed as they opt out, and not written again until
-  they opt in.
+  they opt in. With consent handling (below), it is neither read nor written
+  while the client captures cookieless, and removed on a no.
 
 It adds about 1.4 KB gzipped to the client.
+
+## Consent and privacy
+
+```ts
+import { consentBanner, createPostHog } from "@plovent/browser";
+
+const plovent = await createPostHog({ projectToken, apiHost, consent: "auto" });
+consentBanner(plovent, { privacyUrl: "/privacy" });
+```
+
+`consent` turns on plovent's consent handling, which asks a visitor only
+where the law asks for it, and keeps nothing on the device of one who has
+not said yes. `@plovent/vite` and `@plovent/astro` turn it on for you.
+
+- **Cookieless until a yes.** Before the visitor agrees, events go out in
+  PostHog's cookieless mode: posthog-js's sentinel for a distinct id,
+  `$cookieless_mode: true`, no device, session or window id, and the page's
+  host, user agent and time zone, which plovent hashes with a salt it
+  deletes after the day (API.md §5.46). The visitor is counted, by a daily
+  id no one can reverse, and nothing is read from or written to their device
+  but the answer's cookie. Replay does not record, the identity cookie is not
+  set, tracing headers carry no id, and flags are asked for the sentinel,
+  which plovent evaluates as the day's hash, and kept in memory only.
+- **Asked only where required.** `"auto"` asks where the visitor's country
+  requires consent, as the deployment's remote config says
+  (`consent.required`): by default the EU, the EEA, the UK and Switzerland,
+  and anyone it cannot place, as the project's settings decide. Elsewhere the
+  visitor is captured as without consent handling, and may opt out.
+  `"required"` asks everyone; `"none"` asks no one. Until the client knows,
+  it holds what is captured (in memory, at most 100 calls) and keeps
+  nothing; a page its server rendered usually tells it at once
+  (`@plovent/worker`'s `__PLOVENT_BOOTSTRAP__.consent`), and one left before
+  it hears is counted cookieless.
+- **A yes** (`optIn()`) records `$opt_in`, and keeps the visitor on the
+  device from then on, as a new client would: their own state if they had
+  one, else a new one, identified as they were in the page.
+- **A no** (`optOut()`) keeps capture cookieless, and forgets what was kept:
+  the client's state, its tab's window and campaign data, the identity
+  cookie, and a recording held for the next page. What was captured under
+  the yes still goes. `resetConsent()` forgets the answer, so the visitor is
+  asked again.
+- **Global Privacy Control** is a no wherever consent is handled, and so is
+  Do Not Track unless `respectDnt: false`. The visitor is not asked; their
+  choices, opened, say why. Without `consent`, `respectDnt: true` makes both
+  an opt-out, as posthog-js's `respect_dnt` does.
+- **The answer** is kept in a first-party cookie, `__ph_opt_in_out_<token>`,
+  `1` or `0`: `SameSite=Lax`, a year, `Secure` on https, and shared across
+  the site's subdomains, so the site's server reads it too. It is strictly
+  necessary, and holds nothing else. An answer posthog-js kept in
+  localStorage is moved into it. `consentPersistence: "storage"` keeps it in
+  localStorage instead.
+
+`getConsent()` says where things stand: the visitor's `choice` (`granted`,
+`denied` or `pending`), the browser `signal` a no is, whether consent is
+`required` for them and their `country`, how the client captures (`mode`:
+`full`, `cookieless`, `off`, or `waiting` to hear), and whether to `ask`
+them now. `onConsent(listener)` hears each change. posthog-js's own modes are
+there too: `cookielessMode: "always"` keeps nothing ever, and `"on_reject"`
+captures nothing until an answer, cookieless after a no (and before an
+answer, with `optOutByDefault`).
+
+What is kept when:
+
+| | Before an answer, where asked | After a yes, or where no one is asked | After a no, or Global Privacy Control |
+| --- | --- | --- | --- |
+| The answer's cookie | — | `1`, after a yes | `0`, after a no; nothing for a signal |
+| The visitor's state (localStorage) | — | kept | removed |
+| The tab's window and campaign data (sessionStorage) | — | kept | removed |
+| The identity cookie (`identityCookie()`) | — | kept | removed |
+| Events | cookieless | with the visitor | cookieless |
+
+### The banner
+
+`<plovent-consent>` asks one plain question, with Accept and Reject of the
+same size, style and place, and a line linking the site's privacy page. It
+is not a modal: it sits in a corner, blocks nothing, and takes no focus when
+it appears by itself, though screen readers announce it. Opened from a
+"Privacy choices" link or button (anything with `data-plovent-consent-open`),
+it takes focus, closes with Escape, and gives focus back. It follows the
+page's theme through system colours (`Canvas`, `CanvasText`, which follow its
+`color-scheme`) and CSS variables (`--plovent-consent-background`, `-color`,
+`-border`, `-button-background`, `-button-hover`, `-button-color`, `-focus`,
+`-radius`, `-font`, `-width`, `-shadow`, `-z-index`), and parts
+(`::part(banner)`, `message`, `note`, `link`, `actions`, `button`,
+`accept`, `reject`, `close`); its fade is off under
+`prefers-reduced-motion`. Its words are attributes (`message`,
+`accept-label`, `reject-label`, `privacy-label`, …) or `text`; `position` is
+`bottom-left` (the default), `bottom-right`, `bottom` or `inline`.
+
+`consentBanner(client, options)` loads it only when the client says the
+visitor must be asked, or they open their choices: about 3 KB gzipped, which
+a page whose visitors are never asked never downloads. In a `<script>` page,
+`plovent.consentBanner(client)` loads `plovent-consent.min.mjs` from beside
+the script.
+
+### The privacy notice
+
+```ts
+import { fetchPrivacyNotice, noticeHtml } from "@plovent/browser/privacy";
+
+const notice = await fetchPrivacyNotice({ host, projectToken }); // on a server, or at build time
+const html = noticeHtml(notice); // its sections in the page's own markup
+```
+
+The deployment writes the notice from what the project actually does (API.md
+§5.46): what is collected, the cookie and when it is set, counting before
+consent, how long each kind of data is kept, who processes it and where, and
+how erasure works. `privacyNoticeUrl()` is the deployment's own page of it,
+to link to.
+
+These defaults follow the common reading of the EU's ePrivacy and data
+protection rules; they are not legal advice.
+
+The consent handling adds about 4 KB gzipped to the client, the banner
+aside.
 
 ## What it does not do yet
 

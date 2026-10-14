@@ -21,6 +21,7 @@
     "conformance/prompts",
     "packages/replay/src/fixtures",
     "packages/error-tracking/src/fixtures",
+    "packages/cookieless/src/fixtures",
     "packages/destinations/src/fixtures",
     "packages/evaluations/src/fixtures",
     "packages/hog/src/vm",
@@ -33,6 +34,8 @@
     "packages/browser/dist",
     "conformance/adapters/**",
     "apps/site/src/routeTree.gen.ts",
+    "apps/site/src/features/landing/rain-gauge/*.gen.ts",
+    "apps/site/scripts/anatomy",
     ".dependency-cruiser-known-violations.json",
     "packages/skills/src/catalog.generated.ts"
   ],

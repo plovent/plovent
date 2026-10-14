@@ -6,6 +6,8 @@ import {
 	bootstrapModule,
 	browserClientModule,
 	type ClientConfig,
+	consentModule,
+	privacyModule,
 	releaseModule,
 	serverClientModule,
 	serverModule,
@@ -24,13 +26,16 @@ const CONFIG: ClientConfig = {
 	deadClicks: true,
 	tracing: true,
 	cookie: true,
+	consent: { ask: "auto", banner: {} },
 };
+const NOTICE = "https://plovent.example.com/v0/privacy/notice?token=phc_x&format=html";
 
 /** A module's code run as a classic script: its imports and exports taken out. */
 async function run(code: string, globals: Record<string, unknown>) {
 	const body = code
 		.replace(/^import .*$/gmu, "")
 		.replace(/^export \{[^}]*\} from .*$/gmu, "")
+		.replace(/^export \{[^}]*\};$/gmu, "")
 		.replace(/^export const (\w+) =/gmu, "exports.$1 =")
 		.replace(/^export function (\w+)/gmu, "exports.$1 = function $1");
 	const exports: Record<string, unknown> = {};
@@ -52,12 +57,19 @@ const EXTENSIONS = {
 		cookies?.includes(`plovent_${token}=`)
 			? { distinctId: "from-cookie", isIdentified: true }
 			: undefined,
+	consentBanner: () => ({ dispose() {} }),
 };
+
+/** The visitor the client starts as: its bootstrap is read only once it may keep one. */
+const bootstrapOf = (options: Record<string, unknown> | undefined) =>
+	typeof options?.bootstrap === "function"
+		? (options.bootstrap as () => unknown)()
+		: options?.bootstrap;
 
 describe("the browser's client module", () => {
 	it("starts @plovent/browser against the deployment's PostHog prefix, once per page", async () => {
 		const code = browserClientModule(CONFIG);
-		expect(code).toContain('import { createPostHog } from "@plovent/browser";');
+		expect(code).toContain('import { createPostHog, consentBanner } from "@plovent/browser";');
 		const calls: unknown[] = [];
 		const window: Record<string, unknown> = {};
 		const createPostHog = (options: unknown) => {
@@ -68,8 +80,11 @@ describe("the browser's client module", () => {
 		const second = await run(code, { window, createPostHog, ...EXTENSIONS });
 		expect(calls).toEqual([
 			{
+				bootstrap: expect.any(Function),
+				consentRequired: undefined,
 				projectToken: "phc_x",
 				apiHost: "https://plovent.example.com/posthog",
+				consent: "auto",
 				extensions: [
 					{ name: "errors", options: {} },
 					{ name: "flags", options: {} },
@@ -147,8 +162,8 @@ describe("the browser's client module", () => {
 				...EXTENSIONS,
 			},
 		);
+		expect(bootstrapOf(calls[0])).toBe(bootstrap);
 		expect(calls[0]).toMatchObject({
-			bootstrap,
 			extensions: [
 				{ name: "errors", options: { capture: { consoleErrors: true } } },
 				{ name: "flags", options: { refreshIntervalMs: 0, bootstrap } },
@@ -169,7 +184,7 @@ describe("the browser's client module", () => {
 			createPostHog: (options: Record<string, unknown>) => calls.push(options),
 			...EXTENSIONS,
 		});
-		expect(calls[0]?.bootstrap).toEqual({ distinctId: "from-cookie", isIdentified: true });
+		expect(bootstrapOf(calls[0])).toEqual({ distinctId: "from-cookie", isIdentified: true });
 
 		// the server's bootstrap wins, and without the cookie extension the cookie is not read
 		calls.length = 0;
@@ -181,14 +196,14 @@ describe("the browser's client module", () => {
 			createPostHog: (options: Record<string, unknown>) => calls.push(options),
 			...EXTENSIONS,
 		});
-		expect(calls[0]?.bootstrap).toEqual({ distinctId: "rendered" });
+		expect(bootstrapOf(calls[0])).toEqual({ distinctId: "rendered" });
 		calls.length = 0;
 		await run(browserClientModule({ ...CONFIG, cookie: false }), {
 			window: { document: { cookie: "plovent_phc_x=%7B%7D" } },
 			createPostHog: (options: Record<string, unknown>) => calls.push(options),
 			...EXTENSIONS,
 		});
-		expect(calls[0]?.bootstrap).toBeUndefined();
+		expect(bootstrapOf(calls[0])).toBeUndefined();
 	});
 
 	it("lets the app's own bootstrap win over the page's", async () => {
@@ -204,7 +219,7 @@ describe("the browser's client module", () => {
 				...EXTENSIONS,
 			},
 		);
-		expect(calls[0]?.bootstrap).toEqual({ distinctId: "chosen" });
+		expect(bootstrapOf(calls[0])).toEqual({ distinctId: "chosen" });
 	});
 
 	it("starts opted out in `vite dev`, and takes the app's options last", async () => {
@@ -226,6 +241,42 @@ describe("the browser's client module", () => {
 			personProfiles: "always",
 			debug: true,
 		});
+		// No one is asked in `vite dev`, where nothing is sent.
+		expect(calls[0]?.consent).toBeUndefined();
+	});
+
+	it("handles consent by default: asked where required, the page's decision first, the banner where asked", async () => {
+		const calls: Array<Record<string, unknown>> = [];
+		const banners: unknown[][] = [];
+		const code = browserClientModule(CONFIG);
+		await run(code, {
+			window: { __PLOVENT_BOOTSTRAP__: { consent: { required: false, country: "US" } } },
+			createPostHog: (options: Record<string, unknown>) => {
+				calls.push(options);
+				return Promise.resolve({ name: "client" });
+			},
+			...EXTENSIONS,
+			consentBanner: (...args: unknown[]) => banners.push(args),
+			Promise,
+		});
+		expect(calls[0]).toMatchObject({ consent: "auto", consentRequired: false });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(banners).toEqual([[{ name: "client" }, { privacyUrl: NOTICE }]]);
+		expect(code).toContain('import { createPostHog, consentBanner } from "@plovent/browser";');
+
+		// The site's own privacy page, where it names one; no banner where it shows its own.
+		expect(
+			browserClientModule({
+				...CONFIG,
+				consent: { ask: "required", banner: { privacyUrl: "/privacy" } },
+			}),
+		).toContain('{"privacyUrl":"/privacy"}');
+		const own = browserClientModule({ ...CONFIG, consent: { ask: "auto", banner: false } });
+		expect(own).not.toContain("consentBanner");
+		expect(own).toContain('"consent":"auto"');
+		// And none of it where the app handles consent itself.
+		const off = browserClientModule({ ...CONFIG, consent: false });
+		expect(off).not.toContain("consent");
 	});
 
 	it("starts nothing where there is no window", async () => {
@@ -289,5 +340,28 @@ describe("the server's configuration", () => {
 		};
 		expect(read).toEqual(config);
 		expect(serverModule(null)).toBe("export default null;\n");
+	});
+});
+
+describe("the consent and privacy modules", () => {
+	it("give a page the banner and its options in the browser, and nothing to define on a server", () => {
+		const browser = consentModule(CONFIG, true);
+		expect(browser).toContain('from "@plovent/browser/consent"');
+		expect(browser).toContain(`export const options = {"privacyUrl":"${NOTICE}"};`);
+		const server = consentModule(CONFIG, false);
+		expect(server).not.toContain("@plovent/browser");
+		expect(server).toContain("export function defineConsentElement() { return undefined; }");
+		expect(consentModule(null, true)).toContain("export const options = {};");
+	});
+
+	it("fetch the project's privacy notice from the deployment, and say why not without one", async () => {
+		const known = privacyModule({ host: "https://plovent.example.com", projectToken: "phc_x" });
+		expect(known).toContain('from "@plovent/browser/privacy"');
+		expect(known).toContain('{"host":"https://plovent.example.com","projectToken":"phc_x"}');
+		const unknown = await run(privacyModule({}), { Promise, Error });
+		expect(unknown.privacyUrl).toBeUndefined();
+		await expect((unknown.privacyNotice as () => Promise<unknown>)()).rejects.toThrow(
+			/no privacy notice to fetch/,
+		);
 	});
 });

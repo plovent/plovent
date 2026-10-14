@@ -17,6 +17,11 @@
  *
  * The parts are ported from posthog-js (see each file); this file only wires
  * them together, in the order posthog-js's `capture()` runs them.
+ *
+ * While the client captures cookieless (`client.cookieless`), the tab's
+ * properties are kept in memory, no click-id cookie is read, and no
+ * `$session_entry_*` is sent, as posthog-js has no session persistence or
+ * session properties then; on a no, what the tab kept is removed.
  */
 
 import type { Client, EventPropertyContext, Extension, ExtensionToken } from "../common/index.ts";
@@ -123,10 +128,12 @@ export const webAnalytics = (options: WebAnalyticsOptions = {}): WebAnalyticsExt
 					client.kv.set(props);
 				},
 			});
-			const tab = new TabSession(
+			const tabStorage =
 				options.sessionStorage === false
 					? undefined
-					: (options.sessionStorage ?? getSessionStorage()),
+					: (options.sessionStorage ?? getSessionStorage());
+			const tab = new TabSession(
+				client.cookieless ? undefined : tabStorage,
 				`ph_${client.projectToken}_web_session`,
 			);
 			const tabOptions = {
@@ -136,6 +143,13 @@ export const webAnalytics = (options: WebAnalyticsOptions = {}): WebAnalyticsExt
 				maskPersonalDataProperties: config.mask_personal_data_properties,
 				customPersonalDataProperties: config.custom_personal_data_properties,
 			};
+			if (client.onConsentChange) {
+				const consent = client.onConsentChange(({ cookieless, forget }) => {
+					if (forget) tab.forget(tabStorage);
+					tab.setStorage(cookieless ? undefined : tabStorage);
+				});
+				cleanup.push(() => consent.dispose());
+			}
 
 			let lastSessionId: string | undefined;
 			const registration = client.registerDynamicEventProperties((context) => {
@@ -152,7 +166,8 @@ export const webAnalytics = (options: WebAnalyticsOptions = {}): WebAnalyticsExt
 					}
 				}
 				// What its capture() does to the tab's session persistence, before building the event.
-				tab.update(tabOptions);
+				const cookieless = client.cookieless === true;
+				tab.update(cookieless ? { ...tabOptions, readCookies: false } : tabOptions);
 
 				const properties: Record<string, unknown> = {
 					...getEventProperties(
@@ -162,7 +177,8 @@ export const webAnalytics = (options: WebAnalyticsOptions = {}): WebAnalyticsExt
 						config.disable_capture_url_hashes,
 					),
 					...tab.properties(),
-					...sessionProps.getSessionProps(),
+					// A cookieless visitor's session is the deployment's: none of its own to enter.
+					...(cookieless ? {} : sessionProps.getSessionProps()),
 				};
 				if (context.event === "$pageview") {
 					Object.assign(properties, pageViews.doPageView(context.timestamp, context.uuid));

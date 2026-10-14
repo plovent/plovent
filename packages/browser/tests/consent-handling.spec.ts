@@ -1,0 +1,530 @@
+// @vitest-environment jsdom
+/*
+ * plovent's consent handling (`consent`): asked only where the visitor's
+ * country requires it, cookieless until a yes there, the answer kept in a
+ * cookie the site's server reads, and nothing else kept on the device before
+ * a yes or after a no. And the browser's own no, Global Privacy Control and
+ * Do Not Track.
+ *
+ * The Do Not Track, Global Privacy Control and `$opt_in` cases are ported
+ * from PostHog (Apache-2.0, (c) PostHog Inc.), commit
+ * 9a196f9143d4434a3f3c650a374c367240c33dff: posthog-js
+ * packages/browser/src/__tests__/consent.test.ts ("with do not track
+ * setting", "with global privacy control setting", "opt out event" and the
+ * persistence values of "common consent functions"). posthog-js's `reset()`
+ * clears the stored answer; plovent's, as browser-next's, keeps it, so those
+ * cases are not ported.
+ */
+
+import { analytics as createAnalytics } from "../src/analytics.ts";
+import type { CaptureV1Event } from "../src/capture-v1.ts";
+import type { ConsentStatus } from "../src/consent.ts";
+import { identityCookie, identityCookieName } from "../src/cookie/index.ts";
+import { createPostHog } from "../src/core.ts";
+import type { BrowserFetch, CorePostHogOptions, PostHog, RemoteConfig } from "../src/types.ts";
+import { webAnalytics } from "../src/web/web.ts";
+import type { SentRequest } from "./helpers.ts";
+
+const HOST = "https://ingest.example.com";
+const TOKEN = "ph_consent";
+const CONSENT_COOKIE = `__ph_opt_in_out_${TOKEN}`;
+const STATE_KEY = `ph_${TOKEN}_posthog_browser_v2`;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const USER_AGENT =
+	"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
+
+const clearDevice = (): void => {
+	for (const cookie of document.cookie.split(";")) {
+		const name = cookie.split("=")[0]?.trim();
+		if (name) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
+	}
+	localStorage.clear();
+	sessionStorage.clear();
+};
+
+const cookieNames = (): string[] =>
+	document.cookie
+		.split(";")
+		.map((cookie) => cookie.split("=")[0]?.trim() ?? "")
+		.filter(Boolean)
+		.sort();
+
+/** What the page keeps on the device: every cookie's name, and every storage key. */
+const kept = () => ({
+	cookies: cookieNames(),
+	local: Object.keys(localStorage).sort(),
+	session: Object.keys(sessionStorage).sort(),
+});
+const NOTHING = { cookies: [], local: [], session: [] };
+
+interface Deployment {
+	/** Remote config's `consent`; undefined answers without one. */
+	consent?: { required: boolean; country: string | null } | undefined;
+	/** Answer remote config only when this resolves. */
+	hold?: Promise<void>;
+	/** Fail remote config. */
+	fail?: boolean;
+}
+
+const answering =
+	(requests: SentRequest[], deployment: Deployment): BrowserFetch =>
+	async (input, init = {}) => {
+		const url = new URL(String(input));
+		const body =
+			typeof init.body === "string"
+				? (JSON.parse(init.body) as Record<string, unknown>)
+				: undefined;
+		requests.push({ url, init, body });
+		if (url.pathname.startsWith("/array/")) {
+			await deployment.hold;
+			if (deployment.fail) {
+				return new Response("nope", { status: 503 });
+			}
+			const config: RemoteConfig = {
+				supportedCompression: [],
+				...(deployment.consent ? { consent: deployment.consent } : {}),
+			};
+			return Response.json(config);
+		}
+		return Response.json({});
+	};
+
+const clients: PostHog[] = [];
+
+async function setup(options: Partial<CorePostHogOptions> = {}, deployment: Deployment = {}) {
+	const requests: SentRequest[] = [];
+	const posthog = await createPostHog({
+		projectToken: TOKEN,
+		apiHost: HOST,
+		navigator: { userAgent: USER_AGENT },
+		fetch: answering(requests, deployment),
+		extensions: [createAnalytics({ flushAt: 1, flushInterval: 0 })],
+		capturePageview: false,
+		...options,
+	});
+	clients.push(posthog);
+	const sent = async (): Promise<CaptureV1Event[]> => {
+		await posthog.flush();
+		return requests.flatMap((request) =>
+			request.url.pathname === "/i/v1/analytics/events"
+				? ((request.body?.batch as CaptureV1Event[]) ?? [])
+				: [],
+		);
+	};
+	return { posthog, requests, sent };
+}
+
+/** Until remote config has answered and the client has decided. */
+const settled = async (posthog: PostHog): Promise<void> => {
+	await posthog.getRemoteConfig();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+};
+
+const navigatorWith = (signals: Record<string, unknown>) => ({ userAgent: USER_AGENT, ...signals });
+
+describe("consent handling", () => {
+	beforeEach(() => {
+		clearDevice();
+		Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+	});
+
+	afterEach(async () => {
+		await Promise.all(clients.splice(0).map((client) => client.shutdown(0)));
+		vi.restoreAllMocks();
+		clearDevice();
+	});
+
+	describe('"auto": asked only where the deployment says consent is required', () => {
+		it("counts a visitor who must be asked cookieless, keeps nothing, and asks", async () => {
+			const { posthog, sent } = await setup(
+				{ consent: "auto", capturePageview: true },
+				{ consent: { required: true, country: "DE" } },
+			);
+			await settled(posthog);
+			expect(posthog.getConsent()).toEqual({
+				choice: "pending",
+				signal: undefined,
+				required: true,
+				country: "DE",
+				mode: "cookieless",
+				ask: true,
+			});
+			posthog.capture("read_article");
+			const events = await sent();
+			expect(events.map(({ event }) => event)).toEqual(["$pageview", "read_article"]);
+			for (const event of events) {
+				expect(event.distinct_id).toBe("$posthog_cookieless");
+				expect(event.options.cookieless_mode).toBe(true);
+			}
+			expect(kept()).toEqual(NOTHING);
+		});
+
+		it("captures a visitor who need not be asked as before, keeping them, and does not ask", async () => {
+			const { posthog, sent } = await setup(
+				{ consent: "auto", capturePageview: true },
+				{ consent: { required: false, country: "US" } },
+			);
+			await settled(posthog);
+			expect(posthog.getConsent()).toMatchObject({
+				choice: "pending",
+				required: false,
+				country: "US",
+				mode: "full",
+				ask: false,
+			});
+			const [pageview] = await sent();
+			expect(pageview?.distinct_id).toMatch(UUID);
+			expect(pageview?.options.cookieless_mode).toBeUndefined();
+			// The visitor is kept; the answer is not, as there is none.
+			expect(kept().local).toEqual([STATE_KEY]);
+			expect(kept().cookies).toEqual([]);
+		});
+
+		it("holds what is captured until it knows, then sends it in order, when it happened", async () => {
+			let answer!: () => void;
+			const hold = new Promise<void>((resolve) => {
+				answer = resolve;
+			});
+			const { posthog, sent } = await setup(
+				{ consent: "auto", capturePageview: true },
+				{ consent: { required: true, country: "FR" }, hold },
+			);
+			const before = Date.now();
+			posthog.capture("first");
+			void posthog.identify("user-1");
+			posthog.capture("second");
+			expect(posthog.getConsent()).toMatchObject({ mode: "waiting", required: undefined });
+			expect(posthog.canCapture).toBe(false);
+			expect(await sent()).toEqual([]);
+			expect(kept()).toEqual(NOTHING);
+
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			answer();
+			await settled(posthog);
+			const events = await sent();
+			expect(events.map(({ event }) => event)).toEqual([
+				"$pageview",
+				"first",
+				"$identify",
+				"second",
+			]);
+			// Cookieless, identified as posthog-js identifies a cookieless visitor.
+			expect(events[1]?.distinct_id).toBe("$posthog_cookieless");
+			expect(events[2]).toMatchObject({
+				distinct_id: "user-1",
+				properties: { $anon_distinct_id: "$posthog_cookieless" },
+			});
+			expect(events[3]).toMatchObject({
+				distinct_id: "user-1",
+				options: { cookieless_mode: true },
+			});
+			// Each at the time it was asked, not when the answer came.
+			expect(Date.parse(events[1]?.timestamp ?? "")).toBeLessThan(before + 20);
+			expect(kept()).toEqual(NOTHING);
+		});
+
+		it("asks when the deployment cannot say: its remote config failed, or has no word on consent", async () => {
+			const failed = await setup({ consent: "auto" }, { fail: true });
+			await settled(failed.posthog);
+			expect(failed.posthog.getConsent()).toMatchObject({
+				required: true,
+				mode: "cookieless",
+				ask: true,
+			});
+
+			const silent = await setup({ consent: "auto" }, {});
+			await settled(silent.posthog);
+			expect(silent.posthog.getConsent()).toMatchObject({
+				required: true,
+				mode: "cookieless",
+				ask: true,
+			});
+			expect(kept()).toEqual(NOTHING);
+		});
+
+		it("counts a page left before the deployment answered cookieless", async () => {
+			const { posthog, sent } = await setup(
+				{ consent: "auto" },
+				{ consent: { required: false, country: "US" }, hold: new Promise(() => {}) },
+			);
+			posthog.capture("bounce");
+			window.dispatchEvent(new Event("pagehide"));
+			expect(posthog.getConsent()).toMatchObject({ mode: "cookieless", required: true });
+			const [event] = await sent();
+			expect(event).toMatchObject({ event: "bounce", distinct_id: "$posthog_cookieless" });
+			expect(kept()).toEqual(NOTHING);
+		});
+
+		it("starts with what the page's server decided, and lets the deployment correct it", async () => {
+			// The server thought no one need be asked; the deployment knows the project asks here.
+			const { posthog, sent } = await setup(
+				{ consent: "auto", consentRequired: false },
+				{ consent: { required: true, country: "DE" } },
+			);
+			expect(posthog.getConsent()).toMatchObject({ mode: "full", required: false });
+			posthog.capture("early");
+			expect(kept().local).toEqual([STATE_KEY]);
+			const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+			await settled(posthog);
+			expect(posthog.getConsent()).toMatchObject({ mode: "cookieless", required: true, ask: true });
+			// What it kept without a yes is gone; what it sent before it knew is sent.
+			expect(kept()).toEqual(NOTHING);
+			posthog.capture("later");
+			const events = await sent();
+			expect(events.map(({ event }) => event)).toEqual(["early", "later"]);
+			expect(events[0]?.distinct_id).toMatch(UUID);
+			expect(events[1]?.distinct_id).toBe("$posthog_cookieless");
+			expect(warn).toHaveBeenCalledWith(
+				"[plovent]",
+				expect.stringContaining("disagree on whether this visitor must be asked"),
+			);
+		});
+
+		it("takes the decision from the page's bootstrap too", async () => {
+			const { posthog } = await setup(
+				{ consent: "auto", bootstrap: { consent: { required: true, country: "NL" } } as never },
+				{ consent: { required: true, country: "NL" }, hold: new Promise(() => {}) },
+			);
+			expect(posthog.getConsent()).toMatchObject({ mode: "cookieless", required: true, ask: true });
+		});
+	});
+
+	describe("a yes and a no", () => {
+		it('"required" asks everyone; a yes keeps the visitor from then on, records it, and keeps the answer', async () => {
+			const { posthog, sent } = await setup({ consent: "required" });
+			expect(posthog.getConsent()).toMatchObject({ mode: "cookieless", ask: true });
+			posthog.capture("before");
+			posthog.optIn();
+			posthog.capture("after");
+
+			const events = await sent();
+			expect(events.map(({ event }) => event)).toEqual(["before", "$opt_in", "after"]);
+			expect(events[0]?.distinct_id).toBe("$posthog_cookieless");
+			expect(events[1]?.distinct_id).toMatch(UUID);
+			expect(events[2]).toMatchObject({
+				distinct_id: events[1]?.distinct_id,
+				session_id: expect.any(String),
+			});
+			expect(posthog.getConsent()).toMatchObject({ choice: "granted", mode: "full", ask: false });
+			expect(kept().cookies).toEqual([CONSENT_COOKIE]);
+			expect(document.cookie).toContain(`${CONSENT_COOKIE}=1`);
+			expect(kept().local).toEqual([STATE_KEY]);
+		});
+
+		it("a later no makes capture cookieless and forgets what the device kept, the identity cookie included", async () => {
+			const { posthog, sent } = await setup({
+				consent: "none",
+				extensions: [
+					createAnalytics({ flushAt: 1, flushInterval: 0 }),
+					webAnalytics(),
+					identityCookie({ secure: false }),
+				],
+			});
+			posthog.capture("while_kept");
+			expect(kept().cookies).toEqual([identityCookieName(TOKEN)]);
+			expect(kept().local).toEqual([STATE_KEY]);
+			expect(kept().session.length).toBeGreaterThan(0);
+
+			posthog.optOut();
+			expect(posthog.getConsent()).toMatchObject({
+				choice: "denied",
+				mode: "cookieless",
+				ask: false,
+			});
+			expect(kept()).toEqual({ cookies: [CONSENT_COOKIE], local: [], session: [] });
+			expect(document.cookie).toContain(`${CONSENT_COOKIE}=0`);
+
+			posthog.capture("after_no");
+			const events = await sent();
+			expect(events.map(({ event }) => event)).toEqual(["while_kept", "after_no"]);
+			expect(events[1]).toMatchObject({ distinct_id: "$posthog_cookieless" });
+			expect(events[1]?.properties.$session_entry_url).toBeUndefined();
+			expect(kept()).toEqual({ cookies: [CONSENT_COOKIE], local: [], session: [] });
+		});
+
+		it("carries an identified visitor over a yes", async () => {
+			const { posthog, sent } = await setup({ consent: "required" });
+			await posthog.identify("user-7");
+			posthog.optIn({ captureEventName: false });
+			posthog.capture("after");
+			const events = await sent();
+			const identifies = events.filter(({ event }) => event === "$identify");
+			expect(identifies).toHaveLength(2);
+			expect(identifies[0]?.properties.$anon_distinct_id).toBe("$posthog_cookieless");
+			expect(identifies[1]?.properties.$anon_distinct_id).toMatch(UUID);
+			expect(events.at(-1)).toMatchObject({ event: "after", distinct_id: "user-7" });
+			expect(events.at(-1)?.options.cookieless_mode).toBeUndefined();
+		});
+
+		it("asks again once the answer is forgotten", async () => {
+			const { posthog } = await setup({ consent: "required" });
+			posthog.optIn({ captureEventName: false });
+			expect(posthog.getConsent()).toMatchObject({ mode: "full", ask: false });
+			posthog.resetConsent();
+			expect(posthog.getConsent()).toMatchObject({
+				choice: "pending",
+				mode: "cookieless",
+				ask: true,
+			});
+			expect(kept()).toEqual(NOTHING);
+		});
+
+		it("tells listeners of each change, once", async () => {
+			const { posthog } = await setup({ consent: "required" });
+			const heard: ConsentStatus[] = [];
+			posthog.onConsent((status) => heard.push(status));
+			posthog.optIn({ captureEventName: false });
+			posthog.optIn({ captureEventName: false });
+			posthog.optOut();
+			expect(heard.map(({ choice, mode }) => `${choice}/${mode}`)).toEqual([
+				"granted/full",
+				"denied/cookieless",
+			]);
+		});
+
+		it("reads an answer given in another tab", async () => {
+			const tabA = await setup({ consent: "required" });
+			const tabB = await setup({ consent: "required" });
+			tabB.posthog.optIn({ captureEventName: false });
+			expect(tabA.posthog.getConsent()).toMatchObject({ choice: "granted", mode: "full" });
+			tabA.posthog.capture("in_a");
+			const [event] = await tabA.sent();
+			expect(event?.distinct_id).toBe(tabB.posthog.distinctId);
+		});
+
+		it("keeps the answer in a strictly necessary first-party cookie: a year, Lax, the whole site", async () => {
+			const writes: string[] = [];
+			const descriptor = Object.getOwnPropertyDescriptor(
+				Document.prototype,
+				"cookie",
+			) as PropertyDescriptor;
+			vi.spyOn(document, "cookie", "set").mockImplementation((value: string) => {
+				writes.push(value);
+				descriptor.set?.call(document, value);
+			});
+			const { posthog } = await setup({ consent: "required" });
+			posthog.optIn({ captureEventName: false });
+			const line = writes.find((write) => write.startsWith(`${CONSENT_COOKIE}=`)) as string;
+			expect(line).toMatch(new RegExp(`^${CONSENT_COOKIE}=1; expires=[^;]+; SameSite=Lax; path=/`));
+			const expires = Date.parse(/expires=([^;]+)/.exec(line)?.[1] ?? "");
+			expect(expires - Date.now()).toBeGreaterThan(364 * 86_400_000);
+		});
+
+		it("moves an answer kept in localStorage, as posthog-js kept it, into the cookie", async () => {
+			localStorage.setItem(CONSENT_COOKIE, "1");
+			const { posthog } = await setup({ consent: "required" });
+			expect(posthog.getConsent()).toMatchObject({ choice: "granted", mode: "full" });
+			expect(localStorage.getItem(CONSENT_COOKIE)).toBeNull();
+			expect(document.cookie).toContain(`${CONSENT_COOKIE}=1`);
+		});
+	});
+
+	describe("the browser's own no", () => {
+		it("takes Global Privacy Control as a no wherever consent is handled, asks nothing, and keeps nothing", async () => {
+			const { posthog, sent } = await setup({
+				consent: "none",
+				navigator: navigatorWith({ globalPrivacyControl: true }),
+			});
+			expect(posthog.getConsent()).toMatchObject({
+				choice: "denied",
+				signal: "gpc",
+				mode: "cookieless",
+				ask: false,
+			});
+			expect(posthog.hasOptedOut()).toBe(true);
+			// A yes cannot outweigh it, as posthog-js's DNT check comes first.
+			posthog.optIn({ captureEventName: false });
+			expect(posthog.getConsent()).toMatchObject({ mode: "cookieless", signal: "gpc" });
+			posthog.capture("signal");
+			const [event] = await sent();
+			expect(event?.distinct_id).toBe("$posthog_cookieless");
+			expect(kept().local).toEqual([]);
+		});
+
+		it("takes Do Not Track as a no with consent handling, unless told not to", async () => {
+			const dnt = await setup({ consent: "none", navigator: navigatorWith({ doNotTrack: "1" }) });
+			expect(dnt.posthog.getConsent()).toMatchObject({ choice: "denied", signal: "dnt" });
+			const ignored = await setup({
+				consent: "none",
+				respectDnt: false,
+				navigator: navigatorWith({ doNotTrack: "1" }),
+			});
+			expect(ignored.posthog.getConsent()).toMatchObject({ choice: "pending", mode: "full" });
+			// Global Privacy Control still counts.
+			const gpc = await setup({
+				consent: "none",
+				respectDnt: false,
+				navigator: navigatorWith({ globalPrivacyControl: true }),
+			});
+			expect(gpc.posthog.getConsent()).toMatchObject({ choice: "denied", signal: "gpc" });
+		});
+
+		describe("as posthog-js's respect_dnt has it, without consent handling", () => {
+			it("should respect do not track if explicitly set", async () => {
+				const { posthog } = await setup({
+					respectDnt: true,
+					navigator: navigatorWith({ doNotTrack: "1" }),
+				});
+				expect(posthog.hasOptedOut()).toBe(true);
+				expect(posthog.canCapture).toBe(false);
+			});
+
+			it("should not respect do not track if not explicitly set", async () => {
+				const { posthog } = await setup({ navigator: navigatorWith({ doNotTrack: "1" }) });
+				expect(posthog.hasOptedOut()).toBe(false);
+			});
+
+			it("should respect global privacy control if respect_dnt is explicitly set", async () => {
+				const { posthog } = await setup({
+					respectDnt: true,
+					navigator: navigatorWith({ globalPrivacyControl: true }),
+				});
+				expect(posthog.hasOptedOut()).toBe(true);
+				expect(posthog.getConsent().choice).toBe("denied");
+			});
+
+			it("should not respect global privacy control if respect_dnt is not explicitly set", async () => {
+				const { posthog } = await setup({
+					navigator: navigatorWith({ globalPrivacyControl: true }),
+				});
+				expect(posthog.hasOptedOut()).toBe(false);
+			});
+
+			it("should not treat globalPrivacyControl false as opted out", async () => {
+				const { posthog } = await setup({
+					respectDnt: true,
+					navigator: navigatorWith({ globalPrivacyControl: false }),
+				});
+				expect(posthog.hasOptedOut()).toBe(false);
+			});
+		});
+	});
+
+	describe("opt in event, as posthog-js's", () => {
+		it("should send opt in event if not disabled", async () => {
+			const { posthog, sent } = await setup({ consent: "required" });
+			posthog.optIn();
+			expect((await sent()).map(({ event }) => event)).toEqual(["$opt_in"]);
+		});
+
+		it("should send opt in event with overrides", async () => {
+			const { posthog, sent } = await setup({ consent: "required" });
+			posthog.optIn({ captureEventName: "override-opt-in", captureProperties: { foo: "bar" } });
+			const [event] = await sent();
+			expect(event).toMatchObject({ event: "override-opt-in", properties: { foo: "bar" } });
+		});
+
+		it("should not send opt in event if false, and send the page's pageview after it otherwise", async () => {
+			const quiet = await setup({ cookielessMode: "on_reject", capturePageview: true });
+			quiet.posthog.optIn({ captureEventName: false });
+			expect((await quiet.sent()).map(({ event }) => event)).toEqual(["$pageview"]);
+		});
+
+		it("sends none without consent handling, as browser-next", async () => {
+			const { posthog, sent } = await setup({ optOutByDefault: true });
+			posthog.optIn();
+			posthog.capture("after");
+			expect((await sent()).map(({ event }) => event)).toEqual(["after"]);
+		});
+	});
+});

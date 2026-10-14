@@ -39,6 +39,7 @@ import {
 	type ApiOptions,
 	type ApiProject,
 	type Caller,
+	type PrivacyFacts,
 	FULL_ACCESS,
 	SCOPES,
 	askLogsAlertCounts,
@@ -72,7 +73,8 @@ import {
 	protectedResourceMetadata,
 	verifyAccessToken,
 } from "@plovent/mcp";
-import { handleRequest, type LogsRulesPort } from "@plovent/edge";
+import { CookielessDO, DEFAULT_COOKIELESS_MODE, objectCookielessStore } from "@plovent/cookieless";
+import { type CookielessOptions, handleRequest, type LogsRulesPort } from "@plovent/edge";
 import {
 	DEFAULT_MAX_RETENTION_DAYS,
 	DEFAULT_RETENTION_DAYS,
@@ -252,7 +254,17 @@ import {
 import { DAILY_JOB_NAME, DailyJob } from "./daily-job.ts";
 import { offeredEnv, productsFor, publishedDefinitions } from "./products.ts";
 
-export { DailyJob, DestinationsDO, ErasureDO, GroupDO, IssuesDO, LogsLimiterDO, RollupDO, TokenDO };
+export {
+	CookielessDO,
+	DailyJob,
+	DestinationsDO,
+	ErasureDO,
+	GroupDO,
+	IssuesDO,
+	LogsLimiterDO,
+	RollupDO,
+	TokenDO,
+};
 
 /**
  * A project's batch exports (`@plovent/batch-exports`): while the product is
@@ -1266,6 +1278,19 @@ interface Env {
 	 * Without it, a rate limit keeps up to its burst of each request.
 	 */
 	LOGS_LIMITER?: DurableObjectNamespace<LogsLimiterDO>;
+	/**
+	 * Cookieless mode (API.md §5.46): the daily salts, and stateful mode's
+	 * sessions and identifies. Without it, cookieless events are dropped and
+	 * `/flags` evaluates the sentinel, as PostHog does with the mode off.
+	 */
+	COOKIELESS?: DurableObjectNamespace<CookielessDO>;
+	/**
+	 * Where the deployment's data is kept, in words, for the privacy notice
+	 * (API.md §5.46): its bucket's location and its objects' jurisdiction,
+	 * such as `the EU (R2 location hint eeur)`. Unset, the notice says it is
+	 * not stated.
+	 */
+	DATA_LOCATION?: string;
 	/** How many days a project's log records are kept until it says: 14 unless set. */
 	LOGS_RETENTION_DAYS?: string | number;
 	/** The most days any log record is kept, whatever a project or rule says: 30 unless set. */
@@ -1721,6 +1746,64 @@ function ingestDepsOf(
 	};
 }
 
+/**
+ * What a project's privacy notice says of the deployment (API.md §5.46):
+ * its replay, where recordings can be erased; its heatmaps, where their
+ * table is bound; its dead clicks; cookieless counting, where its object is
+ * bound; log records' days; and `DATA_LOCATION`.
+ */
+function privacyFactsOf(env: Env, project: string, records: boolean): PrivacyFacts {
+	const settings = projectsOf(env).byId(project)?.settings ?? {};
+	return {
+		recordings: records && settings.session_recording ? settings.session_recording : null,
+		heatmaps: settings.heatmaps_opt_in === true && env.HEATMAPS !== undefined,
+		dead_clicks: settings.capture_dead_clicks === true,
+		cookieless: env.COOKIELESS !== undefined,
+		logs_retention_days: daysOf(env.LOGS_RETENTION_DAYS, DEFAULT_RETENTION_DAYS),
+		location: env.DATA_LOCATION?.trim() || null,
+	};
+}
+
+/**
+ * Cookieless mode (API.md §5.46), where `COOKIELESS` is bound: its salts and
+ * state in that object, each project's mode from its settings — stateful
+ * where it has none, or no flags object to keep them in — its time zone,
+ * and its ingestion warnings to its flags object, off the response path.
+ */
+function cookielessOf(
+	env: Env,
+	ctx: ExecutionContext,
+	definitions: Definitions | undefined,
+): { cookieless?: CookielessOptions } {
+	const { COOKIELESS, FLAGS } = env;
+	if (!COOKIELESS) return {};
+	return {
+		cookieless: {
+			store: objectCookielessStore(COOKIELESS),
+			mode: async (project) =>
+				definitions
+					? ((await definitions(project, Date.now())).cookielessMode ?? DEFAULT_COOKIELESS_MODE)
+					: DEFAULT_COOKIELESS_MODE,
+			timezone: (project) => projectZone(varsOf(env, project)),
+			...(FLAGS
+				? {
+						warn: (project, warnings) =>
+							ctx.waitUntil(
+								objectFlagStore(FLAGS, project)
+									.recordIngestionWarnings(warnings, Date.now())
+									.catch((error: unknown) =>
+										console.error(
+											"cookieless warnings unrecorded",
+											error instanceof Error ? error.message : "error",
+										),
+									),
+							),
+					}
+				: {}),
+		},
+	};
+}
+
 export default {
 	async fetch(request: Request, deployed: Env, ctx: ExecutionContext): Promise<Response> {
 		// A parked product's own bindings out, whatever is bound (API.md §3.12).
@@ -1771,6 +1854,8 @@ export default {
 		const projectOptions = (project: ApiProject): ApiOptions => {
 			const vars = projectEnv(env, project);
 			return {
+				// What its privacy notice says the deployment does (§5.46).
+				privacy: privacyFactsOf(env, project.id, replay !== null && replay !== undefined),
 				...(env.FLAGS
 					? { flags: objectFlagStore(env.FLAGS, project.id), flagsCache: caches.default }
 					: {}),
@@ -1967,6 +2052,7 @@ export default {
 					}
 				: {}),
 			deps: ingestDepsOf(env, ctx, definitions, errorTracking, cf),
+			...cookielessOf(env, ctx, definitions),
 		});
 	},
 

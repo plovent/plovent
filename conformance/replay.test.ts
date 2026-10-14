@@ -17,7 +17,11 @@
  *      answer, the very results PostHog's mock gave;
  *   3. requires every event the mock parsed to reach plovent's sink with
  *      the same uuid, name and distinct id — a differential check against
- *      PostHog's own reading of the same bytes;
+ *      PostHog's own reading of the same bytes. An event sent cookieless goes
+ *      on to PostHog's cookieless mode, as a deployment with `COOKIELESS`
+ *      runs it (API.md §5.46): under the sentinel it is stored under its
+ *      daily hash, and one without what the hash needs — server SDKs send
+ *      no `$host` — is dropped there, as PostHog's ingestion drops it;
  *   4. evaluates the contract's content assertions against plovent's
  *      stored events instead of the raw wire events.
  *
@@ -32,6 +36,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MemorySink, NoopMeter } from "../packages/adapters/src/index.ts";
+import { MemoryCookielessStore } from "../packages/cookieless/src/portable.ts";
 import { handleRequest, POSTHOG_PREFIX } from "../packages/edge/src/index.ts";
 import type { IngestDeps, TenantResolver } from "../packages/ingest/src/index.ts";
 import { MemoryPersonObjects, PersonLayer } from "../packages/person/src/portable.ts";
@@ -117,7 +122,8 @@ function toRequest(recorded: RecordedRequest): Request {
 	const body = Buffer.from(recorded.body_base64, "base64");
 	return new Request(url, {
 		method: recorded.method,
-		headers: recorded.headers,
+		// The address Cloudflare gives every request, which cookieless mode hashes.
+		headers: { "cf-connecting-ip": "192.0.2.10", ...recorded.headers },
 		body: recorded.method === "GET" || body.length === 0 ? undefined : body,
 	});
 }
@@ -160,6 +166,12 @@ async function replay(test: RecordedTest) {
 	// The real person layer, over in-memory objects instead of Durable Objects.
 	const people = new PersonLayer({ objects: new MemoryPersonObjects().get });
 	const replayed: Replayed[] = [];
+	// Cookieless mode as a deployment with `COOKIELESS` runs it: stateful, the default.
+	const cookieless = {
+		store: new MemoryCookielessStore(),
+		mode: async () => 2 as const,
+		timezone: () => "UTC",
+	};
 
 	for (const recorded of test.requests) {
 		const now = await sentAt(recorded);
@@ -171,7 +183,7 @@ async function replay(test: RecordedTest) {
 			clock: { now: () => now },
 			geo: { country: null, region: null, city: null },
 		};
-		const response = await handleRequest(toRequest(recorded), { deps });
+		const response = await handleRequest(toRequest(recorded), { deps, cookieless });
 		replayed.push({ recorded, response, body: await response.text() });
 	}
 	return { stored: sink.events, replayed, tokens };
@@ -374,6 +386,23 @@ function checkV1Answer(replayed: Replayed, scripted: boolean): void {
 	}
 }
 
+/** Whether an event was sent cookieless: its `$cookieless_mode`, or v1's `cookieless_mode` option. */
+function sentCookieless(wire: Record<string, unknown>): boolean {
+	const properties = (wire.properties ?? {}) as Record<string, unknown>;
+	const options = (wire.options ?? {}) as Record<string, unknown>;
+	return Boolean(properties.$cookieless_mode) || options.cookieless_mode === true;
+}
+
+/**
+ * Whether PostHog's cookieless mode drops it at ingest, after capture took
+ * it: sent cookieless with no host to hash — no `$host` and no
+ * `$current_url`, as server SDKs send (`cookieless_missing_host`).
+ */
+function droppedCookieless(wire: Record<string, unknown>): boolean {
+	const properties = (wire.properties ?? {}) as Record<string, unknown>;
+	return sentCookieless(wire) && !properties.$host && !properties.$current_url;
+}
+
 for (const corpus of loadCorpora()) {
 	const label = `${corpus.sdk.name}@${corpus.sdk.version} (${corpus.protocol})`;
 
@@ -405,12 +434,20 @@ for (const corpus of loadCorpora()) {
 				for (const wire of mockEvents) {
 					const uuid = canonical(wire.uuid);
 					const ours = byUuid.get(uuid);
-					expect(ours, `event ${uuid} stored`).toBeDefined();
-					expect(ours?.event).toBe(wire.event);
 					const wireDistinctId =
 						wire.distinct_id ??
 						(wire.properties as Record<string, unknown> | undefined)?.distinct_id;
-					expect(ours?.distinct_id).toBe(String(wireDistinctId).trim());
+					if (droppedCookieless(wire)) {
+						expect(ours, `event ${uuid}, cookieless without a host, dropped`).toBeUndefined();
+						continue;
+					}
+					expect(ours, `event ${uuid} stored`).toBeDefined();
+					expect(ours?.event).toBe(wire.event);
+					if (sentCookieless(wire) && String(wireDistinctId).trim() === "$posthog_cookieless") {
+						expect(ours?.distinct_id).toMatch(/^cookieless_/);
+					} else {
+						expect(ours?.distinct_id).toBe(String(wireDistinctId).trim());
+					}
 				}
 
 				// 4. The contract's own content assertions, on our stored events.
@@ -421,6 +458,8 @@ for (const corpus of loadCorpora()) {
 					(r) => isCapture(r.path) && r.mock_parsed_events?.length,
 				);
 				expect(firstCapture, "a capture request to assert on").toBeDefined();
+				// What PostHog's ingestion drops, it asserts nothing of after capture.
+				if ((firstCapture?.mock_parsed_events ?? []).every(droppedCookieless)) return;
 				const firstRequestEvents = (firstCapture?.mock_parsed_events ?? []).map((w) => {
 					const ours = byUuid.get(canonical(w.uuid));
 					if (!ours) throw new Error(`event ${String(w.uuid)} not stored`);

@@ -8,7 +8,11 @@
  * extension's reads are typed values, with `getFeatureFlagValue`,
  * `isFeatureEnabled` and `getFeatureFlagPayload` beside browser-next's
  * `getFeatureFlag`; a server-rendered page's bootstrap is a `FlagsBootstrap`;
- * and `fetchFlags` lets that server evaluate them (`fetch.ts`).
+ * and `fetchFlags` lets that server evaluate them (`fetch.ts`). While the
+ * client captures cookieless, flags are asked for posthog-js's sentinel
+ * visitor, whom the deployment evaluates as the day's hash, and kept in
+ * memory only; when capture turns cookieless or back, the visitor is someone
+ * else, and their flags are asked for again.
  */
 
 import type { BrowserClient } from "../browser-client.ts";
@@ -184,6 +188,21 @@ export const flags = (options: FlagsOptions = {}): FeatureFlags => {
 				subscriptions.push(
 					value.onReset(() => {
 						shared.reset();
+						shared.reloadFeatureFlags();
+					}),
+				);
+			}
+			if (value.onConsentChange) {
+				let cookieless = value.cookieless === true;
+				subscriptions.push(
+					value.onConsentChange((change) => {
+						const now = change.cookieless === true;
+						if (now === cookieless) return;
+						cookieless = now;
+						// Another visitor now: the sentinel, or the one the device keeps, whose
+						// bootstrap may be the page's.
+						shared.reset();
+						shared.initialize();
 						shared.reloadFeatureFlags();
 					}),
 				);

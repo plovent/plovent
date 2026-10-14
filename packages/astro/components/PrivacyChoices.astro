@@ -1,0 +1,13 @@
+---
+/**
+ * A button that opens the visitor's privacy choices, where they can say yes or
+ * no again: for a footer, as the law asks the choice be as easy to change as
+ * to make. Its text is its content, "Privacy choices" by default.
+ */
+import type { HTMLAttributes } from "astro/types";
+
+type Props = HTMLAttributes<"button">;
+const props = Astro.props;
+---
+
+<button type="button" {...props} data-plovent-consent-open><slot>Privacy choices</slot></button>

@@ -420,6 +420,7 @@ const COMPONENTS = {
 	ChannelRule: schema.ChannelRule,
 	ProjectSettings: schema.ProjectSettings,
 	ProjectSettingsRequest: schema.ProjectSettingsRequest,
+	PrivacyNotice: schema.PrivacyNotice,
 	GroupType: schema.GroupType,
 	GroupTypeList: schema.GroupTypeList,
 	IngestionWarnings: schema.IngestionWarnings,
@@ -3399,6 +3400,31 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 		summary:
 			"The project's settings: its test account filters, path cleaning filters and own channel types, which questions read when they ask, as PostHog's team keeps them",
 		responses: { "200": answer("The settings", "ProjectSettings"), ...failures(401, 403, 404) },
+	},
+	privacyNotice: {
+		summary:
+			"The project's privacy notice, written from what it and the deployment do: what is collected, consent and the cookie, counting without cookies before consent, how long each kind of data is kept, who processes it and where, and erasure. Public: no token",
+		parameters: [
+			query(
+				"token",
+				"The project's token, the one its SDKs send; without it, the project `X-Plovent-Project` or `?project=` names, else the default",
+			),
+			query("format", "`json` unless said, `markdown` or `html`", {
+				type: "string",
+				enum: ["markdown", "html", "json"],
+			}),
+		],
+		responses: {
+			"200": {
+				description: "The notice, in the format asked",
+				content: {
+					"text/markdown": { schema: { type: "string" } },
+					"text/html": { schema: { type: "string" } },
+					"application/json": { schema: { $ref: "#/components/schemas/PrivacyNotice" } },
+				},
+			},
+			...failures(400, 404),
+		},
 	},
 	updateProjectSettings: {
 		summary:

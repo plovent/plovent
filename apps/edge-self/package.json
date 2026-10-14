@@ -5,13 +5,14 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --var SQL_LIMITS_STRICT:true",
-    "deploy": "wrangler deploy",
+    "deploy": "node --experimental-strip-types --no-warnings ../../scripts/check-daily-image.ts && wrangler deploy",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@plovent/adapters": "workspace:*",
     "@plovent/api": "workspace:*",
     "@plovent/batch-exports": "workspace:*",
+    "@plovent/cookieless": "workspace:*",
     "@plovent/destinations": "workspace:*",
     "@plovent/edge": "workspace:*",
     "@plovent/error-tracking": "workspace:*",

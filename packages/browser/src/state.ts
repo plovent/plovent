@@ -3,11 +3,19 @@
  * dea3a53a4094c7bef72ab60f0e365a68000dfd75:
  * posthog-js packages/browser-next/src/state.ts.
  *
- * Changed for plovent: `_remove`, which nothing called, is gone.
+ * Changed for plovent: `_remove`, which nothing called, is gone. The visitor's
+ * answer can be kept apart from their state (`consentStorage`), in a cookie
+ * the site's server reads. And a client handling consent keeps its state in
+ * memory until it may keep it on the device (`persist`), as posthog-js's
+ * `_is_persistence_disabled` does: cookieless, as posthog-js's sentinel
+ * visitor, with nothing read from the device or written to it but the
+ * answer; and it forgets what it kept when the visitor says no, as
+ * posthog-js's `set_disabled(true)` removes it.
  */
 
 import type { KeyValueStore, SessionContext } from "./common/index.ts";
 
+import { COOKIELESS_SENTINEL } from "./sentinel.ts";
 import { createId } from "./id.ts";
 import type { NewSessionReason, StorageLike } from "./types.ts";
 
@@ -214,6 +222,9 @@ const createInitialState = (deviceId = createId(), anonymousId = deviceId): Pers
 	extensionData: emptyRecord<Record<string, unknown>>(),
 });
 
+/** posthog-js's cookieless visitor: its sentinel for a distinct id, and no device. */
+const cookielessState = (): PersistedState => createInitialState("", COOKIELESS_SENTINEL);
+
 /** The visitor a server chose for the page, which a first visit starts as. */
 export interface BootstrapIdentity {
 	readonly distinctId: string;
@@ -395,6 +406,27 @@ export const getDefaultSessionStorage = (): StorageLike | undefined => {
 	}
 };
 
+export interface BrowserStateOptions {
+	readonly projectToken: string;
+	/** Where the visitor's state is kept while it may be: none keeps it in memory. */
+	readonly storage: StorageLike | undefined;
+	readonly persistenceKey: string | undefined;
+	readonly consentPersistenceName: string | undefined;
+	/** Where the visitor's answer is kept: `storage` unless another is given. */
+	readonly consentStorage?: StorageLike | undefined;
+	readonly optOutByDefault: boolean;
+	readonly windowStorageFactory: (() => StorageLike | undefined) | undefined;
+	readonly onConsentChange: (consent: ConsentState, previousConsent: ConsentState) => void;
+	/** The visitor the page's server chose, or how to find them: read only once state may be kept. */
+	readonly bootstrap?: BootstrapIdentity | (() => BootstrapIdentity | undefined) | undefined;
+	/**
+	 * Keep state on the device from the start. Default true; false starts in
+	 * memory, cookieless, reading nothing from the device but the answer,
+	 * until `persist()`.
+	 */
+	readonly persist?: boolean | undefined;
+}
+
 export class BrowserState {
 	private _state: PersistedState;
 	private _consent: ConsentState;
@@ -412,30 +444,29 @@ export class BrowserState {
 	private _lastConsentValue: unknown = null;
 	private _ignoredConsentValue: unknown;
 	private _hasIgnoredConsentValue = false;
+	/** Where state is kept now: the device's storage while it may be, else none. */
+	private _storage: StorageLike | undefined;
+	private _cookieless = false;
 
-	private readonly _storage: StorageLike | undefined;
+	private readonly _deviceStorage: StorageLike | undefined;
+	private readonly _consentStorage: StorageLike | undefined;
 	private readonly _projectToken: string;
 	private readonly _windowStorageFactory: (() => StorageLike | undefined) | undefined;
 	private readonly _defaultConsent: ConsentState;
+	private readonly _bootstrap: BrowserStateOptions["bootstrap"];
 	private readonly _onConsentChange: (consent: ConsentState, previousConsent: ConsentState) => void;
 	private readonly _beforeUnload = (): void => {
 		this._flushSession();
 		this._windowRemove(this._primaryWindowKey);
 	};
 
-	constructor(
-		projectToken: string,
-		storage: StorageLike | undefined,
-		persistenceKey: string | undefined,
-		consentPersistenceName: string | undefined,
-		optOutByDefault: boolean,
-		windowStorageFactory: (() => StorageLike | undefined) | undefined,
-		onConsentChange: (consent: ConsentState, previousConsent: ConsentState) => void,
-		bootstrap?: BootstrapIdentity,
-	) {
-		this._storage = storage;
+	constructor(options: BrowserStateOptions) {
+		const { projectToken, storage, persistenceKey, consentPersistenceName } = options;
+		this._deviceStorage = storage;
+		this._consentStorage = options.consentStorage ?? storage;
 		this._projectToken = projectToken;
-		this._windowStorageFactory = windowStorageFactory;
+		this._windowStorageFactory = options.windowStorageFactory;
+		this._bootstrap = options.bootstrap;
 		this._stateKey = persistenceKey ?? `ph_${projectToken}_posthog_browser_v2`;
 		const windowPrefix = persistenceKey ?? `ph_${projectToken}`;
 		this._windowKey = `${windowPrefix}_window_id`;
@@ -444,28 +475,117 @@ export class BrowserState {
 			consentPersistenceName === undefined
 				? `__ph_opt_in_out_${projectToken}`
 				: consentPersistenceName;
-		this._defaultConsent = optOutByDefault ? "denied" : "implicit";
+		this._defaultConsent = options.optOutByDefault ? "denied" : "implicit";
 		this._consent = this._defaultConsent;
-		this._onConsentChange = onConsentChange;
+		this._onConsentChange = options.onConsentChange;
 
-		const [consentRead, storedConsent] = this._read(this.consentKey);
+		this._migrateConsent();
+		const [consentRead, storedConsent] = this._readConsent();
 		if (consentRead) {
 			this._lastConsentValue = storedConsent;
 			this._consent = decodeConsent(storedConsent) ?? this._defaultConsent;
 		}
+		if (options.persist === false) {
+			this._cookieless = true;
+			this._state = cookielessState();
+			return;
+		}
+		this._storage = storage;
+		this._state = this._loadState();
+	}
+
+	/**
+	 * The visitor's state from the device: their own first, then one
+	 * posthog-js left, then the one the page's server chose (a server's choice
+	 * never replaces a returning visitor), else a new one.
+	 */
+	private _loadState(): PersistedState {
 		const [stateRead, storedState] = this._read(this._stateKey);
-		// A visitor of its own first, then one posthog-js left, then the one the
-		// page's server chose: a server's choice never replaces a returning visitor.
-		this._state =
+		const state =
 			parseState(typeof storedState === "string" ? storedState : null) ??
-			(stateRead ? postHogJsVisitor(projectToken, storage) : undefined) ??
-			bootstrapState(bootstrap) ??
+			(stateRead ? postHogJsVisitor(this._projectToken, this._storage) : undefined) ??
+			bootstrapState(this._readBootstrap()) ??
 			createInitialState();
-		this._lastActivityWriteTimestamp = this._state.session?.lastActivityTimestamp ?? 0;
+		this._state = state;
+		this._lastActivityWriteTimestamp = state.session?.lastActivityTimestamp ?? 0;
 		this._stateReadPending = !stateRead;
 		if (stateRead) {
 			this._save();
 		}
+		return state;
+	}
+
+	private _readBootstrap(): BootstrapIdentity | undefined {
+		try {
+			return typeof this._bootstrap === "function" ? this._bootstrap() : this._bootstrap;
+		} catch {
+			return undefined;
+		}
+	}
+
+	/**
+	 * Keeps state on the device from now on: the visitor's own, read back, as a
+	 * new client would start. What was kept in memory meanwhile, cookieless,
+	 * is dropped, as posthog-js resets on opting in from cookieless mode.
+	 */
+	persist(): void {
+		if (!this._cookieless && this._storage === this._deviceStorage) {
+			return;
+		}
+		this._cookieless = false;
+		this._storage = this._deviceStorage;
+		this._pendingSessionReason = undefined;
+		this._clearWindow(false);
+		this._loadState();
+	}
+
+	/**
+	 * Keeps nothing on the device from now on: the visitor is posthog-js's
+	 * cookieless one, in memory. With `forget`, what was kept on the device
+	 * goes too, the visitor's state and their tab's window, as posthog-js
+	 * removes its persistence when it is disabled.
+	 */
+	toMemory(forget: boolean): void {
+		if (forget) {
+			this.forget();
+		}
+		this._removeWindowListener();
+		this._windowStorage = undefined;
+		this._windowStorageInitialized = false;
+		this._windowId = "";
+		this._storage = undefined;
+		this._cookieless = true;
+		this._stateReadPending = false;
+		this._pendingSessionReason = undefined;
+		this._lastActivityWriteTimestamp = 0;
+		this._state = cookielessState();
+	}
+
+	/** Removes what this client kept on the device: the visitor's state, and their tab's window. */
+	forget(): void {
+		try {
+			this._deviceStorage?.removeItem(this._stateKey);
+		} catch {
+			// What cannot be removed is no longer read.
+		}
+		let windowStorage: StorageLike | undefined;
+		try {
+			windowStorage = this._windowStorage ?? this._windowStorageFactory?.();
+		} catch {
+			windowStorage = undefined;
+		}
+		for (const key of [this._windowKey, this._primaryWindowKey]) {
+			try {
+				windowStorage?.removeItem(key);
+			} catch {
+				// Window state is the tab's alone, and dies with it.
+			}
+		}
+	}
+
+	/** Whether the visitor is posthog-js's cookieless one, kept in memory. */
+	get cookieless(): boolean {
+		return this._cookieless;
 	}
 
 	prepare(): boolean {
@@ -492,7 +612,7 @@ export class BrowserState {
 		return this._state.deviceId;
 	}
 
-	/** Whether state is kept across pages: false with no storage. */
+	/** Whether state is kept across pages: false with no storage, and while it is kept in memory. */
 	get persistent(): boolean {
 		return this._storage !== undefined;
 	}
@@ -529,7 +649,7 @@ export class BrowserState {
 	}
 
 	refreshConsent(): ConsentState {
-		const [read, value] = this._read(this.consentKey);
+		const [read, value] = this._readConsent();
 		return read ? this.observeConsent(value) : this._consent;
 	}
 
@@ -653,6 +773,12 @@ export class BrowserState {
 	}
 
 	reset(): void {
+		// A cookieless visitor is posthog-js's sentinel one again, with nothing to rotate.
+		if (this._cookieless) {
+			this._state = cookielessState();
+			this._pendingSessionReason = undefined;
+			return;
+		}
 		const [, external] = this._readPersistedState();
 		const now = Date.now();
 		const safeNow = isTimestamp(now) ? now : 0;
@@ -671,16 +797,36 @@ export class BrowserState {
 		this._windowRemove(this._primaryWindowKey);
 	}
 
+	// The answer is written before it is applied, so that whatever reads it back
+	// while hearing of it reads the answer, not the one before.
 	optIn(): boolean {
-		this._applyConsent("granted");
 		const written = this._writeConsent("1");
+		this._applyConsent("granted");
 		this._save();
 		return written;
 	}
 
 	optOut(): boolean {
+		const written = this._writeConsent("0");
 		this._applyConsent("denied");
-		return this._writeConsent("0");
+		return written;
+	}
+
+	/**
+	 * Forgets the visitor's answer, as posthog-js's `clear_opt_in_out_capturing`
+	 * does: consent is the default again until they answer.
+	 */
+	clearConsent(): void {
+		try {
+			this._consentStorage?.removeItem(this.consentKey);
+			this._lastConsentValue = null;
+			this._hasIgnoredConsentValue = false;
+		} catch {
+			// What cannot be removed is still there to read: this client ignores it.
+			this._ignoredConsentValue = this._lastConsentValue;
+			this._hasIgnoredConsentValue = true;
+		}
+		this._applyConsent(this._defaultConsent);
 	}
 
 	keyValueStore(namespace: string, canAccess: () => boolean = () => true): KeyValueStore {
@@ -770,7 +916,7 @@ export class BrowserState {
 
 		let storage: StorageLike | undefined;
 		try {
-			storage = this._windowStorageFactory?.();
+			storage = this._cookieless ? undefined : this._windowStorageFactory?.();
 		} catch {
 			storage = undefined;
 		}
@@ -803,7 +949,7 @@ export class BrowserState {
 			this._windowStorage = preparedStorage;
 		} else {
 			try {
-				this._windowStorage = this._windowStorageFactory?.();
+				this._windowStorage = this._cookieless ? undefined : this._windowStorageFactory?.();
 			} catch {
 				this._windowStorage = undefined;
 			}
@@ -964,13 +1110,14 @@ export class BrowserState {
 	}
 
 	private _writeConsent(value: "0" | "1"): boolean {
-		if (!this._storage) {
+		const storage = this._consentStorage;
+		if (!storage) {
 			this._ignoredConsentValue = this._lastConsentValue;
 			this._hasIgnoredConsentValue = true;
 			return false;
 		}
 		try {
-			this._storage.setItem(this.consentKey, value);
+			storage.setItem(this.consentKey, value);
 			this._lastConsentValue = value;
 			this._hasIgnoredConsentValue = false;
 			return true;
@@ -978,6 +1125,45 @@ export class BrowserState {
 			this._ignoredConsentValue = this._lastConsentValue;
 			this._hasIgnoredConsentValue = true;
 			return false;
+		}
+	}
+
+	/** The visitor's answer as kept: read whether or not state is kept on the device. */
+	private _readConsent(): StoredValue {
+		const storage = this._consentStorage;
+		if (!storage) {
+			return [true, null];
+		}
+		try {
+			return [true, storage.getItem(this.consentKey)];
+		} catch {
+			return [false, null];
+		}
+	}
+
+	/**
+	 * An answer kept in the device's storage, where it is now kept elsewhere (a
+	 * cookie): moved there, as posthog-js's `ConsentManager` moves it between
+	 * its stores, so a visitor who answered before keeps their answer.
+	 */
+	private _migrateConsent(): void {
+		const from = this._deviceStorage;
+		const to = this._consentStorage;
+		if (!from || !to || from === to) {
+			return;
+		}
+		try {
+			const previous = from.getItem(this.consentKey);
+			if (previous === null) {
+				return;
+			}
+			const decoded = decodeConsent(previous);
+			if (to.getItem(this.consentKey) === null && decoded !== undefined) {
+				to.setItem(this.consentKey, decoded === "granted" ? "1" : "0");
+			}
+			from.removeItem(this.consentKey);
+		} catch {
+			// The answer stays where it was, and reads as none here.
 		}
 	}
 

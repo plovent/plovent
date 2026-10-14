@@ -9,6 +9,7 @@
  * server injects scripts of its own.
  */
 
+import { ploventRequest } from "@plovent/vite/tanstack-start";
 import { createMiddleware, createStart } from "@tanstack/react-start";
 
 const policy = (nonce: string) =>
@@ -21,8 +22,9 @@ const policy = (nonce: string) =>
 		// The glass's displacement maps are data: images, drawn in the page.
 		"img-src 'self' data: blob:",
 		"font-src 'self'",
-		// The logo's worker uses approximate IP location and current weather.
-		"connect-src 'self' https://get.geojs.io https://api.open-meteo.com",
+		// The logo's worker uses approximate IP location and current weather;
+		// plovent's client sends its events to the test deployment.
+		"connect-src 'self' https://get.geojs.io https://api.open-meteo.com https://plovent-test.example.workers.dev",
 		"worker-src 'self'",
 		"object-src 'none'",
 		"base-uri 'none'",
@@ -58,5 +60,8 @@ const securityHeaders = createMiddleware().server(async ({ next }) => {
 });
 
 export const startInstance = createStart(() => ({
-	requestMiddleware: [securityHeaders],
+	// plovent's inside the security headers: each request's span gets the
+	// visitor's random ids for Cloudflare's Issues and traces, a returning
+	// visitor's page gets their flags, and the response its Ray ID.
+	requestMiddleware: [securityHeaders, createMiddleware().server(ploventRequest)],
 }));

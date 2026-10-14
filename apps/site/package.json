@@ -9,7 +9,9 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "deploy": "vite build && wrangler deploy"
+    "deploy": "vite build && wrangler deploy",
+    "mark": "orb3d poster --preset sunset --size 96 --out public/mark.png",
+    "gauge": "node scripts/rain-gauge.mjs"
   },
   "dependencies": {
     "@base-ui/react": "catalog:",
@@ -23,6 +25,7 @@
     "@orb3d/core": "catalog:",
     "@phosphor-icons/react": "catalog:",
     "@plovent/browser": "workspace:*",
+    "@plovent/vite": "workspace:*",
     "@tanstack/react-router": "catalog:",
     "@tanstack/react-start": "catalog:",
     "fumadocs-core": "catalog:",
@@ -38,6 +41,7 @@
     "@types/react-dom": "catalog:",
     "@vitejs/plugin-react": "catalog:",
     "oxc-transform-react": "catalog:",
+    "playwright": "catalog:",
     "tailwindcss": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",

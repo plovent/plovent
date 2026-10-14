@@ -41,6 +41,16 @@ function getWorker() {
 	return current;
 }
 
+/**
+ * `?webgl=force` draws the live sky on a software rasterizer too, as orb3d's
+ * `webgl: "force"` does. Without it, the worker keeps the poster there. It is
+ * for automated screenshots and recordings: headless Chromium draws on
+ * SwiftShader, which counts as software.
+ */
+function forcedWebGL() {
+	return new URLSearchParams(location.search).get("webgl") === "force";
+}
+
 /** Upgrade a logo or hero to a worker canvas, and release it on React unmount. */
 export function mountWeatherScene(
 	root: HTMLElement,
@@ -48,7 +58,6 @@ export function mountWeatherScene(
 	target: WeatherTarget = "orb",
 ) {
 	const id = ++nextId;
-	const svg = root.closest("svg");
 	const now = new Date();
 	root.title = "Local sky";
 	root.dataset.sky = now.getHours() >= 6 && now.getHours() < 18 ? "day" : "night";
@@ -83,12 +92,10 @@ export function mountWeatherScene(
 	const poster = () => {
 		delete root.dataset.orbReady;
 		delete root.dataset.orbWeather;
-		svg?.removeAttribute("data-orb-ready");
 	};
 	const receive = (message: OrbReply) => {
 		if (message.type === "ready") {
 			root.dataset.orbReady = "true";
-			svg?.setAttribute("data-orb-ready", "true");
 		} else if (message.type === "weather") {
 			root.title = `${message.label} · Weather by Open-Meteo`;
 			root.dataset.orbWeather = "live";
@@ -113,6 +120,7 @@ export function mountWeatherScene(
 					time: now.getTime(),
 					offset: now.getTimezoneOffset(),
 					reduced: motion.matches,
+					force: forcedWebGL(),
 				} satisfies OrbCommand,
 				[offscreen],
 			);

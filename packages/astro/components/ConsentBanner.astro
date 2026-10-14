@@ -1,0 +1,33 @@
+---
+/**
+ * `<plovent-consent>`, placed here rather than at the end of the page: shown
+ * only where the visitor must be asked, or opens their choices. Its code
+ * loads in the browser with the page's scripts. The integration already shows
+ * one where needed; place this to choose where it sits, or its words.
+ */
+interface Props {
+	/** The site's privacy page. Default: the integration's, else the deployment's notice. */
+	privacyUrl?: string;
+	/** A corner (default `bottom-left`), the bottom edge, or `inline`, where it is placed. */
+	position?: "bottom" | "bottom-left" | "bottom-right" | "inline";
+	message?: string;
+	acceptLabel?: string;
+	rejectLabel?: string;
+	privacyLabel?: string;
+}
+const { privacyUrl, position, message, acceptLabel, rejectLabel, privacyLabel } = Astro.props;
+---
+
+<plovent-consent
+	privacy-url={privacyUrl}
+	position={position}
+	message={message}
+	accept-label={acceptLabel}
+	reject-label={rejectLabel}
+	privacy-label={privacyLabel}></plovent-consent>
+
+<script>
+	import { defineConsentElement } from "virtual:plovent/consent";
+
+	defineConsentElement();
+</script>

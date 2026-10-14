@@ -1,0 +1,25 @@
+---
+/**
+ * The deployment's privacy notice for the project, its sections in the page's
+ * own markup and styles: written from what the project actually does, fetched
+ * as the page renders, or at build time for a page built once. Where the
+ * deployment cannot be reached, a link to its notice instead.
+ */
+import { noticeHtml, privacyNotice, privacyUrl } from "virtual:plovent/privacy";
+
+interface Props {
+	/** The sections' heading level. Default 2, under the page's own `<h1>`. */
+	headingLevel?: 2 | 3 | 4;
+	/** The notice's title as an `<h1>` first. */
+	title?: boolean;
+}
+const { headingLevel, title } = Astro.props;
+let html: string | undefined;
+try {
+	html = noticeHtml(await privacyNotice(), { headingLevel, title });
+} catch (error) {
+	console.warn(`plovent: the privacy notice could not be fetched: ${(error as Error).message}`);
+}
+---
+
+{html ? <Fragment set:html={html} /> : privacyUrl ? <p><a href={privacyUrl}>Read the privacy notice.</a></p> : null}

@@ -421,6 +421,13 @@ import {
 	uuidOf,
 } from "./surveys.ts";
 import {
+	NO_PRIVACY_FACTS,
+	noticeHtml,
+	noticeMarkdown,
+	type PrivacyFacts,
+	privacyNotice,
+} from "./privacy.ts";
+import {
 	changesReplay,
 	checkSettings,
 	filtersTestAccounts,
@@ -676,6 +683,13 @@ export interface ApiOptions {
 	 * them, the deployment's one, `PROJECT_ID`.
 	 */
 	projects?: ApiProjects;
+	/**
+	 * What the project's privacy notice says of the deployment beyond the
+	 * API's own (§5.46): its replay, heatmaps and dead clicks switches, whether
+	 * it counts without cookies, and where its data is kept. Without it, as if
+	 * none were on.
+	 */
+	privacy?: PrivacyFacts;
 }
 
 /** A deployment's projects, and what each one's requests are answered with. */
@@ -2651,6 +2665,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	archiveSurveyResponse: (a) => archiveResponse(a, true),
 	unarchiveSurveyResponse: (a) => archiveResponse(a, false),
 	projectSettings: async (a) => json(settingsOf(await flagsOf(a).projectSettings())),
+	privacyNotice: (a) => answerPrivacyNotice(a),
 	updateProjectSettings: async (a) => {
 		const body = await readBody(a.request);
 		refuseRevenueSettings(body);
@@ -2721,12 +2736,16 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		const refreshing =
 			parsed.output.test_account_filters !== undefined &&
 			(await refreshed(a, leavesOutTestAccounts)) > 0;
-		// Remote config reads `surveys_opt_in`, the autocapture switches and replay's from the definitions' copy.
+		// Remote config reads `surveys_opt_in`, the autocapture switches, replay's and consent's
+		// from the definitions' copy, and ingest and `/flags` the cookieless mode (§5.46).
 		if (
 			refreshing ||
 			parsed.output.surveys_opt_in !== undefined ||
 			parsed.output.autocapture_exceptions_opt_in !== undefined ||
 			parsed.output.autocapture_opt_out !== undefined ||
+			parsed.output.cookieless_server_hash_mode !== undefined ||
+			parsed.output.consent_required !== undefined ||
+			parsed.output.consent_required_unknown_country !== undefined ||
 			changesReplay(parsed.output)
 		) {
 			await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
@@ -4376,6 +4395,66 @@ async function testAccountsName(a: Asked, cohortId: number): Promise<boolean> {
 			(filter as { type?: unknown; value?: unknown } | null)?.type === "cohort" &&
 			Number((filter as { value?: unknown }).value) === cohortId,
 	);
+}
+
+/**
+ * `GET /v0/privacy/notice` (§5.46): public, the project named by its SDK's
+ * token, `?token=`, else the one the request names or the default, as the
+ * rest of the API's (§3.2); as JSON, unless it asks for Markdown or HTML. Cached five minutes
+ * by whoever fetches it, and fetchable from any page.
+ */
+async function answerPrivacyNotice(a: Unauthenticated): Promise<Response> {
+	const format = a.url.searchParams.get("format") ?? "json";
+	if (format !== "markdown" && format !== "html" && format !== "json") {
+		throw invalid("invalid_value", "`format` is `markdown`, `html` or `json`", "format");
+	}
+	const token = a.url.searchParams.get("token");
+	let { env, options } = a;
+	let project = a.project;
+	if (token) {
+		const projects = options.projects;
+		const found = projects?.list().find((candidate) => candidate.token === token);
+		if (projects && found) {
+			({ env, options } = forProject(env, options, found));
+			project = found;
+		} else if (projects || token !== env.PROJECT_TOKEN) {
+			throw notFound("no project here has that token: send the one its SDKs send, as `token`");
+		}
+	}
+	const settings = settingsOf(options.flags ? await options.flags.projectSettings() : {});
+	const destinations =
+		options.flags && options.destinations
+			? (await options.flags.listHogFunctions())
+					.filter((fn) => fn.enabled && !fn.deleted && fn.type === "destination")
+					.map((fn) => (typeof fn.name === "string" && fn.name !== "" ? fn.name : "a destination"))
+			: [];
+	const notice = privacyNotice({
+		project: {
+			id: projectOf(env),
+			name: project?.name ?? projectOf(env),
+			token: project?.token ?? env.PROJECT_TOKEN ?? "",
+		},
+		settings,
+		facts: options.privacy ?? NO_PRIVACY_FACTS,
+		offered: {
+			errors: options.issues !== undefined,
+			logs: offers(options.products, "logs"),
+			surveys: options.flags !== undefined && offers(options.products, "surveys"),
+		},
+		destinations: [...new Set(destinations)],
+	});
+	const headers = {
+		"cache-control": "public, max-age=300",
+		"access-control-allow-origin": "*",
+	};
+	if (format === "json") return Response.json(notice, { headers });
+	return new Response(format === "html" ? noticeHtml(notice) : noticeMarkdown(notice), {
+		headers: {
+			...headers,
+			"content-type":
+				format === "html" ? "text/html; charset=utf-8" : "text/markdown; charset=utf-8",
+		},
+	});
 }
 
 function flagsOf(a: Pick<Asked, "options">): FlagStore {

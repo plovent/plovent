@@ -217,9 +217,10 @@ describe("an Astro site on Cloudflare", () => {
 			} as Parameters<typeof unstable_startWorker>[0]);
 			try {
 				await worker.ready;
+				// A returning visitor who said yes, as the browser library keeps the answer: their cookie is read.
 				const cookie = `${identityCookieName(PROJECT_TOKEN)}=${encodeURIComponent(
 					serializeIdentityCookie({ distinctId: "visitor-9", isIdentified: true }),
-				)}`;
+				)}; __ph_opt_in_out_${PROJECT_TOKEN}=1`;
 				const page = await worker.fetch("http://localhost/live", {
 					headers: { accept: "text/html", cookie, "cf-ray": "8d3f2c1b7a9e1234-LHR" },
 				});
@@ -234,7 +235,8 @@ describe("an Astro site on Cloudflare", () => {
 				const first = await worker.fetch("http://localhost/live", {
 					headers: { accept: "text/html" },
 				});
-				expect(await first.text()).not.toContain("__PLOVENT_BOOTSTRAP__");
+				// No one to bootstrap: at most what was decided of consent.
+				expect(await first.text()).not.toContain('"distinctId"');
 			} finally {
 				await worker.dispose();
 			}
