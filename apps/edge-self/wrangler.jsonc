@@ -63,11 +63,12 @@
     // recordings by, with the CONSOLE_LOGS stream bound as the others are.
     "SESSION_RECORDING": "30d",
 
-    // Heatmaps (API.md §5.17): posthog-js records clicks, rage and dead
-    // clicks, mouse rests and page views' scroll depths for heatmaps, kept in
-    // the HEATMAPS stream, which infra/provision.sh makes, bound in `pipelines`
-    // below as the others are. Off unless true, as in PostHog.
-    "HEATMAPS_OPT_IN": false,
+    // Heatmaps (API.md §5.17): the browser library records clicks, rage and
+    // dead clicks, mouse rests and page views' scroll depths for heatmaps,
+    // kept in the HEATMAPS stream, which infra/provision.sh makes, bound in
+    // `pipelines` below as the others are. Part of the loop, so on; false
+    // turns them off, as PostHog's default has them.
+    "HEATMAPS_OPT_IN": true,
     // Logs, metrics and traces below are parked unless PRODUCTS names them.
     // OpenTelemetry logs (API.md §5.23): `/posthog/i/v1/logs` keeps every
     // record posthog-js, posthog-node or an OTLP exporter sends in the LOGS
@@ -102,10 +103,11 @@
     // TRACES_RETENTION_DAYS, 14 unless set.
     // "TRACES_RETENTION_DAYS": 14,
     //
-    // posthog-js's dead clicks: a `$dead_click` event for a click nothing
-    // answered, where a site has not said, as PostHog's capture_dead_clicks.
-    // The web stats table's frustration metrics count them (API.md §5.13).
-    "CAPTURE_DEAD_CLICKS": false,
+    // Dead clicks: a `$dead_click` event for a click nothing answered, where
+    // a site has not said, as PostHog's capture_dead_clicks. The web stats
+    // table's frustration metrics count them (API.md §5.13). Part of the
+    // loop, so on.
+    "CAPTURE_DEAD_CLICKS": true,
 
     // The rollup job's R2 SQL connection. The token is a secret:
     //   wrangler secret put R2_SQL_TOKEN
@@ -251,14 +253,17 @@
   // and Spark, which a Worker cannot run. Started by the cron every day at
   // DAILY_JOB_HOUR UTC, it needs a catalog token that can write:
   //   wrangler secret put R2_CATALOG_TOKEN
-  // The image builds from the repository root, for linux/amd64. `wrangler
-  // deploy` builds it first, with Docker; `wrangler deploy --containers-rollout
-  // none` deploys the Worker alone and leaves the container as it is.
+  // The image (containers/daily/Dockerfile, linux/amd64) is built and pushed
+  // to Cloudflare's registry by scripts/push-daily-image.sh, with Apple's
+  // `container` or Docker, which prints the name to put here; a deploy that
+  // names a pushed image builds nothing. `"image": "../../containers/daily/Dockerfile"`
+  // with `"image_build_context": "../.."` has `wrangler deploy` build it with
+  // Docker instead. `wrangler deploy --containers-rollout none` deploys the
+  // Worker alone and leaves the container as it is.
   "containers": [
     {
       "class_name": "DailyJob",
-      "image": "../../containers/daily/Dockerfile",
-      "image_build_context": "../..",
+      "image": "registry.cloudflare.com/00000000000000000000000000000000/plovent-daily:4c7ff18",
       // Spark's driver wants a few GiB; this is the smallest type with room.
       "instance_type": "standard-2",
       "max_instances": 1,
@@ -295,9 +300,17 @@
     { "binding": "OVERRIDES", "stream": "00000000000000000000000000000000" },
     { "binding": "PERSONS", "stream": "00000000000000000000000000000000" },
     { "binding": "GROUPS", "stream": "00000000000000000000000000000000" },
+    // person_event_daily
     { "binding": "ROLLUP", "stream": "00000000000000000000000000000000" },
+    // event_counts_15m
     { "binding": "COUNTS", "stream": "00000000000000000000000000000000" },
+    // person_event_first
     { "binding": "FIRSTS", "stream": "00000000000000000000000000000000" },
+    // session_replay_events, console_logs and heatmaps: replay, its console
+    // lines, and heatmaps' points, all in the loop.
+    { "binding": "RECORDINGS", "stream": "00000000000000000000000000000000" },
+    { "binding": "CONSOLE_LOGS", "stream": "00000000000000000000000000000000" },
+    { "binding": "HEATMAPS", "stream": "00000000000000000000000000000000" },
   ],
 
   // The rollup job. Every five minutes, matching the roll interval: a tick

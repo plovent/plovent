@@ -14,7 +14,7 @@
 #
 set -euo pipefail
 
-BUCKET="${BUCKET:-plovent-events}"
+BUCKET="${BUCKET:-plovent-test}"
 WORKER="${WORKER:-plovent}"
 cd "$(dirname "$0")/.."
 

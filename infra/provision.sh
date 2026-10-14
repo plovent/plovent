@@ -38,7 +38,7 @@ if [ -z "$DRY_RUN" ]; then
 fi
 CATALOG_TOKEN="${CATALOG_TOKEN:-<CATALOG_TOKEN>}"
 
-BUCKET="${BUCKET:-plovent-events}"
+BUCKET="${BUCKET:-plovent-test}"
 cd "$(dirname "$0")/.."
 
 # Everything that touches the account goes through here, so --dry-run cannot

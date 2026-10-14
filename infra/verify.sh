@@ -7,7 +7,7 @@
 #
 set -euo pipefail
 
-BUCKET="${BUCKET:-plovent-events}"
+BUCKET="${BUCKET:-plovent-test}"
 cd "$(dirname "$0")/.."
 fail=0
 
