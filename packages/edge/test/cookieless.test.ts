@@ -107,7 +107,10 @@ function pageEvent(at: number, extra: Record<string, unknown> = {}) {
 
 /** A browser's capture: from `ip`, with its own user agent, as posthog-js posts a batch. */
 function capture(events: unknown[], ip = ADDRESS, userAgent = UA): Request {
-	return new Request(`${ORIGIN}/e/?ver=1.300.0&_=${Date.now()}`, {
+	// Sent when the test's clock says, not the wall clock's: `_` is the batch's `sent_at`, and a
+	// skew between them moves every timestamp, past midnight in the evening (UTC).
+	const sentAt = Date.parse((events[0] as { timestamp?: string } | undefined)?.timestamp ?? "");
+	return new Request(`${ORIGIN}/e/?ver=1.300.0&_=${Number.isNaN(sentAt) ? Date.now() : sentAt}`, {
 		method: "POST",
 		body: JSON.stringify({ api_key: TOKEN, batch: events }),
 		headers: {
@@ -436,3 +439,221 @@ function edgeOf(project: string, flags: StoredFlag[]) {
 			},
 		});
 }
+
+// ---------------------------------------------------------------------------
+// A running experiment and cookieless visitors, and a visit carried over at a yes.
+
+/** An experiment's flag: rule experiment 7, half control, half test. */
+const experimentFlag = stored(8, "checkout", {
+	version: 2,
+	return_type: "string",
+	default_value: null,
+	rules: [
+		{
+			id: ruleId(8),
+			rule_type: "experiment",
+			targeting: { properties: [] },
+			experiment_id: 7,
+			paused: false,
+			rollout_percentage: 100,
+			on_rollout_miss: "return_default",
+			assignment_algorithm: "sha1_60_v1",
+			seed: "seed-8",
+			variants: [
+				{ key: "control", weight: 50, value: "standard" },
+				{ key: "test", weight: 50, value: "compact" },
+			],
+		},
+	],
+});
+
+/** An edge whose experiment 7 runs, treating cookieless visitors as `mode` says; or not running. */
+function experimentEdge(mode: "control" | "visit_days" | "ended", project = `carry-${++projects}`) {
+	const port: FlagsPort = {
+		definitions: async (now): Promise<Definitions> => ({
+			flags: [experimentFlag],
+			cohorts: [],
+			tallies: [],
+			tallyZone: "UTC",
+			surveys: [],
+			surveysOptIn: false,
+			groupTypes: {},
+			...(mode === "ended" ? {} : { cookielessExperiments: { "7": { mode, control: "control" } } }),
+			revision: 1,
+			read_at: now,
+		}),
+		person: async () => null,
+		timezone: "UTC",
+		geoip: {},
+	};
+	return (request: Request) =>
+		handleRequest(request, {
+			deps: { tenants: new StaticTenantResolver(TOKEN, project) } as unknown as IngestDeps,
+			flags: () => port,
+			cookieless: {
+				store: objectCookielessStore(env.COOKIELESS),
+				mode: async () => 2,
+				timezone: () => "UTC",
+			},
+		});
+}
+
+/** `/flags` v3 from a browser at `ip`: the sentinel unless the body names another id. */
+function flagsV3(body: Record<string, unknown>, ip: string, headers: Record<string, string> = {}) {
+	return new Request(`${ORIGIN}/flags/?v=3`, {
+		method: "POST",
+		body: JSON.stringify({ token: TOKEN, distinct_id: SENTINEL, timezone: "UTC", ...body }),
+		headers: {
+			"content-type": "application/json",
+			"cf-connecting-ip": ip,
+			"user-agent": UA,
+			origin: SITE,
+			...headers,
+		},
+	});
+}
+
+interface V3 {
+	flags: Record<
+		string,
+		{ value: unknown; reason: { code: string }; metadata: { variant_key?: string } }
+	>;
+	cookielessCarry?: string;
+}
+const v3 = async (response: Response): Promise<V3> => {
+	expect(response.status).toBe(200);
+	return (await response.json()) as V3;
+};
+const addresses = Array.from({ length: 16 }, (_, i) => `198.51.100.${i + 20}`);
+
+describe("cookieless visitors in a running experiment", () => {
+	it("are held in its control, unsplit, where it holds them out", async () => {
+		const call = experimentEdge("control");
+		for (const ip of addresses) {
+			const { flags: answered } = await v3(await call(flagsV3({}, ip)));
+			expect(answered.checkout).toMatchObject({
+				value: "standard",
+				reason: { code: "cookieless_control" },
+				metadata: { variant_key: "control" },
+			});
+		}
+	});
+
+	it("are split by their daily hash where it counts their visit days, and as anyone once it ends", async () => {
+		for (const mode of ["visit_days", "ended"] as const) {
+			const call = experimentEdge(mode);
+			const seen = new Set<string | undefined>();
+			for (const ip of addresses) {
+				seen.add((await v3(await call(flagsV3({}, ip)))).flags.checkout?.metadata.variant_key);
+			}
+			expect(seen).toEqual(new Set(["control", "test"]));
+		}
+	});
+
+	it("are told nothing of a carry: a cookieless request asking for one is answered as cookieless", async () => {
+		const call = experimentEdge("visit_days");
+		const answer = await v3(
+			await call(flagsV3({ cookieless_carry: true }, addresses[0] as string)),
+		);
+		expect(answer.cookielessCarry).toBeUndefined();
+	});
+});
+
+describe("a cookieless visit carried over at a yes", () => {
+	it("keeps the visitor's bucket: the yes's request and every one after answer as the visit did", async () => {
+		const call = experimentEdge("visit_days");
+		for (const [i, ip] of addresses.entries()) {
+			const before = (await v3(await call(flagsV3({}, ip)))).flags.checkout?.metadata.variant_key;
+			const yes = await v3(
+				await call(flagsV3({ distinct_id: `anon-${i}`, cookieless_carry: true }, ip)),
+			);
+			expect(yes.flags.checkout?.metadata.variant_key).toBe(before);
+			expect(yes.cookielessCarry).toMatch(/^c1\./u);
+			// Later, from another network and browser: the sealed visit, not the request, decides.
+			const later = await v3(
+				await call(
+					flagsV3(
+						{ distinct_id: `anon-${i}`, cookieless_carry: yes.cookielessCarry },
+						"192.0.2.200",
+						{ "user-agent": "Another/1.0" },
+					),
+				),
+			);
+			expect(later.flags.checkout?.metadata.variant_key).toBe(before);
+			expect(later.cookielessCarry).toBeUndefined();
+		}
+	});
+
+	it("holds the visitor in the control of an experiment holding them out when they said yes, while it runs", async () => {
+		const project = `carry-held-${++projects}`;
+		const running = experimentEdge("control", project);
+		const yes = await v3(
+			await running(
+				flagsV3({ distinct_id: "anon-held", cookieless_carry: true }, addresses[1] as string),
+			),
+		);
+		expect(yes.flags.checkout).toMatchObject({
+			reason: { code: "cookieless_control" },
+			value: "standard",
+		});
+		const after = await v3(
+			await running(
+				flagsV3(
+					{ distinct_id: "anon-held", cookieless_carry: yes.cookielessCarry },
+					addresses[1] as string,
+				),
+			),
+		);
+		expect(after.flags.checkout?.reason.code).toBe("cookieless_control");
+		// Once it no longer runs, they are split by the visit's hash like anyone.
+		const ended = experimentEdge("ended", project);
+		const split = await v3(
+			await ended(
+				flagsV3(
+					{ distinct_id: "anon-held", cookieless_carry: yes.cookielessCarry },
+					addresses[1] as string,
+				),
+			),
+		);
+		expect(split.flags.checkout?.reason.code).toBe("experiment_split");
+	});
+
+	it("is a token the client cannot read, that opens for no other project", async () => {
+		const call = experimentEdge("visit_days", "carry-one");
+		const yes = await v3(
+			await call(
+				flagsV3({ distinct_id: "anon-x", cookieless_carry: true }, addresses[2] as string),
+			),
+		);
+		const other = experimentEdge("visit_days", "carry-two");
+		const own = (await v3(await other(flagsV3({ distinct_id: "anon-x" }, addresses[2] as string))))
+			.flags.checkout?.metadata.variant_key;
+		const elsewhere = await v3(
+			await other(
+				flagsV3(
+					{ distinct_id: "anon-x", cookieless_carry: yes.cookielessCarry },
+					addresses[2] as string,
+				),
+			),
+		);
+		expect(elsewhere.flags.checkout?.metadata.variant_key).toBe(own);
+	});
+
+	it("carries nothing, and refuses nothing, where the hash cannot be made", async () => {
+		const call = experimentEdge("visit_days");
+		const own = (await v3(await call(flagsV3({ distinct_id: "anon-y" }, addresses[3] as string))))
+			.flags.checkout?.metadata.variant_key;
+		const noOrigin = new Request(`${ORIGIN}/flags/?v=3`, {
+			method: "POST",
+			body: JSON.stringify({ token: TOKEN, distinct_id: "anon-y", cookieless_carry: true }),
+			headers: {
+				"content-type": "application/json",
+				"cf-connecting-ip": addresses[3] as string,
+				"user-agent": UA,
+			},
+		});
+		const answer = await v3(await call(noOrigin));
+		expect(answer.cookielessCarry).toBeUndefined();
+		expect(answer.flags.checkout?.metadata.variant_key).toBe(own);
+	});
+});

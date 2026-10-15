@@ -34,7 +34,7 @@
     "packages/browser/dist",
     "conformance/adapters/**",
     "apps/site/src/routeTree.gen.ts",
-    "apps/site/src/features/landing/rain-gauge/*.gen.ts",
+    "apps/site/src/features/landing/rack/*.gen.ts",
     "apps/site/scripts/anatomy",
     ".dependency-cruiser-known-violations.json",
     "packages/skills/src/catalog.generated.ts"

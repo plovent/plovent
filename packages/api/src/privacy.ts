@@ -1,15 +1,15 @@
 /**
  * A project's privacy notice (API.md §5.46), written from what the
  * deployment and the project actually do, never from a template the site
- * fills in: what is collected, given the products offered and their
- * settings; the cookie, and when it is set; counting without it before
- * consent; how long each kind of data is kept; who processes it and where;
- * and how erasure works. Plain and short, for a site to publish as it is,
+ * fills in: who runs the site, and how to reach them, where it says; what is
+ * collected, given the products offered and their settings; the cookies, and
+ * when they are set; counting without them before consent; how long each kind
+ * of data is kept; who processes it and where; and how erasure works. Plain and short, for a site to publish as it is,
  * as Markdown or HTML, or to render itself from JSON.
  */
 
 import { CONSENT_COUNTRIES, type CookielessMode } from "@plovent/cookieless/portable";
-import type { RecordingRetention } from "@plovent/schema";
+import { privacyContactKind, type RecordingRetention } from "@plovent/schema";
 import type { ProjectSettings } from "./settings.ts";
 
 /** What the notice needs of the deployment beyond the API's own, per project. */
@@ -26,6 +26,10 @@ export interface PrivacyFacts {
 	logs_retention_days: number;
 	/** Where the data is kept, in words: `DATA_LOCATION`; null where not said. */
 	location: string | null;
+	/** Who runs the site, from the deployment's config (`PRIVACY_CONTROLLER`, or the project's in `PROJECTS`); null where not said. */
+	controller: string | null;
+	/** How to reach them, from the deployment's config (`PRIVACY_CONTACT`, or the project's); null where not said. */
+	contact: string | null;
 }
 
 /** A deployment that says nothing: none of its switches on, none of its objects bound. */
@@ -36,6 +40,8 @@ export const NO_PRIVACY_FACTS: PrivacyFacts = {
 	cookieless: false,
 	logs_retention_days: 14,
 	location: null,
+	controller: null,
+	contact: null,
 };
 
 export interface PrivacyInput {
@@ -75,10 +81,27 @@ export interface PrivacyNotice {
 			domain: "the site and its subdomains";
 			set: "after consent where it is asked" | "on the first page view";
 		};
+		consent_cookie: {
+			name: string;
+			max_age_days: number;
+			same_site: "Lax";
+			secure: "on https pages";
+			domain: "the site and its subdomains";
+			holds: "the answer, 1 for yes and 0 for no";
+			set: "once the visitor answers";
+		};
 		cookieless: { mode: "stateful" | "stateless"; salt_deleted_after_hours: number } | null;
 		retention: Array<{ data: string; days: number | null }>;
 		processor: { name: "Cloudflare, Inc."; location: string | null };
 		destinations: string[];
+		/** Who runs the site and how to reach them: the project's settings, else the deployment's config. */
+		controller: {
+			name: string | null;
+			contact: string | null;
+			contact_kind: "email" | "url" | null;
+		};
+		/** The settings the notice lacks, which the site should set: `privacy_controller`, `privacy_contact`. */
+		missing: Array<"privacy_controller" | "privacy_contact">;
 	};
 }
 
@@ -106,10 +129,22 @@ function listed(codes: readonly string[]): string {
 		: `${named.slice(0, -1).join(", ")} and ${named.at(-1)}`;
 }
 
+/** A contact as the notice's Markdown links it: an address to write to, or a page. */
+function contactLink(contact: string, kind: "email" | "url"): string {
+	return `[${contact}](${kind === "email" ? `mailto:${contact}` : contact})`;
+}
+
 /** The notice, from what the project and the deployment do. */
 export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 	const { settings, facts, offered } = input;
 	const cookieName = `plovent_${input.project.token.replace(/\+/g, "PL").replace(/\//g, "SL").replace(/=/g, "EQ")}`;
+	const answerCookie = `__ph_opt_in_out_${input.project.token}`;
+	// Who runs the site: the project's settings, else the deployment's config.
+	const controller = settings.privacy_controller ?? facts.controller;
+	const contact = settings.privacy_contact ?? facts.contact;
+	const contactKind = contact ? privacyContactKind(contact) : null;
+	const reach = contact && contactKind ? contactLink(contact, contactKind) : null;
+	const site = controller ? `**${controller}**` : "the site";
 	const mode = facts.cookieless ? settings.cookieless_server_hash_mode : 0;
 	const required = settings.consent_required;
 	const requiredIn =
@@ -217,19 +252,27 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 		paragraphs: [
 			`${where}${unknown}`,
 			before,
-			"Your choice is kept in your browser, so that you are not asked again.",
+			"Your answer is kept in a cookie of its own, so that you are not asked again.",
 		],
 	};
 
 	const cookie: PrivacySection = {
 		id: "cookie",
-		heading: "The cookie",
+		heading: "The cookies",
 		paragraphs: [
-			`One first-party cookie, \`${cookieName}\`, holds a random id for your browser and your current session, and the site keeps the same in your browser's local storage. It lasts a year, is \`SameSite=Lax\` and \`Secure\` on HTTPS pages, and is shared with the site's subdomains. ${
-				requiredIn === "nowhere"
-					? "It is set on your first page view, and deleted if you opt out."
-					: "Where you are asked, it is set only after you agree, and deleted if you opt out."
-			}`,
+			"Two first-party cookies, each lasting a year, `SameSite=Lax` and `Secure` on HTTPS pages, and shared with the site's subdomains:",
+			[
+				`- **\`${cookieName}\`** holds a random id for your browser and your current session. ${
+					requiredIn === "nowhere"
+						? "It is set on your first page view, and deleted if you opt out."
+						: "Where you are asked, it is set only after you agree, and deleted if you opt out."
+				}${
+					mode === 0
+						? ""
+						: " If you agree during a visit counted without cookies, it also keeps that visit's daily id, sealed so that only the site's analytics can read it, so that any version of the site you were being shown in a test stays the same."
+				} The site keeps the same in your browser's local storage, and your tab's own ids in its session storage, and removes them if you opt out.`,
+				`- **\`${answerCookie}\`** holds your answer, \`1\` for yes and \`0\` for no, and nothing else. It is set once you answer, so that you are not asked again.`,
+			].join("\n"),
 		],
 	};
 
@@ -283,11 +326,31 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 		],
 	};
 
+	const owner: PrivacySection | null =
+		controller || reach
+			? {
+					id: "controller",
+					heading: "Who runs this site",
+					paragraphs: [
+						[
+							controller
+								? `${site} runs this site, and decides what is collected and why: it is the controller of your data.`
+								: null,
+							reach
+								? `Reach ${controller ? "them" : "whoever runs it"} about your data, or to use your rights to it, at ${reach}.`
+								: null,
+						]
+							.filter((sentence): sentence is string => sentence !== null)
+							.join(" "),
+					],
+				}
+			: null;
+
 	const erasure: PrivacySection = {
 		id: "erasure",
 		heading: "Erasure",
 		paragraphs: [
-			"Ask the site to erase what it has of you. It erases you by any id it knows you by, with every visit merged into you: your profile, events and recordings leave every report at once, and storage within about eight days.",
+			`Ask ${site} to erase what it has of you${reach ? `, at ${reach}` : ""}. It erases you by any id it knows you by, with every visit merged into you: your profile, events and recordings leave every report at once, and storage within about eight days.`,
 			...(mode === 0
 				? []
 				: [
@@ -297,6 +360,7 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 	};
 
 	const sections: PrivacySection[] = [
+		...(owner ? [owner] : []),
 		{
 			id: "collected",
 			heading: "What is collected",
@@ -331,6 +395,15 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 				set:
 					requiredIn === "nowhere" ? "on the first page view" : "after consent where it is asked",
 			},
+			consent_cookie: {
+				name: answerCookie,
+				max_age_days: 365,
+				same_site: "Lax",
+				secure: "on https pages",
+				domain: "the site and its subdomains",
+				holds: "the answer, 1 for yes and 0 for no",
+				set: "once the visitor answers",
+			},
 			cookieless:
 				mode === 0
 					? null
@@ -338,6 +411,11 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 			retention,
 			processor: { name: "Cloudflare, Inc.", location: facts.location },
 			destinations: input.destinations,
+			controller: { name: controller, contact: reach ? contact : null, contact_kind: contactKind },
+			missing: [
+				...(controller ? [] : ["privacy_controller" as const]),
+				...(reach ? [] : ["privacy_contact" as const]),
+			],
 		},
 	};
 }
@@ -354,11 +432,15 @@ export function noticeMarkdown(notice: PrivacyNotice): string {
 const escape = (text: string) =>
 	text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-/** The notice's own Markdown, inline: `code` and **strong**, the rest escaped. */
+/**
+ * The notice's own Markdown, inline: `code`, **strong** and [links](…) to
+ * an http(s) page or a mailto address, the rest escaped.
+ */
 function inline(text: string): string {
 	return escape(text)
 		.replace(/`([^`]+)`/g, "<code>$1</code>")
-		.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+		.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+		.replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^)\s]+)\)/g, '<a href="$2">$1</a>');
 }
 
 /** The notice as a page of HTML, standalone, to link to or to take the `<main>` of. */

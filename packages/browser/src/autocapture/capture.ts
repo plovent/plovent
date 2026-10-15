@@ -15,6 +15,9 @@
  *   `elementsChainAsString` says not to; plovent's remote config always does.
  * - `ph-no-capture` and `ph-sensitive` have plovent's equivalents,
  *   `plovent-no-capture` and `plovent-sensitive`.
+ * - A page marked sensitive on its `<html>` or `<body>` keeps a recovered
+ *   click, as it keeps any other, with what was clicked dropped
+ *   (`pageMarked`); posthog-js drops the click.
  * - posthog-js's element selectors (`setElementSelectors`, the
  *   `$element_selectors` property), which its surveys and product tours
  *   set, are kept, though nothing here sets them yet.
@@ -117,9 +120,11 @@ export class DomAutocapture {
 			seen.add(el);
 			const current = el;
 			const classes = getClassNames(current);
+			// The page's own sensitive mark keeps the click, its text and attributes dropped.
+			const page = isTag(current, "html") || isTag(current, "body");
 			if (
 				hasPrivacyClass(classes, "no-capture") ||
-				hasPrivacyClass(classes, "sensitive") ||
+				(!page && hasPrivacyClass(classes, "sensitive")) ||
 				isSensitiveElement(current) ||
 				ignorelist.some((selector) => elementMatchesCSSSelector(current, selector))
 			) {
@@ -191,17 +196,16 @@ export class DomAutocapture {
 			if (down.excluded) return null;
 
 			// The origin's normal checks stop at body. Recovery must also respect
-			// opt-outs on the actual root hit by the click, including html.
+			// opt-outs on the actual root hit by the click, including html. A root
+			// marked sensitive keeps the click, as the main path keeps it, with what
+			// was clicked dropped (`pageMarked`).
 			const ignorelist =
 				this._refreshConfig().css_selector_ignorelist ?? DEFAULT_AUTOCAPTURE_IGNORE_LIST;
 			const document = globals.document;
 			const excludedRoot = [target, document?.documentElement, document?.body].some((root) => {
 				if (!root) return false;
-				const classes = getClassNames(root);
 				return (
-					hasPrivacyClass(classes, "no-capture") ||
-					hasPrivacyClass(classes, "sensitive") ||
-					!shouldCaptureElement(root) ||
+					hasPrivacyClass(getClassNames(root), "no-capture") ||
 					isSensitiveElement(root) ||
 					ignorelist.some((selector) => elementMatchesCSSSelector(root, selector))
 				);

@@ -40,7 +40,24 @@ interface PersistedState {
 	session?: PersistedSession;
 	sessionReset?: string;
 	extensionData: Record<string, Record<string, unknown>>;
+	/** The cookieless visit carried over when the visitor said yes (API.md §5.46). */
+	carry?: PersistedCarry;
 }
+
+/** A carried visit: asked for, or sealed by the deployment. */
+interface PersistedCarry {
+	pending?: true;
+	token?: string;
+}
+
+/** A kept carry, as it may have been kept: a sealed visit's token, or one asked for. */
+const readCarry = (value: unknown): PersistedCarry | undefined => {
+	if (!isRecord(value)) return undefined;
+	if (typeof value.token === "string" && value.token !== "" && value.token.length <= 1000) {
+		return { token: value.token };
+	}
+	return value.pending === true ? { pending: true } : undefined;
+};
 
 interface PreparedSession {
 	readonly context: SessionContext;
@@ -306,6 +323,7 @@ const parseState = (value: string | null): PersistedState | undefined => {
 			...(session ? { session } : {}),
 			...(sessionReset ? { sessionReset } : {}),
 			extensionData: readExtensionData(parsed.extensionData),
+			...(readCarry(parsed.carry) ? { carry: readCarry(parsed.carry) as PersistedCarry } : {}),
 		};
 	} catch {
 		return undefined;
@@ -526,17 +544,68 @@ export class BrowserState {
 	/**
 	 * Keeps state on the device from now on: the visitor's own, read back, as a
 	 * new client would start. What was kept in memory meanwhile, cookieless,
-	 * is dropped, as posthog-js resets on opting in from cookieless mode.
+	 * is dropped, as posthog-js resets on opting in from cookieless mode —
+	 * unless `carry`, a yes on a cookieless visit with no visitor kept to read
+	 * back: then the new visitor is carried from it (API.md §5.46), keeping
+	 * what extensions kept in memory, and asking for the visit, sealed, with
+	 * their next flags.
 	 */
-	persist(): void {
+	persist(options: { carry?: boolean } = {}): void {
 		if (!this._cookieless && this._storage === this._deviceStorage) {
 			return;
 		}
+		const visit = this._state;
 		this._cookieless = false;
 		this._storage = this._deviceStorage;
 		this._pendingSessionReason = undefined;
 		this._clearWindow(false);
 		this._loadState();
+		if (options.carry) {
+			this._state.carry = { pending: true };
+			this._state.extensionData = {
+				...cloneJson(visit.extensionData),
+				...this._state.extensionData,
+			};
+			this._save();
+		}
+	}
+
+	/**
+	 * Whether the device keeps a visitor `persist()` would read back: this
+	 * client's own, posthog-js's, or the one the page's server chose. Read
+	 * only once the visitor has said yes.
+	 */
+	hasStoredVisitor(): boolean {
+		const storage = this._deviceStorage;
+		let stored: string | null = null;
+		try {
+			stored = storage?.getItem(this._stateKey) ?? null;
+		} catch {
+			stored = null;
+		}
+		return (
+			parseState(stored) !== undefined ||
+			postHogJsVisitor(this._projectToken, storage) !== undefined ||
+			bootstrapState(this._readBootstrap()) !== undefined
+		);
+	}
+
+	/** The cookieless visit this visitor was carried from; undefined while cookieless. */
+	get carry(): Readonly<PersistedCarry> | undefined {
+		return this._cookieless ? undefined : this._state.carry;
+	}
+
+	/** Keeps the deployment's sealed visit, the carry no longer pending; or forgets one it could not make. */
+	carried(token: string | undefined): void {
+		if (this._cookieless || !this._state.carry) {
+			return;
+		}
+		if (token) {
+			this._state.carry = { token };
+		} else {
+			delete this._state.carry;
+		}
+		this._save();
 	}
 
 	/**

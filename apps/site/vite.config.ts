@@ -24,6 +24,9 @@ export default defineConfig({
 		plovent({
 			host: "https://plovent-test.example.workers.dev",
 			projectToken: "phc_REDACTED",
+			// The consent banner's privacy link: the site's page of the notice
+			// (src/routes/privacy.tsx), not the deployment's.
+			capture: { consent: { banner: { privacyUrl: "/privacy" } } },
 		}),
 		// The docs' MDX (content/docs), compiled for features/docs/docs.ts.
 		fumadocsMdx(),

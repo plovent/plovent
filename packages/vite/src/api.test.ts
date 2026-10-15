@@ -73,6 +73,23 @@ describe("calls to a deployment", () => {
 		).toBe("three()");
 	});
 
+	it("sends a chunk id once, where two chunks share their code", async () => {
+		// One small script on two pages: the same code, the same id, two maps.
+		expect(
+			await uploadSymbolSets(target(), [
+				set("c1", "same()"),
+				set("c1", "same()"),
+				set("c2", "two()"),
+			]),
+		).toEqual({ uploaded: 2, present: 0 });
+		expect(
+			deployment.issues.symbols
+				.sets()
+				.map((one) => one.ref)
+				.sort(),
+		).toEqual(["c1", "c2"]);
+	});
+
 	it("replaces a set whose content changed under the same chunk id", async () => {
 		await uploadSymbolSets(target(), [set("c1", "one()")]);
 		expect(await uploadSymbolSets(target(), [set("c1", "changed()")])).toEqual({

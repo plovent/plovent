@@ -197,6 +197,12 @@ An empty `v` is no `v`, as PostHog reads it.
 
 **Whom rules assign:** the request's `distinct_id`. As in PostHog, a device
 id, hash key overrides and experience continuity do not apply to Rules v2.
+plovent's one exception (API.md §5.46): a request carrying a cookieless
+visit sealed when its visitor said yes (`cookieless_carry`) is hashed by the
+visit's daily hash, a person's rules only, and held in the control of the
+experiments that held the visit out; a cookieless visitor (the sentinel) is
+held in the control of a running experiment that holds them out, the reason
+`cookieless_control`.
 
 **Person properties** are the request's `person_properties`, and the person's
 stored ones when a flag reads a property the request did not send.

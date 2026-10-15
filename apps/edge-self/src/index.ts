@@ -1291,6 +1291,15 @@ interface Env {
 	 * not stated.
 	 */
 	DATA_LOCATION?: string;
+	/**
+	 * Who runs the site, and how to reach them about their data, an email
+	 * address or an http(s) URL, as the privacy notice names them (API.md
+	 * §5.46): for every project whose entry in `PROJECTS` and whose settings
+	 * (`privacy_controller`, `privacy_contact`) say nothing. Unset, the notice
+	 * says `the site`, and its facts say what is missing.
+	 */
+	PRIVACY_CONTROLLER?: string;
+	PRIVACY_CONTACT?: string;
 	/** How many days a project's log records are kept until it says: 14 unless set. */
 	LOGS_RETENTION_DAYS?: string | number;
 	/** The most days any log record is kept, whatever a project or rule says: 30 unless set. */
@@ -1750,11 +1759,16 @@ function ingestDepsOf(
  * What a project's privacy notice says of the deployment (API.md §5.46):
  * its replay, where recordings can be erased; its heatmaps, where their
  * table is bound; its dead clicks; cookieless counting, where its object is
- * bound; log records' days; and `DATA_LOCATION`.
+ * bound; log records' days; `DATA_LOCATION`; and who runs the site and how to
+ * reach them, from its entry in `PROJECTS` or `PRIVACY_CONTROLLER` and
+ * `PRIVACY_CONTACT`.
  */
 function privacyFactsOf(env: Env, project: string, records: boolean): PrivacyFacts {
-	const settings = projectsOf(env).byId(project)?.settings ?? {};
+	const entry = projectsOf(env).byId(project);
+	const settings = entry?.settings ?? {};
 	return {
+		controller: entry?.privacy?.controller ?? null,
+		contact: entry?.privacy?.contact ?? null,
 		recordings: records && settings.session_recording ? settings.session_recording : null,
 		heatmaps: settings.heatmaps_opt_in === true && env.HEATMAPS !== undefined,
 		dead_clicks: settings.capture_dead_clicks === true,

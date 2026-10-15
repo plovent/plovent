@@ -26,6 +26,8 @@ const EVERYTHING: PrivacyFacts = {
 	cookieless: true,
 	logs_retention_days: 14,
 	location: "the EU (R2 location hint eeur)",
+	controller: null,
+	contact: null,
 };
 
 class FlagsWithDestinations extends MemoryFlagStore {
@@ -127,7 +129,7 @@ describe("the privacy notice", () => {
 		for (const heading of [
 			"## What is collected",
 			"## Consent",
-			"## The cookie",
+			"## The cookies",
 			"## How long it is kept",
 			"## Who processes it, and where",
 			"## Erasure",
@@ -168,6 +170,17 @@ describe("the privacy notice", () => {
 		const said = text(answer);
 		expect(said).toContain("Until you agree, nothing is collected.");
 		expect(said).toContain("`plovent_phc_shop`");
+		// Both cookies, and no sealed visit where nothing is counted without them.
+		expect(said).toContain("`__ph_opt_in_out_phc_shop`** holds your answer");
+		expect(answer.facts.consent_cookie).toMatchObject({
+			name: "__ph_opt_in_out_phc_shop",
+			set: "once the visitor answers",
+		});
+		expect(said).not.toContain("sealed");
+		// Nobody named: the notice stands, and says what it lacks.
+		expect(answer.facts.controller).toEqual({ name: null, contact: null, contact_kind: null });
+		expect(answer.facts.missing).toEqual(["privacy_controller", "privacy_contact"]);
+		expect(said).toContain("Ask the site to erase what it has of you.");
 		expect(said).not.toContain("Recordings");
 		expect(said).toContain("No one else receives it.");
 		expect(said).toContain("where the site placed them");
@@ -237,6 +250,82 @@ describe("the privacy notice", () => {
 		expect(said).toContain("It is kept in the EU (R2 location hint eeur)");
 		expect(said).toContain("sent on to **Slack**");
 		expect(said).toContain("- **Recordings**: 90 days.");
+		// Counted without cookies, a yes keeps the day's visit, sealed, in the identity cookie.
+		expect(said).toContain(
+			"that visit's daily id, sealed so that only the site's analytics can read it",
+		);
+	});
+
+	it("names who runs the site, and how to reach them, from its settings over the deployment's", async () => {
+		const { settings, notice, call } = deployment({
+			privacy: {
+				...EVERYTHING,
+				controller: "Deployer Ltd",
+				contact: "https://deployer.example/privacy",
+			},
+		});
+		// The deployment's config, where the project's settings say nothing.
+		let answer = await notice();
+		expect(answer.sections[0]?.id).toBe("controller");
+		expect(answer.facts.controller).toEqual({
+			name: "Deployer Ltd",
+			contact: "https://deployer.example/privacy",
+			contact_kind: "url",
+		});
+		expect(answer.facts.missing).toEqual([]);
+		// The project's own settings win.
+		const set = await settings({
+			privacy_controller: "  Principle Stash ",
+			privacy_contact: "privacy@principlestash.com",
+		});
+		expect(set.status).toBe(200);
+		expect(set.body).toMatchObject({
+			privacy_controller: "Principle Stash",
+			privacy_contact: "privacy@principlestash.com",
+		});
+		answer = await notice();
+		const owner = answer.sections.find((section) => section.id === "controller");
+		expect(owner?.heading).toBe("Who runs this site");
+		expect(owner?.paragraphs[0]).toBe(
+			"**Principle Stash** runs this site, and decides what is collected and why: it is the controller of your data. Reach them about your data, or to use your rights to it, at [privacy@principlestash.com](mailto:privacy@principlestash.com).",
+		);
+		expect(text(answer)).toContain(
+			"Ask **Principle Stash** to erase what it has of you, at [privacy@principlestash.com](mailto:privacy@principlestash.com).",
+		);
+		const html = await (await call("/v0/privacy/notice?token=phc_shop&format=html")).text();
+		expect(html).toContain(
+			'<a href="mailto:privacy@principlestash.com">privacy@principlestash.com</a>',
+		);
+		// Null gives the deployment's back.
+		expect((await settings({ privacy_controller: null, privacy_contact: null })).status).toBe(200);
+		expect((await notice()).facts.controller.name).toBe("Deployer Ltd");
+	});
+
+	it("names whoever runs the site by their contact alone, where it gives no name", async () => {
+		const { settings, notice } = deployment();
+		await settings({ privacy_contact: "https://example.com/contact" });
+		const answer = await notice();
+		expect(answer.facts.missing).toEqual(["privacy_controller"]);
+		expect(answer.sections[0]?.paragraphs[0]).toBe(
+			"Reach whoever runs it about your data, or to use your rights to it, at [https://example.com/contact](https://example.com/contact).",
+		);
+		expect(text(answer)).toContain(
+			"Ask the site to erase what it has of you, at [https://example.com/contact](https://example.com/contact).",
+		);
+	});
+
+	it.each([
+		[{ privacy_contact: "javascript:alert(1)" }, "privacy_contact"],
+		[{ privacy_contact: "not an address" }, "privacy_contact"],
+		[{ privacy_contact: "https://example.com/a(b)" }, "privacy_contact"],
+		[{ privacy_controller: "**Bold** Ltd" }, "privacy_controller"],
+		[{ privacy_controller: "Two\nlines" }, "privacy_controller"],
+		[{ privacy_controller: "" }, "privacy_controller"],
+	])("refuses %j", async (change, attr) => {
+		const { settings } = deployment();
+		const answer = await settings(change);
+		expect(answer.status).toBe(400);
+		expect(answer.body.attr).toBe(attr);
 	});
 
 	it("says a project that turned click capture off captures no clicks, and one that asks nowhere sets its cookie at once", async () => {

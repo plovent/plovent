@@ -109,7 +109,8 @@ export async function startDeployment(): Promise<TestDeployment> {
 					? flagsAnswer(await request.json().catch(() => ({})))
 					: await handleApi(
 							request,
-							{ ADMIN_TOKEN: ADMIN, PROJECT_ID: "test" },
+							// The fixtures' public token, whose privacy notice a build asks for.
+							{ ADMIN_TOKEN: ADMIN, PROJECT_ID: "test", PROJECT_TOKEN: "phc_fixture_public_token" },
 							{ tokens, issues, symbolSets: r2, now: () => Date.now() },
 						);
 			const answer = response ?? new Response("not found", { status: 404 });

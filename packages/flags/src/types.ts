@@ -356,6 +356,19 @@ export type Outcome =
 			experiment_id: number;
 			holdout_id: number;
 	  }
+	/**
+	 * plovent's (API.md §5.46): a running experiment's control, given without a
+	 * split to a cookieless visitor where the experiment holds them out
+	 * (`cookieless: "control"`), and to one carried from a cookieless visit
+	 * while it ran. Not counted: no exposure.
+	 */
+	| {
+			reason: "cookieless_control";
+			value: FlagValue;
+			rule: DecidingRule;
+			experiment_id: number;
+			variant_key: string;
+	  }
 	| { reason: "no_rule_match"; value: FlagValue | null }
 	/** A group flag whose group the request does not name: the SDK caller's default. */
 	| { reason: "missing_group_key" }
@@ -401,6 +414,28 @@ export interface Subject {
 	 * cohort asks what the person did.
 	 */
 	tallies?: Readonly<Record<string, readonly TallyState[]>> | null;
+	/**
+	 * A cookieless visitor (API.md §5.46): asked for posthog-js's sentinel,
+	 * evaluated as the day's hash. A running experiment holding cookieless
+	 * visitors out gives them its control.
+	 */
+	cookieless?: boolean;
+	/**
+	 * What a person's rules hash in place of their distinct id: the daily hash
+	 * of the cookieless visit they were carried from, so that saying yes moves
+	 * no bucket. Never a group flag's.
+	 */
+	hashKey?: string;
+	/** The experiments that held them in their control when they were carried, by id. */
+	held?: readonly number[];
+}
+
+/** A running experiment's treatment of cookieless visitors, as evaluation reads it. */
+export interface CookielessTreatmentOf {
+	/** `control`: given its control, uncounted; `visit_days`: split by their daily hash. */
+	mode: "control" | "visit_days";
+	/** The variant key its control is. */
+	control: string;
 }
 
 /** A group's properties as evaluation reads them; null when they could not be read. */
@@ -430,4 +465,10 @@ export interface EvaluationContext {
 	tallyZone?: string;
 	/** The day weeks start on, for a relative date that names a week's start. */
 	weekStart?: WeekStart;
+	/**
+	 * The running experiments' treatment of cookieless visitors, by the id
+	 * their rule carries (API.md §5.46). An experiment not here, a draft or
+	 * one ended, splits everyone.
+	 */
+	cookielessExperiments?: Readonly<Record<string, CookielessTreatmentOf>>;
 }

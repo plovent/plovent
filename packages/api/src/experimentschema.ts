@@ -164,6 +164,12 @@ const WRITTEN = {
 	exposure: v.optional(v.nullable(Step)),
 	activation: v.optional(v.nullable(Step)),
 	multiple_variants: v.optional(v.picklist(["exclude", "first_seen"])),
+	cookieless: v.optional(
+		describe(
+			v.picklist(["control", "visit_days"]),
+			"plovent's: how it treats cookieless visitors (§5.46). `control`, the default: while it runs, each gets its control, unsplit, and none is counted; its results are its stable visitors', and say how many visit days were held out. `visit_days`: each is split by their daily id, one participant a day, counted for metrics reached within the day — a conversion window of a day or less — and left out of those spanning days; results show each segment beside the verdict. Either way, a visitor who says yes keeps what they were shown. Changed at any time, from then on",
+		),
+	),
 	filter_test_accounts: v.optional(v.boolean()),
 	stats: v.optional(v.nullable(ExperimentStats)),
 	baseline: v.optional(v.nullable(name(400))),

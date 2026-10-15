@@ -202,6 +202,11 @@ describe("a TanStack Start site on Cloudflare", () => {
 		);
 		// The token went in a header, and is printed nowhere.
 		expect(first.output).not.toContain(deployment.token);
+		// The project names no one who runs the site: said once, and the build done all the same.
+		expect(first.output).toContain(
+			"plovent: the privacy notice does not say who runs the site, or how to reach them: set `privacy_controller` and `privacy_contact`",
+		);
+		expect(first.output.split("the privacy notice does not say")).toHaveLength(2);
 	});
 
 	it("makes the release from git: the repository's name, the commit, and no credential", async () => {

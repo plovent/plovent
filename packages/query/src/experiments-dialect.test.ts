@@ -32,6 +32,8 @@ const FLAG = "f";
 const ROLLOUT_FLAG = "g";
 /** An experiment's flag whose variants only their keys tell: numbers, an object, a shared value. */
 const TYPED_FLAG = "v";
+/** An experiment's flag with cookieless visitors among its exposures (API.md §5.46). */
+const COOKIELESS_FLAG = "k";
 
 const SCOPE: ExperimentScope = {
 	flag: FLAG,
@@ -332,8 +334,38 @@ const PURCHASES: ExperimentMetric = {
 	window_s: 0,
 };
 
+/** The cookieless flag's experiment, as each treatment of cookieless visitors reads it. */
+const COOKIELESS: Partial<ExperimentScope> = { flag: COOKIELESS_FLAG, tests: undefined };
+const SAME_DAY: ExperimentMetric = { kind: "mean", source: AMOUNT, window_s: 86_400 };
+const SAME_DAY_FUNNEL: ExperimentMetric = {
+	kind: "funnel",
+	steps: [{ event: "purchase" }],
+	order: "ordered",
+	window_s: 86_400,
+};
+
 function plans(given: BuildOptions): Array<[string, QueryPlan]> {
 	return [
+		[
+			"cookieless visitors held in the control",
+			experimentQuery({ ...SCOPE, ...COOKIELESS, cookieless: "control" }, SAME_DAY, given),
+		],
+		[
+			"cookieless visit days, those carried over left out",
+			experimentQuery({ ...SCOPE, ...COOKIELESS, cookieless: "visit_days" }, SAME_DAY, given),
+		],
+		[
+			"cookieless visit days in a funnel, those carried over left out",
+			experimentQuery(
+				{ ...SCOPE, ...COOKIELESS, cookieless: "visit_days" },
+				SAME_DAY_FUNNEL,
+				given,
+			),
+		],
+		[
+			"cookieless visit days, by day and segment",
+			experimentExposuresQuery({ ...SCOPE, ...COOKIELESS, cookieless: "visit_days" }, "UTC", given),
+		],
 		["a rollout against its misses", experimentQuery({ ...SCOPE, ...MISSES }, EXCEPTIONS, given)],
 		[
 			"a rollout against its misses, the server's errors too",
@@ -423,8 +455,63 @@ const typed = (person: string, at: string, more: Record<string, unknown>): Made 
 	groups: { organization: `org-${person}` },
 });
 
+/** A call to the cookieless flag: split, or held in its control; from a cookieless visitor where `cookieless`. */
+const kcall = (
+	person: string,
+	variant: string,
+	at: string,
+	reason: "experiment_split" | "cookieless_control",
+	cookieless: boolean,
+): Made => ({
+	person,
+	event: "$feature_flag_called",
+	at,
+	properties: {
+		$feature_flag: COOKIELESS_FLAG,
+		$feature_flag_response: variant,
+		$feature_flag_variant: variant,
+		$feature_flag_reason_code: reason,
+		$feature_flag_reason:
+			reason === "cookieless_control"
+				? "Rule 1 holds cookieless visitors in its control"
+				: `Assigned variant ${variant} by rule 1`,
+		...(cookieless ? { $cookieless_mode: true } : {}),
+	},
+});
+
+/** Stable visitors, cookieless ones held or split, one carried over, and a carried one held. */
+const COOKIELESS_EVENTS: Made[] = [
+	kcall("s1", "control", "2020-01-11T10:00:00Z", "experiment_split", false),
+	buy("s1", "2020-01-11T11:00:00Z", 10),
+	kcall("s2", "test", "2020-01-11T10:00:00Z", "experiment_split", false),
+	buy("s2", "2020-01-11T12:00:00Z", 20),
+	// A stable visitor carried over while held: never an exposure.
+	kcall("s3", "control", "2020-01-11T10:00:00Z", "cookieless_control", false),
+	buy("s3", "2020-01-11T12:00:00Z", 99),
+	// Cookieless, held in the control.
+	kcall("q1", "control", "2020-01-11T10:00:00Z", "cookieless_control", true),
+	made("q1", "purchase", "2020-01-11T10:30:00Z", {
+		properties: { amount: 7, $cookieless_mode: true },
+	}),
+	kcall("q4", "control", "2020-01-12T10:00:00Z", "cookieless_control", true),
+	// Cookieless, split.
+	kcall("q2", "test", "2020-01-11T10:00:00Z", "experiment_split", true),
+	made("q2", "purchase", "2020-01-11T10:40:00Z", {
+		properties: { amount: 5, $cookieless_mode: true },
+	}),
+	kcall("q3", "control", "2020-01-12T10:00:00Z", "experiment_split", true),
+	made("q3", "purchase", "2020-01-12T10:10:00Z", {
+		properties: { amount: 3, $cookieless_mode: true },
+	}),
+	// q3 said yes: carried over to an identity of its own, which counts in its place.
+	made("q3", "$cookieless_carried", "2020-01-12T10:20:00Z", {
+		properties: { $cookieless_mode: true },
+	}),
+];
+
 /** Every shape's ground: before and after exposures, both variants, and those left out. */
 const EVENTS: Made[] = [
+	...COOKIELESS_EVENTS,
 	// c1: bought before, signed up and bought after, twice in a session.
 	buy("c1", "2020-01-08T12:00:00Z", 4),
 	made("c1", "$pageview", "2020-01-09T09:00:00Z", { session: SESSION[0] }),
@@ -646,6 +733,61 @@ describe.skipIf(!hasDuckDb() || !hasUv())("experiments' SQL, in both engines", (
 		expect(Number(by.not_served?.total_sum)).toBe(2);
 		expect(Number(by.true?.num_users)).toBe(2);
 		expect(Number(by.true?.total_sum)).toBe(2);
+	});
+
+	const segmentsOf = async (plan: QueryPlan) => {
+		const rows = (await engine.run(plan)).rows as Array<Record<string, unknown>>;
+		return Object.fromEntries(
+			rows.map((row) => [
+				`${String(row.cookieless_segment)}:${String(row.variant)}`,
+				[Number(row.num_users), Number(row.total_sum)],
+			]),
+		);
+	};
+
+	it("counts cookieless visitors held in the control in a segment of their own, and a carried one held as no one", async () => {
+		const plan = experimentQuery({ ...SCOPE, ...COOKIELESS, cookieless: "control" }, SAME_DAY, {
+			...local,
+			dialect: "duckdb",
+		});
+		expect(await segmentsOf(plan)).toEqual({
+			"stable:control": [1, 10],
+			"stable:test": [1, 20],
+			"cookieless:control": [3, 10],
+			"cookieless:test": [1, 5],
+		});
+	});
+
+	it("counts cookieless visit days split by the experiment, those held and those carried over left out", async () => {
+		for (const metric of [SAME_DAY, SAME_DAY_FUNNEL]) {
+			const plan = experimentQuery({ ...SCOPE, ...COOKIELESS, cookieless: "visit_days" }, metric, {
+				...local,
+				dialect: "duckdb",
+			});
+			const segments = await segmentsOf(plan);
+			expect(Object.keys(segments).sort()).toEqual([
+				"cookieless:test",
+				"stable:control",
+				"stable:test",
+			]);
+			expect(segments["cookieless:test"]?.[0]).toBe(1);
+			const names = (plan.scans ?? []).flatMap((scan) => scan.names ?? []);
+			expect(names).toContain("$cookieless_carried");
+		}
+	});
+
+	it("reads no segment where the scope says nothing of cookieless visitors", async () => {
+		const plan = experimentQuery({ ...SCOPE, ...COOKIELESS }, SAME_DAY, {
+			...local,
+			dialect: "duckdb",
+		});
+		const rows = (await engine.run(plan)).rows as Array<Record<string, unknown>>;
+		expect(rows.every((row) => !("cookieless_segment" in row))).toBe(true);
+		const users = Object.fromEntries(
+			rows.map((row) => [String(row.variant), Number(row.num_users)]),
+		);
+		// Split ones as they come, cookieless or not; the held never.
+		expect(users).toEqual({ control: 2, test: 2 });
 	});
 
 	for (const [i, [name, plan]] of duckPlans.entries()) {

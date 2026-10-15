@@ -1,17 +1,15 @@
-import type { PointerEvent, ReactNode, Ref } from "react";
+import type { CSSProperties, PointerEvent, ReactNode, Ref } from "react";
 
 import { cx } from "../lib/cx.ts";
-import { Label } from "./label.tsx";
 
 /**
  * An Anatomy drawing (scripts/anatomy): an isometric machine a build script
- * wrote as SVG markup, painted by the server and then moved by live code
- * through `ref`. The hero's rain gauge is one. Its styles are the `drawing`
- * utilities in styles/components.css.
+ * wrote as SVG markup. It renders empty, holding its shape; live code fills it
+ * through `ref` and moves it. The hero's mini rack is one. Its styles are the
+ * `drawing` utilities in styles/components.css.
  */
 export function Drawing({
 	ref,
-	markup,
 	width,
 	height,
 	label,
@@ -22,8 +20,6 @@ export function Drawing({
 	onLeave,
 }: {
 	ref: Ref<SVGSVGElement>;
-	/** The drawing at rest, as the build wrote it. Empty in a browser's own render: see `art`. */
-	markup: string;
 	width: number;
 	height: number;
 	/** What the drawing shows, for a screen reader. */
@@ -48,9 +44,6 @@ export function Drawing({
 				data-focus={focus ?? undefined}
 				onPointerOver={onPoint}
 				onPointerLeave={onLeave}
-				// oxlint-disable-next-line react/no-danger -- the build's own drawing (a .gen.ts constant), never input: the server paints it once and the browser keeps that copy
-				dangerouslySetInnerHTML={{ __html: markup }}
-				suppressHydrationWarning
 			/>
 		</button>
 	);
@@ -65,26 +58,23 @@ export interface DrawingKeyItem {
 }
 
 /**
- * A drawing on its plate: its number and title over it, how to use it and its
- * live readout under it, and its key in the drawing's empty corner where there
- * is room, under it where not.
+ * A drawing on its plate: a pane of frosted glass dense enough to keep small
+ * type legible over any sky, with the drawing's key in its empty top corner
+ * where there is room, under it where not.
  */
 export function DrawingPlate({
-	fig,
-	title,
-	hint,
-	readout,
+	label,
+	enter,
 	drawing,
 	items,
 	focus,
 	onFocus,
 	status,
-	foot,
 }: {
-	fig: string;
-	title: string;
-	hint: string;
-	readout: string;
+	/** What the plate shows, for a screen reader. */
+	label: string;
+	/** Arrives on first view after this many ms. */
+	enter: number;
 	drawing: ReactNode;
 	items: readonly DrawingKeyItem[];
 	focus: string | null;
@@ -92,19 +82,15 @@ export function DrawingPlate({
 	onFocus: (id: string | null) => void;
 	/** What just happened, for a screen reader; visually hidden. */
 	status: string;
-	foot: ReactNode;
 }) {
 	return (
-		<div className="@container grid gap-y-1.5">
-			<div className="flex items-baseline justify-between gap-4">
-				<Label as="span" size="micro">
-					{fig}
-				</Label>
-				<Label as="span" size="micro">
-					{title}
-				</Label>
-			</div>
-			<div className="relative">
+		<figure
+			className="frame enter-materialize bg-dots bg-glass p-flow shadow-panel backdrop-blur-flow backdrop-saturate-150"
+			style={{ "--d": enter } as CSSProperties}
+			aria-label={label}
+		>
+			<span className="frame-foot" aria-hidden="true" />
+			<div className="@container relative">
 				{drawing}
 				<dl className="drawing-key">
 					{items.map((item) => (
@@ -118,7 +104,7 @@ export function DrawingPlate({
 							<dt
 								className={cx(
 									"truncate text-label transition-colors duration-200 ease-gentle",
-									focus === item.id ? "text-strong" : "text-muted",
+									focus === item.id ? "text-strong" : "text-ink",
 								)}
 							>
 								{item.label}
@@ -130,16 +116,7 @@ export function DrawingPlate({
 					))}
 				</dl>
 			</div>
-			<div className="flex items-baseline justify-between gap-4">
-				<Label as="span" size="micro">
-					{hint}
-				</Label>
-				<Label as="span" size="micro">
-					<span className="tabular-nums">{readout}</span>
-				</Label>
-			</div>
 			<output className="sr-only">{status}</output>
-			<p className="mt-1.5 text-label text-muted">{foot}</p>
-		</div>
+		</figure>
 	);
 }

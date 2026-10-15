@@ -141,3 +141,10 @@ export {
 } from "./currency.ts";
 export type { Product } from "./products.ts";
 export { ALL_PRODUCTS, offers, parkedOf, PRODUCTS, ProductsError, productsOf } from "./products.ts";
+export {
+	PRIVACY_CONTACT_MAX,
+	PRIVACY_CONTROLLER_MAX,
+	privacyContactKind,
+	privacyContactProblem,
+	privacyControllerProblem,
+} from "./privacy.ts";

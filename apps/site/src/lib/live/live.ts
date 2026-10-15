@@ -157,14 +157,6 @@ const createLive = () => {
 			set({ status: "loading" });
 			try {
 				const { createPostHog, version } = await import("@plovent/browser");
-				let storage: false | undefined;
-				try {
-					localStorage.setItem("__plovent_probe", "1");
-					localStorage.removeItem("__plovent_probe");
-				} catch {
-					// Some embeds refuse storage; the client then keeps its state in memory.
-					storage = false;
-				}
 				client = await createPostHog({
 					projectToken: "phc_plovent_site",
 					// Never contacted: `fetch` answers in the page.
@@ -172,7 +164,9 @@ const createLive = () => {
 					fetch: ingest,
 					remoteConfigLoader: false,
 					disableBotDetection: true,
-					...(storage === false ? { storage } : {}),
+					// Its ids, window and session in memory: the demo needs nothing past the page,
+					// and the consent banner tells a visitor nothing is stored on their device.
+					storage: false,
 					// No sendBeacon, so $pageleave goes through `fetch` as well.
 					navigator: { userAgent: navigator.userAgent, onLine: navigator.onLine, webdriver: false },
 					analytics: { load: "eager", flushAt: 4, flushInterval: 1200 },

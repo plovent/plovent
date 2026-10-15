@@ -197,6 +197,9 @@ export {
 	type StoredSavedMetric,
 	type VariantShare,
 	variantsOf,
+	COOKIELESS_TREATMENTS,
+	type CookielessTreatment,
+	cookielessTreatments,
 } from "./experiments.ts";
 export {
 	type Arms,

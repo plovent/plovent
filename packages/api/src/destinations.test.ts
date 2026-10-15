@@ -35,6 +35,7 @@ describe("DestinationsDO", () => {
 		expect((await object.admit({ states: ["f"], masks: [] })).states.f?.state).toBe(
 			WatcherState.degraded,
 		);
+		const reportedAt = Math.floor(Date.now() / 1000);
 		await object.report({
 			results: [{ functionId: "g", finished: true, timings: [{ kind: "hog", duration_ms: 1000 }] }],
 			logs: [
@@ -43,7 +44,12 @@ describe("DestinationsDO", () => {
 			],
 			metrics: [{ functionId: "g", kind: "success", name: "succeeded", count: 2, timestamp: now }],
 		});
-		expect((await object.statuses(["g"])).g?.tokens).toBe(9810);
+		const tokens = (await object.statuses(["g"])).g?.tokens;
+		// The bucket refills by the whole second, 10 a second: a second that
+		// turns between the report and the read adds its refill.
+		const turned = Math.floor(Date.now() / 1000) - reportedAt;
+		expect(tokens).toBeGreaterThanOrEqual(9810);
+		expect(tokens).toBeLessThanOrEqual(9810 + turned * 10);
 		expect((await object.logs("g", { limit: 10, after: 0 })).map((log) => log.message)).toEqual([
 			"second",
 			"first",

@@ -367,7 +367,12 @@ posthog-js's tests:
   `plovent-no-autocapture` (or `ph-no-autocapture`, and `data-` attributes of
   either) leaves an element out of autocapture only, `plovent-no-rageclick`
   of rage clicks. `maskAllText`, `maskAllElementAttributes` and
-  `elementAttributeIgnorelist` mask more.
+  `elementAttributeIgnorelist` mask more. Unlike posthog-js, whose checks
+  stop below `<body>`, plovent reads either class on `<html>` or `<body>`
+  as covering the whole page, dialogs rendered straight into `<body>`
+  among it: `plovent-sensitive` there keeps each click, with every
+  element's text and attributes dropped, and `plovent-no-capture` there
+  captures none. It never leaves out less than posthog-js.
 - **Your properties:** `data-plovent-capture-attribute-<name>` (or posthog-js's
   `data-ph-capture-attribute-<name>`) on an element adds `<name>` to its event.
 - **Where:** `urlAllowlist`, `urlIgnorelist`, `domEventAllowlist`,
@@ -548,7 +553,10 @@ not said yes. `@plovent/vite` and `@plovent/astro` turn it on for you.
 
 - **Cookieless until a yes.** Before the visitor agrees, events go out in
   PostHog's cookieless mode: posthog-js's sentinel for a distinct id,
-  `$cookieless_mode: true`, no device, session or window id, and the page's
+  Capture V1's `cookieless_mode: true` option (posthog-js's
+  `$cookieless_mode` property, which Capture V1 sends as the option, as
+  posthog-js does; stored events carry `$cookieless_mode: true`), no
+  device, session or window id, and the page's
   host, user agent and time zone, which plovent hashes with a salt it
   deletes after the day (API.md §5.46). The visitor is counted, by a daily
   id no one can reverse, and nothing is read from or written to their device
@@ -567,7 +575,15 @@ not said yes. `@plovent/vite` and `@plovent/astro` turn it on for you.
   it hears is counted cookieless.
 - **A yes** (`optIn()`) records `$opt_in`, and keeps the visitor on the
   device from then on, as a new client would: their own state if they had
-  one, else a new one, identified as they were in the page.
+  one, else a new one, identified as they were in the page. A new one is
+  carried from the cookieless visit, so nothing they were shown moves: the
+  flags held stand, the next `/flags` asks the deployment to seal the visit
+  (`cookieless_carry`), and its answer is kept with their state and in the
+  identity cookie, so every request after, and the site's server, buckets
+  them as the visit was. The visit sends `$cookieless_carried`, still
+  cookieless, before the yes, so that an experiment counting visit days
+  counts it once. posthog-js resets instead, and its visitor's buckets can
+  move (API.md §5.46).
 - **A no** (`optOut()`) keeps capture cookieless, and forgets what was kept:
   the client's state, its tab's window and campaign data, the identity
   cookie, and a recording held for the next page. What was captured under
@@ -600,7 +616,7 @@ What is kept when:
 | The answer's cookie | — | `1`, after a yes | `0`, after a no; nothing for a signal |
 | The visitor's state (localStorage) | — | kept | removed |
 | The tab's window and campaign data (sessionStorage) | — | kept | removed |
-| The identity cookie (`identityCookie()`) | — | kept | removed |
+| The identity cookie (`identityCookie()`) | — | kept, with the sealed visit a yes carried | removed |
 | Events | cookieless | with the visitor | cookieless |
 
 ### The banner

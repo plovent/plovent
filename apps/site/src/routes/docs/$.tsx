@@ -15,6 +15,8 @@ import { useFumadocsLoader } from "fumadocs-core/source/client";
 import { type ReactNode, Suspense, use } from "react";
 
 import { WeatherCredit } from "../../components/logo.tsx";
+import { PrivacyLinks } from "../../components/privacy.tsx";
+import { Stack } from "../../components/ui/box.tsx";
 import docsCss from "../../features/docs/docs.css?url";
 import { docs } from "../../features/docs/docs.ts";
 import { baseOptions, mdxComponents } from "../../features/docs/layout.tsx";
@@ -82,7 +84,18 @@ function Page() {
 	const { path, pageTree } = useFumadocsLoader(Route.useLoaderData());
 	return (
 		<Providers>
-			<DocsLayout {...baseOptions()} tree={pageTree} sidebar={{ footer: <WeatherCredit /> }}>
+			<DocsLayout
+				{...baseOptions()}
+				tree={pageTree}
+				sidebar={{
+					footer: (
+						<Stack gap="s">
+							<PrivacyLinks />
+							<WeatherCredit />
+						</Stack>
+					),
+				}}
+			>
 				<Suspense>
 					<Content path={path} />
 				</Suspense>

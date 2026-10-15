@@ -170,11 +170,19 @@ const entry = (set: SymbolSet) => ({
  * exception names its own (`$release_id`), so a chunk that does not change
  * between releases is one set, kept once. A set whose content changed under
  * the same chunk id is replaced (`force`), as the CLI does in this mode.
+ *
+ * A chunk id names a chunk's code, so chunks with the same code, such as one
+ * small script on two pages, share one, and the deployment refuses a batch
+ * that names an id twice. Such a set is sent once: its maps differ at most
+ * in what they call the source, and resolve the same frames.
  */
 export async function uploadSymbolSets(
 	deployment: Deployment,
-	sets: readonly SymbolSet[],
+	all: readonly SymbolSet[],
 ): Promise<UploadSummary> {
+	const byChunk = new Map<string, SymbolSet>();
+	for (const set of all) if (!byChunk.has(set.chunkId)) byChunk.set(set.chunkId, set);
+	const sets = [...byChunk.values()];
 	const needed = new Set<string>();
 	for (let at = 0; at < sets.length; at += CHECK_BATCH) {
 		const batch = sets.slice(at, at + CHECK_BATCH);

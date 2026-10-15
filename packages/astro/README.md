@@ -83,7 +83,15 @@ Once it is published, drop the overrides and `pnpm astro add @plovent/astro`.
   the visitor ([privacy](../worker/README.md#privacy)). Turn on traces and
   Issues in the site's `wrangler.jsonc` (`observability.traces.enabled`,
   `observability.issues.enabled`, which needs wrangler 4.134.0 or later: an
-  older one warns and drops it); see the Vite plugin's README.
+  older one warns and drops it); see the Vite plugin's README. The flags
+  wait at most 150 ms, never for a project with no active flags, and not
+  for a minute after the deployment failed to answer; each page's
+  `Server-Timing` says what plovent's step did. On the deployment's own
+  zone, the same account's `workers.dev` among them, a Worker's fetch of
+  another gets Cloudflare's error 1042: give the site a service binding to
+  the deployment and name it, `plovent({ server: { binding: "PLOVENT" } })`,
+  or add `global_fetch_strictly_public` to its compatibility flags (the Vite
+  plugin's README has both).
 - **Flags without a flicker** come from the middleware for a returning
   visitor. To evaluate them yourself instead (`server: { bootstrap: false }`),
   in a page's frontmatter:
@@ -134,7 +142,15 @@ import PrivacyNotice from "@plovent/astro/components/PrivacyNotice.astro";
 - `PrivacyNotice` renders the deployment's notice for the project, written
   from what it actually does, in the page's own markup: fetched as the page
   renders, or once at build time for a static page, and a link to the
-  deployment's page of it where the deployment cannot be reached.
+  deployment's page of it where the deployment cannot be reached (nothing,
+  with a warning, where it has no project with the site's token).
+  `<PrivacyNotice required />` throws instead, saying why, so a privacy
+  page fails its static build, or errors, rather than shipping without its
+  notice: use it on the privacy page.
+- Who runs the site, and how to reach them, are the project's settings
+  `privacy_controller` and `privacy_contact` (`PATCH /v0/project/settings`),
+  or its entry's in the deployment's `PROJECTS`; until they are set, the
+  notice says only `the site`, and a build that uploads warns of it.
 
 For a static site (no server), the browser asks the deployment whether a
 visitor must be asked; on a server-rendered page the middleware tells it.

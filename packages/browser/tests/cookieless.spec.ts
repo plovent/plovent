@@ -77,6 +77,14 @@ async function setup(options: Partial<CorePostHogOptions> = {}) {
 	return { posthog, sent };
 }
 
+/**
+ * posthog-js sends no `$cookieless_carried`: plovent's, which a cookieless
+ * visit sends as a yes carries it over (API.md §5.46). The ported cases hold
+ * the rest to posthog-js's.
+ */
+const posthogs = (events: CaptureV1Event[]) =>
+	events.filter(({ event }) => event !== "$cookieless_carried");
+
 const expectCookieless = (event: CaptureV1Event | undefined): void => {
 	expect(event?.distinct_id).toBe("$posthog_cookieless");
 	expect(event?.options.cookieless_mode).toBe(true);
@@ -223,7 +231,7 @@ describe("cookieless", () => {
 			posthog.optIn();
 			posthog.capture("custom_event");
 
-			const events = await sent();
+			const events = posthogs(await sent());
 			expect(events.map(({ event }) => event)).toEqual(["custom_event", "$opt_in", "custom_event"]);
 			expectCookieless(events[0]);
 			expectFull(events[1]);
@@ -271,7 +279,7 @@ describe("cookieless", () => {
 			posthog.optIn();
 			posthog.capture("custom_event");
 
-			const events = await sent();
+			const events = posthogs(await sent());
 			expect(events.map(({ event }) => event)).toEqual(["$pageview", "$opt_in", "custom_event"]);
 			expectCookieless(events[0]);
 			expectFull(events[2]);

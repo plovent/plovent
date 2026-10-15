@@ -4774,3 +4774,94 @@ describe.skipIf(!hasDuckDb())("experiments on another service's flag", () => {
 		}
 	});
 });
+
+describe.skipIf(!hasDuckDb())("experiments and cookieless visitors (§5.46)", () => {
+	/** The standard events, and cookieless visitors: 4 held in the control, 3 split into test. */
+	function withCookieless(): Made[] {
+		const events = standard();
+		for (let i = 0; i < 4; i++) {
+			const person = `held_${i}`;
+			events.push(
+				expo(person, "control", "2020-01-02T12:00:00Z", {
+					$cookieless_mode: true,
+					$feature_flag_reason_code: "cookieless_control",
+					$feature_flag_reason: "Rule 1 holds cookieless visitors in its control",
+				}),
+			);
+		}
+		for (let i = 0; i < 3; i++) {
+			const person = `visit_${i}`;
+			events.push(
+				expo(person, "test", "2020-01-02T12:00:00Z", {
+					$cookieless_mode: true,
+					$feature_flag_reason_code: "experiment_split",
+				}),
+				ev(person, "purchase", "2020-01-02T12:01:00Z", { $cookieless_mode: true }),
+			);
+		}
+		return events;
+	}
+	const window = { window: TWO_WEEKS };
+
+	it("holds them out: the verdict the stable visitors', and how many visit days were held", async () => {
+		const got = (await results(withCookieless(), {
+			...window,
+			metric: PURCHASES,
+			cookieless: "control",
+		})) as unknown as { baseline: Sums; variant_results: Sums[]; cookieless: Json };
+		expect([got.baseline.sum, got.baseline.number_of_samples]).toEqual([6, 10]);
+		expect([got.variant_results[0]?.sum, got.variant_results[0]?.number_of_samples]).toEqual([
+			8, 10,
+		]);
+		expect(got.cookieless).toEqual({ mode: "control", units: "stable", held_out: 7 });
+	});
+
+	it("counts visit days for a metric reached within a day, and leaves them out of one that is not", async () => {
+		const within = (await results(withCookieless(), {
+			...window,
+			metric: { ...PURCHASES, conversion_window: { value: 1, unit: "day" } },
+			cookieless: "visit_days",
+		})) as unknown as { variant_results: Sums[]; cookieless: Json };
+		expect(within.variant_results[0]?.number_of_samples).toBe(13);
+		expect(within.cookieless).toMatchObject({
+			mode: "visit_days",
+			units: "stable_and_visit_days",
+			exposed: { stable: 20, cookieless: 3 },
+		});
+		const spanning = (await results(withCookieless(), {
+			...window,
+			metric: PURCHASES,
+			cookieless: "visit_days",
+		})) as unknown as { variant_results: Sums[]; cookieless: Json };
+		expect(spanning.variant_results[0]?.number_of_samples).toBe(10);
+		expect(spanning.cookieless).toEqual({
+			mode: "visit_days",
+			units: "stable",
+			exposed: { stable: 20, cookieless: 3 },
+			left_out: 3,
+		});
+	});
+
+	it("leaves held visit days out of the exposures and the split's check", async () => {
+		const answer = await ask(withCookieless(), {
+			kind: "experiment_exposures",
+			...window,
+			cookieless: "control",
+		});
+		expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+		const got = answer.body.results as Json;
+		expect(got.total_exposures).toEqual({ control: 10, test: 10 });
+		expect(got.cookieless).toEqual({ mode: "control", units: "stable", held_out: 7 });
+	});
+
+	it("is not asked of a group experiment", async () => {
+		const answer = await ask(withCookieless(), {
+			...window,
+			metric: PURCHASES,
+			cookieless: "control",
+			aggregation_group_type_index: 0,
+		});
+		expect(answer.status).toBe(400);
+		expect(JSON.stringify(answer.body)).toContain("cookieless");
+	});
+});

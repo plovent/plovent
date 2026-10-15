@@ -59,9 +59,32 @@ declare module "virtual:plovent/privacy" {
 
 	/** The deployment's privacy notice for the project, as a page to link to; undefined without a host and token. */
 	export const privacyUrl: string | undefined;
-	/** The notice, from the deployment: as JSON by default, to render with `noticeHtml`. */
-	export function privacyNotice(format?: "json"): Promise<PrivacyNotice>;
+	/**
+	 * The notice, from the deployment: as JSON by default, to render with
+	 * `noticeHtml`. Throws where it cannot be had, saying why: an unknown
+	 * token, a deployment that cannot be reached. A failed static build, or
+	 * an error page, rather than a privacy page without its notice.
+	 */
+	export function privacyNotice(asked?: {
+		format?: "json";
+		required?: true;
+	}): Promise<PrivacyNotice>;
+	/** The notice, or null where it cannot be had, with a warning: for a page that shows its own fallback. */
+	export function privacyNotice(asked: {
+		format?: "json";
+		required: false;
+	}): Promise<PrivacyNotice | null>;
 	/** The notice as a standalone page of HTML, or as Markdown. */
+	export function privacyNotice(asked: {
+		format: "html" | "markdown";
+		required?: true;
+	}): Promise<string>;
+	export function privacyNotice(asked: {
+		format: "html" | "markdown";
+		required: false;
+	}): Promise<string | null>;
+	/** As `{ format }`. */
+	export function privacyNotice(format: "json"): Promise<PrivacyNotice>;
 	export function privacyNotice(format: "html" | "markdown"): Promise<string>;
 	/** The notice's sections as HTML for a page's own markup, escaped. */
 	export function noticeHtml(notice: PrivacyNotice, options?: NoticeHtmlOptions): string;

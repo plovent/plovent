@@ -9,6 +9,9 @@
  *   ended everywhere. Every isolate asks it once a day and keeps the answer
  *   (`objectCookielessStore`), so it is asked about as often as there are
  *   isolates, not events.
+ * - **`carry`**, the deployment's carry key: 32 random bytes made once,
+ *   which seal a cookieless visit carried over when its visitor says yes
+ *   (`carry.ts`). Never deleted: a sealed visit opens for as long as it is kept.
  * - **`state:<project>:<day>:<shard>`**: a project's visitors on a day,
  *   spread over `STATE_SHARDS` objects by their base hash — their sessions
  *   and identifies (`state.ts`), never their address or user agent. Each
@@ -36,6 +39,12 @@ import {
 /** The deployment's salts' object. */
 export const SALTS_OBJECT = "salts";
 
+/**
+ * The deployment's carry key's object (`carry.ts`): one key, made once, never
+ * deleted, and no alarm, so the salts' sweep never reaches it.
+ */
+export const CARRY_OBJECT = "carry";
+
 /** How many objects a project's visitors are spread over each day, by their base hash. */
 export const STATE_SHARDS = 16;
 
@@ -56,6 +65,13 @@ const SALTS_SCHEMA = `
 		day   TEXT    PRIMARY KEY,
 		salt  BLOB    NOT NULL,
 		until INTEGER NOT NULL
+	);
+`;
+
+const CARRY_SCHEMA = `
+	CREATE TABLE IF NOT EXISTS carry_key (
+		one INTEGER PRIMARY KEY CHECK (one = 1),
+		key BLOB    NOT NULL
 	);
 `;
 
@@ -111,6 +127,17 @@ export class CookielessDO extends DurableObject {
 		const alarm = await this.ctx.storage.getAlarm();
 		if (alarm === null || alarm > window.until) await this.ctx.storage.setAlarm(window.until);
 		return salt;
+	}
+
+	/** The deployment's carry key, made on first use (`CARRY_OBJECT`); synchronous, so it is made once. */
+	carryKey(): Uint8Array {
+		const sql = this.sql();
+		sql.exec(CARRY_SCHEMA);
+		const kept = sql.exec<{ key: ArrayBuffer }>("SELECT key FROM carry_key").toArray()[0];
+		if (kept) return new Uint8Array(kept.key);
+		const key = crypto.getRandomValues(new Uint8Array(32));
+		sql.exec("INSERT INTO carry_key (one, key) VALUES (1, ?)", key.buffer);
+		return key;
 	}
 
 	/** Stateful mode's sessions and identifies for a batch of the day's visitors (`state.ts`). */
@@ -246,6 +273,8 @@ class SqlStateStorage implements StateStorage {
 /** Salts kept in this isolate, a day each, and the asks for them in flight. */
 const kept = new Map<string, Uint8Array>();
 const asking = new Map<string, Promise<Uint8Array | null>>();
+/** The carry key, asked of its object once an isolate. */
+let carrying: Promise<Uint8Array> | undefined;
 
 /**
  * The store over the deployment's `COOKIELESS` objects: each day's salt
@@ -303,11 +332,23 @@ export function objectCookielessStore(
 		async identifies(project, day, base) {
 			return namespace.getByName(stateObjectName(project, day, shardOf(base))).count(base);
 		},
+		carryKey() {
+			carrying ??= namespace
+				.getByName(CARRY_OBJECT)
+				.carryKey()
+				.then((key) => new Uint8Array(key))
+				.catch((error: unknown) => {
+					carrying = undefined;
+					throw error;
+				});
+			return carrying;
+		},
 	};
 }
 
-/** Forgets this isolate's salts: for tests. */
+/** Forgets this isolate's salts and carry key: for tests. */
 export function forgetKeptSalts(): void {
 	kept.clear();
 	asking.clear();
+	carrying = undefined;
 }

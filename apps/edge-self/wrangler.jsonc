@@ -24,7 +24,11 @@
     // people, flags, saved things and tokens. An entry may set its own
     // timezone and week_start, and any switch below by its lower-case name;
     // where it says nothing, the switch here holds. An id is part of every
-    // person's id: never rename one.
+    // person's id: never rename one. `privacy_controller` and `privacy_contact`
+    // (an email address or an http(s) URL) name who runs a site and how to
+    // reach them in its privacy notice (API.md §5.46), as PRIVACY_CONTROLLER
+    // and PRIVACY_CONTACT do for every project, and a project's own settings
+    // over both.
     "PROJECTS": [
       { "id": "default", "token": "phc_REDACTED", "name": "Plovent site" },
       { "id": "cashx-id", "token": "phc_REDACTED", "name": "Cashx.ID" },

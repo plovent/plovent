@@ -10,6 +10,10 @@
  * - `ph-no-capture` has plovent's equivalent, `plovent-no-capture`, and
  *   `data-ph-capture-attribute-<name>` plovent's
  *   `data-plovent-capture-attribute-<name>`.
+ * - A page marked sensitive on its `<html>` or `<body>` (`pageMarked`),
+ *   which posthog-js's checks stop below, keeps its clicks with every
+ *   element's text and attributes dropped; one marked not to capture
+ *   captures none.
  * - `$elements`, the deprecated array, goes with `$elements_chain` only where
  *   the caller asks for it (`elementsChainAsString: false`), as posthog-js
  *   does before remote config says otherwise. plovent's own callers send the
@@ -29,6 +33,7 @@ import {
 	isAngularStyleAttr,
 	isSensitiveElement,
 	MAX_DOM_ANCESTOR_DEPTH,
+	pageMarked,
 	shouldCaptureElement,
 	shouldCaptureValue,
 	splitClassString,
@@ -214,10 +219,17 @@ export function autocapturePropertiesForElement(
 				.some((el) => !shouldCaptureElement(el) || isSensitiveElement(el));
 	}
 
+	// A page marked sensitive as a whole keeps the click, and nothing of what was clicked.
+	const pageSensitive = pageMarked(target, "sensitive");
+	if (pageSensitive) {
+		maskAllText = true;
+		maskAllElementAttributes = true;
+	}
+
 	const elementsJson: Properties[] = [];
 	const autocaptureAugmentProperties: Properties = {};
 	let href: string | false = false;
-	let explicitNoCapture = false;
+	let explicitNoCapture = pageMarked(target, "no-capture");
 
 	each(targetElementList, (el: Element) => {
 		const shouldCaptureEl = shouldCaptureElement(el);
@@ -254,7 +266,7 @@ export function autocapturePropertiesForElement(
 			),
 		);
 
-		const augmentProperties = getAugmentPropertiesFromElement(el);
+		const augmentProperties = pageSensitive ? {} : getAugmentPropertiesFromElement(el);
 		each(augmentProperties, (value, key) => {
 			// Elements are ordered from the target to its ancestors, so retain the closest value.
 			if (!Object.prototype.hasOwnProperty.call(autocaptureAugmentProperties, key)) {

@@ -48,6 +48,21 @@ export const MAX_DOM_ANCESTOR_DEPTH = 1000;
 export const hasPrivacyClass = (classes: string[], name: string): boolean =>
 	includes(classes, `ph-${name}`) || includes(classes, `plovent-${name}`);
 
+/**
+ * Whether the page itself is marked `ph-<name>` or `plovent-<name>`, on its
+ * `<html>` or `<body>`, which posthog-js's checks stop below. plovent reads a
+ * page-wide mark as covering the whole page, a dialog rendered straight into
+ * `<body>` among it: `sensitive` keeps each click with its element text and
+ * attributes dropped, and `no-capture` captures none. Never less than
+ * posthog-js leaves out.
+ */
+export function pageMarked(el: Element, name: "sensitive" | "no-capture"): boolean {
+	const doc = el.ownerDocument;
+	return [doc?.documentElement, doc?.body].some(
+		(root) => !!root && hasPrivacyClass(getClassNames(root), name),
+	);
+}
+
 export function splitClassString(s: string): string[] {
 	return s ? trim(s).split(/\s+/) : [];
 }

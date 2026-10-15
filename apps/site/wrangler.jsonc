@@ -5,7 +5,12 @@
   "name": "plovent-site",
   "main": "@tanstack/react-start/server-entry",
   "compatibility_date": "2026-08-15",
-  "compatibility_flags": ["nodejs_compat"],
+  // global_fetch_strictly_public: the server reaches plovent (remote config,
+  // flags, the privacy notice) over the public internet. Both Workers live on
+  // this account's workers.dev, and a Worker fetching another on its own zone
+  // gets error 1042 instead. A service binding (plovent's `server.binding`)
+  // would stay on Cloudflare's network, but has no target in local dev yet.
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "observability": {
     "enabled": true,
     "logs": { "invocation_logs": true },

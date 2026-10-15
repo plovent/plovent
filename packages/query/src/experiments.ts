@@ -115,6 +115,26 @@ import type { BuildOptions, QueryPlan, Scan, TimeWindow } from "./types.ts";
 /** One exposed to more than one variant: PostHog's `MULTIPLE_VARIANT_KEY`. */
 export const MULTIPLE_VARIANT_KEY = "$multiple";
 
+/**
+ * plovent's: the column each exposed one's segment is in, where an
+ * experiment treats cookieless visitors apart (API.md §5.46): `cookieless`
+ * where their exposure carried `$cookieless_mode`, else `stable`.
+ */
+export const COOKIELESS_SEGMENT = "cookieless_segment";
+
+/**
+ * The event plovent's client sends, still cookieless, as its visitor says
+ * yes and their visit is carried over to the identity they keep from then on.
+ */
+export const COOKIELESS_CARRIED_EVENT = "$cookieless_carried";
+
+/** The not-split reasons and descriptions of a cookieless visitor an experiment held in its control. */
+const HELD_REASONS: readonly string[] = [
+	"Cookieless visitors held in the control",
+	"cookieless_control",
+];
+const HELD_DESCRIPTION = "Rule % holds cookieless visitors in its control";
+
 /** A breakdown's value where its property has none: PostHog's `BREAKDOWN_NULL_STRING_LABEL`. */
 export const BREAKDOWN_NULL_LABEL = "$$_posthog_breakdown_null_$$";
 
@@ -139,6 +159,8 @@ export const NOT_SPLIT_REASONS: readonly string[] = [
 	"No matching condition set",
 	"no_condition_match",
 	"no_rule_match",
+	"Cookieless visitors held in the control",
+	"cookieless_control",
 	"flag_disabled",
 	"missing_group_key",
 	"dependency_error",
@@ -155,6 +177,7 @@ export const NOT_SPLIT_REASONS: readonly string[] = [
  */
 export const NOT_SPLIT_DESCRIPTIONS: readonly string[] = [
 	"Held out by rule %",
+	"Rule % holds cookieless visitors in its control",
 	"Rule % rollout miss",
 	"Rule %'s experiment is paused",
 	"No rule matched",
@@ -221,6 +244,19 @@ export interface ExperimentScope {
 	 * window has passed by `now`.
 	 */
 	matured?: boolean;
+	/**
+	 * plovent's cookieless visitors (API.md §5.46), whose exposures carry
+	 * `$cookieless_mode`: with this, each exposed one is of a segment,
+	 * `COOKIELESS_SEGMENT`, the results' to read apart.
+	 * - `control`: the experiment held them in its control: those flag calls
+	 *   are exposures of the cookieless segment, which the results count as
+	 *   held out; a stable visitor's so answered is none.
+	 * - `visit_days`: split like anyone, each daily id one; a visit that a
+	 *   `$cookieless_carried` event says was carried over to an identity of its
+	 *   own is that identity's, and left out.
+	 * Absent: anyone's flag calls as they come.
+	 */
+	cookieless?: "control" | "visit_days";
 	/**
 	 * The arm those the flag's rollout missed are counted in, by key: a plain
 	 * flag's rollout against its own misses, the flag's previous state for
@@ -333,6 +369,25 @@ export const UNIT_SECONDS: Readonly<Record<RetentionUnit, number>> = {
 	month: 2_592_000,
 };
 
+/** A day, in seconds: no cookieless visitor's daily id lasts longer. */
+const VISIT_DAY_S = 86_400;
+
+/**
+ * Whether a metric is reached within a visit's day, so a cookieless
+ * visitor's day can count for it (API.md §5.46): a conversion window of a day
+ * or less; or a retention counted in hours or less whose window ends within a
+ * day, started by the exposure or within a day of it. A metric with no window
+ * reads to the experiment's end, which no daily id lasts to.
+ */
+export function withinVisitDay(metric: ExperimentMetric): boolean {
+	const window = metric.window_s;
+	if (metric.kind !== "retention") return window > 0 && window <= VISIT_DAY_S;
+	const { unit, end } = metric.retention;
+	if (unit === "day" || unit === "week" || unit === "month") return false;
+	const started = metric.start === "exposure" || (window > 0 && window <= VISIT_DAY_S);
+	return started && end * UNIT_SECONDS[unit] <= VISIT_DAY_S;
+}
+
 const MS = (date: Date, seconds: number) => new Date(date.getTime() + seconds * 1000);
 const interval = (seconds: number) => `INTERVAL '${Math.round(seconds)} seconds'`;
 
@@ -424,8 +479,22 @@ function namesOf(specs: readonly EventSpec[]): string[] | null {
 }
 
 /** The breakdowns' columns, PostHog's: `breakdown_value_1` on. */
-function breakdownColumns(scope: Pick<ExperimentScope, "breakdowns">): string[] {
-	return (scope.breakdowns ?? []).map((_, i) => `breakdown_value_${i + 1}`);
+function breakdownColumns(scope: Pick<ExperimentScope, "breakdowns" | "cookieless">): string[] {
+	return [
+		...(scope.breakdowns ?? []).map((_, i) => `breakdown_value_${i + 1}`),
+		...(scope.cookieless ? [COOKIELESS_SEGMENT] : []),
+	];
+}
+
+/** Whether an events row came from a cookieless visitor: its `$cookieless_mode`. */
+function cookielessSql(b: Built): string {
+	return `coalesce(${b.dialect.jsonText("e.properties", literal("$cookieless_mode"))}, '') = 'true'`;
+}
+
+/** The segment an events row is of, where the scope treats cookieless visitors apart. */
+function segmentSql(b: Built, reading: Reading): string {
+	reading.columns.add("properties");
+	return `CASE WHEN ${cookielessSql(b)} THEN 'cookieless' ELSE 'stable' END`;
 }
 
 /** Columns carried into a select list or a grouping after its first: `, x.c` each. */
@@ -439,12 +508,17 @@ function firstBreakdowns(
 	reading: Reading,
 	order: string,
 ): string {
-	return (scope.breakdowns ?? [])
-		.map(
-			(property, i) =>
-				`,\n        ${b.dialect.first(reading.breakdown(property), order)} AS breakdown_value_${i + 1}`,
-		)
-		.join("");
+	const segment = scope.cookieless
+		? `,\n        ${b.dialect.first(segmentSql(b, reading), order)} AS ${COOKIELESS_SEGMENT}`
+		: "";
+	return (
+		(scope.breakdowns ?? [])
+			.map(
+				(property, i) =>
+					`,\n        ${b.dialect.first(reading.breakdown(property), order)} AS breakdown_value_${i + 1}`,
+			)
+			.join("") + segment
+	);
 }
 
 /** Who an events row's metric belongs to: its person, or its group of the experiment's type. */
@@ -514,20 +588,36 @@ function exposureSql(scope: ExperimentScope, b: Built, reading: Reading): string
 			`${dialect.jsonText("e.properties", literal("$feature_flag"))} = ${literal(scope.flag)}`,
 		);
 		const reason = `coalesce(${dialect.jsonText("e.properties", literal("$feature_flag_reason"))}, '')`;
+		const code = `coalesce(${dialect.jsonText("e.properties", literal("$feature_flag_reason_code"))}, '')`;
 		// A rollout's misses, where they are an arm, are exposures too.
 		const misses = scope.rollout_misses !== undefined;
 		const notSplit = NOT_SPLIT_REASONS.filter(
 			(one) => !(misses && ROLLOUT_MISS_REASONS.includes(one)),
 		);
-		parts.push(`${reason} NOT IN (${notSplit.map(literal).join(", ")})`);
-		for (const pattern of NOT_SPLIT_DESCRIPTIONS) {
-			if (misses && pattern === ROLLOUT_MISS_DESCRIPTION) continue;
-			parts.push(`${reason} NOT LIKE ${literal(pattern)}`);
-		}
-		// The contract's own property, where a client sends it beside a description.
-		parts.push(
-			`coalesce(${dialect.jsonText("e.properties", literal("$feature_flag_reason_code"))}, '') NOT IN (${notSplit.map(literal).join(", ")})`,
+		const descriptions = NOT_SPLIT_DESCRIPTIONS.filter(
+			(pattern) => !(misses && pattern === ROLLOUT_MISS_DESCRIPTION),
 		);
+		// Split: no reason, description or code — the contract's own property, where a
+		// client sends it beside a description — that says the flag was not split.
+		const split = (reasons: readonly string[], patterns: readonly string[]) =>
+			[
+				`${reason} NOT IN (${reasons.map(literal).join(", ")})`,
+				...patterns.map((pattern) => `${reason} NOT LIKE ${literal(pattern)}`),
+				`${code} NOT IN (${reasons.map(literal).join(", ")})`,
+			].join(" AND ");
+		if (scope.cookieless === "control") {
+			// A cookieless visitor the experiment held in its control is of the cookieless segment,
+			// counted as held out; a stable visitor so answered, carried over, is no exposure.
+			const held = split(
+				notSplit.filter((one) => !HELD_REASONS.includes(one)),
+				descriptions.filter((pattern) => pattern !== HELD_DESCRIPTION),
+			);
+			parts.push(
+				`((${cookielessSql(b)} AND ${held}) OR (NOT (${cookielessSql(b)}) AND ${split(notSplit, descriptions)}))`,
+			);
+		} else {
+			parts.push(split(notSplit, descriptions));
+		}
 		// A call naming another experiment, of another rule of the flag, is that one's.
 		if (scope.experiment_id !== undefined) {
 			parts.push(
@@ -575,6 +665,52 @@ const exposureWindow = (scope: ExperimentScope): TimeWindow => ({
 	to: new Date(scope.to.getTime() + 1),
 });
 
+/**
+ * `carried`: those a `$cookieless_carried` event says were carried over, in
+ * the experiment's window: a cookieless visit counted as the identity it
+ * became, not as a visit day as well.
+ */
+function carriedCte(scope: ExperimentScope, b: Built): { cte: string; scans: Scan[] } {
+	const reading = new Reading(b, []);
+	const entity = entityOf(scope, b, reading);
+	const window = exposureWindow(scope);
+	return {
+		cte: `carried AS (
+    SELECT DISTINCT ${entity} AS entity_id
+    FROM ${reading.from()}
+    WHERE ${projectArrivalWhere(window, b, "e.").join("\n      AND ")}
+      AND e.event = ${literal(COOKIELESS_CARRIED_EVENT)}
+      AND e.timestamp >= ${timestamp(scope.from)}
+      AND e.timestamp <= ${timestamp(scope.to)}
+)`,
+		scans: reading.scans(window, [COOKIELESS_CARRIED_EVENT], []),
+	};
+}
+
+/**
+ * `exposures` less the visits carried over, where an experiment counts
+ * cookieless visit days (`visit_days`): the CTE built as `exposures_all`, and
+ * `exposures` its rows whose one is not `carried`.
+ */
+function withoutCarried(
+	scope: ExperimentScope,
+	b: Built,
+	built: { cte: string; scans: Scan[] },
+): { cte: string; scans: Scan[] } {
+	if (scope.cookieless !== "visit_days") return built;
+	const carried = carriedCte(scope, b);
+	return {
+		cte: `${built.cte.replace(/(^|\n)exposures AS \(/u, "$1exposures_all AS (")},
+${carried.cte},
+exposures AS (
+    SELECT x.* FROM exposures_all x
+    LEFT JOIN carried c ON c.entity_id = x.entity_id
+    WHERE c.entity_id IS NULL
+)`,
+		scans: [...built.scans, ...carried.scans],
+	};
+}
+
 /** `exposures`: one row per exposed one, its variant and its first exposure. */
 function exposuresCte(
 	scope: ExperimentScope,
@@ -618,7 +754,7 @@ function exposuresCte(
 		const activated = activationSql(scope, b, activating);
 		activating.columns.add("event_id");
 		const breakdowns = firstBreakdowns(scope, b, activating, "e.timestamp, e.event_id");
-		return {
+		return withoutCarried(scope, b, {
 			cte: `${flags},
 exposures AS (
     SELECT ${activator} AS entity_id, min(f.variant) AS variant,
@@ -638,7 +774,7 @@ exposures AS (
 					scope.tests,
 				]),
 			],
-		};
+		});
 	}
 	const breakdowns = firstBreakdowns(scope, b, reading, "e.timestamp, e.event_id");
 	const cte = `exposures AS (
@@ -651,7 +787,7 @@ exposures AS (
       AND ${where}
     GROUP BY ${entity}${matured}
 )`;
-	return { cte, scans };
+	return withoutCarried(scope, b, { cte, scans });
 }
 
 /**
@@ -1089,7 +1225,8 @@ function funnelPlan(
 		? ""
 		: (scope.breakdowns ?? [])
 				.map((property, i) => `, ${reading.breakdown(property)} AS breakdown_value_${i + 1}`)
-				.join("");
+				.join("") +
+			(scope.cookieless ? `, ${segmentSql(b, reading)} AS ${COOKIELESS_SEGMENT}` : "");
 	const n = steps.length + 1;
 	const conditions = [exposure, ...steps];
 	// Steps from the start — CUPED's lookback before it — to the end plus the window, both included.
@@ -1131,16 +1268,29 @@ function funnelPlan(
 		scope.matured && metric.window_s > 0
 			? `\n    HAVING min(ts) + ${interval(metric.window_s)} <= ${timestamp(scope.now)}`
 			: "";
+	// Counting cookieless visit days, a visit carried over is the identity it became's alone.
+	const dropping = !activation && scope.cookieless === "visit_days";
+	const carriedVisits = dropping ? carriedCte(scope, b) : null;
 	ctes.push(
 		activation
 			? `farm AS (SELECT entity_id AS person, variant${carry(bk)} FROM exposures)`
-			: `farm AS (
+			: `${dropping ? "farm_all" : "farm"} AS (
     SELECT person, ${variantSql(scope, b, "arm", "ts")} AS variant${cuped ? ", min(ts) AS first_ts" : ""}${bk.map((column) => `, ${b.dialect.first(column, "ts, id")} AS ${column}`).join("")}
     FROM fev
     WHERE s1 = 1
     GROUP BY person${matured}
 )`,
 	);
+	if (carriedVisits) {
+		ctes.push(
+			carriedVisits.cte,
+			`farm AS (
+    SELECT f.* FROM farm_all f
+    LEFT JOIN carried c ON c.entity_id = f.person
+    WHERE c.entity_id IS NULL
+)`,
+		);
+	}
 	if (cuped) {
 		// CUPED's covariate: whether they did the last step in the lookback before their first exposure.
 		ctes.push(`fcov AS (
@@ -1171,7 +1321,11 @@ function funnelPlan(
 FROM entity_metrics
 WHERE variant IS NOT NULL AND variant <> ''
 GROUP BY variant${carry(bk)}`,
-		[...(exposures?.scans ?? []), ...reading.scans(window, names, filterNodes)],
+		[
+			...(exposures?.scans ?? []),
+			...reading.scans(window, names, filterNodes),
+			...(carriedVisits?.scans ?? []),
+		],
 		b,
 	);
 }
@@ -1331,6 +1485,8 @@ export interface BrokenDownSums {
 	/** Each breakdown's value, as text; null without breakdowns. */
 	breakdown: string[] | null;
 	sums: VariantSums;
+	/** Its segment, where the scope treats cookieless visitors apart (`COOKIELESS_SEGMENT`). */
+	segment?: "stable" | "cookieless";
 }
 
 /**
@@ -1339,13 +1495,13 @@ export interface BrokenDownSums {
  * row: `addMissingVariants` (`experiment-results.ts`) gives it one.
  */
 export function readExperimentRows(
-	scope: Pick<ExperimentScope, "arms" | "breakdowns">,
+	scope: Pick<ExperimentScope, "arms" | "breakdowns" | "cookieless">,
 	metric: ExperimentMetric,
 	rows: ReadonlyArray<Record<string, unknown>>,
 ): BrokenDownSums[] {
 	const number = (value: unknown) => (value === null || value === undefined ? 0 : Number(value));
 	const keys = scope.arms.map((arm) => arm.key);
-	const columns = breakdownColumns(scope);
+	const columns = breakdownColumns({ breakdowns: scope.breakdowns });
 	const read: BrokenDownSums[] = [];
 	for (const row of rows) {
 		const key = String(row.variant);
@@ -1372,6 +1528,9 @@ export function readExperimentRows(
 		read.push({
 			breakdown: columns.length ? columns.map((column) => String(row[column])) : null,
 			sums,
+			...(scope.cookieless
+				? { segment: row[COOKIELESS_SEGMENT] === "cookieless" ? "cookieless" : "stable" }
+				: {}),
 		});
 	}
 	// Stably, as PostHog sorts by the variant's place in the flag.
@@ -1394,13 +1553,18 @@ export function experimentExposuresQuery(
 	const b = built(given);
 	const exposures = exposuresCte({ ...scope, matured: false }, b, 0);
 	const day = b.dialect.periodStart("day", "first_exposure_time", zone, "sunday");
+	// Each segment's own, where cookieless visitors are counted apart.
+	const segment = scope.cookieless ? `, ${COOKIELESS_SEGMENT}` : "";
 	return planOf(
-		[exposures.cte, `first_exposures AS (SELECT entity_id, variant, ${day} AS day FROM exposures)`],
-		`SELECT CAST(date_part('epoch', day) AS BIGINT) AS day, variant, count(*) AS exposed_count
+		[
+			exposures.cte,
+			`first_exposures AS (SELECT entity_id, variant${segment}, ${day} AS day FROM exposures)`,
+		],
+		`SELECT CAST(date_part('epoch', day) AS BIGINT) AS day, variant${segment}, count(*) AS exposed_count
 FROM first_exposures
 WHERE variant IS NOT NULL AND variant <> ''
-GROUP BY day, variant
-ORDER BY day, variant`,
+GROUP BY day, variant${segment}
+ORDER BY day, variant${segment}`,
 		exposures.scans,
 		b,
 	);

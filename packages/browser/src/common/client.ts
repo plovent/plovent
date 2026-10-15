@@ -152,6 +152,24 @@ export interface ConsentChange {
 	 * kept on the device goes, an extension's own included. plovent's addition.
 	 */
 	readonly forget?: boolean;
+	/**
+	 * The visitor said yes on a cookieless visit, and a new identity was made
+	 * for them: what an extension kept in memory meanwhile was carried over
+	 * to it, and their flags keep the visit's buckets (`cookielessCarry`).
+	 * plovent's addition (API.md §5.46).
+	 */
+	readonly carried?: boolean;
+}
+
+/**
+ * A cookieless visit carried over at a yes (API.md §5.46): asked for, until
+ * the deployment answers the next `/flags` request with it sealed. plovent's.
+ */
+export interface CookielessCarry {
+	/** Asked for, not yet sealed: the next `/flags` request asks with `cookieless_carry: true`. */
+	readonly pending: boolean;
+	/** Sealed by the deployment: every `/flags` request sends it, as does the identity cookie. */
+	readonly token: string | undefined;
 }
 
 /**
@@ -209,6 +227,26 @@ export interface Client {
 	 * replay, starts the moment it may rather than on the next event.
 	 */
 	readonly onConsentChange?: Listener<ConsentChange>;
+
+	/**
+	 * The cookieless visit this visitor was carried from when they said yes;
+	 * undefined for one who was not, and while cookieless. plovent's addition
+	 * (API.md §5.46).
+	 */
+	readonly cookielessCarry?: CookielessCarry | undefined;
+
+	/**
+	 * Keeps the deployment's sealed visit, the carry no longer pending; or,
+	 * undefined, forgets a carry the deployment could not make. plovent's addition.
+	 */
+	readonly setCookielessCarry?: (token: string | undefined) => void;
+
+	/**
+	 * Fires once the deployment has sealed a carried visit, so that what keeps
+	 * it for the site's server, the identity cookie, writes it at once. Does
+	 * not replay. plovent's addition.
+	 */
+	readonly onCookielessCarry?: Listener<void>;
 
 	/** Synchronously admits an analytics event to the client's normal pipeline. */
 	capture(event: string, properties?: Properties | null, options?: CaptureOptions): void;

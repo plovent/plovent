@@ -148,7 +148,7 @@ import {
 	MemoryExperimentState,
 	SqlExperimentState,
 } from "./experimentdesk.ts";
-import type { StoredExperiment } from "./experiments.ts";
+import { cookielessTreatments, type StoredExperiment } from "./experiments.ts";
 import {
 	cohortExposure,
 	cohortReaders,
@@ -184,6 +184,7 @@ import {
 	sqlLogsRules,
 } from "./logsrules.ts";
 import type {
+	CookielessTreatmentOf,
 	CohortDefinition,
 	CohortFilters,
 	Config,
@@ -423,6 +424,11 @@ export interface Listed {
 	hogFunctions: StoredHogFunctionDoc[];
 	/** The project's running AI evaluations, its provider keys and its active key (`evaluations.ts`). */
 	evaluations?: ListedEvaluations;
+	/**
+	 * The running experiments' treatment of cookieless visitors, by the id
+	 * their rule carries (`cookielessTreatments`, API.md §5.46).
+	 */
+	cookielessExperiments?: Record<string, CookielessTreatmentOf>;
 	revision: number;
 }
 
@@ -2022,6 +2028,10 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 			webExperiments: this.liveWebExperiments(sql),
 			hogFunctions: this.hogFunctionDocs(sql).filter((fn) => fn.enabled && !fn.deleted),
 			evaluations: listedEvaluations(evaluationTables(sql)),
+			cookielessExperiments: cookielessTreatments(
+				this.experimentState(sql).experiments(),
+				this.live(sql),
+			),
 			revision,
 		};
 	}
@@ -3737,6 +3747,7 @@ export class MemoryFlagStore implements FlagStore {
 				[...this.hogFunctions.values()].filter((fn) => fn.enabled && !fn.deleted),
 			),
 			evaluations: this.evaluationStore.listed(),
+			cookielessExperiments: cookielessTreatments(this.experimentStore.experiments(), this.live()),
 			revision: this.revision,
 		};
 	}

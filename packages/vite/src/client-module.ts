@@ -224,24 +224,60 @@ export function consentModule(config: ClientConfig | null, browser: boolean): st
 /**
  * `virtual:plovent/privacy`: the deployment's privacy notice for the project,
  * by its public token: where it is, and `privacyNotice()` to fetch it, on a
- * server rendering a page or building it, or in the browser.
+ * server rendering a page or building it, or in the browser. It throws where
+ * the notice cannot be had, saying why, unless asked `{ required: false }`,
+ * which answers null and warns. On a server with `binding`, a service
+ * binding's name, it asks through that binding (`env[binding]`, from
+ * `cloudflare:workers`), as a Worker on the deployment's own zone must;
+ * building, where there is none, over the internet.
  */
-export function privacyModule(target: { host?: string; projectToken?: string }): string {
+export function privacyModule(target: {
+	host?: string;
+	projectToken?: string;
+	/** The site's server's service binding to the deployment, for a server's module only. */
+	binding?: string;
+}): string {
 	const known =
 		target.host && target.projectToken
 			? { host: target.host, projectToken: target.projectToken }
 			: null;
-	return [
+	const lines = [
 		`import { fetchPrivacyNotice, noticeHtml, privacyNoticeUrl } from "@plovent/browser/privacy";`,
 		`export { noticeHtml };`,
 		`const target = ${JSON.stringify(known)};`,
 		`export const privacyUrl = target ? privacyNoticeUrl(target) : undefined;`,
-		`export function privacyNotice(format = "json") {`,
-		`\tif (!target) return Promise.reject(new Error("plovent: no privacy notice to fetch: set PLOVENT_HOST and PLOVENT_PROJECT_TOKEN"));`,
-		`\treturn fetchPrivacyNotice({ ...target, format });`,
+	];
+	if (target.binding) {
+		lines.push(
+			`const binding = ${JSON.stringify(target.binding)};`,
+			`async function bound() {`,
+			`\ttry {`,
+			`\t\tconst found = (await import("cloudflare:workers")).env?.[binding];`,
+			`\t\tif (found && typeof found.fetch === "function") return (input, init) => found.fetch(input, init);`,
+			`\t} catch {}`,
+			`\treturn undefined;`,
+			`}`,
+		);
+	} else {
+		lines.push(`const bound = async () => undefined;`);
+	}
+	lines.push(
+		`export async function privacyNotice(asked = {}) {`,
+		`\tconst { format = "json", required = true } = typeof asked === "string" ? { format: asked } : asked;`,
+		`\ttry {`,
+		`\t\tif (!target) throw new Error("no privacy notice to fetch: set PLOVENT_HOST and PLOVENT_PROJECT_TOKEN");`,
+		`\t\tconst fetch = await bound();`,
+		`\t\treturn await fetchPrivacyNotice({ ...target, format, ...(fetch ? { fetch } : {}) });`,
+		`\t} catch (error) {`,
+		`\t\tconst message = "plovent: the privacy notice could not be had: " + (error && error.message ? error.message : String(error));`,
+		`\t\tif (required) throw new Error(message, { cause: error });`,
+		`\t\tconsole.warn(message);`,
+		`\t\treturn null;`,
+		`\t}`,
 		`}`,
 		"",
-	].join("\n");
+	);
+	return lines.join("\n");
 }
 
 /**
@@ -267,6 +303,8 @@ export interface ServerConfig {
 	release?: { name?: string; version?: string; commit?: string };
 	bootstrap?: boolean | { timeoutMs?: number; flagKeys?: string[] };
 	serverTiming?: boolean;
+	/** The site's service binding to the deployment, by name: asked through it, not the internet. */
+	binding?: string;
 	/** Consent as the site's browser library handles it: where it asks, or `false`. */
 	consent?: false | { ask: "auto" | "required" | "none" };
 }

@@ -512,6 +512,7 @@ export function experimentJson(read: ExperimentRead, zone: string, full = true):
 		exposure: e.exposure,
 		activation: e.activation,
 		multiple_variants: e.multiple_variants,
+		cookieless: e.cookieless ?? "control",
 		filter_test_accounts: e.filter_test_accounts,
 		stats: e.stats,
 		baseline: e.baseline,

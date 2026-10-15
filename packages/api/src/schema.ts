@@ -33,7 +33,12 @@ import {
 	RECORDING_ORDERS,
 } from "@plovent/query";
 import { DEFINITION_PROPERTY_TYPES } from "@plovent/library";
-import { CURRENCY_CODES, PRODUCTS } from "@plovent/schema";
+import {
+	CURRENCY_CODES,
+	PRODUCTS,
+	privacyContactProblem,
+	privacyControllerProblem,
+} from "@plovent/schema";
 import * as v from "valibot";
 import { ERROR_TYPES } from "./errors.ts";
 import { GRANTS, PRESET_NAMES } from "./scopes.ts";
@@ -2447,6 +2452,14 @@ const experimentScope = {
 			v.picklist(["exclude", "first_seen"]),
 			v.description(
 				"One exposed to more than one variant: left out, PostHog's default; or counted in the first they saw",
+			),
+		),
+	),
+	cookieless: v.optional(
+		v.pipe(
+			v.picklist(["control", "visit_days"]),
+			v.description(
+				"plovent's: how the experiment treats cookieless visitors, whose flag calls carry `$cookieless_mode` (§5.46). `control`: it held them in its control, and counts none of them: the verdict is the stable visitors', and `cookieless.held_out` how many visit days were held. `visit_days`: it split them by their daily id, each visitor's day one; a metric reached within a day — a conversion window of a day or less — counts them beside the stable visitors, each segment's own results under `cookieless.segments`, and one spanning days leaves them out (`cookieless.left_out`). Without, flag calls are counted as they come. Not with a group experiment",
 			),
 		),
 	),
@@ -5820,6 +5833,37 @@ const SettingsFields = {
 			"Whether a visitor whose country is unknown is asked, under the default countries or a list: true unless set",
 		),
 	),
+	privacy_controller: v.pipe(
+		v.nullable(
+			v.pipe(
+				v.string(),
+				v.trim(),
+				v.check(
+					(value) => privacyControllerProblem(value) === null,
+					(issue) =>
+						`the controller is ${privacyControllerProblem(String(issue.input)) ?? "a name"}`,
+				),
+			),
+		),
+		v.description(
+			"Who runs the site, as its privacy notice names them, such as a company's name (API.md §5.46): the controller of what is collected. Null, unless set, for the deployment's `PRIVACY_CONTROLLER` or its project's `privacy_controller` in `PROJECTS`, where it names one; the notice then says only `the site`",
+		),
+	),
+	privacy_contact: v.pipe(
+		v.nullable(
+			v.pipe(
+				v.string(),
+				v.trim(),
+				v.check(
+					(value) => privacyContactProblem(value) === null,
+					(issue) => `the contact is ${privacyContactProblem(String(issue.input)) ?? "one"}`,
+				),
+			),
+		),
+		v.description(
+			"How a visitor reaches whoever runs the site about their data, an email address or an http(s) URL, which the privacy notice gives for questions and erasure (API.md §5.46). Null, unless set, for the deployment's `PRIVACY_CONTACT` or its project's `privacy_contact` in `PROJECTS`, where it gives one",
+		),
+	),
 	agent_writes: v.pipe(
 		v.object({
 			enabled: v.pipe(
@@ -6025,7 +6069,7 @@ export const PrivacyNotice = v.pipe(
 					id: v.pipe(
 						v.string(),
 						v.description(
-							"`collected`, `consent`, `cookie`, `cookieless` where visits are counted before consent, `retention`, `processor` and `erasure`, in that order",
+							"`controller` where the site says who runs it, then `collected`, `consent`, `cookie`, `cookieless` where visits are counted before consent, `retention`, `processor` and `erasure`, in that order",
 						),
 					),
 					heading: v.string(),
@@ -6040,7 +6084,7 @@ export const PrivacyNotice = v.pipe(
 		facts: v.pipe(
 			v.record(v.string(), v.unknown()),
 			v.description(
-				"What the sections are written from: `collected`, `consent`, `cookie`, `cookieless`, `retention`, `processor` and `destinations`",
+				"What the sections are written from: `collected`, `consent`, `cookie` (the identity cookie), `consent_cookie` (the answer's), `cookieless`, `retention`, `processor`, `destinations`, `controller` (who runs the site and how to reach them, each null where unsaid) and `missing`, the settings the notice lacks: `privacy_controller` and `privacy_contact`",
 			),
 		),
 	}),
@@ -6089,6 +6133,8 @@ export const ProjectSettingsRequest = v.pipe(
 		cookieless_server_hash_mode: v.optional(SettingsFields.cookieless_server_hash_mode),
 		consent_required: v.optional(SettingsFields.consent_required),
 		consent_required_unknown_country: v.optional(SettingsFields.consent_required_unknown_country),
+		privacy_controller: v.optional(SettingsFields.privacy_controller),
+		privacy_contact: v.optional(SettingsFields.privacy_contact),
 		agent_writes: v.optional(AgentWritesChange),
 		guardrails: v.optional(GuardrailsChange),
 	}),
@@ -7040,6 +7086,61 @@ export const ExperimentAnswer = v.object({
 						),
 					),
 				),
+				cookieless: v.optional(
+					v.pipe(
+						v.object({
+							mode: v.picklist(["control", "visit_days"]),
+							units: v.pipe(
+								v.picklist(["stable", "stable_and_visit_days"]),
+								v.description(
+									"What the verdict counts: the visitors with an identity of their own; or those and each cookieless visitor's day",
+								),
+							),
+							held_out: v.optional(
+								v.pipe(
+									v.number(),
+									v.description(
+										"`control`: the cookieless visit days held in the control, none counted",
+									),
+								),
+							),
+							exposed: v.optional(
+								v.pipe(
+									v.object({ stable: v.number(), cookieless: v.number() }),
+									v.description("`visit_days`: how many of each segment were exposed"),
+								),
+							),
+							left_out: v.optional(
+								v.pipe(
+									v.number(),
+									v.description(
+										"`visit_days`, a metric spanning days: the visit days it could not count",
+									),
+								),
+							),
+							segments: v.optional(
+								v.pipe(
+									v.object({
+										stable: v.object({
+											baseline: v.object(variantSums),
+											variant_results: v.array(VariantResult),
+										}),
+										cookieless: v.object({
+											baseline: v.object(variantSums),
+											variant_results: v.array(VariantResult),
+										}),
+									}),
+									v.description(
+										"`visit_days`, counted: each segment's own results; the verdict is both",
+									),
+								),
+							),
+						}),
+						v.description(
+							"With `cookieless`: what the verdict counts of cookieless visitors, and how many it held out or left out (§5.46)",
+						),
+					),
+				),
 			}),
 		),
 		v.description("Null for a dry run."),
@@ -7078,6 +7179,19 @@ export const ExperimentExposuresAnswer = v.object({
 					v.nullable(v.object({ multiple_variant_percentage: v.number() })),
 					v.description(
 						"While it runs, on an uneven split, the share of those exposed to more than one variant, where above 0.1%",
+					),
+				),
+				cookieless: v.optional(
+					v.pipe(
+						v.object({
+							mode: v.picklist(["control", "visit_days"]),
+							units: v.optional(v.literal("stable")),
+							held_out: v.optional(v.number()),
+							exposed: v.optional(v.object({ stable: v.number(), cookieless: v.number() })),
+						}),
+						v.description(
+							"With `cookieless`: `control`, the cookieless visit days held in the control, none in the timeseries or the split's check; `visit_days`, how many of each segment the timeseries counts (§5.46)",
+						),
 					),
 				),
 			}),

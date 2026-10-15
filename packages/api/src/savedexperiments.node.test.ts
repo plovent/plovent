@@ -1159,3 +1159,41 @@ describe("TestExperimentCRUD", () => {
 		}
 	});
 });
+
+describe("an experiment's treatment of cookieless visitors (§5.46)", () => {
+	it("is `control` unless set, changed at any time, and what `/flags` reads while it runs", async () => {
+		const p = project();
+		const made = await p.create({
+			name: "Cookieless",
+			start_date: START,
+			end_date: null,
+			feature_flag_key: "cookieless-checkout",
+		});
+		expect(made.cookieless).toBe("control");
+		const listed = await p.flags.list();
+		const rule = await p.ruleOf("cookieless-checkout");
+		expect(listed.cookielessExperiments).toEqual({
+			[String(rule.experiment_id)]: { mode: "control", control: "control" },
+		});
+		const changed = await p.patch(made.id, { cookieless: "visit_days" });
+		expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+		expect((await p.get(made.id)).cookieless).toBe("visit_days");
+		expect((await p.flags.list()).cookielessExperiments).toEqual({
+			[String(rule.experiment_id)]: { mode: "visit_days", control: "control" },
+		});
+		const refused = await p.patch(made.id, { cookieless: "sometimes" });
+		expect(refused.status).toBe(400);
+	});
+
+	it("is made with one, and asked with it", async () => {
+		const p = project();
+		const made = await p.create({
+			name: "Visit days",
+			feature_flag_key: "visit-days",
+			cookieless: "visit_days",
+		});
+		expect(made.cookieless).toBe("visit_days");
+		// A draft splits everyone: only a running experiment holds anyone out.
+		expect((await p.flags.list()).cookielessExperiments).toEqual({});
+	});
+});

@@ -49,6 +49,8 @@ export const SESSION_MAX_LENGTH_MS = 86_400_000;
 const MAX_ID_LENGTH = 200;
 /** The longest anonymous or session id the cookie carries. */
 const MAX_RANDOM_ID_LENGTH = 100;
+/** The longest sealed visit the cookie carries: a few hundred characters at most. */
+const MAX_CARRY_LENGTH = 1000;
 
 /** What the identity cookie holds. */
 export interface IdentityCookie {
@@ -69,6 +71,12 @@ export interface IdentityCookie {
 	readonly sessionStartTimestamp?: number | undefined;
 	/** When the visitor was last active in it, in milliseconds, to within a minute. */
 	readonly lastActivityTimestamp?: number | undefined;
+	/**
+	 * The cookieless visit they were carried from when they said yes, sealed
+	 * by the deployment (API.md §5.46): what the site's server sends with
+	 * their flags, so that its page answers as their browser's does.
+	 */
+	readonly cookielessCarry?: string | undefined;
 }
 
 /**
@@ -84,8 +92,9 @@ const isTimestamp = (value: unknown): value is number =>
 /**
  * The cookie's value, before it is URI-encoded: JSON with short keys, so it
  * stays a few dozen bytes. `d` the distinct id, `i` 1 when identified, `a` the
- * anonymous id where it is not the distinct id (an identified visitor's), and
- * the session as `s`, `st` (its start) and `la` (its last activity).
+ * anonymous id where it is not the distinct id (an identified visitor's),
+ * the session as `s`, `st` (its start) and `la` (its last activity), and `k`
+ * the sealed visit they were carried from.
  */
 export function serializeIdentityCookie(cookie: IdentityCookie): string {
 	const value: Record<string, string | number> = { d: cookie.distinctId };
@@ -99,6 +108,9 @@ export function serializeIdentityCookie(cookie: IdentityCookie): string {
 		value.s = cookie.sessionId;
 		if (isTimestamp(cookie.sessionStartTimestamp)) value.st = cookie.sessionStartTimestamp;
 		if (isTimestamp(cookie.lastActivityTimestamp)) value.la = cookie.lastActivityTimestamp;
+	}
+	if (cookie.cookielessCarry) {
+		value.k = cookie.cookielessCarry;
 	}
 	return JSON.stringify(value);
 }
@@ -131,10 +143,15 @@ export function parseIdentityCookie(value: string | null | undefined): IdentityC
 				: isIdentified
 					? undefined
 					: distinctId;
+		const carry =
+			typeof record.k === "string" && record.k !== "" && record.k.length <= MAX_CARRY_LENGTH
+				? record.k
+				: undefined;
 		return {
 			distinctId,
 			isIdentified,
 			...(anonymousId ? { anonymousId } : {}),
+			...(carry ? { cookielessCarry: carry } : {}),
 			...(sessionId
 				? {
 						sessionId,
@@ -284,10 +301,12 @@ export const identityCookie = (options: IdentityCookieOptions = {}): IdentityCoo
 		}
 		const now = activity ?? Date.now();
 		const session = owner.session;
+		const carry = owner.cookielessCarry?.token;
 		const value = serializeIdentityCookie({
 			distinctId: owner.distinctId,
 			isIdentified: owner.distinctId !== owner.anonymousId,
 			anonymousId: owner.anonymousId,
+			...(carry ? { cookielessCarry: carry } : {}),
 			...(session.sessionId
 				? {
 						sessionId: session.sessionId,
@@ -334,6 +353,8 @@ export const identityCookie = (options: IdentityCookieOptions = {}): IdentityCoo
 			subscriptions.push(value.onEvent(() => write()));
 			if (browser.onIdentify) subscriptions.push(browser.onIdentify(() => write()));
 			if (browser.onReset) subscriptions.push(browser.onReset(() => write()));
+			// The sealed visit, as soon as the deployment gives it: the server's next page reads it.
+			if (value.onCookielessCarry) subscriptions.push(value.onCookielessCarry(() => write()));
 			if (value.onConsentChange) {
 				subscriptions.push(
 					value.onConsentChange(({ forget }) => {

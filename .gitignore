@@ -35,3 +35,6 @@ __pycache__/
 .tarballs/
 packages/*/LICENSE
 packages/*/NOTICE
+
+# TanStack Router's generator scratch files.
+.tanstack/

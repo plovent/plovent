@@ -98,6 +98,34 @@ export interface BreakdownResult {
 export interface ExperimentAnswer extends ExperimentResults {
 	/** With breakdowns, each combination's, in the order of their values. */
 	breakdown_results?: BreakdownResult[];
+	/** Where the experiment treats cookieless visitors apart: what its verdict counts of them. */
+	cookieless?: CookielessSummary;
+}
+
+/** How an answer reads the rows of a scope treating cookieless visitors apart (API.md §5.46). */
+export interface CookielessReading {
+	/** The experiment's treatment: `control` held them in its control; `visit_days` split them. */
+	mode: "control" | "visit_days";
+	/** `visit_days`: whether the metric is reached within a visit's day, so visit days count. */
+	counted: boolean;
+}
+
+/** What an answer says of cookieless visitors (API.md §5.46). */
+export interface CookielessSummary {
+	mode: "control" | "visit_days";
+	/**
+	 * What the verdict counts: `stable`, the visitors with an identity of their
+	 * own; or `stable_and_visit_days`, those and each cookieless visitor's day.
+	 */
+	units: "stable" | "stable_and_visit_days";
+	/** `control`: the cookieless visit days the experiment held in its control, none of them counted. */
+	held_out?: number;
+	/** `visit_days`: how many of each segment were exposed. */
+	exposed?: { stable: number; cookieless: number };
+	/** `visit_days`, a metric spanning days: the visit days it could not count. */
+	left_out?: number;
+	/** `visit_days`, counted: each segment's own results, beside the verdict's, which is both. */
+	segments?: { stable: ExperimentResults; cookieless: ExperimentResults };
 }
 
 /** PostHog's `validate_variant_result`. */
@@ -396,6 +424,70 @@ export function aggregateAcrossBreakdowns(rows: readonly BrokenDownSums[]): Vari
  * combination's sums.
  */
 export function experimentAnswer(
+	metric: MetricKind,
+	rows: readonly BrokenDownSums[],
+	keys: readonly string[],
+	baselineKey: string,
+	settings: StatsSettings,
+	cookieless?: CookielessReading,
+): ExperimentAnswer {
+	if (!cookieless) return answerOf(metric, rows, keys, baselineKey, settings);
+	const stable = rows.filter((row) => row.segment !== "cookieless");
+	const visits = rows.filter((row) => row.segment === "cookieless");
+	const units = (list: readonly BrokenDownSums[]) =>
+		list.reduce((sum, row) => sum + (row.sums.number_of_samples ?? 0), 0);
+	const counted = cookieless.mode === "visit_days" && cookieless.counted;
+	const verdict = answerOf(
+		metric,
+		bySegmentsAdded(counted ? rows : stable),
+		keys,
+		baselineKey,
+		settings,
+	);
+	if (cookieless.mode === "control") {
+		return {
+			...verdict,
+			cookieless: { mode: "control", units: "stable", held_out: units(visits) },
+		};
+	}
+	const exposed = { stable: units(stable), cookieless: units(visits) };
+	if (!counted) {
+		return {
+			...verdict,
+			cookieless: { mode: "visit_days", units: "stable", exposed, left_out: exposed.cookieless },
+		};
+	}
+	const segment = (list: readonly BrokenDownSums[]): ExperimentResults => {
+		const sums = aggregateAcrossBreakdowns(list);
+		for (const key of keys) if (!sums.some((one) => one.key === key)) sums.push(zeroSums(key));
+		return experimentResults(metric, sums, baselineKey, settings);
+	};
+	return {
+		...verdict,
+		cookieless: {
+			mode: "visit_days",
+			units: "stable_and_visit_days",
+			exposed,
+			segments: { stable: segment(stable), cookieless: segment(visits) },
+		},
+	};
+}
+
+/** Each combination's variant once: its segments' sums added, the segment left behind. */
+function bySegmentsAdded(rows: readonly BrokenDownSums[]): BrokenDownSums[] {
+	const groups = new Map<string, BrokenDownSums[]>();
+	for (const row of rows) {
+		const id = JSON.stringify([row.breakdown, row.sums.key]);
+		groups.set(id, [...(groups.get(id) ?? []), row]);
+	}
+	return [...groups.values()].map((list) => ({
+		breakdown: (list[0] as BrokenDownSums).breakdown,
+		sums: aggregateAcrossBreakdowns(list)[0] as VariantSums,
+	}));
+}
+
+/** The answer of rows of one kind: PostHog's `_calculate`. */
+function answerOf(
 	metric: MetricKind,
 	rows: readonly BrokenDownSums[],
 	keys: readonly string[],

@@ -298,11 +298,18 @@ describe("consent handling", () => {
 			posthog.capture("after");
 
 			const events = await sent();
-			expect(events.map(({ event }) => event)).toEqual(["before", "$opt_in", "after"]);
+			// The visit says it was carried over, still cookieless, before the yes (API.md §5.46).
+			expect(events.map(({ event }) => event)).toEqual([
+				"before",
+				"$cookieless_carried",
+				"$opt_in",
+				"after",
+			]);
 			expect(events[0]?.distinct_id).toBe("$posthog_cookieless");
-			expect(events[1]?.distinct_id).toMatch(UUID);
-			expect(events[2]).toMatchObject({
-				distinct_id: events[1]?.distinct_id,
+			expect(events[1]?.distinct_id).toBe("$posthog_cookieless");
+			expect(events[2]?.distinct_id).toMatch(UUID);
+			expect(events[3]).toMatchObject({
+				distinct_id: events[2]?.distinct_id,
 				session_id: expect.any(String),
 			});
 			expect(posthog.getConsent()).toMatchObject({ choice: "granted", mode: "full", ask: false });
@@ -501,16 +508,21 @@ describe("consent handling", () => {
 	});
 
 	describe("opt in event, as posthog-js's", () => {
+		// posthog-js sends no `$cookieless_carried`: plovent's, which a cookieless visit sends as a
+		// yes carries it over (API.md §5.46). These hold the rest to posthog-js's.
+		const posthogs = (events: CaptureV1Event[]) =>
+			events.filter(({ event }) => event !== "$cookieless_carried");
+
 		it("should send opt in event if not disabled", async () => {
 			const { posthog, sent } = await setup({ consent: "required" });
 			posthog.optIn();
-			expect((await sent()).map(({ event }) => event)).toEqual(["$opt_in"]);
+			expect(posthogs(await sent()).map(({ event }) => event)).toEqual(["$opt_in"]);
 		});
 
 		it("should send opt in event with overrides", async () => {
 			const { posthog, sent } = await setup({ consent: "required" });
 			posthog.optIn({ captureEventName: "override-opt-in", captureProperties: { foo: "bar" } });
-			const [event] = await sent();
+			const [event] = posthogs(await sent());
 			expect(event).toMatchObject({ event: "override-opt-in", properties: { foo: "bar" } });
 		});
 

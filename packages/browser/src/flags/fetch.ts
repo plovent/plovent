@@ -32,6 +32,12 @@ export interface FetchFlagsOptions {
 	 * from where the request came from, which on a server is the server.
 	 */
 	disableGeoip?: boolean;
+	/**
+	 * The visitor's sealed cookieless visit, from their identity cookie
+	 * (`IdentityCookie.cookielessCarry`): the page then answers as their
+	 * browser does, with the buckets of the visit they said yes on (API.md §5.46).
+	 */
+	cookielessCarry?: string;
 	/** Abort after this many milliseconds. Default 3000. */
 	timeoutMs?: number;
 	/** The `fetch` to use; the global one by default. */
@@ -69,6 +75,7 @@ export async function fetchFlags(options: FetchFlagsOptions): Promise<FlagsRespo
 			? { evaluation_contexts: options.evaluationContexts }
 			: {}),
 		...(options.disableGeoip ? { geoip_disable: true } : {}),
+		...(options.cookielessCarry ? { cookieless_carry: options.cookielessCarry } : {}),
 	};
 	const controller = typeof AbortController === "function" ? new AbortController() : undefined;
 	const timer = controller

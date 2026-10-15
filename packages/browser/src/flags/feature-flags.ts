@@ -837,6 +837,13 @@ export class FeatureFlagsCore {
 		if (client.deviceId !== undefined) {
 			data.$device_id = client.deviceId;
 		}
+		// A visitor carried from a cookieless visit (API.md §5.46): the visit sealed, or asked for.
+		const carry = client.cookielessCarry;
+		if (carry?.token) {
+			data.cookieless_carry = carry.token;
+		} else if (carry?.pending) {
+			data.cookieless_carry = true;
+		}
 		if (options?.disableFlags || this._config.featureFlagsDisabled) {
 			data.disable_flags = true;
 		}
@@ -874,6 +881,12 @@ export class FeatureFlagsCore {
 			this._trackStatusZeroReachability(response.statusCode);
 			if (!errorsLoading && !this._additionalReloadRequested) {
 				this.$anon_distinct_id = undefined;
+			}
+			// The visit asked for comes back sealed, or not at all where it cannot be carried.
+			if (!errorsLoading && data.cookieless_carry === true) {
+				this._client?.setCookielessCarry?.(
+					typeof json.cookielessCarry === "string" ? json.cookielessCarry : undefined,
+				);
 			}
 			if (data.disable_flags && !this._additionalReloadRequested) {
 				this._settleReloads(completions, "skipped");

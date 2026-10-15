@@ -125,9 +125,7 @@
 
 	/* glass and cards */
 	--card: #fff;
-	--card-ring: oklch(14.5% 0 0 / 0.1);
 	--shadow: oklch(0% 0 0 / 0.08);
-	--panel: #ffffffa6;
 	--panel-shadow: #3a2a2033;
 	--glass: #ffffffd9;
 	--glass-rim: #ffffffe6;
@@ -187,11 +185,11 @@
 	--drawing-dot: #3a3634;
 	--drawing-halo: #8a8580;
 	--drawing-halo-opacity: 0.32;
-	--drawing-cavity: #cbc7c3;
-	--drawing-cavity-wall: #dedad7;
-	--drawing-hole: #9a9591;
-	--drawing-water: color-mix(in oklab, var(--stage-landed) 22%, #e9efea);
-	--drawing-drop-rim: #0000002e;
+	--drawing-screen: #1f1d1c;
+	--drawing-screen-ink: #ece6e1;
+	--drawing-port: #3a3735;
+	--drawing-digits: #ff8a3d;
+	--drawing-led-off: #d8d4d1;
 
 	color-scheme: light dark;
 }
@@ -219,9 +217,7 @@
 		--ghost: #fffbf50f;
 		--ghost-hover: #fffbf51f;
 		--card: #1c1b1a;
-		--card-ring: #f0e3de24;
 		--shadow: oklch(0% 0 0 / 0.3);
-		--panel: #15141470;
 		--panel-shadow: #000000b3;
 		--glass: #151414d1;
 		--glass-rim: #fffbf533;
@@ -258,11 +254,11 @@
 		--drawing-dot: #f0e3de;
 		--drawing-halo: #000;
 		--drawing-halo-opacity: 0.55;
-		--drawing-cavity: #0f0e0e;
-		--drawing-cavity-wall: #151413;
-		--drawing-hole: #050505;
-		--drawing-water: color-mix(in oklab, var(--stage-landed) 26%, #121614);
-		--drawing-drop-rim: #00000066;
+		--drawing-screen: #0e0d0d;
+		--drawing-screen-ink: #e6dfd9;
+		--drawing-port: #0a0a0a;
+		--drawing-digits: #ff8a3d;
+		--drawing-led-off: #2c2a29;
 		color-scheme: dark;
 	}
 }
@@ -287,9 +283,7 @@
 	--ghost: #fffbf50f;
 	--ghost-hover: #fffbf51f;
 	--card: #1c1b1a;
-	--card-ring: #f0e3de24;
 	--shadow: oklch(0% 0 0 / 0.3);
-	--panel: #15141470;
 	--panel-shadow: #000000b3;
 	--glass: #151414d1;
 	--glass-rim: #fffbf533;
@@ -326,11 +320,11 @@
 	--drawing-dot: #f0e3de;
 	--drawing-halo: #000;
 	--drawing-halo-opacity: 0.55;
-	--drawing-cavity: #0f0e0e;
-	--drawing-cavity-wall: #151413;
-	--drawing-hole: #050505;
-	--drawing-water: color-mix(in oklab, var(--stage-landed) 26%, #121614);
-	--drawing-drop-rim: #00000066;
+	--drawing-screen: #0e0d0d;
+	--drawing-screen-ink: #e6dfd9;
+	--drawing-port: #0a0a0a;
+	--drawing-digits: #ff8a3d;
+	--drawing-led-off: #2c2a29;
 	color-scheme: dark;
 }
 :root[data-theme="light"] {
@@ -359,8 +353,6 @@
 	--color-action-hover-ink: var(--action-hover-ink);
 	--color-ghost: var(--ghost);
 	--color-ghost-hover: var(--ghost-hover);
-	--color-card: var(--card);
-	--color-panel: var(--panel);
 	--color-glass: var(--glass);
 	--color-good: var(--good);
 	--color-good-tint: var(--good-tint);
@@ -380,7 +372,6 @@
 	--shadow-glow: 0 0 12px var(--accent);
 	--shadow-action: var(--action-ring);
 	--shadow-action-hover: var(--action-hover-ring);
-	--shadow-node: 0 0 0 1px var(--card-ring), 0 1px 2px var(--shadow);
 	--shadow-panel: inset 0 1px 0 var(--glass-rim), 0 40px 90px -40px var(--panel-shadow);
 	--shadow-tip: 0 12px 30px -10px var(--panel-shadow);
 	--shadow-toast: 0 10px 30px -8px var(--shadow), 0 2px 6px var(--shadow);

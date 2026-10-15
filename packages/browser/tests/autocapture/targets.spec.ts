@@ -5,7 +5,9 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser/src/__tests__/autocapture-targets.test.ts.
  *
- * Changed for plovent: the extension is `DomAutocapture` (src/autocapture/capture.ts).
+ * Changed for plovent: the extension is `DomAutocapture` (src/autocapture/capture.ts);
+ * a root marked sensitive keeps a recovered click, with what was clicked dropped,
+ * where posthog-js drops it.
  */
 
 import { type AutocaptureConfig, DomAutocapture } from "../../src/autocapture/capture.ts";
@@ -217,7 +219,7 @@ describe("Autocapture click targets", () => {
 	});
 
 	describe.each(["html", "body"])("retargeted %s privacy", (tag) => {
-		it.each(["ph-no-capture", "ph-sensitive", "ph-no-autocapture", "ignored"])(
+		it.each(["ph-no-capture", "plovent-no-capture", "ph-no-autocapture", "ignored"])(
 			"does not recover clicks through %s",
 			(className) => {
 				if (className === "ignored") config.css_selector_ignorelist = [".ignored"];
@@ -227,6 +229,23 @@ describe("Autocapture click targets", () => {
 				pointer(target, "pointerup");
 				pointer(target, "click");
 				expect(capture).not.toHaveBeenCalled();
+			},
+		);
+
+		it.each(["ph-sensitive", "plovent-sensitive"])(
+			"recovers clicks through %s with nothing of what was clicked",
+			(className) => {
+				const target = document.querySelector(tag)!;
+				target.classList.add(className);
+				span().setAttribute("data-private", "Private attribute");
+				pointer(span(), "pointerdown");
+				pointer(target, "pointerup");
+				pointer(target, "click");
+				expect(capture).toHaveBeenCalledTimes(1);
+				const props = capture.mock.calls[0]?.[1] as Record<string, unknown>;
+				expect(props.$event_type).toBe("click");
+				expect(props.$el_text).toBeUndefined();
+				expect(JSON.stringify(props)).not.toMatch(/Actions|Private attribute/);
 			},
 		);
 

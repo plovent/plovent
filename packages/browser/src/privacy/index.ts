@@ -82,6 +82,7 @@ export async function fetchPrivacyNotice(
 ): Promise<PrivacyNotice | string> {
 	const format = options.format ?? "json";
 	const ask = options.fetch ?? globalThis.fetch;
+	const origin = options.host.replace(/\/+$/u, "");
 	if (typeof ask !== "function") {
 		throw new PrivacyNoticeError("No fetch to ask for the privacy notice with");
 	}
@@ -93,14 +94,20 @@ export async function fetchPrivacyNotice(
 		});
 	} catch (error) {
 		throw new PrivacyNoticeError(
-			`The privacy notice could not be fetched: ${(error as Error)?.message ?? String(error)}`,
+			`The privacy notice could not be fetched from ${origin}: ${(error as Error)?.message ?? String(error)}`,
 			undefined,
 			{ cause: error },
 		);
 	}
+	if (response.status === 404) {
+		throw new PrivacyNoticeError(
+			`The deployment at ${origin} has no project with the token ${options.projectToken}: check the site's project token, or add the project to the deployment`,
+			404,
+		);
+	}
 	if (!response.ok) {
 		throw new PrivacyNoticeError(
-			`The deployment answered ${response.status} for the privacy notice`,
+			`The deployment at ${origin} answered ${response.status} for the privacy notice`,
 			response.status,
 		);
 	}
@@ -117,11 +124,16 @@ export async function fetchPrivacyNotice(
 const escape = (text: string): string =>
 	text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-/** The notice's own Markdown, inline: `code` and **strong**, the rest escaped, as the deployment writes it. */
+/**
+ * The notice's own Markdown, inline, as the deployment writes it: `code`,
+ * **strong** and [links](…) to an http(s) page or a mailto address, such as
+ * whoever runs the site's contact; the rest escaped.
+ */
 const inline = (text: string): string =>
 	escape(text)
 		.replace(/`([^`]+)`/g, "<code>$1</code>")
-		.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+		.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+		.replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^)\s]+)\)/g, '<a href="$2">$1</a>');
 
 /** A paragraph's markup: a list where it is one `- ` item a line, else a paragraph. */
 export function paragraphHtml(paragraph: string): string {

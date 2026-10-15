@@ -59,6 +59,11 @@ export class MemoryCookielessStore implements CookielessStore {
 	readonly states = new Map<string, MemoryStateStorage>();
 	/** Calls to `track`, for tests that count round trips. */
 	tracks = 0;
+	private readonly key = crypto.getRandomValues(new Uint8Array(32));
+
+	async carryKey(): Promise<Uint8Array> {
+		return this.key;
+	}
 
 	async salt(day: string, now: number): Promise<Uint8Array | null> {
 		for (const kept of this.salts.keys()) {

@@ -377,8 +377,10 @@ both, so one deployment serves both rather than one each.
 - **Listed in `PROJECTS`**, a `wrangler.jsonc` var: a JSON array of
   `{"id", "token", "name"?, "timezone"?, "week_start"?}`, with any of the
   person, heatmap and recording switches by their lower-case names
-  (`session_recording`, `heatmaps_opt_in`, …). Where an entry says nothing,
-  the deployment's var holds. `PROJECT_ID` names the default, else the first
+  (`session_recording`, `heatmaps_opt_in`, …), and who runs its site and
+  how to reach them, for its privacy notice (`privacy_controller`,
+  `privacy_contact`, §5.46). Where an entry says nothing, the deployment's
+  var holds. `PROJECT_ID` names the default, else the first
   is. Without `PROJECTS`, `PROJECT_TOKEN` and `PROJECT_ID` give the one
   project, as before, and nothing below is asked.
 - **Checked whole at startup.** A duplicate id or token, an id that is not
@@ -3245,7 +3247,7 @@ them (§5.23); and `logs_retention_days`, PostHog's
 `logs_settings.retention_days`, how long the project's log records are
 kept, null for the deployment's, with `logs_retention_updated_at`, when it
 last changed; and `logs_pii_scrub`, PostHog's `pii_scrub_logs`, off until
-set: whether intake redacts secrets and emails in log records (§5.23). And `agent_writes`, plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, how each guardrail is judged and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; and `consent_required_unknown_country`, plovent's own, true until set: whether a visitor whose country is unknown is asked.
+set: whether intake redacts secrets and emails in log records (§5.23). And `agent_writes`, plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, how each guardrail is judged and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; and `consent_required_unknown_country`, plovent's own, true until set: whether a visitor whose country is unknown is asked. And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
 
 ```json
 {
@@ -3475,6 +3477,7 @@ Both kinds take:
 | `exposure` | PostHog's custom exposure: an event or action, with `filters`, its variant read from `$feature/<flag>`, so refused where a variant's value is a number, an object or another's, which only a key tells; `$feature_flag_called` or `$experiment_exposure` read as the flag's own | `$feature_flag_called` of the flag |
 | `activation` | PostHog's `activation_config`: one is exposed only once they do this event or action, from their first flag exposure on, and then; with the flag's own exposure only | none |
 | `multiple_variants` | One exposed to more than one variant: `exclude`d as `$multiple`, or counted in the `first_seen` | `exclude` |
+| `cookieless` | plovent's: how the experiment treats cookieless visitors, those whose flag calls carry `$cookieless_mode` (§5.46). `control`: it held them in its control, and counts none of them; the verdict is the stable visitors', and the answer's `cookieless.held_out` how many visit days were held. `visit_days`: it split them by their daily id, each visitor's day one; a metric reached within a day — a conversion window of a day or less, or a retention in hours ending within one — counts them beside the stable visitors, each segment's own results in `cookieless.segments`; one spanning days leaves them out, `cookieless.left_out`. A visit a `$cookieless_carried` event says was carried over at a yes is counted as the identity it became, not as a visit day as well. Not with a group experiment (400) | none: flag calls counted as they come |
 | `rollout_misses_as` | plovent's: one of `variants`, which those the flag's rollout missed are counted in, whatever it answered them (a reason or code of `rollout_miss`, `out_of_rollout_bound`, "Out of rollout bound", or "Rule … rollout miss"): a plain flag's rollout against its own misses, split by the same hash, as guardrails ask it (§5.45). With the flag's own exposure only | none: misses are no exposures, as in PostHog |
 | `filter_test_accounts` | The project's test accounts left out of the exposures (§5.16) | **`true`**, PostHog's experiments' default, unlike every other kind's |
 | `aggregation_group_type_index` | Groups of this type are exposed, in place of people | the flag's |
@@ -3566,6 +3569,24 @@ it. With breakdowns, each combination of values has its own results in
 `breakdown_results`, in the order of the values, and the overall results
 are of every combination's sums.
 
+Asked with `cookieless`, the answer says what its verdict counts of
+cookieless visitors (§5.46):
+
+```json
+"cookieless": { "mode": "visit_days", "units": "stable_and_visit_days",
+  "exposed": { "stable": 1840, "cookieless": 2210 },
+  "segments": { "stable": { "baseline": {…}, "variant_results": […] },
+                "cookieless": { "baseline": {…}, "variant_results": […] } } }
+```
+
+`units` is `stable`, the visitors with an identity of their own, or
+`stable_and_visit_days`, those and each cookieless visitor's day; `control`
+says `held_out`, the visit days held in its control; `visit_days` says how
+many of each segment were `exposed`, and either each segment's own
+`segments` where the metric counts visit days, or `left_out` where it spans
+days. A day's point keeps it, its segments' statistics worked out again
+when read.
+
 **`experiment_exposures`** answers PostHog's exposures chart:
 `{"timeseries": [{"variant", "days", "exposure_counts"}],
 "total_exposures", "sample_ratio_mismatch", "bias_risk"}` — each exposed
@@ -3573,7 +3594,9 @@ one on the day of their first exposure, in the project's zone, cumulative
 over every day from the start; Pearson's chi-square of the totals against
 the split, from 100 exposures; and, while the experiment runs on an uneven
 split, the share of those exposed to more than one variant, where above
-0.1%.
+0.1%. Asked with `cookieless`: `control` leaves the visit days it held out of
+the timeseries and the split's check, `cookieless.held_out` counting them;
+`visit_days` counts them, `cookieless.exposed` each segment's.
 
 Where this deliberately differs from PostHog's:
 - **Asked whole.** PostHog keeps an experiment as an object, with its
@@ -8387,7 +8410,8 @@ and the object's alarm starting points.
   (`increase` unless `decrease`) and `breakdowns`; the shared metrics it links,
   `saved_metrics: [{id, type, breakdowns}]`; `exposure`, `activation`,
   `multiple_variants`, `filter_test_accounts` (true unless false), `stats`,
-  `baseline`, `only_matured` and `excluded_variants`; and `description`,
+  `baseline`, `only_matured` and `excluded_variants`; plovent's `cookieless`
+  (below); and `description`,
   `tags`, `holdout_id`, `conclusion` and its comment, and the metrics' display
   order, `primary_metrics_ordered_uuids` and `secondary_metrics_ordered_uuids`.
   `type` is `product` unless `web`, fixed once made.
@@ -10438,6 +10462,57 @@ is counted with no identifier from the device:
   for each. Without `COOKIELESS`, every cookieless event is dropped: stored,
   they would all be one visitor, the sentinel.
 
+**An experiment and its cookieless visitors [built 2026-10-14].** A saved
+experiment's `cookieless` (§5.39) says how it treats them, and its
+questions ask with it (§5.18); changed at any time, from then on.
+
+- **`control`, the default.** While it runs, a cookieless visitor its rule
+  targets gets its control (its baseline variant), unsplit: the reason
+  `cookieless_control`, "Rule N holds cookieless visitors in its control"
+  (v2: "Cookieless visitors held in the control"), with the variant's key
+  as `metadata.variant_key`, so their calls report it. Its results are the
+  stable visitors'; `cookieless.held_out` counts the visit days held. A
+  paused experiment, a draft, an ended one, another service's flag and a
+  group experiment hold no one: those split everyone as they come.
+- **`visit_days`.** A cookieless visitor is split by their daily id, as
+  anyone; each visitor's day is one participant, counted for metrics
+  reached within the day, and left out of those spanning days.
+- **Gradual rollouts and their guardrails (§5.45)** count everyone: errors
+  and latency are per event, and their questions name no `cookieless`.
+
+**A visit carried over at a yes [built 2026-10-14].** plovent's, which
+PostHog has not: a visitor who says yes on a cookieless visit keeps what
+they were shown. `@plovent/browser`, making a new identity for them, keeps
+the flags it holds and asks its next `/flags` with `"cookieless_carry":
+true`. The deployment works out the visit's daily hash from that request as
+it would the sentinel's, notes the running experiments holding cookieless
+visitors in their control, and answers beside the flags:
+
+```json
+"cookielessCarry": "c1.…"
+```
+
+the two sealed with the deployment's carry key (AES-256-GCM, bound to the
+project; 32 random bytes the `COOKIELESS` object `carry` makes once and
+never deletes), so the client never learns the hash, which names that day's
+cookieless events, nor chooses a bucket. The client keeps it, sends it as
+`cookieless_carry` with every request after, and puts it in its identity
+cookie (`k`), which `@plovent/worker` sends with the flags it renders, so
+the server's page answers as the browser does. A request carrying it is
+bucketed by the visit's hash in place of its distinct id, a group flag's
+excepted, and held in the control of the experiments it names while they
+run (`cookieless_control`, so it is counted by none of them; one starting
+later counts it). The visit, still cookieless, sends `$cookieless_carried`
+as it is carried, which an experiment counting visit days reads to count it
+as the identity it became alone. Nothing else is kept or merged: the events
+of the visit stay its own, under the day's hash. Not carried, and evaluated
+as asked, never refused: a request the hash cannot be made from, a project
+in mode `0`, a deployment without `COOKIELESS`, and a token this deployment
+did not seal for the project. A visitor kept on the device already, or one
+reset, carries nothing. posthog-js keeps PostHog's behaviour: its
+`$anon_distinct_id`, the sentinel after an identify while cookieless, is
+never read, and its visitor's buckets can move at a yes.
+
 **`/flags` for a cookieless visitor.** posthog-js asks `/flags` in
 cookieless mode with the sentinel as `distinct_id`, its `timezone` and no
 device id. As PostHog's flags service does (`handle_distinct_id`), the
@@ -10459,7 +10534,8 @@ Nothing is asked of a request that turns flags off.
   used; 500 where the salt or the state cannot be read.
 - **The sentinel is never a hash key**: plovent's flags take no hash key
   override, `$anon_distinct_id` or otherwise (FLAGS.md §3), so PostHog's
-  rule that the sentinel is never one holds by construction.
+  rule that the sentinel is never one holds by construction. The one hash
+  key they take is a carried visit's daily hash, above, never the sentinel.
 
 **The privacy notice: `GET /v0/privacy/notice`.** Public, needing no
 credential: `?token=<the project token>`, the one the SDK carries, names the
@@ -10470,6 +10546,16 @@ five minutes (`public, max-age=300`), and fetchable from any page
 (`Access-Control-Allow-Origin: *`). Written from what the deployment and the
 project actually do:
 
+- **Who runs this site** (`controller`, first, where said): the project's
+  settings `privacy_controller`, a name, and `privacy_contact`, an email
+  address or an http(s) URL (§5.16); where they say nothing, its entry's
+  `privacy_controller` and `privacy_contact` in `PROJECTS` (§3.2), else the
+  deployment's vars `PRIVACY_CONTROLLER` and `PRIVACY_CONTACT`. The contact
+  is linked (`mailto:` for an address), here and in the erasure section's
+  `Ask … to erase what it has of you, at …`. Neither said, the section is
+  left out, the notice says `the site`, and `facts.missing` names both;
+  `@plovent/vite` and `@plovent/astro` warn of it as an uploading build
+  ends, without failing it.
 - **What is collected**: pages and their context, approximate location
   (the address not stored); clicks unless `autocapture_opt_out`; dead
   clicks, heatmaps and recordings where the project's switches say and the
@@ -10477,10 +10563,14 @@ project actually do:
   timing as set; errors where `autocapture_exceptions_opt_in` and error
   tracking is offered; console lines as logs, and survey answers, where those
   products are offered and turned on.
-- **Consent and the cookie**: where visitors are asked, by the settings
-  above; the cookie, `plovent_<token>`, a year, `SameSite=Lax`, `Secure` on
-  HTTPS, shared with subdomains, set only after consent where it is asked;
-  and counting without cookies before consent, by mode.
+- **Consent and the cookies**: where visitors are asked, by the settings
+  above; the two cookies, each a year, `SameSite=Lax`, `Secure` on HTTPS,
+  shared with subdomains: the identity cookie, `plovent_<token>`, set only
+  after consent where it is asked, which also keeps the sealed visit a yes
+  carried from cookieless counting (`k`, above), where cookieless counting
+  runs, with the same in local storage and the tab's ids in session storage;
+  and the answer's, `__ph_opt_in_out_<token>`, `1` or `0`, set once the
+  visitor answers. Then counting without cookies before consent, by mode.
 - **How long each kind is kept**: events and people until deleted or
   erased; recordings by `SESSION_RECORDING`; logs by the project's days;
   the daily salts, four and a half days from their day's start.
@@ -10492,13 +10582,17 @@ project actually do:
   counted without cookies have none to find.
 
 `json` gives `title`, `project` (`id`, `name`), `sections` — each an `id`
-(`collected`, `consent`, `cookie`, `cookieless` where visits are counted
-before consent, `retention`, `processor`, `erasure`), a `heading` and its
-`paragraphs` in Markdown, a list one `- ` item a line — and the `facts` they
-are written from: `collected`, `consent` (`required_in`, `countries`,
-`unknown_country_required`, `before_consent`), `cookie`, `cookieless`,
-`retention`, `processor` and `destinations`. The MCP server's
-`privacy_notice` tool reads it (`project:read`).
+(`controller` where said, `collected`, `consent`, `cookie`, `cookieless`
+where visits are counted before consent, `retention`, `processor`,
+`erasure`), a `heading` and its `paragraphs` in Markdown (`code`,
+**strong**, and links to http(s) pages and `mailto:` addresses), a list one
+`- ` item a line — and the `facts` they are written from: `collected`,
+`consent` (`required_in`, `countries`, `unknown_country_required`,
+`before_consent`), `cookie`, `consent_cookie`, `cookieless`, `retention`,
+`processor`, `destinations`, `controller` (`name`, `contact`,
+`contact_kind`: `email` or `url`, each null where unsaid) and `missing`
+(`privacy_controller`, `privacy_contact`: what the site should still set).
+The MCP server's `privacy_notice` tool reads it (`project:read`).
 
 **Not built:** the IP behind a reverse proxy — a site proxying the SDK's
 requests through its own servers sends the proxy's address, so all its

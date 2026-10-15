@@ -59,6 +59,12 @@ describe("the privacy notice", () => {
 		});
 		await expect(missing).rejects.toBeInstanceOf(PrivacyNoticeError);
 		await expect(missing).rejects.toMatchObject({ status: 404 });
+		await expect(missing).rejects.toThrow(
+			"The deployment at https://plovent.example.com has no project with the token phc_x",
+		);
+		await expect(
+			fetchPrivacyNotice({ ...options, fetch: async () => new Response("", { status: 503 }) }),
+		).rejects.toThrow("The deployment at https://plovent.example.com answered 503");
 		await expect(
 			fetchPrivacyNotice({
 				...options,
@@ -66,7 +72,7 @@ describe("the privacy notice", () => {
 					throw new TypeError("offline");
 				},
 			}),
-		).rejects.toThrow(/could not be fetched: offline/);
+		).rejects.toThrow("could not be fetched from https://plovent.example.com: offline");
 		await expect(
 			fetchPrivacyNotice({ ...options, fetch: async () => Response.json({ nope: true }) }),
 		).rejects.toThrow(/no sections/);
@@ -80,5 +86,24 @@ describe("the privacy notice", () => {
 		expect(noticeHtml(NOTICE, { headingLevel: 3, title: true })).toMatch(
 			/^<h1>Privacy notice for Shop<\/h1><section id="collected"><h3>/,
 		);
+	});
+
+	it("links whoever runs the site's contact, an address or a page, and nothing else", () => {
+		const linked = noticeHtml({
+			...NOTICE,
+			sections: [
+				{
+					id: "controller",
+					heading: "Who runs this site",
+					paragraphs: [
+						"Reach them at [privacy@shop.example](mailto:privacy@shop.example), [the form](https://shop.example/privacy?a=1&b=2) or [no](javascript:alert(1)).",
+					],
+				},
+			],
+		});
+		expect(linked).toContain('<a href="mailto:privacy@shop.example">privacy@shop.example</a>');
+		expect(linked).toContain('<a href="https://shop.example/privacy?a=1&amp;b=2">the form</a>');
+		expect(linked).toContain("[no](javascript:alert(1))");
+		expect(linked).not.toContain('href="javascript');
 	});
 });

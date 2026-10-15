@@ -73,6 +73,10 @@ export interface ProjectSettings {
 	consent_required: boolean | string[] | null;
 	/** Whether a visitor whose country is unknown is asked, under the default or a list. */
 	consent_required_unknown_country: boolean;
+	/** Who runs the site, as its privacy notice names them; null for the deployment's, if any (§5.46). */
+	privacy_controller: string | null;
+	/** How to reach them about privacy, an email address or a URL; null for the deployment's, if any. */
+	privacy_contact: string | null;
 	/** What agents may change of flags and experiments, and how fast (§5.45). */
 	agent_writes: AgentWritesSettings;
 	/** What a widening's guardrails are, and how they are checked (§5.45). */
@@ -198,6 +202,9 @@ export function settingsOf(stored: Readonly<Record<string, unknown>>): ProjectSe
 		session_replay_config: recordOrNull(stored.session_replay_config),
 		capture_performance_opt_in: stored.capture_performance_opt_in === true,
 		...consentSettingsOf(stored),
+		privacy_controller:
+			typeof stored.privacy_controller === "string" ? stored.privacy_controller : null,
+		privacy_contact: typeof stored.privacy_contact === "string" ? stored.privacy_contact : null,
 		agent_writes: agentWritesOf(stored.agent_writes),
 		guardrails: guardrailSettingsOf(stored.guardrails),
 	};
@@ -308,6 +315,10 @@ export function changedSettings(kept: ProjectSettings, change: Change): ProjectS
 					: [...new Set(change.consent_required)],
 		consent_required_unknown_country:
 			change.consent_required_unknown_country ?? kept.consent_required_unknown_country,
+		privacy_controller:
+			change.privacy_controller === undefined ? kept.privacy_controller : change.privacy_controller,
+		privacy_contact:
+			change.privacy_contact === undefined ? kept.privacy_contact : change.privacy_contact,
 		agent_writes: change.agent_writes
 			? agentWritesOf({ ...kept.agent_writes, ...change.agent_writes })
 			: kept.agent_writes,

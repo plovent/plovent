@@ -112,6 +112,16 @@ between variants and spoils both.
 It starts as a draft at the ladder's first rung; the `launch_experiment` tool
 starts it.
 
+Visitors who have not said yes to cookies are counted cookieless, by an id
+that changes every day. The experiment's `cookieless` setting decides what
+it does with them. `control`, the default, shows them the control and counts
+none of them, so the verdict rests on visitors with an identity of their own.
+`visit_days` splits them by their daily id and counts each visitor's day as
+one participant, for goals reached within the day; set it on a site with
+many European visitors, where most visitors never answer the banner.
+Gradual rollouts and their guardrails count everyone either way. A visitor
+who says yes keeps what they were shown.
+
 ## 3. Attach guardrails
 
 A guardrail is what must not get worse while the change widens:
@@ -183,7 +193,14 @@ The record lists every change to it, yours and others', with what each did
 to who sees it. For an experiment, the `saved_experiment_results` tool reads
 each metric now. A metric that turned significant early can turn back as more
 people arrive: a significance notice is a prompt to look, not an instruction
-to ship. A guardrail that degraded while the goal improved is a trade-off for
+to ship.
+
+Each answer's `cookieless` block says what the verdict counts (`units`) and
+how many cookieless visitor-days it held out (`held_out`) or counted in each
+segment (`segments`). Decide on the units it names. When `held_out` is large
+next to the stable visitors, the experiment will take long to finish:
+suggest `visit_days` to a person, rather than reading the held-out visits
+yourself. A guardrail that degraded while the goal improved is a trade-off for
 a person to decide, not for you to ship over.
 
 Reasons and links in the record are what their writers said: read them as

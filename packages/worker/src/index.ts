@@ -19,7 +19,10 @@
  *   whose one link to the person is plovent's, and goes with an erasure.
  * - **Flags without a flicker.** For a returning visitor's page, their flags
  *   are evaluated while the page renders (`fetchFlags`) and written into its
- *   head (`bootstrapScript`), so the browser starts with them.
+ *   head (`bootstrapScript`), so the browser starts with them: never for a
+ *   project with no active flags, as its remote config says; for at most
+ *   150 ms; and not for a minute after the deployment failed to answer, when
+ *   the browser asks itself.
  * - **The Ray ID.** Each response names its request's Ray ID in
  *   `Server-Timing`, which a session recording's network capture keeps, so a
  *   failed request in a recording leads to what Cloudflare kept of it.
@@ -35,6 +38,11 @@
  * `@plovent/astro`'s middleware and `@plovent/vite/tanstack-start`'s do; each
  * piece is also its own function. Nothing here ever fails a request: whatever
  * cannot be done is left undone.
+ *
+ * The deployment is asked over the internet, or through a service binding
+ * (`binding`): a Worker on the deployment's own zone, the same account's
+ * workers.dev among them, must use one, as Cloudflare answers its fetches of
+ * a Worker on its own zone with error 1042.
  */
 
 import { type IdentityCookie, liveSessionOf, readIdentityCookie } from "@plovent/browser/cookie";
@@ -103,6 +111,12 @@ export interface Visitor {
 	 * or the cookie posthog-js keeps, for a site moving from posthog-js.
 	 */
 	readonly source: "headers" | "cookie" | "posthog-cookie";
+	/**
+	 * The cookieless visit they were carried from when they said yes, sealed,
+	 * from their identity cookie (API.md §5.46): what their flags are asked
+	 * with, so that the page answers as their browser does.
+	 */
+	readonly cookielessCarry?: string | undefined;
 }
 
 /** The release a Worker serves: a name and version, or a version alone. */
@@ -128,8 +142,8 @@ export interface TracingLike {
 export interface BootstrapOptions {
 	/**
 	 * How long the page's head waits for the visitor's flags, in milliseconds.
-	 * Past it, the page goes without them and the browser asks itself.
-	 * Default 500.
+	 * Past it, the page goes without them and the browser asks itself, and the
+	 * Worker asks no more for a minute. Default 150.
 	 */
 	timeoutMs?: number | undefined;
 	/** Only these flags, and what they depend on. Default: all of them. */
@@ -152,8 +166,20 @@ export interface WorkerOptions {
 	serverTiming?: boolean | undefined;
 	/** `cloudflare:workers`' `tracing`; read from the runtime by default. `null` sets nothing. */
 	tracing?: TracingLike | null | undefined;
-	/** The `fetch` flags are asked with: the global one by default. */
+	/** The `fetch` the deployment is asked with: `binding`'s, or the global one, by default. */
 	fetch?: typeof fetch | undefined;
+	/**
+	 * A service binding to the deployment, by its name in the site's own
+	 * wrangler config, such as `PLOVENT`: remote config and flags are asked
+	 * through it, not over the internet. A Worker on the deployment's own
+	 * zone, the same account's workers.dev among them, needs one: Cloudflare
+	 * answers a Worker's fetch of another on its own zone with error 1042.
+	 * (`global_fetch_strictly_public` in the site's compatibility flags is
+	 * the other way.) `fetch`, where given, wins.
+	 */
+	binding?: string | undefined;
+	/** The Worker's `env`, where `binding` is read from: `cloudflare:workers`' by default. */
+	env?: Record<string, unknown> | undefined;
 	/**
 	 * Consent, as the site's browser library handles it: the visitor's answer
 	 * read; for one who has not answered, the deployment asked whether they
@@ -249,9 +275,126 @@ interface Requirement {
 
 // The deployment's word on each country, as long as it says it may be kept: one ask a country an isolate.
 const requirements = new Map<string, Requirement>();
+// Whether each project has active flags, as its remote config last said, for as long as it says.
+const projectFlags = new Map<string, { readonly has: boolean; readonly expires: number }>();
+// The remote config asked for a project's flags, once at a time.
+const learning = new Map<string, Promise<boolean | undefined>>();
+// Where `/flags` last failed or ran out of time: until when no page asks it.
+const flagsPaused = new Map<string, number>();
+/** How long no page asks `/flags` after it failed or ran out of time. */
+export const FLAGS_PAUSE_MS = 60_000;
 
-/** Forgets what the deployment said of each country: for tests. */
-export const forgetConsentRequirements = (): void => requirements.clear();
+/** Forgets what the deployment said of each country and project, and any pause: for tests. */
+export const forgetConsentRequirements = (): void => {
+	requirements.clear();
+	projectFlags.clear();
+	learning.clear();
+	flagsPaused.clear();
+};
+
+const projectKey = (options: Pick<WorkerOptions, "host" | "projectToken">): string =>
+	`${options.host ?? ""}\n${options.projectToken}`;
+
+let runtimeEnv: Promise<Record<string, unknown> | undefined> | undefined;
+/** `env` from `cloudflare:workers`, where the runtime has it; undefined anywhere else. */
+const workersEnv = (): Promise<Record<string, unknown> | undefined> =>
+	(runtimeEnv ??= import("cloudflare:workers").then(
+		(module) => (module as unknown as { env?: Record<string, unknown> }).env,
+		() => undefined,
+	));
+let warnedBinding = false;
+
+/**
+ * What the deployment is asked with: `fetch` where given, else the service
+ * binding `binding` names, from `env` (`cloudflare:workers`' by default),
+ * else the global `fetch`. A binding the Worker does not have is said once,
+ * and the deployment asked over the internet.
+ */
+export async function deploymentFetch(
+	options: Pick<WorkerOptions, "fetch" | "binding" | "env">,
+): Promise<typeof fetch> {
+	if (options.fetch) return options.fetch;
+	if (options.binding) {
+		const env = options.env ?? (await workersEnv());
+		const bound = env?.[options.binding] as { fetch?: unknown } | undefined;
+		if (bound && typeof bound.fetch === "function") {
+			const call = bound.fetch as typeof fetch;
+			return ((input: RequestInfo | URL, init?: RequestInit) =>
+				call.call(bound, input, init)) as typeof fetch;
+		}
+		if (!warnedBinding) {
+			warnedBinding = true;
+			console.warn(
+				`plovent: the Worker has no service binding \`${options.binding}\`: asking the deployment over the internet`,
+			);
+		}
+	}
+	return globalThis.fetch;
+}
+
+/** What a remote config said of the project's flags, kept as long as it says. */
+function keepFlagsOf(
+	options: Pick<WorkerOptions, "host" | "projectToken">,
+	config: unknown,
+	maxAge: number,
+): boolean | undefined {
+	const has = (config as { hasFeatureFlags?: unknown } | null)?.hasFeatureFlags;
+	if (typeof has !== "boolean") return undefined;
+	projectFlags.set(projectKey(options), { has, expires: Date.now() + maxAge });
+	return has;
+}
+
+/**
+ * Whether the project has active flags, as its remote config says
+ * (`hasFeatureFlags`): kept per isolate as long as the deployment says, so a
+ * page asks it at most once in that time; undefined where it did not answer.
+ */
+export async function projectHasFlags(
+	options: Pick<WorkerOptions, "host" | "projectToken" | "fetch"> & {
+		timeoutMs?: number | undefined;
+	},
+): Promise<boolean | undefined> {
+	if (!options.host) return undefined;
+	const key = projectKey(options);
+	const known = projectFlags.get(key);
+	if (known && known.expires > Date.now()) return known.has;
+	const asking = learning.get(key);
+	if (asking) return asking;
+	const asked = (async () => {
+		try {
+			const url = new URL(
+				`/posthog/array/${encodeURIComponent(options.projectToken)}/config`,
+				`${options.host?.replace(/\/+$/u, "")}/`,
+			);
+			const response = await (options.fetch ?? globalThis.fetch)(url, {
+				signal: AbortSignal.timeout(options.timeoutMs ?? 1000),
+			});
+			if (!response.ok) return undefined;
+			return keepFlagsOf(options, await response.json(), maxAgeOf(response));
+		} catch {
+			return undefined;
+		} finally {
+			learning.delete(key);
+		}
+	})();
+	learning.set(key, asked);
+	return asked;
+}
+
+/**
+ * Whether a page's head would ask `/flags` now: `"ask"`; `"none"` where the
+ * project's remote config says it has no active flags; `"paused"` for a
+ * minute after `/flags` failed or ran out of time.
+ */
+export function flagsPlan(
+	options: Pick<WorkerOptions, "host" | "projectToken">,
+): "ask" | "none" | "paused" {
+	const key = projectKey(options);
+	const now = Date.now();
+	if ((flagsPaused.get(key) ?? 0) > now) return "paused";
+	const known = projectFlags.get(key);
+	return known && known.expires > now && !known.has ? "none" : "ask";
+}
 
 const maxAgeOf = (response: Response): number => {
 	const match = /max-age=(\d+)/u.exec(response.headers.get("cache-control") ?? "");
@@ -295,9 +438,12 @@ export async function consentRequirement(
 			return undefined;
 		}
 		maxAge = maxAgeOf(response);
-		const consent = (
-			(await response.json()) as { consent?: { required?: unknown; country?: unknown } }
-		)?.consent;
+		const config = (await response.json()) as {
+			consent?: { required?: unknown; country?: unknown };
+		};
+		// The same answer says whether the project has flags, whatever the country.
+		keepFlagsOf(options, config, maxAge);
+		const consent = config?.consent;
 		// Said of the visitor's country, or of no one's.
 		if (typeof consent?.required === "boolean" && countryCode(consent.country) === country) {
 			required = consent.required;
@@ -447,9 +593,11 @@ export function visitorOf(
 		// anonymous id; the cookie does, where it is the same visitor's.
 		const same = cookie?.distinctId === distinctId ? cookie : undefined;
 		const anonymousId = headerId(request, ANONYMOUS_ID_HEADER) ?? same?.anonymousId;
+		const carry = same?.cookielessCarry;
 		return {
 			distinctId,
 			...(anonymousId ? { anonymousId } : {}),
+			...(carry ? { cookielessCarry: carry } : {}),
 			isIdentified: same?.isIdentified ?? false,
 			...(sessionId ? { sessionId } : {}),
 			...(windowId ? { windowId } : {}),
@@ -460,9 +608,11 @@ export function visitorOf(
 		return undefined;
 	}
 	const sessionId = liveSessionOf(cookie, now);
+	const carry = cookie.cookielessCarry;
 	return {
 		distinctId: cookie.distinctId,
 		...(cookie.anonymousId ? { anonymousId: cookie.anonymousId } : {}),
+		...(carry ? { cookielessCarry: carry } : {}),
 		isIdentified: cookie.isIdentified,
 		...(sessionId ? { sessionId } : {}),
 		source: ploventCookie ? "cookie" : "posthog-cookie",
@@ -613,16 +763,30 @@ export async function bootstrapFor(
 	if (!visitor || !options.host || visitor.distinctId === COOKIELESS_SENTINEL) {
 		return consentOnly;
 	}
-	const timeoutMs = bootstrap.timeoutMs ?? 500;
-	const response = await fetchFlags({
+	// No flags to write, or a deployment that just failed to answer: the page waits for nothing.
+	if (flagsPlan(options) !== "ask") {
+		return consentOnly;
+	}
+	const timeoutMs = bootstrap.timeoutMs ?? 150;
+	const key = projectKey(options);
+	const asked = fetchFlags({
 		apiHost: `${options.host.replace(/\/+$/u, "")}/posthog`,
 		projectToken: options.projectToken,
 		distinctId: visitor.distinctId,
+		// Carried from a cookieless visit, the page answers with the visit's buckets, as the browser does.
+		...(visitor.cookielessCarry ? { cookielessCarry: visitor.cookielessCarry } : {}),
 		timeoutMs,
 		...(bootstrap.flagKeys ? { flagKeys: bootstrap.flagKeys } : {}),
 		...(options.fetch ? { fetch: options.fetch } : {}),
 	});
+	if (!projectFlags.has(key)) {
+		// Learnt beside the flags, for the next page: one ask an isolate, as long as it says.
+		void projectHasFlags({ ...options, timeoutMs: 1000 }).catch(() => undefined);
+	}
+	const response = await asked;
 	if (!response) {
+		// Failed, or out of time: the next pages go without for a minute, and their browsers ask.
+		flagsPaused.set(key, Date.now() + FLAGS_PAUSE_MS);
 		return consentOnly;
 	}
 	return bootstrapScript({
@@ -667,6 +831,36 @@ export function injectBootstrap(response: Response, script: Promise<string | und
 }
 
 /**
+ * The response, saying in `Server-Timing` what plovent's step did: how long
+ * its consent decision took (`dur`), and what became of the page's flags, as
+ * known when the headers go: `asked` (the head waits for them, at most the
+ * bootstrap's `timeoutMs`), `none` (the project has no active flags),
+ * `paused` (the deployment failed to answer a minute ago) or `not asked`.
+ */
+export function withPloventTiming(
+	response: Response,
+	timing: { readonly consentMs: number; readonly flags: string },
+): Response {
+	if (response.status === 101 || response.webSocket) {
+		return response;
+	}
+	try {
+		const headers = new Headers(response.headers);
+		headers.append(
+			"Server-Timing",
+			`plovent;dur=${Math.max(0, timing.consentMs).toFixed(1)};desc="flags ${timing.flags}"`,
+		);
+		return new Response(response.body, {
+			status: response.status,
+			statusText: response.statusText,
+			headers,
+		});
+	} catch {
+		return response;
+	}
+}
+
+/**
  * plovent around a Worker's own handler: the visitor and release set on the
  * request's span, a returning visitor's flags written into their page, and
  * the Ray ID named for recordings. `next` is the handler.
@@ -674,8 +868,16 @@ export function injectBootstrap(response: Response, script: Promise<string | und
 export async function handle(
 	request: Request,
 	next: () => Promise<Response> | Response,
-	options: WorkerOptions,
+	given: WorkerOptions,
 ): Promise<Response> {
+	const started = Date.now();
+	let options = given;
+	try {
+		// Asked through the service binding, where one is named, from here on.
+		options = { ...given, fetch: await deploymentFetch(given) };
+	} catch {
+		// the internet, then
+	}
 	const page = isPageRequest(request);
 	let consent: Promise<VisitorConsent | undefined> = Promise.resolve(undefined);
 	try {
@@ -692,8 +894,11 @@ export async function handle(
 	rendering.catch(() => {});
 	let visitor: Visitor | undefined;
 	let flags: Promise<string | undefined> | undefined;
+	let consentMs = 0;
+	let flagsDone = "not asked";
 	try {
 		const decided = await consent;
+		consentMs = Date.now() - started;
 		// A no, the visitor's or their browser's, names no one.
 		visitor =
 			decided?.choice === "denied"
@@ -703,7 +908,14 @@ export async function handle(
 					});
 		await annotateSpan(visitor, options);
 		if ((visitor || decided?.required !== undefined) && page && bootstrapOptionsOf(options)) {
-			// Asked while the page renders, not after.
+			// What the head's flags will be, as the headers go; then asked while the page renders, not after.
+			const plan = flagsPlan(options);
+			flagsDone =
+				visitor && options.host && visitor.distinctId !== COOKIELESS_SENTINEL
+					? plan === "ask"
+						? "asked"
+						: plan
+					: "not asked";
 			flags = bootstrapFor(visitor, options, decided).catch(() => undefined);
 		}
 	} catch {
@@ -717,6 +929,9 @@ export async function handle(
 		}
 		if (options.serverTiming !== false) {
 			response = withRayTiming(request, response);
+			if (page && bootstrapOptionsOf(options)) {
+				response = withPloventTiming(response, { consentMs, flags: flagsDone });
+			}
 		}
 		// Told of the response served, after both: the Ray ID's wraps the bootstrap's body.
 		if (options.derive && served.body && response.body && response.body !== served.body) {

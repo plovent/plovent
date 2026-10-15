@@ -195,9 +195,33 @@ deployment's `/flags` for them (`bootstrapFor`, which is `fetchFlags` from
 writes `<script>window.__PLOVENT_BOOTSTRAP__=…</script>` first into the
 page's `<head>` as it streams (`HTMLRewriter`), under the page's CSP nonce
 where its `Content-Security-Policy` has one. The head waits at most
-`bootstrap.timeoutMs` (500) for the flags; past it, or on any failure, the
+`bootstrap.timeoutMs` (150) for the flags; past it, or on any failure, the
 page goes without, and the browser asks as on a first visit.
 `bootstrap.flagKeys` asks for fewer; `bootstrap: false` turns it off.
+
+Three guards keep a page from waiting on what it does not need:
+
+- **No flags, no wait.** `/flags` is not asked for a project whose remote
+  config says it has no active flags (`hasFeatureFlags`): what it said is
+  kept per isolate as long as the deployment says it may be (5 minutes),
+  learnt from the consent ask, or beside a page's first `/flags`
+  (`projectHasFlags`). `flagsPlan(options)` says what the next page would do.
+- **A minute's pause.** After `/flags` failed or ran out of time, no page
+  asks it for a minute (`FLAGS_PAUSE_MS`), per isolate: their browsers ask.
+- **Said in `Server-Timing`.** A page names plovent's step:
+  `plovent;dur=<ms>;desc="flags <what>"`, the consent decision's
+  milliseconds, and the flags `asked` (the head waits for them, at most
+  `timeoutMs`), `none`, `paused` or `not asked`, as known when the headers
+  go (`withPloventTiming`). `serverTiming: false` turns it off.
+
+**On the deployment's own zone.** Cloudflare answers a Worker's fetch of
+another Worker on its own zone, the same account's `workers.dev` among them,
+with error 1042, so the site's server would get no consent decision and no
+flags. Name a service binding to the deployment, `binding: "PLOVENT"` (from
+`env`, `cloudflare:workers`' by default), and every call goes through it
+(`deploymentFetch`); a binding the Worker lacks is said once, and the
+internet used. Or add `global_fetch_strictly_public` to the site's
+compatibility flags.
 
 A framework that tracks which body is the page's own, as TanStack Start
 does, is told of the new one through `derive(page, response)`
@@ -222,7 +246,9 @@ it. `serverTiming: false` turns it off.
 | `bootstrap` | `false`, or `{ timeoutMs, flagKeys }`. Default on where `host` is set |
 | `serverTiming` | `false` names no Ray ID |
 | `tracing` | `cloudflare:workers`' `tracing`, read from the runtime by default; `null` sets nothing |
-| `fetch` | The `fetch` flags and consent are asked with |
+| `fetch` | The `fetch` flags and consent are asked with: `binding`'s, else the global one, by default |
+| `binding` | A service binding to the deployment, by name, such as `PLOVENT`: needed on its own zone, where a fetch gets error 1042 |
+| `env` | The Worker's `env`, where `binding` is read from: `cloudflare:workers`' by default |
 | `consent` | `{ ask, timeoutMs }`: `"auto"` (the default) asks the deployment for the visitor's country, `"required"` and `"none"` decide without asking; `false` reads the identity cookie whatever the answer, but for a no |
 | `derive` | Told of a page whose body writing the bootstrap replaced |
 

@@ -64,6 +64,7 @@ import {
 	readCookielessMode,
 	remoteConsentOf,
 } from "./consent.ts";
+import { COOKIELESS_CARRIED_EVENT } from "./sentinel.ts";
 import type {
 	ApiResponse,
 	CapturedEventInfo,
@@ -311,6 +312,8 @@ class PostHogBrowserClient implements PostHog {
 	private readonly _identifyPublisher: Publisher<IdentifyInfo>;
 	private readonly _groupPublisher: Publisher<GroupInfo>;
 	private readonly _resetPublisher: Publisher<void>;
+	/** The sealed visit a carried visitor's flags came back with (API.md §5.46). */
+	private readonly _carryPublisher: Publisher<void>;
 	private readonly _consentPublisher: Publisher<ConsentChange>;
 	private readonly _consentStatusPublisher: Publisher<ConsentStatus>;
 	// what consent last allowed, so that extensions hear of a change once
@@ -416,6 +419,9 @@ class PostHogBrowserClient implements PostHog {
 		);
 		this._resetPublisher = new Publisher((error) =>
 			this.logger.error("A reset listener failed", error),
+		);
+		this._carryPublisher = new Publisher((error) =>
+			this.logger.error("A carry listener failed", error),
 		);
 		this._newSessionPublisher = new Publisher((error) =>
 			this.logger.error("A session listener failed", error),
@@ -1180,6 +1186,18 @@ class PostHogBrowserClient implements PostHog {
 	 */
 	private _transition(next: CaptureMode): void {
 		const previous = this._mode;
+		// A yes on a cookieless visit, with no visitor kept to read back: the new one is carried
+		// from the visit (API.md §5.46), and the visit, still cookieless, says so, so that it is
+		// counted as the identity it became rather than as a visit day as well.
+		const carrying =
+			this._consentManaged &&
+			previous === "cookieless" &&
+			next === "full" &&
+			this._state.cookieless &&
+			!this._state.hasStoredVisitor();
+		if (carrying) {
+			this._capture(COOKIELESS_CARRIED_EVENT, null, {}, true);
+		}
 		this._mode = next;
 		const leavingFull = previous === "full" && next !== "full";
 		// What was captured under a yes still goes after a no, as posthog-js sends it; what was
@@ -1194,13 +1212,13 @@ class PostHogBrowserClient implements PostHog {
 			if (next === "full") {
 				if (this._state.cookieless) {
 					carried = this._state.isIdentified ? this._state.distinctId : undefined;
-					this._state.persist();
+					this._state.persist({ carry: carrying });
 				}
 			} else if (!this._state.cookieless) {
 				this._state.toMemory(leavingFull);
 			}
 		}
-		this._publishConsentChange(leavingFull && this._consentManaged);
+		this._publishConsentChange(leavingFull && this._consentManaged, carrying);
 		this._publishConsentStatus();
 		if (next !== "waiting") {
 			this._settleWaiting();
@@ -1220,7 +1238,7 @@ class PostHogBrowserClient implements PostHog {
 		}
 	}
 
-	private _publishConsentChange(forget: boolean): void {
+	private _publishConsentChange(forget: boolean, carried = false): void {
 		const canCapture =
 			(this._mode === "full" || this._mode === "cookieless") &&
 			!this._closing &&
@@ -1242,7 +1260,9 @@ class PostHogBrowserClient implements PostHog {
 			void this.getRemoteConfig();
 		}
 		this._consentPublisher.publish(
-			this._consentManaged ? { canCapture, cookieless, forget } : { canCapture },
+			this._consentManaged
+				? { canCapture, cookieless, forget, ...(carried ? { carried: true } : {}) }
+				: { canCapture },
 		);
 	}
 
@@ -1614,6 +1634,7 @@ class PostHogBrowserClient implements PostHog {
 			this._identifyPublisher.dispose();
 			this._groupPublisher.dispose();
 			this._resetPublisher.dispose();
+			this._carryPublisher.dispose();
 			this._newSessionPublisher.dispose();
 			this._consentPublisher.dispose();
 			this._consentStatusPublisher.dispose();
@@ -1864,6 +1885,15 @@ class PostHogBrowserClient implements PostHog {
 			get cookieless() {
 				return host._consentManaged && host._syncMode() !== "full";
 			},
+			get cookielessCarry() {
+				const carry = host._state.carry;
+				return carry ? { pending: carry.pending === true, token: carry.token } : undefined;
+			},
+			setCookielessCarry: (token: string | undefined) => {
+				host._state.carried(token);
+				if (token) host._carryPublisher.publish(undefined);
+			},
+			onCookielessCarry: host._carryPublisher.listener,
 			capture: (event, properties, options) => host.capture(event, properties, options),
 			registerDynamicEventProperties: (producer) => host.registerDynamicEventProperties(producer),
 			getExtension: (name) => host.getExtension(name),

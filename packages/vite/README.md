@@ -101,8 +101,10 @@ Other options:
   or `{ ask, banner }`. See [Consent and privacy](#consent-and-privacy).
 - `server: false`: give the site's server nothing (`virtual:plovent/server`
   is then null, and the middleware does nothing). `server.bootstrap`:
-  `false`, or `{ timeoutMs, flagKeys }` (500 ms, every flag);
-  `server.serverTiming: false` names no Ray ID.
+  `false`, or `{ timeoutMs, flagKeys }` (150 ms, every flag);
+  `server.serverTiming: false` names no Ray ID, nor plovent's step;
+  `server.binding`: a service binding's name, which the site's server asks
+  the deployment through (below).
 - `sourcemaps: false`: leave the build's maps alone.
 - `sourcemaps.deleteAfterUpload`: delete the maps once the upload is done,
   whether it succeeded or not, so a failed upload never leaves them to be
@@ -142,9 +144,13 @@ release (`virtual:plovent/server`). For each request it:
   until it expires, and no erasure reaches it there (see
   [`@plovent/worker`'s privacy notes](../worker/README.md#privacy));
 - **writes a returning visitor's flags into their page**, asked of the
-  deployment while the page renders, at most 500 ms, so the page starts with
+  deployment while the page renders, at most 150 ms, so the page starts with
   them and asks `/flags` nothing (a first visit is served as it is, and the
-  browser asks);
+  browser asks). Never where the project's remote config says it has no
+  active flags (`hasFeatureFlags`, which it keeps per isolate as long as the
+  deployment says, and learns from the consent ask too); and for a minute
+  after the deployment failed to answer, or answered late, no page waits on
+  it, and the browser asks itself;
 - **reads the visitor's consent**: their answer from its cookie, Global
   Privacy Control (`Sec-GPC`) as a no, and for one who has not answered,
   whether they must be asked, which it asks the deployment for their country
@@ -152,7 +158,29 @@ release (`virtual:plovent/server`). For each request it:
   cookie is read only after a yes, or where no one need ask; and each page is
   told what was decided, so the browser starts with it;
 - **names the Ray ID** in `Server-Timing: cf-ray;desc="…"`, which a session
-  recording keeps with each request.
+  recording keeps with each request, and on a page plovent's own step:
+  `plovent;dur=<the consent decision's ms>;desc="flags asked|none|paused|not asked"`.
+  `asked` means the page's head waits for them, at most `timeoutMs`.
+
+**A site on the deployment's own zone.** Cloudflare answers a Worker's fetch
+of another Worker on its own zone, the same account's `workers.dev` among
+them, with error 1042: the site's server would then have no flags, no
+consent decision and no privacy notice. Give it a service binding to the
+deployment, and name it:
+
+```jsonc
+// wrangler.jsonc
+{ "services": [{ "binding": "PLOVENT", "service": "<the deployment's Worker>" }] }
+```
+
+```ts
+plovent({ server: { binding: "PLOVENT" } });
+```
+
+Remote config, flags and the privacy notice are then asked through it, on
+Cloudflare's network, never over the internet. Or add
+`global_fetch_strictly_public` to the site's `compatibility_flags`, which
+sends them over the public internet instead.
 
 Turn on Workers traces and Issues in the site's own `wrangler.jsonc`, where
 `user.id` and `session.id` then show; `observability.issues.enabled` needs
@@ -216,11 +244,26 @@ import { ConsentBanner, PrivacyChoices, PrivacyNotice } from "@plovent/vite/reac
 ```
 
 **The privacy notice** is written by the deployment from what the project
-actually does (API.md §5.46): what is collected, the cookie and when it is
-set, cookieless counting, how long data is kept, Cloudflare as processor,
-and erasure. `virtual:plovent/privacy` gives `privacyNotice()`, to fetch it
-in a loader as the page renders, `noticeHtml()` to render its sections into
-the page's own markup, and `privacyUrl`, the deployment's page of it.
+actually does (API.md §5.46): who runs the site and how to reach them, what
+is collected, the two cookies and when they are set, cookieless counting,
+how long data is kept, Cloudflare as processor, and erasure.
+`virtual:plovent/privacy` gives `privacyNotice()`, to fetch it in a loader
+as the page renders, `noticeHtml()` to render its sections into the page's
+own markup, and `privacyUrl`, the deployment's page of it.
+
+`privacyNotice()` throws where the notice cannot be had, and says why (a
+token the deployment has no project for, a deployment it cannot reach): a
+privacy page then fails its static build, or errors, rather than shipping
+without its notice. `privacyNotice({ required: false })` answers null
+instead, with a warning, for a page that shows its own fallback; `format`
+asks for `"html"` or `"markdown"`. On the site's server it asks through
+`server.binding` where one is named.
+
+Who runs the site, and how to reach them, are the project's settings
+`privacy_controller` and `privacy_contact` (`PATCH /v0/project/settings`),
+or its entry's in the deployment's `PROJECTS`. Until they are set, the
+notice says only `the site`, and a build that uploads warns of it, once,
+as it ends: it never fails for it.
 
 ```ts
 // src/routes/privacy.tsx

@@ -1,5 +1,6 @@
 import { BuiltBy } from "../../../components/built-by.tsx";
 import { Logo, WeatherCredit } from "../../../components/logo.tsx";
+import { PrivacyLinks } from "../../../components/privacy.tsx";
 import { Box, Row } from "../../../components/ui/box.tsx";
 import { Text } from "../../../components/ui/text.tsx";
 
@@ -33,11 +34,14 @@ export function Footer() {
 					</Text>
 					: Catalan for &ldquo;raining&rdquo;. Say PLOH-vent.
 				</Text>
-				{/* The credit closes the footer on a row of its own. */}
-				<Box basis="full">
-					<BuiltBy />
-					<WeatherCredit />
-				</Box>
+				{/* The credit closes the footer on a row of its own, the privacy links at its end. */}
+				<Row basis="full" flexWrap alignItems="end" justifyContent="between" gapX="2xl" gapY="m">
+					<Box>
+						<BuiltBy />
+						<WeatherCredit />
+					</Box>
+					<PrivacyLinks />
+				</Row>
 			</Row>
 		</Box>
 	);

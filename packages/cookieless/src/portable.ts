@@ -3,6 +3,8 @@
  * Object, for the router, the API and Node.
  */
 
+export type { CarriedVisit } from "./carry.ts";
+export { openCarry, sealCarry } from "./carry.ts";
 export type { ConsentAnswer, ConsentRequired } from "./consent.ts";
 export {
 	CONSENT_COUNTRIES,

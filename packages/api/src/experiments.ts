@@ -16,6 +16,7 @@
 import type { Experiment as ExperimentRule, FlagDefinition, FlagValue } from "@plovent/flags";
 import {
 	baselineOf,
+	COOKIELESS_SEGMENT,
 	DEFAULT_CUPED_LOOKBACK_DAYS,
 	type DifferenceType,
 	DEFAULT_SEQUENTIAL_TUNING_PARAMETER,
@@ -36,6 +37,7 @@ import {
 	type StatsSettings,
 	type TimeWindow,
 	UNIT_SECONDS,
+	withinVisitDay,
 } from "@plovent/query";
 import { namedOf, withAction } from "./actions.ts";
 import { invalid } from "./errors.ts";
@@ -296,6 +298,7 @@ function scopeOf(
 			? { activation: specOf(question.activation, "activation", setting) }
 			: {}),
 		multiple_variants: question.multiple_variants ?? "exclude",
+		...(question.cookieless === undefined ? {} : { cookieless: cookielessOf(question, arms) }),
 		...(question.rollout_misses_as === undefined
 			? {}
 			: { rollout_misses: rolloutMissesOf(question, arms) }),
@@ -315,6 +318,18 @@ function scopeOf(
 		matured,
 		now: new Date(setting.clock.now),
 	};
+}
+
+/** How the question treats cookieless visitors: not with a group experiment, whose groups are split as they come. */
+function cookielessOf(question: Scoped, arms: Arms): "control" | "visit_days" {
+	if (arms.group_index !== undefined) {
+		throw invalid(
+			"invalid_value",
+			"a group experiment splits groups, whatever their visitors said: no `cookieless` with it",
+			"cookieless",
+		);
+	}
+	return question.cookieless as "control" | "visit_days";
 }
 
 /** The arm a rollout's misses are counted in: one of the variants, with the flag's own exposure. */
@@ -673,9 +688,12 @@ export async function askExperiment(question: ExperimentQuestion, answering: Ans
 	const meta = outcomeMeta(outcome, setting.zone);
 	if (outcome.dry) return { kind: "experiment", results: null, meta };
 	const rows = readExperimentRows(scope, metric, outcome.answered.result.rows);
+	const cookieless = scope.cookieless
+		? { mode: scope.cookieless, counted: withinVisitDay(metric) }
+		: undefined;
 	return {
 		kind: "experiment",
-		results: experimentAnswer(kind, rows, keys, baseline, stats),
+		results: experimentAnswer(kind, rows, keys, baseline, stats, cookieless),
 		meta,
 	};
 }
@@ -715,11 +733,19 @@ export async function askExperimentExposures(
 		)
 		.map((at) => zone.iso(at).slice(0, 10));
 	const counts = new Map<string, Map<string, number>>();
+	// Held in the control, cookieless visit days are none of the split's: counted apart.
+	const segments = { stable: 0, cookieless: 0 };
 	for (const row of outcome.answered.result.rows) {
 		const variant = String(row.variant);
+		const exposed = Number(row.exposed_count ?? 0);
+		const visit = scope.cookieless !== undefined && row[COOKIELESS_SEGMENT] === "cookieless";
+		if (scope.cookieless !== undefined && variant !== MULTIPLE_VARIANT_KEY) {
+			segments[visit ? "cookieless" : "stable"] += exposed;
+		}
+		if (visit && scope.cookieless === "control") continue;
 		const day = zone.iso(Number(row.day) * 1000).slice(0, 10);
 		const byDay = counts.get(variant) ?? new Map<string, number>();
-		byDay.set(day, (byDay.get(day) ?? 0) + Number(row.exposed_count ?? 0));
+		byDay.set(day, (byDay.get(day) ?? 0) + exposed);
 		counts.set(variant, byDay);
 	}
 	const variants = [
@@ -767,6 +793,17 @@ export async function askExperimentExposures(
 			total_exposures,
 			sample_ratio_mismatch: sampleRatioMismatch(observed, shares),
 			bias_risk,
+			...(scope.cookieless === "control"
+				? {
+						cookieless: {
+							mode: "control",
+							units: "stable",
+							held_out: segments.cookieless,
+						},
+					}
+				: scope.cookieless === "visit_days"
+					? { cookieless: { mode: "visit_days", exposed: segments } }
+					: {}),
 		},
 		meta,
 	};

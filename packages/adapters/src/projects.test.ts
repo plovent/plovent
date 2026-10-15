@@ -60,6 +60,53 @@ describe("StaticProjectRegistry", () => {
 		).toThrow(/^HEATMAPS_OPT_IN must be true or false/);
 	});
 
+	it("names who runs each site, from its entry or the deployment's vars, as the notice does", async () => {
+		const registry = StaticProjectRegistry.fromVars({
+			PRIVACY_CONTROLLER: "Principle Stash",
+			PRIVACY_CONTACT: "privacy@principlestash.com",
+			PROJECTS: [
+				{ id: "shop", token: "phc_shop" },
+				{
+					id: "blog",
+					token: "phc_blog",
+					privacy_controller: " The Blog ",
+					privacy_contact: "https://blog.example/contact",
+				},
+			],
+		});
+		expect(registry.byId("shop")?.privacy).toEqual({
+			controller: "Principle Stash",
+			contact: "privacy@principlestash.com",
+		});
+		expect(registry.byId("blog")?.privacy).toEqual({
+			controller: "The Blog",
+			contact: "https://blog.example/contact",
+		});
+		// Not a switch ingest reads.
+		expect(await registry.byToken("phc_blog")).not.toHaveProperty("privacy_controller");
+		const single = StaticProjectRegistry.fromVars({
+			PROJECT_TOKEN: "phc_1",
+			PROJECT_ID: "default",
+			PRIVACY_CONTACT: "https://example.com/privacy",
+		});
+		expect(single.defaultProject.privacy).toEqual({ contact: "https://example.com/privacy" });
+		expect(
+			StaticProjectRegistry.fromVars({ PROJECT_TOKEN: "phc_1", PROJECT_ID: "d" }).defaultProject
+				.privacy,
+		).toBeUndefined();
+		expect(() =>
+			StaticProjectRegistry.fromVars({
+				PROJECTS: [{ id: "shop", token: "phc_shop", privacy_contact: "javascript:alert(1)" }],
+			}),
+		).toThrow(/PROJECTS\[0\]\.privacy_contact must be an email address/u);
+		expect(() =>
+			StaticProjectRegistry.fromVars({
+				PRIVACY_CONTROLLER: "**Bold**",
+				PROJECTS: [{ id: "shop", token: "phc_shop" }],
+			}),
+		).toThrow(/PRIVACY_CONTROLLER must be plain text/u);
+	});
+
 	it("takes PROJECT_ID as the default where PROJECTS lists it", () => {
 		const registry = StaticProjectRegistry.fromVars({
 			PROJECTS: SITES,

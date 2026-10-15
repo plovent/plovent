@@ -18,6 +18,8 @@ import {
 	cookielessDistinctId,
 	cookielessProcessor,
 	namedCountry,
+	openCarry,
+	sealCarry,
 	visitorCountry,
 } from "@plovent/cookieless/portable";
 import {
@@ -685,9 +687,19 @@ async function handleFlags(request: Request, options: EdgeOptions): Promise<Resp
 	// §5.46), so that each is bucketed on their own. Never answered to the client.
 	const resolved = await withCookielessId(ask, request, url, tenant.project_id, options, now);
 	if ("status" in resolved) return errorResponse(request, resolved.status, resolved.message);
-	const evaluation = await answerFlags(
+	// A visitor carried over from a cookieless visit when they said yes, bucketed as it was.
+	const carried = await withCarriedVisit(
 		resolved,
-		runtimeOf(resolved.runtime, request.headers),
+		request,
+		url,
+		tenant.project_id,
+		options,
+		port,
+		now,
+	);
+	const evaluation = await answerFlags(
+		carried.ask,
+		runtimeOf(carried.ask.runtime, request.headers),
 		port,
 		now,
 	);
@@ -696,6 +708,7 @@ async function handleFlags(request: Request, options: EdgeOptions): Promise<Resp
 		now,
 		flags: asked >= 3 ? v3Records(evaluation.flags) : v2Details(evaluation.flags),
 		errors: evaluation.errors,
+		...(carried.token ? { cookielessCarry: carried.token } : {}),
 		...(wantsConfig
 			? {
 					config: configFor(
@@ -726,7 +739,9 @@ async function withCookielessId(
 	now: number,
 ): Promise<FlagsAsk | { status: 400 | 500; message: string }> {
 	const cookieless = options.cookieless;
-	if (!cookieless || ask.disableFlags || ask.distinctId !== COOKIELESS_SENTINEL) return ask;
+	if (ask.disableFlags || ask.distinctId !== COOKIELESS_SENTINEL) return ask;
+	// Cookieless however it is answered: an experiment holding them out gives them its control.
+	if (!cookieless) return { ...ask, cookieless: true };
 	let mode: CookielessMode;
 	try {
 		mode = await cookieless.mode(project);
@@ -750,7 +765,74 @@ async function withCookielessId(
 		},
 		cookieless.store,
 	);
-	return "distinctId" in answer ? { ...ask, distinctId: answer.distinctId } : answer;
+	return "distinctId" in answer
+		? { ...ask, distinctId: answer.distinctId, cookieless: true }
+		: answer;
+}
+
+/**
+ * plovent's carry (API.md §5.46): a visitor who said yes keeps the buckets
+ * of the cookieless visit they said it on, so that nothing moves.
+ * - **A request carrying `cookieless_carry`**, a visit sealed before, is
+ *   bucketed by that visit's daily hash, and held in the control of the
+ *   experiments that held it out, while they run.
+ * - **The first request after the yes** says so, `cookieless_carry: true`:
+ *   the visit's daily hash is worked out from the request as the sentinel's
+ *   is, the running experiments holding cookieless visitors out noted, and
+ *   the two sealed for the client to send back. Not `$anon_distinct_id`,
+ *   PostHog's experience continuity: posthog-js sends the sentinel there
+ *   after an identify while cookieless, which PostHog ignores, and so does
+ *   this; posthog-js's visitors keep PostHog's behaviour.
+ *
+ * Anything that cannot be carried — no carry key, a project whose mode is
+ * 0, a request without the address, host or user agent the hash needs, a
+ * token this deployment did not seal — is evaluated as asked, never refused.
+ * A sealed visit never names the hash to the client.
+ */
+async function withCarriedVisit(
+	ask: FlagsAsk,
+	request: Request,
+	url: URL,
+	project: string,
+	options: EdgeOptions,
+	port: FlagsPort,
+	now: number,
+): Promise<{ ask: FlagsAsk; token?: string }> {
+	const store = options.cookieless?.store;
+	if (!store?.carryKey || ask.cookielessCarry === undefined || ask.disableFlags || ask.cookieless) {
+		return { ask };
+	}
+	let key: Uint8Array;
+	try {
+		key = await store.carryKey();
+	} catch (error) {
+		console.error("cookieless carry key unread", error instanceof Error ? error.message : "error");
+		return { ask };
+	}
+	if (typeof ask.cookielessCarry === "string") {
+		const visit = await openCarry(key, project, ask.cookielessCarry);
+		return visit ? { ask: { ...ask, hashKey: visit.hash, held: visit.held } } : { ask };
+	}
+	const day = await withCookielessId(
+		{ ...ask, distinctId: COOKIELESS_SENTINEL },
+		request,
+		url,
+		project,
+		options,
+		now,
+	);
+	if ("status" in day || day.distinctId === COOKIELESS_SENTINEL) return { ask };
+	let held: number[] = [];
+	try {
+		const treatments = (await port.definitions(now)).cookielessExperiments ?? {};
+		held = Object.entries(treatments)
+			.filter(([, treatment]) => treatment.mode === "control")
+			.map(([id]) => Number(id));
+	} catch {
+		// Without the definitions there is nothing held; the flags' own read fails as it would.
+	}
+	const token = await sealCarry(key, project, { hash: day.distinctId, held });
+	return { ask: { ...ask, hashKey: day.distinctId, held }, token };
 }
 
 /**

@@ -1,0 +1,46 @@
+/**
+ * Who runs a site, and how to reach them about their data, as its privacy
+ * notice names them (API.md §5.46): checked alike where a project's settings
+ * set them and where a deployment's `PROJECTS` does.
+ */
+
+/** The longest a controller's name may be. */
+export const PRIVACY_CONTROLLER_MAX = 200;
+/** The longest a contact may be. */
+export const PRIVACY_CONTACT_MAX = 300;
+
+const EMAIL = /^[^\s@<>()[\]",;:\\]+@[^\s@<>()[\]",;:\\]+\.[A-Za-z]{2,}$/u;
+// oxlint-disable-next-line no-control-regex
+const CONTROL = /[\x00-\x1f\x7f-\x9f]/u;
+
+/** Why a controller's name is not one, as the notice writes it in its text; null where it is. */
+export function privacyControllerProblem(value: string): string | null {
+	if (value.trim() === "" || value.length > PRIVACY_CONTROLLER_MAX) {
+		return `a name of 1 to ${PRIVACY_CONTROLLER_MAX} characters`;
+	}
+	if (CONTROL.test(value) || /[`*[\]<>]/u.test(value)) {
+		return "plain text on one line, with no `, *, [, ], < or >";
+	}
+	return null;
+}
+
+/** What a contact is: an email address, or a page's URL. */
+export function privacyContactKind(value: string): "email" | "url" | null {
+	if (value.length > PRIVACY_CONTACT_MAX || /\s|[()]/u.test(value)) return null;
+	if (EMAIL.test(value)) return "email";
+	try {
+		const url = new URL(value);
+		return (url.protocol === "https:" || url.protocol === "http:") && url.hostname !== ""
+			? "url"
+			: null;
+	} catch {
+		return null;
+	}
+}
+
+/** Why a contact is not one; null where it is. */
+export function privacyContactProblem(value: string): string | null {
+	return privacyContactKind(value)
+		? null
+		: `an email address, or an http or https URL with no spaces or parentheses, of up to ${PRIVACY_CONTACT_MAX} characters`;
+}

@@ -10,3 +10,11 @@
 export const COOKIELESS_SENTINEL = "$posthog_cookieless";
 /** The property that tells the deployment an event is cookieless (Capture V1's `cookieless_mode`). */
 export const COOKIELESS_PROPERTY = "$cookieless_mode";
+
+/**
+ * plovent's: the event a cookieless visit sends, still cookieless, as its
+ * visitor says yes and is carried over to an identity of their own (API.md
+ * §5.46), so that an experiment counting visit days counts it as that
+ * identity alone. It carries nothing else.
+ */
+export const COOKIELESS_CARRIED_EVENT = "$cookieless_carried";

@@ -37,7 +37,8 @@ async function run(code: string, globals: Record<string, unknown>) {
 		.replace(/^export \{[^}]*\} from .*$/gmu, "")
 		.replace(/^export \{[^}]*\};$/gmu, "")
 		.replace(/^export const (\w+) =/gmu, "exports.$1 =")
-		.replace(/^export function (\w+)/gmu, "exports.$1 = function $1");
+		.replace(/^export function (\w+)/gmu, "exports.$1 = function $1")
+		.replace(/^export async function (\w+)/gmu, "exports.$1 = async function $1");
 	const exports: Record<string, unknown> = {};
 	runInNewContext(body, { ...globals, exports });
 	return exports;
@@ -358,10 +359,35 @@ describe("the consent and privacy modules", () => {
 		const known = privacyModule({ host: "https://plovent.example.com", projectToken: "phc_x" });
 		expect(known).toContain('from "@plovent/browser/privacy"');
 		expect(known).toContain('{"host":"https://plovent.example.com","projectToken":"phc_x"}');
-		const unknown = await run(privacyModule({}), { Promise, Error });
+		const warned: unknown[] = [];
+		const unknown = await run(privacyModule({}), {
+			Promise,
+			Error,
+			String,
+			console: { warn: (message: unknown) => warned.push(message) },
+		});
 		expect(unknown.privacyUrl).toBeUndefined();
-		await expect((unknown.privacyNotice as () => Promise<unknown>)()).rejects.toThrow(
-			/no privacy notice to fetch/,
+		const ask = unknown.privacyNotice as (asked?: unknown) => Promise<unknown>;
+		// Required unless said: a page never ships without its notice.
+		await expect(ask()).rejects.toThrow(
+			/plovent: the privacy notice could not be had: no privacy notice to fetch/,
 		);
+		// Or none, said, for a page that shows its own fallback.
+		await expect(ask({ required: false })).resolves.toBeNull();
+		expect(String(warned[0])).toMatch(/no privacy notice to fetch/);
+		// The format alone, as before.
+		await expect(ask("markdown")).rejects.toThrow(/no privacy notice to fetch/);
+	});
+
+	it("asks through the site's service binding on its server, and only there", () => {
+		const server = privacyModule({
+			host: "https://plovent.example.com",
+			projectToken: "phc_x",
+			binding: "PLOVENT",
+		});
+		expect(server).toContain('const binding = "PLOVENT";');
+		expect(server).toContain('import("cloudflare:workers")');
+		const browser = privacyModule({ host: "https://plovent.example.com", projectToken: "phc_x" });
+		expect(browser).not.toContain("cloudflare:workers");
 	});
 });

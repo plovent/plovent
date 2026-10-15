@@ -2,8 +2,10 @@
 /**
  * The deployment's privacy notice for the project, its sections in the page's
  * own markup and styles: written from what the project actually does, fetched
- * as the page renders, or at build time for a page built once. Where the
- * deployment cannot be reached, a link to its notice instead.
+ * as the page renders, or at build time for a page built once. Where it
+ * cannot be had, a link to the deployment's own copy instead, with a warning,
+ * or nothing where the deployment has no such project; `required` throws
+ * instead, failing a static build and the page rendered on demand.
  */
 import { noticeHtml, privacyNotice, privacyUrl } from "virtual:plovent/privacy";
 
@@ -12,14 +14,32 @@ interface Props {
 	headingLevel?: 2 | 3 | 4;
 	/** The notice's title as an `<h1>` first. */
 	title?: boolean;
+	/**
+	 * Fail rather than fall back: a notice that cannot be fetched, or a token
+	 * the deployment has no project for, throws, saying which. A privacy page
+	 * should: it never then ships without its notice.
+	 */
+	required?: boolean;
 }
-const { headingLevel, title } = Astro.props;
+const { headingLevel, title, required } = Astro.props;
 let html: string | undefined;
+let linkable = true;
 try {
 	html = noticeHtml(await privacyNotice(), { headingLevel, title });
 } catch (error) {
-	console.warn(`plovent: the privacy notice could not be fetched: ${(error as Error).message}`);
+	if (required) throw error;
+	console.warn((error as Error).message);
+	// The deployment's copy is no better where it has no such project.
+	linkable = !/has no project with the token/u.test((error as Error).message);
 }
 ---
 
-{html ? <Fragment set:html={html} /> : privacyUrl ? <p><a href={privacyUrl}>Read the privacy notice.</a></p> : null}
+{
+	html ? (
+		<Fragment set:html={html} />
+	) : privacyUrl && linkable ? (
+		<p>
+			<a href={privacyUrl}>Read the privacy notice.</a>
+		</p>
+	) : null
+}

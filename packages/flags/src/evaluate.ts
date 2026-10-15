@@ -60,6 +60,12 @@ export interface RuleContext {
 	 * type's index; `unknown_type` when no group type has the index.
 	 */
 	groupAt?: (index: number) => GroupProperties | "unknown_type";
+	/**
+	 * The variant key a running experiment gives this person without a split,
+	 * its control, where it holds them out as cookieless or carried from a
+	 * cookieless visit (API.md §5.46); null where it splits them.
+	 */
+	controlFor?: (experimentId: number) => string | null;
 }
 
 type Failure = Extract<Outcome, { reason: "error" | "dependency_error" }>;
@@ -191,6 +197,24 @@ export async function evaluateRules(
 				rule: decided,
 				experiment_id: rule.experiment_id,
 			};
+		}
+		// A cookieless visitor the experiment holds out, or one carried from a cookieless visit
+		// while it ran, gets its control, unsplit: no exposure (API.md §5.46).
+		if (rule.rule_type === "experiment") {
+			const control = context.controlFor?.(rule.experiment_id) ?? null;
+			const variant =
+				control === null
+					? undefined
+					: (rule.variants.find((one) => one.key === control) ?? rule.variants[0]);
+			if (variant) {
+				return {
+					reason: "cookieless_control",
+					value: variant.value,
+					rule: decided,
+					experiment_id: rule.experiment_id,
+					variant_key: variant.key,
+				};
+			}
 		}
 		// No one to assign: a miss, whatever the percentage.
 		const assignable = subject !== "";
@@ -415,8 +439,10 @@ export async function evaluateFlags(
 							: null,
 				};
 	const memberships = new Map<number, boolean | CohortFailure>();
+	const held = new Set(subject.held ?? []);
 	const ruleContext: RuleContext = {
-		identifier: subject.distinctId,
+		// A person carried from a cookieless visit is hashed as that visit was (API.md §5.46).
+		identifier: subject.hashKey ?? subject.distinctId,
 		properties: subject.personProperties,
 		complete: subject.complete,
 		matching,
@@ -434,6 +460,13 @@ export async function evaluateFlags(
 			if (groupKeyOf(subject.groups, type) === null) return { properties: {}, complete: true };
 			return subject.groupProperties?.[type] ?? { properties: {}, complete: false };
 		},
+		controlFor: (experimentId) => {
+			const treatment = context.cookielessExperiments?.[String(experimentId)];
+			if (!treatment) return null;
+			const holds =
+				(subject.cookieless === true && treatment.mode === "control") || held.has(experimentId);
+			return holds ? treatment.control : null;
+		},
 	};
 	const flags = new Map<string, FlagResult>();
 	let errors = false;
@@ -444,9 +477,11 @@ export async function evaluateFlags(
 		} else {
 			// A group flag assigns its group, by the key the request names for it.
 			const named = groupOf(flag.filters, context.groupTypes, subject.groups);
+			// Its group is split as it comes: whether a person said yes holds no group out.
+			const { controlFor: _person, ...forGroups } = ruleContext;
 			outcome = named
 				? await evaluateRules(flag.filters, {
-						...ruleContext,
+						...forGroups,
 						identifier: named.key,
 						aggregation: flag.filters.aggregation_group_type_index,
 					})

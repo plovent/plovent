@@ -26,7 +26,12 @@
 import type { ConfigProblem } from "./config.ts";
 import type { FlagFields, StoredFlag } from "./store.ts";
 import type { FlagOwner } from "./surveys.ts";
-import type { Config, Experiment as ExperimentRule, FlagValue } from "./types.ts";
+import type {
+	Config,
+	CookielessTreatmentOf,
+	Experiment as ExperimentRule,
+	FlagValue,
+} from "./types.ts";
 
 export type Json = Record<string, unknown>;
 
@@ -36,6 +41,15 @@ export type ExperimentType = (typeof EXPERIMENT_TYPES)[number];
 /** PostHog's `Experiment.conclusion` choices. */
 export const CONCLUSIONS = ["won", "lost", "inconclusive", "stopped_early", "invalid"] as const;
 export type Conclusion = (typeof CONCLUSIONS)[number];
+
+/**
+ * How an experiment treats cookieless visitors (API.md §5.46): `control`,
+ * the default, gives them its control and counts none of them; `visit_days`
+ * splits them by their daily hash, each visitor's day one participant, for
+ * goals reached that day.
+ */
+export const COOKIELESS_TREATMENTS = ["control", "visit_days"] as const;
+export type CookielessTreatment = (typeof COOKIELESS_TREATMENTS)[number];
 
 /** Where an experiment stands: PostHog's `status_label`, less `exposure_frozen`. */
 export type ExperimentStatus = "draft" | "running" | "paused" | "stopped";
@@ -116,6 +130,8 @@ export interface StoredExperiment {
 	exposure: Json | null;
 	activation: Json | null;
 	multiple_variants: "exclude" | "first_seen";
+	/** plovent's: how it treats cookieless visitors. Absent in one kept before, which is `control`. */
+	cookieless?: CookielessTreatment;
 	filter_test_accounts: boolean;
 	stats: Json;
 	baseline: string | null;
@@ -180,6 +196,7 @@ export interface ExperimentFields {
 	exposure?: Json | null;
 	activation?: Json | null;
 	multiple_variants?: "exclude" | "first_seen";
+	cookieless?: CookielessTreatment;
 	filter_test_accounts?: boolean;
 	stats?: Json | null;
 	baseline?: string | null;
@@ -335,6 +352,35 @@ export function variantsOf(
 	if (experiment.external) return structuredClone(experiment.external_variants ?? []);
 	const variants = rule?.variants ?? experiment.snapshot?.variants ?? [];
 	return variants.map((variant) => ({ key: variant.key, rollout_percentage: variant.weight }));
+}
+
+/**
+ * The running experiments' treatment of cookieless visitors, by the id their
+ * rule carries: what `/flags` reads (API.md §5.46). A draft, an ended one,
+ * another service's flag's and a group experiment's are not here: those
+ * split everyone as they come.
+ */
+export function cookielessTreatments(
+	experiments: readonly StoredExperiment[],
+	flags: readonly StoredFlag[],
+): Record<string, CookielessTreatmentOf> {
+	const byId = new Map(flags.map((flag) => [flag.id, flag]));
+	const treatments: Record<string, CookielessTreatmentOf> = {};
+	for (const experiment of experiments) {
+		if (experiment.deleted || experiment.external || !isRunning(experiment)) continue;
+		const flag =
+			experiment.feature_flag_id === null ? undefined : byId.get(experiment.feature_flag_id);
+		const rule = ruleOf(experiment, flag);
+		if (!flag || !rule || flag.filters.aggregation_group_type_index !== undefined) continue;
+		treatments[String(rule.experiment_id)] = {
+			mode: experiment.cookieless ?? "control",
+			control: baselineKeyOf(
+				experiment.baseline,
+				rule.variants.map((variant) => variant.key),
+			),
+		};
+	}
+	return treatments;
 }
 
 /** The baseline: the one set, else `control` where there is one, else the first. PostHog's `get_baseline_variant_key`. */
@@ -694,6 +740,7 @@ const EMPTY: Omit<
 	exposure: null,
 	activation: null,
 	multiple_variants: "exclude",
+	cookieless: "control",
 	filter_test_accounts: true,
 	stats: {},
 	baseline: null,
@@ -743,6 +790,7 @@ function applySettings(experiment: StoredExperiment, fields: ExperimentFields): 
 	if (fields.activation !== undefined) experiment.activation = fields.activation;
 	if (fields.multiple_variants !== undefined)
 		experiment.multiple_variants = fields.multiple_variants;
+	if (fields.cookieless !== undefined) experiment.cookieless = fields.cookieless;
 	if (fields.filter_test_accounts !== undefined)
 		experiment.filter_test_accounts = fields.filter_test_accounts;
 	if (fields.stats !== undefined) experiment.stats = fields.stats ?? {};
@@ -1392,6 +1440,7 @@ export function planDuplicate(
 		exposure: source.exposure,
 		activation: source.activation,
 		multiple_variants: source.multiple_variants,
+		cookieless: source.cookieless ?? "control",
 		filter_test_accounts: source.filter_test_accounts,
 		stats: source.stats,
 		baseline: source.baseline,

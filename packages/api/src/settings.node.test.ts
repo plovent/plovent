@@ -104,11 +104,13 @@ const POSTHOG_TEST_FILTERS = [
 const TESTS = { test_account_filters: POSTHOG_TEST_FILTERS };
 
 /** Session replay's settings, none set (`replay-settings.node.test.ts`). */
-/** Cookieless mode's and consent's, until set (API.md §5.46): stateful, the default countries, unknown asked. */
+/** Cookieless mode's, consent's and the privacy notice's, until set (API.md §5.46): stateful, the default countries, unknown asked, no one named. */
 const CONSENT_DEFAULTS = {
 	cookieless_server_hash_mode: 2,
 	consent_required: null,
 	consent_required_unknown_country: true,
+	privacy_controller: null,
+	privacy_contact: null,
 };
 
 const REPLAY_UNSET = {

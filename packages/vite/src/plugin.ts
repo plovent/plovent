@@ -177,12 +177,27 @@ function consentOf(capture: CaptureOptions | undefined): false | ClientConsent {
 export interface ServerOptions {
 	/**
 	 * A returning visitor's flags, evaluated as their page renders and written
-	 * into its head, so the browser starts with them. `timeoutMs` is how long
-	 * the head waits for them (default 500). Default `true`.
+	 * into its head, so the browser starts with them: never where the
+	 * project's remote config says it has no active flags, and not for a
+	 * minute after the deployment failed to answer. `timeoutMs` is how long
+	 * the head waits for them (default 150). Default `true`.
 	 */
 	bootstrap?: boolean | { timeoutMs?: number; flagKeys?: string[] };
-	/** Each response's Ray ID named in `Server-Timing`, which recordings keep. Default `true`. */
+	/**
+	 * Each response's Ray ID named in `Server-Timing`, which recordings keep,
+	 * and what plovent's step did (`plovent;dur=…;desc="flags …"`). Default `true`.
+	 */
 	serverTiming?: boolean;
+	/**
+	 * A service binding to the deployment, by its name in the site's own
+	 * wrangler config, such as `"PLOVENT"`: the site's server asks remote
+	 * config, flags and the privacy notice through it, not over the internet.
+	 * A site on the deployment's own zone, the same account's workers.dev
+	 * among them, needs one: Cloudflare answers a Worker's fetch of another
+	 * on its own zone with error 1042. `global_fetch_strictly_public` in the
+	 * site's compatibility flags is the other way.
+	 */
+	binding?: string;
 }
 
 export interface SourcemapOptions {
@@ -248,6 +263,32 @@ const VIRTUAL = new Set([CLIENT_ID, RELEASE_ID, BOOTSTRAP_ID, SERVER_ID, CONSENT
 const OWN = new Set([`\0${CLIENT_ID}`, `\0${CONSENT_ID}`, `\0${PRIVACY_ID}`]);
 /** What has been said once in this process: one note however many builds run in it. */
 const said = new Set<string>();
+/** The privacy notice asked once a process: what it lacks, said as the build ends. */
+let noticeCheck: Promise<string | undefined> | undefined;
+
+/**
+ * What the deployment's privacy notice for the project lacks, as a warning:
+ * who runs the site, and how to reach them (its `facts.missing`). Nothing
+ * where it lacks neither, or cannot be asked: a build never fails for it.
+ */
+async function noticeLacks(origin: string, token: string): Promise<string | undefined> {
+	try {
+		const url = new URL("/v0/privacy/notice", origin);
+		url.searchParams.set("token", token);
+		url.searchParams.set("format", "json");
+		const response = await fetch(url, { signal: AbortSignal.timeout(3000) });
+		if (!response.ok) return undefined;
+		const missing = ((await response.json()) as { facts?: { missing?: unknown } })?.facts?.missing;
+		if (!Array.isArray(missing) || missing.length === 0) return undefined;
+		const lacks = [
+			missing.includes("privacy_controller") ? "who runs the site" : null,
+			missing.includes("privacy_contact") ? "how to reach them" : null,
+		].filter((part): part is string => part !== null);
+		return `plovent: the privacy notice does not say ${lacks.join(", or ")}: set ${missing.map((name) => `\`${name}\``).join(" and ")} in the project's settings (PATCH /v0/project/settings), or in its entry in the deployment's PROJECTS.`;
+	} catch {
+		return undefined;
+	}
+}
 const JS = /\.(?:js|mjs|cjs)$/u;
 /** This module: where the browser library is resolved from, as a dependency of this package. */
 const SELF = fileURLToPath(import.meta.url);
@@ -375,6 +416,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			...(serverOptions.serverTiming !== undefined
 				? { serverTiming: serverOptions.serverTiming }
 				: {}),
+			...(serverOptions.binding ? { binding: serverOptions.binding } : {}),
 			// The site's server decides as its pages do, and tells each page what it decided.
 			...(captureOptions ? { consent: consent ? { ask: consent.ask } : (false as const) } : {}),
 		};
@@ -470,6 +512,10 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 				return privacyModule({
 					...(origin ? { host: origin } : {}),
 					...(token ? { projectToken: token } : {}),
+					// The site's server asks through its binding; a browser over the internet.
+					...(serverOptions?.binding && !isClient(this.environment)
+						? { binding: serverOptions.binding }
+						: {}),
 				});
 			}
 			if (id === `\0${CONSENT_ID}`) {
@@ -539,7 +585,15 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 		},
 
 		async buildStart() {
-			if (!isClient(this.environment) || !injecting()) return;
+			if (!isClient(this.environment)) return;
+			// Whether the site's privacy notice names who runs it: asked as an uploading build
+			// starts, which talks to the deployment anyway, and said as it ends.
+			const token = options.projectToken ?? env.PLOVENT_PROJECT_TOKEN;
+			const origin = host();
+			if (uploads() && consent && origin && token) {
+				noticeCheck ??= noticeLacks(origin, token);
+			}
+			if (!injecting()) return;
 			records.set(this.environment.name, new Map());
 			releaseId = undefined;
 			const target = deployment();
@@ -625,6 +679,16 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 					}
 				}
 			},
+		},
+
+		async closeBundle() {
+			if (!noticeCheck || (this.environment && !isClient(this.environment))) return;
+			const message = await noticeCheck.catch(() => undefined);
+			// Once a process, however many builds a framework runs in it; never failing one.
+			if (message && !said.has(message)) {
+				said.add(message);
+				logger.warn(message);
+			}
 		},
 
 		writeBundle: {

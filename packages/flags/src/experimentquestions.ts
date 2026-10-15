@@ -23,10 +23,12 @@
 import {
 	BREAKDOWN_OTHER_LABEL,
 	type BrokenDownSums,
+	type CookielessSummary,
 	DEFAULT_SEQUENTIAL_TUNING_PARAMETER,
 	type DifferenceType,
 	type ExperimentAnswer,
 	experimentAnswer,
+	experimentResults,
 	type MetricKind,
 	pythonRound,
 	type StatsSettings,
@@ -183,6 +185,8 @@ export function experimentQuestion(
 		...(experiment.exposure ? { exposure: experiment.exposure } : {}),
 		...(experiment.activation ? { activation: experiment.activation } : {}),
 		multiple_variants: experiment.multiple_variants,
+		// A group experiment splits groups, whatever their visitors said.
+		...(arms.group === null ? { cookieless: experiment.cookieless ?? "control" } : {}),
 		filter_test_accounts: experiment.filter_test_accounts,
 		...(metric.breakdowns ? { breakdowns: metric.breakdowns } : {}),
 		...(experiment.baseline ? { baseline: experiment.baseline } : {}),
@@ -262,7 +266,15 @@ export interface PointSums {
 	kind: MetricKind;
 	/** The variants asked, less those excluded, in order. */
 	keys: string[];
+	/** The verdict's rows: a segment's own, where cookieless visitors are counted apart, under `cookieless`. */
 	rows: BrokenDownSums[];
+	/** What the answer said of cookieless visitors, each segment's sums where it showed them (API.md §5.46). */
+	cookieless?: CookielessPoint;
+}
+
+/** A point's `cookieless`: the answer's, each segment's results kept as sums. */
+export interface CookielessPoint extends Omit<CookielessSummary, "segments"> {
+	segments?: { stable: VariantSums[]; cookieless: VariantSums[] };
 }
 
 const SUM_FIELDS = [
@@ -400,7 +412,35 @@ export function pointSumsOf(
 			if (isObject(variant)) rows.push({ breakdown: null, sums: sumsOf(variant) });
 		}
 	}
-	return { kind: metricKindOf(metric, rows), keys: [...keys], rows };
+	const cookieless = cookielessPointOf(results.cookieless);
+	return {
+		kind: metricKindOf(metric, rows),
+		keys: [...keys],
+		rows,
+		...(cookieless ? { cookieless } : {}),
+	};
+}
+
+/** An answer's `cookieless`, each segment's results down to their sums. */
+function cookielessPointOf(given: unknown): CookielessPoint | undefined {
+	if (!isObject(given) || (given.mode !== "control" && given.mode !== "visit_days"))
+		return undefined;
+	const { segments, ...rest } = given as unknown as CookielessSummary;
+	const sumsIn = (results: Json) =>
+		[results.baseline, ...((results.variant_results as Json[]) ?? [])]
+			.filter(isObject)
+			.map((variant) => sumsOf(variant));
+	return {
+		...rest,
+		...(segments
+			? {
+					segments: {
+						stable: sumsIn(segments.stable as unknown as Json),
+						cookieless: sumsIn(segments.cookieless as unknown as Json),
+					},
+				}
+			: {}),
+	};
 }
 
 /** The experiment's statistics' settings, as the question defaults them. */
@@ -424,13 +464,32 @@ export function pointAnswer(
 	experiment: Pick<StoredExperiment, "stats" | "baseline">,
 ): ExperimentAnswer {
 	const baseline = baselineKeyOf(experiment.baseline, point.keys);
-	return experimentAnswer(
-		point.kind,
-		point.rows,
-		point.keys,
-		baseline,
-		statsSettingsOf(experiment.stats ?? {}),
-	);
+	const settings = statsSettingsOf(experiment.stats ?? {});
+	const answer = experimentAnswer(point.kind, point.rows, point.keys, baseline, settings);
+	if (!point.cookieless) return answer;
+	const { segments, ...rest } = point.cookieless;
+	const results = (sums: VariantSums[]) => {
+		const all = [...sums];
+		for (const key of point.keys) {
+			if (!all.some((one) => one.key === key))
+				all.push({ key, number_of_samples: 0, sum: 0, sum_squares: 0 });
+		}
+		return experimentResults(point.kind, all, baseline, settings);
+	};
+	return {
+		...answer,
+		cookieless: {
+			...rest,
+			...(segments
+				? {
+						segments: {
+							stable: results(segments.stable),
+							cookieless: results(segments.cookieless),
+						},
+					}
+				: {}),
+		},
+	};
 }
 
 // ---------------------------------------------------------------------------

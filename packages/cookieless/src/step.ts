@@ -71,6 +71,12 @@ export interface CookielessStore {
 	track(project: string, day: string, events: readonly Tracked[]): Promise<Track[]>;
 	/** Stateful mode, for `/flags`: how many identifies a visitor's base hash has that day. Writes nothing. */
 	identifies(project: string, day: string, base: string): Promise<number>;
+	/**
+	 * The deployment's carry key, 32 random bytes made once and never
+	 * deleted, which seals a cookieless visit carried over at a yes
+	 * (`carry.ts`). Absent where none can be kept: then nothing is carried.
+	 */
+	carryKey?(): Promise<Uint8Array>;
 }
 
 /** What one batch is processed with. */

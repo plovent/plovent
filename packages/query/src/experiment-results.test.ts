@@ -22,7 +22,7 @@ import {
 	validateVariant,
 } from "./experiment-results.ts";
 import { DEFAULT_SEQUENTIAL_TUNING_PARAMETER, StatisticError } from "./experiment-stats.ts";
-import type { BrokenDownSums, VariantSums } from "./experiments.ts";
+import { type BrokenDownSums, type VariantSums, withinVisitDay } from "./experiments.ts";
 
 const BAYESIAN: StatsSettings = {
 	method: "bayesian",
@@ -389,5 +389,115 @@ describe("an answer with breakdowns: experiment_query_runner.py's _calculate", (
 		expect([got.baseline.number_of_samples, got.baseline.sum, got.variant_results[0]?.sum]).toEqual(
 			[3, 40, 30],
 		);
+	});
+});
+
+describe("cookieless visitors' rows (API.md §5.46)", () => {
+	const row = (
+		key: string,
+		samples: number,
+		sum: number,
+		segment: "stable" | "cookieless",
+	): BrokenDownSums => ({
+		breakdown: null,
+		segment,
+		sums: { key, number_of_samples: samples, sum, sum_squares: sum },
+	});
+	const rows = [
+		row("control", 100, 10, "stable"),
+		row("test", 100, 20, "stable"),
+		row("control", 60, 6, "cookieless"),
+		row("test", 40, 8, "cookieless"),
+	];
+	const funnel = { kind: "funnel" } as const;
+
+	it("held in the control: the verdict is the stable visitors', the visit days counted as held out", () => {
+		const answer = experimentAnswer(funnel, rows, ["control", "test"], "control", BAYESIAN, {
+			mode: "control",
+			counted: false,
+		});
+		expect(answer.baseline).toMatchObject({ number_of_samples: 100, sum: 10 });
+		expect(answer.variant_results[0]).toMatchObject({ number_of_samples: 100, sum: 20 });
+		expect(answer.cookieless).toEqual({ mode: "control", units: "stable", held_out: 100 });
+	});
+
+	it("visit days counted: the verdict is both segments', each segment's own beside it", () => {
+		const answer = experimentAnswer(funnel, rows, ["control", "test"], "control", BAYESIAN, {
+			mode: "visit_days",
+			counted: true,
+		});
+		expect(answer.baseline).toMatchObject({ number_of_samples: 160, sum: 16 });
+		expect(answer.variant_results[0]).toMatchObject({ number_of_samples: 140, sum: 28 });
+		expect(answer.cookieless).toMatchObject({
+			mode: "visit_days",
+			units: "stable_and_visit_days",
+			exposed: { stable: 200, cookieless: 100 },
+		});
+		expect(answer.cookieless?.segments?.stable.baseline).toMatchObject({ number_of_samples: 100 });
+		expect(answer.cookieless?.segments?.cookieless.variant_results[0]).toMatchObject({
+			number_of_samples: 40,
+			sum: 8,
+		});
+	});
+
+	it("visit days, a metric spanning days: the verdict is the stable visitors', the visit days left out", () => {
+		const answer = experimentAnswer(funnel, rows, ["control", "test"], "control", BAYESIAN, {
+			mode: "visit_days",
+			counted: false,
+		});
+		expect(answer.baseline).toMatchObject({ number_of_samples: 100 });
+		expect(answer.cookieless).toEqual({
+			mode: "visit_days",
+			units: "stable",
+			exposed: { stable: 200, cookieless: 100 },
+			left_out: 100,
+		});
+	});
+
+	it("adds a combination's segments within its breakdown, and gives a segment no one saw nothing", () => {
+		const broken = rows.map((one) => ({ ...one, breakdown: ["US"] }));
+		const answer = experimentAnswer(
+			funnel,
+			[...broken, row("control", 5, 1, "stable"), row("test", 5, 1, "stable")].map((one, i) =>
+				i >= 4 ? { ...one, breakdown: ["UK"] } : one,
+			),
+			["control", "test"],
+			"control",
+			BAYESIAN,
+			{ mode: "visit_days", counted: true },
+		);
+		const us = answer.breakdown_results?.find((one) => one.breakdown_value[0] === "US");
+		expect(us?.baseline).toMatchObject({ number_of_samples: 160 });
+		expect(answer.baseline).toMatchObject({ number_of_samples: 165 });
+	});
+});
+
+describe("a metric within a visit's day", () => {
+	const source = { event: "purchase", math: "sum" as const, property: "amount" };
+	it("is one with a conversion window of a day or less", () => {
+		expect(withinVisitDay({ kind: "mean", source, window_s: 3_600 })).toBe(true);
+		expect(withinVisitDay({ kind: "mean", source, window_s: 86_400 })).toBe(true);
+		expect(withinVisitDay({ kind: "mean", source, window_s: 86_401 })).toBe(false);
+		// No window reads to the experiment's end: no daily id lasts so long.
+		expect(withinVisitDay({ kind: "mean", source, window_s: 0 })).toBe(false);
+		expect(
+			withinVisitDay({ kind: "funnel", steps: [{ event: "a" }], order: "ordered", window_s: 0 }),
+		).toBe(false);
+	});
+
+	it("is a retention counted in hours or less, ending within a day of its start", () => {
+		const retention = (unit: "hour" | "day", end: number) =>
+			({
+				kind: "retention",
+				start: "exposure",
+				completion: { event: "purchase" },
+				retention: { start: 0, end, unit },
+				start_handling: "first_seen",
+				window_s: 0,
+				zone: "UTC",
+			}) as const;
+		expect(withinVisitDay(retention("hour", 12))).toBe(true);
+		expect(withinVisitDay(retention("hour", 25))).toBe(false);
+		expect(withinVisitDay(retention("day", 1))).toBe(false);
 	});
 });

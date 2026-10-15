@@ -142,11 +142,24 @@ The middleware, for each request:
   it keeps. Cloudflare keeps them until they expire, beyond any erasure, so
   plovent alone can say whose they are;
 - writes a returning visitor's flags into their page's head, so the page
-  starts with them (a first visit is served as it is);
+  starts with them (a first visit is served as it is): at most 150 ms,
+  never for a project with no active flags, and not for a minute after the
+  deployment failed to answer;
 - reads the visitor's consent (section 6) and tells the page what it decided,
   reading no cookie of a visitor who must be asked and has not said yes;
 - adds `Server-Timing: cf-ray;desc="<Ray ID>"`, which session recordings
-  keep with each request.
+  keep with each request, and on a page
+  `plovent;dur=<ms>;desc="flags asked|none|paused|not asked"`, what its own
+  step did.
+
+If the site and the deployment are on the same zone, the same account's
+`workers.dev` included, Cloudflare answers the site's fetches of the
+deployment with error 1042, and the server gets no flags, consent decision
+or privacy notice. Add a service binding to the deployment in the site's
+`wrangler.jsonc` (`"services": [{ "binding": "PLOVENT", "service": "<the
+deployment's Worker>" }]`) and name it: `plovent({ server: { binding:
+"PLOVENT" } })`. Or add `global_fetch_strictly_public` to its
+`compatibility_flags`.
 
 Turn on traces and Issues in the site's own `wrangler.jsonc`; without
 traces there is no span to set. `issues` needs wrangler 4.134.0 or later: an
@@ -166,9 +179,9 @@ The span API needs a Workers runtime from 2026-09-25 on: keep
 still runs. The middleware never fails a request.
 
 Options: `server: false` for none of it; `server: { bootstrap: false }` for
-no flags in pages, or `{ bootstrap: { timeoutMs, flagKeys } }` to wait less
-than 500 ms or ask for fewer; `server: { serverTiming: false }` for no Ray
-ID. In the client, `capture: { tracing: false }` sends no headers and
+no flags in pages, or `{ bootstrap: { timeoutMs, flagKeys } }` to wait more
+or less than 150 ms or ask for fewer; `server: { serverTiming: false }` for
+no `Server-Timing`. In the client, `capture: { tracing: false }` sends no headers and
 `capture: { cookie: false }` keeps no cookie; without them the server knows
 no one.
 
@@ -233,9 +246,16 @@ to give: a "Privacy choices" button in the footer (`<PrivacyChoices />` from
 `@plovent/vite/react`, or `@plovent/astro/components/PrivacyChoices.astro`,
 or any element with `data-plovent-consent-open`). Publish the privacy notice
 the deployment writes from what the project actually does
-(`<PrivacyNotice />`, the same packages; `privacyNotice()` from
-`virtual:plovent/privacy` fetches it), and point the banner at that page:
-`capture: { consent: { banner: { privacyUrl: "/privacy" } } }`.
+(`<PrivacyNotice required />` in Astro, so the page fails its build rather
+than ship without it; `<PrivacyNotice />` from `@plovent/vite/react`, fed by
+`privacyNotice()` from `virtual:plovent/privacy`, which throws where it
+cannot be had), and point the banner at that page:
+`capture: { consent: { banner: { privacyUrl: "/privacy" } } }`. The notice
+names who runs the site and how to reach them once the project's settings
+say: ask the site's owner, and set `privacy_controller` (a name) and
+`privacy_contact` (an email address or an http(s) URL) with
+`PATCH /v0/project/settings`. Never invent them. Until they are set, the
+notice says `the site`, and an uploading build warns.
 
 `"required"` asks everyone; `"none"` asks no one; `false` leaves consent to
 the app. Say once, plainly, when it matters: these defaults follow the

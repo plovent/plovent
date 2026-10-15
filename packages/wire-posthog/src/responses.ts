@@ -91,6 +91,12 @@ export interface FlagsResponseOptions {
 	 * posthog-js 1.434 does not ask; it reads `/array/<token>/config`.
 	 */
 	config?: RemoteConfigOptions;
+	/**
+	 * plovent's: the cookieless visit carried over at a yes, sealed, for the
+	 * client to send back as `cookieless_carry` (API.md §5.46). PostHog's
+	 * SDKs ignore it.
+	 */
+	cookielessCarry?: string;
 }
 
 /**
@@ -158,6 +164,7 @@ export function flagsResponse(request: Request, options: FlagsResponseOptions): 
 		errorsWhileComputingFlags: options.errors ?? false,
 		requestId: options.requestId,
 		evaluatedAt: options.now,
+		...(options.cookielessCarry ? { cookielessCarry: options.cookielessCarry } : {}),
 		...(options.config ? { ...REMOTE_CONFIG, ...options.config } : {}),
 	};
 	return new Response(JSON.stringify(body), {

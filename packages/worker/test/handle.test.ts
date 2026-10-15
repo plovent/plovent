@@ -56,7 +56,9 @@ describe("a returning visitor's page", () => {
 			/^<!doctype html><html><head><script>window\.__PLOVENT_BOOTSTRAP__=\{"distinctId":"visitor-1","isIdentified":true,"response":\{"flags":\{"new-checkout"/,
 		);
 		expect(html).toContain("<title>Site</title></head>");
-		expect(response.headers.get("server-timing")).toBe(`cf-ray;desc="${RAY}"`);
+		expect(response.headers.get("server-timing")).toMatch(
+			new RegExp(`^cf-ray;desc="${RAY}", plovent;dur=\\d+\\.\\d;desc="flags asked"$`, "u"),
+		);
 	});
 
 	it("tells a framework the page it serves came from the handler's, once its Ray ID is named too", async () => {
@@ -77,13 +79,15 @@ describe("a returning visitor's page", () => {
 		expect(told).toHaveLength(1);
 		expect(told[0]?.[0]).toBe(handlers);
 		expect(told[0]?.[1]).toBe(response);
-		expect(response.headers.get("server-timing")).toBe(`cf-ray;desc="${RAY}"`);
+		expect(response.headers.get("server-timing")).toContain(`cf-ray;desc="${RAY}"`);
 		expect(await response.text()).toContain("<head><script>window.__PLOVENT_BOOTSTRAP__=");
 		// A first visit's page keeps its own body, under the Ray ID: nothing to tell.
 		told.length = 0;
 		const first = await handle(navigation(), () => page(), options);
 		expect(told).toEqual([]);
-		expect(first.headers.get("server-timing")).toBe(`cf-ray;desc="${RAY}"`);
+		expect(first.headers.get("server-timing")).toMatch(
+			new RegExp(`^cf-ray;desc="${RAY}", plovent;dur=\\d+\\.\\d;desc="flags not asked"$`, "u"),
+		);
 		expect(await first.text()).toContain("<head><title>Site</title>");
 	});
 
@@ -158,7 +162,7 @@ describe("a first visit, and the Worker's own handler", () => {
 		);
 		const html = await response.text();
 		expect(html).not.toContain("__PLOVENT_BOOTSTRAP__");
-		expect(response.headers.get("server-timing")).toBe(`cf-ray;desc="${RAY}"`);
+		expect(response.headers.get("server-timing")).toContain(`cf-ray;desc="${RAY}"`);
 	});
 });
 

@@ -15,7 +15,11 @@
  *   hash key override or experience continuity, so neither `$anon_distinct_id`
  *   nor posthog-js's cookieless sentinel is ever a hash key. A cookieless
  *   visitor's sentinel distinct id is replaced before any of this, by the id
- *   ingest gives them that day (`@plovent/cookieless`, API.md §5.46).
+ *   ingest gives them that day (`@plovent/cookieless`, API.md §5.46). The one
+ *   exception is plovent's own: a visitor carried from a cookieless visit
+ *   when they said yes is hashed as that visit was (`hashKey`), and held in
+ *   the control of the experiments that held them out (`held`), so that
+ *   saying yes moves nothing.
  */
 
 import type { WeekStart } from "@plovent/query";
@@ -54,6 +58,20 @@ export interface FlagsAsk {
 	cookielessHashExtra?: string;
 	/** The body's `sent_at`, epoch ms: when a cookieless visitor asked. */
 	sentAt?: number;
+	/**
+	 * The body's `cookieless_carry`, plovent's (API.md §5.46): `true` asks to
+	 * carry the cookieless visit the visitor just said yes on; text is a visit
+	 * carried before, sealed by the deployment. `$anon_distinct_id` is never
+	 * read: PostHog's experience continuity, which plovent's flags do not
+	 * keep, and posthog-js's sentinel there no request to carry.
+	 */
+	cookielessCarry?: string | true;
+	/** Asked for posthog-js's cookieless sentinel: a cookieless visitor (API.md §5.46). */
+	cookieless?: boolean;
+	/** What the person's rules hash in place of their distinct id: the carried visit's daily hash. */
+	hashKey?: string;
+	/** The experiments holding the carried person in their control, by id. */
+	held?: readonly number[];
 }
 
 export class FlagsRequestError extends Error {}
@@ -103,6 +121,14 @@ export function readFlagsRequest(body: unknown): FlagsAsk {
 	const hashExtra =
 		typeof b.cookieless_hash_extra === "string" ? b.cookieless_hash_extra : undefined;
 	const sentAt = typeof b.sent_at === "string" ? Date.parse(b.sent_at) : Number.NaN;
+	const carry =
+		b.cookieless_carry === true
+			? true
+			: typeof b.cookieless_carry === "string" &&
+				  b.cookieless_carry !== "" &&
+				  b.cookieless_carry.length <= 1000
+				? b.cookieless_carry
+				: undefined;
 	return {
 		token: typeof token === "string" && token !== "" ? token : null,
 		distinctId: distinctId ?? "",
@@ -117,6 +143,7 @@ export function readFlagsRequest(body: unknown): FlagsAsk {
 		...(timezone === undefined ? {} : { timezone }),
 		...(hashExtra === undefined ? {} : { cookielessHashExtra: hashExtra }),
 		...(Number.isFinite(sentAt) ? { sentAt } : {}),
+		...(carry === undefined ? {} : { cookielessCarry: carry }),
 	};
 }
 
@@ -152,7 +179,8 @@ export async function answerFlags(
 	now: number,
 ): Promise<Evaluation> {
 	if (ask.disableFlags) return { flags: new Map(), errors: false };
-	const { flags, cohorts, groupTypes, tallies, tallyZone } = await port.definitions(now);
+	const { flags, cohorts, groupTypes, tallies, tallyZone, cookielessExperiments } =
+		await port.definitions(now);
 	const overrides: Record<string, unknown> = { ...ask.personProperties };
 	if (!Object.hasOwn(overrides, "distinct_id")) overrides.distinct_id = ask.distinctId;
 	if (!ask.geoipDisable) {
@@ -196,6 +224,9 @@ export async function answerFlags(
 			tallies: personTallies,
 			groups: ask.groups,
 			groupProperties: groups.properties,
+			...(ask.cookieless ? { cookieless: true } : {}),
+			...(ask.hashKey === undefined ? {} : { hashKey: ask.hashKey }),
+			...(ask.held && ask.held.length > 0 ? { held: ask.held } : {}),
 		},
 		{
 			timezone: port.timezone,
@@ -207,6 +238,7 @@ export async function answerFlags(
 			tallies: currentTallies(tallies ?? []),
 			...(tallyZone ? { tallyZone } : {}),
 			...(port.weekStart ? { weekStart: port.weekStart } : {}),
+			...(cookielessExperiments ? { cookielessExperiments } : {}),
 		},
 		selection,
 	);

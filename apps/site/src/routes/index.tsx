@@ -15,14 +15,10 @@ import { useEngagement } from "../features/landing/use-engagement.ts";
 import { live } from "../lib/live/live.ts";
 
 export const Route = createFileRoute("/")({
-	// ?figure=gauge puts the rain gauge where the pipeline panel is, to compare the two.
-	validateSearch: (search: Record<string, unknown>): { figure?: "gauge" } =>
-		search.figure === "gauge" ? { figure: "gauge" } : {},
 	component: Landing,
 });
 
 function Landing() {
-	const { figure } = Route.useSearch();
 	// The page's own analytics: the real browser client, loaded after first paint.
 	useEffect(() => {
 		void live.start();
@@ -35,7 +31,7 @@ function Landing() {
 			{/* What the nav and the toasts refract: a sibling of both, never an ancestor. */}
 			<Box id="page">
 				<Box as="main" id="top">
-					<Hero figure={figure} />
+					<Hero />
 					<Box
 						as="section"
 						id="dashboard"

@@ -69,45 +69,9 @@
 	}
 }
 
-/* Flow (the pipeline), Stat and the event tips and toasts */
-/* A pipeline node: icon, words, count. */
-@utility grid-cols-node {
-	grid-template-columns: auto minmax(0, 1fr) auto;
-}
+/* Stat and the event tips and toasts */
 @utility grid-cols-facts {
 	grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
-}
-
-/* The dashed pipe between two pipeline nodes, under their icons' centre line. */
-@utility connector {
-	&::before {
-		content: "";
-		position: absolute;
-		inset-block: 0;
-		inset-inline-start: 33px;
-		border-inline-start: 1.5px dashed var(--line-strong);
-	}
-}
-
-/* A droplet in flight between nodes, and the ring where one lands. The pipeline
-   places both at points it measured, so they are physical on purpose. */
-@utility flight {
-	position: absolute;
-	z-index: 2;
-	inline-size: 12px;
-	block-size: 12px;
-	margin: -6px 0 0 -6px;
-	pointer-events: none;
-}
-@utility splash {
-	position: absolute;
-	z-index: 2;
-	inline-size: 26px;
-	block-size: 8px;
-	margin: -4px 0 0 -13px;
-	border-radius: 50%;
-	border: 1.5px solid var(--stage-landed);
-	pointer-events: none;
 }
 
 /* Events: a bead on the glass where you acted, a toast for the rest. The glass is
@@ -227,9 +191,9 @@
 	}
 }
 
-/* Drawing: an Anatomy figure (scripts/anatomy), the hero's rain gauge. The kit's
+/* Drawing: an Anatomy figure (scripts/anatomy), the hero's mini rack. The kit's
    classes in its markup, on the --drawing-* tokens in styles/theme.css, and the
-   drops, water and glass the live code moves. */
+   lights, displays and pulses the live code moves. */
 @utility drawing-stage {
 	display: block;
 	inline-size: 100%;
@@ -248,6 +212,13 @@
 	inline-size: 100%;
 	block-size: auto;
 	overflow: visible;
+	/* It arrives after the page, and settles in as its plate did. */
+	&[data-ready] {
+		animation: materialize 760ms var(--ease-out) backwards;
+		@media (prefers-reduced-motion: reduce) {
+			animation: fade 200ms ease backwards;
+		}
+	}
 	& :is(path, circle, ellipse) {
 		vector-effect: non-scaling-stroke;
 	}
@@ -376,82 +347,128 @@
 		stroke: none;
 	}
 
-	/* Insides: what you see over a rim or through an opening is darker for being inside. */
-	& .rg-cavity,
-	& .rg-floor > .iso-top {
-		fill: var(--drawing-cavity);
-		stroke: none;
+	/* The laptop's terminal: a dark screen, its log, a light for each line's stage. */
+	& .dw-screen {
+		fill: var(--drawing-screen);
+		stroke: var(--drawing-lo);
+		stroke-width: 0.3px;
 	}
-	& .rg-hole {
-		fill: var(--drawing-hole);
-		stroke: none;
+	& .dw-log {
+		fill: var(--drawing-screen-ink);
+		font-family: var(--font-mono);
 	}
-	& .rg-cavity-wall {
-		fill: var(--drawing-cavity-wall);
-		stroke: none;
+	& .dw-log[data-tone="faint"] {
+		opacity: 0.5;
 	}
-	& .rg-glass > :is(.iso-fill, .iso-shade, .iso-top) {
-		fill-opacity: 0.28;
-	}
-	& .rg-glass > .iso-edge {
-		stroke: var(--drawing-mid);
-	}
-	& .rg-shine {
+	& .dw-dot {
 		fill: none;
-		stroke: var(--drawing-face);
-		stroke-width: 1.4px;
-		stroke-linecap: round;
-		opacity: 0.8;
 	}
-	& .rg-water {
-		fill: var(--drawing-water);
+	& [data-stage="recorded"] > .dw-dot {
+		fill: var(--stage-recorded);
+	}
+	& [data-stage="sent"] > .dw-dot {
+		fill: var(--stage-sent);
+	}
+	& [data-stage="landed"] > .dw-dot {
+		fill: var(--stage-landed);
+	}
+	& .dw-cursor {
+		fill: var(--drawing-screen-ink);
+		animation: drawing-blink 1.1s steps(1, end) infinite;
+		@media (prefers-reduced-motion: reduce) {
+			animation: none;
+		}
+	}
+
+	/* The rack's fronts: sockets, vents and holes, display windows and their digits. */
+	& .dw-port {
+		fill: var(--drawing-port);
+		stroke: var(--drawing-lo);
+		stroke-width: 0.3px;
+	}
+	& .dw-pin {
+		fill: var(--drawing-paper);
+	}
+	& .dw-slot,
+	& .dw-hole {
+		fill: var(--drawing-shade-0);
+		stroke: var(--drawing-lo);
+		stroke-width: 0.3px;
+	}
+	& .dw-grille {
+		fill: none;
 		stroke: var(--drawing-lo);
 		stroke-width: 0.4px;
 	}
-
-	/* The meter's register and the timer's dial. */
-	& .rg-window {
-		fill: var(--drawing-cavity);
+	& .dw-window {
+		fill: var(--drawing-screen);
 		stroke: var(--drawing-lo);
 		stroke-width: 0.3px;
 	}
-	& .rg-digits {
-		fill: var(--drawing-hi);
-		font: 500 3px var(--font-mono);
-	}
-	& .rg-dial {
-		fill: var(--drawing-face);
-		stroke: var(--drawing-lo);
-		stroke-width: 0.3px;
-	}
-	& .rg-hub {
-		fill: var(--drawing-hi);
-	}
-	& .rg-hand {
-		stroke-width: 1px;
+	& .dw-digits {
+		fill: var(--drawing-digits);
+		font-family: var(--font-mono);
+		font-weight: 500;
 	}
 
-	/* Drops, in their stage's colour, and the ring where one lands. */
-	& .rg-drop > circle:first-child {
-		fill: var(--stage-recorded);
-		stroke: var(--drawing-drop-rim);
-		stroke-width: 0.5px;
-		transition: fill 240ms var(--ease-gentle);
+	/* Lights, dark until lit: power in Cloudflare's orange, the rest in their stage's colour. */
+	& .dw-led,
+	& .dw-seg {
+		fill: var(--drawing-led-off);
+		stroke: var(--drawing-lo);
+		stroke-width: 0.25px;
+		transition: fill 160ms var(--ease-gentle);
 	}
-	& .rg-drop[data-stage="sent"] > circle:first-child {
-		fill: var(--stage-sent);
+	& .dw-led[data-led="power"] {
+		fill: var(--accent);
 	}
-	& .rg-drop[data-stage="landed"] > circle:first-child {
+	& .dw-led[data-link] {
 		fill: var(--stage-landed);
 	}
-	& .rg-drop-shine {
-		fill: var(--shine);
-		opacity: 0.8;
+	& [data-part="ack"][data-on],
+	& .dw-seg[data-on] {
+		fill: var(--stage-sent);
 	}
-	& .rg-splash {
+	& [data-cell][data-on] {
+		fill: var(--stage-landed);
+	}
+
+	/* The device that stands for this browser: a phone where the screen is touched, a laptop elsewhere. */
+	& [data-device="phone"] {
+		display: none;
+	}
+	@media (hover: none) and (pointer: coarse) {
+		& [data-device="laptop"] {
+			display: none;
+		}
+		& [data-device="phone"] {
+			display: inline;
+		}
+	}
+
+	/* Rings from the device's radio as a batch leaves it over the air. */
+	& .dw-ripple {
 		fill: none;
-		stroke: var(--stage-landed);
+		stroke: var(--stage-recorded);
 		stroke-width: 1px;
+	}
+
+	/* A pulse of light: a batch over the air and down a patch cable, a roll down to the shelf. */
+	& .dw-pulse {
+		--pulse: var(--stage-recorded);
+		fill: var(--pulse);
+		filter: drop-shadow(0 0 2.5px var(--pulse));
+	}
+	& .dw-pulse[data-stage="sent"] {
+		--pulse: var(--stage-sent);
+	}
+	& .dw-pulse[data-stage="landed"] {
+		--pulse: var(--stage-landed);
+	}
+}
+@keyframes drawing-blink {
+	50% {
+		opacity: 0;
 	}
 }
 /* Its key: over the drawing's empty corner where the plate is wide enough, under it where not. */
@@ -462,7 +479,7 @@
 	@container (min-width: 28rem) {
 		position: absolute;
 		inset-block-start: var(--spacing-space-xs);
-		inset-inline-end: 0;
+		inset-inline-start: 0;
 		margin-block: 0;
 	}
 }

@@ -199,6 +199,14 @@ export const flags = (options: FlagsOptions = {}): FeatureFlags => {
 						const now = change.cookieless === true;
 						if (now === cookieless) return;
 						cookieless = now;
+						if (change.carried) {
+							// Carried over from the cookieless visit (API.md §5.46): its flags, kept, stand
+							// until the deployment answers for the new identity with the same buckets; and
+							// each call is reported again, now the new identity's.
+							shared.resetFlagCallReported();
+							shared.reloadFeatureFlags();
+							return;
+						}
 						// Another visitor now: the sentinel, or the one the device keeps, whose
 						// bootstrap may be the page's.
 						shared.reset();

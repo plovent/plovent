@@ -15,6 +15,7 @@
  */
 
 import { assertProjectId, type Tenant, type TenantResolver } from "@plovent/ingest";
+import { privacyContactProblem, privacyControllerProblem } from "@plovent/schema";
 import { type TenantSettings, tenantSettingsFromVars } from "./tenants.ts";
 
 /** A project, as its entry in `PROJECTS` names it. */
@@ -28,6 +29,13 @@ export interface Project {
 	/** Which day its weeks start on, where it names one. */
 	week_start?: "sunday" | "monday";
 	settings: TenantSettings;
+	/**
+	 * Who runs its site, and how to reach them, as its privacy notice names
+	 * them (API.md §5.46) where its settings do not: its entry's
+	 * `privacy_controller` and `privacy_contact`, else the deployment's
+	 * `PRIVACY_CONTROLLER` and `PRIVACY_CONTACT`.
+	 */
+	privacy?: { controller?: string; contact?: string };
 }
 
 /** Each key an entry may have: its own, then its settings, by the vars that set them. */
@@ -37,6 +45,8 @@ const ENTRY_KEYS = {
 	name: null,
 	timezone: null,
 	week_start: null,
+	privacy_controller: null,
+	privacy_contact: null,
 	flag_called_personless: "FLAG_CALLED_PERSONLESS",
 	person_processing_opt_out: "PERSON_PROCESSING_OPT_OUT",
 	person_last_seen_at_enabled: "PERSON_LAST_SEEN_AT_ENABLED",
@@ -57,6 +67,33 @@ function knownZone(zone: string): boolean {
 	} catch {
 		return false;
 	}
+}
+
+/**
+ * Who runs a project's site, and how to reach them: its entry's, else the
+ * deployment's vars, each checked as the project's settings check them.
+ */
+function privacyOf(
+	fields: Record<string, unknown>,
+	deployment: Record<string, unknown>,
+	at: string,
+): Project["privacy"] {
+	const privacy: NonNullable<Project["privacy"]> = {};
+	for (const [key, variable, problem] of [
+		["privacy_controller", "PRIVACY_CONTROLLER", privacyControllerProblem],
+		["privacy_contact", "PRIVACY_CONTACT", privacyContactProblem],
+	] as const) {
+		const own = fields[key];
+		const value = own !== undefined ? own : deployment[variable];
+		const named = own !== undefined ? `${at}.${key}` : variable;
+		if (value === undefined || value === "") continue;
+		if (typeof value !== "string") throw new Error(`${named} must be text`);
+		const trimmed = value.trim();
+		const wrong = problem(trimmed);
+		if (wrong) throw new Error(`${named} must be ${wrong}`);
+		privacy[key === "privacy_controller" ? "controller" : "contact"] = trimmed;
+	}
+	return Object.keys(privacy).length > 0 ? privacy : undefined;
 }
 
 function projectOf(entry: unknown, at: string, deployment: Record<string, unknown>): Project {
@@ -95,6 +132,7 @@ function projectOf(entry: unknown, at: string, deployment: Record<string, unknow
 	} catch (error) {
 		throw new Error(`${at}: ${(error as Error).message}`, { cause: error });
 	}
+	const privacy = privacyOf(fields, deployment, at);
 	return {
 		id,
 		token,
@@ -102,6 +140,7 @@ function projectOf(entry: unknown, at: string, deployment: Record<string, unknow
 		...(timezone === undefined ? {} : { timezone: timezone as string }),
 		...(week_start === undefined ? {} : { week_start }),
 		settings,
+		...(privacy ? { privacy } : {}),
 	};
 }
 
@@ -150,8 +189,15 @@ export class StaticProjectRegistry implements TenantResolver {
 			if (typeof token !== "string" || typeof id !== "string") {
 				throw new Error("PROJECTS, or PROJECT_TOKEN and PROJECT_ID, name the projects");
 			}
+			const privacy = privacyOf({}, vars as Record<string, unknown>, "PROJECT_ID");
 			return new StaticProjectRegistry([
-				{ id, token, name: id, settings: tenantSettingsFromVars(vars) },
+				{
+					id,
+					token,
+					name: id,
+					settings: tenantSettingsFromVars(vars),
+					...(privacy ? { privacy } : {}),
+				},
 			]);
 		}
 		if (typeof listed === "string") {
