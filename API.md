@@ -238,7 +238,7 @@ Scopes are written the way PostHog writes them:
 | `project:read` | The project's settings: its test account filters, path cleaning filters and own channel types (§5.16); and its Cloudflare connection, never its secrets (§5.22). PostHog's scope | Test account filters can name people's emails |
 | `project:write` | Changing them. PostHog's scope | — |
 | `ingestion_warning:read` | Ingestion warnings: what ingest dropped for size (§4.7). PostHog's scope, which its v2 list of them asks | A warning names the person, and the distinct id their event carried |
-| `heatmap:read` | Heatmaps: `heatmap`, `scroll_depth` and `heatmap_events` (§5.17). PostHog's scope | `heatmap_events` lists sessions and distinct ids |
+| `heatmap:read` | Heatmaps: `heatmap`, `scroll_depth` and `heatmap_events` (§5.17). PostHog's scope. `heatmap_events` needs `event:read` too, as an events list does: plovent's own, stricter than PostHog | `heatmap_events` lists sessions and distinct ids |
 | `survey:read` | Surveys, their stats, responses and question labels (§5.19). PostHog's scope, which for responses also asks `query:read` | Responses are what people wrote, with their distinct ids |
 | `survey:write` | Making, changing, launching, stopping and deleting surveys, and archiving responses. Each writes the flags the survey owns. PostHog's scope. Limited, held to the agent policy where a write widens whom they reach (§5.45). OAuth offers it, unticked, while surveys are offered (§9) | — |
 | `early_access_feature:read` | Listing and reading early access features (§5.20). PostHog's scope | — |
@@ -335,7 +335,7 @@ can be added to.
 | --- | --- | --- |
 | `viewer` | `query:read`, and the reads of what people build: insights, dashboards, alerts, subscriptions, annotations, notebooks, flags, experiments, early access features, actions, group types, skills and prompts | Looking at dashboards and asking counting questions. No rows of people's data |
 | `analyst` | Every read scope | Reading everything: events, people, recordings, logs, traces and SQL among it |
-| `agent` | The viewer's reads, `error_tracking:read`, `project:read` and `activity_log:read`; and `feature_flag:write`, `experiment:write` and `annotation:write` | An agent: investigating, and changing flags, experiments and annotations within the project's limits (§5.45). Limited. A token is on it unless it says. People's data (events, persons, recordings, SQL) only where its maker adds the scopes |
+| `agent` | The viewer's reads, `heatmap:read`, `error_tracking:read`, `project:read` and `activity_log:read`; and `feature_flag:write`, `experiment:write` and `annotation:write` | An agent: investigating, and changing flags, experiments and annotations within the project's limits (§5.45). Limited. A token is on it unless it says. People's data (events, persons, recordings, heatmaps' points, SQL) only where its maker adds the scopes. `heatmap:read` since 2026-10-15: heatmaps and scroll depth are aggregates, and the points behind them need `event:read` too |
 | `editor` | Every read scope, and the writes of what people build: flags, cohorts, actions, groups, surveys, early access features, experiments, error tracking, logs' rules and alerts, insights, dashboards, alerts, subscriptions, annotations, notebooks, recording playlists, endpoints, views, skills, prompts, AI evaluations and scorers, and event and property definitions | An analyst who builds. Not erasure, deleting recordings, the project's settings, tokens, destinations, batch exports, integrations, imports or LLM provider keys |
 | `admin` | `*` | Everything |
 
@@ -1723,7 +1723,7 @@ paths and columns read as a query's are, over the events a question reads
 
 | Field | | Default |
 | --- | --- | --- |
-| `series` | 1 to 10 of: `event` (a name, or null for every event), `math`, `math_property`, `math_property_type`, `math_property_revenue_currency`, `math_group_type_index`, `filters` (for this series only) and `label` | required |
+| `series` | 1 to 10 of: `event` (a name, or null for every event), `math`, `math_property`, `math_property_type`, `math_property_revenue_currency`, `math_group_type_index`, `filters` (for this series only; or `properties`, PostHog's name for an EventsNode's, both kept and all to match, as every series, step and entity takes them since 2026-10-15) and `label` | required |
 | `interval` | `hour`, `day`, `week` or `month`. `total` gives one value for the whole window: PostHog's total-value displays | `day` |
 | `breakdowns` | Up to three, as PostHog's: `{"type": "event", "person" or "session", "property": …}`, a group's, `{"type": "group", "group_type_index": 0, "property": …}`, the event's own field, `{"type": "event_metadata", "property": "distinct_id"}` (`event`, `person_mode`, `$group_N`), or an expression in SQL, `{"type": "sql", "property": "concat(properties.$os, ' ', properties.$browser)"}` (§5.2). Each may take `normalize_url` and `histogram_bin_count`. Or one by cohort, alone: `{"type": "cohort", "cohorts": [5, 7, "all"]}` | none |
 | `breakdown_limit` | Values kept per series, ranked by total. The rest become one "other" row | 25 |
@@ -3231,7 +3231,14 @@ Where this differs from PostHog's:
 What questions read when they ask, as PostHog's team keeps them (held to
 PostHog's tests at `6e7cc9f` in `settings.node.test.ts`). `GET
 /v0/project/settings` (`project:read`) answers all three; `PATCH`
-(`project:write`) replaces each one sent and keeps the rest. The MCP
+(`project:write`) replaces each one sent and keeps the rest.
+`test_account_filters`, until a project sets its own, leave out a local
+development host's events, `$host` matching
+`^((.+\.)?localhost|127\.0\.0\.1|\[::1\])(:\d+)?$`, an event without one
+kept: a Vite site's preview and Wrangler's dev serve there. plovent's own
+since 2026-10-15; PostHog's new team excludes a cohort of people marked
+`$internal_or_test_user` and of its creator's email domain, and plovent
+knows no creator. Set to `[]`, nothing is left out. The MCP
 server's `project_settings` tool reads them. And `autocapture_opt_out`,
 PostHog's, off until set: whether remote config turns click autocapture
 off, as PostHog's `bool(team.autocapture_opt_out)` (held to its
@@ -11266,7 +11273,17 @@ the conditions of a Worker, where code cannot be generated at runtime.
 - **The API answers every tool**, in-process, with the caller's token: the
   same scopes, the same hourly budget, the same answers (§3.11). Nothing in
   `packages/mcp` builds a query or reads a table, a test holds it to that,
-  and no token is handed on.
+  and no token is handed on. Two differences, for an agent's context, since
+  2026-10-15: an answer's `meta.sql`, diagnostic and long, is left out unless
+  the call says `include_sql: true`, an argument the server takes off before
+  asking the API; and `skill` reads a body 40,000 characters a page, every one
+  of plovent's own skills whole, where the API's page is PostHog's 8,000.
+- **`project` says what the caller's changes are held to**: `GET /v0`'s
+  `writes`, since 2026-10-15, is `project_settings`' `agent_writes` and
+  `guardrails` as they apply to this token: whether it is limited and may
+  write at all, its ladder, ceiling and pace and whether a person approves
+  what they refuse, and whether its widenings are watched, how, and how
+  often (§5.45).
 - **Authentication is an API token, or OAuth** (below). An API token is a
   scheme of the server's own, which the spec allows. A request with neither,
   or with one this deployment did not issue, is answered 401 with

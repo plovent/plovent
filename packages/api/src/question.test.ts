@@ -39,6 +39,29 @@ describe("reading a question", () => {
 		});
 	});
 
+	it("takes PostHog's `properties` on a series, step or entity, beside `filters`", () => {
+		const browser = { type: "event", key: "$browser", operator: "exact", value: "Chrome" };
+		expect(
+			readQuestion({ kind: "trend", series: [{ event: "a", properties: [browser] }] }).kind,
+		).toBe("trend");
+		expect(
+			readQuestion({
+				kind: "funnel",
+				steps: [
+					{ event: "a", properties: [browser] },
+					{ event: "b", filters: [browser] },
+				],
+			}).kind,
+		).toBe("funnel");
+		expect(
+			readQuestion({
+				kind: "retention",
+				target: { event: "signup", properties: [browser] },
+				returning: { event: null },
+			}).kind,
+		).toBe("retention");
+	});
+
 	it("names a misspelt field before the missing one it causes", () => {
 		expect(refusal({ kind: "trend", serie: [{ event: "a" }] })).toMatchObject({
 			code: "unknown_field",

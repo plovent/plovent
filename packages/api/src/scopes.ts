@@ -285,14 +285,16 @@ export const PRESETS = {
 	analyst: READS,
 	/**
 	 * An agent's, and what a credential is issued from unless it says (§3.2,
-	 * §5.45): the viewer's reads, error tracking, the project's settings (its
-	 * limits among them) and the record of changes, to investigate; and flags,
-	 * experiments and annotations to change, held to the project's limits.
-	 * People's data (events, persons, recordings, SQL) only where the maker
-	 * adds its scopes.
+	 * §5.45): the viewer's reads, heatmaps and scroll depth, error tracking,
+	 * the project's settings (its limits among them) and the record of
+	 * changes, to investigate; and flags, experiments and annotations to
+	 * change, held to the project's limits. People's data (events, persons,
+	 * recordings, heatmaps' points, SQL) only where the maker adds its scopes.
 	 */
 	agent: [
 		...VIEWER,
+		// Aggregates only: the points behind them, `heatmap_events`, need `event:read` too.
+		"heatmap:read",
 		"error_tracking:read",
 		"project:read",
 		"activity_log:read",

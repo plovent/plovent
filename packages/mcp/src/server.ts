@@ -62,7 +62,7 @@ export const SUPPORTED: readonly string[] = [MODERN, ...LEGACY];
 const SERVER_INFO = { name: "plovent", title: "plovent", version: "v1" };
 
 const INSTRUCTIONS =
-	"Product analytics for this project, on PostHog's names and definitions: events such as `$pageview`, properties such as `$current_url`, a person's as `person.properties.email`. Learn what exists with `event_names` and `property_names`; answer with `trend`, `funnel` and `retention`; list rows with `find_events` and `find_persons`; ask anything else in `sql`, whose tables `sql_schema` describes. A window takes instants such as `-7d` or `2026-09-01`. Every answer's `meta` says what it read; `dry_run: true` prices a question without reading it. Data is up to about five minutes behind. Before writing a question or SQL, read the skill `skill://plovent/querying-plovent-data/SKILL.md` (or call `skill` with `querying-plovent-data`); `skills` lists the rest.";
+	"Product analytics for this project, on PostHog's names and definitions: events such as `$pageview`, properties such as `$current_url`, a person's as `person.properties.email`. Learn what exists with `event_names` and `property_names`; answer with `trend`, `funnel` and `retention`; list rows with `find_events` and `find_persons`; ask anything else in `sql`, whose tables `sql_schema` describes. A window takes instants such as `-7d` or `2026-09-01`. Every answer's `meta` says what it read, and with `include_sql: true` the SQL it ran; `dry_run: true` prices a question without reading it. Data is up to about five minutes behind. Before writing a question or SQL, read the skill `skill://plovent/querying-plovent-data/SKILL.md` (or call `skill` with `querying-plovent-data`); `skills` lists the rest.";
 
 /**
  * What the server offers, in either era: tools; resources, a skill's files;
@@ -639,12 +639,64 @@ const WRITING = {
 	openWorldHint: false,
 } as const;
 
+/**
+ * Whether answers of this shape carry a `meta`, with the SQL the answer ran,
+ * anywhere in them: a schema holding an object whose properties are `cached`
+ * and `sql`, as every answer's meta has them (API.md §5).
+ */
+function carriesMeta(schema: unknown): boolean {
+	if (Array.isArray(schema)) return schema.some(carriesMeta);
+	if (!isObject(schema)) return false;
+	const properties = schema.properties;
+	if (isObject(properties) && "sql" in properties && "cached" in properties) return true;
+	return Object.values(schema).some(carriesMeta);
+}
+
+/** The tools whose answers carry a meta's SQL: left out unless `include_sql` asks for it. */
+const SQL_TOOLS = new Set(
+	TOOLS.filter((tool) => carriesMeta(tool.outputSchema)).map((t) => t.name),
+);
+
+/** The argument that keeps it, which no API route takes: the server's own. */
+const INCLUDE_SQL = {
+	type: "boolean",
+	description:
+		"Keep in the answer's `meta.sql` the SQL it ran, which is long: left out unless asked, to spare the context",
+} as const;
+
+/** A tool's input, with `include_sql` where its answers carry SQL. */
+function inputOf(tool: Tool): Json {
+	if (!SQL_TOOLS.has(tool.name)) return tool.inputSchema;
+	const properties = isObject(tool.inputSchema.properties) ? tool.inputSchema.properties : {};
+	return { ...tool.inputSchema, properties: { ...properties, include_sql: INCLUDE_SQL } };
+}
+
+/** An answer without the SQL in its meta, and in the period before's, wherever a meta is in it. */
+function withoutSql(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(withoutSql);
+	if (!isObject(value)) return value;
+	const out: Json = {};
+	for (const [key, item] of Object.entries(value)) {
+		if (key === "meta" && isObject(item)) {
+			const { sql: _sql, ...meta } = item;
+			if (isObject(meta.previous)) {
+				const { sql: _previous, ...previous } = meta.previous;
+				meta.previous = previous;
+			}
+			out[key] = withoutSql(meta);
+		} else {
+			out[key] = withoutSql(item);
+		}
+	}
+	return out;
+}
+
 function definition(tool: Tool): Json {
 	return {
 		name: tool.name,
 		title: tool.title,
 		description: tool.description,
-		inputSchema: tool.inputSchema,
+		inputSchema: inputOf(tool),
 		outputSchema: tool.outputSchema,
 		annotations: {
 			title: tool.title,
@@ -699,7 +751,11 @@ async function callTool(context: Context, params: Json): Promise<Json | Reply> {
 		if ("invalid" in retried) return rpcError(200, id, INVALID_PARAMS, String(retried.invalid));
 		return retried;
 	}
-	const call = tool.request(args);
+	// The server's own argument: what the API is asked never names it.
+	const sqlKept = SQL_TOOLS.has(tool.name) && args.include_sql === true;
+	const asked: Json = { ...args };
+	if (SQL_TOOLS.has(tool.name)) delete asked.include_sql;
+	const call = tool.request(asked);
 	if ("refused" in call) return failed(call.refused);
 	const answered = await callApi(
 		options,
@@ -723,9 +779,10 @@ async function callTool(context: Context, params: Json): Promise<Json | Reply> {
 		const retry = answered.retryAfter ? ` Retry after ${answered.retryAfter} s.` : "";
 		return failed(`${JSON.stringify(answered.body)}${retry}`);
 	}
+	const body = SQL_TOOLS.has(tool.name) && !sqlKept ? withoutSql(answered.body) : answered.body;
 	return {
-		content: [{ type: "text", text: JSON.stringify(answered.body) }],
-		structuredContent: answered.body,
+		content: [{ type: "text", text: JSON.stringify(body) }],
+		structuredContent: body,
 		isError: false,
 	};
 }

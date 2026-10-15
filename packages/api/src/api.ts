@@ -1073,7 +1073,7 @@ type HandlerOf<O extends Operations> = O["needs"] extends readonly Scope[]
 
 /** Each operation's handler: one for every operation in the table, and no other. */
 const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
-	project: (a) => json(project(a)),
+	project: async (a) => json(await project(a)),
 	openapi: () => json(openApi()),
 	listEvents: async (a) =>
 		json(await listEvents(a.url, answering(a.env, a.options, a.now), definitionsWrittenOf(a))),
@@ -1226,6 +1226,9 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		// Counts need `query:read`; rows are data, and need their own.
 		scope: questionScope,
 		handle: async (a, question) => {
+			// Its points name sessions and distinct ids: rows of people's data, which need
+			// their own scope as an events list does, beside the heatmaps' (§5.17).
+			if (question.kind === "heatmap_events") need(a.caller, "event:read");
 			const asking = await prepared(a, question);
 			if (question.kind === "events") return askEvents(question, asking);
 			if (question.kind === "logs") return askLogs(question, asking);
@@ -3782,8 +3785,11 @@ function answering(env: ApiEnv, options: ApiOptions, now: () => number): Answeri
 	};
 }
 
-function project({ env, options, caller, store, project: chosen }: Asked) {
+async function project({ env, options, caller, store, project: chosen }: Asked) {
 	const { projects, products } = options;
+	const writes = options.flags
+		? writesOf(settingsOf(await options.flags.projectSettings()), caller, env)
+		: undefined;
 	// Whether the deployment offers a parked product (§3.12).
 	const on = (product: Product) => offers(products, product);
 	const query = engineOf(env, options) !== null;
@@ -3887,6 +3893,49 @@ function project({ env, options, caller, store, project: chosen }: Asked) {
 			// Its template, and whether the project's limits hold what it changes (§3.2, §5.45).
 			template: caller.template ?? "custom",
 			limited: isLimited(caller),
+		},
+		...(writes ? { writes } : {}),
+	};
+}
+
+/**
+ * What the caller's own changes of flags and experiments are held to, in the
+ * project's settings (§5.45): a limited credential's ladder, ceiling and pace,
+ * and whether a person approves what they refuse; and whether its widenings
+ * are watched by guardrails, and how. What `project_settings` holds, for this
+ * caller alone, so an agent reads its limits before it widens anything.
+ */
+function writesOf(
+	settings: ReturnType<typeof settingsOf>,
+	caller: Caller,
+	env: ApiEnv,
+): Record<string, unknown> {
+	const limited = isLimited(caller);
+	const policy = settings.agent_writes;
+	const guard = settings.guardrails;
+	return {
+		limited,
+		// Off where the deployment stopped agents' writes, or the project did.
+		on: env.AGENT_WRITES?.trim().toLowerCase() !== "off" && (!limited || policy.enabled),
+		...(limited
+			? {
+					rollout: {
+						ladder: policy.ladder,
+						ceiling: policy.ceiling,
+						dwell_minutes: policy.dwell_minutes,
+						increases_per_hour: policy.increases_per_hour,
+						creates_per_day: policy.creates_per_day,
+					},
+					approvals: policy.approvals,
+				}
+			: {}),
+		guardrails: {
+			watched: guard.enabled && (limited ? guard.limited : guard.full_access),
+			alpha: guard.alpha,
+			min_exposures: guard.min_exposures,
+			check_minutes: guard.check_minutes,
+			watch_hours: guard.watch_hours,
+			exceptions: guard.exceptions,
 		},
 	};
 }

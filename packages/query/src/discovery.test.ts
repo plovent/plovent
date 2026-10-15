@@ -139,6 +139,7 @@ describe.skipIf(!hasDuckDb())("discovery's answers, through DuckDB", () => {
 			) AS t(event, timestamp, properties, url, lib, browser)
 			CROSS JOIN (SELECT NULL::VARCHAR AS referrer, NULL::VARCHAR AS session_id, NULL::VARCHAR AS window_id,
 			                   NULL::VARCHAR AS lib_version, NULL::VARCHAR AS decision_id, NULL::VARCHAR AS os,
+			                   NULL::VARCHAR AS country, NULL::VARCHAR AS region, NULL::VARCHAR AS city,
 			                   NULL::VARCHAR AS device_type, NULL::VARCHAR AS host, NULL::VARCHAR AS pathname,
 			                   NULL::VARCHAR AS referring_domain, NULL::VARCHAR AS utm_source, NULL::VARCHAR AS utm_medium, NULL::VARCHAR AS utm_campaign, NULL::VARCHAR AS utm_term, NULL::VARCHAR AS utm_content) n)
 			 TO '${events}' (FORMAT PARQUET);

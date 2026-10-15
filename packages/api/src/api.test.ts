@@ -179,6 +179,16 @@ describe("the table the API routes by", () => {
 			code: "missing_scope",
 			extra: { scope: "event:read" },
 		});
+		// A heatmap's points name sessions and distinct ids: rows, as an events list's are.
+		const heatmaps = await issue(["heatmap:read"]);
+		expect(
+			(
+				await call("POST", "/v0/query", {
+					token: heatmaps,
+					body: { kind: "heatmap_events", points: [{ x: 0, y: 0 }] },
+				})
+			).body,
+		).toMatchObject({ code: "missing_scope", extra: { scope: "event:read" } });
 		// Any token will do for the deployment itself.
 		expect((await call("GET", "/v0", { token: counts })).status).toBe(200);
 		for (const operation of OPERATIONS) {

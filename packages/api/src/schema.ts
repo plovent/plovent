@@ -465,6 +465,19 @@ const comparing = {
 // ---------------------------------------------------------------------------
 // The questions.
 
+/**
+ * PostHog's name for an EventsNode's own filters, beside this API's
+ * `filters`: an agent or a port from PostHog sends either, or both.
+ */
+const SeriesProperties = v.optional(
+	v.pipe(
+		Filters,
+		v.description(
+			"PostHog's `properties` of an EventsNode: this one's own filters, as `filters` takes them. Both may be sent, and every one must match.",
+		),
+	),
+);
+
 /** `event` or `action`: one of the two names what is counted. */
 const named = <T extends v.GenericSchema>(event: T) => ({
 	event: v.optional(event),
@@ -529,6 +542,7 @@ export const Series = v.strictObject({
 		),
 	),
 	filters: v.optional(Filters),
+	properties: SeriesProperties,
 	label: v.optional(name()),
 });
 
@@ -612,6 +626,7 @@ export const Trend = v.strictObject({
 export const StepChild = v.strictObject({
 	...named(name()),
 	filters: v.optional(Filters),
+	properties: SeriesProperties,
 	label: v.optional(name()),
 });
 
@@ -626,6 +641,7 @@ export const Step = v.strictObject({
 		),
 	),
 	filters: v.optional(Filters),
+	properties: SeriesProperties,
 	label: v.optional(name()),
 	optional: v.optional(
 		v.pipe(
@@ -649,6 +665,7 @@ export const Exclusion = v.pipe(
 	v.strictObject({
 		...named(v.nullable(name())),
 		filters: v.optional(Filters),
+		properties: SeriesProperties,
 		from_step: v.optional(int(1)),
 		to_step: v.optional(int(1)),
 	}),
@@ -811,6 +828,7 @@ export const FunnelCorrelation = v.strictObject({
 export const Entity = v.strictObject({
 	...named(v.nullable(name())),
 	filters: v.optional(Filters),
+	properties: SeriesProperties,
 });
 
 export const Retention = v.strictObject({
@@ -904,12 +922,14 @@ export const StickinessSeries = v.strictObject({
 		),
 	),
 	filters: v.optional(Filters),
+	properties: SeriesProperties,
 	label: v.optional(name()),
 });
 
 export const LifecycleSeries = v.strictObject({
 	...named(v.nullable(name())),
 	filters: v.optional(Filters),
+	properties: SeriesProperties,
 	label: v.optional(name()),
 });
 
@@ -1319,7 +1339,11 @@ export const RecordingsFilterInput = v.variant("type", [
 export const RecordingEvent = v.union([
 	name(),
 	v.pipe(
-		v.strictObject({ event: v.nullable(name()), filters: v.optional(Filters) }),
+		v.strictObject({
+			event: v.nullable(name()),
+			filters: v.optional(Filters),
+			properties: SeriesProperties,
+		}),
 		v.description(
 			"An event with filters of its own, PostHog's events entity with its `properties`, `event: null` for any event: the session must hold such an event.",
 		),
@@ -1327,7 +1351,7 @@ export const RecordingEvent = v.union([
 ]);
 
 export const RecordingAction = v.pipe(
-	v.strictObject({ action: ActionRef, filters: v.optional(Filters) }),
+	v.strictObject({ action: ActionRef, filters: v.optional(Filters), properties: SeriesProperties }),
 	v.description(
 		"An action, PostHog's actions entity, with filters of its own: the session must hold an event that is the action and holds them.",
 	),
@@ -2268,6 +2292,7 @@ export const ExperimentSource = v.pipe(
 	v.strictObject({
 		...named(v.nullable(name())),
 		filters: v.optional(Filters),
+		properties: SeriesProperties,
 		math: v.optional(
 			v.picklist([
 				"total",
@@ -2308,6 +2333,7 @@ export const ExperimentSource = v.pipe(
 const ExperimentStep = v.strictObject({
 	...named(v.nullable(name())),
 	filters: v.optional(Filters),
+	properties: SeriesProperties,
 });
 
 export const ExperimentMetric = v.pipe(
@@ -8472,6 +8498,57 @@ export const Root = v.object({
 			),
 		),
 	}),
+	writes: v.optional(
+		v.pipe(
+			v.object({
+				limited: v.boolean(),
+				on: v.pipe(
+					v.boolean(),
+					v.description(
+						"Whether it may change flags and experiments at all: off where the deployment's `AGENT_WRITES` is, or, for a limited credential, the project's own switch",
+					),
+				),
+				rollout: v.optional(
+					v.pipe(
+						v.object({
+							ladder: v.array(v.number()),
+							ceiling: v.number(),
+							dwell_minutes: v.number(),
+							increases_per_hour: v.number(),
+							creates_per_day: v.number(),
+						}),
+						v.description(
+							"A limited credential's: the rungs a rollout rises by, one at a time; how far it may widen one on its own; the minutes between widenings; and how many widenings an hour and creations a day",
+						),
+					),
+				),
+				approvals: v.optional(
+					v.pipe(
+						v.boolean(),
+						v.description(
+							"A limited credential's: whether what the limits refuse becomes a change request a person approves",
+						),
+					),
+				),
+				guardrails: v.pipe(
+					v.object({
+						watched: v.boolean(),
+						alpha: v.number(),
+						min_exposures: v.number(),
+						check_minutes: v.number(),
+						watch_hours: v.number(),
+						exceptions: v.boolean(),
+					}),
+					v.description(
+						"Whether its widenings are watched, and how: the significance level, the exposures each side needs before a metric is judged, how often they are checked and for how long, and whether exceptions are one",
+					),
+				),
+			}),
+			v.description(
+				"What this token's changes of flags and experiments are held to, in this project (§5.45): `project_settings`' `agent_writes` and `guardrails`, as they apply to it. Read them before widening anything",
+			),
+		),
+	),
 });
 
 const Page = { next_cursor: v.nullable(v.string()) };

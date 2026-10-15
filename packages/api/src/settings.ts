@@ -152,11 +152,31 @@ function revenueAnalyticsOf(stored: unknown): RevenueAnalytics {
 	};
 }
 
+/**
+ * A project's test account filters until it sets its own: events from a
+ * local development host, `localhost`, a `*.localhost`, `127.0.0.1` or
+ * `[::1]`, any port. PostHog's new team excludes a cohort of people marked
+ * `$internal_or_test_user`, and of the creator's email domain; plovent knows
+ * no creator, and a Vite site's preview and Wrangler's dev serve on these.
+ * Set to `[]`, a project excludes nothing.
+ */
+export const DEFAULT_TEST_ACCOUNT_FILTERS: readonly unknown[] = Object.freeze([
+	{
+		type: "event",
+		key: "$host",
+		operator: "not_regex",
+		value: "^((.+\\.)?localhost|127\\.0\\.0\\.1|\\[::1\\])(:\\d+)?$",
+	},
+]);
+
 /** The settings the flags object keeps, each as set, or none yet. */
 export function settingsOf(stored: Readonly<Record<string, unknown>>): ProjectSettings {
 	const listed = <T>(value: unknown) => (Array.isArray(value) ? (value as T[]) : []);
 	return {
-		test_account_filters: listed(stored.test_account_filters),
+		test_account_filters:
+			stored.test_account_filters === undefined
+				? [...DEFAULT_TEST_ACCOUNT_FILTERS]
+				: listed(stored.test_account_filters),
 		path_cleaning_filters: listed(stored.path_cleaning_filters),
 		custom_channel_type_rules: listed(stored.custom_channel_type_rules),
 		surveys_opt_in: stored.surveys_opt_in === true,

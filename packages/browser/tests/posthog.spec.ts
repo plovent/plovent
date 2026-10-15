@@ -1224,7 +1224,7 @@ describe("@posthog/browser core", () => {
 		// Someone else, with no reset: the first user's is not theirs to be named by.
 		await posthog.identify("second-user");
 		expect(posthog.anonymousId).not.toBe(merged);
-		expect(posthog.anonymousId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-/);
+		expect(posthog.anonymousId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-/);
 		expect(posthog.distinctId).toBe("second-user");
 		expect(posthog.deviceId).toBe(merged);
 	});

@@ -15,6 +15,7 @@
 import type { Event, MergeKind, PersonOps, PersonStep } from "@plovent/schema";
 import { HELD_PROPERTIES, IDENTITY_EVENTS, startOfHour } from "@plovent/schema";
 import { correctTimestamp } from "./clock.ts";
+import { COOKIELESS_MODE_PROPERTY } from "./cookieless.ts";
 import { takeElementsChain } from "./elements.ts";
 import { prepareProperties, surveyShown } from "./prepare.ts";
 import type { WireEvent } from "./types.ts";
@@ -79,8 +80,18 @@ export function normalize(
 	const url = held(props.$current_url);
 	// PostHog's GeoIP transformation leaves alone an event that asks it to.
 	// Server SDKs ask by default: their requests come from a server, whose
-	// location is not the user's.
-	const geo = props.$geoip_disable ? NO_GEO : ctx.geo;
+	// location is not the user's; what such an event says of its own is kept.
+	// Nor does it place an event sent cookieless, whose address PostHog strips
+	// before any transformation runs.
+	const geo = props.$geoip_disable
+		? {
+				country: held(props.$geoip_country_code),
+				region: held(props.$geoip_subdivision_1_name),
+				city: held(props.$geoip_city_name),
+			}
+		: props[COOKIELESS_MODE_PROPERTY]
+			? NO_GEO
+			: ctx.geo;
 
 	return {
 		event_id: str(wire.uuid) ?? ctx.generateId(),

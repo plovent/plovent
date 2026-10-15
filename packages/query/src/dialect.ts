@@ -572,6 +572,37 @@ const REFUSED: Array<{ pattern: RegExp; why: string }> = [
 ];
 
 /**
+ * Each `ORDER BY`'s keys in `sql`: up to the parenthesis that closes the
+ * window or subquery it is in, or its query's `LIMIT`, whichever comes first.
+ */
+function sortKeys(sql: string): string[] {
+	const keys: string[] = [];
+	for (const match of sql.matchAll(/\bORDER\s+BY\b/gi)) {
+		let depth = 0;
+		let end = sql.length;
+		for (let at = match.index + match[0].length; at < sql.length; at++) {
+			const character = sql[at];
+			if (character === "(") depth++;
+			else if (character === ")") {
+				if (depth === 0) {
+					end = at;
+					break;
+				}
+				depth--;
+			} else if (
+				depth === 0 &&
+				/^\s(?:LIMIT|UNION|EXCEPT|INTERSECT)\b/i.test(sql.slice(at, at + 11))
+			) {
+				end = at;
+				break;
+			}
+		}
+		keys.push(sql.slice(match.index + match[0].length, end));
+	}
+	return keys;
+}
+
+/**
  * What in `sql` R2 SQL would refuse. Empty means nothing known: the subset is
  * documented, not machine-readable, so this is a floor, not a guarantee.
  */
@@ -589,6 +620,11 @@ export function checkDialect(sql: string): string[] {
 	// Calls outside string literals. Quoted text is blanked first, so an event
 	// name like "signed_up(trial)" is not read as a call.
 	const withoutStrings = sql.replaceAll(/'(?:[^']|'')*'/g, "''");
+	if (sortKeys(withoutStrings).some((keys) => /\bstrpos\s*\(/i.test(keys))) {
+		problems.push(
+			"a sort whose key calls strpos() is refused (measured 2026-10-15): sort by a column holding it",
+		);
+	}
 	for (const [, name] of withoutStrings.matchAll(/\b([a-z_][a-z0-9_]*)\s*\(/gi)) {
 		const lowered = (name as string).toLowerCase();
 		if (KEYWORDS.has(lowered) || ALLOWED_FUNCTIONS.has(lowered)) continue;

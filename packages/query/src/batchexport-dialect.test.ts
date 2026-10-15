@@ -110,6 +110,9 @@ function fusionTables(events: FixtureEvent[]): Record<string, FusionTable> {
 		utm_campaign: "utm_campaign",
 		utm_term: "utm_term",
 		utm_content: "utm_content",
+		country: "$geoip_country_code",
+		region: "$geoip_subdivision_1_name",
+		city: "$geoip_city_name",
 	};
 	return {
 		events: projectTable({

@@ -72,7 +72,7 @@ import { EVENTS_VIEW, personKeyFor } from "@plovent/schema";
 import { actionNamed, withAction } from "./actions.ts";
 import { invalid, notConfigured } from "./errors.ts";
 import { uuidOf } from "./surveys.ts";
-import { readable, readFilters } from "./filters.ts";
+import { readable, readFilters, readOwnFilters } from "./filters.ts";
 import {
 	type Answering,
 	buildOf,
@@ -799,12 +799,7 @@ export async function askRecordings(
 	const entities: RecordingEntity[] = [
 		...(question.events ?? []).flatMap((event, i) => {
 			if (typeof event === "string") return [];
-			const own = readFilters(
-				event.filters,
-				`events[${i}].filters`,
-				setting.clock,
-				setting.context,
-			);
+			const own = readOwnFilters(event, `events[${i}]`, setting.clock, setting.context);
 			return [{ event: event.event, ...(own ? { filters: own } : {}) }];
 		}),
 		...(question.actions ?? []).map((entity, i) => {
@@ -815,12 +810,7 @@ export async function askRecordings(
 				setting.actions,
 				setting.context,
 			);
-			const own = readFilters(
-				entity.filters,
-				`actions[${i}].filters`,
-				setting.clock,
-				setting.context,
-			);
+			const own = readOwnFilters(entity, `actions[${i}]`, setting.clock, setting.context);
 			return { event: null, ...(action ? { action } : {}), ...(own ? { filters: own } : {}) };
 		}),
 	];

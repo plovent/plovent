@@ -17,6 +17,7 @@ import { type Made, type MadePerson, madeEngine, sessionId } from "@plovent/quer
 import { afterAll, describe, expect, it } from "vitest";
 import { AGENT_WRITES_DEFAULTS } from "./agentpolicy.ts";
 import { type ApiEnv, handleApi } from "./api.ts";
+import { DEFAULT_TEST_ACCOUNT_FILTERS } from "./settings.ts";
 import { MemoryTokenStore } from "./tokens.ts";
 
 function hasDuckDb(): boolean {
@@ -129,13 +130,13 @@ const REPLAY_UNSET = {
 };
 
 describe("the project's settings", () => {
-	it("are none until set", async () => {
+	it("are none until set, but for the local development hosts' events, as test traffic", async () => {
 		const { call } = await project([]);
 		const got = await call("GET", "/v0/project/settings");
 		expect(got).toEqual({
 			status: 200,
 			body: {
-				test_account_filters: [],
+				test_account_filters: [...DEFAULT_TEST_ACCOUNT_FILTERS],
 				path_cleaning_filters: [],
 				custom_channel_type_rules: [],
 				surveys_opt_in: false,
@@ -355,6 +356,40 @@ describe.skipIf(!hasDuckDb())(
 			const series = (asked.body.results as { series: Array<{ values: number[] }> }).series;
 			expect(series[0]?.values.reduce((a, b) => a + b, 0)).toBe(2);
 			expect(series[0]?.values.at(-1)).toBe(2);
+		});
+
+		it("until a project sets its own, by the local development hosts' events (plovent's own)", async () => {
+			const at = (host: string | null, minute: number) =>
+				by(
+					`p${minute}`,
+					`2026-01-01T10:0${minute}:00Z`,
+					host === null ? {} : { properties: { $host: host } },
+				);
+			const events = [
+				at("localhost:5173", 1),
+				at("127.0.0.1:4174", 2),
+				at("site.localhost", 3),
+				at("[::1]:8787", 4),
+				at("example.com", 5),
+				// A server's event, with no host: kept, as PostHog keeps a missing value.
+				at(null, 6),
+			];
+			const { call } = await project(events, { now: "2026-01-01T12:00:00Z" });
+			const total = async (filter_test_accounts: boolean) => {
+				const asked = await call("POST", "/v0/query", {
+					kind: "trend",
+					interval: "total",
+					filter_test_accounts,
+					series: [{ event: "$pageview" }],
+				});
+				expect(asked.status, JSON.stringify(asked.body)).toBe(200);
+				return (asked.body.results as { series: Array<{ total: number }> }).series[0]?.total;
+			};
+			expect(await total(false)).toBe(6);
+			expect(await total(true)).toBe(2);
+			// Set to none, nothing is left out.
+			await call("PATCH", "/v0/project/settings", { test_account_filters: [] });
+			expect(await total(true)).toBe(6);
 		});
 
 		it("in funnels: test_funnel_filter_test_accounts", async () => {

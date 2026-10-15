@@ -724,6 +724,16 @@ describe("the three skills tools, and the tools the skills name", () => {
 			source: "project",
 			body: "# Our habits\n\nName events in snake case.",
 		});
+		// plovent's longest whole, in one call, where the API pages at PostHog's 8,000 characters.
+		const longest = await tool("skill", { name: "installing-plovent" });
+		const whole = longest.structuredContent as Json;
+		expect(String(whole.body).length).toBeGreaterThan(8000);
+		expect(whole.body_next_offset ?? null).toBeNull();
+		// Paged on where asked.
+		const paged = (await tool("skill", { name: "installing-plovent", body_length: 1000 }))
+			.structuredContent as Json;
+		expect(String(paged.body).length).toBe(1000);
+		expect(paged.body_next_offset).toBe(1000);
 		const file = await tool("skill_file", {
 			name: "our-habits",
 			path: "references/naming guide.md",

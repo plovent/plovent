@@ -127,7 +127,14 @@ import * as v from "valibot";
 import { ApiError, invalid, notConfigured, notImplemented } from "./errors.ts";
 import { type Actions, type Named, namedOf, withAction } from "./actions.ts";
 import type { Cohorts } from "./cohorts.ts";
-import { askable, cohortPlanOf, expressionOf, type FilterContext, readFilters } from "./filters.ts";
+import {
+	askable,
+	cohortPlanOf,
+	expressionOf,
+	type FilterContext,
+	readFilters,
+	readOwnFilters,
+} from "./filters.ts";
 import { countsGroups, groupTypeAt, type GroupTypes } from "./groups.ts";
 import { problemOf } from "./issues.ts";
 import {
@@ -1148,7 +1155,7 @@ export async function trendOf(question: TrendQuestion, answering: Answering) {
 		}
 		const { filters } = withAction(
 			named,
-			readFilters(given.filters, `${at}.filters`, setting.clock, setting.context),
+			readOwnFilters(given, at, setting.clock, setting.context),
 		);
 		if (filters) spec.filters = filters;
 		return spec;
@@ -1755,7 +1762,7 @@ function namedStep(step: FunnelQuestion["steps"][number], at: string, setting: S
 	const children = step.any.map((child, j) => {
 		const where = `${at}.any[${j}]`;
 		const named = namedIn(child, where, setting);
-		const own = readFilters(child.filters, `${where}.filters`, setting.clock, setting.context);
+		const own = readOwnFilters(child, where, setting.clock, setting.context);
 		const steps: ActionStep[] = named.action
 			? named.action.steps.map((s) => {
 					const properties = allOf(s.properties, own);
@@ -1815,7 +1822,7 @@ export async function funnelOf(question: FunnelQuestion, answering: Answering) {
 			);
 		}
 		const named = namedIn(exclusion, at, setting);
-		const own = readFilters(exclusion.filters, `${at}.filters`, setting.clock, setting.context);
+		const own = readOwnFilters(exclusion, at, setting.clock, setting.context);
 		return { event: named.event, ...withAction(named, own), from, to };
 	});
 	// The view: its steps apply to time to convert and trends only, its bins
@@ -1871,12 +1878,7 @@ export async function funnelOf(question: FunnelQuestion, answering: Answering) {
 	const nameds = question.steps.map((step, index) => namedStep(step, `steps[${index}]`, setting));
 	const steps = question.steps.map((step, index) => {
 		const named = nameds[index] as Named;
-		const own = readFilters(
-			step.filters,
-			`steps[${index}].filters`,
-			setting.clock,
-			setting.context,
-		);
+		const own = readOwnFilters(step, `steps[${index}]`, setting.clock, setting.context);
 		const math = step.math === undefined || step.math === "total" ? undefined : step.math;
 		// A first is read from every event there is, where no session is joined.
 		if (math && filterProperties(own).some((property) => property.type === "session")) {
@@ -2800,7 +2802,7 @@ export async function lifecycleOf(question: LifecycleQuestion, answering: Answer
 	);
 	const { filters: own } = withAction(
 		named,
-		readFilters(series.filters, "series[0].filters", setting.clock, setting.context),
+		readOwnFilters(series, "series[0]", setting.clock, setting.context),
 	);
 	const filters =
 		setting.filters && own ? { all: [setting.filters, own] } : (setting.filters ?? own);
@@ -2975,12 +2977,17 @@ function namedIn(
 
 /** A retention entity or stickiness series, read: its event or action, and its filters. */
 function entityOf(
-	given: { event?: string | null; action?: number; filters?: TrendQuestion["filters"] },
+	given: {
+		event?: string | null;
+		action?: number;
+		filters?: TrendQuestion["filters"];
+		properties?: TrendQuestion["filters"];
+	},
 	at: string,
 	setting: Setting,
 	named = namedIn(given, at, setting),
 ): { event: string | null; filters?: FilterNode } {
-	const own = readFilters(given.filters, `${at}.filters`, setting.clock, setting.context);
+	const own = readOwnFilters(given, at, setting.clock, setting.context);
 	return { event: named.event, ...withAction(named, own) };
 }
 

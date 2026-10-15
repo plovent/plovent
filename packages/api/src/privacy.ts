@@ -171,7 +171,9 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 	const collected: string[] = ["pageviews", "location"];
 	const what = [
 		"- **Pages you view**: each page's address and the page you came from, when you viewed it, and your browser, operating system, device type, screen size, language and time zone.",
-		"- **Your approximate location**: country, region and city, which Cloudflare reads from your connection's address. The address itself is not stored.",
+		facts.cookieless
+			? "- **Your approximate location**: country, region and city, which Cloudflare reads from your connection's address, except for a visit counted without cookies. The address itself is not stored."
+			: "- **Your approximate location**: country, region and city, which Cloudflare reads from your connection's address. The address itself is not stored.",
 	];
 	if (!settings.autocapture_opt_out) {
 		collected.push("clicks");

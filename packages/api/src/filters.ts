@@ -177,6 +177,27 @@ export function readFilters(
 }
 
 /**
+ * A series', step's or entity's own filters: its `filters`, and PostHog's name
+ * for an EventsNode's, `properties`. Both may be sent; all must hold.
+ */
+export function readOwnFilters(
+	given: {
+		filters?: v.InferOutput<typeof Filters> | undefined;
+		properties?: v.InferOutput<typeof Filters> | undefined;
+	},
+	at: string,
+	clock: Clock,
+	context: FilterContext = {},
+): FilterNode | undefined {
+	const nodes = [
+		readFilters(given.filters, `${at}.filters`, clock, context),
+		readFilters(given.properties, `${at}.properties`, clock, context),
+	].filter((node): node is FilterNode => node !== undefined);
+	if (nodes.length <= 1) return nodes[0];
+	return { all: nodes };
+}
+
+/**
  * Filters kept to be read later, as an action's steps' and the project's
  * test account filters are: each property filter checked now as a question
  * will read it; a cohort's, when one does, against the cohorts then, and a

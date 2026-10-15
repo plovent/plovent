@@ -292,6 +292,43 @@ describe("GET /v0", () => {
 		expect(unsaid.body.parked).toEqual([]);
 		expect(unsaid.body.features).toMatchObject({ notebooks: true, surveys: true, tracing: true });
 	});
+
+	it("says what the caller's own flag and experiment changes are held to", async () => {
+		const { call } = setup(new Set());
+		// Full access: no ladder of its own, and its widenings unwatched by default.
+		const admin = await call("GET", "/v0");
+		expect(admin.body.writes).toEqual({
+			limited: false,
+			on: true,
+			guardrails: {
+				watched: false,
+				alpha: 0.05,
+				min_exposures: 100,
+				check_minutes: 15,
+				watch_hours: 24,
+				exceptions: true,
+			},
+		});
+		// An agent's token: the project's ladder, as `project_settings` holds it, and watched.
+		const issued = await call("POST", "/v0/tokens", { label: "agent" });
+		expect(issued.status).toBe(201);
+		const agent = await call("GET", "/v0", undefined, issued.body.token as string);
+		expect(agent.body.writes).toMatchObject({
+			limited: true,
+			on: true,
+			rollout: { ladder: [1, 5, 10, 25, 50, 100], ceiling: 50, dwell_minutes: 30 },
+			approvals: true,
+			guardrails: { watched: true, min_exposures: 100 },
+		});
+		// The project's own changes show through.
+		await call("PATCH", "/v0/project/settings", {
+			agent_writes: { ladder: [5, 50], dwell_minutes: 60 },
+		});
+		const changed = await call("GET", "/v0", undefined, issued.body.token as string);
+		expect(changed.body.writes).toMatchObject({
+			rollout: { ladder: [5, 50], dwell_minutes: 60 },
+		});
+	});
 });
 
 describe("a parked product's scopes", () => {

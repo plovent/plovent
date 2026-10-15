@@ -876,8 +876,9 @@ export function visitorOf(
 }
 
 /**
- * A random id, as the browser library (`crypto.randomUUID`, a version 4 UUID)
- * and posthog-js (version 7) make theirs: the only kind of id set on a span.
+ * A random id, as the browser library and posthog-js make theirs (version 7),
+ * or a version 4, as the browser library's first releases made: the only kind
+ * of id set on a span.
  * An email, a site's own user id, or a name-based UUID made from one (version
  * 3 or 5, which anyone holding the name can make again) is none.
  */

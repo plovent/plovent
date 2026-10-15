@@ -86,6 +86,24 @@ const VIEW = [
 		holds: ["$device_type"],
 		countable: true,
 	},
+	// Where Cloudflare placed the request (`request.cf`), as PostHog's GeoIP
+	// transformation names it: the country's ISO code, the region's name, the
+	// city's. None on an event sent cookieless or with `$geoip_disable`.
+	{
+		name: "country",
+		type: "string",
+		stored: "country",
+		holds: ["$geoip_country_code"],
+		countable: true,
+	},
+	{
+		name: "region",
+		type: "string",
+		stored: "region",
+		holds: ["$geoip_subdivision_1_name"],
+		countable: true,
+	},
+	{ name: "city", type: "string", stored: "city", holds: ["$geoip_city_name"], countable: true },
 	{
 		name: "referring_domain",
 		type: "string",

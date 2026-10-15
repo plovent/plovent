@@ -40,6 +40,11 @@ const SENT: Readonly<Record<string, { value: unknown; kept: unknown }>> = {
 	utm_content: { value: "", kept: "" },
 	$groups: { value: { company: "acme" }, kept: '{"company":"acme"}' },
 	$plovent_decision_id: { value: "dec-1", kept: "dec-1" },
+	// Where Cloudflare placed the request wins, as PostHog's GeoIP
+	// transformation's lookup does: none here, in CTX. (Below, the event's own.)
+	$geoip_country_code: { value: "FR", kept: null },
+	$geoip_subdivision_1_name: { value: "Île-de-France", kept: null },
+	$geoip_city_name: { value: "Paris", kept: null },
 };
 
 describe("what ingest moves out of properties", () => {
@@ -59,6 +64,33 @@ describe("what ingest moves out of properties", () => {
 				expect(left.kept, property).toBe(1);
 			}
 		}
+	});
+
+	it("places an event where Cloudflare placed its request, as PostHog's GeoIP names it", () => {
+		const placed = { country: "CA", region: "Ontario", city: "Toronto" };
+		const event = (properties: Record<string, unknown>) =>
+			normalize({ event: "e", distinct_id: "d", properties }, { ...CTX, geo: placed }, false);
+		expect(event({})).toMatchObject(placed);
+		// An event that asks to be left alone keeps what it says of itself, as a server SDK's does.
+		expect(
+			event({
+				$geoip_disable: true,
+				$geoip_country_code: "FR",
+				$geoip_subdivision_1_name: "Île-de-France",
+				$geoip_city_name: "Paris",
+			}),
+		).toMatchObject({ country: "FR", region: "Île-de-France", city: "Paris" });
+		expect(event({ $geoip_disable: true })).toMatchObject({
+			country: null,
+			region: null,
+			city: null,
+		});
+		// One sent cookieless is placed nowhere: PostHog strips its address before GeoIP.
+		expect(event({ $cookieless_mode: true })).toMatchObject({
+			country: null,
+			region: null,
+			city: null,
+		});
 	});
 
 	it("and nothing else: an ordinary property stays in the JSON", () => {

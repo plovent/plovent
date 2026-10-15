@@ -678,13 +678,15 @@ function brokenDown(
 	// rank and to count; binned, twice for each, and once more for the ranges.
 	const reads = binned ? 5 : 2;
 	// A value with a part that has none ranks after those whose every part has one, as PostHog's.
+	// That flag is a column before it is sorted by: R2 SQL refuses a sort whose key calls `strpos`.
 	return {
 		ctes: [
 			...ctes,
 			...ranged,
 			`${name}_rank AS (
-    SELECT v, row_number() OVER (ORDER BY ${partialSql(parts, "v")}, metric DESC NULLS LAST, v) AS rank
-    FROM (${rankMetric(ctx, rows, math, sessions, Number(name.slice(1)))}) t
+    SELECT v, row_number() OVER (ORDER BY partial, metric DESC NULLS LAST, v) AS rank
+    FROM (SELECT m.*, ${partialSql(parts, "m.v")} AS partial
+        FROM (${rankMetric(ctx, rows, math, sessions, Number(name.slice(1)))}) m) t
 )`,
 			`${name}_b AS (
     SELECT r.*,

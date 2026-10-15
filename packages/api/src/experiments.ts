@@ -41,7 +41,7 @@ import {
 } from "@plovent/query";
 import { namedOf, withAction } from "./actions.ts";
 import { invalid } from "./errors.ts";
-import { askable, expressionOf, readFilters } from "./filters.ts";
+import { askable, expressionOf, readOwnFilters } from "./filters.ts";
 import { groupTypeAt } from "./groups.ts";
 import { type Answering, answerAll, outcomeMeta, type Setting, settingOf } from "./question.ts";
 import type { ExperimentExposuresQuestion, ExperimentQuestion, TrendQuestion } from "./schema.ts";
@@ -252,12 +252,17 @@ function windowOfExperiment(
 
 /** An event, an action or any event, and its filters, as a step or exposure. */
 function specOf(
-	given: { event?: string | null; action?: number; filters?: TrendQuestion["filters"] },
+	given: {
+		event?: string | null;
+		action?: number;
+		filters?: TrendQuestion["filters"];
+		properties?: TrendQuestion["filters"];
+	},
 	at: string,
 	setting: Setting,
 ) {
 	const named = namedOf(given, at, setting.clock, setting.actions, setting.context);
-	const own = readFilters(given.filters, `${at}.filters`, setting.clock, setting.context);
+	const own = readOwnFilters(given, at, setting.clock, setting.context);
 	return { event: named.event, ...withAction(named, own) };
 }
 

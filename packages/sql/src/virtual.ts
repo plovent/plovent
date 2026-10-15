@@ -64,6 +64,10 @@ const EVENTS_SAID: Readonly<Record<EventsViewName, string>> = {
 	browser: "`$browser`",
 	os: "`$os`",
 	device_type: "`$device_type`",
+	country:
+		"`$geoip_country_code`: the country Cloudflare placed the request in, as an ISO code. None for an event sent cookieless",
+	region: "`$geoip_subdivision_1_name`: its region's name",
+	city: "`$geoip_city_name`: its city's name",
 	referring_domain: "`$referring_domain`",
 	utm_source: "`utm_source`",
 	utm_medium: "`utm_medium`",

@@ -162,15 +162,29 @@ describe("the official client", () => {
 			});
 			expect(called.isError).toBe(false);
 			// The client checks it against the tool's `outputSchema`; it is also
-			// exactly the API's own answer.
-			const direct = await api(
-				new Request("https://example.com/v0/query", {
-					method: "POST",
-					headers: { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" },
-					body: JSON.stringify({ kind: "trend", window: WINDOW, series: [{ event: "$pageview" }] }),
-				}),
-			);
-			expect(called.structuredContent).toEqual(await direct.json());
+			// exactly the API's own answer, but for the SQL it ran, which is long,
+			// and left out unless `include_sql` asks for it.
+			const direct = (await (
+				await api(
+					new Request("https://example.com/v0/query", {
+						method: "POST",
+						headers: { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" },
+						body: JSON.stringify({
+							kind: "trend",
+							window: WINDOW,
+							series: [{ event: "$pageview" }],
+						}),
+					}),
+				)
+			).json()) as { meta: Json };
+			expect(typeof direct.meta.sql).toBe("string");
+			const { sql: _sql, ...meta } = direct.meta;
+			expect(called.structuredContent).toEqual({ ...direct, meta });
+			const kept = await client.callTool({
+				name: "trend",
+				arguments: { window: WINDOW, series: [{ event: "$pageview" }], include_sql: true },
+			});
+			expect(kept.structuredContent).toEqual(direct);
 			await client.close();
 		});
 	}

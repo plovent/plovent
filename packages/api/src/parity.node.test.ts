@@ -461,6 +461,10 @@ function events(): Row[] {
 			utm_term: null,
 			utm_content: null,
 			decision_id: i % 8 === 0 ? `dec${i % 3}` : null,
+			// Where Cloudflare placed the request: none for some, as for one sent cookieless.
+			country: i % 4 === 3 ? null : (["CA", "DE", "FR"][i % 4] as string),
+			region: i % 4 === 3 ? null : (["Ontario", "Berlin", "Île-de-France"][i % 4] as string),
+			city: i % 4 === 3 ? null : (["Toronto", "Berlin", "Paris"][i % 4] as string),
 		});
 	}
 	return rows;
@@ -617,6 +621,9 @@ describe.skipIf(!hasDuckDb())("every surface, held to SQL's answer", () => {
 									"utm_term",
 									"utm_content",
 									"decision_id",
+									"country",
+									"region",
+									"city",
 								],
 							)}}))
 			 TO '${tables.events}' (FORMAT PARQUET);
@@ -1101,6 +1108,25 @@ describe.skipIf(!hasDuckDb())("every surface, held to SQL's answer", () => {
 				),
 				key,
 			).toEqual(tally(counted));
+		}
+	});
+
+	it("takes a series' own filters as PostHog's `properties` too, alone or beside `filters`, as SQL counts them", async () => {
+		const chrome = { type: "event", key: "$browser", operator: "exact", value: "Chrome" };
+		const placed = { type: "event", key: "$geoip_country_code", operator: "is_set" };
+		const counted = (await sql(
+			"SELECT count(*) FROM events WHERE browser = 'Chrome' AND country IS NOT NULL",
+		)) as Array<[unknown]>;
+		const expected = Number(counted[0]?.[0]);
+		expect(expected).toBeGreaterThan(0);
+		for (const series of [
+			{ event: null, filters: [chrome, placed] },
+			{ event: null, properties: [chrome, placed] },
+			{ event: null, filters: [chrome], properties: [placed] },
+		]) {
+			const asked = await trend({}, series);
+			expect(asked.status, JSON.stringify(asked.body)).toBe(200);
+			expect(total(asked.body), JSON.stringify(series)).toBe(expected);
 		}
 	});
 

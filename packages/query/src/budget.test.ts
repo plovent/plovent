@@ -156,6 +156,12 @@ describe("checkDialect", () => {
 		["SELECT datediff('week', a, b) FROM t", "datediff"],
 		// Basin SQL documents `character_length`, not `length`.
 		["SELECT length(a) FROM t", "length"],
+		// R2 SQL refuses the plan of a sort whose key calls strpos (measured 2026-10-15).
+		[
+			"SELECT v, row_number() OVER (ORDER BY CASE WHEN strpos(v, chr(30)) > 0 THEN 1 ELSE 0 END, m DESC) AS r FROM t",
+			"strpos",
+		],
+		["SELECT v FROM t ORDER BY strpos(v, 'x') LIMIT 5", "strpos"],
 	])("refuses %s", (sql, reason) => {
 		expect(checkDialect(sql).join(" ")).toContain(reason);
 	});
@@ -175,6 +181,15 @@ describe("checkDialect", () => {
 		expect(
 			checkDialect("SELECT k FROM unnest(json_object_keys(properties)) AS k").join(" "),
 		).toContain("UNNEST");
+	});
+
+	it("allows strpos computed as a column and sorted by, as R2 SQL runs it", () => {
+		expect(
+			checkDialect(
+				"SELECT v, row_number() OVER (ORDER BY partial, m DESC NULLS LAST, v) AS r FROM (SELECT v, m, CASE WHEN strpos(v, chr(30)) > 0 THEN 1 ELSE 0 END AS partial FROM t) x",
+			),
+		).toEqual([]);
+		expect(checkDialect("SELECT v FROM t WHERE strpos(v, 'x') > 0 ORDER BY v LIMIT 5")).toEqual([]);
 	});
 
 	it("does not read a function call inside a string as a call", () => {
