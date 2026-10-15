@@ -215,6 +215,11 @@ export interface Answering {
 	 * where there is none; absent where the deployment keeps no flags.
 	 */
 	flag?: FlagDefinition | null;
+	/**
+	 * How the saved experiment whose rule the question reads treats cookieless
+	 * visitors, its `cookieless`: what the question takes where it says none.
+	 */
+	experimentCookieless?: "control" | "visit_days";
 	/** The issues an issue list joins, fetched before it is read: absent where the deployment keeps none. */
 	issueState?: IssueState;
 	/**

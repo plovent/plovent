@@ -40,6 +40,7 @@ import {
 	privacyControllerProblem,
 } from "@plovent/schema";
 import * as v from "valibot";
+import { changeLink } from "./changelink.ts";
 import { ERROR_TYPES } from "./errors.ts";
 import { GRANTS, PRESET_NAMES } from "./scopes.ts";
 
@@ -2485,7 +2486,7 @@ const experimentScope = {
 		v.pipe(
 			v.picklist(["control", "visit_days"]),
 			v.description(
-				"plovent's: how the experiment treats cookieless visitors, whose flag calls carry `$cookieless_mode` (§5.46). `control`: it held them in its control, and counts none of them: the verdict is the stable visitors', and `cookieless.held_out` how many visit days were held. `visit_days`: it split them by their daily id, each visitor's day one; a metric reached within a day — a conversion window of a day or less — counts them beside the stable visitors, each segment's own results under `cookieless.segments`, and one spanning days leaves them out (`cookieless.left_out`). Without, flag calls are counted as they come. Not with a group experiment",
+				"plovent's: how the experiment treats cookieless visitors, whose flag calls carry `$cookieless_mode` (§5.46). `control`: it held them in its control, and counts none of them: the verdict is the stable visitors', and `cookieless.held_out` how many visit days were held. `visit_days`: it split them by their daily id, each visitor's day one; a metric reached within a day — a conversion window of a day or less — counts them beside the stable visitors, each segment's own results under `cookieless.segments`, and one spanning days leaves them out (`cookieless.left_out`). Without, as the saved experiment whose rule the question reads does, its own `cookieless`, as its saved results ask it; with no saved experiment, flag calls are counted as they come. Not with a group experiment",
 			),
 		),
 	),
@@ -3659,6 +3660,31 @@ export const FlagList = v.object({ flags: v.array(Flag) });
 
 const LinkText = v.pipe(v.string(), v.maxLength(2048));
 
+/**
+ * A change's pull request or commit: an http(s) URL, a commit as its writer
+ * names it (its SHA or a ref), or one not pushed anywhere yet, `{ commit,
+ * branch, repo }`, kept as `git:<commit>?branch=…&repo=…` (§5.45).
+ */
+const ChangeLink = v.pipe(
+	v.union([
+		LinkText,
+		v.strictObject({
+			commit: v.pipe(v.string(), v.minLength(1), v.maxLength(256)),
+			branch: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(256))),
+			repo: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(256))),
+		}),
+	]),
+	v.rawTransform(({ dataset, addIssue, NEVER }) => {
+		const kept = changeLink(dataset.value);
+		if (typeof kept === "string") return kept;
+		addIssue({ message: kept.problem });
+		return NEVER;
+	}),
+	v.description(
+		"The pull request or commit: an http(s) URL; a commit, its SHA or a ref; or a commit not pushed anywhere yet, `{ commit, branch, repo }`, kept as `git:<commit>?branch=…&repo=…`",
+	),
+);
+
 /** What a write says of itself: why, what it links, and whether only to see what it would do. */
 const WRITE_NOTE = {
 	reason: v.optional(
@@ -3676,7 +3702,7 @@ const WRITE_NOTE = {
 				issue: v.optional(LinkText),
 				release: v.optional(LinkText),
 				recording: v.optional(LinkText),
-				change: v.optional(LinkText),
+				change: v.optional(ChangeLink),
 			}),
 			v.description(
 				"What the change is for, each as the writer gives it: an error issue, a release, a recording, and the pull request or commit (`change`)",
@@ -3738,7 +3764,17 @@ export const ExperimentRolloutRequest = v.pipe(
 				v.integer(),
 				v.minValue(0),
 				v.description(
-					"The experiment's version the writer read, 0 for one never changed: another is a conflict (409)",
+					"The experiment's own version the writer read (`experiment_version` in a rollout's answer), 0 for one never changed: another is a conflict (409). A rollout leaves it as it is: it moves its flag's version, `expected_flag_version`",
+				),
+			),
+		),
+		expected_flag_version: v.optional(
+			v.pipe(
+				v.number(),
+				v.integer(),
+				v.minValue(1),
+				v.description(
+					"The version of the experiment's flag the writer read (`flag.version` in a rollout's answer), which each rollout moves: another is a conflict (409)",
 				),
 			),
 		),
@@ -4027,6 +4063,16 @@ export const Reach = v.pipe(
 	v.description("A dry run's: whom the flag reaches now and would after, estimated (§5.45)"),
 );
 
+/** A dry run's blockers: none, where the write would be made (§5.45). */
+const DryBlockers = v.optional(
+	v.pipe(
+		v.array(v.record(v.string(), v.unknown())),
+		v.description(
+			"A dry run's: what of the agent policy holds the write, none where it would be made. One that would be held answers the refusal instead, its `blockers` every one of them",
+		),
+	),
+);
+
 export const FlagWriteAnswer = v.object({
 	changed: v.pipe(
 		v.boolean(),
@@ -4034,16 +4080,26 @@ export const FlagWriteAnswer = v.object({
 	),
 	dry_run: v.optional(v.boolean()),
 	flag: Flag,
+	experiment_version: v.optional(
+		v.pipe(
+			v.number(),
+			v.description(
+				"An experiment's rollout: the experiment's own version, its `expected_version`, which a rollout leaves as it is; `flag.version` is its flag's, its `expected_flag_version`",
+			),
+		),
+	),
 	exposure: ExposureField,
 	changes: v.array(ActivityChange),
 	activity_id: v.pipe(v.nullable(v.number()), v.description("The activity record's entry for it")),
 	annotation_id: v.optional(v.nullable(v.string())),
 	reach: v.optional(Reach),
+	blockers: DryBlockers,
 });
 
 export const RevertAnswer = v.object({
 	changed: v.boolean(),
 	dry_run: v.optional(v.boolean()),
+	blockers: DryBlockers,
 	reverted: v.pipe(v.number(), v.description("The entry put back")),
 	scope: ActivityScopeField,
 	item_id: v.string(),
@@ -6657,12 +6713,56 @@ export const PathsV1Answer = v.object({
 	meta: Meta,
 });
 
+/** One way the agent policy holds a write (§5.45). */
+const PolicyBlocker = v.object({
+	code: v.pipe(
+		v.string(),
+		v.description("Why: `agent_ceiling`, `agent_guardrail_pending`, `agent_dwell`, …"),
+	),
+	status: v.pipe(v.number(), v.description("403 where a person decides, 429 where time lifts it")),
+	detail: v.string(),
+	approvable: v.pipe(
+		v.boolean(),
+		v.description(
+			"Whether a person's approval of a change request lifts it: not the waits, nor agents shut out",
+		),
+	),
+	retry_after: v.optional(v.pipe(v.number(), v.description("Seconds until time lifts it"))),
+	retry_at: v.optional(v.pipe(v.string(), v.description("When time lifts it"))),
+	extra: v.optional(v.record(v.string(), v.unknown())),
+});
+
 export const ErrorBody = v.object({
 	type: v.picklist(ERROR_TYPES),
 	code: v.string(),
 	detail: v.string(),
 	attr: v.optional(v.string()),
 	extra: v.optional(v.record(v.string(), v.unknown())),
+	retry_after: v.optional(
+		v.pipe(
+			v.number(),
+			v.description(
+				"An agent policy refusal's: the seconds `Retry-After` says, where waiting lifts it",
+			),
+		),
+	),
+	retry_at: v.optional(v.pipe(v.string(), v.description("And when, as an instant"))),
+	blockers: v.optional(
+		v.pipe(
+			v.array(PolicyBlocker),
+			v.description(
+				"An agent policy refusal's (§5.45): every way the policy holds the write, in the order to clear them — who may change it and how far, then a guardrail's hold, then what time lifts — the first the one answered with",
+			),
+		),
+	),
+	asks_person: v.optional(
+		v.pipe(
+			v.boolean(),
+			v.description(
+				"An agent policy refusal's: whether the write itself, rather than a dry run of it, would be asked of a person instead, as a change request",
+			),
+		),
+	),
 });
 
 /** What a page says, streamed: `meta` after the rows, or `error` where it would be. */
@@ -7223,12 +7323,34 @@ export const ExperimentExposuresAnswer = v.object({
 					v.pipe(
 						v.object({
 							mode: v.picklist(["control", "visit_days"]),
-							units: v.optional(v.literal("stable")),
-							held_out: v.optional(v.number()),
-							exposed: v.optional(v.object({ stable: v.number(), cookieless: v.number() })),
+							units: v.pipe(
+								v.picklist(["stable", "stable_and_visit_days"]),
+								v.description(
+									"What the timeseries and the split's check count: the visitors with an identity of their own; or those and each cookieless visitor's day",
+								),
+							),
+							held_out: v.optional(
+								v.pipe(
+									v.number(),
+									v.description(
+										"`control`: the cookieless visit days held in the control, none counted",
+									),
+								),
+							),
+							exposed: v.pipe(
+								v.object({ stable: v.number(), cookieless: v.number() }),
+								v.description("How many of each segment were exposed"),
+							),
+							segments: v.pipe(
+								v.object({
+									stable: v.record(v.string(), v.number()),
+									cookieless: v.record(v.string(), v.number()),
+								}),
+								v.description("Each segment's exposed, by variant"),
+							),
 						}),
 						v.description(
-							"With `cookieless`: `control`, the cookieless visit days held in the control, none in the timeseries or the split's check; `visit_days`, how many of each segment the timeseries counts (§5.46)",
+							"With `cookieless`, or the saved experiment's own where the question reads one's rule: `control`, the cookieless visit days held in the control, none in the timeseries or the split's check; `visit_days`, both segments counted (§5.46)",
 						),
 					),
 				),

@@ -115,6 +115,12 @@ export interface FlagsBootstrap {
 export interface FlagReadOptions {
 	/** Send `$feature_flag_called`, once per flag and value, as experiments count exposures. Default true. */
 	readonly sendEvent?: boolean | undefined;
+	/**
+	 * posthog-js's spelling of `sendEvent` (its `FeatureFlagOptions`), taken
+	 * the same: code written for posthog-js reads flags here as it did there.
+	 * Where both are given, `sendEvent` holds.
+	 */
+	readonly send_event?: boolean | undefined;
 	/** Only a value `/flags` answered this page, never one kept from before or bootstrapped. */
 	readonly fresh?: boolean | undefined;
 }

@@ -809,7 +809,7 @@ describe.skipIf(!hasDuckDb())("plovent's own", () => {
 				{ key: "beta", type: "flag", value: true, operator: "flag_evaluates_to" },
 			],
 		});
-		expect(body).toMatchObject({ affected: 2, total: 4, neutral: ["the flag beta's value"] });
+		expect(body).toMatchObject({ affected: 2, total: 4, neutral: ["the value of the flag beta"] });
 	});
 
 	it("refuses a group's property in a flag of people", async () => {

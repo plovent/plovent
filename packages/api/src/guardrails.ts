@@ -17,7 +17,7 @@ import {
 	resolvedMetrics,
 } from "@plovent/flags";
 import * as v from "valibot";
-import { mayTouch, type Refused } from "./agentpolicy.ts";
+import { mayTouch, quoted, type Refused } from "./agentpolicy.ts";
 import type { WritesAsked } from "./agentwrites.ts";
 import { isLimited } from "./auth.ts";
 import { ApiError, invalid, json, notFound } from "./errors.ts";
@@ -247,7 +247,7 @@ export async function setExperimentGuardrails(w: WritesAsked): Promise<Response>
 		w,
 		"Experiment",
 		itemId,
-		`The experiment ${found.experiment.name}`,
+		`The experiment ${quoted(found.experiment.name)}`,
 		change,
 	);
 	await guardrailsOf(w.store)({
@@ -290,7 +290,7 @@ export async function guardrailGate(
 	return {
 		code: "agent_guardrail_pending",
 		status: 429,
-		detail: `${thing}'s guardrails have not been checked since it was last widened, at ${iso(watch.last_increase_at)}: the next check is due at ${iso(at)}. Widen it again once one has.`,
+		detail: `The guardrails of ${thing} have not been checked since it was last widened, at ${iso(watch.last_increase_at)}: the next check is due at ${iso(at)}. Widen it again once one has.`,
 		retryAt: at,
 		extra: { next_check_at: iso(at) },
 	};

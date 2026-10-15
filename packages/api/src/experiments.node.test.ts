@@ -4851,7 +4851,38 @@ describe.skipIf(!hasDuckDb())("experiments and cookieless visitors (§5.46)", ()
 		expect(answer.status, JSON.stringify(answer.body)).toBe(200);
 		const got = answer.body.results as Json;
 		expect(got.total_exposures).toEqual({ control: 10, test: 10 });
-		expect(got.cookieless).toEqual({ mode: "control", units: "stable", held_out: 7 });
+		expect(got.cookieless).toEqual({
+			mode: "control",
+			units: "stable",
+			held_out: 7,
+			exposed: { stable: 20, cookieless: 7 },
+			segments: { stable: { control: 10, test: 10 }, cookieless: { control: 4, test: 3 } },
+		});
+	});
+
+	it("takes a saved experiment's own treatment where the question names none, as its results do", async () => {
+		const setup = async (flags: MemoryFlagStore, now: number) => {
+			const made = await flags.experiments({
+				op: "create",
+				fields: { name: "Held", feature_flag_key: FLAG },
+				by: "admin",
+				now,
+			});
+			if ("refused" in made) throw new Error(JSON.stringify(made.refused));
+		};
+		const answer = await ask(
+			withCookieless(),
+			{ kind: "experiment_exposures", ...window },
+			{ setup },
+		);
+		expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+		const got = answer.body.results as Json;
+		// Its own `cookieless`, `control` unless set: held out, and said so, as `saved_experiment_results` says it.
+		expect(got.total_exposures).toEqual({ control: 10, test: 10 });
+		expect(got.cookieless).toMatchObject({ mode: "control", units: "stable", held_out: 7 });
+		// Without a saved experiment, flag calls are counted as they come, and nothing is said of them.
+		const plain = await ask(withCookieless(), { kind: "experiment_exposures", ...window });
+		expect((plain.body.results as Json).cookieless).toBeUndefined();
 	});
 
 	it("is not asked of a group experiment", async () => {

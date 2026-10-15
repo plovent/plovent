@@ -24,6 +24,9 @@ import type { StoredCohort, StoredFlag } from "./store.ts";
 import { type StoredSurvey, type SurveyFlagRole, surveyRunning } from "./surveys.ts";
 import type { Rule } from "./types.ts";
 
+/** A name a person gave, quoted where words are written around it: it may hold spaces, and end as a word would. */
+const named = (name: string): string => JSON.stringify(name);
+
 /** A flag as whom it reaches is read from: on or off, and its rules. */
 export type FlagShape = Pick<StoredFlag, "active" | "filters">;
 
@@ -187,19 +190,19 @@ export function surveyEffect(
 	if (targetingBefore && !targetingAfter) {
 		return unmeasured(
 			internalAfter,
-			`takes the survey ${after.name}'s targeting away: it is shown to everyone`,
+			`takes the targeting of the survey ${named(after.name)} away: it is shown to everyone`,
 		);
 	}
 	if (targetingBefore && targetingAfter && targetingBefore.id !== targetingAfter.id) {
 		return unmeasured(
 			targetingAfter,
-			`targets the survey ${after.name} with another flag, ${targetingAfter.key}`,
+			`targets the survey ${named(after.name)} with another flag, ${targetingAfter.key}`,
 		);
 	}
 	if (before.linked_flag_id !== null && after.linked_flag_id !== before.linked_flag_id) {
 		return unmeasured(
 			targetingAfter ?? internalAfter,
-			`unlinks the survey ${after.name} from the flag that limited whom it is shown to`,
+			`unlinks the survey ${named(after.name)} from the flag that limited whom it is shown to`,
 		);
 	}
 	const internalBefore = kept(before.internal_targeting_flag_id);
@@ -210,7 +213,7 @@ export function surveyEffect(
 	) {
 		return unmeasured(
 			internalAfter,
-			`shows the survey ${after.name} again to people its own flag left out`,
+			`shows the survey ${named(after.name)} again to people its own flag left out`,
 		);
 	}
 	if (targetingBefore && targetingAfter) {
@@ -221,14 +224,14 @@ export function surveyEffect(
 						exposure: "increase",
 						flag: ofFlag(targetingAfter),
 						shares: rises,
-						why: `rolls the survey ${after.name}'s targeting flag ${targetingAfter.key} out further`,
+						why: `rolls the targeting flag ${targetingAfter.key} of the survey ${named(after.name)} out further`,
 					}
 				: NO_EFFECT;
 		}
 		if (flagExposure(targetingBefore.shape, targetingAfter.shape) === "increase") {
 			return unmeasured(
 				targetingAfter,
-				`changes whom the survey ${after.name}'s targeting flag ${targetingAfter.key} reaches`,
+				`changes whom the targeting flag ${targetingAfter.key} of the survey ${named(after.name)} reaches`,
 			);
 		}
 	}
@@ -251,7 +254,7 @@ export function featureEffect(
 			exposure,
 			flag,
 			shares: rises,
-			why: `rolls the early access feature ${name}'s flag ${after.key} out further`,
+			why: `rolls the flag ${after.key} of the early access feature ${named(name)} out further`,
 		};
 	}
 	const opening = enrolls(after.shape.filters) && !(before && enrolls(before.shape.filters));
@@ -260,8 +263,8 @@ export function featureEffect(
 		flag,
 		shares: null,
 		why: opening
-			? `gives the early access feature ${name} to whoever opted in to it, through its flag ${after.key}`
-			: `widens whom the early access feature ${name}'s flag ${after.key} reaches`,
+			? `gives the early access feature ${named(name)} to whoever opted in to it, through its flag ${after.key}`
+			: `widens whom the flag ${after.key} of the early access feature ${named(name)} reaches`,
 	};
 }
 

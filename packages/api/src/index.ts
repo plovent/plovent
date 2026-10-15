@@ -21,6 +21,7 @@ export type { SubscriptionsDeps } from "./subscriptions.ts";
 export { ADMIN, authenticate, type Caller, isLimited } from "./auth.ts";
 export { AGENT_WRITES_DEFAULTS, type AgentWritesSettings, agentWritesOf } from "./agentpolicy.ts";
 export { INTENT_HEADER, LINKS_HEADER, type Via } from "./agentwrites.ts";
+export { changeLink } from "./changelink.ts";
 export { ApiError, type ErrorBody, type ErrorType } from "./errors.ts";
 export { cacheApiEndpointCache, type EndpointCache, memoryEndpointCache } from "./endpoints.ts";
 export {

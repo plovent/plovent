@@ -99,7 +99,7 @@ export function conditionsOf(
 		const at = `properties[${i}]`;
 		const negated = condition.negation === true;
 		if (condition.type === "flag") {
-			neutral.push(`the flag ${String(condition.key)}'s value`);
+			neutral.push(`the value of the flag ${String(condition.key)}`);
 			return;
 		}
 		if (condition.type === "cohort") {

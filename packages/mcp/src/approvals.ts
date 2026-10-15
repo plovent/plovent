@@ -24,6 +24,8 @@ const isObject = (value: unknown): value is Json =>
 export interface ApprovalRequired {
 	approval_required: true;
 	detail: string;
+	/** What the policy held, as a refusal says it: its status, code, words and every blocker. */
+	refused?: { status?: number; code: string; detail: string; blockers?: unknown[] };
 	request: {
 		id: number;
 		status: string;
@@ -174,11 +176,10 @@ const told = (text: string, isError = true): Json => ({
  */
 const toldRefused = (
 	text: string,
-	refused: { code: string; detail: string; status?: number },
+	refused: { code: string; detail: string; status?: number; blockers?: unknown[] },
 	request: { id: number; status: string; approve_url?: string | null; expires_at?: string },
-): Json => ({
-	content: [{ type: "text", text }],
-	structuredContent: {
+): Json => {
+	const structured = {
 		refused,
 		change_request: {
 			id: request.id,
@@ -186,9 +187,14 @@ const toldRefused = (
 			...(request.approve_url === undefined ? {} : { approve_url: request.approve_url }),
 			...(request.expires_at === undefined ? {} : { expires_at: request.expires_at }),
 		},
-	},
-	isError: true,
-});
+	};
+	// The words, then what they say as the structure says it: one shape, a refusal's.
+	return {
+		content: [{ type: "text", text: `${text} ${JSON.stringify(structured)}` }],
+		structuredContent: structured,
+		isError: true,
+	};
+};
 
 /** The URL elicitation that shows the person the approval page. */
 function asking(required: ApprovalRequired["request"], url: string): Json {
@@ -228,7 +234,9 @@ export async function approvalNeeded(call: ApprovalCall, body: ApprovalRequired)
 	// Not made, and nothing to retry: the person decides on the page, and `change_request` says what came of it.
 	return toldRefused(
 		`${body.detail} This is not a failed call: do not retry it. Change request ${request.id} waits for a person.`,
-		request.refused,
+		isObject(body.refused) && typeof body.refused.code === "string"
+			? body.refused
+			: request.refused,
 		request,
 	);
 }

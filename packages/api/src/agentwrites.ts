@@ -36,13 +36,18 @@ import {
 	admit,
 	type AgentWritesSettings,
 	agentWritesOf,
+	approvable,
+	capitalized,
+	increaseBlockers,
 	judgeCreate,
-	judgeIncrease,
 	mayTouch,
 	nextRung,
+	ordered,
+	quoted,
 	type Refused,
 } from "./agentpolicy.ts";
 import { type Caller, isLimited } from "./auth.ts";
+import { changeLink } from "./changelink.ts";
 import { ApiError, conflict, invalid, json, notFound } from "./errors.ts";
 import { flagJson } from "./flagjson.ts";
 import { guardrailGate } from "./guardrails.ts";
@@ -144,22 +149,34 @@ export function noteOf(w: WritesAsked, extra: Partial<ActivityNote> = {}): Activ
 	};
 }
 
-/** The links header read; what is not an object of strings, none. */
+/**
+ * The links header read; what is not an object of strings, none. Its
+ * `change` is a pull request's or commit's URL, a commit as a reference, or a
+ * commit not pushed yet as `{ commit, branch, repo }` (`changeLink`): a URL
+ * that is not one is refused, as the body's would be.
+ */
 function linksOf(header: string | null): NonNullable<ActivityNote["links"]> {
 	if (!header) return {};
+	let parsed: unknown;
 	try {
-		const parsed = JSON.parse(header) as unknown;
-		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-		const links: Record<string, string> = {};
-		for (const kind of LINK_KINDS) {
-			const value = (parsed as Record<string, unknown>)[kind];
-			// The server's own links are never taken from what a caller sends.
-			if (!SERVER_LINKS.has(kind) && typeof value === "string") links[kind] = value;
-		}
-		return links;
+		parsed = JSON.parse(header) as unknown;
 	} catch {
 		return {};
 	}
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+	const links: Record<string, string> = {};
+	for (const kind of LINK_KINDS) {
+		const value = (parsed as Record<string, unknown>)[kind];
+		// The server's own links are never taken from what a caller sends.
+		if (SERVER_LINKS.has(kind)) continue;
+		if (kind === "change" && value !== undefined && value !== null) {
+			const change = changeLink(value);
+			if (typeof change !== "string")
+				throw invalid("invalid_value", change.problem, "links.change");
+			links.change = change;
+		} else if (typeof value === "string") links[kind] = value;
+	}
+	return links;
 }
 
 /** A note with what the body says of the write over what its headers say. */
@@ -180,27 +197,42 @@ function withBody(
  * has approvals on and the refusal is one a person may lift.
  */
 export class PolicyRefusal extends ApiError {
+	/** The refusal it answers with: the first of its blockers. */
 	readonly refused: Refused;
+	/** Every way the policy holds the write, in the order they are said (`ordered`). */
+	readonly blockers: readonly Refused[];
 	/** When it was refused: what its retry header counts from. */
 	private readonly at: number;
+	/** Whether the write, not a dry run, would ask a person instead (`approvals.ts`). */
+	private readonly asks: boolean;
 
-	constructor(refused: Refused, now: number) {
+	constructor(refused: Refused | readonly Refused[], now: number, asksPerson = false) {
+		const blockers = ordered("code" in refused ? [refused] : refused);
+		const first = blockers[0];
+		if (!first) throw new Error("a policy refusal names at least one blocker");
 		const retry: Record<string, string> =
-			refused.retryAt === undefined
+			first.retryAt === undefined
 				? {}
-				: { "retry-after": String(Math.max(1, Math.ceil((refused.retryAt - now) / 1000))) };
+				: { "retry-after": String(secondsUntil(first.retryAt, now)) };
 		super(
-			refused.status,
+			first.status,
 			{
-				type: refused.status === 429 ? "throttled_error" : "permission_denied",
-				code: refused.code,
-				detail: refused.detail,
-				...(refused.extra ? { extra: refused.extra } : {}),
+				type: first.status === 429 ? "throttled_error" : "permission_denied",
+				code: first.code,
+				detail: first.detail,
+				...(first.extra ? { extra: first.extra } : {}),
+				...(first.retryAt === undefined
+					? {}
+					: { retry_after: secondsUntil(first.retryAt, now), retry_at: isoAt(first.retryAt) }),
+				blockers: blockers.map((one) => blockerJson(one, now)),
+				asks_person: asksPerson,
 			},
 			retry,
 		);
-		this.refused = refused;
+		this.refused = first;
+		this.blockers = blockers;
 		this.at = now;
+		this.asks = asksPerson;
 	}
 
 	/**
@@ -209,15 +241,44 @@ export class PolicyRefusal extends ApiError {
 	 */
 	named(caller: Caller): PolicyRefusal {
 		const template = caller.template ?? "custom";
+		const [first, ...rest] = this.blockers;
+		if (!first) return this;
 		return new PolicyRefusal(
-			{
-				...this.refused,
-				detail: `${this.refused.detail} (This credential is on the \`${template}\` template, which the project's limits hold: one with full access can make this change.)`,
-				extra: { ...this.refused.extra, template, limited: true },
-			},
+			[
+				{
+					...first,
+					detail: `${first.detail} (This credential is on the \`${template}\` template, which the project's limits hold: one with full access can make this change.)`,
+					extra: { ...first.extra, template, limited: true },
+				},
+				...rest,
+			],
 			this.at,
+			this.asks,
 		);
 	}
+
+	/** The same refusal, saying whether the write itself, rather than a dry run of it, asks a person instead. */
+	asking(asksPerson: boolean): PolicyRefusal {
+		return new PolicyRefusal(this.blockers, this.at, asksPerson);
+	}
+}
+
+const isoAt = (at: number) => new Date(at).toISOString();
+/** Whole seconds until an instant, at least one: a `Retry-After`. */
+const secondsUntil = (at: number, now: number) => Math.max(1, Math.ceil((at - now) / 1000));
+
+/** One blocker as an answer says it: why, whether a person's approval lifts it, and when time does. */
+function blockerJson(one: Refused, now: number) {
+	return {
+		code: one.code,
+		status: one.status,
+		detail: one.detail,
+		approvable: approvable(one),
+		...(one.retryAt === undefined
+			? {}
+			: { retry_after: secondsUntil(one.retryAt, now), retry_at: isoAt(one.retryAt) }),
+		...(one.extra ? { extra: one.extra } : {}),
+	};
 }
 
 /** The policy's refusal as the API answers it: 403, or 429 with when to try again. */
@@ -228,6 +289,29 @@ export function refusal(refused: Refused, now: number): ApiError {
 export const enforce = (refused: Refused | null, now: number) => {
 	if (refused) throw refusal(refused, now);
 };
+
+/**
+ * What a write meets of the policy, gathered rather than thrown at the first:
+ * a dry run, and a write refused, say every blocker at once, the one that no
+ * wait lifts first (§5.45).
+ */
+export class Held {
+	private readonly found: Refused[] = [];
+
+	add(...refused: ReadonlyArray<Refused | null | undefined | readonly Refused[]>): this {
+		for (const one of refused) {
+			if (!one) continue;
+			if ("code" in one) this.found.push(one);
+			else this.found.push(...one);
+		}
+		return this;
+	}
+
+	/** Refused with them all, where there are any. */
+	enforce(now: number): void {
+		if (this.found.length > 0) throw new PolicyRefusal(this.found, now);
+	}
+}
 
 /** The project's limits, and whether agents are let in at all. */
 export async function admitted(w: WritesAsked): Promise<AgentWritesSettings> {
@@ -267,6 +351,20 @@ function stale(thing: string, current: number, expected: number): ApiError {
 	const error = conflict(
 		`${thing} is at version ${current}, not ${expected}: it changed since it was read. Read it again, and decide again.`,
 	);
+	error.body.extra = { current_version: current };
+	return error;
+}
+
+/**
+ * An experiment's version the writer read that is not the one kept: said
+ * apart from its flag's, which every rollout moves where the experiment's
+ * stays, so a writer who read the flag's knows which to send.
+ */
+function staleExperiment(name: string, current: number, expected: number): ApiError {
+	const error = conflict(
+		`The experiment ${quoted(name)} is at version ${current}, not ${expected}: it changed since it was read, or ${expected} is its flag's version. \`expected_version\` names the experiment's own version, which a rollout leaves as it is; \`expected_flag_version\` names its flag's, which each rollout moves. Read it again, and decide again.`,
+	);
+	error.body.attr = "expected_version";
 	error.body.extra = { current_version: current };
 	return error;
 }
@@ -409,8 +507,9 @@ async function changeFlag(w: WritesAsked, change: FlagChange): Promise<Response>
 			scope: "FeatureFlag",
 			item_id: String(flag.id),
 		});
-		enforce(mayTouch(access, "rollout", `The flag ${flag.key}`), w.now());
-		await judgeFlagIncrease(w, settings, change);
+		const held = new Held().add(mayTouch(access, "rollout", `The flag ${flag.key}`));
+		await judgeFlagIncrease(w, settings, change, held);
+		held.enforce(w.now());
 	}
 	if (body.dry_run) {
 		return json({
@@ -420,6 +519,7 @@ async function changeFlag(w: WritesAsked, change: FlagChange): Promise<Response>
 			exposure,
 			changes,
 			activity_id: null,
+			blockers: [],
 			...(await reachOf(w, flag, planned)),
 		});
 	}
@@ -451,11 +551,12 @@ async function changeFlag(w: WritesAsked, change: FlagChange): Promise<Response>
 	});
 }
 
-/** An agent's widening of a flag, judged; narrowing it is never held up. */
+/** An agent's widening of a flag, judged into `held`; narrowing it is never held up. */
 async function judgeFlagIncrease(
 	w: WritesAsked,
 	settings: AgentWritesSettings,
 	change: FlagChange,
+	held: Held,
 ) {
 	const { flag, planned } = change;
 	const stats = await w.store.activity({
@@ -471,36 +572,33 @@ async function judgeFlagIncrease(
 		const before = rolloutRule(flag, id);
 		const after = rolloutRule(planned, id);
 		if (after.rollout_percentage <= before.rollout_percentage) return;
-		// Its guardrails first: no rung after a rollback, nor while the last one is unchecked.
-		if (flag.active)
-			enforce(await guardrailGate(w, "FeatureFlag", String(flag.id), thing), w.now());
+		// Its guardrails: no rung after a rollback, nor while the last one is unchecked.
+		if (flag.active) held.add(await guardrailGate(w, "FeatureFlag", String(flag.id), thing));
 		// Off, its rollout climbs the ladder all the same, so turning it on can only restore.
-		enforce(
-			judgeIncrease(settings, stats, w.now(), {
+		held.add(
+			increaseBlockers(settings, stats, w.now(), {
 				from: before.rollout_percentage,
 				to: after.rollout_percentage,
 				ladder: true,
 				live: flag.active,
 				thing,
 			}),
-			w.now(),
 		);
 		return;
 	}
 	if (change.activity === "enabled" && !flag.active) {
 		const to = widest(planned);
 		const restoring = await lastLiveShare(w.store, flag);
-		enforce(await guardrailGate(w, "FeatureFlag", String(flag.id), thing), w.now());
+		held.add(await guardrailGate(w, "FeatureFlag", String(flag.id), thing));
 		// Back on to what it reached before it was turned off; else a first turn on, from nothing.
-		enforce(
-			judgeIncrease(settings, stats, w.now(), {
+		held.add(
+			increaseBlockers(settings, stats, w.now(), {
 				from: 0,
 				to,
 				ladder: to > restoring,
 				live: true,
 				thing,
 			}),
-			w.now(),
 		);
 	}
 }
@@ -563,15 +661,13 @@ export async function guardFlagCreate(
 ): Promise<void> {
 	if (!isLimited(w.caller)) return;
 	const settings = await admitted(w);
+	const held = new Held();
 	if (fields.agent_access !== undefined) {
-		throw refusal(
-			{
-				code: "agent_no_limits",
-				status: 403,
-				detail: "`agent_access` is set with full access: a limited credential may not set it.",
-			},
-			w.now(),
-		);
+		held.add({
+			code: "agent_no_limits",
+			status: 403,
+			detail: "`agent_access` is set with full access: a limited credential may not set it.",
+		});
 	}
 	const stats = await w.store.activity({
 		op: "stats",
@@ -579,23 +675,23 @@ export async function guardFlagCreate(
 		item_id: "",
 		now: w.now(),
 	});
-	enforce(judgeCreate(settings, stats, w.now()), w.now());
+	held.add(judgeCreate(settings, stats, w.now()));
 	const to = widest({
 		active: fields.active ?? true,
 		filters: (fields.filters ?? { rules: [] }) as StoredFlag["filters"],
 	});
 	if (to > 0) {
-		enforce(
-			judgeIncrease(settings, stats, w.now(), {
+		held.add(
+			increaseBlockers(settings, stats, w.now(), {
 				from: 0,
 				to,
 				ladder: true,
 				live: false,
 				thing: "a new flag",
 			}),
-			w.now(),
 		);
 	}
+	held.enforce(w.now());
 }
 
 /** `PATCH` and `DELETE /v0/flags/{key}` by an agent: neither is its to send. */
@@ -647,7 +743,7 @@ export function experimentGuard(w: WritesAsked): ExperimentGuard {
 			scope: "Experiment",
 			item_id: String(id),
 		});
-		enforce(mayTouch(access, "any", thing), w.now());
+		return mayTouch(access, "any", thing);
 	};
 	return {
 		note: () => noteOf(w),
@@ -660,93 +756,85 @@ export function experimentGuard(w: WritesAsked): ExperimentGuard {
 				item_id: "",
 				now: w.now(),
 			});
-			enforce(judgeCreate(settings, stats, w.now()), w.now());
+			const held = new Held().add(judgeCreate(settings, stats, w.now()));
 			const first = nextRung(settings.ladder, 0);
 			const rollout = fields.rollout_percentage ?? first;
 			if (fields.start_date !== undefined && fields.start_date !== null) {
-				enforce(
-					judgeIncrease(settings, stats, w.now(), {
+				held.add(
+					increaseBlockers(settings, stats, w.now(), {
 						from: 0,
 						to: rollout,
 						ladder: true,
 						live: false,
 						thing: "a new experiment",
 					}),
-					w.now(),
 				);
 			}
+			held.enforce(w.now());
 			return fields.external ? fields : { ...fields, rollout_percentage: rollout };
 		},
 		async update(id, fields) {
 			if (!agent) return;
 			await admitted(w);
-			await owned(id, `The experiment ${id}`);
+			const held = new Held().add(await owned(id, `The experiment ${id}`));
 			if (fields.deleted === true || fields.archived === true) {
-				throw refusal(
-					{
-						code: "agent_no_delete",
-						status: 403,
-						detail:
-							"A limited credential never deletes or archives an experiment by an edit: one with full access can, or this one can end or pause it.",
-					},
-					w.now(),
-				);
+				held.add({
+					code: "agent_no_delete",
+					status: 403,
+					detail:
+						"A limited credential never deletes or archives an experiment by an edit: one with full access can, or this one can end or pause it.",
+				});
 			}
 			if (fields.start_date !== undefined || fields.end_date !== undefined) {
-				throw refusal(
-					{
-						code: "agent_narrow_only",
-						status: 403,
-						detail:
-							"A limited credential launches and ends an experiment through `…/launch` and `…/end`, which the policy judges, not by setting its dates.",
-					},
-					w.now(),
-				);
+				held.add({
+					code: "agent_narrow_only",
+					status: 403,
+					detail:
+						"A limited credential launches and ends an experiment through `…/launch` and `…/end`, which the policy judges, not by setting its dates.",
+				});
 			}
+			held.enforce(w.now());
 		},
 		async lifecycle(id, change) {
 			if (!agent) return;
 			const settings = await admitted(w);
 			const found = await read(id);
-			const thing = `the experiment ${found.experiment.name}`;
-			await owned(id, `The experiment ${found.experiment.name}`);
+			const thing = `the experiment ${quoted(found.experiment.name)}`;
+			const held = new Held().add(
+				await owned(id, `The experiment ${quoted(found.experiment.name)}`),
+			);
 			if (change.action === "reset") {
-				throw refusal(
-					{
-						code: "agent_no_reset",
-						status: 403,
-						detail: "A reset drops an experiment's points: only full access resets one.",
-					},
-					w.now(),
-				);
+				held.add({
+					code: "agent_no_reset",
+					status: 403,
+					detail: "A reset drops an experiment's points: only full access resets one.",
+				});
 			}
 			if (change.action === "ship_variant" && settings.ceiling < 100) {
-				throw refusal(
-					{
-						code: "agent_no_ship",
-						status: 403,
-						detail: `Shipping a variant serves it to everyone, past this project's ceiling for limited credentials, ${settings.ceiling}%: one with full access ships it, or raises \`agent_writes.ceiling\` to 100.`,
-						extra: { ceiling: settings.ceiling },
-					},
-					w.now(),
+				held.add({
+					code: "agent_no_ship",
+					status: 403,
+					detail: `Shipping a variant serves it to everyone, past this project's ceiling for limited credentials, ${settings.ceiling}%: one with full access ships it, or raises \`agent_writes.ceiling\` to 100.`,
+					extra: { ceiling: settings.ceiling },
+				});
+			}
+			if (change.action === "launch" || change.action === "resume") {
+				const rule = ruleOf(found.experiment, found.flag ?? undefined);
+				const to = rule?.rollout_percentage ?? 0;
+				const stats = await statsOfExperiment(w, found);
+				held.add(await guardrailGate(w, "Experiment", String(id), thing));
+				held.add(
+					increaseBlockers(settings, stats, w.now(), {
+						from: 0,
+						to,
+						// A launch is a first widening, from nothing; a resume restores what was paused.
+						ladder: change.action === "launch",
+						live: true,
+						thing,
+					}),
 				);
 			}
-			if (change.action !== "launch" && change.action !== "resume") return;
-			const rule = ruleOf(found.experiment, found.flag ?? undefined);
-			const to = rule?.rollout_percentage ?? 0;
-			const stats = await statsOfExperiment(w, found);
-			enforce(await guardrailGate(w, "Experiment", String(id), thing), w.now());
-			enforce(
-				judgeIncrease(settings, stats, w.now(), {
-					from: 0,
-					to,
-					// A launch is a first widening, from nothing; a resume restores what was paused.
-					ladder: change.action === "launch",
-					live: true,
-					thing,
-				}),
-				w.now(),
-			);
+			held.enforce(w.now());
 		},
 	};
 }
@@ -780,14 +868,27 @@ export async function setExperimentRollout(w: WritesAsked): Promise<Response> {
 		Number.isSafeInteger(id) && id > 0 ? await w.store.experiments({ op: "get", id }) : null;
 	if (!found) throw notFound(`there is no experiment with the id ${w.id}`);
 	const { experiment, flag } = found;
+	const named = `the experiment ${quoted(experiment.name)}`;
 	if (body.expected_version !== undefined && experiment.version !== body.expected_version) {
-		throw stale(`The experiment ${experiment.name}`, experiment.version, body.expected_version);
+		throw staleExperiment(experiment.name, experiment.version, body.expected_version);
 	}
 	const rule = ruleOf(experiment, flag ?? undefined);
 	if (!flag || !rule) {
 		throw conflict(
-			`the experiment ${experiment.name} keeps no rule of a flag here: its rollout is another service's, or its rule is gone`,
+			`${capitalized(named)} keeps no rule of a flag here: its rollout is another service's, or its rule is gone`,
 		);
+	}
+	// Its flag's version moves with every rollout, where the experiment's does not.
+	if (body.expected_flag_version !== undefined && flag.version !== body.expected_flag_version) {
+		const error = conflict(
+			`The flag ${flag.key} of ${named} is at version ${flag.version}, not ${body.expected_flag_version}: it changed since it was read. Read it again, and decide again.`,
+		);
+		error.body.attr = "expected_flag_version";
+		error.body.extra = {
+			current_flag_version: flag.version,
+			experiment_version: experiment.version,
+		};
+		throw error;
 	}
 	const filters = {
 		...flag.filters,
@@ -805,40 +906,36 @@ export async function setExperimentRollout(w: WritesAsked): Promise<Response> {
 			scope: "Experiment",
 			item_id: String(experiment.id),
 		});
-		enforce(mayTouch(access, "any", `The experiment ${experiment.name}`), w.now());
+		const held = new Held().add(mayTouch(access, "any", capitalized(named)));
 		if (body.rollout_percentage > rule.rollout_percentage) {
 			const status = experimentStatus(experiment, rule);
 			if (status === "running") {
-				enforce(
-					await guardrailGate(
-						w,
-						"Experiment",
-						String(experiment.id),
-						`the experiment ${experiment.name}`,
-					),
-					w.now(),
-				);
+				held.add(await guardrailGate(w, "Experiment", String(experiment.id), named));
 			}
-			enforce(
-				judgeIncrease(settings, await statsOfExperiment(w, found), w.now(), {
+			held.add(
+				increaseBlockers(settings, await statsOfExperiment(w, found), w.now(), {
 					from: rule.rollout_percentage,
 					to: body.rollout_percentage,
 					ladder: true,
 					live: status === "running",
-					thing: `the experiment ${experiment.name}`,
+					thing: named,
 				}),
-				w.now(),
 			);
 		}
+		held.enforce(w.now());
 	}
+	// Both versions, named apart: the experiment's, which a rollout leaves, and its flag's, which it moves.
+	const versions = { experiment_version: experiment.version };
 	if (body.dry_run) {
 		return json({
 			changed: changes.length > 0,
 			dry_run: true,
 			flag: flagJson(planned),
+			...versions,
 			exposure,
 			changes,
 			activity_id: null,
+			blockers: [],
 			...(await reachOf(w, flag, planned)),
 		});
 	}
@@ -846,6 +943,7 @@ export async function setExperimentRollout(w: WritesAsked): Promise<Response> {
 		return json({
 			changed: false,
 			flag: flagJson(flag),
+			...versions,
 			exposure: "none",
 			changes,
 			activity_id: null,
@@ -862,11 +960,12 @@ export async function setExperimentRollout(w: WritesAsked): Promise<Response> {
 	const annotation = await annotated(
 		w,
 		entry,
-		`rolled the experiment ${experiment.name} out to ${body.rollout_percentage}%`,
+		`rolled ${named} out to ${body.rollout_percentage}%`,
 	);
 	return json({
 		changed: true,
 		flag: flagJson(written.flag),
+		...versions,
 		exposure,
 		changes,
 		activity_id: entry?.id ?? null,
@@ -884,8 +983,8 @@ export async function annotateExperiment(
 	const entry = await latestEntry(w.store, "Experiment", String(experiment.id));
 	const words =
 		change.action === "ship_variant"
-			? `shipped ${change.variant_key} of the experiment ${experiment.name}`
-			: `${change.action === "launch" ? "launched" : "resumed"} the experiment ${experiment.name}`;
+			? `shipped ${change.variant_key} of the experiment ${quoted(experiment.name)}`
+			: `${change.action === "launch" ? "launched" : "resumed"} the experiment ${quoted(experiment.name)}`;
 	await annotated(w, entry, words);
 }
 
@@ -1055,7 +1154,9 @@ async function planRevert(
 	const id = Number(entry.item_id);
 	const read = await store.experiments({ op: "get", id });
 	if (!read)
-		throw conflict(`the experiment ${entry.item_key} is gone: there is nothing to put back`);
+		throw conflict(
+			`the experiment ${quoted(entry.item_key)} is gone: there is nothing to put back`,
+		);
 	if (!force && read.experiment.version !== entry.after_version)
 		throw await changedSince(store, entry);
 	if (entry.activity === "shipped") {
@@ -1063,7 +1164,7 @@ async function planRevert(
 		const before = entry.flag_before as Partial<StoredFlag> | null | undefined;
 		if (!flag || !before?.filters) {
 			throw conflict(
-				`the experiment ${entry.item_key}'s flag is gone: its split cannot be put back`,
+				`the flag of the experiment ${quoted(entry.item_key)} is gone: its split cannot be put back`,
 			);
 		}
 		const fields = { filters: before.filters, active: before.active };
@@ -1144,6 +1245,7 @@ export async function revertActivity(w: WritesAsked): Promise<Response> {
 				changes,
 				activity_id: null,
 				lands: LANDS,
+				blockers: [],
 			});
 		}
 		const written = await w.store.updateCohort(plan.cohort.id, plan.fields, w.now(), {
@@ -1180,13 +1282,12 @@ export async function revertActivity(w: WritesAsked): Promise<Response> {
 				entry.scope === "Experiment"
 					? await w.store.activity({ op: "access", scope: "Experiment", item_id: entry.item_id })
 					: null;
-			enforce(
+			const held = new Held().add(
 				mayTouch(
 					experimentOwned ?? access,
 					narrow ? "rollout" : "any",
 					`The flag ${plan.flag.key}`,
 				),
-				w.now(),
 			);
 			if (exposure === "increase") {
 				const stats = await w.store.activity({
@@ -1196,17 +1297,17 @@ export async function revertActivity(w: WritesAsked): Promise<Response> {
 					now: w.now(),
 				});
 				// Putting back restores what was: judged for the ceiling and the dwell, not the ladder.
-				enforce(
-					judgeIncrease(settings, stats, w.now(), {
+				held.add(
+					increaseBlockers(settings, stats, w.now(), {
 						from: widest(plan.flag),
 						to: widest(plan.planned),
 						ladder: false,
 						live: true,
 						thing: `the flag ${plan.flag.key}`,
 					}),
-					w.now(),
 				);
 			}
+			held.enforce(w.now());
 		}
 		if (body.dry_run) {
 			return json({
@@ -1219,6 +1320,7 @@ export async function revertActivity(w: WritesAsked): Promise<Response> {
 				changes,
 				activity_id: null,
 				lands: LANDS,
+				blockers: [],
 				...(await reachOf(w, plan.flag, plan.planned)),
 			});
 		}
@@ -1254,7 +1356,7 @@ export async function revertActivity(w: WritesAsked): Promise<Response> {
 			scope: "Experiment",
 			item_id: String(read.experiment.id),
 		});
-		enforce(mayTouch(access, "any", `The experiment ${read.experiment.name}`), w.now());
+		enforce(mayTouch(access, "any", `The experiment ${quoted(read.experiment.name)}`), w.now());
 		if (change.action === "resume") {
 			await experimentGuard(w).lifecycle(read.experiment.id, { action: "resume" });
 		}
@@ -1270,6 +1372,7 @@ export async function revertActivity(w: WritesAsked): Promise<Response> {
 			changes: [],
 			activity_id: null,
 			lands: LANDS,
+			blockers: [],
 		});
 	}
 	const written = await w.store.experiments({

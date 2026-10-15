@@ -303,7 +303,7 @@ function scopeOf(
 			? { activation: specOf(question.activation, "activation", setting) }
 			: {}),
 		multiple_variants: question.multiple_variants ?? "exclude",
-		...(question.cookieless === undefined ? {} : { cookieless: cookielessOf(question, arms) }),
+		...cookielessScope(question, arms, answering),
 		...(question.rollout_misses_as === undefined
 			? {}
 			: { rollout_misses: rolloutMissesOf(question, arms) }),
@@ -323,6 +323,21 @@ function scopeOf(
 		matured,
 		now: new Date(setting.clock.now),
 	};
+}
+
+/**
+ * How the question treats cookieless visitors: as it says, else as the saved
+ * experiment whose rule it reads does, as that experiment's own results do;
+ * never a group experiment's, whose groups are split as they come.
+ */
+function cookielessScope(
+	question: Scoped,
+	arms: Arms,
+	answering: Answering,
+): { cookieless?: "control" | "visit_days" } {
+	if (question.cookieless !== undefined) return { cookieless: cookielessOf(question, arms) };
+	const saved = answering.experimentCookieless;
+	return saved !== undefined && arms.group_index === undefined ? { cookieless: saved } : {};
 }
 
 /** How the question treats cookieless visitors: not with a group experiment, whose groups are split as they come. */
@@ -740,12 +755,19 @@ export async function askExperimentExposures(
 	const counts = new Map<string, Map<string, number>>();
 	// Held in the control, cookieless visit days are none of the split's: counted apart.
 	const segments = { stable: 0, cookieless: 0 };
+	// And by variant, each segment's own: what was exposed of each.
+	const bySegment: Record<"stable" | "cookieless", Record<string, number>> = {
+		stable: {},
+		cookieless: {},
+	};
 	for (const row of outcome.answered.result.rows) {
 		const variant = String(row.variant);
 		const exposed = Number(row.exposed_count ?? 0);
 		const visit = scope.cookieless !== undefined && row[COOKIELESS_SEGMENT] === "cookieless";
 		if (scope.cookieless !== undefined && variant !== MULTIPLE_VARIANT_KEY) {
-			segments[visit ? "cookieless" : "stable"] += exposed;
+			const segment = visit ? "cookieless" : "stable";
+			segments[segment] += exposed;
+			bySegment[segment][variant] = (bySegment[segment][variant] ?? 0) + exposed;
 		}
 		if (visit && scope.cookieless === "control") continue;
 		const day = zone.iso(Number(row.day) * 1000).slice(0, 10);
@@ -798,16 +820,26 @@ export async function askExperimentExposures(
 			total_exposures,
 			sample_ratio_mismatch: sampleRatioMismatch(observed, shares),
 			bias_risk,
+			// As a saved experiment's results say it: what is counted, held out, and each segment's.
 			...(scope.cookieless === "control"
 				? {
 						cookieless: {
 							mode: "control",
 							units: "stable",
 							held_out: segments.cookieless,
+							exposed: segments,
+							segments: bySegment,
 						},
 					}
 				: scope.cookieless === "visit_days"
-					? { cookieless: { mode: "visit_days", exposed: segments } }
+					? {
+							cookieless: {
+								mode: "visit_days",
+								units: "stable_and_visit_days",
+								exposed: segments,
+								segments: bySegment,
+							},
+						}
 					: {}),
 		},
 		meta,

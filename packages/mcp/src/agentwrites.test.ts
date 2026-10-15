@@ -175,17 +175,93 @@ describe("the flag and experiment writes", () => {
 		expect(early.isError).toBe(true);
 		const text = (early.content as Array<{ text: string }>)[0]?.text ?? "";
 		expect(text).toContain("agent_dwell");
-		expect(text).toContain("Retry after 1800 s.");
-		// Its code kept where a client reads it, not only in the words (§5.45).
+		// Its code kept where a client reads it, not only in the words (§5.45): the words
+		// are the structure, written out, and say when to try again as it does.
 		expect(early.structuredContent).toMatchObject({
-			refused: { status: 429, code: "agent_dwell", detail: expect.any(String) },
+			refused: {
+				status: 429,
+				code: "agent_dwell",
+				detail: expect.any(String),
+				retry_after: 1800,
+				retry_at: expect.any(String),
+				blockers: [{ code: "agent_dwell", status: 429, approvable: false, retry_after: 1800 }],
+			},
 		});
+		expect(JSON.parse(text)).toEqual(early.structuredContent);
 		later(30 * 60_000);
 		expect(
 			(await tool(agent, "set_flag_rollout", { key: "slow", rollout_percentage: 5 })).isError,
 		).toBe(false);
 		const skip = await tool(agent, "set_flag_rollout", { key: "slow", rollout_percentage: 50 });
 		expect((skip.content as Array<{ text: string }>)[0]?.text).toContain("the next rung is 10%");
+	});
+
+	it("say every blocker on a dry run, in the shape the write's refusal has", async () => {
+		const { issue, tool } = setup();
+		const agent = await issue(AGENT_SCOPES, true);
+		await tool(agent, "create_flag", { key: "far" });
+		await tool(agent, "set_flag_rollout", { key: "far", rollout_percentage: 1 });
+		// From 1%, just widened: past the ceiling, past the next rung, and within the dwell.
+		const dry = await tool(agent, "set_flag_rollout", {
+			key: "far",
+			rollout_percentage: 100,
+			dry_run: true,
+		});
+		expect(dry.isError).toBe(true);
+		const said = (dry.structuredContent as Json).refused as Json;
+		const codes = (said.blockers as Json[]).map((one) => one.code);
+		// What no wait lifts first, then what time does: the first is what it answers with.
+		expect(codes).toEqual(["agent_ceiling", "agent_ladder", "agent_dwell"]);
+		expect(said).toMatchObject({ status: 403, code: "agent_ceiling" });
+		expect((said.blockers as Json[])[2]).toMatchObject({ approvable: false, retry_after: 1800 });
+		expect(typeof said.asks_person).toBe("boolean");
+		// The write itself: the same blockers, refused or asked of a person, in the same shape.
+		const real = await tool(agent, "set_flag_rollout", { key: "far", rollout_percentage: 100 });
+		expect(real.isError).toBe(true);
+		const written = (real.structuredContent as Json).refused as Json;
+		expect(written.code).toBe("agent_ceiling");
+		expect((written.blockers as Json[]).map((one) => one.code)).toEqual(codes);
+	});
+
+	it("take an experiment's `experiment_id` as its `id`, and a flag's `flag_key` as its `key`", async () => {
+		const { issue, tool } = setup();
+		const agent = await issue(AGENT_SCOPES, true);
+		await tool(agent, "create_flag", { flag_key: "aliased" });
+		const read = await tool(agent, "flag", { flag_key: "aliased" });
+		expect(read.isError).toBe(false);
+		expect(read.structuredContent).toMatchObject({ key: "aliased" });
+		const guarded = await tool(agent, "guardrails", { flag_key: "aliased" });
+		expect(guarded.isError).toBe(false);
+		// Both, differing: which one is meant is not guessed.
+		const both = await tool(agent, "flag", { key: "aliased", flag_key: "other" });
+		expect(both.isError).toBe(true);
+		expect((both.content as Array<{ text: string }>)[0]?.text).toContain("`flag_key` and `key`");
+		// Neither: the tool says which it expects.
+		const none = await tool(agent, "saved_experiment", {});
+		expect((none.content as Array<{ text: string }>)[0]?.text).toContain(
+			"`id` (or `experiment_id`)",
+		);
+	});
+
+	it("link a commit not pushed yet, and refuse a link that claims a URL and is none", async () => {
+		const { issue, tool } = setup();
+		const agent = await issue(AGENT_SCOPES, true);
+		const made = await tool(agent, "create_flag", {
+			key: "local",
+			links: { change: { commit: "6a10d41", branch: "plovent-analytics", repo: "stash" } },
+		});
+		expect(made.isError).toBe(false);
+		const changes = (await tool(agent, "changes", { principal: "me" })).structuredContent as Json;
+		const entry = (changes.entries as Json[]).find((one) => one.item_key === "local") as Json;
+		expect(entry.links).toMatchObject({
+			change: "git:6a10d41?branch=plovent-analytics&repo=stash",
+		});
+		const bad = await tool(agent, "create_flag", {
+			key: "local-two",
+			links: { change: "https://not a url" },
+		});
+		expect(bad.isError).toBe(true);
+		expect((bad.content as Array<{ text: string }>)[0]?.text).toContain("not a URL");
 	});
 
 	it("put a change back, and list the caller's own", async () => {

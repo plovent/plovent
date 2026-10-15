@@ -969,9 +969,10 @@ const ACTION_WORDS: Record<GuardrailRollback["action"], string> = {
 };
 
 function annotationOf(watch: GuardrailWatch, rollback: GuardrailRollback): string {
+	// An experiment's name, a person's, quoted: it may hold spaces, and end as a word would.
 	const thing =
 		watch.scope === "Experiment"
-			? `the experiment ${watch.item_key}`
+			? `the experiment ${JSON.stringify(watch.item_key)}`
 			: `the flag ${watch.item_key}`;
 	return `Guardrails rolled back ${thing} and ${ACTION_WORDS[rollback.action]} (activity ${rollback.entry}): ${rollback.breach.detail}`.slice(
 		0,

@@ -3085,8 +3085,9 @@ async function answer(operation: Operation, asked: Asked): Promise<Response> {
 			},
 			error,
 		);
-		if (escalated) return escalated;
-		throw error.named(asked.caller);
+		if (escalated instanceof Response) return escalated;
+		// Refused: a dry run's says whether the write itself would be asked of a person.
+		throw error.named(asked.caller).asking(escalated !== null);
 	}
 }
 
@@ -3293,6 +3294,23 @@ async function preparing(
 		// Another service's flag is not this deployment's of the same key.
 		asking.flag =
 			options.flags && !question.external ? await options.flags.get(question.flag) : undefined;
+		// A saved experiment's own `cookieless`, where the question says none: as its saved results ask it (§5.46).
+		if (asking.flag && options.flags && question.cookieless === undefined) {
+			const rules = asking.flag.filters.rules.filter((rule) => rule.rule_type === "experiment");
+			const rule =
+				question.experiment_id === undefined
+					? rules.length === 1
+						? rules[0]
+						: undefined
+					: rules.find((one) => one.experiment_id === question.experiment_id);
+			const saved =
+				rule && rule.rule_type === "experiment"
+					? await options.flags.experiments({ op: "get", id: rule.experiment_id })
+					: null;
+			if (saved && !saved.experiment.external) {
+				asking.experimentCookieless = saved.experiment.cookieless ?? "control";
+			}
+		}
 	}
 	const lists = question.kind === "error_issues" || question.kind === "error_issue_correlation";
 	if (

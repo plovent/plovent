@@ -285,8 +285,10 @@ browser-next's `flags.ts`, MIT, at `524cc47`), with posthog-js's tests:
   non-empty string, as the contract's first event release has it: a number
   or an object is reported as `true`, as PostHog's SDKs report one, its
   variant told by its key; a flag without a value as `false`.
-  `{ sendEvent: false }` reports nothing; `getFeatureFlagPayload` and
-  `getAllFeatureFlags` never do.
+  `{ sendEvent: false }` reports nothing, and so does posthog-js's spelling,
+  `{ send_event: false }`, on `getFeatureFlag`, `getFeatureFlagValue` and
+  `isFeatureEnabled` alike (where both are given, `sendEvent` holds);
+  `getFeatureFlagPayload` and `getAllFeatureFlags` never report.
 - **When it asks:** on setup; after `identify`, `group` and `reset`, and
   `setPersonPropertiesForFlags` and `setGroupPropertiesForFlags`, which add
   properties `/flags` evaluates with before ingestion has them; on

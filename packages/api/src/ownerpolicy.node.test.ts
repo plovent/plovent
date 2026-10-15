@@ -667,7 +667,7 @@ describe("a cohort, by a limited credential", () => {
 			agent,
 		);
 		refused(added, 403, "agent_cohort_read");
-		expect(String(added.body.detail)).toContain("Adding 2 people to the static cohort Testers");
+		expect(String(added.body.detail)).toContain('Adding 2 people to the static cohort "Testers"');
 		expect(added.body.extra).toMatchObject({ people: 2 });
 		refused(
 			await p.call("POST", `/v0/cohorts/${id}/persons/remove`, { person_ids: ["p1"] }, agent),

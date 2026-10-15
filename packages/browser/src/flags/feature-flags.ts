@@ -1085,7 +1085,8 @@ export class FeatureFlagsCore {
 			}
 		}
 
-		if (options.sendEvent !== false) {
+		// posthog-js's `send_event` is taken as `sendEvent`, which holds where both are given.
+		if ((options.sendEvent ?? options.send_event) !== false) {
 			if (!(key in flagCallReported) || !flagCallReported[key]!.includes(flagReportValue)) {
 				if (Array.isArray(flagCallReported[key])) {
 					flagCallReported[key]!.push(flagReportValue);

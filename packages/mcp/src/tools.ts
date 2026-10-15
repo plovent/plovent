@@ -6,7 +6,7 @@
  * is a change to its tool.
  */
 
-import { openApi, type Product, type Scope } from "@plovent/api";
+import { changeLink, openApi, type Product, type Scope } from "@plovent/api";
 
 type Json = Record<string, unknown>;
 
@@ -67,7 +67,68 @@ export interface Tool {
 	idempotent?: boolean;
 	inputSchema: Json;
 	outputSchema: Json;
+	/**
+	 * Other names a tool takes for what its own name: `experiment_id` for an
+	 * experiment's `id`, `flag_key` for a flag's `key`, as other tools and
+	 * PostHog name them. Each is offered in its input schema beside its own.
+	 */
+	aliases?: Readonly<Record<string, string>>;
 	request(args: Json): ToolRequest;
+}
+
+/** What a tool that names an experiment says where none came: the parameter it expects. */
+const NAME_EXPERIMENT = "name the experiment: `id` (or `experiment_id`), its id";
+/** What a tool that names a flag says where none came. */
+const NAME_FLAG = "name the flag: `key` (or `flag_key`), its key";
+/** What a tool that names either says where neither came. */
+const NAME_FLAG_OR_EXPERIMENT =
+	"name a flag by `key` (or `flag_key`), or an experiment by `id` (or `experiment_id`)";
+
+/** An experiment named by `id`, which `experiment_id` names too. */
+const EXPERIMENT_ALIAS = { experiment_id: "id" } as const;
+/** A flag named by `key`, which `flag_key` names too. */
+const FLAG_ALIAS = { flag_key: "key" } as const;
+
+/**
+ * A tool's input schema with its aliases offered: each takes what the name
+ * it stands for does, and neither is required alone; the tool says which
+ * it needs where neither came.
+ */
+export function withAliases(tool: Tool, schema: Json): Json {
+	const aliases = Object.entries(tool.aliases ?? {});
+	if (aliases.length === 0) return schema;
+	const properties = { ...(schema.properties as Json | undefined) };
+	let required = Array.isArray(schema.required) ? (schema.required as string[]) : undefined;
+	for (const [alias, name] of aliases) {
+		const own = properties[name] as Json | undefined;
+		if (!own || alias in properties) continue;
+		properties[alias] = {
+			...own,
+			description: `The same as \`${name}\`${typeof own.description === "string" ? `: ${own.description}` : ""}`,
+		};
+		required = required?.filter((one) => one !== name);
+	}
+	const { required: _required, ...rest } = schema;
+	return { ...rest, properties, ...(required && required.length > 0 ? { required } : {}) };
+}
+
+/** A call's arguments with each alias renamed to the name it stands for; or why not, where both came and differ. */
+export function canonicalArgs(tool: Tool, args: Json): { args: Json } | { refused: string } {
+	const aliases = Object.entries(tool.aliases ?? {});
+	if (aliases.length === 0) return { args };
+	const out: Json = { ...args };
+	for (const [alias, name] of aliases) {
+		if (!(alias in out)) continue;
+		const given = out[alias];
+		delete out[alias];
+		if (name in out && out[name] !== given) {
+			return {
+				refused: `\`${alias}\` and \`${name}\` name the same thing, and differ: send one of them`,
+			};
+		}
+		out[name] = given;
+	}
+	return { args: out };
 }
 
 /** Rows a list tool answers at most: a page a model can read. */
@@ -180,14 +241,44 @@ export const REFUSED_ANSWER: Json = {
 	properties: {
 		refused: {
 			type: "object",
+			description:
+				"Why, the same for a dry run's refusal and a write's: the first blocker's code and words, when time lifts it, and every blocker the agent policy found",
 			properties: {
 				status: { type: "integer", description: "The API's HTTP status" },
 				code: {
 					type: "string",
-					description: "Why: `agent_guardrail_breached`, `agent_rollout_ceiling`, …",
+					description: "Why: `agent_ceiling`, `agent_guardrail_pending`, `agent_dwell`, …",
 				},
 				detail: { type: "string" },
 				attr: { type: ["string", "null"] },
+				retry_after: {
+					type: "integer",
+					description: "Seconds until time lifts it, where waiting is the answer",
+				},
+				retry_at: { type: "string", description: "When time lifts it" },
+				blockers: {
+					type: "array",
+					description:
+						"Every way the agent policy holds the write, in the order to clear them, the first the one answered with: each its `code`, `status`, `detail`, whether a person's approval lifts it (`approvable`), and when time does",
+					items: {
+						type: "object",
+						properties: {
+							code: { type: "string" },
+							status: { type: "integer" },
+							detail: { type: "string" },
+							approvable: { type: "boolean" },
+							retry_after: { type: "integer" },
+							retry_at: { type: "string" },
+						},
+						required: ["code", "detail"],
+					},
+				},
+				asks_person: {
+					type: "boolean",
+					description:
+						"A dry run's: whether the write itself would be asked of a person instead, as a change request",
+				},
+				extra: { type: "object" },
 			},
 			required: ["code", "detail"],
 		},
@@ -688,6 +779,7 @@ const TOOLS_ALL: readonly Tool[] = [
 			"One saved experiment, by id: its flag and rule, variants, status and dates, its metrics — inline, primary and secondary, and the shared ones it links — each with its uuid and its fingerprint, its exposure, statistics settings and holdout. Nothing is asked: `saved_experiment_results` answers its metrics.",
 		scopes: ["experiment:read"],
 		feature: "flags",
+		aliases: EXPERIMENT_ALIAS,
 		inputSchema: {
 			type: "object",
 			properties: { id: { type: "integer", minimum: 1, description: "The experiment's id" } },
@@ -699,7 +791,7 @@ const TOOLS_ALL: readonly Tool[] = [
 			const id = idOf(args);
 			return id
 				? { method: "GET", path: `/v0/experiments/${id}`, query: [] }
-				: { refused: "name the experiment: `id`" };
+				: { refused: NAME_EXPERIMENT };
 		},
 	},
 	{
@@ -710,6 +802,7 @@ const TOOLS_ALL: readonly Tool[] = [
 		scopes: ["experiment:read"],
 		alsoScopes: ["query:read"],
 		feature: ["flags", "query"],
+		aliases: EXPERIMENT_ALIAS,
 		inputSchema: (() => {
 			const schema = parameters("/v0/experiments/{id}/results") as Json & {
 				properties: Json;
@@ -725,7 +818,7 @@ const TOOLS_ALL: readonly Tool[] = [
 			const id = idOf(args);
 			return id
 				? { method: "GET", path: `/v0/experiments/${id}/results`, query: query(rest) }
-				: { refused: "name the experiment: `id`" };
+				: { refused: NAME_EXPERIMENT };
 		},
 	},
 	{
@@ -736,6 +829,7 @@ const TOOLS_ALL: readonly Tool[] = [
 		scopes: ["experiment:read"],
 		alsoScopes: ["query:read"],
 		feature: ["flags", "query"],
+		aliases: EXPERIMENT_ALIAS,
 		inputSchema: (() => {
 			const schema = parameters("/v0/experiments/{id}/timeseries") as Json & {
 				properties: Json;
@@ -751,7 +845,7 @@ const TOOLS_ALL: readonly Tool[] = [
 			const id = idOf(args);
 			return id
 				? { method: "GET", path: `/v0/experiments/${id}/timeseries`, query: query(rest) }
-				: { refused: "name the experiment: `id`" };
+				: { refused: NAME_EXPERIMENT };
 		},
 	},
 	{
@@ -1459,6 +1553,7 @@ const TOOLS_ALL: readonly Tool[] = [
 			"An experiment's results for one metric, as PostHog's experiments compute them: who saw which variant of its flag from its start — `$feature_flag_called`, a custom exposure, or an activation after it — and each variant's mean, funnel, ratio or retention against the baseline, Bayesian (chance to win, credible interval) or frequentist (p-value, confidence interval, sequential if asked), with CUPED if asked, the lift as `delta`, broken down by up to three properties.",
 		scopes: ["query:read"],
 		feature: "query",
+		aliases: { id: "experiment_id", key: "flag", flag_key: "flag" },
 		inputSchema: question("Experiment"),
 		outputSchema: answer("ExperimentAnswer"),
 		request: (args) => ({
@@ -1471,9 +1566,10 @@ const TOOLS_ALL: readonly Tool[] = [
 		name: "experiment_exposures",
 		title: "Experiment exposures",
 		description:
-			"Who saw which variant of an experiment's flag, day by day and cumulative, as PostHog's exposures chart counts them, with the sample ratio mismatch check against the flag's split and the bias risk of those who saw more than one variant.",
+			"Who saw which variant of an experiment's flag, day by day and cumulative, as PostHog's exposures chart counts them, with the sample ratio mismatch check against the flag's split and the bias risk of those who saw more than one variant; and, for a saved experiment's flag, or asked with `cookieless`, how its cookieless visitors were counted (`cookieless`: mode, units, held out, each segment's), as `saved_experiment_results` says it.",
 		scopes: ["query:read"],
 		feature: "query",
+		aliases: { id: "experiment_id", key: "flag", flag_key: "flag" },
 		inputSchema: question("ExperimentExposures"),
 		outputSchema: answer("ExperimentExposuresAnswer"),
 		request: (args) => ({
@@ -2595,7 +2691,18 @@ const NOTE: Json = {
 			issue: { type: "string", description: "The error issue it is for" },
 			release: { type: "string", description: "The release it is for" },
 			recording: { type: "string", description: "A recording that shows why" },
-			change: { type: "string", description: "The pull request or commit, by URL" },
+			change: {
+				type: ["string", "object"],
+				description:
+					"The pull request or commit: its URL; a commit, its SHA or a ref; or a commit not pushed anywhere yet, `{ commit, branch, repo }`",
+				properties: {
+					commit: { type: "string", description: "The commit: its SHA or a ref" },
+					branch: { type: "string" },
+					repo: { type: "string" },
+				},
+				required: ["commit"],
+				additionalProperties: false,
+			},
 		},
 		additionalProperties: false,
 		description: "What the change is for, each as you give it",
@@ -2625,18 +2732,38 @@ const EXPERIMENT_VERSION: Json = {
 		type: "integer",
 		minimum: 0,
 		description:
-			"The experiment's version you read: another is a conflict, and nothing is written. Read it again, and decide again",
+			"The experiment's own version you read (`version` of `saved_experiment`, `experiment_version` of a rollout's answer): another is a conflict, and nothing is written. A rollout leaves it as it is: its flag's version, which each rollout moves, is `expected_flag_version`",
 	},
 };
 
-/** The writer's claims as headers, percent-encoded, so that every route keeps them. */
-function noteHeaders(args: Json): Record<string, string> {
+/** An experiment's flag's version, which each of its rollouts moves. */
+const EXPERIMENT_FLAG_VERSION: Json = {
+	expected_flag_version: {
+		type: "integer",
+		minimum: 1,
+		description:
+			"The version of the experiment's flag you read (`flag.version` of a rollout's answer), which each rollout moves: another is a conflict, and nothing is written",
+	},
+};
+
+/**
+ * The writer's claims as headers, percent-encoded, so that every route keeps
+ * them; a change's link as the API keeps it (`changeLink`), or why not.
+ */
+function noteHeaders(args: Json): { headers: Record<string, string> } | { refused: string } {
 	const headers: Record<string, string> = {};
 	if (typeof args.reason === "string" && args.reason.trim() !== "")
 		headers["x-plovent-intent"] = encodeURIComponent(args.reason.slice(0, 500));
-	if (args.links !== null && typeof args.links === "object" && !Array.isArray(args.links))
-		headers["x-plovent-links"] = encodeURIComponent(JSON.stringify(args.links));
-	return headers;
+	if (args.links !== null && typeof args.links === "object" && !Array.isArray(args.links)) {
+		const links = { ...(args.links as Json) };
+		if (links.change !== undefined && links.change !== null) {
+			const change = changeLink(links.change);
+			if (typeof change !== "string") return { refused: change.problem };
+			links.change = change;
+		}
+		headers["x-plovent-links"] = encodeURIComponent(JSON.stringify(links));
+	}
+	return { headers };
 }
 
 /** The arguments without the writer's claims, which go as headers. */
@@ -2656,7 +2783,9 @@ const experimentIdArg: Json = {
 
 /** A POST to a flag's or an experiment's path, its claims as headers. */
 function posting(path: string | null, body: Json, args: Json, refused: string): ToolRequest {
-	return path === null ? { refused } : { method: "POST", path, body, headers: noteHeaders(args) };
+	if (path === null) return { refused };
+	const noted = noteHeaders(args);
+	return "refused" in noted ? noted : { method: "POST", path, body, headers: noted.headers };
 }
 
 const flagPath = (args: Json, rest = "") =>
@@ -2687,6 +2816,7 @@ function experimentAction(
 		writes: true,
 		destructive: true,
 		idempotent: true,
+		aliases: EXPERIMENT_ALIAS,
 		inputSchema: {
 			type: "object",
 			properties: { ...experimentIdArg, ...more, ...EXPERIMENT_VERSION, ...NOTE },
@@ -2696,7 +2826,7 @@ function experimentAction(
 		outputSchema: answer("SavedExperiment"),
 		request: (args) => {
 			const { id: _id, ...rest } = withoutNote(args);
-			return posting(experimentPath(args, path), rest, args, "name the experiment: `id`");
+			return posting(experimentPath(args, path), rest, args, NAME_EXPERIMENT);
 		},
 	};
 }
@@ -2720,6 +2850,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 			"One feature flag, by key: whether it is on, its version (what a write's `expected_version` names), and its rules, each with its id, who it targets and the share it reaches.",
 		scopes: ["feature_flag:read"],
 		feature: "flags",
+		aliases: FLAG_ALIAS,
 		inputSchema: {
 			type: "object",
 			properties: keyArg("The flag's key"),
@@ -2729,7 +2860,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 		outputSchema: answer("Flag"),
 		request: (args) => {
 			const path = flagPath(args);
-			return path ? { method: "GET", path, query: [] } : { refused: "name the flag: `key`" };
+			return path ? { method: "GET", path, query: [] } : { refused: NAME_FLAG };
 		},
 	},
 	{
@@ -2739,6 +2870,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 			"Whom a feature flag reaches now, estimated rule by rule: each rule's matches among the project's people (a group flag's groups), as the persons table holds them, up to about five minutes behind; times its rollout; added up and capped at everyone. A condition on another flag's value is counted as though it held, and named in `neutral`. A write's `dry_run` answers the same of the flag before and after, as `reach`.",
 		scopes: ["feature_flag:read"],
 		feature: "flags",
+		aliases: FLAG_ALIAS,
 		inputSchema: {
 			type: "object",
 			properties: keyArg("The flag's key"),
@@ -2748,7 +2880,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 		outputSchema: answer("FlagBlastRadius"),
 		request: (args) => {
 			const path = flagPath(args, "/blast_radius");
-			return path ? { method: "GET", path, query: [] } : { refused: "name the flag: `key`" };
+			return path ? { method: "GET", path, query: [] } : { refused: NAME_FLAG };
 		},
 	},
 	{
@@ -2833,6 +2965,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 			"What guards a flag's or an experiment's widening, and how its watch stands: its metrics (an experiment's secondary ones unless set), exceptions per exposed one, alerts named for it; whose widenings are watched; the last check's verdicts — `breach`, `clear` or `insufficient` — and any rollback. Name a flag by `key` or an experiment by `id`. Read it before widening: a rung waits for the last one's check, and none follows a rollback until a person decides.",
 		scopes: ["feature_flag:read", "experiment:read"],
 		feature: "flags",
+		aliases: { ...FLAG_ALIAS, ...EXPERIMENT_ALIAS },
 		inputSchema: {
 			type: "object",
 			properties: {
@@ -2844,9 +2977,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 		outputSchema: answer("GuardrailsAnswer"),
 		request: (args) => {
 			const path = flagPath(args, "/guardrails") ?? experimentPath(args, "/guardrails");
-			return path
-				? { method: "GET", path, query: [] }
-				: { refused: "name a flag by `key` or an experiment by `id`" };
+			return path ? { method: "GET", path, query: [] } : { refused: NAME_FLAG_OR_EXPERIMENT };
 		},
 	},
 	{
@@ -2859,6 +2990,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 		writes: true,
 		destructive: true,
 		idempotent: true,
+		aliases: { ...FLAG_ALIAS, ...EXPERIMENT_ALIAS },
 		inputSchema: {
 			type: "object",
 			properties: {
@@ -2891,9 +3023,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 		request: (args) => {
 			const { key: _key, id: _id, ...rest } = args;
 			const path = flagPath(args, "/guardrails") ?? experimentPath(args, "/guardrails");
-			return path
-				? { method: "POST", path, body: rest }
-				: { refused: "name a flag by `key` or an experiment by `id`" };
+			return path ? { method: "POST", path, body: rest } : { refused: NAME_FLAG_OR_EXPERIMENT };
 		},
 	},
 	{
@@ -2905,6 +3035,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 		writes: true,
 		destructive: false,
 		idempotent: false,
+		aliases: FLAG_ALIAS,
 		inputSchema: {
 			type: "object",
 			properties: {
@@ -2923,8 +3054,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 		},
 		outputSchema: answer("Flag"),
 		request: (args) => {
-			if (typeof args.key !== "string" || args.key.trim() === "")
-				return { refused: "name the flag: `key`" };
+			if (typeof args.key !== "string" || args.key.trim() === "") return { refused: NAME_FLAG };
 			const rollout = typeof args.rollout_percentage === "number" ? args.rollout_percentage : 0;
 			return posting(
 				"/v0/flags",
@@ -2961,6 +3091,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 		writes: true,
 		destructive: true,
 		idempotent: true,
+		aliases: FLAG_ALIAS,
 		inputSchema: {
 			type: "object",
 			properties: {
@@ -2985,7 +3116,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 		outputSchema: answer("FlagWriteAnswer"),
 		request: (args) => {
 			const { key: _key, ...rest } = withoutNote(args);
-			return posting(flagPath(args, "/rollout"), rest, args, "name the flag: `key`");
+			return posting(flagPath(args, "/rollout"), rest, args, NAME_FLAG);
 		},
 	},
 	{
@@ -2997,6 +3128,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 		writes: true,
 		destructive: true,
 		idempotent: true,
+		aliases: FLAG_ALIAS,
 		inputSchema: {
 			type: "object",
 			properties: { ...keyArg("The flag's key"), ...EXPECTED_VERSION, ...DRY_RUN, ...NOTE },
@@ -3006,7 +3138,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 		outputSchema: answer("FlagWriteAnswer"),
 		request: (args) => {
 			const { key: _key, ...rest } = withoutNote(args);
-			return posting(flagPath(args, "/enable"), rest, args, "name the flag: `key`");
+			return posting(flagPath(args, "/enable"), rest, args, NAME_FLAG);
 		},
 	},
 	{
@@ -3018,6 +3150,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 		writes: true,
 		destructive: true,
 		idempotent: true,
+		aliases: FLAG_ALIAS,
 		inputSchema: {
 			type: "object",
 			properties: { ...keyArg("The flag's key"), ...EXPECTED_VERSION, ...DRY_RUN, ...NOTE },
@@ -3027,7 +3160,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 		outputSchema: answer("FlagWriteAnswer"),
 		request: (args) => {
 			const { key: _key, ...rest } = withoutNote(args);
-			return posting(flagPath(args, "/disable"), rest, args, "name the flag: `key`");
+			return posting(flagPath(args, "/disable"), rest, args, NAME_FLAG);
 		},
 	},
 	{
@@ -3107,6 +3240,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 		writes: true,
 		destructive: true,
 		idempotent: true,
+		aliases: EXPERIMENT_ALIAS,
 		inputSchema: {
 			type: "object",
 			properties: {
@@ -3118,6 +3252,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 					description: "The share, 0 to 100",
 				},
 				...EXPERIMENT_VERSION,
+				...EXPERIMENT_FLAG_VERSION,
 				...DRY_RUN,
 				...NOTE,
 			},
@@ -3127,7 +3262,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 		outputSchema: answer("FlagWriteAnswer"),
 		request: (args) => {
 			const { id: _id, ...rest } = withoutNote(args);
-			return posting(experimentPath(args, "/rollout"), rest, args, "name the experiment: `id`");
+			return posting(experimentPath(args, "/rollout"), rest, args, NAME_EXPERIMENT);
 		},
 	},
 	{

@@ -28,11 +28,11 @@ import {
 	type StoredFlag,
 	type WebExperimentFields,
 } from "@plovent/flags";
-import { judgeIncrease, type Refused, unmeasured } from "./agentpolicy.ts";
+import { increaseBlockers, quoted, type Refused, unmeasured } from "./agentpolicy.ts";
 import {
 	admitted,
-	enforce,
 	experimentGuard,
+	Held,
 	refusal,
 	statsOfExperiment,
 	type WritesAsked,
@@ -87,21 +87,21 @@ export function webExperimentGuard(w: WritesAsked): WebExperimentGuard {
 			}
 			if (rising.length === 0) return;
 			const settings = await admitted(w);
-			const named = `the web experiment ${experiment.name}`;
-			enforce(await guardrailGate(w, "Experiment", String(id), named), w.now());
+			const named = `the web experiment ${quoted(experiment.name)}`;
+			const held = new Held().add(await guardrailGate(w, "Experiment", String(id), named));
 			const stats = await statsOfExperiment(w, read);
 			for (const { key, from, to } of rising) {
-				enforce(
-					judgeIncrease(settings, stats, w.now(), {
+				held.add(
+					increaseBlockers(settings, stats, w.now(), {
 						from,
 						to,
 						ladder: true,
 						live: true,
-						thing: `${named}'s variant ${key}`,
+						thing: `the variant ${key} of ${named}`,
 					}),
-					w.now(),
 				);
 			}
+			held.enforce(w.now());
 		},
 		async lifecycle(id, change) {
 			if (!agent) return;
@@ -137,11 +137,14 @@ export async function guardOwnerWrite(w: WritesAsked, call: OwnerCall): Promise<
 	if (!effect || "refused" in effect || effect.exposure !== "increase") return;
 	const settings = await admitted(w);
 	const thing = effect.flag ? `the flag ${effect.flag.key}` : "its flags";
+	const held = new Held();
 	if (effect.flag) {
-		enforce(await guardrailGate(w, "FeatureFlag", String(effect.flag.id), thing), w.now());
+		held.add(await guardrailGate(w, "FeatureFlag", String(effect.flag.id), thing));
 	}
-	if (!effect.shares)
-		throw refusal(unmeasured(effect.why ?? "widens whom its flags reach"), w.now());
+	if (!effect.shares) {
+		held.add(unmeasured(effect.why ?? "widens whom its flags reach")).enforce(w.now());
+		return;
+	}
 	const stats = await w.store.activity({
 		op: "stats",
 		scope: "FeatureFlag",
@@ -149,17 +152,17 @@ export async function guardOwnerWrite(w: WritesAsked, call: OwnerCall): Promise<
 		now: w.now(),
 	});
 	for (const rise of effect.shares) {
-		enforce(
-			judgeIncrease(settings, stats, w.now(), {
+		held.add(
+			increaseBlockers(settings, stats, w.now(), {
 				from: rise.from,
 				to: rise.to,
 				ladder: true,
 				live: true,
 				thing,
 			}),
-			w.now(),
 		);
 	}
+	held.enforce(w.now());
 }
 
 // ---------------------------------------------------------------------------
@@ -202,7 +205,7 @@ export async function guardCohortChange(
 	if (readers.length === 0) return;
 	await admitted(w);
 	const cohort = listed.cohorts.find((one) => one.id === id);
-	const name = cohort && cohort.name !== "" ? cohort.name : `cohort ${id}`;
+	const name = cohort && cohort.name !== "" ? quoted(cohort.name) : String(id);
 	const flags = new Map(listed.flags.map((flag) => [flag.id, flag]));
 	const counted = await Promise.all(
 		readers.slice(0, REACH_COUNTED).map(async (reader) => {

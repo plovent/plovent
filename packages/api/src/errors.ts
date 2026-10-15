@@ -28,6 +28,14 @@ export interface ErrorBody {
 	/** The field at fault, as a path: `series[0].math`. */
 	attr?: string;
 	extra?: Record<string, unknown>;
+	/** An agent policy refusal's (§5.45): the seconds `Retry-After` says, where waiting lifts it. */
+	retry_after?: number;
+	/** And when, as an instant. */
+	retry_at?: string;
+	/** Every way the policy holds the write, the one answered with first. */
+	blockers?: Record<string, unknown>[];
+	/** Whether the write itself, rather than a dry run of it, would be asked of a person instead. */
+	asks_person?: boolean;
 }
 
 export class ApiError extends Error {

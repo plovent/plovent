@@ -37,7 +37,7 @@ import {
 	SERVER_LINKS,
 } from "@plovent/flags";
 import * as v from "valibot";
-import { agentWritesOf } from "./agentpolicy.ts";
+import { agentWritesOf, approvable } from "./agentpolicy.ts";
 import {
 	INTENT_HEADER,
 	LINKS_HEADER,
@@ -47,22 +47,13 @@ import {
 	type WritesAsked,
 } from "./agentwrites.ts";
 import { type Caller, isLimited } from "./auth.ts";
+import { changeLink } from "./changelink.ts";
 import { ApiError, conflict, invalid, json, notConfigured, notFound } from "./errors.ts";
 import { problemOf } from "./issues.ts";
 import { ApprovalDecisionRequest } from "./schema.ts";
 
 /** Requests a project keeps waiting at most: past it, the policy's refusal stands. */
 export const MAX_PENDING_REQUESTS = 100;
-
-/** The policy's refusals no person is asked to lift: its own switches, and changes to it. */
-const STANDING = new Set(["agent_writes_off", "agent_no_limits"]);
-
-/**
- * Refusals waiting answers, where no person is asked either: the dwell, which
- * guardrails' checks lean on, the hourly rate and the daily creates. A
- * guardrail's hold, though it says when to try again, is a person's to lift.
- */
-const WAITED = new Set(["agent_dwell", "agent_rate", "agent_creates"]);
 
 /** What a refused call is asked of a person with: the call, and who made it how. */
 export interface Escalation {
@@ -339,13 +330,13 @@ export function requestJson(
 }
 
 /**
- * A refusal of the agent policy, asked of a person instead where it may be:
- * the 202 answer with the request, or null where the refusal stands. A dry
- * run asks nothing of anyone.
+ * What asking a person needs, where a refusal may be asked of one: none where
+ * it may not — a credential with full access, agents shut out, a refusal no
+ * person lifts, a project without approvals, a call no request can bind —
+ * and a dry run's marked, which asks nothing of anyone.
  */
-export async function escalate(e: Escalation, refusal: PolicyRefusal): Promise<Response | null> {
-	if (!isLimited(e.caller) || STANDING.has(refusal.refused.code) || e.killed) return null;
-	if (WAITED.has(refusal.refused.code)) return null;
+async function escalation(e: Escalation, refusal: PolicyRefusal) {
+	if (!isLimited(e.caller) || e.killed || !approvable(refusal.refused)) return null;
 	const requests = e.store.requests?.bind(e.store);
 	const bind = BINDINGS[e.operation];
 	if (!requests || !bind) return null;
@@ -363,9 +354,26 @@ export async function escalate(e: Escalation, refusal: PolicyRefusal): Promise<R
 			return null;
 		}
 	}
-	if (body.dry_run === true || e.url.searchParams.get("dry_run") === "true") return null;
 	const bound = await bind(e, body);
 	if (!bound) return null;
+	const dry = body.dry_run === true || e.url.searchParams.get("dry_run") === "true";
+	return { requests, bound, body, text, settings, dry };
+}
+
+/**
+ * A refusal of the agent policy, asked of a person instead where it may be:
+ * the 202 answer with the request, or null where the refusal stands. A dry
+ * run asks nothing of anyone: where its write would ask, it is told so.
+ */
+export async function escalate(
+	e: Escalation,
+	refusal: PolicyRefusal,
+): Promise<Response | { dry_run_asks: true } | null> {
+	const asked = await escalation(e, refusal);
+	if (!asked) return null;
+	// A dry run asks nothing of anyone: it says only that the write would.
+	if (asked.dry) return { dry_run_asks: true };
+	const { requests, bound, body, text, settings } = asked;
 	const note = noteOf({
 		caller: e.caller,
 		request: e.request,
@@ -374,12 +382,10 @@ export async function escalate(e: Escalation, refusal: PolicyRefusal): Promise<R
 	const links = { ...note.links, ...(bound.owner ? { owner: bound.owner } : {}) };
 	if (body.links && typeof body.links === "object") {
 		for (const [kind, value] of Object.entries(body.links as Body)) {
-			if (
-				typeof value === "string" &&
-				LINK_KINDS.includes(kind as never) &&
-				!SERVER_LINKS.has(kind)
-			)
-				(links as Record<string, string>)[kind] = value;
+			if (!LINK_KINDS.includes(kind as never) || SERVER_LINKS.has(kind)) continue;
+			// A change's commit, pushed or not, kept as its write keeps it.
+			const kept = kind === "change" ? changeLink(value) : value;
+			if (typeof kept === "string") (links as Record<string, string>)[kind] = kept;
 		}
 	}
 	const reason =
@@ -420,6 +426,13 @@ export async function escalate(e: Escalation, refusal: PolicyRefusal): Promise<R
 			approval_required: true,
 			detail: `Not changed: ${refusal.refused.detail} This project asks a person instead: change request ${made.request.id} waits for one until ${shown.expires_at}. ${where} Nothing changes unless a person approves it, and \`change_request\` (\`GET /v0/approvals/${made.request.id}\`) says what came of it.`,
 			request: shown,
+			// What the policy held, every way it did, as a refusal says it (§5.45).
+			refused: {
+				status: refusal.status,
+				code: refusal.refused.code,
+				detail: refusal.refused.detail,
+				blockers: refusal.body.blockers ?? [],
+			},
 		},
 		202,
 	);

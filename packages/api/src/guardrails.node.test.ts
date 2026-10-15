@@ -535,6 +535,111 @@ describe("a flag's guardrails", () => {
 });
 
 describe("an experiment's guardrails", () => {
+	it("hold an agent's dry run with every blocker at once, its name quoted, as the write itself is held", async () => {
+		const p = setup();
+		// Rungs of 1, 50 and 100: one widening reaches the ceiling.
+		expect(
+			(await p.call("PATCH", "/v0/project/settings", { agent_writes: { ladder: [1, 50, 100] } }))
+				.status,
+		).toBe(200);
+		const agent = await p.token(AGENT, true);
+		const made = await p.call(
+			"POST",
+			"/v0/experiments",
+			{
+				name: "Subscribe at the end of essays",
+				feature_flag_key: "post-end-subscribe",
+				metrics: [{ type: "mean", source: { event: "newsletter_subscribed" }, name: "Signups" }],
+			},
+			agent,
+		);
+		expect(made.status, JSON.stringify(made.body)).toBe(201);
+		const id = made.body.id as number;
+		expect((await p.call("POST", `/v0/experiments/${id}/launch`, {}, agent)).status).toBe(200);
+		p.later(31 * MINUTE);
+		await p.check(p.kitOf(() => answer(EXPERIMENT_KEYS, 600, { delta: 0, significant: false })));
+		p.later(MINUTE);
+		const fifty = await p.call(
+			"POST",
+			`/v0/experiments/${id}/rollout`,
+			{ rollout_percentage: 50 },
+			agent,
+		);
+		expect(fifty.status, JSON.stringify(fifty.body)).toBe(200);
+		// The experiment's own version, which a rollout leaves; its flag's, which it moves.
+		expect(fifty.body.experiment_version).toEqual(expect.any(Number));
+		expect((fifty.body.flag as Json).version).toEqual(expect.any(Number));
+
+		// Just widened to 50%: a dry run to 100% says all that holds it, not the first alone.
+		const dry = await p.call(
+			"POST",
+			`/v0/experiments/${id}/rollout`,
+			{ rollout_percentage: 100, dry_run: true },
+			agent,
+		);
+		expect(dry.status, JSON.stringify(dry.body)).toBe(403);
+		const blockers = dry.body.blockers as Json[];
+		expect(blockers.map((one) => one.code)).toEqual([
+			"agent_ceiling",
+			"agent_guardrail_pending",
+			"agent_dwell",
+		]);
+		expect(dry.body).toMatchObject({ code: "agent_ceiling", asks_person: true });
+		expect(blockers[1]).toMatchObject({
+			status: 429,
+			approvable: true,
+			retry_at: expect.any(String),
+		});
+		expect(blockers[2]).toMatchObject({ status: 429, approvable: false, retry_after: 1800 });
+		// Its name quoted, never run into the words around it: no "essays's".
+		for (const one of blockers) expect(String(one.detail)).not.toContain("essays's");
+		expect(String(blockers[1]?.detail)).toContain(
+			'The guardrails of the experiment "Subscribe at the end of essays" have not been checked',
+		);
+
+		// The write itself: asked of a person, with the same blockers.
+		const real = await p.call(
+			"POST",
+			`/v0/experiments/${id}/rollout`,
+			{ rollout_percentage: 100 },
+			agent,
+		);
+		expect(real.status, JSON.stringify(real.body)).toBe(202);
+		expect(((real.body.refused as Json).blockers as Json[]).map((one) => one.code)).toEqual(
+			blockers.map((one) => one.code),
+		);
+
+		// The flag's version, sent where the experiment's goes, is said to be the flag's.
+		const stale = await p.call(
+			"POST",
+			`/v0/experiments/${id}/rollout`,
+			{ rollout_percentage: 25, expected_version: (fifty.body.flag as Json).version },
+			agent,
+		);
+		expect(stale.status, JSON.stringify(stale.body)).toBe(409);
+		expect(stale.body).toMatchObject({ attr: "expected_version" });
+		expect(String(stale.body.detail)).toContain("`expected_flag_version`");
+		const flagStale = await p.call(
+			"POST",
+			`/v0/experiments/${id}/rollout`,
+			{ rollout_percentage: 25, expected_flag_version: 1 },
+			agent,
+		);
+		expect(flagStale.status, JSON.stringify(flagStale.body)).toBe(409);
+		expect(flagStale.body).toMatchObject({ attr: "expected_flag_version" });
+		const narrowed = await p.call(
+			"POST",
+			`/v0/experiments/${id}/rollout`,
+			{
+				rollout_percentage: 25,
+				expected_version: fifty.body.experiment_version,
+				expected_flag_version: (fifty.body.flag as Json).version,
+			},
+			agent,
+		);
+		expect(narrowed.status, JSON.stringify(narrowed.body)).toBe(200);
+	});
+
 	it("are its secondary metrics and its exceptions, against its control; a breach pauses it", async () => {
 		const p = setup();
 		const agent = await p.token(AGENT, true);

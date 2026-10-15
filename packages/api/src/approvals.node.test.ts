@@ -441,9 +441,14 @@ describe("a refusal asked of a person", () => {
 				new PolicyRefusal({ code, status: 429, detail: "Not yet.", retryAt: 60_000 }, 2_000),
 			);
 		const held = await asked("agent_guardrail_pending");
-		expect(held?.status).toBe(202);
-		expect(await held?.json()).toMatchObject({
+		if (!(held instanceof Response)) throw new Error("a guardrail's hold is asked of a person");
+		expect(held.status).toBe(202);
+		expect(await held.json()).toMatchObject({
 			request: { refused: { code: "agent_guardrail_pending" }, item_key: "beta" },
+			refused: {
+				code: "agent_guardrail_pending",
+				blockers: [{ code: "agent_guardrail_pending", approvable: true }],
+			},
 		});
 		for (const code of ["agent_dwell", "agent_rate", "agent_creates"] as const) {
 			expect(await asked(code), code).toBeNull();

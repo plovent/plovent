@@ -174,8 +174,19 @@ back.
 
 The `set_flag_rollout` tool does the same, and `set_experiment_rollout` an
 experiment's. Send `expected_version` from your last read, so a change made
-since is a conflict (409), not a lost edit. Send `dry_run: true` to see what
-would change first.
+since is a conflict (409), not a lost edit. For an experiment that is the
+experiment's own version (`experiment_version` in a rollout's answer), which
+its rollouts leave as it is; its flag's version, which each rollout moves, is
+`expected_flag_version`. Send `dry_run: true` to see what would change first:
+a dry run that would be refused lists every blocker at once in `blockers`,
+in the order to clear them, each with whether a person's approval lifts it
+(`approvable`) and, where time does, `retry_after`; and `asks_person` says
+whether the write itself would become a change request. Clear them in that
+order, and don't expect a wait to lift a 403.
+
+Not pushed yet? Link the commit as `{ "change": { "commit": "6a10d41",
+"branch": "my-branch", "repo": "shop" } }`, or its SHA alone; a URL is
+checked as one.
 
 What may come back, and what to do:
 

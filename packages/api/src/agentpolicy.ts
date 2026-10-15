@@ -129,6 +129,62 @@ export interface Refused {
 
 const iso = (at: number) => new Date(at).toISOString();
 
+/**
+ * Refusals no person is asked to lift: agents shut out, and what an agent
+ * may never set. A change request is never made for one.
+ */
+export const STANDING: ReadonlySet<Refused["code"]> = new Set([
+	"agent_writes_off",
+	"agent_no_limits",
+]);
+
+/**
+ * Refusals waiting answers, where no person is asked either: the dwell, which
+ * guardrails' checks lean on, the hourly rate and the daily creates. A
+ * guardrail's hold, though it says when to try again, is a person's to lift.
+ */
+export const WAITED: ReadonlySet<Refused["code"]> = new Set([
+	"agent_dwell",
+	"agent_rate",
+	"agent_creates",
+]);
+
+/** Whether a person may lift a refusal by approving a change request (`approvals.ts`). */
+export const approvable = (refused: Refused): boolean =>
+	!STANDING.has(refused.code) && !WAITED.has(refused.code);
+
+/**
+ * The order a write's blockers are said in, and cleared in: what no wait
+ * lifts — who may change it, how far — then a guardrail's hold, then what
+ * time alone lifts. The first is the refusal a write answers with.
+ */
+const RANK: Record<Refused["code"], number> = {
+	agent_writes_off: 0,
+	agent_no_limits: 1,
+	agent_not_yours: 2,
+	agent_narrow_only: 3,
+	agent_no_delete: 4,
+	agent_no_reset: 5,
+	agent_cohort_read: 6,
+	agent_no_ship: 7,
+	agent_unmeasured: 8,
+	agent_ceiling: 10,
+	agent_ladder: 11,
+	agent_guardrail_breached: 12,
+	agent_guardrail_pending: 20,
+	agent_dwell: 21,
+	agent_rate: 22,
+	agent_creates: 23,
+};
+
+/** A write's blockers in the order they are said: the first is what it answers with. */
+export function ordered(blockers: readonly Refused[]): Refused[] {
+	return blockers
+		.map((refused, at) => ({ refused, at }))
+		.sort((a, b) => RANK[a.refused.code] - RANK[b.refused.code] || a.at - b.at)
+		.map(({ refused }) => refused);
+}
+
 /** Off for the deployment, or the project: nothing an agent writes is taken. */
 export function admit(settings: AgentWritesSettings, killed: boolean): Refused | null {
 	if (killed) {
@@ -180,48 +236,69 @@ export function judgeIncrease(
 	now: number,
 	increase: { from: number; to: number; ladder: boolean; live: boolean; thing: string },
 ): Refused | null {
+	return increaseBlockers(settings, stats, now, increase)[0] ?? null;
+}
+
+/** Every way the policy holds an increase, in the order they are said: none where it is allowed. */
+export function increaseBlockers(
+	settings: AgentWritesSettings,
+	stats: ActivityStats,
+	now: number,
+	increase: { from: number; to: number; ladder: boolean; live: boolean; thing: string },
+): Refused[] {
 	const { from, to, thing } = increase;
+	const held: Refused[] = [];
 	if (to > settings.ceiling) {
-		return {
+		held.push({
 			code: "agent_ceiling",
 			status: 403,
 			detail: `${to}% is past this project's ceiling for limited credentials, ${settings.ceiling}%: one with full access must take ${thing} further, or raise \`agent_writes.ceiling\`.`,
 			extra: { ceiling: settings.ceiling },
-		};
+		});
 	}
 	if (increase.ladder) {
 		const rung = nextRung(settings.ladder, from);
 		if (to > rung) {
-			return {
+			held.push({
 				code: "agent_ladder",
 				status: 403,
 				detail: `A limited credential widens ${thing} one rung at a time: from ${from}%, the next rung is ${rung}%.`,
 				extra: { next_rung: rung, ladder: settings.ladder },
-			};
+			});
 		}
 	}
-	if (!increase.live) return null;
+	if (!increase.live) return held;
 	const dwell = settings.dwell_minutes * 60_000;
 	if (stats.last_increase_at !== null && now - stats.last_increase_at < dwell) {
 		const at = stats.last_increase_at + dwell;
-		return {
+		held.push({
 			code: "agent_dwell",
 			status: 429,
-			detail: `${thing} was last widened at ${iso(stats.last_increase_at)}; the next increase may come at ${iso(at)}, ${settings.dwell_minutes} minutes on, so that its alerts and metrics can see the last one.`,
+			detail: `${capitalized(thing)} was last widened at ${iso(stats.last_increase_at)}; the next increase may come at ${iso(at)}, ${settings.dwell_minutes} minutes on, so that its alerts and metrics can see the last one.`,
 			retryAt: at,
 			extra: { allowed_at: iso(at) },
-		};
+		});
 	}
 	if (stats.increases_last_hour >= settings.increases_per_hour) {
-		return {
+		held.push({
 			code: "agent_rate",
 			status: 429,
 			detail: `Limited credentials have widened ${settings.increases_per_hour} things in this project in the last hour, its limit: try again later, or one with full access can.`,
 			retryAt: now + 10 * 60_000,
-		};
+		});
 	}
-	return null;
+	return held;
 }
+
+/**
+ * A name a person gave, such as an experiment's, quoted where words are
+ * written around it: it may hold spaces, and end as a word would.
+ */
+export const quoted = (name: string): string => JSON.stringify(name);
+
+/** A sentence's opening words, its first letter a capital: `the flag x` as `The flag x`. */
+export const capitalized = (words: string): string =>
+	words.charAt(0).toUpperCase() + words.slice(1);
 
 /** A flag or an experiment an agent makes: within the project's makes a day. */
 export function judgeCreate(

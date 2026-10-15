@@ -3489,7 +3489,7 @@ Both kinds take:
 | `exposure` | PostHog's custom exposure: an event or action, with `filters`, its variant read from `$feature/<flag>`, so refused where a variant's value is a number, an object or another's, which only a key tells; `$feature_flag_called` or `$experiment_exposure` read as the flag's own | `$feature_flag_called` of the flag |
 | `activation` | PostHog's `activation_config`: one is exposed only once they do this event or action, from their first flag exposure on, and then; with the flag's own exposure only | none |
 | `multiple_variants` | One exposed to more than one variant: `exclude`d as `$multiple`, or counted in the `first_seen` | `exclude` |
-| `cookieless` | plovent's: how the experiment treats cookieless visitors, those whose flag calls carry `$cookieless_mode` (§5.46). `control`: it held them in its control, and counts none of them; the verdict is the stable visitors', and the answer's `cookieless.held_out` how many visit days were held. `visit_days`: it split them by their daily id, each visitor's day one; a metric reached within a day — a conversion window of a day or less, or a retention in hours ending within one — counts them beside the stable visitors, each segment's own results in `cookieless.segments`; one spanning days leaves them out, `cookieless.left_out`. A visit a `$cookieless_carried` event says was carried over at a yes is counted as the identity it became, not as a visit day as well. Not with a group experiment (400) | none: flag calls counted as they come |
+| `cookieless` | plovent's: how the experiment treats cookieless visitors, those whose flag calls carry `$cookieless_mode` (§5.46). `control`: it held them in its control, and counts none of them; the verdict is the stable visitors', and the answer's `cookieless.held_out` how many visit days were held. `visit_days`: it split them by their daily id, each visitor's day one; a metric reached within a day — a conversion window of a day or less, or a retention in hours ending within one — counts them beside the stable visitors, each segment's own results in `cookieless.segments`; one spanning days leaves them out, `cookieless.left_out`. A visit a `$cookieless_carried` event says was carried over at a yes is counted as the identity it became, not as a visit day as well. Not with a group experiment (400) | the saved experiment's own, where the flag's experiment rule is one's, as its saved results ask it **[built]**; else none, flag calls counted as they come |
 | `rollout_misses_as` | plovent's: one of `variants`, which those the flag's rollout missed are counted in, whatever it answered them (a reason or code of `rollout_miss`, `out_of_rollout_bound`, "Out of rollout bound", or "Rule … rollout miss"): a plain flag's rollout against its own misses, split by the same hash, as guardrails ask it (§5.45). With the flag's own exposure only | none: misses are no exposures, as in PostHog |
 | `filter_test_accounts` | The project's test accounts left out of the exposures (§5.16) | **`true`**, PostHog's experiments' default, unlike every other kind's |
 | `aggregation_group_type_index` | Groups of this type are exposed, in place of people | the flag's |
@@ -3609,9 +3609,13 @@ one on the day of their first exposure, in the project's zone, cumulative
 over every day from the start; Pearson's chi-square of the totals against
 the split, from 100 exposures; and, while the experiment runs on an uneven
 split, the share of those exposed to more than one variant, where above
-0.1%. Asked with `cookieless`: `control` leaves the visit days it held out of
-the timeseries and the split's check, `cookieless.held_out` counting them;
-`visit_days` counts them, `cookieless.exposed` each segment's.
+0.1%. Asked with `cookieless`, or reading a saved experiment's rule
+without it, which takes that experiment's own: `control` leaves the visit
+days it held out of the timeseries and the split's check,
+`cookieless.held_out` counting them; `visit_days` counts them. Either says
+it as a saved experiment's results do: `cookieless.mode`, `units` (what the
+timeseries counts, `stable` or `stable_and_visit_days`), `exposed` (each
+segment's) and `segments` (each segment's exposed, by variant).
 
 Where this deliberately differs from PostHog's:
 - **Asked whole.** PostHog keeps an experiment as an object, with its
@@ -10017,7 +10021,11 @@ config, each taking `expected_version`, the version its writer read (another
 is a 409, and nothing is written, so no change is lost), and `dry_run`, which
 answers what the write would do, whether the policy allows it, and whom the
 flag reaches now and would after (`reach`, below), and writes nothing. A write already in effect writes nothing, `changed: false`, and is
-recorded nowhere.
+recorded nowhere. An experiment's rollout moves its flag's version, not
+the experiment's: it answers both, the experiment's as
+`experiment_version` (what its `expected_version` names) and its flag's as
+`flag.version`, which it takes as `expected_flag_version`; a stale version
+of either is a 409 naming which, by `attr`.
 
 | Route | Scope | What |
 | --- | --- | --- |
@@ -10066,6 +10074,24 @@ the project's to set, with the user's defaults:
   `agent_writes` or `guardrails` (`agent_no_limits`).
 - **Every refusal names the template behind it:** its detail says so, and
   its `extra` carries `template` and `limited: true`.
+- **Every blocker at once** **[built]**. The policy judges every rule a
+  write meets, not the first it fails: a refusal's `blockers` lists them
+  all, in the order to clear them — who may change it and how far
+  (`agent_not_yours`, `agent_ceiling`, `agent_ladder`, …), then a
+  guardrail's (`agent_guardrail_breached`, `agent_guardrail_pending`), then
+  what time alone lifts (`agent_dwell`, `agent_rate`, `agent_creates`) —
+  each with its `code`, `status`, `detail`, whether a person's approval
+  lifts it (`approvable`), and, where time does, `retry_after` (seconds) and
+  `retry_at`. The refusal itself is the first: its `code`, `detail` and
+  status, and `Retry-After` where time lifts it, as PostHog's
+  `throttled_error` says it, with `retry_after` and `retry_at` in the body
+  too. A dry run refused answers the same refusal, and `asks_person` says
+  whether the write itself would be asked of a person instead, as a change
+  request; a dry run allowed answers `blockers: []`. A change request's
+  202 carries the refusal it stands for, `refused`, its `blockers` and all.
+- **Names a person gave are quoted** in what the policy, the guardrails and
+  the record say: `the experiment "Subscribe at the end of essays"`, never
+  a possessive run into its last word.
 
 **Through what owns flags, and what flags read** (`ownerpolicy.ts`): a
 limited credential is held on these routes as on the flags' and
@@ -10122,7 +10148,12 @@ MCP `tool`, the `client` it says it is); why and what for, as the writer
 said (`reason`, from `x-plovent-intent` or a narrow write's body; `links`,
 from `x-plovent-links` or its body: an issue, a release, a recording, the
 pull request); the Cloudflare Ray ID; its `exposure`; and whether it can be
-put back. Reasons and links are the writer's claims, shown as data.
+put back. Reasons and links are the writer's claims, shown as data. A
+change's `links.change` is its pull request's or commit's http(s) URL, a
+commit as its writer names it (its SHA or a ref), or a commit not pushed
+anywhere yet, `{"commit", "branch", "repo"}`, kept as
+`git:<commit>?branch=…&repo=…` **[built]**; one written as a URL that is
+not one, or not the web's, is refused (400, `attr` `links.change`).
 
 - `GET /v0/activity` lists the project's, newest first: by `scope`
   (`FeatureFlag`, `Experiment`, `Cohort`), `item_id`, `principal` (`me` for the
@@ -11625,13 +11656,22 @@ the extension.
   question's schema less its `kind`; the answer's schema as its
   `outputSchema`; and the API's answer itself as its `structuredContent`.
   A refusal from the API is a tool error the model reads, `attr` and all.
-  A writing tool's refusal keeps its code where a client reads it too:
-  `structuredContent` is `{"refused": {"status", "code", "detail",
-  "attr"}}`, and, where the project has approvals on and the policy's
-  refusal became a change request, `"change_request": {"id", "status",
-  "approve_url", "expires_at"}` beside it (§5.45). A writing tool's
-  `outputSchema` is therefore an object either way: what it made, or that
-  refusal (`anyOf`).
+  A writing tool's refusal keeps its code where a client reads it too, in
+  one shape whether a dry run's or a write's: `structuredContent` is
+  `{"refused": {"status", "code", "detail", "attr", "retry_after",
+  "retry_at", "blockers", "asks_person", "extra"}}`, each where the API said
+  it (§5.45), and its text that structure written out; and, where the
+  project has approvals on and the policy's refusal became a change
+  request, `"change_request": {"id", "status", "approve_url",
+  "expires_at"}` beside it, after the words a person reads. A writing
+  tool's `outputSchema` is therefore an object either way: what it made,
+  or that refusal (`anyOf`).
+- **Other names for the same thing** **[built]**: a tool that names an
+  experiment by `id` takes `experiment_id` too, and one that names a flag
+  by `key` takes `flag_key`; an experiment question, which names its flag
+  as `flag` and its experiment as `experiment_id`, takes `key`, `flag_key`
+  and `id`. Both given and differing is refused; neither, the tool says
+  which it expects.
 
 - **One tool per kind, not one tool for `query`.** Each tool's schema is then
   small and says only what that kind takes. PostHog found the same for its

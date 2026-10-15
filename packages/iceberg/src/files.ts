@@ -211,7 +211,7 @@ export function tableFiles(options: TableFilesOptions): (table: string) => Promi
 				// current ones, and far better than no price at all. Not kept as
 				// fresh, so the next ask tries again.
 				if (!known) throw error;
-				console.error(`could not reload ${key}'s files; using the last ones read`, error);
+				console.error(`could not reload the files of ${key}; using the last ones read`, error);
 				return known.files;
 			}
 		})();

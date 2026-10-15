@@ -429,6 +429,24 @@ describe("featureflags", () => {
 		expect(client.capture).not.toHaveBeenCalled();
 	});
 
+	it("takes posthog-js's `send_event` as `sendEvent`, which holds where both are given", () => {
+		featureFlags["_hasLoadedFlags"] = true;
+
+		// posthog-js's FeatureFlagOptions: { send_event?: boolean, fresh?: boolean }
+		expect(featureFlags.isFeatureEnabled("beta-feature", { send_event: false })).toEqual(true);
+		expect(featureFlags.getFeatureFlagResult("beta-feature", { send_event: false })).toMatchObject({
+			enabled: true,
+		});
+		expect(featureFlags.getFeatureFlagValue("beta-feature", { send_event: false })).toEqual(true);
+		expect(client.capture).not.toHaveBeenCalled();
+
+		// `sendEvent: true` holds over `send_event: false`: one exposure, reported.
+		expect(
+			featureFlags.isFeatureEnabled("beta-feature", { sendEvent: true, send_event: false }),
+		).toEqual(true);
+		expect(client.capture).toHaveBeenCalledTimes(1);
+	});
+
 	it("should return the right payload: a Rules v1 record's own, else a number's or an object's value", () => {
 		expect(featureFlags.getFeatureFlagPayload("beta-feature")).toEqual({ some: "payload" });
 		expect(featureFlags.getFeatureFlagPayload("alpha-feature-2")).toEqual(200);

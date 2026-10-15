@@ -338,6 +338,7 @@ export {
 	type Exposure,
 	flagExposure,
 	LINK_KINDS,
+	MAX_LINK,
 	MAX_REASON,
 	REQUEST_VERBS,
 	SERVER_LINKS,

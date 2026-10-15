@@ -81,7 +81,10 @@ export interface ActivityLinks {
 	issue?: string;
 	release?: string;
 	recording?: string;
-	/** A pull request or a commit, by URL. */
+	/**
+	 * A pull request or a commit: its URL, a commit as its writer names it, or
+	 * one not pushed yet as `git:<commit>?branch=…&repo=…`.
+	 */
 	change?: string;
 	/** The annotation made for it on the charts: the server's. */
 	annotation?: string;

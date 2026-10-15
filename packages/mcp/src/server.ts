@@ -48,7 +48,14 @@ import {
 	SKILLS_EXTENSION,
 	skillEntry,
 } from "./skills.ts";
-import { orRefused, TOOLS, type Tool, type ToolRequest } from "./tools.ts";
+import {
+	canonicalArgs,
+	orRefused,
+	TOOLS,
+	type Tool,
+	type ToolRequest,
+	withAliases,
+} from "./tools.ts";
 
 type Json = Record<string, unknown>;
 type Id = string | number;
@@ -666,9 +673,10 @@ const INCLUDE_SQL = {
 
 /** A tool's input, with `include_sql` where its answers carry SQL. */
 function inputOf(tool: Tool): Json {
-	if (!SQL_TOOLS.has(tool.name)) return tool.inputSchema;
-	const properties = isObject(tool.inputSchema.properties) ? tool.inputSchema.properties : {};
-	return { ...tool.inputSchema, properties: { ...properties, include_sql: INCLUDE_SQL } };
+	const schema = withAliases(tool, tool.inputSchema);
+	if (!SQL_TOOLS.has(tool.name)) return schema;
+	const properties = isObject(schema.properties) ? schema.properties : {};
+	return { ...schema, properties: { ...properties, include_sql: INCLUDE_SQL } };
 }
 
 /** An answer without the SQL in its meta, and in the period before's, wherever a meta is in it. */
@@ -754,7 +762,10 @@ async function callTool(context: Context, params: Json): Promise<Json | Reply> {
 	}
 	// The server's own argument: what the API is asked never names it.
 	const sqlKept = SQL_TOOLS.has(tool.name) && args.include_sql === true;
-	const asked: Json = { ...args };
+	// Another name for one of its own, as another tool or PostHog names it, is taken as its own.
+	const named = canonicalArgs(tool, args);
+	if ("refused" in named) return failed(named.refused);
+	const asked: Json = { ...named.args };
 	if (SQL_TOOLS.has(tool.name)) delete asked.include_sql;
 	const call = tool.request(asked);
 	if ("refused" in call) return failed(call.refused);
@@ -778,8 +789,8 @@ async function callTool(context: Context, params: Json): Promise<Json | Reply> {
 	const ok = answered.status === 200 || (tool.writes === true && answered.status === 201);
 	if (!ok || (isObject(answered.body) && "error" in answered.body)) {
 		const retry = answered.retryAfter ? ` Retry after ${answered.retryAfter} s.` : "";
-		const text = `${JSON.stringify(answered.body)}${retry}`;
-		// A writing tool's refusal keeps its code where a client reads it, not only in words.
+		// A writing tool's refusal keeps its code where a client reads it, not only in words:
+		// one shape, a dry run's or a write's, its words the same as its structure.
 		const problem = answered.body;
 		if (
 			tool.writes &&
@@ -788,22 +799,16 @@ async function callTool(context: Context, params: Json): Promise<Json | Reply> {
 			typeof problem.code === "string" &&
 			typeof problem.detail === "string"
 		) {
+			const structured = {
+				refused: refusedOf(answered.status, problem, answered.retryAfter),
+			};
 			return {
-				content: [{ type: "text", text }],
-				structuredContent: {
-					refused: {
-						status: answered.status,
-						code: problem.code,
-						detail: problem.detail,
-						...(typeof problem.attr === "string" || problem.attr === null
-							? { attr: problem.attr }
-							: {}),
-					},
-				},
+				content: [{ type: "text", text: JSON.stringify(structured) }],
+				structuredContent: structured,
 				isError: true,
 			};
 		}
-		return failed(text);
+		return failed(`${JSON.stringify(answered.body)}${retry}`);
 	}
 	const body = SQL_TOOLS.has(tool.name) && !sqlKept ? withoutSql(answered.body) : answered.body;
 	return {
@@ -815,6 +820,31 @@ async function callTool(context: Context, params: Json): Promise<Json | Reply> {
 
 /** A tool execution error: what the model is told, so that it can correct the call. */
 const failed = (text: string): Json => ({ content: [{ type: "text", text }], isError: true });
+
+/**
+ * A writing tool's refusal, as every one is said (§5.45): the API's problem,
+ * its code and words, when time lifts it, every blocker the agent policy
+ * found, and, a dry run's, whether the write itself would ask a person.
+ */
+export function refusedOf(status: number, problem: Json, retryAfter?: string): Json {
+	const seconds =
+		typeof problem.retry_after === "number"
+			? problem.retry_after
+			: retryAfter !== undefined && /^\d+$/.test(retryAfter)
+				? Number(retryAfter)
+				: undefined;
+	return {
+		status,
+		code: problem.code,
+		detail: problem.detail,
+		...(typeof problem.attr === "string" || problem.attr === null ? { attr: problem.attr } : {}),
+		...(seconds === undefined ? {} : { retry_after: seconds }),
+		...(typeof problem.retry_at === "string" ? { retry_at: problem.retry_at } : {}),
+		...(Array.isArray(problem.blockers) ? { blockers: problem.blockers } : {}),
+		...(typeof problem.asks_person === "boolean" ? { asks_person: problem.asks_person } : {}),
+		...(isObject(problem.extra) ? { extra: problem.extra } : {}),
+	};
+}
 
 interface Answered {
 	status: number;
