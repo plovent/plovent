@@ -199,29 +199,78 @@ where its `Content-Security-Policy` has one. The head waits at most
 page goes without, and the browser asks as on a first visit.
 `bootstrap.flagKeys` asks for fewer; `bootstrap: false` turns it off.
 
-Three guards keep a page from waiting on what it does not need:
+**Decided here, never waited for.** Where the Worker may read the project's
+local flags feed, `GET /v0/flags/local` (API.md §5.46), a page's flags are
+decided in the Worker itself, by the deployment's own code, as PostHog's
+server libraries evaluate locally:
+
+- **Who may read it.** Through a service binding to the deployment's `Site`
+  entrypoint (below), with no token: only the account's own Workers can
+  hold one. Or over the internet with a token holding `feature_flag:read`
+  (PostHog's `local_evaluation` preset), `env`'s `PLOVENT_FLAGS_TOKEN` by
+  default, a secret: `wrangler secret put PLOVENT_FLAGS_TOKEN`.
+- **Kept per isolate, refreshed behind the pages.** Had the first time a
+  page wants it, and again every 30 seconds (`LOCAL_FEED_TTL_MS`,
+  posthog-node's polling interval), with its ETag; a page uses what is kept
+  meanwhile, and never waits for a refresh. A cold isolate's first pages go
+  without while it is had, and their browsers ask.
+- **The same answer as `/flags`.** The flags, their rollouts, experiments
+  and a carried visit's buckets (`k` in the identity cookie, opened with the
+  project's own key, which the feed gives) are decided by `/flags`' code, for
+  the request the page would have sent, placed where the visitor is. A flag
+  that needs the stored person, a cohort or a stored group, and every flag
+  depending on one, is left out for the browser to ask: never a call per
+  page.
+- **Where it cannot be read** — no binding nor token, a binding to the
+  deployment's default entrypoint, a deployment without it, or
+  `localFlags: false` — each page asks `/flags` while it renders, as below,
+  said once.
+
+The consent decision waits for nothing either: the project's rule
+(`consent.rule` in its remote config) is kept as the feed is, and decides
+for any country (`consentRequirement`). Before it is had, a visitor who has
+not answered is taken as one who must be asked: their cookie is not read,
+and their browser decides.
+
+Without the feed, three guards keep a page from waiting on what it does not
+need:
 
 - **No flags, no wait.** `/flags` is not asked for a project whose remote
   config says it has no active flags (`hasFeatureFlags`): what it said is
   kept per isolate as long as the deployment says it may be (5 minutes),
-  learnt from the consent ask, or beside a page's first `/flags`
-  (`projectHasFlags`). `flagsPlan(options)` says what the next page would do.
+  had behind the pages (`projectConfig`). `flagsPlan(options)` says what
+  the next page would do.
 - **A minute's pause.** After `/flags` failed or ran out of time, no page
   asks it for a minute (`FLAGS_PAUSE_MS`), per isolate: their browsers ask.
-- **Said in `Server-Timing`.** A page names plovent's step:
-  `plovent;dur=<ms>;desc="flags <what>"`, the consent decision's
-  milliseconds, and the flags `asked` (the head waits for them, at most
-  `timeoutMs`), `none`, `paused` or `not asked`, as known when the headers
-  go (`withPloventTiming`). `serverTiming: false` turns it off.
+- **At most 150 ms** (`bootstrap.timeoutMs`).
 
-**On the deployment's own zone.** Cloudflare answers a Worker's fetch of
-another Worker on its own zone, the same account's `workers.dev` among them,
-with error 1042, so the site's server would get no consent decision and no
-flags. Name a service binding to the deployment, `binding: "PLOVENT"` (from
-`env`, `cloudflare:workers`' by default), and every call goes through it
-(`deploymentFetch`); a binding the Worker lacks is said once, and the
-internet used. Or add `global_fetch_strictly_public` to the site's
-compatibility flags.
+**Said in `Server-Timing`.** A page names plovent's step:
+`plovent;dur=<ms>;desc="consent <how>, flags <what>[, feed <age>s old]"`:
+the consent decision's milliseconds; how it was had (`cached`, `assumed
+required` before the rule is kept, `answered`, `set` by the site, or `not
+asked`); and the flags `local` (decided here, with the feed's age), `cold`
+(the feed not had yet), `asked` (the head waits for `/flags`, at most
+`timeoutMs`), `none`, `paused` or `not asked` (`withPloventTiming`).
+`serverTiming: false` turns it off.
+
+**A service binding to the deployment.** Cloudflare answers a Worker's
+fetch of another Worker on its own zone, the same account's `workers.dev`
+among them, with error 1042, so the site's server would get no consent
+decision and no flags. Bind the deployment's `Site` entrypoint in the
+site's wrangler config, and name the binding, `binding: "PLOVENT"` (from
+`env`, `cloudflare:workers`' by default):
+
+```jsonc
+{ "services": [{ "binding": "PLOVENT", "service": "<the deployment's Worker>", "entrypoint": "Site" }] }
+```
+
+Every call then goes through it (`deploymentFetch`), on Cloudflare's network,
+and the local flags feed needs no token. A binding the Worker lacks is said
+once, and the internet used. In local development, where the deployment's
+Worker is not running beside the site's, the binding answers that it has
+no Worker here, and the deployment is asked over the internet instead, said
+once (`bindingFetch`); deployed, a binding always has its Worker. Or add
+`global_fetch_strictly_public` to the site's compatibility flags.
 
 A framework that tracks which body is the page's own, as TanStack Start
 does, is told of the new one through `derive(page, response)`
@@ -248,7 +297,10 @@ it. `serverTiming: false` turns it off.
 | `tracing` | `cloudflare:workers`' `tracing`, read from the runtime by default; `null` sets nothing |
 | `fetch` | The `fetch` flags and consent are asked with: `binding`'s, else the global one, by default |
 | `binding` | A service binding to the deployment, by name, such as `PLOVENT`: needed on its own zone, where a fetch gets error 1042 |
-| `env` | The Worker's `env`, where `binding` is read from: `cloudflare:workers`' by default |
+| `env` | The Worker's `env`, where `binding` and `PLOVENT_FLAGS_TOKEN` are read from: `cloudflare:workers`' by default |
+| `flagsToken` | A token with `feature_flag:read`, for the local flags feed over the internet: `env`'s `PLOVENT_FLAGS_TOKEN` by default |
+| `localFlags` | Flags decided here from the local flags feed, where it can be read. Default `true`; `false` asks `/flags` for each page |
+| `waitUntil` | What keeps a refresh behind the pages alive: `cloudflare:workers`' `waitUntil` by default |
 | `consent` | `{ ask, timeoutMs }`: `"auto"` (the default) asks the deployment for the visitor's country, `"required"` and `"none"` decide without asking; `false` reads the identity cookie whatever the answer, but for a no |
 | `derive` | Told of a page whose body writing the bootstrap replaced |
 

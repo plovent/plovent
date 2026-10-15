@@ -392,9 +392,14 @@ export interface RemoteConfigOptions {
 	/**
 	 * plovent's own, which PostHog's config has no field of: whether the
 	 * visitor must be asked before anything is stored on their device, and
-	 * the country that decided it (API.md §5.46).
+	 * the country that decided it; and the project's whole rule, by which a
+	 * site's own server decides for any country (API.md §5.46).
 	 */
-	consent?: { required: boolean; country: string | null };
+	consent?: {
+		required: boolean;
+		country: string | null;
+		rule?: { required: boolean | string[]; unknown_country: boolean };
+	};
 }
 
 /**

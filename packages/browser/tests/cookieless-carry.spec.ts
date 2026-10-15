@@ -21,7 +21,7 @@ const HOST = "https://ingest.example.com";
 const TOKEN = "ph_carry";
 const STATE_KEY = `ph_${TOKEN}_posthog_browser_v2`;
 const SENTINEL = "$posthog_cookieless";
-const SEALED = "c1.sealed-visit";
+const SEALED = "c2.sealed-visit";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const record = (value: string, variant: string, reason = "experiment_split") => ({

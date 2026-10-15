@@ -10,7 +10,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
@@ -25,3 +25,52 @@ execFileSync(process.execPath, [path.join(typescript, "bin", "tsc"), "-p", "tsco
 	cwd: root,
 	stdio: "inherit",
 });
+
+// A module that imports the deployment's own packages, which are not
+// published, is built into one with them (`ploventBundle` in package.json:
+// each source file, and the packages it takes in), over what tsc wrote for
+// it. Everything else it imports stays an import: the package's own
+// dependencies, and the runtime's (`cloudflare:`).
+const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+const bundles = Object.entries(pkg.ploventBundle ?? {});
+if (bundles.length > 0) {
+	const { build } = createRequire(path.join(root, "package.json"))("esbuild");
+	for (const [entry, inline] of bundles) {
+		const taken = (name) => inline.some((own) => name === own || name.startsWith(`${own}/`));
+		await build({
+			entryPoints: [path.join(root, entry)],
+			outfile: path.join(root, "dist", path.relative("src", entry).replace(/\.ts$/u, ".js")),
+			bundle: true,
+			format: "esm",
+			platform: "neutral",
+			target: "es2022",
+			mainFields: ["module", "main"],
+			legalComments: "none",
+			allowOverwrite: true,
+			plugins: [
+				{
+					name: "plovent-externals",
+					setup(on) {
+						// The deployment's own modules are taken as pure, so what the module does not
+						// use of them is left out: they are written to be, and are not published.
+						on.onResolve({ filter: /.*/ }, async (args) => {
+							if (args.pluginData === "plovent") return undefined;
+							if (/^[^./]/.test(args.path) && !taken(args.path)) {
+								return { path: args.path, external: true };
+							}
+							const found = await on.resolve(args.path, {
+								kind: args.kind,
+								importer: args.importer,
+								resolveDir: args.resolveDir,
+								pluginData: "plovent",
+							});
+							return found.errors.length > 0
+								? { errors: found.errors }
+								: { ...found, sideEffects: false };
+						});
+					},
+				},
+			],
+		});
+	}
+}

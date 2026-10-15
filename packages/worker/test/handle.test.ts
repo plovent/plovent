@@ -8,7 +8,15 @@
 import { identityCookieName, serializeIdentityCookie } from "@plovent/browser/cookie";
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { annotateSpan, handle, injectBootstrap, visitorOf } from "../src/index.ts";
+import {
+	annotateSpan,
+	forgetConsentRequirements,
+	handle,
+	injectBootstrap,
+	projectConfig,
+	settle,
+	visitorOf,
+} from "../src/index.ts";
 
 const TOKEN = "phc_worker_test";
 const RAY = "8d3f2c1b7a9e1234-LHR";
@@ -57,7 +65,10 @@ describe("a returning visitor's page", () => {
 		);
 		expect(html).toContain("<title>Site</title></head>");
 		expect(response.headers.get("server-timing")).toMatch(
-			new RegExp(`^cf-ray;desc="${RAY}", plovent;dur=\\d+\\.\\d;desc="flags asked"$`, "u"),
+			new RegExp(
+				`^cf-ray;desc="${RAY}", plovent;dur=\\d+\\.\\d;desc="consent answered, flags asked"$`,
+				"u",
+			),
 		);
 	});
 
@@ -86,7 +97,10 @@ describe("a returning visitor's page", () => {
 		const first = await handle(navigation(), () => page(), options);
 		expect(told).toEqual([]);
 		expect(first.headers.get("server-timing")).toMatch(
-			new RegExp(`^cf-ray;desc="${RAY}", plovent;dur=\\d+\\.\\d;desc="flags not asked"$`, "u"),
+			new RegExp(
+				`^cf-ray;desc="${RAY}", plovent;dur=\\d+\\.\\d;desc="consent assumed required, flags not asked"$`,
+				"u",
+			),
 		);
 		expect(await first.text()).toContain("<head><title>Site</title>");
 	});
@@ -131,27 +145,36 @@ describe("a returning visitor's page", () => {
 
 describe("consent", () => {
 	it("tells a visitor's page whether they must be asked, reading no cookie where they must", async () => {
+		forgetConsentRequirements();
 		const asked: string[] = [];
+		const options = {
+			projectToken: TOKEN,
+			host: "https://plovent.example.com",
+			fetch: async (input: RequestInfo | URL) => {
+				const url = new URL(input instanceof Request ? input.url : input.toString());
+				asked.push(url.pathname + url.search);
+				return Response.json({
+					supportedCompression: [],
+					consent: {
+						required: false,
+						country: "US",
+						rule: { required: ["DE", "FR"], unknown_country: true },
+					},
+				});
+			},
+		};
+		// The project's rule, had once behind an earlier page: never waited for.
+		projectConfig(options);
+		await settle();
 		const response = await handle(
 			navigation({ "cf-ipcountry": "DE", cookie: cookie.split(";")[0] as string }),
 			() => page(),
-			{
-				projectToken: TOKEN,
-				host: "https://plovent.example.com",
-				fetch: async (input) => {
-					const url = new URL(input instanceof Request ? input.url : input.toString());
-					asked.push(url.pathname + url.search);
-					return Response.json({
-						supportedCompression: [],
-						consent: { required: true, country: "DE" },
-					});
-				},
-			},
+			options,
 		);
 		expect(await response.text()).toContain(
 			'<head><script>window.__PLOVENT_BOOTSTRAP__={"consent":{"required":true,"country":"DE"}};</script><title>',
 		);
-		expect(asked).toEqual([`/posthog/array/${TOKEN}/config?country=DE`]);
+		expect(asked).toEqual([`/posthog/array/${TOKEN}/config`]);
 	});
 });
 

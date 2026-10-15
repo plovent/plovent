@@ -51,6 +51,7 @@ import {
 	currentTallies,
 	definitionsFeed,
 	definitionsOf,
+	localFeed,
 	type FlagStore,
 	forgetDefinitions,
 	guardrailSettingsOf,
@@ -69,6 +70,7 @@ import {
 	withActions,
 	type Written,
 } from "@plovent/flags";
+import { carryKeyFor, consentRuleOf, encodeCarryKey } from "@plovent/cookieless/portable";
 import type { InternalEvent } from "@plovent/destinations";
 import type { IssueStore, RuleKind } from "@plovent/error-tracking";
 import type { BackfillReads } from "@plovent/evaluations";
@@ -633,6 +635,12 @@ export interface ApiOptions {
 	symbolSets?: R2Bucket;
 	/** The location's cache, where `/flags` keeps a copy of the flags: dropped on a change. */
 	flagsCache?: Cache;
+	/**
+	 * The deployment's carry key (`CookielessStore.carryKey`), where cookieless
+	 * mode runs: the local flags feed gives each project its own, derived from
+	 * it (§5.46). Without it, the feed carries none.
+	 */
+	carryKey?: () => Promise<Uint8Array>;
 	/** Session replay's blocks, rows and hiding (REPLAY.md §5). Without them, recordings are 404. */
 	recordings?: Recordings;
 	/** Destinations' health, logs and metrics, and their secrets' key (§5.25). Without them, hog functions are 501. */
@@ -737,6 +745,8 @@ export async function handleApi(
 	if (!definitions && !prompts && path !== "/v0" && !path.startsWith("/v0/")) return null;
 	try {
 		if (prompts) return await promptsForSdk(asked, env, options, prompts);
+		// A site's own server's flags, asked as `/flags/definitions` is (§5.46).
+		if (path === "/v0/flags/local") return await localFlags(asked, env, options);
 		return definitions
 			? await flagDefinitions(asked, env, options)
 			: await route(path, asked, env, options);
@@ -753,6 +763,84 @@ export async function handleApi(
 			detail: "something went wrong on the server; its logs say what",
 		}).response();
 	}
+}
+
+/**
+ * `GET /v0/flags/local`: what a site's own server keeps to answer its pages'
+ * flags itself, as `/flags` would (§5.46, `@plovent/flags`' `local.ts`),
+ * asked as `/flags/definitions` is: the project's token as `?token=`, and a
+ * token with `feature_flag:read`, PostHog's `local_evaluation` preset, as the
+ * bearer; or through the deployment's `Site` entrypoint, a service binding
+ * only the account's own Workers can hold, with none. An ETag spares a poll
+ * that finds nothing new.
+ */
+async function localFlags(request: Request, env: ApiEnv, options: ApiOptions): Promise<Response> {
+	if (request.method !== "GET") throw methodNotAllowed(["GET"]);
+	if (!env.ADMIN_TOKEN && !options.caller) {
+		throw notConfigured(
+			"the API is off until the ADMIN_TOKEN secret is set: `wrangler secret put ADMIN_TOKEN`",
+		);
+	}
+	const now = options.now ?? Date.now;
+	const store = options.tokens ?? (env.TOKENS ? objectTokenStore(env.TOKENS) : undefined);
+	const caller =
+		options.caller ??
+		(await authenticate(request, {
+			adminToken: env.ADMIN_TOKEN as string,
+			now: now(),
+			...(store ? { store } : {}),
+			...(options.tokenCache ? { cache: options.tokenCache } : {}),
+		}));
+	need(caller, "feature_flag:read");
+	const url = new URL(request.url);
+	const token = url.searchParams.get("token");
+	if (!token) throw invalid("missing_field", "send the project token as `token`", "token");
+	let project = env;
+	let flagStore = options.flags;
+	if (options.projects) {
+		const scoped = forProject(env, options, projectByToken(options.projects, caller, token));
+		project = scoped.env;
+		flagStore = scoped.options.flags;
+	} else if (token !== env.PROJECT_TOKEN) {
+		throw new ApiError(403, {
+			type: "permission_denied",
+			code: "wrong_project",
+			detail: "that is not this project's token",
+			attr: "token",
+		});
+	}
+	if (!flagStore) {
+		throw notConfigured("flags need the FLAGS Durable Object, which this deployment has not bound");
+	}
+	const id = projectOf(project);
+	const definitions = await definitionsOf(flagStore, id, now(), options.flagsCache);
+	const carryKey = options.carryKey
+		? encodeCarryKey(await carryKeyFor(await options.carryKey(), id))
+		: undefined;
+	const body = JSON.stringify(
+		localFeed(definitions, {
+			id,
+			timezone: zoneOf(project),
+			weekStart: weekStartOf(project),
+			carryKey,
+			consent: consentRuleOf(
+				definitions.consentRequired ?? null,
+				definitions.consentRequiredUnknownCountry,
+			),
+		}),
+	);
+	const digest = new Uint8Array(
+		await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body)),
+	);
+	const etag = `W/"local-${Array.from(digest.slice(0, 12), (b) => b.toString(16).padStart(2, "0")).join("")}"`;
+	const headers = { etag, "cache-control": "private, must-revalidate" };
+	if (request.headers.get("if-none-match") === etag) {
+		return new Response(null, { status: 304, headers });
+	}
+	return new Response(body, {
+		status: 200,
+		headers: { ...headers, "content-type": "application/json" },
+	});
 }
 
 /**

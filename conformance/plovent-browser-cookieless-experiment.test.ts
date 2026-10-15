@@ -15,13 +15,28 @@
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it } from "vitest";
 import { MemorySink, NoopMeter } from "../packages/adapters/src/index.ts";
-import { MemoryCookielessStore } from "../packages/cookieless/src/portable.ts";
+import {
+	carryKeyFor,
+	consentRuleOf,
+	encodeCarryKey,
+	MemoryCookielessStore,
+} from "../packages/cookieless/src/portable.ts";
 import { handleRequest } from "../packages/edge/src/index.ts";
-import type { Definitions, FlagsPort, StoredFlag } from "../packages/flags/src/portable.ts";
+import {
+	type Definitions,
+	type FlagsPort,
+	localFeed,
+	type StoredFlag,
+} from "../packages/flags/src/portable.ts";
 import type { IngestDeps } from "../packages/ingest/src/index.ts";
 import { MemoryPersonObjects, PersonLayer } from "../packages/person/src/portable.ts";
 import type { Event } from "../packages/schema/src/index.ts";
-import { bootstrapFor, visitorOf } from "../packages/worker/src/index.ts";
+import {
+	bootstrapFor,
+	forgetConsentRequirements,
+	settle,
+	visitorOf,
+} from "../packages/worker/src/index.ts";
 
 const TOKEN = "phc_cookieless_experiment";
 const PROJECT = "experiment";
@@ -130,7 +145,24 @@ function deployment(mode: "control" | "visit_days", address: string) {
 		request.headers.set("cf-connecting-ip", "2a06:98c0:3600::103");
 		return route(request);
 	};
-	return { sink, fetch, server };
+	/**
+	 * The site's server asking the project's local flags feed (`GET /v0/flags/local`,
+	 * API.md §5.46), as the API gives it: the definitions `/flags` reads, and the
+	 * project's carry key.
+	 */
+	const feed = async (input: RequestInfo | URL) => {
+		const url = new URL(String(input));
+		if (url.pathname !== "/v0/flags/local") return server(input);
+		const body = localFeed(await port.definitions(Date.now()), {
+			id: PROJECT,
+			timezone: "UTC",
+			weekStart: "sunday",
+			carryKey: encodeCarryKey(await carryKeyFor(await cookieless.store.carryKey(), PROJECT)),
+			consent: consentRuleOf(null, true),
+		});
+		return Response.json(JSON.parse(JSON.stringify(body)));
+	};
+	return { sink, fetch, server, feed };
 }
 
 const page = globalThis as unknown as {
@@ -215,6 +247,34 @@ async function nextPage(deployed: ReturnType<typeof deployment>): Promise<unknow
 	return bootstrap?.response?.flags?.checkout?.value;
 }
 
+/**
+ * The visitor's next page as the site's server renders it from the project's
+ * local flags feed: its flags decided there, by `/flags`' own code, with no
+ * call (the first page of an isolate goes without, while the feed is had).
+ */
+async function nextPageLocally(deployed: ReturnType<typeof deployment>): Promise<unknown> {
+	forgetConsentRequirements();
+	const request = new Request("https://shop.example/pricing", {
+		headers: { cookie: page.document.cookie, "cf-ipcountry": "DE" },
+	});
+	const visitor = visitorOf(request, TOKEN);
+	const options = {
+		projectToken: TOKEN,
+		host: HOST,
+		fetch: deployed.feed as typeof globalThis.fetch,
+		flagsToken: "a token with feature_flag:read",
+	};
+	expect(await bootstrapFor(visitor, options)).toBeUndefined();
+	await settle();
+	const script = await bootstrapFor(visitor, options);
+	const window: Record<string, unknown> = {};
+	runInNewContext(script ?? "", { window });
+	const bootstrap = window.__PLOVENT_BOOTSTRAP__ as {
+		response?: { flags?: Record<string, { value: unknown }> };
+	};
+	return bootstrap?.response?.flags?.checkout?.value;
+}
+
 /** The `$feature_flag_called` events kept for the flag, in order. */
 const calls = (deployed: ReturnType<typeof deployment>): Array<Record<string, unknown>> =>
 	(deployed.sink.events as Event[])
@@ -251,9 +311,10 @@ describe("a running experiment and a cookieless visitor, through plovent", () =>
 			expect(checkout()).toBe(shown);
 			client.capture("after_yes");
 			await client.flush();
-			await until(() => decodeURIComponent(page.document.cookie).includes('"k":"c1.'));
+			await until(() => decodeURIComponent(page.document.cookie).includes('"k":"c2.'));
 			expect(checkout()).toBe(shown);
 			expect(await nextPage(deployed)).toBe(shown);
+			expect(await nextPageLocally(deployed)).toBe(shown);
 
 			await until(() => calls(deployed).length >= 2);
 			const [before, after] = calls(deployed);
@@ -283,9 +344,10 @@ describe("a running experiment and a cookieless visitor, through plovent", () =>
 		expect(checkout()).toBe("standard");
 		client.capture("after_yes");
 		await client.flush();
-		await until(() => decodeURIComponent(page.document.cookie).includes('"k":"c1.'));
+		await until(() => decodeURIComponent(page.document.cookie).includes('"k":"c2.'));
 		expect(checkout()).toBe("standard");
 		expect(await nextPage(deployed)).toBe("standard");
+		expect(await nextPageLocally(deployed)).toBe("standard");
 
 		await until(() => calls(deployed).length >= 2);
 		for (const call of calls(deployed)) {

@@ -4,13 +4,15 @@
  */
 
 export type { CarriedVisit } from "./carry.ts";
-export { openCarry, sealCarry } from "./carry.ts";
-export type { ConsentAnswer, ConsentRequired } from "./consent.ts";
+export { carryKeyFor, decodeCarryKey, encodeCarryKey, openCarry, sealCarry } from "./carry.ts";
+export type { ConsentAnswer, ConsentRequired, ConsentRule } from "./consent.ts";
 export {
 	CONSENT_COUNTRIES,
 	consentFor,
+	consentRuleOf,
 	countryCode,
 	namedCountry,
+	readConsentRule,
 	visitorCountry,
 } from "./consent.ts";
 export type { CookielessFlagsId, CookielessFlagsInput } from "./flags.ts";

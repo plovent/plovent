@@ -101,6 +101,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET /v0/flags/{key}/blast_radius`; `POST /v0/blast_radius` | `feature_flag:read` | Whom a flag reaches, rule by rule, and whom a condition would: PostHog's user blast radius, estimated (§5.45) **[built]** |
 | Guardrails | `GET`, `POST /v0/flags/{key}/guardrails`, `/v0/experiments/{id}/guardrails` | `feature_flag:read`, `experiment:read`; their writes to set | What guards a widening, its watch, and its rollback: checked as it widens, a breach put back as `system` (§5.45) **[built]** |
 | | `GET /posthog/flags/definitions?token=…` | `feature_flag:read` | The flags for server SDKs to evaluate themselves, at PostHog's path, where PostHog takes a personal API key (FLAGS.md §5) **[built]** |
+| | `GET /v0/flags/local?token=…` | `feature_flag:read`, or none through the deployment's `Site` entrypoint | The project's local flags feed: what a site's own server keeps to decide its pages' flags itself, as `/flags` would, with the project's carry key and consent rule (§5.46) **[built]** |
 | Cohorts | `GET`, `POST /v0/cohorts`; `GET`, `PATCH`, `DELETE /v0/cohorts/{id}` | `cohort:read`; `cohort:write` to change | Cohorts for flags to name, dynamic or static (FLAGS.md §5); one that asks what people did says, in `realtime`, whether flags can answer it yet. A limited credential's change to the conditions of one a running flag reads is a person's (§5.45) **[built]** |
 | | `GET`, `POST /v0/cohorts/{id}/persons`; `POST /v0/cohorts/{id}/persons/remove` | `cohort:read`; `cohort:write` to change | A static cohort's people: listed by person id, added and taken out by person id or distinct id; by a limited credential, only where no running flag reads it (§5.45) **[built]** |
 | | `GET`, `PUT /v0/group_types` | `group:read`; `group:write` to set | The project's group types, by the index a group flag names them by; set by hand for a project moved from PostHog (FLAGS.md §5) **[built]** |
@@ -10405,6 +10406,42 @@ carries, beside PostHog's fields, which have no `consent`:
 - **Behind a proxy**, the country is the proxy's: a site that proxies the
   SDK's requests through its own servers, rather than sending them to the
   deployment, decides by where those servers are.
+- **The rule, whole, for a site's own server.** Remote config's `consent`
+  also carries the project's rule: `rule: { required, unknown_country }`,
+  `required` being `true`, `false` or the countries asked, the default list
+  written out. It is the law's map as the project reads it, not a secret. A
+  site's own server keeps it, as long as the config says, and decides for
+  each visitor's country itself (`@plovent/worker`'s `consentRequirement`),
+  so a page never waits on the deployment. `?country=` remains for a server
+  that asks per visitor.
+
+**The local flags feed, `GET /v0/flags/local?token=<project token>`.** What a
+site's own server keeps, per isolate, to decide its pages' flags itself, as
+`/flags` would answer the same request, never asking per page: as PostHog's
+server libraries evaluate locally, polling every 30 seconds. plovent's own;
+`/flags/definitions` (FLAGS.md §5) stays PostHog's, held to the contract's
+schema.
+- **Who may ask.** A token with `feature_flag:read` (PostHog's
+  `local_evaluation` preset), as `/flags/definitions` is asked; or, with no
+  token, a Worker through the deployment's `Site` entrypoint: a service
+  binding with `"entrypoint": "Site"`, which only a Worker on the same
+  account can hold. Everything else the deployment answers is answered
+  through it as over the internet.
+- **What it holds** (`@plovent/flags`' `local.ts`): `version` 1; `project`,
+  the project's id; `flags`, every flag not deleted, whole, seeds included;
+  `groupTypes`; `cookielessExperiments`, the running experiments' treatment
+  of cookieless visitors; `timezone` and `weekStart`; `carryKey`, the
+  project's carry key, where cookieless mode runs; `consent`, its rule;
+  `hasFeatureFlags`. No cohorts, tallies or people: a flag that names a
+  cohort, or a person property the page's request does not send, needs the
+  stored person, and the site's server leaves it, and every flag depending
+  on one, to the browser.
+- **An ETag** spares a poll that finds nothing new, with a 304.
+- **Carried visits.** A visit carried over at a yes is sealed under the
+  project's own carry key, HKDF-SHA-256 over the deployment's for the
+  project (`c2.`), so the feed gives a site's server what opens its own
+  project's visits and nothing else: it can open no other project's, nor
+  the deployment's key.
 
 **Cookieless events: PostHog's cookieless mode, at ingest.** On every
 capture path (`/e/`, `/batch/`, `/i/v0/e/`, `/i/v0/ai/batch/`, the OTLP AI
@@ -10489,7 +10526,7 @@ it would the sentinel's, notes the running experiments holding cookieless
 visitors in their control, and answers beside the flags:
 
 ```json
-"cookielessCarry": "c1.…"
+"cookielessCarry": "c2.…"
 ```
 
 the two sealed with the deployment's carry key (AES-256-GCM, bound to the

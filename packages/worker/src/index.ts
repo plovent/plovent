@@ -17,22 +17,33 @@
  *   keeps what it is given until it expires, and nothing can delete it there
  *   sooner, so it is given only ids that are random, version 4 or 7 UUIDs,
  *   whose one link to the person is plovent's, and goes with an erasure.
- * - **Flags without a flicker.** For a returning visitor's page, their flags
- *   are evaluated while the page renders (`fetchFlags`) and written into its
- *   head (`bootstrapScript`), so the browser starts with them: never for a
- *   project with no active flags, as its remote config says; for at most
- *   150 ms; and not for a minute after the deployment failed to answer, when
- *   the browser asks itself.
+ * - **Flags without a flicker, and without a wait.** A returning visitor's
+ *   flags are written into their page's head (`bootstrapScript`), so the
+ *   browser starts with them. Where the Worker may read the project's local
+ *   flags feed — through a service binding to the deployment's `Site`
+ *   entrypoint, or with a token holding `feature_flag:read` — they are
+ *   decided here, by the deployment's own code (`local.ts`), from the feed
+ *   kept per isolate and refreshed behind the pages every 30 seconds, as
+ *   PostHog's server libraries evaluate locally: a page never waits on the
+ *   deployment, and a cold isolate's first pages go without while it is had.
+ *   A flag that needs the stored person, and every flag depending on one, is
+ *   left to the browser. Elsewhere, `/flags` is asked while the page renders
+ *   (`fetchFlags`): never for a project with no active flags, as its remote
+ *   config says; for at most 150 ms; and not for a minute after the
+ *   deployment failed to answer, when the browser asks itself.
  * - **The Ray ID.** Each response names its request's Ray ID in
  *   `Server-Timing`, which a session recording's network capture keeps, so a
  *   failed request in a recording leads to what Cloudflare kept of it.
  * - **Consent.** The visitor's answer is read from the cookie the browser
  *   library keeps it in, and a browser's Global Privacy Control (`Sec-GPC`)
  *   is a no. Where the visitor must be asked and has not said yes, by their
- *   country (`request.cf.country`) as the deployment decides by default, their
- *   identity cookie is not read; and each page is told what was decided
- *   (`__PLOVENT_BOOTSTRAP__.consent`), so the browser starts with it rather
- *   than waiting to hear from the deployment.
+ *   country (`request.cf.country`) and the project's rule, which its remote
+ *   config carries (`consent.rule`) and this keeps as the flags' feed is
+ *   kept, their identity cookie is not read; and each page is told what was
+ *   decided (`__PLOVENT_BOOTSTRAP__.consent`), so the browser starts with it
+ *   rather than waiting to hear from the deployment. Before the rule is had,
+ *   a visitor who has not answered is taken as one who must be asked, and
+ *   the browser decides.
  *
  * `handle(request, next, options)` does all three around a handler, as
  * `@plovent/astro`'s middleware and `@plovent/vite/tanstack-start`'s do; each
@@ -47,6 +58,13 @@
 
 import { type IdentityCookie, liveSessionOf, readIdentityCookie } from "@plovent/browser/cookie";
 import { bootstrapScript, fetchFlags } from "@plovent/browser/flags";
+import {
+	type LocalFeed,
+	localFlags,
+	readConsentRule,
+	readLocalFeed,
+	requiredFor,
+} from "./local.ts";
 
 /** The headers `@plovent/browser`'s tracing headers add to the page's own requests. */
 export const DISTINCT_ID_HEADER = "x-plovent-distinct-id";
@@ -68,8 +86,6 @@ export interface ConsentOptions {
 	 * from the project's settings; `"required"`: everyone; `"none"`: no one.
 	 */
 	ask?: "auto" | "required" | "none" | undefined;
-	/** How long a page waits for the deployment's word on a country, in milliseconds. Default 300. */
-	timeoutMs?: number | undefined;
 }
 
 /** What a request says of the visitor's consent, and what was decided for them. */
@@ -87,6 +103,13 @@ export interface VisitorConsent {
 	readonly country: string | null;
 	/** Whether their identity cookie may be read: a yes, or no answer where none is needed. */
 	readonly mayRead: boolean;
+	/**
+	 * How `required` was had: by the project's rule as kept (`cached`); not yet,
+	 * so taken as asked (`assumed required`); by the site's own setting
+	 * (`set`); or not needed, as they answered (`answered`) or it was not
+	 * asked (`not asked`).
+	 */
+	readonly decidedBy?: "cached" | "assumed required" | "set" | "answered" | "not asked" | undefined;
 }
 
 /** The visitor a request is for. */
@@ -178,8 +201,27 @@ export interface WorkerOptions {
 	 * the other way.) `fetch`, where given, wins.
 	 */
 	binding?: string | undefined;
-	/** The Worker's `env`, where `binding` is read from: `cloudflare:workers`' by default. */
+	/** The Worker's `env`, where `binding` and `PLOVENT_FLAGS_TOKEN` are read from: `cloudflare:workers`' by default. */
 	env?: Record<string, unknown> | undefined;
+	/**
+	 * A token with `feature_flag:read` (PostHog's `local_evaluation` preset),
+	 * for the project's local flags feed over the internet: `env`'s
+	 * `PLOVENT_FLAGS_TOKEN` by default, a secret. Through a service binding to
+	 * the deployment's `Site` entrypoint none is needed.
+	 */
+	flagsToken?: string | undefined;
+	/**
+	 * Flags decided here, from the project's local flags feed, where it can be
+	 * read (a binding, or a token). Default on; `false` asks `/flags` for each
+	 * page as without one.
+	 */
+	localFlags?: boolean | undefined;
+	/**
+	 * What keeps a refresh behind the pages alive past their responses:
+	 * `cloudflare:workers`' `waitUntil` by default, a framework's own where it
+	 * has one.
+	 */
+	waitUntil?: ((promise: Promise<unknown>) => void) | undefined;
 	/**
 	 * Consent, as the site's browser library handles it: the visitor's answer
 	 * read; for one who has not answered, the deployment asked whether they
@@ -268,28 +310,68 @@ export function countryOf(request: Request): string | null {
 	return countryCode(cf?.country) ?? countryCode(request.headers.get("cf-ipcountry"));
 }
 
-interface Requirement {
-	readonly required: boolean | undefined;
-	readonly expires: number;
+/** How long a project's local flags feed is kept before it is asked again, behind the pages: posthog-node's 30 seconds. */
+export const LOCAL_FEED_TTL_MS = 30_000;
+/** How long nothing is asked again after the deployment failed to answer, and no page asks `/flags` after it did. */
+export const FLAGS_PAUSE_MS = 60_000;
+/** How long a feed the deployment refused, or a deployment without one, goes unasked: ten minutes. */
+const REFUSED_MS = 600_000;
+
+/** An answer kept per isolate, and its refresh. */
+interface Kept<T> {
+	value: T | undefined;
+	/** When it was had. */
+	at: number;
+	/** Past this a page still uses it, and it is asked again behind the pages. */
+	freshUntil: number;
+	/** Not asked again before this: it failed, or was refused, a moment ago. */
+	retryAt: number;
+	refreshing: boolean;
+	etag?: string | undefined;
+	/** Why the deployment would not give it: a status. */
+	refused?: number | undefined;
 }
 
-// The deployment's word on each country, as long as it says it may be kept: one ask a country an isolate.
-const requirements = new Map<string, Requirement>();
-// Whether each project has active flags, as its remote config last said, for as long as it says.
-const projectFlags = new Map<string, { readonly has: boolean; readonly expires: number }>();
-// The remote config asked for a project's flags, once at a time.
-const learning = new Map<string, Promise<boolean | undefined>>();
+/** The project's consent rule, as its remote config carries it (`consent.rule`, API.md §5.46). */
+export interface ConsentRuleOf {
+	/** `true` for everywhere, `false` for nowhere, or the countries asked. */
+	readonly required: boolean | readonly string[];
+	/** Whether a visitor whose country is unknown is asked. */
+	readonly unknown_country: boolean;
+}
+
+/** What a project's remote config says that the site's server keeps. */
+export interface ProjectConfig {
+	readonly rule: ConsentRuleOf | null;
+	readonly hasFlags: boolean | undefined;
+}
+
+// Each project's remote config and local flags feed: had once, then kept fresh behind the pages.
+const configs = new Map<string, Kept<ProjectConfig>>();
+const feeds = new Map<string, Kept<LocalFeed>>();
 // Where `/flags` last failed or ran out of time: until when no page asks it.
 const flagsPaused = new Map<string, number>();
-/** How long no page asks `/flags` after it failed or ran out of time. */
-export const FLAGS_PAUSE_MS = 60_000;
+// What is being had behind the pages, for `settle`.
+const inFlight = new Set<Promise<unknown>>();
+const warned = new Set<string>();
 
-/** Forgets what the deployment said of each country and project, and any pause: for tests. */
+/** Forgets what was kept of each project, any pause and any warning: for tests. */
 export const forgetConsentRequirements = (): void => {
-	requirements.clear();
-	projectFlags.clear();
-	learning.clear();
+	configs.clear();
+	feeds.clear();
 	flagsPaused.clear();
+	warned.clear();
+};
+
+/** Once everything being had behind the pages is had: for tests. */
+export const settle = async (): Promise<void> => {
+	while (inFlight.size > 0) await Promise.allSettled(inFlight);
+};
+
+const warnOnce = (key: string, message: string): void => {
+	if (warned.has(key)) return;
+	warned.add(key);
+	console.warn(message);
 };
 
 const projectKey = (options: Pick<WorkerOptions, "host" | "projectToken">): string =>
@@ -302,7 +384,88 @@ const workersEnv = (): Promise<Record<string, unknown> | undefined> =>
 		(module) => (module as unknown as { env?: Record<string, unknown> }).env,
 		() => undefined,
 	));
-let warnedBinding = false;
+let runtimeWaitUntil: Promise<((promise: Promise<unknown>) => void) | undefined> | undefined;
+/** `waitUntil` from `cloudflare:workers`, where the runtime has it. */
+const workersWaitUntil = (): Promise<((promise: Promise<unknown>) => void) | undefined> =>
+	(runtimeWaitUntil ??= import("cloudflare:workers").then(
+		(module) =>
+			(module as unknown as { waitUntil?: (promise: Promise<unknown>) => void }).waitUntil,
+		() => undefined,
+	));
+
+/** `task` kept alive past the response that started it: `waitUntil`, given or the runtime's. */
+function inBackground(task: Promise<unknown>, options: Pick<WorkerOptions, "waitUntil">): void {
+	const kept = task.catch(() => undefined).finally(() => inFlight.delete(kept));
+	inFlight.add(kept);
+	if (options.waitUntil) {
+		try {
+			options.waitUntil(kept);
+		} catch {
+			// kept alive as long as the isolate is, then
+		}
+		return;
+	}
+	void workersWaitUntil().then((wait) => {
+		try {
+			wait?.(kept);
+		} catch {
+			// outside a request: nothing to keep alive
+		}
+	});
+}
+
+/**
+ * Whether a service binding answered as one whose Worker is not running here:
+ * `wrangler dev` and `vite dev`, with no local session of the deployment.
+ * A deployed binding always has its Worker: Cloudflare refuses to deploy one
+ * that names none. So this is only ever true in local development.
+ */
+async function localMiss(response: Response): Promise<boolean> {
+	if (response.status !== 503) return false;
+	const text = (
+		await response
+			.clone()
+			.text()
+			.catch(() => "")
+	).toLowerCase();
+	return /dev (registry|session)|running locally|local dev|not found in the (local )?dev/u.test(
+		text,
+	);
+}
+
+/**
+ * The service binding `name`'s fetch, from `env` (`cloudflare:workers`' by
+ * default); undefined where the Worker has none. In local development, where
+ * the deployment's Worker is not running beside the site's, it is asked over
+ * the internet instead, said once; never deployed.
+ */
+export async function bindingFetch(
+	name: string,
+	env?: Record<string, unknown>,
+): Promise<typeof fetch | undefined> {
+	const bound = (env ?? (await workersEnv()))?.[name] as { fetch?: unknown } | undefined;
+	if (!bound || typeof bound.fetch !== "function") return undefined;
+	const call = bound.fetch as typeof fetch;
+	return (async (input: RequestInfo | URL, init?: RequestInit) => {
+		let response: Response;
+		try {
+			response = await call.call(bound, input, init);
+		} catch (error) {
+			if (!/dev (registry|session)|running locally/iu.test(String(error))) throw error;
+			warnOnce(
+				`miss:${name}`,
+				`plovent: the service binding \`${name}\` has no Worker running here: asking the deployment over the internet, as only local development does`,
+			);
+			return globalThis.fetch(input, init);
+		}
+		if (!(await localMiss(response))) return response;
+		warnOnce(
+			`miss:${name}`,
+			`plovent: the service binding \`${name}\` has no Worker running here: asking the deployment over the internet, as only local development does`,
+		);
+		return globalThis.fetch(input, init);
+	}) as typeof fetch;
+}
 
 /**
  * What the deployment is asked with: `fetch` where given, else the service
@@ -315,70 +478,102 @@ export async function deploymentFetch(
 ): Promise<typeof fetch> {
 	if (options.fetch) return options.fetch;
 	if (options.binding) {
-		const env = options.env ?? (await workersEnv());
-		const bound = env?.[options.binding] as { fetch?: unknown } | undefined;
-		if (bound && typeof bound.fetch === "function") {
-			const call = bound.fetch as typeof fetch;
-			return ((input: RequestInfo | URL, init?: RequestInit) =>
-				call.call(bound, input, init)) as typeof fetch;
-		}
-		if (!warnedBinding) {
-			warnedBinding = true;
-			console.warn(
-				`plovent: the Worker has no service binding \`${options.binding}\`: asking the deployment over the internet`,
-			);
-		}
+		const bound = await bindingFetch(options.binding, options.env);
+		if (bound) return bound;
+		warnOnce(
+			`binding:${options.binding}`,
+			`plovent: the Worker has no service binding \`${options.binding}\`: asking the deployment over the internet`,
+		);
 	}
 	return globalThis.fetch;
 }
 
-/** What a remote config said of the project's flags, kept as long as it says. */
-function keepFlagsOf(
-	options: Pick<WorkerOptions, "host" | "projectToken">,
-	config: unknown,
-	maxAge: number,
-): boolean | undefined {
-	const has = (config as { hasFeatureFlags?: unknown } | null)?.hasFeatureFlags;
-	if (typeof has !== "boolean") return undefined;
-	projectFlags.set(projectKey(options), { has, expires: Date.now() + maxAge });
-	return has;
+const maxAgeOf = (response: Response): number => {
+	const match = /max-age=(\d+)/u.exec(response.headers.get("cache-control") ?? "");
+	return match ? Math.min(Number(match[1]), 3600) * 1000 : 300_000;
+};
+
+/** The project's remote config, as far as the site's server keeps it; undefined where it did not answer. */
+async function fetchConfig(
+	options: Pick<WorkerOptions, "host" | "projectToken" | "fetch">,
+): Promise<{ config: ProjectConfig; maxAge: number } | undefined> {
+	if (!options.host) return undefined;
+	const url = new URL(
+		`/posthog/array/${encodeURIComponent(options.projectToken)}/config`,
+		`${options.host.replace(/\/+$/u, "")}/`,
+	);
+	const response = await (options.fetch ?? globalThis.fetch)(url, {
+		signal: AbortSignal.timeout(5000),
+	});
+	if (!response.ok) return undefined;
+	const body = (await response.json()) as {
+		hasFeatureFlags?: unknown;
+		consent?: { rule?: unknown };
+	} | null;
+	return {
+		config: {
+			rule: readConsentRule(body?.consent?.rule),
+			hasFlags: typeof body?.hasFeatureFlags === "boolean" ? body.hasFeatureFlags : undefined,
+		},
+		maxAge: maxAgeOf(response),
+	};
 }
 
 /**
- * Whether the project has active flags, as its remote config says
- * (`hasFeatureFlags`): kept per isolate as long as the deployment says, so a
- * page asks it at most once in that time; undefined where it did not answer.
+ * The project's remote config as kept per isolate: whether it has active
+ * flags, and its consent rule. Never waited for: had behind the pages the
+ * first time it is wanted, and again once it is as old as the deployment says
+ * it may be; a page uses what is kept meanwhile, or nothing yet (`cold`).
  */
-export async function projectHasFlags(
-	options: Pick<WorkerOptions, "host" | "projectToken" | "fetch"> & {
-		timeoutMs?: number | undefined;
-	},
-): Promise<boolean | undefined> {
-	if (!options.host) return undefined;
+export function projectConfig(
+	options: Pick<WorkerOptions, "host" | "projectToken" | "fetch" | "waitUntil">,
+): { readonly config?: ProjectConfig; readonly state: "cached" | "cold" } {
+	if (!options.host) return { state: "cold" };
 	const key = projectKey(options);
-	const known = projectFlags.get(key);
-	if (known && known.expires > Date.now()) return known.has;
-	const asking = learning.get(key);
-	if (asking) return asking;
-	const asked = (async () => {
-		try {
-			const url = new URL(
-				`/posthog/array/${encodeURIComponent(options.projectToken)}/config`,
-				`${options.host?.replace(/\/+$/u, "")}/`,
-			);
-			const response = await (options.fetch ?? globalThis.fetch)(url, {
-				signal: AbortSignal.timeout(options.timeoutMs ?? 1000),
-			});
-			if (!response.ok) return undefined;
-			return keepFlagsOf(options, await response.json(), maxAgeOf(response));
-		} catch {
-			return undefined;
-		} finally {
-			learning.delete(key);
-		}
-	})();
-	learning.set(key, asked);
-	return asked;
+	const now = Date.now();
+	let kept = configs.get(key);
+	if (!kept) {
+		kept = { value: undefined, at: 0, freshUntil: 0, retryAt: 0, refreshing: false };
+		configs.set(key, kept);
+	}
+	if (kept.freshUntil <= now && !kept.refreshing && kept.retryAt <= now) {
+		const entry = kept;
+		entry.refreshing = true;
+		inBackground(
+			(async () => {
+				try {
+					const had = await fetchConfig(options);
+					const at = Date.now();
+					if (had) {
+						entry.value = had.config;
+						entry.at = at;
+						entry.freshUntil = at + had.maxAge;
+					} else {
+						entry.retryAt = at + FLAGS_PAUSE_MS;
+					}
+				} catch {
+					entry.retryAt = Date.now() + FLAGS_PAUSE_MS;
+				} finally {
+					entry.refreshing = false;
+				}
+			})(),
+			options,
+		);
+	}
+	return kept.value ? { config: kept.value, state: "cached" } : { state: "cold" };
+}
+
+/**
+ * Whether a visitor in `country` is asked before anything is kept on their
+ * device, by the project's rule as kept (`projectConfig`); undefined before
+ * it is had, when the visitor is taken as one who is asked.
+ */
+export function consentRequirement(
+	country: string | null,
+	options: Pick<WorkerOptions, "host" | "projectToken" | "fetch" | "waitUntil">,
+): boolean | undefined {
+	const { config } = projectConfig(options);
+	return config?.rule ? requiredFor(config.rule, country) : undefined;
 }
 
 /**
@@ -387,72 +582,128 @@ export async function projectHasFlags(
  * minute after `/flags` failed or ran out of time.
  */
 export function flagsPlan(
-	options: Pick<WorkerOptions, "host" | "projectToken">,
+	options: Pick<WorkerOptions, "host" | "projectToken" | "fetch" | "waitUntil">,
 ): "ask" | "none" | "paused" {
 	const key = projectKey(options);
-	const now = Date.now();
-	if ((flagsPaused.get(key) ?? 0) > now) return "paused";
-	const known = projectFlags.get(key);
-	return known && known.expires > now && !known.has ? "none" : "ask";
+	if ((flagsPaused.get(key) ?? 0) > Date.now()) return "paused";
+	return projectConfig(options).config?.hasFlags === false ? "none" : "ask";
 }
 
-const maxAgeOf = (response: Response): number => {
-	const match = /max-age=(\d+)/u.exec(response.headers.get("cache-control") ?? "");
-	return match ? Math.min(Number(match[1]), 3600) * 1000 : 300_000;
-};
+/** The local flags feed's source: the Worker's binding, or a token; undefined where it has neither, or it is off. */
+async function feedSourceOf(
+	options: WorkerOptions,
+	bound: boolean,
+): Promise<{ readonly token?: string } | undefined> {
+	if (options.localFlags === false || !options.host) return undefined;
+	const token =
+		options.flagsToken ??
+		(() => {
+			const value = (options.env ?? undefined)?.PLOVENT_FLAGS_TOKEN;
+			return typeof value === "string" && value !== "" ? value : undefined;
+		})() ??
+		(await workersEnv().then((env) => {
+			const value = env?.PLOVENT_FLAGS_TOKEN;
+			return typeof value === "string" && value !== "" ? value : undefined;
+		}));
+	if (token) return { token };
+	return bound ? {} : undefined;
+}
+
+/** The project's local flags feed, asked of the deployment; why not, where it would not give it. */
+async function fetchFeed(
+	options: WorkerOptions,
+	source: { readonly token?: string },
+	etag: string | undefined,
+): Promise<
+	| { feed: LocalFeed; etag: string | undefined }
+	| { notModified: true }
+	| { refused: number }
+	| undefined
+> {
+	const url = new URL("/v0/flags/local", `${(options.host ?? "").replace(/\/+$/u, "")}/`);
+	url.searchParams.set("token", options.projectToken);
+	const headers: Record<string, string> = {};
+	if (source.token) headers.authorization = `Bearer ${source.token}`;
+	if (etag) headers["if-none-match"] = etag;
+	const response = await (options.fetch ?? globalThis.fetch)(url, {
+		headers,
+		signal: AbortSignal.timeout(5000),
+	});
+	if (response.status === 304) return { notModified: true };
+	if ((response.status >= 400 && response.status < 500) || response.status === 501) {
+		return { refused: response.status };
+	}
+	if (!response.ok) return undefined;
+	const feed = readLocalFeed(await response.json());
+	return feed ? { feed, etag: response.headers.get("etag") ?? undefined } : undefined;
+}
 
 /**
- * Whether the deployment asks a visitor in `country` before keeping anything
- * on their device: its remote config asked for that country
- * (`?country=`, API.md §5.46), as the project's settings decide, cached as
- * long as it says. Undefined where it did not answer in time, or answered for
- * another country than the visitor's (a deployment that reads only the
- * request's own, a server's): the visitor is then asked, as one the
- * deployment cannot place is.
+ * The project's local flags feed as kept per isolate: never waited for. Had
+ * behind the pages the first time it is wanted and every 30 seconds after; a
+ * page uses what is kept meanwhile (`fresh` or `stale`), or nothing yet
+ * (`cold`). A deployment that refuses it, or has none, is said once, and
+ * asked again ten minutes on (`refused`).
  */
-export async function consentRequirement(
-	country: string | null,
-	options: Pick<WorkerOptions, "host" | "projectToken" | "fetch"> & {
-		timeoutMs?: number | undefined;
-	},
-): Promise<boolean | undefined> {
-	if (!options.host) {
-		return undefined;
+function localFeedOf(
+	options: WorkerOptions,
+	source: { readonly token?: string },
+): {
+	readonly feed?: LocalFeed;
+	readonly state: "fresh" | "stale" | "cold" | "refused";
+	readonly ageMs?: number;
+} {
+	const key = projectKey(options);
+	const now = Date.now();
+	let kept = feeds.get(key);
+	if (!kept) {
+		kept = { value: undefined, at: 0, freshUntil: 0, retryAt: 0, refreshing: false };
+		feeds.set(key, kept);
 	}
-	const key = `${options.host}\n${options.projectToken}\n${country ?? ""}`;
-	const known = requirements.get(key);
-	if (known && known.expires > Date.now()) {
-		return known.required;
-	}
-	const fetcher = options.fetch ?? globalThis.fetch;
-	let required: boolean | undefined;
-	let maxAge = 60_000;
-	try {
-		const url = new URL(
-			`/posthog/array/${encodeURIComponent(options.projectToken)}/config`,
-			`${options.host.replace(/\/+$/u, "")}/`,
+	if (kept.freshUntil <= now && !kept.refreshing && kept.retryAt <= now) {
+		const entry = kept;
+		entry.refreshing = true;
+		inBackground(
+			(async () => {
+				try {
+					const had = await fetchFeed(options, source, entry.value ? entry.etag : undefined);
+					const at = Date.now();
+					if (had && "feed" in had) {
+						entry.value = had.feed;
+						entry.etag = had.etag;
+						entry.at = at;
+						entry.freshUntil = at + LOCAL_FEED_TTL_MS;
+						entry.refused = undefined;
+					} else if (had && "notModified" in had) {
+						entry.at = at;
+						entry.freshUntil = at + LOCAL_FEED_TTL_MS;
+					} else if (had && "refused" in had) {
+						entry.value = undefined;
+						entry.refused = had.refused;
+						entry.retryAt = at + REFUSED_MS;
+						warnOnce(
+							`feed:${key}`,
+							`plovent: the deployment refused the local flags feed (${had.refused}): each page asks /flags instead. Bind its \`Site\` entrypoint (\`"entrypoint": "Site"\` in the service binding), or set PLOVENT_FLAGS_TOKEN to a token with feature_flag:read`,
+						);
+					} else {
+						entry.retryAt = at + FLAGS_PAUSE_MS;
+					}
+				} catch {
+					entry.retryAt = Date.now() + FLAGS_PAUSE_MS;
+				} finally {
+					entry.refreshing = false;
+				}
+			})(),
+			options,
 		);
-		url.searchParams.set("country", country ?? "");
-		const response = await fetcher(url, { signal: AbortSignal.timeout(options.timeoutMs ?? 300) });
-		if (!response.ok) {
-			return undefined;
-		}
-		maxAge = maxAgeOf(response);
-		const config = (await response.json()) as {
-			consent?: { required?: unknown; country?: unknown };
-		};
-		// The same answer says whether the project has flags, whatever the country.
-		keepFlagsOf(options, config, maxAge);
-		const consent = config?.consent;
-		// Said of the visitor's country, or of no one's.
-		if (typeof consent?.required === "boolean" && countryCode(consent.country) === country) {
-			required = consent.required;
-		}
-	} catch {
-		return undefined;
 	}
-	requirements.set(key, { required, expires: Date.now() + maxAge });
-	return required;
+	if (kept.refused !== undefined && !kept.value) return { state: "refused" };
+	if (!kept.value) return { state: "cold" };
+	return {
+		feed: kept.value,
+		state: kept.freshUntil > now ? "fresh" : "stale",
+		ageMs: now - kept.at,
+	};
 }
 
 /**
@@ -460,12 +711,13 @@ export async function consentRequirement(
  * cookie the browser library keeps it in (`__ph_opt_in_out_<token>`, as
  * posthog-js names it), or their browser's Global Privacy Control
  * (`Sec-GPC: 1`), which is a no; and, for a visitor who has not answered,
- * whether they must be asked, as the deployment decides for their country
- * (`consentRequirement`). `ask: false` leaves the deployment unasked.
+ * whether they must be asked, by their country and the project's rule as
+ * kept (`consentRequirement`), never waited for. `ask: false` leaves the
+ * rule unread.
  */
 export async function consentOf(
 	request: Request,
-	options: Pick<WorkerOptions, "host" | "projectToken" | "fetch" | "consent">,
+	options: Pick<WorkerOptions, "host" | "projectToken" | "fetch" | "consent" | "waitUntil">,
 	{ ask = true }: { readonly ask?: boolean } = {},
 ): Promise<VisitorConsent> {
 	const settings = typeof options.consent === "object" ? options.consent : {};
@@ -474,20 +726,24 @@ export async function consentOf(
 	const stored = storedAnswer(request.headers.get("cookie") ?? "", options.projectToken);
 	const choice = gpc ? "denied" : (stored ?? "pending");
 	const setting = settings.ask ?? "auto";
-	const required =
-		setting === "required"
-			? true
-			: setting === "none"
-				? false
-				: choice === "pending" && ask
-					? await consentRequirement(country, { ...options, timeoutMs: settings.timeoutMs })
-					: undefined;
+	let required: boolean | undefined;
+	let decidedBy: VisitorConsent["decidedBy"];
+	if (setting === "required" || setting === "none") {
+		required = setting === "required";
+		decidedBy = "set";
+	} else if (choice === "pending" && ask) {
+		required = consentRequirement(country, options);
+		decidedBy = required === undefined ? "assumed required" : "cached";
+	} else {
+		decidedBy = choice === "pending" ? "not asked" : "answered";
+	}
 	return {
 		choice,
 		...(gpc ? { signal: "gpc" as const } : {}),
 		required,
 		country,
 		mayRead: choice === "granted" || (choice === "pending" && required === false),
+		decidedBy,
 	};
 }
 
@@ -737,39 +993,78 @@ const bootstrapOptionsOf = (options: WorkerOptions): BootstrapOptions | undefine
 			? options.bootstrap
 			: {};
 
+/** How a page's flags are had: where the head's flags come from, as `Server-Timing` names it. */
+export type FlagsWay = "local" | "cold" | "asked" | "none" | "paused" | "not asked";
+
+/** How a visitor's page has its flags: the way, and the feed and its age where they are decided here. */
+interface FlagsPlanned {
+	readonly way: FlagsWay;
+	readonly feed?: LocalFeed;
+	readonly ageMs?: number;
+}
+
 /**
- * The bootstrap script for a visitor's page, as `window.__PLOVENT_BOOTSTRAP__`:
- * what was decided of their consent, where consent is handled, and their
- * flags, evaluated now, where the visitor is known and there is a host.
- * Undefined where there is neither, or `/flags` did not answer in time and
- * there is no consent to tell: the page then loads its flags in the browser.
+ * How a visitor's page has its flags, from what is kept, never waiting:
+ * decided here from the local flags feed (`local`), or not yet had (`cold`);
+ * else `/flags` asked (`asked`), unless the project has none (`none`) or it
+ * failed a moment ago (`paused`); and `not asked` for no one, or the
+ * sentinel, whose flags a server cannot ask.
  */
-export async function bootstrapFor(
+async function planFlags(
 	visitor: Visitor | undefined,
 	options: WorkerOptions,
-	consent?: VisitorConsent,
+	bound: boolean,
+): Promise<FlagsPlanned> {
+	if (!visitor || !options.host || visitor.distinctId === COOKIELESS_SENTINEL) {
+		return { way: "not asked" };
+	}
+	const source = await feedSourceOf(options, bound);
+	if (source) {
+		const kept = localFeedOf(options, source);
+		if (kept.state !== "refused") {
+			if (!kept.feed) return { way: "cold" };
+			const age = kept.ageMs === undefined ? {} : { ageMs: kept.ageMs };
+			return kept.feed.hasFeatureFlags
+				? { way: "local", feed: kept.feed, ...age }
+				: { way: "none", ...age };
+		}
+	}
+	const plan = flagsPlan(options);
+	return { way: plan === "ask" ? "asked" : plan };
+}
+
+/** The page's bootstrap script, as planned. */
+async function scriptFor(
+	planned: FlagsPlanned,
+	visitor: Visitor | undefined,
+	options: WorkerOptions,
+	consent: VisitorConsent | undefined,
+	cf: unknown,
 ): Promise<string | undefined> {
 	const bootstrap = bootstrapOptionsOf(options);
-	if (!bootstrap) {
-		return undefined;
-	}
+	if (!bootstrap) return undefined;
 	const decided =
 		consent?.required === undefined
 			? {}
 			: { consent: { required: consent.required, country: consent.country } };
 	const consentOnly = decided.consent ? bootstrapScript(decided) : undefined;
-	// Flags only for a visitor with an identity of their own: a server asking for the sentinel would
-	// be hashed as itself, not the visitor.
-	if (!visitor || !options.host || visitor.distinctId === COOKIELESS_SENTINEL) {
-		return consentOnly;
+	if (!visitor || !options.host) return consentOnly;
+	if (planned.way === "local" && planned.feed) {
+		const answered = await localFlags(
+			planned.feed,
+			{ distinctId: visitor.distinctId, cookielessCarry: visitor.cookielessCarry },
+			{ cf, flagKeys: bootstrap.flagKeys, now: Date.now() },
+		);
+		return bootstrapScript({
+			distinctId: visitor.distinctId,
+			isIdentified: visitor.isIdentified,
+			response: answered.response,
+			...decided,
+		});
 	}
-	// No flags to write, or a deployment that just failed to answer: the page waits for nothing.
-	if (flagsPlan(options) !== "ask") {
-		return consentOnly;
-	}
+	if (planned.way !== "asked") return consentOnly;
 	const timeoutMs = bootstrap.timeoutMs ?? 150;
-	const key = projectKey(options);
-	const asked = fetchFlags({
+	const response = await fetchFlags({
 		apiHost: `${options.host.replace(/\/+$/u, "")}/posthog`,
 		projectToken: options.projectToken,
 		distinctId: visitor.distinctId,
@@ -779,14 +1074,9 @@ export async function bootstrapFor(
 		...(bootstrap.flagKeys ? { flagKeys: bootstrap.flagKeys } : {}),
 		...(options.fetch ? { fetch: options.fetch } : {}),
 	});
-	if (!projectFlags.has(key)) {
-		// Learnt beside the flags, for the next page: one ask an isolate, as long as it says.
-		void projectHasFlags({ ...options, timeoutMs: 1000 }).catch(() => undefined);
-	}
-	const response = await asked;
 	if (!response) {
 		// Failed, or out of time: the next pages go without for a minute, and their browsers ask.
-		flagsPaused.set(key, Date.now() + FLAGS_PAUSE_MS);
+		flagsPaused.set(projectKey(options), Date.now() + FLAGS_PAUSE_MS);
 		return consentOnly;
 	}
 	return bootstrapScript({
@@ -795,6 +1085,36 @@ export async function bootstrapFor(
 		response,
 		...decided,
 	});
+}
+
+/**
+ * The bootstrap script for a visitor's page, as `window.__PLOVENT_BOOTSTRAP__`:
+ * what was decided of their consent, where consent is handled, and their
+ * flags, where the visitor is known and there is a host: decided here from
+ * the local flags feed where it is kept (`local.ts`), else asked of
+ * `/flags`. Undefined where there is neither, or the flags could not be had
+ * and there is no consent to tell: the page then loads its flags in the
+ * browser. `cf` is the visitor's request's, which places them as their
+ * browser's own request to `/flags` is placed.
+ */
+export async function bootstrapFor(
+	visitor: Visitor | undefined,
+	options: WorkerOptions,
+	consent?: VisitorConsent,
+	cf?: unknown,
+): Promise<string | undefined> {
+	if (!bootstrapOptionsOf(options)) return undefined;
+	const bound = await boundTo(options);
+	const resolved = { ...options, fetch: await deploymentFetch(options) };
+	return scriptFor(await planFlags(visitor, resolved, bound), visitor, resolved, consent, cf);
+}
+
+/** Whether the deployment is asked through the Worker's service binding. */
+async function boundTo(
+	options: Pick<WorkerOptions, "fetch" | "binding" | "env">,
+): Promise<boolean> {
+	if (options.fetch || !options.binding) return false;
+	return (await bindingFetch(options.binding, options.env)) !== undefined;
 }
 
 /** The page's Content-Security-Policy nonce for scripts, where it has one, so the bootstrap runs under it. */
@@ -832,23 +1152,37 @@ export function injectBootstrap(response: Response, script: Promise<string | und
 
 /**
  * The response, saying in `Server-Timing` what plovent's step did: how long
- * its consent decision took (`dur`), and what became of the page's flags, as
- * known when the headers go: `asked` (the head waits for them, at most the
- * bootstrap's `timeoutMs`), `none` (the project has no active flags),
- * `paused` (the deployment failed to answer a minute ago) or `not asked`.
+ * its consent decision took (`dur`), how it was had (`consent cached`,
+ * `assumed required` before the project's rule is kept, `answered`, `set`
+ * or `not asked`), and how the page's flags were had (`flags local`, decided
+ * here from the feed, with its age; `cold` before the feed is had; `asked`,
+ * the head waiting for `/flags` at most the bootstrap's `timeoutMs`; `none`;
+ * `paused`; or `not asked`).
  */
 export function withPloventTiming(
 	response: Response,
-	timing: { readonly consentMs: number; readonly flags: string },
+	timing: {
+		readonly consentMs: number;
+		readonly flags: string;
+		readonly consent?: string | undefined;
+		readonly feedAgeMs?: number | undefined;
+	},
 ): Response {
 	if (response.status === 101 || response.webSocket) {
 		return response;
 	}
 	try {
 		const headers = new Headers(response.headers);
+		const parts = [
+			...(timing.consent ? [`consent ${timing.consent}`] : []),
+			`flags ${timing.flags}`,
+			...(timing.feedAgeMs === undefined
+				? []
+				: [`feed ${Math.round(timing.feedAgeMs / 1000)}s old`]),
+		];
 		headers.append(
 			"Server-Timing",
-			`plovent;dur=${Math.max(0, timing.consentMs).toFixed(1)};desc="flags ${timing.flags}"`,
+			`plovent;dur=${Math.max(0, timing.consentMs).toFixed(1)};desc="${parts.join(", ")}"`,
 		);
 		return new Response(response.body, {
 			status: response.status,
@@ -863,7 +1197,9 @@ export function withPloventTiming(
 /**
  * plovent around a Worker's own handler: the visitor and release set on the
  * request's span, a returning visitor's flags written into their page, and
- * the Ray ID named for recordings. `next` is the handler.
+ * the Ray ID named for recordings. `next` is the handler. Nothing here waits
+ * on the deployment but `/flags`, asked only where the local flags feed
+ * cannot be read.
  */
 export async function handle(
 	request: Request,
@@ -872,7 +1208,9 @@ export async function handle(
 ): Promise<Response> {
 	const started = Date.now();
 	let options = given;
+	let bound = false;
 	try {
+		bound = await boundTo(given);
 		// Asked through the service binding, where one is named, from here on.
 		options = { ...given, fetch: await deploymentFetch(given) };
 	} catch {
@@ -882,22 +1220,23 @@ export async function handle(
 	let consent: Promise<VisitorConsent | undefined> = Promise.resolve(undefined);
 	try {
 		if (options.consent !== false) {
-			// A page's first request may need the deployment's word on the visitor's country;
-			// anything else goes by what the request carries.
+			// A page's first request may need the project's rule, kept; anything else goes by what the request carries.
 			consent = consentOf(request, options, { ask: page }).catch(() => undefined);
 		}
 	} catch {
 		// the page is served whatever happens here
 	}
-	// The page renders while the deployment is asked.
+	// The page renders while plovent's step runs.
 	const rendering = (async () => next())();
 	rendering.catch(() => {});
 	let visitor: Visitor | undefined;
 	let flags: Promise<string | undefined> | undefined;
 	let consentMs = 0;
-	let flagsDone = "not asked";
+	let flagsDone: string = "not asked";
+	let feedAgeMs: number | undefined;
+	let decided: VisitorConsent | undefined;
 	try {
-		const decided = await consent;
+		decided = await consent;
 		consentMs = Date.now() - started;
 		// A no, the visitor's or their browser's, names no one.
 		visitor =
@@ -908,15 +1247,13 @@ export async function handle(
 					});
 		await annotateSpan(visitor, options);
 		if ((visitor || decided?.required !== undefined) && page && bootstrapOptionsOf(options)) {
-			// What the head's flags will be, as the headers go; then asked while the page renders, not after.
-			const plan = flagsPlan(options);
-			flagsDone =
-				visitor && options.host && visitor.distinctId !== COOKIELESS_SENTINEL
-					? plan === "ask"
-						? "asked"
-						: plan
-					: "not asked";
-			flags = bootstrapFor(visitor, options, decided).catch(() => undefined);
+			const planned = await planFlags(visitor, options, bound);
+			flagsDone = planned.way;
+			feedAgeMs = planned.ageMs;
+			// Decided here, or asked while the page renders, not after.
+			flags = scriptFor(planned, visitor, options, decided, (request as { cf?: unknown }).cf).catch(
+				() => undefined,
+			);
 		}
 	} catch {
 		// the page is served whatever happens here
@@ -930,7 +1267,12 @@ export async function handle(
 		if (options.serverTiming !== false) {
 			response = withRayTiming(request, response);
 			if (page && bootstrapOptionsOf(options)) {
-				response = withPloventTiming(response, { consentMs, flags: flagsDone });
+				response = withPloventTiming(response, {
+					consentMs,
+					flags: flagsDone,
+					consent: decided?.decidedBy,
+					feedAgeMs,
+				});
 			}
 		}
 		// Told of the response served, after both: the Ray ID's wraps the bootstrap's body.

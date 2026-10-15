@@ -250,10 +250,11 @@ export function privacyModule(target: {
 	if (target.binding) {
 		lines.push(
 			`const binding = ${JSON.stringify(target.binding)};`,
+			// The binding's fetch, which in local development, with no deployment running beside the
+			// site, asks over the internet instead (`@plovent/worker`'s `bindingFetch`).
 			`async function bound() {`,
 			`\ttry {`,
-			`\t\tconst found = (await import("cloudflare:workers")).env?.[binding];`,
-			`\t\tif (found && typeof found.fetch === "function") return (input, init) => found.fetch(input, init);`,
+			`\t\treturn await (await import("@plovent/worker")).bindingFetch(binding);`,
 			`\t} catch {}`,
 			`\treturn undefined;`,
 			`}`,

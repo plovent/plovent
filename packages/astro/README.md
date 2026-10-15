@@ -84,13 +84,18 @@ Once it is published, drop the overrides and `pnpm astro add @plovent/astro`.
   Issues in the site's `wrangler.jsonc` (`observability.traces.enabled`,
   `observability.issues.enabled`, which needs wrangler 4.134.0 or later: an
   older one warns and drops it); see the Vite plugin's README. The flags
+  are decided in the site's own server, never waited for, where it may read
+  the project's local flags feed: through a service binding to the
+  deployment's `Site` entrypoint, or with a token holding
+  `feature_flag:read` in the `PLOVENT_FLAGS_TOKEN` secret. Otherwise they
   wait at most 150 ms, never for a project with no active flags, and not
-  for a minute after the deployment failed to answer; each page's
+  for a minute after the deployment failed to answer. Each page's
   `Server-Timing` says what plovent's step did. On the deployment's own
   zone, the same account's `workers.dev` among them, a Worker's fetch of
   another gets Cloudflare's error 1042: give the site a service binding to
-  the deployment and name it, `plovent({ server: { binding: "PLOVENT" } })`,
-  or add `global_fetch_strictly_public` to its compatibility flags (the Vite
+  the deployment's `Site` entrypoint and name it,
+  `plovent({ server: { binding: "PLOVENT" } })`, or add
+  `global_fetch_strictly_public` to its compatibility flags (the Vite
   plugin's README has both).
 - **Flags without a flicker** come from the middleware for a returning
   visitor. To evaluate them yourself instead (`server: { bootstrap: false }`),

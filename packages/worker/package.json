@@ -38,9 +38,26 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@plovent/browser": "workspace:*"
+    "@plovent/browser": "workspace:*",
+    "re2js": "catalog:"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "catalog:"
+    "@cloudflare/workers-types": "catalog:",
+    "@plovent/cookieless": "workspace:*",
+    "@plovent/edge": "workspace:*",
+    "@plovent/flags": "workspace:*",
+    "@plovent/query": "workspace:*",
+    "@plovent/schema": "workspace:*",
+    "esbuild": "catalog:"
+  },
+  "ploventBundle": {
+    "src/local.ts": [
+      "@plovent/cookieless",
+      "@plovent/edge",
+      "@plovent/flags",
+      "@plovent/query",
+      "@plovent/schema",
+      "@plovent/wire-posthog"
+    ]
   }
 }

@@ -1,0 +1,175 @@
+/**
+ * The local flags feed, `GET /v0/flags/local` (API.md §5.46): what a site's
+ * own server keeps, per isolate, to answer a page's flags as `/flags` would
+ * answer the same request, without asking per page: as PostHog's server
+ * libraries evaluate locally, posthog-node polling its definitions every 30
+ * seconds (`featureFlagsPollingInterval`, posthog-node's
+ * `FeatureFlagsPoller`). plovent's own; PostHog's feed for its SDKs is
+ * `/flags/definitions` (`feed.ts`), held to the contract's schema.
+ * - **The flags, as `/flags` evaluates them**, seeds and all, with the
+ *   running experiments' treatment of cookieless visitors.
+ * - **What their evaluation reads of the project:** its time zone and the
+ *   day its weeks start.
+ * - **The project's carry key** (`carryKeyFor`), where cookieless mode
+ *   runs, so the site's server opens a carried visit as `/flags` does.
+ * - **Its consent rule** (`consentRuleOf`), and whether it has active flags.
+ *
+ * No cohorts, tallies or people. A flag that names a cohort, or reads a
+ * person property the page's request does not send, needs the stored
+ * person (`needsStoredPerson`), and so does every flag that depends on one:
+ * as posthog-node's evaluator answers it "inconclusive", so the site's
+ * server leaves it out of the page (`answerLocally`), and the browser asks
+ * `/flags` for it. Never a call per page.
+ */
+
+import type { WeekStart } from "@plovent/query";
+import type { Definitions } from "./definitions.ts";
+import type { Evaluation } from "./evaluate.ts";
+import { dependenciesOf } from "./config.ts";
+import type { Runtime } from "./runtime.ts";
+import { answerFrom, type FlagsAsk } from "./serve.ts";
+import type { StoredFlag } from "./store.ts";
+import type { CookielessTreatmentOf, FlagResult } from "./types.ts";
+
+export const LOCAL_FEED_VERSION = 1;
+
+export interface LocalFeed {
+	version: typeof LOCAL_FEED_VERSION;
+	/** The project's id: what its carried visits are sealed for. */
+	project: string;
+	flags: StoredFlag[];
+	/** The project's group types, by index: `{"0": "company"}`. */
+	groupTypes: Record<string, string>;
+	/** The running experiments' treatment of cookieless visitors, by the id their rule carries. */
+	cookielessExperiments: Record<string, CookielessTreatmentOf>;
+	/** The project's IANA time zone. */
+	timezone: string;
+	weekStart: WeekStart;
+	/** The project's carry key, base64url (`encodeCarryKey`); absent where cookieless mode is off. */
+	carryKey?: string;
+	/** The project's consent rule, as remote config's `consent.rule` (`consentRuleOf`). */
+	consent: { required: boolean | string[]; unknown_country: boolean };
+	/** Whether some flag is active: remote config's `hasFeatureFlags`. */
+	hasFeatureFlags: boolean;
+}
+
+/** The feed for a project, from the definitions `/flags` reads. */
+export function localFeed(
+	definitions: Pick<Definitions, "flags" | "groupTypes" | "cookielessExperiments">,
+	project: {
+		id: string;
+		timezone: string;
+		weekStart: WeekStart;
+		carryKey?: string | undefined;
+		consent: LocalFeed["consent"];
+	},
+): LocalFeed {
+	const flags = definitions.flags.filter((flag) => !flag.deleted);
+	return {
+		version: LOCAL_FEED_VERSION,
+		project: project.id,
+		flags,
+		groupTypes: definitions.groupTypes,
+		cookielessExperiments: definitions.cookielessExperiments ?? {},
+		timezone: project.timezone,
+		weekStart: project.weekStart,
+		...(project.carryKey ? { carryKey: project.carryKey } : {}),
+		consent: project.consent,
+		hasFeatureFlags: flags.some((flag) => flag.active),
+	};
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	value !== null && typeof value === "object" && !Array.isArray(value);
+
+/**
+ * A feed as the wire brings it, checked as far as reading it needs; null for
+ * anything else, such as a later version this reader does not know.
+ */
+export function readLocalFeed(value: unknown): LocalFeed | null {
+	if (!isRecord(value) || value.version !== LOCAL_FEED_VERSION) return null;
+	if (typeof value.project !== "string" || value.project === "") return null;
+	const { flags, groupTypes, cookielessExperiments, timezone, weekStart, consent } = value;
+	if (
+		!Array.isArray(flags) ||
+		!flags.every((flag) => isRecord(flag) && typeof flag.key === "string")
+	) {
+		return null;
+	}
+	if (!isRecord(groupTypes) || !isRecord(cookielessExperiments) || !isRecord(consent)) return null;
+	if (typeof timezone !== "string" || (weekStart !== "sunday" && weekStart !== "monday")) {
+		return null;
+	}
+	return value as unknown as LocalFeed;
+}
+
+/** What a page's flags are, answered locally, and which were left to the browser. */
+export interface LocalAnswer extends Evaluation {
+	/** The flags that needed what only `/flags` has, and every flag depending on one. */
+	unavailable: ReadonlySet<string>;
+}
+
+/**
+ * The flags `/flags` would answer for `ask`, from the feed: by `/flags`' own
+ * code (`answerFrom`), with no stored person or group, whose flags, and
+ * every flag depending on one, come back `unavailable`. `geoip` is the
+ * visitor's location (`geoipProperties` of their request's `cf`), as their
+ * browser's own request to `/flags` is placed.
+ */
+export async function answerLocally(
+	feed: LocalFeed,
+	ask: FlagsAsk,
+	runtime: Runtime | null,
+	geoip: Record<string, string>,
+	now: number,
+): Promise<LocalAnswer> {
+	const evaluation = await answerFrom(
+		ask,
+		runtime,
+		{
+			flags: feed.flags,
+			cohorts: [],
+			groupTypes: feed.groupTypes,
+			tallies: [],
+			tallyZone: feed.timezone,
+			cookielessExperiments: feed.cookielessExperiments,
+		},
+		{
+			person: () => Promise.reject(new Error("the stored person is /flags' alone")),
+			group: () => Promise.reject(new Error("the stored group is /flags' alone")),
+			timezone: feed.timezone,
+			weekStart: feed.weekStart,
+			geoip,
+		},
+		now,
+	);
+	const unavailable = new Set<string>();
+	for (const [key, result] of evaluation.flags) {
+		if (unread(result)) unavailable.add(key);
+	}
+	// A flag depending on one left out may have read it wrongly: out too, until nothing changes.
+	const byRef = new Map<string, string>();
+	for (const flag of feed.flags) {
+		byRef.set(flag.key, flag.key);
+		byRef.set(String(flag.id), flag.key);
+	}
+	let changed = unavailable.size > 0;
+	while (changed) {
+		changed = false;
+		for (const flag of feed.flags) {
+			if (unavailable.has(flag.key) || !evaluation.flags.has(flag.key)) continue;
+			const needs = dependenciesOf(flag.filters).map((ref) => byRef.get(ref) ?? ref);
+			if (needs.some((key) => unavailable.has(key))) {
+				unavailable.add(flag.key);
+				changed = true;
+			}
+		}
+	}
+	const flags = new Map([...evaluation.flags].filter(([key]) => !unavailable.has(key)));
+	const errors = [...flags.values()].some((result) => result.outcome.reason === "error");
+	return { flags, errors, unavailable };
+}
+
+const unread = (result: FlagResult): boolean =>
+	result.outcome.reason === "error" &&
+	(result.outcome.error === "person_unavailable" || result.outcome.error === "group_unavailable");

@@ -95,8 +95,18 @@ export { type CloudflareLocation, geoipProperties } from "./geo.ts";
 export { type Runtime, runtimeOf } from "./runtime.ts";
 export {
 	answerFlags,
+	answerFrom,
+	type Evaluable,
 	type FlagsAsk,
 	type FlagsPort,
 	FlagsRequestError,
 	readFlagsRequest,
 } from "./serve.ts";
+export {
+	answerLocally,
+	type LocalAnswer,
+	type LocalFeed,
+	LOCAL_FEED_VERSION,
+	localFeed,
+	readLocalFeed,
+} from "./local.ts";

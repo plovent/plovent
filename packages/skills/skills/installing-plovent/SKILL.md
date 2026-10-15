@@ -149,17 +149,22 @@ The middleware, for each request:
   reading no cookie of a visitor who must be asked and has not said yes;
 - adds `Server-Timing: cf-ray;desc="<Ray ID>"`, which session recordings
   keep with each request, and on a page
-  `plovent;dur=<ms>;desc="flags asked|none|paused|not asked"`, what its own
-  step did.
+  `plovent;dur=<ms>;desc="consent <how>, flags <what>"`, what its own step
+  did: `flags local` where the site's server decides them itself from the
+  project's local flags feed, never waiting on the deployment.
 
 If the site and the deployment are on the same zone, the same account's
 `workers.dev` included, Cloudflare answers the site's fetches of the
 deployment with error 1042, and the server gets no flags, consent decision
 or privacy notice. Add a service binding to the deployment in the site's
 `wrangler.jsonc` (`"services": [{ "binding": "PLOVENT", "service": "<the
-deployment's Worker>" }]`) and name it: `plovent({ server: { binding:
-"PLOVENT" } })`. Or add `global_fetch_strictly_public` to its
-`compatibility_flags`.
+deployment's Worker>", "entrypoint": "Site" }]`) and name it: `plovent({ server: { binding:
+"PLOVENT" } })`. Through the `Site` entrypoint the server also reads the
+project's local flags feed with no token, and decides each page's flags
+itself, never waiting. Elsewhere, set a token with `feature_flag:read` as
+the `PLOVENT_FLAGS_TOKEN` secret (`wrangler secret put PLOVENT_FLAGS_TOKEN`)
+for the same. Or add `global_fetch_strictly_public` to its
+`compatibility_flags`, and the server asks `/flags` per page.
 
 Turn on traces and Issues in the site's own `wrangler.jsonc`; without
 traces there is no span to set. `issues` needs wrangler 4.134.0 or later: an

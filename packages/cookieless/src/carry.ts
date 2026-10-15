@@ -6,13 +6,18 @@
  *
  * The visitor's client keeps it, once they have said yes, and sends it with
  * each `/flags` request (`cookieless_carry`); the site's server reads it from
- * their identity cookie. Sealed — AES-256-GCM under the deployment's carry
- * key (`CookielessStore.carryKey`), bound to the project — so the client
- * never learns the hash, which names that day's cookieless events, and
- * cannot choose its own bucket. Nothing is kept on the server: the visitor's
- * no, or their reset, forgets it with the rest of what their client kept.
+ * their identity cookie. Sealed — AES-256-GCM under the project's carry key,
+ * derived from the deployment's (`CookielessStore.carryKey`, `carryKeyFor`),
+ * and bound to the project — so the client never learns the hash, which
+ * names that day's cookieless events, and cannot choose its own bucket. The
+ * site's own server, trusted through its service binding or a token with
+ * `feature_flag:read`, is given its project's key in the local flags feed
+ * (API.md §5.46), to answer a page as `/flags` does; never another
+ * project's, nor the deployment's. Nothing is kept on the server: the
+ * visitor's no, or their reset, forgets it with the rest of what their
+ * client kept.
  *
- * Sealed: `c1.` and the base64url of the IV and the ciphertext with its tag.
+ * Sealed: `c2.` and the base64url of the IV and the ciphertext with its tag.
  */
 
 /** What is carried: the visit's daily hash, and the experiments holding them in their control. */
@@ -23,7 +28,7 @@ export interface CarriedVisit {
 	held: number[];
 }
 
-const PREFIX = "c1.";
+const PREFIX = "c2.";
 const IV_BYTES = 12;
 
 function base64url(bytes: Uint8Array): string {
@@ -45,7 +50,41 @@ async function keyOf(raw: Uint8Array): Promise<CryptoKey> {
 	return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
 }
 
-/** The visit, sealed for the project. */
+/**
+ * The project's carry key: 32 bytes of HKDF-SHA-256 over the deployment's
+ * key, for the project. What seals and opens its visits, and all a site's
+ * server is given: it opens no other project's, and makes none.
+ */
+export async function carryKeyFor(deployment: Uint8Array, project: string): Promise<Uint8Array> {
+	const base = await crypto.subtle.importKey("raw", deployment, "HKDF", false, ["deriveBits"]);
+	const bits = await crypto.subtle.deriveBits(
+		{
+			name: "HKDF",
+			hash: "SHA-256",
+			salt: new TextEncoder().encode("plovent-cookieless-carry"),
+			info: new TextEncoder().encode(project),
+		},
+		base,
+		256,
+	);
+	return new Uint8Array(bits);
+}
+
+/** A project's carry key as the local flags feed gives it: base64url. */
+export const encodeCarryKey = (key: Uint8Array): string => base64url(key);
+
+/** A key the local flags feed gave; null for anything that is not 32 bytes of base64url. */
+export function decodeCarryKey(text: unknown): Uint8Array | null {
+	if (typeof text !== "string" || !/^[A-Za-z0-9_-]{43}$/u.test(text)) return null;
+	try {
+		const key = fromBase64url(text);
+		return key.length === 32 ? key : null;
+	} catch {
+		return null;
+	}
+}
+
+/** The visit, sealed for the project, under its key (`carryKeyFor`). */
 export async function sealCarry(
 	key: Uint8Array,
 	project: string,
@@ -66,7 +105,7 @@ export async function sealCarry(
 	return `${PREFIX}${base64url(out)}`;
 }
 
-/** The visit a token carries for the project; null for one this key did not seal for it, or anything else. */
+/** The visit a token carries for the project, under its key (`carryKeyFor`); null for one this key did not seal for it, or anything else. */
 export async function openCarry(
 	key: Uint8Array,
 	project: string,

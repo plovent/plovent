@@ -15,9 +15,11 @@ import {
 	type CookielessStore,
 	type ConsentRequired,
 	consentFor,
+	consentRuleOf,
 	cookielessDistinctId,
 	cookielessProcessor,
 	namedCountry,
+	carryKeyFor,
 	openCarry,
 	sealCarry,
 	visitorCountry,
@@ -804,7 +806,7 @@ async function withCarriedVisit(
 	}
 	let key: Uint8Array;
 	try {
-		key = await store.carryKey();
+		key = await carryKeyFor(await store.carryKey(), project);
 	} catch (error) {
 		console.error("cookieless carry key unread", error instanceof Error ? error.message : "error");
 		return { ask };
@@ -929,11 +931,10 @@ function configFor(
 		},
 		// Only where the lines can be kept: the logs table bound.
 		logs: { captureConsoleLogs: published.captureConsoleLogs && options.deps.logs !== undefined },
-		consent: consentFor(
-			country,
-			published.consentRequired,
-			published.consentRequiredUnknownCountry,
-		),
+		consent: {
+			...consentFor(country, published.consentRequired, published.consentRequiredUnknownCountry),
+			rule: consentRuleOf(published.consentRequired, published.consentRequiredUnknownCountry),
+		},
 	};
 }
 

@@ -568,7 +568,7 @@ describe("a cookieless visit carried over at a yes", () => {
 				await call(flagsV3({ distinct_id: `anon-${i}`, cookieless_carry: true }, ip)),
 			);
 			expect(yes.flags.checkout?.metadata.variant_key).toBe(before);
-			expect(yes.cookielessCarry).toMatch(/^c1\./u);
+			expect(yes.cookielessCarry).toMatch(/^c2\./u);
 			// Later, from another network and browser: the sealed visit, not the request, decides.
 			const later = await v3(
 				await call(

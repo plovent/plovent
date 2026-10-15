@@ -11,6 +11,7 @@
  * bill).
  */
 
+import { WorkerEntrypoint } from "cloudflare:workers";
 import {
 	CacheApiQueryCache,
 	type ConsoleLogRecord,
@@ -1818,7 +1819,7 @@ function cookielessOf(
 	};
 }
 
-export default {
+const worker = {
 	async fetch(request: Request, deployed: Env, ctx: ExecutionContext): Promise<Response> {
 		// A parked product's own bindings out, whatever is bound (API.md §3.12).
 		const env = offeredEnv(deployed);
@@ -1921,9 +1922,14 @@ export default {
 				},
 			};
 		};
+		const carrying = env.COOKIELESS ? objectCookielessStore(env.COOKIELESS) : undefined;
 		const apiOptions: ApiOptions = {
 			// The parked products offered: any other refused (API.md §3.12).
 			products,
+			// Each project's carry key, for the local flags feed (§5.46).
+			...(carrying?.carryKey
+				? { carryKey: () => (carrying.carryKey as () => Promise<Uint8Array>)() }
+				: {}),
 			// Colo-local and free: a reload is served from the colo that ran it.
 			cache: new CacheApiQueryCache({ cache: caches.default }),
 			tokenCache: caches.default,
@@ -2020,6 +2026,13 @@ export default {
 					new Response(null, { status: 404 })
 				);
 			}
+		}
+		// A site's own server through the `Site` entrypoint: its project's local flags feed (§5.46).
+		if (SITE_REQUESTS.has(request) && pathname === "/v0/flags/local") {
+			return (
+				(await handleApi(request, apiEnv, { ...apiOptions, caller: SITE_CALLER })) ??
+				new Response(null, { status: 404 })
+			);
 		}
 		const api = await handleApi(request, apiEnv, apiOptions);
 		if (api) return api;
@@ -2369,6 +2382,37 @@ export default {
 		);
 	},
 } satisfies ExportedHandler<Env>;
+export default worker;
+
+/** Requests that came through the `Site` entrypoint: a service binding, never the internet. */
+const SITE_REQUESTS = new WeakSet<Request>();
+
+/**
+ * A site's own server, asking through the `Site` entrypoint: its project's
+ * local flags feed with no bearer, where a request over the internet needs a
+ * token with `feature_flag:read` (API.md §5.46). Nothing else.
+ */
+const SITE_CALLER: Caller = {
+	id: "site",
+	label: "a site's service binding",
+	scopes: ["feature_flag:read"],
+	projects: ["*"],
+	template: "custom",
+	limited: true,
+};
+
+/**
+ * The entrypoint a site's own Worker binds to (`"entrypoint": "Site"` in its
+ * service binding): everything the deployment answers, as over the internet,
+ * and its local flags feed without a token. Only a Worker on this account can
+ * hold such a binding, so what comes through it is the account's own.
+ */
+export class Site extends WorkerEntrypoint<Env> {
+	override async fetch(request: Request): Promise<Response> {
+		SITE_REQUESTS.add(request);
+		return worker.fetch(request, this.env, this.ctx);
+	}
+}
 
 /**
  * What an erasure needs to keep the count table exact: where the person's

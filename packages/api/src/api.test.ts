@@ -19,6 +19,7 @@ import {
 } from "./schema.ts";
 import { MemoryTokenStore } from "./tokens.ts";
 import { MemoryFlagStore } from "@plovent/flags";
+import { carryKeyFor, decodeCarryKey, openCarry, sealCarry } from "@plovent/cookieless/portable";
 
 const ADMIN = "admin-secret-for-tests";
 
@@ -2033,6 +2034,139 @@ describe("flag definitions, for server SDKs to evaluate themselves", () => {
 			{ flags: new MemoryFlagStore() },
 		);
 		expect(posted?.status).toBe(405);
+	});
+});
+
+describe("the local flags feed, for a site's own server (§5.46)", () => {
+	const PROJECT_TOKEN = "phc_project";
+	const env: ApiEnv = {
+		...ENV,
+		PROJECT_TOKEN,
+		PROJECT_TIMEZONE: "Europe/Berlin",
+		WEEK_START: "monday",
+	};
+	const deploymentKey = crypto.getRandomValues(new Uint8Array(32));
+	const feedOf = (options: ApiOptions = {}) => {
+		const flags = new MemoryFlagStore();
+		const made = setup({
+			env,
+			options: { flags, carryKey: async () => deploymentKey, ...options },
+		});
+		const get = async (
+			query: string,
+			init: { token?: string; headers?: Record<string, string> } = {},
+		) => {
+			const response = await handleApi(
+				new Request(`https://example.com/v0/flags/local${query}`, {
+					headers: {
+						...(init.token === undefined ? {} : { authorization: `Bearer ${init.token}` }),
+						...init.headers,
+					},
+				}),
+				env,
+				made.options,
+			);
+			if (!response) throw new Error("not an API path");
+			const text = await response.text();
+			return {
+				status: response.status,
+				headers: response.headers,
+				body: text ? (JSON.parse(text) as unknown) : null,
+			};
+		};
+		return { ...made, get };
+	};
+	const rollout = {
+		version: 2,
+		return_type: "boolean",
+		default_value: false,
+		rules: [
+			{
+				rule_type: "percentage_rollout",
+				targeting: { properties: [] },
+				value: true,
+				rollout_percentage: 50,
+				on_rollout_miss: "continue",
+			},
+		],
+	};
+
+	it("gives the flags /flags evaluates, the project's settings, its carry key and consent rule", async () => {
+		const { call, get, issue } = feedOf();
+		await call("POST", "/v0/flags", { token: ADMIN, body: { key: "beta", filters: rollout } });
+		const reader = await issue(["local_evaluation"]);
+		const feed = await get(`?token=${PROJECT_TOKEN}`, { token: reader });
+		expect(feed.status, JSON.stringify(feed.body)).toBe(200);
+		expect(feed.body).toMatchObject({
+			version: 1,
+			project: "test",
+			timezone: "Europe/Berlin",
+			weekStart: "monday",
+			hasFeatureFlags: true,
+			cookielessExperiments: {},
+			consent: { required: expect.arrayContaining(["DE", "GB", "CH"]), unknown_country: true },
+		});
+		const flags = at(feed.body, "flags") as Array<Record<string, unknown>>;
+		expect(flags).toHaveLength(1);
+		// Its seeds too, which a local evaluator cannot assign without.
+		expect(at(flags[0], "filters.rules.0.seed")).toEqual(expect.any(String));
+		// The project's own carry key: opens its visits, and is not the deployment's.
+		const key = decodeCarryKey(at(feed.body, "carryKey"));
+		expect(key).toEqual(await carryKeyFor(deploymentKey, "test"));
+		expect(key).not.toEqual(deploymentKey);
+		const sealed = await sealCarry(key as Uint8Array, "test", { hash: "cookieless_x", held: [] });
+		expect(await openCarry(await carryKeyFor(deploymentKey, "test"), "test", sealed)).toEqual({
+			hash: "cookieless_x",
+			held: [],
+		});
+	});
+
+	it("is asked as /flags/definitions is: a token with feature_flag:read, for its project", async () => {
+		const { get, issue } = feedOf();
+		expect((await get(`?token=${PROJECT_TOKEN}`)).status).toBe(401);
+		const other = await issue(["query:read"]);
+		expect((await get(`?token=${PROJECT_TOKEN}`, { token: other })).status).toBe(403);
+		const reader = await issue(["feature_flag:read"]);
+		expect((await get("", { token: reader })).status).toBe(400);
+		expect((await get("?token=phc_other", { token: reader })).status).toBe(403);
+	});
+
+	it("is given without a token to a caller in front, as the deployment's Site entrypoint is", async () => {
+		const { get } = feedOf({
+			caller: {
+				id: "site",
+				label: "a site's service binding",
+				scopes: ["feature_flag:read"],
+				projects: ["*"],
+			},
+		});
+		expect((await get(`?token=${PROJECT_TOKEN}`)).status).toBe(200);
+	});
+
+	it("spares a poll that finds nothing new, with its ETag", async () => {
+		const { call, get } = feedOf();
+		const first = await get(`?token=${PROJECT_TOKEN}`, { token: ADMIN });
+		const etag = first.headers.get("etag") as string;
+		expect(etag).toMatch(/^W\/"local-[0-9a-f]{24}"$/u);
+		const again = await get(`?token=${PROJECT_TOKEN}`, {
+			token: ADMIN,
+			headers: { "if-none-match": etag },
+		});
+		expect(again.status).toBe(304);
+		await call("POST", "/v0/flags", { token: ADMIN, body: { key: "beta", filters: rollout } });
+		const changed = await get(`?token=${PROJECT_TOKEN}`, {
+			token: ADMIN,
+			headers: { "if-none-match": etag },
+		});
+		expect(changed.status).toBe(200);
+		expect(changed.headers.get("etag")).not.toBe(etag);
+	});
+
+	it("carries no key where cookieless mode is off", async () => {
+		const { get } = feedOf({ carryKey: undefined });
+		const feed = await get(`?token=${PROJECT_TOKEN}`, { token: ADMIN });
+		expect(feed.status).toBe(200);
+		expect(at(feed.body, "carryKey")).toBeUndefined();
 	});
 });
 

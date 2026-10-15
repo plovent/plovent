@@ -6,6 +6,7 @@
  */
 
 import { identityCookieName, serializeIdentityCookie } from "@plovent/browser/cookie";
+import { localFeed, type StoredFlag } from "@plovent/flags";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -22,10 +23,14 @@ import {
 	forgetConsentRequirements,
 	handle,
 	isRandomId,
+	LOCAL_FEED_TTL_MS,
+	projectConfig,
 	SESSION_ID_HEADER,
+	settle,
 	spanAttributes,
 	type TracingLike,
 	visitorOf,
+	type WorkerOptions,
 	WINDOW_ID_HEADER,
 	withRayTiming,
 } from "./index.ts";
@@ -59,6 +64,59 @@ const flagsAnswer = () =>
 		}),
 		{ headers: { "content-type": "application/json" } },
 	);
+
+const HOST = "https://plovent.example.com";
+/** A flag on for everyone: a 100% rollout. */
+const alwaysOn = (key: string, id = 1): StoredFlag => ({
+	id,
+	key,
+	name: "",
+	active: true,
+	deleted: false,
+	version: 1,
+	evaluation_runtime: "all",
+	evaluation_contexts: [],
+	created_at: 0,
+	updated_at: 0,
+	created_by: "admin",
+	filters: {
+		version: 2,
+		return_type: "boolean",
+		default_value: false,
+		rules: [
+			{
+				id: `00000000-0000-4000-8000-${String(id).padStart(12, "0")}`,
+				rule_type: "percentage_rollout",
+				targeting: { properties: [] },
+				rollout_percentage: 100,
+				on_rollout_miss: "return_default",
+				assignment_algorithm: "sha1_60_v1",
+				seed: `seed-${id}`,
+				value: true,
+			},
+		],
+	},
+});
+/** The project's local flags feed, as `GET /v0/flags/local` gives it. */
+const feedOf = (flags: StoredFlag[]) =>
+	JSON.parse(
+		JSON.stringify(
+			localFeed(
+				{ flags, groupTypes: {}, cookielessExperiments: {} },
+				{
+					id: "default",
+					timezone: "UTC",
+					weekStart: "sunday",
+					consent: { required: ["DE"], unknown_country: true },
+				},
+			),
+		),
+	) as unknown;
+/** Remote config, its consent rule among it. */
+const configOf = (hasFeatureFlags = true) => ({
+	hasFeatureFlags,
+	consent: { required: false, country: "US", rule: { required: ["DE"], unknown_country: true } },
+});
 
 // Random ids, as the browser library (v4) and posthog-js (v7) make them.
 const ANONYMOUS = "4e8c1a7b-2f3d-4c5e-9a6b-7c8d9e0f1a2b";
@@ -365,8 +423,7 @@ describe("bootstrapFor", () => {
 			host: "https://plovent.example.com/",
 			fetch: fetch as unknown as typeof globalThis.fetch,
 		});
-		const [asked] = fetch.mock.calls[0] ?? [];
-		expect(asked instanceof Request ? asked.url : asked?.toString()).toBe(
+		expect(fetch.mock.calls.map(([asked]) => urlOf(asked))).toContain(
 			"https://plovent.example.com/posthog/flags/?v=3",
 		);
 		expect(script).toMatch(
@@ -437,7 +494,10 @@ describe("handle", () => {
 			},
 		);
 		expect(response.headers.get("server-timing")).toMatch(
-			new RegExp(`^cf-ray;desc="${RAY}", plovent;dur=\\d+\\.\\d;desc="flags not asked"$`, "u"),
+			new RegExp(
+				`^cf-ray;desc="${RAY}", plovent;dur=\\d+\\.\\d;desc="consent assumed required, flags not asked"$`,
+				"u",
+			),
 		);
 		expect(await response.text()).toBe("<html><head></head></html>");
 	});
@@ -474,23 +534,17 @@ describe("handle", () => {
 });
 
 describe("consent", () => {
-	const HOST = "https://plovent.example.com";
-	/** The deployment: remote config's `consent` for the country asked, as API.md §5.46 has it. */
-	const deployment = (decide: (country: string | null) => boolean | undefined, echo = true) => {
+	/** The deployment: remote config's `consent`, its rule among it, as API.md §5.46 has it; none from an older one. */
+	const deployment = (rule: { required: boolean | string[]; unknown_country: boolean } | null) => {
 		const asked: string[] = [];
 		const fetch = vi.fn(async (input: RequestInfo | URL) => {
 			const url = new URL(input instanceof Request ? input.url : input.toString());
 			asked.push(`${url.pathname}${url.search}`);
 			if (url.pathname.endsWith("/config")) {
-				const raw = url.searchParams.get("country") ?? "";
-				const country = /^[A-Z]{2}$/.test(raw) && raw !== "XX" && raw !== "T1" ? raw : null;
-				const required = decide(country);
 				return Response.json(
 					{
 						supportedCompression: ["gzip-js"],
-						...(required === undefined
-							? {}
-							: { consent: { required, country: echo ? country : "NL" } }),
+						...(rule ? { consent: { required: true, country: "NL", rule } } : {}),
 					},
 					{ headers: { "cache-control": "public, max-age=300" } },
 				);
@@ -498,6 +552,12 @@ describe("consent", () => {
 			return flagsAnswer();
 		});
 		return { fetch: fetch as unknown as typeof globalThis.fetch, asked, calls: fetch };
+	};
+	const NOT_US = { required: ["DE", "FR", "GB"], unknown_country: true };
+	/** The project's rule had, as a page before this one would have had it. */
+	const known = async (options: { projectToken: string; host: string; fetch: typeof fetch }) => {
+		projectConfig(options);
+		await settle();
 	};
 	const page = (headers: Record<string, string> = {}) =>
 		request({ accept: "text/html", "cf-ray": RAY, ...headers });
@@ -513,11 +573,16 @@ describe("consent", () => {
 		expect(countryOf(request({ "cf-ipcountry": "de" }))).toBe("DE");
 		expect(countryOf(request({ "cf-ipcountry": "XX" }))).toBeNull();
 		expect(countryOf(request({ "cf-ipcountry": "T1" }))).toBeNull();
-		const { fetch } = deployment(() => true);
+		const { fetch } = deployment({ required: true, unknown_country: true });
 		const options = { projectToken: TOKEN, host: HOST, fetch };
 		expect(
 			await consentOf(request({ cookie: `__ph_opt_in_out_${TOKEN}=1` }), options),
-		).toMatchObject({ choice: "granted", mayRead: true, required: undefined });
+		).toMatchObject({
+			choice: "granted",
+			mayRead: true,
+			required: undefined,
+			decidedBy: "answered",
+		});
 		expect(
 			await consentOf(request({ cookie: `__ph_opt_in_out_${TOKEN}=0` }), options),
 		).toMatchObject({ choice: "denied", mayRead: false });
@@ -527,45 +592,49 @@ describe("consent", () => {
 		).toMatchObject({ choice: "denied", signal: "gpc", mayRead: false });
 	});
 
-	it("asks the deployment for a visitor who has not answered, by their country, once a country", async () => {
-		const { fetch, asked } = deployment((country) => country !== "US");
+	it("decides for any country by the project's rule, had once and kept: never waiting", async () => {
+		const { fetch, asked } = deployment(NOT_US);
 		const options = { projectToken: TOKEN, host: HOST, fetch };
+		// The first page goes on at once: asked, until the rule is had behind it.
+		expect(await consentOf(request({ "cf-ipcountry": "US", cookie }), options)).toMatchObject({
+			choice: "pending",
+			required: undefined,
+			mayRead: false,
+			decidedBy: "assumed required",
+		});
+		await settle();
 		expect(await consentOf(request({ "cf-ipcountry": "US" }), options)).toMatchObject({
 			choice: "pending",
 			required: false,
 			country: "US",
 			mayRead: true,
+			decidedBy: "cached",
 		});
 		expect(await consentOf(request({ "cf-ipcountry": "DE" }), options)).toMatchObject({
 			required: true,
 			mayRead: false,
 		});
-		await consentOf(request({ "cf-ipcountry": "US" }), options);
-		expect(asked).toEqual([
-			`/posthog/array/${TOKEN}/config?country=US`,
-			`/posthog/array/${TOKEN}/config?country=DE`,
-		]);
-		// Unknown is asked as unknown.
+		// Unknown, by the rule's word on it.
 		expect(await consentOf(request(), options)).toMatchObject({ country: null, required: true });
-		expect(asked.at(-1)).toBe(`/posthog/array/${TOKEN}/config?country=`);
+		expect(consentRequirement("JP", options)).toBe(false);
+		// One ask, of no country: the rule is the same for every one.
+		expect(asked).toEqual([`/posthog/array/${TOKEN}/config`]);
 	});
 
-	it("takes no answer given for another country than the visitor's: the visitor is then asked", async () => {
-		// A deployment that reads only the request's own country answers for the server's.
-		const { fetch } = deployment(() => false, false);
-		expect(
-			await consentRequirement("US", { projectToken: TOKEN, host: HOST, fetch }),
-		).toBeUndefined();
-		const consent = await consentOf(request({ "cf-ipcountry": "US", cookie }), {
-			projectToken: TOKEN,
-			host: HOST,
-			fetch,
+	it("takes a visitor as asked where the deployment gives no rule", async () => {
+		const { fetch } = deployment(null);
+		const options = { projectToken: TOKEN, host: HOST, fetch };
+		await known(options);
+		expect(consentRequirement("US", options)).toBeUndefined();
+		expect(await consentOf(request({ "cf-ipcountry": "US", cookie }), options)).toMatchObject({
+			required: undefined,
+			mayRead: false,
+			decidedBy: "assumed required",
 		});
-		expect(consent).toMatchObject({ required: undefined, mayRead: false });
 	});
 
 	it("leaves the deployment unasked where the site asks everyone, or no one", async () => {
-		const { fetch, calls } = deployment(() => true);
+		const { fetch, calls } = deployment({ required: true, unknown_country: true });
 		expect(
 			await consentOf(request(), {
 				projectToken: TOKEN,
@@ -573,7 +642,7 @@ describe("consent", () => {
 				fetch,
 				consent: { ask: "required" },
 			}),
-		).toMatchObject({ required: true, mayRead: false });
+		).toMatchObject({ required: true, mayRead: false, decidedBy: "set" });
 		expect(
 			await consentOf(request(), {
 				projectToken: TOKEN,
@@ -586,7 +655,8 @@ describe("consent", () => {
 	});
 
 	it("reads no identity cookie of a visitor who must be asked, and tells the page what was decided", async () => {
-		const { fetch, asked } = deployment((country) => country === "DE");
+		const { fetch, asked } = deployment(NOT_US);
+		await known({ projectToken: TOKEN, host: HOST, fetch });
 		const response = await handle(page({ "cf-ipcountry": "DE", cookie }), html, {
 			projectToken: TOKEN,
 			host: HOST,
@@ -599,12 +669,13 @@ describe("consent", () => {
 				'window.__PLOVENT_BOOTSTRAP__={"consent":{"required":true,"country":"DE"}};',
 			);
 		}
-		// The deployment was asked; no flags were, for no one was read.
-		expect(asked).toEqual([`/posthog/array/${TOKEN}/config?country=DE`]);
+		// The rule was had once; no flags were asked, for no one was read.
+		expect(asked).toEqual([`/posthog/array/${TOKEN}/config`]);
 	});
 
 	it("bootstraps a visitor who need not be asked, and one who said yes, but never the sentinel", async () => {
-		const { fetch, asked } = deployment(() => false);
+		const { fetch, asked } = deployment({ required: false, unknown_country: false });
+		await known({ projectToken: TOKEN, host: HOST, fetch });
 		const script = await bootstrapFor(
 			{ distinctId: "visitor-1", isIdentified: false, source: "cookie" },
 			{ projectToken: TOKEN, host: HOST, fetch },
@@ -630,7 +701,7 @@ describe("consent", () => {
 	});
 
 	it("names no one a browser's Global Privacy Control speaks for, nor reads their cookie", async () => {
-		const { fetch, calls } = deployment(() => false);
+		const { fetch, calls } = deployment({ required: false, unknown_country: false });
 		const seen: Array<Record<string, unknown>> = [];
 		const tracing: TracingLike = {
 			getActiveSpan: () => ({
@@ -651,7 +722,7 @@ describe("consent", () => {
 });
 
 describe("a visitor carried from a cookieless visit (API.md §5.46)", () => {
-	const SEALED = "c1.sealed-visit";
+	const SEALED = "c2.sealed-visit";
 
 	it("is read with the sealed visit their identity cookie keeps, from the cookie or beside the headers", () => {
 		const cookie = cookieOf({
@@ -678,8 +749,10 @@ describe("a visitor carried from a cookieless visit (API.md §5.46)", () => {
 			{ distinctId: ANONYMOUS, isIdentified: false, source: "cookie", cookielessCarry: SEALED },
 			{ projectToken: TOKEN, host: "https://plovent.example.com", fetch: fetch as never },
 		);
-		const [, init] = (fetch.mock.calls[0] ?? []) as unknown as [unknown, RequestInit];
-		expect(JSON.parse(init.body as string)).toMatchObject({
+		const flagsCall = fetch.mock.calls.find((call) =>
+			urlOf((call as unknown[])[0]).includes("/flags/"),
+		) as unknown as [unknown, RequestInit];
+		expect(JSON.parse(flagsCall[1].body as string)).toMatchObject({
 			distinct_id: ANONYMOUS,
 			cookieless_carry: SEALED,
 		});
@@ -687,7 +760,6 @@ describe("a visitor carried from a cookieless visit (API.md §5.46)", () => {
 });
 
 describe("the flags in a page's head (guards)", () => {
-	const HOST = "https://plovent.example.com";
 	const visitor = { distinctId: "visitor-1", isIdentified: false, source: "cookie" } as const;
 	/** A deployment: its remote config says whether the project has flags, and /flags answers. */
 	const deployment = (hasFeatureFlags: boolean) =>
@@ -718,7 +790,8 @@ describe("the flags in a page's head (guards)", () => {
 		forgetConsentRequirements();
 		const flagged = deployment(true);
 		const later = { ...options, fetch: flagged as unknown as typeof globalThis.fetch };
-		await consentRequirement("US", later);
+		projectConfig(later);
+		await settle();
 		expect(flagsPlan(later)).toBe("ask");
 		expect(await bootstrapFor(visitor, later)).toContain("new-checkout");
 	});
@@ -730,7 +803,8 @@ describe("the flags in a page's head (guards)", () => {
 			host: HOST,
 			fetch: fetch as unknown as typeof globalThis.fetch,
 		};
-		await consentRequirement("US", options);
+		consentRequirement("US", options);
+		await settle();
 		expect(fetch).toHaveBeenCalledTimes(1);
 		expect(await bootstrapFor(visitor, options)).toBeUndefined();
 		expect(fetch).toHaveBeenCalledTimes(1);
@@ -817,43 +891,85 @@ describe("the flags in a page's head (guards)", () => {
 });
 
 describe("a service binding to the deployment (error 1042)", () => {
-	const HOST = "https://plovent.example.com";
-
-	it("asks remote config and flags through the binding, never the internet", async () => {
-		const bound = vi.fn(async (input: RequestInfo | URL) =>
-			urlOf(input).includes("/config")
-				? Response.json({ hasFeatureFlags: true, consent: { required: true, country: "DE" } })
-				: flagsAnswer(),
-		);
+	it("decides the page's flags from the feed the binding's Site entrypoint gives, never the internet", async () => {
+		const bound = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = urlOf(input);
+			if (url.includes("/v0/flags/local")) {
+				// Through the binding no bearer is sent, nor needed.
+				expect(new Headers(init?.headers).get("authorization")).toBeNull();
+				return Response.json(feedOf([alwaysOn("new-checkout")]));
+			}
+			return url.includes("/config") ? Response.json(configOf()) : flagsAnswer();
+		});
 		const internet = vi.spyOn(globalThis, "fetch");
 		try {
-			const binding = { fetch: bound };
-			const response = await handle(
-				request({
-					accept: "text/html",
-					"cf-ipcountry": "DE",
-					cookie: `__ph_opt_in_out_${TOKEN}=1; ${cookieOf({ distinctId: "visitor-1", isIdentified: false })}`,
-				}),
-				() =>
-					new Response("<html><head></head></html>", { headers: { "content-type": "text/html" } }),
-				{
-					projectToken: TOKEN,
-					host: HOST,
-					binding: "PLOVENT",
-					env: { PLOVENT: binding },
-					tracing: null,
-				},
-			);
-			// The page's head waits for them where the runtime has HTMLRewriter; asked either way.
-			await response.text();
-			await vi.waitFor(() =>
-				expect(bound.mock.calls.map((call) => urlOf(call[0]))).toContain(
-					`${HOST}/posthog/flags/?v=3`,
-				),
-			);
+			const options = {
+				projectToken: TOKEN,
+				host: HOST,
+				binding: "PLOVENT",
+				env: { PLOVENT: { fetch: bound } },
+				tracing: null,
+			};
+			const visit = () =>
+				handle(
+					request({
+						accept: "text/html",
+						"cf-ipcountry": "US",
+						cookie: `__ph_opt_in_out_${TOKEN}=1; ${cookieOf({ distinctId: "visitor-1", isIdentified: false })}`,
+					}),
+					() =>
+						new Response("<html><head></head></html>", {
+							headers: { "content-type": "text/html" },
+						}),
+					options,
+				);
+			// A cold isolate's first page goes without, while the feed is had behind it.
+			expect((await visit()).headers.get("server-timing")).toMatch(/flags cold"$/u);
+			await settle();
+			const response = await visit();
+			expect(response.headers.get("server-timing")).toMatch(/flags local, feed \d+s old"$/u);
+			if (typeof HTMLRewriter !== "undefined") {
+				expect(await response.text()).toContain('"new-checkout"');
+			}
+			const asked = bound.mock.calls.map((call) => new URL(urlOf(call[0])).pathname);
+			expect(asked).toContain("/v0/flags/local");
+			expect(asked.filter((path) => path.startsWith("/posthog/flags"))).toEqual([]);
 			expect(internet).not.toHaveBeenCalled();
 		} finally {
 			internet.mockRestore();
+		}
+	});
+
+	it("asks over the internet, once said, where the binding has no Worker running here", async () => {
+		const missing = {
+			fetch: vi.fn(
+				async () =>
+					new Response(
+						'Couldn\'t find a local dev session for the "Site" entrypoint of service "plovent-test" to proxy to',
+						{ status: 503 },
+					),
+			),
+		};
+		const internet = vi
+			.spyOn(globalThis, "fetch")
+			.mockImplementation(async () => new Response("from the internet"));
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			const viaBinding = await deploymentFetch({ binding: "PLOVENT", env: { PLOVENT: missing } });
+			expect(await (await viaBinding("https://x.example/a")).text()).toBe("from the internet");
+			expect(await (await viaBinding("https://x.example/b")).text()).toBe("from the internet");
+			expect(warn).toHaveBeenCalledTimes(1);
+			expect(String(warn.mock.calls[0]?.[0])).toContain("only local development does");
+			// A 503 of the deployment's own is the deployment's answer.
+			const down = {
+				fetch: vi.fn(async () => Response.json({ type: "server_error" }, { status: 503 })),
+			};
+			const deployed = await deploymentFetch({ binding: "PLOVENT", env: { PLOVENT: down } });
+			expect((await deployed("https://x.example/c")).status).toBe(503);
+			expect(internet).toHaveBeenCalledTimes(2);
+		} finally {
+			internet.mockRestore();
+			warn.mockRestore();
 		}
 	});
 
@@ -872,5 +988,122 @@ describe("a service binding to the deployment (error 1042)", () => {
 		} finally {
 			warn.mockRestore();
 		}
+	});
+});
+
+describe("the local flags feed (API.md §5.46)", () => {
+	const cookie = cookieOf({ distinctId: "visitor-1", isIdentified: false });
+	const page = () =>
+		new Response("<html><head></head></html>", { headers: { "content-type": "text/html" } });
+	/** A deployment giving the feed to a bearer, with an ETag; `refuse` answers it so. */
+	const deployment = (refuse?: number) => {
+		let etag = 'W/"local-1"';
+		const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = urlOf(input);
+			if (url.includes("/v0/flags/local")) {
+				if (refuse) return Response.json({ code: "refused" }, { status: refuse });
+				expect(new Headers(init?.headers).get("authorization")).toBe("Bearer prc_flags");
+				if (new Headers(init?.headers).get("if-none-match") === etag) {
+					return new Response(null, { status: 304, headers: { etag } });
+				}
+				return Response.json(feedOf([alwaysOn("new-checkout")]), { headers: { etag } });
+			}
+			return url.includes("/config") ? Response.json(configOf()) : flagsAnswer();
+		});
+		return { fetch, change: (next: string) => (etag = next) };
+	};
+	const options = (fetch: unknown) => ({
+		projectToken: TOKEN,
+		host: HOST,
+		fetch: fetch as typeof globalThis.fetch,
+		flagsToken: "prc_flags",
+		tracing: null,
+		consent: false as const,
+	});
+	const timing = async (given: WorkerOptions) =>
+		(await handle(request({ accept: "text/html", cookie }), page, given)).headers.get(
+			"server-timing",
+		);
+	const feedAsks = (fetch: ReturnType<typeof deployment>["fetch"]) =>
+		fetch.mock.calls.filter((call) => urlOf(call[0]).includes("/v0/flags/local"));
+
+	it("is had behind a cold isolate's first page, then decides every page with no call", async () => {
+		const { fetch } = deployment();
+		const given = options(fetch);
+		expect(await timing(given)).toMatch(/desc="flags cold"$/u);
+		await settle();
+		for (let i = 0; i < 3; i++) expect(await timing(given)).toMatch(/flags local, feed 0s old"$/u);
+		const script = await bootstrapFor(
+			{ distinctId: "visitor-1", isIdentified: false, source: "cookie" },
+			given,
+		);
+		const window: Record<string, unknown> = {};
+		runInNewContext(script ?? "", { window });
+		expect(window.__PLOVENT_BOOTSTRAP__).toMatchObject({
+			distinctId: "visitor-1",
+			response: { flags: { "new-checkout": { key: "new-checkout", value: true } } },
+		});
+		expect(feedAsks(fetch)).toHaveLength(1);
+		expect(fetch.mock.calls.filter((call) => urlOf(call[0]).includes("/posthog/flags/"))).toEqual(
+			[],
+		);
+	});
+
+	it("is used stale while it is had again, with its ETag, never waited for", async () => {
+		const { fetch, change } = deployment();
+		const given = options(fetch);
+		await timing(given);
+		await settle();
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(Date.now() + LOCAL_FEED_TTL_MS + 1_000);
+		// Stale: the page uses it, and it is asked again behind it, unchanged.
+		expect(await timing(given)).toMatch(/flags local, feed 31s old"$/u);
+		await settle();
+		expect(await timing(given)).toMatch(/feed 0s old"$/u);
+		expect(feedAsks(fetch)).toHaveLength(2);
+		// Changed: had whole.
+		change('W/"local-2"');
+		vi.setSystemTime(Date.now() + LOCAL_FEED_TTL_MS + 1_000);
+		await timing(given);
+		await settle();
+		expect(feedAsks(fetch)).toHaveLength(3);
+	});
+
+	it("falls back to /flags for each page where the deployment refuses it, said once", async () => {
+		const { fetch } = deployment(403);
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			const given = options(fetch);
+			await timing(given);
+			await settle();
+			expect(await timing(given)).toMatch(/flags asked"$/u);
+			expect(await timing(given)).toMatch(/flags asked"$/u);
+			expect(feedAsks(fetch)).toHaveLength(1);
+			expect(warn).toHaveBeenCalledTimes(1);
+			expect(String(warn.mock.calls[0]?.[0])).toContain('"entrypoint": "Site"');
+		} finally {
+			warn.mockRestore();
+		}
+	});
+
+	it("is not read with neither a binding nor a token, nor where it is turned off", async () => {
+		const { fetch } = deployment();
+		const without = { ...options(fetch), flagsToken: undefined };
+		expect(await timing(without)).toMatch(/flags asked"$/u);
+		expect(await timing({ ...options(fetch), localFlags: false })).toMatch(/flags asked"$/u);
+		await settle();
+		expect(feedAsks(fetch)).toHaveLength(0);
+	});
+
+	it("says none for a project whose feed has no active flags", async () => {
+		const fetch = vi.fn(async (input: RequestInfo | URL) =>
+			urlOf(input).includes("/v0/flags/local")
+				? Response.json(feedOf([{ ...alwaysOn("off"), active: false }]))
+				: Response.json(configOf(false)),
+		);
+		const given = options(fetch);
+		await timing(given);
+		await settle();
+		expect(await timing(given)).toMatch(/flags none, feed 0s old"$/u);
 	});
 });

@@ -386,8 +386,11 @@ describe("the consent and privacy modules", () => {
 			binding: "PLOVENT",
 		});
 		expect(server).toContain('const binding = "PLOVENT";');
-		expect(server).toContain('import("cloudflare:workers")');
+		// Through `@plovent/worker`'s binding fetch, which asks over the internet where, in local
+		// development, the deployment is not running beside the site.
+		expect(server).toContain('(await import("@plovent/worker")).bindingFetch(binding)');
 		const browser = privacyModule({ host: "https://plovent.example.com", projectToken: "phc_x" });
-		expect(browser).not.toContain("cloudflare:workers");
+		expect(browser).not.toContain("@plovent/worker");
+		expect(browser).not.toContain("binding");
 	});
 });

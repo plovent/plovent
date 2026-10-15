@@ -216,21 +216,24 @@ describe("@plovent/browser's consent, through plovent", () => {
 
 	it("gives the site's server the answer a visitor's own browser gets, for their country", async () => {
 		const deployed = deployment();
-		const { consentRequirement, forgetConsentRequirements } =
+		const { consentRequirement, forgetConsentRequirements, projectConfig, settle } =
 			await import("../packages/worker/src/index.ts");
 		forgetConsentRequirements();
-		const ask = (country: string | null) =>
-			consentRequirement(country, {
-				host: HOST,
-				projectToken: TOKEN,
-				fetch: deployed.fetch as typeof fetch,
-			});
-		// The server's subrequest comes from Germany here, as the page's own would: the country asked wins.
-		expect(await ask("US")).toBe(false);
-		expect(await ask("FR")).toBe(true);
-		expect(await ask(null)).toBe(true);
-		for (const country of CONSENT_COUNTRIES) expect(await ask(country)).toBe(true);
-		expect(deployed.asked).toContain(`/posthog/array/${TOKEN}/config?country=US`);
+		const options = { host: HOST, projectToken: TOKEN, fetch: deployed.fetch as typeof fetch };
+		// The project's rule, had once behind a page, never waited for: before it, nothing is said.
+		expect(consentRequirement("US", options)).toBeUndefined();
+		projectConfig(options);
+		await settle();
+		const ask = (country: string | null) => consentRequirement(country, options);
+		// The server's subrequest comes from Germany here, as the page's own would: the rule decides for any country.
+		expect(ask("US")).toBe(false);
+		expect(ask("FR")).toBe(true);
+		expect(ask(null)).toBe(true);
+		for (const country of CONSENT_COUNTRIES) expect(ask(country)).toBe(true);
+		// One ask for the rule, of no country.
+		expect(deployed.asked.filter((path) => path.includes("/config"))).toEqual([
+			`/posthog/array/${TOKEN}/config`,
+		]);
 	});
 
 	it("renders the notice's sections as the deployment's own page does", async () => {

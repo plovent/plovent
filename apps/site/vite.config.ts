@@ -27,6 +27,8 @@ export default defineConfig({
 			// The consent banner's privacy link: the site's page of the notice
 			// (src/routes/privacy.tsx), not the deployment's.
 			capture: { consent: { banner: { privacyUrl: "/privacy" } } },
+			// Asked through wrangler.jsonc's service binding: flags decided here, from the local feed.
+			server: { binding: "PLOVENT" },
 		}),
 		// The docs' MDX (content/docs), compiled for features/docs/docs.ts.
 		fumadocsMdx(),

@@ -5,7 +5,7 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { openCarry, sealCarry } from "./carry.ts";
+import { carryKeyFor, decodeCarryKey, encodeCarryKey, openCarry, sealCarry } from "./carry.ts";
 import { MemoryCookielessStore } from "./memory.ts";
 import { CARRY_OBJECT, forgetKeptSalts, objectCookielessStore } from "./object.ts";
 
@@ -15,7 +15,7 @@ describe("a carried visit", () => {
 	it("opens to what was sealed: the daily hash and the experiments holding it", async () => {
 		const k = key();
 		const token = await sealCarry(k, "default", { hash: "abc123", held: [7, 9] });
-		expect(token.startsWith("c1.")).toBe(true);
+		expect(token.startsWith("c2.")).toBe(true);
 		expect(token).not.toContain("abc123");
 		expect(await openCarry(k, "default", token)).toEqual({ hash: "abc123", held: [7, 9] });
 	});
@@ -33,8 +33,31 @@ describe("a carried visit", () => {
 		expect(await openCarry(key(), "default", token)).toBeNull();
 		const flipped = `${token.slice(0, -2)}${token.endsWith("A") ? "B" : "A"}${token.slice(-1)}`;
 		expect(await openCarry(k, "default", flipped)).toBeNull();
-		for (const junk of ["", "c1.", "c1.!!!", "v1.abc", "not a token"]) {
+		for (const junk of ["", "c2.", "c2.!!!", "c1.abc", "v1.abc", "not a token"]) {
 			expect(await openCarry(k, "default", junk)).toBeNull();
+		}
+	});
+
+	it("is sealed under each project's own key, derived from the deployment's", async () => {
+		const deployment = key();
+		const site = await carryKeyFor(deployment, "default");
+		expect(site.length).toBe(32);
+		expect(await carryKeyFor(deployment, "default")).toEqual(site);
+		const other = await carryKeyFor(deployment, "app");
+		expect(other).not.toEqual(site);
+		expect(site).not.toEqual(deployment);
+		const token = await sealCarry(site, "default", { hash: "abc123", held: [3] });
+		// What a site's server is given opens its own project's visits, and nothing under another's key.
+		expect(
+			await openCarry(decodeCarryKey(encodeCarryKey(site)) as Uint8Array, "default", token),
+		).toEqual({
+			hash: "abc123",
+			held: [3],
+		});
+		expect(await openCarry(other, "default", token)).toBeNull();
+		expect(await openCarry(deployment, "default", token)).toBeNull();
+		for (const junk of [undefined, 3, "", "short", `${encodeCarryKey(site)}A`, "!".repeat(43)]) {
+			expect(decodeCarryKey(junk)).toBeNull();
 		}
 	});
 

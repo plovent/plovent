@@ -301,6 +301,10 @@
     "LibraryDO": { "type": "durable-object", "storage": "sqlite" },
     "LogsLimiterDO": { "type": "durable-object", "storage": "sqlite" },
     "CookielessDO": { "type": "durable-object", "storage": "sqlite" },
+    // What a site's own Worker binds to, `"entrypoint": "Site"` in its service
+    // binding: the deployment as over the internet, and its project's local
+    // flags feed with no token (API.md §5.46).
+    "Site": { "type": "worker" },
     // Renamed to DailyJob once it compacted the rollup as well as erasing. A
     // removed class needs a tombstone, which retires its namespace.
     "ErasureJob": { "type": "durable-object", "state": "deleted" },

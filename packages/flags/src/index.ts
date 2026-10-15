@@ -149,6 +149,8 @@ export { type CloudflareLocation, geoipProperties } from "./geo.ts";
 export { type Runtime, runtimeOf } from "./runtime.ts";
 export {
 	answerFlags,
+	answerFrom,
+	type Evaluable,
 	type FlagsAsk,
 	type FlagsPort,
 	FlagsRequestError,
@@ -373,3 +375,11 @@ export {
 	type RequestStatus,
 	type Settled,
 } from "./changerequests.ts";
+export {
+	answerLocally,
+	type LocalAnswer,
+	type LocalFeed,
+	LOCAL_FEED_VERSION,
+	localFeed,
+	readLocalFeed,
+} from "./local.ts";

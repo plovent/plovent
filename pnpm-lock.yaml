@@ -1238,10 +1238,31 @@ importers:
       '@plovent/browser':
         specifier: workspace:*
         version: link:../browser
+      re2js:
+        specifier: 'catalog:'
+        version: 2.8.6
     devDependencies:
       '@cloudflare/workers-types':
         specifier: 'catalog:'
         version: 5.20261001.1
+      '@plovent/cookieless':
+        specifier: workspace:*
+        version: link:../cookieless
+      '@plovent/edge':
+        specifier: workspace:*
+        version: link:../edge
+      '@plovent/flags':
+        specifier: workspace:*
+        version: link:../flags
+      '@plovent/query':
+        specifier: workspace:*
+        version: link:../query
+      '@plovent/schema':
+        specifier: workspace:*
+        version: link:../schema
+      esbuild:
+        specifier: 'catalog:'
+        version: 0.28.2
 
 packages:
 

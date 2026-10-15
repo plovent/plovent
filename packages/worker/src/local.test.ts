@@ -1,0 +1,365 @@
+/**
+ * A page's flags decided in the site's own server from the local flags feed
+ * (`local.ts`) are what `/flags` answers the same request: over random
+ * flags, rollouts, experiments and visitors, the records are the same, bit
+ * for bit. What needs the stored person, and what depends on it, is left
+ * out, never answered differently. A carried visit opens as `/flags` opens
+ * it, under the project's key.
+ */
+
+import {
+	carryKeyFor,
+	consentRuleOf,
+	encodeCarryKey,
+	sealCarry,
+} from "@plovent/cookieless/portable";
+import { v3Records } from "@plovent/edge/records";
+import {
+	answerFlags,
+	type Definitions,
+	type FlagsAsk,
+	geoipProperties,
+	localFeed,
+	type Predicate,
+	type Rule,
+	runtimeOf,
+	type StoredFlag,
+} from "@plovent/flags";
+import { describe, expect, it } from "vitest";
+import { localFlags, readLocalFeed, requiredFor } from "./local.ts";
+
+const NOW = 1_760_000_000_000;
+const ruleId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+/** A seeded generator, so a failure names its case. */
+function random(seed: number) {
+	let state = seed >>> 0;
+	const next = () => {
+		state = (state * 1_664_525 + 1_013_904_223) >>> 0;
+		return state / 2 ** 32;
+	};
+	return {
+		next,
+		int: (below: number) => Math.floor(next() * below),
+		pick: <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)] as T,
+	};
+}
+
+const stored = (id: number, key: string, filters: StoredFlag["filters"]): StoredFlag => ({
+	id,
+	key,
+	name: "",
+	active: true,
+	deleted: false,
+	version: 1,
+	evaluation_runtime: "all",
+	evaluation_contexts: [],
+	created_at: 0,
+	updated_at: 0,
+	created_by: "admin",
+	filters,
+});
+
+/** Flags of every kind the feed answers, and two it leaves to the browser. */
+function flagsFor(seed: number): StoredFlag[] {
+	const r = random(seed);
+	const flags: StoredFlag[] = [];
+	for (let n = 1; n <= 6; n++) {
+		flags.push(
+			stored(n, `rollout-${n}`, {
+				version: 2,
+				return_type: "boolean",
+				default_value: false,
+				rules: [
+					{
+						id: ruleId(n),
+						rule_type: "percentage_rollout",
+						targeting: { properties: [] },
+						rollout_percentage: r.pick([0, 5, 10, 25, 50, 75, 100, 33.3]),
+						on_rollout_miss: r.pick(["return_default", "continue"] as const),
+						assignment_algorithm: "sha1_60_v1",
+						seed: `seed-${seed}-${n}`,
+						value: true,
+					} as Rule,
+				],
+			}),
+		);
+	}
+	for (let n = 7; n <= 9; n++) {
+		const weights = r.pick([
+			[50, 50],
+			[34, 33, 33],
+			[90, 10],
+		]);
+		flags.push(
+			stored(n, `experiment-${n}`, {
+				version: 2,
+				return_type: "string",
+				default_value: null,
+				rules: [
+					{
+						id: ruleId(n),
+						rule_type: "experiment",
+						targeting: { properties: [] },
+						experiment_id: 100 + n,
+						paused: r.next() < 0.15,
+						rollout_percentage: r.pick([100, 50, 80]),
+						on_rollout_miss: "return_default",
+						assignment_algorithm: "sha1_60_v1",
+						seed: `exp-${seed}-${n}`,
+						variants: weights.map((weight, i) => ({
+							key: i === 0 ? "control" : `test-${i}`,
+							weight,
+							value: i === 0 ? "control" : `variant-${i}`,
+						})),
+					} as Rule,
+				],
+			}),
+		);
+	}
+	const country = r.pick(["DE", "US", "FR"]);
+	flags.push(
+		stored(10, "by-country", {
+			version: 2,
+			return_type: "boolean",
+			default_value: false,
+			rules: [
+				{
+					id: ruleId(10),
+					rule_type: "targeted_release",
+					targeting: {
+						properties: [
+							{ type: "person", key: "$geoip_country_code", operator: "exact", value: country },
+						] as Predicate[],
+					},
+					value: true,
+				} as Rule,
+			],
+		}),
+		stored(11, "depends-on-rollout", {
+			version: 2,
+			return_type: "boolean",
+			default_value: false,
+			rules: [
+				{
+					id: ruleId(11),
+					rule_type: "targeted_release",
+					targeting: {
+						properties: [
+							{ type: "flag", key: "rollout-1", operator: "flag_evaluates_to", value: true },
+						] as Predicate[],
+					},
+					value: true,
+				} as Rule,
+			],
+		}),
+		// Only `/flags` has the person: left to the browser, and so is what depends on it.
+		stored(12, "by-email", {
+			version: 2,
+			return_type: "boolean",
+			default_value: false,
+			rules: [
+				{
+					id: ruleId(12),
+					rule_type: "targeted_release",
+					targeting: {
+						properties: [
+							{ type: "person", key: "email", operator: "icontains", value: "@example.com" },
+						] as Predicate[],
+					},
+					value: true,
+				} as Rule,
+			],
+		}),
+		stored(13, "depends-on-email", {
+			version: 2,
+			return_type: "boolean",
+			default_value: false,
+			rules: [
+				{
+					id: ruleId(13),
+					rule_type: "targeted_release",
+					targeting: {
+						properties: [
+							{ type: "flag", key: "by-email", operator: "flag_evaluates_to", value: true },
+						] as Predicate[],
+					},
+					value: true,
+				} as Rule,
+			],
+		}),
+	);
+	return flags;
+}
+
+const definitionsOf = (
+	flags: StoredFlag[],
+	cookielessExperiments: Definitions["cookielessExperiments"] = {},
+): Definitions => ({
+	flags,
+	cohorts: [],
+	tallies: [],
+	tallyZone: "UTC",
+	surveys: [],
+	surveysOptIn: false,
+	groupTypes: {},
+	cookielessExperiments,
+	revision: 1,
+	read_at: NOW,
+});
+
+/** The ask the site's server would send `/flags` for a page, and `/flags`' records for it. */
+async function server(
+	definitions: Definitions,
+	distinctId: string,
+	cf: { country: string },
+	carried?: { hashKey: string; held: number[] },
+) {
+	const ask: FlagsAsk = {
+		token: null,
+		distinctId,
+		personProperties: {},
+		groups: {},
+		groupProperties: {},
+		runtime: "client",
+		disableFlags: false,
+		geoipDisable: false,
+		...(carried ? { hashKey: carried.hashKey, held: carried.held } : {}),
+	};
+	const evaluation = await answerFlags(
+		ask,
+		runtimeOf("client", new Headers()),
+		{
+			definitions: async () => definitions,
+			// Nobody stored: `/flags` reads them, and answers.
+			person: async () => null,
+			timezone: "UTC",
+			geoip: geoipProperties(cf),
+		},
+		NOW,
+	);
+	return v3Records(evaluation.flags);
+}
+
+const feedOf = (definitions: Definitions, carryKey?: string) =>
+	readLocalFeed(
+		JSON.parse(
+			JSON.stringify(
+				localFeed(definitions, {
+					id: "site",
+					timezone: "UTC",
+					weekStart: "sunday",
+					carryKey,
+					consent: consentRuleOf(null, true),
+				}),
+			),
+		),
+	);
+
+describe("a page's flags, decided from the local flags feed", () => {
+	it("are /flags' records for the same request, over random flags, rollouts and visitors", async () => {
+		let compared = 0;
+		for (let seed = 1; seed <= 12; seed++) {
+			const definitions = definitionsOf(flagsFor(seed));
+			const feed = feedOf(definitions);
+			expect(feed).not.toBeNull();
+			const r = random(seed * 7919);
+			for (let visitor = 0; visitor < 40; visitor++) {
+				const distinctId = `${r.int(1e9).toString(36)}-${visitor}`;
+				const cf = { country: r.pick(["DE", "US", "FR", "JP"]) };
+				const expected = await server(definitions, distinctId, cf);
+				const local = await localFlags(
+					feed as NonNullable<typeof feed>,
+					{ distinctId },
+					{
+						cf,
+						now: NOW,
+					},
+				);
+				const answered = local.response.flags as Record<string, unknown>;
+				// The person's flag and its dependant are the browser's; everything else is answered.
+				expect(Object.keys(answered).sort()).toEqual(
+					Object.keys(expected)
+						.filter((key) => key !== "by-email" && key !== "depends-on-email")
+						.sort(),
+				);
+				expect(local.unavailable).toBe(2);
+				for (const [key, record] of Object.entries(answered)) {
+					expect(record, `${key} for ${distinctId} (seed ${seed})`).toEqual(expected[key]);
+					compared++;
+				}
+			}
+		}
+		expect(compared).toBeGreaterThan(5_000);
+	});
+
+	it("holds a carried visit as /flags does: its buckets, and the control of the experiments holding it", async () => {
+		const deployment = crypto.getRandomValues(new Uint8Array(32));
+		const key = await carryKeyFor(deployment, "site");
+		const definitions = definitionsOf(flagsFor(3), {
+			"107": { mode: "control", control: "control" },
+			"108": { mode: "visit_days", control: "control" },
+		});
+		const feed = feedOf(definitions, encodeCarryKey(key)) as NonNullable<ReturnType<typeof feedOf>>;
+		for (let n = 0; n < 30; n++) {
+			const visit = { hash: `cookieless_day${n}`, held: n % 2 === 0 ? [107] : [] };
+			const sealed = await sealCarry(key, "site", visit);
+			const expected = await server(
+				definitions,
+				`stable-${n}`,
+				{ country: "DE" },
+				{
+					hashKey: visit.hash,
+					held: visit.held,
+				},
+			);
+			const local = await localFlags(
+				feed,
+				{ distinctId: `stable-${n}`, cookielessCarry: sealed },
+				{ cf: { country: "DE" }, now: NOW },
+			);
+			const answered = local.response.flags as Record<string, Record<string, unknown>>;
+			for (const [flag, record] of Object.entries(answered)) expect(record).toEqual(expected[flag]);
+			if (visit.held.length > 0) {
+				expect(answered["experiment-7"]?.reason).toMatchObject({ code: "cookieless_control" });
+			}
+		}
+		// A visit sealed for another project, or under another key, carries nothing.
+		const foreign = await sealCarry(await carryKeyFor(deployment, "other"), "site", {
+			hash: "cookieless_x",
+			held: [107],
+		});
+		const plain = await localFlags(
+			feed,
+			{ distinctId: "stable-x", cookielessCarry: foreign },
+			{
+				cf: { country: "DE" },
+				now: NOW,
+			},
+		);
+		expect(plain.response.flags).toEqual(
+			Object.fromEntries(
+				Object.entries(await server(definitions, "stable-x", { country: "DE" })).filter(
+					([flag]) => flag !== "by-email" && flag !== "depends-on-email",
+				),
+			),
+		);
+	});
+
+	it("is read only in the version this reader knows, whole", () => {
+		const feed = feedOf(definitionsOf(flagsFor(1)));
+		expect(readLocalFeed({ ...feed, version: 2 })).toBeNull();
+		expect(readLocalFeed({ ...feed, project: "" })).toBeNull();
+		expect(readLocalFeed({ ...feed, weekStart: "friday" })).toBeNull();
+		expect(readLocalFeed(null)).toBeNull();
+	});
+
+	it("decides consent by the project's rule as remote config does", () => {
+		const rule = consentRuleOf(null, true);
+		expect(requiredFor(rule, "DE")).toBe(true);
+		expect(requiredFor(rule, "US")).toBe(false);
+		expect(requiredFor(rule, null)).toBe(true);
+		expect(requiredFor(consentRuleOf(["US"], false), null)).toBe(false);
+		expect(requiredFor(consentRuleOf(true, false), "JP")).toBe(true);
+	});
+});

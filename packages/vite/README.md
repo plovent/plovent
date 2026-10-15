@@ -170,7 +170,7 @@ deployment, and name it:
 
 ```jsonc
 // wrangler.jsonc
-{ "services": [{ "binding": "PLOVENT", "service": "<the deployment's Worker>" }] }
+{ "services": [{ "binding": "PLOVENT", "service": "<the deployment's Worker>", "entrypoint": "Site" }] }
 ```
 
 ```ts
@@ -178,7 +178,14 @@ plovent({ server: { binding: "PLOVENT" } });
 ```
 
 Remote config, flags and the privacy notice are then asked through it, on
-Cloudflare's network, never over the internet. Or add
+Cloudflare's network, never over the internet; and through the `Site`
+entrypoint the project's local flags feed comes with no token, so a page's
+flags are decided in the site's own server and it never waits on the
+deployment (`@plovent/worker`, "Decided here, never waited for"). Without a
+binding, a token with `feature_flag:read` in the `PLOVENT_FLAGS_TOKEN`
+secret does the same over the internet. In local development, where the
+deployment is not running beside the site, the binding's calls go over the
+internet instead, said once. Or add
 `global_fetch_strictly_public` to the site's `compatibility_flags`, which
 sends them over the public internet instead.
 

@@ -105,3 +105,41 @@ export function consentFor(
 	const listed = required ?? CONSENT_COUNTRIES;
 	return { required: listed.includes(country), country };
 }
+
+/**
+ * The project's rule, whole, as remote config's `consent.rule` and the local
+ * flags feed carry it (API.md §5.46): `required`, `true` for everywhere,
+ * `false` for nowhere, or the countries asked, the default list written out;
+ * and `unknown_country`, whether a visitor whose country is unknown is asked.
+ * Not secret: it is the law's map, as the project reads it. A site's own
+ * server keeps it, and decides for each visitor's country itself
+ * (`consentFor`), never asking per country.
+ */
+export interface ConsentRule {
+	required: boolean | string[];
+	unknown_country: boolean;
+}
+
+/** The rule from the project's settings: null for `CONSENT_COUNTRIES`. */
+export function consentRuleOf(
+	required: ConsentRequired | undefined,
+	unknownCountry: boolean | undefined,
+): ConsentRule {
+	return {
+		required: typeof required === "boolean" ? required : [...(required ?? CONSENT_COUNTRIES)],
+		unknown_country: unknownCountry ?? true,
+	};
+}
+
+/** A rule as the wire carries it; null for anything that is not one. */
+export function readConsentRule(value: unknown): ConsentRule | null {
+	if (value === null || typeof value !== "object") return null;
+	const { required, unknown_country: unknown } = value as Record<string, unknown>;
+	if (typeof unknown !== "boolean") return null;
+	if (typeof required === "boolean") return { required, unknown_country: unknown };
+	if (!Array.isArray(required)) return null;
+	const countries = required.map(countryCode);
+	return countries.every((code): code is string => code !== null)
+		? { required: countries, unknown_country: unknown }
+		: null;
+}

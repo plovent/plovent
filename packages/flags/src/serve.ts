@@ -179,8 +179,29 @@ export async function answerFlags(
 	now: number,
 ): Promise<Evaluation> {
 	if (ask.disableFlags) return { flags: new Map(), errors: false };
-	const { flags, cohorts, groupTypes, tallies, tallyZone, cookielessExperiments } =
-		await port.definitions(now);
+	return answerFrom(ask, runtime, await port.definitions(now), port, now);
+}
+
+/** What answering reads of the definitions. */
+export type Evaluable = Pick<
+	Definitions,
+	"flags" | "cohorts" | "groupTypes" | "tallies" | "tallyZone" | "cookielessExperiments"
+>;
+
+/**
+ * The work of `answerFlags`, from definitions already in hand: also what a
+ * site's own server runs on the local feed (`local.ts`), so that a page's
+ * flags are answered by this same code.
+ */
+export async function answerFrom(
+	ask: FlagsAsk,
+	runtime: Runtime | null,
+	definitions: Evaluable,
+	port: Omit<FlagsPort, "definitions">,
+	now: number,
+): Promise<Evaluation> {
+	if (ask.disableFlags) return { flags: new Map(), errors: false };
+	const { flags, cohorts, groupTypes, tallies, tallyZone, cookielessExperiments } = definitions;
 	const overrides: Record<string, unknown> = { ...ask.personProperties };
 	if (!Object.hasOwn(overrides, "distinct_id")) overrides.distinct_id = ask.distinctId;
 	if (!ask.geoipDisable) {
@@ -268,7 +289,7 @@ async function groupPropertiesFor(
 	ask: FlagsAsk,
 	flags: readonly FlagDefinition[],
 	groupTypes: Readonly<Record<string, string>> | undefined,
-	port: FlagsPort,
+	port: Pick<FlagsPort, "group">,
 ): Promise<{ properties: Record<string, GroupProperties>; unread: FlagDefinition[] }> {
 	const properties: Record<string, GroupProperties> = {};
 	const reading = new Map<string, { key: string; flags: Set<FlagDefinition> }>();

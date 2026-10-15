@@ -6,6 +6,7 @@
  */
 
 import { StaticTenantResolver } from "@plovent/adapters";
+import { CONSENT_COUNTRIES } from "@plovent/cookieless/portable";
 import { definitionsOf, type FlagsPort, MemoryFlagStore } from "@plovent/flags";
 import type { IngestDeps } from "@plovent/ingest";
 import { describe, expect, it } from "vitest";
@@ -47,11 +48,25 @@ async function edgeWith(settings: Record<string, unknown> = {}) {
 }
 
 const consentOf = async (response: Response) =>
-	((await response.json()) as { consent?: unknown }).consent;
+	withoutRule(((await response.json()) as { consent?: unknown }).consent);
+
+/** What remote config says of the visitor, its rule aside (a test of its own reads it). */
+function withoutRule(consent: unknown): unknown {
+	if (consent === null || typeof consent !== "object") return consent;
+	const { rule: _rule, ...rest } = consent as Record<string, unknown>;
+	return rest;
+}
 
 const CONFIG = `/array/${TOKEN}/config`;
 
 describe("remote config's consent", () => {
+	it("carries the project's whole rule, the default list written out, by which a site's server decides", async () => {
+		const ask = await edgeWith();
+		const answer = await ask(CONFIG, { country: "US" });
+		const { rule } = ((await answer.json()) as { consent: { rule: unknown } }).consent;
+		expect(rule).toEqual({ required: [...CONSENT_COUNTRIES], unknown_country: true });
+	});
+
 	it("asks in the EU, the EEA, the UK and Switzerland by default, and not elsewhere", async () => {
 		const ask = await edgeWith();
 		for (const country of ["DE", "FR", "NO", "GB", "CH"]) {
@@ -128,7 +143,7 @@ describe("remote config's consent", () => {
 	it("is in config.js, and in /flags' config", async () => {
 		const ask = await edgeWith();
 		const script = await (await ask(`${CONFIG}.js`, { country: "DE" })).text();
-		expect(script).toContain('"consent":{"required":true,"country":"DE"}');
+		expect(script).toContain('"consent":{"required":true,"country":"DE","rule":{');
 		const flags = await handleRequest(
 			new Request(`${ORIGIN}/flags/?v=2&config=true`, {
 				method: "POST",
@@ -141,7 +156,7 @@ describe("remote config's consent", () => {
 				} as unknown as IngestDeps,
 			},
 		);
-		expect(((await flags.json()) as { consent?: unknown }).consent).toEqual({
+		expect(withoutRule(((await flags.json()) as { consent?: unknown }).consent)).toEqual({
 			required: false,
 			country: "US",
 		});
@@ -218,7 +233,7 @@ describe("`?country=`: a site's own server asking for its visitor", () => {
 				},
 			);
 		const answer = await flags("&config=true&country=fr");
-		expect(((await answer.json()) as { consent?: unknown }).consent).toEqual({
+		expect(withoutRule(((await answer.json()) as { consent?: unknown }).consent)).toEqual({
 			required: true,
 			country: "FR",
 		});

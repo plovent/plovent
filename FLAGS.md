@@ -746,6 +746,14 @@ personal API key.
 - Every feed in the tests is held to the contract's feed, entry and config
   schemas, and those to its 32 definitions fixtures first.
 
+**The local flags feed**, `GET /v0/flags/local`, is plovent's own beside it
+(API.md §5.46): the flags as `/flags` evaluates them, for a site's own server
+(`@plovent/worker`) to decide its pages' flags with `/flags`' own code
+(`answerLocally`, `answerFrom`), never asking per page. Held to `/flags` by
+a test over random flags, rollouts, experiments, countries and visitors,
+record for record (`packages/worker/src/local.test.ts`), and end to end with
+a carried visit (`conformance/plovent-browser-cookieless-experiment.test.ts`).
+
 ## 6. Build order
 
 1. **The evaluator [built]**: `packages/flags`, pure, held to the contract
