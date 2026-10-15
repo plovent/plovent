@@ -491,8 +491,15 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			if (VIRTUAL.has(id)) {
 				return `\0${id}`;
 			}
-			// The library comes with the plugin, whether or not the app installed it.
-			if (importer && OWN.has(importer) && id.startsWith("@plovent/browser")) {
+			// The libraries come with the plugin, whether or not the app installed
+			// them: the browser's, and the server's binding fetch (`@plovent/worker`),
+			// which an app that installed only the plugin cannot resolve itself, and a
+			// bundle would otherwise leave as an import the Worker cannot load.
+			if (
+				importer &&
+				OWN.has(importer) &&
+				(id.startsWith("@plovent/browser") || id === "@plovent/worker")
+			) {
 				return this.resolve(id, SELF, { skipSelf: true });
 			}
 			return null;
