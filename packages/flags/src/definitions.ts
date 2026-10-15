@@ -11,6 +11,7 @@
  * locations see it within the 30 seconds.
  */
 
+import { exceptionAutocaptureOf } from "./capture.ts";
 import type { StoredTally } from "./behaviour.ts";
 import { checkCohortFilters, withActions } from "./cohorts.ts";
 import { checkConfig } from "./config.ts";
@@ -63,7 +64,10 @@ export interface Definitions {
 	surveys: Record<string, unknown>[];
 	/** Whether remote config turns surveys on: the project's `surveys_opt_in`. */
 	surveysOptIn: boolean;
-	/** Whether remote config turns exception autocapture on: the project's `autocapture_exceptions_opt_in`. */
+	/**
+	 * Whether remote config turns exception autocapture on: the project's
+	 * `autocapture_exceptions_opt_in`, on unless set false (`exceptionAutocaptureOf`).
+	 */
 	autocaptureExceptions?: boolean;
 	/** Whether remote config turns click autocapture off: the project's `autocapture_opt_out`. */
 	autocaptureOptOut?: boolean;
@@ -161,7 +165,7 @@ export async function definitionsOf(
 		tallyZone: listed.tallyZone,
 		surveys: sdkSurveys(listed.surveys, listed.flags, listed.actions),
 		surveysOptIn: listed.settings.surveys_opt_in === true,
-		autocaptureExceptions: listed.settings.autocapture_exceptions_opt_in === true,
+		autocaptureExceptions: exceptionAutocaptureOf(listed.settings),
 		autocaptureOptOut: listed.settings.autocapture_opt_out === true,
 		captureConsoleLogs: listed.settings.logs_capture_console_logs === true,
 		sessionReplay: replaySettingsOf(listed.settings),

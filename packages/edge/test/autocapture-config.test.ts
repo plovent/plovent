@@ -84,3 +84,28 @@ async function optedOutEdge() {
 		flags: () => port,
 	};
 }
+
+/**
+ * Remote config's `autocaptureExceptions`: plovent's default is on, where
+ * PostHog's `bool(team.autocapture_exceptions_opt_in)` is off until a team
+ * opts in. Errors are what an agent diagnoses first, and an exceptions
+ * guardrail sees nothing a page throws without them (API.md §5.16, §5.45).
+ */
+describe("remote config's autocaptureExceptions", () => {
+	const said = async (settings: Record<string, unknown>) => {
+		const body = (await (await remoteConfig(settings, `/array/${TOKEN}/config`)).json()) as {
+			autocaptureExceptions?: unknown;
+			errorTracking?: { autocaptureExceptions?: unknown };
+		};
+		return [body.autocaptureExceptions, body.errorTracking?.autocaptureExceptions];
+	};
+
+	it("is on until the project turns it off", async () => {
+		expect(await said({})).toEqual([true, true]);
+	});
+
+	it("is off where the project set it false, and on where it set it true", async () => {
+		expect(await said({ autocapture_exceptions_opt_in: false })).toEqual([false, false]);
+		expect(await said({ autocapture_exceptions_opt_in: true })).toEqual([true, true]);
+	});
+});

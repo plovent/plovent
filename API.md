@@ -3246,9 +3246,13 @@ off, as PostHog's `bool(team.autocapture_opt_out)` (held to its
 posthog-js and `@plovent/browser/autocapture` capture no clicks, the latter
 not loading the part that captures, bar once at idle for a visitor whose
 last page allowed it; and `surveys_opt_in`, PostHog's, off until set: whether remote config turns posthog-js's surveys
-on (§5.19); and `autocapture_exceptions_opt_in`, PostHog's, off until set:
-whether it turns on posthog-js's capture of uncaught errors and rejected
-promises (§5.22); and `logs_capture_console_logs`, PostHog's
+on (§5.19); and `autocapture_exceptions_opt_in`, PostHog's, **on until set
+false**, where PostHog's is off: whether it turns on the browser's capture
+of uncaught errors and rejected promises, `@plovent/browser`'s and
+posthog-js's (§5.22). Errors are what an agent diagnoses first, and an
+exceptions guardrail (§5.45) counts nothing a page throws without them;
+before consent they are captured cookieless, as every event is (§5.46);
+and `logs_capture_console_logs`, PostHog's
 `logs_settings.capture_console_logs`, off until set: whether it turns on
 posthog-js's capture of console lines as logs, where the deployment keeps
 them (§5.23); and `logs_retention_days`, PostHog's
@@ -3569,7 +3573,10 @@ It answers PostHog's `ExperimentQueryResponse`, in `results`:
 its sums — `number_of_samples`, `sum`, `sum_squares`, a funnel's
 `step_counts`, a ratio's or retention's denominator sums, CUPED's covariate
 sums — and `validation_failures`: fewer than 50 exposed, fewer than 5
-conversions, no denominator, or a baseline of 0, and it has no statistics.
+conversions, no denominator, or a baseline of 0 for a relative lift, and it
+has no statistics. An absolute lift (`difference: "absolute"`) divides by
+nothing, so a baseline of 0 is judged: PostHog's `validate_variant_result`
+refuses it whatever the lift, a deliberate difference.
 Each other variant has, Bayesian, `chance_to_win` and `credible_interval`;
 frequentist, `p_value` and `confidence_interval`; `significant`; and
 `delta`, the lift: the middle of its interval, as PostHog's interface shows
@@ -4326,10 +4333,12 @@ and a column:
 - **`stack_frames/batch_get`** with `{"raw_ids": ["hash/part", …]}` or
   `{"symbol_set": id}`: the frames as resolved, with their lines around.
 
-**Remote config** turns posthog-js's exception autocapture on, in
-`autocaptureExceptions` and `errorTracking.autocaptureExceptions`, where
-the project's settings say `autocapture_exceptions_opt_in` (§5.16), off
-until set: PostHog's setting.
+**Remote config** turns the browser's exception autocapture on, in
+`autocaptureExceptions` and `errorTracking.autocaptureExceptions`, unless
+the project's settings say `autocapture_exceptions_opt_in: false` (§5.16):
+PostHog's setting, on by default here where it is off in PostHog. A
+deployment without the flags object, so without settings, says on; one
+whose settings cannot be read says off.
 
 **The issue list** is the `error_issues` question (`error_tracking:read`),
 PostHog's `ErrorTrackingQuery`: each issue with an occurrence in the
@@ -10294,7 +10303,27 @@ breaches puts the change back on its own.
   breach is a variant significantly against the metric's goal, each side
   past `min_exposures` exposed. Too few exposed, or no statistic, is
   `insufficient`: unclear evidence never rolls anything back, and a rollback
-  never widens anything.
+  never widens anything. A metric's lift is relative unless its experiment
+  says (`stats.difference`); **exceptions' is absolute, per exposed one**
+  (`difference: "absolute"` in the question, the verdict's `difference`):
+  a page with no errors before the change is judged, where a relative lift
+  divides by its nothing and gives no statistic, and a few errors against a
+  few more breach at a few hundred people a side, where a relative lift over
+  a small control mean reads clear (a fivefold rise across 300 a side read
+  p = 0.085 relative, p = 6×10⁻⁷ absolute, on the 2026-10-15 drill's
+  numbers). Sides with none of a metric at all are clear, `none on any
+  side`. A check reads up to the instant it runs, as PostHog's experiment
+  queries read up to now; a count's question (§5) ends at the last full
+  five-minute slot instead, the finest it is asked at. Either way, events
+  land on the pipeline's five-minute roll.
+- **What it cannot see:** where the project's browsers capture no uncaught
+  errors (`autocapture_exceptions_opt_in: false`, §5.16), exceptions per
+  exposed one count only what the site captures itself and its Workers'
+  issues, so a change that breaks a page unseen would measure as nothing
+  against nothing. It is said rather than left: `GET /v0`'s
+  `writes.guardrails` gives `exceptions_captured` and a `warning`; an
+  object's guardrails, `effective.exceptions_captured` and `warnings`; and
+  each check's exceptions verdict, `warning` and its words.
 - **What is watched:** a widening (an entry whose `exposure` is `increase`)
   the guardrails apply to: an agent's, unless the project says; a person's
   only where the project or the object asks. The watch begins with the first
@@ -10340,7 +10369,8 @@ breaches puts the change back on its own.
 
 `GET /v0/flags/{key}/guardrails` and `GET /v0/experiments/{id}/guardrails`
 (`feature_flag:read`, `experiment:read`) answer an object's own guardrails
-(`config`), what guards it now with the project's (`effective`), whether this
+(`config`), what guards it now with the project's (`effective`, with
+`exceptions_captured`), what they cannot see (`warnings`), whether this
 deployment checks them (`checks_run`), and its latest `watch`: `watching`,
 `rolled_back`, `cleared` or `stopped`, its last check's verdicts and its
 rollback. `POST` to the same paths (`feature_flag:write`,
@@ -11595,6 +11625,13 @@ the extension.
   question's schema less its `kind`; the answer's schema as its
   `outputSchema`; and the API's answer itself as its `structuredContent`.
   A refusal from the API is a tool error the model reads, `attr` and all.
+  A writing tool's refusal keeps its code where a client reads it too:
+  `structuredContent` is `{"refused": {"status", "code", "detail",
+  "attr"}}`, and, where the project has approvals on and the policy's
+  refusal became a change request, `"change_request": {"id", "status",
+  "approve_url", "expires_at"}` beside it (§5.45). A writing tool's
+  `outputSchema` is therefore an object either way: what it made, or that
+  refusal (`anyOf`).
 
 - **One tool per kind, not one tool for `query`.** Each tool's schema is then
   small and says only what that kind takes. PostHog found the same for its

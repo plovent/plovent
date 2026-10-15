@@ -168,8 +168,15 @@ export interface GuardrailVerdict {
 	detail: string;
 	/** The variant that breached, or the worst. */
 	variant?: string;
-	/** The middle of its interval: the lift, relative unless the experiment says. */
+	/** The middle of its interval: the lift, taken as `difference` says. */
 	delta?: number | null;
+	/**
+	 * How the lift is taken: exceptions' absolute, per exposed one, so a
+	 * control with none is judged; a metric's relative unless its experiment says.
+	 */
+	difference?: "absolute" | "relative";
+	/** What the guardrail could not see, said with its verdict. */
+	warning?: string;
 	p_value?: number | null;
 	interval?: [number, number] | null;
 	/** Exposures by variant. */
@@ -228,6 +235,10 @@ export interface GuardrailAsk {
 	id: string | null;
 	goal: "increase" | "decrease";
 	question: Json;
+	/** How its lift is asked: exceptions' absolute; a metric's as its experiment says. */
+	difference?: "absolute" | "relative";
+	/** What it cannot see, said with every verdict. */
+	warning?: string;
 }
 
 export interface GuardrailPlan {
@@ -295,6 +306,15 @@ export const EXCEPTIONS_METRIC: Json = {
 	},
 };
 
+/**
+ * What an exceptions guardrail says where the project's browsers capture no
+ * uncaught errors (`autocapture_exceptions_opt_in: false`): it still counts
+ * the exceptions a site captures itself and its Workers' issues, but a change
+ * that breaks a page unseen would measure as nothing against nothing.
+ */
+export const EXCEPTIONS_UNSEEN =
+	"Exception autocapture is off for this project (`autocapture_exceptions_opt_in: false`), so uncaught browser errors are not counted, only exceptions the site captures itself and its Workers' issues: turn it on for this guardrail to see a page that breaks.";
+
 export type GuardrailCall =
 	| { op: "status"; scope: ActivityScope; item_id: string }
 	| {
@@ -316,7 +336,13 @@ export type GuardrailCall =
 	| { op: "due"; now: number };
 
 export type GuardrailAnswer<C extends GuardrailCall> = C extends { op: "status" }
-	? { config: GuardrailConfig; watch: GuardrailWatch | null; settings: GuardrailSettings }
+	? {
+			config: GuardrailConfig;
+			watch: GuardrailWatch | null;
+			settings: GuardrailSettings;
+			/** Whether the project's browsers capture uncaught errors, which an exceptions guardrail reads. */
+			exceptions_captured: boolean;
+		}
 	: C extends { op: "configure" }
 		? GuardrailConfig
 		: C extends { op: "plan" }
@@ -335,6 +361,8 @@ export type GuardrailAnswer<C extends GuardrailCall> = C extends { op: "status" 
 interface VariantNumbers {
 	key: string;
 	number_of_samples?: number;
+	/** The metric's sum over the variant's exposed: a mean's numerator. */
+	sum?: number;
 	significant?: boolean | null;
 	delta?: number | null;
 	p_value?: number | null;
@@ -349,17 +377,56 @@ const harmful = (delta: number | null | undefined, goal: "increase" | "decrease"
 
 const percent = (delta: number) => `${delta > 0 ? "+" : ""}${(delta * 100).toFixed(1)}%`;
 
+/** A side's mean, where its sum is told: what an absolute lift is the difference of. */
+const meanOfSide = (side: VariantNumbers): number | null =>
+	typeof side.sum === "number" && (side.number_of_samples ?? 0) > 0
+		? side.sum / (side.number_of_samples as number)
+		: null;
+
+/** A small amount as people read it: two significant figures, no exponent. */
+const amount = (value: number) =>
+	Math.abs(value) >= 0.01 || value === 0
+		? Number(value.toPrecision(2)).toString()
+		: value.toExponential(1);
+
+/** How far a breaching variant moved, as its lift is taken. */
+function movedBy(
+	ask: Pick<GuardrailAsk, "goal" | "difference">,
+	baseline: VariantNumbers,
+	variant: VariantNumbers,
+): string {
+	const way = ask.goal === "decrease" ? "up" : "down";
+	const delta = variant.delta as number;
+	if (ask.difference !== "absolute") return `went ${way} ${percent(delta)}`;
+	const before = meanOfSide(baseline);
+	const after = meanOfSide(variant);
+	const means = before !== null && after !== null ? ` (${amount(before)} to ${amount(after)})` : "";
+	return `went ${way} by ${amount(Math.abs(delta))} per exposed one${means}`;
+}
+
 /**
  * One metric's answer judged: a test variant significantly against the
  * metric's goal, with each side past `min_exposures`, is a breach; one
  * without enough exposures or a statistic is unclear; the rest are clear.
+ * Sides with none of the metric at all are clear: nothing moved, though no
+ * statistic is drawn from no variance. Exceptions are asked as an absolute
+ * difference per exposed one, so a control with no errors is judged; a
+ * relative lift divides by it.
  */
 export function judgeAnswer(
-	ask: Pick<GuardrailAsk, "name" | "kind" | "id" | "goal">,
+	ask: Pick<GuardrailAsk, "name" | "kind" | "id" | "goal" | "difference" | "warning">,
 	answer: unknown,
 	minExposures: number,
 ): GuardrailVerdict {
-	const named = { name: ask.name, kind: ask.kind, id: ask.id };
+	const named = {
+		name: ask.name,
+		kind: ask.kind,
+		id: ask.id,
+		...(ask.difference ? { difference: ask.difference } : {}),
+		...(ask.warning ? { warning: ask.warning } : {}),
+	};
+	// What it cannot see, said with whatever it decides.
+	const said = (detail: string) => (ask.warning ? `${detail} ${ask.warning}` : detail);
 	const results = (answer as { results?: unknown } | null)?.results as
 		| { baseline?: VariantNumbers; variant_results?: VariantNumbers[] }
 		| null
@@ -367,18 +434,26 @@ export function judgeAnswer(
 	const baseline = results?.baseline;
 	const variants = results?.variant_results ?? [];
 	if (!baseline || variants.length === 0) {
-		return { ...named, verdict: "insufficient", detail: "No results yet: nobody exposed." };
+		return { ...named, verdict: "insufficient", detail: said("No results yet: nobody exposed.") };
 	}
 	const exposures: Record<string, number> = {
 		[baseline.key]: baseline.number_of_samples ?? 0,
 	};
 	let breach: GuardrailVerdict | null = null;
 	let unclear: string | null = null;
+	let judged = 0;
+	let nothing = 0;
 	for (const variant of variants) {
 		exposures[variant.key] = variant.number_of_samples ?? 0;
 		const fewest = Math.min(baseline.number_of_samples ?? 0, variant.number_of_samples ?? 0);
 		if (fewest < minExposures) {
 			unclear ??= `${variant.key} against ${baseline.key}: ${fewest} exposed on the smaller side, of the ${minExposures} needed before it is judged.`;
+			continue;
+		}
+		judged++;
+		// None of it on either side: nothing moved.
+		if (baseline.sum === 0 && variant.sum === 0) {
+			nothing++;
 			continue;
 		}
 		if ((variant.validation_failures ?? []).length > 0 || variant.significant == null) {
@@ -395,7 +470,9 @@ export function judgeAnswer(
 				p_value: variant.p_value ?? null,
 				interval,
 				exposures,
-				detail: `${ask.name} went ${ask.goal === "decrease" ? "up" : "down"} ${percent(variant.delta as number)} for ${variant.key} against ${baseline.key}, significantly${variant.p_value == null ? "" : ` (p = ${variant.p_value.toPrecision(2)})`}, where ${ask.goal === "decrease" ? "less" : "more"} is better.`,
+				detail: said(
+					`${ask.name} ${movedBy(ask, baseline, variant)} for ${variant.key} against ${baseline.key}, significantly${variant.p_value == null ? "" : ` (p = ${variant.p_value.toPrecision(2)})`}, where ${ask.goal === "decrease" ? "less" : "more"} is better.`,
+				),
 			};
 			// The worst lift against the goal, where more than one variant breaches.
 			if (
@@ -407,11 +484,15 @@ export function judgeAnswer(
 		}
 	}
 	if (breach) return breach;
-	if (unclear) return { ...named, verdict: "insufficient", detail: unclear, exposures };
+	if (unclear) return { ...named, verdict: "insufficient", detail: said(unclear), exposures };
 	return {
 		...named,
 		verdict: "clear",
-		detail: `${ask.name}: no variant significantly ${ask.goal === "decrease" ? "above" : "below"} ${baseline.key}.`,
+		detail: said(
+			judged > 0 && nothing === judged
+				? `${ask.name}: none on any side.`
+				: `${ask.name}: no variant significantly ${ask.goal === "decrease" ? "above" : "below"} ${baseline.key}.`,
+		),
 		exposures,
 	};
 }
@@ -965,9 +1046,24 @@ export async function planGuardrails(
 	check: number,
 	now: number,
 	zone: string,
+	/** Whether the project's browsers capture uncaught errors (`autocapture_exceptions_opt_in`). */
+	captured = true,
 ): Promise<GuardrailPlan | null> {
 	const asks: GuardrailAsk[] = [];
 	const exceptions = config.exceptions ?? settings.exceptions;
+	// Exceptions per exposed one, absolute: a control without any is judged, which a relative
+	// lift, dividing by it, never is; and a few against a few more is seen at a few hundred
+	// people a side, which a relative lift over a small control mean hides. Sequential still.
+	const exceptionsStats = {
+		method: "frequentist",
+		sequential: true,
+		alpha: settings.alpha,
+		difference: "absolute",
+	};
+	const exceptionsSaid = {
+		difference: "absolute" as const,
+		...(captured ? {} : { warning: EXCEPTIONS_UNSEEN }),
+	};
 	let key = watch.item_key;
 	if (watch.scope === "Experiment") {
 		const read = (await store.experiments({ op: "get", id: Number(watch.item_id) })) as
@@ -1022,10 +1118,8 @@ export async function planGuardrails(
 				kind: "exceptions",
 				id: null,
 				goal: "decrease",
-				question: {
-					...question,
-					stats: { method: "frequentist", sequential: true, alpha: settings.alpha },
-				},
+				question: { ...question, stats: exceptionsStats },
+				...exceptionsSaid,
 			});
 		}
 	} else {
@@ -1048,8 +1142,9 @@ export async function planGuardrails(
 					timezone: zone,
 					multiple_variants: "exclude",
 					metric: EXCEPTIONS_METRIC,
-					stats: { method: "frequentist", sequential: true, alpha: settings.alpha },
+					stats: exceptionsStats,
 				},
+				...exceptionsSaid,
 			});
 		}
 	}
@@ -1229,12 +1324,14 @@ export async function guardrailCall<C extends GuardrailCall>(
 	settings: GuardrailSettings,
 	zone: string,
 	call: C,
+	/** Whether the project's browsers capture uncaught errors (`exceptionAutocaptureOf`). */
+	captured = true,
 ): Promise<GuardrailAnswer<C>> {
 	const desk = new GuardrailDesk(rows);
 	switch (call.op) {
 		case "status": {
 			const { config, watch } = desk.status(call.scope, call.item_id);
-			return { config, watch, settings } as GuardrailAnswer<C>;
+			return { config, watch, settings, exceptions_captured: captured } as GuardrailAnswer<C>;
 		}
 		case "configure":
 			return desk.configure(call.scope, call.item_id, call.config) as GuardrailAnswer<C>;
@@ -1246,7 +1343,16 @@ export async function guardrailCall<C extends GuardrailCall>(
 			const watch = desk.watching(call.scope, call.item_id, call.check);
 			if (!watch) return null as GuardrailAnswer<C>;
 			const config = rows.config(call.scope, call.item_id) ?? NO_CONFIG;
-			const plan = await planGuardrails(store, watch, config, settings, call.check, call.now, zone);
+			const plan = await planGuardrails(
+				store,
+				watch,
+				config,
+				settings,
+				call.check,
+				call.now,
+				zone,
+				captured,
+			);
 			// Deleted, ended or never launched since: nothing is left to watch.
 			if (!plan)
 				desk.stop(watch, "It is gone, or no longer runs: nothing is left to check.", call.now);

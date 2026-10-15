@@ -132,7 +132,8 @@ A guardrail is what must not get worse while the change widens:
 - **Exceptions per exposed person:** an experiment's variants against its
   control; a plain flag's rollout against those its rollout missed, the
   flag's previous state for them, split by the same hash. On unless the
-  project or the flag says.
+  project or the flag says. Judged as an absolute difference per exposed
+  person, so a change that makes a clean page throw is caught too.
 - **Insight alerts** named for it, firing since the widening began.
 
 ```json POST /v0/flags/checkout-v2/guardrails
@@ -146,6 +147,14 @@ GET /v0/flags/checkout-v2/guardrails
 The answer's `effective` says what guards it now; `watch` how its last check
 stood. You may add guardrails to what you may change. You may never take one
 away or turn them off: a person can.
+
+Read `warnings` before you rely on them. Where the project's browsers
+capture no uncaught errors (`exceptions_captured: false`, the project's
+`autocapture_exceptions_opt_in` set false), the exceptions guardrail counts
+only what the site captures itself and its Workers' issues: a page that
+breaks would read as clear. Tell the person, or capture the errors your
+change could throw yourself (`captureException`); don't treat its silence as
+evidence. `GET /v0` says the same in `writes.guardrails`.
 
 Each widening is checked every 15 minutes for a day unless the project says.
 A metric is judged by a sequential test, whose answers stay valid however

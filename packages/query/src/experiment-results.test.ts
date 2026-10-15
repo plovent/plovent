@@ -191,6 +191,29 @@ describe("what a variant needs for statistics: test_experiment_utils.py's TestVa
 		]);
 	});
 
+	it("a baseline whose sum is 0, for an absolute difference, which divides by nothing (plovent's)", () => {
+		expect(
+			validateVariant(sums("c", 100, 0, 0), MEAN, true, "absolute").validation_failures,
+		).toEqual([]);
+		const settings = {
+			method: "frequentist" as const,
+			ci_level: 0.95,
+			alpha: 0.05,
+			difference_type: "absolute" as const,
+			sequential: true,
+			tuning_parameter: 5000,
+		};
+		const judged = experimentResults(
+			MEAN,
+			[sums("c", 300, 0, 0), sums("t", 300, 45, 45)],
+			"c",
+			settings,
+		);
+		expect(judged.baseline.validation_failures).toEqual([]);
+		expect(judged.variant_results[0]).toMatchObject({ significant: true });
+		expect(judged.variant_results[0]?.delta).toBeCloseTo(0.15, 6);
+	});
+
 	it("TestMetricVariantToStatistic: a threshold is a proportion, its sum whole", () => {
 		expect(statisticOf({ kind: "mean", threshold: true }, sums("t", 10, 4, 4))).toEqual({
 			kind: "proportion",

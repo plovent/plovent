@@ -72,6 +72,7 @@ export { type MatchError, matchProperty } from "./properties.ts";
 export { type Pattern, pattern } from "./regex.ts";
 export { BEHAVIOURS, INTERVALS, OPERATORS } from "./types.ts";
 export type * from "./types.ts";
+export { exceptionAutocaptureOf } from "./capture.ts";
 export {
 	type Definitions,
 	DEFINITIONS_TTL_MS,
@@ -260,6 +261,7 @@ export {
 	type AlertState,
 	configOf as guardrailConfigOf,
 	EXCEPTIONS_METRIC,
+	EXCEPTIONS_UNSEEN,
 	GUARDRAIL_DEFAULTS,
 	GUARDRAIL_PRINCIPAL,
 	GUARDRAIL_ROLLBACK_EVENT,

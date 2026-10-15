@@ -34,6 +34,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { type TallySpec, UTC, Zone } from "@plovent/query";
 import { type IngestionWarning, objectSql, rowBytes, SQL_LIMITS } from "@plovent/schema";
+import { exceptionAutocaptureOf } from "./capture.ts";
 import { rowRefusal } from "./rowlimit.ts";
 import {
 	ACTIVITY_BUDGET_BYTES,
@@ -1922,6 +1923,7 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 			this.guardrailSettings(),
 			this.zone(),
 			call,
+			exceptionAutocaptureOf(this.settingsNow()),
 		);
 		await this.armPoints(sql);
 		return answer;
@@ -3899,6 +3901,7 @@ export class MemoryFlagStore implements FlagStore {
 			guardrailSettingsOf(this.settings.guardrails),
 			this.zone.name,
 			call,
+			exceptionAutocaptureOf(this.settings),
 		);
 	}
 

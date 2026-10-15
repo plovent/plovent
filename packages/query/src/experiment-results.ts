@@ -128,11 +128,16 @@ export interface CookielessSummary {
 	segments?: { stable: ExperimentResults; cookieless: ExperimentResults };
 }
 
-/** PostHog's `validate_variant_result`. */
+/**
+ * PostHog's `validate_variant_result`. A baseline of nothing is refused for a
+ * relative lift, which divides by it, as PostHog refuses it; an absolute one
+ * needs no baseline above zero, so plovent judges it (PostHog refuses that too).
+ */
 export function validateVariant(
 	sums: VariantSums,
 	metric: MetricKind,
 	isBaseline = false,
+	differenceType: DifferenceType = "relative",
 ): ValidatedSums {
 	const failures: ValidationFailure[] = [];
 	if (sums.number_of_samples < MINIMUM_EXPOSURES) failures.push("not-enough-exposures");
@@ -141,7 +146,9 @@ export function validateVariant(
 	}
 	// A ratio is undefined without its denominator.
 	if (metric.kind === "ratio" && !sums.denominator_sum) failures.push("not-enough-metric-data");
-	if (isBaseline && sums.sum === 0) failures.push("baseline-mean-is-zero");
+	if (isBaseline && sums.sum === 0 && differenceType === "relative") {
+		failures.push("baseline-mean-is-zero");
+	}
 	return { ...sums, validation_failures: failures };
 }
 
@@ -267,7 +274,7 @@ export function experimentResults(
 			`No exposures for the '${baselineKey}' variant yet. Results can be calculated once it has data.`,
 		);
 	}
-	const baseline = validateVariant(baselineSums, metric, true);
+	const baseline = validateVariant(baselineSums, metric, true, settings.difference_type);
 	let baselineStat: Statistic | null = null;
 	if (baseline.validation_failures.length === 0) {
 		try {

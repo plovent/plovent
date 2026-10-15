@@ -206,6 +206,10 @@ describe("a change request at the MCP endpoint", () => {
 		expect(String(((declined.result as Json).content as Json[])[0]?.text)).toContain(
 			"waits for a person",
 		);
+		expect((declined.result as Json).structuredContent).toMatchObject({
+			refused: { code: expect.stringMatching(/^agent_/) },
+			change_request: { id: 1, status: "pending" },
+		});
 		await p.call("POST", "/v0/approvals/1/deny", { note: "not now" }, person);
 		const denied = await p.modern(agent, "set_flag_rollout", JUMP, {
 			requestState: state,
@@ -214,6 +218,9 @@ describe("a change request at the MCP endpoint", () => {
 		expect(String(((denied.result as Json).content as Json[])[0]?.text)).toContain(
 			"was denied by Ada",
 		);
+		expect((denied.result as Json).structuredContent).toMatchObject({
+			change_request: { id: 1, status: "denied" },
+		});
 	});
 
 	it("refuses state that fails verification, or was made for another caller or call", async () => {
@@ -270,6 +277,11 @@ describe("a change request at the MCP endpoint", () => {
 			expect(result.isError).toBe(true);
 			expect(result.resultType).toBeUndefined();
 			expect(String((result.content as Json[])[0]?.text)).toContain("do not retry it");
+			// The refusal's code and the request, kept for a client to read (§5.45).
+			expect(result.structuredContent).toMatchObject({
+				refused: { code: expect.stringMatching(/^agent_/), detail: expect.any(String) },
+				change_request: { id: 1, status: "pending", approve_url: expect.any(String) },
+			});
 		}
 		// An endpoint with no secret to sign state with.
 		{

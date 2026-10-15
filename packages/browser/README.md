@@ -205,7 +205,9 @@ exception autocapture and error tracking (packages/browser
 `error-tracking`, MIT, at `524cc47`), with posthog-js's tests:
 
 - **What it captures:** uncaught errors and unhandled rejections when the
-  deployment's remote config turns exception autocapture on. `capture: true`
+  deployment's remote config turns exception autocapture on, as plovent's
+  does unless the project set `autocapture_exceptions_opt_in` false (on by
+  default, where PostHog's is off; API.md §5.16). `capture: true`
   captures both whatever it says, `false` neither, and `{ unhandledErrors,
   unhandledRejections, consoleErrors }` picks. `captureException(error,
   properties)` captures one by hand, always.

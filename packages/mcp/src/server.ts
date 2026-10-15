@@ -48,7 +48,7 @@ import {
 	SKILLS_EXTENSION,
 	skillEntry,
 } from "./skills.ts";
-import { TOOLS, type Tool, type ToolRequest } from "./tools.ts";
+import { orRefused, TOOLS, type Tool, type ToolRequest } from "./tools.ts";
 
 type Json = Record<string, unknown>;
 type Id = string | number;
@@ -697,7 +697,8 @@ function definition(tool: Tool): Json {
 		title: tool.title,
 		description: tool.description,
 		inputSchema: inputOf(tool),
-		outputSchema: tool.outputSchema,
+		// A writing tool answers what it made, or what refused it, its code kept (§5.45).
+		outputSchema: tool.writes ? orRefused(tool.outputSchema) : tool.outputSchema,
 		annotations: {
 			title: tool.title,
 			...(tool.writes
@@ -777,7 +778,32 @@ async function callTool(context: Context, params: Json): Promise<Json | Reply> {
 	const ok = answered.status === 200 || (tool.writes === true && answered.status === 201);
 	if (!ok || (isObject(answered.body) && "error" in answered.body)) {
 		const retry = answered.retryAfter ? ` Retry after ${answered.retryAfter} s.` : "";
-		return failed(`${JSON.stringify(answered.body)}${retry}`);
+		const text = `${JSON.stringify(answered.body)}${retry}`;
+		// A writing tool's refusal keeps its code where a client reads it, not only in words.
+		const problem = answered.body;
+		if (
+			tool.writes &&
+			tool.outputSchema.type === "object" &&
+			isObject(problem) &&
+			typeof problem.code === "string" &&
+			typeof problem.detail === "string"
+		) {
+			return {
+				content: [{ type: "text", text }],
+				structuredContent: {
+					refused: {
+						status: answered.status,
+						code: problem.code,
+						detail: problem.detail,
+						...(typeof problem.attr === "string" || problem.attr === null
+							? { attr: problem.attr }
+							: {}),
+					},
+				},
+				isError: true,
+			};
+		}
+		return failed(text);
 	}
 	const body = SQL_TOOLS.has(tool.name) && !sqlKept ? withoutSql(answered.body) : answered.body;
 	return {

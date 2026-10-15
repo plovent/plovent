@@ -140,7 +140,8 @@ describe("the project's settings", () => {
 				path_cleaning_filters: [],
 				custom_channel_type_rules: [],
 				surveys_opt_in: false,
-				autocapture_exceptions_opt_in: false,
+				// On until set false: plovent's default, where PostHog's is off (§5.16).
+				autocapture_exceptions_opt_in: true,
 				autocapture_opt_out: false,
 				logs_capture_console_logs: false,
 				logs_retention_days: null,
@@ -173,7 +174,7 @@ describe("the project's settings", () => {
 			path_cleaning_filters: [],
 			custom_channel_type_rules: [],
 			surveys_opt_in: false,
-			autocapture_exceptions_opt_in: false,
+			autocapture_exceptions_opt_in: true,
 			autocapture_opt_out: false,
 			logs_capture_console_logs: false,
 			logs_retention_days: null,
@@ -190,7 +191,7 @@ describe("the project's settings", () => {
 		await call("PATCH", "/v0/project/settings", { path_cleaning_filters: cleaning });
 		await call("PATCH", "/v0/project/settings", { custom_channel_type_rules: rules });
 		await call("PATCH", "/v0/project/settings", { surveys_opt_in: true });
-		await call("PATCH", "/v0/project/settings", { autocapture_exceptions_opt_in: true });
+		await call("PATCH", "/v0/project/settings", { autocapture_exceptions_opt_in: false });
 		await call("PATCH", "/v0/project/settings", { autocapture_opt_out: true });
 		await call("PATCH", "/v0/project/settings", { logs_capture_console_logs: true });
 		expect((await call("GET", "/v0/project/settings")).body).toEqual({
@@ -198,7 +199,7 @@ describe("the project's settings", () => {
 			path_cleaning_filters: cleaning,
 			custom_channel_type_rules: rules,
 			surveys_opt_in: true,
-			autocapture_exceptions_opt_in: true,
+			autocapture_exceptions_opt_in: false,
 			autocapture_opt_out: true,
 			logs_capture_console_logs: true,
 			logs_retention_days: null,

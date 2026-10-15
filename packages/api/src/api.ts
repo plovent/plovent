@@ -51,6 +51,7 @@ import {
 	currentTallies,
 	definitionsFeed,
 	definitionsOf,
+	EXCEPTIONS_UNSEEN,
 	localFeed,
 	type FlagStore,
 	forgetDefinitions,
@@ -3936,6 +3937,11 @@ function writesOf(
 			check_minutes: guard.check_minutes,
 			watch_hours: guard.watch_hours,
 			exceptions: guard.exceptions,
+			// What the exceptions guardrail counts: nothing a page throws, where this is false.
+			exceptions_captured: settings.autocapture_exceptions_opt_in,
+			...(guard.exceptions && !settings.autocapture_exceptions_opt_in
+				? { warning: EXCEPTIONS_UNSEEN }
+				: {}),
 		},
 	};
 }

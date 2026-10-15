@@ -166,6 +166,30 @@ const told = (text: string, isError = true): Json => ({
 	isError,
 });
 
+/**
+ * A writing tool's refusal, said to the model and kept for its code: the
+ * policy's `refused` (`agent_guardrail_breached`, `agent_rollout_ceiling`, …)
+ * and the change request a person decides, in `structuredContent`, as the
+ * tool's output schema allows a refusal (`REFUSED_ANSWER`, §5.45).
+ */
+const toldRefused = (
+	text: string,
+	refused: { code: string; detail: string; status?: number },
+	request: { id: number; status: string; approve_url?: string | null; expires_at?: string },
+): Json => ({
+	content: [{ type: "text", text }],
+	structuredContent: {
+		refused,
+		change_request: {
+			id: request.id,
+			status: request.status,
+			...(request.approve_url === undefined ? {} : { approve_url: request.approve_url }),
+			...(request.expires_at === undefined ? {} : { expires_at: request.expires_at }),
+		},
+	},
+	isError: true,
+});
+
 /** The URL elicitation that shows the person the approval page. */
 function asking(required: ApprovalRequired["request"], url: string): Json {
 	return {
@@ -202,8 +226,10 @@ export async function approvalNeeded(call: ApprovalCall, body: ApprovalRequired)
 		};
 	}
 	// Not made, and nothing to retry: the person decides on the page, and `change_request` says what came of it.
-	return told(
+	return toldRefused(
 		`${body.detail} This is not a failed call: do not retry it. Change request ${request.id} waits for a person.`,
+		request.refused,
+		request,
 	);
 }
 
@@ -252,23 +278,42 @@ export async function approvalRetried(
 			};
 		}
 		case "applying":
-			return told(
+			return toldRefused(
 				`Change request ${state.r} was approved${by} and is being made: retry in a moment.`,
+				request.refused,
+				{ id: state.r, status: request.status },
 			);
 		case "denied":
-			return told(`Not made: change request ${state.r} was denied${by}.${said}`);
+			return toldRefused(
+				`Not made: change request ${state.r} was denied${by}.${said}`,
+				request.refused,
+				{ id: state.r, status: request.status },
+			);
 		case "expired":
-			return told(`Not made: change request ${state.r} expired before a person decided it.`);
+			return toldRefused(
+				`Not made: change request ${state.r} expired before a person decided it.`,
+				request.refused,
+				{ id: state.r, status: request.status },
+			);
 		case "failed":
-			return told(
+			return toldRefused(
 				`Not made: change request ${state.r} was approved${by}, and could not be made: ${request.outcome ?? "it failed"}.`,
+				request.refused,
+				{ id: state.r, status: request.status },
 			);
 		default: {
 			const answer = isObject(responses) ? responses.approval : undefined;
 			const action = isObject(answer) ? answer.action : undefined;
 			if (action === "decline" || action === "cancel" || !request.approve_url) {
-				return told(
+				return toldRefused(
 					`Not made yet: change request ${state.r} waits for a person until ${request.expires_at}.${request.approve_url ? ` It can still be approved at ${request.approve_url}.` : ""} This is not a failed call: do not make it again.`,
+					request.refused,
+					{
+						id: state.r,
+						status: request.status,
+						approve_url: request.approve_url,
+						expires_at: request.expires_at,
+					},
 				);
 			}
 			// Still waiting: the page again, for when the person has decided.

@@ -11,7 +11,11 @@
  */
 
 import { type CookielessMode, DEFAULT_COOKIELESS_MODE } from "@plovent/cookieless/portable";
-import { type GuardrailSettings, guardrailSettingsOf } from "@plovent/flags";
+import {
+	exceptionAutocaptureOf,
+	type GuardrailSettings,
+	guardrailSettingsOf,
+} from "@plovent/flags";
 import { type ChannelRule, FilterProblem, type PathCleaning, patternOf } from "@plovent/query";
 import { type CurrencyCode, DEFAULT_BASE_CURRENCY, isCurrencyCode } from "@plovent/schema";
 import type * as v from "valibot";
@@ -180,7 +184,8 @@ export function settingsOf(stored: Readonly<Record<string, unknown>>): ProjectSe
 		path_cleaning_filters: listed(stored.path_cleaning_filters),
 		custom_channel_type_rules: listed(stored.custom_channel_type_rules),
 		surveys_opt_in: stored.surveys_opt_in === true,
-		autocapture_exceptions_opt_in: stored.autocapture_exceptions_opt_in === true,
+		// On unless set false: plovent's default, where PostHog's is off (API.md §5.16).
+		autocapture_exceptions_opt_in: exceptionAutocaptureOf(stored),
 		autocapture_opt_out: stored.autocapture_opt_out === true,
 		logs_capture_console_logs: stored.logs_capture_console_logs === true,
 		logs_retention_days:

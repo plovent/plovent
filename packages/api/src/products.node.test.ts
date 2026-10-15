@@ -307,6 +307,8 @@ describe("GET /v0", () => {
 				check_minutes: 15,
 				watch_hours: 24,
 				exceptions: true,
+				// The browsers capture uncaught errors unless the project says not (§5.16).
+				exceptions_captured: true,
 			},
 		});
 		// An agent's token: the project's ladder, as `project_settings` holds it, and watched.
@@ -328,6 +330,20 @@ describe("GET /v0", () => {
 		expect(changed.body.writes).toMatchObject({
 			rollout: { ladder: [5, 50], dwell_minutes: 60 },
 		});
+		expect(
+			(changed.body.writes as { guardrails: Record<string, unknown> }).guardrails.warning,
+		).toBeUndefined();
+		// Exception capture turned off: the exceptions guardrail would count nothing a page
+		// throws, and the agent is told so before it relies on it.
+		await call("PATCH", "/v0/project/settings", { autocapture_exceptions_opt_in: false });
+		const blind = await call("GET", "/v0", undefined, issued.body.token as string);
+		expect((blind.body.writes as { guardrails: Record<string, unknown> }).guardrails).toMatchObject(
+			{
+				exceptions: true,
+				exceptions_captured: false,
+				warning: expect.stringContaining("uncaught browser errors are not counted"),
+			},
+		);
 	});
 });
 

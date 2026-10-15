@@ -8,6 +8,7 @@
 
 import {
 	type ActivityScope,
+	EXCEPTIONS_UNSEEN,
 	type FlagStore,
 	type GuardrailConfig,
 	type GuardrailWatch,
@@ -61,11 +62,12 @@ async function answerOf(
 	key: string,
 	metrics: { uuid: string; name: string; goal: string; role: string }[] | null,
 ) {
-	const { config, watch, settings } = await guardrailsOf(w.store)({
+	const { config, watch, settings, exceptions_captured } = await guardrailsOf(w.store)({
 		op: "status",
 		scope,
 		item_id: itemId,
 	});
+	const exceptions = config.exceptions ?? settings.exceptions;
 	const chosen =
 		metrics === null
 			? []
@@ -83,13 +85,16 @@ async function answerOf(
 				full_access: guardrailsWatch(settings, config, false),
 			},
 			metrics: chosen,
-			exceptions: config.exceptions ?? settings.exceptions,
+			exceptions,
+			exceptions_captured,
 			alerts: config.alerts,
 			alpha: settings.alpha,
 			min_exposures: settings.min_exposures,
 			check_minutes: settings.check_minutes,
 			watch_hours: settings.watch_hours,
 		},
+		// Never nothing against nothing unsaid: a guardrail blind to what it guards says so.
+		warnings: exceptions && !exceptions_captured ? [EXCEPTIONS_UNSEEN] : [],
 		// Checks run only where the deployment binds the Workflow that runs them.
 		checks_run: w.guardrailsRun === true,
 		watch: watchJson(watch),

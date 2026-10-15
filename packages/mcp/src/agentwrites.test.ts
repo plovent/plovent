@@ -119,6 +119,15 @@ describe("the flag and experiment writes", () => {
 			});
 		}
 		expect(hints("changes")).toMatchObject({ readOnlyHint: true });
+		// A writing tool's answer is what it made, or what refused it, its code kept.
+		const output = tools.find((tool) => tool.name === "set_flag_rollout")?.outputSchema as Json;
+		expect(output.type).toBe("object");
+		const either = output.anyOf as Json[];
+		expect(either).toHaveLength(2);
+		expect(either[1]).toMatchObject({ required: ["refused"] });
+		const reading = tools.find((tool) => tool.name === "flags");
+		expect(reading).toBeDefined();
+		expect((reading?.outputSchema as Json | undefined)?.anyOf).toBeUndefined();
 		// A reader is offered none of them.
 		const reader = await list(await issue(["feature_flag:read"], false));
 		expect(reader.map((tool) => tool.name)).toEqual(expect.arrayContaining(["flags", "flag"]));
@@ -167,6 +176,10 @@ describe("the flag and experiment writes", () => {
 		const text = (early.content as Array<{ text: string }>)[0]?.text ?? "";
 		expect(text).toContain("agent_dwell");
 		expect(text).toContain("Retry after 1800 s.");
+		// Its code kept where a client reads it, not only in the words (§5.45).
+		expect(early.structuredContent).toMatchObject({
+			refused: { status: 429, code: "agent_dwell", detail: expect.any(String) },
+		});
 		later(30 * 60_000);
 		expect(
 			(await tool(agent, "set_flag_rollout", { key: "slow", rollout_percentage: 5 })).isError,

@@ -166,6 +166,60 @@ function parameters(path: string, overrides: Json = {}): Json {
  */
 const answer = (component: string) => standalone(COMPONENTS[component]);
 
+/**
+ * What a writing tool answers where it was refused: the API's problem, its
+ * `code` saying why (an agent's `agent_guardrail_breached`, its ceiling, its
+ * pace), and where the project has approvals on, the change request a person
+ * decides (§5.45). Kept in `structuredContent` beside the words, so a client
+ * reads the code without parsing them.
+ */
+export const REFUSED_ANSWER: Json = {
+	type: "object",
+	description:
+		"Refused, nothing made: why, as the API's problem says it, and the change request a person decides, where the project has approvals on",
+	properties: {
+		refused: {
+			type: "object",
+			properties: {
+				status: { type: "integer", description: "The API's HTTP status" },
+				code: {
+					type: "string",
+					description: "Why: `agent_guardrail_breached`, `agent_rollout_ceiling`, …",
+				},
+				detail: { type: "string" },
+				attr: { type: ["string", "null"] },
+			},
+			required: ["code", "detail"],
+		},
+		change_request: {
+			type: "object",
+			properties: {
+				id: { type: "integer" },
+				status: { type: "string" },
+				approve_url: { type: ["string", "null"] },
+				expires_at: { type: "string" },
+			},
+			required: ["id", "status"],
+		},
+	},
+	required: ["refused"],
+};
+
+/**
+ * A writing tool's output schema: what it made, or `REFUSED_ANSWER`. An
+ * object either way, as clients of earlier revisions require of a schema's
+ * root; one whose answer is no object is left as it is.
+ */
+export function orRefused(schema: Json): Json {
+	if (schema.type !== "object") return schema;
+	const { $defs, ...made } = schema;
+	return {
+		type: "object",
+		anyOf: [made, REFUSED_ANSWER],
+		...($defs === undefined ? {} : { $defs }),
+	};
+}
+
 /** A tool's arguments as a query string, a list repeating its name. */
 function query(args: Json): Array<[string, string]> {
 	const out: Array<[string, string]> = [];

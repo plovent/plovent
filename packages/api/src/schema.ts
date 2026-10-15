@@ -3918,10 +3918,22 @@ export const GuardrailsAnswer = v.object({
 				v.object({ uuid: v.string(), name: v.string(), goal: v.string(), role: v.string() }),
 			),
 			exceptions: v.boolean(),
+			exceptions_captured: v.pipe(
+				v.boolean(),
+				v.description(
+					"Whether the project's browsers capture uncaught errors (`autocapture_exceptions_opt_in`), which the exceptions guardrail counts",
+				),
+			),
 			alerts: v.array(v.string()),
 		}),
 		v.description(
 			"What guards it now, its own and the project's together: whose widenings are watched, the metrics, exceptions and alerts, and how they are judged and checked",
+		),
+	),
+	warnings: v.pipe(
+		v.array(v.string()),
+		v.description(
+			"What its guardrails cannot see: the exceptions guardrail, where the project's browsers capture no uncaught errors",
 		),
 	),
 	checks_run: v.pipe(
@@ -5711,7 +5723,7 @@ const SettingsFields = {
 	autocapture_exceptions_opt_in: v.pipe(
 		v.boolean(),
 		v.description(
-			"PostHog's `autocapture_exceptions_opt_in`: whether remote config turns posthog-js's capture of uncaught errors and rejected promises on. Off unless set",
+			"PostHog's `autocapture_exceptions_opt_in`: whether remote config turns the browser's capture of uncaught errors and rejected promises on, `@plovent/browser`'s and posthog-js's. On unless set to false, where PostHog's is off: errors are what an agent diagnoses first, and an exceptions guardrail sees nothing a page throws without them",
 		),
 	),
 	autocapture_opt_out: v.pipe(
@@ -8538,9 +8550,11 @@ export const Root = v.object({
 						check_minutes: v.number(),
 						watch_hours: v.number(),
 						exceptions: v.boolean(),
+						exceptions_captured: v.boolean(),
+						warning: v.optional(v.string()),
 					}),
 					v.description(
-						"Whether its widenings are watched, and how: the significance level, the exposures each side needs before a metric is judged, how often they are checked and for how long, and whether exceptions are one",
+						"Whether its widenings are watched, and how: the significance level, the exposures each side needs before a metric is judged, how often they are checked and for how long, whether exceptions are one, and whether the project's browsers capture the uncaught errors it counts, with a warning where they do not",
 					),
 				),
 			}),

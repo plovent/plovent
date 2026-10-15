@@ -478,7 +478,9 @@ async function publishedOf(
 ): Promise<Published> {
 	// None where they cannot be read: posthog-js then suppresses nothing itself.
 	const suppressionRules = rules ? await rules().catch(() => []) : [];
-	if (!port) return { ...NOTHING_PUBLISHED, suppressionRules };
+	// No flags object, so no settings: every project's are the defaults, exception
+	// autocapture on among them (API.md §5.16). One that cannot be read says nothing.
+	if (!port) return { ...NOTHING_PUBLISHED, autocaptureExceptions: true, suppressionRules };
 	try {
 		const definitions = await port.definitions(Date.now());
 		return {

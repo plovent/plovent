@@ -179,6 +179,61 @@ async function newest(p: ReturnType<typeof setup>, query: string) {
 }
 
 describe("a flag's guardrails", () => {
+	it("say so where the project's browsers capture no uncaught errors, rather than judge nothing against nothing", async () => {
+		const p = setup();
+		const agent = await p.token(AGENT, true);
+		await p.call("PATCH", "/v0/project/settings", { autocapture_exceptions_opt_in: false });
+		const made = await p.call("POST", "/v0/flags", { key: "blind", filters: oneRule(1) }, agent);
+		expect(made.status, JSON.stringify(made.body)).toBe(201);
+		const watching = await p.call("GET", "/v0/flags/blind/guardrails", undefined, agent);
+		expect(watching.body).toMatchObject({
+			effective: { exceptions: true, exceptions_captured: false },
+			warnings: [expect.stringContaining("uncaught browser errors are not counted")],
+		});
+
+		p.later(15 * MINUTE);
+		// Nothing captured on either side: clear, and the check says what it could not see.
+		const kit = p.kitOf(() => ({
+			kind: "experiment",
+			results: {
+				baseline: {
+					key: "not_served",
+					number_of_samples: 400,
+					sum: 0,
+					sum_squares: 0,
+					validation_failures: [],
+				},
+				variant_results: [
+					{
+						key: "true",
+						number_of_samples: 400,
+						sum: 0,
+						sum_squares: 0,
+						significant: null,
+						delta: null,
+						p_value: null,
+						confidence_interval: null,
+						validation_failures: [],
+					},
+				],
+			},
+			meta: {},
+		}));
+		expect(await p.check(kit)).toHaveLength(1);
+		const after = await p.call("GET", "/v0/flags/blind/guardrails", undefined, agent);
+		const watch = after.body.watch as { last_check: { guardrails: Json[] } };
+		const verdict = watch.last_check.guardrails[0] as Json;
+		expect(verdict).toMatchObject({
+			kind: "exceptions",
+			verdict: "clear",
+			difference: "absolute",
+			warning: expect.stringContaining("autocapture_exceptions_opt_in: false"),
+		});
+		expect(verdict.detail).toContain("none on any side");
+		expect(verdict.detail).toContain("uncaught browser errors are not counted");
+		expect((await p.call("GET", "/v0/flags/blind")).body.active).toBe(true);
+	});
+
 	it("roll an agent's flag back on its own when its exceptions breach, once, recorded as `system`", async () => {
 		const p = setup();
 		const agent = await p.token(AGENT, true);
@@ -191,7 +246,13 @@ describe("a flag's guardrails", () => {
 			scope: "FeatureFlag",
 			item_key: "checkout",
 			checks_run: true,
-			effective: { watches: { limited: true, full_access: false }, exceptions: true, alerts: [] },
+			effective: {
+				watches: { limited: true, full_access: false },
+				exceptions: true,
+				exceptions_captured: true,
+				alerts: [],
+			},
+			warnings: [],
 			watch: { status: "watching", limited: true, checks: 0 },
 		});
 
@@ -222,8 +283,12 @@ describe("a flag's guardrails", () => {
 					],
 				},
 			},
-			stats: { method: "frequentist", sequential: true, alpha: 0.05 },
+			// Absolute, per exposed one: a control with no errors is judged too.
+			stats: { method: "frequentist", sequential: true, alpha: 0.05, difference: "absolute" },
 		});
+		// Up to the instant it runs, as PostHog's experiment queries read up to now: no rounding
+		// down to a five-minute slot, as a count's question has.
+		expect((kit.asked[0] as Json).window).toMatchObject({ to: new Date(p.now()).toISOString() });
 
 		const flag = await p.call("GET", "/v0/flags/checkout");
 		expect(flag.body.active).toBe(false);
@@ -235,7 +300,7 @@ describe("a flag's guardrails", () => {
 			exposure: "decrease",
 		});
 		expect(entry.reason).toMatch(
-			/^guardrail: Exceptions per exposed one went up \+50\.0% for true/,
+			/^guardrail: Exceptions per exposed one went up by 0\.5 per exposed one for true against not_served, significantly/,
 		);
 		expect((entry.links as Json).annotation).toBeTypeOf("string");
 		expect(kit.annotations).toHaveLength(1);
