@@ -1,0 +1,7 @@
+{
+	// The real-browser errors check's local plovent (../plovent-errors.js): `wrangler dev` only, never deployed.
+	"name": "plovent-errors-real-browsers",
+	"main": "worker.ts",
+	// Node compat is default-on for dates >= 2026-08-04, as apps/edge-self's.
+	"compatibility_date": "2026-08-15"
+}

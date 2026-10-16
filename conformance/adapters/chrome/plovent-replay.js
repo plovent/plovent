@@ -21,20 +21,18 @@
  * inflated as PostHog's player inflates them (plovent-replay/decompress.js),
  * and reads the page it rebuilt.
  *
- * Chrome is found at CHROME_PATH, or the usual macOS and Linux locations,
- * and driven with puppeteer-core. Firefox and WebKit are Playwright's, only
- * where its cache already holds them and PLAYWRIGHT_CORE names a
- * playwright-core of the matching version; nothing is downloaded. Prints a
- * JSON summary per browser. Headless browsers name themselves in their user
- * agent, so the page turns bot detection off, as posthog-js's adapter turns
- * off its user agent filter. Part of plovent (Apache-2.0).
+ * The browsers are browsers.js's: Chrome, release Firefox and Playwright's
+ * WebKit by default, BROWSERS to pick. Prints a JSON summary per browser.
+ * Headless browsers name themselves in their user agent, so the page turns
+ * bot detection off, as posthog-js's adapter turns off its user agent
+ * filter. Part of plovent (Apache-2.0).
  */
 
 const { spawn } = require('node:child_process')
-const { existsSync, readFileSync } = require('node:fs')
+const { readFileSync } = require('node:fs')
 const path = require('node:path')
 const express = require('express')
-const puppeteer = require('puppeteer-core')
+const { inEachBrowser } = require('./browsers.js')
 const { decompressEvent } = require('./plovent-replay/decompress.js')
 
 const ROOT = path.resolve(__dirname, '../../..')
@@ -91,17 +89,6 @@ const PLAYBACK = `<!doctype html>
   </head>
   <body></body>
 </html>`
-
-function chromePath() {
-    const found = [
-        process.env.CHROME_PATH,
-        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-        '/usr/bin/google-chrome',
-        '/usr/bin/chromium',
-    ].find((candidate) => candidate && existsSync(candidate))
-    if (!found) throw new Error('Chrome not found; set CHROME_PATH')
-    return found
-}
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -187,8 +174,9 @@ async function check(name, open, staticHits) {
 
         if (result.fullSnapshots > 0) {
             await page.goto(`http://localhost:${PAGE_PORT}/playback`)
+            // as JSON text, one string whichever protocol drives the browser
             result.playback = await page.evaluate((recorded) => {
-                const sorted = [...recorded].sort((a, b) => a.timestamp - b.timestamp)
+                const sorted = JSON.parse(recorded).sort((a, b) => a.timestamp - b.timestamp)
                 const replayer = new rrweb.Replayer(sorted, {
                     root: document.body,
                     mouseTail: false,
@@ -205,7 +193,7 @@ async function check(name, open, staticHits) {
                     card: doc.querySelector('#card')?.value ?? null,
                     canvas: !!doc.querySelector('canvas'),
                 }
-            }, events)
+            }, JSON.stringify(events))
         }
         return result
     } finally {
@@ -246,58 +234,10 @@ async function main() {
         ['dev', '--config', path.join(__dirname, 'plovent-replay/wrangler.jsonc'), '--ip', '127.0.0.1', '--port', String(WORKER_PORT)],
         { cwd: ROOT, stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' } }
     )
-    const results = []
+    let results
     try {
         await untilPlovent()
-
-        const chrome = await puppeteer.launch({ executablePath: chromePath(), headless: true, args: ['--no-sandbox'] })
-        results.push(
-            await check(
-                'chrome',
-                async () => {
-                    const page = await chrome.newPage()
-                    return { page, close: () => page.close(), userAgent: await chrome.userAgent() }
-                },
-                staticHits
-            )
-        )
-        await chrome.close()
-
-        let playwright
-        try {
-            playwright = process.env.PLAYWRIGHT_CORE ? require(process.env.PLAYWRIGHT_CORE) : require('playwright-core')
-        } catch {
-            playwright = undefined
-        }
-        for (const name of ['firefox', 'webkit']) {
-            if (!playwright) {
-                results.push({ browser: name, skipped: 'no playwright-core to drive it: set PLAYWRIGHT_CORE' })
-                continue
-            }
-            let browser
-            try {
-                browser = await playwright[name].launch({ headless: true, timeout: 60_000 })
-            } catch (error) {
-                results.push({ browser: name, skipped: `did not launch: ${String(error).split('\n')[0]}` })
-                continue
-            }
-            results.push(
-                await check(
-                    name,
-                    async () => {
-                        const context = await browser.newContext()
-                        const page = await context.newPage()
-                        return {
-                            page,
-                            close: () => context.close(),
-                            userAgent: await page.evaluate(() => navigator.userAgent),
-                        }
-                    },
-                    staticHits
-                )
-            )
-            await browser.close()
-        }
+        results = await inEachBrowser((name, open) => check(name, open, staticHits))
     } finally {
         wrangler.kill('SIGINT')
         server.close()

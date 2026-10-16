@@ -331,4 +331,65 @@ describe("$pageleave", () => {
 		});
 		await posthog.shutdown();
 	});
+
+	it("gets a second chance where Firefox cut the first listener short, under the same id", async () => {
+		// Firefox cuts short the first `pagehide` listener of a tab being closed,
+		// with no exception to catch: here, the first $pageleave throws, which ends
+		// its listener as the cut does.
+		const { posthog, requests } = await page({
+			analytics: { load: "eager", flushAt: 100, flushInterval: 0 },
+		});
+		const capture = posthog.capture.bind(posthog);
+		const asked: Array<string | undefined> = [];
+		let cut = false;
+		vi.spyOn(posthog, "capture").mockImplementation((event, properties, options) => {
+			if (event === "$pageleave") {
+				asked.push(options?.uuid);
+				if (!cut) {
+					cut = true;
+					throw new Error("cut short");
+				}
+			}
+			capture(event, properties, options);
+		});
+		const reported = (event: ErrorEvent) => event.preventDefault();
+		addEventListener("error", reported);
+		try {
+			dispatchEvent(new Event("pagehide"));
+		} finally {
+			removeEventListener("error", reported);
+		}
+
+		const teardown = requests.find((request) => request.init.keepalive);
+		const events = (teardown?.body?.batch as CaptureV1Event[] | undefined) ?? [];
+		expect(events.map((event) => event.event)).toEqual(["$pageview", "$pageleave"]);
+		expect(asked).toHaveLength(2);
+		expect(asked[1]).toBe(asked[0]);
+		expect(events[1]?.uuid).toBe(asked[0]);
+		await posthog.shutdown();
+	});
+
+	it("is captured once where the first listener finished", async () => {
+		const { posthog, requests } = await page({
+			analytics: { load: "eager", flushAt: 100, flushInterval: 0 },
+		});
+		const leavesIn = (index: number) =>
+			(
+				(requests.filter((request) => request.init.keepalive)[index]?.body?.batch as
+					| CaptureV1Event[]
+					| undefined) ?? []
+			).filter((event) => event.event === "$pageleave");
+		dispatchEvent(new Event("pagehide"));
+		expect(leavesIn(0)).toHaveLength(1);
+
+		// A page restored from the back-forward cache leaves again: the queue still
+		// holds the first, which the teardown does not take, and a second joins it.
+		dispatchEvent(new Event("pageshow"));
+		dispatchEvent(new Event("pagehide"));
+		const again = leavesIn(1);
+		expect(again).toHaveLength(2);
+		expect(again[0]?.uuid).toBe(leavesIn(0)[0]?.uuid);
+		expect(again[1]?.uuid).not.toBe(again[0]?.uuid);
+		await posthog.shutdown();
+	});
 });

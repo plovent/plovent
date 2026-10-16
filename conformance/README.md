@@ -244,6 +244,31 @@ properties.
 cd conformance/adapters && node chrome/build.mjs plovent && node chrome/check-web.mjs
 ```
 
+The real-browser checks below run @plovent/browser's one script in the
+browsers `adapters/chrome/browsers.js` launches, one after the other:
+Chrome (`CHROME_PATH`, else the usual places), driven by puppeteer-core;
+release Firefox (`FIREFOX_PATH`, else the usual places), driven by
+puppeteer-core over WebDriver BiDi, with a profile that changes none of its
+privacy defaults; and Playwright's WebKit, from Playwright's cache
+(`PLAYWRIGHT_CORE`, else apps/site's playwright; nothing is downloaded).
+`BROWSERS=chrome,firefox,webkit` picks them, in order, and Playwright's
+`chromium` may be named too. On macOS Firefox is started through
+LaunchServices (`open`): started from an agent's shell, it never opens its
+BiDi port. Each prints JSON, a browser that did not launch reported as
+skipped. Run them outside a sandbox, after building the library:
+
+```sh
+(cd packages/browser && node scripts/build.mjs)
+cd conformance/adapters && node chrome/plovent-replay.js
+```
+
+Two things these local runs show that a deployment would not: Firefox
+exposes `Server-Timing` to secure contexts only, so the site check's pages
+on `http://*.plovent.test` read no Ray ID there, where `localhost`'s do; and
+Playwright's WebKit, sent through the site check's forward proxy, drops what
+a page sends as it unloads, so a closed tab's `$pageleave` is checked by
+`plovent-clicks.js`, which needs no proxy.
+
 `adapters/chrome/plovent-replay.js` checks @plovent/browser's session replay
 in real browsers, against plovent's edge router under `wrangler dev` on
 another origin (`chrome/plovent-replay/worker.ts`). It checks that the one
@@ -252,15 +277,7 @@ script imports its recorder from beside it and that `/s/` takes a gzipped
 console lines, network requests, a canvas, a masked input, and each
 request's Ray ID, read from the `Server-Timing` the page and its API are
 served with, as `@plovent/worker` names it, with no headers recorded. Then
-it plays the recording back with upstream rrweb's Replayer. Chrome is driven by
-puppeteer-core. Firefox and WebKit run only where Playwright's cache holds
-them and `PLAYWRIGHT_CORE` names a matching playwright-core; nothing is
-downloaded.
-
-```sh
-(cd packages/browser && node scripts/build.mjs)
-cd conformance/adapters && PLAYWRIGHT_CORE=… node chrome/plovent-replay.js
-```
+it plays the recording back with upstream rrweb's Replayer.
 
 `adapters/chrome/plovent-clicks.js` checks @plovent/browser's autocapture,
 heatmaps and dead clicks the same way, against a project with heatmaps and
@@ -270,10 +287,60 @@ config turns it on. A click becomes `$autocapture` with its element chain
 and no `$elements` list, three fast clicks a `$rageclick`, and a click that
 changes nothing a `$dead_click`; the points reach the heatmaps table by
 type, never as events. Heatmaps and dead clicks share the page's one
-dead-click detector.
+dead-click detector. The tab is closed at the end, and its `$pageleave`
+arrives: Firefox cuts short the first `pagehide` listener of a closing tab.
 
 ```sh
-cd conformance/adapters && PLAYWRIGHT_CORE=… node chrome/plovent-clicks.js
+cd conformance/adapters && node chrome/plovent-clicks.js
+```
+
+`adapters/chrome/plovent-errors.js` checks error tracking with what a build
+with `@plovent/vite` leaves in a page: plovent under `wrangler dev` with
+ingest's error tracking and the API a build uploads to
+(`chrome/plovent-errors/worker.ts`); a release made, a chunk built by
+esbuild with the chunk-id snippet and comment, and its source map uploaded
+as the chunk's symbol set, as the plugin does. Each browser throws from the
+chunk uncaught, rejects a promise in it, and captures one by hand: each
+`$exception` carries `$release_id` and `$cf_ray`, its frames in the chunk
+carry the chunk's id from the stack that browser formats its own way, and
+they resolve through the symbol set to the line that threw. The page's
+handlers are in the chunk too, so every frame resolves, as in a bundled
+site, and the same error is one issue in every browser; a frame in a page's
+inline script, which nothing resolves, is told by its browser's own name
+for it, and would split them.
+
+```sh
+(cd packages/vite && node ../../scripts/build-package.mjs)
+cd conformance/adapters && node chrome/plovent-errors.js
+```
+
+`adapters/chrome/plovent-consent.js` checks the consent banner as a keyboard
+and assistive technology meet it, on a site's page served by the check,
+with a stand-in client that says what the visitor's consent is, in light,
+dark and forced colours (Firefox launched once for each; WebKit has none),
+and under a site's own `--plovent-consent-*`: axe-core finds nothing; the
+accessibility tree (Chrome's own, or Playwright's ARIA snapshot in WebKit);
+the live region said once, after the banner is in the page; the first Tab
+reaches it, no focused control of the page is hidden behind it, Enter and
+Space answer it, Escape closes it opened and focus goes back, and Tab
+leaves it; it fits at 200% zoom, 320 pixels wide, and at 400%; and the
+contrast of its text, buttons and focus ring. Each result lists its
+`problems`; none, on 2026-10-16.
+
+```sh
+cd conformance/adapters && node chrome/plovent-consent.js
+```
+
+`adapters/chrome/plovent-live.js` visits live sites, once in each browser,
+each URL tagged `?qa=browsers`: the cookies the site's server set on the
+page, the cookies and storage the page leaves (names and attributes, never
+values), the visitor's consent as the page's client sees it, the hosts it
+sent to, and its errors. Visits only: nothing is clicked or answered. A
+browser driven by WebDriver says so (`navigator.webdriver`), so plovent's bot
+filter keeps the client from capturing on a live site.
+
+```sh
+cd conformance/adapters && BROWSERS=firefox node chrome/plovent-live.js https://example.com
 ```
 
 `adapters/chrome/plovent-site.js` checks a site on Workers with
@@ -286,10 +353,15 @@ headers and `traceparent`, a request to another origin none, and nothing
 goes with a preflight. The next page, on the other subdomain, is served with
 the visitor's flags by the site's server and starts as the same visitor,
 asking `/flags` nothing; opting out removes the cookie, and storage off sets
-none. Each page's Ray ID is read from its navigation timing.
+none. Each page's Ray ID is read from its navigation timing. Then consent,
+with the real client asking first and the banner loaded from beside the
+script: nothing kept and events cookieless before an answer, the visitor's
+click on Accept or Reject, the answer's cookie with its attributes and
+lifetime, the identity cookie after a yes and none after a no, and the next
+page not asking again.
 
 ```sh
-cd conformance/adapters && PLAYWRIGHT_CORE=… node chrome/plovent-site.js
+cd conformance/adapters && node chrome/plovent-site.js
 ```
 
 ## Session replay

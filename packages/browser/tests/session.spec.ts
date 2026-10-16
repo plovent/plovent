@@ -804,6 +804,33 @@ describe("browser-next session state", () => {
 		expect(tab.values.has(PRIMARY_WINDOW_KEY)).toBe(false);
 	});
 
+	it("lets the tab's window go on pagehide, and never listens for unload", async () => {
+		// An `unload` listener keeps a page out of the back-forward cache, and in
+		// Firefox gets the page's first `pagehide` listener cut short as the visitor
+		// leaves for another site: the web context's `$pageleave` was lost so.
+		const local = new MemoryStorage();
+		const tab = new MemoryStorage();
+		setDefaultStorage(local, tab);
+		const add = vi.spyOn(globalThis, "addEventListener");
+		const posthog = await createPostHog({
+			projectToken: "ph_test",
+			navigator: false,
+			fetch: false,
+		});
+		await posthog.capture("first");
+		vi.setSystemTime(START + 30_000);
+		await posthog.capture("activity");
+		expect(tab.values.get(PRIMARY_WINDOW_KEY)).toBe("1");
+
+		globalThis.dispatchEvent(new Event("pagehide"));
+
+		expect(add.mock.calls.some(([type]) => type === "unload")).toBe(false);
+		expect(JSON.parse(local.values.get(STATE_KEY) ?? "{}").session.lastActivityTimestamp).toBe(
+			START + 30_000,
+		);
+		expect(tab.values.has(PRIMARY_WINDOW_KEY)).toBe(false);
+	});
+
 	it("does not move shared activity backwards during unload", async () => {
 		const local = new MemoryStorage();
 		const firstTab = new MemoryStorage();

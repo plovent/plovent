@@ -10,7 +10,8 @@
  * `_is_persistence_disabled` does: cookieless, as posthog-js's sentinel
  * visitor, with nothing read from the device or written to it but the
  * answer; and it forgets what it kept when the visitor says no, as
- * posthog-js's `set_disabled(true)` removes it.
+ * posthog-js's `set_disabled(true)` removes it. The tab's window is let go on
+ * `pagehide` rather than `unload` (below).
  */
 
 import type { KeyValueStore, SessionContext } from "./common/index.ts";
@@ -1038,14 +1039,20 @@ export class BrowserState {
 			globalThis.addEventListener("beforeunload", this._beforeUnload);
 			this._windowListenerInstalled = true;
 		} catch {
-			// Try the unload fallback used by Firefox reloads.
+			// Try the pagehide fallback, which Firefox's reloads fire too.
 		}
+		// `pagehide`, where browser-next listens for `unload`: it fires wherever
+		// `unload` does, and costs the page nothing. An `unload` listener keeps a
+		// page out of Chrome's and Firefox's back-forward caches, and in Firefox
+		// (154) gets the page's first `pagehide` listener cut short, with no
+		// exception to catch, as the visitor leaves for another site or closes
+		// the tab: the web context's `$pageleave` was lost so.
 		try {
 			// oxlint-disable-next-line posthog-js/no-add-event-listener
-			globalThis.addEventListener("unload", this._beforeUnload);
+			globalThis.addEventListener("pagehide", this._beforeUnload);
 			this._windowListenerInstalled = true;
 		} catch {
-			// beforeunload remains available when unload registration fails.
+			// beforeunload remains available when pagehide registration fails.
 		}
 		if (this._windowListenerInstalled) {
 			this._windowSet(this._primaryWindowKey, "1");
@@ -1090,7 +1097,7 @@ export class BrowserState {
 		if (!this._windowListenerInstalled) {
 			return;
 		}
-		for (const event of ["beforeunload", "unload"]) {
+		for (const event of ["beforeunload", "pagehide"]) {
 			try {
 				globalThis.removeEventListener(event, this._beforeUnload);
 			} catch {

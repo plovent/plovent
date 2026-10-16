@@ -320,4 +320,4 @@ around a page, and the attributes on a real span.
 visitor's anonymous id from a Cloudflare occurrence to their person, and
 through an erasure. `conformance/plovent-worker-bootstrap.test.ts` runs a
 returning visitor end to end against plovent's own router, and
-`conformance/adapters/chrome/plovent-site.js` in Chrome and WebKit.
+`conformance/adapters/chrome/plovent-site.js` in Chrome, Firefox and WebKit.

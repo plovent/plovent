@@ -14,25 +14,24 @@
  * `plovent-dead-clicks.min.mjs`), and those what does their work from beside
  * themselves once remote config turns each on. Each browser clicks a button
  * that changes the page, one that changes nothing, and a third three times
- * fast, moves the mouse, then leaves the page; the check reads back what
+ * fast, moves the mouse, then closes the tab; the check reads back what
  * plovent kept: `$autocapture` with its element chain, `$rageclick`,
- * `$dead_click` for the button that changed nothing only, and heatmap points
- * by type, never kept as events. Heatmaps and dead clicks share the page's
- * one dead-click detector, which the check reads back as well.
+ * `$dead_click` for the button that changed nothing only, the `$pageleave`,
+ * and heatmap points by type, never kept as events. Heatmaps and dead clicks
+ * share the page's one dead-click detector, which the check reads back as
+ * well.
  *
- * Chrome is found at CHROME_PATH, or the usual macOS and Linux locations,
- * and driven with puppeteer-core. Firefox and WebKit are Playwright's, only
- * where its cache already holds them and PLAYWRIGHT_CORE names a
- * playwright-core of the matching version; nothing is downloaded. Prints a
- * JSON summary per browser. Headless browsers name themselves in their user
- * agent, so the page turns bot detection off. Part of plovent (Apache-2.0).
+ * The browsers are browsers.js's: Chrome, release Firefox and Playwright's
+ * WebKit by default, BROWSERS to pick. Prints a JSON summary per browser.
+ * Headless browsers name themselves in their user agent, so the page turns
+ * bot detection off. Part of plovent (Apache-2.0).
  */
 
 const { spawn } = require('node:child_process')
-const { existsSync, readFileSync } = require('node:fs')
+const { readFileSync } = require('node:fs')
 const path = require('node:path')
 const express = require('express')
-const puppeteer = require('puppeteer-core')
+const { inEachBrowser } = require('./browsers.js')
 
 const ROOT = path.resolve(__dirname, '../../..')
 const DIST = path.join(ROOT, 'packages/browser/dist')
@@ -84,17 +83,6 @@ const PAGE = `<!doctype html>
     </script>
   </body>
 </html>`
-
-function chromePath() {
-    const found = [
-        process.env.CHROME_PATH,
-        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-        '/usr/bin/google-chrome',
-        '/usr/bin/chromium',
-    ].find((candidate) => candidate && existsSync(candidate))
-    if (!found) throw new Error('Chrome not found; set CHROME_PATH')
-    return found
-}
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -158,8 +146,9 @@ async function check(name, open, staticHits) {
         await page.mouse.move(300, 400, { steps: 5 })
         // a dead click is called a few seconds on, once nothing happened
         await sleep(4500)
-        // leaving the page sends what is held
-        await page.goto('about:blank')
+        // closing the tab sends what is held, and the $pageleave: Firefox cuts the
+        // first pagehide listener of a closing tab short
+        await page.close()
         await sleep(1500)
 
         const seen = (await read('/__seen')).slice(seenBefore)
@@ -186,6 +175,8 @@ async function check(name, open, staticHits) {
                 elementsListSent: named('$autocapture').some((one) => one.properties.$elements !== undefined),
             },
             rageclicksOnMore: chainHas('$rageclick', 'attr__id="more"'),
+            // one, as the tab closed
+            pageleaves: named('$pageleave').length,
             deadClicks: {
                 onBuy: chainHas('$dead_click', 'attr__id="buy"'),
                 onSignup: chainHas('$dead_click', 'attr__id="signup"'),
@@ -222,59 +213,10 @@ async function main() {
         ['dev', '--config', path.join(__dirname, 'plovent-clicks/wrangler.jsonc'), '--ip', '127.0.0.1', '--port', String(WORKER_PORT)],
         { cwd: ROOT, stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' } }
     )
-    const results = []
+    let results
     try {
         await untilPlovent()
-
-        const chrome = await puppeteer.launch({ executablePath: chromePath(), headless: true, args: ['--no-sandbox'] })
-        results.push(
-            await check(
-                'chrome',
-                async () => {
-                    const page = await chrome.newPage()
-                    await page.setViewport({ width: 1024, height: 768 })
-                    return { page, close: () => page.close(), userAgent: await chrome.userAgent() }
-                },
-                staticHits
-            )
-        )
-        await chrome.close()
-
-        let playwright
-        try {
-            playwright = process.env.PLAYWRIGHT_CORE ? require(process.env.PLAYWRIGHT_CORE) : require('playwright-core')
-        } catch {
-            playwright = undefined
-        }
-        for (const name of ['firefox', 'webkit']) {
-            if (!playwright) {
-                results.push({ browser: name, skipped: 'no playwright-core to drive it: set PLAYWRIGHT_CORE' })
-                continue
-            }
-            let browser
-            try {
-                browser = await playwright[name].launch({ headless: true, timeout: 60_000 })
-            } catch (error) {
-                results.push({ browser: name, skipped: `did not launch: ${String(error).split('\n')[0]}` })
-                continue
-            }
-            results.push(
-                await check(
-                    name,
-                    async () => {
-                        const context = await browser.newContext({ viewport: { width: 1024, height: 768 } })
-                        const page = await context.newPage()
-                        return {
-                            page,
-                            close: () => context.close(),
-                            userAgent: await page.evaluate(() => navigator.userAgent),
-                        }
-                    },
-                    staticHits
-                )
-            )
-            await browser.close()
-        }
+        results = await inEachBrowser((name, open) => check(name, () => open({ viewport: { width: 1024, height: 768 } }), staticHits))
     } finally {
         wrangler.kill('SIGINT')
         server.close()

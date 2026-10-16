@@ -28,7 +28,10 @@ a path in its host setting, with two exceptions:
   promised when it has been recorded again.
 - **plovent's own clients are the main path.** They speak Capture V1
   only, and are where what only plovent does will live. Today that is
-  `@plovent/browser`, on npm from its first release.
+  `@plovent/browser`, on npm from its first release. Its recording below runs
+  in headless Chrome; beside it, it is checked by hand in Chrome 155, release
+  Firefox 154 and Playwright's WebKit 26.6 (conformance/README.md, on
+  2026-10-16), not yet in Safari itself.
 
 ## What is not promised: freshness
 

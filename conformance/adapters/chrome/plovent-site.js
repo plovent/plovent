@@ -21,42 +21,45 @@
  * them into the page, and the client starts as the same visitor with them.
  * Opting out removes the cookie, and the next page is a first visit's again;
  * a page with storage off sets none. Each page's Ray ID is read from its
- * navigation timing's `Server-Timing`. Prints a JSON summary per browser.
+ * navigation timing's `Server-Timing`.
  *
- * Chrome is found at CHROME_PATH, or the usual macOS and Linux locations,
- * and driven with puppeteer-core. Firefox and WebKit are Playwright's, only
- * where its cache already holds them and PLAYWRIGHT_CORE names a
- * playwright-core of the matching version; nothing is downloaded. Headless
- * browsers name themselves in their user agent, so the page turns bot
- * detection off. Part of plovent (Apache-2.0).
+ * Then consent, with the real client asking every visitor first
+ * (`?consent=required`) and `<plovent-consent>` loaded from beside the
+ * script: before an answer, the banner shows, nothing is kept on the device
+ * and events go cookieless; the visitor clicks Accept, or in another context
+ * Reject, and the answer's cookie (`__ph_opt_in_out_<token>`, its attributes
+ * and lifetime), the identity cookie and the events after it are read back,
+ * and the next page does not ask again. Prints a JSON summary per browser.
+ *
+ * Two things of this set-up's own: Firefox gives `Server-Timing` to secure
+ * contexts only, so it reads no Ray ID on these plain-http `.test` pages;
+ * and Playwright's WebKit, sent through the proxy, drops what a page sends
+ * as it unloads, so its events lack a left page's `$pageleave`, which
+ * plovent-clicks.js checks without a proxy.
+ *
+ * The browsers are browsers.js's: Chrome, release Firefox and Playwright's
+ * WebKit by default, BROWSERS to pick. Headless browsers name themselves in
+ * their user agent, so the page turns bot detection off. Part of plovent
+ * (Apache-2.0).
  */
 
 const { spawn } = require('node:child_process')
-const { existsSync } = require('node:fs')
 const http = require('node:http')
 const path = require('node:path')
-const puppeteer = require('puppeteer-core')
+const { inEachBrowser } = require('./browsers.js')
 
 const ROOT = path.resolve(__dirname, '../../..')
 const TOKEN = 'phc_plovent_real_browsers'
 // the identity cookie's name: `plovent_` and the token, as `identityCookieName` makes it
 const COOKIE = `plovent_${TOKEN}`
+// the answer's cookie, and where the client keeps the visitor
+const CONSENT_COOKIE = `__ph_opt_in_out_${TOKEN}`
+const STATE_KEY = `ph_${TOKEN}_posthog_browser_v2`
 const DOMAIN = 'plovent.test'
 const SITE_PORT = 8795
 const PROXY_PORT = 8796
 const SITE = `http://127.0.0.1:${SITE_PORT}`
 const at = (subdomain, query = '') => `http://${subdomain}.${DOMAIN}:${SITE_PORT}/${query}`
-
-function chromePath() {
-    const found = [
-        process.env.CHROME_PATH,
-        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-        '/usr/bin/google-chrome',
-        '/usr/bin/chromium',
-    ].find((candidate) => candidate && existsSync(candidate))
-    if (!found) throw new Error('Chrome not found; set CHROME_PATH')
-    return found
-}
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -122,6 +125,75 @@ const started = (page) =>
                     ?.serverTiming?.find((entry) => entry.name === 'cf-ray')?.description ?? null,
         }
     })
+
+/** Whether the page's `<plovent-consent>` shows. */
+const bannerShown = () => {
+    const banner = document.querySelector('plovent-consent')?.shadowRoot?.querySelector('.banner')
+    return !!banner && !banner.hidden && banner.getBoundingClientRect().width > 0
+}
+
+/** What the visitor's consent keeps on their device, as the client and the browser's cookie jar say. */
+async function kept(page, cookies) {
+    const jar = await cookies()
+    const answer = jar.find((cookie) => cookie.name === CONSENT_COOKIE)
+    return {
+        consent: await page.evaluate(() => {
+            const { choice, mode, ask } = window.client.getConsent()
+            return { choice, mode, ask }
+        }),
+        bannerShown: await page.evaluate(bannerShown),
+        answerCookie: answer
+            ? {
+                  value: answer.value,
+                  domain: answer.domain,
+                  sameSite: answer.sameSite,
+                  secure: answer.secure,
+                  daysToExpiry: Math.round((answer.expires * 1000 - Date.now()) / 86_400_000),
+              }
+            : null,
+        identityCookie: jar.some((cookie) => cookie.name === COOKIE),
+        stateKept: await page.evaluate((key) => localStorage.getItem(key) !== null, STATE_KEY),
+    }
+}
+
+/** A visitor asked first, who answers the banner with a click, and the next page they open. */
+async function consented(name, open, answer) {
+    const result = {}
+    const { page, close, cookies } = await open()
+    // this visitor's pages, told from every other's by their URL
+    const url = at('www', `?consent=required&visitor=${name}-${answer}`)
+    try {
+        await page.goto(url)
+        await page.evaluate(() => window.ready)
+        await until(page, bannerShown)
+        result.before = await kept(page, cookies)
+        // the visitor's own click, where the button is
+        const point = await page.evaluate((part) => {
+            const rect = document.querySelector('plovent-consent').shadowRoot.querySelector(`[part~="${part}"]`).getBoundingClientRect()
+            return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+        }, answer)
+        await page.mouse.click(point.x, point.y)
+        await sleep(800)
+        result.after = await kept(page, cookies)
+        await page.evaluate(() => window.client.capture('after_answering'))
+        await page.evaluate(() => window.client.flush())
+        // the next page, which does not ask again
+        await page.goto(url)
+        await page.evaluate(() => window.ready)
+        await sleep(500)
+        result.nextPage = await kept(page, cookies)
+        await page.evaluate(() => window.client.flush())
+    } finally {
+        await close()
+    }
+    await sleep(1000)
+    // in the order each was captured: cookieless, or as the visitor
+    result.events = (await read('/__events'))
+        .filter((event) => event.url === url)
+        .sort((a, b) => a.timestamp - b.timestamp)
+        .map(({ event, properties }) => `${event}${properties.$cookieless_mode === true ? ' (cookieless)' : ''}`)
+    return result
+}
 
 /** One browser through the site, behind a driver both puppeteer and Playwright fit. */
 async function check(name, open) {
@@ -203,7 +275,8 @@ async function check(name, open) {
         await page.goto(at('shop'))
         await page.evaluate(() => window.ready)
         await sleep(500)
-        result.afterOptOut.nextPageBootstrapped = await page.evaluate(() => window.bootstrapped !== null)
+        // the server writes every page a bootstrap, its consent among it; a first visit's names no one
+        result.afterOptOut.nextPageServerKnewVisitor = await page.evaluate(() => window.bootstrapped?.distinctId ?? null)
         result.afterOptOut.cookieLeftAfterNextPage = (await cookies()).some((cookie) => cookie.name === COOKIE)
 
         const seen = (await read('/__seen')).slice(seenBefore)
@@ -231,6 +304,9 @@ async function check(name, open) {
     } finally {
         await fresh.close()
     }
+
+    // Consent asked first, answered each way, each in a browser that has not been here.
+    result.consent = { accepted: await consented(name, open, 'accept'), rejected: await consented(name, open, 'reject') }
     result.pageConsole = consoleLines.filter((line) => !line.startsWith('debug')).slice(0, 20)
     return result
 }
@@ -242,70 +318,11 @@ async function main() {
         ['dev', '--config', path.join(__dirname, 'plovent-site/wrangler.jsonc'), '--ip', '127.0.0.1', '--port', String(SITE_PORT)],
         { cwd: ROOT, stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' } }
     )
-    const results = []
+    let results
     try {
         await untilSite()
-
-        const chrome = await puppeteer.launch({
-            executablePath: chromePath(),
-            headless: true,
-            args: [
-                '--no-sandbox',
-                `--proxy-server=http://127.0.0.1:${PROXY_PORT}`,
-                // plain http, as `wrangler dev` serves: no trying https first
-                '--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable',
-            ],
-        })
-        results.push(
-            await check('chrome', async () => {
-                const context = await chrome.createBrowserContext()
-                const page = await context.newPage()
-                return {
-                    page,
-                    close: () => context.close(),
-                    cookies: () => context.cookies(),
-                    userAgent: await chrome.userAgent(),
-                }
-            })
-        )
-        await chrome.close()
-
-        let playwright
-        try {
-            playwright = process.env.PLAYWRIGHT_CORE ? require(process.env.PLAYWRIGHT_CORE) : require('playwright-core')
-        } catch {
-            playwright = undefined
-        }
-        for (const name of ['firefox', 'webkit']) {
-            if (!playwright) {
-                results.push({ browser: name, skipped: 'no playwright-core to drive it: set PLAYWRIGHT_CORE' })
-                continue
-            }
-            let browser
-            try {
-                browser = await playwright[name].launch({
-                    headless: true,
-                    timeout: 60_000,
-                    proxy: { server: `http://127.0.0.1:${PROXY_PORT}` },
-                })
-            } catch (error) {
-                results.push({ browser: name, skipped: `did not launch: ${String(error).split('\n')[0]}` })
-                continue
-            }
-            results.push(
-                await check(name, async () => {
-                    const context = await browser.newContext()
-                    const page = await context.newPage()
-                    return {
-                        page,
-                        close: () => context.close(),
-                        cookies: () => context.cookies(),
-                        userAgent: await page.evaluate(() => navigator.userAgent),
-                    }
-                })
-            )
-            await browser.close()
-        }
+        // every browser through the proxy, plain http not tried as https first
+        results = await inEachBrowser(check, { proxy: PROXY_PORT })
     } finally {
         wrangler.kill('SIGINT')
         proxy.close()

@@ -11,9 +11,12 @@
  * `new-checkout`, and the site's server asks it in process. `/__echo` answers
  * with the tracing headers a request came with, and allows no headers across
  * origins, so a request that sent them there would fail its preflight;
- * `/__seen` is each request's method, path and tracing header, and
- * `/__asked` what the site's server asked plovent. The browser library's
- * scripts are the Worker's static assets. Part of plovent (Apache-2.0).
+ * `/__seen` is each request's method, path and tracing header,
+ * `/__asked` what the site's server asked plovent, and `/__events` the events
+ * plovent kept, cookieless ones through a stand-in for the deployment's
+ * cookieless mode. `?consent=required` makes the page's client ask its
+ * visitor first, with the banner. The browser library's scripts are the
+ * Worker's static assets. Part of plovent (Apache-2.0).
  */
 
 import { handleRequest } from "../../../../packages/edge/src/index.ts";
@@ -26,6 +29,13 @@ const PLOVENT = "http://plovent.internal";
 
 const seen: Array<{ method: string; host: string; path: string; tracing: string | null }> = [];
 const asked: Array<{ path: string; distinctId: unknown }> = [];
+const events: Array<{
+	event: string;
+	distinctId: string;
+	url: string | null;
+	timestamp: number;
+	properties: Record<string, unknown>;
+}> = [];
 
 const PAGE = `<!doctype html>
 <html>
@@ -39,6 +49,8 @@ const PAGE = `<!doctype html>
       // what the site's server wrote into the head, for a visitor it knew
       const bootstrap = window.__PLOVENT_BOOTSTRAP__
       window.bootstrapped = bootstrap ?? null
+      // ?consent=required asks every visitor first, with the banner
+      const asking = location.search.includes('consent=required')
       window.ready = plovent
         .createPostHog({
           projectToken: ${JSON.stringify(TOKEN)},
@@ -46,6 +58,7 @@ const PAGE = `<!doctype html>
           // headless browsers say so in their user agent, which plovent drops otherwise
           disableBotDetection: true,
           ...(location.search.includes('storage=off') ? { storage: false } : {}),
+          ...(asking ? { consent: 'required' } : {}),
           bootstrap,
           extensions: [
             plovent.identityCookie(),
@@ -53,7 +66,10 @@ const PAGE = `<!doctype html>
             plovent.flags({ bootstrap }),
           ],
         })
-        .then((client) => (window.client = client))
+        .then((client) => {
+          if (asking) plovent.consentBanner(client, { privacyUrl: '/privacy' })
+          return (window.client = client)
+        })
     </script>
   </body>
 </html>`;
@@ -114,9 +130,34 @@ const deps = {
 		}),
 		lookup: async () => null,
 	},
-	sink: { emit: async () => undefined },
+	sink: {
+		// a canonical event's properties are JSON text, its URL a column of its own
+		emit: async (
+			emitted: Array<{ event: string; distinct_id: string; url: string | null; timestamp: number; properties: string }>,
+		) => {
+			events.push(
+				...emitted.map(({ event, distinct_id, url, timestamp, properties }) => ({
+					event,
+					distinctId: distinct_id,
+					url,
+					timestamp,
+					properties: JSON.parse(properties),
+				})),
+			);
+			return undefined;
+		},
+	},
 	meter: { record: () => {} },
 	clock: { now: () => Date.now() },
+	// PostHog's cookieless mode, a stand-in for @plovent/cookieless's: each event sent
+	// cookieless kept under one name, standing for the day's hash, so the check sees it land.
+	cookieless: {
+		process: async (_tenant: unknown, wire: Array<{ distinct_id?: string; properties?: Record<string, unknown> }>) =>
+			wire.map((event) => ({
+				kind: "kept",
+				event: event.properties?.$cookieless_mode === true ? { ...event, distinct_id: "cookieless_visit" } : event,
+			})),
+	},
 };
 
 const plovent = (request: Request) => handleRequest(request, { deps: deps as never, flags: () => port });
@@ -129,6 +170,7 @@ export default {
 		const url = new URL(request.url);
 		if (url.pathname === "/__seen") return Response.json(seen);
 		if (url.pathname === "/__asked") return Response.json(asked);
+		if (url.pathname === "/__events") return Response.json(events);
 		if (url.pathname === "/favicon.ico") return new Response(null, { status: 204 });
 		seen.push({
 			method: request.method,

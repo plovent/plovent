@@ -111,6 +111,7 @@
   "devDependencies": {
     "@rrweb/record": "catalog:",
     "@rrweb/rrweb-plugin-console-record": "catalog:",
+    "axe-core": "catalog:",
     "esbuild": "catalog:",
     "fflate": "catalog:",
     "jsdom": "catalog:"

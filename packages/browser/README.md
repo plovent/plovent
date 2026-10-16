@@ -539,7 +539,9 @@ cookie is a copy of the little a server needs.
   to the page's host, as do herokuapp.com, vercel.app and netlify.app
   subdomains. Not `HttpOnly`: the page writes it.
 - **When:** written as the client starts and when its visitor or session
-  changes; for activity alone, at most once a minute.
+  changes; for activity alone, at most once a minute. Safari caps a cookie a
+  script writes at seven days (Intelligent Tracking Prevention), so there a
+  visitor keeps it while they come back within a week.
 - **Never** where storage is off (`storage: false`) or the visitor opted
   out: the cookie is removed as they opt out, and not written again until
   they opt in. With consent handling (below), it is neither read nor written
@@ -607,7 +609,9 @@ not said yes. `@plovent/vite` and `@plovent/astro` turn it on for you.
   the site's subdomains, so the site's server reads it too. It is strictly
   necessary, and holds nothing else. An answer posthog-js kept in
   localStorage is moved into it. `consentPersistence: "storage"` keeps it in
-  localStorage instead.
+  localStorage instead. Safari caps it at seven days, as it caps every
+  cookie a script writes, and it is written only as the visitor answers: a
+  visitor there is asked again a week on (research/follow-ups.md).
 
 `getConsent()` says where things stand: the visitor's `choice` (`granted`,
 `denied` or `pending`), the browser `signal` a no is, whether consent is
@@ -633,21 +637,45 @@ What is kept when:
 `<plovent-consent>` asks one plain question, with Accept and Reject of the
 same size, style and place, and a line linking the site's privacy page. It
 is not a modal: it sits in a corner, blocks nothing, and takes no focus when
-it appears by itself, though screen readers announce it. Opened from a
-"Privacy choices" link or button (anything with `data-plovent-consent-open`),
-it takes focus, closes with Escape, and gives focus back. It follows the
-page's theme through system colours (`Canvas`, `CanvasText`, which follow its
-`color-scheme`) and CSS variables (`--plovent-consent-background`, `-color`,
-`-border`, `-button-background`, `-button-hover`, `-button-color`, `-focus`,
-`-radius`, `-font`, `-width`, `-shadow`, `-z-index`), and parts
-(`::part(banner)`, `message`, `note`, `link`, `actions`, `button`,
-`accept`, `reject`, `close`); its fade is off under
-`prefers-reduced-motion`. Its words are attributes (`message`,
+it appears by itself. Opened from a "Privacy choices" link or button
+(anything with `data-plovent-consent-open`), it takes focus, closes with
+Escape, and gives focus back. For the keyboard and screen readers:
+
+- **First in the page.** The banner `consentBanner` places is the body's
+  first element, so one Tab reaches it, and a screen reader reading the page
+  meets it first, wherever it sits on screen. One a site places itself stays
+  where it was put.
+- **Said once.** A live region says the banner as it appears by itself, a
+  tenth of a second after it is in the page: what a live region holds as it
+  enters the page is commonly not said. Nothing is said when the visitor
+  opens it, as focus moving into it says it.
+- **Never over what has focus.** While it covers the page, the page's
+  scroller gets its height as `scroll-padding-bottom`, so a control the
+  keyboard focuses beneath it is scrolled above it (WCAG 2.4.11, technique
+  C43); one at the page's end, with nothing left to scroll, gets room made
+  below it. Both go as the banner does.
+- **Focus back.** Answered from the keyboard, it gives focus back where it
+  came from, not to the top of the page.
+- **Any size.** At 400% zoom it keeps within the viewport and scrolls
+  inside itself; its buttons are 44 pixels high.
+
+It follows the page's theme through system colours (`Canvas`, `CanvasText`,
+which follow its `color-scheme`) and CSS variables
+(`--plovent-consent-background`, `-color`, `-border`, `-button-background`,
+`-button-hover`, `-button-color`, `-focus`, `-radius`, `-font`, `-width`,
+`-shadow`, `-z-index`), and parts (`::part(banner)`, `message`, `note`,
+`link`, `actions`, `button`, `accept`, `reject`, `close`); its fade is off
+under `prefers-reduced-motion`. Its focus ring is its text's colour unless
+`-focus` says otherwise. A background set alone, the banner's or the
+buttons', gets black or white text, whichever reads on it, where the browser
+has `contrast-color()` (Chrome, Firefox and Safari do); a text colour set
+alone is the site's to pair with a background, or the page's dark scheme can
+put it on a dark banner. Its words are attributes (`message`,
 `accept-label`, `reject-label`, `privacy-label`, …) or `text`; `position` is
 `bottom-left` (the default), `bottom-right`, `bottom` or `inline`.
 
 `consentBanner(client, options)` loads it only when the client says the
-visitor must be asked, or they open their choices: about 3 KB gzipped, which
+visitor must be asked, or they open their choices: about 4 KB gzipped, which
 a page whose visitors are never asked never downloads. In a `<script>` page,
 `plovent.consentBanner(client)` loads `plovent-consent.min.mjs` from beside
 the script.
@@ -726,4 +754,20 @@ front; `conformance/plovent-browser-autocapture.test.ts` clicks a page and
 counts the click by an action, the point in the `heatmap` question and the
 dead click in web stats' frustration metrics. `conformance/` records it under PostHog's Capture V1 compliance
 contracts in headless Chrome, and `conformance/adapters/chrome/check-web.mjs`
-checks its web context there.
+checks its web context there. `tests/consent-ui/` holds the banner's tests,
+axe-core over its shadow root among them.
+
+In real browsers, by hand: the scripts in `conformance/adapters/chrome/`
+run the one script against plovent under `wrangler dev`, in Chrome, release
+Firefox (over WebDriver BiDi) and Playwright's WebKit (`browsers.js`;
+`BROWSERS` picks): `plovent-site.js` (the identity cookie, tracing headers,
+flags from the site's server, and consent with the banner),
+`plovent-replay.js`, `plovent-clicks.js` (autocapture, heatmaps, dead
+clicks, and the `$pageleave` of a closed tab), `plovent-errors.js` (chunk
+ids and releases, frames resolved through an uploaded symbol set) and
+`plovent-consent.js` (the banner with a keyboard and assistive technology:
+axe-core, its accessibility tree, the live region, zoom, colour schemes and
+forced colours, contrast). `plovent-live.js` visits a live site and says
+what it keeps on the device, and who set it. conformance/README.md says how
+to run each; checked on 2026-10-16 in Chrome 155, Firefox 154 and WebKit
+26.6.

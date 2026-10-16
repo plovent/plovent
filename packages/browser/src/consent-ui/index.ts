@@ -8,12 +8,16 @@
  *   site's privacy page.
  * - It is not a modal. It covers a corner of the page and blocks nothing; it
  *   takes no focus when it appears by itself, and is a labelled region that
- *   screen readers announce politely. Opened by the visitor, it takes focus,
- *   closes with Escape, and gives focus back.
+ *   screen readers announce politely, once it is in the page. It comes first
+ *   in the page's tab order, keeps the control the keyboard focuses clear of
+ *   it, and once answered gives focus back where it came from. Opened by the
+ *   visitor, it takes focus, closes with Escape, and gives focus back.
  * - It follows the site's theme: system colours (`Canvas`, `CanvasText`) by
  *   default, which follow the page's `color-scheme`, and CSS variables
- *   (`--plovent-consent-*`) and parts (`::part(banner)`, …) to style it.
- *   Its motion is a short fade, none under `prefers-reduced-motion`.
+ *   (`--plovent-consent-*`) and parts (`::part(banner)`, …) to style it. Its
+ *   focus ring is its text's colour, and its text reads on a background a
+ *   site sets alone. Its motion is a short fade, none under
+ *   `prefers-reduced-motion`.
  * - A browser that says no for the visitor (Global Privacy Control, or Do
  *   Not Track where respected) is not asked: opened, it says why.
  *
@@ -57,14 +61,22 @@ const TEXT_ATTRIBUTES: Record<keyof ConsentText, string> = {
 	label: "label",
 };
 
+// The focus ring is the text's colour, which keeps the text's contrast with
+// the banner: `Highlight`, the selection's colour, is a pale blue against a
+// light banner, 1.5:1 in Chrome, Firefox and WebKit, under the 3:1 a focus
+// indicator needs. Where `contrast-color()` is, a site that sets the
+// background alone, or the buttons' alone, gets text that reads on it (black
+// or white), not `CanvasText` on its brand colour; the close button sits on
+// the banner, so it takes the banner's text colour.
 const STYLE = `
-:host{--_bg:var(--plovent-consent-background,Canvas);--_fg:var(--plovent-consent-color,CanvasText);--_border:var(--plovent-consent-border,color-mix(in srgb,var(--_fg) 16%,transparent));--_button:var(--plovent-consent-button-background,color-mix(in srgb,var(--_fg) 7%,var(--_bg)));--_button-hover:var(--plovent-consent-button-hover,color-mix(in srgb,var(--_fg) 13%,var(--_bg)));--_button-fg:var(--plovent-consent-button-color,var(--_fg));--_focus:var(--plovent-consent-focus,Highlight);--_radius:var(--plovent-consent-radius,14px);font:var(--plovent-consent-font,inherit);display:block}
+:host{--_bg:var(--plovent-consent-background,Canvas);--_fg:var(--plovent-consent-color,CanvasText);--_border:var(--plovent-consent-border,color-mix(in srgb,var(--_fg) 16%,transparent));--_button:var(--plovent-consent-button-background,color-mix(in srgb,var(--_fg) 7%,var(--_bg)));--_button-hover:var(--plovent-consent-button-hover,color-mix(in srgb,var(--_fg) 13%,var(--_bg)));--_button-fg:var(--plovent-consent-button-color,var(--_fg));--_focus:var(--plovent-consent-focus,var(--_fg));--_radius:var(--plovent-consent-radius,14px);font:var(--plovent-consent-font,inherit);display:block}
+@supports (color:contrast-color(red)){:host{--_fg:var(--plovent-consent-color,contrast-color(var(--_bg)));--_button-fg:var(--plovent-consent-button-color,contrast-color(var(--_button)))}}
 [hidden]{display:none!important}
 .said{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.banner{box-sizing:border-box;position:fixed;z-index:var(--plovent-consent-z-index,2147483000);bottom:16px;left:16px;width:min(var(--plovent-consent-width,26rem),calc(100vw - 32px));padding:16px;background:var(--_bg);color:var(--_fg);border:1px solid var(--_border);border-radius:var(--_radius);box-shadow:var(--plovent-consent-shadow,0 12px 32px -12px rgb(0 0 0 / .35));font-size:.9375rem;line-height:1.45;animation:enter 160ms cubic-bezier(.2,.8,.2,1)}
+.banner{box-sizing:border-box;position:fixed;z-index:var(--plovent-consent-z-index,2147483000);bottom:16px;left:16px;width:min(var(--plovent-consent-width,26rem),calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;overscroll-behavior:contain;padding:16px;background:var(--_bg);color:var(--_fg);border:1px solid var(--_border);border-radius:var(--_radius);box-shadow:var(--plovent-consent-shadow,0 12px 32px -12px rgb(0 0 0 / .35));font-size:.9375rem;line-height:1.45;animation:enter 160ms cubic-bezier(.2,.8,.2,1)}
 :host([position=bottom-right]) .banner{left:auto;right:16px}
 :host([position=bottom]) .banner{left:16px;right:16px;width:auto;max-width:none}
-:host([position=inline]) .banner{position:static;width:auto;box-shadow:none;animation:none}
+:host([position=inline]) .banner{position:static;width:auto;max-height:none;overflow:visible;box-shadow:none;animation:none}
 @media (max-width:30rem){.banner{left:8px;right:8px;bottom:8px;width:auto}}
 @keyframes enter{from{opacity:0;transform:translateY(8px)}}
 p{margin:0 32px 0 0}
@@ -75,7 +87,7 @@ button{font:inherit;font-weight:600;min-height:44px;padding:0 16px;color:var(--_
 button:active{transform:scale(.97)}
 button:focus-visible,a:focus-visible{outline:2px solid var(--_focus);outline-offset:2px}
 @media (hover:hover) and (pointer:fine){button:hover{background:var(--_button-hover)}}
-.close{position:absolute;top:8px;right:8px;min-height:32px;width:32px;padding:0;background:transparent;border-color:transparent;font-size:1.25rem;line-height:1}
+.close{position:absolute;top:8px;right:8px;min-height:32px;width:32px;padding:0;color:var(--_fg);background:transparent;border-color:transparent;font-size:1.25rem;line-height:1}
 @media (prefers-reduced-motion:reduce){.banner{animation:none}button{transition:none}button:active{transform:none}}
 `;
 
@@ -95,6 +107,13 @@ const safeUrl = (value: string | null): string | undefined => {
 		return undefined;
 	}
 };
+
+/**
+ * How long after the banner appears by itself it says so: long enough for a
+ * screen reader to know the live region before it changes, a tenth of a
+ * second, the wait common to live announcers.
+ */
+const SAY_AFTER_MS = 100;
 
 let defined: CustomElementConstructor | undefined;
 let sheet: CSSStyleSheet | null | undefined;
@@ -138,12 +157,42 @@ export function defineConsentElement(): CustomElementConstructor | undefined {
 		#status: ConsentStatus | undefined;
 		#opened = false;
 		#opener: Element | null = null;
+		/** Where focus was before it came into a banner that appeared by itself. */
+		#cameFrom: HTMLElement | null = null;
+		#saying: ReturnType<typeof setTimeout> | undefined;
+		/** The page's scroller, and its own styles the banner changes while it covers the page. */
+		#covering:
+			| {
+					page: HTMLElement;
+					scrollPadding: [value: string, priority: string];
+					room: [value: string, priority: string] | undefined;
+					own: number;
+					resizes: ResizeObserver | undefined;
+			  }
+			| undefined;
 		#text: Partial<ConsentText> = {};
 		#parts: Record<string, HTMLElement> = {};
 		#onKey = (event: KeyboardEvent): void => {
 			if (event.key === "Escape" && this.#opened) {
 				event.stopPropagation();
 				this.close();
+			}
+		};
+		#onFocusIn = (event: FocusEvent): void => {
+			const from = event.relatedTarget;
+			if (from instanceof HTMLElement && from !== this && !this.shadowRoot?.contains(from)) {
+				this.#cameFrom = from;
+			}
+		};
+		/** A control of the page focused while the banner covers it: once the browser has scrolled it, if need be. */
+		#onPageFocus = (event: FocusEvent): void => {
+			const target = event.target;
+			if (target instanceof Element && target !== this) {
+				const later =
+					typeof requestAnimationFrame === "function"
+						? requestAnimationFrame
+						: (then: () => void) => setTimeout(then, 16);
+				later(() => this.#uncover(target));
 			}
 		};
 
@@ -163,7 +212,9 @@ export function defineConsentElement(): CustomElementConstructor | undefined {
 			banner.setAttribute("part", "banner");
 			banner.setAttribute("role", "region");
 			banner.hidden = true;
-			// Said once as the banner appears by itself, which a screen reader would not otherwise notice.
+			// Said once as the banner appears by itself, which a screen reader would not otherwise
+			// notice, and a moment after it is in the page: what a live region holds as it enters
+			// the page is commonly not said, as a screen reader hears changes to a region it knows.
 			const said = document.createElement("div");
 			said.className = "said";
 			said.setAttribute("aria-live", "polite");
@@ -186,6 +237,7 @@ export function defineConsentElement(): CustomElementConstructor | undefined {
 			banner.append(close, message, note, actions);
 			banner.setAttribute("aria-describedby", "message");
 			banner.addEventListener("keydown", this.#onKey);
+			banner.addEventListener("focusin", this.#onFocusIn);
 			if (style) root.append(style);
 			root.append(said, banner);
 			this.#parts = { banner, message, note, link, actions, reject, accept, close, said };
@@ -240,6 +292,9 @@ export function defineConsentElement(): CustomElementConstructor | undefined {
 		disconnectedCallback(): void {
 			this.#subscription?.dispose();
 			this.#subscription = undefined;
+			clearTimeout(this.#saying);
+			this.#saying = undefined;
+			this.#pad(false);
 		}
 
 		attributeChangedCallback(): void {
@@ -257,13 +312,127 @@ export function defineConsentElement(): CustomElementConstructor | undefined {
 			first?.focus();
 		}
 
-		/** Closes what `open()` showed, giving focus back. A visitor who must be asked is still asked. */
+		/**
+		 * Closes what `open()` showed, giving focus back. A visitor who must be
+		 * asked is still asked. Focus in a banner that closes as the visitor
+		 * answers it goes back where it came from, rather than to the page's start.
+		 */
 		close(): void {
 			const wasOpened = this.#opened;
+			const focused = !!this.shadowRoot?.activeElement;
 			this.#opened = false;
 			this.#render();
-			if (wasOpened && this.#opener instanceof HTMLElement) this.#opener.focus();
+			if (wasOpened && this.#opener instanceof HTMLElement) {
+				this.#opener.focus();
+			} else if (
+				focused &&
+				(this.#parts.banner as HTMLElement).hidden &&
+				this.#cameFrom?.isConnected
+			) {
+				this.#cameFrom.focus();
+			}
 			this.#opener = null;
+			this.#cameFrom = null;
+		}
+
+		/** How much of the page's height, from the bottom, the banner covers, with a little room above it. */
+		#covered(): number {
+			const banner = this.#parts.banner as HTMLElement;
+			return banner.offsetHeight + (Number.parseFloat(getComputedStyle(banner).bottom) || 0) + 8;
+		}
+
+		/**
+		 * While the banner covers the page, the page keeps the control the
+		 * keyboard focuses clear of it, as WCAG 2.4.11 asks: the page's scroller
+		 * gets the banner's height as `scroll-padding-bottom`, so what is
+		 * focused beneath it is scrolled above it (WCAG's technique C43), and
+		 * where the page ends too soon for that, room at its end (below). The
+		 * page's own padding is kept where it is more, and both are put back as
+		 * the banner goes.
+		 */
+		#pad(on: boolean): void {
+			const banner = this.#parts.banner as HTMLElement;
+			const document = globalThis.document;
+			const page = (document?.scrollingElement ?? document?.documentElement) as
+				| HTMLElement
+				| null
+				| undefined;
+			const covering = this.#covering;
+			if (!on || !page) {
+				if (!covering) return;
+				this.#covering = undefined;
+				covering.resizes?.disconnect();
+				document?.removeEventListener("focusin", this.#onPageFocus, true);
+				covering.page.style.setProperty("scroll-padding-bottom", ...covering.scrollPadding);
+				if (covering.room) covering.page.style.setProperty("padding-bottom", ...covering.room);
+				return;
+			}
+			try {
+				if (!covering) {
+					const resizes =
+						typeof ResizeObserver === "function"
+							? new ResizeObserver(() => this.#pad(!banner.hidden))
+							: undefined;
+					resizes?.observe(banner);
+					this.#covering = {
+						page,
+						scrollPadding: [
+							page.style.getPropertyValue("scroll-padding-bottom"),
+							page.style.getPropertyPriority("scroll-padding-bottom"),
+						],
+						room: undefined,
+						own: Number.parseFloat(getComputedStyle(page).scrollPaddingBottom) || 0,
+						resizes,
+					};
+					// oxlint-disable-next-line posthog-js/no-add-event-listener
+					document.addEventListener("focusin", this.#onPageFocus, true);
+				}
+				const own = this.#covering?.own ?? 0;
+				page.style.setProperty(
+					"scroll-padding-bottom",
+					`${Math.max(own, this.#covered())}px`,
+					"important",
+				);
+			} catch {
+				// A page that cannot be padded keeps the banner as it is.
+			}
+		}
+
+		/**
+		 * A control of the page the keyboard focused that is still behind the
+		 * banner, as at the page's end, where there is nothing left to scroll:
+		 * the page gets the banner's height of room at its end, and the control
+		 * is scrolled above the banner.
+		 */
+		#uncover(target: Element): void {
+			const covering = this.#covering;
+			const banner = this.#parts.banner as HTMLElement;
+			if (!covering || banner.hidden || !target.isConnected || !target.matches(":focus")) return;
+			try {
+				const control = target.getBoundingClientRect();
+				const over = banner.getBoundingClientRect();
+				const behind =
+					control.right > over.left &&
+					control.left < over.right &&
+					control.bottom > over.top &&
+					control.top < over.bottom;
+				if (!behind) return;
+				if (!covering.room) {
+					const own = Number.parseFloat(getComputedStyle(covering.page).paddingBottom) || 0;
+					covering.room = [
+						covering.page.style.getPropertyValue("padding-bottom"),
+						covering.page.style.getPropertyPriority("padding-bottom"),
+					];
+					covering.page.style.setProperty(
+						"padding-bottom",
+						`${own + this.#covered()}px`,
+						"important",
+					);
+				}
+				target.scrollIntoView({ block: "nearest" });
+			} catch {
+				// What cannot be scrolled stays where it is.
+			}
 		}
 
 		#subscribe(): void {
@@ -316,7 +485,10 @@ export function defineConsentElement(): CustomElementConstructor | undefined {
 			const appearing = visible && banner.hidden;
 			banner.hidden = !visible;
 			if (!visible || !status) {
+				clearTimeout(this.#saying);
+				this.#saying = undefined;
 				(parts.said as HTMLElement).textContent = "";
+				this.#pad(false);
 				return;
 			}
 			const words = this.#words();
@@ -347,9 +519,14 @@ export function defineConsentElement(): CustomElementConstructor | undefined {
 			// A visitor who must be asked answers; one who opened their choices may just close them.
 			close.hidden = status.ask && !signal;
 			close.setAttribute("aria-label", words.close);
+			this.#pad(this.isConnected && this.getAttribute("position") !== "inline");
 			if (appearing && !this.#opened) {
-				(parts.said as HTMLElement).textContent =
-					`${words.label}: ${parts.message?.textContent ?? ""}`;
+				const text = `${words.label}: ${parts.message?.textContent ?? ""}`;
+				clearTimeout(this.#saying);
+				this.#saying = setTimeout(() => {
+					this.#saying = undefined;
+					if (!banner.hidden && !this.#opened) (parts.said as HTMLElement).textContent = text;
+				}, SAY_AFTER_MS);
 			}
 		}
 	}
@@ -380,9 +557,11 @@ const applyOptions = (element: Element, options: ConsentOptions): void => {
 
 /**
  * The page's banner for `client`: the `<plovent-consent>` already in it,
- * such as one a component placed, else a new one at the end of the body.
- * It shows only when the visitor must be asked. Undefined where there is no
- * page.
+ * such as one a component placed, else a new one at the start of the body,
+ * first in the page's tab order and reading order, so a keyboard reaches it
+ * with one Tab rather than after every link the page has, wherever it sits on
+ * screen. It shows only when the visitor must be asked. Undefined where there
+ * is no page.
  */
 export function mountConsent(
 	client: ConsentClient,
@@ -395,7 +574,7 @@ export function mountConsent(
 		element = document.createElement(CONSENT_ELEMENT) as ConsentElement;
 		applyOptions(element, options);
 		element.client = client;
-		document.body.append(element);
+		document.body.prepend(element);
 		return element;
 	}
 	applyOptions(element, options);

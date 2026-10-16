@@ -119,20 +119,140 @@ describe("<plovent-consent>", () => {
 	});
 
 	it("is not a modal: a labelled region, taking no focus when it appears, announced politely", () => {
-		const page = document.createElement("button");
-		document.body.append(page);
-		page.focus();
-		const { client } = fakeClient();
-		const element = mountConsent(client) as ConsentElement;
-		const region = banner(element);
-		expect(region.getAttribute("role")).toBe("region");
-		expect(region.getAttribute("aria-label")).toBe(DEFAULT_TEXT.label);
-		expect(region.getAttribute("aria-modal")).toBeNull();
-		expect(document.activeElement).toBe(page);
-		const said = shadow(element).querySelector("[aria-live=polite]");
-		expect(said?.textContent).toContain(DEFAULT_TEXT.message);
-		// A visitor who must be asked answers: there is no close.
-		expect(part(element, "close").hidden).toBe(true);
+		vi.useFakeTimers();
+		try {
+			const page = document.createElement("button");
+			document.body.append(page);
+			page.focus();
+			const { client } = fakeClient();
+			const element = mountConsent(client) as ConsentElement;
+			const region = banner(element);
+			expect(region.getAttribute("role")).toBe("region");
+			expect(region.getAttribute("aria-label")).toBe(DEFAULT_TEXT.label);
+			expect(region.getAttribute("aria-modal")).toBeNull();
+			expect(document.activeElement).toBe(page);
+			// Said a moment after the live region is in the page, never as it enters it,
+			// when screen readers do not hear it.
+			const said = shadow(element).querySelector("[aria-live=polite]");
+			expect(said?.textContent).toBe("");
+			vi.advanceTimersByTime(100);
+			expect(said?.textContent).toBe(`${DEFAULT_TEXT.label}: ${DEFAULT_TEXT.message}`);
+			// A visitor who must be asked answers: there is no close.
+			expect(part(element, "close").hidden).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("says itself once as it appears, and nothing more as it changes", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		try {
+			const { client, set } = fakeClient();
+			const element = mountConsent(client) as ConsentElement;
+			const said = shadow(element).querySelector("[aria-live=polite]") as HTMLElement;
+			const heard: string[] = [];
+			const watch = new MutationObserver(() => heard.push(said.textContent ?? ""));
+			watch.observe(said, { childList: true, characterData: true, subtree: true });
+			vi.advanceTimersByTime(100);
+			await Promise.resolve();
+			// A change while it shows, its words among them, says nothing new.
+			set(status({ country: "FR" }));
+			element.setAttribute("accept-label", "OK");
+			vi.advanceTimersByTime(1000);
+			await Promise.resolve();
+			watch.disconnect();
+			expect(heard).toEqual([`${DEFAULT_TEXT.label}: ${DEFAULT_TEXT.message}`]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("says nothing where it is answered before it would, or the visitor opened it", () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		try {
+			const quick = mountConsent(fakeClient().client) as ConsentElement;
+			part(quick, "reject").click();
+			vi.advanceTimersByTime(1000);
+			expect(shadow(quick).querySelector("[aria-live=polite]")?.textContent).toBe("");
+			// Opened, it takes focus, which says it: the live region stays quiet.
+			document.body.replaceChildren();
+			const granted = fakeClient(status({ choice: "granted", mode: "full", ask: false }));
+			const opened = openConsent(granted.client) as ConsentElement;
+			vi.advanceTimersByTime(1000);
+			expect(banner(opened).hidden).toBe(false);
+			expect(shadow(opened).querySelector("[aria-live=polite]")?.textContent).toBe("");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("comes first in the page's tab order, wherever it sits on screen", () => {
+		document.body.innerHTML = "<header><a href='#main'>Skip</a></header><main id='main'></main>";
+		const element = mountConsent(fakeClient().client) as ConsentElement;
+		expect(document.body.firstElementChild).toBe(element);
+	});
+
+	it("gives focus back where it came from once answered", () => {
+		const before = document.createElement("a");
+		before.href = "#article";
+		document.body.append(before);
+		const element = mountConsent(fakeClient().client) as ConsentElement;
+		before.focus();
+		const reject = part(element, "reject");
+		reject.focus();
+		reject.dispatchEvent(new FocusEvent("focusin", { bubbles: true, relatedTarget: before }));
+		reject.click();
+		expect(banner(element).hidden).toBe(true);
+		expect(document.activeElement).toBe(before);
+	});
+
+	it("makes room at the page's end for a focused control still behind it, and gives it back", () => {
+		const page = document.documentElement;
+		const frames = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((frame) => {
+			frame(0);
+			return 0;
+		});
+		try {
+			const footer = document.createElement("button");
+			footer.textContent = "Privacy choices";
+			document.body.append(footer);
+			const element = mountConsent(fakeClient().client) as ConsentElement;
+			// The banner's corner, and the footer's last control under it, at the page's end.
+			vi.spyOn(banner(element), "getBoundingClientRect").mockReturnValue(
+				DOMRect.fromRect({ x: 16, y: 500, width: 416, height: 200 }),
+			);
+			vi.spyOn(footer, "getBoundingClientRect").mockReturnValue(
+				DOMRect.fromRect({ x: 16, y: 640, width: 140, height: 24 }),
+			);
+			const scrolled = vi.fn();
+			footer.scrollIntoView = scrolled;
+			footer.focus();
+			expect(page.style.getPropertyValue("padding-bottom")).not.toBe("");
+			expect(scrolled).toHaveBeenCalledWith({ block: "nearest" });
+			part(element, "reject").click();
+			expect(page.style.getPropertyValue("padding-bottom")).toBe("");
+			expect(page.style.getPropertyValue("scroll-padding-bottom")).toBe("");
+		} finally {
+			frames.mockRestore();
+		}
+	});
+
+	it("keeps the control the keyboard focuses clear of it while it covers the page, and lets go after", () => {
+		const page = document.documentElement;
+		page.style.setProperty("scroll-padding-bottom", "4px");
+		try {
+			const element = mountConsent(fakeClient().client) as ConsentElement;
+			// jsdom lays nothing out: the banner is 0 high, 16 px off the bottom, and 8 px of room.
+			expect(page.style.getPropertyValue("scroll-padding-bottom")).toBe("24px");
+			part(element, "accept").click();
+			expect(page.style.getPropertyValue("scroll-padding-bottom")).toBe("4px");
+			// Placed inline, it covers nothing.
+			document.body.replaceChildren();
+			mountConsent(fakeClient().client, { position: "inline" });
+			expect(page.style.getPropertyValue("scroll-padding-bottom")).toBe("4px");
+		} finally {
+			page.style.removeProperty("scroll-padding-bottom");
+		}
 	});
 
 	it("opens on request, takes focus, closes on Escape and gives focus back", () => {
@@ -201,6 +321,14 @@ describe("<plovent-consent>", () => {
 		expect(style).toContain("var(--plovent-consent-background,Canvas)");
 		expect(style).toContain("var(--plovent-consent-color,CanvasText)");
 		expect(style).toContain("@media (prefers-reduced-motion:reduce)");
+		// The focus ring in the text's colour, never Highlight, pale against a light banner;
+		// and text that reads on a background a site sets alone, where the browser can choose it.
+		expect(style).toContain("--_focus:var(--plovent-consent-focus,var(--_fg))");
+		expect(style).not.toContain("Highlight");
+		expect(style).toContain("--_fg:var(--plovent-consent-color,contrast-color(var(--_bg)))");
+		expect(style).toContain(
+			"--_button-fg:var(--plovent-consent-button-color,contrast-color(var(--_button)))",
+		);
 	});
 
 	it("uses a banner the page placed, finding the page's client itself", async () => {

@@ -25,6 +25,7 @@
  */
 
 import type { Client, EventPropertyContext, Extension, ExtensionToken } from "../common/index.ts";
+import { createId } from "../id.ts";
 import type { StorageLike } from "../types.ts";
 import { getEventProperties } from "./event-properties.ts";
 import { globals } from "./globals.ts";
@@ -221,11 +222,31 @@ export const webAnalytics = (options: WebAnalyticsOptions = {}): WebAnalyticsExt
 				// Capture phase: at the window itself, capturing listeners run
 				// before the lane's own teardown listener hands the queue to a
 				// keepalive request, so the $pageleave goes with it.
-				const onTeardown = (): void => client.capture("$pageleave");
+				//
+				// And a second chance: Firefox (154) cuts short the first `pagehide`
+				// listener of a tab being closed, with no exception to catch, and
+				// this one is usually the page's first. A second listener, in the
+				// bubble phase and still ahead of the lane's, captures the
+				// $pageleave the first did not finish. It goes under the same id,
+				// the event's `event_id`, so where the first was cut after queuing
+				// it, a question that deduplicates counts it once.
+				let leaving: { event: Event; uuid: string; captured: boolean } | undefined;
+				const onTeardown = (event: Event): void => {
+					leaving = { event, uuid: createId(), captured: false };
+					client.capture("$pageleave", null, { uuid: leaving.uuid });
+					leaving.captured = true;
+				};
+				const onTeardownMissed = (event: Event): void => {
+					const started = leaving?.event === event ? leaving : undefined;
+					if (started?.captured) return;
+					client.capture("$pageleave", null, started ? { uuid: started.uuid } : {});
+				};
 				window.addEventListener(teardownEvent, onTeardown, { capture: true });
-				cleanup.push(() =>
-					window.removeEventListener(teardownEvent, onTeardown, { capture: true }),
-				);
+				window.addEventListener(teardownEvent, onTeardownMissed);
+				cleanup.push(() => {
+					window.removeEventListener(teardownEvent, onTeardown, { capture: true });
+					window.removeEventListener(teardownEvent, onTeardownMissed);
+				});
 			}
 		},
 		dispose() {

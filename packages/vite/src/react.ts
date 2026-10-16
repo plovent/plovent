@@ -50,7 +50,7 @@ const ATTRIBUTES: Record<keyof ConsentText, string> = {
 };
 
 /**
- * `<plovent-consent>`, placed here rather than at the end of the page: shown
+ * `<plovent-consent>`, placed here rather than at the start of the page: shown
  * only where the visitor must be asked, or opens their choices. Its code
  * loads in the browser, once this renders.
  */
