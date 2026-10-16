@@ -14,6 +14,7 @@ declare global {
 	namespace Cloudflare {
 		interface Env {
 			AUTH_DB: D1Database;
+			TOKENS: Fetcher;
 			TEST_MIGRATIONS: import("cloudflare:test").D1Migration[];
 		}
 	}
@@ -53,13 +54,13 @@ const post = (body: unknown, origin?: string) => ({
 
 let accounts = 0;
 
-/** An account, made with the admin token, and a browser signed in to it. */
+/** An account, made with a token on the `admin` template, and a browser signed in to it. */
 async function signedIn(scopes: string[]) {
 	const email = `approver${++accounts}@example.com`;
 	const made = await SELF.fetch(
 		`${AUTH}/api/auth/accounts`,
 		post({
-			token: "admin-token",
+			token: "owner-token",
 			email,
 			name: `Ada ${accounts}`,
 			password: "a-password-of-twelve",
@@ -90,6 +91,26 @@ async function verified(token: string) {
 const WRITES = ["feature_flag:write", "experiment:write", "activity_log:read", "query:read"];
 
 describe("the approval page", () => {
+	it("decides nothing for a person signed in as an API token since revoked, and sends them to sign in", async () => {
+		const go = browser();
+		const signed = await go(
+			"/api/auth/sign-in/api-token",
+			post({ token: "doomed-approval-token" }),
+		);
+		expect(signed.status, await signed.clone().text()).toBe(200);
+		expect((await go("/approve?request=7&project=default")).status).toBe(200);
+		await env.TOKENS.fetch("https://tokens.internal/_test/revoke/tok_d03", { method: "POST" });
+		const decided = await go(
+			"/approve",
+			post({ request: 7, project: "default", decision: "approve" }),
+		);
+		expect(decided.status).toBe(401);
+		expect(await decided.text()).toContain("revoked or has expired");
+		const page = await go("/approve?request=7&project=default");
+		expect(page.status).toBe(302);
+		expect(new URL(page.headers.get("location") as string).pathname).toBe("/sign-in");
+	});
+
 	it("sends a person to sign in first, to come back after", async () => {
 		const go = browser();
 		const page = await go("/approve?request=7&project=default");

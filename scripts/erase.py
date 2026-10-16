@@ -80,7 +80,7 @@ Rows are counted in the files, not in what a query sees: Iceberg's `_deleted`
 column keeps hidden rows in a scan, marked, so "gone" below means gone from
 every live data file, not merely hidden.
 
-## Six tables, and everyone merged into the person
+## Seven tables, and everyone merged into the person
 
 `events` by `person_id`; `person_event_daily` by `person_key`, which the
 rollup is keyed on — an erasure that missed it left all 52,690 of a person's
@@ -88,10 +88,28 @@ events there; `person_event_first`, each person's first events, by
 `person_id` as events are; `person_overrides` on either side;
 `person_distinct_ids`, each of their distinct ids, by `person_id`; and
 `persons` by `id`; and `person_event_revenue`, each revenue event once, by
-`person_id` as events are, where the deployment keeps it. A person that was
-merged into another is the same human: an override re-points their events,
-so they are erased with them. The count table holds no one, and is mended by
-reconciliation instead.
+`person_id` as events are. A person that was merged into another is the
+same human: an override re-points their events, so they are erased with
+them. The count table holds no one, and is mended by reconciliation instead.
+
+## Only the tables there are
+
+Every table but `events` is looked for first, and one that is not there is
+left out, of the erasure and of its report: a stream the deployment never
+made, as a parked product's often is. The test deployment has neither
+`person_distinct_ids` (batch exports) nor `person_event_revenue` (revenue
+analytics), and the run that assumed it had the first exited 1 before
+erasing anyone. Whether a table is there decides it, not `PRODUCTS`: a
+parked product's table that is there holds the person's rows from when it
+was offered, and an erasure is owed wherever their rows are.
+
+## A claim given back
+
+A run that claimed requests and then failed gives its claim back on
+`/release`, so the next run — tomorrow's, or one started with
+`POST /v0/erasures/run` — takes them at once. A run that dies before it can,
+killed at the daily job's 30 minutes say, leaves the claim to lapse after
+its six hours' lease.
 
 ## Delete files are retired too
 
@@ -138,11 +156,13 @@ TABLES = (
     "person_overrides",
     "person_distinct_ids",
     "persons",
+    # Kept by reconciliation where the deployment streams revenue events
+    # (`packages/rollup/src/revenue.ts`).
+    "person_event_revenue",
 )
 
-# Kept by reconciliation where the deployment streams revenue events
-# (`packages/rollup/src/revenue.ts`): erased as events are, where it is.
-OPTIONAL = ("person_event_revenue",)
+# Every deployment's: the one table not looked for first.
+REQUIRED = ("events",)
 
 # Hidden rows rewritten out of the files, but never deleted here: a
 # recording's blocks are in R2, which only the Worker reaches, so it hides a
@@ -193,10 +213,20 @@ def where(table: str) -> str:
     return f"id IN {ids}"
 
 
+def present(spark, namespace: str, tables: tuple[str, ...] = TABLES) -> tuple[str, ...]:
+    """Those of `tables` this deployment has: `events`, and each of the rest it made."""
+    return tuple(
+        t for t in tables if t in REQUIRED or spark.catalog.tableExists(f"r2.{namespace}.{t}")
+    )
+
+
 def merged_into(spark, namespace: str, ids: list[str]) -> list[str]:
     """Every person merged into these, followed until nothing new turns up."""
     found = set(ids)
     frontier = set(ids)
+    # Without overrides, nobody was merged into anyone.
+    if not spark.catalog.tableExists(f"r2.{namespace}.person_overrides"):
+        return sorted(found)
     while frontier:
         people(spark, "frontier", sorted(frontier))
         # `_deleted` keeps rows a delete file hides: the route hides a
@@ -375,28 +405,54 @@ def queue_call(url: str, token: str, body: dict, timeout: int = 60) -> dict:
 DONE_TIMEOUT = 600
 
 
-def claim(queue: str, token: str) -> tuple[list[dict], list[str]]:
+def release(queue: str, token: str, batch: str) -> None:
     """
-    Everything queued: the requests claimed, and their person ids, a page at a
-    time. Fewer ids than the claim counted is a fault, raised before anyone is
-    erased: reported done, the queue would forget the rest.
+    Gives a failed run's claim back, so that the next run takes its requests at
+    once rather than when the lease lapses. Tried once: should it fail, the
+    lease lapses all the same.
     """
-    claimed = queue_call(queue + "/claim", token, {})
+    try:
+        given = queue_call(queue + "/release", token, {"batch": batch})
+        print(f"queue: {given.get('released', 0)} erasures given back for the next run")
+    except Exception as error:  # noqa: BLE001 — the lease lapses in six hours regardless
+        print(
+            f"queue: the claim was not given back, and lapses in six hours: {error}",
+            file=sys.stderr,
+        )
+
+
+def claim(
+    queue: str, token: str, projects: list[str] | None = None
+) -> tuple[str, list[dict], list[str]]:
+    """
+    Everything queued, or these projects' alone: the batch's name, the
+    requests claimed, and their person ids, a page at a time. Fewer ids than
+    the claim counted is a fault, raised before anyone is erased, the claim
+    given back: reported done, the queue would forget the rest.
+    """
+    claimed = queue_call(queue + "/claim", token, {"projects": projects} if projects else {})
+    batch = claimed["batch"]
     requests = claimed["requests"]
     owed = sum(request["person_ids"] for request in requests)
     ids: set[str] = set()
     handed = 0
     after = None
-    while requests:
-        page = queue_call(queue + "/ids", token, {"batch": claimed["batch"], "after": after})
-        handed += len(page["person_ids"])
-        ids.update(page["person_ids"])
-        after = page["next"]
-        if after is None:
-            break
-    if handed != owed:
-        raise RuntimeError(f"the queue handed over {handed} of the {owed} person ids it claimed")
-    return requests, sorted(ids)
+    try:
+        while requests:
+            page = queue_call(queue + "/ids", token, {"batch": batch, "after": after})
+            handed += len(page["person_ids"])
+            ids.update(page["person_ids"])
+            after = page["next"]
+            if after is None:
+                break
+        if handed != owed:
+            raise RuntimeError(
+                f"the queue handed over {handed} of the {owed} person ids it claimed"
+            )
+    except Exception:
+        release(queue, token, batch)
+        raise
+    return batch, requests, sorted(ids)
 
 
 # A run of many people lists the first few by id, and counts the rest.
@@ -413,7 +469,11 @@ def erase(spark, ns: str, asked: list[str], dry_run: bool) -> tuple[int, dict]:
     if len(ids) > LISTED:
         print(f"  and {len(ids) - LISTED} more")
 
-    tables = TABLES + tuple(t for t in OPTIONAL if spark.catalog.tableExists(f"r2.{ns}.{t}"))
+    # Those there are: a table never made is left out of the erasure and its report.
+    tables = present(spark, ns)
+    for table in TABLES:
+        if table not in tables:
+            print(f"{table:20} not here: never made, as a parked product's may not be")
     before = {table: count(spark, ns, table) if ids else (0, 0) for table in tables}
     modes = {table: delete_mode(spark, ns, table) for table in tables}
     for table in tables:
@@ -499,11 +559,18 @@ def main() -> int:
     who.add_argument("--queue", help="The Worker's /_plovent/erase, to drain its queue")
     parser.add_argument("--queue-token-file", help="ERASURE_TOKEN, for --queue")
     parser.add_argument(
+        "--projects",
+        help="With --queue, these projects' erasures alone, comma-separated: a run a token on "
+        "some projects started (API.md §7.5). Every project's unless given",
+    )
+    parser.add_argument(
         "--dry-run", action="store_true", help="Say what would be erased; change nothing"
     )
     args = parser.parse_args()
 
     claimed: list[dict] = []
+    batch = ""
+    queue = (args.queue or "").rstrip("/")
     queue_token = ""
     if args.queue:
         if not args.queue_token_file:
@@ -516,14 +583,21 @@ def main() -> int:
             )
             return 2
         queue_token = Path(args.queue_token_file).read_text().strip()
+        projects = [p for p in (args.projects or "").split(",") if p] or None
         try:
-            claimed, asked = claim(args.queue.rstrip("/"), queue_token)
+            batch, claimed, asked = claim(queue, queue_token, projects)
         except Exception as error:  # noqa: BLE001 — any failure to reach the queue ends the run
             print(f"could not claim the queue: {error}", file=sys.stderr)
             return 3
-        print(f"queue: {len(claimed)} erasures claimed, {len(asked)} person ids")
+        scope = f" for {', '.join(projects)}" if projects else ""
+        print(f"queue: {len(claimed)} erasures claimed{scope}, {len(asked)} person ids")
     else:
         asked = args.ids
+
+    # Whatever stops this run after its claim gives the claim back, for the next run.
+    def give_back() -> None:
+        if claimed:
+            release(queue, queue_token, batch)
 
     # Validated before anything is asked: anything but a person id is a fault.
     for person in asked:
@@ -531,22 +605,28 @@ def main() -> int:
             uuid.UUID(person)
         except ValueError:
             print(f"not a person id: {person}", file=sys.stderr)
+            give_back()
             return 2
 
-    started = time.monotonic()
-    token = Path(args.token_file).read_text().strip()
-    spark = session(args.account, args.bucket, token, "plovent-erase")
-    code, report = erase(spark, args.namespace, [p.lower() for p in asked], args.dry_run)
-    report["seconds"] = round(time.monotonic() - started)
-
-    if claimed and code == 0:
-        done = queue_call(
-            args.queue.rstrip("/") + "/done",
-            queue_token,
-            {"ids": [request["id"] for request in claimed], "report": report},
-            timeout=DONE_TIMEOUT,
-        )
-        print(f"queue: {done['completed']} erasures recorded as done")
+    try:
+        started = time.monotonic()
+        token = Path(args.token_file).read_text().strip()
+        spark = session(args.account, args.bucket, token, "plovent-erase")
+        code, report = erase(spark, args.namespace, [p.lower() for p in asked], args.dry_run)
+        report["seconds"] = round(time.monotonic() - started)
+        if claimed and code == 0:
+            done = queue_call(
+                queue + "/done",
+                queue_token,
+                {"ids": [request["id"] for request in claimed], "report": report},
+                timeout=DONE_TIMEOUT,
+            )
+            print(f"queue: {done['completed']} erasures recorded as done")
+        elif code != 0:
+            give_back()
+    except BaseException:
+        give_back()
+        raise
     return code
 
 

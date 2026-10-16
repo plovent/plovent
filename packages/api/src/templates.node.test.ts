@@ -55,13 +55,15 @@ describe("a credential's template", () => {
 		expect(typeof accessOf(["agent", "editor"], undefined)).toBe("string");
 	});
 
-	it("`agent` holds what the loop needs, and no rows of people's data", () => {
+	it("`agent` holds what the loop needs, recordings among it, and no rows of events or people", () => {
 		const agent: readonly string[] = PRESETS.agent;
 		for (const scope of [
 			"query:read",
 			"insight:read",
 			"dashboard:read",
 			"error_tracking:read",
+			// Since 2026-10-16: what a visit was, to diagnose it, never what its recording masks.
+			"session_recording:read",
 			"project:read",
 			"activity_log:read",
 			"feature_flag:write",
@@ -70,7 +72,7 @@ describe("a credential's template", () => {
 		]) {
 			expect(agent).toContain(scope);
 		}
-		for (const scope of ["person:read", "event:read", "sql:read", "session_recording:read"]) {
+		for (const scope of ["person:read", "event:read", "sql:read", "session_recording:write"]) {
 			expect(agent).not.toContain(scope);
 		}
 	});

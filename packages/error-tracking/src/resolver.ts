@@ -249,6 +249,12 @@ export function symbolResolver(options: ResolverOptions): SourceMapResolver & {
 				return stored instanceof Uint8Array ? stored : undefined;
 			},
 		});
+		// Held back by the project's hosts or its hour (API.md §5.22): said on the frame, kept in
+		// the isolate a few minutes, and never stored as the set's failure, so it is tried again.
+		if (fetched.kind === "held") {
+			caches.keepFailure(url, fetched.error, t);
+			return fetched.error;
+		}
 		if (fetched.kind !== "fetched" && fetched.kind !== "rescued") return fail(fetched);
 		let bytes: Uint8Array;
 		let cache: SourceMapCache | JsResolveError;

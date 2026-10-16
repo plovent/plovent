@@ -16,7 +16,13 @@
  * steps/event-processing/process-groups-step.ts.
  */
 
-import { type GroupVersion, type Properties, rowBytes, SQL_LIMITS } from "@plovent/schema";
+import {
+	type GroupVersion,
+	type Properties,
+	rowBytes,
+	SQL_LIMITS,
+	storedJson,
+} from "@plovent/schema";
 
 /** The group, as its object holds it. */
 export interface GroupRow {
@@ -86,7 +92,7 @@ export class GroupRecord {
 			project_id: existing?.project_id ?? projectId,
 			group_type: existing?.group_type ?? groupType,
 			group_key: existing?.group_key ?? groupKey,
-			properties: JSON.stringify(properties),
+			properties: storedJson(properties),
 			// A group is created at the event that first named it, and keeps that
 			// time however often it is identified again.
 			created_at: existing?.created_at ?? timestamp,

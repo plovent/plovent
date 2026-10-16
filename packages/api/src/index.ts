@@ -1,6 +1,7 @@
 export {
 	type ApiEnv,
 	type ApiOptions,
+	type IngestLimitsFacts,
 	type ApiProjects,
 	askLogsAlertCounts,
 	askSaved,
@@ -30,12 +31,13 @@ export {
 	type EvaluationsDeps,
 } from "./evaluationroutes.ts";
 export { EXPORT_TTL_MS, sweepExports } from "./exports.ts";
+export type { DroppedRows, Health, HealthProblem, Heartbeat } from "./health.ts";
 export { openApi } from "./openapi.ts";
 // The products a deployment parks (API.md §3.12), as `GET /v0` names them.
 export type { Product } from "@plovent/schema";
 // And the scopes only their routes ask for, which OAuth offers no more while they are parked (§9).
 export { offeredScopes, PARKED_SCOPES } from "./products.ts";
-export { MAX_BLOCKS, type Recordings } from "./recordings.ts";
+export { MAX_BLOCKS, type Recordings, recordingPageOf } from "./recordings.ts";
 export { ask, readQuestion } from "./question.ts";
 export { revenueEventNames } from "./revenue.ts";
 export * as schema from "./schema.ts";
@@ -58,9 +60,11 @@ export {
 	SCOPES,
 } from "./scopes.ts";
 export {
+	DEFAULT_TOKEN_LIFETIME_MS,
 	EVERY_PROJECT,
 	MemoryTokenStore,
 	objectTokenStore,
+	type Revoked,
 	TOKEN_PREFIX,
 	TokenDO,
 	type TokenRecord,

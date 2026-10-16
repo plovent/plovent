@@ -10,7 +10,7 @@
  * table only over the days its rows arrived.
  */
 
-import { AnswerError, recordingsList } from "@plovent/query";
+import { AnswerError, lateBuilt, recordingsList } from "@plovent/query";
 import {
 	type DeletePorts,
 	deleteRecording,
@@ -23,27 +23,108 @@ import {
 } from "@plovent/replay";
 import { invalid, notFound } from "./errors.ts";
 import { rayTerm } from "./issuelifecycle.ts";
-import { recordingJson } from "./lists.ts";
-import { type Answering, buildOf, engineError } from "./question.ts";
+import { issueFilter, recordingJson } from "./lists.ts";
+import { type Answering, buildOf, engineError, priced } from "./question.ts";
 
 /** What the API is given to reach recordings: R2's blocks, the rows' stream, and hiding. */
 export type Recordings = DeletePorts;
 
 const HOUR_MS = 3_600_000;
+const DAY_MS = 86_400_000;
 
 /** At most this many blocks a request, PostHog's for its own player. */
 export const MAX_BLOCKS = 100;
 
 const NOT_FOUND = "Recording not found";
 
+/**
+ * Where a person watches a recording, from the auth Worker's issuer
+ * (`AUTH_ISSUER`, such as `https://auth.example.com/api/auth`): its player at
+ * `/recordings/{session}` on that origin, naming the project, as the approval
+ * page names it. None without an issuer, or with one that is no URL.
+ */
+export function recordingPageOf(
+	issuer: string | undefined,
+): ((session: string, project: string) => string) | undefined {
+	if (!issuer) return undefined;
+	let origin: string;
+	try {
+		origin = new URL(issuer).origin;
+	} catch {
+		return undefined;
+	}
+	if (!/^https?:\/\//.test(origin)) return undefined;
+	return (session, project) =>
+		`${origin}/recordings/${encodeURIComponent(session)}?project=${encodeURIComponent(project)}`;
+}
+
+/** How many recordings an issue's answer names (§5.22): enough to watch one, few enough to read. */
+export const ISSUE_RECORDINGS = 3;
+
+/** How long before an issue was last seen its recordings are looked for. */
+const ISSUE_RECORDINGS_DAYS = 7;
+
+/**
+ * The newest recordings of sessions in which an issue occurred (§5.22): the
+ * `recordings` question of sessions holding one of its exceptions, those
+ * started in the week before it was last seen, newest first. Each named
+ * as a model reads it: its session, when it started and for how long, its
+ * first page, and where a person watches it.
+ */
+export async function issueRecordings(
+	issue: string,
+	lastSeen: number | null,
+	answering: Answering,
+): Promise<Array<Record<string, unknown>>> {
+	const now = answering.now();
+	const plan = await lateBuilt(
+		(given) =>
+			recordingsList(
+				{
+					window: {
+						from: new Date(Math.min(lastSeen ?? now, now) - ISSUE_RECORDINGS_DAYS * DAY_MS),
+						to: new Date(now),
+					},
+					now,
+					entities: [{ event: "$exception", filters: issueFilter(issue, answering) }],
+					order: "start_time",
+					direction: "desc",
+					limit: ISSUE_RECORDINGS,
+				},
+				given,
+			),
+		buildOf(answering),
+		answering.late_index,
+	);
+	await priced(plan, {}, { max_bytes: answering.maxBytes }, answering);
+	let rows: Array<Record<string, unknown>>;
+	try {
+		const answer = await answering.engine.run(plan);
+		if (answering.meter && answer.scanned_bytes) answering.meter.charge(answer.scanned_bytes);
+		rows = answer.rows;
+	} catch (error) {
+		throw engineError(new AnswerError(plan, error));
+	}
+	return rows.slice(0, ISSUE_RECORDINGS).map((row) => {
+		const shown = recordingJson(row, now, answering.player);
+		return {
+			id: shown.id,
+			start_time: shown.start_time,
+			recording_duration: shown.recording_duration,
+			start_url: shown.start_url,
+			...(shown.player_url === undefined ? {} : { player_url: shown.player_url }),
+		};
+	});
+}
+
 /** A session id from a path, as capture keeps it; anything else is no recording. */
-function sessionIdOf(id: string): string {
+export function sessionIdOf(id: string): string {
 	if (sessionIdProblem(id) !== null || id === "") throw notFound(NOT_FOUND);
 	return normalizeSessionId(id);
 }
 
 /** The session's blocks, if it has any to play: recorded, not deleted, not expired. */
-async function playable(
+export async function playable(
 	recordings: Recordings,
 	project: string,
 	sessionId: string,
@@ -96,7 +177,7 @@ export async function getRecording(
 	// Blocks whose rows have not landed yet, or rows a deletion hid.
 	const row = rows[0];
 	if (!row) throw notFound(NOT_FOUND);
-	return { recording: recordingJson(row, now) };
+	return { recording: recordingJson(row, now, answering.player) };
 }
 
 /** A blob key: a whole number, as PostHog's are, and not negative. */
@@ -203,6 +284,19 @@ export interface RayRequest {
 	timestamp: string | null;
 }
 
+/** A request a recording's network capture kept, as read from its event. */
+export interface RecordedRequest {
+	url: string;
+	method: string | null;
+	/** Its response's status, as the page saw it or its timing entry says; null where neither does. */
+	status: number | null;
+	/** What made it: `fetch`, `xmlhttprequest`, `script`, `img`, …; null where not said. */
+	initiator: string | null;
+	ray_id: string | null;
+	/** Epoch ms: the request's own time, else its event's. */
+	at: number | null;
+}
+
 const isObject = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -216,32 +310,55 @@ function rayIdOf(request: Record<string, unknown>): string | undefined {
 	return undefined;
 }
 
-/** The requests with a Ray ID in one recorded event, a network plugin's. */
-function rayRequestsOf(event: unknown): RayRequest[] {
+/** The requests in one recorded event, a network plugin's: none for any other event. */
+export function requestsOf(event: unknown): RecordedRequest[] {
 	if (!isObject(event) || event.type !== 6 || !isObject(event.data)) return [];
 	if (event.data.plugin !== NETWORK_PLUGIN || !isObject(event.data.payload)) return [];
 	const requests = event.data.payload.requests;
 	if (!Array.isArray(requests)) return [];
-	const out: RayRequest[] = [];
+	const out: RecordedRequest[] = [];
 	for (const request of requests) {
 		if (!isObject(request)) continue;
-		const ray = rayIdOf(request);
-		if (!ray) continue;
 		const status = request.responseStatus ?? request.status;
 		const at = request.timestamp ?? event.timestamp;
 		out.push({
 			url: typeof request.name === "string" ? request.name : "",
 			method: typeof request.method === "string" ? request.method : null,
 			status: typeof status === "number" ? status : null,
-			ray_id: ray,
-			timestamp: typeof at === "number" ? new Date(at).toISOString() : null,
+			initiator: typeof request.initiatorType === "string" ? request.initiatorType : null,
+			ray_id: rayIdOf(request) ?? null,
+			at: typeof at === "number" ? at : null,
 		});
 	}
 	return out;
 }
 
-/** Each line of a played-back recording, `[windowId, event]`, parsed as it streams. */
-async function* recordedEvents(stream: ReadableStream<Uint8Array>): AsyncGenerator {
+/** The requests with a Ray ID in one recorded event, a network plugin's. */
+function rayRequestsOf(event: unknown): RayRequest[] {
+	return requestsOf(event).flatMap((request) =>
+		request.ray_id === null
+			? []
+			: [
+					{
+						url: request.url,
+						method: request.method,
+						status: request.status,
+						ray_id: request.ray_id,
+						timestamp: request.at === null ? null : new Date(request.at).toISOString(),
+					},
+				],
+	);
+}
+
+/**
+ * Each line of a played-back recording, `[windowId, event]`, parsed as it
+ * streams; with `wanted`, only the lines it keeps, each tested as text
+ * before it is parsed, so a full snapshot no reader needs costs no parse.
+ */
+export async function* recordedEvents(
+	stream: ReadableStream<Uint8Array>,
+	wanted?: (line: string) => boolean,
+): AsyncGenerator {
 	const decoder = new TextDecoder();
 	let held = "";
 	const reader = stream.getReader();
@@ -251,7 +368,7 @@ async function* recordedEvents(stream: ReadableStream<Uint8Array>): AsyncGenerat
 		const lines = held.split("\n");
 		held = done ? "" : (lines.pop() ?? "");
 		for (const line of lines) {
-			if (line.trim() === "") continue;
+			if (line.trim() === "" || (wanted && !wanted(line))) continue;
 			try {
 				const parsed: unknown = JSON.parse(line);
 				yield Array.isArray(parsed) ? parsed[1] : parsed;

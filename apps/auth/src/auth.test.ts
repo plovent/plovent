@@ -15,6 +15,7 @@ declare global {
 	namespace Cloudflare {
 		interface Env {
 			AUTH_DB: D1Database;
+			TOKENS: Fetcher;
 			TEST_MIGRATIONS: import("cloudflare:test").D1Migration[];
 		}
 	}
@@ -191,11 +192,11 @@ describe("the authorization server", () => {
 		expect(metadata.client_id_metadata_document_supported).toBe(true);
 	});
 
-	it("ticks only the viewer's reads on the consent page, and leaves people's data to be ticked", async () => {
+	it("ticks the viewer's reads and recordings on the consent page, and leaves the rest of people's data to be ticked", async () => {
 		const made = await SELF.fetch(
 			`${AUTH}/api/auth/accounts`,
 			json({
-				token: "admin-token",
+				token: "owner-token",
 				email: "consent@example.com",
 				name: "C",
 				password: "a-long-password-1",
@@ -216,8 +217,12 @@ describe("the authorization server", () => {
 		expect(box("query:read")).toBe("checked");
 		expect(box("dashboard:read")).toBe("checked");
 		expect(box("event:read")).toBe("");
-		expect(box("session_recording:read")).toBe("");
+		// The agent template's since 2026-10-16: what a visit was, to diagnose it (API.md §3.2).
+		expect(box("session_recording:read")).toBe("checked");
 		expect(consentPage).toContain("People's data");
+		expect(consentPage).not.toMatch(
+			/People's data<\/strong><br><small class="muted">[^<]*recordings/,
+		);
 		// The setup page starts at the viewer's too.
 		const setup = await (await SELF.fetch(`${AUTH}/setup`)).text();
 		expect(setup).toMatch(/value="query:read" checked>/);
@@ -228,7 +233,7 @@ describe("the authorization server", () => {
 		const made = await SELF.fetch(
 			`${AUTH}/api/auth/accounts`,
 			json({
-				token: "admin-token",
+				token: "owner-token",
 				email: "writes@example.com",
 				name: "W",
 				password: "a-long-password-1",
@@ -266,7 +271,7 @@ describe("the authorization server", () => {
 		const made = await SELF.fetch(
 			`${AUTH}/api/auth/accounts`,
 			json({
-				token: "admin-token",
+				token: "owner-token",
 				email: "reader@example.com",
 				name: "R",
 				password: "a-long-password-1",
@@ -289,7 +294,7 @@ describe("the authorization server", () => {
 		const made = await SELF.fetch(
 			`${AUTH}/api/auth/accounts`,
 			json({
-				token: "admin-token",
+				token: "owner-token",
 				email: "agentish@example.com",
 				name: "A",
 				password: "a-long-password-1",
@@ -313,7 +318,7 @@ describe("the authorization server", () => {
 		const made = await SELF.fetch(
 			`${AUTH}/api/auth/accounts`,
 			json({
-				token: "admin-token",
+				token: "owner-token",
 				email: "owners@example.com",
 				name: "O",
 				password: "a-long-password-1",
@@ -354,7 +359,7 @@ describe("the authorization server", () => {
 		const made = await SELF.fetch(
 			`${AUTH}/api/auth/accounts`,
 			json({
-				token: "admin-token",
+				token: "owner-token",
 				email: "agent-owners@example.com",
 				name: "A",
 				password: "a-long-password-1",
@@ -380,7 +385,7 @@ describe("the authorization server", () => {
 		const scopesOf = async (email: string, scopes: string[]) => {
 			const made = await SELF.fetch(
 				`${AUTH}/api/auth/accounts`,
-				json({ token: "admin-token", email, name: "P", password: "a-long-password-1", scopes }),
+				json({ token: "owner-token", email, name: "P", password: "a-long-password-1", scopes }),
 			);
 			expect(made.status, await made.clone().text()).toBe(200);
 			const row = await env.AUTH_DB.prepare("SELECT scopes FROM user WHERE email = ?")
@@ -421,7 +426,7 @@ describe("the authorization server", () => {
 		const account = (email: string, scopes: string[]) =>
 			SELF.fetch(
 				`${AUTH}/api/auth/accounts`,
-				json({ token: "admin-token", email, name: "P", password: "a-long-password-1", scopes }),
+				json({ token: "owner-token", email, name: "P", password: "a-long-password-1", scopes }),
 			);
 		const scopesOf = async (email: string) =>
 			(await env.AUTH_DB.prepare("SELECT scopes FROM user WHERE email = ?").bind(email).first())
@@ -465,7 +470,7 @@ describe("the authorization server", () => {
 		const made = await SELF.fetch(
 			`${AUTH}/api/auth/accounts`,
 			json({
-				token: "admin-token",
+				token: "owner-token",
 				email: "ada@example.com",
 				name: "Ada",
 				password: "a-long-password-1",
@@ -557,7 +562,7 @@ describe("the authorization server", () => {
 		expect((await account("site-admin-token", "ab@example.com", ["site-b", "site-a"])).status).toBe(
 			403,
 		);
-		expect((await account("admin-token", "z@example.com", ["site-z"])).status).toBe(200);
+		expect((await account("owner-token", "z@example.com", ["site-z"])).status).toBe(200);
 		const projectsOf = async (email: string) => {
 			const { status, body } = await authorize({
 				scope: "query:read",
@@ -573,7 +578,7 @@ describe("the authorization server", () => {
 		// Named none: one, as a token the API issues, not all the maker's.
 		expect((await account("site-admin-token", "b@example.com")).status).toBe(200);
 		expect(await projectsOf("b@example.com")).toEqual(["site-b"]);
-		expect((await account("admin-token", "default@example.com")).status).toBe(200);
+		expect((await account("owner-token", "default@example.com")).status).toBe(200);
 		expect(await projectsOf("default@example.com")).toEqual(["default"]);
 		expect((await account("site-admin-token", "bc@example.com", ["site-b", "site-c"])).status).toBe(
 			200,
@@ -587,6 +592,230 @@ describe("the authorization server", () => {
 		const go = browser();
 		const response = await go("/api/auth/sign-in/api-token", json({ token: "nope" }));
 		expect(response.status).toBe(401);
+	});
+
+	it("refuses ADMIN_TOKEN, to sign in and to make accounts: it issues a token, and that does", async () => {
+		const signIn = await browser()("/api/auth/sign-in/api-token", json({ token: "admin-token" }));
+		expect(signIn.status).toBe(403);
+		expect(await signIn.text()).toContain("break-glass");
+		const made = await SELF.fetch(
+			`${AUTH}/api/auth/accounts`,
+			json({
+				token: "admin-token",
+				email: "glass@example.com",
+				name: "G",
+				password: "a-long-password-1",
+				scopes: ["query:read"],
+			}),
+		);
+		expect(made.status).toBe(403);
+		expect(await made.text()).toContain("POST /v0/tokens");
+		expect(await capOf("glass@example.com")).toBeUndefined();
+	});
+
+	it("makes no account under the address a token's person has, which would be taken for them", async () => {
+		const made = await SELF.fetch(
+			`${AUTH}/api/auth/accounts`,
+			json({
+				token: "owner-token",
+				email: "token-tok_d02@tokens.invalid",
+				name: "Not a token",
+				password: "a-long-password-1",
+				scopes: ["query:read"],
+			}),
+		);
+		expect(made.status).toBe(400);
+		expect(await made.text()).toContain("kept for people signed in as API tokens");
+	});
+});
+
+// ---------------------------------------------------------------------------
+// A token sign-in lasts only while its token does: the API is asked again, by
+// the token's id through its `Tokens` entrypoint, before anything is granted.
+
+/** Revokes a token, as `DELETE /v0/tokens/{id}` would: the stand-in's lever. */
+const revoke = (id: string) =>
+	env.TOKENS.fetch(`https://tokens.internal/_test/revoke/${id}`, { method: "POST" });
+
+/** Signs in as an API token mid-authorization, up to the consent page: where each test goes on from. */
+async function upToConsent(token: string, scope = "query:read") {
+	const go = browser();
+	const clientId = await register(scope);
+	const { verifier, challenge } = await pkce();
+	const toSignIn = await go(
+		`/api/auth/oauth2/authorize?${new URLSearchParams({
+			response_type: "code",
+			client_id: clientId,
+			redirect_uri: REDIRECT,
+			scope,
+			state: "s-1",
+			code_challenge: challenge,
+			code_challenge_method: "S256",
+			resource: RESOURCE,
+		})}`,
+	);
+	const signedIn = await go(
+		"/api/auth/sign-in/api-token",
+		json({ token, oauth_query: signedQuery(toSignIn.headers.get("location") as string) }),
+	);
+	expect(signedIn.status, await signedIn.clone().text()).toBe(200);
+	const next = (await signedIn.json()) as { url?: string; redirect_uri?: string };
+	const consentLocation = next.url ?? next.redirect_uri ?? "";
+	const consent = () =>
+		go(
+			"/api/auth/oauth2/consent",
+			json({ accept: true, scope, oauth_query: signedQuery(consentLocation) }),
+		);
+	const redeem = (code: string) =>
+		SELF.fetch(`${AUTH}/api/auth/oauth2/token`, {
+			method: "POST",
+			headers: { "content-type": "application/x-www-form-urlencoded" },
+			body: new URLSearchParams({
+				grant_type: "authorization_code",
+				code,
+				redirect_uri: REDIRECT,
+				client_id: clientId,
+				code_verifier: verifier,
+				resource: RESOURCE,
+			}),
+		});
+	return { go, consentLocation, consent, redeem };
+}
+
+const tokenPerson = (id: string) =>
+	env.AUTH_DB.prepare("SELECT id FROM user WHERE email = ?")
+		.bind(`token-${id}@tokens.invalid`)
+		.first();
+
+describe("a person signed in as an API token", () => {
+	it("is refused consent once the token is revoked, and their person and sessions go with it", async () => {
+		const { go, consentLocation, consent } = await upToConsent("doomed-consent-token");
+		expect((await go(consentLocation)).status).toBe(200);
+		expect(await tokenPerson("tok_d01")).not.toBeNull();
+		await revoke("tok_d01");
+		const refused = await consent();
+		expect(refused.status).toBe(400);
+		expect(await refused.text()).toContain("revoked or has expired");
+		expect(await tokenPerson("tok_d01")).toBeNull();
+		// Its session went with it: the consent page sends them to sign in again.
+		const page = await go(consentLocation);
+		expect(page.status).toBe(302);
+		expect(new URL(page.headers.get("location") as string, AUTH).pathname).toBe("/sign-in");
+		// And signing in again with it is refused: it is no token now.
+		expect(
+			(await go("/api/auth/sign-in/api-token", json({ token: "doomed-consent-token" }))).status,
+		).toBe(401);
+	});
+
+	it("is issued no token once the token is revoked, though it consented before", async () => {
+		const { consent, redeem } = await upToConsent("doomed-issue-token");
+		const consented = await consent();
+		expect(consented.status).toBe(200);
+		const back = new URL(
+			((await consented.json()) as { url?: string; redirect_uri?: string }).url ?? "",
+		);
+		await revoke("tok_d02");
+		const token = await redeem(back.searchParams.get("code") ?? "");
+		expect(token.status).not.toBe(200);
+		expect(await token.text()).toContain("revoked or has expired");
+		expect(await tokenPerson("tok_d02")).toBeNull();
+	});
+
+	it("is refused for now, and kept, where the API cannot say whether the token lasts", async () => {
+		const { consent } = await upToConsent("unanswered-token");
+		const refused = await consent();
+		expect(refused.status).toBe(503);
+		expect(await refused.text()).toContain("temporarily_unavailable");
+		expect(await tokenPerson("tok_5e3")).not.toBeNull();
+	});
+
+	it("is not let in where the Worker cannot ask again: no TOKENS binding", async () => {
+		const { createAuth } = await import("./auth.ts");
+		const auth = createAuth({
+			...(env as unknown as import("./env.ts").Env),
+			TOKENS: undefined,
+		});
+		const response = await auth.handler(
+			new Request(`${AUTH}/api/auth/sign-in/api-token`, {
+				method: "POST",
+				headers: { "content-type": "application/json", origin: AUTH },
+				body: JSON.stringify({ token: "reader-token" }),
+			}),
+		);
+		expect(response.status).toBe(503);
+		expect(await response.text()).toContain("TOKENS binding");
+	});
+});
+
+// ---------------------------------------------------------------------------
+// Rate limits, by the address Cloudflare saw (cf-connecting-ip), counted in D1.
+
+/** A request from an address: each test its own, so their counts never meet. */
+const from = (address: string, init: RequestInit) => ({
+	...init,
+	headers: { ...(init.headers as Record<string, string>), "cf-connecting-ip": address },
+});
+
+describe("rate limits", () => {
+	it("let an address sign in three times in ten seconds, and another address on", async () => {
+		const attempt = (address: string) =>
+			SELF.fetch(
+				`${AUTH}/api/auth/sign-in/email`,
+				from(address, json({ email: "nobody@example.com", password: "a-wrong-password" })),
+			);
+		for (let i = 0; i < 3; i++) expect((await attempt("203.0.113.7")).status).toBe(401);
+		const limited = await attempt("203.0.113.7");
+		expect(limited.status).toBe(429);
+		expect(Number(limited.headers.get("x-retry-after"))).toBeGreaterThan(0);
+		expect((await attempt("203.0.113.8")).status).toBe(401);
+		// Kept in D1, so every isolate counts the same, by address and path.
+		const row = await env.AUTH_DB.prepare('SELECT count FROM "rateLimit" WHERE key = ?')
+			.bind("203.0.113.7|/sign-in/email")
+			.first<{ count: number }>();
+		expect(row?.count).toBe(3);
+	});
+
+	it("let an address register ten clients an hour, as dynamic registration has no other bound", async () => {
+		const registration = (address: string) =>
+			SELF.fetch(
+				`${AUTH}/api/auth/oauth2/register`,
+				from(
+					address,
+					json({
+						client_name: "Test client",
+						redirect_uris: [REDIRECT],
+						token_endpoint_auth_method: "none",
+						grant_types: ["authorization_code"],
+						response_types: ["code"],
+						scope: "query:read",
+					}),
+				),
+			);
+		for (let i = 0; i < 10; i++)
+			expect((await registration("198.51.100.9")).status, `registration ${i + 1}`).toBeLessThan(
+				300,
+			);
+		expect((await registration("198.51.100.9")).status).toBe(429);
+		expect((await registration("198.51.100.10")).status).toBeLessThan(300);
+	});
+
+	it("count an IPv6 address by its /64, so rotating within it does not reset the count", async () => {
+		const attempt = (address: string) =>
+			SELF.fetch(`${AUTH}/api/auth/sign-in/api-token`, from(address, json({ token: "nope" })));
+		for (const host of ["1", "2", "3"])
+			expect((await attempt(`2001:db8:5:6::${host}`)).status).toBe(401);
+		expect((await attempt("2001:db8:5:6::4")).status).toBe(429);
+	});
+
+	it("leave alone what comes without an address: the deployment's own Worker, through its binding", async () => {
+		for (let i = 0; i < 5; i++) {
+			const response = await SELF.fetch(
+				`${AUTH}/api/auth/sign-in/api-token`,
+				json({ token: "nope" }),
+			);
+			expect(response.status).toBe(401);
+		}
+		expect((await SELF.fetch(`${AUTH}/api/auth/jwks`)).status).toBe(200);
 	});
 });
 
@@ -1198,7 +1427,7 @@ describe("passkeys", () => {
 		const made = await SELF.fetch(
 			`${AUTH}/api/auth/accounts`,
 			json({
-				token: "admin-token",
+				token: "owner-token",
 				email: "grace@example.com",
 				name: "Grace",
 				password: "another-long-password",

@@ -25,6 +25,8 @@ const EVERYTHING: PrivacyFacts = {
 	dead_clicks: true,
 	cookieless: true,
 	logs_retention_days: 14,
+	events_retention_days: null,
+	heatmaps_retention_days: 90,
 	location: "the EU (R2 location hint eeur)",
 	controller: null,
 	contact: null,
@@ -236,6 +238,7 @@ describe("the privacy notice", () => {
 			{ data: "events", days: null },
 			{ data: "people", days: null },
 			{ data: "recordings", days: 90 },
+			{ data: "heatmaps", days: 90 },
 			{ data: "logs", days: 14 },
 			{ data: "cookieless_salts", days: 4.5 },
 		]);
@@ -254,6 +257,42 @@ describe("the privacy notice", () => {
 		expect(said).toContain(
 			"that visit's daily id, sealed so that only the site's analytics can read it",
 		);
+	});
+
+	it("says how long each thing is kept, and what deletes it, as the daily job and R2 do", async () => {
+		const { notice } = deployment({
+			privacy: { ...EVERYTHING, events_retention_days: 365, heatmaps_retention_days: 30 },
+		});
+		const answer = await notice();
+		expect(answer.facts.retention).toEqual([
+			{ data: "events", days: 365 },
+			{ data: "people", days: null },
+			{ data: "recordings", days: 90 },
+			{ data: "heatmaps", days: 30 },
+			{ data: "cookieless_salts", days: 4.5 },
+		]);
+		const kept = answer.sections.find((section) => section.id === "retention")?.paragraphs[0];
+		expect(kept?.split("\n")).toEqual([
+			"- **What you do on the site, as events**: 365 days. Once 365 whole days have passed since the day an event arrived, in UTC, a daily job deletes it, and the counts and summaries made from it; sooner if you ask for yours to be erased.",
+			"- **The profile built from them**, the properties the site gave you and the ids you were known by: until the site deletes it, or you ask for it to be erased.",
+			"- **Recordings**: 90 days. A recording leaves every list once 90 days have passed since the start of the day it began, in UTC. What it recorded is deleted 90 days after it was stored, and what was kept to find it — its summary and its console messages — by a daily job once 90 whole days have passed since the day it arrived.",
+			"- **Where you pointed, clicked and scrolled**: 30 days. Once 30 whole days have passed since the day it arrived, in UTC, a daily job deletes it.",
+			"- **The daily salts behind counting without cookies**: four and a half days from the start of their day, in UTC.",
+		]);
+		// Kept until deleted, where the deployment keeps events so; no heatmaps, no line of theirs.
+		const keeping = await deployment({
+			privacy: { ...EVERYTHING, heatmaps: false, recordings: null },
+		}).notice();
+		const said = text(keeping);
+		expect(said).toContain(
+			"- **What you do on the site, as events**: until the site deletes it, or you ask for yours to be erased.",
+		);
+		expect(said).not.toContain("Where you pointed");
+		expect(keeping.facts.retention.map((entry) => entry.data)).toEqual([
+			"events",
+			"people",
+			"cookieless_salts",
+		]);
 	});
 
 	it("names who runs the site, and how to reach them, from its settings over the deployment's", async () => {

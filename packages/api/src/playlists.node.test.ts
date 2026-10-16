@@ -34,6 +34,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { MemoryFlagStore } from "@plovent/flags";
 import type { PlaylistType } from "@plovent/library";
 import { LOCAL_CATALOG } from "@plovent/query";
 import { DuckDbEngine } from "@plovent/query/duckdb";
@@ -189,10 +190,15 @@ function recorded(recordings: MadeRecording[] = [], events: MadeEvent[] = []) {
 
 /** A project, its recordings and events where given. */
 function project(recordings?: MadeRecording[], events?: MadeEvent[]): Project {
-	if (!recordings && !events) return libraryProject(nodeSql(), { id: PROJECT });
+	// PostHog's queries leave test accounts in unless asked, as its tests' project does here
+	// (§5.16); the memory store keeps it at once, unawaited.
+	const flags = new MemoryFlagStore();
+	void flags.changeProjectSettings({ test_account_filters_default_checked: false }, 0);
+	if (!recordings && !events) return libraryProject(nodeSql(), { id: PROJECT, flags });
 	const made = recorded(recordings, events);
 	return libraryProject(nodeSql(), {
 		id: PROJECT,
+		flags,
 		engine: made.engine,
 		build: { catalog: LOCAL_CATALOG, dialect: "duckdb" },
 		recordings: made.recordings,

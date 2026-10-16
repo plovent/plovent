@@ -13,7 +13,7 @@
  */
 
 import type { Event, MergeKind, PersonOps, PersonStep } from "@plovent/schema";
-import { HELD_PROPERTIES, IDENTITY_EVENTS, startOfHour } from "@plovent/schema";
+import { HELD_PROPERTIES, IDENTITY_EVENTS, startOfHour, storedJson } from "@plovent/schema";
 import { correctTimestamp } from "./clock.ts";
 import { COOKIELESS_MODE_PROPERTY } from "./cookieless.ts";
 import { takeElementsChain } from "./elements.ts";
@@ -109,13 +109,13 @@ export function normalize(
 		person_key: "",
 		session_id: held(props.$session_id),
 		window_id: held(props.$window_id),
-		properties: JSON.stringify(storedProperties(wire, props, personless)),
+		properties: storedJson(storedProperties(wire, props, personless)),
 		person_properties: "{}",
 		person_created_at: null,
 		person_mode: personless ? "propertyless" : "full",
 		// A personless event belongs to no group either: PostHog deletes its
 		// `$group_N` properties in createEvent, which is the same column there.
-		groups: JSON.stringify(!personless && isRecord(props.$groups) ? props.$groups : {}),
+		groups: storedJson(!personless && isRecord(props.$groups) ? props.$groups : {}),
 		elements_chain: takeElementsChain({
 			$elements_chain: props.$elements_chain,
 			$elements: props.$elements,

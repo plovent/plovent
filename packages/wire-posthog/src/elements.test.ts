@@ -7,12 +7,18 @@
  *   nodejs/src/ingestion/common/steps/event-processing/create-event.test.ts
  *                                                        getElementsChain
  *
- * PostHog's also parse chains back into elements (`chainToElements`), which
- * ingest never needs; those assertions are left out, the string ones kept.
+ * and, at 7010e51660030249f57b81af64b48e408be9fff5, the same file's
+ * assertions of `chainToElements`, which reads a chain back for a
+ * recording's timeline.
  */
 
 import { describe, expect, it } from "vitest";
-import { elementsToString, extractElements, takeElementsChain } from "./elements.ts";
+import {
+	chainToElements,
+	elementsToString,
+	extractElements,
+	takeElementsChain,
+} from "./elements.ts";
 
 describe("elementsToString", () => {
 	// 'is reversible', the string half.
@@ -81,6 +87,78 @@ describe("elementsToString", () => {
 		const classes = ["b", "a"];
 		elementsToString([{ tag_name: "div", attr_class: classes }]);
 		expect(classes).toEqual(["b", "a"]);
+	});
+});
+
+describe("chainToElements", () => {
+	// 'is reversible', the elements half.
+	it("reads a chain back as its elements", () => {
+		const elements = chainToElements(
+			[
+				'a.small:data-attr="something \\" that; could mess up"href="/a-url"nth-child="1"nth-of-type="0"number="33"prop="value"style="min-height: 100vh;"text="bla bla"',
+				'button.btn.btn-primary:nth-child="0"nth-of-type="0"',
+				'div:nth-child="0"nth-of-type="0"',
+				'div:attr_id="nested"nth-child="0"nth-of-type="0"',
+			].join(";"),
+		);
+		expect(elements.length).toBe(4);
+		expect(elements[0]?.tag_name).toEqual("a");
+		expect(elements[0]?.href).toEqual("/a-url");
+		expect(elements[0]?.text).toEqual("bla bla");
+		expect(elements[0]?.attr_class).toEqual(["small"]);
+		expect(elements[0]?.attributes).toEqual({
+			prop: "value",
+			number: "33",
+			// PostHog's note: the escaped quote stays escaped, for parity.
+			"data-attr": 'something \\" that; could mess up',
+			style: "min-height: 100vh;",
+		});
+		expect(elements[0]?.nth_child).toEqual(1);
+		expect(elements[0]?.nth_of_type).toEqual(0);
+		expect(elements[1]?.attr_class).toEqual(["btn", "btn-primary"]);
+		expect(elements[3]?.attr_id).toEqual("nested");
+	});
+
+	it("handles empty strings", () => {
+		expect(chainToElements("")).toEqual([]);
+	});
+
+	it("handles broken class names", () => {
+		const elements = chainToElements('"a........small');
+		expect(elements).not.toEqual([]);
+		expect(elements[0]).toEqual(expect.objectContaining({ tag_name: "a", attr_class: ["small"] }));
+	});
+
+	it("handles element containing quotes and colons", () => {
+		const elements = chainToElements(
+			'a.small.xy:z:attr_class="xyz small\\""href="/a-url"nth-child="0"nth-of-type="0"',
+		);
+		expect(elements.length).toEqual(1);
+		expect(elements[0]).toEqual(
+			expect.objectContaining({
+				tag_name: "a",
+				href: "/a-url",
+				// PostHog's kludge: not fully reversible.
+				attr_class: ["small", "xy:z"],
+				attributes: { attr_class: 'xyz small\\"' },
+			}),
+		);
+	});
+
+	it("handles multiple classNames, and empty attributes", () => {
+		expect(
+			chainToElements(
+				'.another.something:attr__class="something another"nth-child="0"nth-of-type="0"',
+			),
+		).toEqual([
+			expect.objectContaining({
+				attr_class: ["another", "something"],
+				attributes: { attr__class: "something another" },
+			}),
+		]);
+		expect(chainToElements('div:empty=""nth-child="0"nth-of-type="0"')).toEqual([
+			expect.objectContaining({ tag_name: "div", attributes: { empty: "" } }),
+		]);
 	});
 });
 

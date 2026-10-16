@@ -1,0 +1,495 @@
+/**
+ * What an experiment's results say to do: plovent's verdict over the
+ * statistics `experiment-results.ts` runs, PostHog's, read as they are — a
+ * variant is significant only as they say, at the experiment's own level.
+ *
+ * - **`ship`:** a variant significantly better on the first primary metric,
+ *   once that significance can be acted on: a sequential test's at any
+ *   time; a fixed-horizon test's — Bayesian or frequentist — only once each
+ *   variant has the sample it was sized for, or the experiment is over, so a
+ *   significance reached early, which can turn back as people arrive, is
+ *   never shipped on (PostHog's "Significance reached ... is not a green
+ *   light"). A secondary metric the winner significantly harmed makes it a
+ *   trade-off for a person: `keep_control`.
+ * - **`keep_control`:** every variant significantly worse, or ruled out from
+ *   moving the metric by the effect it was sized for — its interval short of
+ *   the minimum detectable effect in the goal's direction — or a mix.
+ * - **`keep_running`:** neither yet, and time enough: with the days until
+ *   it can conclude, at its exposures a day so far — until each variant has
+ *   the sample it was sized for, or, past that, until its interval would
+ *   narrow enough to decide, its estimate holding.
+ * - **`inconclusive`:** neither, and not enough traffic to conclude within
+ *   its `max_duration_days` (28 unless set); final once past a limit it set,
+ *   or once ended. It says why, and the effects the data still allow: each
+ *   variant's interval.
+ *
+ * The sample a variant needs is sized from the control's own sums where they
+ * give a statistic; else from PostHog's `recommended_sample_size`, kept with
+ * the experiment when it launched (`experiment-estimate.ts`).
+ */
+
+import {
+	type Baseline,
+	calculateBaselineValue,
+	calculateExposureRate,
+	type CalculatorMetricType,
+	calculateVarianceFromStats,
+	DEFAULT_POWER,
+	samplePerVariant,
+	type Sizing,
+} from "./experiment-estimate.ts";
+import {
+	MINIMUM_EXPOSURES,
+	type ExperimentResults,
+	type StatsSettings,
+	type ValidatedSums,
+	type VariantResult,
+} from "./experiment-results.ts";
+import { varianceOf as statisticVariance } from "./experiment-stats.ts";
+
+/** What to do. */
+export type Decision = "ship" | "keep_control" | "keep_running" | "inconclusive";
+
+/** How a test variant stands against the control. */
+export type Outcome = "wins" | "loses" | "flat" | "open" | "insufficient";
+
+/** Why it was decided so, where its decision alone does not say. */
+export type VerdictReason =
+	| "trade_off"
+	| "not_enough_traffic"
+	| "past_max_duration"
+	| "ended"
+	| "early_significance"
+	| "unsized";
+
+/** An experiment's limit, where it sets none: four whole weeks. */
+export const DEFAULT_MAX_DURATION_DAYS = 28;
+
+/** One of an experiment's metrics, as the verdict reads it. */
+export interface VerdictMetric {
+	uuid: string;
+	name: string;
+	role: "primary" | "secondary";
+	goal: "increase" | "decrease";
+	/** What its control sizes it as (`calculatorMetricType`). */
+	metric_type: CalculatorMetricType;
+	/** Its answer's results; null where it failed. */
+	results: ExperimentResults | null;
+}
+
+export interface VerdictInput {
+	/** In the order they are read: the first primary metric decides. */
+	metrics: readonly VerdictMetric[];
+	settings: StatsSettings;
+	/** A percentage of the baseline, as PostHog's. */
+	minimum_detectable_effect: number;
+	power?: number;
+	/** Epoch ms. */
+	start: number;
+	now: number;
+	end: number | null;
+	/** Its own limit; null for none set. */
+	max_duration_days: number | null;
+	/** PostHog's `recommended_sample_size` as kept: the total it was sized for at launch. */
+	recommended_sample_size: number | null;
+	/** Each variant's share of the split, by key: an even split where not given. */
+	weights?: Readonly<Record<string, number>>;
+}
+
+/** A test variant against the control: how it stands, and what the data still allow. */
+export interface VariantStanding {
+	key: string;
+	outcome: Outcome;
+	/** The middle of its interval: the lift. */
+	delta: number | null;
+	/** Its interval, credible or confidence: the effects the data still allow; null without a statistic. */
+	interval: [number, number] | null;
+	exposures: number;
+}
+
+export interface Verdict {
+	decision: Decision;
+	/** Whether it stands: a decision made, or an undecided one past its limit or its end. */
+	final: boolean;
+	reason: VerdictReason | null;
+	/** `ship`: the variant to ship. */
+	variant: string | null;
+	/** What decides: the first primary metric. */
+	metric: { uuid: string; name: string; goal: "increase" | "decrease" };
+	/** How its lift is taken: relative unless the experiment says. */
+	difference: "relative" | "absolute";
+	/** `keep_running` and `inconclusive`: days until it could conclude, at its rate so far; null where it cannot be told. */
+	projected_days: number | null;
+	/** What it was sized for, and what it has. */
+	sized_for: {
+		/** A percentage of the baseline. */
+		minimum_detectable_effect: number;
+		/** The sample a variant needs; null where nothing sizes it yet. */
+		sample_per_variant: number | null;
+		/** Where that came from: the control's sums now, or the estimate kept at launch. */
+		source: "results" | "launch" | null;
+		/** Days since it started, to its end or now. */
+		days: number;
+		/** Exposures a day so far; null under a tenth of a day. */
+		exposures_per_day: number | null;
+		/** The limit it is held to: its own, or 28 days. */
+		max_duration_days: number;
+	};
+	variants: VariantStanding[];
+	/** `keep_control` for a trade-off: the secondary metrics the winner significantly harmed. */
+	harmed: Array<{ uuid: string; name: string; delta: number | null }>;
+	/** What to do, in words. */
+	recommendation: string;
+}
+
+const DAY_MS = 86_400_000;
+
+/** The level a sample is sized at: the frequentist method's alpha; the Bayesian's, the share outside its credible interval. */
+export function sizingAlphaOf(settings: StatsSettings): number {
+	return settings.method === "frequentist" ? settings.alpha : 1 - settings.ci_level;
+}
+
+/** How an experiment's samples are sized, from its statistics' settings. */
+export function sizingOf(
+	settings: StatsSettings,
+	minimumDetectableEffect: number,
+	power = DEFAULT_POWER,
+): Sizing {
+	return {
+		minimum_detectable_effect: minimumDetectableEffect,
+		alpha: sizingAlphaOf(settings),
+		power,
+		sequential:
+			settings.method === "frequentist" && settings.sequential
+				? { tuning_parameter: settings.tuning_parameter }
+				: null,
+	};
+}
+
+/**
+ * What a control's sums give to size by, where they give a statistic: its
+ * value, and its variance per exposed one — a mean's as measured, s² over its
+ * sums (plovent's, where PostHog guesses it from the mean), a ratio's or a
+ * retention's by the delta method (PostHog's).
+ */
+export function baselineOfSums(
+	metricType: CalculatorMetricType,
+	sums: Omit<ValidatedSums, "validation_failures"> & { validation_failures?: readonly string[] },
+): Baseline | null {
+	if ((sums.validation_failures ?? []).length > 0) return null;
+	const value = calculateBaselineValue(sums, metricType);
+	if (value === null || !Number.isFinite(value)) return null;
+	if (metricType === "funnel") return { metric_type: metricType, value, variance: null };
+	if (metricType === "ratio" || metricType === "retention") {
+		return {
+			metric_type: metricType,
+			value,
+			variance: calculateVarianceFromStats(value, metricType, sums),
+		};
+	}
+	const n = sums.number_of_samples;
+	const variance =
+		n > 1
+			? statisticVariance({ kind: "mean", n, sum: sums.sum, sum_squares: sums.sum_squares })
+			: null;
+	return { metric_type: metricType, value, variance };
+}
+
+/** A variant's interval: credible or confidence. */
+const intervalOf = (variant: VariantResult): [number, number] | null =>
+	variant.method === "bayesian" ? variant.credible_interval : variant.confidence_interval;
+
+/**
+ * How a variant stands: significant, better or worse for the goal; else
+ * flat where its interval falls short of `flat` in the goal's direction, the
+ * effect it was sized for; else still open. Without a statistic, unclear.
+ */
+function outcomeOf(
+	variant: VariantResult,
+	goal: "increase" | "decrease",
+	flat: number | null,
+): Outcome {
+	if (variant.validation_failures.length > 0 || variant.significant === null) {
+		return "insufficient";
+	}
+	const toward = goal === "decrease" ? -1 : 1;
+	if (variant.significant) return (variant.delta ?? 0) * toward > 0 ? "wins" : "loses";
+	const interval = intervalOf(variant);
+	if (interval && flat !== null && flat > 0) {
+		// The most the data still allow it to have moved toward the goal.
+		const most = goal === "decrease" ? -interval[0] : interval[1];
+		if (most < flat) return "flat";
+	}
+	return "open";
+}
+
+/** A lift as people read it: `+12%`, or an amount where it is absolute. */
+function lift(value: number, difference: "relative" | "absolute"): string {
+	if (difference === "absolute") {
+		const shown =
+			Math.abs(value) >= 0.01 || value === 0
+				? Number(value.toPrecision(2)).toString()
+				: value.toExponential(1);
+		return `${value > 0 ? "+" : ""}${shown}`;
+	}
+	const pct = value * 100;
+	const shown = Math.abs(pct) >= 10 ? Math.round(pct).toString() : Number(pct.toPrecision(2));
+	return `${pct > 0 ? "+" : ""}${shown}%`;
+}
+
+const range = (interval: [number, number], difference: "relative" | "absolute") =>
+	`${lift(interval[0], difference)} to ${lift(interval[1], difference)}`;
+
+/** A count as people read it: `1,300`. */
+const count = (value: number) => Math.round(value).toLocaleString("en-US");
+
+/** Days as people read them. */
+const days = (value: number) => (value === 1 ? "1 day" : `${count(value)} days`);
+
+/**
+ * The verdict on an experiment's results, or null where its first primary
+ * metric has no answer to read: none failing, or no primary metric at all.
+ */
+export function verdictOf(input: VerdictInput): Verdict | null {
+	const decides = input.metrics.find((metric) => metric.role === "primary");
+	if (!decides?.results) return null;
+	const { baseline, variant_results: tested } = decides.results;
+	const { settings } = input;
+	const difference = settings.difference_type;
+	const until = input.end === null ? input.now : Math.min(input.now, input.end);
+	const elapsed = Math.max(0, (until - input.start) / DAY_MS);
+	const ended = input.end !== null && input.end <= input.now;
+	const limit = input.max_duration_days ?? DEFAULT_MAX_DURATION_DAYS;
+	const pastLimit = input.max_duration_days !== null && elapsed >= input.max_duration_days;
+	const over = ended || pastLimit;
+
+	// What it was sized for: the control's sums now, else the estimate kept at launch.
+	const sizing = sizingOf(settings, input.minimum_detectable_effect, input.power);
+	const control = baselineOfSums(decides.metric_type, baseline);
+	let perVariant = control ? samplePerVariant(control, sizing) : null;
+	let source: Verdict["sized_for"]["source"] = perVariant === null ? null : "results";
+	const arms = 1 + tested.length;
+	if (perVariant === null && input.recommended_sample_size && input.recommended_sample_size > 0) {
+		perVariant = Math.ceil(input.recommended_sample_size / arms);
+		source = "launch";
+	}
+
+	// Exposures a day so far, and each variant's at its share of the split.
+	const exposures: Record<string, number> = { [baseline.key]: baseline.number_of_samples };
+	for (const variant of tested) exposures[variant.key] = variant.number_of_samples;
+	const total = Object.values(exposures).reduce((sum, n) => sum + n, 0);
+	const rate = calculateExposureRate(total, elapsed);
+	const keys = Object.keys(exposures);
+	const weights = keys.map((key) => input.weights?.[key] ?? 1);
+	const weightTotal = weights.reduce((sum, weight) => sum + weight, 0);
+	const armRate = (key: string) => {
+		const share = (input.weights?.[key] ?? 1) / weightTotal;
+		return rate === null ? null : rate * share;
+	};
+	/** Days until every variant has `target`, each at its share of the rate so far. */
+	const daysTo = (target: number): number | null => {
+		let most = 0;
+		for (const key of keys) {
+			const left = target - (exposures[key] ?? 0);
+			if (left <= 0) continue;
+			const r = armRate(key);
+			if (r === null || !(r > 0)) return null;
+			most = Math.max(most, left / r);
+		}
+		return Math.ceil(most);
+	};
+
+	// The effect it was sized for, as its lift is taken: an absolute one is of the control's mean.
+	const effect = input.minimum_detectable_effect / 100;
+	const flat =
+		difference === "relative"
+			? effect
+			: control && control.value > 0
+				? effect * control.value
+				: null;
+	const standings: VariantStanding[] = tested.map((variant) => ({
+		key: variant.key,
+		outcome: outcomeOf(variant, decides.goal, flat),
+		delta: variant.delta,
+		interval: intervalOf(variant),
+		exposures: variant.number_of_samples,
+	}));
+	const reached = perVariant !== null && keys.every((key) => (exposures[key] ?? 0) >= perVariant);
+	const sequential = sizing.sequential !== null && sizing.sequential !== undefined;
+
+	const name = decides.name;
+	const sizedFor = {
+		minimum_detectable_effect: input.minimum_detectable_effect,
+		sample_per_variant: perVariant,
+		source,
+		days: Number(elapsed.toFixed(2)),
+		exposures_per_day: rate === null ? null : Number(rate.toPrecision(4)),
+		max_duration_days: limit,
+	};
+	const made = (
+		decision: Decision,
+		fields: Partial<Verdict> & { recommendation: string },
+	): Verdict => ({
+		decision,
+		final: false,
+		reason: null,
+		variant: null,
+		metric: { uuid: decides.uuid, name, goal: decides.goal },
+		difference,
+		projected_days: null,
+		sized_for: sizedFor,
+		variants: standings,
+		harmed: [],
+		...fields,
+	});
+	const sizedWords = `the ${input.minimum_detectable_effect}% change in ${name} it was sized for`;
+
+	// A winner, once its significance can be acted on.
+	const toward = decides.goal === "decrease" ? -1 : 1;
+	const winners = standings
+		.filter((one) => one.outcome === "wins")
+		.sort((a, b) => (b.delta ?? 0) * toward - (a.delta ?? 0) * toward);
+	const best = winners[0];
+	if (best) {
+		const moved = `${best.key} moved ${name} ${lift(best.delta ?? 0, difference)}${best.interval ? ` (${range(best.interval, difference)})` : ""} against ${baseline.key}, significantly`;
+		if (sequential || reached || over) {
+			const harmed = harms(input.metrics, best.key);
+			if (harmed.length > 0) {
+				return made("keep_control", {
+					final: true,
+					reason: "trade_off",
+					harmed,
+					recommendation: `Keep ${baseline.key} unless a person decides otherwise: ${moved}, but it also harmed ${harmed.map((one) => one.name).join(", ")}, significantly. A trade-off between them is a person's to decide, not an agent's to ship over.`,
+				});
+			}
+			return made("ship", {
+				final: true,
+				variant: best.key,
+				recommendation: `Ship ${best.key}: ${moved}${reached ? `, with the ${count(perVariant as number)} exposed a variant it was sized for` : ""}. Ship it with \`ship_variant\` where the project's ceiling allows, or ask a person to.`,
+			});
+		}
+		const projected = perVariant === null ? null : daysTo(perVariant);
+		const before =
+			perVariant === null
+				? "before anything could size what it needs"
+				: `before the ${count(perVariant)} exposed a variant it was sized for`;
+		return made("keep_running", {
+			reason: "early_significance",
+			projected_days: projected,
+			recommendation: `Keep it running: ${moved}, but ${before}, and a significance reached early can turn back as people arrive.${projected === null ? "" : ` At its rate so far that is about ${days(projected)} more.`} Read it again then; don't ship on it now.`,
+		});
+	}
+
+	// Every variant worse, or ruled out from the effect it was sized for.
+	if (
+		standings.length > 0 &&
+		standings.every((one) => one.outcome === "loses" || one.outcome === "flat")
+	) {
+		const lost = standings.filter((one) => one.outcome === "loses");
+		const words = standings
+			.map((one) =>
+				one.outcome === "loses"
+					? `${one.key} moved ${name} ${lift(one.delta ?? 0, difference)}, significantly the wrong way`
+					: `${one.key} moved it ${lift(one.delta ?? 0, difference)}${one.interval ? ` (${range(one.interval, difference)})` : ""}, short of ${sizedWords}`,
+			)
+			.join("; ");
+		return made("keep_control", {
+			final: true,
+			recommendation: `Keep ${baseline.key}: ${words}. End it with \`end_experiment\`, conclusion \`${lost.length > 0 ? "lost" : "inconclusive"}\`, and turn its flag off.`,
+		});
+	}
+
+	// Undecided: how long it would take, and whether it has that long.
+	const statistic = standings.filter((one) => one.outcome === "open" && one.interval);
+	let projected: number | null = null;
+	if (perVariant !== null && !reached) projected = daysTo(perVariant);
+	else if (reached && statistic.length > 0)
+		projected = settleDays(statistic, flat, exposures, armRate, toward);
+	const allowed = standings
+		.map((one) =>
+			one.interval
+				? `${one.key} from ${range(one.interval, difference)}`
+				: `${one.key} anything yet (${count(one.exposures)} exposed, under the ${MINIMUM_EXPOSURES} a variant any statistic needs, or no statistic)`,
+		)
+		.join("; ");
+	const instead =
+		"End it (`end_experiment`, conclusion `inconclusive`) and ship the change as a guarded rollout instead: a flag widened rung by rung, watched by guardrails for errors (the `running-measured-changes` skill); or widen its rollout, or size it for a larger effect.";
+	if (over) {
+		return made("inconclusive", {
+			final: true,
+			reason: ended ? "ended" : "past_max_duration",
+			projected_days: projected,
+			recommendation: `Inconclusive: ${ended ? "it ended" : `its ${days(limit)} passed`} without a conclusion on ${name}. The data still allow ${allowed}. ${ended ? "Keep the control unless a person decides otherwise." : instead}`,
+		});
+	}
+	if (projected !== null && elapsed + projected > limit) {
+		const has = keys.map((key) => count(exposures[key] ?? 0)).join(" and ");
+		const needs =
+			perVariant === null
+				? ""
+				: reached
+					? ` It has the ${count(perVariant)} exposed a variant it was sized for (${has}), but its estimate sits between no change and that effect: telling them apart takes more.`
+					: ` It needs about ${count(perVariant)} exposed a variant for ${sizedWords}, and has ${has}.`;
+		return made("inconclusive", {
+			reason: "not_enough_traffic",
+			projected_days: projected,
+			recommendation: `Inconclusive: not enough traffic for ${sizedWords}.${needs} At ${count(rate ?? 0)} exposed a day so far, that is about ${days(projected)} more, past its limit of ${days(limit)}${input.max_duration_days === null ? " (`max_duration_days`, unless set)" : ""}. The data still allow ${allowed}. ${instead}`,
+		});
+	}
+	if (perVariant === null) {
+		const first = daysTo(MINIMUM_EXPOSURES);
+		return made("keep_running", {
+			reason: "unsized",
+			recommendation: `Keep it running, but it cannot be sized yet: its ${baseline.key} gives no ${name} to size ${sizedWords} by.${first === null || first === 0 ? "" : ` At its rate so far, its variants reach the ${MINIMUM_EXPOSURES} exposed any statistic needs in about ${days(first)}.`} Ask \`estimate_experiment\` how long it needs, from the traffic before it started.`,
+		});
+	}
+	return made("keep_running", {
+		projected_days: projected,
+		recommendation: `Keep it running${projected === null ? "" : `: about ${days(projected)} more`}${rate === null ? "" : ` at ${count(rate)} exposed a day`}, until ${reached ? "its interval narrows enough to decide" : `each variant has the ${count(perVariant)} exposed it was sized for`} on ${name}. Read the results again then, not before.`,
+	});
+}
+
+/** The secondary metrics on which `variant` went significantly against their goal. */
+function harms(metrics: readonly VerdictMetric[], variant: string): Verdict["harmed"] {
+	const harmed: Verdict["harmed"] = [];
+	for (const metric of metrics) {
+		if (metric.role !== "secondary" || !metric.results) continue;
+		const result = metric.results.variant_results.find((one) => one.key === variant);
+		if (!result?.significant || result.validation_failures.length > 0) continue;
+		const toward = metric.goal === "decrease" ? -1 : 1;
+		if ((result.delta ?? 0) * toward < 0) {
+			harmed.push({ uuid: metric.uuid, name: metric.name, delta: result.delta });
+		}
+	}
+	return harmed;
+}
+
+/**
+ * Days until an open variant's interval, its estimate holding, narrows enough
+ * to decide: to exclude no change, or the effect it was sized for, whichever
+ * is nearer. An interval narrows as one over √n.
+ */
+function settleDays(
+	open: readonly VariantStanding[],
+	flat: number | null,
+	exposures: Readonly<Record<string, number>>,
+	armRate: (key: string) => number | null,
+	toward: number,
+): number | null {
+	let most = 0;
+	for (const one of open) {
+		const interval = one.interval as [number, number];
+		const half = (interval[1] - interval[0]) / 2;
+		const estimate = one.delta ?? (interval[0] + interval[1]) / 2;
+		const target = Math.max(Math.abs(estimate), flat === null ? 0 : flat - estimate * toward);
+		if (!(target > 0) || !(half > 0)) return null;
+		const n = Math.min(...Object.values(exposures));
+		const needed = n * (half / target) ** 2;
+		const r = Math.min(
+			...Object.keys(exposures).map((key) => armRate(key) ?? Number.POSITIVE_INFINITY),
+		);
+		if (!Number.isFinite(r) || !(r > 0)) return null;
+		most = Math.max(most, Math.max(0, needed - n) / r);
+	}
+	return Math.ceil(most);
+}

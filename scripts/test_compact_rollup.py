@@ -21,7 +21,8 @@ keeps it. Every hour of arrival keeps exactly its events and its people, which
 is what reconciliation
 compares; a day still arriving, or already compact, is left alone; and a day
 changed after the run read it is not overwritten, so an erasure committed
-meanwhile is not undone.
+meanwhile is not undone. A deployment that never made the rollup's table has
+nothing to compact, and the run says so rather than failing the daily job.
 """
 
 from __future__ import annotations
@@ -228,6 +229,10 @@ def main() -> int:
             (7, 1),
         )
         check("and a second finds nothing", compact_rollup.main(), 0)
+
+        # A deployment that never made the rollup's stream has no table: nothing to do.
+        spark.sql(f"DROP TABLE {TABLE}")
+        check("a deployment without the rollup has nothing to compact", compact_rollup.main(), 0)
         spark.stop()
     return 0
 

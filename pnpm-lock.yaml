@@ -365,6 +365,9 @@ catalogs:
     react-dom:
       specifier: 19.3.0
       version: 19.3.0
+    rrweb:
+      specifier: 2.1.6
+      version: 2.1.6
     semver:
       specifier: 7.8.5
       version: 7.8.5
@@ -500,6 +503,15 @@ importers:
       '@cloudflare/vitest-pool-workers':
         specifier: 'catalog:'
         version: 0.22.0(@cloudflare/workers-types@5.20261001.1)(@types/node@24.13.6)(@vitest/runner@4.1.11)(@vitest/snapshot@4.1.11)(vitest@4.1.11(@opentelemetry/api@1.9.1)(@types/node@24.13.6)(jsdom@30.1.0(@noble/hashes@2.4.0))(vite@8.3.1(@types/node@24.13.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))
+      esbuild:
+        specifier: 'catalog:'
+        version: 0.28.2
+      fflate:
+        specifier: 'catalog:'
+        version: 0.8.3
+      rrweb:
+        specifier: 'catalog:'
+        version: 2.1.6
       vitest:
         specifier: 'catalog:'
         version: 4.1.11(@opentelemetry/api@1.9.1)(@types/node@24.13.6)(jsdom@30.1.0(@noble/hashes@2.4.0))(vite@8.3.1(@types/node@24.13.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
@@ -787,6 +799,9 @@ importers:
       '@plovent/warehouse':
         specifier: workspace:*
         version: link:../warehouse
+      '@plovent/wire-posthog':
+        specifier: workspace:*
+        version: link:../wire-posthog
       '@valibot/to-json-schema':
         specifier: 'catalog:'
         version: 1.8.0(valibot@1.5.0(typescript@7.0.2))
@@ -958,6 +973,9 @@ importers:
       fzstd:
         specifier: 'catalog:'
         version: 0.1.1
+      tldts:
+        specifier: 'catalog:'
+        version: 7.4.13
 
   packages/evaluations:
     dependencies:

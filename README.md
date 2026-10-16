@@ -51,7 +51,7 @@ Five minutes is a design setting, not a guaranteed end-to-end upper bound. [ROAD
 | `packages/query`         | The dashboard questions as SQL: funnels, retention, cohorts and trends, with what each one reads and costs, and the authenticated route that answers them                                                                                                                                                                                                                                           |
 | `packages/flags`         | Feature flags (FLAGS.md): PostHog's Rules v2, evaluated and checked as PostHog does, held to its own corpus; each project's flags in a Durable Object; what `/flags` reads from a request |
 | `packages/api`           | The v1 HTTP API (API.md): questions, lists, people, erasure, SQL and exports, tokens and scopes, and its OpenAPI document. Routed by one table of operations and the scope each needs (`operations.ts`), which the document is built from too |
-| `apps/auth`              | Optional authorization server for MCP clients (API.md §9): Better Auth on D1; sign in with an account, a passkey, Cloudflare Access or an API token; tokens bound to `/v0/mcp` |
+| `apps/auth`              | Optional authorization server for MCP clients (API.md §9): Better Auth on D1; sign in with an account, a passkey, Cloudflare Access or an API token; tokens bound to `/v0/mcp`. And the pages people use: approving an agent's change requests, and watching session recordings in rrweb's player (apps/auth/README.md) |
 | `packages/mcp`           | The MCP server at `/mcp`: MCP 2026-07-28 and the 2025 era's `initialize`, one tool per question kind or endpoint, each built from the OpenAPI document and answered by the API itself |
 | `packages/sql`           | SQL over virtual tables of events, persons and groups: DataFusion's own parser as WebAssembly, the checks that keep a query to them, the rewrite, and what it costs |
 | `packages/rollup`        | The pre-aggregated table's backfill job and watermark, and the reconciliation that checks it against the events table before it may answer                                                                                                                                                                                                                                              |
@@ -111,8 +111,18 @@ pnpm provision --bucket my-events               # generates infra/
 CATALOG_TOKEN=<r2 admin rw token> ./infra/provision.sh
 ./infra/verify.sh                               # checks what fails silently
 # put the three stream IDs into apps/edge-self/wrangler.jsonc, then:
-pnpm --filter @plovent/edge-self deploy
+pnpm --filter @plovent/edge-self run deploy:direct   # the first deploy
+pnpm deploy:edge-self                                # every one after
 ```
+
+`pnpm deploy:edge-self` and `pnpm deploy:auth` (`scripts/deploy.ts`) upload
+a version, check it at 0% of the traffic, and only then deploy it, putting
+the previous version back where it fails; `wrangler rollback <version>`
+undoes a deploy later. A Worker's first deploy, and one that adds or removes
+a Durable Object class, is `run deploy:direct`. `ADMIN_TOKEN` is break-glass:
+issue scoped tokens with it (API.md §3.2). `pnpm notifications` has
+Cloudflare email the account when the deployment is unhealthy (API.md §4.8),
+and [docs/recovery.md](docs/recovery.md) says how to get back what was lost.
 
 The daily job runs in a Cloudflare Container. `sh scripts/push-daily-image.sh`
 builds its image with Apple's `container`, or Docker where that is what runs,

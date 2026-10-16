@@ -48,6 +48,7 @@ import {
 	type MadeView,
 	DECIMAL,
 	groupRevenueSql,
+	JSON_FUNCTIONS,
 	personRevenueSql,
 	type RevenueReads,
 	revenueDefault,
@@ -649,6 +650,7 @@ class Walk {
 			return;
 		}
 		if (isObj(node.Function) && this.convertCurrency(node.Function, scope)) return;
+		if (isObj(node.Function) && this.jsonCall(node.Function, scope)) return;
 		if (this.expression && isObj(node.Function)) {
 			// Its name is no column: only what it is called with is read.
 			const fn = node.Function;
@@ -809,6 +811,66 @@ class Walk {
 		// Each rate a subquery of the rates' CTE, which Basin SQL evaluates once for each.
 		const reads = edit.text.split(`FROM ${rates.cte} __r `).length - 1;
 		for (let k = 0; k < reads; k++) this.refer(scope.context, `view:${rates.cte}`);
+		return true;
+	}
+
+	/**
+	 * A call of one of Basin SQL's JSON functions, written by the asker: Basin
+	 * SQL refuses one whose document is over 2,000 bytes, failing the whole
+	 * query, so each is written to keep to that cap as a path is
+	 * (`jsonCall` in `@plovent/query`): its document read by the member a
+	 * literal first key names, and within the cap otherwise. Its arguments are
+	 * read as any expression's are, then written where the call needs them, a
+	 * nested call's rewrite and all. False for any other call.
+	 */
+	private jsonCall(fn: Obj, scope: Scope): boolean {
+		const first = Array.isArray(fn.name) && fn.name.length === 1 ? fn.name[0] : undefined;
+		const ident =
+			isObj(first) && isIdent(first.Identifier) ? (first.Identifier as unknown as Ident) : null;
+		if (!ident || !JSON_FUNCTIONS.has(nameOf(ident))) return false;
+		const list = isObj(fn.args) && isObj(fn.args.List) ? fn.args.List : null;
+		const given = list && Array.isArray(list.args) ? list.args : [];
+		const exprs = given.map((arg) =>
+			isObj(arg) && isObj(arg.Unnamed) && "Expr" in arg.Unnamed ? arg.Unnamed.Expr : null,
+		);
+		const range = callArguments(this.text, this.offset(ident.span.end));
+		const plain =
+			list !== null &&
+			(list.duplicate_treatment === undefined || list.duplicate_treatment === null) &&
+			(!Array.isArray(list.clauses) || list.clauses.length === 0) &&
+			(fn.over === undefined || fn.over === null) &&
+			(fn.filter === undefined || fn.filter === null);
+		// A form this cannot place, as before: Basin SQL's to answer.
+		if (
+			!plain ||
+			exprs.length === 0 ||
+			exprs.some((expr) => expr === null) ||
+			range === null ||
+			range.args.length !== exprs.length
+		) {
+			return false;
+		}
+		if (this.expression) this.call(fn);
+		for (const expr of exprs) this.expr(expr as Json, scope);
+		// What was rewritten inside the call, applied to each argument's own text.
+		const start = this.offset(ident.span.start);
+		const inside = this.edits.filter((edit) => edit.from >= start && edit.to <= range.end);
+		const kept = this.edits.filter((edit) => !inside.includes(edit));
+		this.edits.length = 0;
+		this.edits.push(...kept);
+		const args = range.args.map((part) =>
+			apply(
+				this.text.slice(part.from, part.to),
+				inside
+					.filter((edit) => edit.from >= part.from && edit.to <= part.to)
+					.map((edit) => ({ ...edit, from: edit.from - part.from, to: edit.to - part.from })),
+			),
+		);
+		this.edits.push({
+			from: start,
+			to: range.end,
+			text: this.dialect.jsonCall(nameOf(ident), args),
+		});
 		return true;
 	}
 
@@ -982,12 +1044,9 @@ class Walk {
 
 /** Text at a path of keys in a JSON column, null where there is none. */
 function jsonPath(dialect: Dialect, column: string, keys: string[]): string {
-	if (keys.length === 1) return dialect.jsonText(column, literal(keys[0] as string));
-	if (dialect.name === "duckdb") {
-		const path = `$.${keys.map((key) => `"${key.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`).join(".")}`;
-		return `json_extract_string(${column}, ${literal(path)})`;
-	}
-	return `json_as_text(${column}, ${keys.map(literal).join(", ")})`;
+	return keys.length === 1
+		? dialect.jsonText(column, literal(keys[0] as string))
+		: dialect.jsonPath(column, keys);
 }
 
 // ---------------------------------------------------------------------------

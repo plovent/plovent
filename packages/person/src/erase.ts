@@ -31,10 +31,12 @@
  *
  * With `ERASURE_QUEUE` bound, each erasure is recorded as owed to the tables
  * (`queue.ts`) before anything of the person is touched, and the batch
- * drains it: `POST .../erase/claim` hands it everything outstanding,
- * `POST .../erase/ids` their person ids a page at a time, and
- * `POST .../erase/done` records what it did. Every list goes to and from the
- * queue in pages (`ERASURE_PAGE`), whatever a person had.
+ * drains it: `POST .../erase/claim` hands it everything outstanding, or a
+ * run's own projects', `POST .../erase/ids` their person ids a page at a
+ * time, and `POST .../erase/done` records what it did; a batch that failed
+ * gives its claim back on `POST .../erase/release`, for the next run to take
+ * at once. Every list goes to and from the queue in pages (`ERASURE_PAGE`),
+ * whatever a person had.
  *
  * ## However many ids
  *
@@ -54,8 +56,10 @@
  * Erasing, its status — how much is outstanding and how old the oldest is,
  * since GDPR allows a month, naming nobody — and starting the batch are the
  * API's, for a token with `person:write` (API.md §7.4–7.5): `requestErasure`
- * and `erasureStatus`. The batch reports back under `ERASURE_TOKEN`, a secret
- * of its own, on the two paths `handleErasure` keeps.
+ * and `erasureStatus`, each request kept as its project's, and the status
+ * and a run a token starts reaching only its own projects'. The batch
+ * reports back under `ERASURE_TOKEN`, a secret of its own, on the paths
+ * `handleErasure` keeps.
  */
 
 import { personIdFor } from "@plovent/ingest";
@@ -94,6 +98,7 @@ export const FORGET_INLINE = 500;
 const CLAIM_PATHS: ReadonlySet<string> = new Set(["/_plovent/erase/claim"]);
 const IDS_PATHS: ReadonlySet<string> = new Set(["/_plovent/erase/ids"]);
 const DONE_PATHS: ReadonlySet<string> = new Set(["/_plovent/erase/done"]);
+const RELEASE_PATHS: ReadonlySet<string> = new Set(["/_plovent/erase/release"]);
 
 export interface ErasureEnv {
 	PERSON?: DurableObjectNamespace<PersonDO>;
@@ -286,7 +291,7 @@ export async function requestErasure(
 	// Before hiding: once hidden, the events table no longer shows where they were.
 	const hours = await arrivalsSafely(options, person.person_keys);
 	// Recorded before anything of theirs is touched: from here the queue sees it through.
-	const queued = queue ? await enqueue(queue, person.person_ids, now, hours) : null;
+	const queued = queue ? await enqueue(queue, person.person_ids, now, hours, PROJECT_ID) : null;
 	// Their own object first, then as many as one request wipes; the queue's alarm wipes the rest.
 	const own = person.person_id;
 	const order = own ? [own, ...person.person_ids.filter((id) => id !== own)] : person.person_ids;
@@ -335,22 +340,28 @@ export async function requestErasure(
 	};
 }
 
-/** What is owed to the tables, in counts, naming nobody: `GET /v0/erasures`. Null without a queue. */
+/**
+ * What is owed to the tables, in counts, naming nobody: `GET /v0/erasures`,
+ * every project's, or these projects' alone (API.md §7.5). Null without a
+ * queue.
+ */
 export async function erasureStatus(
 	env: Pick<ErasureEnv, "ERASURE_QUEUE">,
 	now: number = Date.now(),
+	projects: readonly string[] | null = null,
 ): Promise<ErasureSummary | null> {
 	const { ERASURE_QUEUE } = env;
 	if (!ERASURE_QUEUE) return null;
-	return ERASURE_QUEUE.get(ERASURE_QUEUE.idFromName(ERASURE_QUEUE_NAME)).summary(now);
+	return ERASURE_QUEUE.get(ERASURE_QUEUE.idFromName(ERASURE_QUEUE_NAME)).summary(now, projects);
 }
 
 /**
  * The daily job's report-back paths, under `ERASURE_TOKEN`: `claim` hands it
- * everything outstanding, each request with how many person ids it holds;
- * `ids` those ids, a page at a time; `done` records what it did. Erasing, its
- * status and starting the job are `/v0`'s (API.md §7.4–7.5). Null for any
- * other path.
+ * everything outstanding, each request with how many person ids it holds, or
+ * only the projects' its body names, `{"projects": [...]}`; `ids` those ids,
+ * a page at a time; `done` records what it did; `release` gives back the
+ * claim of a batch that failed. Erasing, its status and starting the job are
+ * `/v0`'s (API.md §7.4–7.5). Null for any other path.
  */
 export async function handleErasure(
 	request: Request,
@@ -361,32 +372,83 @@ export async function handleErasure(
 	const claiming = CLAIM_PATHS.has(path);
 	const paging = IDS_PATHS.has(path);
 	const finishing = DONE_PATHS.has(path);
-	if (!claiming && !paging && !finishing) return null;
+	const releasing = RELEASE_PATHS.has(path);
+	if (!claiming && !paging && !finishing && !releasing) return null;
 	const { ERASURE_TOKEN, ERASURE_QUEUE } = env;
 	if (!ERASURE_TOKEN || !ERASURE_QUEUE) return new Response("Not found", { status: 404 });
 	if (!authorized(request, ERASURE_TOKEN)) return json({ error: "unauthorized" }, 401);
 	if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
 	const now = options.now?.() ?? Date.now();
 	const queue = ERASURE_QUEUE.get(ERASURE_QUEUE.idFromName(ERASURE_QUEUE_NAME));
-	if (claiming) return json(await queue.claim(now));
+	if (claiming) return claimFor(request, queue, now);
 	if (paging) return batchPage(request, queue);
+	if (releasing) return release(request, queue);
 	return finish(request, queue, now, options);
 }
 
+/** A body as JSON, an empty one as `{}`; undefined where it is not JSON. */
+async function bodyOf(request: Request): Promise<unknown> {
+	const text = await request.text();
+	if (text.trim() === "") return {};
+	try {
+		return JSON.parse(text) as unknown;
+	} catch {
+		return undefined;
+	}
+}
+
 /**
- * Queues an erasure, its lists sent a page at a time: no message to the
- * queue grows with them, however many ids or hours a person had.
+ * A claim: everything outstanding, or only the projects `{"projects"}`
+ * names, as a run a token started for its own projects asks (API.md §7.5).
+ */
+async function claimFor(
+	request: Request,
+	queue: DurableObjectStub<ErasureDO>,
+	now: number,
+): Promise<Response> {
+	const body = await bodyOf(request);
+	if (body === undefined) return json({ error: "body is not JSON" }, 400);
+	const { projects } = (body ?? {}) as { projects?: unknown };
+	if (
+		projects !== undefined &&
+		projects !== null &&
+		!(Array.isArray(projects) && projects.every((id) => typeof id === "string" && id !== ""))
+	) {
+		return json(
+			{ error: "`projects` must be a list of project ids, or left out for every one" },
+			400,
+		);
+	}
+	return json(await queue.claim(now, (projects as string[] | null | undefined) ?? null));
+}
+
+/** The claim of a batch that failed, given back: `{"batch"}`, as the claim named it. */
+async function release(request: Request, queue: DurableObjectStub<ErasureDO>): Promise<Response> {
+	const body = await bodyOf(request);
+	const batch = (body as { batch?: unknown } | undefined)?.batch;
+	if (typeof batch !== "string" || batch === "") {
+		return json({ error: "`batch` must be the batch the claim named" }, 400);
+	}
+	return json({ released: await queue.release(batch) });
+}
+
+/**
+ * Queues an erasure, as its project's, its lists sent a page at a time: no
+ * message to the queue grows with them, however many ids or hours a person
+ * had.
  */
 async function enqueue(
 	queue: DurableObjectStub<ErasureDO>,
 	personIds: string[],
 	now: number,
 	hours: number[],
+	project: string,
 ): Promise<string> {
 	const id = await queue.enqueue(
 		personIds.slice(0, ERASURE_PAGE),
 		now,
 		hours.slice(0, ERASURE_PAGE),
+		project,
 	);
 	for (let at = ERASURE_PAGE; at < personIds.length; at += ERASURE_PAGE)
 		await queue.addPersonIds(id, personIds.slice(at, at + ERASURE_PAGE));

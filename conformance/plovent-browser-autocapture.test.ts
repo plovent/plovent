@@ -280,6 +280,9 @@ describe.skipIf(!hasDuckDb())(
 			const now = Date.now();
 			const window = { from: day(now - 86_400_000), to: day(now + 86_400_000) };
 			const flags = new MemoryFlagStore();
+			// The page is served from localhost, a test host the project's
+			// questions leave out by default (API.md §5.16): count it here.
+			await flags.changeProjectSettings({ test_account_filters_default_checked: false }, now);
 			await flags.createAction(
 				{
 					name: "Signed up",

@@ -1,15 +1,24 @@
 import { EVENTS_COLUMNS } from "@plovent/sql";
-import { MemoryQueryCache, type QueryEngine, QueryError, type QueryPlan } from "@plovent/query";
+import {
+	DIALECTS,
+	MemoryQueryCache,
+	type QueryEngine,
+	QueryError,
+	type QueryPlan,
+} from "@plovent/query";
 import * as v from "valibot";
 import { describe, expect, it } from "vitest";
 import { type ApiEnv, type ApiOptions, handleApi } from "./api.ts";
 import { type Operation, OPERATIONS } from "./operations.ts";
 import { SCOPES } from "./scopes.ts";
 import type { People, PersonView } from "./people.ts";
+import type { Health } from "./health.ts";
+import { iso } from "./time.ts";
 import {
 	Action,
 	Cohort,
 	FunnelAnswer,
+	HealthAnswer,
 	RetentionAnswer,
 	Root,
 	TokenList,
@@ -314,6 +323,42 @@ describe("tokens", () => {
 		});
 	});
 
+	it("says the project's public ingest's limits, and its day so far, where they are held", async () => {
+		const { call } = setup({
+			options: {
+				ingest: async () => ({
+					daily_event_quota: 1_000,
+					events_today: 1_000,
+					rate_limit: 12_000,
+					client_rate_limit: null,
+					max_batch_events: 1_000,
+				}),
+			},
+		});
+		const { body } = await call("GET", "/v0", { token: ADMIN });
+		expect(v.is(Root, body)).toBe(true);
+		expect(at(body, "ingest")).toEqual({
+			daily_event_quota: 1_000,
+			events_today: 1_000,
+			over_quota: true,
+			rate_limit: 12_000,
+			client_rate_limit: null,
+			max_batch_events: 1_000,
+		});
+		// Unread, said so, and the rest answered.
+		const failing = setup({
+			options: {
+				ingest: async () => {
+					throw new Error("usage object unreachable");
+				},
+			},
+		});
+		const unread = await failing.call("GET", "/v0", { token: ADMIN });
+		expect(unread.status).toBe(200);
+		expect(at(unread.body, "ingest")).toBeNull();
+		expect(await setup().call("GET", "/v0", { token: ADMIN })).not.toHaveProperty("body.ingest");
+	});
+
 	it("are issued once, listed without their secret, and work", async () => {
 		const { call, issue } = setup();
 		const reader = await issue(["query:read"]);
@@ -399,12 +444,145 @@ describe("tokens", () => {
 		void issue;
 	});
 
+	it("last 90 days unless they say, never with `expires_at: null`, and no longer than their issuer", async () => {
+		const DAY = 24 * 3_600_000;
+		const { call } = setup();
+		const made = async (token: string, body: Record<string, unknown>) =>
+			call("POST", "/v0/tokens", {
+				token,
+				body: { label: "t", scopes: ["query:read", "token:write"], ...body },
+			});
+		const lasting = await made(ADMIN, {});
+		expect(lasting.status).toBe(201);
+		expect(at(lasting.body, "expires_at")).toBe(iso(NOW + 90 * DAY));
+		expect(at(lasting.body, "created_by")).toBe("admin");
+		const forever = await made(ADMIN, { expires_at: null });
+		expect(at(forever.body, "expires_at")).toBeNull();
+		// A token that expires issues none that outlasts it: by default it ends with it.
+		const short = await made(ADMIN, { expires_at: "2026-10-01" });
+		const shortToken = at(short.body, "token") as string;
+		const capped = await made(shortToken, {});
+		expect(capped.status).toBe(201);
+		expect(at(capped.body, "expires_at")).toBe(at(short.body, "expires_at"));
+		expect(at(capped.body, "created_by")).toBe(at(short.body, "id"));
+		for (const expires_at of [null, "2026-12-01"]) {
+			const refused = await made(shortToken, { expires_at });
+			expect(refused.status, String(expires_at)).toBe(403);
+			expect(refused.body).toMatchObject({ code: "outlives_issuer", attr: "expires_at" });
+		}
+		expect((await made(shortToken, { expires_at: "2026-09-30" })).status).toBe(201);
+		// One that never expires may issue one that never does.
+		const foreverToken = at(forever.body, "token") as string;
+		expect(at((await made(foreverToken, { expires_at: null })).body, "expires_at")).toBeNull();
+	});
+
+	it("revoke every token they issued, and theirs, when revoked; and list who issued each", async () => {
+		const { call } = setup();
+		const issueWith = async (token: string, label: string) => {
+			const { status, body } = await call("POST", "/v0/tokens", {
+				token,
+				body: { label, scopes: ["query:read", "token:write"] },
+			});
+			expect(status).toBe(201);
+			return { id: at(body, "id") as string, token: at(body, "token") as string };
+		};
+		const leaked = await issueWith(ADMIN, "leaked");
+		const minted = await issueWith(leaked.token, "minted");
+		const deeper = await issueWith(minted.token, "deeper");
+		const bystander = await issueWith(ADMIN, "bystander");
+		const listed = (await call("GET", "/v0/tokens", { token: ADMIN })).body as {
+			tokens: Array<{ id: string; created_by: string }>;
+		};
+		expect(new Map(listed.tokens.map((t) => [t.id, t.created_by]))).toEqual(
+			new Map([
+				[leaked.id, "admin"],
+				[minted.id, leaked.id],
+				[deeper.id, minted.id],
+				[bystander.id, "admin"],
+			]),
+		);
+		expect((await call("DELETE", `/v0/tokens/${leaked.id}`, { token: ADMIN })).status).toBe(204);
+		for (const gone of [leaked, minted, deeper])
+			expect((await call("GET", "/v0", { token: gone.token })).status).toBe(401);
+		expect((await call("GET", "/v0", { token: bystander.token })).status).toBe(200);
+	});
+
 	it("are only ADMIN_TOKEN where the deployment has no token object", async () => {
 		const { call } = setup({
 			options: { tokens: undefined as never, now: () => NOW, engine: engine().run },
 		});
 		const refused = await call("GET", "/v0/tokens", { token: ADMIN });
 		expect(refused.body).toMatchObject({ code: "not_configured" });
+	});
+});
+
+describe("the deployment's health (§4.8)", () => {
+	const HEALTH: Health = {
+		status: "unhealthy",
+		checked_at: NOW,
+		version: { id: "v-1", tag: null, timestamp: null },
+		problems: [{ code: "late", subject: "cron", detail: "the hourly cron last ran at …" }],
+		heartbeats: [
+			{
+				name: "cron",
+				state: "late",
+				ok_at: NOW - 3 * 3_600_000,
+				failed_at: null,
+				error: null,
+				due_at: NOW - 3_600_000,
+			},
+		],
+		daily_job: { started_at: NOW - 3_600_000, ended_at: null, exit_code: null, reason: null },
+		erasures: { pending: 0, oldest_pending_at: null },
+		dropped_rows: null,
+	};
+
+	it("answers a token on every project with what the deployment found, its times as ISO 8601", async () => {
+		const { call, issue } = setup({ options: { health: async () => HEALTH } });
+		const reader = await issue(["project:read"]);
+		const { status, body } = await call("GET", "/v0/health", { token: reader });
+		expect(status).toBe(200);
+		expect(v.is(HealthAnswer, body)).toBe(true);
+		expect(body).toMatchObject({
+			status: "unhealthy",
+			checked_at: iso(NOW),
+			problems: [{ code: "late", subject: "cron" }],
+			heartbeats: [{ name: "cron", state: "late", ok_at: iso(NOW - 3 * 3_600_000) }],
+			daily_job: { started_at: iso(NOW - 3_600_000), ended_at: null },
+			dropped_rows: null,
+		});
+	});
+
+	it("is not_configured where the deployment does not check itself", async () => {
+		const { call } = setup();
+		expect((await call("GET", "/v0/health", { token: ADMIN })).body).toMatchObject({
+			code: "not_configured",
+		});
+	});
+
+	it("is for a token that acts on every project, where the deployment has several", async () => {
+		const site = { id: "site", token: "phc_site", name: "Site" };
+		const docs = { id: "docs", token: "phc_docs", name: "Docs" };
+		const projects = {
+			list: () => [site, docs],
+			defaultProject: site,
+			optionsFor: () => ({}),
+		};
+		const { call } = setup({ options: { health: async () => HEALTH, projects } });
+		const issueFor = async (on: string[]) =>
+			at(
+				(
+					await call("POST", "/v0/tokens", {
+						token: ADMIN,
+						body: { label: "h", scopes: ["project:read"], projects: on },
+					})
+				).body,
+				"token",
+			) as string;
+		const one = await call("GET", "/v0/health", { token: await issueFor(["site"]) });
+		expect(one.status).toBe(403);
+		expect(one.body).toMatchObject({ code: "wrong_project" });
+		expect((await call("GET", "/v0/health", { token: await issueFor(["*"]) })).status).toBe(200);
 	});
 });
 
@@ -1864,7 +2042,7 @@ describe("group analytics in questions", () => {
 		// The cohort's events joined to their group, as it is now.
 		const { sql } = asked;
 		expect(sql).toContain("WHERE project_id = 'test'\n          AND group_type = 'company'");
-		expect(sql).toContain("json_as_text(grp0.properties, 'x') IS NOT NULL");
+		expect(sql).toContain(`${DIALECTS.r2sql.jsonText("grp0.properties", "'x'")} IS NOT NULL`);
 	});
 });
 
@@ -2372,7 +2550,7 @@ describe("a trend", () => {
 		);
 		expect(versioned.status, JSON.stringify(versioned.body)).toBe(200);
 		expect(versioned.plans.at(-1)?.sql).toContain(
-			"lpad(regexp_replace(json_as_text(pn.properties, 'app')",
+			`lpad(regexp_replace(${DIALECTS.r2sql.jsonText("pn.properties", "'app'")}`,
 		);
 	});
 
@@ -3145,6 +3323,34 @@ describe("pricing", () => {
 		expect(raised.body).toMatchObject({ code: "invalid_value", attr: "max_bytes" });
 	});
 
+	it("refuses, and does not run, a question whose manifests could not be read", async () => {
+		const { plans, run } = engine();
+		const failing = async () => {
+			throw new Error("the catalog answered 401");
+		};
+		const { call } = setup({
+			options: { tokens: new MemoryTokenStore(), now: () => NOW, engine: run, tableFiles: failing },
+		});
+		for (const asked of [body, { ...body, dry_run: true }]) {
+			const refused = await call("POST", "/v0/query", { token: ADMIN, body: asked });
+			expect(refused.status).toBe(503);
+			expect(refused.body).toMatchObject({ type: "server_error", code: "pricing_unavailable" });
+			expect(refused.headers.get("retry-after")).toBe("60");
+		}
+		expect(plans).toHaveLength(0);
+	});
+
+	it("holds a question that prices to its estimate against the hour, not its whole budget", async () => {
+		const tokens = new MemoryTokenStore();
+		const { run } = engine();
+		const { call } = setup({
+			env: { ...ENV, TOKEN_HOURLY_BYTES: "40000000" },
+			options: { tokens, now: () => NOW, engine: run, tableFiles },
+		});
+		// About 36 MB, under the hour's 40 MB, where its 10 GB budget would not be.
+		expect((await call("POST", "/v0/query", { token: ADMIN, body })).status).toBe(200);
+	});
+
 	it("says a dry run needs the manifests where the deployment cannot read them", async () => {
 		const { call } = setup();
 		const { status, body: answer } = await call("POST", "/v0/query", {
@@ -3163,22 +3369,22 @@ describe("a token's hourly budget", () => {
 		series: [{ event: "a" }],
 	};
 
-	it("charges what each question read, and refuses the one past the hour's budget", async () => {
+	it("charges what each question read, and refuses, unpriced, the one the hour has no whole budget left for", async () => {
 		const tokens = new MemoryTokenStore();
 		const { run } = engine();
 		const { call, issue } = setup({
-			env: { ...ENV, TOKEN_HOURLY_BYTES: "3000" },
+			// No manifests here: each question is taken to read its whole budget before it runs.
+			env: { ...ENV, TOKEN_HOURLY_BYTES: "3000", QUERY_MAX_BYTES: "1300" },
 			options: { tokens, now: () => NOW, engine: run },
 		});
 		const reader = await issue(["query:read"]);
-		// The stand-in engine reads 1234 bytes a question.
+		// The stand-in engine reads 1234 bytes a question, which is what each is charged.
 		expect((await call("POST", "/v0/query", { token: reader, body })).status).toBe(200);
 		expect(
 			(await call("POST", "/v0/query", { token: reader, body: { ...body, refresh: true } })).status,
 		).toBe(200);
-		expect(
-			(await call("POST", "/v0/query", { token: reader, body: { ...body, refresh: true } })).status,
-		).toBe(200);
+		expect(await tokens.used((await tokens.list())[0]?.id ?? "", NOW)).toBe(2468);
+		// 2468 read, and 1300 more would pass 3000: never let through on trust.
 		const refused = await call("POST", "/v0/query", {
 			token: reader,
 			body: { ...body, refresh: true },
@@ -3187,8 +3393,11 @@ describe("a token's hourly budget", () => {
 		expect(refused.body).toMatchObject({
 			type: "throttled_error",
 			code: "hourly_budget",
-			extra: { used: 3702, budget: 3000 },
+			extra: { used: 2468, budget: 3000, unpriced: true, max_bytes: 1300 },
 		});
+		expect(String(at(refused.body, "detail"))).toContain(
+			"unpriced, is taken to read its whole budget",
+		);
 		// Until the hour ends: 12:00 now, so an hour.
 		expect(refused.headers.get("retry-after")).toBe("3600");
 		// Another token has its own hour.

@@ -1187,7 +1187,8 @@ describe.skipIf(!hasDuckDb())("test_endpoint_execution.py: TestEndpointExecution
 	it("test_budget_refusal_does_not_count_as_an_endpoint_error", async () => {
 		const p = project({
 			engine: reading(engineOver(EVENTS), 5000),
-			env: { TOKEN_HOURLY_BYTES: "3000" },
+			// Unpriced here, each question is taken to read its whole budget: the hour has room for one.
+			env: { TOKEN_HOURLY_BYTES: "3000", QUERY_MAX_BYTES: "2000" },
 		});
 		endpointRecord(p, { name: "budget_refused", query: SAMPLE });
 		const key = await token(p, ["endpoint:read"]);

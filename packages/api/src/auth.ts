@@ -2,8 +2,11 @@
  * Who is asking, and whether they may.
  *
  * Two kinds of token. `ADMIN_TOKEN` is a secret: every scope, the first token
- * a deployment has, and the one that issues the rest. Issued tokens start
- * `prc_` and live, hashed, in the token object (`tokens.ts`).
+ * a deployment has, and the one that issues the rest. It is the deployment's
+ * break-glass credential (API.md §3.2): it never expires and reaches
+ * everything, so it issues scoped tokens and is otherwise kept put away.
+ * Issued tokens start `prc_` and live, hashed, in the token object
+ * (`tokens.ts`).
  *
  * A token is read from the `Authorization` header and nowhere else. PostHog
  * also takes one from the body or the query string, which is where tokens end
@@ -46,6 +49,11 @@ export interface Caller {
 	 * as `ADMIN_TOKEN` is, which has full access.
 	 */
 	limited?: boolean;
+	/**
+	 * When its token expires, epoch ms: a token it issues may last no longer.
+	 * Absent or null for one that never does, as `ADMIN_TOKEN` never does.
+	 */
+	expires_at?: number | null;
 }
 
 export const ADMIN: Caller = {
@@ -109,6 +117,7 @@ function callerOf(record: TokenRecord): Caller {
 		label: record.label,
 		scopes: record.scopes,
 		...(record.projects === undefined ? {} : { projects: record.projects }),
+		expires_at: record.expires_at,
 		// A copy cached before templates reads as its scopes say: limited unless `*`.
 		...(typeof record.template === "string"
 			? { template: record.template, limited: record.limited }

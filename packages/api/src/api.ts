@@ -361,11 +361,13 @@ import {
 } from "./metrics.ts";
 import {
 	getRecording,
+	issueRecordings,
 	recordingCloudflare,
 	type Recordings,
 	recordingSnapshots,
 	removeRecording,
 } from "./recordings.ts";
+import { recordingTimeline } from "./timeline.ts";
 import { owedJson, type People, personJson } from "./people.ts";
 import {
 	CohortChange,
@@ -376,6 +378,7 @@ import {
 	ErasureRequest,
 	Events,
 	type EventsQuestion,
+	type ExperimentQuestion,
 	Export,
 	FlagChange,
 	PathsFunnel,
@@ -433,6 +436,7 @@ import {
 import {
 	changesReplay,
 	checkSettings,
+	defaultsTestAccounts,
 	filtersTestAccounts,
 	type ProjectSettings,
 	readsSettings,
@@ -507,6 +511,8 @@ import * as views from "./views.ts";
 import { CHECK_INCREMENTAL_MAX_QUERY_LENGTH } from "./view-incremental.ts";
 import * as webhooks from "./webhooks.ts";
 import * as experimentsApi from "./savedexperiments.ts";
+import * as estimates from "./experimentestimate.ts";
+import { askEligible } from "./experiments.ts";
 import { journeySegmentFunnel } from "./journeys.ts";
 import { askExport, getExport } from "./exports.ts";
 import type { ModelPlanner } from "@plovent/warehouse";
@@ -516,6 +522,7 @@ import { sqlSchema } from "./virtual.ts";
 import * as symbols from "./symbolsets.ts";
 import { hasParser, type WarehouseTableRef } from "@plovent/sql";
 import {
+	DEFAULT_TOKEN_LIFETIME_MS,
 	EVERY_PROJECT,
 	hashOf,
 	hourOf,
@@ -541,6 +548,7 @@ import {
 	wrongProject,
 } from "./projects.ts";
 import type { EvaluationRoute, EvaluationsDeps } from "./evaluationroutes.ts";
+import { type Health, healthJson } from "./health.ts";
 import * as evaluationsApi from "./evaluations.ts";
 import * as evaluationBackfillsApi from "./evaluationbackfills.ts";
 import * as providerKeysApi from "./providerkeys.ts";
@@ -586,6 +594,19 @@ export interface ApiEnv {
 	AGENT_WRITES?: string;
 }
 
+/** What `GET /v0` says of a project's public ingest's limits (§3.10, §4.1); null for none held. */
+export interface IngestLimitsFacts {
+	/** Events it stores a UTC day; null for no quota. */
+	daily_event_quota: number | null;
+	/** What it has stored today, as the deployment has counted it; null where nothing counts. */
+	events_today: number | null;
+	/** Requests a minute it takes in each location, and from each client address; null for none. */
+	rate_limit: number | null;
+	client_rate_limit: number | null;
+	/** The most events one request may carry. */
+	max_batch_events: number;
+}
+
 export interface ApiOptions {
 	/** In place of R2 SQL, for tests. */
 	engine?: QueryEngine;
@@ -606,6 +627,11 @@ export interface ApiOptions {
 	tableFiles?: (table: Scan["table"]) => Promise<TableFiles>;
 	/** The person objects, and erasure: `/v0/persons` and `/v0/erasures`. */
 	people?: People;
+	/**
+	 * The project's public ingest's limits, and its day so far (§3.10), which
+	 * `GET /v0` reports, where the deployment holds them.
+	 */
+	ingest?: () => Promise<IngestLimitsFacts>;
 	/** In place of R2 SQL's catalog and dialect, for lists, for tests. */
 	build?: Pick<BuildOptions, "catalog" | "dialect">;
 	/**
@@ -626,6 +652,12 @@ export interface ApiOptions {
 	 * with its route alone.
 	 */
 	approvalPage?: (id: number, project: string) => string;
+	/**
+	 * Where a person watches a recording (§5.8): the auth Worker's player,
+	 * where the deployment has one (`recordingPageOf`). Without it,
+	 * recordings name no `player_url`.
+	 */
+	recordingPage?: (session: string, project: string) => string;
 	/** Where exports are written: an R2 bucket. Without it, `POST /v0/exports` is 404. */
 	exports?: R2Bucket;
 	/** The project's feature flags (FLAGS.md). Without them, `/v0/flags` is 404. */
@@ -699,6 +731,12 @@ export interface ApiOptions {
 	 * none were on.
 	 */
 	privacy?: PrivacyFacts;
+	/**
+	 * The deployment's health, asked now (§4.8): its heartbeats, its daily
+	 * job and erasures, and what Pipelines dropped. Without it, `GET
+	 * /v0/health` answers `not_configured`.
+	 */
+	health?: () => Promise<Health>;
 }
 
 /** A deployment's projects, and what each one's requests are answered with. */
@@ -1343,7 +1381,8 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		return json({ ...erasureJson(erased), ...(owed > 0 ? { views_owed: owed } : {}) });
 	},
 	erasures: async (a) => {
-		const owed = await peopleOf(a.options).erasures();
+		// The caller's projects' requests alone: another site's are none of its business (§7.5).
+		const owed = await peopleOf(a.options).erasures(erasureReach(a));
 		if (owed === null) throw notConfigured("nothing queues erasures here: bind ERASURE_QUEUE");
 		// And, where it has views, those still owing a rebuild for an erasure, read inline until then (§5.37).
 		const store = a.options.warehouse?.store;
@@ -1356,9 +1395,11 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	runErasures: async (a) => {
 		const run = peopleOf(a.options).runErasures;
 		if (!run) throw notConfigured("there is no daily job here to start: bind DAILY_JOB");
-		const outcome = await run();
+		// The whole job for a caller on every project; else its projects' erasures alone (§7.5).
+		const projects = erasureReach(a);
+		const outcome = await run(projects);
 		if (!outcome.started) throw conflict(outcome.reason ?? "the daily job is already running");
-		return json({ started: true }, 202);
+		return json({ started: true, ...(projects ? { projects } : {}) }, 202);
 	},
 	listFlags: async (a) => {
 		const listed = await flagsOf(a).list();
@@ -2313,6 +2354,20 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			search: [...search],
 		});
 	},
+	recordingTimeline: async (a) => {
+		const recordings = recordingsOf(a.options);
+		// What the project's settings say recordings mask, where the site's SDK says nothing (§5.16).
+		const settings = a.options.flags ? settingsOf(await a.options.flags.projectSettings()) : null;
+		return json(
+			await recordingTimeline(
+				a.id,
+				a.url,
+				recordings,
+				metered(a),
+				settings?.session_recording_masking_config ?? null,
+			),
+		);
+	},
 	recordingSnapshots: (a) =>
 		recordingSnapshots(a.id, a.url, recordingsOf(a.options), projectOf(a.env), a.now()),
 	deleteRecording: (a) => removeRecording(a.id, recordingsOf(a.options), projectOf(a.env), a.now()),
@@ -2429,6 +2484,17 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	// Saved experiments (§5.39): `savedexperiments.ts`.
 	listExperiments: (a) => experimentsApi.listExperiments(experimentsAsked(a)),
 	createExperiment: (a) => experimentsApi.createExperiment(experimentsAsked(a)),
+	// How long one needs (§5.39): `experimentestimate.ts`, reading events only where it measures.
+	estimateExperiment: choosing({
+		read: (a) => estimates.readEstimate(a.request),
+		scope: (body) => (estimates.estimateReads(body) ? "query:read" : "experiment:read"),
+		handle: (a, body) => estimates.estimateExperiment(experimentsAsked(a), body),
+	}),
+	savedExperimentEstimate: choosing({
+		read: () => null,
+		scope: () => "query:read",
+		handle: (a) => estimates.estimateSavedExperiment(experimentsAsked(a)),
+	}),
 	experiment: (a) => experimentsApi.experimentAt(experimentsAsked(a)),
 	updateExperiment: (a) => experimentsApi.updateExperiment(experimentsAsked(a)),
 	launchExperiment: (a) => experimentsApi.launchExperiment(experimentsAsked(a)),
@@ -2507,7 +2573,8 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		const found = await store.getIssue(id);
 		if (!found) throw noIssue(a.id);
 		const [answered] = await issuesAnswered(store, [found], a.now());
-		return json(answered);
+		const recordings = await recordingsOfIssue(a, store, id, answered?.live.last_seen ?? null);
+		return json(recordings === undefined ? answered : { ...answered, recordings });
 	},
 	updateIssue: async (a) => {
 		const id = issueIdOf(a.id);
@@ -2829,11 +2896,13 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			parsed.output.test_account_filters !== undefined &&
 			(await refreshed(a, leavesOutTestAccounts)) > 0;
 		// Remote config reads `surveys_opt_in`, the autocapture switches, replay's and consent's
-		// from the definitions' copy, and ingest and `/flags` the cookieless mode (§5.46).
+		// from the definitions' copy, and ingest and `/flags` the cookieless mode (§5.46), and
+		// ingest the hosts source maps are fetched from (§5.22).
 		if (
 			refreshing ||
 			parsed.output.surveys_opt_in !== undefined ||
 			parsed.output.autocapture_exceptions_opt_in !== undefined ||
+			parsed.output.source_map_hosts !== undefined ||
 			parsed.output.autocapture_opt_out !== undefined ||
 			parsed.output.cookieless_server_hash_mode !== undefined ||
 			parsed.output.consent_required !== undefined ||
@@ -2952,10 +3021,23 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			const record = (await store.list()).find((candidate) => candidate.id === a.id);
 			if (!record || !withinReach(a, record)) throw notFound("there is no token with that id");
 		}
+		// It, and every token it issued, down the line (`created_by`): this location's copies dropped.
 		const gone = await store.revoke(a.id);
 		if (!gone) throw notFound("there is no token with that id");
-		await forgetCached(a.options.tokenCache, gone.hash);
+		for (const hash of [gone.hash, ...gone.minted.map((token) => token.hash)])
+			await forgetCached(a.options.tokenCache, hash);
 		return new Response(null, { status: 204 });
+	},
+	health: async (a) => {
+		// The deployment's, not a project's: a token that acts on every one asks it (§4.8).
+		const { projects, health } = a.options;
+		if (projects && !ownProjects(a.caller, projects).includes(EVERY_PROJECT)) {
+			throw wrongProject(
+				'the deployment\'s health is for a token that acts on every project: issue one with `projects: ["*"]`',
+			);
+		}
+		if (!health) throw notConfigured("this deployment does not check its own health");
+		return json(healthJson(await health()));
 	},
 };
 
@@ -3182,6 +3264,31 @@ function metered({ env, options, caller, store, now }: Asked): Answering {
 	return { ...answering(env, options, now), ...(meter ? { meter } : {}) };
 }
 
+/**
+ * The visits that hit an issue (§5.22): its newest recordings, for a caller
+ * who may watch recordings, where the deployment records and can ask. The
+ * issue's answer never waits on them: null where they could not be read.
+ */
+async function recordingsOfIssue(
+	a: Asked,
+	store: IssueStore,
+	issue: string,
+	lastSeen: string | null,
+): Promise<Array<Record<string, unknown>> | null | undefined> {
+	if (!a.options.recordings || !grants(a.caller.scopes, "session_recording:read")) return undefined;
+	if (!engineOf(a.env, a.options)) return undefined;
+	try {
+		const asking = metered(a);
+		asking.issueState = { issues: [], moved: await store.overrides() };
+		return await issueRecordings(issue, lastSeen === null ? null : Date.parse(lastSeen), asking);
+	} catch (error) {
+		const why =
+			error instanceof ApiError ? error.body.code : error instanceof Error ? error.name : "error";
+		console.warn(`an issue's recordings were not read: ${why}`);
+		return null;
+	}
+}
+
 function recordingsOf(options: ApiOptions): Recordings {
 	if (!options.recordings) {
 		throw notConfigured(
@@ -3211,6 +3318,8 @@ function theirEvents(url: URL, id: string): EventsQuestion {
 	const asked = {
 		kind: "events",
 		person_id: id,
+		// One person's own events, whoever they are: never the project's default leaving them out.
+		filter_test_accounts: false,
 		...(window.from || window.to ? { window: withoutUndefined(window) } : {}),
 		...(all("event").length ? { event: all("event") } : {}),
 		...(all("column").length ? { columns: all("column") } : {}),
@@ -3269,8 +3378,16 @@ async function preparing(
 ): Promise<Answering> {
 	// A parked product's question, refused wherever it is asked from (§3.12).
 	refuseParked(options.products, kindProduct(question.kind));
+	// One that takes `filter_test_accounts` and says nothing is asked with the project's
+	// default (§5.16), written into it so whatever reads it next reads the default. A
+	// deployment without the flags object keeps no settings, and so no default.
+	const defaulted = options.flags !== undefined && defaultsTestAccounts(question);
 	// The project's settings, where it reads one; then its test account filters are its own too.
-	if (readsSettings(question)) await settle(asking, options.flags);
+	if (readsSettings(question) || defaulted) await settle(asking, options.flags);
+	if (defaulted) {
+		(question as { filter_test_accounts?: boolean }).filter_test_accounts =
+			asking.settings?.test_account_filters_default_checked !== false;
+	}
 	// The exchange rates, where it converts amounts to the base currency (§5.35).
 	if (convertsRevenue(question)) {
 		refuseParked(options.products, "revenue_analytics");
@@ -3580,14 +3697,29 @@ async function heldToBudget<T>(checking: CheckAsking, work: () => Promise<T>): P
 			error.body.code !== "hourly_budget"
 		)
 			throw error;
-		const extra = error.body.extra as { used?: number; estimate?: { bytes?: number } } | undefined;
+		const extra = error.body.extra as
+			| { used?: number; estimate?: { bytes?: number }; unpriced?: boolean; max_bytes?: number }
+			| undefined;
 		const used = extra?.used ?? budget.spent;
 		const more = extra?.estimate?.bytes;
+		// Unpriced, it is taken to read its whole budget (§3.9).
+		const whole = extra?.unpriced === true ? extra.max_bytes : undefined;
+		const would =
+			more !== undefined
+				? `, and this one would read about ${more} more`
+				: whole !== undefined
+					? `, and this one, unpriced, is taken to read its whole budget, ${whole} bytes`
+					: "";
 		throw new ApiError(429, {
 			type: "throttled_error",
 			code: "daily_budget",
-			detail: `Over the daily budget: the project's alert checks have read about ${used} bytes today${more === undefined ? "" : `, and this one would read about ${more} more`}: ALERTS_DAILY_BYTES is ${budget.daily}`,
-			extra: { used, budget: budget.daily, ...(more === undefined ? {} : { estimate: more }) },
+			detail: `Over the daily budget: the project's alert checks have read about ${used} bytes today${would}: ALERTS_DAILY_BYTES is ${budget.daily}`,
+			extra: {
+				used,
+				budget: budget.daily,
+				...(more === undefined ? {} : { estimate: more }),
+				...(whole === undefined ? {} : { unpriced: true, max_bytes: whole }),
+			},
 		});
 	}
 }
@@ -3780,9 +3912,11 @@ function answering(env: ApiEnv, options: ApiOptions, now: () => number): Answeri
 		);
 	}
 	const fraction = Number(env.QUERY_CACHE_VERIFY_FRACTION ?? 0);
+	const page = options.recordingPage;
 	return {
 		engine,
 		project: env.PROJECT_ID ?? "default",
+		...(page ? { player: (session: string) => page(session, env.PROJECT_ID ?? "default") } : {}),
 		now,
 		weekStart: weekStartOf(env),
 		zone: zoneOf(env),
@@ -3802,6 +3936,25 @@ function answering(env: ApiEnv, options: ApiOptions, now: () => number): Answeri
 				project: projectOf(env),
 			}),
 	};
+}
+
+/** The project's ingest limits as `GET /v0` says them: `over_quota` beside them; null where unread. */
+async function ingestFacts(
+	read: () => Promise<IngestLimitsFacts>,
+): Promise<(IngestLimitsFacts & { over_quota: boolean }) | null> {
+	try {
+		const facts = await read();
+		return {
+			...facts,
+			over_quota:
+				facts.daily_event_quota !== null &&
+				facts.events_today !== null &&
+				facts.events_today >= facts.daily_event_quota,
+		};
+	} catch (error) {
+		console.error("ingest limits unread", error instanceof Error ? error.message : "error");
+		return null;
+	}
 }
 
 async function project({ env, options, caller, store, project: chosen }: Asked) {
@@ -3904,6 +4057,8 @@ async function project({ env, options, caller, store, project: chosen }: Asked) 
 			max_bytes: maxBytesOf(env),
 			...(store ? { token_hourly_bytes: hourlyBytesOf(env) } : {}),
 		},
+		// Public ingest's limits, and the day so far: why events stopped, where they did (§3.10).
+		...(options.ingest ? { ingest: await ingestFacts(options.ingest) } : {}),
 		token: {
 			id: caller.id,
 			label: caller.label,
@@ -3968,6 +4123,18 @@ const projectOf = (env: ApiEnv) => env.PROJECT_ID ?? "default";
 
 /** The projects a token issued before tokens had any acts on: the default. */
 const defaultProjectsOf = (a: Asked) => [a.options.projects?.defaultProject.id ?? projectOf(a.env)];
+
+/**
+ * The projects whose erasures a caller sees and runs (§7.5): null for every
+ * one, where it reaches every project or the deployment lists none; else
+ * its own. One deployment's queue holds every site's requests.
+ */
+function erasureReach(a: Asked): string[] | null {
+	const { projects } = a.options;
+	if (!projects) return null;
+	const own = ownProjects(a.caller, projects);
+	return own.includes(EVERY_PROJECT) ? null : [...own];
+}
 
 /**
  * Whether a token is the caller's to see and revoke: any, for a caller on
@@ -4864,6 +5031,9 @@ function experimentsAsked(a: Asked): experimentsApi.ExperimentsAsked {
 			agentWrites.annotateExperiment(writesAsked(a), experiment, change),
 		reach: (before, after) =>
 			blastRadius.writeReach(reachPrepare(a), before, after, a.now(), zoneOf(a.env)),
+		eligible: async (question) =>
+			askEligible(question as ExperimentQuestion, await prepared(a, question)),
+		queries: grants(a.caller.scopes, "query:read"),
 	};
 }
 
@@ -5271,12 +5441,26 @@ async function issue(a: Asked, store: TokenStore): Promise<Response> {
 			extra: { template: caller.template ?? "custom", limited: true },
 		});
 	}
+	// 90 days unless it says (`DEFAULT_TOKEN_LIFETIME_MS`); `null` for never.
+	const ceiling = caller.expires_at ?? null;
 	const expires =
 		expires_at === undefined
-			? null
-			: instantOf(expires_at, "to", { now, weekStart: "sunday" }, "expires_at");
+			? Math.min(now + DEFAULT_TOKEN_LIFETIME_MS, ceiling ?? Number.POSITIVE_INFINITY)
+			: expires_at === null
+				? null
+				: instantOf(expires_at, "to", { now, weekStart: "sunday" }, "expires_at");
 	if (expires !== null && expires <= now)
 		throw invalid("invalid_value", "`expires_at` must be in the future", "expires_at");
+	// Nor does it outlive its issuer: what it hands out goes when it does.
+	if (ceiling !== null && (expires === null || expires > ceiling)) {
+		throw new ApiError(403, {
+			type: "permission_denied",
+			code: "outlives_issuer",
+			detail: `this token expires at ${iso(ceiling)}, so cannot issue one that lasts longer: name an \`expires_at\` no later, or leave it out`,
+			attr: "expires_at",
+			extra: { expires_at: iso(ceiling) },
+		});
+	}
 	const projects = tokenProjects(a, parsed.output.projects);
 
 	const secret = newSecret();
@@ -5318,6 +5502,7 @@ function tokenOf(record: TokenRecord, defaultProjects: string[]) {
 		scopes: record.scopes,
 		mask: record.mask,
 		created_at: iso(record.created_at),
+		created_by: record.created_by,
 		last_used_at: record.last_used_at === null ? null : iso(record.last_used_at),
 		expires_at: record.expires_at === null ? null : iso(record.expires_at),
 		projects: record.projects ?? defaultProjects,

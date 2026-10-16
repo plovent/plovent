@@ -72,6 +72,56 @@ export function quotaLimited(request: Request, kinds: string[]): Response {
 	});
 }
 
+/**
+ * A project over its daily quota, as PostHog's capture answers its first
+ * protocol over a billing limit (`v0_endpoint.rs` at 7010e51660): 200, its
+ * events taken and dropped, and nothing said — "to avoid clients retrying
+ * over and over" — even to a beacon, which is otherwise answered 204.
+ */
+export function billingLimited(request: Request): Response {
+	return new Response(JSON.stringify({ status: "Ok" }), {
+		status: 200,
+		headers: { ...JSON_HEADERS, ...corsHeaders(request) },
+	});
+}
+
+/**
+ * A request over its rate limit (API.md §3.10), as PostHog's capture answers
+ * one (`CaptureError::RateLimited`, rust/capture/src/api.rs at 7010e51660):
+ * 429, with how long until the window it was counted in has passed.
+ * posthog-js and the server SDKs drop the batch rather than retry a 4xx.
+ */
+export function rateLimited(request: Request, retryAfter: number): Response {
+	return new Response("rate limited", {
+		status: 429,
+		headers: {
+			"content-type": "text/plain",
+			"retry-after": String(retryAfter),
+			...corsHeaders(request),
+		},
+	});
+}
+
+/**
+ * `/flags` over its rate limit, as PostHog's flags service answers one
+ * (`ClientFacingError::RateLimited`, rust/feature-flags/src/api/errors.rs at
+ * 7010e51660): 429 and its error body.
+ */
+export function flagsRateLimited(request: Request, retryAfter: number): Response {
+	return new Response(
+		JSON.stringify({
+			type: "validation_error",
+			code: "rate_limit_exceeded",
+			detail: "Rate limit exceeded",
+			attr: null,
+		}),
+		{
+			status: 429,
+			headers: { ...JSON_HEADERS, "retry-after": String(retryAfter), ...corsHeaders(request) },
+		},
+	);
+}
+
 export function errorResponse(request: Request, status: number, message: string): Response {
 	return new Response(message, {
 		status,
@@ -389,6 +439,13 @@ export interface RemoteConfigOptions {
 	errorTracking?: { autocaptureExceptions: boolean; suppressionRules: Record<string, unknown>[] };
 	/** PostHog's `logs` block: whether posthog-js captures console lines as logs (API.md §5.23). */
 	logs?: { captureConsoleLogs: boolean };
+	/**
+	 * What the project is over its quota for, as PostHog's `build_config`
+	 * says it (`posthog/models/remote_config.py` at 7010e51660):
+	 * `["recordings"]`, with `sessionRecording` false, so posthog-js records
+	 * nothing it could not send. Absent while it is not.
+	 */
+	quotaLimited?: string[];
 	/**
 	 * plovent's own, which PostHog's config has no field of: whether the
 	 * visitor must be asked before anything is stored on their device, and

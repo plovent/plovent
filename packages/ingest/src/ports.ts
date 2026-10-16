@@ -67,6 +67,20 @@ export interface Tenant {
 	 * said. Off unless set, as in PostHog.
 	 */
 	capture_dead_clicks?: boolean;
+	/**
+	 * The most events the project stores in a UTC day (API.md §3.10), past
+	 * which it is answered as PostHog answers a project over its quota: null
+	 * for none; absent for the deployment's default. `quota` is how much of it
+	 * is left, where the host counts.
+	 */
+	daily_event_quota?: number | null;
+	/**
+	 * The requests a minute the project's capture, flags and replay take in
+	 * each Cloudflare location (API.md §3.10), and from each client address:
+	 * false for no limit; absent for the deployment's.
+	 */
+	rate_limit?: number | false;
+	client_rate_limit?: number | false;
 }
 
 export interface SessionRecordingSettings {
@@ -320,12 +334,26 @@ export interface IssueLifecycleDispatcher {
 }
 
 /**
+ * What error tracking is told of the request a batch came in: the page that
+ * sent it, by the `Origin` a browser sets and a page cannot change, whose
+ * site's scripts' source maps may be fetched (API.md §5.22). Null for a
+ * server's request, which has none.
+ */
+export interface ExceptionContext {
+	origin: string | null;
+}
+
+/**
  * Error tracking (`@plovent/error-tracking`): each `$exception` processed as
  * PostHog's cymbal processes it, its issue found or made. Absent: exceptions
  * are stored as sent.
  */
 export interface ExceptionProcessor {
-	process(projectId: string, events: readonly ExceptionEvent[]): Promise<ExceptionOutcome[]>;
+	process(
+		projectId: string,
+		events: readonly ExceptionEvent[],
+		context?: ExceptionContext,
+	): Promise<ExceptionOutcome[]>;
 }
 
 /**

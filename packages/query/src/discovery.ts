@@ -19,6 +19,11 @@
  *
  * The keys of a JSON column come from `unnest(json_object_keys(…))` in a
  * select list, which R2 SQL runs, though it refuses `UNNEST` as a table.
+ * Basin SQL's JSON functions take 2,000 bytes at most (`json.ts`), so a
+ * document over that is listed a member at a time (`jsonParts`): every key,
+ * and every value within the cap. A member over it is listed with its value
+ * unread, and a document whose members cannot be read apart, under a null
+ * key, which the API counts in `meta.unlisted` (API.md §4.3).
  *
  * ## Promoted properties
  *
@@ -121,9 +126,9 @@ export function eventProperties(spec: PropertiesSpec, given: BuildOptions): Quer
 	const where = `${within(spec.window, b, given)}${onlyEvents(spec.events)}`;
 	const sql = `${keyStats(
 		dialect,
-		`SELECT properties, unnest(${dialect.jsonKeys("properties")}) AS k
-    FROM ${catalog.events}
-    WHERE ${where.replaceAll("\n  ", "\n      ")}`,
+		`SELECT properties
+            FROM ${catalog.events}
+            WHERE ${where.replaceAll("\n  ", "\n              ")}`,
 	)}
 ORDER BY present DESC, key
 LIMIT ${MAX_LIMIT}`;
@@ -157,22 +162,36 @@ WHERE ${within(spec.window, b, given)}${onlyEvents(spec.events)}`;
 export function personProperties(given: BuildOptions): QueryPlan {
 	const b = options(given);
 	const sql = `WITH ${latestPersons(b)}
-${keyStats(b.dialect, `SELECT properties, unnest(${b.dialect.jsonKeys("properties")}) AS k FROM latest`)}
+${keyStats(b.dialect, "SELECT properties FROM latest")}
 ORDER BY present DESC, key
 LIMIT ${MAX_LIMIT}`;
 	return { sql, reads: [], tables: ["persons"], source: "raw" };
 }
 
-function keyStats(dialect: Dialect, keyed: string): string {
+/**
+ * Each key of the `properties` that `listed` selects, and what its values
+ * were. Read a member at a time where a document is over the cap: a member
+ * over it on its own counts as present and not null, which a value that size
+ * is, and as neither a number nor a boolean, which it cannot be. A document
+ * whose members cannot be read apart is a row under a null key.
+ */
+function keyStats(dialect: Dialect, listed: string): string {
+	const text = dialect.jsonText("part", "k");
 	return `SELECT k AS key,
     count(*) AS present,
-    count(${dialect.jsonText("properties", "k")}) AS nonnull,
-    count(${dialect.jsonNumber("properties", "k")}) AS numbers,
-    count(${dialect.jsonBoolean("properties", "k")}) AS booleans,
-    count(CASE WHEN ltrim(rtrim(${dialect.jsonText("properties", "k")})) IN ('true', 'false', 'TRUE', 'FALSE') THEN 1 END) AS boolean_like,
-    max(${dialect.jsonText("properties", "k")}) AS sample
+    count(CASE WHEN ${dialect.jsonOverCap("part")} THEN '' ELSE ${text} END) AS nonnull,
+    count(${dialect.jsonNumber("part", "k")}) AS numbers,
+    count(${dialect.jsonBoolean("part", "k")}) AS booleans,
+    count(CASE WHEN ltrim(rtrim(${text})) IN ('true', 'false', 'TRUE', 'FALSE') THEN 1 END) AS boolean_like,
+    max(${text}) AS sample
 FROM (
-    ${keyed}
+    SELECT part, unnest(${dialect.jsonPartKeys("part")}) AS k
+    FROM (
+        SELECT unnest(coalesce(${dialect.jsonParts("properties")}, ${dialect.array("CAST(NULL AS VARCHAR)")})) AS part
+        FROM (
+            ${listed}
+        ) listed
+    ) parted
 ) keyed
 GROUP BY k`;
 }
@@ -202,7 +221,7 @@ export function groupProperties(type: string, given: BuildOptions): QueryPlan {
 	const b = options(given);
 	const { dialect } = b;
 	const sql = `WITH ${latestGroups(b, type)}
-${keyStats(dialect, `SELECT properties, unnest(${dialect.jsonKeys("properties")}) AS k FROM latest`)}
+${keyStats(dialect, "SELECT properties FROM latest")}
 ORDER BY present DESC, key
 LIMIT ${MAX_LIMIT}`;
 	return { sql, reads: [], tables: ["groups"], source: "raw" };

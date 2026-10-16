@@ -443,17 +443,21 @@ interface Kit extends PointsKit {
 function kitOf(
 	answer: (question: Json) => unknown = () => answerOf([100, 10], [100, 30]),
 	zone = "UTC",
+	// What each asking reads, as Basin reports it; and what a dry run prices it at, or null.
+	reads = 1_000_000,
+	price: number | null = 1_000_000,
 ): Kit {
 	const asked: Json[] = [];
 	const emitted: Kit["emitted"] = [];
 	return {
 		asked,
 		emitted,
-		ask: async (question) => {
+		ask: async (question, read) => {
 			asked.push(question);
+			read?.(reads);
 			return answer(question);
 		},
-		price: async () => 1_000_000,
+		price: async () => price,
 		emit: async (event) => {
 			emitted.push(event);
 		},
@@ -1377,6 +1381,71 @@ describe("a backfill's price and the points' budget", () => {
 		expect(await status("first")).toEqual([["completed", null]]);
 		expect(await status("second")).toEqual([["failed", "over_budget"]]);
 		// The first was asked; the second, over, was not.
+		expect(kit.asked).toHaveLength(1);
+	});
+
+	it("charges the day what Basin reports a point read, in place of its estimate", async () => {
+		const p = project({ now: "2026-03-10T12:00:00Z" });
+		const experiment = await p.create({
+			name: "Settled",
+			feature_flag_key: "settled",
+			metrics: [meanOf("a", { uuid: "first" }), meanOf("b", { uuid: "second" })],
+			start_date: "2026-03-09T00:00:00Z",
+			end_date: "2026-03-10T00:00:00Z",
+		});
+		// Priced at 1 MB each, read 200 KB each: both fit 1.5 MB once the first is settled.
+		const kit = { ...kitOf(undefined, "UTC", 200_000), dailyBytes: 1_500_000 };
+		await run(
+			p,
+			{
+				project: "test",
+				experimentId: experiment.id,
+				day: "2026-03-09",
+				as_of: Date.parse("2026-03-10T00:00:00Z"),
+			},
+			kit,
+		);
+		const statuses = await Promise.all(
+			["first", "second"].map(
+				async (uuid) =>
+					(await p.flags.experiments({ op: "points", id: experiment.id, metric: uuid }))?.points[0]
+						?.status,
+			),
+		);
+		expect(statuses).toEqual(["completed", "completed"]);
+		const day = new Date(p.clock.now).toISOString().slice(0, 10);
+		expect((await p.flags.experiments({ op: "point_settle", day, bytes: 0 })).spent).toBe(400_000);
+	});
+
+	it("admits an unpriced point only while the day has room, and charges it what it read", async () => {
+		const p = project({ now: "2026-03-10T12:00:00Z" });
+		const experiment = await p.create({
+			name: "Unpriced day",
+			feature_flag_key: "unpriced-day",
+			metrics: [meanOf("a", { uuid: "first" }), meanOf("b", { uuid: "second" })],
+			start_date: "2026-03-09T00:00:00Z",
+			end_date: "2026-03-10T00:00:00Z",
+		});
+		// The catalog cannot price them: each reads 2 MB, past the day's 1.5 MB on its own.
+		const kit = { ...kitOf(undefined, "UTC", 2_000_000, null), dailyBytes: 1_500_000 };
+		await run(
+			p,
+			{
+				project: "test",
+				experimentId: experiment.id,
+				day: "2026-03-09",
+				as_of: Date.parse("2026-03-10T00:00:00Z"),
+			},
+			kit,
+		);
+		const errors = await Promise.all(
+			["first", "second"].map(
+				async (uuid) =>
+					(await p.flags.experiments({ op: "points", id: experiment.id, metric: uuid }))?.points[0]
+						?.error?.code ?? null,
+			),
+		);
+		expect(errors).toEqual([null, "over_budget"]);
 		expect(kit.asked).toHaveLength(1);
 	});
 

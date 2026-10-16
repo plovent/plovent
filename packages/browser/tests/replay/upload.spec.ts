@@ -55,6 +55,21 @@ describe("SnapshotSender", () => {
 		sender.dispose();
 	});
 
+	it("drops a batch refused over a rate limit, as posthog-js does, sending it no more", async () => {
+		const fake = fakeClient({
+			respond: () => ({ statusCode: 429, text: "rate limited" }),
+		});
+		const sender = new SnapshotSender(fake.client, () => "/s/");
+		expect(() => sender.send(batch())).not.toThrow();
+		await vi.advanceTimersByTimeAsync(120_000);
+		expect(fake.sent).toHaveLength(1);
+		// Not paused: the next batch is sent, as posthog-js sends it.
+		sender.send(batch());
+		await vi.advanceTimersByTimeAsync(0);
+		expect(fake.sent).toHaveLength(2);
+		sender.dispose();
+	});
+
 	it("keeps at most ten megabytes waiting to be retried, dropping the oldest", async () => {
 		const fake = fakeClient({ respond: () => ({ statusCode: 503 }) });
 		const sender = new SnapshotSender(fake.client, () => "/s/");

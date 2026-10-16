@@ -535,6 +535,7 @@ describe("what the server may answer from", () => {
 			"experiments",
 			"saved_experiment",
 			"saved_experiment_results",
+			"estimate_experiment",
 			"saved_experiment_timeseries",
 			"experiment_saved_metrics",
 			"experiment_holdouts",
@@ -631,6 +632,7 @@ describe("what the server may answer from", () => {
 			"person",
 			"find_recordings",
 			"recording",
+			"recording_timeline",
 			"recording_cloudflare",
 			"destinations",
 			"destination",
@@ -792,7 +794,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		);
 		// What an agent on a default deployment chooses from, SQL's two among them: the loop's tools
 		// alone, the flag and experiment writes, their record, change requests and reach among them (§5.45).
-		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(93);
+		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(95);
 	});
 
 	it("offers a parked product's tools where the deployment names it, or names none", async () => {

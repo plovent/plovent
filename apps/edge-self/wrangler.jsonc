@@ -6,7 +6,13 @@
   // Pinned to the newest date the bundled workerd supports; a later date fails
   // to boot locally even though the deployed edge would accept it.
   "compatibility_date": "2026-08-15",
-  "observability": { "enabled": true },
+  // Logs, and Workers Issues: every uncaught exception, failed invocation, 5xx
+  // and logged error grouped into issues, the health check's errors among them
+  // (API.md §4.8), which scripts/notifications.ts has emailed to the account.
+  "observability": { "enabled": true, "issues": { "enabled": true } },
+  // Which version this is: GET /v0/health says, and scripts/deploy.ts checks
+  // that a smoke test reached the version it uploaded.
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
 
   "vars": {
     // OAuth at /v0/mcp: the auth Worker's issuer, and this endpoint's canonical URL.
@@ -28,7 +34,10 @@
     // (an email address or an http(s) URL) name who runs a site and how to
     // reach them in its privacy notice (API.md §5.46), as PRIVACY_CONTROLLER
     // and PRIVACY_CONTACT do for every project, and a project's own settings
-    // over both.
+    // over both. Its public ingest's limits (API.md §3.10): `daily_event_quota`
+    // over DAILY_EVENT_QUOTA, and `rate_limit` and `client_rate_limit`, requests
+    // a minute, over INGEST_RATE_LIMIT and INGEST_CLIENT_RATE_LIMIT; each a
+    // positive whole number, or false for none.
     "PROJECTS": [
       { "id": "default", "token": "phc_REDACTED", "name": "Plovent site" },
       { "id": "cashx-id", "token": "phc_REDACTED", "name": "Cashx.ID" },
@@ -76,8 +85,11 @@
     // dead clicks, mouse rests and page views' scroll depths for heatmaps,
     // kept in the HEATMAPS stream, which infra/provision.sh makes, bound in
     // `pipelines` below as the others are. Part of the loop, so on; false
-    // turns them off, as PostHog's default has them.
+    // turns them off, as PostHog's default has them. The daily job deletes
+    // points once HEATMAPS_RETENTION_DAYS whole days have passed since the
+    // day they arrived, 90 unless set, as PostHog keeps them.
     "HEATMAPS_OPT_IN": true,
+    // "HEATMAPS_RETENTION_DAYS": 90,
     // Logs, metrics and traces below are parked unless PRODUCTS names them.
     // OpenTelemetry logs (API.md §5.23): `/posthog/i/v1/logs` keeps every
     // record posthog-js, posthog-node or an OTLP exporter sends in the LOGS
@@ -112,11 +124,40 @@
     // TRACES_RETENTION_DAYS, 14 unless set.
     // "TRACES_RETENTION_DAYS": 14,
     //
+    // Events (API.md §3.10): kept until they are deleted unless set. With
+    // EVENTS_RETENTION_DAYS, or a project's `events_retention_days` in
+    // PROJECTS (false there keeps its own), the daily job deletes a project's
+    // events once that many whole days have passed since the day they
+    // arrived, and what was made from them — the rollup, first-seen, revenue
+    // and count tables' rows — never its people. The privacy notice says it.
+    // "EVENTS_RETENTION_DAYS": 365,
+    //
     // Dead clicks: a `$dead_click` event for a click nothing answered, where
     // a site has not said, as PostHog's capture_dead_clicks. The web stats
     // table's frustration metrics count them (API.md §5.13). Part of the
     // loop, so on.
     "CAPTURE_DEAD_CLICKS": true,
+
+    // Public ingest's limits (API.md §3.10). A project token ships in the
+    // page, so anyone can send with it. With USAGE bound (below), each project
+    // stores at most DAILY_EVENT_QUOTA events a UTC day, a million unless set
+    // (false for none), and is then answered as PostHog answers a project over
+    // its quota: capture takes and drops its events, `/s/` and remote config
+    // say recordings are quota limited. With INGEST_RATE (below), capture,
+    // flags and replay take INGEST_RATE_LIMIT requests a minute a project in
+    // each location, 12,000 unless set, and INGEST_CLIENT_RATE_LIMIT from each
+    // client address, 1,200 unless set; a request over either is answered
+    // 429. A request of more than 1,000 events is refused 413.
+    // "DAILY_EVENT_QUOTA": 1000000,
+    // "INGEST_RATE_LIMIT": 12000,
+    // "INGEST_CLIENT_RATE_LIMIT": 1200,
+    // Error tracking fetches a script's source map from the project's own
+    // hosts only — its `source_map_hosts` setting, else the site of the page
+    // the exception came from — and at most SOURCE_MAP_FETCHES_PER_HOUR
+    // requests and SOURCE_MAP_BYTES_PER_HOUR bytes a project an hour, kept in
+    // USAGE: 100 and 250 MB unless set (API.md §5.22).
+    // "SOURCE_MAP_FETCHES_PER_HOUR": 100,
+    // "SOURCE_MAP_BYTES_PER_HOUR": 250000000,
 
     // The rollup job's R2 SQL connection. The token is a secret:
     //   wrangler secret put R2_SQL_TOKEN
@@ -131,6 +172,14 @@
     // The API, /v0 (API.md), answers questions over R2 SQL with the three
     // values above. It is off until its admin token is set:
     //   wrangler secret put ADMIN_TOKEN
+    // ADMIN_TOKEN is break-glass (API.md §3.2): it never expires and reaches
+    // everything, so use it to issue scoped tokens (POST /v0/tokens) and keep
+    // it put away; the auth Worker refuses it. Change requests' request state
+    // at /v0/mcp is signed with a secret of its own, ADMIN_TOKEN until set:
+    //   openssl rand -base64 32 | wrangler secret put MCP_STATE_SECRET
+    // The health check (API.md §4.8) reads the rows Pipelines dropped with a
+    // Cloudflare API token holding Account Analytics Read on this account:
+    //   wrangler secret put ACCOUNT_ANALYTICS_TOKEN
     // With TABLES (below) and R2_CATALOG_TOKEN it also prices each question
     // from the tables' manifests before running it: dry runs, and the budget.
     //
@@ -247,6 +296,13 @@
       // visitors' sessions and identifies, an object a day and shard, deleted
       // with their day's salt. Without it, cookieless events are dropped.
       { "name": "COOKIELESS", "class_name": "CookielessDO" },
+      // One object per project: its days' stored events, which its daily quota
+      // is held to, and its hours' source map fetches (API.md §3.10, §5.22).
+      // Without it, no quota is held and fetches have no budget.
+      { "name": "USAGE", "class_name": "UsageDO" },
+      // One object for the deployment: the heartbeats of its cron, its daily
+      // job and its alarms, which the health check reads (API.md §4.8).
+      { "name": "HEALTH", "class_name": "HealthDO" },
     ],
   },
 
@@ -301,10 +357,18 @@
     "LibraryDO": { "type": "durable-object", "storage": "sqlite" },
     "LogsLimiterDO": { "type": "durable-object", "storage": "sqlite" },
     "CookielessDO": { "type": "durable-object", "storage": "sqlite" },
+    "UsageDO": { "type": "durable-object", "storage": "sqlite" },
+    // Added 2026-10-16: a class's arrival is a lifecycle change, so the deploy
+    // that brings it is a `wrangler deploy` (scripts/deploy.ts says so), and no
+    // rollback goes back past it.
+    "HealthDO": { "type": "durable-object", "storage": "sqlite" },
     // What a site's own Worker binds to, `"entrypoint": "Site"` in its service
     // binding: the deployment as over the internet, and its project's local
     // flags feed with no token (API.md §5.46).
     "Site": { "type": "worker" },
+    // What the auth Worker binds to, `"entrypoint": "Tokens"`: whether the API
+    // token a person signed in with is still live (API.md §9).
+    "Tokens": { "type": "worker" },
     // Renamed to DailyJob once it compacted the rollup as well as erasing. A
     // removed class needs a tombstone, which retires its namespace.
     "ErasureJob": { "type": "durable-object", "state": "deleted" },
@@ -472,7 +536,14 @@
   // Tool calls to /v0/mcp, per token: 120 a minute. The MCP spec asks a server
   // to rate limit tool calls; the API's hourly budget limits what they read.
   // The namespace id is any positive integer unique on the account.
+  //
+  // INGEST_RATE: capture, flags and replay, per project in each location and
+  // per client address (API.md §3.10). Its limit is the unit every ingest
+  // limit is counted in, 100 requests a minute: leave it, and set the limits
+  // themselves with INGEST_RATE_LIMIT, INGEST_CLIENT_RATE_LIMIT and PROJECTS
+  // (`@plovent/edge`'s limits.ts holds the two together).
   "ratelimits": [
     { "name": "MCP_RATE", "namespace_id": "4801", "simple": { "limit": 120, "period": 60 } },
+    { "name": "INGEST_RATE", "namespace_id": "4810", "simple": { "limit": 100, "period": 60 } },
   ],
 }

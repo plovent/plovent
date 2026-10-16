@@ -1,0 +1,473 @@
+/**
+ * The deployment's health check (API.md §4.8): the heartbeats' object against
+ * a stand-in storage, an alarm and the hourly cron watched, Cloudflare's
+ * GraphQL Analytics API as the check asks it, and what the check calls a
+ * problem.
+ */
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+	ALARM_GRACE_MS,
+	type Beat,
+	checkedHour,
+	CRON,
+	CRON_ALLOWANCE_MS,
+	CronRun,
+	DROPPED_ROWS_QUERY,
+	droppedRows,
+	GRAPHQL_URL,
+	HealthDO,
+	type HealthNamespace,
+	healthOf,
+	nextWatch,
+	stateOf,
+	WATCH,
+	watchedAlarm,
+} from "./health.ts";
+
+const NOW = Date.parse("2026-10-16T10:15:00Z");
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+
+afterEach(() => vi.restoreAllMocks());
+
+/** The object over a Map, as far as it uses its storage. */
+function object() {
+	const stored = new Map<string, unknown>();
+	let alarm: number | null = null;
+	const storage = {
+		get: async (keys: string | string[]) =>
+			Array.isArray(keys)
+				? new Map(keys.filter((key) => stored.has(key)).map((key) => [key, stored.get(key)]))
+				: stored.get(keys),
+		put: async (entries: Record<string, unknown>) => {
+			for (const [key, value] of Object.entries(entries)) stored.set(key, structuredClone(value));
+		},
+		list: async ({ prefix }: { prefix: string }) =>
+			new Map([...stored].filter(([key]) => key.startsWith(prefix))),
+		getAlarm: async () => alarm,
+		setAlarm: async (at: number) => {
+			alarm = at;
+		},
+	};
+	const health = new HealthDO({ storage } as unknown as DurableObjectState, {});
+	return { health, stored, alarm: () => alarm, setAlarm: (at: number | null) => (alarm = at) };
+}
+
+/** A namespace holding one object, as `HEALTH` is. */
+const namespaceOf = (health: HealthDO) =>
+	({ getByName: () => health }) as unknown as HealthNamespace;
+
+const beat = (fields: Partial<Beat>): Beat => ({
+	name: "cron",
+	ok_at: null,
+	failed_at: null,
+	error: null,
+	due_at: null,
+	...fields,
+});
+
+describe("a heartbeat", () => {
+	it("is late past its due time, failing where its last run failed, idle with nothing due", () => {
+		expect(stateOf(beat({ ok_at: NOW, due_at: NOW + HOUR }), NOW)).toBe("ok");
+		expect(stateOf(beat({ ok_at: NOW - 3 * HOUR, due_at: NOW - HOUR }), NOW)).toBe("late");
+		expect(
+			stateOf(
+				beat({ ok_at: NOW - HOUR, failed_at: NOW, error: "TypeError", due_at: NOW + HOUR }),
+				NOW,
+			),
+		).toBe("failing");
+		expect(stateOf(beat({ failed_at: NOW, error: "TypeError" }), NOW)).toBe("failing");
+		expect(stateOf(beat({ ok_at: NOW }), NOW)).toBe("idle");
+	});
+
+	it("is watched at three quarters past each hour", () => {
+		expect(nextWatch(NOW)).toBe(Date.parse("2026-10-16T10:45:00Z"));
+		expect(nextWatch(Date.parse("2026-10-16T10:45:00Z"))).toBe(Date.parse("2026-10-16T11:45:00Z"));
+		expect(nextWatch(Date.parse("2026-10-16T10:50:00Z"))).toBe(Date.parse("2026-10-16T11:45:00Z"));
+	});
+});
+
+describe("the heartbeats' object", () => {
+	it("keeps when each went well and by when it is due, and a failure without moving that", async () => {
+		const { health } = object();
+		await health.beat("cron:reconcile", { ok: true, due_at: NOW + CRON_ALLOWANCE_MS }, NOW);
+		await health.beat("cron:reconcile", { ok: false, error: "QueryError" }, NOW + HOUR);
+		expect((await health.heartbeats()).find((b) => b.name === "cron:reconcile")).toEqual({
+			name: "cron:reconcile",
+			ok_at: NOW,
+			failed_at: NOW + HOUR,
+			error: "QueryError",
+			due_at: NOW + CRON_ALLOWANCE_MS,
+		});
+		await health.beats(
+			[
+				{ name: "cron:reconcile", ok: true, due_at: NOW + 2 * HOUR + CRON_ALLOWANCE_MS },
+				{ name: "cron:counts", ok: true, due_at: NOW + 2 * HOUR + CRON_ALLOWANCE_MS },
+			],
+			NOW + 2 * HOUR,
+		);
+		const kept = new Map((await health.heartbeats()).map((b) => [b.name, b]));
+		expect(kept.get("cron:reconcile")).toMatchObject({
+			ok_at: NOW + 2 * HOUR,
+			failed_at: NOW + HOUR,
+			due_at: NOW + 2 * HOUR + CRON_ALLOWANCE_MS,
+		});
+		expect(kept.get("cron:counts")).toMatchObject({ ok_at: NOW + 2 * HOUR, failed_at: null });
+	});
+
+	it("expects the cron from the first heartbeat on: one that never fires is late too", async () => {
+		const { health } = object();
+		expect(await health.heartbeats()).toEqual([]);
+		await health.beat("alarm:late_index", { ok: true, due_at: NOW + HOUR }, NOW);
+		const cron = (await health.heartbeats()).find((b) => b.name === CRON);
+		expect(cron).toEqual({
+			name: CRON,
+			ok_at: null,
+			failed_at: null,
+			error: null,
+			due_at: NOW + CRON_ALLOWANCE_MS,
+		});
+		expect(stateOf(cron as Beat, NOW + CRON_ALLOWANCE_MS + 1)).toBe("late");
+		// Once it fires, its own heartbeat stands, and the moment it was first expected stays put.
+		await health.beat(CRON, { ok: true, due_at: NOW + 3 * HOUR }, NOW + HOUR);
+		expect((await health.heartbeats()).filter((b) => b.name === CRON)).toHaveLength(1);
+	});
+
+	it("sets its watch on the cron when it has none, and leaves one that is set", async () => {
+		const first = object();
+		await first.health.beat("cron", { ok: true, due_at: NOW + CRON_ALLOWANCE_MS }, NOW);
+		expect(first.alarm()).toBe(nextWatch(NOW));
+		const second = object();
+		second.setAlarm(NOW + 5 * MINUTE);
+		await second.health.arm(NOW);
+		expect(second.alarm()).toBe(NOW + 5 * MINUTE);
+	});
+
+	it("says nothing at its watch while the cron runs; with the cron late, says it and every other late one", async () => {
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		const { health, alarm } = object();
+		vi.spyOn(Date, "now").mockReturnValue(NOW + 30 * MINUTE);
+		await health.beats(
+			[
+				{ name: CRON, ok: true, due_at: NOW + CRON_ALLOWANCE_MS },
+				{ name: "alarm:library:shop", ok: true, due_at: NOW - MINUTE },
+			],
+			NOW,
+		);
+		await health.alarm();
+		expect(errors).not.toHaveBeenCalled();
+		expect(alarm()).toBe(nextWatch(NOW + 30 * MINUTE));
+		expect((await health.heartbeats()).find((b) => b.name === WATCH)).toMatchObject({
+			ok_at: NOW + 30 * MINUTE,
+			due_at: nextWatch(NOW + 30 * MINUTE) + ALARM_GRACE_MS,
+		});
+
+		vi.spyOn(Date, "now").mockReturnValue(NOW + 3 * HOUR);
+		await health.alarm();
+		const said = errors.mock.calls.map((call) => call[0]);
+		expect(said).toContain(`health: late ${CRON}`);
+		expect(said).toContain("health: late alarm:library:shop");
+	});
+});
+
+describe("an object's alarm, watched", () => {
+	it("keeps how it went, due by the next alarm it set, and nothing due where it set none", async () => {
+		const { health } = object();
+		const namespace = namespaceOf(health);
+		let next: number | null = NOW + 5 * MINUTE;
+		const storage = { getAlarm: async () => next };
+		let ran = 0;
+		await watchedAlarm(namespace, storage, "alarm:late_index", async () => void ran++);
+		expect(ran).toBe(1);
+		const [kept] = await health.heartbeats();
+		expect(kept).toMatchObject({
+			name: "alarm:late_index",
+			due_at: NOW + 5 * MINUTE + ALARM_GRACE_MS,
+		});
+		next = null;
+		await watchedAlarm(namespace, storage, "alarm:late_index", async () => {});
+		expect((await health.heartbeats())[0]?.due_at).toBeNull();
+	});
+
+	it("keeps a failure and throws it on, so Cloudflare retries as before", async () => {
+		const { health } = object();
+		const storage = { getAlarm: async () => null };
+		let thrown: unknown;
+		try {
+			await watchedAlarm(namespaceOf(health), storage, "alarm:flags:shop", async () => {
+				throw new TypeError("a fold failed");
+			});
+		} catch (error) {
+			thrown = error;
+		}
+		expect(thrown).toBeInstanceOf(TypeError);
+		expect((await health.heartbeats())[0]).toMatchObject({
+			name: "alarm:flags:shop",
+			error: "TypeError",
+			ok_at: null,
+		});
+	});
+
+	it("runs as it was where nothing keeps heartbeats, and never fails for the heartbeat", async () => {
+		let ran = 0;
+		await watchedAlarm(
+			undefined,
+			{ getAlarm: async () => null },
+			"alarm:x",
+			async () => void ran++,
+		);
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		const broken = {
+			getByName: () => ({
+				beat: async () => {
+					throw new Error("the object is down");
+				},
+			}),
+		} as unknown as HealthNamespace;
+		await watchedAlarm(broken, { getAlarm: async () => null }, "alarm:x", async () => void ran++);
+		expect(ran).toBe(2);
+		expect(errors).toHaveBeenCalledWith("heartbeat not kept", "alarm:x", "Error");
+	});
+});
+
+describe("a run of the hourly cron, watched", () => {
+	it("keeps the cron's heartbeat, then each part's, however each went, named after it is started", async () => {
+		const { health } = object();
+		vi.spyOn(Date, "now").mockReturnValue(NOW + MINUTE);
+		const run = new CronRun(namespaceOf(health), NOW);
+		const kept = run.kept();
+		let finish: () => void = () => {};
+		void run.part("reconcile", new Promise<void>((resolve) => (finish = resolve)));
+		void run.part("counts", Promise.reject(new RangeError("too many"))).catch(() => {});
+		void run.part("daily_job", Promise.resolve(null), () => null);
+		void run.part("exports", Promise.resolve(3), () => ({ ok: true, due_at: NOW + 26 * HOUR }));
+		finish();
+		await kept;
+		const beats = new Map((await health.heartbeats()).map((b) => [b.name, b]));
+		expect(beats.get(CRON)).toMatchObject({ ok_at: NOW + MINUTE, due_at: NOW + CRON_ALLOWANCE_MS });
+		expect(beats.get("cron:reconcile")).toMatchObject({ due_at: NOW + CRON_ALLOWANCE_MS });
+		expect(beats.get("cron:counts")).toMatchObject({ ok_at: null, error: "RangeError" });
+		expect(beats.get("cron:exports")).toMatchObject({ due_at: NOW + 26 * HOUR });
+		// Judged as nothing to keep: no daily job at this hour.
+		expect(beats.has("cron:daily_job")).toBe(false);
+	});
+
+	it("hands each part's work back as it was", async () => {
+		const run = new CronRun(undefined, NOW);
+		expect(await run.part("rehide", Promise.resolve({ hidden: 2 }))).toEqual({ hidden: 2 });
+		await run.kept();
+	});
+});
+
+describe("the rows Pipelines dropped", () => {
+	it("asks Cloudflare's GraphQL Analytics API by account, to the second, the window's end left out", async () => {
+		const asked: Array<{ url: string; init: RequestInit }> = [];
+		const fetcher = async (url: string, init: RequestInit) => {
+			asked.push({ url, init });
+			return Response.json({
+				data: {
+					viewer: {
+						accounts: [
+							{
+								pipelinesUserErrorsAdaptiveGroups: [
+									{
+										count: 679,
+										dimensions: {
+											pipelineId: "p-events",
+											errorFamily: "deserialization",
+											errorType: "missing_field",
+										},
+									},
+									{
+										count: 44,
+										dimensions: {
+											pipelineId: "p-events",
+											errorFamily: "deserialization",
+											errorType: "null_value",
+										},
+									},
+								],
+							},
+						],
+					},
+				},
+				errors: null,
+			});
+		};
+		const { from, to } = checkedHour(NOW);
+		expect([from, to]).toEqual([
+			Date.parse("2026-10-16T09:00:00Z"),
+			Date.parse("2026-10-16T10:00:00Z"),
+		]);
+		const dropped = await droppedRows(fetcher, "account-1", "read-token", from, to);
+		expect(asked[0]?.url).toBe(GRAPHQL_URL);
+		expect(new Headers(asked[0]?.init.headers).get("authorization")).toBe("Bearer read-token");
+		expect(JSON.parse(asked[0]?.init.body as string)).toEqual({
+			query: DROPPED_ROWS_QUERY,
+			variables: { account: "account-1", from: "2026-10-16T09:00:00Z", to: "2026-10-16T09:59:59Z" },
+		});
+		expect(DROPPED_ROWS_QUERY).toContain("pipelinesUserErrorsAdaptiveGroups");
+		expect(dropped.rows).toEqual([
+			{
+				pipeline_id: "p-events",
+				error_family: "deserialization",
+				error_type: "missing_field",
+				count: 679,
+			},
+			{
+				pipeline_id: "p-events",
+				error_family: "deserialization",
+				error_type: "null_value",
+				count: 44,
+			},
+		]);
+		expect(dropped.error).toBeUndefined();
+	});
+
+	it("says why they could not be read: a refusal, GraphQL's errors, no answer", async () => {
+		const read = (answer: () => Promise<Response>) =>
+			droppedRows(answer, "account-1", "read-token", NOW - HOUR, NOW);
+		expect(
+			(
+				await read(async () =>
+					Response.json({ errors: [{ message: "not authorized" }] }, { status: 403 }),
+				)
+			).error,
+		).toBe("Cloudflare's GraphQL Analytics API answered 403: not authorized");
+		expect(
+			(
+				await read(async () =>
+					Response.json({ data: null, errors: [{ message: "unknown field" }] }),
+				)
+			).error,
+		).toContain("unknown field");
+		expect(
+			(
+				await read(async () => {
+					throw new TypeError("fetch failed");
+				})
+			).error,
+		).toBe("Cloudflare's GraphQL Analytics API could not be reached (TypeError)");
+		expect((await read(async () => new Response("<html>", { status: 502 }))).error).toContain(
+			"502",
+		);
+	});
+});
+
+describe("the check", () => {
+	const window = checkedHour(NOW);
+
+	it("is ok with nothing late, failed, waiting or dropped", async () => {
+		const health = await healthOf(
+			{
+				heartbeats: async () => [beat({ ok_at: NOW - HOUR, due_at: NOW + HOUR })],
+				dailyJob: async () => ({
+					started_at: NOW - 7 * HOUR,
+					ended_at: NOW - 7 * HOUR + 4 * MINUTE,
+					exit_code: 0,
+					reason: null,
+				}),
+				erasures: async () => ({ pending: 1, oldest_pending_at: NOW - 47 * HOUR }),
+				dropped: async (from, to) => ({ from, to, rows: [] }),
+				version: { id: "v-2", tag: "", timestamp: "2026-10-16T09:00:00Z" },
+			},
+			NOW,
+			window,
+		);
+		expect(health).toMatchObject({
+			status: "ok",
+			problems: [],
+			version: { id: "v-2", tag: null },
+			heartbeats: [{ name: "cron", state: "ok" }],
+		});
+	});
+
+	it("names each problem: late, the daily job failed, an erasure over 48 hours, rows dropped", async () => {
+		const health = await healthOf(
+			{
+				heartbeats: async () => [
+					beat({ name: "cron", ok_at: NOW - 3 * HOUR, due_at: NOW - HOUR + 10 * MINUTE }),
+					beat({ name: "alarm:late_index", ok_at: NOW - MINUTE, due_at: NOW + HOUR }),
+				],
+				dailyJob: async () => ({
+					started_at: NOW - 7 * HOUR,
+					ended_at: NOW - 7 * HOUR + 30 * MINUTE,
+					exit_code: null,
+					reason: "Error: ran past 30 minutes",
+				}),
+				erasures: async () => ({ pending: 2, oldest_pending_at: NOW - 49 * HOUR }),
+				dropped: async (from, to) => ({
+					from,
+					to,
+					rows: [
+						{
+							pipeline_id: "p-events",
+							error_family: "deserialization",
+							error_type: "type_mismatch",
+							count: 3,
+						},
+						{
+							pipeline_id: "p-events",
+							error_family: "deserialization",
+							error_type: "missing_field",
+							count: 2,
+						},
+						{
+							pipeline_id: "p-persons",
+							error_family: "deserialization",
+							error_type: "parse_failure",
+							count: 1,
+						},
+					],
+				}),
+			},
+			NOW,
+			window,
+		);
+		expect(health.status).toBe("unhealthy");
+		expect(health.problems.map((p) => [p.code, p.subject])).toEqual([
+			["late", "cron"],
+			["daily_job_failed", "daily_job"],
+			["erasure_waiting", "erasures"],
+			["rows_dropped", "p-events"],
+			["rows_dropped", "p-persons"],
+		]);
+		expect(health.problems[2]?.detail).toContain("2 erasures waiting");
+		expect(health.problems[3]?.detail).toBe(
+			"5 rows dropped between 2026-10-16T09:00:00.000Z and 2026-10-16T10:00:00.000Z: 3 deserialization/type_mismatch, 2 deserialization/missing_field",
+		);
+	});
+
+	it("says what it could not read, and leaves out what the deployment does not bind", async () => {
+		const health = await healthOf(
+			{
+				heartbeats: async () => {
+					throw new Error("the object is down");
+				},
+				dropped: async (from, to) => ({
+					from,
+					to,
+					rows: [],
+					error: "Cloudflare's GraphQL Analytics API answered 403",
+				}),
+			},
+			NOW,
+			window,
+		);
+		expect(health.problems).toEqual([
+			{ code: "unreadable", subject: "heartbeats", detail: "could not be read (Error)" },
+			{
+				code: "dropped_rows_unread",
+				subject: "pipelines",
+				detail: "Cloudflare's GraphQL Analytics API answered 403",
+			},
+		]);
+		expect(health).toMatchObject({
+			heartbeats: null,
+			daily_job: null,
+			erasures: null,
+			version: null,
+		});
+	});
+});

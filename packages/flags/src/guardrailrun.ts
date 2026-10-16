@@ -16,8 +16,7 @@
 import type { WorkflowStepConfig } from "cloudflare:workers";
 import type { GuardrailVerdict } from "./guardrails.ts";
 import { judgeAlert, judgeAnswer } from "./guardrails.ts";
-import type { Json } from "./experiments.ts";
-import { mayAnswerLater, pointError } from "./asking.ts";
+import { admitPoint, askPoint, pointError, settlePoint } from "./asking.ts";
 import type { PointSteps, PointsKit } from "./points.ts";
 import { sha256Hex } from "./sha256.ts";
 import type { FlagStore } from "./store.ts";
@@ -69,36 +68,21 @@ export async function runGuardrailCheck(
 	const results: GuardrailVerdict[] = [];
 	for (const [index, ask] of plan.asks.entries()) {
 		const named = { name: ask.name, kind: ask.kind, id: ask.id };
-		const admitted = await steps.do(`admit ${index}`, QUICK, async () => {
-			const bytes = (await kit.price(ask.question)) ?? 0;
-			return store.experiments({
-				op: "point_admit",
-				bytes,
-				limit: kit.dailyBytes,
-				now: now(),
-			});
-		});
+		// Held to the day as a point is, and charged what Basin reports it read (`points.ts`).
+		const admitted = await steps.do(`admit ${index}`, QUICK, () =>
+			admitPoint(store, kit, ask.question, false, now),
+		);
 		if (!admitted.admitted) {
 			results.push({ ...named, verdict: "failed", detail: admitted.detail });
 			continue;
 		}
 		try {
-			const outcome = await steps.do(
-				`ask ${index}`,
-				ASK,
-				async (): Promise<{ answer: Json } | { refused: { code: string; detail: string } }> => {
-					try {
-						return { answer: (await kit.ask(ask.question)) as Json };
-					} catch (thrown) {
-						if (mayAnswerLater(thrown)) throw thrown;
-						return { refused: pointError(thrown) };
-					}
-				},
-			);
+			const outcome = await steps.do(`ask ${index}`, ASK, () => askPoint(kit, ask.question));
+			await settlePoint(steps, store, `settle ${index}`, admitted, outcome.read);
 			results.push(
 				"refused" in outcome
 					? { ...named, verdict: "failed", detail: outcome.refused.detail }
-					: judgeAnswer(ask, outcome.answer, plan.min_exposures),
+					: judgeAnswer(ask, outcome.answer, plan.min_exposures, { alpha: plan.alpha ?? 0.05 }),
 			);
 		} catch (thrown) {
 			// Never answered: unclear, which puts nothing back.

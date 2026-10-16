@@ -32,11 +32,14 @@ import {
 	type Lifecycle,
 	type MetricDoc,
 	metricFingerprints,
+	metricNameOf,
+	planCreate,
 	planLifecycle,
 	pointAnswer,
 	type ResolvedMetric,
 	resolvedMetrics,
 	ruleOf,
+	statsSettingsOf,
 	type StoredAction,
 	type StoredBackfill,
 	type StoredExperiment,
@@ -46,17 +49,27 @@ import {
 	type StoredSavedMetric,
 	variantsOf,
 } from "@plovent/flags";
-import { type WeekStart, Zone } from "@plovent/query";
+import {
+	calculatorMetricType,
+	type ExperimentResults,
+	type Verdict,
+	type VerdictMetric,
+	verdictOf,
+	type WeekStart,
+	Zone,
+} from "@plovent/query";
 import * as v from "valibot";
 import { actionIdsIn, loadActions } from "./actions.ts";
 import { cohortIdsIn, loadCohorts } from "./cohorts.ts";
 import { ApiError, conflict, invalid, json, notFound, notImplemented } from "./errors.ts";
-import { checkExperiment } from "./experiments.ts";
+import { effectOf, estimateOfSaved, runningTimeOf } from "./experimentestimate.ts";
+import { checkExperiment, type EligibleAnswer } from "./experiments.ts";
 import {
 	ExperimentArchiveRequest,
 	ExperimentBackfillRequest,
 	ExperimentDuplicateRequest,
 	ExperimentActionRequest,
+	ExperimentLaunchRequest,
 	ExperimentEndRequest,
 	ExperimentChange,
 	ExperimentRequest,
@@ -113,6 +126,10 @@ export interface ExperimentsAsked {
 		before: Pick<StoredFlag, "active" | "filters">,
 		after: Pick<StoredFlag, "active" | "filters">,
 	): Promise<unknown>;
+	/** An estimate's eligible traffic, asked as `/v0/query` asks a question (`askEligible`). */
+	eligible?(question: WholeQuestion): Promise<EligibleAnswer>;
+	/** Whether the caller may read events (`query:read`), as a create's or a launch's estimate does. */
+	queries?: boolean;
 }
 
 /** A deployment's `EXPERIMENT_POINTS` Workflow, as the API starts a backfill on it. */
@@ -517,6 +534,8 @@ export function experimentJson(read: ExperimentRead, zone: string, full = true):
 		stats: e.stats,
 		baseline: e.baseline,
 		only_matured: e.only_matured,
+		running_time_calculation: e.running_time_calculation ?? {},
+		max_duration_days: e.max_duration_days ?? null,
 		exposure_cohort: e.exposure_cohort,
 		snapshot: e.snapshot,
 		tags: e.tags,
@@ -533,16 +552,43 @@ async function readOf(a: ExperimentsAsked, deleted = false): Promise<ExperimentR
 	return found;
 }
 
-/** A write's answer: the experiment, or its refusal; the flags' copies dropped where a flag moved. */
+/**
+ * A write's answer: the experiment, or its refusal; the flags' copies dropped
+ * where a flag moved; and what `more` says of it once written.
+ */
 async function answered(
 	a: ExperimentsAsked,
 	written: ExperimentWritten | null,
 	status = 200,
+	more?: (read: ExperimentRead) => Promise<Json>,
 ): Promise<Response> {
 	if (!written) throw noExperiment(a.id);
 	if ("refused" in written) throw refusedOf(written.refused);
 	await a.forget();
-	return json(experimentJson(written.read, a.zone), status);
+	const said = more ? await more(written.read) : {};
+	return json({ ...experimentJson(written.read, a.zone), ...said }, status);
+}
+
+/** What a create's or a launch's answer says where its estimate could not be made: the write stands. */
+const QUERIES_NEEDED = {
+	code: "permission_denied",
+	detail:
+		"An estimate reads the project's events, which needs `query:read`: ask `POST /v0/experiments/{id}/estimate` with a credential that has it.",
+};
+
+/**
+ * How long one kept needs (`experimentestimate.ts`), said with a create's or
+ * a launch's answer: its estimate, or its error in its place. Never fails
+ * the write it is said with.
+ */
+async function estimateSaid(a: ExperimentsAsked, read: ExperimentRead): Promise<Json> {
+	if (a.queries === false) return { error: QUERIES_NEEDED };
+	try {
+		const said = await estimateOfSaved({ ...a, id: String(read.experiment.id) }, {}, read);
+		return (said.estimate as Json | null) ?? {};
+	} catch (error) {
+		return { error: errorBodyOf(error) };
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -592,25 +638,38 @@ function sentMetrics(body: ExperimentRequestBody | ExperimentChangeBody) {
 	];
 }
 
-/** `POST /v0/experiments`, PostHog's create: a draft unless made with a start date. 201. */
+/**
+ * `POST /v0/experiments`, PostHog's create: a draft unless made with a start
+ * date. 201, with how long it needs (`estimate`). One that says nothing of
+ * test accounts leaves them out as the project's default says (§5.16). A dry
+ * run is checked and judged as the create is, planned as the flags object
+ * plans it, and answered with its estimate; nothing is made. 200.
+ */
 export async function createExperiment(a: ExperimentsAsked): Promise<Response> {
 	const sent = await bodyOf(a.request);
 	knownKeys(sent, ExperimentRequest, "create", "Experiment");
 	const parsed = v.safeParse(ExperimentRequest, prereadOf(sent));
 	if (!parsed.success) throw problemOf(parsed.issues, "an experiment");
-	const fields = fieldsOf(parsed.output);
+	const { dry_run: dry, ...body } = parsed.output;
+	const fields = fieldsOf(body);
 	await checkMetrics(
 		a,
 		{
-			exposure: (parsed.output.exposure as Json | null | undefined) ?? null,
-			activation: (parsed.output.activation as Json | null | undefined) ?? null,
-			multiple_variants: parsed.output.multiple_variants ?? "exclude",
-			stats: (parsed.output.stats as Json | null | undefined) ?? {},
-			only_matured: parsed.output.only_matured ?? false,
+			exposure: (body.exposure as Json | null | undefined) ?? null,
+			activation: (body.activation as Json | null | undefined) ?? null,
+			multiple_variants: body.multiple_variants ?? "exclude",
+			stats: (body.stats as Json | null | undefined) ?? {},
+			only_matured: body.only_matured ?? false,
 		},
-		sentMetrics(parsed.output),
+		sentMetrics(body),
 	);
+	if (body.filter_test_accounts === undefined) {
+		fields.filter_test_accounts = settingsOf(
+			await a.store.projectSettings(),
+		).test_account_filters_default_checked;
+	}
 	const guarded = a.guard ? await a.guard.create(fields) : fields;
+	if (dry) return createShown(a, guarded);
 	const written = await a.store.experiments({
 		op: "create",
 		fields: guarded,
@@ -618,7 +677,53 @@ export async function createExperiment(a: ExperimentsAsked): Promise<Response> {
 		now: a.now(),
 		...(a.guard ? { note: a.guard.note() } : {}),
 	});
-	return answered(a, written, 201);
+	return answered(a, written, 201, async (read) => ({ estimate: await estimateSaid(a, read) }));
+}
+
+/**
+ * A create's dry run: planned as the flags object plans it, over the project
+ * as it is, and answered as it would be made — its id 0, a flag it makes as
+ * it would make it — with its estimate. Nothing is written.
+ */
+async function createShown(a: ExperimentsAsked, fields: ExperimentFields): Promise<Response> {
+	const [listed, { flags }] = await Promise.all([
+		a.store.experiments({ op: "list" }),
+		a.store.list(),
+	]);
+	const planned = planCreate(fields, {
+		now: a.now(),
+		by: a.by,
+		flags,
+		experiments: listed.experiments,
+		savedMetrics: listed.saved,
+		holdouts: listed.holdouts,
+		owners: new Map(),
+		nextId: 0,
+		uuid: () => crypto.randomUUID(),
+	});
+	if ("refused" in planned) throw refusedOf(planned.refused);
+	const { experiment } = planned.plan;
+	const made = planned.plan.flags.find((one) => one.op === "create");
+	const adopted = flags.find((one) => one.id === experiment.feature_flag_id);
+	const update = planned.plan.flags.find((one) => one.op === "update" && one.id === adopted?.id);
+	const flag = made
+		? ({ id: 0, key: made.key, version: 0, ...made.fields } as unknown as StoredFlag)
+		: adopted
+			? ({ ...adopted, ...update?.fields } as StoredFlag)
+			: null;
+	const read: ExperimentRead = {
+		experiment,
+		flag,
+		saved: experiment.saved_metrics.flatMap(
+			(link) => listed.saved.find((one) => one.id === link.id) ?? [],
+		),
+		holdout: listed.holdouts.find((one) => one.id === experiment.holdout_id) ?? null,
+	};
+	return json({
+		...experimentJson(read, a.zone),
+		dry_run: true,
+		estimate: await estimateSaid(a, read),
+	});
 }
 
 /** `GET /v0/experiments/{id}`: a deleted one is not there. */
@@ -709,22 +814,27 @@ export async function updateExperiment(a: ExperimentsAsked): Promise<Response> {
 // ---------------------------------------------------------------------------
 // Its lifecycle.
 
+/** What a lifecycle action says besides, made once the policy allows it: a launch's estimate, and what it keeps of it. */
+type Said = (id: number) => Promise<{ change: Lifecycle; more: Json }>;
+
 async function lifecycle(
 	a: ExperimentsAsked,
 	change: Lifecycle,
 	expectedVersion?: number,
+	said?: Said,
 ): Promise<Response> {
 	const id = idOf(a.id, noExperiment);
 	await a.guard?.lifecycle(id, change);
+	const made = said ? await said(id) : { change, more: {} };
 	const written = await a.store.experiments({
 		op: "lifecycle",
 		id,
-		change,
+		change: made.change,
 		now: a.now(),
 		...(a.guard ? { note: a.guard.note() } : {}),
 		...(expectedVersion === undefined ? {} : { if_version: expectedVersion }),
 	});
-	const answer = await answered(a, written);
+	const answer = await answered(a, written, 200, async () => made.more);
 	if (written && "read" in written && a.annotate) {
 		if (
 			change.action === "launch" ||
@@ -754,8 +864,28 @@ async function plainAction(a: ExperimentsAsked, change: Lifecycle, what: string)
 	return lifecycle(a, change, body.expected_version);
 }
 
-export const launchExperiment = (a: ExperimentsAsked) =>
-	plainAction(a, { action: "launch" }, "a launch");
+/**
+ * `POST …/launch`: it starts now, said with how long it needs — its
+ * estimate from the traffic before now, judged by the policy first, never
+ * what decides whether it may launch — and the estimate kept in PostHog's
+ * `running_time_calculation`, its effect, total sample and days, which its
+ * verdict sizes by until its own control can. A dry run is judged, planned
+ * and estimated alike, and writes nothing.
+ */
+export async function launchExperiment(a: ExperimentsAsked): Promise<Response> {
+	const { expected_version, dry_run } = await lifecycleBody(a, ExperimentLaunchRequest, "a launch");
+	const said: Said = async (id) => {
+		const read = await a.store.experiments({ op: "get", id });
+		const estimate = read ? await estimateSaid(a, read) : { error: noExperiment(a.id).body };
+		const kept = "sample_size_per_variant" in estimate ? runningTimeOf(estimate as never) : null;
+		return {
+			change: { action: "launch", ...(kept ? { running_time_calculation: kept } : {}) },
+			more: { estimate },
+		};
+	};
+	if (dry_run) return lifecycleShown(a, { action: "launch" }, expected_version, said);
+	return lifecycle(a, { action: "launch" }, expected_version, said);
+}
 export const pauseExperiment = (a: ExperimentsAsked) =>
 	plainAction(a, { action: "pause" }, "a pause");
 export const resumeExperiment = (a: ExperimentsAsked) =>
@@ -775,22 +905,25 @@ export async function shipVariant(a: ExperimentsAsked): Promise<Response> {
 		"a variant shipped",
 	);
 	const change: Lifecycle = { action: "ship_variant", ...body };
-	if (dry_run) return shipShown(a, change, expected_version);
+	if (dry_run) return lifecycleShown(a, change, expected_version);
 	return lifecycle(a, change, expected_version);
 }
 
 /**
- * A ship's dry run (§5.45): judged by the agent policy as the ship is,
- * planned as the flags object plans it, and nothing written; with whom its
- * flag reaches now and would once shipped.
+ * A ship's or a launch's dry run (§5.45): judged by the agent policy as the
+ * action is, planned as the flags object plans it, and nothing written; with
+ * whom its flag reaches now and would after, and what the action says
+ * besides — a launch's estimate.
  */
-async function shipShown(
+async function lifecycleShown(
 	a: ExperimentsAsked,
-	change: Lifecycle,
+	asked: Lifecycle,
 	expectedVersion?: number,
+	said?: Said,
 ): Promise<Response> {
 	const id = idOf(a.id, noExperiment);
-	await a.guard?.lifecycle(id, change);
+	await a.guard?.lifecycle(id, asked);
+	const { change, more } = said ? await said(id) : { change: asked, more: {} };
 	const read = await a.store.experiments({ op: "get", id });
 	if (!read) throw noExperiment(a.id);
 	const { experiment, flag } = read;
@@ -801,7 +934,7 @@ async function shipShown(
 			extra: { current_version: experiment.version },
 		});
 	}
-	// A ship reads only the experiment and its flag of the project.
+	// A ship or a launch reads only the experiment and its flag of the project.
 	const planned = planLifecycle(experiment, change, {
 		now: a.now(),
 		by: a.by,
@@ -820,6 +953,7 @@ async function shipShown(
 		...experimentJson({ ...read, experiment: planned.plan.experiment, flag: shipped }, a.zone),
 		dry_run: true,
 		...(a.reach && flag && shipped ? { reach: await a.reach(flag, shipped) } : {}),
+		...more,
 	});
 }
 
@@ -1252,6 +1386,56 @@ export async function experimentResults(a: ExperimentsAsked): Promise<Response> 
 		experiment: { id: e.id, status: experimentStatus(e, ruleOf(e, read.flag ?? undefined)) },
 		results: answers,
 		...(exposures ? { exposures } : {}),
+		verdict: verdictFor(e, arms, metrics, answers, to),
+	});
+}
+
+/**
+ * What its results say to do (`@plovent/query`'s `experiment-verdict.ts`):
+ * decided on its first primary metric, in its display order, its secondary
+ * ones read for a winner's harms; sized for its minimum detectable effect,
+ * by its control's sums or the sample kept at launch; held to its
+ * `max_duration_days`. As of the results' end. Null where its first primary
+ * metric has no answer: failed, priced only, or not asked.
+ */
+function verdictFor(
+	e: StoredExperiment,
+	arms: NonNullable<ReturnType<typeof armsOf>>,
+	metrics: readonly ResolvedMetric[],
+	answers: readonly Json[],
+	to: number,
+): Verdict | null {
+	const order = e.primary_metrics_ordered_uuids ?? [];
+	const rank = (metric: ResolvedMetric) => {
+		const i = order.indexOf(metric.uuid);
+		return metric.role === "primary" ? (i === -1 ? order.length : i) : Number.MAX_SAFE_INTEGER;
+	};
+	const read: VerdictMetric[] = metrics
+		.map((metric, i) => ({ metric, answer: answers[i] }))
+		.sort((x, y) => rank(x.metric) - rank(y.metric))
+		.map(({ metric, answer }) => {
+			const results = (answer?.answer as { results?: ExperimentResults | null } | undefined)
+				?.results;
+			return {
+				uuid: metric.uuid,
+				name: metricNameOf(metric),
+				role: metric.role,
+				goal: metric.goal,
+				metric_type: calculatorMetricType(metric.metric),
+				results: results ?? null,
+			};
+		});
+	const kept = (e.running_time_calculation ?? {}).recommended_sample_size;
+	return verdictOf({
+		metrics: read,
+		settings: statsSettingsOf(e.stats ?? {}),
+		minimum_detectable_effect: effectOf(e),
+		start: e.start_date as number,
+		now: to,
+		end: e.end_date,
+		max_duration_days: e.max_duration_days ?? null,
+		recommended_sample_size: typeof kept === "number" ? kept : null,
+		weights: Object.fromEntries(arms.keys.map((key, i) => [key, arms.weights[i] ?? 0])),
 	});
 }
 

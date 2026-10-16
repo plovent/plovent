@@ -16,7 +16,7 @@
 
 import { assertProjectId, type Tenant, type TenantResolver } from "@plovent/ingest";
 import { privacyContactProblem, privacyControllerProblem } from "@plovent/schema";
-import { type TenantSettings, tenantSettingsFromVars } from "./tenants.ts";
+import { countOrOff, type TenantSettings, tenantSettingsFromVars } from "./tenants.ts";
 
 /** A project, as its entry in `PROJECTS` names it. */
 export interface Project {
@@ -36,6 +36,13 @@ export interface Project {
 	 * `PRIVACY_CONTROLLER` and `PRIVACY_CONTACT`.
 	 */
 	privacy?: { controller?: string; contact?: string };
+	/**
+	 * How many days its events, and what is derived from them, are kept
+	 * from the day they arrived (API.md §3.10): its entry's
+	 * `events_retention_days`, else the deployment's `EVENTS_RETENTION_DAYS`.
+	 * Absent, they are kept until they are deleted, as before there was one.
+	 */
+	events_retention_days?: number;
 }
 
 /** Each key an entry may have: its own, then its settings, by the vars that set them. */
@@ -47,6 +54,10 @@ const ENTRY_KEYS = {
 	week_start: null,
 	privacy_controller: null,
 	privacy_contact: null,
+	events_retention_days: null,
+	// Its own only: the deployment's are the rate limiting bindings' own limits.
+	rate_limit: null,
+	client_rate_limit: null,
 	flag_called_personless: "FLAG_CALLED_PERSONLESS",
 	person_processing_opt_out: "PERSON_PROCESSING_OPT_OUT",
 	person_last_seen_at_enabled: "PERSON_LAST_SEEN_AT_ENABLED",
@@ -54,6 +65,7 @@ const ENTRY_KEYS = {
 	capture_dead_clicks: "CAPTURE_DEAD_CLICKS",
 	session_recording: "SESSION_RECORDING",
 	session_recording_console_logs: "SESSION_RECORDING_CONSOLE_LOGS",
+	daily_event_quota: "DAILY_EVENT_QUOTA",
 } as const;
 
 /** Safe in a Durable Object's name, an R2 key, a URL and a header. */
@@ -96,6 +108,24 @@ function privacyOf(
 	return Object.keys(privacy).length > 0 ? privacy : undefined;
 }
 
+/**
+ * How many days a project's events are kept: its entry's
+ * `events_retention_days`, else the deployment's `EVENTS_RETENTION_DAYS`;
+ * undefined, kept until deleted, where neither says or the entry says false.
+ */
+function eventsRetentionOf(
+	fields: Record<string, unknown>,
+	deployment: Record<string, unknown>,
+	at: string,
+): number | undefined {
+	const own = fields.events_retention_days;
+	const days =
+		own !== undefined
+			? countOrOff(`${at}.events_retention_days`, own === null ? false : own)
+			: countOrOff("EVENTS_RETENTION_DAYS", deployment.EVENTS_RETENTION_DAYS);
+	return days === false ? undefined : days;
+}
+
 function projectOf(entry: unknown, at: string, deployment: Record<string, unknown>): Project {
 	if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
 		throw new Error(`${at} must be an object with an id and a token`);
@@ -132,7 +162,13 @@ function projectOf(entry: unknown, at: string, deployment: Record<string, unknow
 	} catch (error) {
 		throw new Error(`${at}: ${(error as Error).message}`, { cause: error });
 	}
+	// Its ingest's own rate limits, where it says: more, fewer, or none (API.md §3.10).
+	for (const key of ["rate_limit", "client_rate_limit"] as const) {
+		const limit = countOrOff(`${at}.${key}`, fields[key]);
+		if (limit !== undefined) settings[key] = limit;
+	}
 	const privacy = privacyOf(fields, deployment, at);
+	const retention = eventsRetentionOf(fields, deployment, at);
 	return {
 		id,
 		token,
@@ -141,6 +177,7 @@ function projectOf(entry: unknown, at: string, deployment: Record<string, unknow
 		...(week_start === undefined ? {} : { week_start }),
 		settings,
 		...(privacy ? { privacy } : {}),
+		...(retention === undefined ? {} : { events_retention_days: retention }),
 	};
 }
 
@@ -160,7 +197,8 @@ export class StaticProjectRegistry implements TenantResolver {
 				throw new Error(`two projects have the token of \`${project.id}\``);
 			}
 			this.#byId.set(project.id, project);
-			// Self-deploy is unmetered: the deployer pays Cloudflare directly.
+			// Nobody is billed, the deployer paying Cloudflare directly; what is left
+			// of each project's daily quota is the usage meter's to say (`usage.ts`).
 			this.#byToken.set(project.token, {
 				project_id: project.id,
 				enabled: true,
@@ -190,6 +228,7 @@ export class StaticProjectRegistry implements TenantResolver {
 				throw new Error("PROJECTS, or PROJECT_TOKEN and PROJECT_ID, name the projects");
 			}
 			const privacy = privacyOf({}, vars as Record<string, unknown>, "PROJECT_ID");
+			const retention = eventsRetentionOf({}, vars as Record<string, unknown>, "PROJECT_ID");
 			return new StaticProjectRegistry([
 				{
 					id,
@@ -197,6 +236,7 @@ export class StaticProjectRegistry implements TenantResolver {
 					name: id,
 					settings: tenantSettingsFromVars(vars),
 					...(privacy ? { privacy } : {}),
+					...(retention === undefined ? {} : { events_retention_days: retention }),
 				},
 			]);
 		}

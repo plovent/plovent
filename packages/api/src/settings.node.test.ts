@@ -17,7 +17,7 @@ import { type Made, type MadePerson, madeEngine, sessionId } from "@plovent/quer
 import { afterAll, describe, expect, it } from "vitest";
 import { AGENT_WRITES_DEFAULTS } from "./agentpolicy.ts";
 import { type ApiEnv, handleApi } from "./api.ts";
-import { DEFAULT_TEST_ACCOUNT_FILTERS } from "./settings.ts";
+import { DEFAULT_TEST_ACCOUNT_FILTERS, TEST_FILTERED_KINDS } from "./settings.ts";
 import { MemoryTokenStore } from "./tokens.ts";
 
 function hasDuckDb(): boolean {
@@ -137,11 +137,14 @@ describe("the project's settings", () => {
 			status: 200,
 			body: {
 				test_account_filters: [...DEFAULT_TEST_ACCOUNT_FILTERS],
+				// On until set false: plovent's default, where PostHog's is off (§5.16).
+				test_account_filters_default_checked: true,
 				path_cleaning_filters: [],
 				custom_channel_type_rules: [],
 				surveys_opt_in: false,
 				// On until set false: plovent's default, where PostHog's is off (§5.16).
 				autocapture_exceptions_opt_in: true,
+				source_map_hosts: [],
 				autocapture_opt_out: false,
 				logs_capture_console_logs: false,
 				logs_retention_days: null,
@@ -171,10 +174,12 @@ describe("the project's settings", () => {
 		];
 		expect((await call("PATCH", "/v0/project/settings", TESTS)).body).toEqual({
 			...TESTS,
+			test_account_filters_default_checked: true,
 			path_cleaning_filters: [],
 			custom_channel_type_rules: [],
 			surveys_opt_in: false,
 			autocapture_exceptions_opt_in: true,
+			source_map_hosts: [],
 			autocapture_opt_out: false,
 			logs_capture_console_logs: false,
 			logs_retention_days: null,
@@ -192,14 +197,21 @@ describe("the project's settings", () => {
 		await call("PATCH", "/v0/project/settings", { custom_channel_type_rules: rules });
 		await call("PATCH", "/v0/project/settings", { surveys_opt_in: true });
 		await call("PATCH", "/v0/project/settings", { autocapture_exceptions_opt_in: false });
+		// Hosts as listed, in lower case, each once (§5.22).
+		await call("PATCH", "/v0/project/settings", {
+			source_map_hosts: ["CDN.example.com", " *.assets.example.org ", "cdn.example.com"],
+		});
 		await call("PATCH", "/v0/project/settings", { autocapture_opt_out: true });
 		await call("PATCH", "/v0/project/settings", { logs_capture_console_logs: true });
+		await call("PATCH", "/v0/project/settings", { test_account_filters_default_checked: false });
 		expect((await call("GET", "/v0/project/settings")).body).toEqual({
 			...TESTS,
+			test_account_filters_default_checked: false,
 			path_cleaning_filters: cleaning,
 			custom_channel_type_rules: rules,
 			surveys_opt_in: true,
 			autocapture_exceptions_opt_in: false,
+			source_map_hosts: ["cdn.example.com", "*.assets.example.org"],
 			autocapture_opt_out: true,
 			logs_capture_console_logs: true,
 			logs_retention_days: null,
@@ -230,6 +242,10 @@ describe("the project's settings", () => {
 			{ path_cleaning_filters: [{ regex: "(?<=a)b", alias: "x" }] },
 			"path_cleaning_filters[0].regex",
 		);
+		// A host, not a URL, a path or a pattern of another shape.
+		for (const host of ["https://cdn.example.com", "cdn.example.com/x", "a*.example.com", ""]) {
+			await refused({ source_map_hosts: [host] }, "source_map_hosts[0]");
+		}
 		const rule = (item: Json) => ({
 			custom_channel_type_rules: [{ channel_type: "Mine", combiner: "AND", items: [item] }],
 		});
@@ -371,26 +387,66 @@ describe.skipIf(!hasDuckDb())(
 				at("127.0.0.1:4174", 2),
 				at("site.localhost", 3),
 				at("[::1]:8787", 4),
-				at("example.com", 5),
+				at("shop.test:3000", 5),
+				at("::1", 6),
+				at("example.com", 7),
 				// A server's event, with no host: kept, as PostHog keeps a missing value.
-				at(null, 6),
+				at(null, 8),
+				// Hosts that only look local: kept.
+				at("test.example.com", 9),
+				at("localhost.example.com", 9),
 			];
 			const { call } = await project(events, { now: "2026-01-01T12:00:00Z" });
-			const total = async (filter_test_accounts: boolean) => {
+			const total = async (filter_test_accounts?: boolean) => {
 				const asked = await call("POST", "/v0/query", {
 					kind: "trend",
 					interval: "total",
-					filter_test_accounts,
+					...(filter_test_accounts === undefined ? {} : { filter_test_accounts }),
 					series: [{ event: "$pageview" }],
 				});
 				expect(asked.status, JSON.stringify(asked.body)).toBe(200);
 				return (asked.body.results as { series: Array<{ total: number }> }).series[0]?.total;
 			};
-			expect(await total(false)).toBe(6);
-			expect(await total(true)).toBe(2);
+			expect(await total(false)).toBe(10);
+			expect(await total(true)).toBe(4);
+			// Said nothing of it: left out too, `test_account_filters_default_checked` on until set.
+			expect(await total()).toBe(4);
+			await call("PATCH", "/v0/project/settings", { test_account_filters_default_checked: false });
+			expect(await total()).toBe(10);
+			expect(await total(true)).toBe(4);
 			// Set to none, nothing is left out.
 			await call("PATCH", "/v0/project/settings", { test_account_filters: [] });
-			expect(await total(true)).toBe(6);
+			expect(await total(true)).toBe(10);
+		});
+
+		it("leave test accounts out of every question taking them that says nothing, as the project's default says", async () => {
+			const events = [
+				by("dev", "2026-01-01T10:00:00Z", { properties: { $host: "localhost:5173" } }),
+				by("visitor", "2026-01-01T10:01:00Z", { properties: { $host: "example.com" } }),
+			];
+			const { call } = await project(events, { now: "2026-01-01T12:00:00Z" });
+			const asked = async (question: Json) => {
+				const got = await call("POST", "/v0/query", question);
+				expect(got.status, JSON.stringify(got.body)).toBe(200);
+				return got.body;
+			};
+			// A funnel and an events list: each leaves the developer's preview out.
+			const funnel = await asked({
+				kind: "funnel",
+				steps: [{ event: "$pageview" }, { event: "signup" }],
+			});
+			expect((funnel.results as { steps: Array<{ persons: number }> }).steps[0]?.persons).toBe(1);
+			const window = { from: "2026-01-01T00:00:00Z" };
+			const rows = (body: Json) => (body.results as { rows: unknown[] }).rows;
+			expect(rows(await asked({ kind: "events", window }))).toHaveLength(1);
+			// Asked to keep them, kept.
+			expect(
+				rows(await asked({ kind: "events", window, filter_test_accounts: false })),
+			).toHaveLength(2);
+			// The kinds that take the field, read off their schemas; a log has no visitor's host.
+			expect(TEST_FILTERED_KINDS.has("events")).toBe(true);
+			expect(TEST_FILTERED_KINDS.has("experiment")).toBe(true);
+			expect(TEST_FILTERED_KINDS.has("logs")).toBe(false);
 		});
 
 		it("in funnels: test_funnel_filter_test_accounts", async () => {

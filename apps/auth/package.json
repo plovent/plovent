@@ -4,8 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "tsc --noEmit",
-    "deploy": "wrangler deploy"
+    "build": "node scripts/build-player.mjs",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p player",
+    "deploy": "node --experimental-strip-types --no-warnings ../../scripts/deploy.ts auth",
+    "deploy:direct": "wrangler deploy"
   },
   "dependencies": {
     "@better-auth/cimd": "catalog:",
@@ -26,6 +28,9 @@
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "catalog:",
+    "esbuild": "catalog:",
+    "fflate": "catalog:",
+    "rrweb": "catalog:",
     "vitest": "catalog:"
   }
 }

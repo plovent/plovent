@@ -22,9 +22,13 @@ import {
 	type DecodeLimits,
 	decodeJson,
 	errorResponse,
+	MAX_BATCH_EVENTS,
 	quotaLimited,
+	rateLimited,
+	tooManyEvents,
 	WireDecodeError,
 } from "@plovent/wire-posthog";
+import type { IngestLimits } from "./limits.ts";
 
 /** Where a deployment keeps recordings: R2 for blocks, streams for rows and console lines. */
 export interface RecordingsPort {
@@ -48,13 +52,18 @@ export async function handleRecordings(
 	request: Request,
 	deps: IngestDeps,
 	recordings: RecordingsPort | undefined,
+	limits?: IngestLimits,
 ): Promise<Response> {
 	if (request.method !== "POST") return errorResponse(request, 405, "Method not allowed");
 	try {
 		const events = recordingEvents(await decodeJson(request, RECORDING_LIMITS));
+		// As a capture request is counted (API.md §3.10): a browser sends a few at a time.
+		if (events.length > MAX_BATCH_EVENTS) throw tooManyEvents(events.length);
 		const tenant = await deps.tenants.byToken(recordingToken(events));
 		if (!tenant) return errorResponse(request, 401, "Unknown project token");
 		if (!tenant.enabled) return errorResponse(request, 403, "Project disabled");
+		const limited = limits ? await limits.admit(tenant, request, events.length) : null;
+		if (limited) return rateLimited(request, limited.retryAfter);
 
 		// Not recording, or over quota: posthog-js pauses for 60 seconds on
 		// this, where a refusal would make it drop what it holds. PostHog's

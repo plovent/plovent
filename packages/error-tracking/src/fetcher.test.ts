@@ -12,6 +12,7 @@ import {
 	chunkIdFromBody,
 	dataUrlMap,
 	type FetchContext,
+	type FetchGuard,
 	fetchableHost,
 	fetchSourceMap,
 	isGlobalIpv4,
@@ -346,5 +347,104 @@ describe("hosts (`ensure_fetchable_host`, `common_dns`)", () => {
 		expect(chunkIdFromBody("//@ chunkId=abc-123\n")).toBe("abc-123");
 		expect(chunkIdFromBody("just some code")).toBeUndefined();
 		expect(chunkIdFromBody("//# chunkId=\n")).toBeUndefined();
+	});
+});
+
+/** A guard over a fixed budget, keeping what it was asked and told. */
+function guard(
+	hosts: (url: URL) => string | undefined,
+	budget: { fetches: number; bytes: number },
+) {
+	const log: string[] = [];
+	let fetches = 0;
+	let bytes = 0;
+	const held: FetchGuard = {
+		refuses: (url) => hosts(url),
+		take: async () => {
+			if (fetches >= budget.fetches || bytes >= budget.bytes) return null;
+			fetches++;
+			return budget.bytes - bytes;
+		},
+		spent: async (read) => {
+			bytes += read;
+			log.push(`spent ${read}`);
+		},
+	};
+	return { held, log, used: () => ({ fetches, bytes }) };
+}
+
+describe("held to the project (API.md §5.22)", () => {
+	const onHost = (url: URL) =>
+		url.host === "127.0.0.1:8080" ? undefined : `${url.host} is not ours`;
+
+	it("fetches from the project's hosts, each request taken from its hour, what it read told", async () => {
+		const script = "f();\n//# sourceMappingURL=chunk.js.map\n";
+		const { ctx } = server({
+			[`GET ${HOST}/static/chunk.js`]: { body: script },
+			[`GET ${HOST}/static/chunk.js.map`]: { body: MAP },
+		});
+		const { held, used } = guard(onHost, { fetches: 10, bytes: 1_000_000 });
+		const got = await fetchSourceMap(new URL(`${HOST}/static/chunk.js`), { ...ctx, guard: held });
+		expect(got).toMatchObject({ kind: "fetched", map: MAP });
+		expect(used()).toEqual({ fetches: 2, bytes: script.length + MAP.length });
+	});
+
+	it("holds back a script on another host, unfetched, as a frame's error to try again", async () => {
+		const { asked, ctx } = server({});
+		const { held } = guard(onHost, { fetches: 10, bytes: 1_000 });
+		const got = await fetchSourceMap(new URL("https://victim.example/app.js"), {
+			...ctx,
+			guard: held,
+		});
+		expect(got).toEqual({
+			kind: "held",
+			error: { kind: "other", message: "Not fetched: victim.example is not ours" },
+		});
+		expect(asked).toEqual([]);
+	});
+
+	it("holds back a map, or a redirect, that leaves the project's hosts", async () => {
+		const { asked, ctx } = server({
+			[`GET ${HOST}/static/chunk.js`]: {
+				body: "f();\n//# sourceMappingURL=https://elsewhere.example/chunk.js.map\n",
+			},
+			[`GET ${HOST}/moved.js`]: {
+				status: 302,
+				headers: { location: "https://elsewhere.example/app.js" },
+			},
+		});
+		const { held } = guard(onHost, { fetches: 10, bytes: 1_000_000 });
+		expect(
+			await fetchSourceMap(new URL(`${HOST}/static/chunk.js`), { ...ctx, guard: held }),
+		).toMatchObject({ kind: "held" });
+		expect(
+			await fetchSourceMap(new URL(`${HOST}/moved.js`), { ...ctx, guard: held }),
+		).toMatchObject({ kind: "held" });
+		expect(asked).toEqual([`GET ${HOST}/static/chunk.js`, `GET ${HOST}/moved.js`]);
+	});
+
+	it("holds back what the hour has no fetches left for, the probe beside a script among them", async () => {
+		const { asked, ctx } = server({
+			[`GET ${HOST}/static/chunk.js`]: { body: "f();\n" },
+			[`HEAD ${HOST}/static/chunk.js.map`]: {},
+		});
+		const { held } = guard(onHost, { fetches: 1, bytes: 1_000_000 });
+		const got = await fetchSourceMap(new URL(`${HOST}/static/chunk.js`), { ...ctx, guard: held });
+		// Not "no map": the probe was held, so it is tried again rather than kept as a failure.
+		expect(got).toMatchObject({
+			kind: "held",
+			error: { message: expect.stringMatching(/spent for this hour/) },
+		});
+		expect(asked).toEqual([`GET ${HOST}/static/chunk.js`]);
+	});
+
+	it("reads no more than the hour's bytes left, and tells what it read", async () => {
+		const { ctx } = server({
+			[`GET ${HOST}/static/chunk.js`]: { body: "x".repeat(500) },
+		});
+		const { held, log } = guard(onHost, { fetches: 10, bytes: 100 });
+		const got = await fetchSourceMap(new URL(`${HOST}/static/chunk.js`), { ...ctx, guard: held });
+		expect(got).toMatchObject({ kind: "other", message: expect.stringMatching(/100 byte limit/) });
+		expect(log.at(-1)).toMatch(/^spent \d+$/);
 	});
 });

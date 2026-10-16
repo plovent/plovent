@@ -716,6 +716,12 @@ export const OPERATIONS = [
 		needs: "session_recording:read",
 	},
 	{
+		id: "recordingTimeline",
+		method: "GET",
+		path: "/v0/recordings/{id}/timeline",
+		needs: "session_recording:read",
+	},
+	{
 		id: "recordingSnapshots",
 		method: "GET",
 		path: "/v0/recordings/{id}/snapshots",
@@ -847,6 +853,19 @@ export const OPERATIONS = [
 	// Saved experiments (API.md §5.39): PostHog's scopes, `experiment:read` and `experiment:write`.
 	{ id: "listExperiments", method: "GET", path: "/v0/experiments", needs: "experiment:read" },
 	{ id: "createExperiment", method: "POST", path: "/v0/experiments", needs: "experiment:write" },
+	{
+		id: "estimateExperiment",
+		method: "POST",
+		path: "/v0/experiments/estimate",
+		// Measuring its traffic reads events, as `/v0/query` does; PostHog's inputs alone read none.
+		needs: { scope: "experiment:read", and: ["experiment:read", "query:read"] },
+	},
+	{
+		id: "savedExperimentEstimate",
+		method: "POST",
+		path: "/v0/experiments/{id}/estimate",
+		needs: { scope: "experiment:read", and: ["query:read"] },
+	},
 	{ id: "experiment", method: "GET", path: "/v0/experiments/{id}", needs: "experiment:read" },
 	{
 		id: "updateExperiment",
@@ -1371,6 +1390,8 @@ export const OPERATIONS = [
 	{ id: "listTokens", method: "GET", path: "/v0/tokens", needs: "token:write" },
 	{ id: "issueToken", method: "POST", path: "/v0/tokens", needs: "token:write" },
 	{ id: "revokeToken", method: "DELETE", path: "/v0/tokens/{id}", needs: "token:write" },
+	// The deployment's own health (§4.8): for a token on every project.
+	{ id: "health", method: "GET", path: "/v0/health", needs: "project:read" },
 	{ id: "listHogFunctions", method: "GET", path: "/v0/hog_functions", needs: "hog_function:read" },
 	{
 		id: "createHogFunction",

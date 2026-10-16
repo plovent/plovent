@@ -128,6 +128,42 @@ export const SavedMetricLink = v.strictObject({
 
 const CONCLUSION = v.picklist(["won", "lost", "inconclusive", "stopped_early", "invalid"]);
 
+/** A minimum detectable effect: a percentage of the baseline, as PostHog's calculator takes it. */
+const Effect = describe(
+	v.pipe(v.number(), v.gtValue(0), v.maxValue(10_000)),
+	"The smallest change the primary metric is sized to detect, a percentage of its baseline, as PostHog's calculator takes it: 5 for a 5% lift. 30 unless set, PostHog's default",
+);
+
+/**
+ * PostHog's `running_time_calculation` (`ExperimentService.RUNNING_TIME_CALCULATION_KEYS`
+ * at `7010e51`): its keys and none other.
+ */
+export const RunningTimeCalculation = describe(
+	v.strictObject({
+		minimum_detectable_effect: v.optional(v.nullable(Effect)),
+		recommended_running_time: v.optional(
+			v.nullable(describe(v.number(), "The days it was sized to run: kept at launch")),
+		),
+		recommended_sample_size: v.optional(
+			v.nullable(
+				describe(v.number(), "The total sample, every variant's, it was sized for: kept at launch"),
+			),
+		),
+		exposure_estimate_config: v.optional(
+			v.nullable(
+				describe(v.record(v.string(), v.unknown()), "PostHog's interface's, kept as sent"),
+			),
+		),
+	}),
+	"PostHog's running-time calculator state: the effect its primary metric is sized for, and the sample and days its estimate gave at launch, which its verdict sizes by until its own control can (§5.39)",
+);
+
+/** plovent's limit on how long one runs: past it, undecided, its verdict is a final `inconclusive`. */
+const MaxDurationDays = describe(
+	integer(1, 365),
+	"plovent's: the days it may run. Past them, a verdict not yet decided is a final `inconclusive`, and an estimate past them warns; 28 unless set",
+);
+
 /** What a create and a change take alike. */
 const WRITTEN = {
 	description: v.optional(v.nullable(text(3000))),
@@ -170,10 +206,17 @@ const WRITTEN = {
 			"plovent's: how it treats cookieless visitors (§5.46). `control`, the default: while it runs, each gets its control, unsplit, and none is counted; its results are its stable visitors', and say how many visit days were held out. `visit_days`: each is split by their daily id, one participant a day, counted for metrics reached within the day — a conversion window of a day or less — and left out of those spanning days; results show each segment beside the verdict. Either way, a visitor who says yes keeps what they were shown. Changed at any time, from then on",
 		),
 	),
-	filter_test_accounts: v.optional(v.boolean()),
+	filter_test_accounts: v.optional(
+		describe(
+			v.boolean(),
+			"Its exposures leave out the project's test accounts (§5.16): as the project's `test_account_filters_default_checked` says unless sent, on unless set",
+		),
+	),
 	stats: v.optional(v.nullable(ExperimentStats)),
 	baseline: v.optional(v.nullable(name(400))),
 	only_matured: v.optional(v.boolean()),
+	running_time_calculation: v.optional(v.nullable(RunningTimeCalculation)),
+	max_duration_days: v.optional(v.nullable(MaxDurationDays)),
 	conclusion: v.optional(v.nullable(CONCLUSION)),
 	conclusion_comment: v.optional(v.nullable(text(4000))),
 	archived: v.optional(v.boolean()),
@@ -206,6 +249,12 @@ export const ExperimentRequest = v.strictObject({
 	),
 	...WRITTEN,
 	deleted: v.optional(describe(v.boolean(), "Made deleted, as PostHog's create takes it")),
+	dry_run: v.optional(
+		describe(
+			v.boolean(),
+			"Checked as it would be made, the agent policy's judgment too, with its estimate (`POST /v0/experiments/estimate`), and nothing made",
+		),
+	),
 });
 
 export const ExperimentChange = v.strictObject({
@@ -237,6 +286,128 @@ const ExpectedVersion = v.optional(
 
 /** A lifecycle action that takes nothing else: its expected version, where sent. */
 export const ExperimentActionRequest = v.strictObject({ expected_version: ExpectedVersion });
+
+export const ExperimentLaunchRequest = v.strictObject({
+	expected_version: ExpectedVersion,
+	dry_run: v.optional(
+		describe(
+			v.boolean(),
+			"Answer the experiment as the launch would leave it, whether the agent policy allows it, whom its flag would reach, and its estimate (§5.45), and write nothing",
+		),
+	),
+});
+
+/** PostHog's `RunningTimeBaselineStatsSerializer`: the control's sums, from which its baseline and variance are derived. */
+const BaselineStats = describe(
+	v.strictObject({
+		number_of_samples: integer(0),
+		sum: v.number(),
+		sum_squares: v.optional(v.number()),
+		denominator_sum: v.optional(v.nullable(v.number())),
+		denominator_sum_squares: v.optional(v.nullable(v.number())),
+		numerator_denominator_sum_product: v.optional(v.nullable(v.number())),
+		step_counts: v.optional(v.array(v.number())),
+	}),
+	"Raw control-group statistics, PostHog's: the baseline and variance are derived from them",
+);
+
+const EstimateDays = describe(
+	integer(1, 90),
+	"How many days back its eligible traffic is read, to the hour: 14 unless said",
+);
+const Power = describe(
+	v.pipe(v.number(), v.minValue(0.5), v.maxValue(0.99)),
+	"The chance it sees the effect it is sized for, where there is one: 0.8 unless said, PostHog's",
+);
+const Traffic = describe(
+	Step,
+	'A proxy for its exposure, before its flag is asked: whose events are its eligible traffic, such as views of the pages it changes, `{"event": "$pageview", "properties": [...]}`',
+);
+const Run = {
+	dry_run: v.optional(describe(v.boolean(), "Its measurement priced, nothing read")),
+	refresh: v.optional(v.boolean()),
+	max_bytes: v.optional(describe(integer(1), "Its measurement's budget")),
+};
+
+/**
+ * `POST /v0/experiments/estimate`: PostHog's calculator's inputs
+ * (`RunningTimeCalculationInputSerializer` at `7010e51`), or an experiment
+ * as it would be written, measured over its eligible traffic.
+ */
+export const ExperimentEstimateRequest = v.strictObject({
+	metric: v.optional(
+		describe(
+			ExperimentMetricDoc,
+			"A metric as an experiment writes it (§5.18), measured over its eligible traffic as the experiment would read it: its baseline, and its variance",
+		),
+	),
+	metric_type: v.optional(
+		describe(
+			v.picklist(["funnel", "mean_count", "mean_sum_or_avg", "ratio", "retention"]),
+			"PostHog's: what `baseline_value` or `baseline_stats` is of. From `metric` where sent",
+		),
+	),
+	minimum_detectable_effect: v.optional(Effect),
+	number_of_variants: v.optional(
+		describe(integer(2, 20), "Variants, the control among them: 2 unless `variants` says"),
+	),
+	exposure_rate_per_day: v.optional(
+		v.nullable(
+			describe(
+				v.pipe(v.number(), v.minValue(0)),
+				"PostHog's: exposures expected a day, every variant at its rollout. Without, measured",
+			),
+		),
+	),
+	baseline_value: v.optional(
+		v.nullable(
+			describe(
+				v.number(),
+				"PostHog's: a conversion rate, 0 to 1; a mean per exposed one; or a ratio",
+			),
+		),
+	),
+	variance: v.optional(
+		v.nullable(
+			describe(
+				v.number(),
+				"PostHog's: the variance per exposed one; a count's twice its mean and a sum's a quarter of its square unless sent",
+			),
+		),
+	),
+	baseline_stats: v.optional(v.nullable(BaselineStats)),
+	feature_flag_key: v.optional(
+		describe(name(400), "The flag whose every call is its eligible traffic, where it is asked yet"),
+	),
+	exposure: v.optional(v.nullable(Step)),
+	traffic: v.optional(Traffic),
+	days: v.optional(EstimateDays),
+	variants: v.optional(list(ExperimentVariantRequest, 2, 20)),
+	rollout_percentage: v.optional(
+		describe(Percentage, "The share of the eligible it enrolls: 100 unless said"),
+	),
+	stats: v.optional(v.nullable(ExperimentStats)),
+	power: v.optional(Power),
+	max_duration_days: v.optional(MaxDurationDays),
+	cookieless: v.optional(v.picklist(["control", "visit_days"])),
+	filter_test_accounts: v.optional(
+		describe(
+			v.boolean(),
+			"As the project's `test_account_filters_default_checked` says unless sent",
+		),
+	),
+	...Run,
+});
+
+/** `POST /v0/experiments/{id}/estimate`: its own metric, split, rollout, statistics and limit, unless said. */
+export const SavedExperimentEstimateRequest = v.strictObject({
+	metric: v.optional(describe(name(200), "A metric's uuid: its first primary metric unless said")),
+	traffic: v.optional(Traffic),
+	days: v.optional(EstimateDays),
+	minimum_detectable_effect: v.optional(Effect),
+	power: v.optional(Power),
+	...Run,
+});
 
 export const ExperimentEndRequest = v.strictObject({
 	conclusion: v.optional(v.nullable(CONCLUSION)),
@@ -349,12 +520,103 @@ export const SavedExperiment = describe(
 		metrics: v.optional(v.array(Json)),
 		metrics_secondary: v.optional(v.array(Json)),
 		saved_metrics: v.optional(v.array(Json)),
+		running_time_calculation: v.optional(Json),
+		max_duration_days: v.optional(v.nullable(v.number())),
 		version: v.number(),
 		created_at: v.string(),
 		created_by: v.string(),
 		updated_at: v.string(),
+		dry_run: v.optional(v.boolean()),
+		estimate: v.optional(
+			v.nullable(
+				describe(
+					Json,
+					"A create's and a launch's, real or dry: how long it needs (`ExperimentEstimate`), or `{\"error\"}` where it could not be made; the write stands either way",
+				),
+			),
+		),
 	}),
 	"A saved experiment: its flag's rule as it splits people now, its metrics with their fingerprints, and its settings, PostHog's in this API's names (§5.39).",
+);
+
+/** How long an experiment needs (§5.39): PostHog's calculator's answer, and plovent's. */
+export const ExperimentEstimate = describe(
+	v.object({
+		metric: v.nullable(v.object({ uuid: v.nullable(v.string()), name: v.nullable(v.string()) })),
+		metric_type: v.string(),
+		baseline_value: v.nullable(v.number()),
+		variance: v.nullable(v.number()),
+		recommended_sample_size: describe(
+			v.nullable(v.number()),
+			"PostHog's: the total sample, every variant's",
+		),
+		recommended_running_time_days: describe(
+			v.nullable(v.number()),
+			"PostHog's: that total over exposures a day",
+		),
+		minimum_detectable_effect: v.number(),
+		alpha: v.number(),
+		power: v.number(),
+		sequential: v.boolean(),
+		sample_size_per_variant: v.nullable(v.number()),
+		baseline_source: v.nullable(v.picklist(["given", "measured", "results"])),
+		traffic: v.nullable(Json),
+		exposure_rate_per_day: v.nullable(v.number()),
+		rollout_percentage: v.number(),
+		weights: v.array(v.number()),
+		days: describe(
+			v.nullable(v.number()),
+			"Days until every variant has its sample, at its rollout and split: from its start, for one running",
+		),
+		days_at_full_rollout: v.nullable(v.number()),
+		days_elapsed: v.optional(v.number()),
+		days_remaining: v.optional(v.nullable(v.number())),
+		max_duration_days: v.number(),
+		concludes: v.nullable(v.boolean()),
+		guardrails: Json,
+		recommendation: describe(
+			v.nullable(v.picklist(["experiment", "guarded_rollout"])),
+			"What to run: an experiment where it can conclude within its limit, else a guarded rollout",
+		),
+		warning: v.nullable(v.string()),
+	}),
+	"How long an experiment needs: the sample a variant needs for the effect it is sized for, at its level and power, and the days that takes on its eligible traffic; its guardrails' days to `min_exposures`; and which to run (§5.39)",
+);
+
+export const ExperimentEstimateAnswer = v.object({
+	estimate: v.nullable(ExperimentEstimate),
+	dry_run: v.optional(v.boolean()),
+	meta: v.optional(Json),
+});
+
+/** What an experiment's results say to do (§5.39). */
+export const ExperimentVerdict = describe(
+	v.object({
+		decision: v.picklist(["ship", "keep_control", "keep_running", "inconclusive"]),
+		final: v.boolean(),
+		reason: v.nullable(
+			v.picklist([
+				"trade_off",
+				"not_enough_traffic",
+				"past_max_duration",
+				"ended",
+				"early_significance",
+				"unsized",
+			]),
+		),
+		variant: v.nullable(v.string()),
+		metric: Json,
+		difference: v.picklist(["relative", "absolute"]),
+		projected_days: v.nullable(v.number()),
+		sized_for: Json,
+		variants: describe(
+			v.array(Json),
+			"Each test variant against the control: `wins`, `loses`, `flat`, `open` or `insufficient`, its lift and its interval, the effects the data still allow",
+		),
+		harmed: v.array(Json),
+		recommendation: v.string(),
+	}),
+	"The verdict on its first primary metric: ship a variant that wins, once that can be acted on; keep the control; keep running, with the days left; or inconclusive, and why (§5.39)",
 );
 
 export const SavedExperimentList = v.object({ experiments: v.array(Json), has_more: v.boolean() });
@@ -365,8 +627,16 @@ export const SavedExperimentResults = describe(
 		results: v.array(Json),
 		exposures: v.optional(Json),
 		estimate: v.optional(Json),
+		verdict: v.optional(
+			v.nullable(
+				describe(
+					ExperimentVerdict,
+					"What its results say to do; null where its first primary metric has no answer",
+				),
+			),
+		),
 	}),
-	"Each metric's `experiment` answer, or its error in its place.",
+	"Each metric's `experiment` answer, or its error in its place, and the verdict on them.",
 );
 
 export const SavedExperimentTimeseries = describe(
@@ -423,6 +693,12 @@ export const COMPONENTS = {
 	ExperimentRequest,
 	ExperimentChange,
 	ExperimentActionRequest,
+	ExperimentLaunchRequest,
+	ExperimentEstimateRequest,
+	SavedExperimentEstimateRequest,
+	ExperimentEstimate,
+	ExperimentEstimateAnswer,
+	ExperimentVerdict,
 	ExperimentEndRequest,
 	ExperimentShipRequest,
 	ExperimentArchiveRequest,
@@ -459,6 +735,8 @@ type ExperimentOperation = Extract<
 	OperationId,
 	| "listExperiments"
 	| "createExperiment"
+	| "estimateExperiment"
+	| "savedExperimentEstimate"
 	| "experiment"
 	| "updateExperiment"
 	| "launchExperiment"
@@ -532,11 +810,31 @@ export function experimentDocs(h: DocHelpers): Record<ExperimentOperation, Doc> 
 		},
 		createExperiment: {
 			summary:
-				"Make an experiment: its flag's key adopted as it is, or a flag made with one experiment rule, off until it launches; a draft unless made with a start date",
+				"Make an experiment: its flag's key adopted as it is, or a flag made with one experiment rule, off until it launches; a draft unless made with a start date. Answers with its estimate; `dry_run` makes nothing",
 			requestBody: { required: true, ...body("ExperimentRequest") },
 			responses: {
-				"201": answer("The experiment", "SavedExperiment"),
+				"200": answer("Its dry run: as it would be made, and its estimate", "SavedExperiment"),
+				"201": answer("The experiment, and its estimate", "SavedExperiment"),
 				...failures(400, 401, 403, 404, 409, 413, 501),
+			},
+		},
+		estimateExperiment: {
+			summary:
+				"How long an experiment needs, PostHog's running-time calculator: from its inputs, or a metric measured over the eligible traffic of the last days — the sample a variant needs, the days at its rollout, its guardrails' days, and whether to run it or a guarded rollout. Needs `query:read` too where it measures",
+			requestBody: { required: true, ...body("ExperimentEstimateRequest") },
+			responses: {
+				"200": answer("Its estimate", "ExperimentEstimateAnswer"),
+				...failures(400, 401, 403, 404, 429),
+			},
+		},
+		savedExperimentEstimate: {
+			summary:
+				"How long a kept experiment needs: a draft's from the traffic before now, one running from its own control and exposures so far. Needs `query:read` too",
+			parameters: [id],
+			requestBody: { required: false, ...body("SavedExperimentEstimateRequest") },
+			responses: {
+				"200": answer("Its estimate", "ExperimentEstimateAnswer"),
+				...failures(400, 401, 403, 404, 409, 429),
 			},
 		},
 		experiment: {
@@ -556,8 +854,8 @@ export function experimentDocs(h: DocHelpers): Record<ExperimentOperation, Doc> 
 			},
 		},
 		launchExperiment: action(
-			"Launch a draft now: its flag on, its rule unpaused, the split it runs on kept as its snapshot",
-			"ExperimentActionRequest",
+			"Launch a draft now: its flag on, its rule unpaused, the split it runs on kept as its snapshot, and its estimate kept in `running_time_calculation` and answered; `dry_run` writes nothing",
+			"ExperimentLaunchRequest",
 		),
 		endExperiment: action(
 			"End a running experiment now, with a conclusion: its flag stays as it is",
@@ -601,7 +899,7 @@ export function experimentDocs(h: DocHelpers): Record<ExperimentOperation, Doc> 
 		},
 		experimentResults: {
 			summary:
-				"Each metric's `experiment` answer, asked now as `/v0/query` asks it, each failing alone. Needs `query:read` too",
+				"Each metric's `experiment` answer, asked now as `/v0/query` asks it, each failing alone, and the verdict on them: ship, keep the control, keep running, or inconclusive. Needs `query:read` too",
 			parameters: [
 				id,
 				query("metric", "One metric, by its uuid"),

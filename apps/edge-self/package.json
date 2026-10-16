@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --var SQL_LIMITS_STRICT:true",
-    "deploy": "node --experimental-strip-types --no-warnings ../../scripts/check-daily-image.ts && wrangler deploy",
+    "deploy": "node --experimental-strip-types --no-warnings ../../scripts/deploy.ts edge-self",
+    "deploy:direct": "node --experimental-strip-types --no-warnings ../../scripts/check-daily-image.ts && wrangler deploy",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

@@ -28,6 +28,7 @@
     "@plovent/skills": "workspace:*",
     "@plovent/sql": "workspace:*",
     "@plovent/warehouse": "workspace:*",
+    "@plovent/wire-posthog": "workspace:*",
     "@valibot/to-json-schema": "catalog:",
     "parse5": "catalog:",
     "valibot": "catalog:"

@@ -267,17 +267,24 @@ function seenCte(
 		scan(["properties", ...PROMOTED_COLUMNS, ...(chains ? ["elements_chain"] : [])], listed),
 		...sideScans(people.person ? 1 : 0, 0, people.since),
 	);
-	const keys = `array_concat(${dialect.jsonKeys("e.properties")}, ${dialect.array(...PROMOTED.map(([key]) => literal(key)))})`;
-	const unnested = chains
-		? `CASE WHEN e.event = ${literal(AUTOCAPTURE)} THEN ${dialect.array("CAST(NULL AS VARCHAR)")} ELSE ${keys} END`
-		: keys;
-	const value = `CASE k ${PROMOTED.map(([key, column]) => `WHEN ${literal(key)} THEN ${column}`).join(" ")} ELSE ${dialect.jsonText("properties", "k")} END`;
+	// Each event's properties a document at a time (`jsonParts`), so a key past
+	// Basin SQL's cap on JSON is read too; and a null one, its promoted columns'
+	// keys. An `$autocapture`, the null one alone, for its type and chain.
+	const nothing = dialect.array("CAST(NULL AS VARCHAR)");
+	const documents = `array_concat(${nothing}, ${dialect.jsonParts("e.properties")})`;
+	const parts = chains
+		? `CASE WHEN e.event = ${literal(AUTOCAPTURE)} THEN ${nothing} ELSE ${documents} END`
+		: documents;
+	const promoted = dialect.array(...PROMOTED.map(([key]) => literal(key)));
+	const keys = `CASE WHEN part IS NULL THEN ${chains ? `CASE WHEN name = ${literal(AUTOCAPTURE)} THEN ${nothing} ELSE ${promoted} END` : promoted} ELSE ${dialect.jsonPartKeys("part")} END`;
+	const value = `CASE k ${PROMOTED.map(([key, column]) => `WHEN ${literal(key)} THEN ${column}`).join(" ")} ELSE ${dialect.jsonText("part", "k")} END`;
 	const chain = (then: string, otherwise: string) =>
 		chains
 			? `CASE WHEN name = ${literal(AUTOCAPTURE)} THEN ${then} ELSE ${otherwise} END`
 			: otherwise;
 	// A listed event that is none: no row can be one.
 	const named = listed.length ? `e.event IN (${listed.map(literal).join(", ")})` : "FALSE";
+	const carried = [...PROMOTED_COLUMNS, ...(chains ? ["elements_chain", "properties"] : [])];
 	return `seen AS (
     SELECT actor, ts, name, k, v FROM (
         SELECT actor, ts, name,
@@ -285,12 +292,15 @@ function seenCte(
             ${chain("elements_chain", value)} AS v,
             ${chains ? `CASE WHEN name = ${literal(AUTOCAPTURE)} THEN 1 ELSE 0 END` : "0"} AS chain
         FROM (
-            SELECT ${people.actor} AS actor, e.timestamp AS ts, e.event AS name, e.properties AS properties,
-                ${[...PROMOTED_COLUMNS, ...(chains ? ["elements_chain"] : [])].map((column) => `e.${column} AS ${column}`).join(", ")},
-                unnest(${unnested}) AS k
-            FROM ${catalog.events} e${join}
-            WHERE ${where.replaceAll("\n      ", "\n              ")}
-              AND ${named}
+            SELECT actor, ts, name, part, ${carried.join(", ")}, unnest(${keys}) AS k
+            FROM (
+                SELECT ${people.actor} AS actor, e.timestamp AS ts, e.event AS name,
+                    ${carried.map((column) => `e.${column} AS ${column}`).join(", ")},
+                    unnest(${parts}) AS part
+                FROM ${catalog.events} e${join}
+                WHERE ${where.replaceAll("\n      ", "\n                  ")}
+                  AND ${named}
+            ) parted
         ) x
     ) y
     WHERE chain = 1 OR (v IS NOT NULL${notIn("k", NEVER)}${notIn("k", excluded)})
@@ -335,9 +345,14 @@ export function correlationPlan(query: CorrelationQuery, given: BuildOptions): Q
 		ctes.push(profilesCte(c, given));
 		const names = query.properties === "all" ? null : unique(query.properties ?? []);
 		// A null key first, for every actor: what carries the totals.
-		const keys = names
-			? dialect.array("CAST(NULL AS VARCHAR)", ...names.map(literal))
-			: `array_concat(${dialect.array("CAST(NULL AS VARCHAR)")}, ${dialect.jsonKeys("properties")})`;
+		const nothing = dialect.array("CAST(NULL AS VARCHAR)");
+		// A named property read by its name, so a profile past Basin SQL's cap on
+		// JSON is read too; every one a profile has, a document at a time.
+		const value = !names
+			? `CASE WHEN k IS NOT NULL THEN ${dialect.jsonText("properties", "k")} END`
+			: names.length === 0
+				? "CAST(NULL AS VARCHAR)"
+				: `CASE k ${names.map((name) => `WHEN ${literal(name)} THEN ${dialect.jsonText("properties", literal(name))}`).join(" ")} END`;
 		// A named property counts without a value too; every one a profile has, with one.
 		const exclude = query.exclude ?? [];
 		const keep = [
@@ -350,10 +365,17 @@ export function correlationPlan(query: CorrelationQuery, given: BuildOptions): Q
     FROM actors a
     LEFT JOIN profiles pr ON pr.key = a.actor
 )`,
-			`keyed AS (SELECT actor, won, won_all, all_n, properties, unnest(${keys}) AS k FROM profiled)`,
+			...(names
+				? [
+						`keyed AS (SELECT actor, won, won_all, all_n, properties, unnest(${dialect.array("CAST(NULL AS VARCHAR)", ...names.map(literal))}) AS k FROM profiled)`,
+					]
+				: [
+						`parted AS (SELECT actor, won, won_all, all_n, unnest(array_concat(${nothing}, ${dialect.jsonParts("properties")})) AS part FROM profiled)`,
+						`keyed AS (SELECT actor, won, won_all, all_n, part AS properties, unnest(${dialect.jsonPartKeys("part")}) AS k FROM parted)`,
+					]),
 			`pairs AS (
     SELECT actor, won, won_all, all_n, CAST(NULL AS VARCHAR) AS name, k, v FROM (
-        SELECT actor, won, won_all, all_n, k, CASE WHEN k IS NOT NULL THEN ${dialect.jsonText("properties", "k")} END AS v
+        SELECT actor, won, won_all, all_n, k, ${value} AS v
         FROM keyed
     ) x${keep.length ? `\n    WHERE k IS NULL OR (${keep.join(" AND ")})` : ""}
 )`,

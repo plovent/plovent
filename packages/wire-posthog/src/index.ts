@@ -2,9 +2,22 @@ export { AI_EVENT_PREFIX, isAiEvent, isAiEventName } from "./ai.ts";
 export { correctTimestamp, parseSentAtQueryParam, parseWireTime } from "./clock.ts";
 export { COOKIELESS_MODE_PROPERTY, COOKIELESS_SENTINEL, isCookieless } from "./cookieless.ts";
 export type { DecodeLimits } from "./decode.ts";
-export { AI_LIMITS, ANALYTICS_LIMITS, decodeJson, decodeRequest, FLAGS_LIMITS } from "./decode.ts";
-export type { Element } from "./elements.ts";
-export { elementsToString, extractElements, takeElementsChain } from "./elements.ts";
+export {
+	AI_LIMITS,
+	ANALYTICS_LIMITS,
+	decodeJson,
+	decodeRequest,
+	FLAGS_LIMITS,
+	MAX_BATCH_EVENTS,
+	tooManyEvents,
+} from "./decode.ts";
+export type { ChainElement, Element } from "./elements.ts";
+export {
+	chainToElements,
+	elementsToString,
+	extractElements,
+	takeElementsChain,
+} from "./elements.ts";
 export type { NormalizeContext, PersonStepOptions } from "./normalize.ts";
 export {
 	extractDistinctId,
@@ -45,12 +58,15 @@ export {
 export { personInitialAndUTMProperties, prepareProperties } from "./prepare.ts";
 export type { FeatureFlagDetail, FeatureFlagRecord, FlagsResponseOptions } from "./responses.ts";
 export {
+	billingLimited,
 	captureOk,
 	corsHeaders,
 	errorResponse,
+	flagsRateLimited,
 	flagsResponse,
 	preflight,
 	quotaLimited,
+	rateLimited,
 	REMOTE_CONFIG,
 	configTokenProblem,
 	type RemoteConfigOptions,

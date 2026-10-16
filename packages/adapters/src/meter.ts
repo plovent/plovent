@@ -1,12 +1,13 @@
 /**
- * Usage metering. Self-deploy does not meter at all; hosted writes to Analytics
- * Engine, which is the cheapest place to put high-cardinality counters that only
- * ever get aggregated.
+ * Usage metering. Self-deploy bills nobody, and counts each project's day
+ * only to hold it to its daily quota (`usage.ts`'s `DailyQuotas`); hosted
+ * writes to Analytics Engine, which is the cheapest place to put
+ * high-cardinality counters that only ever get aggregated.
  */
 
 import type { Meter, UsageRecord } from "@plovent/ingest";
 
-/** Self-deploy. The customer pays Cloudflare directly; there is nothing to bill. */
+/** Counts nothing: a host with no quota to hold. */
 export class NoopMeter implements Meter {
 	record(): void {}
 }

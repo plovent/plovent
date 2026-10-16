@@ -14,6 +14,8 @@ const ENV: DailyJobEnv = {
 	R2_CATALOG_TOKEN: "catalog-token",
 	ERASURE_TOKEN: "erasure-token",
 	PUBLIC_URL: "https://ingest.example.test/",
+	PROJECT_TOKEN: "phc_default",
+	PROJECT_ID: "default",
 };
 
 /** A container that runs until the test says how it ended. */
@@ -75,6 +77,8 @@ function object(container: ReturnType<typeof standIn>, env: DailyJobEnv = ENV) {
 }
 
 const logged = () => vi.spyOn(console, "log").mockImplementation(() => {});
+/** Errors: a failed run is one, so Workers Issues says so. */
+const failures = () => vi.spyOn(console, "error").mockImplementation(() => {});
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -122,6 +126,74 @@ describe("DailyJob", () => {
 		expect(all.started?.env?.PRODUCTS?.split(",")).toContain("metrics");
 	});
 
+	it("runs a token's projects' erasures alone, and nobody's for no project", async () => {
+		logged();
+		const some = standIn();
+		expect(await object(some).job.run({ erasures: { projects: ["shop", "blog"] } })).toEqual({
+			started: true,
+		});
+		expect(some.started?.env).toMatchObject({ ERASURES_ONLY: "1", ERASURE_PROJECTS: "shop,blog" });
+		const every = standIn();
+		await object(every).job.run({ erasures: { projects: null } });
+		expect(every.started?.env).toMatchObject({ ERASURES_ONLY: "1", ERASURE_PROJECTS: "" });
+		// The whole job says neither.
+		const whole = standIn();
+		await object(whole).job.run();
+		expect(whole.started?.env).not.toHaveProperty("ERASURES_ONLY");
+		expect(whole.started?.env).not.toHaveProperty("ERASURE_PROJECTS");
+		// No project is never every project.
+		const none = standIn();
+		expect((await object(none).job.run({ erasures: { projects: [] } })).started).toBe(false);
+		expect(none.started).toBeNull();
+	});
+
+	it("tells a whole run the days heatmaps and each project's events are kept, and an erasures-only run neither", async () => {
+		logged();
+		const env: DailyJobEnv = {
+			...ENV,
+			PROJECT_TOKEN: undefined,
+			PROJECT_ID: undefined,
+			HEATMAPS_RETENTION_DAYS: 60,
+			EVENTS_RETENTION_DAYS: "365",
+			PROJECTS: [
+				{ id: "shop", token: "phc_shop" },
+				{ id: "blog", token: "phc_blog", events_retention_days: 30 },
+				{ id: "docs", token: "phc_docs", events_retention_days: false },
+			],
+		};
+		const whole = standIn();
+		await object(whole, env).job.run();
+		expect(whole.started?.env).toMatchObject({ HEATMAPS_RETENTION_DAYS: "60" });
+		expect(JSON.parse(String(whole.started?.env?.EVENTS_RETENTION))).toEqual({
+			shop: 365,
+			blog: 30,
+			docs: null,
+		});
+		const erasing = standIn();
+		await object(erasing, env).job.run({ erasures: { projects: ["shop"] } });
+		expect(erasing.started?.env).not.toHaveProperty("EVENTS_RETENTION");
+		expect(erasing.started?.env).not.toHaveProperty("HEATMAPS_RETENTION_DAYS");
+	});
+
+	it("expires no events where every project keeps them, or the projects cannot be read", async () => {
+		logged();
+		const keeping = standIn();
+		await object(keeping).job.run();
+		expect(keeping.started?.env).not.toHaveProperty("EVENTS_RETENTION");
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		const mistaken = standIn();
+		await object(mistaken, {
+			...ENV,
+			PROJECTS: [{ id: "shop", token: "phc_shop", events_retention_days: "forever" }],
+		}).job.run();
+		expect(mistaken.started).not.toBeNull();
+		expect(mistaken.started?.env).not.toHaveProperty("EVENTS_RETENTION");
+		expect(error).toHaveBeenCalledWith(
+			"events' retention unread: none expired",
+			expect.stringContaining("events_retention_days"),
+		);
+	});
+
 	it("runs one at a time", async () => {
 		logged();
 		const container = standIn();
@@ -130,8 +202,9 @@ describe("DailyJob", () => {
 		expect(await job.run()).toEqual({ started: false, reason: "a run is already going" });
 	});
 
-	it("logs a run that finished, and one that failed with its exit code", async () => {
+	it("logs a run that finished, and one that failed as an error with its exit code", async () => {
 		const log = logged();
+		const failed = failures();
 		const container = standIn();
 		const { job } = object(container);
 		await job.run();
@@ -143,15 +216,41 @@ describe("DailyJob", () => {
 		await job.run();
 		container.exit(1);
 		await vi.waitFor(() =>
-			expect(log).toHaveBeenCalledWith(
+			expect(failed).toHaveBeenCalledWith(
 				"daily job failed",
 				JSON.stringify({ exitCode: 1, reason: "Error: exited with 1" }),
 			),
 		);
 	});
 
+	it("keeps its last run, when it started and how it ended, for the health check", async () => {
+		logged();
+		failures();
+		const container = standIn();
+		const { job } = object(container);
+		expect(await job.lastRun()).toBeNull();
+		const before = Date.now();
+		await job.run();
+		const started = await job.lastRun();
+		expect(started).toMatchObject({ ended_at: null, exit_code: null, reason: null });
+		expect(started?.started_at).toBeGreaterThanOrEqual(before);
+		container.exit(0);
+		await vi.waitFor(async () => expect((await job.lastRun())?.exit_code).toBe(0));
+		expect((await job.lastRun())?.started_at).toBe(started?.started_at);
+
+		await job.run();
+		container.exit(3);
+		await vi.waitFor(async () =>
+			expect(await job.lastRun()).toMatchObject({ exit_code: 3, reason: "Error: exited with 3" }),
+		);
+		expect((await job.lastRun())?.ended_at).toBeGreaterThanOrEqual(
+			(await job.lastRun())?.started_at as number,
+		);
+	});
+
 	it("looks in each minute, and stops a run at 30 minutes", async () => {
-		const log = logged();
+		logged();
+		const failed = failures();
 		const container = standIn();
 		const { job, stored, alarms } = object(container);
 		await job.run();
@@ -164,10 +263,14 @@ describe("DailyJob", () => {
 		await job.alarm();
 		expect(alarms).toHaveLength(2);
 		expect(container.destroyed).toBeInstanceOf(Error);
-		expect(log).toHaveBeenCalledWith(
+		expect(failed).toHaveBeenCalledWith(
 			"daily job failed",
 			JSON.stringify({ exitCode: null, reason: "Error: ran past 30 minutes" }),
 		);
+		expect(await job.lastRun()).toMatchObject({
+			exit_code: null,
+			reason: "Error: ran past 30 minutes",
+		});
 	});
 
 	it("does nothing at an alarm once the run is over", async () => {

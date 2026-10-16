@@ -1,0 +1,162 @@
+# @plovent/auth
+
+The deployment's authorization server, for MCP clients that sign a person in
+rather than hold an API token (API.md §9): Better Auth and its MCP plugin, on
+D1, in a Worker of its own beside the deployment's (`apps/edge-self`), since
+Better Auth is 640 KB gzipped and ingest's cold starts should not carry it.
+Optional: without it, `/v0/mcp` takes API tokens alone.
+
+A client finds it from the MCP endpoint's 401, registers (by Client ID
+Metadata Document, or Dynamic Client Registration where
+`ALLOW_DYNAMIC_REGISTRATION` is on), sends the person here to sign in and
+consent, and redeems the code with PKCE for an hour's JWT bound to `/v0/mcp`,
+which the endpoint checks against this Worker's key set alone. The approval
+page, `/approve`, is here too (API.md §5.45).
+
+| Route | What it is |
+| --- | --- |
+| `/sign-in` | Sign in by account, passkey, Cloudflare Access or an API token |
+| `/consent` | What an MCP client may do as the person (API.md §9) |
+| `/account`, `/setup` | The person's account; making accounts, with a token that may manage tokens |
+| `/approve?request=…&project=…` | A change request an agent made, for the person to approve or deny (API.md §5.45) |
+| `/recordings/{session_id}?project=…` | The player: a session recording, and what happened in it (API.md §9) |
+| `/recordings?project=…` | The project's recordings, newest first |
+| `/api/auth/*` | Better Auth, its OAuth provider and JWKS |
+
+## Ways in
+
+- **An account**: email and password, and passkeys once added. Sign-up is
+  closed: an account is made at `/setup` with a token that holds
+  `token:write`, given the most it may grant and the projects it acts on.
+- **Cloudflare Access**, as an OIDC provider, where it is set up
+  (`scripts/setup-access.ts`): who passes is Access's to say, and their scopes
+  and projects follow their IdP groups, asked again at every refresh.
+- **An API token**: the person is signed in as the token, granting no more
+  than it holds, for an hour at a time, with no refresh. The token is checked
+  by the API and never stored.
+
+**Not `ADMIN_TOKEN`.** It is the deployment's break-glass credential (API.md
+§3.2): it never expires and reaches everything. Here it signs no one in and
+makes no account; issue yourself a token with it (`POST /v0/tokens`, the
+`admin` template for everything) and use that.
+
+**A token sign-in lasts only while the token does.** Nothing of the token is
+kept, so before anything is granted to a person signed in as one — consent,
+a token issued or refreshed, an approval — the API is asked again, by the
+token's id, through the `TOKENS` service binding to the deployment's `Tokens`
+entrypoint. Revoked or expired since (revoking a token revokes the tokens it
+issued too), their person is deleted with their sessions, consents and OAuth
+tokens, and they are refused; the API unable to say, refused for now and
+kept. A JWT already issued lasts out its hour: the MCP endpoint checks keys,
+not people.
+
+## Rate limits
+
+Every request from the internet is counted by the address Cloudflare saw it
+from, `cf-connecting-ip` (an IPv6 address by its /64), in D1's `rateLimit`
+table, so that every isolate counts the same:
+
+| What | How many |
+| --- | --- |
+| Signing in with a password, a token or Access (`/sign-in/*`) | 3 in 10 seconds, an address and path (Better Auth's own) |
+| Registering a client | 10 an hour (`REGISTRATIONS_PER_HOUR`) |
+| Redeeming or refreshing a token | 20 a minute; authorizing 30 (the OAuth provider's own) |
+| Anything else | 100 in 10 seconds |
+
+Past it, 429 with `X-Retry-After`. A request without `cf-connecting-ip`
+comes through a service binding, the deployment's own Worker fetching the
+key set, and is not counted. Better Auth turns rate limiting on only where
+`NODE_ENV` says production, which a Worker's never does: it is on here
+explicitly.
+
+## Set up
+
+```sh
+cd apps/auth
+pnpm exec wrangler d1 create plovent-test-auth                  # its id into wrangler.jsonc
+pnpm exec wrangler d1 migrations apply plovent-test-auth --remote
+openssl rand -base64 32 | pnpm exec wrangler secret put BETTER_AUTH_SECRET
+pnpm run deploy:direct                                          # the first deploy
+```
+
+`wrangler.jsonc` binds the deployment's Worker twice, by name: `API`, which
+says what a token is, and `TOKENS`, its `Tokens` entrypoint. The deployment's
+Worker binds this one back (`AUTH`), so on a new account the first deploy of
+this Worker goes without its `services`, then the deployment's, then this
+one again with them.
+
+The schema is Better Auth's, written from the Worker's own options by
+`node --experimental-strip-types scripts/migrations.ts` as the next file of
+`migrations/`, holding only what the ones before lack. 0003 is the rate
+limits' table.
+
+## Deploy
+
+```sh
+pnpm deploy:auth --migrate
+```
+
+`scripts/deploy.ts`: the waiting D1 migrations applied first (`--migrate`;
+each adds, so the running version is unaffected), then the new version
+uploaded, checked at 0% of the traffic through a version override — its
+OAuth metadata, key set and sign-in page — for up to three minutes while it
+reaches every location, and only then deployed; checked again, and the
+previous version put back if it fails. Deploy the deployment's Worker first
+where both change: this one names its `Tokens` entrypoint.
+
+To undo a deploy: `pnpm --filter @plovent/auth exec wrangler rollback
+<version> --message "<why>"`, the version the deploy printed. D1 is not rolled
+back with it: a migration only adds, so an earlier version reads it as before.
+D1 Time Travel restores the database itself (`docs/recovery.md`).
+
+## The recordings pages
+
+`src/recordings.ts` serves the pages; `player/` is the browser side. The
+player is rrweb's own Replayer, the recorder's release (2.1.6, which moves
+with `@rrweb/record` in `pnpm-workspace.yaml`), bundled with the player and
+fflate's gunzip into the Worker's own assets by `scripts/build-player.mjs`:
+`dist/public/assets/recordings.js` and `.css`, served at `/assets/`, never
+from a CDN. `wrangler dev` and `wrangler deploy` run the build first
+(`wrangler.jsonc`'s `build`); so does the tests' config.
+
+- **As the person.** Each call the pages make asks the API with a token of
+  their own: five minutes long, `purpose: "recordings"`, its audience
+  `/v0/recordings`, carrying `session_recording:read` and the person's
+  projects. A person whose cap lacks the scope, or who does not act on the
+  project, is told so, and no token is made. The API reads recordings with
+  it and nothing else.
+- **In the browser.** The blocks come as the API stores them, gzip behind
+  their lengths, through `/recordings/{id}/snapshots`, and are inflated as
+  each arrives (`player/blocks.ts`), each compressed event as PostHog's
+  player inflates it (`player/events.ts`). The page yields every 50 ms, and
+  plays from the first full snapshot while the rest arrives.
+- **CSP.** A nonce for the one module script, no `unsafe-eval`, and
+  `frame-ancestors 'none'`. The recorded page is rebuilt in an iframe
+  sandboxed `allow-same-origin` alone, with no script of it running, and it
+  inherits the page's CSP: what a recorded page shows is let in, from any
+  https origin, and nothing it could run.
+
+## Watching it
+
+`observability.issues` is on: an uncaught exception, a failed request or a
+logged error becomes a Workers Issue, which the account's notification policy
+emails (`scripts/notifications.ts`).
+
+## Tests
+
+`pnpm vitest run --project auth`: in workerd, on D1, the whole authorization
+an MCP client drives, by each way in, against a stand-in API holding a few
+tokens and a stand-in `Tokens` entrypoint whose tokens a test revokes; the
+consent and approval pages; and the rate limits, by address.
+
+```sh
+pnpm --filter @plovent/auth typecheck   # the Worker, and player/ as browser code
+pnpm exec vitest run --project auth     # in workerd, on D1, against a stand-in API
+node apps/auth/tests/player/check.mjs   # the recordings pages in Chromium, under wrangler dev
+```
+
+The real-browser check runs this Worker and a stand-in API holding real
+recordings (`tests/player/api.ts`) under `wrangler dev` on port 8931, with
+Playwright's Chromium from `apps/site`; `PLAYER_CHECK_BROWSER=webkit` runs it
+in WebKit. Setting the Worker up (D1, secrets, Cloudflare Access) is in
+`wrangler.jsonc` and API.md §9.

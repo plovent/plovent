@@ -22,19 +22,26 @@ import type * as v from "valibot";
 import { invalid } from "./errors.ts";
 import { checkFilters } from "./filters.ts";
 import { type AgentWritesSettings, agentWritesOf } from "./agentpolicy.ts";
-import type { ProjectSettingsRequest } from "./schema.ts";
+import { type ProjectSettingsRequest, Question } from "./schema.ts";
 import type { Clock } from "./time.ts";
 
 /** The project's settings, as a question reads them. */
 export interface ProjectSettings {
 	/** As sent: each filter read with the question that asks for them. */
 	test_account_filters: unknown[];
+	/** Whether a question that says nothing of `filter_test_accounts` leaves test accounts out: true unless set false. */
+	test_account_filters_default_checked: boolean;
 	path_cleaning_filters: PathCleaning[];
 	custom_channel_type_rules: ChannelRule[];
 	/** Whether remote config turns posthog-js's surveys on (§5.19). */
 	surveys_opt_in: boolean;
 	/** Whether remote config turns posthog-js's exception autocapture on (§5.22). */
 	autocapture_exceptions_opt_in: boolean;
+	/**
+	 * The hosts error tracking fetches scripts' source maps from (§5.22): each
+	 * a host, or `*.` and a domain; none for the site of each exception's page.
+	 */
+	source_map_hosts: string[];
 	/** Whether remote config turns click autocapture off, so no SDK loads or runs it (§5.16). */
 	autocapture_opt_out: boolean;
 	/** Whether remote config turns posthog-js's console capture to logs on (§5.23). */
@@ -158,8 +165,9 @@ function revenueAnalyticsOf(stored: unknown): RevenueAnalytics {
 
 /**
  * A project's test account filters until it sets its own: events from a
- * local development host, `localhost`, a `*.localhost`, `127.0.0.1` or
- * `[::1]`, any port. PostHog's new team excludes a cohort of people marked
+ * local development host, `localhost`, a `*.localhost`, a `*.test`,
+ * `127.0.0.1` or `::1`, bracketed as a browser's `$host` has it or not, any
+ * port. PostHog's new team excludes a cohort of people marked
  * `$internal_or_test_user`, and of the creator's email domain; plovent knows
  * no creator, and a Vite site's preview and Wrangler's dev serve on these.
  * Set to `[]`, a project excludes nothing.
@@ -169,9 +177,43 @@ export const DEFAULT_TEST_ACCOUNT_FILTERS: readonly unknown[] = Object.freeze([
 		type: "event",
 		key: "$host",
 		operator: "not_regex",
-		value: "^((.+\\.)?localhost|127\\.0\\.0\\.1|\\[::1\\])(:\\d+)?$",
+		value: "^((.+\\.)?localhost|.+\\.test|127\\.0\\.0\\.1|\\[::1\\]|::1)(:\\d+)?$",
 	},
 ]);
+
+/**
+ * The question kinds that take `filter_test_accounts`, read off their
+ * schemas, as PostHog reads `filterTestAccounts` off its own
+ * (`products/product_analytics/backend/insight_test_account_filters.py`,
+ * `_kinds_supporting_test_account_filter`, at `7010e51`): one that gains the
+ * field is covered without a list to remember.
+ */
+export const TEST_FILTERED_KINDS: ReadonlySet<string> = new Set(
+	kindsTaking("filter_test_accounts", Question.options),
+);
+
+function kindsTaking(field: string, options: readonly unknown[]): string[] {
+	return options.flatMap((option) => {
+		const schema = option as {
+			entries?: Record<string, { literal?: unknown }>;
+			options?: readonly unknown[];
+		};
+		if (schema.options) return kindsTaking(field, schema.options);
+		const kind = schema.entries?.kind?.literal;
+		return schema.entries && field in schema.entries && typeof kind === "string" ? [kind] : [];
+	});
+}
+
+/**
+ * Whether a question is asked with the project's default for test accounts:
+ * its kind takes `filter_test_accounts`, and it says nothing of it.
+ */
+export function defaultsTestAccounts(question: { kind: string }): boolean {
+	return (
+		TEST_FILTERED_KINDS.has(question.kind) &&
+		(question as { filter_test_accounts?: unknown }).filter_test_accounts === undefined
+	);
+}
 
 /** The settings the flags object keeps, each as set, or none yet. */
 export function settingsOf(stored: Readonly<Record<string, unknown>>): ProjectSettings {
@@ -181,11 +223,16 @@ export function settingsOf(stored: Readonly<Record<string, unknown>>): ProjectSe
 			stored.test_account_filters === undefined
 				? [...DEFAULT_TEST_ACCOUNT_FILTERS]
 				: listed(stored.test_account_filters),
+		// On unless set false: plovent's default, where PostHog's is off (API.md §5.16).
+		test_account_filters_default_checked: stored.test_account_filters_default_checked !== false,
 		path_cleaning_filters: listed(stored.path_cleaning_filters),
 		custom_channel_type_rules: listed(stored.custom_channel_type_rules),
 		surveys_opt_in: stored.surveys_opt_in === true,
 		// On unless set false: plovent's default, where PostHog's is off (API.md §5.16).
 		autocapture_exceptions_opt_in: exceptionAutocaptureOf(stored),
+		source_map_hosts: listed<unknown>(stored.source_map_hosts).filter(
+			(host): host is string => typeof host === "string",
+		),
 		autocapture_opt_out: stored.autocapture_opt_out === true,
 		logs_capture_console_logs: stored.logs_capture_console_logs === true,
 		logs_retention_days:
@@ -312,11 +359,16 @@ export function checkSettings(change: Change, clock: Clock): void {
 export function changedSettings(kept: ProjectSettings, change: Change): ProjectSettings {
 	return {
 		test_account_filters: change.test_account_filters ?? kept.test_account_filters,
+		test_account_filters_default_checked:
+			change.test_account_filters_default_checked ?? kept.test_account_filters_default_checked,
 		path_cleaning_filters: change.path_cleaning_filters ?? kept.path_cleaning_filters,
 		custom_channel_type_rules: change.custom_channel_type_rules ?? kept.custom_channel_type_rules,
 		surveys_opt_in: change.surveys_opt_in ?? kept.surveys_opt_in,
 		autocapture_exceptions_opt_in:
 			change.autocapture_exceptions_opt_in ?? kept.autocapture_exceptions_opt_in,
+		source_map_hosts: change.source_map_hosts
+			? [...new Set(change.source_map_hosts)]
+			: kept.source_map_hosts,
 		autocapture_opt_out: change.autocapture_opt_out ?? kept.autocapture_opt_out,
 		logs_capture_console_logs: change.logs_capture_console_logs ?? kept.logs_capture_console_logs,
 		logs_retention_days:

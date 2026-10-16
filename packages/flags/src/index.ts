@@ -191,6 +191,7 @@ export {
 	type Lifecycle,
 	type MetricDoc,
 	type MetricLink,
+	planCreate,
 	planLifecycle,
 	ruleOf,
 	type SavedMetricFields,

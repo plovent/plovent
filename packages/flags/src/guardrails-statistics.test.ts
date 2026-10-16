@@ -91,7 +91,8 @@ describe("the exceptions guardrail", () => {
 		const none = judged({ n: 400, sum: 0, ss: 0 }, { n: 400, sum: 0, ss: 0 }, "absolute");
 		expect(none).toMatchObject({
 			verdict: "clear",
-			detail: "Exceptions per exposed one: none on any side.",
+			detail:
+				"Exceptions per exposed one: none on any side. At these exposures, it would breach on a rise of 0.03 or more per exposed one (about 12 of 400 where not_served has none).",
 		});
 	});
 
@@ -104,7 +105,10 @@ describe("the exceptions guardrail", () => {
 		);
 		expect(blind.verdict).toBe("clear");
 		expect(blind.warning).toBe(EXCEPTIONS_UNSEEN);
-		expect(blind.detail).toBe(`Exceptions per exposed one: none on any side. ${EXCEPTIONS_UNSEEN}`);
+		expect(blind.detail).toMatch(
+			/^Exceptions per exposed one: none on any side\. At these exposures/,
+		);
+		expect(blind.detail.endsWith(` ${EXCEPTIONS_UNSEEN}`)).toBe(true);
 		const few = judged(
 			{ n: 40, sum: 0, ss: 0 },
 			{ n: 40, sum: 0, ss: 0 },
@@ -146,5 +150,68 @@ describe("the exceptions guardrail", () => {
 		}
 		// The sequential test's p-values hold at every look: at most alpha's 5% ever alarm.
 		expect(alarmed / rollouts).toBeLessThan(0.05);
+	});
+});
+
+describe("what a check can see, said with its verdict", () => {
+	it("says the rise a guardrail over a clean control would breach on, at the exposures so far", () => {
+		const clear = judged({ n: 400, sum: 0, ss: 0 }, { n: 400, sum: 0, ss: 0 }, "absolute");
+		expect(clear.detectable).toMatchObject({
+			difference: "absolute",
+			way: "up",
+			at: "now",
+			exposures: { not_served: 400, true: 400 },
+		});
+		// The sequential test's bound at 800 is 12.2: 12.2 of 412 throwing.
+		expect(clear.detectable?.value as number).toBeCloseTo(0.0295, 3);
+	});
+
+	it("short of min_exposures, says what it would see once the smaller side has them, the split as it is", () => {
+		// A flag at 5%: 20 served against 380 missed; once 100 are served, 1,900 missed.
+		const few = judged({ n: 380, sum: 0, ss: 0 }, { n: 20, sum: 0, ss: 0 }, "absolute");
+		expect(few.verdict).toBe("insufficient");
+		expect(few.detectable).toMatchObject({
+			at: "min_exposures",
+			exposures: { not_served: 1900, true: 100 },
+		});
+		expect(few.detectable?.value as number).toBeCloseTo(0.0889, 3);
+		expect(few.detail).toBe(
+			"true against not_served: 20 exposed on the smaller side, of the 100 needed before it is judged. Once each side has 100 exposed, it would breach on a rise of 0.089 or more per exposed one (about 9 of 100 where not_served has none).",
+		);
+		// An even split, a hundred a side: a fifth of those served throwing.
+		const even = judged({ n: 40, sum: 0, ss: 0 }, { n: 40, sum: 0, ss: 0 }, "absolute");
+		expect(even.detectable?.value as number).toBeCloseTo(0.2064, 3);
+	});
+
+	it("sizes a metric's move against its goal, relative, at its control's spread", () => {
+		// Signups, one in ten of 500 a side: clear, and a fall of over a third would breach.
+		const results = experimentResults(
+			{ kind: "funnel" },
+			[
+				{ key: "control", number_of_samples: 500, sum: 50, sum_squares: 50 },
+				{ key: "test", number_of_samples: 500, sum: 48, sum_squares: 48 },
+			],
+			"control",
+			{
+				method: "frequentist",
+				ci_level: 0.95,
+				alpha: 0.05,
+				difference_type: "relative",
+				sequential: true,
+				tuning_parameter: DEFAULT_SEQUENTIAL_TUNING_PARAMETER,
+			},
+		);
+		const verdict = judgeAnswer(
+			{ name: "Signups", kind: "metric", id: "m", goal: "increase", shape: "proportion" },
+			{ kind: "experiment", results },
+			100,
+		);
+		expect(verdict.verdict).toBe("clear");
+		expect(verdict.detectable).toMatchObject({ difference: "relative", way: "down", at: "now" });
+		expect(verdict.detectable?.value as number).toBeGreaterThan(0.35);
+		expect(verdict.detectable?.value as number).toBeLessThan(0.5);
+		expect(verdict.detail).toMatch(
+			/^Signups: no variant significantly below control\. At these exposures, it would breach on a fall of 4\d% or more\.$/,
+		);
 	});
 });

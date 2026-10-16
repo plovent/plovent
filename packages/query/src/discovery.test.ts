@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { LOCAL_CATALOG } from "./catalog.ts";
-import { checkDialect } from "./dialect.ts";
+import { checkDialect, R2SQL } from "./dialect.ts";
 import {
 	eventNames,
 	eventProperties,
@@ -82,8 +82,10 @@ describe("discovery's SQL", () => {
 
 	it("lists a JSON column's keys from a select list, the one place R2 SQL runs unnest", () => {
 		const { sql } = eventProperties({ window: WINDOW }, { project: "test" });
-		expect(sql).toContain("unnest(json_object_keys(properties)) AS k");
-		expect(sql).toContain("count(json_get_float(properties, k)) AS numbers");
+		// A document at a time, each within Basin SQL's cap on JSON (`json.ts`).
+		expect(sql).toContain(`unnest(${R2SQL.jsonPartKeys("part")}) AS k`);
+		expect(sql).toContain(`unnest(coalesce(${R2SQL.jsonParts("properties")}, `);
+		expect(sql).toContain(`count(${R2SQL.jsonNumber("part", "k")}) AS numbers`);
 		expect(sql).not.toContain("UNION");
 	});
 
@@ -105,7 +107,9 @@ describe("discovery's SQL", () => {
 			{ window: WINDOW, key: "k", search: "50%_off", limit: 5 },
 			{ project: "test" },
 		);
-		expect(sql).toContain("strpos(lower(json_as_text(properties, 'k')), lower('50%_off')) > 0");
+		expect(sql).toContain(
+			`strpos(lower(${R2SQL.jsonText("properties", "'k'")}), lower('50%_off')) > 0`,
+		);
 	});
 });
 

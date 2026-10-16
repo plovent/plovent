@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeRequest } from "./decode.ts";
+import { decodeRequest, MAX_BATCH_EVENTS } from "./decode.ts";
 import { WireDecodeError } from "./types.ts";
 
 const TOKEN = "phc_test";
@@ -210,6 +210,23 @@ describe("decodeRequest", () => {
 			}),
 		);
 		expect(payload.sent_at).toBeNull();
+	});
+
+	it("refuses more events than one request may carry, 413, in any envelope", async () => {
+		const many = (n: number) => Array.from({ length: n }, (_, i) => browserEvent(`v${i}`));
+		const refused = async (body: unknown) => {
+			try {
+				await decodeRequest(post(JSON.stringify(body)));
+				return null;
+			} catch (error) {
+				return error;
+			}
+		};
+		const batch = await refused({ api_key: TOKEN, batch: many(MAX_BATCH_EVENTS + 1) });
+		expect(batch).toBeInstanceOf(WireDecodeError);
+		expect((batch as WireDecodeError).status).toBe(413);
+		expect(await refused(many(MAX_BATCH_EVENTS + 1))).toBeInstanceOf(WireDecodeError);
+		expect(await refused({ api_key: TOKEN, batch: many(MAX_BATCH_EVENTS) })).toBeNull();
 	});
 
 	it("rejects an empty payload", async () => {

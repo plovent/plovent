@@ -488,6 +488,8 @@ export async function playlistQuestion(
 		return {
 			kind: "recordings",
 			session_ids: ids,
+			// Its sessions by id, whoever recorded them: never the project's default leaving some out.
+			filter_test_accounts: false,
 			// Relative, so that its pages are one question: a cursor keeps the first page's window.
 			window: { from: "-8d" },
 			order: "start_time",
@@ -524,6 +526,8 @@ export async function playlistQuestion(
 	return {
 		kind: "recordings",
 		session_ids: pins.map((pin) => pin.session_id),
+		// Pinned by someone, as PostHog's collection shows its pins, whoever recorded them.
+		filter_test_accounts: false,
 		window:
 			from !== null && from >= yearAgo
 				? { from, to: Math.max(...(starts as number[])) + HOUR_MS }

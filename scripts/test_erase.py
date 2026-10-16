@@ -14,7 +14,7 @@ daily job's Spark (`spark_testing.py`).
 Needs a JVM (Java 17 or 21). Part of `pnpm verify`.
 
 Alice identified; an anonymous visitor was merged into her, and another into
-that one: erasing Alice erases all three, from all six tables, and leaves
+that one: erasing Alice erases all three, from all seven tables, and leaves
 Bob — and the visitor merged into him — exactly as they were. Their
 recordings' rows and console lines, which the Worker hides once their blocks
 are gone, are rewritten out of the files, and those it has not hidden yet are
@@ -28,7 +28,11 @@ its ids handed over a page at a time, erased, and reported back in counts
 that name nobody — once for Alice, and once for a request of 60,000 person
 ids, past what the queue's one row once held, whose people on its first,
 middle and last pages are erased with her. A queue that hands over fewer ids
-than it claimed has nobody erased and nothing reported.
+than it claimed has nobody erased and nothing reported, and a run that fails
+gives its claim back for the next. A deployment that never made a parked
+product's tables, as the test deployment never made `person_distinct_ids`
+or `person_event_revenue`, has the rest erased and reported, and a run for
+some projects claims theirs alone.
 """
 
 from __future__ import annotations
@@ -143,6 +147,13 @@ def fill(delete_mode: str, spark) -> None:
         "person_event_first",
         [event_row(*e) for e in EVENTS if e[0] in ("e1", "e4", "e6", "e7", "e10")],
     )
+    # The revenue events, each once: Alice's signup, and Bob's click.
+    insert(
+        spark,
+        NS,
+        "person_event_revenue",
+        [event_row(*e) for e in EVENTS if e[0] in ("e2", "e8")],
+    )
     daily: dict[tuple[str, str, str], dict] = {}
     for event_id, person, name, day, hour in EVENTS:
         cell = daily.setdefault(
@@ -236,18 +247,20 @@ def everyone(spark) -> dict[str, list[str]]:
         "person_overrides": "concat(from_person_id, '>', person_id)",
         "person_distinct_ids": "concat(distinct_id, '>', person_id)",
         "persons": "id",
+        "person_event_revenue": "person_id",
     }
     return {
         table: sorted(
             r[0] for r in spark.sql(f"SELECT {column}, _deleted FROM r2.{NS}.{table}").collect()
         )
         for table, column in who.items()
+        if spark.catalog.tableExists(f"r2.{NS}.{table}")
     }
 
 
-def expected_after() -> dict[str, list[str]]:
+def expected_after(without: tuple[str, ...] = ()) -> dict[str, list[str]]:
     kept = [BOB, BOB_ANON]
-    return {
+    after = {
         "events": sorted(e[1] for e in EVENTS if e[1] in kept),
         # A row per person, event and day.
         "person_event_daily": sorted(
@@ -259,7 +272,9 @@ def expected_after() -> dict[str, list[str]]:
             [f"d-{BOB[:4]}>{BOB}", f"d-{BOB_ANON[:4]}>{BOB_ANON}", f"d-{BOB_ANON[:4]}>{BOB}"]
         ),
         "persons": sorted([BOB, BOB_ANON]),
+        "person_event_revenue": [BOB],
     }
+    return {table: rows for table, rows in after.items() if table not in without}
 
 
 def delete_files(spark) -> int:
@@ -267,6 +282,10 @@ def delete_files(spark) -> int:
         spark.sql(f"SELECT count(*) FROM r2.{NS}.{t}.delete_files").collect()[0][0]
         for t in erase.TABLES + erase.HIDDEN_ONLY
     )
+
+
+# What the test deployment never made: batch exports' and revenue analytics' tables.
+PARKED = ("person_distinct_ids", "person_event_revenue")
 
 
 def recordings(spark) -> list[list[str]]:
@@ -281,9 +300,9 @@ def recordings(spark) -> list[list[str]]:
 
 class Queue(http.server.BaseHTTPRequestHandler):
     """
-    The Worker's claim, ids and done paths, as the batch sees them: the claim
-    counts each request's person ids, and `/ids` hands them over a page at a
-    time, each request's in order, as `ErasureDO.batchIds` does.
+    The Worker's claim, ids, done and release paths, as the batch sees them:
+    the claim counts each request's person ids, and `/ids` hands them over a
+    page at a time, each request's in order, as `ErasureDO.batchIds` does.
     """
 
     requests: ClassVar[dict[str, list[str]]] = {}
@@ -314,6 +333,9 @@ class Queue(http.server.BaseHTTPRequestHandler):
                 "person_ids": [person for _, person in chunk],
                 "next": {"request": chunk[-1][0], "value": chunk[-1][1]} if full else None,
             }
+        if path.endswith("/release"):
+            assert body["batch"] == "batch-1", body
+            return {"released": len(Queue.requests)}
         return {"completed": len(body["ids"])}
 
     def do_POST(self) -> None:
@@ -361,6 +383,7 @@ def main() -> int:
                     "person_overrides": 2,
                     "person_distinct_ids": 5,
                     "persons": 4,
+                    "person_event_revenue": 1,
                 },
             ),
         )
@@ -391,6 +414,7 @@ def main() -> int:
             + hide(spark, NS, "person_overrides", "from_person_id", ERASED)
             + hide(spark, NS, "person_distinct_ids", "person_id", ERASED)
             + hide(spark, NS, "persons", "id", ERASED)
+            + hide(spark, NS, "person_event_revenue", "person_id", ERASED)
             # Their recordings' rows and lines, hidden once the Worker deleted their blocks.
             + hide(spark, NS, "session_replay_events", "person_id", ERASED)
             + hide(spark, NS, "console_logs", "person_id", ERASED)
@@ -461,6 +485,7 @@ def main() -> int:
             [path for path, _ in Queue.calls],
             ["/_plovent/erase/claim", "/_plovent/erase/ids", "/_plovent/erase/done"],
         )
+        check("every project's requests, for a run that names none", Queue.calls[0][1], {})
         done = Queue.calls[-1][1]
         check("for the requests it claimed", done["ids"], ["request-1"])
         check(
@@ -510,17 +535,67 @@ def main() -> int:
         )
         check("and they are gone, everyone else as they were", everyone(spark), expected_after())
 
-        # A run that could not erase everyone reports nothing: the claim lapses,
-        # and the next batch tries again.
+        # A deployment that never made a parked product's tables, as the test
+        # deployment made neither `person_distinct_ids` nor `person_event_revenue`:
+        # the rest erased, and reported done naming only the tables it has.
+        fill("copy-on-write", spark)
+        for table in PARKED:
+            spark.sql(f"DROP TABLE r2.{NS}.{table}")
+        Queue.requests = {"request-1": [ALICE]}
+        Queue.calls = []
+        check("a deployment without the parked tables erases the rest", erase.main(), 0)
+        path, done = Queue.calls[-1]
+        check(
+            "and reports done, naming the tables it has and no others",
+            (path, sorted(done["report"]["rows"])),
+            ("/_plovent/erase/done", sorted(t for t in erase.TABLES if t not in PARKED)),
+        )
+        check("the person gone from them", everyone(spark), expected_after(PARKED))
+
+        # A run a token on some projects started (API.md §7.5): their requests alone.
+        fill("copy-on-write", spark)
+        Queue.requests = {"request-1": [ALICE]}
+        Queue.calls = []
+        sys.argv = [*argv, "--projects", "shop,blog"]
+        check("a run for some projects", erase.main(), 0)
+        check(
+            "claims theirs alone",
+            Queue.calls[0],
+            ("/_plovent/erase/claim", {"projects": ["shop", "blog"]}),
+        )
+        sys.argv = argv
+
+        # A run that could not erase everyone reports nothing, and gives its
+        # claim back: the next run takes it at once, not when the lease lapses.
         Queue.requests = {"request-1": [ALICE]}
         Queue.calls = []
         real = erase.erase
         erase.erase = lambda *args: (1, {"people": 1})
         check("a run that leaves someone in the files fails", erase.main(), 1)
         check(
-            "and does not say it is done",
+            "and does not say it is done, but gives its claim back",
             [path for path, _ in Queue.calls],
-            ["/_plovent/erase/claim", "/_plovent/erase/ids"],
+            ["/_plovent/erase/claim", "/_plovent/erase/ids", "/_plovent/erase/release"],
+        )
+        check("the claim it was given", Queue.calls[-1][1], {"batch": "batch-1"})
+
+        # Nor does one that fails part way, as the run that assumed a table the
+        # deployment never made did: it says so, and gives its claim back.
+        def broken(*args):
+            raise RuntimeError("Table or view not found: r2.ns.person_distinct_ids")
+
+        erase.erase = broken
+        Queue.calls = []
+        try:
+            erase.main()
+            failed = False
+        except RuntimeError:
+            failed = True
+        check("a run that fails part way says so", failed, True)
+        check(
+            "and gives its claim back",
+            [path for path, _ in Queue.calls],
+            ["/_plovent/erase/claim", "/_plovent/erase/ids", "/_plovent/erase/release"],
         )
         erase.erase = real
 
@@ -535,9 +610,9 @@ def main() -> int:
         Queue.short = True
         check("a run handed fewer ids than claimed fails", erase.main(), 3)
         check(
-            "before erasing anyone, and without saying it is done",
+            "before erasing anyone, without saying it is done, its claim given back",
             [path for path, _ in Queue.calls],
-            ["/_plovent/erase/claim", "/_plovent/erase/ids"],
+            ["/_plovent/erase/claim", "/_plovent/erase/ids", "/_plovent/erase/release"],
         )
         Queue.short = False
 

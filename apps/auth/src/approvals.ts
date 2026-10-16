@@ -15,14 +15,16 @@
  * The URL holds the request's id and project, nothing of the person, and is
  * no credential: whoever opens it must be signed in, and is shown who asked
  * for what before deciding. A decision is posted from the page itself, its
- * origin checked, with the session's cookie.
+ * origin checked, with the session's cookie. A person signed in as an API
+ * token decides only while the token lasts (`recheckSignedIn`).
  */
 
-import { type Auth, BASE_PATH } from "./auth.ts";
+import { type Auth, BASE_PATH, tokenFinder } from "./auth.ts";
 import type { Env } from "./env.ts";
 import { escape, page } from "./pages.ts";
 import { parseProjects } from "./projects.ts";
 import { FULL, parseScopes } from "./scopes.ts";
+import { recheckSignedIn } from "./token-sign-in.ts";
 
 /**
  * What an approval's token may carry: the writes an approval needs — a
@@ -87,7 +89,12 @@ const TOKEN_SECONDS = 300;
 export const approvalAudience = (env: Pick<Env, "MCP_RESOURCE">) =>
 	new URL("/v0/approvals", env.MCP_RESOURCE).toString();
 
-type User = { id: string; name: string; scopes?: string; projects?: unknown };
+type User = { id: string; name: string; email: string; scopes?: string; projects?: unknown };
+
+/** Whether the person is still signed in: as an API token, only while the API still has it. */
+async function recheck(env: Env, auth: Auth, user: User) {
+	return recheckSignedIn(await auth.$context, user, env.TOKENS ? tokenFinder(env.TOKENS) : null);
+}
 
 /** A token for the person, for their approval's calls alone. */
 async function approvalToken(env: Env, auth: Auth, user: User): Promise<string> {
@@ -184,6 +191,21 @@ export async function approvalPage(request: Request, env: Env, auth: Auth): Prom
 			new URL(`/sign-in?${new URLSearchParams({ next })}`, url).toString(),
 			302,
 		);
+	}
+	const signedIn = await recheck(env, auth, session.user as User);
+	if (signedIn === "gone") {
+		const next = `/approve?${new URLSearchParams({ request: String(wanted.id), project: wanted.project })}`;
+		return Response.redirect(
+			new URL(`/sign-in?${new URLSearchParams({ next })}`, url).toString(),
+			302,
+		);
+	}
+	if (signedIn === "unknown") {
+		const shown = page(
+			"Try again shortly",
+			`<h1>Try again shortly</h1><p class="lead">The API token you signed in with could not be checked just now.</p>`,
+		);
+		return new Response(shown.body, { status: 503, headers: shown.headers });
 	}
 	const token = await approvalToken(env, auth, session.user as User);
 	const read = await askApi(env, token, wanted.project, `/v0/approvals/${wanted.id}?preview=true`);
@@ -300,6 +322,19 @@ export async function decide(request: Request, env: Env, auth: Auth): Promise<Re
 		typeof body?.note === "string" && body.note.trim() !== ""
 			? body.note.slice(0, 2000)
 			: undefined;
+	const signedIn = await recheck(env, auth, session.user as User);
+	if (signedIn === "gone") {
+		return reply(
+			{ detail: "the API token you signed in with was revoked or has expired: sign in again" },
+			401,
+		);
+	}
+	if (signedIn === "unknown") {
+		return reply(
+			{ detail: "the API token you signed in with could not be checked: try again shortly" },
+			503,
+		);
+	}
 	const token = await approvalToken(env, auth, session.user as User);
 	const answered = await askApi(env, token, project, `/v0/approvals/${id}/${decision}`, {
 		method: "POST",

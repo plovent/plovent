@@ -50,7 +50,11 @@ async function ask(
 	cleanups.push(done);
 	const flags = new MemoryFlagStore();
 	const now = Date.parse(options.now ?? "2025-03-31T00:00:00Z");
-	if (options.settings) await flags.changeProjectSettings(options.settings, now);
+	// PostHog's queries leave test accounts in unless asked, as its tests' project does here (§5.16).
+	await flags.changeProjectSettings(
+		{ test_account_filters_default_checked: false, ...options.settings },
+		now,
+	);
 	const response = await handleApi(
 		new Request("https://example.com/v0/query", {
 			method: "POST",

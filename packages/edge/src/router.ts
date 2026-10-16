@@ -32,7 +32,14 @@ import {
 	readFlagsRequest,
 	runtimeOf,
 } from "@plovent/flags/portable";
-import { type EventOutcome, type IngestDeps, IngestError, ingest } from "@plovent/ingest";
+import {
+	type EventOutcome,
+	type IngestDeps,
+	IngestError,
+	ingest,
+	payloadToken,
+	type TenantQuota,
+} from "@plovent/ingest";
 import type { IngestionWarning } from "@plovent/schema";
 import {
 	DEFAULT_DEPLOYMENT_RETENTION,
@@ -44,6 +51,7 @@ import {
 import {
 	AI_LIMITS,
 	ANALYTICS_LIMITS,
+	billingLimited,
 	capturePerformanceConfig,
 	captureOk,
 	COOKIELESS_SENTINEL,
@@ -53,6 +61,7 @@ import {
 	decodeJson,
 	errorResponse,
 	FLAGS_LIMITS,
+	flagsRateLimited,
 	flagsResponse,
 	OTLP_PATHS,
 	onlyAiEvents,
@@ -60,7 +69,7 @@ import {
 	otlpRejected,
 	parseSentAtQueryParam,
 	preflight,
-	quotaLimited,
+	rateLimited,
 	readOtlpExport,
 	readV1Batch,
 	readV1Context,
@@ -95,6 +104,7 @@ import {
 	v1Response,
 	WireDecodeError,
 } from "@plovent/wire-posthog";
+import type { IngestLimits, RateLimited } from "./limits.ts";
 import { handleRecordings, type RecordingsPort } from "./recordings.ts";
 import { handleScript, isScriptPath, type ScriptFetcher } from "./scripts.ts";
 import { v2Details, v3Records } from "./records.ts";
@@ -159,6 +169,12 @@ export interface EdgeOptions {
 	 * PostHog does with cookieless mode off everywhere.
 	 */
 	cookieless?: CookielessOptions;
+	/**
+	 * The rate limits capture, flags and replay are held to (API.md §3.10),
+	 * where the deployment has bound them: `rateLimits` over Workers Rate
+	 * Limiting. Without it, none.
+	 */
+	limits?: IngestLimits;
 }
 
 /** What cookieless mode is run with, beside each request's address and user agent. */
@@ -237,7 +253,9 @@ export async function handleRequest(request: Request, options: EdgeOptions): Pro
 
 	if (FLAGS_PATHS.has(path)) return handleFlags(request, options);
 
-	if (SNAPSHOT_PATHS.has(path)) return handleRecordings(request, options.deps, options.recordings);
+	if (SNAPSHOT_PATHS.has(path)) {
+		return handleRecordings(request, options.deps, options.recordings, options.limits);
+	}
 
 	if (isScriptPath(path)) return handleScript(request, path, options.fetchScript);
 
@@ -268,15 +286,44 @@ function clientOf(request: Request) {
 }
 
 /**
- * What one request ingests with: the deployment's deps, and cookieless
- * mode's processor reading this request's address and user agent (API.md
- * §5.46), where the deployment keeps its salts and the deps name none.
+ * The page a request came from, by its `Origin`, which a browser sets on a
+ * capture request and a page cannot change; else its `Referer`'s origin.
+ * Null for a server's request, which says neither.
+ */
+function pageOrigin(request: Request): string | null {
+	const origin = request.headers.get("origin");
+	if (origin && origin !== "null") return origin;
+	const referer = request.headers.get("referer");
+	if (!referer) return null;
+	try {
+		return new URL(referer).origin;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * What one request ingests with: the deployment's deps; error tracking told
+ * the page the request came from, whose site's source maps it may fetch
+ * (API.md §5.22); and cookieless mode's processor reading this request's
+ * address and user agent (API.md §5.46), where the deployment keeps its
+ * salts and the deps name none.
  */
 function depsFor(request: Request, options: EdgeOptions): IngestDeps {
 	const cookieless = options.cookieless;
-	if (!cookieless || options.deps.cookieless) return options.deps;
+	const exceptions = options.deps.exceptions;
+	const deps: IngestDeps = exceptions
+		? {
+				...options.deps,
+				exceptions: {
+					process: (project, events) =>
+						exceptions.process(project, events, { origin: pageOrigin(request) }),
+				},
+			}
+		: options.deps;
+	if (!cookieless || deps.cookieless) return deps;
 	return {
-		...options.deps,
+		...deps,
 		cookieless: cookielessProcessor({
 			store: cookieless.store,
 			mode: (project) => cookieless.mode(project),
@@ -287,18 +334,38 @@ function depsFor(request: Request, options: EdgeOptions): IngestDeps {
 	};
 }
 
+/**
+ * Whether a request is over its project's rate limits (API.md §3.10): the
+ * project its token names, held to them, its events counted as `limits.ts`
+ * counts them. Null where it may go on: no limits bound, or a token no
+ * project has, which is refused as it always was.
+ */
+async function overRate(
+	request: Request,
+	options: EdgeOptions,
+	token: string | null,
+	events: number,
+): Promise<RateLimited | null> {
+	if (!options.limits || !token) return null;
+	const tenant = await options.deps.tenants.byToken(token);
+	if (!tenant?.enabled) return null;
+	return options.limits.admit(tenant, request, events);
+}
+
 async function handleCapture(
 	request: Request,
 	options: EdgeOptions,
-	limits: DecodeLimits,
+	decodeLimits: DecodeLimits,
 ): Promise<Response> {
 	try {
-		const payload = await decodeRequest(request, limits);
+		const payload = await decodeRequest(request, decodeLimits);
+		const limited = await overRate(request, options, payloadToken(payload), payload.events.length);
+		if (limited) return rateLimited(request, limited.retryAfter);
 		const result = await ingest(payload, depsFor(request, options));
 
-		// Over quota is not a failure. A 4xx here would make posthog-js discard
-		// the events permanently; `quota_limited` makes it pause and keep them.
-		if (result.over_limit) return quotaLimited(request, ["events"]);
+		// Over its daily quota (API.md §3.10): taken and dropped, as PostHog's
+		// capture answers a billing limit, so no SDK sends it again.
+		if (result.over_limit) return billingLimited(request);
 
 		// v0 cannot say which events to send again, so any the sink refused
 		// means the whole batch: a 503, which the SDK retries. Events that did
@@ -337,6 +404,16 @@ async function handleV1Capture(
 		const batch = await readV1Batch(request, context, aiOnly ? V1_AI_LIMITS : V1_LIMITS);
 		const events = aiOnly ? onlyAiEvents(batch.events) : batch.events;
 		const kept = events.flatMap((event) => (event.wire ? [event.wire] : []));
+		const limited = await overRate(request, options, context.token, events.length);
+		if (limited) {
+			throw new V1Error(
+				"rate_limited",
+				429,
+				"rate limited",
+				"Rate limit exceeded: too many requests for this project, or from this address.",
+				limited.retryAfter,
+			);
+		}
 
 		let outcomes = new Map<string, EventOutcome>();
 		if (kept.length > 0) {
@@ -675,6 +752,8 @@ async function handleFlags(request: Request, options: EdgeOptions): Promise<Resp
 	if (!tenant) {
 		return flagsAuthError(request, "authentication_failed", "that is not a project token here");
 	}
+	const limited = options.limits ? await options.limits.admit(tenant, request, 0) : null;
+	if (limited) return flagsRateLimited(request, limited.retryAfter);
 	const port = options.flags?.(tenant.project_id);
 	const country = consentCountry(request, url);
 	if (wantsConfig && country === undefined) return badCountry(request);
@@ -908,13 +987,18 @@ function configFor(
 		session_recording?: { console_logs: boolean } | null;
 		heatmaps_opt_in?: boolean;
 		capture_dead_clicks?: boolean;
+		quota?: TenantQuota | null;
 	},
 	options: EdgeOptions,
 	published: Published,
 	country: string | null,
 ): RemoteConfigOptions {
-	const recording = options.recordings ? tenant.session_recording : null;
+	// Over its day's quota (API.md §3.10), recordings are refused at `/s/`, and
+	// said to be, as PostHog's config says a project over its recordings quota.
+	const overQuota = tenant.quota?.over_limit === true;
+	const recording = options.recordings && !overQuota ? tenant.session_recording : null;
 	return {
+		...(overQuota ? { quotaLimited: ["recordings"] } : {}),
 		hasFeatureFlags: published.hasFeatureFlags,
 		surveys: published.surveys,
 		sessionRecording: recording
@@ -1092,6 +1176,9 @@ async function handleOtlp(request: Request, options: EdgeOptions): Promise<Respo
 	try {
 		const otlp = await readOtlpExport(request);
 		if (otlp.events.length === 0) return otlpOk(request);
+		// 429 with Retry-After, which an OTLP exporter retries after it says.
+		const limited = await overRate(request, options, otlp.token, otlp.events.length);
+		if (limited) return rateLimited(request, limited.retryAfter);
 
 		const result = await ingest(
 			{

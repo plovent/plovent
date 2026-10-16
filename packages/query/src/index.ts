@@ -23,6 +23,7 @@ export {
 	timestamp,
 	truncate,
 } from "./dialect.ts";
+export { JSON_CAP, JSON_FUNCTIONS } from "./json.ts";
 export { authorized } from "./auth.ts";
 export { arrivalHours, countedRows, countEvents, countRows } from "./counts.ts";
 export {
@@ -67,6 +68,13 @@ export {
 	VISITED_PAGE_OPERATORS,
 	type VisitedPage,
 } from "./recordings.ts";
+export {
+	type SessionConsoleRead,
+	sessionConsolePlan,
+	type SessionEventsRead,
+	sessionEventsPlan,
+	TIMELINE_EVENTS,
+} from "./timeline.ts";
 export {
 	frustratedSessions,
 	MAX_FRUSTRATED_SESSIONS,
@@ -380,6 +388,50 @@ export {
 	validateVariant,
 	type VariantResult,
 } from "./experiment-results.ts";
+export {
+	type Allocation,
+	type Baseline,
+	type BaselineStats,
+	CALCULATOR_METRIC_TYPES,
+	type CalculatorMetricType,
+	calculateBaselineValue,
+	calculateCurrentExposures,
+	calculateDaysElapsed,
+	calculateExposureRate,
+	calculateRunningTimeDays,
+	calculateSampleSize,
+	calculateVariance,
+	calculateVarianceFromStats,
+	calculatorMetricType,
+	DEFAULT_MINIMUM_DETECTABLE_EFFECT,
+	DEFAULT_POWER,
+	daysToSample,
+	detectableShift,
+	hasRequiredBaselineStats,
+	remainingDays,
+	rolloutDays,
+	SAMPLE_SIZE_Z_FACTOR,
+	samplePerVariant,
+	sequentialBound,
+	type Shift,
+	type Sizing,
+	slowestArmPerDay,
+	zFactor,
+} from "./experiment-estimate.ts";
+export {
+	baselineOfSums,
+	type Decision,
+	DEFAULT_MAX_DURATION_DAYS,
+	type Outcome,
+	sizingAlphaOf,
+	sizingOf,
+	type VariantStanding,
+	type Verdict,
+	type VerdictInput,
+	type VerdictMetric,
+	type VerdictReason,
+	verdictOf,
+} from "./experiment-verdict.ts";
 export {
 	BAYESIAN_DEFAULTS,
 	DEFAULT_SEQUENTIAL_TUNING_PARAMETER,

@@ -388,6 +388,7 @@ const COMPONENTS = {
 	CloudflareDeliveryAnswer: schema.CloudflareDeliveryAnswer,
 	CloudflareOccurrenceList: schema.CloudflareOccurrenceList,
 	RecordingCloudflare: schema.RecordingCloudflare,
+	RecordingTimeline: schema.RecordingTimeline,
 	IssueFingerprint: schema.IssueFingerprint,
 	IssueFingerprintList: schema.IssueFingerprintList,
 	Success: schema.Success,
@@ -429,6 +430,7 @@ const COMPONENTS = {
 	Token: schema.Token,
 	IssuedToken: schema.IssuedToken,
 	TokenList: schema.TokenList,
+	HealthAnswer: schema.HealthAnswer,
 	Root: schema.Root,
 	EventList: schema.EventList,
 	PropertyList: schema.PropertyList,
@@ -1122,14 +1124,15 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	},
 	erasures: {
 		summary:
-			"What erasure still owes the tables, in counts, naming nobody, and what is kept outside plovent",
+			"What erasure still owes the tables for the token's projects, in counts, naming nobody, and what is kept outside plovent",
 		responses: {
 			"200": answer("What is owed", "Erasures"),
 			...failures(401, 403, 404),
 		},
 	},
 	runErasures: {
-		summary: "Start the daily job now, rather than at its hour",
+		summary:
+			"Start the daily job now, rather than at its hour: the whole job for a token on every project, else its projects' erasures alone",
 		responses: {
 			"202": answer("Started", "ErasureRun"),
 			...failures(401, 403, 404, 409),
@@ -2714,7 +2717,7 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	},
 	issue: {
 		summary:
-			"An issue, by id; with `fingerprint`, a 308 naming the issue that has the fingerprint now, where a merge took it",
+			"An issue, by id, and for a token with `session_recording:read` the recordings of the visits it hit; with `fingerprint`, a 308 naming the issue that has the fingerprint now, where a merge took it",
 		parameters: [ID, query("fingerprint", "A fingerprint the issue had")],
 		responses: { "200": answer("The issue", "Issue"), ...failures(401, 403, 404, 501) },
 	},
@@ -3354,6 +3357,22 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 			...failures(401, 403, 404),
 		},
 	},
+	recordingTimeline: {
+		summary:
+			"What happened in a recording, in order, as a model reads it: pages viewed, clicks, rage and dead clicks, forms sent and changed, exceptions, console warnings and errors, failed requests, flags evaluated, the site's own events, and where the visitor left; each at its offset and time, repeats folded and counted. Never a text the recording masked, nor an input's value",
+		parameters: [
+			ID,
+			query(
+				"limit",
+				"The entries it holds, 1 to 1000; default 200. Past it, or past 64,000 bytes, clicks, changes, flags, events and warnings furthest from a failure are left out first, and `omitted` counts them",
+				{ type: "integer", minimum: 1, maximum: 1000 },
+			),
+		],
+		responses: {
+			"200": answer("Its timeline", "RecordingTimeline"),
+			...failures(400, 401, 403, 404, 422, 429, 502),
+		},
+	},
 	recordingSnapshots: {
 		summary:
 			"A recording's blocks, as PostHog's player reads them: without `source`, the list; with `source=blob_v2`, a range of them",
@@ -3485,9 +3504,15 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 		},
 	},
 	revokeToken: {
-		summary: "Revoke a token. Other locations may accept it for up to a minute",
+		summary:
+			"Revoke a token, and every token it issued, and theirs, down the line. Other locations may accept them for up to a minute",
 		parameters: [ID],
 		responses: { "204": { description: "Revoked" }, ...failures(401, 403, 404) },
+	},
+	health: {
+		summary:
+			"The deployment's health (§4.8): its heartbeats, its daily job and erasures, and the rows Pipelines dropped, each problem named. For a token that acts on every project",
+		responses: { "200": answer("Its health", "HealthAnswer"), ...failures(401, 403, 404) },
 	},
 	// Data modeling (§5.37), described beside its shapes.
 	...viewSchema.viewDocs({ answer, body, failures, query, id: ID }),

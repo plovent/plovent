@@ -3,5 +3,8 @@
   "compilerOptions": {
     "types": ["@cloudflare/workers-types", "@cloudflare/vitest-pool-workers/types"]
   },
-  "include": ["src/**/*.ts"]
+  // The player's tests run in workerd, and are checked as the Worker is, with what they
+  // read of the player; the player itself is checked as the browser code it is
+  // (`player/tsconfig.json`). The real-browser check's stand-in API is a Worker too.
+  "include": ["src/**/*.ts", "player/*.test.ts", "tests/**/*.ts"]
 }

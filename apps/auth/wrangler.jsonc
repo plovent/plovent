@@ -7,7 +7,9 @@
   "main": "src/index.ts",
   // Node compat is default-on for dates >= 2026-08-04, which Better Auth needs.
   "compatibility_date": "2026-08-15",
-  "observability": { "enabled": true },
+  // Logs, and Workers Issues: its failures grouped into issues, which
+  // scripts/notifications.ts has emailed to the account.
+  "observability": { "enabled": true, "issues": { "enabled": true } },
 
   "vars": {
     // This Worker's own origin, and the MCP endpoint its tokens are for.
@@ -35,9 +37,11 @@
   },
   // BETTER_AUTH_SECRET: `wrangler secret put BETTER_AUTH_SECRET`, 32 random bytes or more.
 
-  // People, sessions, passkeys, OAuth clients and grants.
+  // People, sessions, passkeys, OAuth clients and grants, and the rate limits'
+  // counts (every request from the internet, by its cf-connecting-ip).
   // `wrangler d1 create plovent-test-auth`, then
-  // `wrangler d1 migrations apply plovent-test-auth --remote`.
+  // `wrangler d1 migrations apply plovent-test-auth --remote`, as
+  // `pnpm deploy:auth --migrate` does before it uploads a version.
   "d1_databases": [
     {
       "binding": "AUTH_DB",
@@ -46,6 +50,18 @@
       "migrations_dir": "migrations",
     },
   ],
-  // The deployment's Worker: it says what an API token is, for signing in with one.
-  "services": [{ "binding": "API", "service": "plovent-test" }],
+  // The deployment's Worker: it says what an API token is, for signing in with
+  // one; and through its Tokens entrypoint, whether the token a person signed
+  // in with is still live, at consent, each token issued and each refresh
+  // (API.md §9). Deploy plovent-test first: this names its entrypoint.
+  "services": [
+    { "binding": "API", "service": "plovent-test" },
+    { "binding": "TOKENS", "service": "plovent-test", "entrypoint": "Tokens" },
+  ],
+
+  // The recordings pages' script and styles (`player/`: rrweb's Replayer and
+  // the player), served from this Worker's own origin, never a CDN. Built
+  // before every `wrangler dev` and `wrangler deploy`; anything else is the Worker's.
+  "build": { "command": "node scripts/build-player.mjs", "watch_dir": "player" },
+  "assets": { "directory": "./dist/public" },
 }

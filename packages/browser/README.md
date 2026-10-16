@@ -108,7 +108,9 @@ posthog-js does: `$snapshot` events, their full snapshots and mutations
 compressed as posthog-js compresses them (`cv: "2024-10"`), each request
 gzipped as `gzip-js` where the browser can, retried as the client's own
 deliveries are, and paused a minute when plovent answers `quota_limited`
-(REPLAY.md §3). It is a port of posthog-js's recorder (packages/browser,
+(REPLAY.md §3). A request refused over a rate limit, 429, is dropped, as
+posthog-js drops it and as the client's own events are, rather than sent
+again into the window that refused it (API.md §3.10). It is a port of posthog-js's recorder (packages/browser,
 `lazy-loaded-session-recorder.ts`, MIT), and it behaves as that does:
 
 - **Lazy, in parts:** the entry adds about 5 KB gzipped. The recorder,

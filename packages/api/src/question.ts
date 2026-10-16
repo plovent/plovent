@@ -238,6 +238,8 @@ export interface Answering {
 	 * results is read: their names and their current rules (§5.43).
 	 */
 	evaluations?: readonly Record<string, unknown>[];
+	/** Where a person watches a session's recording, where the deployment has a player (§5.8). */
+	player?: (session: string) => string;
 }
 
 /**
@@ -689,14 +691,38 @@ export async function priced(
 	return estimate ?? null;
 }
 
-/** Plans priced together: refused as one, by what they would read between them. */
+/**
+ * Plans priced together: refused as one, by what they would read between
+ * them. A question that cannot be priced is never let through on trust:
+ * - **its manifests unread**, where the deployment prices questions (the
+ *   catalog unreachable, its token refused): refused, 503, and not run, as
+ *   nothing says how much it would read;
+ * - **unpriced by design** — the deployment has no `TABLES` and
+ *   `R2_CATALOG_TOKEN` to price with, or its builder says nothing of what it
+ *   scans — capped: taken to read its whole budget, its `max_bytes`, against
+ *   its token's hour, so it runs only where the hour has that much left, and
+ *   charged what Basin reports it read after, as every question is.
+ */
 async function pricedAll(
 	plans: readonly QueryPlan[],
 	question: { dry_run?: boolean | undefined; max_bytes?: number | undefined },
 	setting: Pick<Setting, "max_bytes">,
 	answering: Answering,
 ): Promise<Array<Estimate | null>> {
-	const estimates = await Promise.all(plans.map((plan) => estimateOf(plan, answering)));
+	const prices = await Promise.all(plans.map((plan) => priceOf(plan, answering)));
+	if (prices.some((price) => price === "failed")) {
+		throw new ApiError(
+			503,
+			{
+				type: "server_error",
+				code: "pricing_unavailable",
+				detail:
+					"this question was not run: the tables' manifests could not be read to price it, and a question is not run unpriced where the deployment prices them. Try again in a minute",
+			},
+			{ "retry-after": "60" },
+		);
+	}
+	const estimates = prices.map((price) => (typeof price === "string" ? null : price));
 	if (
 		estimates.some((estimate) => !estimate) &&
 		(question.dry_run || question.max_bytes !== undefined)
@@ -707,7 +733,9 @@ async function pricedAll(
 	}
 	if (question.dry_run) return estimates;
 	const together = sumOf(estimates);
-	if (answering.meter) await withinHour(answering.meter, together, answering.now());
+	if (answering.meter) {
+		await withinHour(answering.meter, together ?? setting.max_bytes, answering.now());
+	}
 	if (together && together.bytes > setting.max_bytes) {
 		throw new ApiError(422, {
 			type: "invalid_request",
@@ -733,35 +761,54 @@ function sumOf(estimates: ReadonlyArray<Estimate | null>): Estimate | null {
 	}));
 }
 
-/** Refuses a question that would take its token past its hourly budget. */
-async function withinHour(meter: Meter, estimate: Estimate | null, now: number): Promise<void> {
+/**
+ * Refuses a question that would take its token past its hourly budget: by
+ * its estimate, or, unpriced, by its whole budget, the bytes given.
+ */
+async function withinHour(meter: Meter, estimate: Estimate | number, now: number): Promise<void> {
 	const used = await meter.used();
-	const after = used + (estimate?.bytes ?? 0);
+	const priced = typeof estimate !== "number";
+	const after = used + (priced ? estimate.bytes : estimate);
 	if (used < meter.budget && after <= meter.budget) return;
+	const would = priced
+		? `this question would take it to about ${after}`
+		: `this question, unpriced, is taken to read its whole budget, ${estimate} bytes, which would take it to ${after}`;
 	throw new ApiError(
 		429,
 		{
 			type: "throttled_error",
 			code: "hourly_budget",
-			detail: `this token has read ${used} bytes this hour, and ${estimate ? `this question would take it to about ${after}` : "may read no more"}: its budget is ${meter.budget} bytes an hour, and resets at ${new Date(meter.resets).toISOString()}`,
-			extra: { used, budget: meter.budget, ...(estimate ? { estimate } : {}) },
+			detail: `this token has read ${used} bytes this hour, and ${would}: its budget is ${meter.budget} bytes an hour, and resets at ${new Date(meter.resets).toISOString()}`,
+			extra: {
+				used,
+				budget: meter.budget,
+				...(priced ? { estimate } : { unpriced: true, max_bytes: estimate }),
+			},
 		},
 		{ "retry-after": String(Math.max(1, Math.ceil((meter.resets - now) / 1000))) },
 	);
 }
 
-async function estimateOf(plan: QueryPlan, answering: Answering): Promise<Estimate | null> {
-	if (!plan.scans || !answering.tableFiles) return null;
+/**
+ * What a plan costs to read, from the manifests: its estimate; unpriced,
+ * where its builder says nothing of what it scans or the deployment cannot
+ * price; or failed, where the manifests could not be read.
+ */
+async function priceOf(
+	plan: QueryPlan,
+	answering: Answering,
+): Promise<Estimate | "unpriced" | "failed"> {
+	if (!plan.scans || !answering.tableFiles) return "unpriced";
 	const read = answering.tableFiles;
 	try {
 		const tables = [...new Set(plan.scans.map((scan) => scan.table))];
 		const files = await Promise.all(
 			tables.map(async (table) => [table, await read(table)] as const),
 		);
-		return estimateScans(plan.scans, Object.fromEntries(files));
+		return estimateScans(plan.scans, Object.fromEntries(files)) ?? "unpriced";
 	} catch (error) {
 		console.error("could not price a plan", error instanceof Error ? error.message : "error");
-		return null;
+		return "failed";
 	}
 }
 

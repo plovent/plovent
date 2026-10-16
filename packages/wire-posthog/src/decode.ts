@@ -77,6 +77,27 @@ export const FLAGS_LIMITS: DecodeLimits = {
 	decoded: 4 * 1024 * 1024,
 };
 
+/**
+ * The most events one request may carry, over either protocol, beyond which
+ * it is refused 413 (API.md §3.10). PostHog's capture counts only bytes; its
+ * one count is OpenTelemetry's, 1,000 spans a request before filtering
+ * (`MAX_RAW_SPANS_PER_REQUEST`, rust/capture/src/otel/mod.rs at
+ * 7010e51660), and this is that. posthog-js, posthog-node and this
+ * repository's browser library send at most 100 events a batch unless told
+ * otherwise, and posthog-node answers a 413 by halving its batch. Counted,
+ * it bounds the people one request looks up, so that the rate limits, which
+ * count requests, bound events too.
+ */
+export const MAX_BATCH_EVENTS = 1_000;
+
+/** A batch of more than `MAX_BATCH_EVENTS`, refused as too large: what the SDKs split on. */
+export function tooManyEvents(count: number): WireDecodeError {
+	return new WireDecodeError(
+		`Batch has ${count} events, more than the ${MAX_BATCH_EVENTS} one request may carry`,
+		413,
+	);
+}
+
 export async function decodeRequest(
 	request: Request,
 	limits: DecodeLimits = ANALYTICS_LIMITS,
@@ -91,6 +112,7 @@ export async function decodeRequest(
 
 	const json = await decodeBody(raw, contentType, hint, limits.decoded);
 	const payload = parseEnvelope(json);
+	if (payload.events.length > MAX_BATCH_EVENTS) throw tooManyEvents(payload.events.length);
 
 	// A `?sent_at=` query parameter is epoch milliseconds and only used when the
 	// envelope did not carry one.

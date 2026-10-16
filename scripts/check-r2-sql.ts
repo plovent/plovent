@@ -22,8 +22,10 @@ import {
 	DEFAULT_CATALOG,
 	DIALECTS,
 	eventCells,
+	JSON_CAP,
 	lateCells,
 	lateSql,
+	literal,
 	overridesCte,
 	RAW_LAG_MS,
 	rollupCells,
@@ -162,6 +164,85 @@ const CHECKS: Check[] = [
 			return row.nested === "7" && row.number === "3" && row.str === null
 				? { ok: true }
 				: { ok: false, got: JSON.stringify(row) };
+		},
+	},
+	{
+		name: "a JSON function refuses a document over 2,000 bytes, and takes one of 2,000",
+		reliedOn:
+			"every JSON read kept under the cap: packages/query/src/json.ts (JSON_CAP), packages/query/src/dialect.ts, packages/sql/src/compile.ts (jsonCall)",
+		async run() {
+			const doc = (bytes: number) => {
+				const head = '{"k":"v","pad":"';
+				return `${head}${"x".repeat(bytes - head.length - 2)}"}`;
+			};
+			const at = (bytes: number) =>
+				ask(`SELECT json_as_text(${literal(doc(bytes))}, 'k') AS v FROM ${NS}.persons LIMIT 1`);
+			const [within, over] = await Promise.all([at(JSON_CAP), at(JSON_CAP + 1)]);
+			if (!within.ok) return { ok: false, got: `${JSON_CAP} bytes refused: ${within.error}` };
+			if (over.ok) {
+				return {
+					ok: false,
+					got: `${JSON_CAP + 1} bytes answered: the cap is gone or higher, so JSON_CAP can rise`,
+				};
+			}
+			return /exceeds the maximum byte length of 2000/.test(over.error)
+				? { ok: true }
+				: { ok: false, got: over.error };
+		},
+	},
+	{
+		name: "a CASE runs a branch only on its own rows: a JSON function there sees no document over the cap",
+		reliedOn: "raw JSON past the cap: packages/query/src/dialect.ts (rawJson)",
+		async run() {
+			const answer = await ask(
+				`SELECT count(*) AS n, sum(CASE WHEN octet_length(properties) - ${JSON_CAP} > 0 THEN 1 ELSE 0 END) AS big,
+				        count(CASE WHEN octet_length(properties) - ${JSON_CAP} <= 0 THEN json_as_text(properties, 'plan') ELSE 'big' END) AS read
+				 FROM ${NS}.events WHERE __ingest_ts >= now() - INTERVAL '1 day'`,
+			);
+			if (!answer.ok) return { ok: false, got: answer.error };
+			const row = answer.rows[0] ?? {};
+			if (Number(row.big ?? 0) === 0) return { skip: "no event today is over the cap" };
+			return { ok: true, note: `${String(row.big)} of ${String(row.n)} events today over it` };
+		},
+	},
+	{
+		name: "a member past the cap, read by a regular expression: exactly, and as a window's key and a sort's",
+		reliedOn:
+			"every literal key's read: packages/query/src/json.ts (memberPattern, SPLIT_PATTERN), packages/query/src/dialect.ts (holding, jsonParts, atMost)",
+		async run() {
+			// Past a member nested five deep and a long one, a quoted value; a number.
+			const doc = {
+				list: [{ stack: { frames: [{ at: { line: [1, 2] } }] } }],
+				pad: "x".repeat(2_100),
+				$x: 'a "quoted" value',
+				n: 7,
+			};
+			const r2 = DIALECTS.r2sql;
+			const read = r2.jsonText("d", "'$x'");
+			// A column's value, never a constant, so that nothing is folded before it runs.
+			const one = `(SELECT CASE WHEN id IS NOT NULL THEN ${literal(JSON.stringify(doc))} END AS d FROM ${NS}.persons LIMIT 1) one`;
+			const answer = await ask(
+				`SELECT ${read} AS x, ${r2.jsonText("d", "'n'")} AS n, ${r2.jsonText("d", "'pad'")} AS pad,
+				        cardinality(${r2.jsonParts("d")}) AS parts,
+				        row_number() OVER (PARTITION BY ${read} ORDER BY ${read}) AS rn
+				 FROM ${one} ORDER BY ${read}`,
+			);
+			if (!answer.ok) return { ok: false, got: answer.error };
+			const row = answer.rows[0];
+			if (!row) return { skip: "persons is empty" };
+			if (row.x !== doc.$x || row.n !== "7" || row.pad !== null || Number(row.parts) !== 4) {
+				return { ok: false, got: JSON.stringify(row) };
+			}
+			// The planner's refusal the reads step around (`atMost`): once it plans this, they need not.
+			const plain = await ask(
+				`SELECT row_number() OVER (PARTITION BY CASE WHEN octet_length(d) <= ${JSON_CAP} THEN d ELSE 'x' END) AS rn FROM ${one}`,
+			);
+			return {
+				ok: true,
+				note: plain.ok
+					? "a window keyed by a plain octet_length comparison runs now: atMost can go"
+					: "a window keyed by a plain octet_length comparison is still refused",
+			};
 		},
 	},
 	{

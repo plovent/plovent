@@ -6,8 +6,9 @@
  */
 
 import { afterAll, describe, expect, it } from "vitest";
+import { inflated, inflatedGroups } from "./big.fixture.ts";
 import { LOCAL_CATALOG } from "./catalog.ts";
-import { checkDialect } from "./dialect.ts";
+import { checkDialect, DIALECTS } from "./dialect.ts";
 import { EXPRESSION_ROW } from "./filters.ts";
 import { comparable, datafusionWith, hasDuckDb, hasUv } from "./engines.fixture.ts";
 import {
@@ -94,9 +95,11 @@ const SHAPES: Array<[string, ExperimentMetric, Partial<ExperimentScope>?]> = [
 				event: "purchase",
 				math: "sql",
 				sql: {
+					// As `sum(try_cast(properties.amount AS DOUBLE))` compiles: within Basin
+					// SQL's cap on JSON (`json.ts`), as every read is.
 					sql: {
-						duckdb: `sum(try_cast(json_extract_string(${EXPRESSION_ROW}properties, '$.amount') AS DOUBLE))`,
-						r2sql: `sum(try_cast(json_as_text(${EXPRESSION_ROW}properties, 'amount') AS DOUBLE))`,
+						duckdb: `sum(try_cast(${DIALECTS.duckdb.jsonText(`${EXPRESSION_ROW}properties`, "'amount'")} AS DOUBLE))`,
+						r2sql: `sum(try_cast(${DIALECTS.r2sql.jsonText(`${EXPRESSION_ROW}properties`, "'amount'")} AS DOUBLE))`,
 					},
 					columns: ["properties"],
 				},
@@ -334,6 +337,19 @@ const PURCHASES: ExperimentMetric = {
 	window_s: 0,
 };
 
+/** An estimate's eligible traffic (API.md §5.39): everyone the flag was asked for, as one arm. */
+const ELIGIBLE: Partial<ExperimentScope> = {
+	flag: ROLLOUT_FLAG,
+	arms: [{ key: "eligible", value: "eligible" }],
+	everyone: "eligible",
+};
+/** Or everyone who viewed a page, before any flag is asked. */
+const VIEWERS: Partial<ExperimentScope> = {
+	...ELIGIBLE,
+	flag: FLAG,
+	exposure: { event: "$pageview" },
+};
+
 /** The cookieless flag's experiment, as each treatment of cookieless visitors reads it. */
 const COOKIELESS: Partial<ExperimentScope> = { flag: COOKIELESS_FLAG, tests: undefined };
 const SAME_DAY: ExperimentMetric = { kind: "mean", source: AMOUNT, window_s: 86_400 };
@@ -370,6 +386,14 @@ function plans(given: BuildOptions): Array<[string, QueryPlan]> {
 		[
 			"a rollout against its misses, the server's errors too",
 			experimentQuery({ ...SCOPE, ...MISSES }, SERVER_EXCEPTIONS, given),
+		],
+		[
+			"eligible traffic: a flag's every call",
+			experimentQuery({ ...SCOPE, ...ELIGIBLE }, EXCEPTIONS, given),
+		],
+		[
+			"eligible traffic: a page's viewers",
+			experimentQuery({ ...SCOPE, ...VIEWERS }, PURCHASES, given),
 		],
 		["variants told by their keys", experimentQuery({ ...SCOPE, ...TYPED }, PURCHASES, given)],
 		[
@@ -714,6 +738,18 @@ describe.skipIf(!hasDuckDb() || !hasUv())("experiments' SQL, in both engines", (
 		expect(Number(by.true?.total_sum)).toBe(2);
 	});
 
+	it("counts an estimate's eligible traffic as one arm: a flag's every call, whatever it answered, or a page's viewers", async () => {
+		const read = async (scope: Partial<ExperimentScope>, metric: ExperimentMetric) => {
+			const plan = experimentQuery({ ...SCOPE, ...scope }, metric, { ...local, dialect: "duckdb" });
+			const rows = (await engine.run(plan)).rows as Array<Record<string, unknown>>;
+			return rows.map((row) => [String(row.variant), Number(row.num_users), Number(row.total_sum)]);
+		};
+		// r1 and r2 served, n1 to n3 missed, d1 off: six asked, four of their errors after it.
+		expect(await read(ELIGIBLE, EXCEPTIONS)).toEqual([["eligible", 6, 4]]);
+		// c1, t1 and t2 viewed a page in the window; only c1 bought after, twice.
+		expect(await read(VIEWERS, PURCHASES)).toEqual([["eligible", 3, 2]]);
+	});
+
 	it("counts the server's errors beside the client's where the metric names both, and reads no other", async () => {
 		const plan = experimentQuery({ ...SCOPE, ...MISSES }, SERVER_EXCEPTIONS, {
 			...local,
@@ -801,3 +837,33 @@ describe.skipIf(!hasDuckDb() || !hasUv())("experiments' SQL, in both engines", (
 		});
 	}
 });
+
+// Every event's properties past Basin SQL's cap on JSON (`json.ts`), as
+// posthog-js's often are and every `$exception` is: the same questions, the
+// guardrails' among them, as ingest stored properties before it put nested
+// members last and as it stores them now, the groups' too.
+for (const order of ["nested first", "stored"] as const) {
+	describe.skipIf(!hasDuckDb() || !hasUv())(
+		`experiments' SQL, in both engines, every event past the cap, ${order}`,
+		() => {
+			const events = inflated(EVENTS, order);
+			const groups = inflatedGroups(GROUPS, order);
+			const { engine, done } = madeEngine(events, groups);
+			afterAll(done);
+			const local = { project: "test", catalog: LOCAL_CATALOG } as const;
+			const duckPlans = plans({ ...local, dialect: "duckdb" });
+			const fusionPlans = plans({ ...local, dialect: "r2sql" });
+			const tables = madeFusionTables(events, groups);
+			for (const [i, [name, plan]] of duckPlans.entries()) {
+				it(name, async () => {
+					const duck = comparable((await engine.run(plan)).rows);
+					const fusion = comparable(
+						datafusionWith((fusionPlans[i] as [string, QueryPlan])[1].sql, tables),
+					);
+					expect(duck.length, "rows").toBeGreaterThan(0);
+					expect(fusion).toEqual(duck);
+				});
+			}
+		},
+	);
+}

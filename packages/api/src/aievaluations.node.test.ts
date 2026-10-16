@@ -1658,6 +1658,8 @@ describe.skipIf(!hasDuckDb())("include_sentiment's read (this API's own)", () =>
 			trace_id: "t",
 			at: "2025-01-15T00:00:00Z",
 			include_sentiment: true,
+			// Without filters, which read the whole trace's evaluations, the project's default among them.
+			filter_test_accounts: false,
 		});
 		const byUuid = Object.fromEntries(
 			(found?.events ?? []).map((event) => [event.uuid, event.sentiment?.label ?? null]),

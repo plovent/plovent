@@ -4,8 +4,9 @@
 listed, played back, deleted and erased, remote config and the recorder's
 scripts are served, and posthog-js recording in Chrome is replayed through
 it (§7).** The recording side:
-what PostHog's SDKs send, stored, listed, played back and erased. The player
-is UI and comes last (DESIGN.md §6). It is also what v3's replay review needs.
+what PostHog's SDKs send, stored, listed, played back and erased. A person
+watches one on the auth Worker's player, since 2026-10-16 (§5, API.md §9). It
+is also what v3's replay review needs.
 
 The aim is that an SDK moved from PostHog to plovent records exactly as it
 did: the same requests answered the same way, and a recording that holds the
@@ -23,6 +24,7 @@ its code and tests at the commits below, and every departure is written down.
 | PostHog's remote config, `posthog/models/remote_config.py` | the same commit | The `sessionRecording` block |
 | posthog-js, `packages/browser` | 1.435.6 (`c7bf8ca`); main `80b9e5f` changes nothing here | What the browser sends, how it loads the recorder, how it reads answers |
 | posthog-ios 3.87.0, posthog-android 3.71.4, posthog-flutter 5.50.13 | their releases | What mobile sends |
+| PostHog's player, `common/replay-shared/src/` (`snapshot-processing/`, `segmenter.ts`) | master `7010e51`, 2026-10-16 | How the player reads a recording's events, which window it shows, and what skipping inactivity skips |
 
 Nothing under PostHog's `ee/` is read.
 
@@ -154,7 +156,10 @@ As PostHog's capture takes it, unless §2 says otherwise.
   twice is found once. A deployment without the stream counts lines and
   keeps none.
 - **Expiry,** as PostHog enforces it, at read: a session expires at the
-  start of the day it began plus its retention.
+  start of the day it began plus its retention. And from the tables: the
+  daily job deletes a row, and a console line, once its stamped
+  `retention_period_days` whole days have passed since the day it arrived,
+  never before its session has expired (`scripts/expire_signals.py`).
 
 ## 5. Reading, deleting, erasing
 
@@ -194,6 +199,27 @@ and `test_session_recording_snapshots_api_blob_v2.py`.
 - **Playback** is PostHog's `blob_v2` in two steps: the blocks, then a range
   of up to 100 of them, decompressed as JSONL or framed as stored. It reads
   R2 alone.
+- **Its timeline** (API.md §5.8), plovent's own, says what happened in it
+  for an agent: its session's events from the table, its console warnings
+  and errors from `console_logs`, and its failed requests from its blocks,
+  in order. What its recorder masked it never says: the recorder's
+  `$session_options`, a custom event in its first block, name the classes
+  and selectors it masked by, and the project's settings what it was told;
+  a recording without them says no text at all.
+- **Watching** one is the auth Worker's page,
+  `/recordings/{session_id}?project=…` (API.md §9): rrweb's own Replayer,
+  the recorder's release, in the Worker's own assets. Its blocks come framed
+  as stored, 20 a request, and are inflated in the browser as each arrives,
+  each event that posthog-js or `@plovent/browser` compressed
+  (`cv: "2024-10"`) as PostHog's player inflates it
+  (`apps/auth/player/events.ts`); an event that would not inflate is left
+  out, as PostHog's player leaves it. It plays from the first full snapshot
+  while the rest arrives. A session of several windows shows the one active
+  last, and skipping inactivity jumps over more than 5 s without activity in
+  any, both as PostHog's player decides them (`segmenter.ts`). The recorded
+  page is rebuilt in an iframe sandboxed `allow-same-origin` alone, so none
+  of its scripts run; canvases show as first drawn, and a mobile recording
+  is not offered.
 - **`ongoing`** is a block arriving in the last 5 minutes, as in PostHog.
   Pipelines' five-minute roll keeps a session's latest rows from the table
   until they commit, and with the two equal a session still recording reads
@@ -305,3 +331,10 @@ recordings to order by their TTL.
    and the iOS and Android SDKs' golden requests, replayed through plovent
    (`conformance/session-replay.test.ts`, conformance/README.md). posthog-js
    asked for its recorder at `/static/1.435.6/lazy-recorder.js`.
+8. **The player [built]**, 2026-10-16: the auth Worker's recordings pages
+   (§5, API.md §9). Its reading of blocks and events held to PostHog's
+   decompression tests, and both recorders' recordings read back whole
+   through plovent's own storage (`apps/auth/player/*.test.ts`); the pages'
+   sign-in, scope, project and CSP in workerd (`apps/auth/src/recordings.test.ts`);
+   and played in Chromium and WebKit under `wrangler dev`, a 50-minute
+   recording of 150 blocks among them (`apps/auth/tests/player/check.mjs`).

@@ -3,4 +3,10 @@
   "name": "plovent-adapters-test",
   "main": "test/worker.ts",
   "compatibility_date": "2026-08-15",
+  "durable_objects": {
+    "bindings": [{ "name": "USAGE", "class_name": "UsageDO" }],
+  },
+  "exports": {
+    "UsageDO": { "type": "durable-object", "storage": "sqlite" },
+  },
 }

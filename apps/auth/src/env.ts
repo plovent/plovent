@@ -11,6 +11,13 @@ export interface Env {
 	/** The deployment's Worker, which knows its API tokens. */
 	API: Fetcher;
 	/**
+	 * The deployment's Worker again, through its `Tokens` entrypoint: whether
+	 * the API token a person signed in with is still live, asked by its id at
+	 * consent, at each token issued and at each refresh (API.md §9). Without
+	 * it no token sign-in can be rechecked, so none is let in.
+	 */
+	TOKENS?: Fetcher;
+	/**
 	 * Cloudflare Access for SaaS, as an OIDC provider: its configuration
 	 * endpoint, and the client id and secret Access issued. All three, or none.
 	 */

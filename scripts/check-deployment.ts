@@ -14,14 +14,51 @@
  *
  * Usage:
  *   node --experimental-strip-types scripts/check-deployment.ts \
- *     --url https://<worker> --api-token-file <ADMIN_TOKEN or a token with every read scope> \
+ *     --url https://<worker> --api-token-file <a token with every read scope, on every project> \
  *     --bucket <bucket> --token-file <R2 SQL token file>
  *   with CLOUDFLARE_ACCOUNT_ID in the environment or in .env
+ *
+ * `--quick` runs the quick checks alone (`scripts/smoke.ts`): whether a
+ * version answers at all, reading nobody's data and writing nothing, and so
+ * needing no bucket or R2 SQL token. `--auth` checks the auth Worker at
+ * `--url` instead; `--api-token-file`, optional here, adds the checks a token
+ * makes (`project:read` on every project will do); `--version <id>` sends
+ * every request to that version of the Worker, `--worker` named; `--wait
+ * <seconds>` asks again until every check passes, for a version still
+ * reaching every location.
+ *
+ *   node --experimental-strip-types scripts/check-deployment.ts --quick --url https://<worker> \
+ *     [--api-token-file <file>] [--auth] [--worker <name> --version <id>] [--wait 120]
  */
 
 import { readFileSync } from "node:fs";
+import { DIALECTS } from "../packages/query/src/index.ts";
 import { EVENTS_NAMESPACE } from "../packages/schema/src/index.ts";
 import { flag, option, r2sql } from "./r2-sql-direct.ts";
+import { quickChecks, report, untilPassing } from "./smoke.ts";
+
+if (flag("quick")) {
+	const usage =
+		"node --experimental-strip-types scripts/check-deployment.ts --quick --url <worker> [--api-token-file <file>] [--auth] [--worker <name> --version <id>] [--wait <seconds>]";
+	const given = (name: string) =>
+		process.argv.includes(`--${name}`) ? option(name, usage) : undefined;
+	const tokenFile = given("api-token-file");
+	const version = given("version");
+	const run = () =>
+		quickChecks({
+			kind: flag("auth") ? "auth" : "api",
+			url: option("url", usage),
+			...(tokenFile ? { apiToken: readFileSync(tokenFile, "utf8").trim() } : {}),
+			...(version ? { override: { worker: option("worker", usage), version } } : {}),
+		});
+	const outcome = await untilPassing(run, {
+		waitMs: Number(given("wait") ?? 0) * 1000,
+		log: (line) => console.log(line),
+	});
+	console.log(report(outcome.checks));
+	console.log(outcome.ok ? "the quick checks pass" : "the quick checks failed");
+	process.exit(outcome.ok ? 0 : 1);
+}
 
 const USAGE =
 	"node --experimental-strip-types scripts/check-deployment.ts --url <worker> --api-token-file <file> --bucket <bucket> --token-file <file> [--no-export]";
@@ -211,8 +248,9 @@ if (features.sql) {
 		api("POST", "/v0/sql", { query, window, ...more });
 	const rows = (reply: Reply) => at(reply.body, "results.rows");
 	check("SQL: count(*)", rows(await sql("SELECT count(*) AS n FROM events")), [[events]]);
+	// Read as the API reads it, within Basin SQL's cap on JSON: an exception is over it.
 	const languages = await directRows(
-		`SELECT json_as_text(properties, '$browser_language') AS l, count(*) AS n FROM ${NS}.events WHERE ${WHERE()}
+		`SELECT ${DIALECTS.r2sql.jsonText("properties", "'$browser_language'")} AS l, count(*) AS n FROM ${NS}.events WHERE ${WHERE()}
 		 GROUP BY 1 ORDER BY n DESC, l LIMIT 10`,
 	);
 	check(

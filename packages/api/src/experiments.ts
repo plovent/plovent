@@ -15,6 +15,7 @@
 
 import type { Experiment as ExperimentRule, FlagDefinition, FlagValue } from "@plovent/flags";
 import {
+	aggregateAcrossBreakdowns,
 	baselineOf,
 	COOKIELESS_SEGMENT,
 	DEFAULT_CUPED_LOOKBACK_DAYS,
@@ -37,6 +38,7 @@ import {
 	type StatsSettings,
 	type TimeWindow,
 	UNIT_SECONDS,
+	type VariantSums,
 	withinVisitDay,
 } from "@plovent/query";
 import { namedOf, withAction } from "./actions.ts";
@@ -714,6 +716,61 @@ export async function askExperiment(question: ExperimentQuestion, answering: Ans
 	return {
 		kind: "experiment",
 		results: experimentAnswer(kind, rows, keys, baseline, stats, cookieless),
+		meta,
+	};
+}
+
+/** The one arm an estimate's eligible traffic is counted in. */
+export const ELIGIBLE_ARM = "eligible";
+
+/** What an estimate reads of its eligible traffic: their units, and the metric's sums over them. */
+export interface EligibleAnswer {
+	/** Each eligible unit once, the metric over its events as the experiment would read it; null for a dry run's. */
+	sums: VariantSums | null;
+	meta: ReturnType<typeof outcomeMeta>;
+}
+
+/**
+ * An `experiment` question's exposure and metric, read as an estimate reads
+ * them (API.md §5.39): everyone it would expose in its window as one arm,
+ * whatever any flag answered them — `everyone` in `@plovent/query`'s scope —
+ * and the metric over each of them from their first exposure, as the
+ * experiment would read it once it runs. Only the visitors its verdict
+ * counts are counted: cookieless ones not, where it holds them in its
+ * control; their visit days too, where it splits them and its metric is
+ * reached within a day. Its variants are not read.
+ */
+export async function askEligible(
+	question: ExperimentQuestion,
+	answering: Answering,
+): Promise<EligibleAnswer> {
+	const setting = settingOf(question, answering);
+	// A group experiment's eligible are its groups, as it would expose them.
+	const group = question.aggregation_group_type_index;
+	const arms: Arms = {
+		arms: [{ key: ELIGIBLE_ARM, value: ELIGIBLE_ARM }],
+		weights: null,
+		...(group === undefined ? {} : { group_index: group }),
+	};
+	const scope = { ...scopeOf(question, setting, answering, arms, false), everyone: ELIGIBLE_ARM };
+	const { metric } = metricOf(question, setting, answering);
+	const window: TimeWindow = { from: scope.from, to: scope.to };
+	const [outcome] = await answerAll(
+		[{ build: (given) => experimentQuery(scope, metric, given), window }],
+		question,
+		setting,
+		answering,
+	);
+	if (!outcome) throw new Error("an estimate's plan answered nothing");
+	const meta = outcomeMeta(outcome, setting.zone);
+	if (outcome.dry) return { sums: null, meta };
+	const counted = withinVisitDay(metric);
+	const rows = readExperimentRows(scope, metric, outcome.answered.result.rows).filter(
+		(row) => row.segment !== "cookieless" || (scope.cookieless === "visit_days" && counted),
+	);
+	const [sums] = aggregateAcrossBreakdowns(rows);
+	return {
+		sums: sums ?? { key: ELIGIBLE_ARM, number_of_samples: 0, sum: 0, sum_squares: 0 },
 		meta,
 	};
 }

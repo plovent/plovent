@@ -107,6 +107,73 @@ describe("StaticProjectRegistry", () => {
 		).toThrow(/PRIVACY_CONTROLLER must be plain text/u);
 	});
 
+	it("takes each project's ingest limits and events' retention, over the deployment's", async () => {
+		const registry = StaticProjectRegistry.fromVars({
+			DAILY_EVENT_QUOTA: "500000",
+			EVENTS_RETENTION_DAYS: 365,
+			PROJECTS: [
+				{ id: "shop", token: "phc_shop" },
+				{
+					id: "blog",
+					token: "phc_blog",
+					daily_event_quota: false,
+					rate_limit: 24_000,
+					client_rate_limit: false,
+					events_retention_days: 30,
+				},
+				{ id: "docs", token: "phc_docs", events_retention_days: false },
+			],
+		});
+		expect(await registry.byToken("phc_shop")).toEqual({
+			project_id: "shop",
+			enabled: true,
+			quota: null,
+			daily_event_quota: 500_000,
+		});
+		expect(await registry.byToken("phc_blog")).toEqual({
+			project_id: "blog",
+			enabled: true,
+			quota: null,
+			daily_event_quota: null,
+			rate_limit: 24_000,
+			client_rate_limit: false,
+		});
+		expect(registry.byId("shop")?.events_retention_days).toBe(365);
+		expect(registry.byId("blog")?.events_retention_days).toBe(30);
+		// Kept until deleted, whatever the deployment's.
+		expect(registry.byId("docs")?.events_retention_days).toBeUndefined();
+		const single = StaticProjectRegistry.fromVars({
+			PROJECT_TOKEN: "phc_1",
+			PROJECT_ID: "default",
+			EVENTS_RETENTION_DAYS: "90",
+			DAILY_EVENT_QUOTA: false,
+		});
+		expect(single.defaultProject.events_retention_days).toBe(90);
+		expect((await single.byToken("phc_1"))?.daily_event_quota).toBeNull();
+		expect(
+			StaticProjectRegistry.fromVars({ PROJECT_TOKEN: "phc_1", PROJECT_ID: "d" }).defaultProject
+				.events_retention_days,
+		).toBeUndefined();
+	});
+
+	it("refuses a limit or a retention that is not a positive whole number, or false", () => {
+		const refused =
+			(entry: Record<string, unknown>, vars: Record<string, unknown> = {}) =>
+			() =>
+				StaticProjectRegistry.fromVars({
+					...vars,
+					PROJECTS: [{ id: "a", token: "phc_a", ...entry }],
+				});
+		expect(refused({ rate_limit: 0 })).toThrow("PROJECTS[0].rate_limit must be a positive whole");
+		expect(refused({ client_rate_limit: "lots" })).toThrow("PROJECTS[0].client_rate_limit");
+		expect(refused({ daily_event_quota: 1.5 })).toThrow("DAILY_EVENT_QUOTA must be a positive");
+		expect(refused({ events_retention_days: -1 })).toThrow("PROJECTS[0].events_retention_days");
+		expect(refused({}, { DAILY_EVENT_QUOTA: "unlimited" })).toThrow(
+			/^DAILY_EVENT_QUOTA must be a positive whole number/,
+		);
+		expect(refused({}, { EVENTS_RETENTION_DAYS: "forever" })).toThrow("EVENTS_RETENTION_DAYS");
+	});
+
 	it("takes PROJECT_ID as the default where PROJECTS lists it", () => {
 		const registry = StaticProjectRegistry.fromVars({
 			PROJECTS: SITES,

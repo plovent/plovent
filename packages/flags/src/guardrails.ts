@@ -30,6 +30,7 @@
  * it: the change is theirs then, and nothing is put back over it.
  */
 
+import { calculatorMetricType, detectableShift, type Shift } from "@plovent/query";
 import type { ActivityEntry, ActivityNote, ActivityScope } from "./activity.ts";
 import type { ExperimentRead } from "./experimentdesk.ts";
 import {
@@ -181,6 +182,24 @@ export interface GuardrailVerdict {
 	interval?: [number, number] | null;
 	/** Exposures by variant. */
 	exposures?: Record<string, number>;
+	/** A clear or unclear check's sight: the smallest move against its goal it would call a breach. */
+	detectable?: GuardrailSight;
+}
+
+/**
+ * How far a check can see (`detectableShift`): what a metric would have to
+ * move against its goal, as its lift is taken, for the sequential test to
+ * call it a breach — at the exposures so far, or, short of `min_exposures`,
+ * once the smaller side has them, the split as it is.
+ */
+export interface GuardrailSight {
+	difference: "absolute" | "relative";
+	way: "up" | "down";
+	/** An amount per exposed one, or a share of the control's mean; null where nothing sizes it. */
+	value: number | null;
+	at: "now" | "min_exposures";
+	/** The exposures it is said at. */
+	exposures: Record<string, number>;
 }
 
 export interface GuardrailCheck {
@@ -239,6 +258,8 @@ export interface GuardrailAsk {
 	difference?: "absolute" | "relative";
 	/** What it cannot see, said with every verdict. */
 	warning?: string;
+	/** What each exposed one's value is, for its sight: 1 or 0, a count, or any amount. */
+	shape?: Shift["shape"];
 }
 
 export interface GuardrailPlan {
@@ -251,6 +272,8 @@ export interface GuardrailPlan {
 	asks: GuardrailAsk[];
 	alerts: string[];
 	min_exposures: number;
+	/** The sequential test's level, which its sight is sized at: the project's `alpha`. */
+	alpha?: number;
 }
 
 /** What a check's record answers: how it stood, and what was done. */
@@ -363,6 +386,7 @@ interface VariantNumbers {
 	number_of_samples?: number;
 	/** The metric's sum over the variant's exposed: a mean's numerator. */
 	sum?: number;
+	sum_squares?: number;
 	significant?: boolean | null;
 	delta?: number | null;
 	p_value?: number | null;
@@ -405,18 +429,92 @@ function movedBy(
 }
 
 /**
+ * What a check can see against `baseline` (`GuardrailSight`): for each test
+ * variant, the smallest move against the goal the sequential test would
+ * call significant at their exposures — or, short of `min_exposures`, once
+ * the smaller side has them, the split as it is (even, where a side has
+ * none) — at the control's mean and spread; the least sensitive of them.
+ */
+function sightOf(
+	ask: Pick<GuardrailAsk, "kind" | "goal" | "difference" | "shape">,
+	baseline: VariantNumbers,
+	variants: readonly VariantNumbers[],
+	minExposures: number,
+	test: { alpha: number; tuning_parameter?: number },
+): GuardrailSight {
+	const n = baseline.number_of_samples ?? 0;
+	const sum = baseline.sum ?? 0;
+	const mean = n > 0 ? sum / n : 0;
+	const variance = n > 1 ? Math.max(((baseline.sum_squares ?? 0) - sum ** 2 / n) / (n - 1), 0) : 0;
+	const fewest = Math.min(n, ...variants.map((variant) => variant.number_of_samples ?? 0));
+	const at = fewest < minExposures ? "min_exposures" : "now";
+	const scale = at === "now" ? 1 : fewest > 0 ? minExposures / fewest : null;
+	const difference = ask.difference ?? "relative";
+	const way = ask.goal === "decrease" ? "up" : "down";
+	const exposures: Record<string, number> = {
+		[baseline.key]: scale === null ? minExposures : Math.round(n * scale),
+	};
+	let value: number | null = null;
+	for (const variant of variants) {
+		const treated =
+			scale === null ? minExposures : Math.round((variant.number_of_samples ?? 0) * scale);
+		exposures[variant.key] = treated;
+		const shift = detectableShift({
+			mean,
+			variance,
+			treated,
+			control: exposures[baseline.key] as number,
+			alpha: test.alpha,
+			...(test.tuning_parameter === undefined ? {} : { tuning_parameter: test.tuning_parameter }),
+			way,
+			difference,
+			shape: ask.shape ?? (ask.kind === "exceptions" ? "count" : "mean"),
+		});
+		if (shift !== null) value = Math.max(value ?? 0, shift);
+	}
+	return { difference, way, value, at, exposures };
+}
+
+/** A check's sight in words, to follow its verdict's. */
+function sightWords(sight: GuardrailSight, minExposures: number, baseline: VariantNumbers): string {
+	if (sight.value === null) return "";
+	const move = sight.way === "up" ? "rise" : "fall";
+	const size =
+		sight.difference === "absolute"
+			? `${amount(sight.value)} or more per exposed one`
+			: `${Number((sight.value * 100).toPrecision(2))}% or more`;
+	// Over a clean control, a rise per exposed one is about that share of those treated throwing.
+	const treated = Math.min(
+		...Object.entries(sight.exposures)
+			.filter(([key]) => key !== baseline.key)
+			.map(([, n]) => n),
+	);
+	const counted =
+		sight.difference === "absolute" && sight.way === "up" && (baseline.sum ?? 0) === 0
+			? ` (about ${Math.ceil(sight.value * treated)} of ${treated} where ${baseline.key} has none)`
+			: "";
+	const when =
+		sight.at === "now" ? "At these exposures" : `Once each side has ${minExposures} exposed`;
+	return ` ${when}, it would breach on a ${move} of ${size}${counted}.`;
+}
+
+/**
  * One metric's answer judged: a test variant significantly against the
  * metric's goal, with each side past `min_exposures`, is a breach; one
  * without enough exposures or a statistic is unclear; the rest are clear.
  * Sides with none of the metric at all are clear: nothing moved, though no
  * statistic is drawn from no variance. Exceptions are asked as an absolute
  * difference per exposed one, so a control with no errors is judged; a
- * relative lift divides by it.
+ * relative lift divides by it. A clear or unclear verdict says how far it
+ * can see (`detectable`): what would have breached at these exposures, so
+ * clear is never read as safe beyond that.
  */
 export function judgeAnswer(
-	ask: Pick<GuardrailAsk, "name" | "kind" | "id" | "goal" | "difference" | "warning">,
+	ask: Pick<GuardrailAsk, "name" | "kind" | "id" | "goal" | "difference" | "warning" | "shape">,
 	answer: unknown,
 	minExposures: number,
+	/** The sequential test it was asked with: the project's `alpha`. */
+	test: { alpha: number; tuning_parameter?: number } = { alpha: 0.05 },
 ): GuardrailVerdict {
 	const named = {
 		name: ask.name,
@@ -484,16 +582,30 @@ export function judgeAnswer(
 		}
 	}
 	if (breach) return breach;
-	if (unclear) return { ...named, verdict: "insufficient", detail: said(unclear), exposures };
+	// How far it sees: what would have breached, so clear is never read as safe beyond it.
+	const sight = sightOf(ask, baseline, variants, minExposures, test);
+	const seen = sightWords(sight, minExposures, baseline);
+	if (unclear) {
+		return {
+			...named,
+			verdict: "insufficient",
+			detail: said(`${unclear}${seen}`),
+			exposures,
+			detectable: sight,
+		};
+	}
 	return {
 		...named,
 		verdict: "clear",
 		detail: said(
-			judged > 0 && nothing === judged
-				? `${ask.name}: none on any side.`
-				: `${ask.name}: no variant significantly ${ask.goal === "decrease" ? "above" : "below"} ${baseline.key}.`,
+			`${
+				judged > 0 && nothing === judged
+					? `${ask.name}: none on any side.`
+					: `${ask.name}: no variant significantly ${ask.goal === "decrease" ? "above" : "below"} ${baseline.key}.`
+			}${seen}`,
 		),
 		exposures,
+		detectable: sight,
 	};
 }
 
@@ -1014,6 +1126,12 @@ function rollbackEvents(watch: GuardrailWatch): GuardrailRecorded["events"] {
 // Planning and rolling back, over a flag store: the flags object's or the
 // memory store's own methods.
 
+/** What a metric's each exposed one is, for its sight: a conversion's 1 or 0, a count, or any amount. */
+function shapeOf(metric: Json): Shift["shape"] {
+	const type = calculatorMetricType(metric);
+	return type === "funnel" ? "proportion" : type === "mean_count" ? "count" : "mean";
+}
+
 /** The statistics a guardrail is judged with: frequentist and sequential, always valid. */
 function guardrailStats(experimentStats: Json | null | undefined, alpha: number): Json {
 	const cuped = (experimentStats as { cuped?: Json } | null | undefined)?.cuped;
@@ -1063,6 +1181,7 @@ export async function planGuardrails(
 	};
 	const exceptionsSaid = {
 		difference: "absolute" as const,
+		shape: "count" as const,
 		...(captured ? {} : { warning: EXCEPTIONS_UNSEEN }),
 	};
 	let key = watch.item_key;
@@ -1096,6 +1215,7 @@ export async function planGuardrails(
 				id: metric.uuid,
 				goal: metric.goal,
 				question: { ...question, stats },
+				shape: shapeOf(metric.metric),
 			});
 		}
 		if (exceptions) {
@@ -1158,6 +1278,7 @@ export async function planGuardrails(
 		asks,
 		alerts: config.alerts,
 		min_exposures: settings.min_exposures,
+		alpha: settings.alpha,
 	};
 }
 

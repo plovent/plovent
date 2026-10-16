@@ -76,6 +76,8 @@ catalog:
   "re2js": 2.8.6
   "react": 19.3.0
   "react-dom": 19.3.0
+  # The recording player's Replayer (apps/auth): the recorder's own release, as `@rrweb/record`'s.
+  "rrweb": 2.1.6
   "semver": 7.8.5
   "tailwindcss": 4.3.3
   "tldts": 7.4.13

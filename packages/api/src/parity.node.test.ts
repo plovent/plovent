@@ -173,6 +173,7 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 	"/v0/recordings/{id}/snapshots": "a recording's blocks, from R2 (recordings.test.ts)",
 	"/v0/tokens": "tokens",
 	"/v0/tokens/{id}": "tokens",
+	"/v0/health": "the deployment's own health, which reads no event (health.ts)",
 	"/v0/surveys": "survey definitions, which read no event (API.md §5.19)",
 	"/v0/surveys/{id}": "a survey definition",
 	"/v0/surveys/{id}/launch": "writes",
@@ -209,6 +210,8 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 	"/v0/error_tracking/cloudflare/occurrences":
 		"the Worker's errors Cloudflare told of, kept in the issues object",
 	"/v0/recordings/{id}/cloudflare": "a recording's Ray IDs, read from its blocks in R2",
+	"/v0/recordings/{id}/timeline":
+		"a recording's moments: its session's events read whole, a few named properties taken from them, never asked of by name (timeline.node.test.ts)",
 	"/v0/error_tracking/fingerprints/resolve": "a fingerprint",
 	"/v0/error_tracking/suppression_rules": "rules, which read no event",
 	"/v0/error_tracking/suppression_rules/reorder": "writes",
@@ -392,6 +395,10 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 	"/v0/experiments/{id}/timeseries":
 		"an experiment's daily points, kept in the flags object, each asked as `experiment` questions are",
 	"/v0/experiments/{id}/timeseries/backfill": "writes",
+	"/v0/experiments/estimate":
+		"an estimate's traffic and metric, asked as an `experiment` question is, through /v0/query's own preparation",
+	"/v0/experiments/{id}/estimate":
+		"an estimate's traffic and metric, asked as an `experiment` question is, through /v0/query's own preparation",
 	"/v0/experiment_saved_metrics": "shared metrics, kept in the flags object: read no event",
 	"/v0/experiment_saved_metrics/{id}": "a shared metric",
 	"/v0/experiment_holdouts": "holdouts, kept in the flags object: read no event",

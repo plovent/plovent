@@ -27,6 +27,8 @@
  *
  * One object for the deployment, so a claim is a single-threaded
  * read-modify-write: two batches running at once cannot both take a request.
+ * Each request says whose project it is, so that a token's status and run
+ * reach only its own projects' requests (API.md §7.5).
  *
  * It also says which erasures are due their second hiding (`hide.ts`): each
  * once, some minutes after it was asked for, unless a batch has it in hand —
@@ -293,7 +295,31 @@ export const MIGRATIONS: readonly QueueMigration[] = [
 			sql.exec("CREATE INDEX IF NOT EXISTS requests_batch ON requests (batch, id)");
 		},
 	},
+	{
+		version: 3,
+		name: "projects",
+		// Whose each request is, so that a token sees and runs only its own
+		// projects' erasures (API.md §7.5). One made before has none: only a
+		// caller that reaches every project sees it, and only a batch for every
+		// project takes it.
+		apply(sql) {
+			sql.exec("ALTER TABLE requests ADD COLUMN project TEXT");
+		},
+	},
 ];
+
+/**
+ * Of requests `r`, those of these projects, as a condition and what it
+ * binds: every one where null. The list goes as one JSON value, however
+ * long, so it never passes what a statement binds.
+ */
+function ofProjects(projects: readonly string[] | null): { where: string; binds: string[] } {
+	if (projects === null) return { where: "", binds: [] };
+	return {
+		where: " AND r.project IN (SELECT value FROM json_each(?))",
+		binds: [JSON.stringify(projects)],
+	};
+}
 
 /**
  * Applies the migrations an object has not, in order, each in one
@@ -347,14 +373,25 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 	 * theirs is touched, with the first of its lists: the rest follow by
 	 * `addPersonIds` and `addHours`, a page at a time. Their objects are all
 	 * still to wipe, and the alarm wipes whatever the route leaves. No batch
-	 * takes it, nor hides it again, for minutes yet.
+	 * takes it, nor hides it again, for minutes yet. Kept as its project's,
+	 * which is whose status shows it and whose run takes it.
 	 */
-	async enqueue(personIds: string[], now: number, hours: number[] = []): Promise<string> {
+	async enqueue(
+		personIds: string[],
+		now: number,
+		hours: number[] = [],
+		project: string | null = null,
+	): Promise<string> {
 		this.ensureSchema();
 		const id = crypto.randomUUID();
 		const sql = this.sql;
 		this.ctx.storage.transactionSync(() => {
-			sql.exec("INSERT INTO requests (id, requested_at) VALUES (?, ?)", id, now);
+			sql.exec(
+				"INSERT INTO requests (id, requested_at, project) VALUES (?, ?, ?)",
+				id,
+				now,
+				project,
+			);
 			this.write(IDS, id, personIds);
 			this.write(HOURS, id, hours);
 		});
@@ -475,21 +512,25 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 	 * lease. Claimed in the same call, so a second batch started meanwhile
 	 * gets nothing; named for the pages of their person ids, which are not in
 	 * the claim. One still being wiped waits for the next batch: done before,
-	 * it would forget whom the rest of its wipes are for.
+	 * it would forget whom the rest of its wipes are for. Only these
+	 * projects' requests, where it names some: a run a token started for its
+	 * own projects (API.md §7.5).
 	 */
-	async claim(now: number): Promise<ErasureClaim> {
+	async claim(now: number, projects: readonly string[] | null = null): Promise<ErasureClaim> {
 		this.ensureSchema();
 		const batch = crypto.randomUUID();
 		const sql = this.sql;
+		const scope = ofProjects(projects);
 		const requests = this.ctx.storage.transactionSync(() => {
 			sql.exec(
 				`UPDATE requests AS r SET claimed_at = ?, batch = ?
 				 WHERE r.completed_at IS NULL AND r.requested_at <= ?
-				   AND (r.claimed_at IS NULL OR r.claimed_at < ?) AND NOT ${UNWIPED}`,
+				   AND (r.claimed_at IS NULL OR r.claimed_at < ?) AND NOT ${UNWIPED}${scope.where}`,
 				now,
 				batch,
 				now - IN_FLIGHT_MS,
 				now - LEASE_MS,
+				...scope.binds,
 			);
 			return sql
 				.exec<ClaimedRow>(
@@ -508,6 +549,24 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 				person_ids: row.person_ids,
 			})),
 		};
+	}
+
+	/**
+	 * A batch that failed gives back what it claimed, so that the next run
+	 * takes it at once rather than once the lease runs out. Its requests stay
+	 * outstanding, their lists whole; one already done is left done. Returns
+	 * how many it gave back.
+	 */
+	async release(batch: string): Promise<number> {
+		this.ensureSchema();
+		// Counted by what comes back: `rowsWritten` counts the batch's index too.
+		return this.sql
+			.exec(
+				`UPDATE requests SET claimed_at = NULL, batch = NULL
+				 WHERE batch = ? AND completed_at IS NULL RETURNING id`,
+				batch,
+			)
+			.toArray().length;
 	}
 
 	/**
@@ -566,22 +625,29 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 		});
 	}
 
-	async summary(now: number): Promise<ErasureSummary> {
+	/**
+	 * What is owed, in counts: every request's, or these projects' alone,
+	 * where it names some (API.md §7.5).
+	 */
+	async summary(now: number, projects: readonly string[] | null = null): Promise<ErasureSummary> {
 		this.ensureSchema();
 		const sql = this.sql;
+		const scope = ofProjects(projects);
 		const outstanding = sql
 			.exec<{ pending: number; claimed: number; oldest: number | null }>(
 				`SELECT count(*) AS pending,
-				        count(*) FILTER (WHERE claimed_at IS NOT NULL AND claimed_at >= ?) AS claimed,
-				        min(requested_at) AS oldest
-				 FROM requests WHERE completed_at IS NULL`,
+				        count(*) FILTER (WHERE r.claimed_at IS NOT NULL AND r.claimed_at >= ?) AS claimed,
+				        min(r.requested_at) AS oldest
+				 FROM requests AS r WHERE r.completed_at IS NULL${scope.where}`,
 				now - LEASE_MS,
+				...scope.binds,
 			)
 			.toArray()[0];
 		const recent = sql
 			.exec<RecentRow>(
-				`SELECT id, requested_at, completed_at, report FROM requests
-				 WHERE completed_at IS NOT NULL ORDER BY completed_at DESC LIMIT 10`,
+				`SELECT r.id, r.requested_at, r.completed_at, r.report FROM requests AS r
+				 WHERE r.completed_at IS NOT NULL${scope.where} ORDER BY r.completed_at DESC LIMIT 10`,
+				...scope.binds,
 			)
 			.toArray()
 			.map((row) => ({
@@ -594,8 +660,9 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 			.exec<WipingRow>(
 				`SELECT r.id, r.requested_at, count(*) AS objects, sum(e.wiped) AS wiped
 				 FROM requests AS r JOIN erasure_ids AS e ON e.request = r.id
-				 WHERE r.completed_at IS NULL AND ${UNWIPED}
+				 WHERE r.completed_at IS NULL AND ${UNWIPED}${scope.where}
 				 GROUP BY r.id, r.requested_at ORDER BY r.requested_at, r.id LIMIT ?`,
+				...scope.binds,
 				WIPING_LISTED,
 			)
 			.toArray()

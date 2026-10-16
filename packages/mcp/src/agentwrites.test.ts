@@ -22,10 +22,10 @@ const META = {
 	"io.modelcontextprotocol/clientInfo": { name: "claude-code", version: "2.4" },
 };
 
-function setup() {
+function setup(more: Partial<ApiOptions> = {}) {
 	const tokens = new MemoryTokenStore();
 	let now = NOW;
-	const options: ApiOptions = { tokens, now: () => now, flags: new MemoryFlagStore() };
+	const options: ApiOptions = { tokens, now: () => now, flags: new MemoryFlagStore(), ...more };
 	// As the Worker answers MCP's in-process calls: the caller OAuth named, and how the call came.
 	const api: Parameters<typeof handleMcp>[1]["api"] = async (request, caller, via) =>
 		(await handleApi(request, ENV, {
@@ -282,6 +282,62 @@ describe("the flag and experiment writes", () => {
 		const back = await tool(agent, "revert_change", { id: off.activity_id, reason: "wrong flag" });
 		expect(back.isError, JSON.stringify(back)).toBe(false);
 		expect(back.structuredContent).toMatchObject({ changed: true, exposure: "increase" });
+	});
+});
+
+describe("an experiment's estimate, before it is made and as it launches (API.md §5.39)", () => {
+	const SCOPES = ["experiment:write", "experiment:read", "query:read", "activity_log:read"];
+	/** A deployment that asks questions, of an engine that reads no rows: its traffic is none. */
+	const asking: Partial<ApiOptions> = {
+		engine: { run: async () => ({ rows: [], scanned_bytes: 0, files_scanned: 0 }) },
+	};
+
+	it("sizes one from PostHog's inputs, says when it cannot conclude, and goes to a kept one's route by id", async () => {
+		const { issue, tool } = setup(asking);
+		const agent = await issue(SCOPES, true);
+		const sized = await tool(agent, "estimate_experiment", {
+			metric_type: "funnel",
+			baseline_value: 0.05,
+			exposure_rate_per_day: 10,
+		});
+		expect(sized.isError, JSON.stringify(sized)).toBe(false);
+		// 3,314 a variant at 5 a variant a day: 663 days, past 28. A guarded rollout instead.
+		expect(sized.structuredContent).toMatchObject({
+			estimate: {
+				sample_size_per_variant: 3314,
+				days: 663,
+				recommendation: "guarded_rollout",
+			},
+		});
+		const missing = await tool(agent, "estimate_experiment", { id: 99 });
+		expect(missing.isError).toBe(true);
+		expect((missing.content as Array<{ text: string }>)[0]?.text).toContain(
+			"no experiment with the id 99",
+		);
+	});
+
+	it("answers a create with its estimate, and a launch's dry run launches nothing", async () => {
+		const { issue, tool } = setup(asking);
+		const agent = await issue(SCOPES, true);
+		const made = await tool(agent, "create_experiment", {
+			name: "Pricing page",
+			feature_flag_key: "pricing-test",
+			metrics: [{ type: "funnel", steps: [{ event: "signup" }] }],
+		});
+		expect(made.isError, JSON.stringify(made)).toBe(false);
+		const experiment = made.structuredContent as Json & { id: number };
+		// Nobody eligible here: it cannot be sized, and says so; the experiment is made all the same.
+		expect(experiment.estimate).toMatchObject({
+			traffic: { source: "pageviews", units: 0 },
+			sample_size_per_variant: null,
+			recommendation: null,
+		});
+		expect((experiment.estimate as Json).warning).toMatch(/^Nobody eligible in the last 14 days/);
+		const dry = await tool(agent, "launch_experiment", { id: experiment.id, dry_run: true });
+		expect(dry.isError, JSON.stringify(dry)).toBe(false);
+		expect(dry.structuredContent).toMatchObject({ dry_run: true, status: "running" });
+		const read = await tool(agent, "saved_experiment", { id: experiment.id });
+		expect(read.structuredContent).toMatchObject({ status: "draft" });
 	});
 });
 

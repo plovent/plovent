@@ -20,6 +20,14 @@
  *
  * Clients register by Client ID Metadata Document, as MCP 2026-07-28 asks;
  * Dynamic Client Registration, which it deprecated, only when switched on.
+ *
+ * Every request from the internet is rate limited by the address Cloudflare
+ * saw it from (`cf-connecting-ip`), its count kept in D1 so that every
+ * isolate counts the same: signing in at `/sign-in/*` three times in ten
+ * seconds an address and path, Better Auth's own, and registering a client
+ * ten times an hour.
+ * A request without that header comes through a service binding, from the
+ * deployment's own Worker, and is not limited.
  */
 
 import { cimd } from "@better-auth/cimd";
@@ -34,7 +42,13 @@ import type { Env } from "./env.ts";
 import { fetchClientMetadataResource } from "./network.ts";
 import { parseProjects } from "./projects.ts";
 import { API_SCOPES, parseScopes, SCOPES } from "./scopes.ts";
-import { type TokenFound, tokenSignIn } from "./token-sign-in.ts";
+import {
+	recheckSignedIn,
+	refusalOf,
+	type TokenFinder,
+	type TokenFound,
+	tokenSignIn,
+} from "./token-sign-in.ts";
 
 export const BASE_PATH = "/api/auth";
 export { ACCESS_PROVIDER, accessConfigured };
@@ -70,9 +84,44 @@ export function tokenChecker(env: Pick<Env, "API">) {
 	};
 }
 
+/**
+ * Asks the deployment's API whether a token is still live, by its id: its
+ * `Tokens` entrypoint, `GET /<id>`. Null where it was revoked or has expired;
+ * thrown where the API could not say.
+ */
+export function tokenFinder(tokens: Fetcher): TokenFinder {
+	return async (id) => {
+		const response = await tokens.fetch(`https://tokens.internal/${encodeURIComponent(id)}`);
+		if (response.status === 404) return null;
+		if (!response.ok) throw new Error(`the API answered ${response.status} for a token`);
+		const token = (await response.json()) as {
+			id: string;
+			label: string;
+			scopes: string[];
+			projects?: string[];
+			limited?: boolean;
+		};
+		return {
+			id: token.id,
+			label: token.label,
+			scopes: token.scopes,
+			...(token.projects ? { projects: token.projects } : {}),
+			limited: token.limited !== false,
+		};
+	};
+}
+
+/**
+ * How many times an address may register a client in an hour (Dynamic Client
+ * Registration): each is a row kept for good, and an MCP client registers
+ * once, or once each time it loses what it was given.
+ */
+export const REGISTRATIONS_PER_HOUR = 10;
+
 /** Better Auth's options for this deployment: the Worker's, and the migrations'. */
 export function authOptions(env: Env) {
 	const access = accessConfigured(env);
+	const find = env.TOKENS ? tokenFinder(env.TOKENS) : null;
 	return {
 		appName: "plovent",
 		baseURL: env.AUTH_URL,
@@ -80,6 +129,17 @@ export function authOptions(env: Env) {
 		secret: env.BETTER_AUTH_SECRET,
 		database: env.AUTH_DB,
 		emailAndPassword: { enabled: true, disableSignUp: true },
+		// On wherever it runs (Better Auth turns it on only where NODE_ENV says production, which a
+		// Worker's never does), counted in D1 rather than each isolate's memory, by Cloudflare's address.
+		rateLimit: {
+			enabled: true,
+			storage: "database",
+			customRules: {
+				// No address: a service binding, the deployment's own Worker asking for the key set.
+				"/**": (request, current) => (request.headers.has("cf-connecting-ip") ? current : false),
+			},
+		},
+		advanced: { ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] } },
 		user: {
 			additionalFields: {
 				// The most this person may grant, space-separated: never set by the person.
@@ -136,7 +196,7 @@ export function authOptions(env: Env) {
 						}),
 					]
 				: []),
-			tokenSignIn(tokenChecker(env)),
+			tokenSignIn(tokenChecker(env), find),
 			mcp({
 				loginPage: "/sign-in",
 				consentPage: "/consent",
@@ -145,6 +205,8 @@ export function authOptions(env: Env) {
 				accessTokenExpiresIn: 3600,
 				allowDynamicClientRegistration: env.ALLOW_DYNAMIC_REGISTRATION === "true",
 				allowUnauthenticatedClientRegistration: env.ALLOW_DYNAMIC_REGISTRATION === "true",
+				// Anyone may register, so each address only so often: an MCP client needs it once.
+				rateLimit: { register: { window: 3600, max: REGISTRATIONS_PER_HOUR } },
 				// A refresh for someone Access let in asks Access again first.
 				customTokenResponseFields: async ({ grantType, user }) => {
 					if (grantType === "refresh_token" && user) await recheckAccess(env, user.id);
@@ -154,6 +216,11 @@ export function authOptions(env: Env) {
 					// Their scopes as they are now: asking Access may just have changed them.
 					const { context } = await getCurrentAuthContext();
 					const current = user ? await context.internalAdapter.findUserById(user.id) : null;
+					// Signed in as an API token: only while the API still has it, issue and refresh alike.
+					if (current) {
+						const recheck = await recheckSignedIn(context, current, find);
+						if (recheck !== "live") throw refusalOf(recheck);
+					}
 					const allowed = new Set(parseScopes((current as { scopes?: unknown } | null)?.scopes));
 					const beyond = (scopes as string[]).filter(
 						(scope) => (SCOPES as readonly string[]).includes(scope) && !allowed.has(scope),

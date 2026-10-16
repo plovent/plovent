@@ -12,7 +12,9 @@
  * 5a40956369fb2eac8ff4c1569416c9c94715322f: `getElementsChain` in
  * nodejs/src/ingestion/common/steps/event-processing/create-event.ts, and
  * `elementsToString` and `extractElements` in
- * nodejs/src/common/utils/elements-chain.ts.
+ * nodejs/src/common/utils/elements-chain.ts; and from the same file at
+ * 7010e51660030249f57b81af64b48e408be9fff5, `chainToElements`, which reads a
+ * chain back for what a recording's timeline says was clicked.
  */
 
 /** One element, as PostHog's `Element` type holds it. */
@@ -84,6 +86,56 @@ export function elementsToString(elements: Element[]): string {
 			return out;
 		})
 		.join(";");
+}
+
+/** An element read back from a chain: its place in it, from 0, the clicked element first. */
+export interface ChainElement extends Element {
+	order: number;
+	attributes: Record<string, string>;
+}
+
+/** Each element of a chain: `;` between them, never one inside a quoted value. */
+const SPLIT_CHAIN = /(?:[^\s;"]|"(?:[^"\\]|\\.)*")+/g;
+/** An element's tag and classes, then its attributes: a class may hold a `:` too. */
+const SPLIT_CLASS_ATTRIBUTES = /(.*?)($|:([a-zA-Z\-_0-9]*=.*))/g;
+const PARSE_ATTRIBUTES = /((.*?)="((?:\\"|[^"])*)")/gm;
+
+/**
+ * A chain as its elements, as PostHog's `chainToElements` reads one: the tag
+ * and classes, `href`, `nth-child`, `nth-of-type`, `text` and `attr_id` in
+ * fields of their own, every other attribute as written. A value's escaped
+ * quote stays escaped, as PostHog keeps it. Where a chain stops reading, the
+ * elements read before it, as PostHog's are when not asked to throw.
+ */
+export function chainToElements(chain: string): ChainElement[] {
+	const elements: ChainElement[] = [];
+	try {
+		for (const [index, match] of [...chain.replaceAll("\n", "").matchAll(SPLIT_CHAIN)].entries()) {
+			const split = [...match[0].matchAll(SPLIT_CLASS_ATTRIBUTES)][0];
+			const attributes =
+				split?.[3] === undefined
+					? []
+					: [...split[3].matchAll(PARSE_ATTRIBUTES)].map((a) => [a[2] ?? "", a[3] ?? ""] as const);
+			const element: ChainElement = { attributes: {}, order: index };
+			if (split?.[1]) {
+				const tagAndClass = split[1].split(".");
+				element.tag_name = tagAndClass[0];
+				if (tagAndClass.length > 1) element.attr_class = tagAndClass.slice(1).filter(Boolean);
+			}
+			for (const [key, value] of attributes) {
+				if (key === "href") element.href = value;
+				else if (key === "nth-child") element.nth_child = Number.parseInt(value, 10);
+				else if (key === "nth-of-type") element.nth_of_type = Number.parseInt(value, 10);
+				else if (key === "text") element.text = value;
+				else if (key === "attr_id") element.attr_id = value;
+				else if (key) element.attributes[key] = value;
+			}
+			elements.push(element);
+		}
+	} catch {
+		// PostHog's reports it; what was read stands.
+	}
+	return elements;
 }
 
 function extractAttrClass(el: Record<string, unknown>): string[] | undefined {

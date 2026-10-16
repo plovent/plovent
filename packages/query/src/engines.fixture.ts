@@ -10,16 +10,19 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { JSON_CAP_MACROS } from "./duckdb.ts";
 
 /**
  * SQL run by the DuckDB CLI from a file, not stdin: a synchronous call fed
  * through stdin was once left waiting for its end under a full test run.
+ * Its JSON functions refuse a document over Basin SQL's cap, as the engine's
+ * do (`JSON_CAP_MACROS`).
  */
 export function duckJson(sql: string): string {
 	const dir = mkdtempSync(join(tmpdir(), "duck-"));
 	try {
 		const file = join(dir, "q.sql");
-		writeFileSync(file, sql);
+		writeFileSync(file, `${JSON_CAP_MACROS}\n${sql}`);
 		return execFileSync("duckdb", ["-json", "-f", file], { encoding: "utf8" });
 	} finally {
 		rmSync(dir, { recursive: true, force: true });

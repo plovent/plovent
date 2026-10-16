@@ -5,7 +5,7 @@
  * minutes a worker; a rule changed shows in that time.
  */
 
-import type { FetchContext } from "./fetcher.ts";
+import type { FetchContext, FetchGuard } from "./fetcher.ts";
 import { NO_SOURCE_MAPS, type SourceMapResolver } from "./frames.ts";
 import type { LifecycleInternalEvent } from "./lifecycle.ts";
 import { type ExceptionInput, type Processed, processExceptions } from "./process.ts";
@@ -20,13 +20,26 @@ export interface ExceptionProcessorOptions {
 	issues: (project: string) => IssueStore;
 	/**
 	 * Source maps as cymbal finds them: uploads read from, and fetched sets
-	 * saved to, `bucket`; scripts' maps fetched as `fetch` says. Frames
-	 * resolved are kept in the issue store.
+	 * saved to, `bucket`; scripts' maps fetched as `fetch` says, each held by
+	 * `guard` to the project's hosts and its hourly budget (API.md §5.22),
+	 * where given. Frames resolved are kept in the issue store.
 	 */
-	symbols?: { bucket?: (project: string) => SymbolBucket | undefined; fetch?: FetchContext };
+	symbols?: {
+		bucket?: (project: string) => SymbolBucket | undefined;
+		fetch?: FetchContext;
+		guard?: (project: string, context: BatchContext) => Promise<FetchGuard | undefined>;
+	};
 	/** A resolver of one's own, in place of `symbols`: tests'. None unless given. */
 	resolver?: (project: string) => SourceMapResolver;
 	now?: () => number;
+}
+
+/**
+ * What a batch's request says of where it came from: the page, by its
+ * `Origin`, whose site's scripts' maps may be fetched; null for a server's.
+ */
+export interface BatchContext {
+	origin: string | null;
 }
 
 /**
@@ -58,15 +71,22 @@ export function exceptionProcessor(options: ExceptionProcessorOptions) {
 		async clientRules(project: string): Promise<Record<string, unknown>[]> {
 			return clientSuppressionRules(await rulesOf(project, now()));
 		},
-		async process(project: string, events: readonly ExceptionInput[]): Promise<IngestOutcome[]> {
+		async process(
+			project: string,
+			events: readonly ExceptionInput[],
+			context: BatchContext = { origin: null },
+		): Promise<IngestOutcome[]> {
 			const at = now();
 			const store = options.issues(project);
 			const symbols = options.symbols;
+			const guard = symbols?.guard ? await symbols.guard(project, context) : undefined;
 			const resolver = symbols
 				? symbolResolver({
 						store,
 						...(symbols.bucket?.(project) ? { bucket: symbols.bucket(project) } : {}),
-						...(symbols.fetch ? { fetch: symbols.fetch } : {}),
+						...(symbols.fetch
+							? { fetch: guard ? { ...symbols.fetch, guard } : symbols.fetch }
+							: {}),
 						caches,
 						now,
 					})

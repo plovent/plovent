@@ -45,5 +45,26 @@ export {
 } from "./recordings.ts";
 export type { PipelinesRollupSinkOptions, RollupRecord } from "./sink-rollup.ts";
 export { MemoryRollupSink, PipelinesRollupSink, toRollupRecord } from "./sink-rollup.ts";
+export {
+	DailyQuotas,
+	type DailyQuotasOptions,
+	DEFAULT_DAILY_EVENT_QUOTA,
+	DEFAULT_SOURCE_MAP_BYTES,
+	DEFAULT_SOURCE_MAP_FETCHES,
+	FLUSH_MS,
+	hourOf,
+	MemoryUsageStore,
+	objectUsage,
+	sourceMapBudget,
+	type SourceMapBudgetOptions,
+	UsageDO,
+	type UsageStore,
+	utcDay,
+} from "./usage.ts";
 export type { TenantRecord, TenantSettings } from "./tenants.ts";
-export { KVTenantResolver, StaticTenantResolver, tenantSettingsFromVars } from "./tenants.ts";
+export {
+	countOrOff,
+	KVTenantResolver,
+	StaticTenantResolver,
+	tenantSettingsFromVars,
+} from "./tenants.ts";

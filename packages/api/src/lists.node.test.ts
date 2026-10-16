@@ -436,8 +436,8 @@ describe.skipIf(!hasDuckDb())("lists and people, through the API", () => {
 								"more objects than one request wipes: erasing them needs ERASURE_QUEUE bound",
 						}
 					: { ...(await them.erase(distinctId)), objects_erased: 1, objects_left: 59_000 },
-			erasures: async () => {
-				const owed = await them.erasures();
+			erasures: async (projects) => {
+				const owed = await them.erasures(projects);
 				return (
 					owed && {
 						...owed,

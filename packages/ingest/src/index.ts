@@ -19,7 +19,7 @@ export {
 export type { HeatmapDrop, HeatmapExtract, HeatmapSource, HeatmapWarning } from "./heatmaps.ts";
 export { carriesHeatmapData, heatmapRows, withoutHeatmapData } from "./heatmaps.ts";
 export type { EventOutcome, IngestResult } from "./pipeline.ts";
-export { groupTypesNamed, IngestError, ingest, rollupRows } from "./pipeline.ts";
+export { groupTypesNamed, IngestError, ingest, payloadToken, rollupRows } from "./pipeline.ts";
 
 export type {
 	Clock,
@@ -31,6 +31,7 @@ export type {
 	ExceptionOutcome,
 	IssueLifecycleDispatcher,
 	IssueLifecycleEvent,
+	ExceptionContext,
 	ExceptionProcessor,
 	RollupSink,
 	GeoContext,

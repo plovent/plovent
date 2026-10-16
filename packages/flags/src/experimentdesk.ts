@@ -730,8 +730,17 @@ export interface ExperimentOps {
 		answer: { read: ExperimentRead; asks: PointAsk[] } | null;
 	};
 	point_admit: {
-		call: { bytes: number; limit: number; now: number };
+		/** `unpriced`: its price could not be had, so it is admitted only while the day has room. */
+		call: { bytes: number; limit: number; now: number; unpriced?: boolean };
 		answer: { admitted: true } | { admitted: false; detail: string };
+	};
+	/**
+	 * A point's reads, as Basin reported them, put in place of what it was
+	 * admitted at: the difference added to the UTC day it was admitted on.
+	 */
+	point_settle: {
+		call: { day: string; bytes: number };
+		answer: { spent: number };
 	};
 	point_record: {
 		call: {
@@ -989,7 +998,9 @@ export class ExperimentDesk {
 			case "point_plan":
 				return this.pointPlan(call.id, call.as_of, call.metric);
 			case "point_admit":
-				return this.admit(call.bytes, call.limit, call.now);
+				return this.admit(call.bytes, call.limit, call.now, call.unpriced === true);
+			case "point_settle":
+				return this.settle(call.day, call.bytes);
 			case "point_record":
 				return this.record(call);
 			case "runs_due":
@@ -1522,18 +1533,33 @@ export class ExperimentDesk {
 		return { read, asks };
 	}
 
-	/** A point's question admitted against the project's UTC day, `EXPERIMENT_DAILY_BYTES`. */
-	private admit(bytes: number, limit: number, now: number) {
+	/**
+	 * A point's question admitted against the project's UTC day,
+	 * `EXPERIMENT_DAILY_BYTES`: by its price where it has one; unpriced, only
+	 * while the day has room, never as nothing. Either way it is settled to
+	 * what Basin reports it read (`settle`).
+	 */
+	private admit(bytes: number, limit: number, now: number, unpriced: boolean) {
 		const day = new Date(now).toISOString().slice(0, 10);
 		const spent = this.state.spent(day);
-		if (spent + bytes > limit) {
+		if (unpriced ? spent >= limit : spent + bytes > limit) {
 			return {
 				admitted: false as const,
-				detail: `the project's points have been admitted to read about ${spent} bytes today, and this one would read about ${bytes} more: EXPERIMENT_DAILY_BYTES is ${limit}`,
+				detail: unpriced
+					? `the project's points have read about ${spent} bytes today, and this one could not be priced, so it waits for a day with room: EXPERIMENT_DAILY_BYTES is ${limit}`
+					: `the project's points have been admitted to read about ${spent} bytes today, and this one would read about ${bytes} more: EXPERIMENT_DAILY_BYTES is ${limit}`,
 			};
 		}
 		if (bytes > 0) this.state.spend(day, bytes);
 		return { admitted: true as const };
+	}
+
+	/** A point's reads in place of its admission's: the day's spend moved by the difference, never below none. */
+	private settle(day: string, bytes: number) {
+		const spent = this.state.spent(day);
+		const by = Math.max(-spent, Math.round(bytes));
+		if (by !== 0) this.state.spend(day, by);
+		return { spent: spent + by };
 	}
 
 	/**

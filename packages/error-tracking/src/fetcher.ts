@@ -9,6 +9,15 @@
  * and given 30 seconds; every URL and redirect is refused whose host is an
  * IP literal not globally routable. A hostname is Cloudflare's network's to
  * resolve, which reaches no private address.
+ *
+ * Unlike cymbal, which fetches any URL an event names, a fetch here is held
+ * to its project (API.md §5.22) where a `FetchGuard` is given: a URL, and
+ * every redirect, only on the project's own hosts (`hosts.ts`), and every
+ * request, the probe for a map beside the script among them, taken from
+ * the project's hourly budget of fetches and bytes before it is made. A
+ * public project token is otherwise a way to have the Worker fetch anything,
+ * 25 MB at a time. What the guard holds back is said on the frame, and tried
+ * again later, never kept as the set's failure.
  */
 
 import type { JsResolveError } from "./frames.ts";
@@ -21,6 +30,16 @@ export const TIMEOUT_MS = 30_000;
 /** cymbal's `MAX_REDIRECTS`. */
 export const MAX_REDIRECTS = 10;
 
+/** What a project's fetches are held to: its hosts, and its hourly budget (API.md §5.22). */
+export interface FetchGuard {
+	/** Why a URL may not be fetched for the project; undefined where it may. */
+	refuses(url: URL): string | undefined;
+	/** One request taken from the project's hour: the bytes it has left, or null where it is spent. */
+	take(): Promise<number | null>;
+	/** What a request read, told after. */
+	spent(bytes: number): Promise<void>;
+}
+
 export interface FetchContext {
 	fetch?: (request: Request) => Promise<Response>;
 	maxResponseBytes?: number;
@@ -29,12 +48,18 @@ export interface FetchContext {
 	allowInternalIps?: boolean;
 	/** An uploaded symbol set's bytes, for a chunk id a script names at its end. */
 	rescue?: (chunkId: string) => Promise<Uint8Array | undefined>;
+	/** The project's hosts and budget; without one, as cymbal, any public URL. */
+	guard?: FetchGuard;
 }
 
-/** What a script's URL led to: its source and map, or an upload it named. */
+/**
+ * What a script's URL led to: its source and map, or an upload it named; or
+ * nothing yet, held back by the project's own limits, to be tried again.
+ */
 export type Fetched =
 	| { kind: "fetched"; source: string; map: string }
-	| { kind: "rescued"; data: Uint8Array };
+	| { kind: "rescued"; data: Uint8Array }
+	| { kind: "held"; error: JsResolveError };
 
 const other = (message: string): JsResolveError => ({ kind: "other", message });
 
@@ -45,6 +70,33 @@ class Refused extends Error {
 		super(error.kind === "other" ? error.message : error.kind);
 		this.error = error;
 	}
+}
+
+/** Thrown to end a fetch held back by the guard: said on the frame, not kept as a failure. */
+class Held extends Refused {}
+
+const hold = (message: string): never => {
+	throw new Held(other(message));
+};
+
+/**
+ * A request about to be made, held to the guard: its URL on the project's
+ * hosts, and one taken from the hour. The bytes it may read: the response
+ * limit, or what is left of the hour, whichever is less.
+ */
+async function guarded(url: URL, ctx: FetchContext): Promise<number> {
+	const limit = ctx.maxResponseBytes ?? MAX_RESPONSE_BYTES;
+	const guard = ctx.guard;
+	if (!guard) return limit;
+	const why = guard.refuses(url);
+	if (why !== undefined) return hold(`Not fetched: ${why}`);
+	const left = await guard.take();
+	if (left === null) {
+		return hold(
+			"Not fetched: this project's source map fetches are spent for this hour; tried again after it",
+		);
+	}
+	return Math.min(limit, left);
 }
 
 const refuse = (error: JsResolveError): never => {
@@ -117,18 +169,20 @@ const REASONS: Record<number, string> = {
 const sending = (url: URL) => `error sending request for url (${url.href})`;
 
 /**
- * A request followed through its redirects, each hop's host vetted: the
- * final response, and the URL it came from.
+ * A request followed through its redirects, each hop's host vetted, and
+ * held to the guard: the final response, the URL it came from, and the
+ * bytes it may read.
  */
 async function request(
 	method: "GET" | "HEAD",
 	start: URL,
 	ctx: FetchContext,
 	signal: AbortSignal,
-): Promise<{ response: Response; url: URL }> {
+): Promise<{ response: Response; url: URL; limit: number }> {
 	const fetcher = ctx.fetch ?? ((r: Request) => fetch(r));
 	let url = start;
 	for (let hops = 0; ; hops++) {
+		const limit = await guarded(url, ctx);
 		let response: Response;
 		try {
 			response = await fetcher(new Request(url, { method, redirect: "manual", signal }));
@@ -144,7 +198,7 @@ async function request(
 		}
 		const location = response.headers.get("location");
 		if (response.status < 300 || response.status >= 400 || location === null) {
-			return { response, url };
+			return { response, url, limit };
 		}
 		await response.body?.cancel();
 		if (hops + 1 > MAX_REDIRECTS) {
@@ -174,31 +228,45 @@ function failedStatus(response: Response, url: URL): JsResolveError | undefined 
 	);
 }
 
-/** A body read whole, refused past the limit, invalid UTF-8 replaced: `read_response_text_limited`. */
-async function textLimited(response: Response, url: URL, limit: number): Promise<string> {
+/**
+ * A body read whole, refused past the limit, invalid UTF-8 replaced:
+ * `read_response_text_limited`. What it read is told to the guard, whatever
+ * became of it.
+ */
+async function textLimited(
+	response: Response,
+	url: URL,
+	limit: number,
+	ctx: FetchContext,
+): Promise<string> {
 	const chunks: Uint8Array[] = [];
 	let total = 0;
 	const reader = response.body?.getReader();
-	if (reader) {
-		for (;;) {
-			let read: ReadableStreamReadResult<Uint8Array>;
-			try {
-				read = await reader.read();
-			} catch {
-				return refuse(other(`Request timed out while fetching: ${sending(url)}`));
+	try {
+		if (reader) {
+			for (;;) {
+				let read: ReadableStreamReadResult<Uint8Array>;
+				try {
+					read = await reader.read();
+				} catch {
+					return refuse(other(`Request timed out while fetching: ${sending(url)}`));
+				}
+				if (read.done) break;
+				total += read.value.length;
+				if (total > limit) {
+					await reader.cancel();
+					return refuse(
+						other(
+							`Network error while fetching: Response from ${url.href} exceeded the ${limit} byte limit`,
+						),
+					);
+				}
+				chunks.push(read.value);
 			}
-			if (read.done) break;
-			total += read.value.length;
-			if (total > limit) {
-				await reader.cancel();
-				return refuse(
-					other(
-						`Network error while fetching: Response from ${url.href} exceeded the ${limit} byte limit`,
-					),
-				);
-			}
-			chunks.push(read.value);
 		}
+	} finally {
+		// Told, not waited on to fail: an hour that could not be told is read again next fetch.
+		if (ctx.guard && total > 0) await ctx.guard.spent(total).catch(() => undefined);
 	}
 	const all = new Uint8Array(total);
 	let at = 0;
@@ -315,14 +383,14 @@ async function findMap(
 	const limit = ctx.maxResponseBytes ?? MAX_RESPONSE_BYTES;
 	const blocked = fetchableHost(start, ctx.allowInternalIps);
 	if (blocked) return refuse(blocked);
-	const { response, url: finalUrl } = await request("GET", start, ctx, signal());
+	const { response, url: finalUrl, limit: read } = await request("GET", start, ctx, signal());
 	const failed = failedStatus(response, finalUrl);
 	if (failed) {
 		await response.body?.cancel();
 		return refuse(failed);
 	}
 	const header = response.headers.get("SourceMap") ?? response.headers.get("X-SourceMap");
-	const body = await textLimited(response, finalUrl, limit);
+	const body = await textLimited(response, finalUrl, read, ctx);
 	const chunkId = chunkIdFromBody(body);
 	const withChunk = chunkId === undefined ? {} : { chunkId };
 	const join = (found: string): URL => {
@@ -360,8 +428,9 @@ async function findMap(
 		if (head.status >= 200 && head.status < 300) {
 			return { body, map: { kind: "url", url: headUrl }, ...withChunk };
 		}
-	} catch {
-		// As cymbal: a failed probe is no map.
+	} catch (error) {
+		// As cymbal: a failed probe is no map. One the guard held is not a failure.
+		if (error instanceof Held) throw error;
 	}
 	return refuse({ kind: "no_sourcemap", url: finalUrl.href });
 }
@@ -370,13 +439,13 @@ async function findMap(
 async function fetchMap(url: URL, ctx: FetchContext, signal: AbortSignal): Promise<string> {
 	const blocked = fetchableHost(url, ctx.allowInternalIps);
 	if (blocked) return refuse(blocked);
-	const { response, url: finalUrl } = await request("GET", url, ctx, signal);
+	const { response, url: finalUrl, limit } = await request("GET", url, ctx, signal);
 	const failed = failedStatus(response, finalUrl);
 	if (failed) {
 		await response.body?.cancel();
 		return refuse(failed);
 	}
-	return textLimited(response, finalUrl, ctx.maxResponseBytes ?? MAX_RESPONSE_BYTES);
+	return textLimited(response, finalUrl, limit, ctx);
 }
 
 /**
@@ -400,6 +469,7 @@ export async function fetchSourceMap(
 			peek.map.kind === "url" ? await fetchMap(peek.map.url, ctx, signal()) : peek.map.map;
 		return { kind: "fetched", source: peek.body, map };
 	} catch (error) {
+		if (error instanceof Held) return { kind: "held", error: error.error };
 		if (error instanceof Refused) return error.error;
 		throw error;
 	}

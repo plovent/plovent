@@ -27,8 +27,13 @@ import { gzipNow } from "./sync-gzip.ts";
 import type { ApiResponse, Client } from "../common/index.ts";
 import { createId } from "../id.ts";
 
-/** Capture V1's retryable statuses, and too many requests. */
-const RETRYABLE_STATUSES = [408, 429, 500, 502, 503, 504];
+/**
+ * Capture V1's retryable statuses. Not 429: a request over a rate limit is
+ * dropped, as posthog-js's retry queue drops every 4xx
+ * (packages/browser/src/retry-queue.ts at 9505b12407), rather than sent
+ * again into the window that refused it (API.md §3.10).
+ */
+const RETRYABLE_STATUSES = [408, 500, 502, 503, 504];
 const MAX_ATTEMPTS = 4;
 const INITIAL_RETRY_DELAY_MS = 3_000;
 const MAX_BACKOFF_MS = 30_000;

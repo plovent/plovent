@@ -37,16 +37,28 @@ class FakeEngine implements QueryEngine {
 	readonly asked: string[] = [];
 	private readonly days: Record<string, Array<{ day: string; n: number }>>;
 	private readonly failing: Set<string>;
+	private readonly missing: Set<string>;
 	constructor(
 		days: Record<string, Array<{ day: string; n: number }>>,
 		failing: Set<string> = new Set(),
+		/** Tables the deployment never made: R2 SQL's 404, naming the first. */
+		missing: Set<string> = new Set(),
 	) {
 		this.days = days;
 		this.failing = failing;
+		this.missing = missing;
 	}
 	async run(plan: QueryPlan): Promise<QueryResult> {
 		this.asked.push(plan.sql);
 		const tables = [...plan.sql.matchAll(/FROM plovent\.(\w+)/g)].map((m) => m[1] as string);
+		const absent = tables.find((t) => this.missing.has(t));
+		if (absent) {
+			throw new QueryError(
+				`R2 SQL answered 404: iceberg table not found "plovent.${absent}"`,
+				plan,
+				404,
+			);
+		}
 		if (tables.some((t) => this.failing.has(t))) {
 			throw new QueryError(`R2 SQL answered 400: over budget scanning for ${ALICE}`, plan, 400);
 		}
@@ -86,10 +98,12 @@ beforeEach(() => {
 			session_replay_events: emptyTable(`${BUCKET}/recordings`, [
 				{ id: 1, name: "session_id", type: "string" },
 				{ id: 4, name: "person_id", type: "string" },
+				{ id: 7, name: "block_key", type: "string" },
 			]),
 			console_logs: emptyTable(`${BUCKET}/console`, [
 				{ id: 2, name: "session_id", type: "string" },
 				{ id: 4, name: "person_id", type: "string" },
+				{ id: 8, name: "block_key", type: "string" },
 			]),
 		},
 		store,
@@ -208,6 +222,52 @@ describe("hideFromTables", () => {
 		expect(hidden.person_event_daily).toEqual({ error: expect.stringContaining("over budget") });
 		expect(hidden.persons).toEqual({ error: expect.stringContaining("503") });
 		expect(JSON.stringify(hidden)).not.toContain(ALICE);
+	});
+
+	it("leaves out a parked product's tables, and any R2 SQL says is not there, as no error", async () => {
+		// The test deployment: revenue analytics and batch exports parked, their tables never made.
+		const parked = new Set(["person_event_revenue", "person_distinct_ids"]);
+		const engine = new FakeEngine(
+			{ events: [day("2026-09-21", 2)], persons: [day("2026-09-21", 1)] },
+			new Set(),
+			parked,
+		);
+		const hidden = await hideFromTables([ALICE], { engine, catalog, store, absent: parked });
+		expect(Object.keys(hidden).sort()).toEqual([
+			"events",
+			"person_event_daily",
+			"person_event_first",
+			"person_overrides",
+			"persons",
+		]);
+		expect(hidden.events).toEqual({ rows: 2, partitions: 1, delete_files: 1 });
+		// The one query, which leaves them out, answers for the rest.
+		expect(engine.asked).toHaveLength(1);
+		expect(engine.asked[0]).not.toContain("person_event_revenue");
+		expect(engine.asked[0]).not.toContain("person_distinct_ids");
+
+		// Not known to be parked, and not there: the one query fails, each table is
+		// asked on its own, and those R2 SQL says are not there are left out.
+		const unmade = new FakeEngine(
+			{ events: [day("2026-09-22", 1)] },
+			new Set(),
+			new Set(["person_event_revenue", "person_event_first"]),
+		);
+		const found = await hideFromTables([ALICE], { engine: unmade, catalog, store });
+		expect(Object.keys(found).sort()).toEqual([
+			"events",
+			"person_distinct_ids",
+			"person_event_daily",
+			"person_overrides",
+			"persons",
+		]);
+		expect(JSON.stringify(found)).not.toContain("error");
+		expect(unmade.asked).toHaveLength(1 + 7);
+		// A refusal that is not about the table being there is still said.
+		const refused = new FakeEngine({}, new Set(["persons"]));
+		expect((await hideFromTables([ALICE], { engine: refused, catalog, store })).persons).toEqual({
+			error: expect.stringContaining("over budget"),
+		});
 	});
 
 	it("leaves a table spread over too many partitions to the batch", async () => {
@@ -335,14 +395,21 @@ describe("recordings, hidden", () => {
 		return { asked, engine };
 	};
 
-	it("hides one session where its rows and its console lines arrived, by session_id", async () => {
+	/** A session's blocks as R2 lists them under a project's own prefix. */
+	const blocksOf = (project: string, session = SESSION) => [
+		`recordings/30d/${project}/${session}/0001790000000000-0001790000060000-${"a".repeat(32)}`,
+		`recordings/90d/${project}/${session}/0001790000060000-0001790000120000-${"b".repeat(32)}`,
+	];
+
+	it("hides one session where its rows and its console lines arrived, by its project's blocks", async () => {
 		const { asked, engine } = answering([
 			[day("2026-09-21", 3), day("2026-09-22", 1)],
 			[day("2026-09-21", 7)],
 		]);
 		const from = Date.parse("2026-09-21T10:00:00Z");
+		const blocks = blocksOf("site");
 		const hidden = await hideSession(
-			SESSION,
+			{ projectId: "site", sessionId: SESSION, blockKeys: blocks },
 			{ from, to: from + 86_400_000 },
 			{ engine, catalog, store },
 		);
@@ -350,20 +417,46 @@ describe("recordings, hidden", () => {
 			session_replay_events: { rows: 4, partitions: 2, delete_files: 2 },
 			console_logs: { rows: 7, partitions: 1, delete_files: 1 },
 		});
+		// The days asked of the project's own rows, of a block: not a deletion's.
 		expect(asked[0]).toContain(
-			`FROM plovent.session_replay_events WHERE session_id = '${SESSION}'`,
+			`FROM plovent.session_replay_events WHERE project_id = 'site' AND session_id = '${SESSION}' AND block_key IS NOT NULL`,
 		);
 		expect(asked[0]).toContain("__ingest_ts >= TIMESTAMP '2026-09-21 10:00:00.000'");
 		expect(asked[0]).toContain("__ingest_ts < TIMESTAMP '2026-09-22 10:00:00.000'");
-		expect(asked[1]).toContain(`FROM plovent.console_logs WHERE session_id = '${SESSION}'`);
-		expect((await deletesIn("session_replay_events")).map((d) => [d.day, d.ids])).toEqual([
-			[20717, [1]],
-			[20718, [1]],
+		expect(asked[1]).toContain(
+			`FROM plovent.console_logs WHERE project_id = 'site' AND session_id = '${SESSION}'`,
+		);
+		// Deleted by `block_key`, whose every value names the project: no other site's rows match.
+		const rows = await deletesIn("session_replay_events");
+		expect(rows.map((d) => [d.day, d.ids])).toEqual([
+			[20717, [7]],
+			[20718, [7]],
 		]);
-		expect((await deletesIn("console_logs")).map((d) => [d.day, d.ids])).toEqual([[20717, [2]]]);
+		expect((await deletesIn("console_logs")).map((d) => [d.day, d.ids])).toEqual([[20717, [8]]]);
+		const file = new TextDecoder().decode((await store.get(rows[0]?.path ?? "")) as Uint8Array);
+		for (const block of blocks) expect(file).toContain(block);
+		expect(file).not.toContain("recordings/30d/other/");
+	});
+
+	it("will not hide another project's block, nor write anything but ids into its query", async () => {
+		const { asked, engine } = answering([]);
+		const from = Date.parse("2026-09-21T10:00:00Z");
+		const deps = { engine, catalog, store };
+		const span = { from, to: from + 1 };
 		await expect(
-			hideSession("x' OR 1=1 --", { from, to: from }, { engine, catalog, store }),
+			hideSession({ projectId: "site", sessionId: "x' OR 1=1 --", blockKeys: [] }, span, deps),
 		).rejects.toThrow(/session id/);
+		await expect(
+			hideSession({ projectId: "it's", sessionId: SESSION, blockKeys: [] }, span, deps),
+		).rejects.toThrow(/project id/);
+		// A key under another project's prefix, or another session's, is a fault.
+		for (const stray of [blocksOf("other"), blocksOf("site", "another-session")]) {
+			await expect(
+				hideSession({ projectId: "site", sessionId: SESSION, blockKeys: stray }, span, deps),
+			).rejects.toThrow(/not this project's session's/);
+		}
+		expect(asked).toEqual([]);
+		expect(memory.commits.size).toBe(0);
 	});
 
 	it("still hides a session's rows where its console lines cannot be, and says why", async () => {
@@ -372,16 +465,37 @@ describe("recordings, hidden", () => {
 			run: async (plan) => {
 				asked.push(plan.sql);
 				if (plan.sql.includes("console_logs")) {
-					throw new QueryError(`R2 SQL answered 404: no table, for ${SESSION}`, plan, 404);
+					throw new QueryError(`R2 SQL answered 400: over budget, for ${SESSION}`, plan, 400);
 				}
 				return { rows: [day("2026-09-21", 1)] };
 			},
 		};
 		const from = Date.parse("2026-09-21T10:00:00Z");
-		const hidden = await hideSession(SESSION, { from, to: from + 1 }, { engine, catalog, store });
+		const session = { projectId: "site", sessionId: SESSION, blockKeys: blocksOf("site") };
+		const hidden = await hideSession(session, { from, to: from + 1 }, { engine, catalog, store });
 		expect(hidden.session_replay_events).toEqual({ rows: 1, partitions: 1, delete_files: 1 });
-		expect(hidden.console_logs).toEqual({ error: expect.stringContaining("no table") });
+		expect(hidden.console_logs).toEqual({ error: expect.stringContaining("over budget") });
 		expect(JSON.stringify(hidden)).not.toContain(SESSION);
+	});
+
+	it("leaves console lines out where the deployment keeps none, as no error", async () => {
+		const engine: QueryEngine = {
+			run: async (plan) => {
+				if (plan.sql.includes("console_logs")) {
+					throw new QueryError(
+						'R2 SQL answered 404: iceberg table not found "plovent.console_logs"',
+						plan,
+						404,
+					);
+				}
+				return { rows: [day("2026-09-21", 1)] };
+			},
+		};
+		const from = Date.parse("2026-09-21T10:00:00Z");
+		const session = { projectId: "site", sessionId: SESSION, blockKeys: blocksOf("site") };
+		expect(await hideSession(session, { from, to: from + 1 }, { engine, catalog, store })).toEqual({
+			session_replay_events: { rows: 1, partitions: 1, delete_files: 1 },
+		});
 	});
 
 	it("erases a person's recordings: blocks deleted first, then their rows hidden by person", async () => {
@@ -615,6 +729,21 @@ describe("hiding however many ids", () => {
 			Number((r as { data_file: { record_count: bigint } }).data_file.record_count),
 		);
 		expect(counts).toEqual([20_000, 20_000]);
+	});
+
+	it("asks no more of a table R2 SQL said was not there", async () => {
+		const ids = people(20_000);
+		const engine = new FakeEngine(
+			{ events: [day("2026-09-21", 1)] },
+			new Set(),
+			new Set(["person_event_revenue"]),
+		);
+		const hidden = await hideFromTables(ids, { engine, catalog, store });
+		expect(hidden).not.toHaveProperty("person_event_revenue");
+		expect(hidden.events).toMatchObject({ partitions: 1, delete_files: 1 });
+		// The first run's one query, then each table on its own; each run after, one query without it.
+		expect(engine.asked).toHaveLength(1 + 7 + 6);
+		expect(engine.asked.slice(8).some((sql) => sql.includes("person_event_revenue"))).toBe(false);
 	});
 
 	it("leaves to the batch a table whose commit would pass what the invocation spends", async () => {

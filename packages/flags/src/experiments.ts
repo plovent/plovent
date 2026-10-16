@@ -136,6 +136,14 @@ export interface StoredExperiment {
 	stats: Json;
 	baseline: string | null;
 	only_matured: boolean;
+	/**
+	 * PostHog's running-time calculator state: `minimum_detectable_effect`, and
+	 * `recommended_sample_size` and `recommended_running_time`, which plovent
+	 * keeps from its estimate at launch. Absent in one kept before, which is `{}`.
+	 */
+	running_time_calculation?: Json;
+	/** plovent's: days after which an undecided one is a final `inconclusive`; null for none. */
+	max_duration_days?: number | null;
 	exposure_cohort: number | null;
 	tags: string[];
 	snapshot: Snapshot | null;
@@ -201,6 +209,8 @@ export interface ExperimentFields {
 	stats?: Json | null;
 	baseline?: string | null;
 	only_matured?: boolean;
+	running_time_calculation?: Json | null;
+	max_duration_days?: number | null;
 	conclusion?: Conclusion | null;
 	conclusion_comment?: string | null;
 	archived?: boolean;
@@ -796,6 +806,10 @@ function applySettings(experiment: StoredExperiment, fields: ExperimentFields): 
 	if (fields.stats !== undefined) experiment.stats = fields.stats ?? {};
 	if (fields.baseline !== undefined) experiment.baseline = fields.baseline;
 	if (fields.only_matured !== undefined) experiment.only_matured = fields.only_matured;
+	if (fields.running_time_calculation !== undefined)
+		experiment.running_time_calculation = fields.running_time_calculation ?? {};
+	if (fields.max_duration_days !== undefined)
+		experiment.max_duration_days = fields.max_duration_days;
 	if (fields.conclusion !== undefined) experiment.conclusion = fields.conclusion;
 	if (fields.conclusion_comment !== undefined)
 		experiment.conclusion_comment = fields.conclusion_comment;
@@ -1244,7 +1258,11 @@ const sameKeys = (a: readonly string[], b: readonly string[]) =>
 // Its lifecycle.
 
 export type Lifecycle =
-	| { action: "launch" }
+	| {
+			action: "launch";
+			/** plovent's estimate as it launches, kept over its calculator state (API.md §5.39). */
+			running_time_calculation?: Json;
+	  }
 	| { action: "end"; conclusion?: Conclusion | null; conclusion_comment?: string | null }
 	| { action: "pause" }
 	| { action: "resume" }
@@ -1283,6 +1301,12 @@ export function planLifecycle(
 		case "launch": {
 			if (isLaunched(current)) return refusal("start_date", SAID.alreadyLaunched);
 			experiment.start_date = ctx.now;
+			if (change.running_time_calculation) {
+				experiment.running_time_calculation = {
+					...current.running_time_calculation,
+					...change.running_time_calculation,
+				};
+			}
 			if (current.external) {
 				const keys = (current.external_variants ?? []).map((share) => share.key);
 				const checked = checkedAgainstVariants(experiment, keys);
@@ -1445,6 +1469,9 @@ export function planDuplicate(
 		stats: source.stats,
 		baseline: source.baseline,
 		only_matured: source.only_matured,
+		// PostHog's copy keeps its calculator state, as plovent keeps its limit.
+		running_time_calculation: structuredClone(source.running_time_calculation ?? {}),
+		max_duration_days: source.max_duration_days ?? null,
 		tags: [],
 	};
 	const flag =

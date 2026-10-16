@@ -1,3 +1,18 @@
+export {
+	clientAddress,
+	DEFAULT_CLIENT_RATE_LIMIT,
+	DEFAULT_RATE_LIMIT,
+	EVENTS_PER_UNIT,
+	type IngestLimits,
+	RATE_PERIOD_SECONDS,
+	RATE_UNIT,
+	type RateLimitBinding,
+	type RateLimited,
+	rateLimits,
+	type RateLimitsOptions,
+} from "./limits.ts";
 export { RECORDING_LIMITS, type RecordingsPort } from "./recordings.ts";
+/** The most events one request may carry (API.md §3.10). */
+export { MAX_BATCH_EVENTS } from "@plovent/wire-posthog";
 export type { CookielessOptions, EdgeOptions, LogsRulesPort } from "./router.ts";
 export { handleRequest, POSTHOG_PREFIX } from "./router.ts";

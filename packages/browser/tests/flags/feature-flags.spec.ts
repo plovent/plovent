@@ -1384,6 +1384,34 @@ describe("featureflags", () => {
 			});
 		});
 
+		it("keeps the existing flags when /flags is over its rate limit, and asks once", async () => {
+			// What a deployment's rate limit answers (API.md §3.10): PostHog's flags service's 429.
+			client.sendRequest = vi.fn().mockImplementation(async () => ({
+				statusCode: 429,
+				text: '{"type":"validation_error","code":"rate_limit_exceeded","detail":"Rate limit exceeded","attr":null}',
+				json: {
+					type: "validation_error",
+					code: "rate_limit_exceeded",
+					detail: "Rate limit exceeded",
+					attr: null,
+				},
+			}));
+			client.kv.set({
+				$enabled_feature_flags: { "beta-feature": true, "random-feature": "xatu" },
+				$feature_flag_details: undefined,
+			});
+
+			expect(() => featureFlags.reloadFeatureFlags()).not.toThrow();
+			await vi.runAllTimersAsync();
+
+			expect(featureFlags.getFlagValues()).toEqual({
+				"beta-feature": true,
+				"random-feature": "xatu",
+			});
+			expect(client.sendRequest).toHaveBeenCalledTimes(1);
+			expect(client.kv.get("$feature_flag_errors")).toEqual(["api_error_429"]);
+		});
+
 		it("should call onFeatureFlags even when /flags errors out", async () => {
 			let called = false;
 			let errorsLoading: boolean | undefined;

@@ -26,6 +26,16 @@
  * `person_event_daily` to ask — each table is asked on its own, so the
  * others are still hidden.
  *
+ * ## Only the tables there are
+ *
+ * A parked product's table is left out before anything is asked
+ * (`HideDeps.absent`): no question reads it while it is parked, and the
+ * deployment may never have made it — the test deployment has neither
+ * `person_event_revenue` nor `person_distinct_ids`. One that R2 SQL says is
+ * not there (`tableMissing`) is left out of the answer, not reported as an
+ * error: there is nothing in it to hide. The daily batch erases whatever
+ * table does exist, a parked product's among them (`scripts/erase.py`).
+ *
  * ## Twice
  *
  * Events sent in the minutes before an erasure are still in Pipelines, which
@@ -51,7 +61,7 @@
  */
 
 import { commitEqualityDeletes, type ObjectStore, type RestCatalog } from "@plovent/iceberg";
-import { type QueryEngine, timestamp } from "@plovent/query";
+import { QueryError, type QueryEngine, timestamp } from "@plovent/query";
 import {
 	CONSOLE_LOGS_TABLE,
 	EVENTS_NAMESPACE,
@@ -62,8 +72,10 @@ import {
 	PERSONS_TABLE,
 	personKeyFor,
 	RECORDINGS_TABLE,
+	RETENTIONS,
 	REVENUE_EVENTS_TABLE,
 	ROLLUP_TABLE,
+	recordingSessionPrefix,
 	utf8Bytes,
 } from "@plovent/schema";
 import { Allowance } from "./subrequests.ts";
@@ -75,6 +87,26 @@ export interface HideDeps {
 	catalog: RestCatalog;
 	/** The tables' bucket, which takes the files. */
 	store: ObjectStore;
+	/**
+	 * Tables left out of an erasure's hiding: a parked product's, which no
+	 * question reads while it is parked (`person_event_revenue` for revenue
+	 * analytics, `person_distinct_ids` for batch exports). Nothing is asked
+	 * of them, and the answer does not name them.
+	 */
+	absent?: ReadonlySet<string>;
+}
+
+/**
+ * Whether R2 SQL refused a statement because this table is not there: a 404
+ * naming it, as Basin SQL answers for a table never made, such as a parked
+ * product's (`iceberg table not found "plovent.person_event_revenue"`).
+ */
+export function tableMissing(error: unknown, table: string): boolean {
+	return (
+		error instanceof QueryError &&
+		error.status === 404 &&
+		new RegExp(`(^|\\W)${table}(\\W|$)`).test(error.message)
+	);
 }
 
 /** Where each table keeps a person, and by which of their ids. */
@@ -236,44 +268,51 @@ async function ask(
 const NOT_ASKED = { error: "not looked for: past what this invocation spends hiding" };
 
 /**
- * The days each table holds these people in: a statement a run of their
- * ids, each run one query, or one per table where that fails; what each
- * run finds joined. A table that fails, or is not asked, says so.
+ * The days each of `tables` holds these people in: a statement a run of
+ * their ids, each run one query, or one per table where that fails; what
+ * each run finds joined. A table that fails, or is not asked, says so; one
+ * R2 SQL says is not there is left out, and not asked again.
  */
 async function locate(
 	ids: readonly string[],
 	engine: QueryEngine,
 	allowance: Allowance,
+	tables: readonly Target[],
 ): Promise<Map<string, Found | { error: string }>> {
-	const located = new Map<string, Found | { error: string }>(TABLES.map((t) => [t.table, []]));
+	const located = new Map<string, Found | { error: string }>(tables.map((t) => [t.table, []]));
+	const missing = new Set<string>();
 	const join = (table: string, found: Found | { error: string }) => {
 		const was = located.get(table);
 		if (!Array.isArray(was)) return;
 		located.set(table, Array.isArray(found) ? [...was, ...found] : found);
 	};
-	for (const run of statementRuns(ids, (r) => asking(TABLES, valuesOf(r)))) {
+	for (const run of statementRuns(ids, (r) => asking(tables, valuesOf(r)))) {
 		const values = valuesOf(run);
+		const there = tables.filter((t) => !missing.has(t.table));
+		if (there.length === 0) break;
 		if (!allowance.take(1)) {
-			for (const target of TABLES) join(target.table, NOT_ASKED);
+			for (const target of there) join(target.table, NOT_ASKED);
 			break;
 		}
 		try {
-			for (const [table, found] of await ask(TABLES, values, engine)) join(table, found);
+			for (const [table, found] of await ask(there, values, engine)) join(table, found);
 			continue;
 		} catch {
 			// Each on its own below, so the others are still found.
 		}
 		await Promise.all(
-			TABLES.map(async (target) => {
+			there.map(async (target) => {
 				if (!allowance.take(1)) return join(target.table, NOT_ASKED);
 				try {
 					join(target.table, (await ask([target], values, engine)).get(target.table) ?? []);
 				} catch (error) {
-					join(target.table, { error: scrub(error) });
+					if (tableMissing(error, target.table)) missing.add(target.table);
+					else join(target.table, { error: scrub(error) });
 				}
 			}),
 		);
 	}
+	for (const table of missing) located.delete(table);
 	return located;
 }
 
@@ -320,7 +359,9 @@ async function hideIn(
 
 /**
  * Hides these people from every table, each table on its own: one failing
- * leaves the others hidden. Returns what happened per table, in counts.
+ * leaves the others hidden. Returns what happened per table, in counts, for
+ * every table but those left out: a parked product's, and any R2 SQL says
+ * is not there.
  */
 export async function hideFromTables(
 	personIds: readonly string[],
@@ -337,17 +378,22 @@ export async function hideFromTables(
 
 	// Found a run at a time; hidden with every id at once, a file a partition.
 	const values = { ids, keys };
-	const located = await locate(ids, deps.engine, allowance);
+	const tables = TABLES.filter((target) => !deps.absent?.has(target.table));
+	const located = await locate(ids, deps.engine, allowance, tables);
 	const results = await Promise.all(
-		TABLES.map(async (target) => {
-			const found = located.get(target.table) ?? [];
-			if (!Array.isArray(found)) return [target.table, found] as const;
-			try {
-				return [target.table, await hideIn(target, found, values, deps, allowance)] as const;
-			} catch (error) {
-				return [target.table, { error: scrub(error) }] as const;
-			}
-		}),
+		tables
+			.flatMap((target) => {
+				const found = located.get(target.table);
+				return found === undefined ? [] : [{ target, found }];
+			})
+			.map(async ({ target, found }) => {
+				if (!Array.isArray(found)) return [target.table, found] as const;
+				try {
+					return [target.table, await hideIn(target, found, values, deps, allowance)] as const;
+				} catch (error) {
+					return [target.table, { error: scrub(error) }] as const;
+				}
+			}),
 	);
 	return Object.fromEntries(results);
 }
@@ -355,17 +401,26 @@ export async function hideFromTables(
 /** A session id as capture keeps one: what is written into SQL below. */
 const SESSION = /^[A-Za-z0-9-]{1,70}$/;
 
-/** The days a table holds a session's rows in, of those that arrived between `arrivals`. */
+/** A project id as a deployment's `PROJECTS` allows one (`packages/adapters`): written into SQL below. */
+const PROJECT = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+
+/**
+ * The days a table holds a project's session's rows in, of those that
+ * arrived between `arrivals` and come from a block: a deletion's row, which
+ * has none, is not counted.
+ */
 async function sessionDays(
 	table: string,
-	sessionId: string,
+	session: { projectId: string; sessionId: string },
 	arrivals: { from: number; to: number },
 	engine: QueryEngine,
 ): Promise<Found> {
 	const { rows } = await engine.run({
 		sql:
 			`SELECT date_trunc('day', __ingest_ts) AS day, count(*) AS n ` +
-			`FROM ${EVENTS_NAMESPACE}.${table} WHERE session_id = '${sessionId}' ` +
+			`FROM ${EVENTS_NAMESPACE}.${table} ` +
+			`WHERE project_id = '${session.projectId}' AND session_id = '${session.sessionId}' ` +
+			`AND block_key IS NOT NULL ` +
 			`AND __ingest_ts >= ${timestamp(new Date(arrivals.from))} AND __ingest_ts < ${timestamp(new Date(arrivals.to))} ` +
 			`GROUP BY date_trunc('day', __ingest_ts)`,
 		reads: ["__ingest_ts"],
@@ -378,51 +433,74 @@ async function sessionDays(
 /**
  * A recording's console lines, hidden as its rows are, but on their own: a
  * deployment may keep none, and a line no row is left for is in no list,
- * so a failure is said rather than thrown.
+ * so a failure is said rather than thrown. Null where R2 SQL says the
+ * deployment has no `console_logs` table: there is nothing to hide.
  */
-async function hideLines(hide: () => Promise<Hidden>): Promise<Hidden> {
+async function hideLines(hide: () => Promise<Hidden>): Promise<Hidden | null> {
 	try {
 		return await hide();
 	} catch (error) {
-		return { error: scrub(error) };
+		return tableMissing(error, CONSOLE_LOGS_TABLE) ? null : { error: scrub(error) };
 	}
+}
+
+/** A recording to hide: its project and session, and its blocks' keys, each that session's own. */
+export interface SessionToHide {
+	projectId: string;
+	sessionId: string;
+	/** Its blocks' R2 keys, as listed under the project's and session's own prefix. */
+	blockKeys: readonly string[];
 }
 
 /**
  * Hides one session's recording from every query: an equality delete on
- * `session_id` in each day its rows, and then its console lines, arrived,
- * between `arrivals`, epoch ms. What deleting a recording does before it
- * deletes the blocks. Says what it did per table.
+ * `block_key`, its blocks' keys, in each day its rows, and then its console
+ * lines, arrived between `arrivals`, epoch ms. What deleting a recording
+ * does before it deletes the blocks. Says what it did per table.
+ *
+ * By block, not by `session_id`: a session id is the browser's, so a site's
+ * visitor could send another site's as their own, and a delete by it would
+ * hide that site's recording too. A block's key names its project
+ * (`recordings/<period>/<project>/<session>/…`), so what is hidden is this
+ * project's alone, and the days are asked by `project_id` too. Each key is
+ * checked to be this session's before anything is asked. One column, as
+ * every equality delete here is: the kind Basin SQL was measured honouring.
  */
 export async function hideSession(
-	sessionId: string,
+	session: SessionToHide,
 	arrivals: { from: number; to: number },
 	deps: HideDeps,
 ): Promise<Record<string, Hidden>> {
+	const { projectId, sessionId } = session;
 	if (!SESSION.test(sessionId)) throw new Error("hide: not a session id");
-	const values = { ids: [sessionId], keys: [] };
+	if (!PROJECT.test(projectId)) throw new Error("hide: not a project id");
+	const prefixes = RETENTIONS.map((period) => recordingSessionPrefix(period, projectId, sessionId));
+	const keys = [...new Set(session.blockKeys)].sort();
+	if (!keys.every((key) => prefixes.some((prefix) => key.startsWith(prefix))))
+		throw new Error("hide: a block key is not this project's session's");
+	const values = { ids: keys, keys: [] };
 	const allowance = new Allowance(HIDING_SUBREQUESTS);
-	const bySession = (table: string): Target => ({
+	const byBlock = (table: string): Target => ({
 		table,
-		columns: [{ column: "session_id", by: "ids" }],
+		columns: [{ column: "block_key", by: "ids" }],
 	});
 	const rows = await hideIn(
-		bySession(RECORDINGS_TABLE),
-		await sessionDays(RECORDINGS_TABLE, sessionId, arrivals, deps.engine),
+		byBlock(RECORDINGS_TABLE),
+		await sessionDays(RECORDINGS_TABLE, session, arrivals, deps.engine),
 		values,
 		deps,
 		allowance,
 	);
 	const lines = await hideLines(async () =>
 		hideIn(
-			bySession(CONSOLE_LOGS_TABLE),
-			await sessionDays(CONSOLE_LOGS_TABLE, sessionId, arrivals, deps.engine),
+			byBlock(CONSOLE_LOGS_TABLE),
+			await sessionDays(CONSOLE_LOGS_TABLE, session, arrivals, deps.engine),
 			values,
 			deps,
 			allowance,
 		),
 	);
-	return { [RECORDINGS_TABLE]: rows, [CONSOLE_LOGS_TABLE]: lines };
+	return { [RECORDINGS_TABLE]: rows, ...(lines ? { [CONSOLE_LOGS_TABLE]: lines } : {}) };
 }
 
 /** Blocks a page: their keys are short, so a page is small. */
@@ -491,8 +569,11 @@ async function recordingBlocks(
 export interface ErasedRecordings {
 	blocks_deleted: number;
 	hidden: Hidden;
-	/** Their console lines, hidden by `person_id` wherever they are still seen. */
-	console_logs: Hidden;
+	/**
+	 * Their console lines, hidden by `person_id` wherever they are still
+	 * seen; left out where the deployment has no `console_logs` table.
+	 */
+	console_logs?: Hidden;
 }
 
 /**
@@ -551,6 +632,6 @@ export async function eraseRecordings(
 	return {
 		blocks_deleted: keys.length,
 		hidden: "rows" in hidden ? { ...hidden, rows } : hidden,
-		console_logs,
+		...(console_logs ? { console_logs } : {}),
 	};
 }

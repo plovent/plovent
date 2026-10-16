@@ -63,9 +63,10 @@ async function write(
 		retention = "30d",
 		suffix = "a".repeat(32),
 		session = SESSION,
-	}: { retention?: RecordingRetention; suffix?: string; session?: string } = {},
+		project = "p1",
+	}: { retention?: RecordingRetention; suffix?: string; session?: string; project?: string } = {},
 ): Promise<string> {
-	const key = recordingBlockKey(retention, "p1", session, start, end, suffix);
+	const key = recordingBlockKey(retention, project, session, start, end, suffix);
 	await store.put(key, await compressBlock(lines));
 	return key;
 }
@@ -163,25 +164,32 @@ describe("playback", () => {
 describe("deleteRecording", () => {
 	function ports(store: RecordingStore) {
 		const rows: RecordingRow[] = [];
-		const hidden: Array<{ sessionId: string; arrivals: { from: number; to: number } }> = [];
+		const hidden: Array<{
+			session: Parameters<DeletePorts["hide"]>[0];
+			arrivals: { from: number; to: number };
+		}> = [];
 		const calls: string[] = [];
 		const deleting: DeletePorts = {
 			store,
 			rows: { emit: async (r) => void rows.push(...r) },
-			hide: async (sessionId, arrivals) => {
+			hide: async (session, arrivals) => {
 				calls.push("hide");
-				hidden.push({ sessionId, arrivals });
+				hidden.push({ session, arrivals });
 				return { rows: 2, partitions: 1, delete_files: 1 };
 			},
 		};
 		return { deleting, rows, hidden, calls };
 	}
 
-	it("hides the rows where they arrived, marks the deletion, then deletes the blocks", async () => {
+	it("hides the rows where they arrived, by its blocks, marks the deletion, then deletes them", async () => {
 		const memo = memory({ now: NOW - DAY });
-		await write(memo.store, "x\n", NOW - DAY - 60_000, NOW - DAY);
+		const first = await write(memo.store, "x\n", NOW - DAY - 60_000, NOW - DAY);
 		memo.clock.now = NOW - DAY + 30_000;
-		await write(memo.store, "y\n", NOW - DAY, NOW - DAY + 20_000, { suffix: "b".repeat(32) });
+		const second = await write(memo.store, "y\n", NOW - DAY, NOW - DAY + 20_000, {
+			suffix: "b".repeat(32),
+		});
+		// Another site's session of the same id: not this project's to hide, nor to delete.
+		const elsewhere = await write(memo.store, "z\n", NOW - DAY, NOW - DAY + 1, { project: "p2" });
 		memo.calls.length = 0;
 		const { deleting, rows, hidden, calls } = ports(memo.store);
 		const deleted = await deleteRecording("p1", SESSION, deleting, NOW);
@@ -190,12 +198,14 @@ describe("deleteRecording", () => {
 			hidden: { rows: 2, partitions: 1, delete_files: 1 },
 			tombstone: false,
 		});
+		// The project's own blocks' keys: a delete by them reaches nobody else's rows.
 		expect(hidden).toEqual([
 			{
-				sessionId: SESSION,
+				session: { projectId: "p1", sessionId: SESSION, blockKeys: [first, second] },
 				arrivals: { from: NOW - DAY - 3_600_000, to: NOW - DAY + 30_000 + 3_600_000 },
 			},
 		]);
+		expect(memo.blocks.has(elsewhere)).toBe(true);
 		expect([...calls, ...memo.calls]).toEqual([
 			"hide",
 			`put ${recordingDeletedKey("30d", "p1", SESSION)}`,

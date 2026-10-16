@@ -12,6 +12,7 @@ import { authFor, BASE_PATH } from "./auth.ts";
 import type { Env } from "./env.ts";
 import { approvalPage, decide } from "./approvals.ts";
 import { account, consent, setup, signIn } from "./pages.ts";
+import { recordings } from "./recordings.ts";
 
 const json = (body: unknown, status = 200) =>
 	new Response(JSON.stringify(body), {
@@ -35,6 +36,10 @@ export default {
 		if (path === "/approve" && request.method === "POST") return decide(request, env, auth);
 		if (request.method !== "GET")
 			return new Response(null, { status: 405, headers: { allow: "GET" } });
+		// A session recording, its player's data, and the project's recordings (API.md §9).
+		if (path === "/recordings" || path.startsWith("/recordings/")) {
+			return recordings(request, env, auth);
+		}
 		switch (path) {
 			case "/":
 				return Response.redirect(new URL("/account", url).toString(), 302);

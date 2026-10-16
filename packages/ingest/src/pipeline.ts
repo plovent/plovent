@@ -21,6 +21,7 @@ import {
 	personKeyFor,
 	rollupAheadOf,
 	type RollupRow,
+	storedJson,
 } from "@plovent/schema";
 import {
 	extractDistinctId,
@@ -179,8 +180,13 @@ async function withExceptionsProcessed(
 	return out.filter((_, index) => !dropped.has(index));
 }
 
+/** The project token a payload is sent under: its envelope's, else its first event's. */
+export function payloadToken(payload: Pick<WirePayload, "token" | "events">): string | null {
+	return payload.token ?? firstEventToken(payload.events);
+}
+
 export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<IngestResult> {
-	const token = payload.token ?? firstEventToken(payload.events);
+	const token = payloadToken(payload);
 	if (!token) throw new IngestError("No project token in request", 401);
 
 	const tenant = await deps.tenants.byToken(token);
@@ -396,7 +402,7 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 				const result = outcome.results[k];
 				if (!result) throw new Error("Person layer returned fewer results than events");
 				event.person_id = result.person_id;
-				event.person_properties = JSON.stringify(result.properties);
+				event.person_properties = storedJson(result.properties);
 				event.person_created_at = result.created_at;
 			}
 			person = outcome.results[outcome.results.length - 1] ?? null;
@@ -412,7 +418,7 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 				// snapshot of it when there is one, the id it would get when not, and
 				// never an upgrade.
 				event.person_id = person?.person_id ?? (derived as string);
-				event.person_properties = person ? JSON.stringify(person.properties) : "{}";
+				event.person_properties = person ? storedJson(person.properties) : "{}";
 				event.person_created_at = person?.created_at ?? null;
 				continue;
 			}

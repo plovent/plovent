@@ -1,0 +1,12 @@
+{
+  // The recordings pages' script runs in a browser, not the Worker: the DOM's
+  // types. Its tests run in workerd, beside the Worker's, and are checked with
+  // them (`../tsconfig.json`).
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "types": []
+  },
+  "include": ["*.ts"],
+  "exclude": ["*.test.ts"]
+}

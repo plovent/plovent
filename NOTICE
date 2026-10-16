@@ -281,6 +281,36 @@ PostHog's experiments — https://github.com/PostHog/posthog
       context.py (breakdown_limit) and posthog/hogql/constants.py
       (BREAKDOWN_VALUES_LIMIT)
 
+PostHog's experiment running-time calculator — https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) PostHog Inc.
+  Ported from commit 7010e51660030249f57b81af64b48e408be9fff5, each credited
+  at the point of use; nothing under ee/ was read:
+
+    packages/query/src/experiment-estimate.ts
+      the calculator of products/experiments/backend/
+      running_time_calculator.py; the helpers of frontend/src/scenes/
+      experiments/RunningTimeCalculator/calculations.ts and
+      runningTimeLogic.ts (remainingDays); DEFAULT_MDE, of
+      products/experiments/frontend/constants.ts
+    packages/api/src/experimentestimate.ts, experimentschema.ts
+      the calculate_running_time view's inputs, derivations and refusals,
+      of products/experiments/backend/presentation/views.py and
+      serializers.py (RunningTimeCalculationInputSerializer,
+      RunningTimeBaselineStatsSerializer); running_time_calculation's
+      keys, of experiment_service.py (RUNNING_TIME_CALCULATION_KEYS)
+    packages/query/src/experiment-estimate.test.ts, packages/api/src/
+    experimentestimate.node.test.ts
+      the cases of products/experiments/backend/test/
+      test_running_time_calculator.py, of test_presentation_api.py's
+      TestCalculateRunningTimeEndpoint, and of the frontend's
+      calculations.test.ts and runningTimeLogic.test.ts
+    packages/api/src/settings.ts (TEST_FILTERED_KINDS,
+    test_account_filters_default_checked)
+      the kinds taking filterTestAccounts read off the schema, as
+      products/product_analytics/backend/insight_test_account_filters.py
+      reads them; the team's test_account_filters_default_checked, of
+      posthog/models/team/team.py
+
 PostHog's event and property definitions — https://github.com/PostHog/posthog
   MIT License (everything outside its ee/ directory), Copyright (c) PostHog Inc.
   Ported from commit 019dfc51092f0ffbee804bc3f7156de9402ef964, each credited
@@ -378,6 +408,22 @@ PostHog's session replay — https://github.com/PostHog/posthog
       remote config's autocapture_opt_out, from posthog/models/remote_config.py
       at commit 88b920df153c26b23f6bcbb0fd7eed73ebfcf6a7, with its
       test_autocapture_opt_out_toggle
+
+  And the player's reading of a recording, from commit
+  7010e51660030249f57b81af64b48e408be9fff5, common/replay-shared/src/:
+
+    apps/auth/player/events.ts
+      a recorded event as PostHog's player reads it: snapshot-processing/
+      decompress.ts (decompressEvent, gzip only), chunk-large-mutations.ts,
+      and the checks of process-all-snapshots.ts that drop what the
+      Replayer would throw on
+    apps/auth/player/events.test.ts
+      decompress.test.ts's gzip cases
+    apps/auth/player/player.ts
+      the window shown and the inactivity skipped, after segmenter.ts; the
+      Replayer's settings, after rrweb-plugins/index.ts's
+      COMMON_REPLAYER_CONFIG, with its placeholder image, from
+      mobile/transformer/shared.ts
 
 PostHog's logs — https://github.com/PostHog/posthog
   MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
@@ -1439,6 +1485,27 @@ Django REST framework — https://www.django-rest-framework.org/
   ports version 3.17.2's `search_smart_split` (rest_framework/filters.py),
   how an annotations search splits its terms, and holds its fields'
   messages.
+
+PostHog's capture and flags limits — https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
+  PostHog Inc. Followed from commit 7010e51660030249f57b81af64b48e408be9fff5,
+  each credited at the point of use (API.md §3.10):
+
+    packages/wire-posthog/src/responses.ts (billingLimited, rateLimited,
+    flagsRateLimited, quotaLimited in remote config)
+      how a project over its quota or a request over a rate limit is
+      answered: the first protocol's billing limit taken as `{"status": "Ok"}`
+      from rust/capture/src/v0_endpoint.rs, a rate limit's 429 from
+      rust/capture/src/api.rs, /flags' 429 body from
+      rust/feature-flags/src/api/errors.rs, and remote config's
+      quotaLimited with sessionRecording false from
+      posthog/models/remote_config.py
+    packages/wire-posthog/src/decode.ts (MAX_BATCH_EVENTS)
+      the 1,000 events a request may carry, capture's one count,
+      MAX_RAW_SPANS_PER_REQUEST in rust/capture/src/otel/mod.rs
+    packages/edge/src/limits.ts (DEFAULT_CLIENT_RATE_LIMIT)
+      an address allowed more than a token, after FLAGS_IP_REPLENISH_RATE and
+      FLAGS_BUCKET_REPLENISH_RATE in rust/feature-flags/src/config.rs
 
 Django — https://www.djangoproject.com/
   BSD 3-Clause License, Copyright (c) Django Software Foundation and

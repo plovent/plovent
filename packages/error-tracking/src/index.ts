@@ -48,7 +48,14 @@ export {
 	type SymbolRef,
 } from "./frames.ts";
 export { sha512Hex } from "./hash.ts";
-export { fetchSourceMap, type FetchContext, MAX_RESPONSE_BYTES, TIMEOUT_MS } from "./fetcher.ts";
+export {
+	fetchSourceMap,
+	type FetchContext,
+	type FetchGuard,
+	MAX_RESPONSE_BYTES,
+	TIMEOUT_MS,
+} from "./fetcher.ts";
+export { type HostPolicy, sourceMapHosts } from "./hosts.ts";
 export {
 	backfillAppProperties,
 	mobileReleaseHashId,
@@ -178,6 +185,7 @@ export {
 	tableStore,
 } from "./store.ts";
 export {
+	type BatchContext,
 	exceptionProcessor,
 	type ExceptionProcessorOptions,
 	type IngestOutcome,

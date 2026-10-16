@@ -188,10 +188,16 @@ export interface DeletePorts {
 	store: RecordingStore;
 	rows: RecordingRowSink;
 	/**
-	 * Hides the session's rows that arrived in this span, epoch ms, from every
-	 * query: an equality delete on `session_id`. Says what it did.
+	 * Hides the session's rows and console lines that arrived in this span,
+	 * epoch ms, from every query: an equality delete on `block_key`, these
+	 * blocks' keys, each listed under the project's own prefix, so that only
+	 * its rows are hidden whatever another project's session is called. Says
+	 * what it did.
 	 */
-	hide(sessionId: string, arrivals: { from: number; to: number }): Promise<unknown>;
+	hide(
+		session: { projectId: string; sessionId: string; blockKeys: readonly string[] },
+		arrivals: { from: number; to: number },
+	): Promise<unknown>;
 }
 
 export interface DeletedRecording {
@@ -222,7 +228,10 @@ export async function deleteRecording(
 		last = Math.max(last, block.uploaded);
 	}
 	// A row arrives after its block is written: within the roll, give or take clocks.
-	const hidden = await ports.hide(sessionId, { from: first - HOUR_MS, to: last + HOUR_MS });
+	const hidden = await ports.hide(
+		{ projectId, sessionId, blockKeys: blocks.map((block) => block.key) },
+		{ from: first - HOUR_MS, to: last + HOUR_MS },
+	);
 	const retentions = [...new Set(blocks.map((block) => block.retention))];
 	await Promise.all(
 		retentions.map((retention) =>

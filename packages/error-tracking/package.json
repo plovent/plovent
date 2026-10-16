@@ -15,6 +15,7 @@
     "@plovent/query": "workspace:*",
     "@plovent/schema": "workspace:*",
     "acorn": "catalog:",
-    "fzstd": "catalog:"
+    "fzstd": "catalog:",
+    "tldts": "catalog:"
   }
 }

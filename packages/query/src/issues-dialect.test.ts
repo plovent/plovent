@@ -5,6 +5,7 @@
  */
 
 import { afterAll, describe, expect, it } from "vitest";
+import { inflated } from "./big.fixture.ts";
 import { LOCAL_CATALOG } from "./catalog.ts";
 import { checkDialect } from "./dialect.ts";
 import { comparable, datafusionWith, hasDuckDb, hasUv } from "./engines.fixture.ts";
@@ -151,13 +152,14 @@ describe("the issue list's SQL, as Basin SQL takes it", () => {
 	}
 });
 
-describe.skipIf(!hasDuckDb() || !hasUv())("the issue list's SQL, in both engines", () => {
-	const { engine, done } = madeEngine(EVENTS);
+/** Each plan in both engines over `events`, with the same answers. */
+function inBothEngines(events: Made[]): void {
+	const { engine, done } = madeEngine(events);
 	afterAll(done);
 	const local = { project: "test", catalog: LOCAL_CATALOG } as const;
 	const duckPlans = plans({ ...local, dialect: "duckdb" });
 	const fusionPlans = plans({ ...local, dialect: "r2sql" });
-	const tables = madeFusionTables(EVENTS);
+	const tables = madeFusionTables(events);
 	for (const [i, [name, plan]] of duckPlans.entries()) {
 		it(name, async () => {
 			const duck = comparable((await engine.run(plan)).rows);
@@ -168,4 +170,20 @@ describe.skipIf(!hasDuckDb() || !hasUv())("the issue list's SQL, in both engines
 			expect(fusion).toEqual(duck);
 		});
 	}
+}
+
+describe.skipIf(!hasDuckDb() || !hasUv())("the issue list's SQL, in both engines", () => {
+	inBothEngines(EVENTS);
 });
+
+// Every exception is over Basin SQL's cap on JSON (`json.ts`): the same
+// questions, each event's properties past it, both as ingest stored them
+// before it put nested members last and as it stores them now.
+for (const order of ["nested first", "stored"] as const) {
+	describe.skipIf(!hasDuckDb() || !hasUv())(
+		`the issue list's SQL, in both engines, every event past the cap, ${order}`,
+		() => {
+			inBothEngines(inflated(EVENTS, order));
+		},
+	);
+}

@@ -12,10 +12,45 @@
  */
 
 import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { promisify } from "node:util";
+import { JSON_CAP } from "./json.ts";
 import type { QueryEngine, QueryPlan, QueryResult } from "./types.ts";
 
 const run = promisify(execFile);
+
+/**
+ * DuckDB's JSON functions, each made to refuse a document over Basin SQL's
+ * cap as Basin SQL does (`json.ts`): a macro of the function's own name,
+ * which DuckDB resolves before the function, around the function itself. So
+ * a query that reads JSON past the cap without the dialect's guard fails
+ * here, not in a deployment. Every engine here runs with them; the dialect
+ * reads past the cap by the functions' full names, `system.main.…`, where
+ * Basin SQL's reads use regular expressions instead.
+ */
+export const JSON_CAP_MACROS = (
+	[
+		["json_extract", ["doc, path"]],
+		["json_extract_string", ["doc, path"]],
+		["json_value", ["doc, path"]],
+		["json_exists", ["doc, path"]],
+		["json_type", ["doc", "doc, path"]],
+		["json_keys", ["doc", "doc, path"]],
+		["json_array_length", ["doc", "doc, path"]],
+		["json_contains", ["doc, needle"]],
+	] as const
+)
+	.map(([name, forms]) => {
+		const capped = `CASE WHEN strlen(doc) > ${JSON_CAP} THEN error(concat('${name}() argument 1 exceeds the maximum byte length of ${JSON_CAP} (got ', strlen(doc), ' bytes), as Basin SQL refuses it')) ELSE doc END`;
+		const each = forms.map((params) => {
+			const rest = params.split(", ").slice(1);
+			return `(${params}) AS system.main.${name}(${[capped, ...rest].join(", ")})`;
+		});
+		return `CREATE OR REPLACE TEMP MACRO ${name}${each.join(", ")};`;
+	})
+	.join("\n");
 
 export interface DuckDbOptions {
 	/** Parquet for each table, by the name the query uses (`LOCAL_CATALOG`). */
@@ -38,11 +73,29 @@ export class DuckDbEngine implements QueryEngine {
 			([name, path]) =>
 				`CREATE OR REPLACE VIEW ${name} AS SELECT * FROM read_parquet('${path}', hive_partitioning=true);`,
 		);
-		const script = `${views.join("\n")}\n${plan.sql};`;
-		const { stdout } = await run(this.options.binary ?? "duckdb", ["-json", "-c", script], {
-			maxBuffer: this.options.max_output_bytes ?? 64 * 1024 * 1024,
-		});
-		const rows = stdout.trim() === "" ? [] : (JSON.parse(stdout) as unknown);
-		return { rows: Array.isArray(rows) ? rows : [] };
+		const script = `${JSON_CAP_MACROS}\n${views.join("\n")}\n${plan.sql};`;
+		const options = { maxBuffer: this.options.max_output_bytes ?? 64 * 1024 * 1024 };
+		const binary = this.options.binary ?? "duckdb";
+		// On the command line, where a carriage return in a string stays one: the
+		// CLI drops it from a file. From a file only past what a command line holds.
+		if (script.length < LONGEST_COMMAND) {
+			return rowsOf((await run(binary, ["-json", "-c", script], options)).stdout);
+		}
+		const dir = await mkdtemp(join(tmpdir(), "duckdb-"));
+		try {
+			const file = join(dir, "q.sql");
+			await writeFile(file, script);
+			return rowsOf((await run(binary, ["-json", "-f", file], options)).stdout);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
 	}
+}
+
+/** Characters of SQL passed on a command line: macOS takes 1 MiB of arguments and environment. */
+const LONGEST_COMMAND = 256 * 1024;
+
+function rowsOf(stdout: string): QueryResult {
+	const rows = stdout.trim() === "" ? [] : (JSON.parse(stdout) as unknown);
+	return { rows: Array.isArray(rows) ? rows : [] };
 }

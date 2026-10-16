@@ -103,7 +103,7 @@ anything written in them.
 | `window` | `{"from", "to"}`: which events count (below) | the last 7 days, `{"from": "-7d"}`; for `events`, the last 24 hours; for `retention`, its last `total_intervals` periods |
 | `timezone` | An IANA name, such as `Europe/Berlin` | the project's |
 | `filters` | Filters, all of which must match ([references/filters.md](references/filters.md)) | none |
-| `filter_test_accounts` | Leave out the project's internal and test users | `false` |
+| `filter_test_accounts` | Leave out the project's internal and test users: by default every event from a local development host | the project's `test_account_filters_default_checked`, `true` unless set: send `false` to count them |
 | `person_properties` | `at_event`, a person as they were at each event; or `current`, as they are now, which costs a join | `at_event` |
 | `dry_run` | Price the question and read nothing | `false` |
 | `max_bytes` | Refuse the question above this many bytes: lower than the deployment's limit, never higher | the deployment's `QUERY_MAX_BYTES`, 10 GB unless set |
@@ -214,7 +214,10 @@ PostHog's are. Read `detail`: it says what is wrong in words.
 An error is an issue: the `error_issues` question lists them, counted from
 the events. The `error_issue` tool reads one with its counts as they arrive,
 `provisional`, and `cloudflare`: the terms that find its latest occurrence
-in Cloudflare's Workers Logs. The ids that cross over are the session id
+in Cloudflare's Workers Logs; and, where the token may watch recordings,
+`recordings`, the visits it hit. The `recording_timeline` tool says what
+happened in one, in order, and each recording's `player_url` is where the
+person watches it. The ids that cross over are the session id
 (`session.id` there), the visitor's anonymous id (`user.id`), a request's
 Ray ID and a trace id; Cloudflare's own MCP server answers for its side.
 How, both ways, and how to be told of an issue as it happens:
@@ -236,4 +239,4 @@ from 1. The whole mapping, and what plovent does differently on purpose:
 | [references/questions.md](references/questions.md) | Writing a trend, funnel, retention, stickiness, lifecycle, list or actors question: each kind's fields, an example and its answer |
 | [references/filters.md](references/filters.md) | Filtering or breaking down: filter types, operators, groups of filters, cohorts, group analytics and actions |
 | [references/from-posthog.md](references/from-posthog.md) | Translating a PostHog query or insight, or explaining a number that differs from PostHog's |
-| [references/errors-and-cloudflare.md](references/errors-and-cloudflare.md) | Investigating an error: its issue, its session and requests, and following them into Cloudflare's Workers Logs and back |
+| [references/errors-and-cloudflare.md](references/errors-and-cloudflare.md) | Investigating an error: its issue, the recordings of the visits it hit and what happened in them, its requests, and following them into Cloudflare's Workers Logs and back |

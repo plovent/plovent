@@ -107,6 +107,35 @@ describe("the saving layer (`saving.rs`)", () => {
 		expect(web.hits).toHaveLength(2);
 	});
 
+	it("a fetch held back by the project's hosts or hour is said on the frame, never kept as a failure", async () => {
+		const { store, web } = setup();
+		let open = false;
+		const guarded = (caches = new SymbolCaches()) =>
+			symbolResolver({
+				store,
+				fetch: {
+					...web.fetch,
+					guard: {
+						refuses: () => (open ? undefined : "cdn.example.com is not ours"),
+						take: async () => Number.POSITIVE_INFINITY,
+						spent: async () => undefined,
+					},
+				},
+				caches,
+				now: () => NOW,
+			});
+		expect(await guarded().resolve({ url: URL_ }, 0, 10)).toEqual({
+			kind: "other",
+			message: "Not fetched: cdn.example.com is not ours",
+		});
+		expect(web.hits).toEqual([]);
+		expect(store.symbols.sets()).toEqual([]);
+		// Allowed later, as when the project lists the host: fetched, the frame resolved.
+		open = true;
+		expect(await guarded().resolve({ url: URL_ }, 0, 10)).toMatchObject({ line: 1 });
+		expect(web.hits).toHaveLength(2);
+	});
+
 	it("test_invalid_sourcemap_handling: a map that does not decode is a kept failure", async () => {
 		const { store, web, resolverOf } = setup({
 			[`GET ${URL_}`]: scriptAndMap[`GET ${URL_}`],

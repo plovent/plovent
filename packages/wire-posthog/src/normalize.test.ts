@@ -101,4 +101,27 @@ describe("what ingest moves out of properties", () => {
 		);
 		expect(JSON.parse(event.properties)).toMatchObject({ $browser_version: 153, plan: "pro" });
 	});
+
+	it("stores the members with flat values first, so a query reads them past Basin SQL's cap on JSON", () => {
+		const event = normalize(
+			{
+				event: "$exception",
+				distinct_id: "d",
+				properties: {
+					$exception_list: [{ type: "Error", stacktrace: { frames: [{ line: 1 }] } }],
+					$exception_types: ["Error"],
+					$set: { email: "a@b.c" },
+					$exception_fingerprint: "fp",
+				},
+			},
+			CTX,
+			false,
+		);
+		expect(Object.keys(JSON.parse(event.properties) as Record<string, unknown>)).toEqual([
+			"$exception_types",
+			"$exception_fingerprint",
+			"$exception_list",
+			"$set",
+		]);
+	});
 });

@@ -71,6 +71,12 @@ export interface Definitions {
 	autocaptureExceptions?: boolean;
 	/** Whether remote config turns click autocapture off: the project's `autocapture_opt_out`. */
 	autocaptureOptOut?: boolean;
+	/**
+	 * The hosts error tracking fetches scripts' source maps from, the
+	 * project's `source_map_hosts` (API.md §5.22); absent, or empty, for the
+	 * site of each exception's page.
+	 */
+	sourceMapHosts?: string[];
 	/** Whether remote config turns console capture to logs on: the project's `logs_capture_console_logs`. */
 	captureConsoleLogs?: boolean;
 	/**
@@ -167,6 +173,9 @@ export async function definitionsOf(
 		surveysOptIn: listed.settings.surveys_opt_in === true,
 		autocaptureExceptions: exceptionAutocaptureOf(listed.settings),
 		autocaptureOptOut: listed.settings.autocapture_opt_out === true,
+		sourceMapHosts: Array.isArray(listed.settings.source_map_hosts)
+			? listed.settings.source_map_hosts.filter((host): host is string => typeof host === "string")
+			: [],
 		captureConsoleLogs: listed.settings.logs_capture_console_logs === true,
 		sessionReplay: replaySettingsOf(listed.settings),
 		capturePerformance: listed.settings.capture_performance_opt_in === true,

@@ -16,6 +16,16 @@
  * grammar is documented as liable to change.
  */
 
+import {
+	FIRST_KEY_PATTERN,
+	JSON_CAP,
+	KEYS_PATTERN,
+	MEMBERS_PATTERN,
+	memberPattern,
+	SPLIT_PATTERN,
+	stringLiteral,
+	utf8Length,
+} from "./json.ts";
 import { perLine } from "./lines.ts";
 import type { Interval, WeekStart } from "./types.ts";
 
@@ -26,16 +36,47 @@ export type DialectName = "r2sql" | "duckdb";
 
 export interface Dialect {
 	readonly name: DialectName;
-	/** A value of `person_properties`, by key, as text. */
-	jsonString(column: string, key: string): string;
 	/**
 	 * Any value of a JSON column, by key, as text: a number as its digits,
 	 * `true` as `true`. Null when the key is absent. `key` is SQL — a literal,
-	 * or a column, as when the keys come from `jsonKeys`.
+	 * or a column, as when the keys come from `jsonPartKeys`.
+	 *
+	 * Every JSON read here keeps to Basin SQL's 2,000-byte cap on a JSON
+	 * function's argument (`json.ts`). A literal key is read from a document
+	 * of any size, exactly where its member is within the cap and null where
+	 * it is not; a key from a column, from a document within the cap only.
 	 */
 	jsonText(column: string, key: string): string;
-	/** The keys of a JSON object column, as a list for `unnest`. */
+	/** Text at a path of keys, `properties.a.b`: the first key read as `jsonText` reads a literal one. */
+	jsonPath(column: string, keys: readonly string[]): string;
+	/**
+	 * The keys of a JSON object column, as a list for `unnest`. Past the cap,
+	 * the keys alone where they fit, `{"key":0,…}`, and none where they do not:
+	 * `jsonParts` and `jsonPartKeys` read every key, and every value.
+	 */
 	jsonKeys(column: string): string;
+	/**
+	 * A call of one of Basin SQL's JSON functions (`JSON_FUNCTIONS`), its name
+	 * and its arguments as SQL, as an asker wrote it in `POST /v0/sql`, made to
+	 * keep to the cap as `jsonText` does: its document read by the member its
+	 * first key names where that key is a literal, and within the cap where not.
+	 */
+	jsonCall(name: string, args: readonly string[]): string;
+	/**
+	 * A JSON object column as documents within the cap, as a list for
+	 * `unnest`: the column itself where it is within; else one document for
+	 * each member, `{"key":value}`, so that every key and every value within
+	 * the cap is read; null where its members cannot be read apart.
+	 */
+	jsonParts(column: string): string;
+	/**
+	 * The keys of one of `jsonParts`' documents, as a list for `unnest`: its
+	 * own, or the one key of a member over the cap, whose value reads as null;
+	 * and one null where there is no document.
+	 */
+	jsonPartKeys(part: string): string;
+	/** Whether JSON text is over the cap, so that no JSON function reads it. */
+	jsonOverCap(text: string): string;
 	/** Not null exactly when the value at `key` is a JSON number. */
 	jsonNumber(column: string, key: string): string;
 	/** Not null exactly when the value at `key` is a JSON boolean. */
@@ -44,7 +85,8 @@ export interface Dialect {
 	 * The value at `key` as its raw JSON text — a string with its quotes, an
 	 * object as its JSON — so its type survives: `false`, `0` and `"false"`
 	 * stay apart, and a JSON `null` is the text `null`. Null when the key is
-	 * absent. Basin SQL's `json_get_json`, the slice of the stored text.
+	 * absent. Basin SQL's `json_get_json`, the slice of the stored text; and
+	 * past the cap the same slice as the pattern finds it, at any size.
 	 */
 	jsonRaw(column: string, key: string): string;
 	/**
@@ -123,6 +165,83 @@ const localTime = (column: string, zone: string) =>
 	isUtc(zone) ? column : `((${column} AT TIME ZONE 'UTC') AT TIME ZONE ${literal(zone)})`;
 
 /**
+ * Whether text of `bytes` is at most `most`, as a difference rather than
+ * `octet_length(text) <= most`: Basin SQL refuses the plan of a window or a
+ * sort whose key holds a `CASE` comparing a function's result by `<`, `<=`,
+ * `>` or `>=` (`octet_length` and `strpos` alike, measured 2026-10-16), and
+ * these reads are window keys, as a survey's submission is.
+ */
+const atMost = (bytes: string, most: number) => `${bytes} - ${most} <= 0`;
+
+const fits = (text: string) => atMost(`octet_length(${text})`, JSON_CAP);
+
+/** `column` where it is within the cap; null where it is over. */
+const within = (column: string) => `CASE WHEN ${fits(column)} THEN ${column} END`;
+
+/** The first group of a regular expression, `pattern` itself rather than SQL: null without a match. */
+const group = (text: string, pattern: string) =>
+	// `regexp_match` answers every group of the first match; these patterns' one is first.
+	`(regexp_match(${text}, ${literal(pattern)}))[1]`;
+
+/**
+ * A document within the cap whose top-level `key` is `column`'s: the column
+ * itself where it is within; else its member `key` alone, `{"key":value}`,
+ * where the pattern reaches one and it fits; else null.
+ */
+function holding(column: string, key: string): string {
+	const value = group(column, memberPattern(key));
+	const head = `{${JSON.stringify(key)}:`;
+	return `CASE WHEN ${fits(column)} THEN ${column} WHEN ${atMost(`octet_length(${value})`, JSON_CAP - utf8Length(head) - 1)} THEN concat(${literal(head)}, ${value}, '}') END`;
+}
+
+/** The document a JSON function reads `key`, SQL, from: by its member for a literal; within the cap for a column. */
+function documentOf(column: string, key: string): string {
+	const named = stringLiteral(key);
+	return named === null ? within(column) : holding(column, named);
+}
+
+/** Each member a document of its own, after a `chr(1)`, which no JSON text holds bare. */
+const R2_PARTS = "concat(chr(1), '{${1}}')";
+
+/**
+ * `column`'s value at `key`, SQL, as raw JSON: `json_get_json` where the
+ * column is within the cap; past it, the slice the pattern captures, which no
+ * JSON function reads, so whole at any size. Basin SQL evaluates a branch of
+ * a `CASE` only on its own rows, measured 2026-10-15.
+ */
+function rawJson(column: string, key: string): string {
+	const named = stringLiteral(key);
+	if (named === null) return `json_get_json(${within(column)}, ${key})`;
+	return `CASE WHEN ${fits(column)} THEN json_get_json(${column}, ${key}) ELSE ${group(column, memberPattern(named))} END`;
+}
+
+/**
+ * Whether `column` has the top-level `key`, SQL a literal names, as
+ * `json_contains` answers it: past the cap, true where the pattern reaches
+ * the key, false where it steps over every member without, and null where
+ * it cannot tell. Basin SQL's `json_contains` of no document is false, so
+ * the document it reads past the cap stands for the answer, `{"key":0}` or
+ * `{}`, and the null is a `CASE`'s.
+ */
+function containsOf(column: string, key: string, named: string): string {
+	const head = `{${JSON.stringify(named)}:0}`;
+	const present = `regexp_like(${column}, ${literal(memberPattern(named))})`;
+	const stepped = `regexp_like(${column}, ${literal(MEMBERS_PATTERN)})`;
+	const doc = `CASE WHEN ${fits(column)} THEN ${column} WHEN ${present} THEN ${literal(head)} WHEN ${stepped} THEN '{}' END`;
+	return `CASE WHEN ${fits(column)} OR ${present} OR ${stepped} THEN json_contains(${doc}, ${key}) END`;
+}
+
+/**
+ * A JSON object column's keys: past the cap, from a document of the keys
+ * alone, each value made a 0, where every member is stepped over and the
+ * keys fit.
+ */
+function keysOf(column: string): string {
+	const keys = `concat('{', rtrim(regexp_replace(${column}, ${literal(KEYS_PATTERN)}, '\${1}:0,', 'g'), ','), '}')`;
+	return `json_object_keys(CASE WHEN ${fits(column)} THEN ${column} WHEN regexp_like(${column}, ${literal(MEMBERS_PATTERN)}) AND ${fits(keys)} THEN ${keys} END)`;
+}
+
+/**
  * R2 SQL's JSON functions, from the scalar-function reference. Its
  * troubleshooting guide says JSON path operators (`->>`) are not implemented
  * and suggests denormalizing instead. `json_get_str` was the one function here
@@ -131,15 +250,44 @@ const localTime = (column: string, zone: string) =>
  */
 export const R2SQL: Dialect = {
 	name: "r2sql",
-	jsonString: (column, key) => `json_get_str(${column}, ${literal(key)})`,
 	// `json_get_str` is null for a number; `json_as_text` is not. And every one
 	// of these takes its key from a column as readily as from a literal, which
 	// is what listing a JSON column's keys needs. Both measured 2026-09-25.
-	jsonText: (column, key) => `json_as_text(${column}, ${key})`,
-	jsonKeys: (column) => `json_object_keys(${column})`,
-	jsonNumber: (column, key) => `json_get_float(${column}, ${key})`,
-	jsonBoolean: (column, key) => `json_get_bool(${column}, ${key})`,
-	jsonRaw: (column, key) => `json_get_json(${column}, ${key})`,
+	jsonText: (column, key) => `json_as_text(${documentOf(column, key)}, ${key})`,
+	jsonPath: (column, keys) =>
+		`json_as_text(${holding(column, keys[0] as string)}, ${keys.map(literal).join(", ")})`,
+	jsonKeys: keysOf,
+	jsonCall: (name, args) => {
+		const [doc, key] = args;
+		if (doc === undefined) return `${name}()`;
+		if (name === "json_object_keys" && args.length === 1) return keysOf(doc);
+		const named = key === undefined ? null : stringLiteral(key);
+		if (name === "json_get_json" && named !== null && args.length === 2) {
+			return rawJson(doc, key as string);
+		}
+		const rest = args.slice(1);
+		if (name === "json_contains") {
+			if (named !== null && args.length === 2) return containsOf(doc, key as string, named);
+			// Within the cap, as written; past it, null rather than the false of no document.
+			return `CASE WHEN ${fits(doc)} THEN json_contains(${[within(doc), ...rest].join(", ")}) END`;
+		}
+		const guarded = named === null ? within(doc) : holding(doc, named);
+		return `${name}(${[guarded, ...rest].join(", ")})`;
+	},
+	// Split only where the patterns step over every member, or they would match
+	// inside a nested object.
+	jsonParts: (column) =>
+		`CASE WHEN ${fits(column)} THEN make_array(${column}) WHEN regexp_like(${column}, ${literal(MEMBERS_PATTERN)}) THEN string_to_array(substr(regexp_replace(${column}, ${literal(SPLIT_PATTERN)}, ${R2_PARTS}, 'g'), 2), chr(1)) END`,
+	// Past the cap a part is one member: its key's JSON string, read as a document of its own.
+	jsonPartKeys: (part) => {
+		const raw = group(part, FIRST_KEY_PATTERN);
+		const name = `json_as_text(CASE WHEN ${atMost(`octet_length(${raw})`, JSON_CAP - 6)} THEN concat('{"k":', ${raw}, '}') END, 'k')`;
+		return `CASE WHEN ${fits(part)} THEN json_object_keys(${part}) ELSE make_array(${name}) END`;
+	},
+	jsonOverCap: (text) => `NOT (${fits(text)})`,
+	jsonNumber: (column, key) => `json_get_float(${documentOf(column, key)}, ${key})`,
+	jsonBoolean: (column, key) => `json_get_bool(${documentOf(column, key)}, ${key})`,
+	jsonRaw: rawJson,
 	local: localTime,
 	// Wall time in R2 SQL carries its zone, so the cut is already the instant;
 	// and interval arithmetic on it is calendar arithmetic, so the Sunday week
@@ -180,23 +328,66 @@ export const R2SQL: Dialect = {
 	textLength: (text) => `character_length(${text})`,
 };
 
-/** A JSON path to one key, quoted, from SQL that names the key. */
-const duckPath = (key: string) =>
-	// Its `\` and `"` escaped, or a key holding one ends the path: DuckDB refuses it.
-	`concat('$."', replace(replace(${key}, '\\', '\\\\'), '"', '\\"'), '"')`;
+/**
+ * A JSON pointer to one key, from SQL that names the key: `~` and `/` written
+ * `~0` and `~1`, and nothing else, so any key is one, the empty one included,
+ * which DuckDB's `$."…"` paths refuse.
+ */
+const duckPath = (key: string) => `concat('/', replace(replace(${key}, '~', '~0'), '/', '~1'))`;
+
+/** A JSON pointer to keys, one inside another, as a literal. */
+const duckKeys = (keys: readonly string[]) =>
+	literal(keys.map((key) => `/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`).join(""));
+
+/**
+ * DuckDB has no cap, so it keeps to Basin SQL's the same way: no JSON function
+ * is handed a document over it, and the tests' DuckDB refuses one that is
+ * (`JSON_CAP_MACROS`). Past it, DuckDB reads the member itself, with its own
+ * functions by their full names, `system.main`, which those macros leave be:
+ * the regular expressions are Basin SQL's, run in DataFusion by the tests, and
+ * DuckDB plans their long patterns slowly, 2.7 s for one funnel, measured
+ * 2026-10-16.
+ */
+const duckFits = (text: string) => atMost(`strlen(${text})`, JSON_CAP);
+
+const duckWithin = (column: string) => `CASE WHEN ${duckFits(column)} THEN ${column} END`;
+
+/** As `holding`: the column within the cap; else its member `key` alone, where that fits. */
+function duckHolding(column: string, key: string): string {
+	const member = `json_object(${literal(key)}, system.main.json_extract(${column}, ${duckKeys([key])}))`;
+	return `CASE WHEN ${duckFits(column)} THEN ${column} WHEN ${duckFits(member)} THEN ${member} END`;
+}
+
+function duckDocument(column: string, key: string): string {
+	const named = stringLiteral(key);
+	return named === null ? duckWithin(column) : duckHolding(column, named);
+}
 
 export const DUCKDB: Dialect = {
 	name: "duckdb",
-	jsonString: (column, key) => `json_extract_string(${column}, ${literal(`$.${key}`)})`,
-	jsonText: (column, key) => `json_extract_string(${column}, ${duckPath(key)})`,
-	jsonKeys: (column) => `json_keys(${column})`,
+	jsonText: (column, key) => `json_extract_string(${duckDocument(column, key)}, ${duckPath(key)})`,
+	jsonPath: (column, keys) =>
+		`json_extract_string(${duckHolding(column, keys[0] as string)}, ${duckKeys(keys)})`,
+	jsonKeys: (column) =>
+		`CASE WHEN ${duckFits(column)} THEN json_keys(${column}) ELSE system.main.json_keys(${column}) END`,
+	// DuckDB has none of Basin SQL's JSON functions, so a call of one runs only there.
+	jsonCall: (name, args) => `${name}(${args.join(", ")})`,
+	jsonParts: (column) =>
+		`CASE WHEN ${duckFits(column)} THEN [${column}] ELSE list_transform(system.main.json_keys(${column}), lambda k: json_object(k, system.main.json_extract(${column}, ${duckPath("k")}))) END`,
+	jsonPartKeys: (part) =>
+		`CASE WHEN ${duckFits(part)} THEN json_keys(${part}) ELSE [system.main.json_keys(${part})[1]] END`,
+	jsonOverCap: (text) => `NOT (${duckFits(text)})`,
 	jsonNumber: (column, key) =>
-		`CASE WHEN json_type(${column}, ${duckPath(key)}) IN ('DOUBLE', 'BIGINT', 'UBIGINT') THEN 1 END`,
+		`CASE WHEN json_type(${duckDocument(column, key)}, ${duckPath(key)}) IN ('DOUBLE', 'BIGINT', 'UBIGINT') THEN 1 END`,
 	jsonBoolean: (column, key) =>
-		`CASE WHEN json_type(${column}, ${duckPath(key)}) = 'BOOLEAN' THEN 1 END`,
+		`CASE WHEN json_type(${duckDocument(column, key)}, ${duckPath(key)}) = 'BOOLEAN' THEN 1 END`,
 	// Cast: DuckDB's JSON type comes out of its CLI as the value itself, a JSON
 	// `null` as nothing at all.
-	jsonRaw: (column, key) => `CAST(json_extract(${column}, ${duckPath(key)}) AS VARCHAR)`,
+	jsonRaw: (column, key) => {
+		const read = (fn: string, doc: string) => `CAST(${fn}(${doc}, ${duckPath(key)}) AS VARCHAR)`;
+		if (stringLiteral(key) === null) return read("json_extract", duckWithin(column));
+		return `CASE WHEN ${duckFits(column)} THEN ${read("json_extract", column)} ELSE ${read("system.main.json_extract", column)} END`;
+	},
 	local: localTime,
 	// DuckDB's wall time has no zone, so the cut goes back through it.
 	periodStart: (unit, column, zone, weekStart) =>

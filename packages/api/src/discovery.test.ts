@@ -70,8 +70,8 @@ const ANSWERS = {
 	],
 };
 
-function setup(options: Partial<ApiOptions> = {}) {
-	const { plans, run } = engine(ANSWERS);
+function setup(options: Partial<ApiOptions> = {}, answers: typeof ANSWERS = ANSWERS) {
+	const { plans, run } = engine(answers);
 	const all: ApiOptions = {
 		tokens: new MemoryTokenStore(),
 		now: () => NOW,
@@ -193,6 +193,23 @@ describe("GET /v0/properties", () => {
 			{ name: "signup_at", property_type: "DateTime", is_numerical: false },
 			{ name: "utm_source", property_type: "String", is_numerical: false },
 		]);
+	});
+
+	it("counts what it could not list, past Basin SQL's cap on JSON, and names no property for it", async () => {
+		const none = { present: 0, nonnull: 0, numbers: 0, booleans: 0, sample: null };
+		const { call } = setup({}, {
+			...ANSWERS,
+			keys: [...ANSWERS.keys, { ...none, key: null, present: 3 }] as typeof ANSWERS.keys,
+			person_keys: [{ ...none, key: null, present: 2 }, ...ANSWERS.person_keys],
+		} as typeof ANSWERS);
+		const events = await call("/v0/properties");
+		expect(v.is(PropertyList, events.body)).toBe(true);
+		expect(typed(events.body.properties).map(({ name }) => name)).not.toContain("null");
+		expect(events.body.meta).toMatchObject({ unlisted: 3 });
+		const people = await call("/v0/properties?type=person");
+		expect(typed(people.body.properties).map(({ name }) => name)).toEqual(["email"]);
+		expect(people.body.meta).toMatchObject({ unlisted: 2 });
+		expect((await setup().call("/v0/properties")).body.meta).not.toHaveProperty("unlisted");
 	});
 
 	it("reads only the events asked about, and people as they are now", async () => {

@@ -695,7 +695,8 @@ async function eventKeys(
 		answering,
 	);
 	const row = promoted.result.rows[0] ?? {};
-	const found = keyed.result.rows.map((keyRow) => described(String(keyRow.key), keyRow, now));
+	const { keyRows, unlisted } = keysAndUnlisted(keyed.result.rows);
+	const found = keyRows.map((keyRow) => described(String(keyRow.key), keyRow, now));
 	const byKey = new Map(found.map((property) => [property.name, property]));
 	for (const [name, column] of Object.entries(PROMOTED_PROPERTIES)) {
 		const present = Number(row[`${column}_present`] ?? 0);
@@ -705,7 +706,23 @@ async function eventKeys(
 		if (held) held.present = Math.max(held.present, present);
 		else found.push({ name, inferred: "String", present });
 	}
-	return { found, meta: metaOfAll([keyed, promoted]) };
+	return { found, meta: { ...metaOfAll([keyed, promoted]), ...unlisted } };
+}
+
+/**
+ * The keys discovery listed, and how many documents it could not: those
+ * over Basin SQL's 2,000-byte cap on JSON functions whose members cannot be
+ * read apart, a member nested more than ten deep among them, come back as a
+ * row of their own under a null key (`keyStats` in `@plovent/query`).
+ */
+function keysAndUnlisted(rows: ReadonlyArray<Record<string, unknown>>): {
+	keyRows: Array<Record<string, unknown>>;
+	unlisted: { unlisted?: number };
+} {
+	const keyRows = rows.filter((row) => row.key !== null && row.key !== undefined);
+	const left = rows.find((row) => row.key === null || row.key === undefined);
+	const count = Number(left?.present ?? 0);
+	return { keyRows, unlisted: count > 0 ? { unlisted: count } : {} };
 }
 
 /** People's property keys, or a group type's, as they are now, each inferred. */
@@ -722,9 +739,10 @@ async function ownersKeys(
 		{ raw: true, refresh },
 		answering,
 	);
+	const { keyRows, unlisted } = keysAndUnlisted(answered.result.rows);
 	return {
-		found: answered.result.rows.map((row) => described(String(row.key), row, now)),
-		meta: { ...metaOf(answered), window: undefined },
+		found: keyRows.map((row) => described(String(row.key), row, now)),
+		meta: { ...metaOf(answered), window: undefined, ...unlisted },
 	};
 }
 

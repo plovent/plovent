@@ -15,6 +15,12 @@
  * One object for the deployment: a read-modify-write per issue or revoke, and
  * a lookup per first use in a location — `auth.ts` caches the answer for a
  * minute.
+ *
+ * ## What a revocation takes
+ *
+ * A token goes with every token it issued, and every token those issued,
+ * down the line: what it handed out is no more trusted than it is. So
+ * revoking a leaked token also ends the tokens someone made with it.
  */
 
 import { DurableObject } from "cloudflare:workers";
@@ -28,6 +34,15 @@ export const TOKENS_OBJECT = "tokens";
 export const TOKEN_PREFIX = "prc_";
 
 const HOUR_MS = 3_600_000;
+
+/**
+ * How long a token lasts when its issuer names no `expires_at`: 90 days.
+ * Long enough that a token a server or CI holds is renewed four times a year,
+ * not every week; short enough that one left in a shell's history, a CI log
+ * or an agent's transcript stops working within the quarter. A token that
+ * must never stop says `expires_at: null`, and is revoked when it is done.
+ */
+export const DEFAULT_TOKEN_LIFETIME_MS = 90 * 24 * HOUR_MS;
 
 export interface TokenRecord {
 	id: string;
@@ -71,14 +86,27 @@ export interface NewToken {
 	limited: boolean;
 }
 
+/** What a revocation took: the token, and every token it issued, down the line. */
+export interface Revoked {
+	/** The revoked token's hash, so a cached copy can be dropped. */
+	hash: string;
+	/** The tokens it issued, and those they issued, revoked with it: each one's id and hash. */
+	minted: Array<{ id: string; hash: string }>;
+}
+
 /** Where tokens are kept: the Durable Object in a deployment, a Map in a test. */
 export interface TokenStore {
 	issue(token: NewToken, now: number): Promise<TokenRecord>;
 	list(): Promise<TokenRecord[]>;
-	/** The revoked token's hash, so a cached copy can be dropped; null if there was none. */
-	revoke(id: string): Promise<{ hash: string } | null>;
+	/** Revokes the token and every token it issued, down the line; null if there was none. */
+	revoke(id: string): Promise<Revoked | null>;
 	/** The token with this hash, if it exists and has not expired. */
 	verify(hash: string, now: number): Promise<TokenRecord | null>;
+	/**
+	 * The token with this id, if it exists and has not expired: what the auth
+	 * Worker asks of a token a person signed in with, which it keeps no copy of.
+	 */
+	find(id: string, now: number): Promise<TokenRecord | null>;
 	/** Bytes this token's questions read in the hour starting at `hour`, epoch ms. */
 	used(id: string, hour: number): Promise<number>;
 	/** Adds bytes read to this token's hour. */
@@ -239,14 +267,33 @@ export class TokenDO extends DurableObject implements TokenStore {
 			.map(recordOf);
 	}
 
-	async revoke(id: string): Promise<{ hash: string } | null> {
+	async revoke(id: string): Promise<Revoked | null> {
 		this.ensureSchema();
-		const row = this.sql
-			.exec<{ hash: string }>("SELECT hash FROM tokens WHERE id = ?", id)
-			.toArray()[0];
-		if (!row) return null;
-		this.sql.exec("DELETE FROM tokens WHERE id = ?", id);
-		return { hash: row.hash };
+		// The token, and each token issued by one already in the line: read, then deleted together.
+		const line = `WITH RECURSIVE line(id) AS (
+			SELECT id FROM tokens WHERE id = ?
+			UNION SELECT tokens.id FROM tokens JOIN line ON tokens.created_by = line.id
+		)`;
+		const rows = this.sql
+			.exec<{ id: string; hash: string }>(
+				`${line} SELECT id, hash FROM tokens WHERE id IN (SELECT id FROM line)`,
+				id,
+			)
+			.toArray();
+		const own = rows.find((row) => row.id === id);
+		if (!own) return null;
+		this.sql.exec(`${line} DELETE FROM tokens WHERE id IN (SELECT id FROM line)`, id);
+		return {
+			hash: own.hash,
+			minted: rows.filter((row) => row.id !== id).map((row) => ({ id: row.id, hash: row.hash })),
+		};
+	}
+
+	async find(id: string, now: number): Promise<TokenRecord | null> {
+		this.ensureSchema();
+		const row = this.sql.exec<TokenRow>("SELECT * FROM tokens WHERE id = ?", id).toArray()[0];
+		if (!row || (row.expires_at !== null && row.expires_at <= now)) return null;
+		return recordOf(row);
 	}
 
 	async verify(hash: string, now: number): Promise<TokenRecord | null> {
@@ -298,8 +345,9 @@ export function objectTokenStore(namespace: DurableObjectNamespace<TokenDO>): To
 	return {
 		issue: async (token, now) => (await stub().issue(token, now)) as TokenRecord,
 		list: async () => (await stub().list()) as TokenRecord[],
-		revoke: async (id) => (await stub().revoke(id)) as { hash: string } | null,
+		revoke: async (id) => (await stub().revoke(id)) as Revoked | null,
 		verify: async (hash, now) => (await stub().verify(hash, now)) as TokenRecord | null,
+		find: async (id, now) => (await stub().find(id, now)) as TokenRecord | null,
 		used: async (id, hour) => (await stub().used(id, hour)) as number,
 		charge: async (id, hour, bytes) => {
 			await stub().charge(id, hour, bytes);
@@ -343,11 +391,30 @@ export class MemoryTokenStore implements TokenStore {
 		return [...this.tokens.values()].map(withoutHash);
 	}
 
-	async revoke(id: string): Promise<{ hash: string } | null> {
+	async revoke(id: string): Promise<Revoked | null> {
 		const found = this.tokens.get(id);
 		if (!found) return null;
-		this.tokens.delete(id);
-		return { hash: found.hash };
+		const line = new Set([id]);
+		for (let grew = true; grew;) {
+			grew = false;
+			for (const token of this.tokens.values()) {
+				if (line.has(token.created_by) && !line.has(token.id)) {
+					line.add(token.id);
+					grew = true;
+				}
+			}
+		}
+		const minted = [...line]
+			.filter((each) => each !== id)
+			.map((each) => ({ id: each, hash: (this.tokens.get(each) as { hash: string }).hash }));
+		for (const each of line) this.tokens.delete(each);
+		return { hash: found.hash, minted };
+	}
+
+	async find(id: string, now: number): Promise<TokenRecord | null> {
+		const token = this.tokens.get(id);
+		if (!token || (token.expires_at !== null && token.expires_at <= now)) return null;
+		return withoutHash(token);
 	}
 
 	async verify(hash: string, now: number): Promise<TokenRecord | null> {

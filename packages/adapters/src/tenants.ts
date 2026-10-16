@@ -22,6 +22,9 @@ export type TenantSettings = Pick<
 	| "session_recording"
 	| "heatmaps_opt_in"
 	| "capture_dead_clicks"
+	| "daily_event_quota"
+	| "rate_limit"
+	| "client_rate_limit"
 >;
 
 /** The `wrangler.jsonc` vars that set them, for self-deploy. */
@@ -61,6 +64,9 @@ export function tenantSettingsFromVars(vars: object): TenantSettings {
 		const value = flag(name);
 		if (value !== undefined) settings[key] = value;
 	}
+	// The day's events, where set: false for none; unset, the default holds where it is counted.
+	const quota = countOrOff("DAILY_EVENT_QUOTA", read("DAILY_EVENT_QUOTA"));
+	if (quota !== undefined) settings.daily_event_quota = quota === false ? null : quota;
 	const recording = read("SESSION_RECORDING");
 	if (recording !== undefined && recording !== false && recording !== "false") {
 		const retention = recording === true || recording === "true" ? "30d" : recording;
@@ -78,6 +84,25 @@ export function tenantSettingsFromVars(vars: object): TenantSettings {
 }
 
 /**
+ * A count a var or a `PROJECTS` entry sets — a quota, a limit, a number of
+ * days — as a JSON number or its digits: a positive whole number, or false
+ * for none. Undefined where unset; anything else refused at startup, as a
+ * switch is.
+ */
+export function countOrOff(name: string, value: unknown): number | false | undefined {
+	if (value === undefined || value === "") return undefined;
+	if (value === false || value === "false") return false;
+	const n =
+		typeof value === "number" ? value : typeof value === "string" ? Number(value) : Number.NaN;
+	if (!Number.isSafeInteger(n) || n < 1) {
+		throw new Error(
+			`${name} must be a positive whole number, or false for none, not ${JSON.stringify(value)}`,
+		);
+	}
+	return n;
+}
+
+/**
  * One project, given directly: no lookup, no network, no cache to go stale.
  * Self-deploy reads its projects, one or several, with
  * `StaticProjectRegistry` (`projects.ts`), which is this for each.
@@ -91,8 +116,8 @@ export class StaticTenantResolver implements TenantResolver {
 		// let two projects share persons. Refuse it at startup, not per event.
 		assertProjectId(projectId);
 		this.token = token;
-		// Self-deploy is unmetered by construction: the customer pays Cloudflare
-		// directly, and there is nobody to bill.
+		// Nobody to bill: the customer pays Cloudflare directly. A daily quota is
+		// the usage meter's to hold (`usage.ts`).
 		this.tenant = { project_id: projectId, enabled: true, quota: null, ...settings };
 	}
 

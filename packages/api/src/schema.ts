@@ -3333,7 +3333,14 @@ export const TokenRequest = v.strictObject({
 			),
 		),
 	),
-	expires_at: v.optional(Instant),
+	expires_at: v.optional(
+		v.pipe(
+			v.nullable(Instant),
+			v.description(
+				"When it stops working: 90 days from now unless sent, and never for `null`. No later than its issuer's own expiry, where it has one (§8)",
+			),
+		),
+	),
 	projects: v.optional(
 		v.pipe(
 			list(ProjectId, 1, 100),
@@ -3352,6 +3359,12 @@ export const Token = v.object({
 	scopes: v.array(v.picklist(GRANTS)),
 	mask: v.string(),
 	created_at: v.string(),
+	created_by: v.pipe(
+		v.string(),
+		v.description(
+			"Who issued it: a token's id, or `admin` for `ADMIN_TOKEN`. Revoking that token revokes this one (§8)",
+		),
+	),
 	last_used_at: v.nullable(v.string()),
 	expires_at: v.nullable(v.string()),
 	projects: v.pipe(
@@ -3384,6 +3397,77 @@ export const IssuedToken = v.object({
 });
 
 export const TokenList = v.object({ tokens: v.array(Token) });
+
+// ---------------------------------------------------------------------------
+// The deployment's health (§4.8), as `health.ts` answers it.
+
+const HealthTime = v.nullable(v.pipe(v.string(), v.description("ISO 8601")));
+
+export const HealthAnswer = v.object({
+	status: v.pipe(
+		v.picklist(["ok", "unhealthy"]),
+		v.description("`unhealthy` where it found any problem"),
+	),
+	checked_at: v.pipe(v.string(), v.description("ISO 8601")),
+	version: v.pipe(
+		v.nullable(
+			v.object({ id: v.string(), tag: v.nullable(v.string()), timestamp: v.nullable(v.string()) }),
+		),
+		v.description("The Worker version that answered, where it knows"),
+	),
+	problems: v.pipe(
+		v.array(v.object({ code: v.string(), subject: v.string(), detail: v.string() })),
+		v.description(
+			"Each one logged as an error by the hourly check, so a Workers Issue: `late`, `daily_job_failed`, `erasure_waiting`, `rows_dropped`, `dropped_rows_unread`",
+		),
+	),
+	heartbeats: v.pipe(
+		v.nullable(
+			v.array(
+				v.object({
+					name: v.string(),
+					state: v.picklist(["ok", "late", "failing", "idle"]),
+					ok_at: HealthTime,
+					failed_at: HealthTime,
+					error: v.nullable(v.string()),
+					due_at: HealthTime,
+				}),
+			),
+		),
+		v.description(
+			"The hourly cron and each part of its work, the daily job's start, and each alarm that schedules work: when each last went well, last failed, and is due again. Null without the `HEALTH` object",
+		),
+	),
+	daily_job: v.nullable(
+		v.object({
+			started_at: HealthTime,
+			ended_at: HealthTime,
+			exit_code: v.nullable(v.number()),
+			reason: v.nullable(v.string()),
+		}),
+	),
+	erasures: v.nullable(v.object({ pending: v.number(), oldest_pending_at: HealthTime })),
+	dropped_rows: v.pipe(
+		v.nullable(
+			v.object({
+				from: v.string(),
+				to: v.string(),
+				rows: v.array(
+					v.object({
+						pipeline_id: v.string(),
+						error_family: v.string(),
+						error_type: v.string(),
+						count: v.number(),
+					}),
+				),
+				error: v.optional(v.string()),
+			}),
+		),
+		v.description(
+			"What Pipelines dropped in the last 24 hours, by pipeline and cause, from Cloudflare's GraphQL Analytics API. Null without `ACCOUNT_ANALYTICS_TOKEN`",
+		),
+	),
+});
 
 // ---------------------------------------------------------------------------
 // Feature flags (FLAGS.md §5): PostHog's Rules v2 `filters`, config version 2,
@@ -3981,7 +4065,7 @@ export const GuardrailsAnswer = v.object({
 	watch: v.pipe(
 		v.nullable(v.looseObject({ status: v.string() })),
 		v.description(
-			"Its latest widening's watch: `watching`, `rolled_back`, `cleared` or `stopped`, its last check's verdicts, and its rollback; null where none was watched",
+			"Its latest widening's watch: `watching`, `rolled_back`, `cleared` or `stopped`, its last check's verdicts — each `clear` or `insufficient` one with how far it sees, `detectable` — and its rollback; null where none was watched",
 		),
 	),
 });
@@ -5122,6 +5206,24 @@ export const Issue = v.object({
 	created_at: v.string(),
 	live: v.optional(IssueLive),
 	cloudflare: v.optional(IssueCloudflare),
+	recordings: v.optional(
+		v.pipe(
+			v.nullable(
+				v.array(
+					v.object({
+						id: v.pipe(v.string(), v.description("The session's id")),
+						start_time: v.string(),
+						recording_duration: v.pipe(v.number(), v.description("Whole seconds")),
+						start_url: v.nullable(v.string()),
+						player_url: v.optional(v.pipe(v.string(), v.description("Where a person watches it"))),
+					}),
+				),
+			),
+			v.description(
+				"One issue's (§5.22): up to 3 recordings of sessions in which it occurred, started in the week before it was last seen, newest first; null where they could not be read just now. Only for a caller with `session_recording:read`, where the deployment records",
+			),
+		),
+	),
 });
 
 /**
@@ -5758,6 +5860,12 @@ const SettingsFields = {
 			"What leaves out internal and test users: filters, all of which a question asking `filter_test_accounts` adds to its own. The `persons` list takes the person and cohort filters alone, as PostHog's",
 		),
 	),
+	test_account_filters_default_checked: v.pipe(
+		v.boolean(),
+		v.description(
+			"PostHog's `test_account_filters_default_checked`: whether a question that says nothing of `filter_test_accounts` leaves test accounts out, wherever one is asked — `/v0/query`, insights, alerts, guardrail checks, estimates — and a new experiment that says nothing does. On unless set false, where PostHog's is off and only a default for its interface's toggle",
+		),
+	),
 	path_cleaning_filters: v.pipe(
 		list(PathCleaningFilter, 0, 100),
 		v.description(
@@ -5780,6 +5888,26 @@ const SettingsFields = {
 		v.boolean(),
 		v.description(
 			"PostHog's `autocapture_exceptions_opt_in`: whether remote config turns the browser's capture of uncaught errors and rejected promises on, `@plovent/browser`'s and posthog-js's. On unless set to false, where PostHog's is off: errors are what an agent diagnoses first, and an exceptions guardrail sees nothing a page throws without them",
+		),
+	),
+	source_map_hosts: v.pipe(
+		list(
+			v.pipe(
+				v.string(),
+				v.trim(),
+				v.toLowerCase(),
+				v.regex(
+					/^(\*\.)?[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/,
+					"a host is a name such as `cdn.example.com`, or `*.` before a domain for every host under it",
+				),
+			),
+			0,
+			50,
+		),
+		// Each once, as listed.
+		v.transform((hosts) => [...new Set(hosts)]),
+		v.description(
+			"The hosts error tracking fetches a script's source map from, where an exception's frame names its script by URL and no map was uploaded for it (§5.22): each a host, such as `cdn.example.com`, or `*.` before a domain for the domain and every host under it. Empty, unless set, for the site of the page each exception came from, by its request's `Origin`: its host and every host of the same registrable domain. Fetches are also held to `SOURCE_MAP_FETCHES_PER_HOUR` and `SOURCE_MAP_BYTES_PER_HOUR`",
 		),
 	),
 	autocapture_opt_out: v.pipe(
@@ -6190,10 +6318,14 @@ export const PrivacyNotice = v.pipe(
 export const ProjectSettingsRequest = v.pipe(
 	v.strictObject({
 		test_account_filters: v.optional(SettingsFields.test_account_filters),
+		test_account_filters_default_checked: v.optional(
+			SettingsFields.test_account_filters_default_checked,
+		),
 		path_cleaning_filters: v.optional(SettingsFields.path_cleaning_filters),
 		custom_channel_type_rules: v.optional(SettingsFields.custom_channel_type_rules),
 		surveys_opt_in: v.optional(SettingsFields.surveys_opt_in),
 		autocapture_exceptions_opt_in: v.optional(SettingsFields.autocapture_exceptions_opt_in),
+		source_map_hosts: v.optional(SettingsFields.source_map_hosts),
 		autocapture_opt_out: v.optional(SettingsFields.autocapture_opt_out),
 		logs_capture_console_logs: v.optional(SettingsFields.logs_capture_console_logs),
 		logs_retention_days: v.optional(SettingsFields.logs_retention_days),
@@ -6929,6 +7061,14 @@ export const RecordingSummary = v.object({
 	),
 	recording_ttl: v.pipe(v.number(), v.description("Days until `expiry_time`.")),
 	ongoing: v.pipe(v.boolean(), v.description("Whether a block arrived in the last 5 minutes.")),
+	player_url: v.optional(
+		v.pipe(
+			v.string(),
+			v.description(
+				"Where a person watches it: the auth Worker's player, where the deployment has one.",
+			),
+		),
+	),
 });
 
 export const RecordingsAnswer = v.object({
@@ -8420,6 +8560,112 @@ export const Answer = v.variant("kind", [
 
 export const Recording = v.object({ recording: RecordingSummary });
 
+const said = (what: string) => v.optional(v.pipe(v.string(), v.description(what)));
+
+/**
+ * A moment of a recording's timeline (§5.8): its offset and time, its kind,
+ * and each field of its kind where it has one; a text the recording masked
+ * never.
+ */
+export const TimelineEntry = v.object({
+	offset: v.pipe(
+		v.string(),
+		v.description(
+			"From the recording's first moment, as a clock reads it: `m:ss` or `h:mm:ss`, a minus before it began",
+		),
+	),
+	time: v.string(),
+	kind: v.pipe(
+		v.picklist([
+			"page",
+			"click",
+			"rage_click",
+			"dead_click",
+			"submit",
+			"change",
+			"exception",
+			"console",
+			"network",
+			"flag",
+			"event",
+			"left",
+		]),
+		v.description(
+			"`page` (`url`, `title`, or a screen's `screen`), `click`, `rage_click` and `dead_click` (`tag`, `text` or `label`, `selector`), `submit` and `change` (`tag`, `selector`), `exception` (`type`, `message`, `frame`, `issue_id`), `console` (`level`, `message`), `network` (`status`, `method`, `url`, `ray_id`), `flag` (`flag`, `value`), `event` (`event`), `left` (`url`)",
+		),
+	),
+	url: said("A page's, a failed request's, or where the visitor left"),
+	title: said("The page's title, where the recording did not mask it"),
+	screen: said("A mobile screen's name"),
+	tag: said("What was clicked, sent or changed: its tag"),
+	text: said("Its text, where the recording did not mask it; never a field's"),
+	label: said("Its `aria-label`, where it has no text, as its text is shown"),
+	selector: said("A short selector of it: its tag and id, or a test id, name and classes"),
+	type: said("An exception's type"),
+	message: said("An exception's message, or a console line's"),
+	frame: said("An exception's top in-app frame: source, line and column, and function"),
+	issue_id: said("An exception's error tracking issue"),
+	level: v.optional(v.picklist(["warn", "error"])),
+	status: v.optional(
+		v.pipe(v.number(), v.description("A failed request's status: 0 for no answer")),
+	),
+	method: said("A failed request's method"),
+	ray_id: said("A failed request's Ray ID, where Cloudflare answered it"),
+	flag: said("A flag evaluated: its key"),
+	value: v.optional(
+		v.pipe(v.union([v.string(), v.boolean()]), v.description("What the flag answered")),
+	),
+	event: said("One of the site's own events, or `$identify`"),
+	count: v.optional(
+		v.pipe(
+			v.number(),
+			v.description("It and its repeats since the last page, where it came more than once"),
+		),
+	),
+	last: said("The last repeat's offset"),
+});
+
+export const RecordingTimeline = v.object({
+	id: v.pipe(v.string(), v.description("The session's id")),
+	start_time: v.string(),
+	end_time: v.string(),
+	recording_duration: v.pipe(
+		v.number(),
+		v.description("Whole seconds from its first moment to its last"),
+	),
+	ongoing: v.pipe(
+		v.boolean(),
+		v.description("Whether a block arrived in the last 5 minutes: no `left` while it records"),
+	),
+	player_url: v.optional(
+		v.pipe(
+			v.string(),
+			v.description("Where a person watches it, where the deployment has a player"),
+		),
+	),
+	entries: v.pipe(v.array(TimelineEntry), v.description("In the order they happened")),
+	truncated: v.pipe(
+		v.boolean(),
+		v.description("Whether anything was left out: entries to fit, or what was read only in part"),
+	),
+	omitted: v.optional(
+		v.pipe(
+			v.record(v.string(), v.number()),
+			v.description(
+				"What was left out to fit, by kind: clicks, changes, flags, events and warnings furthest from a failure first",
+			),
+		),
+	),
+	partial: v.optional(
+		v.pipe(
+			v.array(v.picklist(["events", "console", "blocks"])),
+			v.description(
+				"What was read only in part: the session's first 3,000 events, its first 1,000 console lines or none where they could not be read, its first 100 blocks",
+			),
+		),
+	),
+});
+
 export const RecordingSources = v.object({
 	sources: v.pipe(
 		v.array(
@@ -8486,7 +8732,7 @@ export const Erasure = v.object({
 		v.pipe(
 			v.record(v.string(), v.unknown()),
 			v.description(
-				"Per table, what hides them from every query until the daily job removes their rows.",
+				"Per table, what hides them from every query until the daily job removes their rows; a parked product's table, which no question reads, and one the deployment never made are left out.",
 			),
 		),
 	),
@@ -8572,7 +8818,17 @@ export const Erasures = v.object({
 	external: ExternalCopies,
 });
 
-export const ErasureRun = v.object({ started: v.literal(true) });
+export const ErasureRun = v.object({
+	started: v.literal(true),
+	projects: v.optional(
+		v.pipe(
+			v.array(v.string()),
+			v.description(
+				"The projects whose erasures it runs, alone: a token that reaches only some. Left out where it runs the whole job, for a token on every project.",
+			),
+		),
+	),
+});
 
 // ---------------------------------------------------------------------------
 // Discovery.
@@ -8611,6 +8867,23 @@ export const Root = v.object({
 		),
 	),
 	limits: v.record(v.string(), v.number()),
+	ingest: v.optional(
+		v.pipe(
+			v.nullable(
+				v.object({
+					daily_event_quota: v.nullable(v.number()),
+					events_today: v.nullable(v.number()),
+					over_quota: v.boolean(),
+					rate_limit: v.nullable(v.number()),
+					client_rate_limit: v.nullable(v.number()),
+					max_batch_events: v.number(),
+				}),
+			),
+			v.description(
+				"The project's public ingest's limits (§3.10): the events it stores a UTC day and what it has stored today, as the deployment has counted them, and whether it is over; the requests a minute it takes in each location and from each client address; and the most events one request may carry. Each null where none is held. Null where they could not be read; absent where the deployment holds none",
+			),
+		),
+	),
 	token: v.object({
 		id: v.string(),
 		label: v.string(),
@@ -8774,7 +9047,18 @@ const PROPERTY_ENTRY = {
 	...UPDATED,
 };
 
-const PropertyMeta = v.object({ ...Meta.entries, window: v.optional(Meta.entries.window) });
+const PropertyMeta = v.object({
+	...Meta.entries,
+	window: v.optional(Meta.entries.window),
+	unlisted: v.optional(
+		v.pipe(
+			v.number(),
+			v.description(
+				"How many events', people's or groups' properties went unlisted: over Basin SQL's 2,000-byte cap on JSON functions, with a member nested more than ten deep, they cannot be read apart. Absent when none (§4.3).",
+			),
+		),
+	),
+});
 
 export const PropertyList = v.object({
 	properties: v.array(v.object({ name: v.string(), ...PROPERTY_ENTRY })),

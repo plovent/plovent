@@ -27,6 +27,9 @@
     "verify": "sh scripts/verify.sh",
     "check:r2-sql": "node --experimental-strip-types scripts/check-r2-sql.ts",
     "check:deployment": "node --experimental-strip-types scripts/check-deployment.ts",
+    "deploy:edge-self": "node --experimental-strip-types scripts/deploy.ts edge-self",
+    "deploy:auth": "node --experimental-strip-types scripts/deploy.ts auth",
+    "notifications": "node --experimental-strip-types scripts/notifications.ts",
     "check:latest": "node --experimental-strip-types scripts/update-versions.ts",
     "update:latest": "node --experimental-strip-types scripts/update-versions.ts --write"
   },

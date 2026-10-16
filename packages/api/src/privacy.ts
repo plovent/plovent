@@ -24,6 +24,14 @@ export interface PrivacyFacts {
 	cookieless: boolean;
 	/** Log records' days, where the project names none: `LOGS_RETENTION_DAYS`. */
 	logs_retention_days: number;
+	/**
+	 * Days the project's events are kept from the day they arrived, which the
+	 * daily job deletes them after (API.md §3.10): its `events_retention_days`
+	 * in `PROJECTS`, else `EVENTS_RETENTION_DAYS`; null for until deleted.
+	 */
+	events_retention_days: number | null;
+	/** Days heatmaps' points are kept from the day they arrived: `HEATMAPS_RETENTION_DAYS`, 90 unless set. */
+	heatmaps_retention_days: number;
 	/** Where the data is kept, in words: `DATA_LOCATION`; null where not said. */
 	location: string | null;
 	/** Who runs the site, from the deployment's config (`PRIVACY_CONTROLLER`, or the project's in `PROJECTS`); null where not said. */
@@ -39,6 +47,8 @@ export const NO_PRIVACY_FACTS: PrivacyFacts = {
 	dead_clicks: false,
 	cookieless: false,
 	logs_retention_days: 14,
+	events_retention_days: null,
+	heatmaps_retention_days: 90,
 	location: null,
 	controller: null,
 	contact: null,
@@ -290,17 +300,31 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 					],
 				};
 
-	// How long it is kept.
+	// How long it is kept: as the daily job and R2's lifecycle delete it (API.md §3.10, §5.8).
+	const eventsDays = facts.events_retention_days;
 	const retention: Array<{ data: string; days: number | null }> = [
-		{ data: "events", days: null },
+		{ data: "events", days: eventsDays },
 		{ data: "people", days: null },
 	];
 	const kept = [
-		"- **What is collected, and the profiles built from it**: until the site deletes it, or you ask for yours to be erased.",
+		eventsDays === null
+			? "- **What you do on the site, as events**: until the site deletes it, or you ask for yours to be erased."
+			: `- **What you do on the site, as events**: ${eventsDays} days. Once ${eventsDays} whole days have passed since the day an event arrived, in UTC, a daily job deletes it, and the counts and summaries made from it; sooner if you ask for yours to be erased.`,
+		"- **The profile built from them**, the properties the site gave you and the ids you were known by: until the site deletes it, or you ask for it to be erased.",
 	];
 	if (recordings) {
-		retention.push({ data: "recordings", days: RETENTION_DAYS[recordings.retention] });
-		kept.push(`- **Recordings**: ${RETENTION_DAYS[recordings.retention]} days.`);
+		const days = RETENTION_DAYS[recordings.retention];
+		retention.push({ data: "recordings", days });
+		kept.push(
+			`- **Recordings**: ${days} days. A recording leaves every list once ${days} days have passed since the start of the day it began, in UTC. What it recorded is deleted ${days} days after it was stored, and what was kept to find it — its summary${recordings.console_logs ? " and its console messages" : ""} — by a daily job once ${days} whole days have passed since the day it arrived.`,
+		);
+	}
+	if (facts.heatmaps) {
+		const days = facts.heatmaps_retention_days;
+		retention.push({ data: "heatmaps", days });
+		kept.push(
+			`- **Where you pointed, clicked and scrolled**: ${days} days. Once ${days} whole days have passed since the day it arrived, in UTC, a daily job deletes it.`,
+		);
 	}
 	if (consoleLogs) {
 		retention.push({ data: "logs", days: logsDays });

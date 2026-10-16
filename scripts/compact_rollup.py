@@ -158,6 +158,10 @@ def main() -> int:
     token = Path(args.token_file).read_text().strip()
     spark = session(args.account, args.bucket, token, "plovent-compact-rollup")
     table = f"r2.{args.namespace}.{TABLE}"
+    # Without the rollup's stream (`ROLLUP`), no table: nothing to compact, and no failure.
+    if not spark.catalog.tableExists(table):
+        print("rollup: no rollup table here")
+        return 0
     now = dt.datetime.now(dt.UTC).replace(tzinfo=None)
 
     days = days_to_compact(spark, table, now)

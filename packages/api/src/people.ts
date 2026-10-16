@@ -24,10 +24,16 @@ export interface People {
 	byId(id: string): Promise<PersonView | null>;
 	/** Erases the person a distinct id belongs to: what `requestErasure` answers. */
 	erase(distinctId: string): Promise<Record<string, unknown>>;
-	/** What is owed to the tables, in counts; null where nothing queues erasures. */
-	erasures(): Promise<Owed | null>;
-	/** Starts the daily job now, where the deployment has one. */
-	runErasures?(): Promise<{ started: boolean; reason?: string }>;
+	/**
+	 * What is owed to the tables, in counts: these projects' erasures, or
+	 * every one's where null (API.md §7.5); null where nothing queues them.
+	 */
+	erasures(projects: readonly string[] | null): Promise<Owed | null>;
+	/**
+	 * Starts the daily job now, where the deployment has one: the whole job
+	 * where `projects` is null, else its erasures alone, these projects'.
+	 */
+	runErasures?(projects: readonly string[] | null): Promise<{ started: boolean; reason?: string }>;
 	/**
 	 * Adds a person to a static cohort, or takes them out, on their own
 	 * object (FLAGS.md §5), whoever they are now: the id changed, merges

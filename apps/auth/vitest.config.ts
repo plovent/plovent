@@ -1,11 +1,15 @@
+import { gzipSync } from "node:zlib";
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-pool-workers";
 import { defineConfig } from "vitest/config";
 import { FULL_ACCESS, OAUTH_SCOPES } from "@plovent/api/scopes";
+import { buildPlayer } from "./scripts/build-player.mjs";
 
 // In workerd, on D1, as it runs: Better Auth's own endpoints, the pages, and
 // the whole authorization an MCP client drives. The API the Worker asks about
-// tokens is a stand-in holding three, each with the projects it acts on, and
-// its template and limits as `GET /v0` says them (API.md §3.2).
+// tokens is a stand-in holding a few, each with the projects it acts on, and
+// its template and limits as `GET /v0` says them (API.md §3.2); and through
+// its `Tokens` entrypoint, by id, whether each is still live, which a test
+// changes by revoking one.
 const TOKENS: Record<
 	string,
 	{
@@ -17,6 +21,7 @@ const TOKENS: Record<
 		limited: boolean;
 	}
 > = {
+	// ADMIN_TOKEN, as `GET /v0` says it: break-glass, refused here.
 	"admin-token": {
 		id: "admin",
 		label: "ADMIN_TOKEN",
@@ -24,6 +29,48 @@ const TOKENS: Record<
 		projects: ["*"],
 		template: "admin",
 		limited: false,
+	},
+	// A token issued on the `admin` template: everything, as the API issues it.
+	"owner-token": {
+		id: "tok_0e1",
+		label: "owner",
+		scopes: ["*"],
+		projects: ["*"],
+		template: "admin",
+		limited: false,
+	},
+	// Tokens the tests revoke, one each, and one the API cannot answer for.
+	"doomed-consent-token": {
+		id: "tok_d01",
+		label: "doomed at consent",
+		scopes: ["query:read"],
+		projects: ["*"],
+		template: "custom",
+		limited: true,
+	},
+	"doomed-issue-token": {
+		id: "tok_d02",
+		label: "doomed at issue",
+		scopes: ["query:read"],
+		projects: ["*"],
+		template: "custom",
+		limited: true,
+	},
+	"doomed-approval-token": {
+		id: "tok_d03",
+		label: "doomed at approval",
+		scopes: ["feature_flag:write", "activity_log:read", "query:read"],
+		projects: ["*"],
+		template: "custom",
+		limited: true,
+	},
+	"unanswered-token": {
+		id: "tok_5e3",
+		label: "the API cannot say",
+		scopes: ["query:read"],
+		projects: ["*"],
+		template: "custom",
+		limited: true,
 	},
 	"reader-token": {
 		id: "t-reader",
@@ -42,6 +89,28 @@ const TOKENS: Record<
 		limited: true,
 	},
 };
+
+/** Tokens revoked since: `GET /v0` no longer knows them, nor the `Tokens` entrypoint. */
+const REVOKED = new Set<string>();
+
+/**
+ * The deployment's `Tokens` entrypoint (API.md §9): `GET /<id>`, a token's
+ * grants while it is live, else 404. And the tests' own lever, which the
+ * Worker never calls: `POST /_test/revoke/<id>`, as `DELETE /v0/tokens/{id}`.
+ */
+async function tokensStandIn(request: Request): Promise<Response> {
+	const path = new URL(request.url).pathname;
+	if (request.method === "POST" && path.startsWith("/_test/revoke/")) {
+		REVOKED.add(path.slice("/_test/revoke/".length));
+		return new Response(null, { status: 204 });
+	}
+	const id = decodeURIComponent(path.slice(1));
+	if (id === "tok_5e3") return new Response("the token object is down", { status: 500 });
+	const found = Object.values(TOKENS).find((token) => token.id === id && token.id !== "admin");
+	if (!found || REVOKED.has(id)) return Response.json({ error: "no such token" }, { status: 404 });
+	const { template: _, ...token } = found;
+	return Response.json(token);
+}
 
 /** A token's claims, unverified: the stand-in reads what the test then verifies. */
 function claimsOf(request: Request): Record<string, unknown> | null {
@@ -215,6 +284,174 @@ async function approvalsStandIn(request: Request, path: string): Promise<Respons
 	});
 }
 
+/** What the recordings stand-in was asked, for the tests to read back (`/__recordings_received`). */
+const RECORDINGS_RECEIVED: Array<Record<string, unknown>> = [];
+
+/** The stand-in's recordings: one with a summary, one whose rows have not landed, one from a phone. */
+const RECORDINGS = {
+	known: "0199b2c8-0000-7000-8000-00000000aaaa",
+	unlisted: "0199b2c8-0000-7000-8000-00000000bbbb",
+	mobile: "0199b2c8-0000-7000-8000-00000000cccc",
+} as const;
+const AT = Date.parse("2026-10-16T09:12:05.000Z");
+
+/** A small recording's two blocks, each gzip of its lines behind its length: the API's `decompress=false`. */
+function framedRecording(): Uint8Array {
+	const lines = (events: unknown[]) =>
+		gzipSync(events.map((event) => `${JSON.stringify(["w1", event])}\n`).join(""));
+	const blocks = [
+		lines([
+			{ type: 4, timestamp: AT, data: { href: "https://shop.example/", width: 800, height: 600 } },
+			{
+				type: 2,
+				timestamp: AT + 1,
+				data: {
+					node: {
+						type: 0,
+						id: 1,
+						childNodes: [
+							{
+								type: 2,
+								id: 2,
+								tagName: "html",
+								attributes: {},
+								childNodes: [{ type: 2, id: 3, tagName: "body", attributes: {}, childNodes: [] }],
+							},
+						],
+					},
+					initialOffset: { top: 0, left: 0 },
+				},
+			},
+		]),
+		lines([{ type: 3, timestamp: AT + 4000, data: { source: 2, type: 2, id: 3, x: 5, y: 5 } }]),
+	];
+	const out: number[] = [];
+	for (const block of blocks) {
+		out.push(
+			(block.length >>> 24) & 0xff,
+			(block.length >>> 16) & 0xff,
+			(block.length >>> 8) & 0xff,
+		);
+		out.push(block.length & 0xff, ...block);
+	}
+	return new Uint8Array(out);
+}
+
+/** The API's recordings, as far as the recordings pages ask them (API.md §5.8). */
+async function recordingsStandIn(request: Request, url: URL): Promise<Response> {
+	const claims = claimsOf(request);
+	const project = request.headers.get("x-plovent-project");
+	RECORDINGS_RECEIVED.push({
+		token: request.headers.get("authorization")?.replace(/^Bearer /, ""),
+		project,
+		method: request.method,
+		path: `${url.pathname}${url.search}`,
+		body: request.method === "POST" ? await request.json() : null,
+	});
+	if (claims?.purpose !== "recordings" || claims.aud !== "https://mcp.test/v0/recordings") {
+		return Response.json({ detail: "not the recordings pages' token" }, { status: 401 });
+	}
+	// As the API checks a caller: the scope, then the project.
+	if (
+		!String(claims.scope ?? "")
+			.split(" ")
+			.includes("session_recording:read")
+	) {
+		return Response.json({ detail: "this needs `session_recording:read`" }, { status: 403 });
+	}
+	const projects = claims.projects;
+	if (
+		Array.isArray(projects) &&
+		project &&
+		!projects.includes(project) &&
+		!projects.includes("*")
+	) {
+		return Response.json({ detail: `this token does not act on ${project}` }, { status: 403 });
+	}
+	if (url.pathname === "/v0/query") {
+		return Response.json({
+			kind: "recordings",
+			results: {
+				recordings: [
+					{
+						id: RECORDINGS.known,
+						start_time: "2026-10-16T09:12:05.000Z",
+						recording_duration: 192,
+						console_error_count: 3,
+						start_url: "https://shop.example/<b>checkout</b>",
+						ongoing: false,
+					},
+					{
+						id: RECORDINGS.unlisted,
+						start_time: "2026-10-16T08:00:00.000Z",
+						recording_duration: 45,
+						console_error_count: 0,
+						start_url: null,
+						ongoing: true,
+					},
+				],
+				next_cursor: "cursor-2",
+			},
+			meta: {},
+		});
+	}
+	const [, , , id, what] = url.pathname.split("/");
+	if (!Object.values(RECORDINGS).includes(id as never)) {
+		return Response.json({ detail: "Recording not found" }, { status: 404 });
+	}
+	if (what === undefined) {
+		if (id === RECORDINGS.unlisted) {
+			return Response.json({ detail: "Recording not found" }, { status: 404 });
+		}
+		return Response.json({
+			recording: {
+				id,
+				start_time: "2026-10-16T09:12:05.000Z",
+				recording_duration: 4,
+				click_count: 1,
+				console_error_count: 2,
+				start_url: "https://shop.example/<script>",
+				snapshot_source: id === RECORDINGS.mobile ? "mobile" : "web",
+				ongoing: false,
+			},
+		});
+	}
+	if (what === "timeline") {
+		return id === RECORDINGS.known
+			? Response.json({
+					timeline: [{ timestamp: "2026-10-16T09:12:09.000Z", kind: "click", label: "Buy" }],
+				})
+			: Response.json({ detail: "Not found." }, { status: 404 });
+	}
+	if (url.searchParams.get("source") === "blob_v2") {
+		return new Response(framedRecording(), {
+			headers: {
+				"content-type": "application/octet-stream",
+				"cache-control": "private, max-age=3600",
+			},
+		});
+	}
+	return Response.json({
+		sources: [
+			{
+				source: "blob_v2",
+				blob_key: "0",
+				start_timestamp: new Date(AT).toISOString(),
+				end_timestamp: new Date(AT + 1).toISOString(),
+			},
+			{
+				source: "blob_v2",
+				blob_key: "1",
+				start_timestamp: new Date(AT + 4000).toISOString(),
+				end_timestamp: new Date(AT + 4000).toISOString(),
+			},
+		],
+	});
+}
+
+// The player's script and styles, built before workerd serves them as the Worker's assets.
+await buildPlayer();
+
 export default defineConfig(async () => ({
 	plugins: [
 		cloudflareTest({
@@ -230,12 +467,20 @@ export default defineConfig(async () => ({
 					),
 				},
 				serviceBindings: {
+					TOKENS: tokensStandIn,
 					API: async (request: Request) => {
 						// The approval page's calls (API.md §5.45): answered as the API would a
 						// change request, once the token reads as the page's own; what it was
 						// sent, echoed, for the tests to check the token itself.
 						const path = new URL(request.url).pathname;
 						if (path.startsWith("/v0/approvals/")) return approvalsStandIn(request, path);
+						// The recordings pages' calls (API.md §9), and what they sent, read back.
+						if (path === "/__recordings_received") {
+							return Response.json(RECORDINGS_RECEIVED.splice(0));
+						}
+						if (path.startsWith("/v0/recordings/") || path === "/v0/query") {
+							return recordingsStandIn(request, new URL(request.url));
+						}
 						// The MCP endpoint's metadata, which the consent page reads parked products from.
 						if (path === "/.well-known/oauth-protected-resource/mcp") {
 							return Response.json({
@@ -247,7 +492,7 @@ export default defineConfig(async () => ({
 						if (new URL(request.url).pathname !== "/v0") return new Response(null, { status: 404 });
 						const token = request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
 						const found = TOKENS[token];
-						return found
+						return found && !REVOKED.has(found.id)
 							? Response.json({
 									// The project a request acts on naming none, as the API picks it:
 									// the default, `default` here, if the token reaches it, else its first.
@@ -265,5 +510,6 @@ export default defineConfig(async () => ({
 			},
 		}),
 	],
-	test: { name: "auth", include: ["src/**/*.test.ts"], testTimeout: 30_000 },
+	// The player's tests run here too, in workerd, where the Worker's do.
+	test: { name: "auth", include: ["src/**/*.test.ts", "player/**/*.test.ts"], testTimeout: 30_000 },
 }));

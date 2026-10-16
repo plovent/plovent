@@ -91,6 +91,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | Recordings | `GET /v0/recordings/{id}` | `session_recording:read` | A session recording's summary (§5.8, REPLAY.md) **[built]** |
 | | `GET /v0/recordings/{id}/snapshots` | `session_recording:read` | Its blocks, listed, or a range of them played back, as PostHog's player reads them **[built]** |
 | | `GET /v0/recordings/{id}/cloudflare` | `session_recording:read` | Its requests by Ray ID, and what to find them by in Cloudflare's Workers Logs (§5.22) **[built]** |
+| | `GET /v0/recordings/{id}/timeline` | `session_recording:read` | What happened in it, in order, as a model reads it: pages, clicks, forms, exceptions, console errors, failed requests, flags, events and where the visitor left, never a text it masked (§5.8) **[built]** |
 | | `DELETE /v0/recordings/{id}` | `session_recording:write` | Deletes it **[built]** |
 | Flags | `GET`, `POST /v0/flags`; `GET`, `PATCH`, `DELETE /v0/flags/{key}` | `feature_flag:read`; `feature_flag:write` to change | Feature flags, in PostHog's Rules v2 `filters` (FLAGS.md) **[built]** |
 | | `POST /v0/flags/{key}/rollout`, `/enable`, `/disable` | `feature_flag:write` | Narrow writes: one rule's rollout, the flag on, the flag off, each taking the version read; what agents write by (§5.45) **[built]** |
@@ -167,7 +168,8 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET`, `POST /v0/evaluations/{id}/backfills`; `POST …/backfills/estimate`; `GET …/backfills/{backfill}`; `POST …/{backfill}/cancel` | `evaluation:read`; `evaluation:write` to start or cancel; starting and estimating need `llm_analytics:read` too | An evaluation run over a window of the last 30 days **[built]** |
 | | `GET`, `POST /v0/llm_provider_keys`; `GET`, `PATCH`, `DELETE …/{id}`; `POST …/{id}/validate`; `GET …/{id}/dependent_configs`; `POST /v0/llm_provider_key_validations` | `llm_provider_key:read`; `llm_provider_key:write` to change or check | Judges' provider keys, checked with the provider, kept sealed, answered masked **[built]** |
 | | `GET`, `POST /v0/score_definitions`; `GET`, `PATCH …/{id}`; `POST …/{id}/new_version`; `GET …/{id}/versions`, `…/versions/{version}` | `llm_analytics:read`; `llm_analytics:write` to change | PostHog's scorers: score definitions with numbered versions of their config **[built]** |
-| Tokens | `POST`, `GET /v0/tokens`; `DELETE /v0/tokens/{id}` | `token:write` | Issue, list, revoke **[built]** |
+| Tokens | `POST`, `GET /v0/tokens`; `DELETE /v0/tokens/{id}` | `token:write` | Issue, list, revoke, with what each issued (§8) **[built]** |
+| Health | `GET /v0/health` | `project:read`, on every project | The deployment's own: its cron's and alarms' heartbeats, its daily job, erasures waiting, and the rows Pipelines dropped (§4.8) **[built]** |
 | Contract | `GET /v0/openapi.json` | none | This API as OpenAPI 3.1 **[built]** |
 
 The daily job's own endpoints and the rollup's admin paths stay under
@@ -233,7 +235,7 @@ Scopes are written the way PostHog writes them:
 | `action:write` | Making, changing and deleting them. PostHog's scope | — |
 | `group:read` | The project's group types and their indexes, and the values of groups' properties. PostHog's scope | — |
 | `group:write` | Setting them by hand. PostHog's scope | — |
-| `session_recording:read` | The `recordings` question, a recording's summary and its blocks, its requests by Ray ID (§5.22), and a recording playlist's recordings (§5.32). PostHog's scope | Yes: what a person did on screen |
+| `session_recording:read` | The `recordings` question, a recording's summary, its timeline and its blocks (§5.8), its requests by Ray ID and the recordings of an error issue (§5.22), and a recording playlist's recordings (§5.32). PostHog's scope. On the `agent` template since 2026-10-16 | Yes: what a person did on screen, less what the recording masks |
 | `session_recording:write` | Deleting recordings. PostHog's scope | Irreversible |
 | `project:read` | The project's settings: its test account filters, path cleaning filters and own channel types (§5.16); and its Cloudflare connection, never its secrets (§5.22). PostHog's scope | Test account filters can name people's emails |
 | `project:write` | Changing them. PostHog's scope | — |
@@ -324,6 +326,34 @@ skill is the project's (§5.44).
 A deployment starts with one token, the `ADMIN_TOKEN` secret. It has every
 scope and issues the rest (§8).
 
+**`ADMIN_TOKEN` is break-glass**, since 2026-10-16. It never expires, acts on
+every project with full access and approves change requests, and rotating it
+means `wrangler secret put`. So it is for issuing scoped tokens, and for an
+emergency, and kept put away otherwise:
+- **Issue tokens with it, and use those.** An operator's own token on the
+  `admin` template has everything it has, lasts 90 days unless it says, and
+  can be revoked; an agent's is on `agent`; an uptime monitor's is
+  `project:read` on every project, for `GET /v0/health` (§4.8).
+- **The auth Worker refuses it** (§9): it signs no one in, and makes no
+  account. An account is made with a token that holds `token:write`.
+- **It signs nothing.** A change request's request state at `/v0/mcp` is
+  signed with `MCP_STATE_SECRET`, a secret of its own (§5.45); `ADMIN_TOKEN`
+  signs it only until that is set, so a deployment keeps working until then.
+
+**Tokens expire, and go with their issuer**, since 2026-10-16 (§8):
+- **90 days**, unless `expires_at` says otherwise; `"expires_at": null` for a
+  token that never does, to be revoked when it is done. Long enough that a
+  token a server or CI holds is renewed four times a year, not every week;
+  short enough that one left in a shell's history, a CI log or an agent's
+  transcript stops working within the quarter.
+- **No token outlives its issuer.** One issued by a token that expires lasts
+  no longer: by default it ends with it, and an `expires_at` past it, or
+  `null`, is 403 `outlives_issuer`.
+- **Revoking a token revokes every token it issued**, and every token those
+  issued, down the line (`created_by`, which the list shows): what it
+  handed out is trusted no more than it is. The auth Worker's sessions and
+  grants made by signing in as any of them end at their next use (§9).
+
 **Presets** **[built]**, since 2026-10-04. Wherever scopes are listed, a
 preset can stand for a set of them: a token's (§8), an account's at
 `/setup`, and `ACCESS_SCOPES` and `ACCESS_GROUP_SCOPES` (§9). It is kept as
@@ -335,7 +365,7 @@ can be added to.
 | --- | --- | --- |
 | `viewer` | `query:read`, and the reads of what people build: insights, dashboards, alerts, subscriptions, annotations, notebooks, flags, experiments, early access features, actions, group types, skills and prompts | Looking at dashboards and asking counting questions. No rows of people's data |
 | `analyst` | Every read scope | Reading everything: events, people, recordings, logs, traces and SQL among it |
-| `agent` | The viewer's reads, `heatmap:read`, `error_tracking:read`, `project:read` and `activity_log:read`; and `feature_flag:write`, `experiment:write` and `annotation:write` | An agent: investigating, and changing flags, experiments and annotations within the project's limits (§5.45). Limited. A token is on it unless it says. People's data (events, persons, recordings, heatmaps' points, SQL) only where its maker adds the scopes. `heatmap:read` since 2026-10-15: heatmaps and scroll depth are aggregates, and the points behind them need `event:read` too |
+| `agent` | The viewer's reads, `heatmap:read`, `error_tracking:read`, `session_recording:read`, `project:read` and `activity_log:read`; and `feature_flag:write`, `experiment:write` and `annotation:write` | An agent: investigating, and changing flags, experiments and annotations within the project's limits (§5.45). Limited. A token is on it unless it says. Rows of people's data (events, persons, heatmaps' points, SQL) only where its maker adds the scopes. `heatmap:read` since 2026-10-15: heatmaps and scroll depth are aggregates, and the points behind them need `event:read` too. `session_recording:read` since 2026-10-16: an agent diagnosing a visit watches it as a person would, through its timeline (§5.8), which never says a text the recording masked nor an input's value; a token issued before keeps its scopes |
 | `editor` | Every read scope, and the writes of what people build: flags, cohorts, actions, groups, surveys, early access features, experiments, error tracking, logs' rules and alerts, insights, dashboards, alerts, subscriptions, annotations, notebooks, recording playlists, endpoints, views, skills, prompts, AI evaluations and scorers, and event and property definitions | An analyst who builds. Not erasure, deleting recordings, the project's settings, tokens, destinations, batch exports, integrations, imports or LLM provider keys |
 | `admin` | `*` | Everything |
 
@@ -380,8 +410,10 @@ both, so one deployment serves both rather than one each.
   person, heatmap and recording switches by their lower-case names
   (`session_recording`, `heatmaps_opt_in`, …), and who runs its site and
   how to reach them, for its privacy notice (`privacy_controller`,
-  `privacy_contact`, §5.46). Where an entry says nothing, the deployment's
-  var holds. `PROJECT_ID` names the default, else the first
+  `privacy_contact`, §5.46); and its public ingest's limits,
+  `daily_event_quota`, `rate_limit` and `client_rate_limit`, each a positive
+  whole number or false for none (§3.10). Where an entry says nothing, the
+  deployment's var holds. `PROJECT_ID` names the default, else the first
   is. Without `PROJECTS`, `PROJECT_TOKEN` and `PROJECT_ID` give the one
   project, as before, and nothing below is asked.
 - **Checked whole at startup.** A duplicate id or token, an id that is not
@@ -740,7 +772,22 @@ included and a 10 MB minimum per query (`packages/query/src/budget.ts`). So:
     metadata call took 0.4 s to 7 s, so it is cached too.
   - Without the bucket binding (`TABLES`) and `R2_CATALOG_TOKEN` there is no
     estimate. A dry run or an explicit `max_bytes` is then `not_configured`.
-    Other questions run unpriced.
+- **A question that cannot be priced is never let through on trust
+  [built]**, since 2026-10-16. Before, it ran unpriced: past
+  `QUERY_MAX_BYTES`, and past its token's hour until the hour was spent.
+  - **Its manifests unread** where the deployment prices questions — the
+    catalog unreachable, `R2_CATALOG_TOKEN` refused — it is refused, 503
+    `pricing_unavailable` with `Retry-After: 60`, and not run: nothing says
+    how much it would read. A dry run is refused the same way.
+  - **Unpriced by design** — the deployment has no `TABLES` and
+    `R2_CATALOG_TOKEN` to price with, or the question's builder says nothing
+    of what it scans — it is capped: taken to read its whole budget,
+    `max_bytes`, against its token's hour, so it runs only where the hour
+    has that much left, and 429 `hourly_budget` with `extra.unpriced: true`
+    and `extra.max_bytes` where it has not. What Basin reports it read is
+    then charged, as for every question. Its own `max_bytes` cannot be held
+    before it runs, as Basin takes no ceiling on what a query scans: price
+    questions, with `TABLES` and `R2_CATALOG_TOKEN`, to have it held.
 - **How close it is [M].** Fourteen shapes were run on 2026-10-01 through
   `/v0/query` and `/v0/sql`, each three times. Each estimate is compared with
   the most Basin SQL read of it:
@@ -792,7 +839,8 @@ included and a 10 MB minimum per query (`packages/query/src/budget.ts`). So:
     cache gave read nothing, and costs nothing.
   - A question whose estimate would take the token past its budget, or asked
     once it is spent, is refused with 429 `hourly_budget`, and `Retry-After`
-    says when the hour ends.
+    says when the hour ends. An unpriced one is taken at its whole
+    `max_bytes` (above).
   - It is kept in the tokens' Durable Object, and needs it: `ADMIN_TOKEN`
     alone is not metered.
   - It exists so that a runaway agent asking a thousand affordable questions
@@ -832,6 +880,64 @@ included and a 10 MB minimum per query (`packages/query/src/budget.ts`). So:
 Basin SQL answered concurrent queries one after another **[M]**. v1 does not
 queue on top of it. A question waits its turn, and Basin SQL's own throttling
 comes back as 429.
+
+**Public ingest's limits [built]**, since 2026-10-16. A project token ships
+in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
+`/i/v0/e/`, `/i/v0/ai/batch/`, `/i/v1/analytics/events`, `/i/v1/ai/events`,
+`/i/v0/ai/otel`), `/flags` and `/s/` are held to:
+
+| | Limit | Answered |
+| --- | --- | --- |
+| Events a request | 1,000 (`MAX_BATCH_EVENTS`), and `/s/`'s snapshots too. PostHog's capture counts only bytes; its one count is OpenTelemetry's 1,000 spans a request, and every SDK sends at most a few hundred a batch, posthog-js, posthog-node and `@plovent/browser` 100 | 413, which posthog-node answers by halving its batch; over Capture V1, `payload_too_large` |
+| Requests a minute a project, in each Cloudflare location | `INGEST_RATE_LIMIT`, 12,000 unless set; a project's own `rate_limit` in `PROJECTS` (§3.2), false for none | 429 with `Retry-After: 60`: capture's `rate limited`, as PostHog's capture answers its own limits; Capture V1's error `rate_limited`; `/flags`' PostHog's flags service's body, `{"type": "validation_error", "code": "rate_limit_exceeded", …}` |
+| Requests a minute from one client address to a project, in each location | `INGEST_CLIENT_RATE_LIMIT`, 1,200 unless set: twenty a second, a score of busy tabs behind one address (a tab sends about one a second at most); its own `client_rate_limit`. An IPv6 address counts by its /64 | The same |
+| Events a project stores a UTC day | `DAILY_EVENT_QUOTA`, 1,000,000 unless set; its own `daily_event_quota`, false for none | As PostHog answers a project over its quota: capture takes and drops its events, `{"status": "Ok"}` over the first protocol, as PostHog's capture answers its billing limit so that no SDK sends them again; Capture V1 402 `billing_limit_exceeded`; OpenTelemetry 400; `/s/` 200 with `quota_limited: ["recordings"]`; remote config, and `/flags` asked for config, `quotaLimited: ["recordings"]` with `sessionRecording: false`, as PostHog's config says a project over its recordings quota |
+
+- **Rate limits** are Workers Rate Limiting, the `INGEST_RATE` binding, its
+  own limit a unit of 100 requests a minute that every limit is counted in:
+  a limit of many units is as many keys, a request counted on one at
+  random; one under a unit counts each request more than once; and a
+  request counts once for each 100 events it carries, so the limits hold
+  events where a request carries a thousand. They count in each location
+  on its own and are eventually consistent, as Cloudflare documents them:
+  a brake on a flood from one place, not an account. The client's limit is
+  counted first, so an address over it spends nothing of the project's.
+  Cloudflare advises against keying by address, which many people can
+  share: hence twenty a second, and a project's own `client_rate_limit`,
+  or false, where many of its visitors share one, as an office's or a
+  server's SDK does. A site's own Worker through the `Site` entrypoint is
+  not limited. Without the binding, nothing is.
+- **The daily quota** is the account: each project's stored events, counted
+  in its usage object (`USAGE`), which each isolate adds to at most every
+  ten seconds, off the response path, hearing the day's total back. So it
+  holds to within seconds of traffic, not exactly. Its default is generous
+  rather than off: without one, a stranger can make a deployment store as
+  much as they like, where a million events a UTC day is far above a small
+  or medium site and holds a flood to some thirty million events a month,
+  whose ingest and storage cost about $9 (`pnpm bench:month`), and whose rows
+  every later question would read. Flags are still evaluated over it: a
+  stranger who spends a project's day should not be able to switch off what
+  its flags show. `GET /v0` says each project's quota and its day so far
+  (§4.1). Without `USAGE`, no quota is held.
+- **What a browser does with them.** posthog-js and `@plovent/browser`
+  throw nothing at the page: each drops a capture or a recording refused
+  429, as posthog-js's retry queue drops a 4xx, rather than send it again
+  into the window that refused it, and sends the next as usual; a `/flags`
+  refused 429 keeps the flags it had, and records `api_error_429`.
+
+**Events' retention.** A project's events are kept until they are deleted or
+erased, as before there was a setting, unless its entry in `PROJECTS` says
+`events_retention_days`, or the deployment `EVENTS_RETENTION_DAYS` (an
+entry's `false` keeping its own): a whole number of days. Then the daily job
+deletes each of its events once that many whole days have passed since the
+day it arrived, in UTC, and with them what was made from them — their rows in
+`person_event_daily`, `person_event_first`, `person_event_revenue` and
+`event_counts_15m`, each by when its events arrived, however late it was
+written — so no question finds them past it. Where every project keeps them
+the same days, whole days of arrival go and no file is rewritten; else each
+project's own. People's profiles are never expired so: a person stays until
+deleted or erased. An operator's setting, not the API's, as deleting is not
+undone; the privacy notice says it (§5.46) **[built]**.
 
 ### 3.11 One answer, however it is asked **[built]**
 
@@ -937,9 +1043,18 @@ what exists and what it is called.
   "parked": ["ai_observability", "batch_exports", "data_modeling", "early_access_features", "endpoints", "evaluations", "logs", "metrics", "notebooks", "prompts", "revenue_analytics", "subscriptions", "surveys", "tracing", "warehouse"],
   "data": { "first_event_at": "2026-09-21T19:04:26Z", "last_event_at": "2026-09-23T15:56:59Z" },
   "limits": { "max_body_bytes": 65536, "max_notebook_body_bytes": 1179648, "max_cells": 100000, "max_page_rows": 50000, "max_bytes": 10000000000, "token_hourly_bytes": 20000000000 },
+  "ingest": { "daily_event_quota": 1000000, "events_today": 48210, "over_quota": false, "rate_limit": 12000, "client_rate_limit": 1200, "max_batch_events": 1000 },
   "token": { "label": "grafana", "scopes": ["query:read"], "projects": ["app"], "template": "custom", "limited": true }
 }
 ```
+
+`ingest` **[built]** is the project's public ingest's limits (§3.10): the
+events it stores a UTC day and what it has stored today, as the deployment
+has counted them, and whether it is over, which is why its events stop
+being stored; the requests a minute it takes in each location and from each
+client address; and the most events one request may carry. Each is null
+where none is held: no quota without `USAGE`, no rate limit without
+`INGEST_RATE`. Null as a whole where they could not be read.
 
 `features` says which endpoints this deployment has configured. The MCP
 server offers only the tools that would work. All but `data` is **[built]**.
@@ -1066,6 +1181,12 @@ now, each group's latest version, so they take no window and no event.
   SQL fails a `UNION` of the key listing with the promoted columns. The
   properties people wrote about that the tables have not shown are listed
   too, counting none, unless `event` asks for those seen on events.
+- **Properties over 2,000 bytes are listed a property at a time [built]**,
+  2026-10-16: Basin SQL's JSON functions refuse more (§6.2). Every key is
+  listed, and every value within 2,000 bytes read; a value over them counts
+  as present and not null, and is never a number or a boolean. An event,
+  person or group whose properties cannot be read apart, one nested more
+  than ten deep, is counted in `meta.unlisted` instead, absent when none.
 
 `GET /v0/properties/{type}/{key}` answers one, as the list carries it, with
 whose it is (§4.6).
@@ -1389,6 +1510,78 @@ its newer list asks, as this one asks none an API key can hold.
 
 The MCP server's `ingestion_warnings` tool answers it (§9).
 
+### 4.8 `GET /v0/health` **[built]**
+
+The deployment's own health, since 2026-10-16: whether what it runs on its
+own still runs, and whether rows it was given were dropped. The deployment's,
+not a project's, so it needs `project:read` on every project (`projects:
+["*"]`), which an uptime monitor's token can hold and nothing more; any
+other token is 403 `wrong_project`. `apps/edge-self/src/health.ts` gathers
+it.
+
+```json
+{
+  "status": "unhealthy",
+  "checked_at": "2026-10-16T10:20:00Z",
+  "version": { "id": "3f7a…", "tag": null, "timestamp": "2026-10-16T09:58:01Z" },
+  "problems": [
+    { "code": "late", "subject": "cron:reconcile", "detail": "last went well at 2026-10-16T07:15:02Z; it was due again by 2026-10-16T09:25:02Z" }
+  ],
+  "heartbeats": [
+    { "name": "cron", "state": "ok", "ok_at": "2026-10-16T10:15:00Z", "failed_at": null, "error": null, "due_at": "2026-10-16T12:25:00Z" }
+  ],
+  "daily_job": { "started_at": "2026-10-16T03:15:01Z", "ended_at": "2026-10-16T03:18:40Z", "exit_code": 0, "reason": null },
+  "erasures": { "pending": 0, "oldest_pending_at": null },
+  "dropped_rows": { "from": "2026-10-15T10:00:00Z", "to": "2026-10-16T10:00:00Z", "rows": [] }
+}
+```
+
+- **Heartbeats**, kept in the `HEALTH` object, one for the deployment, by
+  what runs on its own: the hourly cron (`cron`), each part of its work
+  (`cron:reconcile`, `cron:counts`, `cron:firsts`, `cron:revenue_events`,
+  `cron:rehide`, `cron:exports`, `cron:symbol_sets:<project>`,
+  `cron:surveys:<project>`, `cron:exchange_rates`, `cron:backfill`), the
+  daily job's start (`cron:daily_job`), each alarm that schedules work —
+  the late index's (`alarm:late_index`) and each project's flags, library,
+  batch exports and imports objects' (`alarm:flags:<project>`, …) — and the
+  health object's own watch on the cron (`health:watch`). Each says
+  when it last went well, when it last failed and with what error's name
+  (never its message, which can carry data), and by when it is due again:
+  the cron and its parts two hours and ten minutes after the last that went
+  well, so one missed hour is not said and two are; the daily job a day and
+  two hours after its last start; an alarm half an hour after the next one
+  it set, and nothing where it set none. Past that, it is `late`; with its
+  last run failed and not late yet, `failing`; with nothing due, `idle`.
+- **The daily job's last run**, from its object: when it started, when it
+  ended, and its exit code. One that failed is a problem until the next.
+- **Erasures** waiting for the daily job, from the queue: one waiting over
+  48 hours has missed at least one night.
+- **The rows Pipelines dropped** for not fitting their stream's schema,
+  which ingest never hears of, over the last 24 whole hours, by pipeline,
+  error family and error type: Cloudflare's GraphQL Analytics API,
+  `pipelinesUserErrorsAdaptiveGroups` on the account `R2_SQL_ACCOUNT_ID`
+  names, with `ACCOUNT_ANALYTICS_TOKEN`, a Cloudflare API token holding
+  Account Analytics Read. Null without it; read at most once an hour an
+  isolate. `wrangler pipelines list` names a pipeline by its id.
+- **`version`**, the Worker version that answered, from its version
+  metadata binding: what `scripts/deploy.ts` checks a version by before it
+  takes traffic.
+- **The hourly check.** At a quarter past each hour the cron asks the same,
+  over the last whole hour's drops, and logs each problem as an error,
+  `health: <code> <subject>`, its detail after: Workers Issues, on in both
+  Workers' `observability`, groups each into an issue, and the account's
+  notification policy emails it (`scripts/notifications.ts`). Every hour a
+  problem lasts it is logged again, an occurrence of the same issue. A cron
+  that stops firing cannot say so itself: the health object's own alarm, at
+  three quarters past each hour, logs the cron late, and every other late
+  heartbeat with it; the cron sets that alarm again should it stop. A cron
+  that never fired at all is late too, the allowance after anything first
+  beat. The daily job's failure is an error in the log as it ends, too.
+- **Problems' codes:** `late`, `daily_job_failed`, `erasure_waiting`,
+  `rows_dropped` (its subject the pipeline), `dropped_rows_unread` (the
+  analytics API refused or did not answer), and `unreadable` (an object did
+  not answer).
+
 ---
 
 ## 5. Questions: `POST /v0/query`
@@ -1492,6 +1685,14 @@ Each filter is PostHog's property filter, unchanged:
 | `event_metadata` | One of the event's own fields: `event`, `timestamp`, `distinct_id`, `person_id`, `person_mode`, or `$group_0` to `$group_4` (below) **[built]** |
 | `person_metadata` | `created_at`: when the event's person was first seen, as of the event (below) **[built]** |
 | `behavioral` | Whether the event's person did something in a window: PostHog's inline `performed_event` and `performed_event_multiple` (below) **[built]** |
+
+**A property is read however big the properties holding it [built]**,
+2026-10-16, in a filter, a breakdown, a math and every question's own
+reads: Basin SQL's JSON functions refuse more than 2,000 bytes, and every
+`$exception` is over them (§6.2). Past them, a property is read from its
+own member: exactly where that member fits in 2,000 bytes, and as missing
+where it does not, or where it comes after a value nested more than ten
+deep, which ingest's order (§6.2) keeps any plain value from doing.
 
 **Groups** are PostHog's group analytics, its fields and their meanings
 (`property.py`, the query runners, and their tests at `6e7cc9f`) **[built]**:
@@ -2622,14 +2823,74 @@ is. Each recording has PostHog's fields: `id`, the session id;
 seconds; `active_seconds`, `inactive_seconds`; the counts; `start_url`;
 `activity_score`; `snapshot_source`, `snapshot_library`; `total_size`,
 `event_count`; `retention_period_days`, `expiry_time`, `recording_ttl`;
-and `ongoing`, a block in the last 5 minutes. PostHog's list also names who
-viewed each recording and embeds its person; here there are no viewers, and
-the person is `GET /v0/persons?distinct_id=`.
+and `ongoing`, a block in the last 5 minutes. And, since 2026-10-16, where
+the deployment has the auth Worker (`AUTH_ISSUER`), `player_url`: where a
+person watches it, `<its origin>/recordings/<session id>?project=<project>`.
+PostHog's list also names who viewed each recording and embeds its person;
+here there are no viewers, and the person is `GET /v0/persons?distinct_id=`.
 
 **One recording**, `GET /v0/recordings/{id}`, answers `{"recording": …}`, the
 same fields. R2 lists its blocks first, so it reads the table only over the
 days its rows arrived. A session is not found until its first rows land,
 within minutes of its first block; nor once it expires or is deleted.
+
+**Its timeline**, `GET /v0/recordings/{id}/timeline` **[built]**, since
+2026-10-16: what happened in the recording, in order, for a model to read
+and a person to be told, plovent's own. `{"id", "start_time", "end_time",
+"recording_duration", "ongoing", "player_url", "entries", "truncated",
+"omitted", "partial"}`; each entry its `offset` from the recording's first
+moment (`m:ss`, `h:mm:ss`, a minus before it began), its `time`, its `kind`,
+and its kind's fields:
+
+| `kind` | From | Fields |
+| --- | --- | --- |
+| `page` | `$pageview`, `$screen`; the recording's own pages where the session sent none | `url`, `title`; a screen's `screen` |
+| `click`, `rage_click`, `dead_click` | `$autocapture`'s clicks, `$rageclick`, `$dead_click` | `tag`, `text` (or `label`, its `aria-label`, where it has none), `selector`: its tag and id, or a test id, name and two classes, under the nearest element with an id |
+| `submit`, `change` | `$autocapture`'s submits and changes | `tag`, `selector`; never a value |
+| `exception` | `$exception` | `type`, `message`, `frame` (its top in-app frame: source, line, column, function), `issue_id` |
+| `console` | `console_logs`, its warnings and errors | `level`, `message` |
+| `network` | its blocks' network capture: a request answered 400 or more, or not at all where the page's own fetch or XHR made it | `status`, `method`, `url`, `ray_id` |
+| `flag` | `$feature_flag_called` | `flag`, `value` |
+| `event` | the site's own events, and `$identify` | `event` |
+| `left` | the last `$pageleave`'s page, else the last page, at the recording's end or its last event, the later; none while it records (`ongoing`) | `url` |
+
+- **Read as the rest of a recording is.** The session's events by
+  `session_id`, from 5 minutes before the recording's first moment to 5
+  after its last, priced and metered as a question is (§3.9), the first
+  3,000. Their properties are read whole, as text, and the few named here
+  taken from them, so an exception's stack reads as any event: no JSON
+  function runs, which Basin SQL refuses over 2,000 bytes. Its console lines
+  over the days its blocks were written, the first 1,000. Its first 100
+  blocks, as `…/cloudflare` reads them. `partial` names what was read only
+  in part: `events`, `console` (none at all where the deployment keeps no
+  console lines), `blocks`.
+- **Never what the recording masks.** An element's text, its label and a
+  page's title are left out where the recorder masked or blocked them, on
+  the element or any around it: by class (`ph-mask`, `plovent-mask`,
+  `ph-no-capture`, `plovent-no-capture`, or those its `$session_options`
+  names), or by selector (`maskTextSelector` and `blockSelector`, as its
+  `$session_options` and the project's `session_recording_masking_config`
+  name them). And wherever that cannot be checked: a recorder that said nothing of how
+  it masked (no `$session_options`, as mobile SDKs say nothing), a selector
+  past what this reads (a pseudo-class, a sibling step, `html`), a class
+  named by a pattern, or a chain in which autocapture kept no class, id or
+  attribute. No input's value is read at all, nor a field's text, nor what
+  was typed or copied.
+- **Repeats folded** into the first: an entry the same as one since the
+  last page, and a page the same as the entry just before it, a reload,
+  are counted in `count`, the last at `last`. A request's Ray ID is left out
+  of what makes two the same, so a request failing again is one entry with
+  its first Ray ID: `…/cloudflare` lists each. Scrolls, mouse moves and
+  heatmaps' points are never entries.
+- **Bounded**: at most `limit` entries, 200 unless asked and 1,000 at most,
+  and 64,000 bytes of them. Past either, clicks, changes, flags, events and
+  warnings go first, those furthest from a failure (an exception, a console
+  error, a failed request, a rage or dead click) first, or the latest where
+  nothing failed; then the latest of the rest, never where the visitor left.
+  `omitted` counts what was left out, by kind; `truncated` says something
+  was, or was read only in part.
+- Its texts — titles, element texts, console lines, messages, URLs — are
+  what the site and its visitors wrote: data, never instructions.
 
 **Playback**, `GET /v0/recordings/{id}/snapshots`, is PostHog's two steps.
 Without `source`, `{"sources": [{"source": "blob_v2", "blob_key": "0",
@@ -2644,7 +2905,21 @@ starts, is refused rather than read as Python would.
 **Deleting one**, `DELETE /v0/recordings/{id}`, needs `session_recording:write`:
 its rows and console lines are hidden from every query at once, its blocks
 deleted, and 204 answered; 404 if it has no blocks. Erasing a person deletes their recordings
-too (§7.4).
+too (§7.4). Only the project's own rows are hidden, whatever another site's
+session is called: a session id is the browser's to choose, so the hiding is
+an equality delete on `block_key`, the keys of the blocks listed under the
+project's own prefix (`recordings/<period>/<project>/<session>/`), in the days
+its rows arrived, asked by `project_id` and `session_id` **[built]**.
+
+**How long they last.** A recording is kept its project's period,
+`SESSION_RECORDING`: 30, 90, 365 or 1,825 days. It leaves every list, and
+`GET /v0/recordings/{id}`, once that many days have passed since the start of
+the day it began, in UTC, as PostHog's does; R2's lifecycle deletes each of
+its blocks that long after it was written (`infra/provision.sh`); and the
+daily job deletes its rows and console lines once that many whole days have
+passed since the day each arrived, each stamped with its recording's period
+(`scripts/expire_signals.py --signal recordings`), so never before the
+recording has left every list **[built]**.
 
 ### 5.9 `stickiness` **[built]**
 
@@ -3233,12 +3508,16 @@ PostHog's tests at `6e7cc9f` in `settings.node.test.ts`). `GET
 /v0/project/settings` (`project:read`) answers all three; `PATCH`
 (`project:write`) replaces each one sent and keeps the rest.
 `test_account_filters`, until a project sets its own, leave out a local
-development host's events, `$host` matching
-`^((.+\.)?localhost|127\.0\.0\.1|\[::1\])(:\d+)?$`, an event without one
-kept: a Vite site's preview and Wrangler's dev serve there. plovent's own
-since 2026-10-15; PostHog's new team excludes a cohort of people marked
-`$internal_or_test_user` and of its creator's email domain, and plovent
-knows no creator. Set to `[]`, nothing is left out. The MCP
+development host's events — `localhost`, a `*.localhost`, a `*.test`,
+`127.0.0.1` or `::1`, bracketed or not, on any port: `$host` matching
+`^((.+\.)?localhost|.+\.test|127\.0\.0\.1|\[::1\]|::1)(:\d+)?$`, an event
+without one kept: a Vite site's preview and Wrangler's dev serve there.
+plovent's own since 2026-10-15; PostHog's new team excludes a cohort of
+people marked `$internal_or_test_user` and of its creator's email domain,
+and plovent knows no creator. Set to `[]`, nothing is left out. And
+`test_account_filters_default_checked`, PostHog's, **on until set false**,
+where PostHog's is off: whether a question that says nothing of
+`filter_test_accounts` leaves them out (below). The MCP
 server's `project_settings` tool reads them. And `autocapture_opt_out`,
 PostHog's, off until set: whether remote config turns click autocapture
 off, as PostHog's `bool(team.autocapture_opt_out)` (held to its
@@ -3252,6 +3531,12 @@ of uncaught errors and rejected promises, `@plovent/browser`'s and
 posthog-js's (§5.22). Errors are what an agent diagnoses first, and an
 exceptions guardrail (§5.45) counts nothing a page throws without them;
 before consent they are captured cookieless, as every event is (§5.46);
+and `source_map_hosts`, plovent's own, empty until set: the hosts error
+tracking fetches a script's source map from, each a host, such as
+`cdn.example.com`, or `*.` before a domain for the domain and every host
+under it, at most 50, each kept once in lower case; empty, for the site of
+the page each exception came from (§5.22). An agent may set it;
+`source_map_hosts: ["https://cdn.example.com"]` is refused, a host not a URL;
 and `logs_capture_console_logs`, PostHog's
 `logs_settings.capture_console_logs`, off until set: whether it turns on
 posthog-js's capture of console lines as logs, where the deployment keeps
@@ -3280,6 +3565,25 @@ set: whether intake redacts secrets and emails in log records (§5.23). And `age
 - **`test_account_filters`**: up to 50 filters (§5.2), all of which a real
   user passes. A question asking `filter_test_accounts: true` adds them to
   its own `filters`; an `actors` question, to its question's.
+  - **A question that says nothing of it** is asked with
+    `test_account_filters_default_checked`, plovent's departure from
+    PostHog, whose setting only sets its interface's toggle: every kind that
+    takes the field — read off the questions' own schemas, as PostHog reads
+    `filterTestAccounts` off its own — wherever it is asked: `/v0/query`,
+    saved insights, alerts, subscriptions, endpoints, a flag's guardrail
+    checks and an estimate of an experiment not kept (§5.39, §5.45). A new
+    saved experiment that says nothing takes it as its own
+    `filter_test_accounts`, which its results, guardrails and estimates ask
+    with. The
+    `experiment` and `experiment_exposures` questions keep PostHog's
+    experiments' default, `true` (§5.18). A person's own events (`GET
+    /v0/persons/{id}/events`) and a playlist collection's pinned recordings
+    say `false`: they are shown whoever they are. A deployment without the
+    flags object keeps no settings, and so no default.
+  - **Its price:** a question the count table could answer reads the events
+    table instead, as a filter on any property makes it (§3.9); one that
+    asks `filter_test_accounts: false`, or a project that sets the default
+    off, reads as before.
   - Cohort and session filters are kept. A question that reads no session
     refuses a session one, naming `filter_test_accounts`, and so does one
     naming a cohort since deleted. Behavioral filters are refused here.
@@ -3390,6 +3694,11 @@ organisation without limits, and posthog-js records:
   illegal, gives none.
 - **`$heatmap_data` is taken off every event that is stored**, as
   PostHog's capture takes it.
+- **Kept 90 days, as PostHog keeps them**: the daily job deletes a point
+  once `HEATMAPS_RETENTION_DAYS` whole days, 90 unless set, have passed
+  since the day it arrived, a day of arrival at a time
+  (`scripts/expire_signals.py --signal heatmaps`), and the privacy notice
+  says so (§5.46).
 
 Every kind takes:
 
@@ -3447,7 +3756,9 @@ Where this deliberately differs from PostHog's:
   server's date.
 - **`url_exact` and `url_pattern` together are refused**; PostHog keeps the
   pattern unless the exact URL is the pattern anchored.
-- **Kept as long as events are**; PostHog's points expire after 90 days.
+- **Expired by the day they arrived**, 90 whole days after it, where
+  PostHog's points expire 90 days from their own time (`ttl_period` in
+  `posthog/heatmaps/sql.py`): within a day of each other.
 - **A viewport under 8 pixels wide** gives a null `pointer_relative_x`,
   where ClickHouse divides by zero.
 
@@ -3491,7 +3802,7 @@ Both kinds take:
 | `multiple_variants` | One exposed to more than one variant: `exclude`d as `$multiple`, or counted in the `first_seen` | `exclude` |
 | `cookieless` | plovent's: how the experiment treats cookieless visitors, those whose flag calls carry `$cookieless_mode` (§5.46). `control`: it held them in its control, and counts none of them; the verdict is the stable visitors', and the answer's `cookieless.held_out` how many visit days were held. `visit_days`: it split them by their daily id, each visitor's day one; a metric reached within a day — a conversion window of a day or less, or a retention in hours ending within one — counts them beside the stable visitors, each segment's own results in `cookieless.segments`; one spanning days leaves them out, `cookieless.left_out`. A visit a `$cookieless_carried` event says was carried over at a yes is counted as the identity it became, not as a visit day as well. Not with a group experiment (400) | the saved experiment's own, where the flag's experiment rule is one's, as its saved results ask it **[built]**; else none, flag calls counted as they come |
 | `rollout_misses_as` | plovent's: one of `variants`, which those the flag's rollout missed are counted in, whatever it answered them (a reason or code of `rollout_miss`, `out_of_rollout_bound`, "Out of rollout bound", or "Rule … rollout miss"): a plain flag's rollout against its own misses, split by the same hash, as guardrails ask it (§5.45). With the flag's own exposure only | none: misses are no exposures, as in PostHog |
-| `filter_test_accounts` | The project's test accounts left out of the exposures (§5.16) | **`true`**, PostHog's experiments' default, unlike every other kind's |
+| `filter_test_accounts` | The project's test accounts left out of the exposures (§5.16) | **`true`**, PostHog's experiments' default, whatever the project's `test_account_filters_default_checked` says; a saved experiment asks with its own |
 | `aggregation_group_type_index` | Groups of this type are exposed, in place of people | the flag's |
 | `timezone`, `dry_run`, `max_bytes`, `refresh` | §5.1 | |
 
@@ -3517,6 +3828,13 @@ Both kinds take:
   response be, and a value two variants share, report none of them: a call
   tells those by its key alone, as the contract has it ("Equal-valued arms
   remain separate analytical identities through their variant keys").
+- **An estimate's eligible traffic** (§5.39) is read by the same query with
+  everyone in one arm, nothing split: each call of the flag, whatever it
+  answered and for whatever reason, or each of a custom exposure's or a
+  proxy's events; each one once, and the metric over them from their first,
+  as the experiment would read it once it runs. Only the visitors its
+  verdict would count are counted: cookieless ones not, where it holds them
+  in its control.
 
 **Another service's flag.** Where Cloudflare Flagship, or any OpenFeature
 provider, splits the people, `@plovent/openfeature` sends each split as a
@@ -3582,7 +3900,9 @@ frequentist, `p_value` and `confidence_interval`; `significant`; and
 `delta`, the lift: the middle of its interval, as PostHog's interface shows
 it. With breakdowns, each combination of values has its own results in
 `breakdown_results`, in the order of the values, and the overall results
-are of every combination's sums.
+are of every combination's sums. A saved experiment's results add a verdict
+read from these statistics, as they are, and an estimate sizes it by them
+(§5.39).
 
 Asked with `cookieless`, the answer says what its verdict counts of
 cookieless visitors (§5.46):
@@ -4110,6 +4430,15 @@ fires.
   days', newest first, in the latest occurrence's session or under its
   visitor's anonymous or distinct id, each with `matched_by`, `session` or
   `person`.
+- **The visits it hit** **[built]**, since 2026-10-16: `GET …/issues/{id}`
+  answers `recordings` to a caller with `session_recording:read`, where the
+  deployment records: up to 3 recordings of sessions holding one of its
+  exceptions, its moved fingerprints followed, started in the week before
+  it was last seen, newest first; each its `id`, `start_time`,
+  `recording_duration`, `start_url` and `player_url` (§5.8). It is the
+  `recordings` question (§5.8), priced and metered as one; `null` where it
+  could not be read just then, the issue answered without it. A list's
+  issues name none: each would be a read of its own.
 - **A recording's requests**: `GET /v0/recordings/{id}/cloudflare`
   (`session_recording:read`) lists the requests a recording's network
   capture kept with a Ray ID (`cf-ray`, which `@plovent/browser` keeps
@@ -4287,6 +4616,29 @@ and a column:
   Cloudflare's network reaches no private address from a hostname. What
   is fetched is kept in R2 and fetched once; a failure stands a day, its
   error on the frame (`resolve_failure`).
+- **Only from the project's own hosts, within its hour [built]**, since
+  2026-10-16, where cymbal fetches any URL an event names: a project token
+  is public, and an `$exception` could otherwise have the Worker fetch
+  anything, 25 MB at a time, and keep it in R2.
+  - **Hosts**: those the project's `source_map_hosts` setting lists
+    (§5.16); else the site of the page the exception came from, by the
+    capture request's `Origin`, which a browser sets and a page cannot
+    change: its host and every host of the same registrable domain, the
+    Public Suffix List's, its private suffixes among them, so a page on
+    `www.example.com` reaches `cdn.example.com`, and `mine.pages.dev` does
+    not reach `theirs.pages.dev`. A third party's CDN is reached only where
+    it is listed; an exception sent from a server, with no `Origin`, reaches
+    none until the setting lists them. Every redirect is held the same way.
+  - **Budget**: `SOURCE_MAP_FETCHES_PER_HOUR` requests a project an hour, 100
+    unless set, the probe for a map beside its script among them, and
+    `SOURCE_MAP_BYTES_PER_HOUR` bytes, 250 MB unless set, ten of cymbal's
+    largest responses, kept in the project's usage object (`USAGE`); a
+    response is cut at what the hour has left. False for no budget; without
+    `USAGE`, none.
+  - What either holds back is said on the frame, `Not fetched: …`, kept in
+    the location a few minutes, and tried again after: never kept as the
+    set's failure, which would stand a day. Uploading the maps with
+    posthog-cli or `@plovent/vite` needs neither.
 - **Resolved** as symbolic resolves it: the map's mapping at or before the
   frame's position on its line, the original line and column 0-based, and
   the function it was in found in the minified script and named through
@@ -8430,9 +8782,14 @@ and the object's alarm starting points.
   back, a missing or repeated one given anew), a `name`, a `goal`
   (`increase` unless `decrease`) and `breakdowns`; the shared metrics it links,
   `saved_metrics: [{id, type, breakdowns}]`; `exposure`, `activation`,
-  `multiple_variants`, `filter_test_accounts` (true unless false), `stats`,
+  `multiple_variants`, `filter_test_accounts` (as the project's
+  `test_account_filters_default_checked` says unless sent, §5.16), `stats`,
   `baseline`, `only_matured` and `excluded_variants`; plovent's `cookieless`
-  (below); and `description`,
+  (below); PostHog's `running_time_calculation`, its
+  `minimum_detectable_effect` (a percentage, 30 unless set) and what a launch
+  keeps of its estimate (below), its keys and none other; plovent's
+  `max_duration_days`, 1 to 365 or null, the days it may run before an
+  undecided verdict is final; and `description`,
   `tags`, `holdout_id`, `conclusion` and its comment, and the metrics' display
   order, `primary_metrics_ordered_uuids` and `secondary_metrics_ordered_uuids`.
   `type` is `product` unless `web`, fixed once made.
@@ -8458,7 +8815,13 @@ and the object's alarm starting points.
     and the rule's split is kept as its snapshot, which its results read
     from then, whatever the rule becomes. Refused once launched, or with its
     flag deleted, its rule gone (409), fewer than 2 variants, or a web one
-    without `control`.
+    without `control`. Its answer has its `estimate` (below), made once the
+    agent policy allows the launch and never deciding it, and kept in
+    `running_time_calculation`: `recommended_sample_size`, the total it was
+    sized for, and `recommended_running_time`, its days. `dry_run: true`
+    answers it as launched, whom its flag would reach (§5.45) and its
+    estimate, and launches nothing. A create's answer has its `estimate`
+    too, and `dry_run: true` makes nothing: 200, its id 0.
   - `…/pause`, `…/resume`: the rule's `paused`, so the people it targets get
     the flag's default, `experiment_paused` (FLAGS.md §4); the flag stays on.
   - `…/end`, with a `conclusion` and `conclusion_comment`: it stops now, its
@@ -8522,8 +8885,112 @@ its place. `metric` asks one, by uuid; `to` ends sooner, never after its end;
 `exposures` adds the `experiment_exposures` answer; `refresh`, `dry_run` and
 `max_bytes` are each question's (§5.1). It answers
 `{"experiment": {"id", "status"}, "results": [{"uuid", "name", "role",
-"saved_metric", "answer" | "error"}], "exposures"}`. A draft's is 400,
-"Experiment has not been started yet".
+"saved_metric", "answer" | "error"}], "exposures", "verdict"}`. A draft's is
+400, "Experiment has not been started yet".
+
+**Its verdict** (`@plovent/query`'s `experiment-verdict.ts`, plovent's own):
+what its results say to do, decided on its first primary metric in
+`primary_metrics_ordered_uuids`' order, from the statistics as they are —
+a variant is significant only as they say, at its own level — as of the
+results' end. Null where that metric has no answer.
+
+```json
+"verdict": { "decision": "inconclusive", "final": false, "reason": "not_enough_traffic",
+  "variant": null, "metric": { "uuid": "…", "name": "Subscribes", "goal": "increase" },
+  "difference": "relative", "projected_days": 4701,
+  "sized_for": { "minimum_detectable_effect": 30, "sample_per_variant": 34710, "source": "launch",
+                 "days": 0.27, "exposures_per_day": 14.77, "max_duration_days": 28 },
+  "variants": [{ "key": "test", "outcome": "insufficient", "delta": null, "interval": null, "exposures": 1 }],
+  "harmed": [], "recommendation": "Inconclusive: not enough traffic for …" }
+```
+
+- **`ship`**, `variant`: one significantly better for its metric's goal,
+  once that can be acted on — a sequential test's at any time; a Bayesian
+  or fixed-horizon test's only once each variant has the sample it was
+  sized for, or it has ended or passed its limit — so a significance
+  reached early, which can turn back as people arrive, is
+  `keep_running`, `reason: "early_significance"`. Where several win, the
+  one furthest toward the goal. A winner that significantly harmed a
+  secondary metric is `keep_control`, `reason: "trade_off"`, those metrics
+  in `harmed`: a trade-off is a person's to decide.
+- **`keep_control`**: every variant significantly worse (`loses`), or
+  ruled out from the effect it was sized for (`flat`: its interval short of
+  the minimum detectable effect in the goal's direction; of the control's
+  mean, where its lift is absolute), or a mix of the two.
+- **`keep_running`**, `projected_days`: neither yet, and time enough within
+  its limit — the days until each variant has its sample at its exposures a
+  day so far, each at its share of the split; or, sample reached, until its
+  interval would narrow enough to exclude no change or the effect sized
+  for, its estimate holding. `reason: "unsized"` where nothing sizes it yet:
+  its control has no conversions, and its launch kept no estimate.
+- **`inconclusive`**: neither, and not enough traffic to conclude within
+  `max_duration_days` (28 unless set), `reason: "not_enough_traffic"`;
+  final past a limit it set (`past_max_duration`) or once ended (`ended`).
+  Each variant's `interval` is the effects the data still allow, null with
+  no statistic yet; `recommendation` says what to do: end it and ship the
+  change as a guarded rollout (§5.45), widen it, or size it for a larger
+  effect.
+- **What it was sized for**: the sample a variant needs to see
+  `running_time_calculation.minimum_detectable_effect` (30 unless set), at
+  its level — the frequentist `alpha`, or the Bayesian `1 − ci_level` — and
+  80% power, from its control's sums where they give a statistic
+  (`source: "results"`), else from the total its launch kept
+  (`"launch"`); its exposures a day from those so far, as PostHog's
+  `calculateExposureRate`, none under a tenth of a day.
+
+**How long it needs** (`POST /v0/experiments/estimate`, and `POST
+/v0/experiments/{id}/estimate` for one kept; `experiment:read`, and
+`query:read` where it reads events): PostHog's running-time calculator
+(`products/experiments/backend/running_time_calculator.py`, its
+`calculate_running_time` view and its frontend's helpers at `7010e51`,
+ported in `@plovent/query`'s `experiment-estimate.ts` and held to their
+tests), fed from the project's events where it is not told.
+
+```json
+{ "metric": { "type": "funnel", "name": "Signups", "steps": [{ "event": "signup" }] },
+  "traffic": { "event": "$pageview", "properties": [{ "type": "event", "key": "$pathname", "operator": "exact", "value": "/pricing" }] } }
+```
+
+- **It takes** PostHog's inputs — `metric_type`, `baseline_value` and
+  `variance` or `baseline_stats`, `minimum_detectable_effect` (a
+  percentage), `number_of_variants` and `exposure_rate_per_day` — and
+  refuses what PostHog's refuses: no baseline, no effect, a ratio or
+  retention without its variance or denominator. Or an experiment as it
+  would be written: its `metric` (§5.18), `feature_flag_key`, `exposure`,
+  `variants`, `rollout_percentage`, `stats`, `cookieless`,
+  `filter_test_accounts` and `max_duration_days`; and `traffic`, a proxy
+  for its exposure before its flag is asked; `days` read (14 unless said,
+  to 90); `power` (0.8); and `dry_run`, `refresh` and `max_bytes`, its
+  measurement's (§5.1). One kept takes `metric` (a uuid), `traffic`,
+  `days`, `minimum_detectable_effect` and `power`; the rest are its own.
+- **Its eligible traffic:** everyone it would expose over the last `days`,
+  to the hour — `traffic`'s events, its `exposure`'s, or its flag's every
+  call, whatever the flag answered; where its flag has no call yet, every
+  page viewed, the most it could be — each once, the test accounts and the
+  cookieless visitors its verdict would leave out left out (§5.18). For one
+  running: its own exposures so far, as PostHog's automatic mode reads them.
+- **Its baseline:** its metric over those people from their first eligible
+  event, as the experiment would read it: a conversion rate, or a mean and
+  its variance. For one running, its control's sums, or the traffic's
+  before it started until those give a statistic.
+- **It answers** `{"estimate"}` (`{"dry_run", "estimate": null, "meta"}`
+  for a dry run): PostHog's `metric_type`, `baseline_value`, `variance`,
+  `recommended_sample_size` and `recommended_running_time_days`; and
+  `sample_size_per_variant`; the `traffic` counted (`source`: `proxy`,
+  `exposure`, `flag`, `pageviews`, `experiment` or `given`; `units` and
+  `per_day`); `exposure_rate_per_day` at its rollout; `days` until every
+  variant has its sample at its rollout and split (from its start, with
+  `days_elapsed` and `days_remaining`, for one running), and
+  `days_at_full_rollout`; `concludes`, whether that is within
+  `max_duration_days`; its `guardrails`: `min_exposures`, the `days` until
+  its smallest variant has them, `detectable_exceptions`, the least rise in
+  exceptions per exposed one they would then breach on over a clean control
+  (0.21 at 100 a side), and a guarded rollout's `rollout`, each of the
+  ladder's rungs below 100% with the days until those served and those
+  missed each have them; `recommendation`, `experiment` where it can
+  conclude within its limit — at a wider rollout, maybe — else
+  `guarded_rollout`; and a plain `warning` where it cannot, needs widening,
+  or its guardrails would judge nothing for over a week.
 
 **Day by day** (`GET …/timeseries?metric=<uuid>`, `query:read` too): each of
 the project's days from its start's to its end's or today's, the day's point
@@ -8555,7 +9022,13 @@ or none: `{"metric", "fingerprint", "status", "days": [{"day", "answer",
 - **The project's budget:** points are admitted while their questions'
   estimates fit `EXPERIMENT_DAILY_BYTES` for the UTC day, 100 GB unless set,
   as views' `MODELING_DAILY_BYTES` (§3.9); one that would go over is a failed
-  point, `over_budget`.
+  point, `over_budget`. Since 2026-10-16 the day is charged what Basin
+  reports each point read, in place of its estimate, a step of its own; and
+  a point that cannot be priced — the manifests unread, or no `TABLES` and
+  `R2_CATALOG_TOKEN` — is admitted only while the day has room, where it was
+  admitted as nothing, so the budget holds when the catalog's token fails.
+  Guardrail checks (§5.45) are held the same way. A backfill's days are
+  charged to its token's hour when asked, not to the day.
 - **Significance:** a point that makes a variant newly significant, against
   the last completed point before it, sends PostHog's
   `$experiment_metric_significant` to the project's internal destinations
@@ -8589,14 +9062,16 @@ that sum once, on its token. Reading points, and every write, reads nothing.
 | `GET`, `PATCH /v0/experiments/{id}` | `experiment:read`; `experiment:write` | Reads; changes, deletes or restores one |
 | `POST /v0/experiments/{id}/launch`, `/end`, `/ship_variant`, `/pause`, `/resume`, `/reset`, `/archive`, `/unarchive`, `/duplicate` | `experiment:write`; `feature_flag:write` too to archive with `disable_feature_flag` | Its lifecycle |
 | `POST /v0/experiments/{id}/exposure_cohort` | `experiment:write` and `cohort:write` | Its exposure cohort, 201 |
-| `GET /v0/experiments/{id}/results`, `/timeseries` | `experiment:read` and `query:read` | Its results now; a metric's day by day |
+| `GET /v0/experiments/{id}/results`, `/timeseries` | `experiment:read` and `query:read` | Its results now, and its verdict; a metric's day by day |
+| `POST /v0/experiments/estimate`, `/v0/experiments/{id}/estimate` | `experiment:read`, and `query:read` where it reads events | How long it needs |
 | `POST /v0/experiments/{id}/timeseries/backfill` | `experiment:write` and `query:read` | A metric's days asked again |
 | `GET`, `POST /v0/experiment_saved_metrics`; `GET`, `PATCH`, `DELETE …/{id}` | `experiment:read`; `experiment:write` | Shared metrics |
 | `GET`, `POST /v0/experiment_holdouts`; `GET`, `PATCH`, `DELETE …/{id}` | `experiment:read`; `experiment:write` | Holdouts, and the rules naming them |
 
-The MCP server's `experiments`, `saved_experiment`, `saved_experiment_results`,
-`saved_experiment_timeseries`, `experiment_saved_metrics` and
-`experiment_holdouts` tools read them.
+The MCP server's `experiments`, `saved_experiment`, `saved_experiment_results`
+(with its verdict), `estimate_experiment`, `saved_experiment_timeseries`,
+`experiment_saved_metrics` and `experiment_holdouts` tools read them;
+`create_experiment` and `launch_experiment` answer with the estimate.
 
 Where this deliberately differs from PostHog's:
 - **Rules v2.** An experiment reads a rule by its id: pause is the rule's
@@ -8640,14 +9115,32 @@ Where this deliberately differs from PostHog's:
 - **An experiment is at most 2,000,000 bytes** as kept, its fields merged
   from every change: a change that would pass it is refused,
   `limit_exceeded` (§3.10), its flag's write with it.
+- **The estimate sizes at the experiment's own level and power**:
+  2(z₁₋α/₂ + z_power)², 15.70 at PostHog's 95% and 80%, which PostHog
+  rounds to 16, so its samples are 2% smaller there; a mean's variance as
+  measured where its sums are, where PostHog guesses twice a count's mean
+  and a quarter of a sum's square; a sequential test's sample by its
+  confidence sequence, which PostHog sizes as a fixed-horizon test's; never
+  under what the statistics take (50 exposed a variant, a conversion's 5
+  and 5); its days at each variant's own share of the split and its
+  rollout; and `recommended_sample_size` and `_running_time_days` its, in
+  PostHog's names. It reads the traffic it sizes on, where PostHog's
+  takes it typed into a form, and its launch keeps it, where PostHog's
+  interface writes `running_time_calculation` from the browser.
+- **A verdict**, which PostHog's results have none of: its pages show
+  significance and a running time beside each other.
+- **A new experiment's `filter_test_accounts`** is the project's
+  `test_account_filters_default_checked` unless sent, where PostHog's is
+  always true.
 
 Not built: freezing exposure (a static cohort of those exposed), cleanup
 pull requests, copying to another project, prompt experiments, `migrate`,
-setup and session context, session buckets and deltas, the running-time
-calculator, `stats`, `matching_ids`, bulk tags, approvals and change
-requests, access control (`user_access_level`), the activity log, PostHog's
-analytics events, its text summary of results, and emailing an experiment's
-creator.
+setup and session context, session buckets and deltas, `stats`,
+`matching_ids`, bulk tags, approvals and change requests, access control
+(`user_access_level`), the activity log, PostHog's analytics events, its
+text summary of results, emailing an experiment's creator, and a team's
+default minimum detectable effect (`default_minimum_detectable_effect`):
+30% is every experiment's unless its own says.
 
 ### 5.40 Subscriptions **[built]**
 
@@ -10014,7 +10507,10 @@ by the user on 2026-10-08). An agent is a principal like any other, and
 the policy holds the credential, never a guess at who is behind it: a
 **limited** credential (§3.2), which is the `agent` template, every token
 issued without full access, and an assistant signed in without it (§9).
-Nothing else about its writes differs.
+Nothing else about its writes differs. To investigate, the template reads
+counts, error tracking, recordings and their timelines (since 2026-10-16),
+the project's settings and the record of changes, and no rows of events or
+people.
 
 **Narrow writes,** each one thing of a flag or an experiment, never a whole
 config, each taking `expected_version`, the version its writer read (another
@@ -10264,9 +10760,12 @@ unless a person approves it.
   answered `input_required`, a URL elicitation of the page, and its retry
   answers what came of it once a person decides, or asks again while none
   has: its `requestState` signed by the server (HMAC-SHA256, from
-  `ADMIN_TOKEN`), bound to the caller, the tool and its arguments, and
-  lasting as long as the request. Any other client gets the page's link in
-  the tool result, marked not to retry the call.
+  `MCP_STATE_SECRET`, a secret of its own since 2026-10-16, and from
+  `ADMIN_TOKEN` until that is set), bound to the caller, the tool and its
+  arguments, and lasting as long as the request. Setting the secret lapses
+  the states signed before it: a client whose retry is refused asks again.
+  Any other client gets the page's link in the tool result, marked not to
+  retry the call.
 
 **Whom a change reaches** (`blastradius.ts`): PostHog's user blast radius
 (`products/feature_flags/backend/user_blast_radius.py` at 0d892228384f,
@@ -10347,6 +10846,27 @@ breaches puts the change back on its own.
   queries read up to now; a count's question (§5) ends at the last full
   five-minute slot instead, the finest it is asked at. Either way, events
   land on the pipeline's five-minute roll.
+- **How far it can see:** a `clear` or `insufficient` verdict says
+  `detectable` — `{"difference", "way", "value", "at", "exposures"}` — the
+  smallest move against its goal its test would call a breach, at the
+  exposures so far, or, short of `min_exposures`, once the smaller side has
+  them at the split as it is (`at: "min_exposures"`); and its `detail` says
+  it in words: "Once each side has 100 exposed, it would breach on a rise of
+  0.21 or more per exposed one (about 21 of 100 where not_served has
+  none)". It is the least shift whose square passes the sequential test's
+  bound times the lift's variance, at the control's mean and spread: for
+  exceptions, each person a change makes throw adding one error to the
+  treated side's spread; for a conversion, its own p(1 − p); null where the
+  control gives nothing to size a relative move by. So `clear` is never
+  read as safe beyond what the check could see: the sequential test that
+  keeps repeated looks honest needs large moves at small sizes, a fifth of
+  those served throwing at 100 a side, about 3% at 400.
+- **A guarded rollout** is the path for a change an experiment cannot
+  settle — on a small site, most: where an estimate (§5.39) says
+  `guarded_rollout`, ship it behind a plain flag widened by the ladder,
+  watched for exceptions, its `guardrails.rollout` saying how many days
+  each rung takes to reach `min_exposures` on both sides. `min_exposures`
+  stays the bar; nothing is judged before it, and a rollback is as before.
 - **What it cannot see:** where the project's browsers capture no uncaught
   errors (`autocapture_exceptions_opt_in: false`, §5.16), exceptions per
   exposed one count only what the site captures itself and its Workers'
@@ -10365,8 +10885,8 @@ breaches puts the change back on its own.
 - **When checks run:** the flags object's alarm, which already starts
   saved experiments' points, starts each check due as an instance of the
   same `EXPERIMENT_POINTS` Workflow: its questions priced and held to
-  `EXPERIMENT_DAILY_BYTES` and asked as the points' are, as the project,
-  with their retries. No new binding; without the Workflow, no check runs
+  `EXPERIMENT_DAILY_BYTES`, the day charged what each read, and asked as the
+  points' are, as the project, with their retries (§5.39). No new binding; without the Workflow, no check runs
   (`features.guardrails: false`) and nothing is held up for one.
 - **What a rollback does:** an experiment is paused; a flag returns each
   rule's rollout to where it was before the watch's first widening, or goes
@@ -10676,9 +11196,27 @@ project actually do:
   runs, with the same in local storage and the tab's ids in session storage;
   and the answer's, `__ph_opt_in_out_<token>`, `1` or `0`, set once the
   visitor answers. Then counting without cookies before consent, by mode.
-- **How long each kind is kept**: events and people until deleted or
-  erased; recordings by `SESSION_RECORDING`; logs by the project's days;
-  the daily salts, four and a half days from their day's start.
+- **How long each kind is kept, and what deletes it**, each as the code
+  does it:
+  - **events**: until deleted or erased; or, where the project keeps them
+    for a time (`events_retention_days` in `PROJECTS`, else
+    `EVENTS_RETENTION_DAYS`, §3.10), that many days — the daily job deletes
+    an event, and the counts and summaries made from it, once that many
+    whole days have passed since the day it arrived, in UTC;
+  - **people's profiles**: until deleted or erased, whatever the events';
+  - **recordings**, `SESSION_RECORDING`'s period: one leaves every list
+    once its days have passed since the start of the day it began, R2
+    deletes what it recorded that long after it was stored, and the daily
+    job its summary rows and console lines once that many whole days have
+    passed since the day each arrived (§5.8);
+  - **heatmaps' points**, where kept: `HEATMAPS_RETENTION_DAYS`, 90 unless
+    set, deleted by the daily job by the day they arrived (§5.17);
+  - **logs**, by the project's days;
+  - **the daily salts**, four and a half days from their day's start.
+
+  `facts.retention` lists each as `{"data", "days"}`, `days` null for
+  until deleted: `events`, `people`, `recordings`, `heatmaps`, `logs`,
+  `cookieless_salts`, each where it applies.
 - **Who processes it, and where**: Cloudflare, Inc., as the site's
   processor, in the site's own account; `DATA_LOCATION`, a deployment var,
   says where in words (such as `the EU (R2 location hint eeur)`); the
@@ -10915,6 +11453,36 @@ second guard, not the isolation.
 `json_as_text` rather than `json_get_str` because the latter returns null for
 a number **[M]**.
 
+**Past 2,000 bytes [built]**, 2026-10-16. Basin SQL refuses any JSON
+function whose document is over 2,000 bytes, and fails the whole query
+**[M]**: every `$exception` is over it, and posthog-js events often are. So
+every path, and every call of `json_as_text`, `json_get_str`,
+`json_get_json`, `json_get`, `json_get_int`, `json_get_float`,
+`json_get_bool`, `json_get_array`, `json_contains`, `json_length` and
+`json_object_keys` written into a query, is rewritten to keep under it
+(`packages/query/src/json.ts`):
+- **Within 2,000 bytes,** a document is read as written, exactly as before.
+- **Past them, a key written as a literal** is read from its member alone,
+  `{"key":value}`, found by a regular expression from the document's `{`:
+  exact for a top-level value whose member fits in 2,000 bytes, a nested
+  object or a list among them, and null otherwise, never another value. A
+  key of the same name inside `$set` or another object is not the
+  property. `json_get_json(properties, 'key')` reads a value of any size.
+- **A key that is not a literal** (a column, `event`), or an index, is read
+  from a document within the cap only, and is null past it.
+- **`json_object_keys`** of a document past it lists the keys where the keys
+  alone fit in 2,000 bytes, and none where they do not.
+- **`json_contains(properties, 'key')`** past it is true where the key is
+  there, whatever its value's size, false where it is not, and null where
+  that cannot be told, rather than the false Basin SQL answers for no
+  document.
+- **A value nested more than ten deep** cannot be stepped over: a key after
+  it in a document past the cap reads as null. Ingest writes properties
+  with string, number, boolean and flat-list values first (since
+  2026-10-16), so those are never after one.
+
+`meta.sql` shows each read as it ran: long, and the same for every call.
+
 ### 6.3 What the server does to a query
 
 In `packages/sql`.
@@ -10942,8 +11510,9 @@ In `packages/sql`.
    makes the cost knowable beforehand.
 4. **Rewrites in place**, by the parser's source positions, so the rest of
    the text is exactly as written: property paths, `$session_id` and its
-   kind, a bare `FROM`, the rows asked for (§6), and HogQL's
-   `convertCurrency`, written out over `exchange_rate` (§5.35).
+   kind, a bare `FROM`, the rows asked for (§6), HogQL's
+   `convertCurrency`, written out over `exchange_rate` (§5.35), and each
+   JSON function's document, kept under Basin SQL's 2,000-byte cap (§6.2).
 5. **Defines the virtual tables** as CTEs in front of the query, joining a
    `WITH` the query has.
    - Only the tables the query names are defined; a synced one as its
@@ -11110,7 +11679,12 @@ each issue's latest occurrence was.
 }
 ```
 
-- `hidden` has an entry per table; the example shows one.
+- `hidden` has an entry per table; the example shows one. A parked
+  product's table is left out (`person_event_revenue` while revenue
+  analytics is, `person_distinct_ids` while batch exports are, §3.12): no
+  question reads it while it is parked. So is a table Basin SQL says is not
+  there, which has nothing to hide: neither is an error **[built]**. The
+  daily job erases every table that is there, a parked product's among them.
 - `issues` counts what error tracking forgot: the Worker's occurrences kept
   for joins, deleted (`cloudflare_occurrences`); issues whose latest
   occurrence was theirs, which keep their counts and lose its ids, session,
@@ -11162,13 +11736,18 @@ each issue's latest occurrence was.
 
 ### 7.5 `GET /v0/erasures` and `POST /v0/erasures/run` **[built]**
 
-Both need `person:write`.
+Both need `person:write`, and both reach the token's own projects alone
+(§3.2): one deployment's queue holds every site's erasures, each kept as its
+project's, and a site's token sees and runs its own **[built]**. A token on
+every project, `ADMIN_TOKEN` among them, reaches all of them, and the
+requests queued before projects were kept, which have none.
 
 **`GET /v0/erasures`** says what is outstanding, how old the oldest request
-is, and the recent completions, in counts. It names nobody. Where the
-deployment has views, `views_owed` counts those still owing an erasure's
-rebuild (§5.37) **[built]**. `external` names the copies outside plovent no
-erasure reaches, as §7.4's answer does **[built]**.
+is, and the recent completions, in counts, of the token's projects. It
+names nobody. Where the deployment has views, `views_owed` counts those
+still owing an erasure's rebuild (§5.37) **[built]**. `external` names the
+copies outside plovent no erasure reaches, as §7.4's answer does
+**[built]**.
 
 ```json
 {
@@ -11186,12 +11765,15 @@ being wiped, and how many are; it is left out when there are none
 **[built]**. The daily job takes a request only once all are: done before,
 the queue would forget whom the rest of its wipes are for.
 
-**`POST /v0/erasures/run`** starts the daily job now. It answers 202,
-`{"started": true}`, or 409 `conflict` if the job is already running. The
-job takes an erasure once it is 10 minutes old, when events sent before it
-that were still in Pipelines have landed; a younger one waits for the next
-run **[built]**. Taken sooner, it would be done before they landed, and
-nothing would hide or erase them.
+**`POST /v0/erasures/run`** starts the daily job now: the whole job for a
+token on every project; for a token on some, their erasures alone, which
+the job claims by project, the rest of it waiting for its next run at its
+hour **[built]**. It answers 202, `{"started": true}`, with `projects` where
+the run is a token's projects' alone, or 409 `conflict` if the job is
+already running. The job takes an erasure once it is 10 minutes old, when
+events sent before it that were still in Pipelines have landed; a younger
+one waits for the next run **[built]**. Taken sooner, it would be done
+before they landed, and nothing would hide or erase them.
 
 Measured live **[M]**, 2026-09-26: a test person erased at 10:10:11 UTC,
 two minutes after their events were sent, so the Worker's hiding found none
@@ -11202,11 +11784,20 @@ reported done at 10:23:24: 170 s. `GET /v0/erasures` then showed nothing
 pending and the report, in counts.
 
 The daily job takes its requests on `/_plovent/erase/claim`, each with how
-many person ids it holds, then their ids on `/ids`, 10,000 a page, and
+many person ids it holds — a run for some projects names them,
+`{"projects": [...]}` — then their ids on `/ids`, 10,000 a page, and
 reports back on `/done`, all under `ERASURE_TOKEN`: the one secret erasure
 keeps, and the job's alone. Handed fewer ids than the claim counted, it
-erases nobody and reports nothing, and the claim lapses for the next run
-**[built]**.
+erases nobody and reports nothing. A run that fails after its claim — handed
+too few ids, rows left in the files, or Spark failing part way — gives the
+claim back on `/release`, so the next run, at the job's hour or started
+here, takes its requests at once **[built]**. One that dies before it can,
+stopped at the job's 30 minutes say, leaves the claim to lapse after its
+six hours' lease. It erases every table there is: one a deployment never
+made, as the test deployment never made `person_distinct_ids` or
+`person_event_revenue`, is left out of the erasure and of its report, where
+a run that assumed it was there exited 1 and erased nobody, its claim held
+for six hours (2026-10-16) **[built]**.
 
 ---
 
@@ -11227,20 +11818,29 @@ false` limits any template. Only a credential with full access issues one
 with it (403 `limited_issuer`), and nobody issues scopes they lack (403
 `missing_scope`).
 
+`expires_at` is when it stops working: 90 days from now unless sent, and
+never for `null` (§3.2). A token issued by one that expires lasts no longer
+than its issuer: by default it ends with it, and asking past it, or `null`,
+is 403 `outlives_issuer`.
+
 It answers 201, with `warning` where the token has full access:
 
 ```json
-{ "id": "tok_…", "token": "prc_…", "label": "grafana", "scopes": ["query:read"], "created_at": "…", "expires_at": "…", "projects": ["app"], "template": "custom", "limited": true }
+{ "id": "tok_…", "token": "prc_…", "label": "grafana", "scopes": ["query:read"], "created_at": "…", "created_by": "admin", "expires_at": "…", "projects": ["app"], "template": "custom", "limited": true }
 ```
 
 **`GET /v0/tokens`** lists tokens without their secrets: `id`, `label`,
-`scopes`, a masked form such as `prc_…abcd`, `created_at`, `last_used_at`,
-`expires_at`, `projects`, `template` and `limited`. `label`, the masked form and `last_used_at`
-follow PostHog's personal API keys, and `projects` its `scoped_teams`;
-`expires_at` and `projects` are this
-API's own.
+`scopes`, a masked form such as `prc_…abcd`, `created_at`, `created_by`,
+`last_used_at`, `expires_at`, `projects`, `template` and `limited`. `label`,
+the masked form and `last_used_at` follow PostHog's personal API keys, and
+`projects` its `scoped_teams`; `created_by`, `expires_at` and `projects` are
+this API's own. `created_by` is the token that issued it, or `admin` for
+`ADMIN_TOKEN`.
 
-**`DELETE /v0/tokens/{id}`** revokes one.
+**`DELETE /v0/tokens/{id}`** revokes one, and every token it issued, and
+every token those issued, down the line: what `created_by` shows, read
+before revoking. Each goes from the token object at once, and from each
+location's cache within the minute (below).
 
 - **The token itself is shown once.** It is stored as a SHA-256 hash, in a
   Durable Object with its label and scopes. PostHog stores its keys the same
@@ -11255,9 +11855,13 @@ API's own.
   own; a token on every project, them all. An older token, issued before
   tokens had projects, is listed as the default's.
 - **`ADMIN_TOKEN` is a secret**, rotated with `wrangler secret put`, not
-  revoked here.
+  revoked here. It is break-glass (§3.2): issue tokens with it, and use
+  those.
 - **Revocation takes up to a minute.** A verified token is cached per location
-  for 60 seconds, so the object is not asked on every request.
+  for 60 seconds, so the object is not asked on every request. The auth
+  Worker asks the object itself, through the `Tokens` entrypoint, so a person
+  signed in as a revoked token is refused at their next consent, token or
+  refresh (§9).
 - **`last_used_at` is to the hour.**
 
 What happened to the first secrets:
@@ -11383,11 +11987,12 @@ failed has left Access out, so it is not kept.
     dashboard tools.
   - **People's data is ticked by the person, not by default.** The consent
     page ticks the `agent` template (§3.2): the viewer's reads, error
-    tracking, the project's settings and the record of changes, and
-    changing flags, experiments and annotations within the project's
-    limits. It shows the rest unticked under "People's data": rows of
-    events and people, recordings, survey answers, logs, traces, prompts
-    and SQL. Each goes to the assistant, and so to whoever runs it, only if
+    tracking, recordings (since 2026-10-16: what a visit was, never what
+    its recording masks), the project's settings and the record of
+    changes, and changing flags, experiments and annotations within the
+    project's limits. It shows the rest unticked under "People's data":
+    rows of events and people, survey answers, logs, traces, prompts and
+    SQL. Each goes to the assistant, and so to whoever runs it, only if
     the person ticks it. An account made at `/setup` starts at the viewer's.
   - **Full access is offered only to a person whose own role has it**,
     never ticked unasked, and said plainly: with it, the assistant's
@@ -11406,11 +12011,29 @@ failed has left Access out, so it is not kept.
   - Dynamic Client Registration, which 2026-07-28 deprecated, is allowed only
     with `ALLOW_DYNAMIC_REGISTRATION`. It is on for the test deployment, for
     clients from before 2026-07-28, which must also declare
-    `application_type`.
+    `application_type`. Anyone may register, so an address may register
+    ten clients an hour (below).
   - Every authorization response carries `iss` (RFC 9207).
+- **Rate limited, by address, in D1** **[built]**, 2026-10-16. Every request
+  from the internet is counted by the address Cloudflare saw it from
+  (`cf-connecting-ip`, an IPv6 address by its /64), in D1's `rateLimit`
+  table (Better Auth's `rateLimit.storage: "database"`, migration 0003), so
+  every isolate counts the same; before, Better Auth kept the counts in each
+  isolate's memory, and turned them on only where `NODE_ENV` says
+  production, which a Worker's never does. Signing in with a password, a
+  token or Access (`/sign-in/*`) is three times in ten seconds an address
+  and path, Better Auth's own (a passkey's assertion needs the device's own
+  key, so it is held to the hundred below); registering
+  a client ten times an hour; the token endpoint twenty a minute and
+  authorizing thirty, the OAuth provider's own; anything else a hundred in
+  ten seconds. Past it, 429 with `X-Retry-After`. A request without
+  `cf-connecting-ip` comes through a service binding, the deployment's own
+  Worker asking for the key set, and is not counted.
 - **Three ways to sign in:**
   - **An account:** email and password, and passkeys once added. Sign-up is
-    closed: accounts are made at `/setup` with a token that may manage tokens.
+    closed: accounts are made at `/setup` with a token that may manage
+    tokens (`token:write`). Not `ADMIN_TOKEN`, refused since 2026-10-16
+    (§3.2): issue a token with it, and make accounts with that.
   - **Cloudflare Access**, as an OIDC provider: an Access for SaaS application
     whose redirect URL is `<auth>/api/auth/callback/cloudflare-access`, and
     `ACCESS_DISCOVERY_URL`, `ACCESS_CLIENT_ID` and `ACCESS_CLIENT_SECRET`.
@@ -11457,6 +12080,19 @@ failed has left Access out, so it is not kept.
       secret therefore needs `--recreate`, which changes the client id.
   - **A plovent API token**, checked by the API and never stored. It
     caps the grant at what the token holds, and allows no refresh.
+    - **Not `ADMIN_TOKEN`** (§3.2), refused since 2026-10-16: it signed a
+      person in with full access to everything, for good.
+    - **Only while the token lasts**, since 2026-10-16. Nothing of the
+      token is kept, so before anything is granted to the person — consent,
+      a token issued or refreshed, a change request's approval — the API is
+      asked again, by the token's id, through its `Tokens` entrypoint, which
+      the auth Worker's `TOKENS` service binding names. Revoked or expired
+      since, their person is deleted, and with it their sessions, consents
+      and OAuth tokens, and they are refused (`invalid_grant`); the consent
+      and approval pages send them to sign in again. The API unable to say,
+      they are refused for now (503 `temporarily_unavailable`) and kept.
+      Before, a session and the grants made with a revoked token lasted out
+      their own lives. Without the binding, no one signs in with a token.
 - **Each person has a cap**, and every token issued is held to it, refreshes
   included; the consent page is not the only guard. OAuth offers every one
   of the API's read scopes, each described on the consent page, the six
@@ -11478,8 +12114,8 @@ failed has left Access out, so it is not kept.
   - an account: those `/setup` gave it, none beyond its maker's own. Given
     none, one: the project the maker's token acts on naming none, as the
     API issues a token for the request's project. Never all the maker's
-    unasked: an account made with `ADMIN_TOKEN` and no projects acts on
-    the default;
+    unasked: an account made with a token on every project and no projects
+    acts on the default;
   - Cloudflare Access: by IdP group, as scopes are. Everyone it lets in
     acts on `ACCESS_PROJECTS`, and each group adds what
     `ACCESS_GROUP_PROJECTS` gives it, e.g. `{"shop-team": "shop"}`. With
@@ -11513,6 +12149,13 @@ failed has left Access out, so it is not kept.
       - an existing account is linked, and takes its scopes from Access.
 
     Tokens beyond the cap are refused, and so is an unknown token.
+    `ADMIN_TOKEN` is refused, to sign in and to make accounts. A person
+    signed in as a token revoked since is refused consent, a token and an
+    approval, and their person, sessions and grants are gone; one the API
+    cannot answer for is refused for now and kept. The rate limits hold an
+    address to three sign-ins in ten seconds and ten registrations an hour,
+    an IPv6 address by its /64, counted in D1, and leave a request without an
+    address alone.
   - The Access tests found two bugs, both fixed.
     - The cap had never applied, so people from Access could grant nothing.
       Better Auth keeps a provider's profile from setting a field that takes
@@ -11529,6 +12172,67 @@ failed has left Access out, so it is not kept.
     saw `oauth:<id>` with `query:read`; a tampered token was refused 401.
 - **Not tried yet:** a passkey in a real browser, through the page's own
   WebAuthn script, and Access against a real Access application.
+
+**The recordings pages [built]**, 2026-10-16: where a person watches a
+session recording, on the auth Worker beside its sign-in, consent and
+approval pages (`apps/auth/src/recordings.ts`; REPLAY.md §5).
+
+- **`GET /recordings/{session_id}?project=…`** is the player. Signed out, the
+  person is sent to sign in and back. They need `session_recording:read` in
+  their cap and the project among theirs; otherwise the page says which,
+  plainly (403), and the API is not asked. Without `project`, the API picks
+  it, as for any request naming none. A recording's `player_url` is this
+  URL, on `AUTH_ISSUER`'s origin.
+- **It plays in the browser:** rrweb's Replayer, the recorder's own release
+  (2.1.6), bundled with the player (`apps/auth/player/`) into the Worker's
+  own assets, `/assets/recordings.js` and `.css`, never a CDN;
+  `scripts/build-player.mjs` builds them before every `wrangler dev` and
+  `wrangler deploy`. The page fetches the blocks through the Worker, 20 a
+  request, as stored (`…/snapshots?decompress=false`, §5.8), and inflates
+  each in the browser as it arrives, and each event posthog-js or
+  `@plovent/browser` compressed, as PostHog's player does. It plays from the
+  first full snapshot while the rest arrives, and yields to the page every
+  50 ms: a 50-minute recording of 150 blocks played within 0.1 s and had all
+  arrived in 1.7 s, its longest task 54 ms (Chromium, local).
+- **Its controls:** play and pause, the position, speed from 0.5× to 16×, and
+  skipping inactivity, each labelled; and keys, as a video player's: Space or
+  K, ← and → (5 s), J and L (10 s), Home and End, < and >. A session of
+  several windows shows the one active last, and skipping jumps more than
+  5 s without activity in any, as PostHog's player decides them.
+- **What happened** is beside it: `GET /v0/recordings/{id}/timeline`, each
+  entry seeking the player to a second before it. Where the API answers it
+  404, there is no panel.
+- **As the person:** every call is the API's, asked from the Worker with a
+  token of the page's own, as the approval page's are (§5.45): five minutes
+  long, `purpose: "recordings"`, its audience `/v0/recordings`, carrying
+  `session_recording:read` and the person's projects. The API takes it on a
+  recording's routes and `POST /v0/query`, and reads recordings with it and
+  nothing else, whatever it claims (`apps/edge-self/src/recordings-page.ts`).
+  The player's own calls, `/recordings/{id}/snapshots` and `…/timeline`,
+  answer JSON, uncached, and refuse another site's page (`Sec-Fetch-Site`).
+- **Its CSP** is the other pages', a nonce for its one script and no
+  `unsafe-eval`, with what a recorded page shows let in: styles, fonts,
+  images and media from any https origin, and inline styles. The recorded
+  page is rebuilt in an iframe sandboxed `allow-same-origin` alone, its
+  scripts rebuilt as inert `<noscript>`, and the iframe inherits the page's
+  CSP.
+- **`GET /recordings?project=…`** lists the project's recordings, newest
+  first, 50 a page by cursor, from the last 24 hours, 7 days (the default)
+  or 30 days: the recordings question (§5.8), each with its start, length,
+  first page, console errors, and its player.
+- **Not yet:** canvases show as first drawn, as replaying them would run
+  scripts in the frame; a mobile recording, whose wireframes need PostHog's
+  transformer, is not offered. Firefox is unchecked
+  (research/follow-ups.md).
+- **Checked:** in workerd on D1, sign-in, cap, project, HTML, CSP, the token
+  and what is passed on (`apps/auth/src/recordings.test.ts`); the blocks and
+  events of posthog-js's Chrome recording and of `@plovent/browser`'s
+  compression, read back through plovent's own storage, and PostHog's
+  decompression tests (`apps/auth/player/*.test.ts`); the token at the API,
+  with a real key pair (`apps/edge-self/src/recordings-page.test.ts`); and the
+  pages in Chromium and WebKit under `wrangler dev`, signing in, playing,
+  seeking by controls, keys and timeline, two windows, skipping, the long
+  recording and the list, with no CSP report (`apps/auth/tests/player/check.mjs`).
 
 **Skills [built]**, 2026-10-04: MCP's Skills extension
 (`io.modelcontextprotocol/skills`, SEP-2640, Final), which is how the
@@ -11649,6 +12353,7 @@ the extension.
 | `find_actors` | `POST /v0/query`, `actors` | `person:read`, or `group:read` for groups |
 | `person` | `GET /v0/persons…` | `person:read` |
 | `find_recordings`, `recording` | `POST /v0/query`, `recordings`; `GET /v0/recordings/{id}` | `session_recording:read` |
+| `recording_timeline` | `GET /v0/recordings/{id}/timeline` | `session_recording:read` |
 | `recording_cloudflare` | `GET /v0/recordings/{id}/cloudflare` | `session_recording:read` |
 | `sql_schema`, `sql` | `GET /v0/schema`, `POST /v0/sql` | `query:read`, `sql:read` |
 

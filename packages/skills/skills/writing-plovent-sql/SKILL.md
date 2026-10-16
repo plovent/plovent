@@ -85,6 +85,24 @@ JSON function, or into the column ingest keeps the property in.
 `try_cast(properties.price AS DOUBLE) > 100`, not `properties.price > 100`,
 which compares text.
 
+**Big properties.** The engine's JSON functions refuse a document over
+2,000 bytes and fail the whole query, and every `$exception` is over that,
+as posthog-js events often are. The server rewrites every path and every
+JSON function you write (`json_as_text`, `json_get_str`, `json_get_json`,
+`json_contains`, `json_length`, `json_object_keys` and the rest) to keep
+under it, so write them as usual, and know what reads as null past it:
+
+- **A key named by a literal** reads exactly when its own member,
+  `{"key": value}`, fits in 2,000 bytes, and as null when it does not.
+  `json_get_json(properties, 'key')` reads a value of any size, as JSON.
+- **A key from a column** (`json_as_text(properties, k)`) reads only from
+  properties within 2,000 bytes. Name the key as a literal where you can.
+- **`json_object_keys(properties)`** lists the keys of big properties only
+  where the keys alone fit in 2,000 bytes. For which properties exist, ask
+  `GET /v0/properties` (the `property_names` tool), which reads them all.
+- **A value nested more than ten deep** cannot be stepped over: a key after
+  it reads as null, as events stored before 2026-10-16 can have.
+
 ## 4. Time
 
 - `timestamp` holds UTC. `date_trunc('day', timestamp)` cuts UTC days.

@@ -13,15 +13,29 @@
  *   one the token acts on naming none, as a token the API issues does,
  *   unless it names some within the token's reach.
  *
+ * Neither takes `ADMIN_TOKEN`. It is the deployment's break-glass
+ * credential (API.md §3.2): it never expires and reaches everything, so it
+ * issues scoped tokens with `POST /v0/tokens`, and those sign in and make
+ * accounts.
+ *
  * Signed in as a token, a person acts on the token's projects, as the token
- * would (API.md §3.2).
+ * would (API.md §3.2). And only while the token lasts: since nothing of it is
+ * kept, the API is asked again, by the token's id, before anything is granted
+ * them — at consent, at each token issued and each refresh, and at each
+ * approval (`recheckSignedIn`). A token revoked or expired since, their
+ * person goes, and its sessions, grants and refresh tokens with it.
  *
  * A sign-in that creates a session also carries on any authorization the
  * person was in the middle of: the MCP plugin sees the session appear.
  */
 
 import type { BetterAuthPlugin } from "better-auth";
-import { APIError, createAuthEndpoint } from "better-auth/api";
+import {
+	APIError,
+	createAuthEndpoint,
+	createAuthMiddleware,
+	getSessionFromCtx,
+} from "better-auth/api";
 import { setSessionCookie } from "better-auth/cookies";
 import * as z from "zod";
 import { describeProjects, keptProjects, PROJECT, within } from "./projects.ts";
@@ -43,11 +57,101 @@ export interface TokenFound {
 	limited?: boolean;
 }
 
+/** What the API says of a token by its id: its grants, or null where it was revoked or has expired. */
+export type TokenFinder = (id: string) => Promise<TokenFound | null>;
+
+/** `ADMIN_TOKEN`'s id, as `GET /v0` names it. */
+export const ADMIN_TOKEN_ID = "admin";
+
+/** The email a token's person has: the token's id, never the token. */
+const emailOf = (id: string) => `token-${id.toLowerCase()}@tokens.invalid`;
+
+/** The id of the API token a person signed in as, from their email; null for anyone else. */
+export function signedInTokenOf(email: string): string | null {
+	return /^token-(.+)@tokens\.invalid$/.exec(email)?.[1] ?? null;
+}
+
+/** Better Auth's internal adapter and adapter, as far as forgetting a person goes. */
+interface Adapters {
+	internalAdapter: { deleteUser(userId: string): Promise<unknown> };
+	adapter: {
+		deleteMany(input: {
+			model: string;
+			where: Array<{ field: string; value: string }>;
+		}): Promise<unknown>;
+	};
+}
+
+/**
+ * Whether the person is still signed in: anyone not signed in as an API token
+ * is; one signed in as a token, while the API still has it. `gone` for one
+ * revoked or expired since, and for `ADMIN_TOKEN`, which signs in no more:
+ * their person is deleted, and with it their sessions, OAuth grants and
+ * refresh tokens. `unknown` where the API could not say, or this Worker
+ * cannot ask it: nothing is deleted, and nothing granted until it can.
+ */
+export async function recheckSignedIn(
+	context: Adapters,
+	user: { id: string; email: string },
+	find: TokenFinder | null,
+): Promise<"live" | "gone" | "unknown"> {
+	const id = signedInTokenOf(user.email);
+	if (id === null) return "live";
+	let found: TokenFound | null = null;
+	if (id !== ADMIN_TOKEN_ID) {
+		if (!find) return "unknown";
+		try {
+			found = await find(id);
+		} catch {
+			return "unknown";
+		}
+	}
+	if (found) return "live";
+	for (const model of ["oauthRefreshToken", "oauthAccessToken", "oauthConsent"]) {
+		await context.adapter.deleteMany({ model, where: [{ field: "userId", value: user.id }] });
+	}
+	await context.internalAdapter.deleteUser(user.id);
+	return "gone";
+}
+
+/** A recheck that did not find the person still signed in, as the OAuth endpoints refuse it. */
+export function refusalOf(recheck: "gone" | "unknown"): APIError {
+	return recheck === "gone"
+		? new APIError("BAD_REQUEST", {
+				error: "invalid_grant",
+				error_description:
+					"the API token this person signed in with was revoked or has expired: sign in again",
+				message: "The API token you signed in with was revoked or has expired. Sign in again.",
+			})
+		: new APIError("SERVICE_UNAVAILABLE", {
+				error: "temporarily_unavailable",
+				error_description:
+					"the API token this person signed in with could not be checked: try again shortly",
+				message: "The API token you signed in with could not be checked. Try again shortly.",
+			});
+}
+
 export function tokenSignIn(
 	check: (token: string) => Promise<TokenFound | null>,
+	find: TokenFinder | null,
 ): BetterAuthPlugin {
 	return {
 		id: "plovent-token-sign-in",
+		// Consent, accepted, by a person signed in as a token: only while the token lasts.
+		hooks: {
+			before: [
+				{
+					matcher: (ctx) => ctx.path === "/oauth2/consent",
+					handler: createAuthMiddleware(async (ctx) => {
+						if ((ctx.body as { accept?: unknown } | undefined)?.accept !== true) return;
+						const session = await getSessionFromCtx(ctx);
+						if (!session) return;
+						const recheck = await recheckSignedIn(ctx.context, session.user, find);
+						if (recheck !== "live") throw refusalOf(recheck);
+					}),
+				},
+			],
+		},
 		endpoints: {
 			signInApiToken: createAuthEndpoint(
 				"/sign-in/api-token",
@@ -65,6 +169,14 @@ export function tokenSignIn(
 							message: "That is not a token this deployment issued, or it was revoked.",
 						});
 					}
+					if (found.id === ADMIN_TOKEN_ID) throw breakGlass("sign in");
+					// Nothing could ask after it later, so nothing would end it.
+					if (!find) {
+						throw new APIError("SERVICE_UNAVAILABLE", {
+							message:
+								"Signing in with an API token needs this Worker's TOKENS binding, to ask the API again whether the token lasts. Sign in another way.",
+						});
+					}
 					// Full access to grant only where the token has it: never more than it holds.
 					const scopes = [...coveredBy(found.scopes), ...(found.limited === false ? [FULL] : [])];
 					if (scopes.length === 0) {
@@ -72,7 +184,7 @@ export function tokenSignIn(
 					}
 					const adapter = ctx.context.internalAdapter;
 					// One person per token, found again by it: the token's id, never the token.
-					const email = `token-${found.id.toLowerCase()}@tokens.invalid`;
+					const email = emailOf(found.id);
 					const known = await adapter.findUserByEmail(email);
 					const fields = {
 						name: `API token “${found.label}”`,
@@ -106,6 +218,7 @@ export function tokenSignIn(
 				},
 				async (ctx) => {
 					const found = await check(ctx.body.token);
+					if (found?.id === ADMIN_TOKEN_ID) throw breakGlass("make accounts");
 					if (!found || !(found.scopes.includes("*") || found.scopes.includes("token:write"))) {
 						throw new APIError("FORBIDDEN", {
 							message: "Making an account needs a token that may manage tokens (`token:write`).",
@@ -137,6 +250,12 @@ export function tokenSignIn(
 					}
 					const adapter = ctx.context.internalAdapter;
 					const email = ctx.body.email.toLowerCase();
+					// A token's person is found by such an address: an account under one would be taken for it.
+					if (signedInTokenOf(email) !== null) {
+						throw new APIError("BAD_REQUEST", {
+							message: "That address is kept for people signed in as API tokens.",
+						});
+					}
 					if (await adapter.findUserByEmail(email)) {
 						throw new APIError("CONFLICT", {
 							message: "There is already an account with that email.",
@@ -164,4 +283,11 @@ export function tokenSignIn(
 			),
 		},
 	};
+}
+
+/** `ADMIN_TOKEN`, refused: what to use instead. */
+function breakGlass(what: string): APIError {
+	return new APIError("FORBIDDEN", {
+		message: `ADMIN_TOKEN is the deployment's break-glass credential, and does not ${what} here. Issue yourself a token with it (POST /v0/tokens; "scopes": ["admin"] holds everything, and "token:write" makes accounts), and use that.`,
+	});
 }

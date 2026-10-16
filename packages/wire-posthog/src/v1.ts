@@ -47,7 +47,7 @@
  */
 
 import { isAiEvent } from "./ai.ts";
-import { AI_LIMITS, type DecodeLimits } from "./decode.ts";
+import { AI_LIMITS, type DecodeLimits, MAX_BATCH_EVENTS, tooManyEvents } from "./decode.ts";
 import { inflateCapped, readBody } from "./limits.ts";
 import { WireDecodeError, type WireEvent } from "./types.ts";
 
@@ -159,13 +159,22 @@ export class V1Error extends Error {
 	readonly tag: string;
 	readonly status: number;
 	readonly description: string;
+	/** Seconds the SDK should wait, where they are known: a rate limit's window. */
+	readonly retryAfter: number | undefined;
 
-	constructor(tag: string, status: number, message: string, description = message) {
+	constructor(
+		tag: string,
+		status: number,
+		message: string,
+		description = message,
+		retryAfter?: number,
+	) {
 		super(message);
 		this.name = "V1Error";
 		this.tag = tag;
 		this.status = status;
 		this.description = description;
+		this.retryAfter = retryAfter;
 	}
 
 	/** The failures worth trying again, and so the ones PostHog sends Retry-After with. */
@@ -319,6 +328,13 @@ export async function readV1Batch(
 
 	const batch = parseBatch(json);
 	if (batch.batch.length === 0) throw new V1Error("empty_batch", 400, "request batch is empty");
+	if (batch.batch.length > MAX_BATCH_EVENTS) {
+		throw new V1Error(
+			"payload_too_large",
+			413,
+			`payload too large: ${tooManyEvents(batch.batch.length).message}`,
+		);
+	}
 	if (parseRfc3339(batch.created_at) === null) {
 		throw new V1Error(
 			"invalid_batch",
@@ -416,7 +432,11 @@ export function v1ErrorResponse(request: Request, error: V1Error): Response {
 			status: error.status,
 			headers: {
 				"content-type": "application/json",
-				...(error.retryable ? { "retry-after": RETRY_AFTER_SECONDS } : {}),
+				...(error.retryAfter !== undefined
+					? { "retry-after": String(error.retryAfter) }
+					: error.retryable
+						? { "retry-after": RETRY_AFTER_SECONDS }
+						: {}),
 				...commonHeaders(request),
 			},
 		},

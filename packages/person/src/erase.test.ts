@@ -232,7 +232,7 @@ describe("the batch's report-back paths", () => {
 describe("the queue of erasures owed to the tables", () => {
 	let clock = Date.parse("2026-09-23T00:00:00.000Z");
 	const HOUR = 3_600_000;
-	const call = async (path: "/claim" | "/ids" | "/done", init: RequestInit = {}) => {
+	const call = async (path: "/claim" | "/ids" | "/done" | "/release", init: RequestInit = {}) => {
 		const response = await handleErasure(
 			new Request(`https://example.com/_plovent/erase${path}`, {
 				...init,
@@ -395,5 +395,69 @@ describe("the queue of erasures owed to the tables", () => {
 
 	it("says nothing is owed where no queue is bound", async () => {
 		expect(await erasureStatus({}, clock)).toBeNull();
+	});
+
+	const claimed = async (body?: unknown) =>
+		(
+			await call("/claim", {
+				method: "POST",
+				...(body === undefined ? {} : { body: JSON.stringify(body) }),
+			})
+		).body.requests as unknown[];
+
+	it("keeps each request as its project's: a status and a claim for some see only theirs", async () => {
+		const other = `${project}-other`;
+		await erase("someone");
+		await requestErasure({ ...queueEnv(), PROJECT_ID: other }, "someone-else", {
+			now: () => clock,
+		});
+		expect(await status()).toMatchObject({ pending: 2 });
+		expect(await erasureStatus(queueEnv(), clock, [project])).toMatchObject({ pending: 1 });
+		expect(await erasureStatus(queueEnv(), clock, [other, "nobody"])).toMatchObject({
+			pending: 1,
+		});
+		expect(await erasureStatus(queueEnv(), clock, [])).toMatchObject({
+			pending: 0,
+			oldest_pending_at: null,
+		});
+		landed();
+		// A run for one project takes its request alone; the other's waits for its own, or everyone's.
+		expect(await claimed({ projects: [project] })).toHaveLength(1);
+		expect(await claimed({ projects: [project] })).toHaveLength(0);
+		expect(await claimed({})).toHaveLength(1);
+		const refused = await call("/claim", {
+			method: "POST",
+			body: JSON.stringify({ projects: "all" }),
+		});
+		expect(refused.status).toBe(400);
+	});
+
+	it("shows and hands a request from before projects were kept only to every project's", async () => {
+		const queue = env.ERASURE_QUEUE.getByName(queueName);
+		const person = await personIdFor(project, "someone");
+		const id = await queue.enqueue([person], clock);
+		await queue.wiped(id, [person]);
+		expect(await erasureStatus(queueEnv(), clock, [project])).toMatchObject({ pending: 0 });
+		expect(await status()).toMatchObject({ pending: 1 });
+		landed();
+		expect(await claimed({ projects: [project] })).toHaveLength(0);
+		expect(await claimed()).toEqual([{ id, requested_at: clock - IN_FLIGHT_MS, person_ids: 1 }]);
+	});
+
+	it("gives a failed batch's claim back, for the next run to take at once", async () => {
+		await erase("someone");
+		landed();
+		const { body } = await call("/claim", { method: "POST" });
+		expect(body.requests as unknown[]).toHaveLength(1);
+		// Held: a second run would wait out the lease, six hours.
+		expect(await claimed()).toHaveLength(0);
+		const back = (batch: unknown) =>
+			call("/release", { method: "POST", body: JSON.stringify({ batch }) });
+		expect((await back(body.batch)).body).toEqual({ released: 1 });
+		expect(await status()).toMatchObject({ pending: 1, claimed: 0 });
+		expect(await claimed()).toHaveLength(1);
+		// The old batch's name gives back nothing now the new batch holds it; no name is refused.
+		expect((await back(body.batch)).body).toEqual({ released: 0 });
+		expect((await call("/release", { method: "POST", body: "{}" })).status).toBe(400);
 	});
 });

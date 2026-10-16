@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LOCAL_CATALOG, PROPERTIES_READS } from "@plovent/query";
+import { DIALECTS, LOCAL_CATALOG, literal, PROPERTIES_READS } from "@plovent/query";
 import { DuckDbEngine } from "@plovent/query/duckdb";
 import { personKeyFor } from "@plovent/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -46,6 +46,15 @@ const ask = (query: string, more: Partial<SqlAsk> = {}): SqlAsk => ({
 	...more,
 });
 const r2 = (query: string, more: Partial<SqlAsk> = {}) => compileSql(ask(query, more));
+/**
+ * A property path as R2 SQL reads it, within its cap on JSON: the
+ * `json_as_text` each path is, its document cut down where it is too big
+ * (`json.ts` in `@plovent/query`).
+ */
+const text = (column: string, ...keys: string[]) =>
+	keys.length === 1
+		? DIALECTS.r2sql.jsonText(column, literal(keys[0] as string))
+		: DIALECTS.r2sql.jsonPath(column, keys);
 /** The user's query as rewritten: the text after the virtual tables' CTEs. */
 const tail = (query: string, more: Partial<SqlAsk> = {}) => {
 	const { sql } = r2(query, more);
@@ -118,7 +127,7 @@ describe("the rewrite", () => {
 		expect(
 			tail("SELECT properties.$browser_language, properties['plan'], properties.a.b FROM events"),
 		).toBe(
-			"SELECT json_as_text(properties, '$browser_language'), json_as_text(properties, 'plan'), json_as_text(properties, 'a', 'b') FROM events\nLIMIT 101",
+			`SELECT ${text("properties", "$browser_language")}, ${text("properties", "plan")}, ${text("properties", "a", "b")} FROM events\nLIMIT 101`,
 		);
 		expect(
 			tail("SELECT properties.$browser, e.properties['$os'], $device_type FROM events e"),
@@ -133,13 +142,13 @@ describe("the rewrite", () => {
 		).toBe("SELECT e.current_url, e.referrer, session_id, e.window_id FROM events e\nLIMIT 101");
 		// A property named as every object's methods is the JSON's, not a column.
 		expect(tail("SELECT properties.toString, properties.constructor FROM events")).toBe(
-			"SELECT json_as_text(properties, 'toString'), json_as_text(properties, 'constructor') FROM events\nLIMIT 101",
+			`SELECT ${text("properties", "toString")}, ${text("properties", "constructor")} FROM events\nLIMIT 101`,
 		);
 		expect(tail("SELECT properties.$groups.company FROM events")).toBe(
-			"SELECT json_as_text(groups, 'company') FROM events\nLIMIT 101",
+			`SELECT ${text("groups", "company")} FROM events\nLIMIT 101`,
 		);
 		expect(tail("SELECT person.properties.email, e.person.properties.$os FROM events e")).toBe(
-			"SELECT json_as_text(person_properties, 'email'), json_as_text(e.person_properties, '$os') FROM events e\nLIMIT 101",
+			`SELECT ${text("person_properties", "email")}, ${text("e.person_properties", "$os")} FROM events e\nLIMIT 101`,
 		);
 	});
 
@@ -150,16 +159,16 @@ describe("the rewrite", () => {
 				"SELECT person.properties.email, properties.plan FROM persons person JOIN events e ON e.person_id = person.id",
 			),
 		).toBe(
-			"SELECT json_as_text(person.properties, 'email'), json_as_text(properties, 'plan') FROM persons person JOIN events e ON e.person_id = person.id\nLIMIT 101",
+			`SELECT ${text("person.properties", "email")}, ${text("properties", "plan")} FROM persons person JOIN events e ON e.person_id = person.id\nLIMIT 101`,
 		);
 		expect(tail("SELECT properties.$current_url FROM persons")).toBe(
-			"SELECT json_as_text(properties, '$current_url') FROM persons\nLIMIT 101",
+			`SELECT ${text("properties", "$current_url")} FROM persons\nLIMIT 101`,
 		);
 	});
 
 	it("keeps the rest exactly as written, whatever its characters", () => {
 		expect(tail("SELECT '😀 é' AS x,\n  properties.$browser_language -- 😀\nFROM events")).toBe(
-			"SELECT '😀 é' AS x,\n  json_as_text(properties, '$browser_language') -- 😀\nFROM events\nLIMIT 101",
+			`SELECT '😀 é' AS x,\n  ${text("properties", "$browser_language")} -- 😀\nFROM events\nLIMIT 101`,
 		);
 	});
 
@@ -169,7 +178,7 @@ describe("the rewrite", () => {
 				"FROM events |> WHERE properties.$browser_language = 'en-US' |> AGGREGATE count(*) AS n",
 			),
 		).toBe(
-			"SELECT * FROM events |> WHERE json_as_text(properties, '$browser_language') = 'en-US' |> AGGREGATE count(*) AS n\n|> LIMIT 101",
+			`SELECT * FROM events |> WHERE ${text("properties", "$browser_language")} = 'en-US' |> AGGREGATE count(*) AS n\n|> LIMIT 101`,
 		);
 	});
 

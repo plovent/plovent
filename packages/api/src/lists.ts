@@ -362,7 +362,7 @@ export function dryRun(page: Page): Response {
  * a merge or a split moved into it, and those ingestion linked to it whose
  * fingerprint no move took away.
  */
-function issueFilter(raw: string, answering: Answering): FilterNode {
+export function issueFilter(raw: string, answering: Answering): FilterNode {
 	const issue = uuidOf(raw);
 	if (!issue) throw invalid("invalid_value", "`issue` must be an issue's id, a UUID", "issue");
 	const state = answering.issueState;
@@ -586,10 +586,15 @@ const ONGOING_MS = 5 * 60_000;
 const count = (value: unknown) => Number(value ?? 0);
 
 /**
- * A recording as the API shows one: PostHog's fields, from its list's row.
- * Shared by the list and `GET /v0/recordings/{id}`.
+ * A recording as the API shows one: PostHog's fields, from its list's row,
+ * and where the deployment has a player, `player_url`, where a person
+ * watches it. Shared by the list and `GET /v0/recordings/{id}`.
  */
-export function recordingJson(row: Record<string, unknown>, now: number): Record<string, unknown> {
+export function recordingJson(
+	row: Record<string, unknown>,
+	now: number,
+	player?: (session: string) => string,
+): Record<string, unknown> {
 	const start = epoch(row.start_time);
 	const retention = count(row.retention_period_days);
 	const expiry = Math.floor(start / DAY_MS) * DAY_MS + retention * DAY_MS;
@@ -619,6 +624,7 @@ export function recordingJson(row: Record<string, unknown>, now: number): Record
 		// Days crossed, as ClickHouse's dateDiff('DAY', …) counts them.
 		recording_ttl: Math.floor(expiry / DAY_MS) - Math.floor(now / DAY_MS),
 		ongoing: epoch(row.arrived) >= now - ONGOING_MS,
+		...(player ? { player_url: player(String(row.session_id)) } : {}),
 	};
 }
 
@@ -876,7 +882,7 @@ export async function askRecordings(
 		question: q,
 		setting,
 		estimate,
-		shown: (row) => recordingJson(row, now),
+		shown: (row) => recordingJson(row, now, answering.player),
 		after: (row) => [
 			order === "start_time" ? epoch(row.start_time) : count(row[order]),
 			String(row.session_id),

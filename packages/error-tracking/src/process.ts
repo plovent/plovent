@@ -7,7 +7,9 @@
  *
  * Not ported: rate limiting and its bypass rules, off by default in
  * PostHog; spike alerts and notifications, which are area 7's; assignment
- * rules, which wait for users.
+ * rules, which wait for users. What an exception can make the Worker fetch
+ * is held instead: source maps only from the project's own hosts, within
+ * its hourly budget (`fetcher.ts`, API.md §5.22).
  */
 
 import {

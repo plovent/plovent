@@ -261,11 +261,17 @@ describe("the queue's schema", () => {
 				"report",
 				"rehidden_at",
 				"batch",
+				"project",
 			]);
 			expect(sql.exec("SELECT version, name FROM migrations ORDER BY version").toArray()).toEqual([
 				{ version: 1, name: "requests" },
 				{ version: 2, name: "lists" },
+				{ version: 3, name: "projects" },
 			]);
+			// Made before projects were kept: none, so whose they are is not guessed.
+			expect(sql.exec("SELECT count(*) AS n FROM requests WHERE project IS NULL").one()).toEqual({
+				n: 3,
+			});
 		});
 		// Each request where it was: the held one still the batch's, until its
 		// six hours' lease runs out.
@@ -300,6 +306,7 @@ describe("the queue's schema", () => {
 				"report",
 				"rehidden_at",
 				"batch",
+				"project",
 			]);
 		});
 	});

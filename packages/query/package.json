@@ -8,6 +8,7 @@
     "./duckdb": "./src/duckdb.ts",
     "./fixture": "./src/questions.fixture.ts",
     "./made": "./src/made.fixture.ts",
+    "./big": "./src/big.fixture.ts",
     "./elements": "./src/elements.fixture.ts",
     "./logs-fixture": "./src/logs.fixture.ts",
     "./metrics-fixture": "./src/metrics.fixture.ts",

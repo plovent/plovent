@@ -475,11 +475,11 @@ function column(table: ViewTable, name: string, alias: string, type = "VARCHAR")
 	return table.columns.includes(name) ? `${alias}."${name}"` : `CAST(NULL AS ${type})`;
 }
 
-/** Text at a path into a JSON column, null where there is none: `json_as_text` a key at a time. */
+/** Text at a path into a JSON column, null where there is none. */
 function jsonAt(dialect: Dialect, json: string, ...keys: string[]): string {
-	let sql = json;
-	for (const key of keys) sql = dialect.jsonText(sql, literal(key));
-	return sql;
+	return keys.length === 1
+		? dialect.jsonText(json, literal(keys[0] as string))
+		: dialect.jsonPath(json, keys);
 }
 
 /** A view with no rows, but its columns: where a table it reads is not synced, as PostHog's `SelectQuery.empty`. */

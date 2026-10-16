@@ -66,7 +66,9 @@ export {
 	hideSession,
 	HIDING_SUBREQUESTS,
 	MAX_HIDE_PARTITIONS,
+	type SessionToHide,
 	STATEMENT_BYTES,
+	tableMissing,
 } from "./hide.ts";
 export {
 	isPersonId,

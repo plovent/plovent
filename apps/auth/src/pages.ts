@@ -6,11 +6,12 @@
  * the signed authorization request.
  */
 
-import { ACCESS_PROVIDER, accessConfigured, type Auth, BASE_PATH } from "./auth.ts";
+import { ACCESS_PROVIDER, accessConfigured, type Auth, BASE_PATH, tokenFinder } from "./auth.ts";
 import type { Env } from "./env.ts";
 import { describeProjects, parseProjects } from "./projects.ts";
 import { DESCRIPTIONS, PRESETS } from "@plovent/api/scopes";
 import { API_SCOPES, FULL, OFFLINE, oauthScopes, parseScopes, WRITES } from "./scopes.ts";
+import { recheckSignedIn } from "./token-sign-in.ts";
 
 const DESCRIBED: Record<string, string> = {
 	...Object.fromEntries(API_SCOPES.map((scope) => [scope, DESCRIPTIONS[scope]])),
@@ -21,13 +22,14 @@ const DESCRIBED: Record<string, string> = {
 
 /**
  * What consent ticks unasked: the `agent` template (API.md §3.2), which is
- * what an assistant is for here: the viewer's reads, error tracking, the
- * project's settings and the record of changes, and changing flags,
- * experiments and annotations within the project's limits; and staying
- * connected. Reads of people's data (rows of events and people, recordings,
- * survey answers, logs, traces, prompts, SQL) are shown unticked: each goes
- * to the assistant only where the person ticks it. Full access is offered
- * only to a person whose own role has it, and never ticked unasked.
+ * what an assistant is for here: the viewer's reads, error tracking,
+ * recordings (since 2026-10-16, to diagnose a visit; never what a recording
+ * masks), the project's settings and the record of changes, and changing
+ * flags, experiments and annotations within the project's limits; and
+ * staying connected. Reads of the rest of people's data (rows of events and
+ * people, survey answers, logs, traces, prompts, SQL) are shown unticked:
+ * each goes to the assistant only where the person ticks it. Full access is
+ * offered only to a person whose own role has it, and never ticked unasked.
  */
 const TICKED = new Set<string>([...PRESETS.agent, OFFLINE]);
 
@@ -63,8 +65,34 @@ async function supportedScopes(env: Env): Promise<ReadonlySet<string> | null> {
 export const escape = (text: unknown) =>
 	String(text ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-export function page(title: string, body: string, script = ""): Response {
+/** What a page may add to the shell every page shares (`recordings.ts`'s do). */
+export interface PageOptions {
+	status?: number;
+	/** A wider page than a form's, for a player or a table. */
+	wide?: boolean;
+	/** More of `<head>`, given the page's nonce: its own stylesheet and module script. */
+	head?: (nonce: string) => string;
+	/** CSP directives over the shell's own, by name. */
+	directives?: Record<string, string>;
+}
+
+export function page(
+	title: string,
+	body: string,
+	script = "",
+	options: PageOptions = {},
+): Response {
 	const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
+	const directives: Record<string, string> = {
+		"default-src": "'self'",
+		"script-src": `'nonce-${nonce}'`,
+		"style-src": "'unsafe-inline'",
+		"img-src": "'self' https: data:",
+		"form-action": "'self'",
+		"frame-ancestors": "'none'",
+		"base-uri": "'none'",
+		...options.directives,
+	};
 	return new Response(
 		`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escape(title)} · plovent</title>
@@ -81,16 +109,19 @@ button.secondary{background:transparent;color:var(--accent)}button.danger{border
 pre{white-space:pre-wrap;word-break:break-word;font-size:.8rem;margin:.25rem 0}blockquote{margin:.25rem 0;padding-left:.75rem;border-left:3px solid var(--line)}
 table.changes{width:100%;border-collapse:collapse;font-size:.85rem}table.changes td,table.changes th{border-top:1px solid var(--line);padding:.3rem;vertical-align:top;text-align:left}
 .error{color:var(--danger);min-height:1.5em}.muted{color:var(--muted);font-size:.9rem}code{font-size:.85em}
-</style></head><body><main>${body}<p class="error" id="error" role="alert"></p></main>
+</style>${options.head?.(nonce) ?? ""}</head><body><main${options.wide ? ` class="wide"` : ""}>${body}<p class="error" id="error" role="alert"></p></main>
 ${script ? `<script nonce="${nonce}">${SHARED}${script}</script>` : ""}</body></html>`,
 		{
+			status: options.status ?? 200,
 			headers: {
 				"content-type": "text/html; charset=utf-8",
 				"cache-control": "no-store",
 				"referrer-policy": "no-referrer",
 				"x-frame-options": "DENY",
 				"x-content-type-options": "nosniff",
-				"content-security-policy": `default-src 'self'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src 'self' https: data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
+				"content-security-policy": Object.entries(directives)
+					.map(([name, value]) => `${name} ${value}`)
+					.join("; "),
 			},
 		},
 	);
@@ -122,11 +153,12 @@ const b64u = { buf: (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/
 
 /**
  * The sign-in page's script. A sign-in that one of this Worker's own pages
- * sent here goes back to it after (`next`): an approval page, and nothing
- * else, so the parameter sends no one off the site.
+ * sent here goes back to it after (`next`): an approval page, or the
+ * recordings' (`recordings.ts`), and nothing else, so the parameter sends no
+ * one off the site.
  */
 const signInScript = `
-const next = (() => { const n = new URLSearchParams(location.search).get("next"); return n && /^\\/approve\\?request=[0-9]+&project=[A-Za-z0-9_.%-]+$/.test(n) ? n : null; })();
+const next = (() => { const n = new URLSearchParams(location.search).get("next"); return n && /^\\/(approve\\?request=[0-9]+&project=[A-Za-z0-9_.%-]+|recordings(\\/[A-Za-z0-9-]{1,70})?(\\?project=[A-Za-z0-9_.%-]+)?)$/.test(n) ? n : null; })();
 const on = (id, fn) => document.getElementById(id)?.addEventListener("submit", async (e) => { e.preventDefault(); try { await fn(new FormData(e.target)); } catch (err) { fail(err); } });
 on("password", async (f) => go(await call("/sign-in/email", { email: f.get("email"), password: f.get("password") }), next || undefined));
 on("token", async (f) => go(await call("/sign-in/api-token", { token: f.get("token") }), next || undefined));
@@ -152,7 +184,7 @@ export function signIn(env: Env): Response {
 <label for="pw">Password</label><input id="pw" name="password" type="password" autocomplete="current-password" required><button>Sign in</button></form>
 <form id="passkey"><strong>Passkey</strong><p class="muted">If you have added one to your account.</p><button class="secondary">Sign in with a passkey</button></form>
 ${access}
-<form id="token"><strong>API token</strong><p class="muted">Sign in as a plovent API token: you can grant no more than it holds, for an hour at a time. It is checked, never stored.</p>
+<form id="token"><strong>API token</strong><p class="muted">Sign in as a plovent API token: you can grant no more than it holds, for an hour at a time, and only while it lasts. It is checked, never stored. Not <code>ADMIN_TOKEN</code>: issue yourself a token with it.</p>
 <label for="t">Token</label><input id="t" name="token" type="password" autocomplete="off" required><button class="secondary">Sign in with a token</button></form>`,
 		signInScript,
 	);
@@ -162,6 +194,10 @@ export async function consent(request: Request, env: Env, auth: Auth): Promise<R
 	const url = new URL(request.url);
 	const session = await auth.api.getSession({ headers: request.headers });
 	if (!session) return Response.redirect(new URL(`/sign-in${url.search}`, url).toString(), 302);
+	// Signed in as an API token since revoked: their session went with it, so sign in again.
+	const find = env.TOKENS ? tokenFinder(env.TOKENS) : null;
+	if ((await recheckSignedIn(await auth.$context, session.user, find)) === "gone")
+		return Response.redirect(new URL(`/sign-in${url.search}`, url).toString(), 302);
 	const clientId = url.searchParams.get("client_id") ?? "";
 	const client = (await auth.api
 		.getOAuthClientPublic({ query: { client_id: clientId }, headers: request.headers })
@@ -238,7 +274,7 @@ export async function consent(request: Request, env: Env, auth: Auth): Promise<R
 			? `<p><strong>Full access</strong><br><small class="muted">Off unless you tick it. With it, the assistant's changes to flags and experiments skip this project's limits and automatic rollback, as yours do.</small></p>${full}`
 			: "") +
 		(people
-			? `<p><strong>People's data</strong><br><small class="muted">Rows of events and people, recordings, survey answers, logs, traces, prompts and SQL. Each goes to the assistant only if you tick it.</small></p>${people}`
+			? `<p><strong>People's data</strong><br><small class="muted">Rows of events and people, survey answers, logs, traces, prompts and SQL. Each goes to the assistant only if you tick it.</small></p>${people}`
 			: "");
 	const may = shown.some(writing)
 		? "It can read, and make the changes you allow below."
@@ -307,12 +343,12 @@ export function setup(): Response {
 		.join("");
 	return page(
 		"Make an account",
-		`<h1>Make an account</h1><p class="lead">Accounts are made by whoever holds a token that may manage tokens: <code>ADMIN_TOKEN</code>, or one with <code>token:write</code>.</p>
-<form id="make"><label for="admin">Admin token</label><input id="admin" name="token" type="password" autocomplete="off" required>
+		`<h1>Make an account</h1><p class="lead">Accounts are made by whoever holds a token that may manage tokens, one with <code>token:write</code>. Not <code>ADMIN_TOKEN</code>, which is for emergencies: issue a token with it (<code>POST /v0/tokens</code>), and use that.</p>
+<form id="make"><label for="admin">Token with <code>token:write</code></label><input id="admin" name="token" type="password" autocomplete="off" required>
 <label for="name">Name</label><input id="name" name="name" type="text" required>
 <label for="email">Email</label><input id="email" name="email" type="email" required>
 <label for="pw">Password, at least 12 characters</label><input id="pw" name="password" type="password" autocomplete="new-password" minlength="12" required>
-<label for="projects">Projects: blank for the one the admin token acts on, the default unless it is limited to others; ids separated by spaces, or <code>*</code> for every one</label><input id="projects" name="projects" type="text" autocomplete="off">
+<label for="projects">Projects: blank for the one the token acts on, the default unless it is limited to others; ids separated by spaces, or <code>*</code> for every one</label><input id="projects" name="projects" type="text" autocomplete="off">
 <p><strong>May grant</strong> <button type="button" class="secondary" data-preset="viewer">Viewer</button> <button type="button" class="secondary" data-preset="analyst">Analyst</button> <button type="button" class="secondary" data-preset="agent">Agent</button> <button type="button" class="secondary" data-preset="editor">Editor, full access</button></p>${boxes}<button>Make the account</button></form>`,
 		`
 const form = document.getElementById("make");

@@ -70,6 +70,8 @@ const LOOP_SEGMENTS = new Set<string | undefined>([
 	"group_types",
 	"ingestion_warnings",
 	"tokens",
+	// The deployment's own health (§4.8): no product's.
+	"health",
 	"hog_functions",
 	"hog_function_templates",
 	// The activity record of flags, experiments and cohorts (§5.45): the loop's, as they are.

@@ -1,0 +1,609 @@
+/**
+ * The deployment's health (API.md §4.8): whether what it runs on its own still
+ * runs, and whether rows it was given were dropped. Each problem is an error
+ * in the Worker's log, which Workers Issues makes an issue of, and which the
+ * account's notification policy emails (`scripts/notifications.ts`).
+ *
+ * What it reads:
+ * - **Heartbeats**, kept by `HealthDO`, one object for the deployment: the
+ *   hourly cron's, and each part of its work's; the daily job's start; and
+ *   each alarm's that schedules work, the late index's and each project's
+ *   flags, library, batch exports and imports objects'. When each last went
+ *   well, when it last failed, and by when it should go well again.
+ * - **The daily job's last run**, asked of its object, and **the erasure
+ *   queue's oldest pending request**, asked of the queue: one waiting over 48
+ *   hours means the job has missed at least one night.
+ * - **The rows Pipelines dropped** for not fitting their stream's schema,
+ *   which ingest never hears of: Cloudflare's GraphQL Analytics API, its
+ *   `pipelinesUserErrorsAdaptiveGroups`, read with `ACCOUNT_ANALYTICS_TOKEN`.
+ *
+ * The hourly cron checks all of it and logs each problem, every hour it
+ * lasts. A cron that has stopped firing cannot say so itself, so the health
+ * object's own alarm, at three quarters past each hour, looks at the cron's
+ * heartbeat, and where it is late says so, with everything else that is; and
+ * the cron sets that alarm again should it ever stop. `GET /v0/health` asks
+ * the same, now.
+ */
+
+import { DurableObject } from "cloudflare:workers";
+import type { DroppedRows, Health, HealthProblem, Heartbeat } from "@plovent/api";
+import { type ErasureDO, erasureStatus } from "@plovent/person";
+import { DAILY_JOB_NAME, type DailyJob, type DailyRun } from "./daily-job.ts";
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+
+/** The one object. */
+export const HEALTH_OBJECT = "health";
+
+/** The hourly cron's own heartbeat; its parts' are `cron:<part>`. */
+export const CRON = "cron";
+/** The health object's alarm's: the watch on the cron. */
+export const WATCH = "health:watch";
+/** The daily job's start, from the cron. */
+export const DAILY_JOB = "daily_job";
+
+/**
+ * How long the hourly cron, and each part of its work, may go without going
+ * well: two hours and ten minutes. One missed hour is not said; two are.
+ */
+export const CRON_ALLOWANCE_MS = 2 * HOUR + 10 * MINUTE;
+/** The daily job starts once a day: a day and two hours without a start is late. */
+export const DAILY_ALLOWANCE_MS = 26 * HOUR;
+/**
+ * How late an alarm may be past the time it set: half an hour. Cloudflare
+ * retries a failed alarm within minutes; one that stopped is gone for good.
+ */
+export const ALARM_GRACE_MS = 30 * MINUTE;
+/** An erasure waiting longer has missed at least one of the daily job's nights. */
+export const ERASURE_WAIT_MS = 48 * HOUR;
+/** The minute past each hour the health object watches the cron at: half an hour after it runs. */
+export const WATCH_MINUTE = 45;
+
+/** How one run of something went. */
+export interface Outcome {
+	ok: boolean;
+	/** The error's name, never its message: a message can carry what it was working on. */
+	error?: string;
+	/** Gone well, by when it should go well again; null where nothing is due. */
+	due_at?: number | null;
+}
+
+/** A heartbeat as kept: its state is read against the time asked. */
+export type Beat = Omit<Heartbeat, "state">;
+
+/** An error as a heartbeat names it. */
+export const errorName = (error: unknown): string =>
+	error instanceof Error ? error.name : typeof error === "string" ? "Error" : typeof error;
+
+/** A heartbeat's state at `now` (API.md §4.8). */
+export function stateOf(beat: Beat, now: number): Heartbeat["state"] {
+	if (beat.due_at !== null && now > beat.due_at) return "late";
+	if (beat.failed_at !== null && (beat.ok_at === null || beat.failed_at > beat.ok_at))
+		return "failing";
+	return beat.due_at === null ? "idle" : "ok";
+}
+
+/** The next time the health object watches the cron: the next three quarters past an hour. */
+export function nextWatch(now: number): number {
+	const hour = Math.floor(now / HOUR) * HOUR;
+	const at = hour + WATCH_MINUTE * MINUTE;
+	return at > now ? at : at + HOUR;
+}
+
+const iso = (ms: number) => new Date(ms).toISOString();
+
+/** Each late heartbeat, as a problem. */
+export function lateProblems(beats: readonly Beat[], now: number): HealthProblem[] {
+	return beats
+		.filter((beat) => stateOf(beat, now) === "late")
+		.map((beat) => ({
+			code: "late",
+			subject: beat.name,
+			detail: `${beat.ok_at === null ? "never went well" : `last went well at ${iso(beat.ok_at)}`}${
+				beat.failed_at !== null && (beat.ok_at === null || beat.failed_at > beat.ok_at)
+					? `, and last failed at ${iso(beat.failed_at)} (${beat.error ?? "an error"})`
+					: ""
+			}; it was due again by ${iso(beat.due_at as number)}`,
+		}));
+}
+
+/**
+ * A problem in the Worker's log. The first argument names it alone, so that
+ * Workers Issues groups each one's hours as one issue; what changes goes after.
+ */
+export function logProblem(problem: HealthProblem): void {
+	console.error(`health: ${problem.code} ${problem.subject}`, problem.detail);
+}
+
+/** The heartbeats, kept by name: one object for the deployment. */
+export class HealthDO extends DurableObject {
+	private armed = false;
+
+	/** Keeps how one thing went. */
+	async beat(name: string, outcome: Outcome, now: number): Promise<void> {
+		await this.record([{ name, ...outcome }], now);
+		await this.arm(now);
+	}
+
+	/** Keeps how several went, at once: a cron run's parts. */
+	async beats(outcomes: Array<Outcome & { name: string }>, now: number): Promise<void> {
+		for (let at = 0; at < outcomes.length; at += STORAGE_KEYS)
+			await this.record(outcomes.slice(at, at + STORAGE_KEYS), now);
+		await this.arm(now);
+	}
+
+	/**
+	 * Every heartbeat kept; and the cron's, where it has never fired, due an
+	 * allowance after anything first beat here: a cron that never fired at all
+	 * is late too, and is said to be.
+	 */
+	async heartbeats(): Promise<Beat[]> {
+		const beats = [...(await this.ctx.storage.list<Beat>({ prefix: KEY })).values()];
+		const since = await this.ctx.storage.get<number>(SINCE);
+		if (since !== undefined && !beats.some((beat) => beat.name === CRON)) {
+			beats.push({
+				name: CRON,
+				ok_at: null,
+				failed_at: null,
+				error: null,
+				due_at: since + CRON_ALLOWANCE_MS,
+			});
+		}
+		return beats;
+	}
+
+	/** Sets the watch on the cron, should it have stopped. */
+	async arm(now: number): Promise<void> {
+		if (this.armed) return;
+		if ((await this.ctx.storage.getAlarm()) === null)
+			await this.ctx.storage.setAlarm(nextWatch(now));
+		this.armed = true;
+	}
+
+	/**
+	 * The watch: where the hourly cron is late, says so, and every other late
+	 * heartbeat with it, since the cron's own check is not running. Then the
+	 * next watch, an hour on.
+	 */
+	override async alarm(): Promise<void> {
+		// Set again below; should this fail before then, the next `arm` looks.
+		this.armed = false;
+		const now = Date.now();
+		const beats = await this.heartbeats();
+		const cron = beats.find((beat) => beat.name === CRON);
+		if (cron && stateOf(cron, now) === "late") {
+			for (const problem of lateProblems(beats, now)) logProblem(problem);
+		}
+		const next = nextWatch(now);
+		await this.record([{ name: WATCH, ok: true, due_at: next + ALARM_GRACE_MS }], now);
+		await this.ctx.storage.setAlarm(next);
+		this.armed = true;
+	}
+
+	private async record(outcomes: Array<Outcome & { name: string }>, now: number): Promise<void> {
+		const kept = await this.ctx.storage.get<Beat | number>([
+			SINCE,
+			...outcomes.map((outcome) => KEY + outcome.name),
+		]);
+		const next: Record<string, Beat | number> = kept.has(SINCE) ? {} : { [SINCE]: now };
+		for (const { name, ok, error, due_at } of outcomes) {
+			const was = (kept.get(KEY + name) as Beat | undefined) ?? {
+				name,
+				ok_at: null,
+				failed_at: null,
+				error: null,
+				due_at: null,
+			};
+			// A failure keeps the deadline the last success set: failing does not make it later.
+			next[KEY + name] = ok
+				? { ...was, ok_at: now, due_at: due_at ?? null }
+				: { ...was, failed_at: now, error: error ?? "Error" };
+		}
+		await this.ctx.storage.put(next);
+	}
+}
+
+/** What heartbeats are kept under. */
+const KEY = "beat:";
+/** When anything first beat here. */
+const SINCE = "since";
+/** The most keys one storage call takes, the first moment's among them. */
+const STORAGE_KEYS = 127;
+
+/** The health object's namespace, as callers hold it. */
+export type HealthNamespace = DurableObjectNamespace<HealthDO>;
+
+/** The `HEALTH` binding of an object's env, whatever else the env is. */
+export const healthBinding = (env: unknown): HealthNamespace | undefined =>
+	(env as { HEALTH?: HealthNamespace } | null)?.HEALTH;
+
+/** Keeps a heartbeat; never fails what it watches. */
+async function keep(
+	health: HealthNamespace | undefined,
+	name: string,
+	outcome: Outcome,
+): Promise<void> {
+	if (!health) return;
+	try {
+		await health.getByName(HEALTH_OBJECT).beat(name, outcome, Date.now());
+	} catch (error) {
+		console.error("heartbeat not kept", name, errorName(error));
+	}
+}
+
+/**
+ * An object's alarm, watched: run as it was, and how it went kept as
+ * `name`'s heartbeat, due by the next alarm it set with half an hour's grace,
+ * and nothing due where it set none. A failure is kept and thrown on, so
+ * Cloudflare retries the alarm as before.
+ */
+export async function watchedAlarm(
+	health: HealthNamespace | undefined,
+	storage: Pick<DurableObjectStorage, "getAlarm">,
+	name: string,
+	run: () => Promise<void>,
+): Promise<void> {
+	try {
+		await run();
+	} catch (error) {
+		await keep(health, name, { ok: false, error: errorName(error) });
+		throw error;
+	}
+	const next = await storage.getAlarm();
+	await keep(health, name, { ok: true, due_at: next === null ? null : next + ALARM_GRACE_MS });
+}
+
+/**
+ * One run of the hourly cron's work, watched. The cron's own heartbeat is
+ * kept at once; each part's once every part has settled, due again within the
+ * cron's allowance. A part's outcome is its promise's, unless `judged` reads
+ * it otherwise, or as nothing to keep.
+ */
+export class CronRun {
+	private readonly parts: Array<Promise<(Outcome & { name: string }) | null>> = [];
+	private readonly health: HealthNamespace | undefined;
+	/** When the cron fired: what its heartbeats are due again from. */
+	private readonly at: number;
+
+	constructor(health: HealthNamespace | undefined, at: number) {
+		this.health = health;
+		this.at = at;
+	}
+
+	/** `work`, as it is, its outcome kept as `cron:<name>`'s heartbeat. */
+	part<T>(name: string, work: Promise<T>, judged?: (value: T) => Outcome | null): Promise<T> {
+		const due_at = this.at + CRON_ALLOWANCE_MS;
+		this.parts.push(
+			work.then(
+				(value) => {
+					const outcome = judged ? judged(value) : { ok: true };
+					return outcome && { name: `${CRON}:${name}`, due_at, ...outcome };
+				},
+				(error: unknown) => ({ name: `${CRON}:${name}`, ok: false, error: errorName(error) }),
+			),
+		);
+		return work;
+	}
+
+	/**
+	 * Keeps the cron's heartbeat, then every part's. The parts are named as
+	 * the handler runs, after this is called: it waits until no more come.
+	 */
+	async kept(): Promise<void> {
+		const { health } = this;
+		if (!health) return;
+		const object = health.getByName(HEALTH_OBJECT);
+		try {
+			await object.beat(CRON, { ok: true, due_at: this.at + CRON_ALLOWANCE_MS }, Date.now());
+			const outcomes: Array<Outcome & { name: string }> = [];
+			for (let settled = 0; settled < this.parts.length;) {
+				const batch = this.parts.slice(settled);
+				settled = this.parts.length;
+				for (const outcome of await Promise.all(batch)) if (outcome) outcomes.push(outcome);
+			}
+			if (outcomes.length > 0) await object.beats(outcomes, Date.now());
+		} catch (error) {
+			console.error("heartbeats not kept", CRON, errorName(error));
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// The rows Pipelines dropped, from Cloudflare's GraphQL Analytics API.
+
+export const GRAPHQL_URL = "https://api.cloudflare.com/client/v4/graphql";
+
+/**
+ * Each pipeline's dropped rows in a window, by cause: Cloudflare's own
+ * query, account-wide, with the pipeline as a dimension
+ * (developers.cloudflare.com/pipelines/observability/metrics, read 2026-10-16).
+ */
+export const DROPPED_ROWS_QUERY = `query DroppedRows($account: String!, $from: Time!, $to: Time!) {
+  viewer {
+    accounts(filter: { accountTag: $account }) {
+      pipelinesUserErrorsAdaptiveGroups(
+        limit: 1000
+        filter: { datetime_geq: $from, datetime_leq: $to }
+        orderBy: [count_DESC]
+      ) {
+        count
+        dimensions { pipelineId errorFamily errorType }
+      }
+    }
+  }
+}`;
+
+/** A time as the GraphQL API's `Time` takes it: to the second. */
+const graphqlTime = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+
+interface GraphqlAnswer {
+	data?: {
+		viewer?: {
+			accounts?: Array<{
+				pipelinesUserErrorsAdaptiveGroups?: Array<{
+					count?: number;
+					dimensions?: { pipelineId?: string; errorFamily?: string; errorType?: string };
+				}>;
+			}>;
+		};
+	} | null;
+	errors?: Array<{ message?: string }> | null;
+}
+
+/**
+ * The rows Pipelines dropped from `from` up to `to`, with a token holding
+ * Account Analytics Read. The window's last second is `to`'s one before:
+ * the API's bounds are whole seconds, both kept, so one window's end is never
+ * the next one's start. What could not be read says why, in `error`.
+ */
+export async function droppedRows(
+	fetcher: (url: string, init: RequestInit) => Promise<Response>,
+	account: string,
+	token: string,
+	from: number,
+	to: number,
+): Promise<DroppedRows> {
+	const failed = (error: string): DroppedRows => ({ from, to, rows: [], error });
+	let response: Response;
+	try {
+		response = await fetcher(GRAPHQL_URL, {
+			method: "POST",
+			headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+			body: JSON.stringify({
+				query: DROPPED_ROWS_QUERY,
+				variables: { account, from: graphqlTime(from), to: graphqlTime(to - 1000) },
+			}),
+		});
+	} catch (error) {
+		return failed(`Cloudflare's GraphQL Analytics API could not be reached (${errorName(error)})`);
+	}
+	let answer: GraphqlAnswer;
+	try {
+		answer = (await response.json()) as GraphqlAnswer;
+	} catch {
+		return failed(`Cloudflare's GraphQL Analytics API answered ${response.status}, not JSON`);
+	}
+	const errors = (answer.errors ?? []).map((error) => error.message ?? "an error");
+	if (!response.ok || errors.length > 0) {
+		return failed(
+			`Cloudflare's GraphQL Analytics API answered ${response.status}${errors.length > 0 ? `: ${errors.join("; ")}` : ""}`,
+		);
+	}
+	const groups = answer.data?.viewer?.accounts?.[0]?.pipelinesUserErrorsAdaptiveGroups ?? [];
+	return {
+		from,
+		to,
+		rows: groups
+			.filter((group) => (group.count ?? 0) > 0)
+			.map((group) => ({
+				pipeline_id: group.dimensions?.pipelineId ?? "unknown",
+				error_family: group.dimensions?.errorFamily ?? "unknown",
+				error_type: group.dimensions?.errorType ?? "unknown",
+				count: group.count ?? 0,
+			})),
+	};
+}
+
+/** The hour the cron's check reads drops over: the last whole hour, a quarter of an hour behind. */
+export function checkedHour(scheduledTime: number): { from: number; to: number } {
+	const to = Math.floor(scheduledTime / HOUR) * HOUR;
+	return { from: to - HOUR, to };
+}
+
+// ---------------------------------------------------------------------------
+// The check.
+
+/** Where a check reads from: each absent where the deployment has not bound it. */
+export interface HealthSources {
+	heartbeats?: () => Promise<Beat[]>;
+	/** The daily job's last run, as its object keeps it. */
+	dailyJob?: () => Promise<DailyRun | null>;
+	erasures?: () => Promise<{ pending: number; oldest_pending_at: number | null } | null>;
+	dropped?: (from: number, to: number) => Promise<DroppedRows>;
+	version?: { id: string; tag?: string | null; timestamp?: string | null };
+}
+
+/** A source's answer, or what it failed with as a problem. */
+async function read<T>(
+	subject: string,
+	source: (() => Promise<T>) | undefined,
+	problems: HealthProblem[],
+): Promise<T | null> {
+	if (!source) return null;
+	try {
+		return await source();
+	} catch (error) {
+		problems.push({
+			code: "unreadable",
+			subject,
+			detail: `could not be read (${errorName(error)})`,
+		});
+		return null;
+	}
+}
+
+/**
+ * The deployment's health at `now`, each problem named: late heartbeats, the
+ * daily job's last run where it failed, an erasure waiting over 48 hours, and
+ * rows Pipelines dropped over `window`, or the reason they could not be read.
+ */
+export async function healthOf(
+	sources: HealthSources,
+	now: number,
+	window: { from: number; to: number },
+): Promise<Health> {
+	const problems: HealthProblem[] = [];
+	const { dropped: drops } = sources;
+	const [beats, daily, erasures, dropped] = await Promise.all([
+		read("heartbeats", sources.heartbeats, problems),
+		read("daily_job", sources.dailyJob, problems),
+		read("erasures", sources.erasures, problems),
+		read("pipelines", drops && (() => drops(window.from, window.to)), problems),
+	]);
+	if (beats) problems.push(...lateProblems(beats, now));
+	if (daily && daily.ended_at !== null && daily.exit_code !== 0) {
+		problems.push({
+			code: "daily_job_failed",
+			subject: DAILY_JOB,
+			detail: `the run started at ${daily.started_at === null ? "an unknown time" : iso(daily.started_at)} ended at ${iso(daily.ended_at)}${
+				daily.exit_code === null ? "" : ` with exit code ${daily.exit_code}`
+			}${daily.reason ? `: ${daily.reason}` : ""}`,
+		});
+	}
+	const oldest = erasures?.oldest_pending_at ?? null;
+	if (erasures && oldest !== null && now - oldest > ERASURE_WAIT_MS) {
+		problems.push({
+			code: "erasure_waiting",
+			subject: "erasures",
+			detail: `${erasures.pending} erasure${erasures.pending === 1 ? "" : "s"} waiting for the daily job, the oldest since ${iso(oldest)}`,
+		});
+	}
+	if (dropped?.error) {
+		problems.push({ code: "dropped_rows_unread", subject: "pipelines", detail: dropped.error });
+	}
+	const byPipeline = new Map<string, Array<{ type: string; count: number }>>();
+	for (const row of dropped?.rows ?? []) {
+		const list = byPipeline.get(row.pipeline_id) ?? [];
+		list.push({ type: `${row.error_family}/${row.error_type}`, count: row.count });
+		byPipeline.set(row.pipeline_id, list);
+	}
+	for (const [pipeline, causes] of byPipeline) {
+		const total = causes.reduce((sum, cause) => sum + cause.count, 0);
+		problems.push({
+			code: "rows_dropped",
+			subject: pipeline,
+			detail: `${total} row${total === 1 ? "" : "s"} dropped between ${iso((dropped as DroppedRows).from)} and ${iso((dropped as DroppedRows).to)}: ${causes
+				.map((cause) => `${cause.count} ${cause.type}`)
+				.join(", ")}`,
+		});
+	}
+	return {
+		status: problems.length === 0 ? "ok" : "unhealthy",
+		checked_at: now,
+		version: sources.version
+			? {
+					id: sources.version.id,
+					tag: sources.version.tag || null,
+					timestamp: sources.version.timestamp || null,
+				}
+			: null,
+		problems,
+		heartbeats:
+			beats
+				?.map((beat) => ({ ...beat, state: stateOf(beat, now) }))
+				.sort((a, b) => a.name.localeCompare(b.name)) ?? null,
+		daily_job: daily,
+		erasures,
+		dropped_rows: dropped,
+	};
+}
+
+// ---------------------------------------------------------------------------
+// The deployment's own sources, from what it binds.
+
+/** What of the deployment's bindings the check reads. */
+export interface HealthBindings {
+	HEALTH?: HealthNamespace;
+	DAILY_JOB?: DurableObjectNamespace<DailyJob>;
+	ERASURE_QUEUE?: DurableObjectNamespace<ErasureDO>;
+	ACCOUNT_ANALYTICS_TOKEN?: string;
+	/** The account, as the rest of the deployment names it. */
+	R2_SQL_ACCOUNT_ID?: string;
+	CF_VERSION_METADATA?: WorkerVersionMetadata;
+}
+
+/** What the check reads, each where the deployment binds it. */
+export function healthSources(env: HealthBindings): HealthSources {
+	const { HEALTH, DAILY_JOB, ACCOUNT_ANALYTICS_TOKEN, R2_SQL_ACCOUNT_ID, CF_VERSION_METADATA } =
+		env;
+	return {
+		...(HEALTH ? { heartbeats: () => HEALTH.getByName(HEALTH_OBJECT).heartbeats() } : {}),
+		...(DAILY_JOB ? { dailyJob: () => DAILY_JOB.getByName(DAILY_JOB_NAME).lastRun() } : {}),
+		...(env.ERASURE_QUEUE
+			? {
+					erasures: async () => {
+						const owed = await erasureStatus(env);
+						return owed && { pending: owed.pending, oldest_pending_at: owed.oldest_pending_at };
+					},
+				}
+			: {}),
+		...(ACCOUNT_ANALYTICS_TOKEN && R2_SQL_ACCOUNT_ID
+			? {
+					dropped: (from: number, to: number) =>
+						droppedRows(
+							(url, init) => fetch(url, init),
+							R2_SQL_ACCOUNT_ID,
+							ACCOUNT_ANALYTICS_TOKEN,
+							from,
+							to,
+						),
+				}
+			: {}),
+		...(CF_VERSION_METADATA ? { version: CF_VERSION_METADATA } : {}),
+	};
+}
+
+/**
+ * The cron's check: the deployment's health, the rows dropped over the last
+ * whole hour, each problem an error in the log, and the watch on the cron set
+ * again should it have stopped.
+ */
+export async function checkHealth(env: HealthBindings, scheduledTime: number): Promise<void> {
+	const health = await healthOf(healthSources(env), Date.now(), checkedHour(scheduledTime));
+	for (const problem of health.problems) logProblem(problem);
+	console.log(
+		"health",
+		JSON.stringify({ status: health.status, problems: health.problems.length }),
+	);
+	await env.HEALTH?.getByName(HEALTH_OBJECT).arm(Date.now());
+}
+
+/**
+ * Each isolate's last day of drops, by its window: `GET /v0/health` asks
+ * Cloudflare at most once an hour an isolate, well within the GraphQL API's
+ * limits however often it is asked.
+ */
+let lastDay: { key: string; dropped: Promise<DroppedRows> } | null = null;
+
+/** `GET /v0/health`'s answer: the health now, with the rows dropped over the last 24 whole hours. */
+export async function healthNow(env: HealthBindings, now = Date.now()): Promise<Health> {
+	const to = Math.floor(now / HOUR) * HOUR;
+	const window = { from: to - 24 * HOUR, to };
+	const sources = healthSources(env);
+	const { dropped } = sources;
+	if (dropped) {
+		const key = `${env.R2_SQL_ACCOUNT_ID}:${to}`;
+		if (lastDay?.key !== key) {
+			const asked = dropped(window.from, window.to);
+			lastDay = { key, dropped: asked };
+			// Kept only where it was read: a failure is asked again.
+			void asked.then((rows) => {
+				if (rows.error && lastDay?.dropped === asked) lastDay = null;
+			});
+		}
+		const kept = lastDay.dropped;
+		sources.dropped = () => kept;
+	}
+	return healthOf(sources, now, window);
+}

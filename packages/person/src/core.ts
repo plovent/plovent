@@ -65,6 +65,7 @@ import {
 	rowBytes,
 	SQL_LIMITS,
 	startOfHour,
+	storedJson,
 	type TallyCounts,
 	type TallyState,
 	tidyTallies,
@@ -313,7 +314,7 @@ export class PersonRecord {
 			);
 			const made: PersonRow = {
 				project_id: projectId,
-				properties_json: JSON.stringify(applied.properties),
+				properties_json: storedJson(applied.properties),
 				is_identified: markIdentified,
 				created_at: first.timestamp,
 				last_seen_at: applied.last_seen_at,
@@ -379,7 +380,7 @@ export class PersonRecord {
 		const properties = initialProperties(step.ops);
 		const made: PersonRow = {
 			project_id: projectId,
-			properties_json: JSON.stringify(properties),
+			properties_json: storedJson(properties),
 			is_identified: true,
 			created_at: step.timestamp,
 			last_seen_at: startOfHour(step.timestamp),
@@ -482,7 +483,7 @@ export class PersonRecord {
 		const properties = applyPersonOps(step.ops, merged).properties;
 		const merging: PersonRow = {
 			...person,
-			properties_json: JSON.stringify(properties),
+			properties_json: storedJson(properties),
 			is_identified: true,
 			created_at: Math.min(person.created_at, source.created_at),
 			last_seen_at: latest(latest(person.last_seen_at, source.last_seen_at), step.ops.last_seen_at),
@@ -743,7 +744,7 @@ export class PersonRecord {
 		if (applied.write || identified !== person.is_identified) {
 			const next: PersonRow = {
 				...person,
-				properties_json: JSON.stringify(applied.properties),
+				properties_json: storedJson(applied.properties),
 				is_identified: identified,
 				last_seen_at: applied.last_seen_at,
 				version: person.version + 1,

@@ -8,10 +8,15 @@
  * Each metric's point:
  * - **admit**: its question priced dry and held to the project's UTC day,
  *   `EXPERIMENT_DAILY_BYTES`; one over it is a failed point, `over_budget`.
- *   A backfill's days were priced and charged to its token when asked.
+ *   One that cannot be priced is admitted only while the day has room,
+ *   never as nothing. A backfill's days were priced and charged to its
+ *   token when asked.
  * - **ask**: its question asked as `/v0/query` asks it, as the project:
  *   three tries where the answer may come on another, a 429 or a 5xx, as
  *   PostHog retries its activity; any other refusal a failed point at once.
+ * - **settle**: the day charged what Basin reports the asking read, in place
+ *   of what it was admitted at, so the day's budget holds whatever the
+ *   estimate said, or where there was none.
  * - **record**: its sums kept, while its fingerprint stands; and the events
  *   of a variant it makes newly significant.
  * - **notify**: those events handed to the project's internal destinations,
@@ -31,7 +36,7 @@ import {
 	type WorkflowStepConfig,
 } from "cloudflare:workers";
 import { dayEnd, dayIn, daysBetween, type PointAsk, type PointParams } from "./experimentdesk.ts";
-import { mayAnswerLater, pointError } from "./asking.ts";
+import { admitPoint, askPoint, pointError, settlePoint } from "./asking.ts";
 import { pointSumsOf, type PointSums } from "./experimentquestions.ts";
 import { type GuardrailRunStore, runGuardrailCheck } from "./guardrailrun.ts";
 import type { AlertState } from "./guardrails.ts";
@@ -41,8 +46,12 @@ import { type FlagStore, type FlagsDO, objectFlagStore } from "./store.ts";
 
 /** What a day's points need of their deployment: the project's questions asked and priced, its events sent. */
 export interface PointsKit {
-	/** A question asked as `/v0/query` asks it, as the project: its answer; an error carrying the API's `status` where refused. */
-	ask(question: Json): Promise<unknown>;
+	/**
+	 * A question asked as `/v0/query` asks it, as the project: its answer; an
+	 * error carrying the API's `status` where refused. `read` is told the
+	 * bytes each of its reads scanned, as Basin reports them.
+	 */
+	ask(question: Json, read?: (bytes: number) => void): Promise<unknown>;
 	/** A question's price, dry, in bytes; null where it cannot be priced. */
 	price(question: Json): Promise<number | null>;
 	/** An internal event handed to the project's internal destinations. */
@@ -97,36 +106,16 @@ async function point(
 	ask: PointAsk,
 	now: () => number,
 ): Promise<void> {
-	const admitted = await steps.do(`admit ${ask.uuid}`, QUICK, async () => {
-		// A backfill's every day was priced and charged when asked.
-		if (run.backfill) return { admitted: true as const, bytes: 0 };
-		const bytes = (await kit.price(ask.question)) ?? 0;
-		const answer = await store.experiments({
-			op: "point_admit",
-			bytes,
-			limit: kit.dailyBytes,
-			now: now(),
-		});
-		return { ...answer, bytes };
-	});
+	const admitted = await steps.do(`admit ${ask.uuid}`, QUICK, () =>
+		admitPoint(store, kit, ask.question, run.backfill, now),
+	);
 	let sums: PointSums | null = null;
 	let error: { code: string; detail: string } | null = null;
 	if (!admitted.admitted) error = { code: "over_budget", detail: admitted.detail };
 	else {
 		try {
-			const outcome = await steps.do(
-				`ask ${ask.uuid}`,
-				ASK,
-				async (): Promise<{ answer: Json } | { refused: { code: string; detail: string } }> => {
-					try {
-						return { answer: (await kit.ask(ask.question)) as Json };
-					} catch (thrown) {
-						// Another try may answer a throttled or failed engine; nothing will answer a refusal.
-						if (mayAnswerLater(thrown)) throw thrown;
-						return { refused: pointError(thrown) };
-					}
-				},
-			);
+			const outcome = await steps.do(`ask ${ask.uuid}`, ASK, () => askPoint(kit, ask.question));
+			await settlePoint(steps, store, `settle ${ask.uuid}`, admitted, outcome.read);
 			if ("refused" in outcome) error = outcome.refused;
 			else sums = pointSumsOf(outcome.answer, ask.metric, ask.keys);
 		} catch (thrown) {

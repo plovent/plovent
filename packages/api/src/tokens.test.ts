@@ -55,13 +55,60 @@ describe("the token object", () => {
 		const gone = await fresh("gone");
 		await store.issue(kept.token, NOW);
 		await store.issue(gone.token, NOW);
-		expect(await store.revoke(gone.token.id)).toEqual({ hash: gone.hash });
+		expect(await store.revoke(gone.token.id)).toEqual({ hash: gone.hash, minted: [] });
 		expect(await store.revoke(gone.token.id)).toBeNull();
 		expect(await store.verify(gone.hash, NOW)).toBeNull();
 		expect(await store.verify(kept.hash, NOW + HOUR - 1)).not.toBeNull();
 		expect(await store.verify(kept.hash, NOW + HOUR)).toBeNull();
 		expect((await store.list()).map((t) => t.label)).toContain("kept");
 		expect((await store.list()).map((t) => t.label)).not.toContain("gone");
+	});
+
+	it("revokes every token a token issued, and theirs, down the line, and nothing beside", async () => {
+		const store = objectTokenStore(env.TOKENS);
+		const root = await fresh("root");
+		const child = await fresh("child");
+		const grandchild = await fresh("grandchild");
+		const sibling = await fresh("sibling");
+		await store.issue(root.token, NOW);
+		await store.issue({ ...child.token, created_by: root.token.id }, NOW);
+		await store.issue({ ...grandchild.token, created_by: child.token.id }, NOW);
+		await store.issue(sibling.token, NOW);
+		const gone = await store.revoke(root.token.id);
+		expect(gone?.hash).toBe(root.hash);
+		expect(gone?.minted.map((t) => t.id).sort()).toEqual(
+			[child.token.id, grandchild.token.id].sort(),
+		);
+		expect(new Set(gone?.minted.map((t) => t.hash))).toEqual(
+			new Set([child.hash, grandchild.hash]),
+		);
+		for (const revoked of [root, child, grandchild])
+			expect(await store.verify(revoked.hash, NOW)).toBeNull();
+		expect(await store.verify(sibling.hash, NOW)).not.toBeNull();
+		// A token issued by one revoked alone takes only its own line.
+		const parent = await fresh("parent");
+		const kid = await fresh("kid");
+		await store.issue(parent.token, NOW);
+		await store.issue({ ...kid.token, created_by: parent.token.id }, NOW);
+		expect(await store.revoke(kid.token.id)).toEqual({ hash: kid.hash, minted: [] });
+		expect(await store.verify(parent.hash, NOW)).not.toBeNull();
+	});
+
+	it("finds a live token by its id, for the auth Worker's recheck, and not one revoked or expired", async () => {
+		const store = objectTokenStore(env.TOKENS);
+		const live = await fresh("live", NOW + HOUR);
+		await store.issue(live.token, NOW);
+		expect(await store.find(live.token.id, NOW)).toMatchObject({
+			id: live.token.id,
+			label: "live",
+			scopes: ["query:read"],
+			projects: ["site", "docs"],
+		});
+		expect(JSON.stringify(await store.find(live.token.id, NOW))).not.toContain(live.hash);
+		expect(await store.find(live.token.id, NOW + HOUR)).toBeNull();
+		await store.revoke(live.token.id);
+		expect(await store.find(live.token.id, NOW)).toBeNull();
+		expect(await store.find(newTokenId(), NOW)).toBeNull();
 	});
 
 	it("gives an object made before tokens had projects the column, its tokens none", async () => {

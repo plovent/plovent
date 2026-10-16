@@ -15,8 +15,13 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import {
 	CacheApiQueryCache,
 	type ConsoleLogRecord,
+	countOrOff,
+	DailyQuotas,
+	DEFAULT_SOURCE_MAP_BYTES,
+	DEFAULT_SOURCE_MAP_FETCHES,
 	type EventRecord,
 	NoopMeter,
+	objectUsage,
 	PipelinesConsoleLogSink,
 	PipelinesHeatmapSink,
 	PipelinesLogSink,
@@ -34,12 +39,15 @@ import {
 	type RecordingRecord,
 	type RollupRecord,
 	PipelinesSink,
+	sourceMapBudget,
 	StaticProjectRegistry,
+	UsageDO,
 } from "@plovent/adapters";
 import {
 	type ApiOptions,
 	type ApiProject,
 	type Caller,
+	type IngestLimitsFacts,
 	type PrivacyFacts,
 	FULL_ACCESS,
 	SCOPES,
@@ -50,10 +58,12 @@ import {
 	cacheApiEndpointCache,
 	handleApi,
 	modelPlanner,
+	objectTokenStore,
 	offeredScopes,
 	projectEnv,
 	OAUTH_SCOPES,
 	type Recordings,
+	recordingPageOf,
 	revenueEventNames,
 	surveyTasks,
 	sweepExports,
@@ -75,7 +85,17 @@ import {
 	verifyAccessToken,
 } from "@plovent/mcp";
 import { CookielessDO, DEFAULT_COOKIELESS_MODE, objectCookielessStore } from "@plovent/cookieless";
-import { type CookielessOptions, handleRequest, type LogsRulesPort } from "@plovent/edge";
+import {
+	type CookielessOptions,
+	DEFAULT_CLIENT_RATE_LIMIT,
+	DEFAULT_RATE_LIMIT,
+	handleRequest,
+	type IngestLimits,
+	type LogsRulesPort,
+	MAX_BATCH_EVENTS,
+	rateLimits,
+	type RateLimitBinding,
+} from "@plovent/edge";
 import {
 	DEFAULT_MAX_RETENTION_DAYS,
 	DEFAULT_RETENTION_DAYS,
@@ -217,7 +237,7 @@ import {
 	reconcileTick,
 	rememberedCoverage,
 	rememberedLate,
-	RollupDO,
+	RollupDO as RollupObject,
 	tick,
 } from "@plovent/rollup";
 import { useWorkerParser } from "@plovent/sql/worker";
@@ -245,15 +265,30 @@ import { forgetDefinitions } from "@plovent/flags";
 import { DEFAULT_CATALOG, DIALECTS, knownZone, RAW_LAG_MS } from "@plovent/query";
 import { offers } from "@plovent/schema";
 import {
+	type BatchContext,
 	type CloudflareEvent,
 	exceptionProcessor,
+	type FetchGuard,
 	IssuesDO,
 	objectIssueStore,
 	r2Symbols,
+	sourceMapHosts,
 } from "@plovent/error-tracking";
 
 import { DAILY_JOB_NAME, DailyJob } from "./daily-job.ts";
+import {
+	checkHealth,
+	CronRun,
+	DAILY_ALLOWANCE_MS,
+	healthBinding,
+	HealthDO,
+	healthNow,
+	watchedAlarm,
+} from "./health.ts";
 import { offeredEnv, productsFor, publishedDefinitions } from "./products.ts";
+import { forRecordingsPage, recordingsViewerOf } from "./recordings-page.ts";
+import { stateSecretOf } from "./secrets.ts";
+import { tokenCheck } from "./tokens.ts";
 
 export {
 	CookielessDO,
@@ -261,11 +296,24 @@ export {
 	DestinationsDO,
 	ErasureDO,
 	GroupDO,
+	HealthDO,
 	IssuesDO,
 	LogsLimiterDO,
-	RollupDO,
 	TokenDO,
+	UsageDO,
 };
+
+/**
+ * The rollup's object (`@plovent/rollup`): its late index's walk, every five
+ * minutes on its alarm, watched by the deployment's health check (§4.8).
+ */
+export class RollupDO extends RollupObject {
+	override async alarm(): Promise<void> {
+		await watchedAlarm(healthBinding(this.env), this.ctx.storage, "alarm:late_index", () =>
+			super.alarm(),
+		);
+	}
+}
 
 /**
  * A project's batch exports (`@plovent/batch-exports`): while the product is
@@ -274,6 +322,11 @@ export {
 export class BatchExportsDO extends BatchExportsObject<Env> {
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, offeredEnv(env));
+	}
+
+	/** Its schedule's alarm, watched by the health check (§4.8). */
+	override async alarm(): Promise<void> {
+		await watchedAlarm(this.env.HEALTH, this.ctx.storage, alarmName(this.ctx), () => super.alarm());
 	}
 }
 
@@ -285,7 +338,15 @@ export class WarehouseDO extends WarehouseObject<Env> {
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, offeredEnv(env));
 	}
+
+	/** Its schedules' alarm, watched by the health check (§4.8). */
+	override async alarm(): Promise<void> {
+		await watchedAlarm(this.env.HEALTH, this.ctx.storage, alarmName(this.ctx), () => super.alarm());
+	}
 }
+
+/** An object's alarm's heartbeat: `alarm:` and its name, `flags:shop` say. */
+const alarmName = (ctx: DurableObjectState) => `alarm:${ctx.id.name ?? ctx.id.toString()}`;
 
 /** A batch export's run (`@plovent/batch-exports`), as this Worker's Workflow. */
 export class BatchExportRunWorkflow extends BatchExportRunWorkflowBase<Env> {}
@@ -407,7 +468,9 @@ export const SubscriptionDeliveryWorkflow = subscriptionDeliveryWorkflow<Env>((e
  * event handed to the project's internal destinations.
  */
 export const ExperimentPointsWorkflow = experimentPointsWorkflow<Env>((env, project) => ({
-	ask: (question) => askSaved(varsOf(env, project), questionOptions(env, project), question),
+	// Each read told as Basin reports it, which the project's day is charged (§5.39).
+	ask: (question, read) =>
+		askSaved(varsOf(env, project), questionOptions(env, project), question, read ? { read } : {}),
 	price: async (question) => {
 		try {
 			const dry = (await askSaved(varsOf(env, project), questionOptions(env, project), {
@@ -416,7 +479,8 @@ export const ExperimentPointsWorkflow = experimentPointsWorkflow<Env>((env, proj
 			})) as { meta?: { estimate?: { bytes?: number } } };
 			return dry.meta?.estimate?.bytes ?? null;
 		} catch {
-			// Unpriced where the manifests cannot be read: admitted as nothing, as views' runs are.
+			// Unpriced where the manifests cannot be read: admitted only while the day has room,
+			// and charged what its asking reads.
 			return null;
 		}
 	},
@@ -978,13 +1042,77 @@ function exceptionsOf(env: Env): ReturnType<typeof exceptionProcessor> | undefin
 	if (!ISSUES) return undefined;
 	exceptions ??= exceptionProcessor({
 		issues: (project) => objectIssueStore(ISSUES, project),
-		// Source maps as PostHog finds them: uploaded with posthog-cli, else fetched from the script's URL.
+		// Source maps as PostHog finds them: uploaded with posthog-cli, else fetched from the
+		// script's URL, held to the project's own hosts and its hourly budget (API.md §5.22).
 		symbols: {
 			...(SYMBOL_SETS ? { bucket: () => r2Symbols(SYMBOL_SETS) } : {}),
 			fetch: {},
+			guard: (project, context) => fetchGuardOf(env, project, context),
 		},
 	});
 	return exceptions;
+}
+
+/**
+ * A count a var sets, as its default holds otherwise: a positive whole
+ * number, or false for none. One it cannot read is the default, so a typo
+ * never stops ingest; the var's comment in `wrangler.jsonc` says which hold.
+ */
+function countOf(value: string | number | boolean | undefined, fallback: number): number | false {
+	try {
+		const set = countOrOff("", value);
+		return set === undefined ? fallback : set;
+	} catch {
+		return fallback;
+	}
+}
+
+/**
+ * What a project's source map fetches are held to (API.md §5.22): the hosts
+ * its `source_map_hosts` setting lists, else the site of the page the batch
+ * came from; and its hourly budget, in its usage object, where `USAGE` is
+ * bound. None fetched where the setting cannot be read. Never thrown: a throw
+ * would leave the batch's exceptions unprocessed.
+ */
+async function fetchGuardOf(env: Env, project: string, context: BatchContext): Promise<FetchGuard> {
+	const { FLAGS, USAGE } = env;
+	let refuses = sourceMapHosts([], context.origin);
+	if (FLAGS) {
+		try {
+			const definitions = await definitionsOf(
+				objectFlagStore(FLAGS, project),
+				project,
+				Date.now(),
+				caches.default,
+			);
+			refuses = sourceMapHosts(definitions.sourceMapHosts, context.origin);
+		} catch (error) {
+			console.error("source map hosts unread", error instanceof Error ? error.message : "error");
+			refuses = () => "the project's source_map_hosts setting could not be read";
+		}
+	}
+	const fetches = countOf(env.SOURCE_MAP_FETCHES_PER_HOUR, DEFAULT_SOURCE_MAP_FETCHES);
+	const bytes = countOf(env.SOURCE_MAP_BYTES_PER_HOUR, DEFAULT_SOURCE_MAP_BYTES);
+	const budget =
+		USAGE && fetches !== false && bytes !== false
+			? sourceMapBudget(objectUsage(USAGE, project), project, { fetches, bytes })
+			: null;
+	return {
+		refuses,
+		take: async () => {
+			if (!budget) return Number.POSITIVE_INFINITY;
+			try {
+				return await budget.take();
+			} catch (error) {
+				// Its hour unknown, nothing is fetched: tried again with the next exception.
+				console.error("source map budget unread", error instanceof Error ? error.message : "error");
+				return null;
+			}
+		},
+		spent: async (bytes) => {
+			await budget?.spent(bytes);
+		},
+	};
 }
 
 /**
@@ -1005,6 +1133,11 @@ export class FlagsDO extends FlagStoreDO<Env> {
 
 	protected override renewEvery(): number | null {
 		return renewEveryOf(this.env.TALLY_RENEW_HOURS);
+	}
+
+	/** Its alarm, seeding tallies and starting experiments' points, watched by the health check (§4.8). */
+	override async alarm(): Promise<void> {
+		await watchedAlarm(this.env.HEALTH, this.ctx.storage, alarmName(this.ctx), () => super.alarm());
 	}
 
 	/**
@@ -1080,6 +1213,11 @@ export class LibraryDO extends LibraryObject<Env> {
 	protected override alertVars(): Env {
 		return varsOf(this.env, projectNamed(this.env, this.ctx.id.name, "library:"));
 	}
+
+	/** Its alarm, the schedule of alerts and subscriptions, watched by the health check (§4.8). */
+	override async alarm(): Promise<void> {
+		await watchedAlarm(this.env.HEALTH, this.ctx.storage, alarmName(this.ctx), () => super.alarm());
+	}
 }
 
 /** The project's time zone, for flags; UTC when unset, or one the API reports unknown (§3.4). */
@@ -1103,6 +1241,64 @@ function projectsOf(env: Env): StaticProjectRegistry {
 		registries.set(env, projects);
 	}
 	return projects;
+}
+
+/** Each project's daily quota as this isolate holds it, where `USAGE` keeps their days (API.md §3.10). */
+const quotasHeld = new WeakMap<Env, DailyQuotas>();
+
+function quotasOf(env: Env): DailyQuotas | undefined {
+	const { USAGE } = env;
+	if (!USAGE) return undefined;
+	let quotas = quotasHeld.get(env);
+	if (!quotas) {
+		quotas = new DailyQuotas({ store: (project) => objectUsage(USAGE, project) });
+		quotasHeld.set(env, quotas);
+	}
+	return quotas;
+}
+
+/**
+ * The rate limits capture, flags and replay are held to (API.md §3.10),
+ * where `INGEST_RATE` is bound: `INGEST_RATE_LIMIT` and
+ * `INGEST_CLIENT_RATE_LIMIT` for a project whose entry in `PROJECTS` says
+ * nothing. None for a site's own Worker through the `Site` entrypoint, the
+ * account's own, which sends for all its visitors from one place.
+ */
+function limitsOf(env: Env, request: Request): { limits?: IngestLimits } {
+	const { INGEST_RATE } = env;
+	if (!INGEST_RATE || SITE_REQUESTS.has(request)) return {};
+	return {
+		limits: rateLimits(INGEST_RATE, {
+			project: countOf(env.INGEST_RATE_LIMIT, DEFAULT_RATE_LIMIT),
+			client: countOf(env.INGEST_CLIENT_RATE_LIMIT, DEFAULT_CLIENT_RATE_LIMIT),
+		}),
+	};
+}
+
+/**
+ * A project's public ingest's limits as `GET /v0` reports them (API.md
+ * §3.10, §4.1): its quota and its day so far, where `USAGE` keeps them; its
+ * rate limits, where `INGEST_RATE` holds them.
+ */
+async function ingestFactsOf(env: Env, project: ApiProject): Promise<IngestLimitsFacts> {
+	const tenant = await projectsOf(env).byToken(project.token);
+	const quotas = quotasOf(env);
+	const quota = quotas && tenant ? quotas.quotaOf(tenant) : null;
+	const limit = (own: number | false | undefined, deployment: number | false) => {
+		if (!env.INGEST_RATE) return null;
+		const held = own ?? deployment;
+		return held === false ? null : held;
+	};
+	return {
+		daily_event_quota: quota,
+		events_today: quotas && quota !== null ? await quotas.today(project.id) : null,
+		rate_limit: limit(tenant?.rate_limit, countOf(env.INGEST_RATE_LIMIT, DEFAULT_RATE_LIMIT)),
+		client_rate_limit: limit(
+			tenant?.client_rate_limit,
+			countOf(env.INGEST_CLIENT_RATE_LIMIT, DEFAULT_CLIENT_RATE_LIMIT),
+		),
+		max_batch_events: MAX_BATCH_EVENTS,
+	};
 }
 
 /** Whether the deployment lists its projects, rather than naming its one. */
@@ -1309,6 +1505,15 @@ interface Env {
 	AGENT_WRITES?: string;
 	/** How many days spans are kept, and their attributes counted: 14 unless set. */
 	TRACES_RETENTION_DAYS?: string | number;
+	/** How many days heatmaps' points are kept from the day they arrived: 90 unless set, PostHog's. */
+	HEATMAPS_RETENTION_DAYS?: string | number;
+	/**
+	 * How many days each project's events, and what is made from them, are
+	 * kept from the day they arrived, where its entry in `PROJECTS` says
+	 * nothing (API.md §3.10): the daily job deletes them after. Unset, until
+	 * they are deleted.
+	 */
+	EVENTS_RETENTION_DAYS?: string | number | boolean;
 	/**
 	 * OpenTelemetry metrics (API.md §5.24): what `/i/v1/metrics` keeps. Without
 	 * it, the path answers that metrics are not served here.
@@ -1367,16 +1572,48 @@ interface Env {
 	/**
 	 * Switches on the API (`/v0`, see API.md): every scope, and the token
 	 * that issues the rest. A secret of its own. Unset, `/v0` says it is off.
+	 * Break-glass only (API.md §3.2): it issues scoped tokens, and the auth
+	 * Worker refuses it.
 	 *
 	 *   wrangler secret put ADMIN_TOKEN
 	 */
 	ADMIN_TOKEN?: string;
+	/**
+	 * What signs a change request's request state at `/v0/mcp` (API.md
+	 * §5.45), a secret of its own: `ADMIN_TOKEN` until it is set.
+	 *
+	 *   openssl rand -base64 32 | wrangler secret put MCP_STATE_SECRET
+	 */
+	MCP_STATE_SECRET?: string;
 	/**
 	 * Tool calls to `/v0/mcp`, counted per token: the MCP spec asks a server to
 	 * rate limit them. Without it, the API's hourly budget still limits what
 	 * they read.
 	 */
 	MCP_RATE?: RateLimit;
+	/**
+	 * Capture, flags and replay's rate limits (API.md §3.10), per project in
+	 * each location and per client address, counted in the binding's own
+	 * limit, a unit of 100 requests a minute (`@plovent/edge`'s `limits.ts`).
+	 * Without it, none.
+	 */
+	INGEST_RATE?: RateLimitBinding;
+	/** Requests a minute a project takes in one location, where its entry says nothing: 12,000 unless set; false for none. */
+	INGEST_RATE_LIMIT?: string | number | boolean;
+	/** Requests a minute one client address may send a project in one location: 1,200 unless set; false for none. */
+	INGEST_CLIENT_RATE_LIMIT?: string | number | boolean;
+	/**
+	 * Each project's usage (API.md §3.10, §5.22): its days' stored events,
+	 * which its daily quota is held to, and its hours' source map fetches.
+	 * Without it, no quota is held and fetches have no budget.
+	 */
+	USAGE?: DurableObjectNamespace<UsageDO>;
+	/** Events a project stores a UTC day, where its entry says nothing: 1,000,000 unless set; false for none. */
+	DAILY_EVENT_QUOTA?: string | number | boolean;
+	/** Source map fetches a project may make an hour: 100 unless set; false for no budget. */
+	SOURCE_MAP_FETCHES_PER_HOUR?: string | number | boolean;
+	/** Bytes they may read an hour: 250 MB unless set; false for no budget. */
+	SOURCE_MAP_BYTES_PER_HOUR?: string | number | boolean;
 	/**
 	 * Origins a browser-based MCP client may call `/v0/mcp` from, besides this
 	 * Worker's own: comma-separated. Clients that are not pages send none.
@@ -1561,6 +1798,22 @@ interface Env {
 	EXPERIMENT_DAILY_BYTES?: string | number;
 	/** The UTC hour the daily job runs. Default 3. */
 	DAILY_JOB_HOUR?: string | number;
+	/**
+	 * The deployment's heartbeats, for its health check (API.md §4.8): one
+	 * object. Without it, the check still reads the daily job, erasures and
+	 * Pipelines' drops, and nothing says a cron or an alarm has stopped.
+	 */
+	HEALTH?: DurableObjectNamespace<HealthDO>;
+	/**
+	 * A Cloudflare API token holding Account Analytics Read on the account
+	 * `R2_SQL_ACCOUNT_ID` names: the health check reads the rows Pipelines
+	 * dropped with it (API.md §4.8). Without it, they go unread.
+	 *
+	 *   wrangler secret put ACCOUNT_ANALYTICS_TOKEN
+	 */
+	ACCOUNT_ANALYTICS_TOKEN?: string;
+	/** Which version of the Worker this is: `GET /v0/health` says, and the deploy script checks. */
+	CF_VERSION_METADATA?: WorkerVersionMetadata;
 	/** Person reads in flight per batch. Default 32; see `IngestDeps`. */
 	LOOKUP_CONCURRENCY?: string | number;
 	/** PostHog's per-project person switches; see `wrangler.jsonc`. */
@@ -1649,8 +1902,10 @@ function ingestDepsOf(
 	cf: IncomingRequestCfProperties | undefined,
 ): IngestDeps {
 	const { FLAGS, DESTINATIONS_QUEUE, DESTINATIONS, TABLES } = env;
+	const quotas = quotasOf(env);
 	return {
-		tenants: projectsOf(env),
+		// Each project with what is left of its day's quota, where its usage is kept (API.md §3.10).
+		tenants: quotas ? quotas.tenants(projectsOf(env), (p) => ctx.waitUntil(p)) : projectsOf(env),
 		people: new DOPersonResolver({
 			namespace: env.PERSON,
 			waitUntil: (promise) => ctx.waitUntil(promise),
@@ -1744,7 +1999,8 @@ function ingestDepsOf(
 		...(env.LOOKUP_CONCURRENCY === undefined
 			? {}
 			: { lookup_concurrency: Number(env.LOOKUP_CONCURRENCY) }),
-		meter: new NoopMeter(),
+		// What each batch stored, counted toward its project's day; nothing where nothing is kept.
+		meter: quotas ? quotas.meter((p) => ctx.waitUntil(p)) : new NoopMeter(),
 		clock: systemClock,
 		// Geo comes from the request Cloudflare already resolved. No
 		// third-party enrichment, no extra hop, nothing leaves the account.
@@ -1756,12 +2012,16 @@ function ingestDepsOf(
 	};
 }
 
+/** Days heatmaps' points are kept from the day they arrived, unless `HEATMAPS_RETENTION_DAYS` says: PostHog's. */
+const HEATMAPS_RETENTION_DAYS = 90;
+
 /**
  * What a project's privacy notice says of the deployment (API.md §5.46):
  * its replay, where recordings can be erased; its heatmaps, where their
- * table is bound; its dead clicks; cookieless counting, where its object is
- * bound; log records' days; `DATA_LOCATION`; and who runs the site and how to
- * reach them, from its entry in `PROJECTS` or `PRIVACY_CONTROLLER` and
+ * table is bound, and their days; its dead clicks; cookieless counting,
+ * where its object is bound; log records' days; its events' days, as the
+ * daily job deletes them (§3.10); `DATA_LOCATION`; and who runs the site and
+ * how to reach them, from its entry in `PROJECTS` or `PRIVACY_CONTROLLER` and
  * `PRIVACY_CONTACT`.
  */
 function privacyFactsOf(env: Env, project: string, records: boolean): PrivacyFacts {
@@ -1775,6 +2035,8 @@ function privacyFactsOf(env: Env, project: string, records: boolean): PrivacyFac
 		dead_clicks: settings.capture_dead_clicks === true,
 		cookieless: env.COOKIELESS !== undefined,
 		logs_retention_days: daysOf(env.LOGS_RETENTION_DAYS, DEFAULT_RETENTION_DAYS),
+		events_retention_days: entry?.events_retention_days ?? null,
+		heatmaps_retention_days: daysOf(env.HEATMAPS_RETENTION_DAYS, HEATMAPS_RETENTION_DAYS),
 		location: env.DATA_LOCATION?.trim() || null,
 	};
 }
@@ -1864,13 +2126,21 @@ const worker = {
 		const files = pricing(env);
 		const projects = projectsOf(env);
 		const sealed = await boxOf(env);
-		const runErasures = DAILY_JOB ? () => DAILY_JOB.getByName(DAILY_JOB_NAME).run() : undefined;
+		// The whole job for a token on every project; else its projects' erasures alone (API.md §7.5).
+		const runErasures = DAILY_JOB
+			? (owned: readonly string[] | null) =>
+					DAILY_JOB.getByName(DAILY_JOB_NAME).run(
+						owned === null ? {} : { erasures: { projects: owned } },
+					)
+			: undefined;
 		// What one project's requests are answered with: its own objects, and its own people.
 		const projectOptions = (project: ApiProject): ApiOptions => {
 			const vars = projectEnv(env, project);
 			return {
 				// What its privacy notice says the deployment does (§5.46).
 				privacy: privacyFactsOf(env, project.id, replay !== null && replay !== undefined),
+				// Its public ingest's limits, and its day so far, for `GET /v0` (§3.10).
+				ingest: () => ingestFactsOf(env, project),
 				...(env.FLAGS
 					? { flags: objectFlagStore(env.FLAGS, project.id), flagsCache: caches.default }
 					: {}),
@@ -1915,7 +2185,8 @@ const worker = {
 					// Another project's person is none of this one's.
 					byId: (id) => personById(env.PERSON, id, project.id),
 					erase: (distinctId) => requestErasure(vars, distinctId, erasing),
-					erasures: () => erasureStatus(env),
+					// The caller's projects' requests alone, every one's where it reaches every project.
+					erasures: (owned) => erasureStatus(env, Date.now(), owned),
 					...(runErasures ? { runErasures } : {}),
 					cohortMembership: (personId, cohortId, member) =>
 						setCohortMembership(env.PERSON, personId, cohortId, member, project.id),
@@ -1923,6 +2194,7 @@ const worker = {
 			};
 		};
 		const carrying = env.COOKIELESS ? objectCookielessStore(env.COOKIELESS) : undefined;
+		const recordingPage = recordingPageOf(env.AUTH_ISSUER);
 		const apiOptions: ApiOptions = {
 			// The parked products offered: any other refused (API.md §3.12).
 			products,
@@ -1971,6 +2243,10 @@ const worker = {
 							`${new URL(env.AUTH_ISSUER as string).origin}/approve?request=${id}&project=${encodeURIComponent(project)}`,
 					}
 				: {}),
+			// The deployment's health, asked now (§4.8).
+			health: () => healthNow(env),
+			// Where a person watches a recording: the auth Worker's player, each recording's `player_url` (§5.8).
+			...(recordingPage ? { recordingPage } : {}),
 			...projectOptions(projects.defaultProject),
 			// Several sites: each request acts on the one it names (API.md §3.2).
 			...(listsProjects(env)
@@ -2013,13 +2289,23 @@ const worker = {
 					.map((origin) => origin.trim())
 					.filter(Boolean),
 				...(MCP_RATE ? { allowCall: async (key) => (await MCP_RATE.limit({ key })).success } : {}),
-				// What signs a change request's request state: the deployment's own secret (§5.45).
-				...(env.ADMIN_TOKEN ? { stateSecret: env.ADMIN_TOKEN } : {}),
+				// What signs a change request's request state: a secret of its own, else ADMIN_TOKEN (§5.45).
+				...stateSecretOf(env),
 			});
 		}
 		// The approval page's calls: a person the auth Worker signed in (§5.45).
 		if (oauth && pathname.startsWith("/v0/approvals")) {
 			const person = await approverOf(request, oauth);
+			if (person) {
+				return (
+					(await handleApi(request, apiEnv, { ...apiOptions, caller: person })) ??
+					new Response(null, { status: 404 })
+				);
+			}
+		}
+		// The recordings pages' calls: a person the auth Worker signed in, reading recordings (§9).
+		if (oauth && forRecordingsPage(pathname)) {
+			const person = await recordingsViewerOf(request, oauth);
 			if (person) {
 				return (
 					(await handleApi(request, apiEnv, { ...apiOptions, caller: person })) ??
@@ -2080,6 +2366,7 @@ const worker = {
 				: {}),
 			deps: ingestDepsOf(env, ctx, definitions, errorTracking, cf),
 			...cookielessOf(env, ctx, definitions),
+			...limitsOf(env, request),
 		});
 	},
 
@@ -2193,7 +2480,25 @@ const worker = {
 		}
 		if (new Date(controller.scheduledTime).getUTCMinutes() !== HOURLY_MINUTE) return;
 
-		ctx.waitUntil(runDaily(controller, env));
+		// This run watched: the cron's heartbeat, each part's once all have settled (§4.8).
+		const run = new CronRun(env.HEALTH, controller.scheduledTime);
+		ctx.waitUntil(run.kept());
+		// And the deployment's health checked, each problem an error in the log.
+		ctx.waitUntil(
+			checkHealth(env, controller.scheduledTime).catch((error: unknown) => {
+				console.error("health not checked", error instanceof Error ? error.name : "error");
+			}),
+		);
+
+		ctx.waitUntil(
+			run.part("daily_job", runDaily(controller, env), (outcome) =>
+				outcome === null
+					? null
+					: outcome.started
+						? { ok: true, due_at: controller.scheduledTime + DAILY_ALLOWANCE_MS }
+						: { ok: false, error: outcome.reason ?? "not started" },
+			),
+		);
 
 		// Erasures hidden once more, for the events that were still in Pipelines
 		// when the route hid them.
@@ -2202,7 +2507,7 @@ const worker = {
 			const replay = replayOf(env);
 			const options = { ...recounting(env), ...(replay ? { recordings: replay.erase } : {}) };
 			ctx.waitUntil(
-				rehideTick(env, hide, Date.now(), options).catch((error: unknown) => {
+				run.part("rehide", rehideTick(env, hide, Date.now(), options)).catch((error: unknown) => {
 					console.error("erasures not hidden again", error instanceof Error ? error.name : "error");
 				}),
 			);
@@ -2221,21 +2526,26 @@ const worker = {
 		) {
 			for (const project of projects) {
 				ctx.waitUntil(
-					surveyTasks(varsOf(env, project.id), {
-						flags: objectFlagStore(FLAGS, project.id),
-						flagsCache: caches.default,
-					}).then(
-						(report) => {
-							if (report) console.log("surveys kept", project.id, JSON.stringify(report));
-						},
-						(error: unknown) => {
-							console.error(
-								"surveys not kept",
-								project.id,
-								error instanceof Error ? error.name : "error",
-							);
-						},
-					),
+					run
+						.part(
+							`surveys:${project.id}`,
+							surveyTasks(varsOf(env, project.id), {
+								flags: objectFlagStore(FLAGS, project.id),
+								flagsCache: caches.default,
+							}),
+						)
+						.then(
+							(report) => {
+								if (report) console.log("surveys kept", project.id, JSON.stringify(report));
+							},
+							(error: unknown) => {
+								console.error(
+									"surveys not kept",
+									project.id,
+									error instanceof Error ? error.name : "error",
+								);
+							},
+						),
 				);
 			}
 		}
@@ -2244,8 +2554,11 @@ const worker = {
 		// its default project's imports object, which every project's questions read.
 		if (env.WAREHOUSE && offers(products, "revenue_analytics")) {
 			ctx.waitUntil(
-				objectWarehouse(env.WAREHOUSE, projectsOf(env).defaultProject.id)
-					.refreshRates()
+				run
+					.part(
+						"exchange_rates",
+						objectWarehouse(env.WAREHOUSE, projectsOf(env).defaultProject.id).refreshRates(),
+					)
 					.then(
 						(outcome) => {
 							if (outcome.status !== "checked")
@@ -2264,7 +2577,7 @@ const worker = {
 		// Exports past their day: personal data, which erasure does not reach.
 		if (env.EXPORTS) {
 			ctx.waitUntil(
-				sweepExports(env.EXPORTS, Date.now()).then(
+				run.part("exports", sweepExports(env.EXPORTS, Date.now())).then(
 					(deleted) => {
 						if (deleted > 0) console.log("exports deleted", deleted);
 					},
@@ -2280,13 +2593,17 @@ const worker = {
 			const { ISSUES, SYMBOL_SETS: bucket } = env;
 			for (const project of projects) {
 				ctx.waitUntil(
-					objectIssueStore(ISSUES, project.id)
-						.sweepSymbolSets(Date.now(), 1000)
-						.then(async (keys) => {
-							if (keys.length === 0) return;
-							await bucket.delete(keys);
-							console.log("symbol sets deleted", project.id, keys.length);
-						})
+					run
+						.part(
+							`symbol_sets:${project.id}`,
+							objectIssueStore(ISSUES, project.id)
+								.sweepSymbolSets(Date.now(), 1000)
+								.then(async (keys) => {
+									if (keys.length === 0) return;
+									await bucket.delete(keys);
+									console.log("symbol sets deleted", project.id, keys.length);
+								}),
+						)
 						.catch((error: unknown) => {
 							console.error(
 								"symbol sets not swept",
@@ -2301,21 +2618,23 @@ const worker = {
 		if (!ROLLUP_CURSOR || !sql) return;
 
 		ctx.waitUntil(
-			reconcileTick({ ROLLUP_CURSOR, ...sql, ...(ROLLUP ? { ROLLUP } : {}) }).then(
-				(report) => {
-					// One line an operator can read. A rollup that has stopped
-					// agreeing is invisible otherwise: the route quietly reads raw.
-					console.log("rollup reconciled", JSON.stringify(report));
-				},
-				(error: unknown) => {
-					console.error("rollup reconciliation failed", error);
-				},
-			),
+			run
+				.part("reconcile", reconcileTick({ ROLLUP_CURSOR, ...sql, ...(ROLLUP ? { ROLLUP } : {}) }))
+				.then(
+					(report) => {
+						// One line an operator can read. A rollup that has stopped
+						// agreeing is invisible otherwise: the route quietly reads raw.
+						console.log("rollup reconciled", JSON.stringify(report));
+					},
+					(error: unknown) => {
+						console.error("rollup reconciliation failed", error);
+					},
+				),
 		);
 		const { COUNTS } = env;
 		if (COUNTS) {
 			ctx.waitUntil(
-				countsTick({ ROLLUP_CURSOR, COUNTS, ...sql }).then(
+				run.part("counts", countsTick({ ROLLUP_CURSOR, COUNTS, ...sql })).then(
 					(report) => {
 						console.log("counts kept", JSON.stringify(report));
 					},
@@ -2328,7 +2647,7 @@ const worker = {
 		const { FIRSTS } = env;
 		if (FIRSTS) {
 			ctx.waitUntil(
-				firstsTick({ ROLLUP_CURSOR, FIRSTS, ...sql }).then(
+				run.part("firsts", firstsTick({ ROLLUP_CURSOR, FIRSTS, ...sql })).then(
 					(report) => {
 						console.log("firsts kept", JSON.stringify(report));
 					},
@@ -2343,11 +2662,14 @@ const worker = {
 		const { REVENUE_EVENTS } = env;
 		if (REVENUE_EVENTS && FLAGS) {
 			ctx.waitUntil(
-				Promise.all(
-					projects.map((project) => revenueEventNames(objectFlagStore(FLAGS, project.id))),
-				)
-					.then((names) =>
-						revenueTick({ ROLLUP_CURSOR, REVENUE_EVENTS, ...sql }, [...new Set(names.flat())]),
+				run
+					.part(
+						"revenue_events",
+						Promise.all(
+							projects.map((project) => revenueEventNames(objectFlagStore(FLAGS, project.id))),
+						).then((names) =>
+							revenueTick({ ROLLUP_CURSOR, REVENUE_EVENTS, ...sql }, [...new Set(names.flat())]),
+						),
 					)
 					.then(
 						(report) => {
@@ -2362,23 +2684,28 @@ const worker = {
 
 		if (!ROLLUP || !isOn(env.ROLLUP_BACKFILL)) return;
 		ctx.waitUntil(
-			tick({
-				ROLLUP,
-				ROLLUP_CURSOR,
-				...sql,
-				...(env.ROLLUP_START_BEHIND_MS === undefined
-					? {}
-					: { ROLLUP_START_BEHIND_MS: env.ROLLUP_START_BEHIND_MS }),
-			}).then(
-				(result) => {
-					console.log("rollup tick", JSON.stringify(result));
-				},
-				(error: unknown) => {
-					// The watermark did not move, so the next tick repeats the
-					// slice. Logged rather than swallowed so that repeating shows up.
-					console.error("rollup tick failed", error);
-				},
-			),
+			run
+				.part(
+					"backfill",
+					tick({
+						ROLLUP,
+						ROLLUP_CURSOR,
+						...sql,
+						...(env.ROLLUP_START_BEHIND_MS === undefined
+							? {}
+							: { ROLLUP_START_BEHIND_MS: env.ROLLUP_START_BEHIND_MS }),
+					}),
+				)
+				.then(
+					(result) => {
+						console.log("rollup tick", JSON.stringify(result));
+					},
+					(error: unknown) => {
+						// The watermark did not move, so the next tick repeats the
+						// slice. Logged rather than swallowed so that repeating shows up.
+						console.error("rollup tick failed", error);
+					},
+				),
 		);
 	},
 } satisfies ExportedHandler<Env>;
@@ -2400,6 +2727,23 @@ const SITE_CALLER: Caller = {
 	template: "custom",
 	limited: true,
 };
+
+/**
+ * What the auth Worker binds to with `"entrypoint": "Tokens"`: whether the
+ * API token a person signed in with is still live, by its id (`tokens.ts`,
+ * API.md §9). Only a Worker on this account can hold such a binding.
+ */
+export class Tokens extends WorkerEntrypoint<Env> {
+	override async fetch(request: Request): Promise<Response> {
+		const { TOKENS } = this.env;
+		return tokenCheck(
+			request,
+			TOKENS ? objectTokenStore(TOKENS) : undefined,
+			projectsOf(this.env).defaultProject.id,
+			Date.now(),
+		);
+	}
+}
 
 /**
  * The entrypoint a site's own Worker binds to (`"entrypoint": "Site"` in its
@@ -2522,10 +2866,20 @@ function hideDepsOf(env: Env): HideDeps | undefined {
 	};
 }
 
-/** How an erasure hides a person from every query at once, where it can. */
+/**
+ * How an erasure hides a person from every query at once, where it can: a
+ * parked product's tables left out, which no question reads while it is
+ * parked and the deployment may never have made (API.md §3.12, §7.4).
+ */
 function hider(env: Env): ErasureOptions["hide"] | undefined {
 	const deps = hideDepsOf(env);
-	return deps ? (personIds, allowance) => hideFromTables(personIds, deps, allowance) : undefined;
+	if (!deps) return undefined;
+	const products = productsFor(env);
+	const absent = new Set([
+		...(offers(products, "revenue_analytics") ? [] : [REVENUE_EVENTS_TABLE]),
+		...(offers(products, "batch_exports") ? [] : [PERSON_DISTINCT_IDS_TABLE]),
+	]);
+	return (personIds, allowance) => hideFromTables(personIds, { ...deps, absent }, allowance);
 }
 
 /**
@@ -2543,7 +2897,8 @@ function replayOf(
 		api: {
 			store,
 			rows: new PipelinesRecordingSink(env.RECORDINGS),
-			hide: (sessionId, arrivals) => hideSession(sessionId, arrivals, deps),
+			// By its blocks' keys, its project's own: another site's session of the same id keeps its rows.
+			hide: (session, arrivals) => hideSession(session, arrivals, deps),
 		},
 		erase: (personIds, allowance) =>
 			eraseRecordings(
@@ -2566,20 +2921,25 @@ const HOURLY_MINUTE = 15;
  * there is a settled day of rollup to compact every day. A deployment without
  * the job has nothing to do here.
  */
-async function runDaily(controller: ScheduledController, env: Env): Promise<void> {
+async function runDaily(
+	controller: ScheduledController,
+	env: Env,
+): Promise<{ started: boolean; reason?: string } | null> {
 	const { DAILY_JOB } = env;
-	if (!DAILY_JOB) return;
+	if (!DAILY_JOB) return null;
 	const configured = Number(env.DAILY_JOB_HOUR ?? 3);
 	const hour = Number.isInteger(configured) && configured >= 0 && configured < 24 ? configured : 3;
-	if (new Date(controller.scheduledTime).getUTCHours() !== hour) return;
+	if (new Date(controller.scheduledTime).getUTCHours() !== hour) return null;
 
 	try {
 		const outcome = await DAILY_JOB.getByName(DAILY_JOB_NAME).run();
 		console.log("daily job", JSON.stringify(outcome));
+		return outcome;
 	} catch (error) {
 		// Tomorrow's run takes whatever is still queued, and compacts whatever
 		// is still uncompacted; the month GDPR allows is thirty of these.
 		console.error("daily job not started", error);
+		return { started: false, reason: error instanceof Error ? error.name : "error" };
 	}
 }
 

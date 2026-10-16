@@ -3,6 +3,7 @@ import type { QueryEngine, QueryPlan } from "@plovent/query";
 import { describe, expect, it } from "vitest";
 import { type ApiEnv, type ApiOptions, type ApiProjects, handleApi } from "./api.ts";
 import type { Caller } from "./auth.ts";
+import type { People } from "./people.ts";
 import type { ApiProject } from "./projects.ts";
 import { hashOf, MemoryTokenStore, type NewToken, newSecret } from "./tokens.ts";
 
@@ -28,7 +29,7 @@ interface Body {
 }
 
 /** A deployment of three sites, each with its own flags. */
-function deployment(caller?: Caller) {
+function deployment(caller?: Caller, extra: Partial<ApiOptions> = {}) {
 	const list = [A, B, C];
 	const tokens = new MemoryTokenStore();
 	const plans: QueryPlan[] = [];
@@ -50,6 +51,7 @@ function deployment(caller?: Caller) {
 		engine,
 		projects,
 		...(caller ? { caller } : {}),
+		...extra,
 	};
 	const call = async (
 		method: string,
@@ -129,6 +131,37 @@ describe("a deployment of several projects", () => {
 			expect(plan.sql).toContain("project_id = 'b'");
 			expect(plan.sql).not.toContain("project_id = 'a'");
 		}
+	});
+
+	it("says what erasure owes, and runs it, for the token's own projects alone", async () => {
+		const owedFor: Array<readonly string[] | null> = [];
+		const ranFor: Array<readonly string[] | null> = [];
+		const people: People = {
+			byDistinctId: async () => null,
+			byId: async () => null,
+			erase: async () => ({}),
+			erasures: async (projects) => {
+				owedFor.push(projects);
+				return { pending: projects?.length ?? 9, claimed: 0, oldest_pending_at: null, recent: [] };
+			},
+			runErasures: async (projects) => {
+				ranFor.push(projects);
+				return { started: true };
+			},
+		};
+		const { call, issue } = deployment(undefined, { people });
+		// Every project's, for a token on every project: the whole daily job.
+		expect((await call("GET", "/v0/erasures")).body).toMatchObject({ pending: 9 });
+		const whole = await call("POST", "/v0/erasures/run");
+		expect([whole.status, whole.body]).toEqual([202, { started: true }]);
+		// A site's token: its own requests, and its own erasures run alone, whichever it names.
+		const site = await issue({ projects: ["c", "b"], scopes: ["person:write"] });
+		const owed = await call("GET", "/v0/erasures", { token: site.token, project: "b" });
+		expect(owed.body).toMatchObject({ pending: 2 });
+		const run = await call("POST", "/v0/erasures/run", { token: site.token });
+		expect([run.status, run.body]).toEqual([202, { started: true, projects: ["c", "b"] }]);
+		expect(owedFor).toEqual([null, ["c", "b"]]);
+		expect(ranFor).toEqual([null, ["c", "b"]]);
 	});
 
 	it("refuses a project it does not have, and one the token does not act on", async () => {

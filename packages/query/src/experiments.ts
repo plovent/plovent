@@ -264,6 +264,14 @@ export interface ExperimentScope {
 	 * misses are otherwise no exposures, as PostHog's are not.
 	 */
 	rollout_misses?: string;
+	/**
+	 * plovent's estimate (API.md §5.39): every exposure is this one arm's,
+	 * whatever the flag answered or whether it split them — the eligible
+	 * traffic an experiment would read, and its metric over it, before it
+	 * runs. A flag's every call is one, any reason; a custom exposure's event
+	 * or action, its flag's value unread.
+	 */
+	everyone?: string;
 	now: Date;
 }
 
@@ -549,6 +557,7 @@ function flagCalls(scope: ExperimentScope): boolean {
  * the variant its response reports.
  */
 function armSql(scope: ExperimentScope, b: Built): string {
+	if (scope.everyone !== undefined) return literal(scope.everyone);
 	const calls = flagCalls(scope);
 	const property = calls ? "$feature_flag_response" : `$feature/${scope.flag}`;
 	const value = b.dialect.jsonText("e.properties", literal(property));
@@ -582,7 +591,14 @@ function exposureSql(scope: ExperimentScope, b: Built, reading: Reading): string
 		`e.timestamp >= ${timestamp(scope.from)}`,
 		`e.timestamp <= ${timestamp(scope.to)}`,
 	];
-	if (flagCalls(scope)) {
+	if (scope.everyone !== undefined && flagCalls(scope)) {
+		// Every call of the flag, whatever it answered and whyever: eligible traffic, unsplit.
+		parts.push(`e.event = ${literal(scope.exposure?.event ?? "$feature_flag_called")}`);
+		parts.push(
+			`${dialect.jsonText("e.properties", literal("$feature_flag"))} = ${literal(scope.flag)}`,
+		);
+		if (scope.exposure?.filters) parts.push(reading.filter(scope.exposure.filters));
+	} else if (flagCalls(scope)) {
 		parts.push(`e.event = ${literal(scope.exposure?.event ?? "$feature_flag_called")}`);
 		parts.push(
 			`${dialect.jsonText("e.properties", literal("$feature_flag"))} = ${literal(scope.flag)}`,
@@ -629,7 +645,8 @@ function exposureSql(scope: ExperimentScope, b: Built, reading: Reading): string
 		parts.push(reading.spec(scope.exposure));
 	}
 	if (scope.tests) parts.push(reading.filter(scope.tests));
-	parts.push(`${armSql(scope, b)} IN (${scope.arms.map((arm) => literal(arm.key)).join(", ")})`);
+	if (scope.everyone === undefined)
+		parts.push(`${armSql(scope, b)} IN (${scope.arms.map((arm) => literal(arm.key)).join(", ")})`);
 	if (scope.group !== undefined) parts.push(`${entityOf(scope, b, reading)} IS NOT NULL`);
 	return parts.join("\n      AND ");
 }

@@ -259,13 +259,16 @@ describe.skipIf(!hasDuckDb())("recordings, through the API", () => {
 				uploaded: block.uploaded,
 			});
 		}
-		const hidden: Array<{ sessionId: string; arrivals: { from: number; to: number } }> = [];
+		const hidden: Array<{
+			session: Parameters<Recordings["hide"]>[0];
+			arrivals: { from: number; to: number };
+		}> = [];
 		const rows: RecordingRow[] = [];
 		const recordings: Recordings = {
 			store: r2.store,
 			rows: { emit: async (r) => void rows.push(...r) },
-			hide: async (sessionId, arrivals) => {
-				hidden.push({ sessionId, arrivals });
+			hide: async (session, arrivals) => {
+				hidden.push({ session, arrivals });
 				return { rows: 1, partitions: 1, delete_files: 1 };
 			},
 		};
@@ -502,8 +505,16 @@ describe.skipIf(!hasDuckDb())("recordings, through the API", () => {
 		const { call, r2, hidden, rows } = await setup();
 		const deleted = await call("DELETE", `/v0/recordings/${ONE}`);
 		expect(deleted.status).toBe(204);
+		// By the project's own blocks: another site's session of the same id keeps its rows.
 		expect(hidden).toEqual([
-			{ sessionId: ONE, arrivals: { from: s(22) - 3_600_000, to: s(52) + 3_600_000 } },
+			{
+				session: {
+					projectId: "p1",
+					sessionId: ONE,
+					blockKeys: BLOCKS.filter((block) => block.session === ONE).map(keyOf),
+				},
+				arrivals: { from: s(22) - 3_600_000, to: s(52) + 3_600_000 },
+			},
 		]);
 		// Long finished: nothing on its way, no tombstone row.
 		expect(rows).toEqual([]);
