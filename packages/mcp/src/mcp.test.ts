@@ -22,6 +22,7 @@ import {
 	WarehouseDO,
 } from "../../warehouse/src/index.ts";
 import { handleMcp, LEGACY, MAX_ROWS, type McpOptions, MODERN, TOOLS } from "./index.ts";
+import { withoutSql } from "./server.ts";
 
 const ADMIN = "admin-secret-for-tests";
 const NOW = Date.parse("2026-09-24T12:00:00Z");
@@ -188,6 +189,33 @@ describe("the official client", () => {
 			await client.close();
 		});
 	}
+
+	it("leaves out the SQL of answers nested in an answer, as a saved experiment's metrics carry them", () => {
+		// Live on 2026-10-16: experiment 1's results carried each metric's SQL,
+		// 95 KB apiece, through a tool whose own schema declares no meta.
+		const nested = {
+			experiment: { id: 1 },
+			results: [
+				{
+					answer: {
+						results: { baseline: { key: "control" } },
+						meta: { sql: "SELECT 1", cached: false, previous: { sql: "SELECT 0", cached: true } },
+					},
+				},
+			],
+		};
+		expect(withoutSql(nested)).toEqual({
+			experiment: { id: 1 },
+			results: [
+				{
+					answer: {
+						results: { baseline: { key: "control" } },
+						meta: { cached: false, previous: { cached: true } },
+					},
+				},
+			],
+		});
+	});
 
 	it("tells a model what to fix, as a tool error, when the API refuses the arguments", async () => {
 		const { mcp } = setup();

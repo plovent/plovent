@@ -318,6 +318,8 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 	const sequential = sizing.sequential !== null && sizing.sequential !== undefined;
 
 	const name = decides.name;
+	// In the words, quoted, as every name a person gave is in plovent's messages (agentpolicy's `quoted`).
+	const named = JSON.stringify(name);
 	const sizedFor = {
 		minimum_detectable_effect: input.minimum_detectable_effect,
 		sample_per_variant: perVariant,
@@ -342,7 +344,7 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 		harmed: [],
 		...fields,
 	});
-	const sizedWords = `the ${input.minimum_detectable_effect}% change in ${name} it was sized for`;
+	const sizedWords = `the ${input.minimum_detectable_effect}% change in ${named} it was sized for`;
 
 	// A winner, once its significance can be acted on.
 	const toward = decides.goal === "decrease" ? -1 : 1;
@@ -351,7 +353,7 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 		.sort((a, b) => (b.delta ?? 0) * toward - (a.delta ?? 0) * toward);
 	const best = winners[0];
 	if (best) {
-		const moved = `${best.key} moved ${name} ${lift(best.delta ?? 0, difference)}${best.interval ? ` (${range(best.interval, difference)})` : ""} against ${baseline.key}, significantly`;
+		const moved = `${best.key} moved ${named} ${lift(best.delta ?? 0, difference)}${best.interval ? ` (${range(best.interval, difference)})` : ""} against ${baseline.key}, significantly`;
 		if (sequential || reached || over) {
 			const harmed = harms(input.metrics, best.key);
 			if (harmed.length > 0) {
@@ -359,7 +361,7 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 					final: true,
 					reason: "trade_off",
 					harmed,
-					recommendation: `Keep ${baseline.key} unless a person decides otherwise: ${moved}, but it also harmed ${harmed.map((one) => one.name).join(", ")}, significantly. A trade-off between them is a person's to decide, not an agent's to ship over.`,
+					recommendation: `Keep ${baseline.key} unless a person decides otherwise: ${moved}, but it also harmed ${harmed.map((one) => JSON.stringify(one.name)).join(", ")}, significantly. A trade-off between them is a person's to decide, not an agent's to ship over.`,
 				});
 			}
 			return made("ship", {
@@ -389,7 +391,7 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 		const words = standings
 			.map((one) =>
 				one.outcome === "loses"
-					? `${one.key} moved ${name} ${lift(one.delta ?? 0, difference)}, significantly the wrong way`
+					? `${one.key} moved ${named} ${lift(one.delta ?? 0, difference)}, significantly the wrong way`
 					: `${one.key} moved it ${lift(one.delta ?? 0, difference)}${one.interval ? ` (${range(one.interval, difference)})` : ""}, short of ${sizedWords}`,
 			)
 			.join("; ");
@@ -419,7 +421,7 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 			final: true,
 			reason: ended ? "ended" : "past_max_duration",
 			projected_days: projected,
-			recommendation: `Inconclusive: ${ended ? "it ended" : `its ${days(limit)} passed`} without a conclusion on ${name}. The data still allow ${allowed}. ${ended ? "Keep the control unless a person decides otherwise." : instead}`,
+			recommendation: `Inconclusive: ${ended ? "it ended" : `its ${days(limit)} passed`} without a conclusion on ${named}. The data still allow ${allowed}. ${ended ? "Keep the control unless a person decides otherwise." : instead}`,
 		});
 	}
 	if (projected !== null && elapsed + projected > limit) {
@@ -440,12 +442,12 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 		const first = daysTo(MINIMUM_EXPOSURES);
 		return made("keep_running", {
 			reason: "unsized",
-			recommendation: `Keep it running, but it cannot be sized yet: its ${baseline.key} gives no ${name} to size ${sizedWords} by.${first === null || first === 0 ? "" : ` At its rate so far, its variants reach the ${MINIMUM_EXPOSURES} exposed any statistic needs in about ${days(first)}.`} Ask \`estimate_experiment\` how long it needs, from the traffic before it started.`,
+			recommendation: `Keep it running, but it cannot be sized yet: nobody in ${baseline.key} counts toward ${named} so far, so a ${input.minimum_detectable_effect}% change has no baseline to measure from.${first === null || first === 0 ? "" : ` At its rate so far, its variants reach the ${MINIMUM_EXPOSURES} exposed any statistic needs in about ${days(first)}.`} Ask \`estimate_experiment\` how long it needs, from the traffic before it started.`,
 		});
 	}
 	return made("keep_running", {
 		projected_days: projected,
-		recommendation: `Keep it running${projected === null ? "" : `: about ${days(projected)} more`}${rate === null ? "" : ` at ${count(rate)} exposed a day`}, until ${reached ? "its interval narrows enough to decide" : `each variant has the ${count(perVariant)} exposed it was sized for`} on ${name}. Read the results again then, not before.`,
+		recommendation: `Keep it running${projected === null ? "" : `: about ${days(projected)} more`}${rate === null ? "" : ` at ${count(rate)} exposed a day`}, until ${reached ? "its interval narrows enough to decide" : `each variant has the ${count(perVariant)} exposed it was sized for`} on ${named}. Read the results again then, not before.`,
 	});
 }
 

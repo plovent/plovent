@@ -87,7 +87,7 @@ describe("an experiment's verdict", () => {
 			sized_for: { sample_per_variant: 1570, source: "results", minimum_detectable_effect: 30 },
 		});
 		expect(verdict?.variants[0]).toMatchObject({ key: "test", outcome: "wins" });
-		expect(verdict?.recommendation).toMatch(/^Ship test: test moved Signups \+40% \(/);
+		expect(verdict?.recommendation).toMatch(/^Ship test: test moved "Signups" \+40% \(/);
 		expect(verdict?.recommendation).toContain("`ship_variant`");
 	});
 
@@ -152,7 +152,7 @@ describe("an experiment's verdict", () => {
 		expect(interval[1]).toBeLessThan(0.3);
 		expect(verdict?.recommendation).toContain("conclusion `inconclusive`");
 		expect(verdict?.recommendation).toContain(
-			"short of the 30% change in Signups it was sized for",
+			'short of the 30% change in "Signups" it was sized for',
 		);
 	});
 
@@ -214,7 +214,7 @@ describe("an experiment's verdict", () => {
 		expect(interval[0]).toBeLessThan(0);
 		expect(interval[1]).toBeGreaterThan(0.3);
 		expect(verdict?.recommendation).toMatch(
-			/^Inconclusive: not enough traffic for the 30% change in Signups it was sized for\./,
+			/^Inconclusive: not enough traffic for the 30% change in "Signups" it was sized for\./,
 		);
 		expect(verdict?.recommendation).toContain("The data still allow test from");
 		expect(verdict?.recommendation).toContain("guarded rollout");

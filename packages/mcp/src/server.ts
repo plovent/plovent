@@ -659,7 +659,7 @@ function carriesMeta(schema: unknown): boolean {
 	return Object.values(schema).some(carriesMeta);
 }
 
-/** The tools whose answers carry a meta's SQL: left out unless `include_sql` asks for it. */
+/** The tools whose own answers carry a meta's SQL, kept where `include_sql` asks for it; every other answer goes without. */
 const SQL_TOOLS = new Set(
 	TOOLS.filter((tool) => carriesMeta(tool.outputSchema)).map((t) => t.name),
 );
@@ -680,7 +680,7 @@ function inputOf(tool: Tool): Json {
 }
 
 /** An answer without the SQL in its meta, and in the period before's, wherever a meta is in it. */
-function withoutSql(value: unknown): unknown {
+export function withoutSql(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(withoutSql);
 	if (!isObject(value)) return value;
 	const out: Json = {};
@@ -810,7 +810,10 @@ async function callTool(context: Context, params: Json): Promise<Json | Reply> {
 		}
 		return failed(`${JSON.stringify(answered.body)}${retry}`);
 	}
-	const body = SQL_TOOLS.has(tool.name) && !sqlKept ? withoutSql(answered.body) : answered.body;
+	// Every answer goes without its metas' SQL unless asked: a tool whose own
+	// schema declares no meta can still carry answers that do, as a saved
+	// experiment's results carry each metric's, 95 KB of SQL apiece.
+	const body = sqlKept ? answered.body : withoutSql(answered.body);
 	return {
 		content: [{ type: "text", text: JSON.stringify(body) }],
 		structuredContent: body,
