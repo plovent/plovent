@@ -334,9 +334,13 @@ if [ -n "$DRY_RUN" ]; then
 fi
 
 echo
-echo "Done. Two things left, both manual:"
+echo "Done. Two things left:"
 echo
-echo "  1. Put the stream IDs printed above into apps/edge-self/wrangler.jsonc:"
+echo "  - Run ./infra/verify.sh to confirm compaction is actually on."
+echo
+echo "  - Write the Workers' configs with the stream IDs above in them:"
+echo "       pnpm configure --name <worker> --bucket $BUCKET --subdomain <workers.dev subdomain>"
+echo "    (scripts/configure.ts; README.md, \"Deploy your own\"). By hand, each binding is:"
 echo '       { "binding": "STREAM", "stream": "<plovent_events ID>" }'
 echo '       { "binding": "OVERRIDES", "stream": "<plovent_person_overrides ID>" }'
 echo '       { "binding": "PERSONS", "stream": "<plovent_persons ID>" }'
@@ -347,8 +351,6 @@ echo '       { "binding": "FIRSTS", "stream": "<plovent_person_event_first ID>" 
 echo '       { "binding": "RECORDINGS", "stream": "<plovent_session_replay_events ID>" }'
 echo '       { "binding": "CONSOLE_LOGS", "stream": "<plovent_console_logs ID>" }'
 echo '       { "binding": "HEATMAPS", "stream": "<plovent_heatmaps ID>" }'
-echo
-echo "  2. Run ./infra/verify.sh to confirm compaction is actually on."
 echo
 echo "Note the warehouse name printed in step 2 — R2 SQL needs it, and the"
 echo "HTTP API wants the bucket name instead. They are not the same string."

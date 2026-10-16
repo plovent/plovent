@@ -1,0 +1,58 @@
+---
+title: Connect an agent
+description: Your coding agent, over MCP, with a token or a sign-in, and plovent's skills.
+---
+
+Your deployment is an MCP server, at `https://<your deployment>/v0/mcp`. An agent connected to it asks the questions a dashboard would, reads errors and session recordings, and changes feature flags and experiments within the limits your project sets.
+
+## With a token
+
+Issue one on the `agent` template, which a token is on unless it says otherwise: the reads an investigation needs, without rows of people's data, and changes to flags, experiments and annotations within your project's limits.
+
+```sh
+curl https://plovent.example.com/v0/tokens \
+  -H "authorization: Bearer $ADMIN_TOKEN" \
+  --json '{ "label": "claude: my laptop" }'
+```
+
+It lasts 90 days, so one left in a transcript or a shell's history stops working within the quarter; issue the next as it ends. Then, in Claude Code:
+
+```sh
+claude mcp add --transport http plovent https://plovent.example.com/v0/mcp \
+  --header "Authorization: Bearer <the token>"
+```
+
+Any other MCP client that speaks Streamable HTTP connects the same way: the URL, and the token as a bearer.
+
+## With a sign-in
+
+Where your deployment runs its auth Worker, leave the header out:
+
+```sh
+claude mcp add --transport http plovent https://plovent.example.com/v0/mcp
+```
+
+The client learns where to send you from the endpoint's first answer, and you sign in there: with an account, a passkey, Cloudflare Access, or an API token. The consent page ticks the `agent` template; rows of people's data, such as events, persons and SQL, stay unticked unless you tick them.
+
+## What it may change
+
+An agent's credential is limited. It widens a flag or an experiment one step at a time, 1, 5, 10, 25 and 50% by default, never past half of the traffic on its own, and waits 30 minutes between steps so their effect can show. The project's guardrails roll a change back when errors rise. What the limits refuse becomes a request for you to approve, and every change, whoever made it, is kept in a record that can put it back. Each limit is your project's to set (`agent_writes`, in its settings).
+
+Full access skips the limits. It is offered only to a person whose own role has it, and never ticked unasked.
+
+## Skills
+
+plovent's skills teach an agent its API, and the deployment serves them, so they always match what it runs:
+
+| Skill                          | For                                                                        |
+| ------------------------------ | -------------------------------------------------------------------------- |
+| `installing-plovent`           | Installing it on a site, and when errors do not resolve to source          |
+| `querying-plovent-data`        | Asking questions: trends, funnels, retention, errors                       |
+| `writing-plovent-sql`          | SQL over events, persons and groups                                        |
+| `running-measured-changes`     | Shipping a change behind a flag, and widening it while its guardrails hold |
+| `modeling-plovent-views`       | Views over the data, revenue among them                                    |
+| `publishing-plovent-endpoints` | Questions published as endpoints                                           |
+
+The last two are for products a deployment parks unless its `PRODUCTS` offers them. A client that loads MCP's skills extension finds them as `skill://plovent/<name>/SKILL.md`; any other reads them with the `skills`, `skill` and `skill_file` tools. Your project can add skills of its own beside them.
+
+To install plovent with an agent that is not connected yet, the landing page's **Copy for your agent** hands it the `installing-plovent` skill, with a task and a working start.

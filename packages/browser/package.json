@@ -1,12 +1,22 @@
 {
   "name": "@plovent/browser",
   "version": "0.1.0",
-  "private": true,
   "description": "plovent's browser client: PostHog's Capture V1 client for modern browsers, with the page, device and campaign context a website needs.",
+  "keywords": [
+    "analytics",
+    "cloudflare",
+    "error-tracking",
+    "feature-flags",
+    "plovent",
+    "product-analytics",
+    "session-replay"
+  ],
+  "homepage": "https://plovent-site.example.workers.dev/docs",
   "license": "Apache-2.0",
   "files": [
     "dist",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE",
     "NOTICE"
   ],
@@ -87,6 +97,9 @@
       "require": "./dist/privacy.cjs"
     },
     "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "build": "node scripts/build.mjs",

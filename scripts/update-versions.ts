@@ -51,7 +51,9 @@ const write = (path: string, text: string) => writeFileSync(join(ROOT, path), te
 const WRITE = process.argv.includes("--write");
 const WORKERS = [
 	"apps/auth/wrangler.jsonc",
+	"apps/auth/wrangler.example.jsonc",
 	"apps/edge-self/wrangler.jsonc",
+	"apps/edge-self/wrangler.example.jsonc",
 	"commercial/edge-hosted/wrangler.jsonc",
 	...readdirSync(join(ROOT, "packages"))
 		.map((name) => `packages/${name}/wrangler.jsonc`)

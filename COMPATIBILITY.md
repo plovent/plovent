@@ -28,7 +28,7 @@ a path in its host setting, with two exceptions:
   promised when it has been recorded again.
 - **plovent's own clients are the main path.** They speak Capture V1
   only, and are where what only plovent does will live. Today that is
-  `@plovent/browser`, not yet published.
+  `@plovent/browser`, on npm from its first release.
 
 ## What is not promised: freshness
 

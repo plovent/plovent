@@ -52,7 +52,7 @@ Five minutes is a design setting, not a guaranteed end-to-end upper bound. [ROAD
 | `packages/flags`         | Feature flags (FLAGS.md): PostHog's Rules v2, evaluated and checked as PostHog does, held to its own corpus; each project's flags in a Durable Object; what `/flags` reads from a request |
 | `packages/api`           | The v1 HTTP API (API.md): questions, lists, people, erasure, SQL and exports, tokens and scopes, and its OpenAPI document. Routed by one table of operations and the scope each needs (`operations.ts`), which the document is built from too |
 | `apps/auth`              | Optional authorization server for MCP clients (API.md §9): Better Auth on D1; sign in with an account, a passkey, Cloudflare Access or an API token; tokens bound to `/v0/mcp`. And the pages people use: approving an agent's change requests, and watching session recordings in rrweb's player (apps/auth/README.md) |
-| `packages/mcp`           | The MCP server at `/mcp`: MCP 2026-07-28 and the 2025 era's `initialize`, one tool per question kind or endpoint, each built from the OpenAPI document and answered by the API itself |
+| `packages/mcp`           | The MCP server at `/v0/mcp`: MCP 2026-07-28 and the 2025 era's `initialize`, one tool per question kind or endpoint, each built from the OpenAPI document and answered by the API itself |
 | `packages/sql`           | SQL over virtual tables of events, persons and groups: DataFusion's own parser as WebAssembly, the checks that keep a query to them, the rewrite, and what it costs |
 | `packages/rollup`        | The pre-aggregated table's backfill job and watermark, and the reconciliation that checks it against the events table before it may answer                                                                                                                                                                                                                                              |
 | `packages/replay`        | Session replay's recording side (REPLAY.md): `/s/` read as PostHog's capture reads it, each session's part as a block with PostHog's summary row, recordings played back and deleted |
@@ -80,6 +80,8 @@ Five minutes is a design setting, not a guaranteed end-to-end upper bound. [ROAD
 | `scripts/setup-access.ts` | Sets up Cloudflare Access as a way to sign in to the auth Worker: an Access for SaaS OIDC application passing on IdP groups and issuing refresh tokens, a policy of who may sign in, One-time PIN if the account has no login method, and the Worker's three secrets. Run again, it changes only what differs. `--dry-run`, `--recreate` and `--remove` too |
 | `scripts/check-deployment.ts` | `pnpm check:deployment`: a deployment's answers — pages, a 50,000-row page, people, SQL, an export, and an events list agreeing with SQL — against Basin SQL asked directly |
 | `scripts/provision.ts`   | Generates the immutable Pipelines definitions from the schema                                                                                                                                                                                                                                                                                                                                                        |
+| `scripts/configure.ts`   | `pnpm configure`: a deployment's two Worker configs, written from `wrangler.example.jsonc` beside each, every id in them read from the account |
+| `scripts/release-site-packages.ts` | `pnpm release:sites`: the site packages packed, checked and published to npm, each after those it depends on; `--dry-run` all but the upload |
 | `scripts/erase.py`       | Erases people from every Iceberg table keyed by them, following merges, rewrites the files the deletes touch and retires spent delete files. Drains the erasure queue in the daily job                                                                                                                                                                                                                                                                                                        |
 | `scripts/compact_rollup.py` | Regroups each settled day of the rollup into a row per person, day, event and arrival hour, which is what makes it worth reading for browser traffic                                                                                                                                                                                                                                                                                                                                       |
 | `scripts/test_*.py`      | The Spark scripts' tests: `erase.py`, `compact_rollup.py`, `compact_firsts.py` and `rebuild_rollup.py`, each run unchanged against local Iceberg tables made from production's schemas (`spark_testing.py`), the Worker's equality deletes among them. Part of `pnpm verify` |
@@ -89,6 +91,213 @@ Five minutes is a design setting, not a guaranteed end-to-end upper bound. [ROAD
 | `research`               | The three research passes this is built on                                                                                                                                                                                                                                                                                                           |
 
 The core packages know nothing about how a tenant is identified or where its data lands. Both deploy targets bind the same ports. Extracting a self-deploy build out of a multi-tenant one later is the migration nobody finishes, so it is split from the first commit.
+
+## Install on a site
+
+| The site | Install | Its README |
+| --- | --- | --- |
+| TanStack Start | `pnpm add -D @plovent/vite`, then `plovent()` in `vite.config.ts` and `ploventRequest` in `src/start.ts` | [packages/vite](packages/vite/README.md) |
+| Astro | `pnpm astro add @plovent/astro` | [packages/astro](packages/astro/README.md) |
+| Any other Vite site | `pnpm add -D @plovent/vite`, then `plovent()` in `vite.config.ts` | [packages/vite](packages/vite/README.md) |
+| Anything else | `@plovent/browser`'s one script tag | [packages/browser](packages/browser/README.md) |
+
+Each takes the deployment's URL and the project's public token
+(`PLOVENT_HOST`, `PLOVENT_PROJECT_TOKEN`), and a build uploads source maps
+with a token holding `error_tracking:write`, issued with `"expires_at":
+null`, in CI's secrets alone. A site on the deployment's own Cloudflare
+account binds its `Site` entrypoint, and a site that sends a
+Content-Security-Policy adds the deployment's origin to `connect-src`. The
+`installing-plovent` skill (`packages/skills`) has all of it, for an agent,
+and the website's docs (`apps/site/content/docs`), for a person.
+
+## Connect an agent
+
+The deployment is an MCP server at `https://<host>/v0/mcp` (`packages/mcp`,
+API.md §9). With a token on the `agent` template, the default, which reads
+what an investigation needs and changes flags and experiments within the
+project's limits (API.md §3.2, §5.45):
+
+```sh
+curl https://<host>/v0/tokens -H "authorization: Bearer $ADMIN_TOKEN" --json '{ "label": "claude: my laptop" }'
+claude mcp add --transport http plovent https://<host>/v0/mcp --header "Authorization: Bearer <token>"
+```
+
+It lasts 90 days. Or, with the auth Worker deployed, leave out the header,
+and the client signs a person in through it (OAuth): with an account (made
+at `<auth host>/setup` with a token holding `token:write`), a passkey,
+Cloudflare Access (`scripts/setup-access.ts`) or an API token; the consent
+page ticks the `agent` template. The deployment serves plovent's skills
+(`packages/skills/skills`) over MCP's Skills extension and the `skills`,
+`skill` and `skill_file` tools, so an agent learns the API it is talking
+to.
+
+## Deploy your own
+
+A deployment is two Workers on your Cloudflare account, which must be on
+Workers Paid: Pipelines and Containers need it.
+- **`apps/edge-self`**, the deployment: it takes events, answers the API
+  and MCP, runs the hourly cron, and starts the daily job, a Container.
+- **`apps/auth`**, the auth Worker: it signs people in for MCP clients, on
+  D1. Optional, but the steps below make both.
+
+Each one's config is `wrangler.jsonc` in its directory. This repository's
+are the test deployment's. `wrangler.example.jsonc` beside each is the
+same with every value an account's own as a `{{placeholder}}`, and `pnpm
+configure` writes yours from them; a test holds the examples to the live
+configs (`scripts/configure.test.ts`).
+
+You need Node 24 and pnpm; wrangler signed in to the account (`pnpm exec
+wrangler login`); a `.env` with `CLOUDFLARE_ACCOUNT_ID`, and
+`CLOUDFLARE_API_TOKEN` for pushing the daily job's image; Docker, or Apple's
+`container`, to build it; and an R2 API token with Admin Read & Write, made
+in the dashboard (R2 > Manage API tokens), in the gitignored
+`infra/.catalog-token`. Below, the deployment is `my-plovent`, its bucket
+`my-events`, and the account's workers.dev subdomain `<sub>`.
+
+**1. The tables.** A stream's schema, a pipeline's SQL and a sink's config
+are create-only on Cloudflare, so a generated script makes them, and you
+read it first:
+
+```sh
+pnpm provision --bucket my-events   # writes infra/ for that bucket
+./infra/provision.sh --dry-run      # what it will make
+./infra/provision.sh                # the bucket, its catalog, and the loop's ten streams, sinks and pipelines
+./infra/verify.sh                   # what fails silently: compaction, snapshot expiration, each sink's roll
+```
+
+`provision.sh` enables catalog compaction **before** the tables exist and
+sets a 300-second roll interval rather than the 60-second minimum. Both are
+deliberate and both are immutable: file count, not byte count, drives R2's
+Class B charge, and an uncompacted table costs ~$1,023/month against ~$2.58
+for identical data. See [query-lab/R2-LAYER.md](query-lab/R2-LAYER.md).
+
+**2. The queue and the database** the Workers bind, made once:
+
+```sh
+pnpm exec wrangler queues create my-plovent-destinations
+pnpm exec wrangler d1 create my-plovent-auth
+```
+
+**3. The configs**, every id in them read from the account:
+
+```sh
+pnpm configure --name my-plovent --bucket my-events --subdomain <sub> --force
+```
+
+`--force` because the configs it replaces are the test deployment's. It
+reads the ten streams' ids and the database's (wrangler, reading only),
+makes the project's public token, and names the daily job's image as step 4
+pushes it; `--url` and `--auth-url` in place of `--subdomain` put the two
+on custom domains. Run it again after an update: it keeps your projects,
+their tokens and the pushed image, and writes the rest from the examples,
+new bindings among it, so make lasting changes of your own there.
+
+**4. The daily job's image**, built for linux/amd64 and pushed to the
+account's registry, then named in the config: a deploy that names a pushed
+image builds nothing.
+
+```sh
+set -a; . ./.env; set +a
+sh scripts/push-daily-image.sh
+```
+
+It is tagged with the last commit to change what it is built from, and
+`scripts/check-daily-image.ts` compares the two: edge-self's deploy refuses
+an image older than its scripts, and `pnpm verify` warns about one.
+
+**5. The secrets**, a file a Worker, gitignored as every `.env.*` is:
+
+```sh
+{
+  echo "ADMIN_TOKEN=$(openssl rand -hex 32)"
+  echo "ERASURE_TOKEN=$(openssl rand -hex 32)"
+  echo "ENCRYPTION_KEY=$(openssl rand -base64 32)"
+  echo "MCP_STATE_SECRET=$(openssl rand -base64 32)"
+  echo "R2_CATALOG_TOKEN=$(cat infra/.catalog-token)"
+  echo "R2_SQL_TOKEN=$(cat infra/.catalog-token)"
+} > infra/.env.my-plovent
+echo "BETTER_AUTH_SECRET=$(openssl rand -base64 32)" > infra/.env.my-plovent-auth
+pnpm --filter @plovent/edge-self exec wrangler secret bulk ../../infra/.env.my-plovent
+pnpm --filter @plovent/auth exec wrangler secret bulk ../../infra/.env.my-plovent-auth
+```
+
+| Secret | Worker | What it is |
+| --- | --- | --- |
+| `ADMIN_TOKEN` | edge-self | The first token: every scope, never expires. Break-glass: issue scoped tokens with it, and put it away (API.md §3.2) |
+| `R2_SQL_TOKEN` | edge-self | Basin SQL, which answers every question; the catalog token will do |
+| `R2_CATALOG_TOKEN` | edge-self | The catalog, written to: the daily job, erasure's deletes, and questions priced before they run |
+| `ERASURE_TOKEN` | edge-self | The daily job's report of the erasures it did (API.md §8) |
+| `ENCRYPTION_KEY` | edge-self | 32 random bytes in base64, which seal destinations' secrets and integrations' keys (`packages/secrets`) |
+| `MCP_STATE_SECRET` | edge-self | Signs change requests' state at `/v0/mcp`; `ADMIN_TOKEN` does until it is set (API.md §5.45) |
+| `ACCOUNT_ANALYTICS_TOKEN` | edge-self, optional | A Cloudflare API token with Account Analytics Read, with which the health check counts the rows Pipelines dropped (API.md §4.8) |
+| `BETTER_AUTH_SECRET` | auth | 32 random bytes or more: Better Auth's own |
+
+`wrangler secret bulk` makes a Worker, empty, where there is none yet (in a
+terminal it asks first), so both exist before either is deployed. The two bind each other (the
+deployment binds `AUTH`; the auth Worker binds `API`, and the deployment's
+`Tokens` entrypoint as `TOKENS`), and Cloudflare refuses a binding to a
+Worker that does not exist: made this way, neither first deploy waits on
+the other.
+
+**6. The first deploy**, each Worker whole, as a first deploy must be: the
+auth Worker's database first, then the deployment, whose `Tokens`
+entrypoint the auth Worker names, then the auth Worker; then the quick
+checks, which wait out the minute a new version takes to reach every
+location.
+
+```sh
+pnpm --filter @plovent/auth exec wrangler d1 migrations apply my-plovent-auth --remote
+pnpm --filter @plovent/edge-self run deploy:direct
+pnpm --filter @plovent/auth run deploy:direct
+pnpm check:deployment --quick --wait 180 --url https://my-plovent.<sub>.workers.dev
+pnpm check:deployment --quick --wait 180 --auth --url https://my-plovent-auth.<sub>.workers.dev
+```
+
+**7. Tokens.** Issue yourself one with `ADMIN_TOKEN`, on the `admin`
+template, and use that; put `ADMIN_TOKEN` away. An agent's is on the
+`agent` template ([Connect an agent](#connect-an-agent)); a site's build
+and server take theirs as their install says. Each lasts 90 days unless it
+says otherwise, and none outlives the token that issued it (API.md §3.2,
+§8).
+
+```sh
+ADMIN_TOKEN=$(sed -n 's/^ADMIN_TOKEN=//p' infra/.env.my-plovent)
+curl https://my-plovent.<sub>.workers.dev/v0/tokens -H "authorization: Bearer $ADMIN_TOKEN" \
+  --json '{ "label": "me", "scopes": ["admin"] }'
+```
+
+**Every deploy after** goes through `scripts/deploy.ts`:
+
+```sh
+pnpm deploy:edge-self --api-token-file <a token with project:read on every project>
+pnpm deploy:auth --migrate
+```
+
+Each uploads a version, checks it at 0% of the traffic, and only then
+deploys it, putting the previous version back where it fails; `wrangler
+rollback <version>` undoes a deploy later. Deploy the deployment first
+where both change, as the auth Worker names its `Tokens` entrypoint. A
+deploy that adds or removes a Durable Object class is
+`run deploy:direct`, as a first one is, since Cloudflare takes no version
+across one. `pnpm notifications` has Cloudflare email the account when the
+deployment is unhealthy (API.md §4.8), [docs/recovery.md](docs/recovery.md)
+says how to get back what was lost, and `infra/teardown.sh` takes a
+deployment down, refusing any bucket, Worker or stream a config here binds.
+
+**More, as wanted:**
+- **Several sites:** list them in `PROJECTS` in `wrangler.jsonc`, each with
+  its own project token; they share the deployment's streams and tables,
+  each with its own people, flags and saved things (API.md §3.2).
+- **Parked products:** since 2026-10-08 a deployment offers the loop alone
+  unless it says otherwise (ROADMAP.md, "Refocus, 2026-10-08"): logs,
+  metrics, tracing, the data warehouse, revenue analytics, data modeling,
+  batch exports, subscriptions, endpoints, notebooks, surveys, early access
+  features, AI observability's trace views, evaluations and prompts are
+  parked. Name those to offer in `PRODUCTS` in `wrangler.jsonc`
+  (`"logs,surveys"`, or `"all"`), and give `pnpm provision --products` the
+  same so their tables are made (API.md §3.12).
+- **Cloudflare Access** as a way to sign in to the auth Worker:
+  `node --experimental-strip-types scripts/setup-access.ts --allow-email you@example.com`.
 
 ## Develop
 
@@ -103,53 +312,18 @@ pnpm bench       # simulate the ingest path, print the DO touch ratio
 pnpm provision   # generate infra/ and print the wrangler commands
 ```
 
-Deploying needs the Pipelines resources first, because a stream's schema, a
-pipeline's SQL and a sink's config are all create-only on Cloudflare:
-
-```sh
-pnpm provision --bucket my-events               # generates infra/
-CATALOG_TOKEN=<r2 admin rw token> ./infra/provision.sh
-./infra/verify.sh                               # checks what fails silently
-# put the three stream IDs into apps/edge-self/wrangler.jsonc, then:
-pnpm --filter @plovent/edge-self run deploy:direct   # the first deploy
-pnpm deploy:edge-self                                # every one after
-```
-
-`pnpm deploy:edge-self` and `pnpm deploy:auth` (`scripts/deploy.ts`) upload
-a version, check it at 0% of the traffic, and only then deploy it, putting
-the previous version back where it fails; `wrangler rollback <version>`
-undoes a deploy later. A Worker's first deploy, and one that adds or removes
-a Durable Object class, is `run deploy:direct`. `ADMIN_TOKEN` is break-glass:
-issue scoped tokens with it (API.md §3.2). `pnpm notifications` has
-Cloudflare email the account when the deployment is unhealthy (API.md §4.8),
-and [docs/recovery.md](docs/recovery.md) says how to get back what was lost.
-
-The daily job runs in a Cloudflare Container. `sh scripts/push-daily-image.sh`
-builds its image with Apple's `container`, or Docker where that is what runs,
-pushes it to Cloudflare's registry and names it in `apps/edge-self/wrangler.jsonc`:
-a deploy that names a pushed image builds nothing. The image is tagged with
-the last commit to change what it is built from, and
-`scripts/check-daily-image.ts` compares the two: edge-self's `deploy` refuses
-an image older than its scripts, and `pnpm verify` warns about one.
-
-One deployment serves several sites: list them in `PROJECTS` in
-`wrangler.jsonc`, each with its own project token, and they share its streams
-and tables, each with its own people, flags and saved things (API.md §3.2).
-
-Since 2026-10-08 a deployment offers the loop alone unless it says
-otherwise (ROADMAP.md, "Refocus, 2026-10-08"): the products built beyond it —
-logs, metrics, tracing, the data warehouse, revenue analytics, data modeling,
-batch exports, subscriptions, endpoints, notebooks, surveys, early access
-features, AI observability's trace views, evaluations and prompts — are
-parked. Name those to offer in `PRODUCTS` in `wrangler.jsonc`
-(`"logs,surveys"`, or `"all"`), and give `pnpm provision --products` the same
-so their tables are made (API.md §3.12).
-
-`provision.sh` enables catalog compaction **before** the table exists and sets a
-300-second roll interval rather than the 60-second minimum. Both are deliberate
-and both are immutable: file count, not byte count, drives R2's Class B charge,
-and an uncompacted table costs ~$1,023/month against ~$2.58 for identical data.
-See [query-lab/R2-LAYER.md](query-lab/R2-LAYER.md).
+**The site packages** (`@plovent/browser`, `@plovent/worker`,
+`@plovent/vite`, `@plovent/astro`) are published to npm under the `plovent`
+organisation by `pnpm release:sites` (`scripts/release-site-packages.ts`):
+each packed, its tarball checked and published, in that order, each after
+those it names; `--dry-run` does all but the upload. They name each other
+by exact version (`workspace:*`, packed), so a release moves all four
+together: bump each `version` and add to each `CHANGELOG.md` first, and a
+version npm has already is left as it is. To try an unreleased change
+in a site outside this repository, `pnpm pack:sites` packs the four into
+`.tarballs/`, and the site points pnpm's `overrides` in its
+`pnpm-workspace.yaml` at them, each plovent package it installs by its
+tarball, as `"@plovent/browser": file:vendor/plovent-browser-0.1.0.tgz`.
 
 ## The number v0 exists to find
 

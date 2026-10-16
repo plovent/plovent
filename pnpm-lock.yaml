@@ -620,6 +620,9 @@ importers:
       '@plovent/browser':
         specifier: workspace:*
         version: link:../../packages/browser
+      '@plovent/skills':
+        specifier: workspace:*
+        version: link:../../packages/skills
       '@plovent/vite':
         specifier: workspace:*
         version: link:../../packages/vite

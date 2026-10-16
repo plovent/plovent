@@ -1,0 +1,70 @@
+{
+  // The auth Worker's config, every value an account's own a {{placeholder}}:
+  // `pnpm configure` writes wrangler.jsonc from it (scripts/configure.ts), or
+  // copy it there and fill them in by hand. README.md, "Deploy your own".
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  // The authorization server MCP clients send people to (API.md §9):
+  // optional, beside the deployment's own Worker. Without it, /v0/mcp takes API
+  // tokens alone.
+  "name": "{{name}}-auth",
+  "main": "src/index.ts",
+  // Node compat is default-on for dates >= 2026-08-04, which Better Auth needs.
+  "compatibility_date": "2026-08-15",
+  // Logs, and Workers Issues: its failures grouped into issues, which
+  // scripts/notifications.ts has emailed to the account.
+  "observability": { "enabled": true, "issues": { "enabled": true } },
+
+  "vars": {
+    // This Worker's own origin, and the MCP endpoint its tokens are for.
+    "AUTH_URL": "{{auth_url}}",
+    "MCP_RESOURCE": "{{url}}/v0/mcp",
+    // Dynamic Client Registration, which MCP 2026-07-28 deprecated in favour
+    // of Client ID Metadata Documents: on, for clients from before it.
+    "ALLOW_DYNAMIC_REGISTRATION": "true",
+    // Cloudflare Access as a way in: the secrets ACCESS_DISCOVERY_URL,
+    // ACCESS_CLIENT_ID and ACCESS_CLIENT_SECRET, from an Access for SaaS
+    // OIDC application whose redirect URL is
+    // <AUTH_URL>/api/auth/callback/cloudflare-access.
+    // `scripts/setup-access.ts --allow-email you@example.com` sets it all up.
+    // What everyone Access lets in may grant, and what each IdP group, as
+    // Access names it, adds; set each time Access vouches for them. Scopes, or
+    // presets (API.md §3.2): "viewer" is the viewer's reads, "analyst" every read.
+    // "ACCESS_SCOPES": "query:read",
+    // "ACCESS_GROUP_SCOPES": "{\"analysts\": \"analyst\", \"support\": \"query:read person:read\"}",
+    // In a deployment of several sites (API.md §3.2), which projects they act
+    // on, the same way: the default site alone, unless ACCESS_GROUP_PROJECTS
+    // gives groups some, and then only their groups' and ACCESS_PROJECTS
+    // ("*" for every site).
+    // "ACCESS_PROJECTS": "",
+    // "ACCESS_GROUP_PROJECTS": "{\"shop-team\": \"shop\", \"agency\": \"shop blog\"}",
+  },
+  // BETTER_AUTH_SECRET: `wrangler secret put BETTER_AUTH_SECRET`, 32 random bytes or more.
+
+  // People, sessions, passkeys, OAuth clients and grants, and the rate limits'
+  // counts (every request from the internet, by its cf-connecting-ip).
+  // `wrangler d1 create {{name}}-auth`, then
+  // `wrangler d1 migrations apply {{name}}-auth --remote`, as
+  // `pnpm deploy:auth --migrate` does before it uploads a version.
+  "d1_databases": [
+    {
+      "binding": "AUTH_DB",
+      "database_name": "{{name}}-auth",
+      "database_id": "{{d1_id}}",
+      "migrations_dir": "migrations",
+    },
+  ],
+  // The deployment's Worker: it says what an API token is, for signing in with
+  // one; and through its Tokens entrypoint, whether the token a person signed
+  // in with is still live, at consent, each token issued and each refresh
+  // (API.md §9). Deploy {{name}} first: this names its entrypoint.
+  "services": [
+    { "binding": "API", "service": "{{name}}" },
+    { "binding": "TOKENS", "service": "{{name}}", "entrypoint": "Tokens" },
+  ],
+
+  // The recordings pages' script and styles (`player/`: rrweb's Replayer and
+  // the player), served from this Worker's own origin, never a CDN. Built
+  // before every `wrangler dev` and `wrangler deploy`; anything else is the Worker's.
+  "build": { "command": "node scripts/build-player.mjs", "watch_dir": "player" },
+  "assets": { "directory": "./dist/public" },
+}

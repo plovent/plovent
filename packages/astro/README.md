@@ -1,23 +1,24 @@
 # @plovent/astro
 
 plovent's Astro integration, for Astro sites on Cloudflare. It adds
-[`@plovent/vite`](../vite)'s plugin to Astro's build, so in a production
-build the client's source maps are uploaded for error tracking and deleted,
-the release is worked out from git and pinned in the client's entries, and
-plovent's browser client starts in every page, with error capture, feature
-flags, session replay, autocapture with rage clicks, heatmaps, dead clicks,
-tracing headers and the identity cookie unless they are turned off
-(`capture.errors`, `capture.flags`, `capture.replay`, `capture.autocapture`,
-`capture.heatmaps`, `capture.deadClicks`, `capture.tracing`,
-`capture.cookie`). The site's own server runs plovent's middleware (below).
-Replay's recorder loads only once a session is
-recorded, and what does autocapture's, heatmaps' and dead clicks' work only
-once the project turns each on; what each weighs is in the Vite plugin's
-README.
+[`@plovent/vite`](https://www.npmjs.com/package/@plovent/vite)'s plugin to
+Astro's build, so in a production build the client's source maps are uploaded
+for error tracking and deleted, the release is worked out from git and pinned
+in the client's entries, and plovent's browser client starts in every page,
+with error capture, feature flags, session replay, autocapture with rage
+clicks, heatmaps, dead clicks, tracing headers and the identity cookie unless
+they are turned off (`capture.errors`, `capture.flags`, `capture.replay`,
+`capture.autocapture`, `capture.heatmaps`, `capture.deadClicks`,
+`capture.tracing`, `capture.cookie`). The site's own server runs plovent's
+middleware (below). Replay's recorder loads only once a session is recorded,
+and what does autocapture's, heatmaps' and dead clicks' work only once the
+project turns each on; what each weighs is in the Vite plugin's README.
 
 ```bash
 pnpm astro add @plovent/astro
 ```
+
+or by hand, `pnpm add @plovent/astro` and:
 
 ```js
 // astro.config.mjs
@@ -32,29 +33,14 @@ It takes `@plovent/vite`'s options and variables (`PLOVENT_HOST`,
 `PLOVENT_PROJECT_TOKEN`, `PLOVENT_API_TOKEN`, …); see its README.
 `"@plovent/astro/client"` in tsconfig's `compilerOptions.types` gives the
 virtual modules' types (`virtual:plovent/release`, …). Its peers are Astro
-7.2 or later and `@astrojs/cloudflare` 14.2 or later.
+7.2 or later and `@astrojs/cloudflare` 14.2 or later. The deployment it
+captures to runs on Cloudflare's Workers Paid plan; the site can be on any.
 
-### From a tarball, until it is published
-
-`astro add` needs the package on npm. Until then, `pnpm pack:sites` in
-plovent's repository packs it, and the packages it depends on, into its
-`.tarballs/`. Copy them into the site, say into `vendor/`. A packed package
-names the plovent packages it depends on by version, which no registry has
-yet, so point those at their tarballs first, then add this one:
-
-```yaml
-# pnpm-workspace.yaml
-overrides:
-  "@plovent/vite": file:vendor/plovent-vite-0.1.0.tgz
-  "@plovent/worker": file:vendor/plovent-worker-0.1.0.tgz
-  "@plovent/browser": file:vendor/plovent-browser-0.1.0.tgz
-```
-
-```bash
-pnpm add ./vendor/plovent-astro-0.1.0.tgz
-```
-
-Once it is published, drop the overrides and `pnpm astro add @plovent/astro`.
+Issue `PLOVENT_API_TOKEN`, the build's, with `"expires_at": null`, holding
+`error_tracking:write` alone: tokens otherwise end after 90 days, and
+nothing says so when this one does (the Vite plugin's README has why, and
+how to revoke it). A site that sends a Content-Security-Policy adds the
+deployment's origin to `connect-src`.
 
 ## Where it differs from the Vite plugin alone
 
@@ -73,30 +59,31 @@ Once it is published, drop the overrides and `pnpm astro add @plovent/astro`.
   (`virtual:plovent/server`), and none of the client.
 - **Middleware:** the integration adds `@plovent/astro/middleware` ahead of
   the site's own (`order: "pre"`), so every page rendered on demand runs
-  [`@plovent/worker`](../worker): the visitor set on the request's span by
-  random ids only, `user.id` (their anonymous id, never their distinct id)
-  and `session.id`, which Cloudflare's Workers Issues and traces show; a
-  returning visitor's flags written into their page's head, so it starts
-  with them; and the Ray ID named in `Server-Timing`, which a session
-  recording keeps. A prerendered page is left alone: it has no request.
-  `server: false` adds no middleware, and so gives Cloudflare nothing of
-  the visitor ([privacy](../worker/README.md#privacy)). Turn on traces and
-  Issues in the site's `wrangler.jsonc` (`observability.traces.enabled`,
-  `observability.issues.enabled`, which needs wrangler 4.134.0 or later: an
-  older one warns and drops it); see the Vite plugin's README. The flags
-  are decided in the site's own server, never waited for, where it may read
-  the project's local flags feed: through a service binding to the
-  deployment's `Site` entrypoint, or with a token holding
-  `feature_flag:read` in the `PLOVENT_FLAGS_TOKEN` secret. Otherwise they
-  wait at most 150 ms, never for a project with no active flags, and not
-  for a minute after the deployment failed to answer. Each page's
-  `Server-Timing` says what plovent's step did. On the deployment's own
-  zone, the same account's `workers.dev` among them, a Worker's fetch of
-  another gets Cloudflare's error 1042: give the site a service binding to
-  the deployment's `Site` entrypoint and name it,
+  [`@plovent/worker`](https://www.npmjs.com/package/@plovent/worker): the
+  visitor set on the request's span by random ids only, `user.id` (their
+  anonymous id, never their distinct id) and `session.id`, which Cloudflare's
+  Workers Issues and traces show; a returning visitor's flags written into
+  their page's head, so it starts with them; and the Ray ID named in
+  `Server-Timing`, which a session recording keeps. A prerendered page is left
+  alone: it has no request. `server: false` adds no middleware, and so gives
+  Cloudflare nothing of the visitor
+  ([privacy](https://www.npmjs.com/package/@plovent/worker#privacy)). Turn on
+  traces and Issues in the site's `wrangler.jsonc`
+  (`observability.traces.enabled`, `observability.issues.enabled`, which needs
+  wrangler 4.134.0 or later: an older one warns and drops it); see the Vite
+  plugin's README. The flags are decided in the site's own server, never
+  waited for, where it may read the project's local flags feed: through a
+  service binding to the deployment's `Site` entrypoint, or with a token
+  holding `feature_flag:read`, issued with `"expires_at": null`, in the
+  `PLOVENT_FLAGS_TOKEN` secret. Otherwise they wait at most 150 ms, never for
+  a project with no active flags, and not for a minute after the deployment
+  failed to answer. Each page's `Server-Timing` says what plovent's step did.
+  On the deployment's own zone, the same account's `workers.dev` among them, a
+  Worker's fetch of another gets Cloudflare's error 1042: give the site a
+  service binding to the deployment's `Site` entrypoint and name it,
   `plovent({ server: { binding: "PLOVENT" } })`, or add
-  `global_fetch_strictly_public` to its compatibility flags (the Vite
-  plugin's README has both).
+  `global_fetch_strictly_public` to its compatibility flags (the Vite plugin's
+  README has both).
 - **Flags without a flicker** come from the middleware for a returning
   visitor. To evaluate them yourself instead (`server: { bootstrap: false }`),
   in a page's frontmatter:
@@ -117,7 +104,7 @@ Once it is published, drop the overrides and `pnpm astro add @plovent/astro`.
   ```
 
   A page that imports `@plovent/browser` itself needs it as a dependency of
-  its own (`pnpm add ./vendor/plovent-browser-0.1.0.tgz` from a tarball).
+  its own: `pnpm add @plovent/browser`.
 
 ## Consent and privacy
 

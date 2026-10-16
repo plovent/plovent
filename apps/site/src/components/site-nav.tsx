@@ -32,16 +32,13 @@ export function SiteNav({ onDeploy }: { onDeploy?: (link: HTMLAnchorElement) => 
 					<a className={LINK} href="/docs">
 						Docs
 					</a>
-					<a className={LINK} href="#compatibility">
+					<a className={LINK} href="/docs/posthog">
 						Compatibility
-					</a>
-					<a className={LINK} href="#github">
-						GitHub
 					</a>
 					<Button
 						variant="glass"
 						size="small"
-						href="#deploy"
+						href="/docs/deploy"
 						onClick={(event) => onDeploy?.(event.currentTarget)}
 					>
 						Deploy

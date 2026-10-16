@@ -516,12 +516,14 @@ if [ -n "$DRY_RUN" ]; then
 fi
 
 echo
-echo "Done. Two things left, both manual:"
+echo "Done. Two things left:"
 echo
-echo "  1. Put the stream IDs printed above into apps/edge-self/wrangler.jsonc:"
+echo "  - Run ./infra/verify.sh to confirm compaction is actually on."
+echo
+echo "  - Write the Workers' configs with the stream IDs above in them:"
+echo "       pnpm configure --name <worker> --bucket $BUCKET --subdomain <workers.dev subdomain>"
+echo "    (scripts/configure.ts; README.md, \\"Deploy your own\\"). By hand, each binding is:"
 ${MADE.map((t) => `echo '       { "binding": "${t.binding}", "stream": "<${t.stream} ID>" }'`).join("\n")}
-echo
-echo "  2. Run ./infra/verify.sh to confirm compaction is actually on."
 echo
 echo "Note the warehouse name printed in step 2 — R2 SQL needs it, and the"
 echo "HTTP API wants the bucket name instead. They are not the same string."
@@ -852,6 +854,7 @@ Then:
 
   CATALOG_TOKEN=<r2 admin read+write token> ./infra/provision.sh
   ./infra/verify.sh
+  pnpm configure --name <worker> --bucket ${bucket} --subdomain <workers.dev subdomain>
 
 Every resource it creates is immutable. Three choices are baked in and worth
 knowing before you run it:

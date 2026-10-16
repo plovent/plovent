@@ -18,9 +18,11 @@ visitors a request served. This package tells it, and links back:
   `Server-Timing`, which a session recording's network capture keeps, so a
   failed request in a recording leads to what Cloudflare kept of it.
 
-[`@plovent/astro`](../astro) adds it as middleware, and
-[`@plovent/vite`](../vite) as TanStack Start's request middleware
-(`@plovent/vite/tanstack-start`), each configured from the build. Elsewhere:
+[`@plovent/astro`](https://www.npmjs.com/package/@plovent/astro) adds it as
+middleware, and [`@plovent/vite`](https://www.npmjs.com/package/@plovent/vite)
+as TanStack Start's request middleware (`@plovent/vite/tanstack-start`), each
+configured from the build; a site on either has it already. Elsewhere,
+`pnpm add @plovent/worker`, and:
 
 ```ts
 import { handle } from "@plovent/worker";
@@ -38,13 +40,9 @@ export default {
 Nothing here ever fails a request: what cannot be done is left undone, and
 the handler's response is served.
 
-From a tarball, until it is published: `pnpm pack:sites` in plovent's
-repository packs it into its `.tarballs/`. Copy them into the site, say into
-`vendor/`, point the package it depends on at its tarball,
-`"@plovent/browser": file:vendor/plovent-browser-0.1.0.tgz` under
-`overrides` in `pnpm-workspace.yaml`, then
-`pnpm add ./vendor/plovent-worker-0.1.0.tgz`. A site on `@plovent/astro` or
-`@plovent/vite` has it already.
+Any other Vite site's own Worker can take its options from the build, as
+the other two do: `import options from "virtual:plovent/server"` (with
+`@plovent/vite`'s plugin), null where the server is to do nothing.
 
 ## Who the visitor is
 
@@ -208,7 +206,10 @@ server libraries evaluate locally:
   entrypoint (below), with no token: only the account's own Workers can
   hold one. Or over the internet with a token holding `feature_flag:read`
   (PostHog's `local_evaluation` preset), `env`'s `PLOVENT_FLAGS_TOKEN` by
-  default, a secret: `wrangler secret put PLOVENT_FLAGS_TOKEN`.
+  default, a secret: `wrangler secret put PLOVENT_FLAGS_TOKEN`. Issue it
+  with `"expires_at": null` (API.md §8): tokens otherwise end after 90 days,
+  and when this one did, nothing would say so, as each page would quietly
+  go back to asking `/flags`. Revoke it by hand when the site goes.
 - **Kept per isolate, refreshed behind the pages.** Had the first time a
   page wants it, and again every 30 seconds (`LOCAL_FEED_TTL_MS`,
   posthog-node's polling interval), with its ETag; a page uses what is kept

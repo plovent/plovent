@@ -1,0 +1,17 @@
+# @plovent/vite
+
+## 0.1.0
+
+The first release.
+
+- **The plugin, for TanStack Start and any other Vite site:** in a production build, the
+  client's source maps uploaded to the deployment for error tracking and deleted, so they are
+  never served; a chunk id in each chunk, as posthog-cli writes them; the release worked out
+  from git and pinned in the entry chunks; and `@plovent/browser` started in every page, with
+  errors, flags, replay, autocapture, heatmaps, dead clicks, tracing headers and the identity
+  cookie unless turned off.
+- **The site's server:** `virtual:plovent/server` gives `@plovent/worker` its options from the
+  build, and `@plovent/vite/tanstack-start`'s `ploventRequest` runs it as TanStack Start's
+  request middleware.
+- **Consent and privacy,** handled by default: the banner only where a visitor must be asked,
+  and `ConsentBanner`, `PrivacyChoices` and `PrivacyNotice` for React (`@plovent/vite/react`).

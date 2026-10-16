@@ -1,0 +1,35 @@
+---
+title: PostHog's SDKs
+description: What sends here when you change one host, and what that promises.
+---
+
+plovent speaks PostHog's protocol, so a setup that sends to PostHog can send here by changing its host. Point the SDK at your deployment, with `/posthog` after it:
+
+```ts
+posthog.init("phc_…", { api_host: "https://plovent.example.com/posthog" });
+```
+
+That is a way in, not a promise of parity with PostHog. What is promised is what has been recorded: each SDK below, at its version, sending through its own transport under PostHog's own compliance contracts, every request replayed through plovent on every test run.
+
+| SDK            | Recorded at        |
+| -------------- | ------------------ |
+| posthog-js     | 1.435.6, in Chrome |
+| posthog-node   | 5.55.0             |
+| posthog-python | 7.62.0             |
+| posthog-go     | 1.28.1             |
+| posthog-ruby   | 3.26.2             |
+| posthog-php    | 4.14.1             |
+| posthog-dotnet | 2.15.7             |
+| posthog-rs     | 0.27.0             |
+
+Another version may well work; it is promised once it is recorded. The mobile SDKs send the same batches, but are not recorded running.
+
+Two exceptions in where to point them: posthog-ruby's capture keeps only the host, so it sends to the root, which answers too; posthog-dotnet needs the address to end in `/`, as `https://plovent.example.com/posthog/`.
+
+## Not as fast to read
+
+An event is acknowledged as fast as PostHog acknowledges it, but lands in the tables on a five-minute roll, so a number can be up to about five minutes behind, where PostHog's is seconds. An SDK cannot tell the difference.
+
+## plovent's own client
+
+[`@plovent/browser`](/docs/install) is the main path for a website: PostHog's next browser client, ported, with the page, device and campaign context, error tracking, flags, session replay, autocapture, heatmaps and dead clicks, consent handled by default, and where what only plovent does lives.

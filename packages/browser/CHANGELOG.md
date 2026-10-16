@@ -1,0 +1,22 @@
+# @plovent/browser
+
+## 0.1.0
+
+The first release.
+
+- **The client:** a port of PostHog's next browser client, `@posthog/browser`, speaking
+  Capture V1, so only the events that did not land are sent again. Every event carries
+  posthog-js's page, device and campaign context; a single-page app's navigation is a
+  `$pageview`, and a page hidden for good sends `$pageleave`. An anonymous visitor makes no
+  person until they are identified. `apiHost` is required: it sends nothing anywhere it was
+  not told to.
+- **Extensions, each its own entry, each loading what does the work only when it is needed:**
+  error tracking (`./errors`), feature flags from `/flags` v3 with `fetchFlags` for a server
+  rendering the page (`./flags`), session replay with rrweb's recorder (`./replay`),
+  autocapture with rage clicks (`./autocapture`), heatmaps (`./heatmaps`), dead clicks
+  (`./dead-clicks`), tracing headers for the site's own server (`./tracing`) and the identity
+  cookie (`./cookie`).
+- **Consent:** cookieless counting until a visitor says yes, asked only where the law asks,
+  with `<plovent-consent>` (`./consent`), and the deployment's privacy notice (`./privacy`).
+- **One script for a `<script>` tag,** `dist/plovent-browser.min.js`, which sets
+  `window.plovent` and loads each extension's module from beside itself as a page installs it.

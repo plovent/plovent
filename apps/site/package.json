@@ -25,6 +25,7 @@
     "@orb3d/core": "catalog:",
     "@phosphor-icons/react": "catalog:",
     "@plovent/browser": "workspace:*",
+    "@plovent/skills": "workspace:*",
     "@plovent/vite": "workspace:*",
     "@tanstack/react-router": "catalog:",
     "@tanstack/react-start": "catalog:",

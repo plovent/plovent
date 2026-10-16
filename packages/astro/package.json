@@ -1,7 +1,6 @@
 {
   "name": "@plovent/astro",
   "version": "0.1.0",
-  "private": true,
   "description": "plovent's Astro integration: source maps uploaded for error tracking, the build's release, and the browser's capture started, for Astro sites on Cloudflare.",
   "keywords": [
     "analytics",
@@ -11,12 +10,14 @@
     "plovent",
     "withastro"
   ],
+  "homepage": "https://plovent-site.example.workers.dev/docs",
   "license": "Apache-2.0",
   "files": [
     "dist",
     "components",
     "client.d.ts",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE",
     "NOTICE"
   ],
@@ -59,7 +60,8 @@
         "types": "./client.d.ts"
       },
       "./package.json": "./package.json"
-    }
+    },
+    "access": "public"
   },
   "scripts": {
     "build": "node ../../scripts/build-package.mjs",

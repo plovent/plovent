@@ -71,19 +71,25 @@ explicitly.
 
 ## Set up
 
+With the deployment's Worker, as README.md's "Deploy your own" says: its
+config is written from `wrangler.example.jsonc` by `pnpm configure`, which
+reads the D1 database's id from the account. For this Worker alone:
+
 ```sh
 cd apps/auth
-pnpm exec wrangler d1 create plovent-test-auth                  # its id into wrangler.jsonc
-pnpm exec wrangler d1 migrations apply plovent-test-auth --remote
+pnpm exec wrangler d1 create <deployment>-auth                  # before pnpm configure
+pnpm exec wrangler d1 migrations apply <deployment>-auth --remote
 openssl rand -base64 32 | pnpm exec wrangler secret put BETTER_AUTH_SECRET
 pnpm run deploy:direct                                          # the first deploy
 ```
 
 `wrangler.jsonc` binds the deployment's Worker twice, by name: `API`, which
 says what a token is, and `TOKENS`, its `Tokens` entrypoint. The deployment's
-Worker binds this one back (`AUTH`), so on a new account the first deploy of
-this Worker goes without its `services`, then the deployment's, then this
-one again with them.
+Worker binds this one back (`AUTH`), and Cloudflare refuses a binding to a
+Worker that does not exist. Putting each Worker's secrets first makes both,
+empty, as `wrangler secret` makes a Worker where there is none, so on a new
+account neither first deploy waits on the other: the deployment's, then
+this one.
 
 The schema is Better Auth's, written from the Worker's own options by
 `node --experimental-strip-types scripts/migrations.ts` as the next file of

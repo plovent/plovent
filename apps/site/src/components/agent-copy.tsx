@@ -1,14 +1,30 @@
-import { type CSSProperties, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 
 import { cx } from "../lib/cx.ts";
 import { GlassLayer } from "./glass-layer.tsx";
 
 /**
- * What the button hands a coding agent. Empty until plovent's agent skill is
- * written; then it becomes a task line, a working snippet and the skill's doc,
- * as the liquid-glass-js and materials3d buttons hand theirs over.
+ * What the button hands a coding agent: a task line, a working snippet and
+ * the `installing-plovent` skill (agent-brief.ts), as the liquid-glass-js and
+ * materials3d buttons hand theirs over. About 9 KB gzipped, so it is a chunk
+ * of its own, loaded once the page is idle or as someone reaches for the
+ * button, and kept here once it has: a click then writes it at once, within
+ * the gesture, as Safari's clipboard asks.
  */
-const BRIEF = "";
+let brief: string | undefined;
+let loading: Promise<string> | undefined;
+function loadBrief(): Promise<string> {
+	loading ??= import("./agent-brief.ts").then(
+		(module) => (brief = module.BRIEF),
+		(error: unknown) => {
+			// A chunk that failed to arrive is asked for again next time.
+			loading = undefined;
+			throw error;
+		},
+	);
+	return loading;
+}
+const preload = () => void loadBrief().catch(() => {});
 
 /** How long "Copied" stays up: long enough to read before you're back in the editor. */
 const HOLD_MS = 2200;
@@ -86,10 +102,20 @@ export function AgentCopy({
 	const [status, setStatus] = useState("");
 	const reset = useRef<ReturnType<typeof setTimeout>>(undefined);
 
+	// The brief, once the page has settled: after the first load, never in it.
+	useEffect(() => {
+		if ("requestIdleCallback" in window) {
+			const idle = requestIdleCallback(preload, { timeout: 5000 });
+			return () => cancelIdleCallback(idle);
+		}
+		const timer = setTimeout(preload, 2000);
+		return () => clearTimeout(timer);
+	}, []);
+
 	const copy = async (button: HTMLButtonElement) => {
 		onCopy?.(button);
 		try {
-			await navigator.clipboard.writeText(BRIEF);
+			await navigator.clipboard.writeText(brief ?? (await loadBrief()));
 			setState("copied");
 			setStatus("Copied the brief for your agent");
 		} catch {
@@ -112,6 +138,8 @@ export function AgentCopy({
 				type="button"
 				data-copied={state === "copied" || undefined}
 				data-failed={state === "failed" || undefined}
+				onPointerEnter={preload}
+				onFocus={preload}
 				onClick={(event) => void copy(event.currentTarget)}
 			>
 				<GlassLayer radius={22} depth={8} dome={6} strength={18} blur={5} />

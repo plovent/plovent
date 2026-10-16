@@ -1,12 +1,21 @@
 {
   "name": "@plovent/worker",
   "version": "0.1.0",
-  "private": true,
   "description": "plovent in a site's own Cloudflare Worker: which visitor each request serves, set on its span for Cloudflare's Issues and traces; a returning visitor's flags written into the page; and each response's Ray ID named for session recordings.",
+  "keywords": [
+    "analytics",
+    "cloudflare",
+    "cloudflare-workers",
+    "feature-flags",
+    "observability",
+    "plovent"
+  ],
+  "homepage": "https://plovent-site.example.workers.dev/docs",
   "license": "Apache-2.0",
   "files": [
     "dist",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE",
     "NOTICE"
   ],
@@ -28,7 +37,8 @@
         "default": "./dist/index.js"
       },
       "./package.json": "./package.json"
-    }
+    },
+    "access": "public"
   },
   "scripts": {
     "build": "node ../../scripts/build-package.mjs",

@@ -45,11 +45,14 @@ Or, without a bundler:
 </script>
 ```
 
-From a tarball, until it is published: `pnpm pack:sites` in plovent's
-repository packs it into its `.tarballs/`, and
-`pnpm add ./plovent-browser-0.1.0.tgz` adds it; it depends on no other
-plovent package. A site on `@plovent/vite` or `@plovent/astro` has it
-already, through them.
+`pnpm add @plovent/browser` adds it; it depends on no other plovent
+package. A site on `@plovent/vite` or `@plovent/astro` has it already,
+through them. The script and the modules it loads are `dist/plovent-*.min.*`,
+on npm's CDNs too, pinned to a version:
+`https://cdn.jsdelivr.net/npm/@plovent/browser@0.1.0/dist/plovent-browser.min.js`.
+A CDN is a third party, which sees each visitor's address and which the
+deployment's privacy notice does not name; the same files served from the
+site itself keep it out.
 
 `apiHost` is required: the client sends nothing anywhere it was not told to.
 Its API is `@posthog/browser`'s, so code written for one runs on the other.

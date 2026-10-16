@@ -326,12 +326,15 @@ if (!/^engineStrict:\s*true$/m.test(read("pnpm-workspace.yaml"))) {
 const duckdb = versionOf("duckdb", ["--version"], /v?(\d+\.\d+)\.\d+/);
 if (duckdb !== DUCKDB)
 	problem(`DuckDB is ${duckdb ?? "missing"}; the answer tests are checked with ${DUCKDB}`);
-// Every Worker config, the tests' among them, on one date; and none past what
-// the oldest workerd a test or build runs supports, or they run an older
-// runtime than production does: a runtime falls back to its own date, quietly.
+// Every Worker config, the tests' and the examples a deployment's are written
+// from among them, on one date; and none past what the oldest workerd a test
+// or build runs supports, or they run an older runtime than production does: a
+// runtime falls back to its own date, quietly.
 const workers = [
 	"apps/auth/wrangler.jsonc",
+	"apps/auth/wrangler.example.jsonc",
 	"apps/edge-self/wrangler.jsonc",
+	"apps/edge-self/wrangler.example.jsonc",
 	"commercial/edge-hosted/wrangler.jsonc",
 	...readdirSync(join(ROOT, "packages"))
 		.map((name) => `packages/${name}/wrangler.jsonc`)

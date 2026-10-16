@@ -10306,8 +10306,10 @@ loads when its description fits the task. Two kinds, in one name space:
 - **plovent's own**, which teach an agent this API: `querying-plovent-data`
   (§3.4 to §5.15, §11), `writing-plovent-sql` (§6), `modeling-plovent-views`
   (§5.37, §5.35), `publishing-plovent-endpoints` (§5.36) and
-  `installing-plovent`, which sets plovent up in a TanStack Start or Astro
-  site with `@plovent/vite` or `@plovent/astro`, and
+  `installing-plovent`, which sets plovent up in a site: TanStack Start or
+  any other Vite site with `@plovent/vite`, Astro with `@plovent/astro`,
+  anything else with `@plovent/browser`'s script, and the tokens a site's
+  build and server hold, issued never to expire (§3.2); and
   `running-measured-changes` (§5.45), which ships a change behind a flag and
   widens it while its guardrails hold. Compiled into
   the Worker from `packages/skills/skills/`, so a deployment serves the

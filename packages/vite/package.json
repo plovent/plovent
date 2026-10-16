@@ -1,13 +1,23 @@
 {
   "name": "@plovent/vite",
   "version": "0.1.0",
-  "private": true,
   "description": "plovent's Vite plugin: source maps uploaded for error tracking, the build's release, and the browser's capture started, for Vite sites on Cloudflare.",
+  "keywords": [
+    "analytics",
+    "cloudflare",
+    "error-tracking",
+    "plovent",
+    "source-maps",
+    "tanstack-start",
+    "vite-plugin"
+  ],
+  "homepage": "https://plovent-site.example.workers.dev/docs",
   "license": "Apache-2.0",
   "files": [
     "dist",
     "client.d.ts",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE",
     "NOTICE"
   ],
@@ -53,7 +63,8 @@
         "default": "./dist/tanstack-start.js"
       },
       "./package.json": "./package.json"
-    }
+    },
+    "access": "public"
   },
   "scripts": {
     "build": "node ../../scripts/build-package.mjs",

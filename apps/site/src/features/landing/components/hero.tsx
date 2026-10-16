@@ -63,7 +63,7 @@ export function Hero() {
 							{
 								label: "Deploy to your account",
 								variant: "primary",
-								href: "#deploy",
+								href: "/docs/deploy",
 								onClick: (event) =>
 									live.capture("cta_clicked", { cta: "hero_deploy" }, event.currentTarget),
 							},
@@ -82,7 +82,7 @@ export function Hero() {
 							onCopy={(button) => live.capture("code_copied", { snippet: "agent_brief" }, button)}
 						/>
 						<CopyCommand
-							command="pnpm add @plovent/browser"
+							command="pnpm add -D @plovent/vite"
 							enter={520}
 							onCopy={(button) => live.capture("code_copied", { snippet: "install" }, button)}
 						/>

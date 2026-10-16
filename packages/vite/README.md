@@ -9,13 +9,19 @@ Cloudflare. In a production build of the client it:
    served;
 2. **works out the release** from git, makes it on the deployment, and pins
    it in the entry chunks, so each exception names the release it came from;
-3. **starts plovent's browser client**, [`@plovent/browser`](../browser), in
+3. **starts plovent's browser client**,
+   [`@plovent/browser`](https://www.npmjs.com/package/@plovent/browser), in
    every page.
 
 Server environments (the Worker, SSR) get the release, and what the site's
-server needs to run [`@plovent/worker`](../worker) (`virtual:plovent/server`):
-Cloudflare keeps a Worker's own logs, traces and errors, and plovent tells it
-which visitor each request served (below).
+server needs to run
+[`@plovent/worker`](https://www.npmjs.com/package/@plovent/worker)
+(`virtual:plovent/server`): Cloudflare keeps a Worker's own logs, traces and
+errors, and plovent tells it which visitor each request served (below).
+
+```bash
+pnpm add -D @plovent/vite
+```
 
 ```ts
 // vite.config.ts, TanStack Start on Cloudflare
@@ -30,30 +36,14 @@ export default defineConfig({
 });
 ```
 
-For Astro, use [`@plovent/astro`](../astro), which wraps this plugin.
+Any other Vite site takes the plugin alone, `plugins: [plovent()]`, and
+starts the client from a module script in each HTML page. For Astro, use
+[`@plovent/astro`](https://www.npmjs.com/package/@plovent/astro), which wraps
+this plugin; a site with no Vite build, `@plovent/browser`'s one script.
 
 Its peers are Vite 8 and, for `@plovent/vite/tanstack-start`,
-`@tanstack/react-start` 1.168 or later.
-
-### From a tarball, until it is published
-
-`pnpm pack:sites` in plovent's repository packs the site-facing packages into
-its `.tarballs/`. Copy them into the site, say into `vendor/`. A packed
-package names the plovent packages it depends on by version, which no
-registry has yet, so point those at their tarballs first, then add this one:
-
-```yaml
-# pnpm-workspace.yaml
-overrides:
-  "@plovent/worker": file:vendor/plovent-worker-0.1.0.tgz
-  "@plovent/browser": file:vendor/plovent-browser-0.1.0.tgz
-```
-
-```bash
-pnpm add ./vendor/plovent-vite-0.1.0.tgz
-```
-
-Once it is published, drop the overrides and `pnpm add @plovent/vite`.
+`@tanstack/react-start` 1.168 or later. The deployment it captures to runs on
+Cloudflare's Workers Paid plan; the site can be on any.
 
 ## Settings
 
@@ -71,6 +61,22 @@ Vite reads its own; only `PLOVENT_*`), or from options, which win:
 Without `PLOVENT_API_TOKEN` a build uploads nothing, turns no maps on and
 injects nothing, and says so; capture still starts. Without a host or a
 project token, nothing is captured, and the build says that too.
+
+Issue `PLOVENT_API_TOKEN` with `"expires_at": null`, holding
+`error_tracking:write` alone (API.md §8):
+
+```json
+{ "label": "shop: CI source map uploads", "scopes": ["error_tracking:write"], "expires_at": null }
+```
+
+Tokens otherwise end after 90 days, and nothing says so when this one does:
+builds still pass, and the site's errors stop resolving to source. Revoke it
+by hand (`DELETE /v0/tokens/{id}`) when the site's CI goes, or as soon as it
+may have leaked.
+
+A site that sends a Content-Security-Policy adds the deployment's origin to
+`connect-src`, where the client sends its events and asks for its flags;
+the client itself is bundled into the site's own scripts.
 
 Other options:
 
@@ -118,9 +124,12 @@ Other options:
 
 Cloudflare already keeps a Worker's logs and traces, and groups its errors
 in Workers Issues with no SDK. plovent tells it which visitor each request
-served, and links back, with [`@plovent/worker`](../worker) around every
+served, and links back, with
+[`@plovent/worker`](https://www.npmjs.com/package/@plovent/worker) around every
 request: TanStack Start's request middleware, from
-`@plovent/vite/tanstack-start`.
+`@plovent/vite/tanstack-start`. Any other Vite site's own Worker runs
+`@plovent/worker`'s `handle` around its pages, with the options this plugin
+gives it, `virtual:plovent/server`.
 
 ```ts
 // src/start.ts
@@ -142,7 +151,7 @@ release (`virtual:plovent/server`). For each request it:
   requests, or the identity cookie on a page's first request. Never the
   distinct id, which may be an email: Cloudflare keeps what it is given
   until it expires, and no erasure reaches it there (see
-  [`@plovent/worker`'s privacy notes](../worker/README.md#privacy));
+  [`@plovent/worker`'s privacy notes](https://www.npmjs.com/package/@plovent/worker#privacy));
 - **writes a returning visitor's flags into their page**, asked of the
   deployment while the page renders, at most 150 ms, so the page starts with
   them and asks `/flags` nothing (a first visit is served as it is, and the
@@ -182,10 +191,11 @@ Cloudflare's network, never over the internet; and through the `Site`
 entrypoint the project's local flags feed comes with no token, so a page's
 flags are decided in the site's own server and it never waits on the
 deployment (`@plovent/worker`, "Decided here, never waited for"). Without a
-binding, a token with `feature_flag:read` in the `PLOVENT_FLAGS_TOKEN`
-secret does the same over the internet. In local development, where the
-deployment is not running beside the site, the binding's calls go over the
-internet instead, said once. Or add
+binding, as from another Cloudflare account, a token with
+`feature_flag:read` in the `PLOVENT_FLAGS_TOKEN` secret does the same over
+the internet; issue it with `"expires_at": null`, as the build's. In local
+development, where the deployment is not running beside the site, the
+binding's calls go over the internet instead, said once. Or add
 `global_fetch_strictly_public` to the site's `compatibility_flags`, which
 sends them over the public internet instead.
 

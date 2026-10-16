@@ -1,0 +1,544 @@
+{
+  // A deployment's config, every value an account's own a {{placeholder}}:
+  // `pnpm configure` writes wrangler.jsonc from it (scripts/configure.ts), or
+  // copy it there and fill them in by hand. README.md, "Deploy your own".
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "{{name}}",
+  "main": "src/index.ts",
+  // Node compat is default-on for dates >= 2026-08-04, so no compatibility_flags.
+  // Pinned to the newest date the bundled workerd supports; a later date fails
+  // to boot locally even though the deployed edge would accept it.
+  "compatibility_date": "2026-08-15",
+  // Logs, and Workers Issues: every uncaught exception, failed invocation, 5xx
+  // and logged error grouped into issues, the health check's errors among them
+  // (API.md §4.8), which scripts/notifications.ts has emailed to the account.
+  "observability": { "enabled": true, "issues": { "enabled": true } },
+  // Which version this is: GET /v0/health says, and scripts/deploy.ts checks
+  // that a smoke test reached the version it uploaded.
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
+
+  "vars": {
+    // OAuth at /v0/mcp: the auth Worker's issuer, and this endpoint's canonical URL.
+    "AUTH_ISSUER": "{{auth_url}}/api/auth",
+    "MCP_RESOURCE": "{{url}}/v0/mcp",
+    // The token your SDK sends as `api_key`. It ships in your page's
+    // JavaScript and is not a secret — it identifies a project, and grants
+    // nothing but the ability to write events to it.
+    "PROJECT_TOKEN": "{{project_token}}",
+    "PROJECT_ID": "default",
+    // Several sites, one deployment (API.md §3.2): list each with its own
+    // token, and PROJECT_TOKEN and PROJECT_ID above name the default, the one
+    // a /v0 request that names none acts on (drop them to make it the first).
+    // The sites share this Worker's streams and tables and each has its own
+    // people, flags, saved things and tokens. An entry may set its own
+    // timezone and week_start, and any switch below by its lower-case name;
+    // where it says nothing, the switch here holds. An id is part of every
+    // person's id: never rename one. `privacy_controller` and `privacy_contact`
+    // (an email address or an http(s) URL) name who runs a site and how to
+    // reach them in its privacy notice (API.md §5.46), as PRIVACY_CONTROLLER
+    // and PRIVACY_CONTACT do for every project, and a project's own settings
+    // over both. Its public ingest's limits (API.md §3.10): `daily_event_quota`
+    // over DAILY_EVENT_QUOTA, and `rate_limit` and `client_rate_limit`, requests
+    // a minute, over INGEST_RATE_LIMIT and INGEST_CLIENT_RATE_LIMIT; each a
+    // positive whole number, or false for none.
+    "PROJECTS": [{ "id": "default", "token": "{{project_token}}" }],
+
+    // The parked products this deployment offers (API.md §3.12; ROADMAP.md,
+    // "Refocus, 2026-10-08"): a comma-separated list of ai_observability,
+    // batch_exports, data_modeling, early_access_features, endpoints,
+    // evaluations, logs, metrics, notebooks, prompts, revenue_analytics,
+    // subscriptions, surveys, tracing and warehouse, or "all". Unset, none:
+    // the loop alone. A parked product's routes and questions answer
+    // `not_configured`, its intake 404, its MCP tools are not offered, and its
+    // bindings below go unread. Make what one binds before offering it: its
+    // streams with `pnpm provision` under the same PRODUCTS, and a queue where
+    // its comment below says. A name that is no product fails every request.
+    // "PRODUCTS": "logs,surveys",
+
+    // PostHog's per-project person switches, all off by default, as in PostHog.
+    //
+    // $feature_flag_called creates no person for a distinct id that has none:
+    "FLAG_CALLED_PERSONLESS": false,
+    // No event creates or updates a person — every one is processed as if it
+    // had sent $process_person_profile: false, and identify events are dropped:
+    "PERSON_PROCESSING_OPT_OUT": false,
+    // Every event moves its person's last_seen_at to its hour, which is a
+    // person write at most once an hour per active person:
+    "PERSON_LAST_SEEN_AT_ENABLED": false,
+
+    // Session replay (REPLAY.md): how long recordings are kept, 30d, 90d, 1y
+    // or 5y, or false for none. It needs the RECORDINGS stream, which
+    // infra/provision.sh makes, bound in `pipelines` below as the others are, and
+    // keeps blocks in TABLES under recordings/; and what hides rows, as
+    // erasure does (R2_CATALOG_TOKEN, R2_SQL_*), so that a recording can be
+    // deleted. Console lines are counted too, as in PostHog, unless
+    // SESSION_RECORDING_CONSOLE_LOGS is false; and kept for searching
+    // recordings by, with the CONSOLE_LOGS stream bound as the others are.
+    "SESSION_RECORDING": "30d",
+
+    // Heatmaps (API.md §5.17): the browser library records clicks, rage and
+    // dead clicks, mouse rests and page views' scroll depths for heatmaps,
+    // kept in the HEATMAPS stream, which infra/provision.sh makes, bound in
+    // `pipelines` below as the others are. Part of the loop, so on; false
+    // turns them off, as PostHog's default has them. The daily job deletes
+    // points once HEATMAPS_RETENTION_DAYS whole days have passed since the
+    // day they arrived, 90 unless set, as PostHog keeps them.
+    "HEATMAPS_OPT_IN": true,
+    // "HEATMAPS_RETENTION_DAYS": 90,
+    // Logs, metrics and traces below are parked unless PRODUCTS names them.
+    // OpenTelemetry logs (API.md §5.23): `/posthog/i/v1/logs` keeps every
+    // record posthog-js, posthog-node or an OTLP exporter sends in the LOGS
+    // stream, which infra/provision.sh makes, bound in `pipelines` below as the
+    // others are. Without it the path answers that logs are not served here.
+    // The daily job expires them after LOGS_RETENTION_DAYS, 14 unless set, as
+    // PostHog keeps them, where a project or its retention rules say nothing;
+    // and none after LOGS_MAX_RETENTION_DAYS, 30 unless set, whatever they say:
+    // the most a project may choose, of PostHog's tiers (14 days, or whole
+    // 30-day months).
+    // "LOGS_RETENTION_DAYS": 14,
+    // "LOGS_MAX_RETENTION_DAYS": 30,
+    // Agent writes (API.md §5.45): assistants signed in, and agent tokens, may
+    // change flags and experiments within each project's agent policy, on
+    // unless the project turns it off. "off" stops every agent's writes here.
+    // "AGENT_WRITES": "off",
+    // OpenTelemetry metrics (API.md §5.24): `/posthog/i/v1/metrics` keeps every
+    // data point posthog-js, posthog-node or an OTLP exporter sends in the
+    // METRICS stream, and their attributes counted in METRIC_ATTRIBUTES, both
+    // made by infra/provision.sh and bound in `pipelines` below as the others
+    // are. Without METRICS the path answers that metrics are not served here.
+    // The daily job expires them after METRICS_RETENTION_DAYS, 30 unless set,
+    // as PostHog keeps them.
+    // "METRICS_RETENTION_DAYS": 30,
+    // OpenTelemetry traces (API.md §5.38): `/posthog/v1/traces` keeps every span
+    // a Worker's trace export, posthog-js or an OTLP exporter sends in the
+    // TRACES stream, their attributes counted in LOG_ATTRIBUTES, both made by
+    // infra/provision.sh and bound in `pipelines` below as the others are.
+    // Without TRACES the paths answer that traces are not served here. Never
+    // point this Worker's own trace export at itself: each export would be
+    // traced and exported again. The daily job expires spans after
+    // TRACES_RETENTION_DAYS, 14 unless set.
+    // "TRACES_RETENTION_DAYS": 14,
+    //
+    // Events (API.md §3.10): kept until they are deleted unless set. With
+    // EVENTS_RETENTION_DAYS, or a project's `events_retention_days` in
+    // PROJECTS (false there keeps its own), the daily job deletes a project's
+    // events once that many whole days have passed since the day they
+    // arrived, and what was made from them — the rollup, first-seen, revenue
+    // and count tables' rows — never its people. The privacy notice says it.
+    // "EVENTS_RETENTION_DAYS": 365,
+    //
+    // Dead clicks: a `$dead_click` event for a click nothing answered, where
+    // a site has not said, as PostHog's capture_dead_clicks. The web stats
+    // table's frustration metrics count them (API.md §5.13). Part of the
+    // loop, so on.
+    "CAPTURE_DEAD_CLICKS": true,
+
+    // Public ingest's limits (API.md §3.10). A project token ships in the
+    // page, so anyone can send with it. With USAGE bound (below), each project
+    // stores at most DAILY_EVENT_QUOTA events a UTC day, a million unless set
+    // (false for none), and is then answered as PostHog answers a project over
+    // its quota: capture takes and drops its events, `/s/` and remote config
+    // say recordings are quota limited. With INGEST_RATE (below), capture,
+    // flags and replay take INGEST_RATE_LIMIT requests a minute a project in
+    // each location, 12,000 unless set, and INGEST_CLIENT_RATE_LIMIT from each
+    // client address, 1,200 unless set; a request over either is answered
+    // 429. A request of more than 1,000 events is refused 413.
+    // "DAILY_EVENT_QUOTA": 1000000,
+    // "INGEST_RATE_LIMIT": 12000,
+    // "INGEST_CLIENT_RATE_LIMIT": 1200,
+    // Error tracking fetches a script's source map from the project's own
+    // hosts only — its `source_map_hosts` setting, else the site of the page
+    // the exception came from — and at most SOURCE_MAP_FETCHES_PER_HOUR
+    // requests and SOURCE_MAP_BYTES_PER_HOUR bytes a project an hour, kept in
+    // USAGE: 100 and 250 MB unless set (API.md §5.22).
+    // "SOURCE_MAP_FETCHES_PER_HOUR": 100,
+    // "SOURCE_MAP_BYTES_PER_HOUR": 250000000,
+
+    // The rollup job's R2 SQL connection. The token is a secret:
+    //   wrangler secret put R2_SQL_TOKEN
+    "R2_SQL_ACCOUNT_ID": "{{account_id}}",
+    "R2_SQL_BUCKET": "{{bucket}}",
+    // How far back the rollup job starts, the first time: an hour unless set.
+    // Every slice it walks costs an R2 SQL query billed at the 10 MB minimum
+    // even when it is empty, so reaching back further than the data is a real
+    // if small waste.
+    // "ROLLUP_START_BEHIND_MS": 3600000,
+
+    // The API, /v0 (API.md), answers questions over R2 SQL with the three
+    // values above. It is off until its admin token is set:
+    //   wrangler secret put ADMIN_TOKEN
+    // ADMIN_TOKEN is break-glass (API.md §3.2): it never expires and reaches
+    // everything, so use it to issue scoped tokens (POST /v0/tokens) and keep
+    // it put away; the auth Worker refuses it. Change requests' request state
+    // at /v0/mcp is signed with a secret of its own, ADMIN_TOKEN until set:
+    //   openssl rand -base64 32 | wrangler secret put MCP_STATE_SECRET
+    // The health check (API.md §4.8) reads the rows Pipelines dropped with a
+    // Cloudflare API token holding Account Analytics Read on this account:
+    //   wrangler secret put ACCOUNT_ANALYTICS_TOKEN
+    // With TABLES (below) and R2_CATALOG_TOKEN it also prices each question
+    // from the tables' manifests before running it: dry runs, and the budget.
+    //
+    // The time zone questions are cut in unless they name one, an IANA name.
+    // UTC unless set. Only flags' tallies store anything by it: those that
+    // count days are begun again when it changes, and flags answer in the old
+    // zone until they are ready (FLAGS.md §4).
+    // "PROJECT_TIMEZONE": "Europe/Berlin",
+    // The most one question may read, in bytes. 10 GB unless set.
+    // "QUERY_MAX_BYTES": 10000000000,
+    // The most the project's runs of views may read in a UTC day, whatever
+    // started them (API.md §5.37), in bytes: 100 GB unless set. A person's run
+    // is held to their token's hour too.
+    // "MODELING_DAILY_BYTES": 100000000000,
+    // The most the project's saved experiments' daily points may read in a
+    // UTC day (API.md §5.39), in bytes: 100 GB unless set. A point over it
+    // fails, `over_budget`; a backfill is held to its token's hour instead.
+    // "EXPERIMENT_DAILY_BYTES": 100000000000,
+    // The day weeks start on: "sunday", PostHog's default, or "monday".
+    // "WEEK_START": "sunday",
+    //
+    // The rollup answers a question only where reconciliation — on the cron
+    // below — has checked it against the events table hour by hour and found it
+    // to agree. Where it has not, the answer comes from raw events and says why
+    // in `rollup_declined`. There is nothing to set: it needs ROLLUP_CURSOR and
+    // the R2 SQL values above, and without them the rollup never answers.
+    //
+    // Where this Worker is reached. The daily job reports erasures back through it.
+    "PUBLIC_URL": "{{url}}",
+    // The UTC hour the daily job runs: queued erasures, then rollup compaction.
+    // "DAILY_JOB_HOUR": 3,
+    // How often, in hours, each tally that flags' behavioural cohorts read is
+    // made again from the events table, counting what the one before missed
+    // (FLAGS.md §4). Each time reads its events again and writes to each
+    // person who has any. 24 unless set; 0 never.
+    // "TALLY_RENEW_HOURS": 24,
+
+    // POST /_plovent/erase erases a person from the Durable Objects that
+    // hold them, and names the ids scripts/erase.py then erases from the
+    // tables. Irreversible, so its own secret, and 404 without it:
+    //   wrangler secret put ERASURE_TOKEN
+    // With TABLES (below), R2_CATALOG_TOKEN and the R2 SQL values above, it
+    // also hides the person from every query at once — an equality delete in
+    // each table, which the daily job then applies to the files.
+    //
+    // Fraction of settled cache hits to re-ask R2 SQL, to catch the cache
+    // itself going wrong. Each one costs a full query.
+    // "QUERY_CACHE_VERIFY_FRACTION": 0.01,
+
+    // Left at the default 32. Raising it to 128 was measured against a real
+    // deployment and bought nothing — 500 brand-new visitors took 17.3 s at
+    // 128 against 16.1 s at 32 — because the limit is how fast Durable Objects
+    // can be *created*, not how many reads are in flight. The knob exists so
+    // that can be re-measured, not because it is known to help.
+    // "LOOKUP_CONCURRENCY": 128,
+
+    // Revenue analytics' exchange rates (API.md §5.35): PostHog's
+    // historical.csv once, then a day's rates every day, kept by the imports
+    // object in the catalog's `warehouse` namespace, with TABLES and
+    // R2_CATALOG_TOKEN. From the European Central Bank, about 30 currencies;
+    // from Open Exchange Rates, PostHog's source, every one, with its key:
+    //   wrangler secret put OPEN_EXCHANGE_RATES_APP_ID
+
+    // AI evaluations (API.md §5.43): LLM judges, Hog and sentiment run on
+    // sampled generations, each result an `$ai_evaluation` event. Kept in
+    // FLAGS; each match queued on EVALUATIONS_QUEUE (below) and judged by this
+    // Worker on Workers AI through the `ai` binding (no key), or with a
+    // provider key sealed with ENCRYPTION_KEY. The most judged runs (judges
+    // and sentiment; Hog is not counted) a project makes a UTC day, 10,000
+    // unless set:
+    // "EVALUATION_DAILY_RUNS": 10000,
+    // Every judge's call through Cloudflare AI Gateway, by its name, for its
+    // logs, rate limits, retries and spend limits (payloads are not logged).
+    // An authenticated gateway's token is a secret:
+    //   wrangler secret put AI_GATEWAY_TOKEN
+    // "AI_GATEWAY": "plovent-judges",
+  },
+
+  // Workers AI (API.md §5.43): AI evaluations' keyless judges, the default
+  // @cf/google/gemma-4-26b-a4b-it among them, and Clef for sentiment, billed
+  // to this account.
+  "ai": { "binding": "AI" },
+
+  // `pnpm dev` runs `wrangler dev --var SQL_LIMITS_STRICT:true`, which holds
+  // every object's SQL to Cloudflare's documented limits where a local workerd
+  // keeps looser ones (packages/schema/src/sql-strict.ts). Never set it in
+  // `vars`: they deploy, and Cloudflare keeps the limits itself.
+  "durable_objects": {
+    "bindings": [
+      { "name": "PERSON", "class_name": "PersonDO" },
+      { "name": "GROUP", "class_name": "GroupDO" },
+      // One object for the whole deployment: the rollup's watermark, and the
+      // lock that stops two overlapping cron ticks rolling the same slice.
+      { "name": "ROLLUP_CURSOR", "class_name": "RollupDO" },
+      // One object for the deployment: erasures owed to the tables, until the
+      // daily batch (scripts/erase.py --queue) has done them.
+      { "name": "ERASURE_QUEUE", "class_name": "ErasureDO" },
+      // The daily job — erasures, then rollup compaction — a container (below).
+      { "name": "DAILY_JOB", "class_name": "DailyJob" },
+      { "name": "TOKENS", "class_name": "TokenDO" },
+      // One object per project: its feature flags (FLAGS.md).
+      { "name": "FLAGS", "class_name": "FlagsDO" },
+      // One object per project: its error tracking issues and rules (API.md §5.22).
+      { "name": "ISSUES", "class_name": "IssuesDO" },
+      { "name": "DESTINATIONS", "class_name": "DestinationsDO" },
+      { "name": "BATCH_EXPORTS", "class_name": "BatchExportsDO" },
+      { "name": "WAREHOUSE", "class_name": "WarehouseDO" },
+      // Saved insights and dashboards (API.md §5.28): one object per project.
+      { "name": "LIBRARY", "class_name": "LibraryDO" },
+      // Logs' rate-limit rules' buckets (API.md §5.23): one object per project.
+      { "name": "LOGS_LIMITER", "class_name": "LogsLimiterDO" },
+      // Cookieless mode (API.md §5.46): `salts`, the deployment's daily salts,
+      // each deleted when its day can no longer be hashed; and a project's
+      // visitors' sessions and identifies, an object a day and shard, deleted
+      // with their day's salt. Without it, cookieless events are dropped.
+      { "name": "COOKIELESS", "class_name": "CookielessDO" },
+      // One object per project: its days' stored events, which its daily quota
+      // is held to, and its hours' source map fetches (API.md §3.10, §5.22).
+      // Without it, no quota is held and fetches have no budget.
+      { "name": "USAGE", "class_name": "UsageDO" },
+      // One object for the deployment: the heartbeats of its cron, its daily
+      // job and its alarms, which the health check reads (API.md §4.8).
+      { "name": "HEALTH", "class_name": "HealthDO" },
+    ],
+  },
+
+  // The bucket the tables live in, for the erase route's equality deletes:
+  // the same bucket as R2_SQL_BUCKET. Without it, erasures wait for the daily
+  // job to leave queries.
+  // EXPORTS: where `POST /v0/exports` writes its files, under `exports/`, a
+  // day each; the hourly cron deletes them after. The same bucket will do.
+  // SYMBOL_SETS: error tracking's source maps, under `symbolsets/`: those
+  // posthog-cli uploads, and those fetched from scripts' URLs (API.md §5.22).
+  "r2_buckets": [
+    { "binding": "TABLES", "bucket_name": "{{bucket}}" },
+    { "binding": "EXPORTS", "bucket_name": "{{bucket}}" },
+    { "binding": "SYMBOL_SETS", "bucket_name": "{{bucket}}" },
+  ],
+
+  // The daily job: scripts/erase.py and scripts/compact_rollup.py with a JVM
+  // and Spark, which a Worker cannot run. Started by the cron every day at
+  // DAILY_JOB_HOUR UTC, it needs a catalog token that can write:
+  //   wrangler secret put R2_CATALOG_TOKEN
+  // The image (containers/daily/Dockerfile, linux/amd64) is built and pushed
+  // to Cloudflare's registry by scripts/push-daily-image.sh, with Apple's
+  // `container` or Docker, which prints the name to put here; a deploy that
+  // names a pushed image builds nothing. `"image": "../../containers/daily/Dockerfile"`
+  // with `"image_build_context": "../.."` has `wrangler deploy` build it with
+  // Docker instead. `wrangler deploy --containers-rollout none` deploys the
+  // Worker alone and leaves the container as it is.
+  "containers": [
+    {
+      "class_name": "DailyJob",
+      "image": "{{image}}",
+      // Spark's driver wants a few GiB; this is the smallest type with room.
+      "instance_type": "standard-2",
+      "max_instances": 1,
+    },
+  ],
+
+  // `exports` replaces the legacy `migrations` array; the two are mutually
+  // exclusive, and a class missing from here gets no namespace provisioned.
+  "exports": {
+    "PersonDO": { "type": "durable-object", "storage": "sqlite" },
+    "GroupDO": { "type": "durable-object", "storage": "sqlite" },
+    "RollupDO": { "type": "durable-object", "storage": "sqlite" },
+    "ErasureDO": { "type": "durable-object", "storage": "sqlite" },
+    "DailyJob": { "type": "durable-object", "storage": "sqlite" },
+    "TokenDO": { "type": "durable-object", "storage": "sqlite" },
+    "FlagsDO": { "type": "durable-object", "storage": "sqlite" },
+    "IssuesDO": { "type": "durable-object", "storage": "sqlite" },
+    "DestinationsDO": { "type": "durable-object", "storage": "sqlite" },
+    "BatchExportsDO": { "type": "durable-object", "storage": "sqlite" },
+    "WarehouseDO": { "type": "durable-object", "storage": "sqlite" },
+    "LibraryDO": { "type": "durable-object", "storage": "sqlite" },
+    "LogsLimiterDO": { "type": "durable-object", "storage": "sqlite" },
+    "CookielessDO": { "type": "durable-object", "storage": "sqlite" },
+    "UsageDO": { "type": "durable-object", "storage": "sqlite" },
+    // Added 2026-10-16: a class's arrival is a lifecycle change, so the deploy
+    // that brings it is a `wrangler deploy` (scripts/deploy.ts says so), and no
+    // rollback goes back past it.
+    "HealthDO": { "type": "durable-object", "storage": "sqlite" },
+    // What a site's own Worker binds to, `"entrypoint": "Site"` in its service
+    // binding: the deployment as over the internet, and its project's local
+    // flags feed with no token (API.md §5.46).
+    "Site": { "type": "worker" },
+    // What the auth Worker binds to, `"entrypoint": "Tokens"`: whether the API
+    // token a person signed in with is still live (API.md §9).
+    "Tokens": { "type": "worker" },
+    // Renamed to DailyJob once it compacted the rollup as well as erasing. A
+    // removed class needs a tombstone, which retires its namespace.
+    "ErasureJob": { "type": "durable-object", "state": "deleted" },
+  },
+
+  // Fill in the stream IDs that `./infra/provision.sh` prints. The field is
+  // `stream`, not `pipeline` — the latter is deprecated. REVENUE_EVENTS, the
+  // revenue table's (API.md §5.35), is bound as the others are once made:
+  // without it a person's revenue reads every event there is.
+  "pipelines": [
+    { "binding": "STREAM", "stream": "{{stream STREAM}}" },
+    { "binding": "OVERRIDES", "stream": "{{stream OVERRIDES}}" },
+    { "binding": "PERSONS", "stream": "{{stream PERSONS}}" },
+    { "binding": "GROUPS", "stream": "{{stream GROUPS}}" },
+    // person_event_daily
+    { "binding": "ROLLUP", "stream": "{{stream ROLLUP}}" },
+    // event_counts_15m
+    { "binding": "COUNTS", "stream": "{{stream COUNTS}}" },
+    // person_event_first
+    { "binding": "FIRSTS", "stream": "{{stream FIRSTS}}" },
+    // session_replay_events, console_logs and heatmaps: replay, its console
+    // lines, and heatmaps' points, all in the loop.
+    { "binding": "RECORDINGS", "stream": "{{stream RECORDINGS}}" },
+    { "binding": "CONSOLE_LOGS", "stream": "{{stream CONSOLE_LOGS}}" },
+    { "binding": "HEATMAPS", "stream": "{{stream HEATMAPS}}" },
+  ],
+
+  // The rollup job. Every five minutes, matching the roll interval: a tick
+  // with nothing settled yet costs one Durable Object call and stops.
+  //
+  // It needs R2 SQL, which the ingest path does not — put the token in with
+  // `wrangler secret put R2_SQL_TOKEN`. A read-only token is enough, and
+  // without these three the tick returns without doing anything, so a
+  // deployment that has not set them up still ingests and still serves
+  // dashboards from raw events.
+  // Hourly, at a quarter past: reconciliation checks each hour of arrivals a
+  // quarter of an hour after it ends, once both tables have landed it.
+  //
+  // The backfill job runs on the same cron only with ROLLUP_BACKFILL set. The
+  // rollup is built at ingest now (packages/ingest builds the rows from each
+  // batch), so the job is only for events ingested before a rollup existed:
+  // set it, point the watermark with POST /_plovent/rollup, and unset it
+  // when it has caught up — left on over hours ingest already rolled up, it
+  // would count them twice.
+  // Hourly at a quarter past. The late index walks itself every five minutes
+  // on the rollup object's alarm, which this sets should it have stopped: a
+  // trigger changed to every five minutes never fired here (2026-10-01).
+  // Destinations (API.md §5.25): ingest queues each event a function's
+  // filters match; this Worker consumes the queue and runs them. Made once:
+  //   wrangler queues create {{name}}-destinations
+  // AI evaluations (API.md §5.43), parked unless PRODUCTS names
+  // `evaluations`: ingest queues each generation an evaluation samples; this
+  // Worker consumes the queue and judges them. A queue must exist before a
+  // deploy that binds it, so its two entries stay commented out until then.
+  // Made once, then uncommented:
+  //   wrangler queues create {{name}}-evaluations
+  "queues": {
+    "producers": [
+      { "binding": "DESTINATIONS_QUEUE", "queue": "{{name}}-destinations" },
+      // { "binding": "EVALUATIONS_QUEUE", "queue": "{{name}}-evaluations" },
+    ],
+    "consumers": [
+      {
+        "queue": "{{name}}-destinations",
+        "max_batch_size": 100,
+        "max_batch_timeout": 2,
+        "max_retries": 3,
+      },
+      // PostHog's judge retry policy: three attempts in all, the consumer
+      // choosing each delay (10 s doubling to 60 s, or a rate limit's own).
+      // {
+      //   "queue": "{{name}}-evaluations",
+      //   "max_batch_size": 100,
+      //   "max_batch_timeout": 2,
+      //   "max_retries": 3,
+      // },
+    ],
+  },
+
+  // Batch exports (API.md §5.26): each run a Workflow instance, started by
+  // the project's BatchExportsDO when its interval is due.
+  "workflows": [
+    {
+      "name": "{{name}}-batch-exports",
+      "binding": "BATCH_EXPORT_RUNS",
+      "class_name": "BatchExportRunWorkflow",
+    },
+    // Imports (API.md §5.27): each sync a Workflow instance, started by the
+    // project's WarehouseDO when a table's schedule is due.
+    {
+      "name": "{{name}}-warehouse-syncs",
+      "binding": "WAREHOUSE_SYNCS",
+      "class_name": "WarehouseSyncWorkflow",
+    },
+    // Data modeling (API.md §5.37): each run of views a Workflow instance,
+    // started by the project's WarehouseDO for a materialize, a run, or the
+    // rebuild an erasure owes; it reads R2 SQL and writes the views' tables
+    // in the `models` namespace with TABLES and R2_CATALOG_TOKEN.
+    {
+      "name": "{{name}}-model-runs",
+      "binding": "MODEL_RUNS",
+      "class_name": "ModelRunWorkflow",
+    },
+    // Insight alerts (API.md §5.29): each check a Workflow instance, started
+    // by the project's LibraryDO, whose alarm is the alerts' schedule. The
+    // caps are deployment settings: ALERTS_MAX (200) and
+    // REAL_TIME_ALERTS_MAX (10) in `vars`.
+    {
+      "name": "{{name}}-alert-checks",
+      "binding": "ALERT_CHECKS",
+      "class_name": "AlertCheckWorkflow",
+    },
+    // Logs alerts (API.md §5.41): each project's due alerts a Workflow
+    // instance a five-minute tick, started by its LibraryDO, counted by one
+    // R2 SQL query. LOGS_ALERTS_MAX (20) and LOGS_ALERT_MAX_BYTES (5 GiB a
+    // check) are deployment settings in `vars`.
+    {
+      "name": "{{name}}-logs-alert-checks",
+      "binding": "LOGS_ALERT_CHECKS",
+      "class_name": "LogsAlertCheckWorkflow",
+    },
+    // Subscriptions (API.md §5.40): each delivery a Workflow instance, started
+    // by the project's LibraryDO when one is due, or by the API for a test or a
+    // change; it asks the insights' questions through R2 SQL and hands the
+    // answers to the project's internal destinations. SUBSCRIPTIONS_MAX (200)
+    // is a deployment setting in `vars`.
+    {
+      "name": "{{name}}-subscription-deliveries",
+      "binding": "SUBSCRIPTION_DELIVERIES",
+      "class_name": "SubscriptionDeliveryWorkflow",
+    },
+    // Saved experiments (API.md §5.39): each experiment-day's points a
+    // Workflow instance, started by the project's FlagsDO, whose alarm is
+    // their schedule; and each backfill. Held to EXPERIMENT_DAILY_BYTES.
+    {
+      "name": "{{name}}-experiment-points",
+      "binding": "EXPERIMENT_POINTS",
+      "class_name": "ExperimentPointsWorkflow",
+    },
+    // AI evaluations (API.md §5.43): each trace or session unit a Workflow
+    // instance, started by the queue's consumer when the unit's first
+    // generation matches, that waits for it to settle and judges it whole;
+    // and each backfill, started by the API, walking its window a page a
+    // minute. Held to EVALUATION_DAILY_RUNS.
+    {
+      "name": "{{name}}-evaluation-units",
+      "binding": "EVALUATION_UNITS",
+      "class_name": "EvaluationUnitsWorkflow",
+    },
+    {
+      "name": "{{name}}-evaluation-backfills",
+      "binding": "EVALUATION_BACKFILLS",
+      "class_name": "EvaluationBackfillsWorkflow",
+    },
+  ],
+
+  "triggers": { "crons": ["15 * * * *"] },
+
+  // OAuth at /v0/mcp, beside API tokens (API.md §9): the auth Worker
+  // (apps/auth), its issuer, and this endpoint's canonical URL, which every
+  // token it issues names as its audience. Remove all three to take API
+  // tokens alone.
+  "services": [{ "binding": "AUTH", "service": "{{name}}-auth" }],
+
+  // Tool calls to /v0/mcp, per token: 120 a minute. The MCP spec asks a server
+  // to rate limit tool calls; the API's hourly budget limits what they read.
+  // The namespace id is any positive integer unique on the account.
+  //
+  // INGEST_RATE: capture, flags and replay, per project in each location and
+  // per client address (API.md §3.10). Its limit is the unit every ingest
+  // limit is counted in, 100 requests a minute: leave it, and set the limits
+  // themselves with INGEST_RATE_LIMIT, INGEST_CLIENT_RATE_LIMIT and PROJECTS
+  // (`@plovent/edge`'s limits.ts holds the two together).
+  "ratelimits": [
+    { "name": "MCP_RATE", "namespace_id": "4801", "simple": { "limit": 120, "period": 60 } },
+    { "name": "INGEST_RATE", "namespace_id": "4810", "simple": { "limit": 100, "period": 60 } },
+  ],
+}

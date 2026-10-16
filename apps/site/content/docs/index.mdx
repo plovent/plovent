@@ -5,10 +5,22 @@ description: Product analytics that lands in your own Cloudflare account.
 
 plovent captures events in the browser, accepts them at the nearest Cloudflare location, and writes them to Iceberg tables in your R2 on a five-minute roll. PostHog's SDKs send here when you change one host.
 
+It is built for one loop, which you or your coding agent can run: install it on a site, see what visitors do and where they hit errors, ship a change behind a flag, measure it, and keep it or roll it back.
+
+## Start here
+
+1. [Deploy your own](/docs/deploy): two Workers, a bucket and its tables, on your Cloudflare account.
+2. [Install it on your site](/docs/install): TanStack Start, Astro, any other Vite site, or one script tag for anything else.
+3. [Connect your agent](/docs/agents): over MCP, with plovent's skills.
+
+Sending with PostHog's SDKs already? [Point them here](/docs/posthog).
+
 ## Install
 
+For a TanStack Start site:
+
 ```sh
-pnpm add @plovent/browser
+pnpm add -D @plovent/vite
 ```
 
-The rest of these docs is being written.
+Astro, other Vite sites and a script tag are on [Install on your site](/docs/install).

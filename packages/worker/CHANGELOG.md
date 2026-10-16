@@ -1,0 +1,15 @@
+# @plovent/worker
+
+## 0.1.0
+
+The first release.
+
+- **`handle`, around each request of a site's own Worker:** the visitor set on the request's
+  span by random ids only, `user.id` and `session.id`, for Cloudflare's traces and Workers
+  Issues; a returning visitor's flags written into their page's head; and the request's Ray
+  ID named in `Server-Timing`, which a session recording keeps. It never fails a request.
+- **Flags decided in the Worker** from the project's local flags feed, through a service
+  binding to the deployment's `Site` entrypoint or with a `feature_flag:read` token, so a page
+  never waits on the deployment; else asked of `/flags` for at most 150 ms.
+- **Consent read as the browser library keeps it:** the visitor's answer, Global Privacy
+  Control as a no, and whether they must be asked, by their country and the project's rule.

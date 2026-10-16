@@ -1,21 +1,25 @@
 ---
 name: "installing-plovent"
-description: "Install plovent in a Vite site on Cloudflare: TanStack Start with @plovent/vite, Astro with @plovent/astro. Covers the config to add, the PLOVENT_* variables and where each may live (the public project token in pages, the API token only in the build's secrets), what a production build then does (source maps uploaded and deleted, the release from git, plovent's browser client started in every page), the site's own server (the middleware that sets the visitor on Cloudflare's traces and Workers Issues, writes a returning visitor's flags into their page, and names the Ray ID), consent handled by default (a banner only where the law asks), connecting Workers Issues so the Worker's errors land in plovent under that visitor and session, how to confirm it worked, and what to check when stack frames stay minified. Read it before adding plovent to a project, when connecting Cloudflare's Workers Issues, or when its errors do not resolve to source."
+description: "Install plovent in a site: TanStack Start with @plovent/vite, Astro with @plovent/astro, any other Vite site with @plovent/vite, anything else with one script tag. Covers the PLOVENT_* variables and where each may live (the public project token in pages, the API token only in the build's secrets), the machine tokens to issue, why they never expire and how to revoke them, what a production build does (source maps uploaded and deleted, the release from git, the browser client in every page), the site's own server (the middleware that sets the visitor on Cloudflare's traces and Workers Issues, writes a returning visitor's flags into their page and names the Ray ID; its service binding to the deployment), the Content-Security-Policy, consent handled by default, connecting Workers Issues, how to confirm it worked, and what to check when frames stay minified. Read it before adding plovent to a site, when connecting Workers Issues, or when its errors do not resolve to source."
 license: "Apache-2.0"
 metadata:
   "adapted-from": "PostHog's diagnosing-stacktrace-symbolication skill (MIT), products/error_tracking/skills at 019dfc5109, for the last section"
 ---
 
-# Installing plovent in a Vite site on Cloudflare
+# Installing plovent in a site
 
-Two packages do the work at build time:
+Which package, by the site:
 
-- **`@plovent/vite`**, a Vite plugin, for TanStack Start and any other Vite
-  app, Cloudflare's Vite plugin included.
-- **`@plovent/astro`**, an Astro integration, which adds that plugin to
-  Astro's build and starts the client from a page script.
+| The site | Install | Section |
+| --- | --- | --- |
+| TanStack Start | `pnpm add -D @plovent/vite` | 2 |
+| Astro | `pnpm astro add @plovent/astro` | 3 |
+| Any other Vite site | `pnpm add -D @plovent/vite` | 4 |
+| Anything else | One script tag, `@plovent/browser`'s | 5 |
 
-In a production build of the client, they:
+`@plovent/vite` is a Vite plugin, Cloudflare's Vite plugin beside it or not;
+`@plovent/astro` adds that plugin to Astro's build. In a production build of
+the client, they:
 
 1. turn on hidden source maps, give each chunk a chunk id, upload each chunk
    and its map to the deployment as a symbol set, and delete the maps, so
@@ -28,34 +32,71 @@ In a production build of the client, they:
 Server code, the Worker's among it, gets the release and plovent's
 middleware (`@plovent/worker`), not the client. Cloudflare keeps the Worker's
 own logs and traces, and groups its errors in Workers Issues with no SDK;
-the middleware tells it which visitor each request served (section 4).
-Connected to the deployment, those errors come into plovent too (section 5).
+the middleware tells it which visitor each request served (section 6).
+Connected to the deployment, those errors come into plovent too (section 8).
 
-## 1. The variables
+## 1. The deployment, the variables and the tokens
+
+A site captures to a plovent deployment, on the Cloudflare account of
+whoever runs it: Workers Paid, which its Pipelines and its daily job's
+Container need. The site itself can be on any plan. Ask the person for the
+deployment's URL and the project's token; never guess either.
 
 | Variable | What it is | Where it may live |
 | --- | --- | --- |
 | `PLOVENT_HOST` | The deployment's URL, such as `https://plovent.example.com` | Anywhere: `.env`, CI |
-| `PLOVENT_PROJECT_TOKEN` | The project's public token, which pages send events with | Anywhere: it ends up in every page |
+| `PLOVENT_PROJECT_TOKEN` | The project's public token, `phc_…`, which pages send events with | Anywhere: it ends up in every page |
 | `PLOVENT_API_TOKEN` | A token holding `error_tracking:write`, for the uploads | **Only** the build's secrets: CI, or an untracked `.env.local` |
 | `PLOVENT_PROJECT` | For a deployment serving several projects, which one | Anywhere |
 
-Issue the API token with one that may issue tokens (`token:write`), and
-give it nothing else:
+The deployment's config names each project's token: `PROJECT_TOKEN`, or the
+site's entry in `PROJECTS`, whose projects `GET /v0` lists with their tokens
+too.
+
+Issue the API token with one that may issue tokens (`token:write`), give it
+nothing else, and name the site in its label, so the list of tokens says
+what each is for:
 
 ```json POST /v0/tokens
-{ "label": "site builds", "scopes": ["error_tracking:write"] }
+{ "label": "shop: CI source map uploads", "scopes": ["error_tracking:write"], "expires_at": null }
 ```
 
-The answer holds the secret, `token`, once. Never put it in a tracked file,
-and never in code: the plugin reads it from the environment, sends it to the
-deployment in a header, and prints it nowhere. Without it a build still
-captures events; it just uploads nothing, and says so.
+The answer holds the secret, `token`, once. Put it straight into CI's
+secrets, keeping it out of the conversation where you can; never in a
+tracked file, and never in code. The plugin reads it from the environment,
+sends it to the deployment in a header, and prints it nowhere. Without it a
+build still captures events; it just uploads nothing, and says so.
+
+**It never expires, by choice.** Tokens last 90 days unless issued with
+`"expires_at": null`. This one is held by a machine, and when it ends,
+nothing fails loudly: builds pass, upload no maps, and the site's errors
+quietly stop resolving to source; nothing warns before a token ends. So it
+is issued to last, holding one scope, and revoked by hand when the site or
+its CI goes, or as soon as it may have leaked, into a log or a transcript.
+The list shows every token by label, without its secret:
+
+```http
+GET /v0/tokens
+```
+
+and revoking one takes the `id` its issue answered:
+
+```http
+DELETE /v0/tokens/{id}
+```
+
+It stops working within the minute, and so does every token it issued.
+
+A token that never expires can only be issued by one that never expires:
+from one that does, the answer is 403 `outlives_issuer`. Then ask the
+person to issue it with theirs (issuing scoped tokens is what `ADMIN_TOKEN`
+is for) rather than dropping `expires_at`, which would end it with your own
+token, unannounced.
 
 `PLOVENT_RELEASE_NAME`, `PLOVENT_RELEASE_VERSION` and `PLOVENT_RELEASE_BUILD`
-override the release where git cannot say: a build from a tarball, say.
-GitHub Actions', Vercel's, Workers Builds' and Pages' own variables are read
-too.
+override the release where git cannot say: a build outside the repository,
+say. GitHub Actions', Vercel's, Workers Builds' and Pages' own variables are
+read too.
 
 ## 2. TanStack Start
 
@@ -109,7 +150,7 @@ Keep it first among `requestMiddleware`, so it is around everything else.
 pnpm astro add @plovent/astro
 ```
 
-or by hand:
+or by hand, `pnpm add @plovent/astro` and:
 
 ```js
 // astro.config.mjs
@@ -123,14 +164,88 @@ export default defineConfig({ adapter: cloudflare(), integrations: [plovent()] }
 The client starts from a page script in every page, in dev too, opted out
 there. Astro inlines a small script into its page; an inlined script gets no
 chunk id, since it runs at the page's URL and positions, so its frames stay
-as the browser reports them.
+as the browser reports them. `"@plovent/astro/client"` in tsconfig's
+`compilerOptions.types` gives the virtual modules' types.
 
 The integration adds plovent's middleware itself, ahead of the site's own;
 it runs for pages rendered on demand (`export const prerender = false`, or
 `output: "server"`), never for prerendered ones. `plovent({ server: false })`
 leaves it out.
 
-## 4. The site's server: traces, Issues, flags
+## 4. Any other Vite site
+
+```bash
+pnpm add -D @plovent/vite
+```
+
+```ts
+// vite.config.ts
+import { plovent } from "@plovent/vite";
+import { defineConfig } from "vite";
+
+export default defineConfig({ plugins: [plovent()] });
+```
+
+A production build uploads its maps and pins its release as above, and adds
+the client to each HTML page as a module script. A page served as a static
+asset passes through no Worker of the site's, so its browser asks for its
+flags, and whether its visitor must be asked for consent, as on a first
+visit. Where the site's own Worker serves its pages (Cloudflare's Vite
+plugin), plovent's server part can go around them: `pnpm add
+@plovent/worker`, and wrap the Worker's `fetch` with the build's options:
+
+```ts
+// the Worker's entry; `app` is what serves the site
+import { handle } from "@plovent/worker";
+import plovent from "virtual:plovent/server";
+
+export default {
+	fetch: (request, env, ctx) =>
+		plovent
+			? handle(request, () => app.fetch(request, env, ctx), plovent)
+			: app.fetch(request, env, ctx),
+};
+```
+
+## 5. Anything else: one script tag
+
+A site with no Vite build, of any kind, takes the browser client as one
+script, which sets `window.plovent`:
+
+```html
+<script src="https://cdn.jsdelivr.net/npm/@plovent/browser@0.1.0/dist/plovent-browser.min.js"></script>
+<script>
+	plovent
+		.createPostHog({
+			projectToken: "phc_…",
+			apiHost: "https://plovent.example.com/posthog",
+			consent: "auto",
+			extensions: [
+				plovent.errors(),
+				plovent.flags(),
+				plovent.sessionReplay(),
+				plovent.autocapture(),
+				plovent.heatmaps(),
+				plovent.deadClicks(),
+			],
+		})
+		.then((posthog) => {
+			window.posthog = posthog;
+			plovent.consentBanner(posthog, { privacyUrl: "/privacy" });
+		});
+</script>
+```
+
+`apiHost` is the deployment's URL and `/posthog`. Each extension's module
+loads from beside the script as the client starts, so pin the version, as
+here. jsDelivr serves what npm holds, as a third party that sees each
+visitor's address and that the deployment's privacy notice does not name:
+to keep it out, serve the same files, `dist/plovent-*.min.*` from
+`@plovent/browser`, from the site itself and point the tag at them. This
+path uploads no source maps and has no server part; `consent: "auto"` and
+the banner are what the Vite plugin turns on by default (section 9).
+
+## 6. The site's server: traces, Issues, flags
 
 The middleware, for each request:
 
@@ -145,7 +260,7 @@ The middleware, for each request:
   starts with them (a first visit is served as it is): at most 150 ms,
   never for a project with no active flags, and not for a minute after the
   deployment failed to answer;
-- reads the visitor's consent (section 6) and tells the page what it decided,
+- reads the visitor's consent (section 9) and tells the page what it decided,
   reading no cookie of a visitor who must be asked and has not said yes;
 - adds `Server-Timing: cf-ray;desc="<Ray ID>"`, which session recordings
   keep with each request, and on a page
@@ -153,18 +268,35 @@ The middleware, for each request:
   did: `flags local` where the site's server decides them itself from the
   project's local flags feed, never waiting on the deployment.
 
-If the site and the deployment are on the same zone, the same account's
-`workers.dev` included, Cloudflare answers the site's fetches of the
-deployment with error 1042, and the server gets no flags, consent decision
-or privacy notice. Add a service binding to the deployment in the site's
-`wrangler.jsonc` (`"services": [{ "binding": "PLOVENT", "service": "<the
-deployment's Worker>", "entrypoint": "Site" }]`) and name it: `plovent({ server: { binding:
-"PLOVENT" } })`. Through the `Site` entrypoint the server also reads the
-project's local flags feed with no token, and decides each page's flags
-itself, never waiting. Elsewhere, set a token with `feature_flag:read` as
-the `PLOVENT_FLAGS_TOKEN` secret (`wrangler secret put PLOVENT_FLAGS_TOKEN`)
-for the same. Or add `global_fetch_strictly_public` to its
-`compatibility_flags`, and the server asks `/flags` per page.
+**On the deployment's own Cloudflare account, bind it.** A site on the
+deployment's zone, the same account's `workers.dev` included, gets error
+1042 from Cloudflare for every fetch of the deployment: no flags, consent
+decision or privacy notice. A service binding to the deployment's `Site`
+entrypoint goes over Cloudflare's network instead, and through it the
+server reads the project's local flags feed with no token, deciding each
+page's flags itself, never waiting. In the site's `wrangler.jsonc`, and
+named to the plugin:
+
+```jsonc
+{ "services": [{ "binding": "PLOVENT", "service": "<the deployment's Worker>", "entrypoint": "Site" }] }
+```
+
+```ts
+plovent({ server: { binding: "PLOVENT" } });
+```
+
+**On another account,** which no binding reaches, the server asks over the
+internet. For the local flags feed there, issue a token holding
+`feature_flag:read`, as the build's is and for the same reasons, never
+expiring:
+
+```json POST /v0/tokens
+{ "label": "shop: the site's server, local flags", "scopes": ["feature_flag:read"], "expires_at": null }
+```
+
+and keep it as the Worker's secret, typed at wrangler's prompt, never in
+`vars`: `wrangler secret put PLOVENT_FLAGS_TOKEN`. Without it, the server
+asks `/flags` for each page instead.
 
 Turn on traces and Issues in the site's own `wrangler.jsonc`; without
 traces there is no span to set. `issues` needs wrangler 4.134.0 or later: an
@@ -190,7 +322,21 @@ no `Server-Timing`. In the client, `capture: { tracing: false }` sends no header
 `capture: { cookie: false }` keeps no cookie; without them the server knows
 no one.
 
-## 5. The Worker's errors in plovent: connecting Workers Issues
+## 7. A Content-Security-Policy
+
+Where the site sends one, add the deployment's origin to `connect-src`: the
+client sends its events there, asks it for its configuration and flags, and
+uploads recordings to it. Nothing else changes for the Vite plugin and the
+Astro integration, whose client is bundled into the site's own scripts, and
+the middleware writes its bootstrap script under the page's nonce where the
+policy has one. The script tag needs its origin, `https://cdn.jsdelivr.net`,
+in `script-src` too, unless the site serves the files itself.
+
+```text
+connect-src 'self' https://plovent.example.com
+```
+
+## 8. The Worker's errors in plovent: connecting Workers Issues
 
 Cloudflare groups the Worker's errors into issues itself. Connected, each
 occurrence also lands in plovent as an event under the visitor and session
@@ -234,7 +380,7 @@ unless a new `webhook_secret` is given. `DELETE` disconnects it, and what it
 recorded stays. Cloudflare has not documented these deliveries
 yet: plovent reads them as they were observed on 2026-10-09.
 
-## 6. Consent: handled by default
+## 9. Consent: handled by default
 
 Leave it on. With `capture.consent: "auto"`, the default:
 
@@ -266,7 +412,7 @@ notice says `the site`, and an uploading build warns.
 the app. Say once, plainly, when it matters: these defaults follow the
 common reading of the EU's rules, and are not legal advice.
 
-## 7. Using it from code
+## 10. Using it from code
 
 ```ts
 import { plovent, release } from "virtual:plovent/client";
@@ -285,7 +431,7 @@ Options, all optional: `capture: false` to start the client yourself;
 `sourcemaps.failOnError` to fail a build whose upload fails; `release` to
 name the release.
 
-## 8. Confirm it worked
+## 11. Confirm it worked
 
 In the build:
 
@@ -334,7 +480,7 @@ and a chunk's symbol set, by the chunk id at the end of its file:
 GET /v0/error_tracking/symbol_sets?ref=0e9b3c7a-5d1f-52a8-b6c4-e2d0f8a17593
 ```
 
-## 9. When frames stay minified
+## 12. When frames stay minified
 
 Treat it as one pipeline: build, the files it wrote, the symbol set the
 deployment holds, and the frame the page sent. Check them in that order.

@@ -1,0 +1,74 @@
+---
+title: Deploy your own
+description: Two Workers, a bucket and its tables, on your own Cloudflare account.
+---
+
+<Callout>
+	plovent deploys from its repository, which is not public yet. These are the steps a deploy from it
+	takes.
+</Callout>
+
+A deployment is yours: it runs on your Cloudflare account, and every event lands in your own R2 bucket, as Iceberg tables any engine that reads Iceberg can query.
+
+## What it is
+
+- **The deployment's Worker** takes events, answers the API and MCP, and starts a daily job, a Container, that compacts the tables and carries out erasures.
+- **The auth Worker** signs people in for MCP clients, on D1.
+- **A bucket and its tables**, written through Pipelines on a five-minute roll and read through Basin SQL.
+
+Your account needs **Workers Paid**, $5 a month, as Pipelines and Containers do not run without it. At a few million events a month that is most of the bill; at 100 million, with a team asking questions all day, ingest, storage and questions come to about $25 to $70 a month, by how far back the questions look.
+
+## Steps
+
+From the repository's root, with Node 24, pnpm, wrangler signed in to your account, and `CLOUDFLARE_ACCOUNT_ID` in `.env`. Below, the deployment is `my-plovent` and its bucket `my-events`.
+
+```sh
+# 1. The bucket and its tables. Each is create-only, so read the script first.
+pnpm provision --bucket my-events
+./infra/provision.sh --dry-run
+./infra/provision.sh
+./infra/verify.sh
+
+# 2. The queue and the database the Workers bind.
+pnpm exec wrangler queues create my-plovent-destinations
+pnpm exec wrangler d1 create my-plovent-auth
+
+# 3. Both Workers' configs, every id in them read from your account.
+pnpm configure --name my-plovent --bucket my-events --subdomain <your workers.dev subdomain> --force
+
+# 4. The daily job's image, pushed to your account's registry.
+sh scripts/push-daily-image.sh
+
+# 5. The secrets, which make both Workers, empty, so that each finds the other on its first deploy.
+pnpm --filter @plovent/edge-self exec wrangler secret bulk ../../infra/.env.my-plovent
+pnpm --filter @plovent/auth exec wrangler secret bulk ../../infra/.env.my-plovent-auth
+
+# 6. The first deploy, and its checks.
+pnpm --filter @plovent/auth exec wrangler d1 migrations apply my-plovent-auth --remote
+pnpm --filter @plovent/edge-self run deploy:direct
+pnpm --filter @plovent/auth run deploy:direct
+pnpm check:deployment --quick --wait 180 --url https://my-plovent.<your subdomain>.workers.dev
+```
+
+`provision.sh` needs an R2 API token with Admin Read & Write, made in the dashboard (R2, Manage API tokens), in `infra/.catalog-token`. The secrets files, which git ignores, hold:
+
+| Secret                             | What it is                                                                                        |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `ADMIN_TOKEN`                      | The first token: every scope, and it never expires. Issue scoped tokens with it, then put it away |
+| `R2_SQL_TOKEN`, `R2_CATALOG_TOKEN` | Reading the tables, and writing them; the catalog token does both                                 |
+| `ERASURE_TOKEN`                    | The daily job's report of the erasures it did                                                     |
+| `ENCRYPTION_KEY`                   | 32 random bytes in base64, which seal the secrets the deployment keeps                            |
+| `MCP_STATE_SECRET`                 | Signs the change requests an agent makes                                                          |
+| `ACCOUNT_ANALYTICS_TOKEN`          | Optional: the health check's count of the rows Pipelines dropped                                  |
+| `BETTER_AUTH_SECRET`               | The auth Worker's own, in its file                                                                |
+
+The repository's README has each step in full.
+
+## After the first deploy
+
+- Issue yourself a token with `ADMIN_TOKEN`, on the `admin` template, and use that one.
+- Every deploy after, `pnpm deploy:edge-self` and `pnpm deploy:auth --migrate`, puts the new version beside the old at 0% of the traffic, checks it, and only then deploys it, putting the old one back where it fails.
+- `pnpm notifications` has Cloudflare email you when the deployment is unhealthy.
+- One deployment serves several sites, each its own project with its own token: list them in `PROJECTS` in its config.
+
+Then [install it on your site](/docs/install), and [connect your agent](/docs/agents).
