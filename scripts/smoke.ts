@@ -166,7 +166,9 @@ export async function quickChecks(options: QuickOptions): Promise<Check[]> {
 	if (token) {
 		await check(
 			"flags, for a visitor nobody is",
-			"/flags/?v=2",
+			// Where the SDKs are pointed: PostHog's routes live under `/posthog`
+			// (`POSTHOG_PREFIX` in @plovent/edge), and `/flags` at the root is 404.
+			"/posthog/flags/?v=2",
 			{
 				method: "POST",
 				headers: { "content-type": "application/json" },

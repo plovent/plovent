@@ -317,7 +317,7 @@ describe("the quick checks", () => {
 			if (path === "/v0/mcp") return new Response(null, { status: 401 });
 			if (path === "/v0/health")
 				return Response.json({ status: "ok", version: { id: version } }, { status: health.status });
-			if (path === "/flags/") return Response.json({ flags: {} });
+			if (path === "/posthog/flags/") return Response.json({ flags: {} });
 			return new Response(null, { status: 404 });
 		}) as typeof fetch;
 		return { fetcher, asked };
