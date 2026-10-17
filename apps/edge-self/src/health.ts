@@ -6,10 +6,12 @@
  *
  * What it reads:
  * - **Heartbeats**, kept by `HealthDO`, one object for the deployment: the
- *   hourly cron's, and each part of its work's; the daily job's start; and
- *   each alarm's that schedules work, the late index's and each project's
- *   flags, library, batch exports and imports objects'. When each last went
- *   well, when it last failed, and by when it should go well again.
+ *   hourly cron's, and each part of its work's; the daily job's start; the
+ *   daily backup's, where `BACKUP` is bound, with what each run copied
+ *   (`backup.ts`); and each alarm's that schedules work, the late index's and
+ *   each project's flags, library, batch exports and imports objects'. When
+ *   each last went well, when it last failed, and by when it should go well
+ *   again.
  * - **The daily job's last run**, asked of its object, and **the erasure
  *   queue's oldest pending request**, asked of the queue: one waiting over 48
  *   hours means the job has missed at least one night.
@@ -29,12 +31,24 @@ import { DurableObject } from "cloudflare:workers";
 import type { DroppedRows, Health, HealthProblem, Heartbeat } from "@plovent/api";
 import { type ErasureDO, erasureStatus } from "@plovent/person";
 import { DAILY_JOB_NAME, type DailyJob, type DailyRun } from "./daily-job.ts";
+import {
+	errorName,
+	HEALTH_OBJECT,
+	type HealthNamespace,
+	keepHeartbeat,
+	type Outcome,
+} from "./heartbeat.ts";
+
+export {
+	errorName,
+	HEALTH_OBJECT,
+	healthBinding,
+	type HealthNamespace,
+	type Outcome,
+} from "./heartbeat.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
-
-/** The one object. */
-export const HEALTH_OBJECT = "health";
 
 /** The hourly cron's own heartbeat; its parts' are `cron:<part>`. */
 export const CRON = "cron";
@@ -60,21 +74,8 @@ export const ERASURE_WAIT_MS = 48 * HOUR;
 /** The minute past each hour the health object watches the cron at: half an hour after it runs. */
 export const WATCH_MINUTE = 45;
 
-/** How one run of something went. */
-export interface Outcome {
-	ok: boolean;
-	/** The error's name, never its message: a message can carry what it was working on. */
-	error?: string;
-	/** Gone well, by when it should go well again; null where nothing is due. */
-	due_at?: number | null;
-}
-
 /** A heartbeat as kept: its state is read against the time asked. */
 export type Beat = Omit<Heartbeat, "state">;
-
-/** An error as a heartbeat names it. */
-export const errorName = (error: unknown): string =>
-	error instanceof Error ? error.name : typeof error === "string" ? "Error" : typeof error;
 
 /** A heartbeat's state at `now` (API.md §4.8). */
 export function stateOf(beat: Beat, now: number): Heartbeat["state"] {
@@ -134,6 +135,27 @@ export class HealthDO extends DurableObject {
 	}
 
 	/**
+	 * Expects a heartbeat by `due_at`, where none is kept: something run for
+	 * the first time is late then if it never goes well. One already kept is
+	 * left as it is, its own deadline standing.
+	 */
+	async expect(name: string, due_at: number, now: number): Promise<void> {
+		const kept = await this.ctx.storage.get<Beat | number>([SINCE, KEY + name]);
+		if (!kept.has(KEY + name)) {
+			await this.ctx.storage.put({
+				...(kept.has(SINCE) ? {} : { [SINCE]: now }),
+				[KEY + name]: { name, ok_at: null, failed_at: null, error: null, due_at } satisfies Beat,
+			});
+		}
+		await this.arm(now);
+	}
+
+	/** Forgets a heartbeat: what it watched is not run here any more, so is never said to be late. */
+	async forget(name: string): Promise<void> {
+		await this.ctx.storage.delete(KEY + name);
+	}
+
+	/**
 	 * Every heartbeat kept; and the cron's, where it has never fired, due an
 	 * allowance after anything first beat here: a cron that never fired at all
 	 * is late too, and is said to be.
@@ -187,7 +209,7 @@ export class HealthDO extends DurableObject {
 			...outcomes.map((outcome) => KEY + outcome.name),
 		]);
 		const next: Record<string, Beat | number> = kept.has(SINCE) ? {} : { [SINCE]: now };
-		for (const { name, ok, error, due_at } of outcomes) {
+		for (const { name, ok, error, due_at, report } of outcomes) {
 			const was = (kept.get(KEY + name) as Beat | undefined) ?? {
 				name,
 				ok_at: null,
@@ -196,9 +218,13 @@ export class HealthDO extends DurableObject {
 				due_at: null,
 			};
 			// A failure keeps the deadline the last success set: failing does not make it later.
-			next[KEY + name] = ok
-				? { ...was, ok_at: now, due_at: due_at ?? null }
-				: { ...was, failed_at: now, error: error ?? "Error" };
+			// What the run did is its own, however it went: a failed run's report says how far it got.
+			next[KEY + name] = {
+				...(ok
+					? { ...was, ok_at: now, due_at: due_at ?? null }
+					: { ...was, failed_at: now, error: error ?? "Error" }),
+				...(report ? { report } : {}),
+			};
 		}
 		await this.ctx.storage.put(next);
 	}
@@ -210,27 +236,6 @@ const KEY = "beat:";
 const SINCE = "since";
 /** The most keys one storage call takes, the first moment's among them. */
 const STORAGE_KEYS = 127;
-
-/** The health object's namespace, as callers hold it. */
-export type HealthNamespace = DurableObjectNamespace<HealthDO>;
-
-/** The `HEALTH` binding of an object's env, whatever else the env is. */
-export const healthBinding = (env: unknown): HealthNamespace | undefined =>
-	(env as { HEALTH?: HealthNamespace } | null)?.HEALTH;
-
-/** Keeps a heartbeat; never fails what it watches. */
-async function keep(
-	health: HealthNamespace | undefined,
-	name: string,
-	outcome: Outcome,
-): Promise<void> {
-	if (!health) return;
-	try {
-		await health.getByName(HEALTH_OBJECT).beat(name, outcome, Date.now());
-	} catch (error) {
-		console.error("heartbeat not kept", name, errorName(error));
-	}
-}
 
 /**
  * An object's alarm, watched: run as it was, and how it went kept as
@@ -247,11 +252,14 @@ export async function watchedAlarm(
 	try {
 		await run();
 	} catch (error) {
-		await keep(health, name, { ok: false, error: errorName(error) });
+		await keepHeartbeat(health, name, { ok: false, error: errorName(error) });
 		throw error;
 	}
 	const next = await storage.getAlarm();
-	await keep(health, name, { ok: true, due_at: next === null ? null : next + ALARM_GRACE_MS });
+	await keepHeartbeat(health, name, {
+		ok: true,
+		due_at: next === null ? null : next + ALARM_GRACE_MS,
+	});
 }
 
 /**

@@ -10,8 +10,8 @@ import { iso } from "./time.ts";
 
 /**
  * Something the deployment runs on its own, and how it last went: the hourly
- * cron and each part of its work, the daily job's start, and each alarm that
- * schedules work. Times are epoch ms.
+ * cron and each part of its work, the daily job's start, the daily backup,
+ * and each alarm that schedules work. Times are epoch ms.
  */
 export interface Heartbeat {
 	name: string;
@@ -22,6 +22,11 @@ export interface Heartbeat {
 	error: string | null;
 	/** By when it should go well again: past this, it is late. Null where nothing is due. */
 	due_at: number | null;
+	/**
+	 * What its last run did, by count, where it says: the backup's
+	 * `files_copied`, `bytes_copied`, `files_skipped` and `errors`.
+	 */
+	report?: Record<string, number>;
 	/**
 	 * `late` past `due_at`; `failing` where its last run failed and it is not
 	 * late yet; `idle` where nothing is due; else `ok`.
@@ -89,6 +94,7 @@ export function healthJson(health: Health) {
 				failed_at: at(beat.failed_at),
 				error: beat.error,
 				due_at: at(beat.due_at),
+				...(beat.report ? { report: beat.report } : {}),
 			})) ?? null,
 		daily_job: health.daily_job && {
 			started_at: at(health.daily_job.started_at),

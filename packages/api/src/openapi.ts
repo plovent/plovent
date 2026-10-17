@@ -3511,7 +3511,7 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	},
 	health: {
 		summary:
-			"The deployment's health (§4.8): its heartbeats, its daily job and erasures, and the rows Pipelines dropped, each problem named. For a token that acts on every project",
+			"The deployment's health (§4.8): its heartbeats, the daily backup's among them, its daily job and erasures, and the rows Pipelines dropped, each problem named. For a token that acts on every project",
 		responses: { "200": answer("Its health", "HealthAnswer"), ...failures(401, 403, 404) },
 	},
 	// Data modeling (§5.37), described beside its shapes.

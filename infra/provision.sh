@@ -352,5 +352,5 @@ echo '       { "binding": "RECORDINGS", "stream": "<plovent_session_replay_event
 echo '       { "binding": "CONSOLE_LOGS", "stream": "<plovent_console_logs ID>" }'
 echo '       { "binding": "HEATMAPS", "stream": "<plovent_heatmaps ID>" }'
 echo
-echo "Note the warehouse name printed in step 2 — R2 SQL needs it, and the"
+echo "Note the warehouse name printed in step 3 — R2 SQL needs it, and the"
 echo "HTTP API wants the bucket name instead. They are not the same string."

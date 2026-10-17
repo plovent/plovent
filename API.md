@@ -169,7 +169,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET`, `POST /v0/llm_provider_keys`; `GET`, `PATCH`, `DELETE …/{id}`; `POST …/{id}/validate`; `GET …/{id}/dependent_configs`; `POST /v0/llm_provider_key_validations` | `llm_provider_key:read`; `llm_provider_key:write` to change or check | Judges' provider keys, checked with the provider, kept sealed, answered masked **[built]** |
 | | `GET`, `POST /v0/score_definitions`; `GET`, `PATCH …/{id}`; `POST …/{id}/new_version`; `GET …/{id}/versions`, `…/versions/{version}` | `llm_analytics:read`; `llm_analytics:write` to change | PostHog's scorers: score definitions with numbered versions of their config **[built]** |
 | Tokens | `POST`, `GET /v0/tokens`; `DELETE /v0/tokens/{id}` | `token:write` | Issue, list, revoke, with what each issued (§8) **[built]** |
-| Health | `GET /v0/health` | `project:read`, on every project | The deployment's own: its cron's and alarms' heartbeats, its daily job, erasures waiting, and the rows Pipelines dropped (§4.8) **[built]** |
+| Health | `GET /v0/health` | `project:read`, on every project | The deployment's own: its cron's and alarms' heartbeats, its daily job and its daily backup, erasures waiting, and the rows Pipelines dropped (§4.8) **[built]** |
 | Contract | `GET /v0/openapi.json` | none | This API as OpenAPI 3.1 **[built]** |
 
 The daily job's own endpoints and the rollup's admin paths stay under
@@ -1528,6 +1528,8 @@ it.
     { "code": "late", "subject": "cron:reconcile", "detail": "last went well at 2026-10-16T07:15:02Z; it was due again by 2026-10-16T09:25:02Z" }
   ],
   "heartbeats": [
+    { "name": "backup", "state": "ok", "ok_at": "2026-10-16T03:24:12Z", "failed_at": null, "error": null, "due_at": "2026-10-18T03:24:12Z",
+      "report": { "files_copied": 412, "bytes_copied": 80500113, "files_skipped": 9310, "errors": 0 } },
     { "name": "cron", "state": "ok", "ok_at": "2026-10-16T10:15:00Z", "failed_at": null, "error": null, "due_at": "2026-10-16T12:25:00Z" }
   ],
   "daily_job": { "started_at": "2026-10-16T03:15:01Z", "ended_at": "2026-10-16T03:18:40Z", "exit_code": 0, "reason": null },
@@ -1541,10 +1543,11 @@ it.
   (`cron:reconcile`, `cron:counts`, `cron:firsts`, `cron:revenue_events`,
   `cron:rehide`, `cron:exports`, `cron:symbol_sets:<project>`,
   `cron:surveys:<project>`, `cron:exchange_rates`, `cron:backfill`), the
-  daily job's start (`cron:daily_job`), each alarm that schedules work —
-  the late index's (`alarm:late_index`) and each project's flags, library,
-  batch exports and imports objects' (`alarm:flags:<project>`, …) — and the
-  health object's own watch on the cron (`health:watch`). Each says
+  daily job's start (`cron:daily_job`), the daily backup (`backup`, below),
+  each alarm that schedules work — the late index's (`alarm:late_index`)
+  and each project's flags, library, batch exports and imports objects'
+  (`alarm:flags:<project>`, …) — and the health object's own watch on the
+  cron (`health:watch`). Each says
   when it last went well, when it last failed and with what error's name
   (never its message, which can carry data), and by when it is due again:
   the cron and its parts two hours and ten minutes after the last that went
@@ -1552,6 +1555,20 @@ it.
   two hours after its last start; an alarm half an hour after the next one
   it set, and nothing where it set none. Past that, it is `late`; with its
   last run failed and not late yet, `failing`; with nothing due, `idle`.
+- **The daily backup** (`backup`), where the deployment binds a backup
+  bucket as `BACKUP` (docs/recovery.md §6): a run copies the tables and the
+  activity record's archive there after each day's daily job, a page an
+  alarm, and its heartbeat's `report` says what the last run did:
+  `files_copied` and `bytes_copied`, `files_skipped` (their copy fresh, or
+  gone from the bucket before they could be read) and `errors`. A run
+  that missed a copy is `failing`, its first error named, and the next run
+  makes the copy; a run refused by the deployment's settings —
+  `BACKUP_RETENTION_DAYS` outside 3 to 21, `BACKUP` the live bucket itself —
+  fails with `RangeError` or `BackupRefused`, and its reason is an error in
+  the log. Due two days after the last that went well, and from a first
+  run's start: a backup more than two days stale is `late`, which the hourly
+  check logs. Unbound, the heartbeat is forgotten, so a backup turned off is
+  never late. **[built]**
 - **The daily job's last run**, from its object: when it started, when it
   ended, and its exit code. One that failed is a problem until the next.
 - **Erasures** waiting for the daily job, from the queue: one waiting over
@@ -11703,6 +11720,13 @@ each issue's latest occurrence was.
   expire.
 - The timeline, copy by copy, is in
   [research/dpa-erasure.md](research/dpa-erasure.md).
+- Where the deployment keeps the daily backup (`BACKUP`, docs/recovery.md
+  §6), the person's rows leave it too: its copies of the files from before
+  the job's rewrite expire at most `BACKUP_RETENTION_DAYS` after those files
+  leave R2, 21 days at most, and a day of R2's lifecycle after that: about
+  30 days from the call in all, within the month. So the setting is never
+  more than 21, and the backup bucket's lifecycle rule is what deletes them:
+  plovent deletes nothing there **[built]**.
 - Erasing again is harmless.
 - However many distinct ids a person has, or hours their events arrived in,
   the erasure is queued: the queue keeps each list in rows of its own rather

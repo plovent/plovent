@@ -211,6 +211,9 @@
     "PUBLIC_URL": "https://plovent-test.example.workers.dev",
     // The UTC hour the daily job runs: queued erasures, then rollup compaction.
     // "DAILY_JOB_HOUR": 3,
+    // How many days the daily backup's copies last (BACKUP, below), as its
+    // bucket's lifecycle rule says: 21 unless set, and at most 21.
+    // "BACKUP_RETENTION_DAYS": 21,
     // How often, in hours, each tally that flags' behavioural cohorts read is
     // made again from the events table, counting what the one before missed
     // (FLAGS.md §4). Each time reads its events again and writes to each
@@ -313,10 +316,18 @@
   // day each; the hourly cron deletes them after. The same bucket will do.
   // SYMBOL_SETS: error tracking's source maps, under `symbolsets/`: those
   // posthog-cli uploads, and those fetched from scripts' URLs (API.md §5.22).
+  // BACKUP: the daily backup, off until bound (docs/recovery.md §6): a second
+  // bucket, never the tables' own, that the tables and the activity record's
+  // archive are copied to each day after the daily job, so a mistake found
+  // after the tables' week of history can still be undone. `pnpm provision
+  // --backup` makes it, with the lifecycle rule that deletes each copy
+  // BACKUP_RETENTION_DAYS after it was written, which keeps an erased person
+  // out of it within the month (research/dpa-erasure.md).
   "r2_buckets": [
     { "binding": "TABLES", "bucket_name": "plovent-test" },
     { "binding": "EXPORTS", "bucket_name": "plovent-test" },
     { "binding": "SYMBOL_SETS", "bucket_name": "plovent-test" },
+    // { "binding": "BACKUP", "bucket_name": "plovent-test-backup" },
   ],
 
   // The daily job: scripts/erase.py and scripts/compact_rollup.py with a JVM

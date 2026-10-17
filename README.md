@@ -282,7 +282,8 @@ deploy that adds or removes a Durable Object class is
 across one. `pnpm notifications` has Cloudflare email the account when the
 deployment is unhealthy (API.md §4.8), [docs/recovery.md](docs/recovery.md)
 says how to get back what was lost, and `infra/teardown.sh` takes a
-deployment down, refusing any bucket, Worker or stream a config here binds.
+deployment down, refusing any bucket, Worker or stream a config here binds,
+and the backup of a bucket one binds.
 
 **More, as wanted:**
 - **Several sites:** list them in `PROJECTS` in `wrangler.jsonc`, each with
@@ -296,6 +297,18 @@ deployment down, refusing any bucket, Worker or stream a config here binds.
   parked. Name those to offer in `PRODUCTS` in `wrangler.jsonc`
   (`"logs,surveys"`, or `"all"`), and give `pnpm provision --products` the
   same so their tables are made (API.md §3.12).
+- **A daily backup of the tables**, off by default: the tables' history is
+  a week, and R2 keeps no versions, so a mistake found later is undone only
+  from a copy. `pnpm provision --bucket my-events --backup`, then
+  `./infra/provision.sh --backup-only` (a new deployment's whole
+  `provision.sh` makes it too) for `my-events-backup` and the lifecycle
+  rule that deletes each copy 21 days after it was written; uncomment
+  `BACKUP` in `apps/edge-self/wrangler.example.jsonc`, `pnpm configure`
+  again, and deploy. After each daily job the Worker copies the tables and
+  the activity record's archive there; `GET /v0/health` says how the last
+  copy went, and [docs/recovery.md](docs/recovery.md) §6 how to restore
+  from it. An erased person leaves it within about 30 days
+  ([research/dpa-erasure.md](research/dpa-erasure.md)).
 - **Cloudflare Access** as a way to sign in to the auth Worker:
   `node --experimental-strip-types scripts/setup-access.ts --allow-email you@example.com`.
 

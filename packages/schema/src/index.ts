@@ -104,6 +104,14 @@ export {
 	recordingDeletedKey,
 	recordingSessionPrefix,
 } from "./recording.ts";
+export {
+	BACKUP_PREFIXES,
+	BACKUP_REFRESH_DAYS,
+	backupRetentionDays,
+	DEFAULT_BACKUP_RETENTION_DAYS,
+	MAX_BACKUP_RETENTION_DAYS,
+	MIN_BACKUP_RETENTION_DAYS,
+} from "./backup.ts";
 
 export type { AheadEvent, TallyCounts, TallyState } from "./tally.ts";
 export {

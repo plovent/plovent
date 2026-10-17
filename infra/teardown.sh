@@ -14,6 +14,10 @@
 #   repository (apps/*/wrangler.jsonc, commercial/*/wrangler.jsonc) binds:
 #   what a config binds is what a deployment runs on. To tear one down, take
 #   it out of its config first.
+# - It refuses such a bucket's backup, <bucket>-backup, as it refuses the
+#   bucket, and deletes no backup: a deployment's backup is what a teardown
+#   made by mistake is restored from (docs/recovery.md §6), and its lifecycle
+#   rule empties it within 21 days.
 # - It shows what it would delete, then deletes only once the bucket's name
 #   is typed.
 #
@@ -40,6 +44,12 @@ bound_by() {
 }
 if BY="$(bound_by "\"(bucket_name|R2_SQL_BUCKET)\"[[:space:]]*:[[:space:]]*\"$BUCKET\"")"; then
   echo "REFUSED: the bucket $BUCKET is bound by ${BY% }, so a deployment runs on it. Take it out of that config first." >&2
+  exit 1
+fi
+# The backup of a bucket a deployment runs on, whether or not its config binds it yet.
+LIVE="${BUCKET%-backup}"
+if [ "$LIVE" != "$BUCKET" ] && BY="$(bound_by "\"(bucket_name|R2_SQL_BUCKET)\"[[:space:]]*:[[:space:]]*\"$LIVE\"")"; then
+  echo "REFUSED: the bucket $BUCKET is the backup of $LIVE, which ${BY% } binds: what that deployment is restored from (docs/recovery.md §6). Nothing here deletes a backup; its lifecycle rule empties it." >&2
   exit 1
 fi
 if BY="$(bound_by "\"name\"[[:space:]]*:[[:space:]]*\"$WORKER\"")"; then
@@ -105,6 +115,9 @@ echo "  Stream          plovent_metric_attributes"
 echo "  Stream          plovent_spans"
 echo "  Catalog table   plovent.{events,person_overrides,persons,person_distinct_ids,groups,person_event_daily,event_counts_15m,person_event_first,person_event_revenue,session_replay_events,console_logs,heatmaps,logs,log_attributes,metrics,metric_attributes,spans}"
 echo "  R2 bucket       $BUCKET  (and everything in it)"
+echo
+echo "It leaves its backup's bucket, $BUCKET-backup, if it has one: what a teardown"
+echo "made by mistake is restored from, which its lifecycle rule empties within 21 days."
 echo
 
 # The streams' names are every deployment's: one a config binds, by its id, is

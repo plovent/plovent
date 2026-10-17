@@ -2,10 +2,11 @@
 
 How to put back what a deployment lost or broke, place by place: the
 Workers' code, the Durable Objects, the auth Worker's D1 database, the
-Iceberg tables, and what R2 and Pipelines keep. Each is run by hand, by
-whoever runs the deployment, signed in as wrangler is. Written 2026-10-16
-from Cloudflare's documentation as it stood then; nothing here has been
-rehearsed on the test deployment yet (`research/follow-ups.md`).
+Iceberg tables, and what R2 and Pipelines keep, the daily backup among it.
+Each is run by hand, by whoever runs the deployment, signed in as wrangler
+is. Written 2026-10-16 from Cloudflare's documentation as it stood then;
+nothing here has been rehearsed on the test deployment yet, but the restore
+from the backup on local tables (`research/follow-ups.md`).
 
 Read §1 before any restore.
 
@@ -178,19 +179,152 @@ goes forward again within the week.
   rolled back: `scripts/rebuild_rollup.py`, and the cron's reconciliation.
 - **Cached answers** keep the newer state for up to an hour (API.md §3.8).
 
-## 6. R2
+## 6. R2, and the daily backup
 
 R2 keeps no versions: an object deleted or written over is gone, and none of
 what the deployment keeps there can be brought back from R2 itself:
 recordings' blocks (`recordings/`, which lifecycle rules expire), source maps
 (`symbolsets/`), exports (`exports/`, a day), the activity record's archive
 (`activity/<project>/`), and the tables' files, which the catalog manages
-(§5).
+(§5). Past the tables' week of history, only the daily backup brings back
+the last two, where the deployment keeps one.
 
 A copy kept elsewhere, with rclone or `aws s3 sync` and an R2 token, is the
 controller's own, and outside every erasure (`research/dpa-erasure.md` §3).
 A bucket lock would keep objects from being deleted at all, which is what an
 erasure and a recording's expiry do: never lock `recordings/`.
+
+### The daily backup
+
+Off unless a second bucket is bound as `BACKUP` (`apps/edge-self/src/backup.ts`).
+After each day's run of the daily job, once its erasures' rewrite is in, the
+Worker copies every object under the catalog's prefix (`__r2_data_catalog/`:
+every table, its metadata, manifests, data and delete files) and the
+activity record's archive (`activity/`) to the same key in the backup
+bucket, over the two bindings, streamed, its metadata kept. Not
+`recordings/`, `exports/` or `symbolsets/`, nor what queues and batch
+exports stage. A copy is made where the backup's is missing or within two
+days of expiring; nothing deletes from the backup but its lifecycle rule,
+which deletes each copy `BACKUP_RETENTION_DAYS` after it was written: 21
+unless set, and at most 21, which keeps an erased person out of it within
+the month (`research/dpa-erasure.md` §1). A run goes a page an alarm of the
+daily job's object, and ends in its heartbeat, `backup` in `GET /v0/health`,
+with what it copied; two days without one that went well is an error the
+hourly check logs, and Workers Issues emails (API.md §4.8).
+
+**What it holds.** Every file in the live bucket has a copy, made again
+whenever it is six days old. So a file that has left the live bucket keeps
+its last copy for `BACKUP_RETENTION_DAYS` less up to seven days after it
+left: 14 days at least at the default 21, and 21 at most. A file leaves
+once no snapshot younger than 7 days names it: a week after it was
+replaced, on a table written every day; within hours, on one written
+rarely, whose last snapshot was already older. So any state from the last
+two weeks can be restored whole from the backup, whatever the table; an
+older one only where each of its files was copied late enough, which a dry
+run of the copy below says before anything is written.
+
+**Turning it on**, for a deployment made with `pnpm provision --bucket my-events`:
+
+```sh
+pnpm provision --bucket my-events --backup   # --backup 14 for copies that last 14 days
+./infra/provision.sh --backup-only           # my-events-backup, and its lifecycle rule
+./infra/verify.sh                            # the rule there, among what fails silently
+```
+
+Then uncomment `BACKUP` in `apps/edge-self/wrangler.example.jsonc`, with
+`BACKUP_RETENTION_DAYS` in `vars` where it is not 21, run `pnpm configure`
+again, and deploy (`pnpm deploy:edge-self`: a binding added is a version
+like any other). The first run copies everything; each after, what is new,
+and each live file again every 19 days. Never bind the live bucket as
+`BACKUP`: its rule would delete the tables, and the Worker refuses a run
+over one object in both, as `provision.sh` refuses the name. One backup
+bucket a deployment; `infra/teardown.sh` refuses a deployment's backup as
+it refuses its bucket, and deletes none.
+
+### Restoring a table from the backup
+
+Read §1 first: a state from before an erasure brings the person back, and
+the erasure has to be sent again before anyone reads it.
+
+Why this way. A state the backup is needed for has expired from the table's
+metadata, so `rollback_to_snapshot` (§5) cannot reach it, and Basin Catalog
+documents no way to register a metadata file or point a table at one. So its
+files are copied back to their own keys in the live bucket, it is read
+through a catalog of its own, and its rows are written into the table in one
+commit, a day of arrival at a time: the table keeps its id, the Pipelines
+sink that writes to it, its compaction and its snapshot expiration, and what
+arrived since on other days stays. The restore is itself rolled back, within
+the week, as any commit is (§5). Proven on local tables,
+`scripts/test_restore_from_backup.py`; not yet on Basin.
+
+The scripts read the S3 API's keys from `R2_ACCESS_KEY_ID` and
+`R2_SECRET_ACCESS_KEY`, or make them from the catalog token,
+`infra/.catalog-token`, as Cloudflare documents: the token's id and the
+SHA-256 of its value. That token has to reach both buckets: one made for
+all of the account's buckets does, one scoped to the live bucket alone
+does not. Nothing secret is printed.
+
+1. **The state to go back to**, the newest written before the damage, by
+   the table's name (asked of the catalog) or its directory:
+
+   ```sh
+   node --experimental-strip-types scripts/restore-from-backup.ts points --bucket my-events \
+     --table plovent.events --before 2026-10-09T00:00:00Z
+   ```
+
+2. **Its files, copied back** where the live bucket lacks them: the metadata
+   file, its snapshot's manifest list and manifests, and every data and
+   delete file they read, nothing else. A state whose files are in neither
+   bucket is refused; choose a later one. The copy writes a record of what it
+   put back, for step 4:
+
+   ```sh
+   node --experimental-strip-types scripts/restore-from-backup.ts copy --bucket my-events \
+     --metadata <key, as points named it> --dry-run
+   node --experimental-strip-types scripts/restore-from-backup.ts copy --bucket my-events \
+     --metadata <key>
+   ```
+
+3. **Its rows, written back.** A dry run reads the state and says, day of
+   arrival by day, its rows and the table's, and which days differ, by a
+   fingerprint of their rows as well as their count; days after the state's
+   last arrived since, and are not offered. Put back the days that differ,
+   each whole, or with `--all` the whole table, which loses everything
+   since:
+
+   ```sh
+   uv run scripts/restore_table.py --account <account> --bucket my-events --table plovent.events \
+     --metadata s3://my-events/<key> --dry-run
+   uv run scripts/restore_table.py --account <account> --bucket my-events --table plovent.events \
+     --metadata s3://my-events/<key> --days 2026-10-01,2026-10-02
+   ```
+
+   Rows that arrive on a day while it is put back are lost with it: Pipelines
+   writes to today's day, so put back past days only, or pause ingest.
+
+4. **What was copied back, deleted again**, once written back: the catalog
+   never deletes a file no snapshot named. Never one the table's current
+   state reads:
+
+   ```sh
+   node --experimental-strip-types scripts/restore-from-backup.ts clean --bucket my-events \
+     --record restore-<table>-v<version>.json --table plovent.events
+   ```
+
+5. **Then**, as after a rollback (§5): the derived tables' rows for those
+   days rebuilt (`scripts/rebuild_rollup.py`, and the cron's
+   reconciliation), cached answers allowed their hour, the erasures sent
+   again (§1), and §8's checks.
+
+### Restoring the activity record's archive
+
+Its chunks are written once and never changed, so a chunk the live bucket
+lost is copied back as it was, a project's or every one's:
+
+```sh
+node --experimental-strip-types scripts/restore-from-backup.ts activity --bucket my-events \
+  [--project <id>] --dry-run
+```
 
 ## 7. Pipelines
 

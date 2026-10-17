@@ -531,6 +531,15 @@ describe("the deployment's health (§4.8)", () => {
 				error: null,
 				due_at: NOW - 3_600_000,
 			},
+			{
+				name: "backup",
+				state: "ok",
+				ok_at: NOW - 7 * 3_600_000,
+				failed_at: null,
+				error: null,
+				due_at: NOW + 41 * 3_600_000,
+				report: { files_copied: 412, bytes_copied: 80_500_113, files_skipped: 9_310, errors: 0 },
+			},
 		],
 		daily_job: { started_at: NOW - 3_600_000, ended_at: null, exit_code: null, reason: null },
 		erasures: { pending: 0, oldest_pending_at: null },
@@ -547,10 +556,20 @@ describe("the deployment's health (§4.8)", () => {
 			status: "unhealthy",
 			checked_at: iso(NOW),
 			problems: [{ code: "late", subject: "cron" }],
-			heartbeats: [{ name: "cron", state: "late", ok_at: iso(NOW - 3 * 3_600_000) }],
+			heartbeats: [
+				{ name: "cron", state: "late", ok_at: iso(NOW - 3 * 3_600_000) },
+				{
+					name: "backup",
+					state: "ok",
+					due_at: iso(NOW + 41 * 3_600_000),
+					report: { files_copied: 412, bytes_copied: 80_500_113, files_skipped: 9_310, errors: 0 },
+				},
+			],
 			daily_job: { started_at: iso(NOW - 3_600_000), ended_at: null },
 			dropped_rows: null,
 		});
+		// A heartbeat that keeps no report says none.
+		expect((body as { heartbeats: object[] }).heartbeats[0]).not.toHaveProperty("report");
 	});
 
 	it("is not_configured where the deployment does not check itself", async () => {

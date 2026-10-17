@@ -3431,11 +3431,19 @@ export const HealthAnswer = v.object({
 					failed_at: HealthTime,
 					error: v.nullable(v.string()),
 					due_at: HealthTime,
+					report: v.optional(
+						v.pipe(
+							v.record(v.string(), v.number()),
+							v.description(
+								"What its last run did, by count, where it says: the backup's `files_copied`, `bytes_copied`, `files_skipped` and `errors`",
+							),
+						),
+					),
 				}),
 			),
 		),
 		v.description(
-			"The hourly cron and each part of its work, the daily job's start, and each alarm that schedules work: when each last went well, last failed, and is due again. Null without the `HEALTH` object",
+			"The hourly cron and each part of its work, the daily job's start, the daily backup, and each alarm that schedules work: when each last went well, last failed, and is due again. Null without the `HEALTH` object",
 		),
 	),
 	daily_job: v.nullable(

@@ -19,6 +19,7 @@ import {
 	HealthDO,
 	type HealthNamespace,
 	healthOf,
+	lateProblems,
 	nextWatch,
 	stateOf,
 	WATCH,
@@ -45,12 +46,14 @@ function object() {
 		},
 		list: async ({ prefix }: { prefix: string }) =>
 			new Map([...stored].filter(([key]) => key.startsWith(prefix))),
+		delete: async (key: string) => stored.delete(key),
 		getAlarm: async () => alarm,
 		setAlarm: async (at: number) => {
 			alarm = at;
 		},
 	};
-	const health = new HealthDO({ storage } as unknown as DurableObjectState, {});
+	// It reads no binding: an env with none.
+	const health = new HealthDO({ storage } as unknown as DurableObjectState, {} as Cloudflare.Env);
 	return { health, stored, alarm: () => alarm, setAlarm: (at: number | null) => (alarm = at) };
 }
 
@@ -132,6 +135,55 @@ describe("the heartbeats' object", () => {
 		// Once it fires, its own heartbeat stands, and the moment it was first expected stays put.
 		await health.beat(CRON, { ok: true, due_at: NOW + 3 * HOUR }, NOW + HOUR);
 		expect((await health.heartbeats()).filter((b) => b.name === CRON)).toHaveLength(1);
+	});
+
+	it("keeps what a run did, however it went, and the last report where a beat brings none", async () => {
+		const { health } = object();
+		const report = { files_copied: 3, bytes_copied: 900, files_skipped: 40, errors: 0 };
+		await health.beat("backup", { ok: true, due_at: NOW + 48 * HOUR, report }, NOW);
+		const failed = { ...report, files_copied: 1, errors: 2 };
+		await health.beat("backup", { ok: false, error: "TypeError", report: failed }, NOW + 24 * HOUR);
+		const kept = async () => (await health.heartbeats()).find((b) => b.name === "backup");
+		// The failed run's report, the deadline the last that went well set.
+		expect(await kept()).toEqual({
+			name: "backup",
+			ok_at: NOW,
+			failed_at: NOW + 24 * HOUR,
+			error: "TypeError",
+			due_at: NOW + 48 * HOUR,
+			report: failed,
+		});
+		await health.beat("backup", { ok: true, due_at: NOW + 72 * HOUR }, NOW + 25 * HOUR);
+		expect((await kept())?.report).toEqual(failed);
+	});
+
+	it("expects a first run by a time, where none is kept, and forgets one no longer run", async () => {
+		const { health, alarm } = object();
+		await health.expect("backup", NOW + 48 * HOUR, NOW);
+		const kept = async () => (await health.heartbeats()).find((b) => b.name === "backup");
+		expect(await kept()).toEqual({
+			name: "backup",
+			ok_at: null,
+			failed_at: null,
+			error: null,
+			due_at: NOW + 48 * HOUR,
+		});
+		// Never gone well, and late at its time, as the check says (§4.8).
+		expect(stateOf((await kept()) as Beat, NOW + 48 * HOUR + 1)).toBe("late");
+		expect(lateProblems([(await kept()) as Beat], NOW + 49 * HOUR)[0]?.detail).toContain(
+			"never went well",
+		);
+		// The watch on the cron is set by it as by a beat, and so is the cron's first expectation.
+		expect(alarm()).toBe(nextWatch(NOW));
+		expect((await health.heartbeats()).find((b) => b.name === CRON)?.due_at).toBe(
+			NOW + CRON_ALLOWANCE_MS,
+		);
+		// One kept stands: its own deadline, not the new expectation's.
+		await health.beat("backup", { ok: true, due_at: NOW + 50 * HOUR }, NOW + 2 * HOUR);
+		await health.expect("backup", NOW + 99 * HOUR, NOW + 3 * HOUR);
+		expect((await kept())?.due_at).toBe(NOW + 50 * HOUR);
+		await health.forget("backup");
+		expect(await kept()).toBeUndefined();
 	});
 
 	it("sets its watch on the cron when it has none, and leaves one that is set", async () => {

@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../node_modules/wrangler/config-schema.json",
+  "name": "plovent-edge-self-test",
+  "main": "worker.ts",
+  // Capped at the newest date the bundled workerd supports, as the deployment's is.
+  "compatibility_date": "2026-08-15",
+  "durable_objects": {
+    "bindings": [
+      // No container here: the job's run never starts, and the backup goes at once.
+      { "name": "DAILY_JOB", "class_name": "DailyJob" },
+      { "name": "HEALTH", "class_name": "HealthDO" },
+      // The daily job as a deployment without BACKUP has it, and as one whose
+      // BACKUP_RETENTION_DAYS outlasts the month erasure allows.
+      { "name": "UNBACKED_DAILY_JOB", "class_name": "UnbackedDailyJob" },
+      { "name": "OVERKEPT_DAILY_JOB", "class_name": "OverkeptDailyJob" },
+    ],
+  },
+  "exports": {
+    "DailyJob": { "type": "durable-object", "storage": "sqlite" },
+    "HealthDO": { "type": "durable-object", "storage": "sqlite" },
+    "UnbackedDailyJob": { "type": "durable-object", "storage": "sqlite" },
+    "OverkeptDailyJob": { "type": "durable-object", "storage": "sqlite" },
+  },
+  "r2_buckets": [
+    { "binding": "TABLES", "bucket_name": "tables" },
+    { "binding": "BACKUP", "bucket_name": "backup" },
+    // The live bucket again, under another name: a backup bound to it is refused.
+    { "binding": "TABLES_AGAIN", "bucket_name": "tables" },
+  ],
+}

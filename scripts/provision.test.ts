@@ -1,17 +1,17 @@
 import { spawnSync } from "node:child_process";
-import {
-	copyFileSync,
-	existsSync,
-	mkdirSync,
-	mkdtempSync,
-	readFileSync,
-	writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { productsOf } from "../packages/schema/src/index.ts";
-import { TABLES, tablesFor, teardownScript } from "./provision.ts";
+import {
+	backupDaysOf,
+	provisionScript,
+	TABLES,
+	tablesFor,
+	teardownScript,
+	verifyScript,
+} from "./provision.ts";
 
 const bindings = (products: string) => tablesFor(productsOf(products)).map((t) => t.binding);
 
@@ -55,6 +55,135 @@ describe("what provisioning makes", () => {
 });
 
 /**
+ * A generated script, run by bash in a temporary copy of the repository's
+ * shape, with an `npx` that records what it is asked and answers `whoami`,
+ * a stream's `get` and a bucket's lifecycle rules as wrangler would.
+ */
+function scripted(
+	scripts: Record<string, string>,
+	config = (text: string) => text,
+): (
+	script: string,
+	args: string[],
+	env: Record<string, string>,
+	typed?: string,
+) => { status: number | null; out: string; asked: string[] } {
+	const root = mkdtempSync(join(tmpdir(), "plovent-infra-"));
+	mkdirSync(join(root, "infra"));
+	mkdirSync(join(root, "apps", "edge-self"), { recursive: true });
+	mkdirSync(join(root, "bin"));
+	for (const [name, text] of Object.entries(scripts))
+		writeFileSync(join(root, "infra", name), text, { mode: 0o755 });
+	writeFileSync(
+		join(root, "apps", "edge-self", "wrangler.jsonc"),
+		config(readFileSync(new URL("../apps/edge-self/wrangler.jsonc", import.meta.url), "utf8")),
+	);
+	writeFileSync(
+		join(root, "bin", "npx"),
+		[
+			"#!/usr/bin/env bash",
+			'echo "$*" >> "$NPX_LOG"',
+			'if [ "$2" = "whoami" ]; then echo "Account ID 0123456789abcdef0123456789abcdef"; fi',
+			'if [ "$2 $3 $4" = "pipelines streams get" ]; then printf \'{"id": "%s"}\\n\' "$STREAM_ID"; fi',
+			'if [ "$2 $3 $4 $5" = "r2 bucket lifecycle list" ]; then printf "%b" "${LIFECYCLE:-}"; fi',
+			"exit 0",
+		].join("\n"),
+		{ mode: 0o755 },
+	);
+	const log = join(root, "npx.log");
+	return (script, args, env, typed = "") => {
+		rmSync(log, { force: true });
+		const done = spawnSync("bash", [join(root, "infra", script), ...args], {
+			encoding: "utf8",
+			input: typed,
+			// Nothing of the caller's: no API or catalog token reaches the script.
+			env: {
+				PATH: `${join(root, "bin")}:${process.env.PATH ?? ""}`,
+				HOME: root,
+				NPX_LOG: log,
+				STREAM_ID: "ffffffffffffffffffffffffffffffff",
+				...env,
+			},
+		});
+		const asked = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
+		return { status: done.status, out: `${done.stdout}${done.stderr}`, asked };
+	};
+}
+
+describe("the daily backup's bucket", () => {
+	it("is made only with --backup, its copies lasting the days given: 21 unless a number follows, and at most", () => {
+		expect(backupDaysOf(["node", "provision.ts", "--bucket", "my-events"])).toBeNull();
+		expect(backupDaysOf(["node", "provision.ts", "--backup"])).toBe(21);
+		expect(backupDaysOf(["node", "provision.ts", "--backup", "--bucket", "my-events"])).toBe(21);
+		expect(backupDaysOf(["node", "provision.ts", "--backup", "14"])).toBe(14);
+		expect(() => backupDaysOf(["node", "provision.ts", "--backup", "30"])).toThrow(
+			'BACKUP_RETENTION_DAYS is "30"',
+		);
+		const without = provisionScript(null);
+		expect(without).not.toContain("BACKUP");
+		expect(without).toContain('echo "==> 1/35  Bucket"');
+	});
+
+	it("is made beside the tables' bucket, its rule put on afresh, and its binding printed", () => {
+		const run = scripted({ "provision.sh": provisionScript(21) });
+		const plan = run("provision.sh", ["--dry-run"], {});
+		expect(plan.status, plan.out).toBe(0);
+		expect(plan.out).toContain("Backup:  plovent-events-backup");
+		const lines = plan.out.split("\n");
+		const at = (text: string) => lines.findIndex((line) => line.includes(text));
+		expect(at("==> 1/37  Bucket")).toBeLessThan(at("==> 2/37  Backup bucket"));
+		expect(at("==> 3/37  Backup expiry")).toBeLessThan(at("==> 4/37  Recording expiry"));
+		expect(plan.out).toContain(
+			"npx wrangler r2 bucket lifecycle add plovent-events-backup backup-expiry --expire-days 21 --force",
+		);
+		// A dry run asks wrangler for the account alone.
+		expect(plan.asked).toEqual(["wrangler whoami"]);
+	});
+
+	it("is made alone for a deployment made before, with no catalog token", () => {
+		const run = scripted({ "provision.sh": provisionScript(14) });
+		const made = run("provision.sh", ["--backup-only"], { BUCKET: "my-events" });
+		expect(made.status, made.out).toBe(0);
+		expect(made.asked).toEqual([
+			"wrangler r2 bucket create my-events-backup",
+			"wrangler r2 bucket lifecycle remove my-events-backup --name backup-expiry",
+			"wrangler r2 bucket lifecycle add my-events-backup backup-expiry --expire-days 14 --force",
+		]);
+		expect(made.out).toContain('{ "binding": "BACKUP", "bucket_name": "my-events-backup" }');
+		expect(made.out).toContain('"BACKUP_RETENTION_DAYS": 14');
+	});
+
+	it("is never the tables' own bucket, whose tables its rule would delete", () => {
+		const run = scripted({ "provision.sh": provisionScript(21) });
+		for (const args of [["--backup-only"], ["--dry-run"]]) {
+			const refused = run("provision.sh", args, {
+				BUCKET: "my-events",
+				BACKUP_BUCKET: "my-events",
+			});
+			expect(refused.status).toBe(1);
+			expect(refused.out).toContain("REFUSED: the backup's bucket is the tables' own");
+			expect(refused.asked).toEqual([]);
+		}
+	});
+
+	it("has its expiry checked by verify.sh, which fails without it", () => {
+		const run = scripted({ "verify.sh": verifyScript(21) });
+		const kept = run("verify.sh", [], {
+			LIFECYCLE:
+				"name:    backup-expiry\\nenabled: Yes\\nprefix:  (all prefixes)\\naction:  Expire objects after 21 days\\n",
+		});
+		expect(kept.out).toContain(
+			"plovent-events-backup: each copy deleted 21 days after it was written",
+		);
+		expect(kept.asked).toContain("wrangler r2 bucket lifecycle list plovent-events-backup");
+		const unkept = run("verify.sh", [], { LIFECYCLE: "" });
+		expect(unkept.status).toBe(1);
+		expect(unkept.out).toContain("THE BACKUP'S COPIES DO NOT EXPIRE AFTER 21 DAYS.");
+		expect(verifyScript(null)).not.toContain("Backup expiry");
+	});
+});
+
+/**
  * The teardown script, run by bash in a copy of the repository's shape: the
  * test deployment's own config, and an `npx` that records what it is asked
  * and answers `whoami` and a stream's `get` as wrangler would.
@@ -63,44 +192,29 @@ describe("the teardown script", () => {
 	/** A stream's id the test deployment's config binds. */
 	const BOUND_STREAM = "00000000000000000000000000000000";
 
+	it("refuses a live deployment's backup bucket as it refuses the bucket, bound yet or not", () => {
+		const bound = sandbox()({ BUCKET: "plovent-test-backup", WORKER: "old-worker" });
+		expect(bound.status).toBe(1);
+		expect(bound.out).toContain("REFUSED: the bucket plovent-test-backup is bound by");
+		// A config that names no backup: its bucket's backup is refused all the same.
+		const unbound = scripted({ "teardown.sh": teardownScript() }, (text) =>
+			text.replace(/^.*"binding": "BACKUP".*\n/m, ""),
+		)("teardown.sh", [], { BUCKET: "plovent-test-backup", WORKER: "old-worker" });
+		expect(unbound.status).toBe(1);
+		expect(unbound.out).toContain(
+			"REFUSED: the bucket plovent-test-backup is the backup of plovent-test, which apps/edge-self/wrangler.jsonc binds",
+		);
+		expect(unbound.asked).toEqual([]);
+		// A torn-down deployment's own backup stays, and says so.
+		const old = sandbox()({ BUCKET: "old-bucket", WORKER: "old-worker" }, "old-bucket\n");
+		expect(old.status, old.out).toBe(0);
+		expect(old.out).toContain("It leaves its backup's bucket, old-bucket-backup, if it has one");
+		expect(old.asked.some((line) => line.includes("old-bucket-backup"))).toBe(false);
+	});
+
 	function sandbox() {
-		const root = mkdtempSync(join(tmpdir(), "plovent-teardown-"));
-		mkdirSync(join(root, "infra"));
-		mkdirSync(join(root, "apps", "edge-self"), { recursive: true });
-		mkdirSync(join(root, "bin"));
-		writeFileSync(join(root, "infra", "teardown.sh"), teardownScript());
-		copyFileSync(
-			new URL("../apps/edge-self/wrangler.jsonc", import.meta.url),
-			join(root, "apps", "edge-self", "wrangler.jsonc"),
-		);
-		writeFileSync(
-			join(root, "bin", "npx"),
-			[
-				"#!/usr/bin/env bash",
-				'echo "$*" >> "$NPX_LOG"',
-				'if [ "$2" = "whoami" ]; then echo "Account ID 0123456789abcdef0123456789abcdef"; fi',
-				'if [ "$2 $3 $4" = "pipelines streams get" ]; then printf \'{"id": "%s"}\\n\' "$STREAM_ID"; fi',
-				"exit 0",
-			].join("\n"),
-			{ mode: 0o755 },
-		);
-		const log = join(root, "npx.log");
-		return (env: Record<string, string>, typed = "") => {
-			const done = spawnSync("bash", [join(root, "infra", "teardown.sh")], {
-				encoding: "utf8",
-				input: typed,
-				// Nothing of the caller's: no API or catalog token reaches the script.
-				env: {
-					PATH: `${join(root, "bin")}:${process.env.PATH ?? ""}`,
-					HOME: root,
-					NPX_LOG: log,
-					STREAM_ID: "ffffffffffffffffffffffffffffffff",
-					...env,
-				},
-			});
-			const asked = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
-			return { status: done.status, out: `${done.stdout}${done.stderr}`, asked };
-		};
+		const run = scripted({ "teardown.sh": teardownScript() });
+		return (env: Record<string, string>, typed = "") => run("teardown.sh", [], env, typed);
 	}
 
 	it("names no bucket or Worker by default: it asks for both, and asks wrangler nothing", () => {

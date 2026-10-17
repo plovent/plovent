@@ -1,8 +1,8 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "types": ["@cloudflare/workers-types"]
+    "types": ["@cloudflare/workers-types", "@cloudflare/vitest-pool-workers/types"]
   },
   // What a `.wasm` import is: the SQL parser's WebAssembly, `@plovent/sql/worker`.
-  "include": ["src/**/*.ts", "../../packages/sql/src/wasm.d.ts"]
+  "include": ["src/**/*.ts", "test/**/*.ts", "vitest.config.ts", "../../packages/sql/src/wasm.d.ts"]
 }

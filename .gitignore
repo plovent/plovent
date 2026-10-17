@@ -23,6 +23,10 @@ infra/.erasure-token
 # The v1 API's ADMIN_TOKEN for the test deployment. Never committed.
 infra/.api-token
 
+# What a restore from the backup copied back, for its clean-up
+# (scripts/restore-from-backup.ts): one deployment's, never the repository's.
+restore-*.json
+
 # Python's caches and environments: the Spark scripts', ruff's
 # (scripts/ruff.sh) and the conformance harness's.
 __pycache__/

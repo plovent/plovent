@@ -1684,6 +1684,18 @@ interface Env {
 	 */
 	TABLES?: R2Bucket;
 	/**
+	 * The daily backup's bucket (docs/recovery.md §6), a second bucket, never
+	 * `TABLES`': after the daily job, every object of the tables and of the
+	 * activity record's archive is copied there under its own key, a copy made
+	 * again once it is six days old (`backup.ts`). Its lifecycle rule
+	 * deletes each `BACKUP_RETENTION_DAYS` after it was written, which keeps an
+	 * erased person's rows out of it within the month (research/dpa-erasure.md).
+	 * Made with its rule by `pnpm provision --backup`. Without it, no backup.
+	 */
+	BACKUP?: R2Bucket;
+	/** How many days a copy lasts, as the backup bucket's lifecycle rule says: 21 unless set, and at most 21. */
+	BACKUP_RETENTION_DAYS?: string | number;
+	/**
 	 * Where `POST /v0/exports` writes each query's rows, under `exports/`, a
 	 * day each: the hourly cron deletes them after. Without it, 404.
 	 */
@@ -2917,9 +2929,10 @@ const HOURLY_MINUTE = 15;
 
 /**
  * The daily job, from the hourly cron at `DAILY_JOB_HOUR` UTC: queued erasures,
- * then the rollup compacted. Every day, not only when erasures are waiting —
- * there is a settled day of rollup to compact every day. A deployment without
- * the job has nothing to do here.
+ * then the rollup compacted, and then, where `BACKUP` is bound, the tables
+ * backed up. Every day, not only when erasures are waiting — there is a
+ * settled day of rollup to compact every day. A deployment without the job
+ * has nothing to do here.
  */
 async function runDaily(
 	controller: ScheduledController,
@@ -2932,7 +2945,7 @@ async function runDaily(
 	if (new Date(controller.scheduledTime).getUTCHours() !== hour) return null;
 
 	try {
-		const outcome = await DAILY_JOB.getByName(DAILY_JOB_NAME).run();
+		const outcome = await DAILY_JOB.getByName(DAILY_JOB_NAME).daily();
 		console.log("daily job", JSON.stringify(outcome));
 		return outcome;
 	} catch (error) {

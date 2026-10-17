@@ -1,12 +1,15 @@
 /**
  * The daily job's object against a stand-in container: what it starts, that
- * one run goes at a time, how a run's end is logged, and the 30-minute cap.
- * A real container needs Cloudflare; this holds the object to the parts of
- * `ctx.container` it uses.
+ * one run goes at a time, how a run's end is logged, the 30-minute cap, and
+ * the backup waiting for a run to end. A real container needs Cloudflare;
+ * this holds the object to the parts of `ctx.container` it uses. The backup's
+ * copying is held to real buckets in workerd (`test/backup.test.ts`).
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { BACKUP_HEARTBEAT } from "./backup.ts";
 import { DailyJob, type DailyJobEnv } from "./daily-job.ts";
+import type { HealthNamespace, Outcome } from "./heartbeat.ts";
 
 const ENV: DailyJobEnv = {
 	R2_SQL_ACCOUNT_ID: "account",
@@ -67,6 +70,7 @@ function object(container: ReturnType<typeof standIn>, env: DailyJobEnv = ENV) {
 		storage: {
 			put: async (key: string, value: unknown) => void stored.set(key, value),
 			get: async (key: string) => stored.get(key),
+			delete: async (key: string) => stored.delete(key),
 			setAlarm: async (at: number) => void alarms.push(at),
 		},
 		blockConcurrencyWhile: async <T>(work: () => Promise<T>) => work(),
@@ -287,6 +291,143 @@ describe("DailyJob", () => {
 		container.exit(0);
 		await vi.waitFor(() =>
 			expect(log).toHaveBeenCalledWith("daily job finished", JSON.stringify({ exitCode: 0 })),
+		);
+	});
+});
+
+/** An empty bucket, as far as the backup lists one: a run over it ends at once. */
+const EMPTY = {
+	list: async () => ({ objects: [], truncated: false, delimitedPrefixes: [] }),
+} as unknown as R2Bucket;
+
+/** The health object, recording what the job tells it. */
+function healthStandIn() {
+	const beats: Array<{ name: string; outcome: Outcome }> = [];
+	const expected: Array<{ name: string; due_at: number }> = [];
+	const forgotten: string[] = [];
+	const object = {
+		beat: async (name: string, outcome: Outcome) => void beats.push({ name, outcome }),
+		expect: async (name: string, due_at: number) => void expected.push({ name, due_at }),
+		forget: async (name: string) => void forgotten.push(name),
+	};
+	const namespace = { getByName: () => object } as unknown as HealthNamespace;
+	return { namespace, beats, expected, forgotten };
+}
+
+describe("the day's run, and its backup", () => {
+	const backed = (health: HealthNamespace): DailyJobEnv => ({
+		...ENV,
+		TABLES: EMPTY,
+		BACKUP: EMPTY,
+		HEALTH: health,
+	});
+
+	it("backs up once the container's run has ended, however it ended", async () => {
+		logged();
+		failures();
+		const health = healthStandIn();
+		const container = standIn();
+		const { job, alarms } = object(container, backed(health.namespace));
+		expect(await job.daily()).toEqual({ started: true });
+		// While the run goes, the alarm is the watch's, and the backup waits.
+		await job.alarm();
+		expect(health.beats).toEqual([]);
+		const watched = alarms.length;
+		container.exit(1);
+		// The run's end gives the alarm to the backup, at once.
+		await vi.waitFor(() => expect(alarms.length).toBe(watched + 1));
+		await job.alarm();
+		expect(health.expected).toEqual([{ name: BACKUP_HEARTBEAT, due_at: expect.any(Number) }]);
+		expect(health.beats).toEqual([
+			{
+				name: BACKUP_HEARTBEAT,
+				outcome: {
+					ok: true,
+					due_at: expect.any(Number),
+					report: { files_copied: 0, bytes_copied: 0, files_skipped: 0, errors: 0 },
+				},
+			},
+		]);
+		// Once a day: the next alarm, or the next run's end, backs up nothing more.
+		await job.alarm();
+		expect(health.beats).toHaveLength(1);
+	});
+
+	it("starts at once where the day's run cannot start", async () => {
+		logged();
+		failures();
+		const health = healthStandIn();
+		const { job, alarms } = object(standIn(), {
+			...backed(health.namespace),
+			ERASURE_TOKEN: undefined,
+		});
+		expect((await job.daily()).started).toBe(false);
+		expect(alarms).toHaveLength(1);
+		await job.alarm();
+		expect(health.beats.map((beat) => [beat.name, beat.outcome.ok])).toEqual([
+			[BACKUP_HEARTBEAT, true],
+		]);
+	});
+
+	it("waits for a run already going, started by `POST /v0/erasures/run` say", async () => {
+		logged();
+		failures();
+		const health = healthStandIn();
+		const container = standIn(true);
+		const { job, alarms, stored } = object(container, backed(health.namespace));
+		stored.set("started_at", Date.now());
+		await vi.waitFor(() => expect(container.timeout).toBe(30 * 60_000));
+		expect(await job.daily()).toEqual({ started: false, reason: "a run is already going" });
+		expect(alarms).toHaveLength(0);
+		// The watch's alarm, a minute on: the run is not stopped, and the backup waits.
+		await job.alarm();
+		expect(container.destroyed).toBeNull();
+		expect(alarms).toHaveLength(1);
+		expect(health.beats).toEqual([]);
+		container.exit(0);
+		await vi.waitFor(() => expect(alarms.length).toBeGreaterThan(0));
+		await job.alarm();
+		expect(health.beats.map((beat) => beat.name)).toEqual([BACKUP_HEARTBEAT]);
+	});
+
+	it("without a backup bucket, runs the job as before and forgets the backup's heartbeat", async () => {
+		logged();
+		const health = healthStandIn();
+		const container = standIn();
+		const { job, stored } = object(container, { ...ENV, HEALTH: health.namespace });
+		expect(await job.daily()).toEqual({ started: true });
+		expect(health.forgotten).toEqual([BACKUP_HEARTBEAT]);
+		expect([...stored.keys()]).not.toContain("backup_due");
+		container.exit(0);
+		await vi.waitFor(async () => expect((await job.lastRun())?.exit_code).toBe(0));
+		await job.alarm();
+		expect(health.beats).toEqual([]);
+	});
+
+	it("fails the backup's heartbeat where the copies would outlast 21 days, copying nothing", async () => {
+		logged();
+		const errors = failures();
+		const health = healthStandIn();
+		const { job } = object(standIn(), {
+			...backed(health.namespace),
+			ERASURE_TOKEN: undefined,
+			BACKUP_RETENTION_DAYS: 30,
+		});
+		await job.daily();
+		await job.alarm();
+		expect(health.beats).toEqual([
+			{
+				name: BACKUP_HEARTBEAT,
+				outcome: {
+					ok: false,
+					error: "RangeError",
+					report: { files_copied: 0, bytes_copied: 0, files_skipped: 0, errors: 0 },
+				},
+			},
+		]);
+		expect(errors).toHaveBeenCalledWith(
+			"backup not run",
+			expect.stringContaining("BACKUP_RETENTION_DAYS is 30"),
 		);
 	});
 });

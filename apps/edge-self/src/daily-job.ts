@@ -39,11 +39,33 @@
  * It keeps its last run, when it started and how it ended, for the
  * deployment's health check (`health.ts`): a run that failed is an error in
  * the log when it ends, and a problem in `GET /v0/health` until the next.
+ *
+ * And, where `BACKUP` is bound, the daily backup (`backup.ts`, docs/recovery.md
+ * §6): once the day's run has ended, so its erasures' rewrite is in what is
+ * copied, the tables are copied to the backup bucket a page an alarm, the
+ * container's watch taking the alarm back should a run start meanwhile. Each
+ * backup ends in its heartbeat, with what it copied (API.md §4.8).
  */
 
 import { DurableObject } from "cloudflare:workers";
 import { StaticProjectRegistry } from "@plovent/adapters";
-import { productsOf } from "@plovent/schema";
+import { backupRetentionDays, productsOf } from "@plovent/schema";
+import {
+	BACKUP_ALLOWANCE_MS,
+	BACKUP_HEARTBEAT,
+	BackupRefused,
+	type BackupRun,
+	backupPage,
+	backupRun,
+	reportOf,
+} from "./backup.ts";
+import {
+	errorName,
+	expectHeartbeat,
+	forgetHeartbeat,
+	type HealthNamespace,
+	keepHeartbeat,
+} from "./heartbeat.ts";
 
 export interface DailyJobEnv {
 	R2_SQL_ACCOUNT_ID?: string;
@@ -79,6 +101,14 @@ export interface DailyJobEnv {
 	PROJECT_ID?: string;
 	/** The parked products the deployment offers (API.md §3.12): their parts of the job run only where they are. */
 	PRODUCTS?: string | readonly string[];
+	/** The bucket the tables live in: what the backup copies from. */
+	TABLES?: R2Bucket;
+	/** The backup bucket (docs/recovery.md §6): unbound, nothing is backed up. */
+	BACKUP?: R2Bucket;
+	/** How many days a copy lasts, as the backup bucket's lifecycle rule says: 21 unless set, and at most. */
+	BACKUP_RETENTION_DAYS?: string | number;
+	/** The deployment's heartbeats: the backup's is kept there. */
+	HEALTH?: HealthNamespace;
 }
 
 /**
@@ -131,6 +161,19 @@ const RUN_CAP_MS = 30 * 60_000;
 /** How often an alarm looks in on a run. */
 const WATCH_MS = 60_000;
 
+/** A backup due: set by the day's run, and taken once no run is going. */
+const BACKUP_DUE = "backup_due";
+/** The backup going, between its alarms: where it got to, and what it has done. */
+const BACKUP_RUN = "backup_run";
+
+/**
+ * What one alarm's page of the backup may spend: half an invocation's 10,000
+ * subrequests, and five of an alarm's fifteen minutes. A run of a bigger
+ * bucket is the next alarm's, set at once.
+ */
+const BACKUP_SUBREQUESTS = 5_000;
+const BACKUP_PAGE_MS = 5 * 60_000;
+
 export class DailyJob extends DurableObject<DailyJobEnv> {
 	/** This instance's watch on the container's exit, while it has one. */
 	private watching: Promise<void> | null = null;
@@ -144,6 +187,25 @@ export class DailyJob extends DurableObject<DailyJobEnv> {
 			void ctx.blockConcurrencyWhile(() => container.setInactivityTimeout(RUN_CAP_MS));
 			this.watch(container);
 		}
+	}
+
+	/**
+	 * The day's run, from the cron: the whole job, and then, where `BACKUP` is
+	 * bound, the backup, once no run is going, so what is copied is what the
+	 * run left. A run that does not start leaves nothing to wait for: the
+	 * backup starts now. Without `BACKUP`, its heartbeat is forgotten: a
+	 * backup turned off is never late.
+	 */
+	async daily(): Promise<{ started: boolean; reason?: string }> {
+		if (!this.env.BACKUP) {
+			await forgetHeartbeat(this.env.HEALTH, BACKUP_HEARTBEAT);
+			return this.run();
+		}
+		await this.ctx.storage.put(BACKUP_DUE, Date.now());
+		const outcome = await this.run();
+		// A run going, started now or before, takes the alarm, and its end gives it back.
+		if (!this.ctx.container?.running) await this.ctx.storage.setAlarm(Date.now());
+		return outcome;
 	}
 
 	/**
@@ -246,10 +308,10 @@ export class DailyJob extends DurableObject<DailyJobEnv> {
 		};
 	}
 
-	/** Looks in on a run, and stops it at the cap. */
+	/** Looks in on a run, and stops it at the cap; with none going, the backup's next page. */
 	override async alarm(): Promise<void> {
 		const container = this.ctx.container;
-		if (!container?.running) return;
+		if (!container?.running) return this.backingUp();
 		const startedAt = (await this.ctx.storage.get<number>("started_at")) ?? 0;
 		if (Date.now() - startedAt >= RUN_CAP_MS) {
 			// The watch logs it as failed, with this reason.
@@ -264,6 +326,103 @@ export class DailyJob extends DurableObject<DailyJobEnv> {
 	/** The last run: when it started and how it ended; null before the first. */
 	async lastRun(): Promise<DailyRun | null> {
 		return (await this.ctx.storage.get<DailyRun>(LAST_RUN)) ?? null;
+	}
+
+	/**
+	 * The backup's next page, where one is going or due: another alarm at once
+	 * where it is not done, its heartbeat where it is. A listing that fails is
+	 * thrown, so Cloudflare tries the alarm again; a run left stopped is taken
+	 * up again by the next day's.
+	 */
+	private async backingUp(): Promise<void> {
+		const { storage } = this.ctx;
+		const { TABLES, BACKUP, HEALTH } = this.env;
+		let run = (await storage.get<BackupRun>(BACKUP_RUN)) ?? null;
+		if (run === null) {
+			if ((await storage.get(BACKUP_DUE)) === undefined) return;
+			await storage.delete(BACKUP_DUE);
+			// Unbound since it came due: nothing to do, and nothing to keep.
+			if (!BACKUP) return;
+			run = backupRun(Date.now());
+			// A first backup that never ends is late, as one that stops going well is.
+			await expectHeartbeat(HEALTH, BACKUP_HEARTBEAT, run.started_at + BACKUP_ALLOWANCE_MS);
+		}
+		if (!BACKUP) {
+			await storage.delete(BACKUP_RUN);
+			return;
+		}
+		if (!TABLES) {
+			console.error(
+				"backup not run",
+				"it copies from TABLES, the tables' bucket, which is unbound",
+			);
+			return this.backedUp(run, "NoTables");
+		}
+		// Read only to refuse a setting the bucket's lifecycle rule cannot be:
+		// every copy is made again at six days, whatever the retention.
+		try {
+			backupRetentionDays(this.env.BACKUP_RETENTION_DAYS);
+		} catch (error) {
+			console.error("backup not run", error instanceof Error ? error.message : String(error));
+			return this.backedUp(run, errorName(error));
+		}
+		let done: boolean;
+		try {
+			const now = Date.now();
+			done = await backupPage(TABLES, BACKUP, run, {
+				now,
+				subrequests: BACKUP_SUBREQUESTS,
+				until: now + BACKUP_PAGE_MS,
+			});
+		} catch (error) {
+			if (error instanceof BackupRefused) {
+				console.error("backup not run", error.message);
+				return this.backedUp(run, error.name);
+			}
+			await storage.put(BACKUP_RUN, run);
+			throw error;
+		}
+		if (!done) {
+			await storage.put(BACKUP_RUN, run);
+			await storage.setAlarm(Date.now());
+			return;
+		}
+		await this.backedUp(run, run.errors > 0 ? (run.error ?? "Error") : null);
+	}
+
+	/**
+	 * A backup's end: its log line and its heartbeat, due again in two days
+	 * where every copy was made, failing where one was not. Then the next,
+	 * should one have come due while this one ran.
+	 */
+	private async backedUp(run: BackupRun, error: string | null): Promise<void> {
+		const { storage } = this.ctx;
+		await storage.delete(BACKUP_RUN);
+		const report = reportOf(run);
+		const at = Date.now();
+		const ms = at - run.started_at;
+		if (error === null) {
+			console.log("backup finished", JSON.stringify({ ...report, ms }));
+			await keepHeartbeat(this.env.HEALTH, BACKUP_HEARTBEAT, {
+				ok: true,
+				due_at: at + BACKUP_ALLOWANCE_MS,
+				report,
+			});
+		} else {
+			// An error, so Workers Issues says so: the copies it missed are made by the next.
+			console.error("backup failed", JSON.stringify({ ...report, error, ms }));
+			await keepHeartbeat(this.env.HEALTH, BACKUP_HEARTBEAT, { ok: false, error, report });
+		}
+		if ((await storage.get(BACKUP_DUE)) !== undefined) await storage.setAlarm(Date.now());
+	}
+
+	/** Gives a backup going or due the alarm, once a run has ended. */
+	private async backupsTurn(): Promise<void> {
+		const { storage } = this.ctx;
+		const waiting =
+			(await storage.get(BACKUP_RUN)) !== undefined ||
+			(await storage.get(BACKUP_DUE)) !== undefined;
+		if (waiting) await storage.setAlarm(Date.now());
 	}
 
 	/**
@@ -282,6 +441,8 @@ export class DailyJob extends DurableObject<DailyJobEnv> {
 				exit_code: exitCode,
 				reason,
 			} satisfies DailyRun);
+			// However it ended: a night the job fails, the tables are still copied.
+			await this.backupsTurn();
 		};
 		this.watching = container
 			.monitor()

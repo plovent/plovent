@@ -33,6 +33,8 @@ export default defineConfig({
 					],
 				},
 			},
+			// The daily backup, over real R2 buckets and objects.
+			"apps/edge-self/vitest.config.ts",
 			"packages/person/vitest.config.ts",
 			"packages/api/vitest.config.ts",
 			"packages/adapters/vitest.config.ts",
