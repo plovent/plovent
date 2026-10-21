@@ -1,0 +1,381 @@
+/**
+ * What plovent's internal events say to a person, in a chat channel or an
+ * email: PostHog's `EventKindSpec` and the message builders its alert
+ * destinations share (`products/alerts_platform/backend/facade/contracts.py`
+ * and `products/alerts/backend/logic/destination_configs.py` at `0899a94`,
+ * MIT): a header, lines, labelled details and links, written once and
+ * rendered for each kind of destination — `teams_text` for Microsoft Teams
+ * and, as PostHog's `DiscordDestination` does, for Discord; and for email,
+ * PostHog's alert platform email (`delivery/email.py`), its headline the
+ * subject and its details the body. Every string is a Hog template, rendered
+ * against the event when it is sent.
+ *
+ * The notices: a logs alert's four kinds, PostHog's `EVENT_KIND_CONFIG`
+ * (`products/logs/backend/alert_destinations.py`); an insight alert firing,
+ * PostHog's `insight-alert-firing` sub-template
+ * (`frontend/src/scenes/hog-functions/sub-templates/sub-templates.ts`), and
+ * its failure and auto-disable, which PostHog emails its owners
+ * (`posthog/templates/email/alert_check_failed_to_evaluate.html`,
+ * `alert_disabled.html`); and plovent's own, a subscription's delivery and
+ * a change request waiting for a person, after PostHog's approval email
+ * (`posthog/templates/email/approval_requested.html`).
+ *
+ * Where it differs: PostHog's links point into its app, which plovent does
+ * not have, so a notice links only where plovent serves a page — a change
+ * request's approval page. Email is text, never HTML: what an event carries
+ * is never markup in an inbox.
+ *
+ * A destination made from Discord's, Teams' or email's template that hears
+ * exactly one of these events, its message not given, starts with the
+ * notice's, as PostHog's sub-templates fill a destination made in its app
+ * (`noticeDefaults`).
+ */
+
+import { addressList } from "./email.ts";
+import {
+	CHANGE_REQUEST_CREATED,
+	INSIGHT_ALERT_AUTO_DISABLED,
+	INSIGHT_ALERT_ERRORED,
+	INSIGHT_ALERT_FIRING,
+	internalEventIds,
+	LOGS_ALERT_AUTO_DISABLED,
+	LOGS_ALERT_ERRORED,
+	LOGS_ALERT_FIRING,
+	LOGS_ALERT_RESOLVED,
+	SUBSCRIPTION_DELIVERED,
+} from "./internal.ts";
+import { EMAIL_TEMPLATE_ID } from "./templates/email.ts";
+
+/** A link a notice ends with: `AlertDestinationAction`. */
+export interface NoticeAction {
+	url: string;
+	label: string;
+}
+
+/** Everything one internal event says in a notification: PostHog's `EventKindSpec`, less its webhook body. */
+export interface NoticeSpec {
+	event_id: string;
+	/** How a destination's name and description call it: firing, resolved, delivered. */
+	display_kind: string;
+	header: string;
+	details: readonly (readonly [label: string, value: string])[];
+	/** What its destinations' names start with, PostHog's `product_label`. */
+	product_label: string;
+	intro_lines?: readonly string[];
+	actions?: readonly NoticeAction[];
+	/** PostHog's sub-template's own Discord and Teams texts, where it writes them rather than `teams_text`'s. */
+	discord?: string;
+	teams?: string;
+}
+
+/** The message destinations, by the kind a request names: their templates. */
+export const NOTICE_TEMPLATES = {
+	discord: "template-discord",
+	teams: "template-microsoft-teams",
+	email: EMAIL_TEMPLATE_ID,
+} as const;
+
+export type NoticeKind = keyof typeof NOTICE_TEMPLATES;
+
+/** Where a notice goes: a chat channel's incoming webhook, or the project's own addresses. */
+export type NoticeTarget =
+	| { type: "discord" | "teams"; webhook_url: string }
+	| { type: "email"; email_addresses: readonly string[] };
+
+/** PostHog's `teams_text`: the header in bold, the lines, the details, the links. */
+export function teamsText(spec: NoticeSpec): string {
+	const parts = [`**${spec.header}**`, ...(spec.intro_lines ?? [])];
+	if (spec.details.length > 0) {
+		parts.push(spec.details.map(([label, value]) => `**${label}:** ${value}`).join("\n\n"));
+	}
+	if (spec.actions?.length) {
+		parts.push(spec.actions.map((action) => `[${action.label}](${action.url})`).join(" · "));
+	}
+	return parts.join("\n\n");
+}
+
+/** An email's body, as text: the headline, the lines, each detail on its own, the links. */
+export function emailText(spec: NoticeSpec): string {
+	const parts = [spec.header, ...(spec.intro_lines ?? [])];
+	if (spec.details.length > 0) {
+		parts.push(spec.details.map(([label, value]) => `${label}: ${value}`).join("\n"));
+	}
+	if (spec.actions?.length) {
+		parts.push(spec.actions.map((action) => `${action.label}: ${action.url}`).join("\n"));
+	}
+	return parts.join("\n\n");
+}
+
+/** An email message for the addresses: the first to, the rest copied; the notice its subject and body. */
+export function emailMessage(spec: NoticeSpec, addresses: readonly string[]) {
+	const [to = "", ...rest] = addresses;
+	return {
+		to: { email: to, name: "" },
+		...(rest.length > 0 ? { cc: rest.join(", ") } : {}),
+		subject: spec.header,
+		text: emailText(spec),
+	};
+}
+
+/** A destination's inputs for one notice: its message, and where it goes. */
+export function noticeInputs(
+	spec: NoticeSpec,
+	target: NoticeTarget,
+): Record<string, { value: unknown }> {
+	if (target.type === "email")
+		return { email: { value: emailMessage(spec, target.email_addresses) } };
+	if (target.type === "discord") {
+		return {
+			webhookUrl: { value: target.webhook_url },
+			content: { value: spec.discord ?? teamsText(spec) },
+		};
+	}
+	return {
+		webhookUrl: { value: target.webhook_url },
+		text: { value: spec.teams ?? teamsText(spec) },
+	};
+}
+
+/** How a destination's name calls where it goes: never a URL, which is its credential, nor an address. */
+export function noticeTargetName(target: NoticeTarget): string {
+	if (target.type !== "email") return target.type === "discord" ? "Discord" : "Microsoft Teams";
+	const count = target.email_addresses.length;
+	return count === 1 ? "Email" : `Email (${count} recipients)`;
+}
+
+/** A function's name, at most 400 characters, as PostHog's `clip_hog_function_name` cuts it. */
+export function clipFunctionName(name: string): string {
+	const characters = Array.from(name);
+	return characters.length <= 400 ? name : `${characters.slice(0, 399).join("")}…`;
+}
+
+/**
+ * One `internal_destination` for one notice, `build_alert_destination_config`:
+ * named "<product> — <name> (<kind>) → <where>", hearing the notice's event
+ * where the filters' properties match.
+ */
+export function noticeFunction(
+	spec: NoticeSpec,
+	target: NoticeTarget,
+	about: { name: string; properties: unknown[] },
+) {
+	const product = spec.product_label.charAt(0).toUpperCase() + spec.product_label.slice(1);
+	return {
+		type: "internal_destination" as const,
+		enabled: true as const,
+		filters: {
+			source: "internal-events",
+			events: [{ id: spec.event_id, type: "events" }],
+			properties: about.properties,
+		},
+		name: clipFunctionName(
+			`${product} — ${about.name} (${spec.display_kind}) → ${noticeTargetName(target)}`,
+		),
+		description: `Sends ${spec.display_kind} notifications for ${spec.product_label} "${about.name}".`,
+		template_id: NOTICE_TEMPLATES[target.type],
+		inputs: noticeInputs(spec, target),
+	};
+}
+
+// ---------------------------------------------------------------------------
+// The notices.
+
+const LOGS_ALERT = "logs alert";
+const COUNT_IN_WINDOW =
+	"{event.properties.result_count} logs in {event.properties.window_minutes}m " +
+	"(threshold: {event.properties.threshold_operator} {event.properties.threshold_count})";
+
+/** A logs alert's four, PostHog's `EVENT_KIND_CONFIG`: firing, resolved, auto-disabled, errored. */
+export const LOGS_ALERT_NOTICES: readonly NoticeSpec[] = [
+	{
+		event_id: LOGS_ALERT_FIRING,
+		display_kind: "firing",
+		header: "🔴 Log alert '{event.properties.alert_name}' is firing",
+		details: [["Threshold breached", COUNT_IN_WINDOW]],
+		product_label: LOGS_ALERT,
+	},
+	{
+		event_id: LOGS_ALERT_RESOLVED,
+		display_kind: "resolved",
+		header: "🟢 Log alert '{event.properties.alert_name}' has resolved",
+		details: [["Current count", COUNT_IN_WINDOW]],
+		product_label: LOGS_ALERT,
+	},
+	{
+		event_id: LOGS_ALERT_AUTO_DISABLED,
+		display_kind: "auto-disabled",
+		header: "⚠️ Log alert '{event.properties.alert_name}' was auto-disabled",
+		details: [
+			["Reason", "{event.properties.consecutive_failures} consecutive check failures."],
+			["Last error", "{event.properties.last_error_message}"],
+		],
+		product_label: LOGS_ALERT,
+	},
+	{
+		event_id: LOGS_ALERT_ERRORED,
+		display_kind: "errored",
+		header: "🟡 Log alert '{event.properties.alert_name}' couldn't evaluate",
+		details: [
+			["Reason", "{event.properties.error_message}"],
+			["Failure count", "{event.properties.consecutive_failures}"],
+		],
+		product_label: LOGS_ALERT,
+	},
+];
+
+const INSIGHT_ALERT = "alert";
+
+/**
+ * An insight alert firing, PostHog's sub-template's words less its links;
+ * and its check failing and its turning off, which PostHog emails its
+ * owners, in its emails' words.
+ */
+export const INSIGHT_ALERT_NOTICES: readonly NoticeSpec[] = [
+	{
+		event_id: INSIGHT_ALERT_FIRING,
+		display_kind: "firing",
+		header:
+			"Alert '{event.properties.alert_name}' firing for insight '{event.properties.insight_name}'",
+		intro_lines: ["{event.properties.breaches}"],
+		details: [["Project", "{project.name}"]],
+		product_label: INSIGHT_ALERT,
+		discord:
+			"**Alert '{event.properties.alert_name}' firing** for insight '{event.properties.insight_name}'\n{event.properties.breaches}",
+		teams:
+			"**Alert '{event.properties.alert_name}' firing** for insight '{event.properties.insight_name}'\n\n{event.properties.breaches}",
+	},
+	{
+		event_id: INSIGHT_ALERT_ERRORED,
+		display_kind: "errored",
+		header: "🟡 Alert '{event.properties.alert_name}' couldn't evaluate",
+		intro_lines: [
+			"Plovent could not evaluate this alert. This can happen when the insight or alert settings need attention, or when plovent has a temporary problem.",
+		],
+		details: [
+			["Insight", "{event.properties.insight_name}"],
+			["Error", "{event.properties.error_message}"],
+			[
+				"Next try",
+				"{notEmpty(event.properties.next_check_at) ? event.properties.next_check_at : 'at the next scheduled check'}",
+			],
+		],
+		product_label: INSIGHT_ALERT,
+	},
+	{
+		event_id: INSIGHT_ALERT_AUTO_DISABLED,
+		display_kind: "auto-disabled",
+		header: "⚠️ Alert '{event.properties.alert_name}' was automatically disabled",
+		intro_lines: [
+			"Its configuration is no longer valid. To resume monitoring, fix the issue below and enable the alert again.",
+		],
+		details: [
+			["Insight", "{event.properties.insight_name}"],
+			["Error", "{event.properties.error_message}"],
+		],
+		product_label: INSIGHT_ALERT,
+	},
+];
+
+/**
+ * A subscription delivered: its title and schedule, and each insight in
+ * order — its answer as JSON, or why it has none. PostHog sends an image of
+ * each; its text summary of an answer (`build_results_summary`) is not
+ * ported, so this is the data as asked.
+ */
+export const SUBSCRIPTION_NOTICE: NoticeSpec = {
+	event_id: SUBSCRIPTION_DELIVERED,
+	display_kind: "delivered",
+	header: "{event.properties.subscription_title}",
+	intro_lines: [
+		"{event.properties.summary}, from {event.properties.project_name}. Next: {notEmpty(event.properties.next_delivery_date) ? event.properties.next_delivery_date : 'none scheduled'}.",
+		"{arrayStringConcat(arrayMap(insight -> concat(empty(insight.name) ? 'An insight' : insight.name, ':\\n', notEmpty(insight.error) ? concat('Error: ', jsonStringify(insight.error)) : (notEmpty(insight.omitted) ? 'Left out: its answer was too large to send.' : jsonStringify(insight.answer, 2))), event.properties.insights), '\\n\\n')}",
+	],
+	details: [],
+	product_label: "subscription",
+};
+
+/**
+ * A change request waiting for a person (API.md §5.45): who asks, what, why
+ * it was refused, and where to decide it. PostHog's approval email, its
+ * words, with the request's details.
+ */
+export const CHANGE_REQUEST_NOTICE: NoticeSpec = {
+	event_id: CHANGE_REQUEST_CREATED,
+	display_kind: "waiting",
+	header: "{event.properties.requested_by} needs your sign-off",
+	intro_lines: [
+		"{event.properties.requested_by} wants to make a change in {project.name} and needs your approval before it goes live.",
+	],
+	details: [
+		["Change", "{event.properties.operation} on {event.properties.item_key}"],
+		["Refused because", "{event.properties.refused_detail}"],
+		["Reason given", "{notEmpty(event.properties.reason) ? event.properties.reason : 'none'}"],
+		["Expires", "{event.properties.expires_at}"],
+		[
+			"Review changes",
+			"{notEmpty(event.properties.approve_url) ? event.properties.approve_url : concat('POST /v0/approvals/', toString(event.properties.request_id), '/approve or /deny')}",
+		],
+	],
+	product_label: "change request",
+};
+
+const NOTICES: ReadonlyMap<string, NoticeSpec> = new Map(
+	[...LOGS_ALERT_NOTICES, ...INSIGHT_ALERT_NOTICES, SUBSCRIPTION_NOTICE, CHANGE_REQUEST_NOTICE].map(
+		(spec) => [spec.event_id, spec],
+	),
+);
+
+/** The notice for an internal event, where it has one. */
+export const noticeFor = (event: string): NoticeSpec | undefined => NOTICES.get(event);
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+
+const blank = (value: unknown) => value === undefined || value === null || value === "";
+
+/**
+ * A new destination's inputs with a notice's message where it gives none:
+ * one made from Discord's, Teams' or email's template whose filters name
+ * exactly one internal event with a notice. Its recipients and webhook are
+ * the request's alone.
+ */
+export function noticeDefaults(templateId: string, filters: unknown, inputs: unknown): unknown {
+	const kind = (Object.keys(NOTICE_TEMPLATES) as NoticeKind[]).find(
+		(one) => NOTICE_TEMPLATES[one] === templateId,
+	);
+	const events = internalEventIds(filters);
+	if (!kind || !events || events.length !== 1 || !isObject(inputs)) return inputs;
+	const spec = noticeFor(events[0] as string);
+	if (!spec) return inputs;
+	const filled: Record<string, unknown> = { ...inputs };
+	const given = (key: string) =>
+		isObject(inputs[key]) ? (inputs[key] as { value?: unknown }).value : undefined;
+	if (kind === "email") {
+		const value = given("email");
+		if (!isObject(value)) return inputs;
+		const message = emailMessage(spec, []);
+		filled.email = {
+			...(inputs.email as object),
+			value: {
+				...value,
+				subject: blank(value.subject) ? message.subject : value.subject,
+				text: blank(value.text) && blank(value.html) ? message.text : value.text,
+			},
+		};
+		return filled;
+	}
+	const key = kind === "discord" ? "content" : "text";
+	if (blank(given(key))) {
+		filled[key] = {
+			value: noticeInputs(spec, { type: kind, webhook_url: "" })[key]?.value,
+		};
+	}
+	return filled;
+}
+
+/** An email destination's recipients, as a read of it shows them: to, then cc, in order. */
+export function emailAddressesOf(value: unknown): string[] {
+	if (!isObject(value)) return [];
+	const to = isObject(value.to) && typeof value.to.email === "string" ? [value.to.email] : [];
+	return [...to, ...addressList(value.cc)].map((address) => address.trim()).filter(Boolean);
+}

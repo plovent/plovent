@@ -1708,15 +1708,19 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	},
 	createAlertDestination: {
 		summary:
-			"PostHog's Slack destination for an alert: not built before chat destinations. Make a webhook destination with `POST /v0/hog_functions`, an `internal_destination` naming the alert",
+			"Notify a webhook, a Teams or Discord channel, or the project's own email addresses of an alert: internal destinations naming it, made together — the alert firing, and for email its failing and turning off too. Five active at most. Needs `hog_function:write` beside `alert:write`. Slack is 501",
 		parameters: [ID],
-		responses: failures(401, 403, 501),
+		requestBody: { required: true, ...body("LogsAlertDestinationRequest") },
+		responses: {
+			"201": answer("The functions made", "LogsAlertDestinationCreated"),
+			...failures(400, 401, 403, 404, 501),
+		},
 	},
 	deleteAlertDestinations: {
-		summary:
-			"PostHog's removal of an alert's Slack destinations: not built before chat destinations. A destination made with `POST /v0/hog_functions` is deleted there",
+		summary: "Delete one of an alert's destinations: its whole group of functions",
 		parameters: [ID],
-		responses: failures(401, 403, 501),
+		requestBody: { required: true, ...body("LogsAlertDestinationDelete") },
+		responses: { "204": { description: "Deleted" }, ...failures(400, 401, 403, 404) },
 	},
 	listAnnotations: {
 		summary:

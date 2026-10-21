@@ -10,6 +10,7 @@
 import { describe, expect, it } from "vitest";
 import type { FilterContext } from "./filters.ts";
 import { saveHogFunction, type StoredHogFunction } from "./hogfunction.ts";
+import { templateById } from "./templates/index.ts";
 import {
 	INSIGHT_ALERT_FIRING,
 	listeningDestinations,
@@ -148,5 +149,36 @@ describe("the event, through a destination saved as the API saves one", () => {
 			fn.id,
 		]);
 		expect(matchInternalEvent("1", event(13), [fn], context).matched).toEqual([]);
+	});
+});
+
+describe("a subscription by email", () => {
+	it("is an email destination naming it, its message the subscription's notice", () => {
+		const { fn } = saveHogFunction(
+			{
+				type: "internal_destination",
+				enabled: true,
+				template_id: "template-email",
+				filters: naming([exactly(12)]),
+				inputs: { email: { value: { to: { email: "team@example.com" } } } },
+			},
+			{
+				current: null,
+				filters: { actions: new Map() },
+				template: templateById,
+				newId: () => `0199a3c1-0000-7000-8000-${String(++ids).padStart(12, "0")}`,
+				by: "test",
+				now: NOW,
+			},
+		);
+		expect(fn.template_id).toBe("template-email");
+		expect(fn.delivery_limits).toEqual({ per_day: 100, per_subject: null });
+		expect(fn.inputs.email?.value).toMatchObject({
+			to: { email: "team@example.com" },
+			subject: "{event.properties.subscription_title}",
+			text: expect.stringContaining("event.properties.insights"),
+		});
+		const heard = listeningDestinations([{ ...fn, encrypted_inputs: null }], 12);
+		expect(heard.map((one) => one.destination_type)).toEqual(["email"]);
 	});
 });

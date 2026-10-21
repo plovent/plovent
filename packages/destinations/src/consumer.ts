@@ -14,6 +14,7 @@
  */
 
 import type { InvocationMessage, OutcomeMessage } from "./dispatch.ts";
+import type { EmailSender } from "./email.ts";
 import { type ExecutorDeps, runInvocation } from "./executor.ts";
 import type { Fetcher } from "./fetch.ts";
 import { filterFunction } from "./filtering.ts";
@@ -49,6 +50,8 @@ export interface ConsumerDeps {
 	box: SecretBox | null;
 	destinations(project: string): DestinationsObject;
 	fetch: Fetcher;
+	/** The deployment's Email Service binding and sender; without it, an email destination fails, saying so. */
+	email?: EmailSender;
 	/** Invocations too big to queue, put in R2 by ingest. */
 	spilled?: { get(key: string): Promise<string | null>; delete(key: string): Promise<void> };
 	/** Events functions captured with `postHogCapture`, to ingest into the project. */
@@ -279,6 +282,7 @@ async function consumeProject(
 	const captured: CapturedEvent[] = [];
 	const executor: ExecutorDeps = {
 		fetch: deps.fetch,
+		...(deps.email ? { email: deps.email } : {}),
 		...(deps.now ? { now: deps.now } : {}),
 		...(deps.wait ? { wait: deps.wait } : {}),
 		...(deps.random ? { random: deps.random } : {}),
@@ -399,6 +403,8 @@ export async function testInvocation(
 	options: {
 		mock: boolean;
 		fetch: Fetcher;
+		/** Where a real run's emails go: the deployment's Email Service, where it has one. */
+		email?: EmailSender;
 		invocationId: string;
 		now?: () => number;
 		uuid?: () => string;
@@ -447,6 +453,7 @@ export async function testInvocation(
 			{
 				fetch: options.fetch,
 				mockFetch: options.mock,
+				...(options.email ? { email: options.email } : {}),
 				now,
 				...(options.uuid ? { uuid: options.uuid } : {}),
 				...(options.wait ? { wait: options.wait } : {}),

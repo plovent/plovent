@@ -226,10 +226,21 @@ export const LogsAlertEventList = v.object({
 
 export const LogsAlertDestinationRequest = v.strictObject({
 	type: describe(
-		v.picklist(["webhook", "slack", "teams"]),
-		"`webhook`; `slack` and `teams` come with chat destinations",
+		v.picklist(["webhook", "teams", "discord", "email", "slack"]),
+		"`webhook`, `teams` and `discord` (with `webhook_url`), `email` (with `email_addresses`, sent through the deployment's Email Service); `slack` is 501, needing a Slack app",
 	),
-	webhook_url: v.optional(describe(v.string(), "Where a webhook posts")),
+	webhook_url: v.optional(
+		describe(
+			v.string(),
+			"Where a webhook, a Teams channel's or a Discord channel's webhook, posts",
+		),
+	),
+	email_addresses: v.optional(
+		describe(
+			v.pipe(v.array(v.string()), v.minLength(1), v.maxLength(50)),
+			"The project's own addresses an email destination sends to: 1 to 50, never templates",
+		),
+	),
 	slack_workspace_id: v.optional(v.number()),
 	slack_channel_id: v.optional(v.string()),
 	slack_channel_name: v.optional(v.string()),
@@ -238,7 +249,7 @@ export const LogsAlertDestinationRequest = v.strictObject({
 export const LogsAlertDestinationCreated = v.object({
 	hog_function_ids: describe(
 		v.array(v.string()),
-		"The four functions made, one an event: firing, resolved, auto-disabled, errored",
+		"The functions made, one an event the destination hears: a logs alert's four, firing, resolved, auto-disabled and errored",
 	),
 });
 
@@ -402,7 +413,7 @@ export function logsAlertDocs(h: DocHelpers): Record<LogsAlertOperation, Doc> {
 		},
 		createLogsAlertDestination: {
 			summary:
-				"Notify a webhook of a logs alert: four internal destinations, one for each of its events, made together",
+				"Notify a webhook, a Teams or Discord channel, or the project's own email addresses of a logs alert: four internal destinations, one for each of its events, made together. Slack is 501",
 			parameters: [id],
 			requestBody: { required: true, ...body("LogsAlertDestinationRequest") },
 			responses: {

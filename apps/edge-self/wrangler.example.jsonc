@@ -261,6 +261,11 @@
     // An authenticated gateway's token is a secret:
     //   wrangler secret put AI_GATEWAY_TOKEN
     // "AI_GATEWAY": "plovent-judges",
+
+    // Email destinations (API.md §5.25): the address they send from, on a
+    // domain onboarded to Cloudflare's Email Sending, a display name before
+    // it or not. With the EMAIL binding (below), or email is off.
+    // "EMAIL_FROM": "Plovent <alerts@example.com>",
   },
 
   // Workers AI (API.md §5.43): AI evaluations' keyless judges, the default
@@ -460,6 +465,17 @@
       // },
     ],
   },
+
+  // Email destinations (API.md §5.25): alerts, subscriptions and change
+  // requests emailed to addresses a project writes into its destinations,
+  // through Cloudflare's Email Service (Workers Paid; 3,000 a month included).
+  // Off until it is bound and EMAIL_FROM (above) is set. Onboard the sending
+  // domain first, which adds its SPF, DKIM and DMARC records on `cf-bounce`:
+  //   wrangler email sending enable example.com
+  // Optionally hold the binding to the sender, or to the addresses the
+  // project may email: "allowed_sender_addresses": ["alerts@example.com"],
+  // "allowed_destination_addresses": ["oncall@example.com"]. README.md, "Email".
+  // "send_email": [{ "name": "EMAIL" }],
 
   // Batch exports (API.md §5.26): each run a Workflow instance, started by
   // the project's BatchExportsDO when its interval is due.

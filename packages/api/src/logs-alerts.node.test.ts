@@ -20,8 +20,9 @@
  * - A list is `{"alerts": [...]}`, unpaged; events `{"events", "has_more"}`.
  * - There is no `PUT`: `test_update` sends the whole alert as a `PATCH`.
  * - Another team is another project: its own library object.
- * - Destinations are webhooks: `slack` and `teams` answer 501 after
- *   PostHog's field checks, until chat destinations.
+ * - Destinations are webhooks, Teams, and plovent's Discord and email:
+ *   `slack` answers 501 after PostHog's field checks, needing a Slack app;
+ *   a Teams message has no link into an app plovent does not have.
  * - Four functions made in one millisecond share a `created_at`, so a
  *   group is found by the function made first, not by its place.
  * - The per-team cap's exemption is `LOGS_ALERTS_MAX`, not a list of teams.
@@ -32,11 +33,11 @@
  * `test_partial_update`, `test_delete`, `test_reset_broken_alert`); hog
  * function reloads, which a flags object's definitions do here; the
  * Postgres row lock (`test_create_destination_locks_the_alert_row_before_the_duplicate_check`);
- * `/api/environments` (`test_environments_url`); Slack and Teams payloads
+ * `/api/environments` (`test_environments_url`); Slack's payloads
  * (`test_create_slack_destination_creates_one_hog_function_per_event_kind`,
- * `test_create_teams_destination_creates_one_hog_function_per_event_kind`,
  * the `slack` rows of the destination tests): 501 here, asserted instead;
- * the `no_scopes` rows.
+ * PagerDuty's, which PostHog's logs alerts took after `019dfc5109`; the
+ * `no_scopes` rows.
  */
 
 import type { StoredHogFunction } from "@plovent/destinations";
@@ -809,35 +810,157 @@ describe("test_alerts_api.py: TestLogsAlertAPI", () => {
 
 	// --- Destinations ---
 
+	it("test_create_slack_destination_creates_one_hog_function_per_event_kind: 501, Slack needing an app", async () => {
+		const p = await project();
+		const alert = await created(p);
+		const response = await p.call("POST", destinationsUrl(idOf(alert)), {
+			type: "slack",
+			slack_workspace_id: 42,
+			slack_channel_id: "C123",
+			slack_channel_name: "alerts",
+		});
+		ok(response, 501);
+		expect(response.body.code).toBe("not_implemented");
+		expect(await functions(p)).toEqual([]);
+	});
+
+	it("test_create_teams_destination_creates_one_hog_function_per_event_kind", async () => {
+		const p = await project();
+		const alert = await created(p);
+		const teamsUrl =
+			"https://prod-00.westus.logic.azure.com:443/workflows/abc/triggers/manual/paths/invoke?api-version=2016-06-01";
+		const response = await p.call("POST", destinationsUrl(idOf(alert)), {
+			type: "teams",
+			webhook_url: teamsUrl,
+		});
+		ok(response, 201);
+		const ids = response.body.hog_function_ids as string[];
+		// firing + resolved + broken + errored
+		expect(ids).toHaveLength(4);
+		for (const fn of (await functions(p)).filter((one) => ids.includes(one.id))) {
+			expect(fn.template_id).toBe("template-microsoft-teams");
+			const inputs = fn.inputs as Record<string, { value?: unknown }>;
+			expect(inputs.webhookUrl?.value).toBe(teamsUrl);
+			// Adaptive Card markdown: a bold header. PostHog's ends with a link into its app; plovent has none.
+			expect(String(inputs.text?.value)).toMatch(/^\*\*/);
+			expect(String(inputs.text?.value)).not.toContain("](");
+		}
+	});
+
+	it("makes a Discord destination of PostHog's teams_text, one function an event kind (plovent's own)", async () => {
+		const p = await project();
+		const alert = await created(p);
+		const ids = await destination(p, idOf(alert), {
+			type: "discord",
+			webhook_url: "https://discord.com/api/webhooks/1/secret",
+		});
+		expect(ids).toHaveLength(4);
+		const made = (await functions(p)).filter((one) => ids.includes(one.id));
+		expect(made.map((fn) => fn.name).sort()).toEqual([
+			"Logs alert — High error rate (auto-disabled) → Discord",
+			"Logs alert — High error rate (errored) → Discord",
+			"Logs alert — High error rate (firing) → Discord",
+			"Logs alert — High error rate (resolved) → Discord",
+		]);
+		const firing = made.find((fn) => fn.name?.includes("(firing)"));
+		const inputs = firing?.inputs as Record<string, { value?: unknown }> | undefined;
+		expect(inputs?.content?.value).toBe(
+			"**🔴 Log alert '{event.properties.alert_name}' is firing**\n\n**Threshold breached:** {event.properties.result_count} logs in {event.properties.window_minutes}m (threshold: {event.properties.threshold_operator} {event.properties.threshold_count})",
+		);
+		const groups = await destinationsOf(p, idOf(alert));
+		expect(groups).toEqual([
+			{
+				hog_function_ids: [...ids].sort(),
+				enabled: true,
+				type: "discord",
+				webhook_url: "https://discord.com",
+			},
+		]);
+	});
+
+	it("refuses a chat URL its template would refuse at every send (plovent's own)", async () => {
+		const p = await project();
+		const alert = await created(p);
+		for (const [type, url] of [
+			["discord", "https://example.com/api/webhooks/1/a"],
+			["teams", "https://example.com/workflows/a"],
+		]) {
+			const response = await p.call("POST", destinationsUrl(idOf(alert)), {
+				type,
+				webhook_url: url,
+			});
+			ok(response, 400);
+			expect(response.body.attr).toBe("webhook_url");
+		}
+	});
+
+	it("makes an email destination only where the Email Service is set up (plovent's own)", async () => {
+		const off = await project();
+		const alert = await created(off);
+		const refused = await off.call("POST", destinationsUrl(idOf(alert)), {
+			type: "email",
+			email_addresses: ["oncall@example.com"],
+		});
+		ok(refused, 404);
+		expect(refused.body).toMatchObject({ code: "not_configured" });
+		expect(String(refused.body.detail)).toContain("EMAIL_FROM");
+		expect((await functions(off)).filter((fn) => !fn.deleted)).toEqual([]);
+
+		const on = await project({
+			email: {
+				from: { email: "alerts@example.com", name: "" },
+				send: async () => ({ messageId: "x" }),
+			},
+		});
+		const watched = await created(on);
+		const ids = await destination(on, idOf(watched), {
+			type: "email",
+			email_addresses: ["oncall@example.com", "Lead@example.com", "oncall@example.com"],
+		});
+		expect(ids).toHaveLength(4);
+		const made = (await functions(on)).filter((one) => ids.includes(one.id));
+		for (const fn of made) {
+			expect(fn.template_id).toBe("template-email");
+			expect(fn.delivery_limits).toEqual({ per_day: 100, per_subject: null });
+			const value = (fn.inputs as Record<string, { value?: Json }>).email?.value;
+			expect(value).toMatchObject({
+				to: { email: "oncall@example.com", name: "" },
+				cc: "Lead@example.com",
+			});
+		}
+		expect(await destinationsOf(on, idOf(watched))).toEqual([
+			{
+				hog_function_ids: [...ids].sort(),
+				enabled: true,
+				type: "email",
+				email_addresses: ["lead@example.com", "oncall@example.com"],
+			},
+		]);
+		const again = await on.call("POST", destinationsUrl(idOf(watched)), {
+			type: "email",
+			email_addresses: ["lead@example.com", "OnCall@example.com"],
+		});
+		ok(again, 400);
+		expect(again.body.detail).toBe("This destination is already configured for this alert.");
+	});
+
 	it.each([
+		["email_missing_addresses", { type: "email" }, "email_addresses"],
+		["email_empty_addresses", { type: "email", email_addresses: [] }, "email_addresses"],
+		["email_not_a_list", { type: "email", email_addresses: "a@example.com" }, "email_addresses"],
 		[
-			"slack",
-			{
-				type: "slack",
-				slack_workspace_id: 42,
-				slack_channel_id: "C123",
-				slack_channel_name: "alerts",
-			},
+			"email_template",
+			{ type: "email", email_addresses: ["{person.email}"] },
+			"email_addresses[0]",
 		],
-		[
-			"teams",
-			{
-				type: "teams",
-				webhook_url:
-					"https://prod-00.westus.logic.azure.com:443/workflows/abc/triggers/manual/paths/invoke?api-version=2016-06-01",
-			},
-		],
-	])(
-		"test_create_%s_destination_creates_one_hog_function_per_event_kind: 501 until chat destinations",
-		async (_name, payload) => {
-			const p = await project();
-			const alert = await created(p);
-			const response = await p.call("POST", destinationsUrl(idOf(alert)), payload);
-			ok(response, 501);
-			expect(response.body.code).toBe("not_implemented");
-			expect(await functions(p)).toEqual([]);
-		},
-	);
+		["discord_missing_url", { type: "discord" }, "webhook_url"],
+	])("refuses %s (plovent's own)", async (_name, payload, attr) => {
+		const p = await project();
+		const alert = await created(p);
+		const response = await p.call("POST", destinationsUrl(idOf(alert)), payload);
+		ok(response, 400);
+		expect(response.body.attr).toBe(attr);
+	});
 
 	it("test_create_webhook_destination_creates_one_hog_function_per_event_kind", async () => {
 		const p = await project();

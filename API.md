@@ -118,7 +118,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | Alerts | `GET`, `POST /v0/alerts`; `GET`, `PATCH`, `DELETE /v0/alerts/{id}` | `alert:read`; `alert:write` to change; and what the insight's question needs: `sql:read` for SQL, `metrics:read` for metrics | PostHog's insight alerts: a saved trend, funnel, SQL or metrics insight checked on a schedule, against a threshold or an anomaly detector (§5.29) **[built]** |
 | | `POST /v0/alerts/{id}/test-delivery` | `alert:write`, and what its question needs | The alert's firing event to its destinations, as a test **[built]** |
 | | `POST /v0/alerts/simulate` | `alert:read`, `insight:read`, and what the question needs | A detector over an insight's history, every point scored **[built]** |
-| | `POST /v0/alerts/{id}/destinations`, `…/destinations/delete` | `alert:write` | PostHog's Slack destinations: 501 until chat destinations |
+| | `POST /v0/alerts/{id}/destinations`, `…/destinations/delete` | `alert:write`, and `hog_function:write` to make one | The alert's own destinations: a webhook, Microsoft Teams, Discord or email; Slack 501 (§5.29) **[built]** |
 | Subscriptions | `GET`, `POST /v0/subscriptions`; `GET`, `PATCH /v0/subscriptions/{id}` | `subscription:read`; `subscription:write` to change, and what each of its questions needs | PostHog's insight and dashboard subscriptions: a saved insight, or 1 to 10 of a dashboard's, asked on a schedule in the project's zone, its answers handed to the project's internal destinations as `$subscription_delivered` (§5.40) **[built]** |
 | | `POST /v0/subscriptions/{id}/test-delivery` | `subscription:write`, and what each of its questions needs | One delivery now, as a test, charged to the token's hour **[built]** |
 | | `GET /v0/subscriptions/{id}/deliveries`, `…/deliveries/{delivery}` | `subscription:read` | Its deliveries, kept 90 days, without their answers **[built]** |
@@ -1079,7 +1079,9 @@ A deployment of several sites (§3.2) says more:
 `insights` and `library` both say the library object is bound: the first
 for saved insights and dashboards (§5.28), the second for annotations,
 notebooks and recording playlists (§5.30–§5.32); `alerts`, that alerts are
-checked too, by the `ALERT_CHECKS` Workflow (§5.29); `evaluations`, that the
+checked too, by the `ALERT_CHECKS` Workflow (§5.29); `email`, that email
+destinations can send: Cloudflare's Email Service bound as `EMAIL` and a
+sender in `EMAIL_FROM` (§5.25); `evaluations`, that the
 flags object, `EVALUATIONS_QUEUE` and a judge — the `AI` binding, or
 `ENCRYPTION_KEY` for provider keys — are all bound (§5.43). In `limits`,
 each route with a limit of its own has a key of its own:
@@ -3438,7 +3440,8 @@ expression in DuckDB and in DataFusion, Basin SQL's engine, run locally
 an events list naming an action, against SQL and the made-up events.
 
 **Not built yet:** posting to Slack when an action happens, which waits
-for chat destinations (§5.25). An action's references, the insights,
+for a Slack app (§5.25); a Teams or Discord destination whose filters name
+the action posts there already. An action's references, the insights,
 cohorts and destinations that name it, are
 `GET /v0/actions/{id}/references` (§5.28).
 
@@ -5263,7 +5266,9 @@ checks them**, in its words:
   code may be 100 KB.
 - **The code** compiles, or the save is refused: "Hog code has errors.", a
   hyphenated name said so, PostHog's reserved functions refused, 100 KB at
-  most. It may call `fetch`, `print` and `postHogCapture`.
+  most. It may call `fetch`, `print` and `postHogCapture`, and
+  `template-email`'s code `sendEmail`, PostHog's reserved function, which
+  no other code may.
 - **Each input** is checked against its schema item and its strings compiled
   as Hog templates (`{event.properties.$browser}`), each in the order the
   inputs read each other; a template naming a global a destination does not
@@ -5325,6 +5330,14 @@ CDP worker runs one:
   sends it once, for an endpoint that would act twice on a repeat. A run is
   `succeeded` or `failed`, each request counted `fetch`.
 - **`postHogCapture`** ingests its event into the project, ten hops at most.
+- **`sendEmail`** (`template-email`'s, below) sends through Cloudflare's
+  Email Service and resumes the run with `{success}`, or `{success: false,
+  error}`, which the template throws: email off, a recipient the
+  destination does not name, a sender off the sending domain. The
+  binding's rate limit, its own failure and a failed delivery
+  (`E_RATE_LIMIT_EXCEEDED`, `E_INTERNAL_SERVER_ERROR`, `E_DELIVERY_FAILED`)
+  are tried again as a fetch is; any other refusal is the run's error, its
+  code in it.
 
 **Logs and metrics** are kept 90 days in a Durable Object per project:
 - `GET /v0/hog_functions/{id}/logs`: PostHog's `LogEntryMixin`, newest
@@ -5338,14 +5351,76 @@ CDP worker runs one:
 **Testing one**: `POST /v0/hog_functions/{id}/invocations` (`new` for one
 not made yet), with a `configuration` checked as a change is and `globals`:
 its filters run, and its code, `fetch` answered `{status: 200, body: {}}` at
-once and logged, unless `mock_async_functions: false`. Answered `status`
+once and logged, and `sendEmail` `{success: true}`, unless
+`mock_async_functions: false`, which sends a real email to the
+configuration's own recipients. Answered `status`
 `success`, `error` or `skipped`, the `errors` and the `logs`.
 
 **Templates**: `GET /v0/hog_function_templates` lists the destinations to
 start from, the most used first: PostHog's webhook, Zapier, Make, PostHog
 replicator, Brevo, Customer.io, June, Klaviyo (user and event), Loops (and
-its events), PagerDuty, Kudosity, Knock and Clearbit, their code as PostHog
-ships it. `/{id}` reads one.
+its events), PagerDuty, Kudosity, Knock, Clearbit, Discord, Microsoft Teams
+and email, their code as PostHog ships it. `/{id}` reads one.
+- **Discord** (`template-discord`, PostHog's at `0899a94`): `content`, a
+  message posted to a channel's incoming webhook
+  (`https://discord.com/api/webhooks/…`, any other refused when it runs),
+  its mentions pinging nobody unless `allowedMentions` says.
+- **Microsoft Teams** (`template-microsoft-teams`, PostHog's): `text` in an
+  Adaptive Card posted to a channel's Workflows (Power Automate) webhook,
+  a Logic Apps or Power Platform one, or a legacy connector's.
+- A webhook's URL is its credential, kept a plain input as PostHog keeps
+  it; a receipt or an alert's destinations show only its host.
+- Slack's template posts through PostHog's own Slack app with OAuth, which
+  plovent does not have: not shipped (`research/follow-ups.md`).
+
+**Email** (`template-email`, PostHog's code, `sendEmail(inputs.email)`, and
+its one `native_email` input, at `0899a94`), sent through **Cloudflare's
+Email Service**, its Workers binding:
+- **Off unless set up**: the deployment binds `send_email` as `EMAIL` and
+  sets `EMAIL_FROM`, an address on a domain onboarded to Email Sending
+  (`Plovent <alerts@example.com>` or the bare address). Without both, an
+  email destination is not made or turned on (404 `not_configured`: "Email
+  is not set up on this deployment: it needs Cloudflare Email Service's
+  binding, EMAIL (a send_email binding), and EMAIL_FROM, a sender address
+  on a domain onboarded to Email Sending."), one already on fails each run
+  saying so, and `GET /v0` says `features.email: false`. README's "Email".
+- **The message**: `to` (`{email, name}`), `cc` and `bcc` (comma-separated
+  addresses), `replyTo` (one address), `subject`, `text`, `html` and
+  `preheader` (hidden first in the HTML, as PostHog's), its subject and
+  bodies Hog templates (`{event.properties.alert_name}`), where PostHog's
+  are Liquid. A subject loses its control characters and line breaks, at
+  most 998 characters; text, HTML or both; `Auto-Submitted:
+  auto-generated`, as PostHog marks its own.
+- **Only the project's own addresses**: `to`, `cc` and `bcc` are
+  addresses written into the destination, never templates ("The email's
+  to.email is a template: recipients must be addresses written here, so
+  that nothing an event carries chooses who is emailed."), 50 at most, the
+  Email Service's limit; and when it sends, every recipient must be one its
+  stored inputs name, whatever its code or templates rendered. PostHog's
+  default sends to `{{ person.properties.email }}`: here email is for the
+  project's own people, never its visitors.
+- **From the deployment's sender**: `EMAIL_FROM`, or `from.email` (and
+  `from.name`) on `EMAIL_FROM`'s domain, as PostHog holds an override to
+  its integration's verified domain.
+- **A hundred a day** unless set: a function made from it takes
+  `delivery_limits: {"per_day": 100}` where the request sends none, and
+  `per_subject` holds as any destination's. The Email Service's own
+  quota, 3,000 a month on Workers Paid before $0.35 a thousand, is the
+  account's.
+
+**Notices**: what plovent's own internal events say to a person, PostHog's
+`EventKindSpec` and its message builders (`destination_configs.py`, at
+`0899a94`): a header, lines, labelled details, rendered as PostHog's
+`teams_text` for Teams and for Discord, and as an email whose subject is the
+header and whose text the rest. A logs alert's four kinds in PostHog's
+words (`EVENT_KIND_CONFIG`); an insight alert firing in its sub-template's,
+and its failure and turning off in its emails'; a subscription's delivery
+(§5.40) and a change request waiting (§5.45), plovent's. A destination made
+from Discord's, Teams' or email's template whose filters name exactly one of
+these events starts with its message where the request gives none, as
+PostHog's sub-templates fill a destination made in its app. PostHog's
+messages link into its app; these link only where plovent serves a page, a
+change request's approval page.
 
 **Coding agents' templates**, plovent's own, internal destinations:
 `?type=internal_destination` lists them. A function made from one with its
@@ -5413,7 +5488,8 @@ beside them. **Never connect a coding agent to
 `$error_tracking_issue_created`**: every new issue sends it, a third
 party's script and a visitor's extension among them, a thousand an hour at
 most; an agent's templates hear only what is past a threshold, spiking or
-back, in the site's own code.
+back, in the site's own code. A change request waiting for a person is
+`$change_request_created` (§5.45).
 
 **The MCP server's** `destinations`, `destination`, `destination_logs`,
 `destination_metrics` and `destination_templates` tools read them.
@@ -5433,10 +5509,15 @@ Where this deliberately differs from PostHog's:
   rate limit is the platform's, the same for every function, and only
   watched for hog functions. The coding-agent templates, `'retry': false`
   and `issue_url` are plovent's too.
+- **Email is a destination**, offered, where PostHog hides its template
+  behind its workflows; sent through Cloudflare's Email Service from the
+  deployment's sender, only to addresses written into it, with Hog
+  templates, not Liquid; no tracking, unsubscribe links or suppression
+  list of plovent's own (the Email Service keeps its own).
 - **Not built:** drafts, revisions and publishing (PostHog's review step for
-  an agent's change), re-running past invocations, the icon search, the
-  Slack, Teams and Discord templates (to come together, as chat
-  destinations), and destinations on data warehouse rows.
+  an agent's change), re-running past invocations, the icon search,
+  Slack's template (which needs a Slack app with OAuth), and destinations on
+  data warehouse rows.
 - **Not measured live yet:** the queue, the destinations object and the
   `ENCRYPTION_KEY` secret need a redeploy.
 
@@ -6320,9 +6401,28 @@ rows are `39d86ba8e4`'s (`posthog/scheduling/test/test_jitter.py`,
   anomaly alert needs at least 31 rows, but the query returned 1. …"). A
   metrics insight has no detector: "Anomaly detection simulation isn't
   supported for MetricsQuery insights".
-- `POST /v0/alerts/{id}/destinations` and `…/destinations/delete`, PostHog's
-  Slack-only endpoints, answer 501 until chat destinations. A webhook
-  destination for an alert is made through `POST /v0/hog_functions` (§5.25).
+- `POST /v0/alerts/{id}/destinations` makes the alert's own destination,
+  PostHog's endpoint, Slack-only there: `{"type": "webhook" | "teams" |
+  "discord", "webhook_url"}` or `{"type": "email", "email_addresses": […]}`
+  (1 to 50 of the project's own addresses). Internal destinations naming the
+  alert by `alert_id`, made together or not at all: a webhook hearing the
+  alert fire, with the template's body, the whole event; Teams and Discord
+  hearing it fire, in PostHog's sub-template's words less its link; email
+  hearing it fire, fail (`$insight_alert_errored`) and turn off
+  (`$insight_alert_auto_disabled`), which PostHog emails an alert's
+  subscribed users, and which here stands in for them (§5.25, "Notices").
+  Five active destinations at most ("This alert already has 5
+  destinations. Remove one to add another."), PostHog's; one already
+  sending there refused ("This destination is already configured for this
+  alert."); email only where it is set up (404 `not_configured`). 201
+  `{"hog_function_ids"}`. `type` is `slack` unless sent, PostHog's default:
+  Slack's fields are checked as PostHog checks them, then 501, as Slack
+  needs a Slack app. PostHog keeps the endpoint to Slack because
+  `alert:write` may be an agent's while a URL or an address is the caller's
+  to choose: here it needs `hog_function:write` too, the scope that already
+  sends anywhere. `…/destinations/delete`, `{"hog_function_ids"}`,
+  soft-deletes a destination's whole group, as a logs alert's (§5.41). Any
+  destination may also be made through `POST /v0/hog_functions` (§5.25).
 
 **SQL alerts** (`HogQLExtractor` and `HogQLDetectorExtractor`,
 `products/alerts/backend/evaluation/hogql.py` at `019dfc5109`): an insight
@@ -6476,7 +6576,8 @@ flight until then, 19 minutes at most (10 in real time). A check:
 
 **Notifications go to destinations** (§5.25), as internal events, which are
 never stored as events: PostHog emails its alerts' subscribers, and there
-are no users or email here. An `internal_destination` hog function hears
+are no users here; an email destination stands in for them
+(`POST /v0/alerts/{id}/destinations`, below). An `internal_destination` hog function hears
 them: its filters `{"source": "internal-events", "events": [{"id":
 "$insight_alert_firing", "type": "events"}], "properties": [{"key":
 "alert_id", "value": "<alert id>", "operator": "exact", "type": "event"}]}`,
@@ -9177,7 +9278,8 @@ schedule. PostHog renders each as an image and emails it, or posts it to
 Slack or Teams; here a delivery asks the insights' questions and hands their
 answers to the project's internal destinations as one event,
 `$subscription_delivered` (§5.25), which a webhook, Zapier or Make takes on
-from there. Kept in the project's library object, `LibraryDO`, beside the
+from there, and an email destination emails to the project's own
+addresses (§5.25). Kept in the project's library object, `LibraryDO`, beside the
 insights and dashboards they send, as alerts are (§5.29), so that an
 insight's soft delete takes its subscriptions in its own transaction and a
 dashboard's chosen insights are checked against its tiles as they are. The
@@ -9385,8 +9487,23 @@ event, and naming this subscription by `subscription_id` or naming none
 event is sent). No new template: `template-webhook`'s body is the whole
 event, as PostHog's insight-alert webhooks keep that body, Standard Webhooks
 signing optional; Zapier and Make run as internal destinations unchanged,
-reaching email and spreadsheets from there. Chat's defaults come with chat
-destinations. A subscription deleted with its insight soft-deletes the
+reaching spreadsheets from there. **By email, Teams or Discord**: a
+destination from `template-email`, `template-microsoft-teams` or
+`template-discord` naming the event starts with the subscription's notice
+(§5.25) where its message is not given — the title as its subject, the
+schedule and project, and each insight's answer as JSON, or its error, or
+that it was left out — so an email subscription is:
+
+```json
+{"type": "internal_destination", "enabled": true, "template_id": "template-email",
+ "filters": {"source": "internal-events",
+   "events": [{"id": "$subscription_delivered", "type": "events"}],
+   "properties": [{"key": "subscription_id", "value": 12, "operator": "exact", "type": "event"}]},
+ "inputs": {"email": {"value": {"to": {"email": "team@example.com"}, "cc": "lead@example.com"}}}}
+```
+
+PostHog's text summary of each answer is not ported: the email carries the
+data as asked. A subscription deleted with its insight soft-deletes the
 destinations naming only it, as an alert's do; a soft-deleted subscription
 leaves them, so restoring it restores its deliveries.
 
@@ -9423,8 +9540,9 @@ The MCP server's `subscriptions`, `subscription` and
 `subscription_deliveries` tools read them.
 
 Where this deliberately differs from PostHog's:
-- **Data to destinations, not images to people**: no email here, chat
-  deferred, and a delivery's data is what an automation wants.
+- **Data to destinations, not images to people**: a delivery's data is
+  what an automation wants; an email, Teams or Discord destination sends it
+  as text, each answer as JSON, where PostHog sends an image of each.
 - **No targets**: `target_type`, `target_value`, `integration_id` and
   `invite_message` are refused; recipients are destinations' business.
 - **No AI**: prompt reports, summaries, `summary_quota` and
@@ -9575,11 +9693,18 @@ PostHog's: a logs alert's events carry counts and filters, not records):
   auto-disabled, errored — named "Logs alert — <alert> (firing) → Webhook
   <host>", each posting `{"id", "type": "logs_alert.firing" |
   "logs_alert.resolved" | "logs_alert.auto_disabled" | "logs_alert.errored",
-  "timestamp", "data"}` with `X-PostHog-Webhook-Version: 1`. 201
-  `{"hog_function_ids"}`: all four or none. The same URL again is "This
-  destination is already configured for this alert."; `slack` and `teams`
-  answer 501 until chat destinations, after PostHog's checks of their
-  fields. `…/destinations/delete`, `{"hog_function_ids"}`, soft-deletes a
+  "timestamp", "data"}` with `X-PostHog-Webhook-Version: 1`. `{"type":
+  "teams" | "discord", "webhook_url"}` and `{"type": "email",
+  "email_addresses": […]}` make four too, saying PostHog's words for each
+  kind (`EVENT_KIND_CONFIG`, §5.25 "Notices"), less its links into its app;
+  a Teams or Discord URL its template would refuse is refused here, and
+  email only where it is set up (404 `not_configured`). 201
+  `{"hog_function_ids"}`: all four or none. The same place again is "This
+  destination is already configured for this alert."; `slack` answers 501,
+  after PostHog's checks of its fields, needing a Slack app. A read's
+  `destinations` show an email group's `email_addresses`. PostHog's
+  PagerDuty kind, added after `019dfc5109`, is not taken: a PagerDuty
+  destination is made through `POST /v0/hog_functions`. `…/destinations/delete`, `{"hog_function_ids"}`, soft-deletes a
   destination's whole group, at most 100 ids or the largest group's: "Delete
   all destinations in this group together." for part of one; "These
   HogFunctions do not belong to this alert: …. Refresh the alert and try
@@ -9684,8 +9809,9 @@ Where this deliberately differs from PostHog's:
   PostHog reads, then refuses; and cut from the epoch, as the counts are,
   where PostHog fills its gaps on a grid from 2000-01-01, which falls
   between its counts' buckets for a cadence that does not divide a day.
-- **Webhook destinations only**, until chat destinations; no signals,
-  activity log, analytics events or emails.
+- **Webhook, Teams, Discord and email destinations**, Slack's waiting for
+  a Slack app, PagerDuty's made through `/v0/hog_functions`; no signals,
+  activity log or analytics events, and email only through a destination.
 - **Not here**: `PUT`, the uncapped projects' list, PostHog's projection.
 
 ### 5.42 Prompts **[built]**
@@ -10753,6 +10879,18 @@ unless a person approves it.
   why, in the project's flags object; and in the activity record, a
   `requested` entry linked to the request (`links.request`), which changes
   nothing.
+- **Who is told:** the project's internal destinations hearing
+  `$change_request_created` (§5.25), an internal event: `request_id`,
+  `operation`, `scope`, `item_id`, `item_key`, `refused_code`,
+  `refused_detail`, `requested_by` (the token's label), `via`, `reason`,
+  `expires_at` and `approve_url`, each text, `""` where there is none. An
+  email, Teams or Discord destination hearing it alone starts with PostHog's
+  approval email's words ("deploy-agent needs your sign-off"), the change,
+  why it was refused, until when it waits, and the page to decide it on, or
+  the route without one. Made through `POST /v0/hog_functions`, its
+  recipients the project's own; without one, nobody is told, and the agent's
+  user or `GET /v0/approvals` is how a person learns of it. A telling that
+  fails is logged; the request stands, and the agent is answered as ever.
 - **Deciding:** `POST /v0/approvals/{id}/approve` or `…/deny`, with an
   optional `note`, by a person holding the write scope of what it changes:
   never an agent (403 `agent_cannot_approve`), its own request or any other.
@@ -12787,7 +12925,7 @@ the full kinds. So the same mapping covers them.
 | `/api/projects/{id}/logs/alerts/…`: its `simulate/`, and an alert's `events/`, `reset/`, `destinations/` and `destinations/delete/` | `/v0/logs/alerts/…`, the same (§5.41) |
 | A logs alert's `filters`: `severityLevels`, `serviceNames`, `filterGroup` | `severity_levels`, `service_names` and `filters`, a `logs` question's, at the top level |
 | Its list's and its events' pages; simulate's `date_from`; its `created_by`, a user | `{"alerts"}`, unpaged, and `{"events", "has_more"}`; `from`; a token's id |
-| A logs alert's `slack` and `teams` destinations | 501 until chat destinations; `webhook` as PostHog makes it |
+| A logs alert's `slack`, `teams` and `pagerduty` destinations | `slack` 501, needing a Slack app; `teams` and `webhook` as PostHog makes them, less links into its app; plovent's `discord` and `email` too; `pagerduty` through `/v0/hog_functions` |
 | `sampling_rules/{id}/simulate/`, `retention_rules/suggest_name/` | Not built (§5.23) |
 | The team's `base_currency` and `revenue_analytics_config`: `filter_test_accounts`, and `events[]`' `eventName`, `revenueProperty`, `revenueCurrencyProperty`, `currencyAwareDecimal`, `productProperty`, `couponProperty`, `subscriptionProperty`, `subscriptionDropoffDays`, `subscriptionDropoffMode` | `base_currency` and `revenue_analytics`: `filter_test_accounts`, and `events[]`' `event`, `revenue_property`, `currency`, `currency_aware_decimal`, `product_property`, `coupon_property`, `subscription_property`, `subscription_dropoff_days`, `subscription_dropoff_mode` (§5.16, §5.35) |
 | A series' `math_property_revenue_currency` (`property`, `static`) | The same (§5.3) |

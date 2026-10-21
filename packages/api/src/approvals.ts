@@ -36,6 +36,7 @@ import {
 	type RequestStatus,
 	SERVER_LINKS,
 } from "@plovent/flags";
+import { CHANGE_REQUEST_CREATED, type InternalEvent } from "@plovent/destinations";
 import * as v from "valibot";
 import { agentWritesOf, approvable } from "./agentpolicy.ts";
 import {
@@ -75,6 +76,41 @@ export interface Escalation {
 	project: string;
 	/** Where a person approves a request, where the deployment has the auth Worker. */
 	page?: (id: number, project: string) => string;
+	/**
+	 * The request told to the project's internal destinations, as
+	 * `$change_request_created` (§5.45): those hearing it, an email or a chat
+	 * channel, tell a person it waits. Without it, nobody is told.
+	 */
+	notify?: (event: InternalEvent) => Promise<unknown>;
+}
+
+/**
+ * A request made, as its internal event says it (`$change_request_created`):
+ * who asks, what and why it was refused, until when it waits and where to
+ * decide it, each as text, "" where there is none. Its distinct id is the
+ * project's, as alerts'.
+ */
+export function changeRequestEvent(
+	request: ChangeRequest,
+	approveUrl: string | null,
+): InternalEvent {
+	return {
+		event: CHANGE_REQUEST_CREATED,
+		properties: {
+			request_id: request.id,
+			operation: request.operation,
+			scope: request.scope,
+			item_id: request.item_id ?? "",
+			item_key: request.item_key,
+			refused_code: request.refused.code,
+			refused_detail: request.refused.detail,
+			requested_by: request.principal.label || request.principal.id,
+			via: request.via,
+			reason: request.reason ?? "",
+			expires_at: new Date(request.expires_at).toISOString(),
+			approve_url: approveUrl ?? "",
+		},
+	};
 }
 
 /** The object a request is asked against: one that exists, at a version; or one it would make. */
@@ -418,6 +454,15 @@ export async function escalate(
 		);
 	}
 	const shown = requestJson(made.request, e.page, e.project);
+	if (e.notify) {
+		// A person told it waits, where the project has a destination hearing it. A telling
+		// that fails is logged, never the agent's answer: the request stands either way.
+		await e
+			.notify(changeRequestEvent(made.request, shown.approve_url))
+			.catch((error: unknown) =>
+				console.error("change request not told", error instanceof Error ? error.message : "error"),
+			);
+	}
 	const where = shown.approve_url
 		? `Show your user this page, where they approve or deny it: ${shown.approve_url}`
 		: `A person approves it with \`POST /v0/approvals/${made.request.id}/approve\`, or denies it with \`…/deny\`.`;

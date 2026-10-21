@@ -16,7 +16,7 @@
  *   trend over `interval: "total"`, its `ActionsLineGraph` one by the day,
  *   its pie a total too (PostHog's non-time-series trends), its
  *   `EventsQuery` a stickiness question (one no alert can watch).
- * - There are no users or email: `subscribed_users` is not sent (it is
+ * - There are no users: `subscribed_users` is not sent (it is
  *   refused as an unknown field), `created_by` is a token's id, and the
  *   email rows and tests are left out. A destination is an
  *   `internal_destination` hog function kept in the flags object; a test
@@ -54,13 +54,15 @@
  * `TestAlertTestDelivery`; `TestInvestigationAgentValidation`,
  * `TestLLMDetectorValidation` and `test_an_ai_simulation_needs_a_write_scope`
  * (AI); `TestAlertEventProperties` (product analytics); `TestAlertDestinations`
- * (Slack destinations, with chat destinations); and the entitlement rows of
+ * (Slack's, which wait for a Slack app; plovent's kinds are tested below);
+ * and the entitlement rows of
  * `TestAlertRealTimeInterval` (plans).
  */
 
 import { execFileSync } from "node:child_process";
 import { LOCAL_CATALOG } from "@plovent/query";
 import { type Made, madeEngine } from "@plovent/query/made";
+import type { StoredHogFunction } from "@plovent/destinations";
 import { alertCheckOffset } from "@plovent/library";
 import { afterAll, describe, expect, it } from "vitest";
 import { nodeSql } from "../../destinations/src/sql.fixture.ts";
@@ -1811,7 +1813,7 @@ describe("TestAlertRealTimeInterval", () => {
 // Plovent's own.
 
 describe("alerts' requests (plovent's own)", () => {
-	it("refuses `subscribed_users`, saying there are no users or email", async () => {
+	it("refuses `subscribed_users`, saying there are no users", async () => {
 		const { p } = setup();
 		const insight = await insightOf(p);
 		const response = await p.call(
@@ -1850,14 +1852,161 @@ describe("alerts' requests (plovent's own)", () => {
 		expect(response.body.attr).toBe("snoozed_until");
 	});
 
-	it("answers 501 at PostHog's Slack-only destinations endpoints", async () => {
+	it("answers 501 for a Slack destination, after PostHog's checks of its fields", async () => {
 		const { p } = setup();
 		const insight = await insightOf(p);
 		const alert = await alertOf(p, creation(insight.id));
-		for (const path of ["destinations", "destinations/delete"]) {
-			const response = await p.call("POST", `/v0/alerts/${alert.id as string}/${path}`, {});
-			expect(response.status).toBe(501);
-			expect(response.body.code).toBe("not_implemented");
+		const url = `/v0/alerts/${alert.id as string}/destinations`;
+		// Slack is PostHog's default, and needs its workspace and channel.
+		const missing = await p.call("POST", url, {});
+		expect(missing.status).toBe(400);
+		expect(missing.body.detail).toBe(
+			"Slack destinations require slack_workspace_id and slack_channel_id.",
+		);
+		const slack = await p.call("POST", url, { slack_workspace_id: 1, slack_channel_id: "C1" });
+		expect(slack.status).toBe(501);
+		expect(slack.body.code).toBe("not_implemented");
+	});
+});
+
+describe("an alert's own destinations (plovent's own)", () => {
+	const SENDER = {
+		from: { email: "alerts@example.com", name: "" },
+		send: async () => ({ messageId: "x" }),
+	};
+	const project = (email = true) =>
+		setup({ destinations: { sql: nodeSql(), ...(email ? { email: SENDER } : {}) } });
+	const fns = async (p: AlertsProject) =>
+		((await p.flags.listHogFunctions()) as unknown as StoredHogFunction[]).filter(
+			(fn) => !fn.deleted,
+		);
+
+	it("makes a Teams or Discord destination hearing the alert fire, in PostHog's sub-template's words", async () => {
+		const { p } = project();
+		const insight = await insightOf(p);
+		const alert = await alertOf(p, creation(insight.id));
+		const url = `/v0/alerts/${alert.id as string}/destinations`;
+		const teams = await p.call("POST", url, {
+			type: "teams",
+			webhook_url: "https://tenant.webhook.office.com/webhookb2/a/IncomingWebhook/b/c",
+		});
+		expect(teams.status, JSON.stringify(teams.body)).toBe(201);
+		const discord = await p.call("POST", url, {
+			type: "discord",
+			webhook_url: "https://discord.com/api/webhooks/1/secret",
+		});
+		expect(discord.status).toBe(201);
+		const made = await fns(p);
+		expect(made.map((fn) => [fn.name, fn.template_id])).toEqual([
+			["Alert — alert name (firing) → Microsoft Teams", "template-microsoft-teams"],
+			["Alert — alert name (firing) → Discord", "template-discord"],
+		]);
+		for (const fn of made) {
+			expect(fn.type).toBe("internal_destination");
+			expect(fn.filters).toMatchObject({
+				source: "internal-events",
+				events: [{ id: "$insight_alert_firing", type: "events" }],
+				properties: [{ key: "alert_id", value: alert.id, operator: "exact", type: "event" }],
+			});
 		}
+		const inputs = made[1]?.inputs as Record<string, { value?: unknown }> | undefined;
+		expect(inputs?.content?.value).toBe(
+			"**Alert '{event.properties.alert_name}' firing** for insight '{event.properties.insight_name}'\n{event.properties.breaches}",
+		);
+	});
+
+	it("makes an email destination hearing the alert fire, fail and turn off", async () => {
+		const { p } = project();
+		const insight = await insightOf(p);
+		const alert = await alertOf(p, creation(insight.id));
+		const made = await p.call("POST", `/v0/alerts/${alert.id as string}/destinations`, {
+			type: "email",
+			email_addresses: ["owner@example.com"],
+		});
+		expect(made.status, JSON.stringify(made.body)).toBe(201);
+		const events = (await fns(p)).map((fn) => (fn.filters.events as unknown as Json[])[0]?.id);
+		expect(events).toEqual([
+			"$insight_alert_firing",
+			"$insight_alert_errored",
+			"$insight_alert_auto_disabled",
+		]);
+		// A test delivery reaches it, as it reaches any destination hearing the alert fire.
+		const test = await p.call("POST", `/v0/alerts/${alert.id as string}/test-delivery`);
+		expect(test.status).not.toBe(409);
+	});
+
+	it("makes a webhook destination with the template's body", async () => {
+		const { p } = project();
+		const insight = await insightOf(p);
+		const alert = await alertOf(p, creation(insight.id));
+		const made = await p.call("POST", `/v0/alerts/${alert.id as string}/destinations`, {
+			type: "webhook",
+			webhook_url: "https://user:pw@hooks.example.com/secret",
+		});
+		expect(made.status).toBe(201);
+		const [fn] = await fns(p);
+		expect(fn?.name).toBe("Alert — alert name (firing) → Webhook hooks.example.com");
+		const inputs = fn?.inputs as Record<string, { value?: unknown }> | undefined;
+		expect(inputs?.url?.value).toBe("https://user:pw@hooks.example.com/secret");
+	});
+
+	it("says plainly that email is off without the Email Service", async () => {
+		const { p } = project(false);
+		const insight = await insightOf(p);
+		const alert = await alertOf(p, creation(insight.id));
+		const refused = await p.call("POST", `/v0/alerts/${alert.id as string}/destinations`, {
+			type: "email",
+			email_addresses: ["owner@example.com"],
+		});
+		expect(refused.status).toBe(404);
+		expect(refused.body.code).toBe("not_configured");
+		expect(await fns(p)).toEqual([]);
+	});
+
+	it("needs hog_function:write beside alert:write, the URL or address being the caller's", async () => {
+		const { p } = project();
+		const insight = await insightOf(p);
+		const alert = await alertOf(p, creation(insight.id));
+		const url = `/v0/alerts/${alert.id as string}/destinations`;
+		const body = { type: "discord", webhook_url: "https://discord.com/api/webhooks/1/a" };
+		const alertOnly = await p.issue(["alert:write", "query:read"]);
+		expect((await p.call("POST", url, body, alertOnly)).status).toBe(403);
+		const both = await p.issue(["alert:write", "query:read", "hog_function:write"]);
+		expect((await p.call("POST", url, body, both)).status).toBe(201);
+	});
+
+	it("keeps to five active destinations and one of each, and deletes them by group", async () => {
+		const { p } = project();
+		const insight = await insightOf(p);
+		const alert = await alertOf(p, creation(insight.id));
+		const url = `/v0/alerts/${alert.id as string}/destinations`;
+		const email = { type: "email", email_addresses: ["a@example.com"] };
+		const made = await p.call("POST", url, email);
+		expect((await p.call("POST", url, email)).body.detail).toBe(
+			"This destination is already configured for this alert.",
+		);
+		for (let i = 0; i < 4; i++) {
+			const one = await p.call("POST", url, {
+				type: "discord",
+				webhook_url: `https://discord.com/api/webhooks/${i}/a`,
+			});
+			expect(one.status).toBe(201);
+		}
+		const sixth = await p.call("POST", url, {
+			type: "discord",
+			webhook_url: "https://discord.com/api/webhooks/9/a",
+		});
+		expect(sixth.status).toBe(400);
+		expect(sixth.body.detail).toBe(
+			"This alert already has 5 destinations. Remove one to add another.",
+		);
+
+		const ids = made.body.hog_function_ids as string[];
+		const part = await p.call("POST", `${url}/delete`, { hog_function_ids: [ids[0]] });
+		expect(part.status).toBe(400);
+		expect(part.body.detail).toBe("Delete all destinations in this group together.");
+		const whole = await p.call("POST", `${url}/delete`, { hog_function_ids: ids });
+		expect(whole.status).toBe(204);
+		expect((await fns(p)).some((fn) => ids.includes(fn.id))).toBe(false);
 	});
 });

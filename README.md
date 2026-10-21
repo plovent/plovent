@@ -309,6 +309,22 @@ and the backup of a bucket one binds.
   copy went, and [docs/recovery.md](docs/recovery.md) §6 how to restore
   from it. An erased person leaves it within about 30 days
   ([research/dpa-erasure.md](research/dpa-erasure.md)).
+- **Email**, off by default: alerts, subscriptions and change requests
+  emailed through Cloudflare's Email Service, to addresses a project writes
+  into its destinations and to no one else (API.md §5.25). Email Sending
+  needs Workers Paid; 3,000 emails a month are included, then $0.35 a
+  thousand. Onboard the domain you send from, which adds its SPF, DKIM and
+  DMARC records (on `cf-bounce`, apart from any Email Routing records):
+  `pnpm exec wrangler email sending enable example.com`, then check them
+  with `wrangler email sending dns get example.com`. Uncomment
+  `"send_email": [{ "name": "EMAIL" }]` and `EMAIL_FROM` (`"Plovent
+  <alerts@example.com>"`, an address on that domain) in
+  `apps/edge-self/wrangler.example.jsonc`, `pnpm configure` again, and
+  deploy; `GET /v0` then says `features.email: true`. To hold the binding
+  to that sender or to a list of recipients, add
+  `allowed_sender_addresses` or `allowed_destination_addresses` to it.
+  Discord and Microsoft Teams need nothing of the deployment: a
+  destination takes the channel's incoming-webhook URL.
 - **Cloudflare Access** as a way to sign in to the auth Worker:
   `node --experimental-strip-types scripts/setup-access.ts --allow-email you@example.com`.
 

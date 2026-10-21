@@ -1,0 +1,255 @@
+/**
+ * The notices, saved as a destination saves them and rendered against
+ * their events: Discord's content, Teams' card text and an email's subject
+ * and body; and a destination made from a chat or email template hearing one
+ * notice's event starting with its message.
+ */
+
+import { describe, expect, it } from "vitest";
+import { executeStep } from "./executor.ts";
+import { internalEventGlobals } from "./internal.ts";
+import {
+	CHANGE_REQUEST_NOTICE,
+	INSIGHT_ALERT_NOTICES,
+	LOGS_ALERT_NOTICES,
+	noticeDefaults,
+	noticeFunction,
+	type NoticeSpec,
+	type NoticeTarget,
+	SUBSCRIPTION_NOTICE,
+	teamsText,
+} from "./notices.ts";
+import { templateById } from "./templates/index.ts";
+import type { InvocationResult, RunnableFunction } from "./types.ts";
+import { compileDestinationCode, validateInputs } from "./validation.ts";
+
+const PROJECT = { id: "p1", name: "Shop", siteUrl: "https://plovent.example.com" };
+
+const TARGETS: NoticeTarget[] = [
+	{ type: "discord", webhook_url: "https://discord.com/api/webhooks/1/abc" },
+	{
+		type: "teams",
+		webhook_url: "https://tenant.webhook.office.com/webhookb2/a/IncomingWebhook/b/c",
+	},
+	{ type: "email", email_addresses: ["oncall@example.com", "lead@example.com"] },
+];
+
+/** A notice made into a destination, saved, and run on its event up to its send. */
+function rendered(
+	spec: NoticeSpec,
+	target: NoticeTarget,
+	properties: Record<string, unknown>,
+): InvocationResult {
+	const made = noticeFunction(spec, target, {
+		name: "Checkout errors",
+		properties: [{ key: "alert_id", value: "a1", operator: "exact", type: "event" }],
+	});
+	const template = templateById(made.template_id);
+	if (!template) throw new Error("no template");
+	const inputs = validateInputs(template.inputs_schema, made.inputs);
+	const fn: RunnableFunction = {
+		id: "f1",
+		project_id: PROJECT.id,
+		name: made.name,
+		type: "internal_destination",
+		template_id: template.id,
+		bytecode: compileDestinationCode(template.code, template.code),
+		inputs_schema: template.inputs_schema,
+		inputs,
+		encrypted_inputs: {},
+		filters: null,
+		mappings: null,
+		masking: null,
+	};
+	const globals = internalEventGlobals(
+		PROJECT,
+		{ event: spec.event_id, properties },
+		Date.UTC(2026, 9, 21),
+		() => "u1",
+	);
+	return executeStep(
+		fn,
+		{ id: "i1", project_id: PROJECT.id, function_id: fn.id, globals, timings: [], attempts: 0 },
+		{ uuid: () => "u2" },
+	);
+}
+
+/** What a run sent: Discord's content, Teams' text, or an email's subject and body. */
+function said(result: InvocationResult): string {
+	expect(result.error).toBeUndefined();
+	if (result.invocation.email) {
+		return `${result.invocation.email.subject}\n---\n${result.invocation.email.text}`;
+	}
+	const body = JSON.parse(result.invocation.fetch?.body ?? "{}");
+	return body.content ?? body.attachments[0].content.body[0].text;
+}
+
+const LOGS_FIRING = {
+	alert_id: "a1",
+	alert_name: "Checkout errors",
+	result_count: 120,
+	window_minutes: 5,
+	threshold_operator: "above",
+	threshold_count: 100,
+};
+
+describe("notices", () => {
+	it("make a destination named for what it hears, never for its URL or addresses", () => {
+		const made = noticeFunction(LOGS_ALERT_NOTICES[0] as NoticeSpec, TARGETS[2] as NoticeTarget, {
+			name: "Checkout errors",
+			properties: [],
+		});
+		expect(made).toMatchObject({
+			type: "internal_destination",
+			template_id: "template-email",
+			name: "Logs alert — Checkout errors (firing) → Email (2 recipients)",
+			description: 'Sends firing notifications for logs alert "Checkout errors".',
+			filters: {
+				source: "internal-events",
+				events: [{ id: "$logs_alert_firing", type: "events" }],
+			},
+			inputs: {
+				email: {
+					value: {
+						to: { email: "oncall@example.com", name: "" },
+						cc: "lead@example.com",
+						subject: "🔴 Log alert '{event.properties.alert_name}' is firing",
+					},
+				},
+			},
+		});
+	});
+
+	it("is PostHog's teams_text for Teams and Discord", () => {
+		expect(teamsText(LOGS_ALERT_NOTICES[0] as NoticeSpec)).toBe(
+			"**🔴 Log alert '{event.properties.alert_name}' is firing**\n\n**Threshold breached:** {event.properties.result_count} logs in {event.properties.window_minutes}m (threshold: {event.properties.threshold_operator} {event.properties.threshold_count})",
+		);
+	});
+
+	it.each(TARGETS)("renders a logs alert firing to $type", (target) => {
+		const text = said(rendered(LOGS_ALERT_NOTICES[0] as NoticeSpec, target, LOGS_FIRING));
+		expect(text).toContain("Log alert 'Checkout errors' is firing");
+		expect(text).toContain("120 logs in 5m (threshold: above 100)");
+	});
+
+	it.each(TARGETS)("renders an insight alert firing to $type", (target) => {
+		const text = said(
+			rendered(INSIGHT_ALERT_NOTICES[0] as NoticeSpec, target, {
+				alert_id: "a1",
+				alert_name: "Signups",
+				insight_name: "Daily signups",
+				breaches: "The insight value (12) is less than lower threshold (50)",
+			}),
+		);
+		expect(text).toContain("Alert 'Signups' firing");
+		expect(text).toContain("for insight 'Daily signups'");
+		expect(text).toContain("The insight value (12) is less than lower threshold (50)");
+	});
+
+	it("renders an insight alert's failure with when it is tried next, or not", () => {
+		const errored = INSIGHT_ALERT_NOTICES[1] as NoticeSpec;
+		const email = TARGETS[2] as NoticeTarget;
+		const base = { alert_name: "Signups", insight_name: "Daily", error_message: "boom" };
+		expect(said(rendered(errored, email, { ...base, next_check_at: null }))).toContain(
+			"Next try: at the next scheduled check",
+		);
+		expect(
+			said(rendered(errored, email, { ...base, next_check_at: "2026-10-21T10:00:00+00:00" })),
+		).toContain("Next try: 2026-10-21T10:00:00+00:00");
+	});
+
+	it("renders a subscription's insights, each answered, failed or left out", () => {
+		const text = said(
+			rendered(SUBSCRIPTION_NOTICE, TARGETS[2] as NoticeTarget, {
+				subscription_id: 12,
+				subscription_title: "Weekly KPIs",
+				summary: "sent every week on Monday",
+				project_name: "Shop",
+				next_delivery_date: null,
+				insights: [
+					{ name: "Signups", answer: { results: [{ count: 3 }] } },
+					{ name: "Revenue", error: { code: "over_budget", detail: "too costly" } },
+					{ name: "", omitted: "too_large" },
+				],
+			}),
+		);
+		expect(text).toBe(
+			[
+				"Weekly KPIs",
+				"---",
+				"Weekly KPIs",
+				"",
+				"sent every week on Monday, from Shop. Next: none scheduled.",
+				"",
+				`Signups:\n${JSON.stringify({ results: [{ count: 3 }] }, null, 2)}`,
+				"",
+				'Revenue:\nError: {"code":"over_budget","detail":"too costly"}',
+				"",
+				"An insight:\nLeft out: its answer was too large to send.",
+			].join("\n"),
+		);
+	});
+
+	it.each(TARGETS)("renders a change request waiting to $type", (target) => {
+		const text = said(
+			rendered(CHANGE_REQUEST_NOTICE, target, {
+				request_id: 7,
+				requested_by: "deploy-agent",
+				project_name: "Shop",
+				operation: "updateFlag",
+				item_key: "new-checkout",
+				refused_detail: "Past the 50% ceiling.",
+				reason: "",
+				expires_at: "2026-10-22T10:00:00.000Z",
+				approve_url: "",
+			}),
+		);
+		expect(text).toContain("deploy-agent needs your sign-off");
+		expect(text).toContain("updateFlag on new-checkout");
+		expect(text).toContain("none");
+		expect(text).toContain("POST /v0/approvals/7/approve or /deny");
+	});
+});
+
+describe("a destination hearing one notice's event", () => {
+	const filters = (event: string) => ({
+		source: "internal-events",
+		events: [{ id: event, type: "events" }],
+	});
+
+	it("starts with its message where the request gives none", () => {
+		expect(
+			noticeDefaults("template-discord", filters("$subscription_delivered"), {
+				webhookUrl: { value: "https://discord.com/api/webhooks/1/a" },
+			}),
+		).toMatchObject({ content: { value: expect.stringContaining("subscription_title") } });
+
+		const email = noticeDefaults("template-email", filters("$change_request_created"), {
+			email: { value: { to: { email: "a@example.com" } } },
+		}) as { email: { value: Record<string, unknown> } };
+		expect(email.email.value).toMatchObject({
+			to: { email: "a@example.com" },
+			subject: "{event.properties.requested_by} needs your sign-off",
+			text: expect.stringContaining("needs your approval"),
+		});
+	});
+
+	it("keeps what the request gives, and leaves other events and templates alone", () => {
+		const given = { text: { value: "Mine" } };
+		expect(
+			noticeDefaults("template-microsoft-teams", filters("$logs_alert_firing"), given),
+		).toEqual(given);
+		expect(noticeDefaults("template-webhook", filters("$logs_alert_firing"), {})).toEqual({});
+		expect(noticeDefaults("template-discord", filters("$pageview"), {})).toEqual({});
+		expect(
+			noticeDefaults(
+				"template-discord",
+				{
+					source: "internal-events",
+					events: [{ id: "$logs_alert_firing" }, { id: "$logs_alert_resolved" }],
+				},
+				{},
+			),
+		).toEqual({});
+	});
+});

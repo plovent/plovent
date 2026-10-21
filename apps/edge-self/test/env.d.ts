@@ -11,6 +11,8 @@ declare global {
 			TABLES: R2Bucket;
 			BACKUP: R2Bucket;
 			TABLES_AGAIN: R2Bucket;
+			EMAIL: SendEmail;
+			EMAIL_TO_ONCALL: SendEmail;
 		}
 	}
 }

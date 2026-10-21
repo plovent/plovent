@@ -1,8 +1,10 @@
 /**
  * The destination templates plovent ships: PostHog's that need nothing but
- * `fetch` (and Clearbit, `postHogCapture`), as PostHog ships them. Chat
- * clients (Slack, Microsoft Teams, Discord) wait for an integration store.
- * And plovent's own internal destinations for coding agents
+ * `fetch` (and Clearbit, `postHogCapture`), as PostHog ships them, Discord's
+ * and Microsoft Teams' incoming webhooks among them; Slack's, which posts
+ * through PostHog's own OAuth app, waits for one of plovent's. PostHog's
+ * email, sent through Cloudflare's Email Service to the destination's own
+ * recipients (`email.ts`). And plovent's own internal destinations for coding agents
  * (`agent-alerts.ts`): a webhook, and Claude Code routines, Devin and
  * Cursor, whose trigger APIs are documented.
  */
@@ -15,6 +17,8 @@ import { template as codingAgentWebhook } from "./coding-agent-webhook.ts";
 import { template as cursorAgent } from "./cursor-agent.ts";
 import { template as customerio } from "./customerio.ts";
 import { template as devinSession } from "./devin-session.ts";
+import { template as discord } from "./discord.ts";
+import { template as email } from "./email.ts";
 import { template as june } from "./june.ts";
 import { template as klaviyoEvent } from "./klaviyo-event.ts";
 import { template as klaviyoUser } from "./klaviyo-user.ts";
@@ -23,6 +27,7 @@ import { template as kudositySms } from "./kudosity-sms.ts";
 import { template as loops } from "./loops.ts";
 import { template as loopsEvent } from "./loops-event.ts";
 import { template as make } from "./make.ts";
+import { template as microsoftTeams } from "./microsoft-teams.ts";
 import { template as pagerduty } from "./pagerduty.ts";
 import { template as posthogReplicator } from "./posthog-replicator.ts";
 import { template as webhook } from "./webhook.ts";
@@ -44,6 +49,9 @@ export const TEMPLATES: readonly HogFunctionTemplate[] = [
 	kudositySms,
 	knock,
 	clearbit,
+	discord,
+	microsoftTeams,
+	email,
 	codingAgentWebhook,
 	claudeCodeRoutine,
 	devinSession,

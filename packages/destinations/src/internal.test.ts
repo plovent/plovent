@@ -22,7 +22,8 @@
  * the alert API's Slack destinations — their groups, duplicates and grouped
  * deletes (`TestAlertDestinationGroupKey`, `TestGroupAlertDestinationRows`,
  * `TestRaiseIfAlertAlreadyHasTheseDestinationConfigs`,
- * `TestSoftDeleteAlertDestinations`), which come with chat destinations;
+ * `TestSoftDeleteAlertDestinations`), which the API's tests of an alert's
+ * destinations hold through its routes;
  * Kafka's delivery (`TestAlertInternalEventDelivery`,
  * `TestProduceAlertInternalEvent`, `TestFlushAlertInternalEvents`); and the
  * receipts' JSON (`TestSerializeDeliveries`), which an alert's check writes.

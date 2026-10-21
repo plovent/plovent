@@ -20,6 +20,7 @@ import {
 	parseStringTemplate,
 	walk,
 } from "@plovent/hog";
+import { checkEmailMessage } from "./email.ts";
 import {
 	compileFilters,
 	FILTER_FUNCTIONS,
@@ -38,7 +39,11 @@ import type {
 } from "./types.ts";
 
 export const CORE_SUPPORTED_FUNCTIONS = new Set(["fetch", "postHogCapture"]);
-/** Async functions only PostHog's own messaging consumers can serve. */
+/**
+ * Async functions only PostHog's own messaging consumers can serve: callable
+ * only from code a template ships with them, here `template-email`'s
+ * `sendEmail`, which the executor sends through the Email Service.
+ */
 export const RESERVED_ASYNC_FUNCTIONS = new Set(["sendEmail", "sendPushNotification"]);
 export const MAX_HOG_CODE_SIZE_BYTES = 100 * 1024;
 /** What a secret input reads back as, and what a save that keeps it sends. */
@@ -167,7 +172,8 @@ export function compileDestinationCode(hog: string, templateCode?: string | null
 	if (hyphens.length > 0) throw new DestinationValidationError(hyphens[0] as string, "hog");
 	try {
 		return createBytecode(program, {
-			supportedFunctions: CORE_SUPPORTED_FUNCTIONS,
+			// A reserved function its template ships with is the runtime's to serve.
+			supportedFunctions: new Set([...CORE_SUPPORTED_FUNCTIONS, ...used]),
 			context: new HogContext(),
 		}).bytecode;
 	} catch {
@@ -399,6 +405,10 @@ function validateInput(
 		case "customer_analytics_account_relationships":
 			if (typeof value !== "object" || Array.isArray(value))
 				throw new Error("Value must be a dictionary.");
+			break;
+		case "native_email":
+			// Its recipients are addresses written here, never templates: plovent's rule.
+			checkEmailMessage(value);
 			break;
 		case "integration":
 		case "integration_multi":

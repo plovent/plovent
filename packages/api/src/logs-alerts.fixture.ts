@@ -9,6 +9,7 @@
  */
 
 import {
+	type EmailSender,
 	type InternalEvent,
 	type InternalEventTarget,
 	secretBox,
@@ -58,6 +59,8 @@ export interface LogsAlertsProjectOptions {
 	objectEnv?: { LOGS_ALERTS_MAX?: number; ALERTS_DAILY_BYTES?: number };
 	/** A table's live files, for pricing a question (§3.9): none unless given. */
 	tableFiles?: ApiOptions["tableFiles"];
+	/** The deployment's Email Service: none unless given, so email is off. */
+	email?: EmailSender;
 }
 
 /**
@@ -103,6 +106,7 @@ export async function logsAlertsProject(
 		object: new SqlDestinations(destinationsSql, () => now),
 		box: await secretBox(KEY),
 		fetch: async () => new Response("{}", { status: 200 }),
+		...(options.email ? { email: options.email } : {}),
 	};
 	const emitted: Array<InternalEvent & { project: string }> = [];
 	const emit = async (project: string, event: InternalEvent) => {

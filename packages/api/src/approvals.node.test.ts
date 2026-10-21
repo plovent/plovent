@@ -9,7 +9,7 @@ import { nodeSql } from "../../destinations/src/sql.fixture.ts";
 import type { Refused } from "./agentpolicy.ts";
 import { PolicyRefusal } from "./agentwrites.ts";
 import { escalate } from "./approvals.ts";
-import { type Json, libraryProject } from "./library.fixture.ts";
+import { type Json, libraryProject, type ProjectOptions } from "./library.fixture.ts";
 
 const MINUTE = 60_000;
 
@@ -33,11 +33,18 @@ const PAGE = (id: number, project: string) =>
 	`https://auth.example.com/approve?request=${id}&project=${project}`;
 const WRITES = ["feature_flag:write", "experiment:write", "activity_log:read"];
 
-function setup(options: { env?: Record<string, string>; flags?: MemoryFlagStore } = {}) {
+function setup(
+	options: {
+		env?: Record<string, string>;
+		flags?: MemoryFlagStore;
+		internalEvents?: ProjectOptions["internalEvents"];
+	} = {},
+) {
 	const p = libraryProject(nodeSql(), {
 		flags: options.flags ?? new MemoryFlagStore(),
 		approvalPage: PAGE,
 		...(options.env ? { env: options.env } : {}),
+		...(options.internalEvents ? { internalEvents: options.internalEvents } : {}),
 	});
 	const token = async (scopes: string[], agent = false, label?: string) => {
 		const made = await p.call("POST", "/v0/tokens", {
@@ -60,6 +67,54 @@ function setup(options: { env?: Record<string, string>; flags?: MemoryFlagStore 
 }
 
 describe("a refusal asked of a person", () => {
+	it("tells the project's destinations it waits, as $change_request_created", async () => {
+		const told: Array<{ project: string; event: Json }> = [];
+		const p = setup({
+			internalEvents: async (project, event) => {
+				told.push({ project, event: event as unknown as Json });
+				return [];
+			},
+		});
+		const agent = await p.token(WRITES, true, "deploy-agent");
+		await p.agentFlag(agent);
+		const asked = await p.call("POST", "/v0/flags/beta/rollout", { rollout_percentage: 25 }, agent);
+		expect(asked.status).toBe(202);
+		expect(told).toEqual([
+			{
+				project: "test",
+				event: {
+					event: "$change_request_created",
+					properties: {
+						request_id: 1,
+						operation: "setFlagRollout",
+						scope: "FeatureFlag",
+						item_id: expect.any(String),
+						item_key: "beta",
+						refused_code: "agent_ladder",
+						refused_detail: expect.any(String),
+						requested_by: "deploy-agent",
+						via: "api",
+						reason: expect.any(String),
+						expires_at: (asked.body.request as Json).expires_at,
+						approve_url: "https://auth.example.com/approve?request=1&project=test",
+					},
+				},
+			},
+		]);
+	});
+
+	it("asks a person whether or not the telling fails", async () => {
+		const p = setup({
+			internalEvents: async () => {
+				throw new Error("the queue refused");
+			},
+		});
+		const agent = await p.token(WRITES, true);
+		await p.agentFlag(agent);
+		const asked = await p.call("POST", "/v0/flags/beta/rollout", { rollout_percentage: 25 }, agent);
+		expect(asked.status).toBe(202);
+	});
+
 	it("is a request, not a change: 202, and where a person approves it", async () => {
 		const p = setup();
 		const agent = await p.token(WRITES, true);

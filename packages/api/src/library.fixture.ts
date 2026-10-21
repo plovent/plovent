@@ -45,6 +45,8 @@ export interface ProjectOptions {
 	experimentPoints?: ApiOptions["experimentPoints"];
 	/** Where a person approves a change request: the auth Worker's page (§5.45). */
 	approvalPage?: ApiOptions["approvalPage"];
+	/** Internal events handed to the project's internal destinations: a change request waiting (§5.45). */
+	internalEvents?: ApiOptions["internalEvents"];
 }
 
 /** A project over this SQL: its API, its library object's work, and its clock. */
@@ -71,6 +73,7 @@ export function libraryProject(sql: Sql, options: ProjectOptions = {}) {
 		...(options.definitionCache ? { definitionCache: options.definitionCache(() => now) } : {}),
 		...(options.experimentPoints ? { experimentPoints: options.experimentPoints } : {}),
 		...(options.approvalPage ? { approvalPage: options.approvalPage } : {}),
+		...(options.internalEvents ? { internalEvents: options.internalEvents } : {}),
 	};
 	const call = async (
 		method: string,

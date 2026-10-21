@@ -18,7 +18,12 @@
  */
 
 import type { StoredHogFunction } from "@plovent/destinations";
-import { ALERT_DESTINATION_TYPES, alertDestinations } from "@plovent/destinations";
+import {
+	ALERT_DESTINATION_TYPES,
+	alertDestinations,
+	LOGS_ALERT_NOTICES,
+	noticeFunction,
+} from "@plovent/destinations";
 import type { FlagStore } from "@plovent/flags";
 import {
 	AlertConfigError,
@@ -36,12 +41,10 @@ import {
 	type LogsAlertRefusal,
 	type LogsAlertView,
 	logsAlertWebhookFunctions,
-	MAX_DESTINATION_IDS_PER_DELETE,
 	MAX_LOGS_ALERT_EVALUATION_PERIODS,
 	MAX_LOGS_SIMULATE_BUCKETS,
 	MAX_LOGS_SIMULATE_LOOKBACK_DAYS,
 	type NewLogsAlert,
-	redactWebhookUrl,
 	type ScheduleRestriction,
 	simulateLogsAlert,
 	type StoredLogsAlert,
@@ -64,8 +67,22 @@ import {
 } from "@plovent/query";
 import { uuidT } from "@plovent/schema";
 import * as v from "valibot";
+import {
+	configOf,
+	DESTINATION_FIELDS,
+	deleteGroups,
+	deletedIdsOf,
+	destinationGroups,
+	destinationRequestOf,
+	groupJson,
+	keyOf,
+	requestConfig,
+	slackNotBuilt,
+	TEMPLATE_OF,
+	writeGroup,
+} from "./alertdestinations.ts";
 import { ApiError, conflict, invalid, notConfigured, notFound } from "./errors.ts";
-import { type DestinationsDeps, writeHogFunction } from "./hogfunctions.ts";
+import type { DestinationsDeps } from "./hogfunctions.ts";
 import { problemOf } from "./issues.ts";
 import { logFiltersOf, logsInstant } from "./logs.ts";
 import { LogsAlertScope as ScopeSchema } from "./logsalertschema.ts";
@@ -427,18 +444,16 @@ function validated(
 }
 
 // ---------------------------------------------------------------------------
-// Destinations: PostHog's alert-owned hog functions.
+// Destinations: PostHog's alert-owned hog functions (`alertdestinations.ts`).
 
 /** The templates PostHog's alert destinations are made from, by kind. */
 const DESTINATION_TEMPLATES = Object.keys(ALERT_DESTINATION_TYPES);
 
-/** The kinds a logs alert's destination may be: PostHog's `LOGS_DESTINATION_TYPES`. */
-const LOGS_DESTINATION_TYPES = ["slack", "webhook", "teams"] as const;
-const DESTINATION_LABELS: Readonly<Record<string, string>> = {
-	slack: "Slack",
-	webhook: "Webhook",
-	teams: "Microsoft Teams",
-};
+/**
+ * The kinds a logs alert's destination may be: PostHog's
+ * `LOGS_DESTINATION_TYPES` less PagerDuty, and plovent's Discord and email.
+ */
+const LOGS_DESTINATION_TYPES = ["slack", "webhook", "teams", "discord", "email"] as const;
 
 /** Whether a function's filters name one of a logs alert's events, as JSON containment reads them. */
 function hearsLogsAlert(fn: StoredHogFunction): boolean {
@@ -467,94 +482,6 @@ function ownedDestinations(functions: readonly unknown[], alertId: string): Stor
 		)
 		.sort((a, b) => a.created_at - b.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
-
-/** A function's input's value. */
-function inputValue(fn: StoredHogFunction, key: string): unknown {
-	const entry = (fn.inputs as Record<string, unknown> | null)?.[key];
-	return isObject(entry) ? entry.value : undefined;
-}
-
-/** What a destination is, read back from its function (`DestinationSpec.read`): null where it cannot be. */
-function configOf(fn: StoredHogFunction): Record<string, unknown> | null {
-	if (fn.template_id === "template-webhook") {
-		const url = inputValue(fn, "url");
-		return typeof url === "string" ? { webhook_url: url } : null;
-	}
-	if (fn.template_id === "template-microsoft-teams" || fn.template_id === "template-discord") {
-		const url = inputValue(fn, "webhookUrl");
-		return typeof url === "string" ? { webhook_url: url } : null;
-	}
-	if (fn.template_id === "template-slack") {
-		const workspace = inputValue(fn, "slack_workspace");
-		const channel = inputValue(fn, "channel");
-		const config = {
-			...(typeof workspace === "number" && Number.isInteger(workspace)
-				? { slack_workspace_id: workspace }
-				: {}),
-			...(typeof channel === "string" ? { slack_channel_id: channel } : {}),
-		};
-		return Object.keys(config).length > 0 ? config : null;
-	}
-	return null;
-}
-
-/** A destination's group key, PostHog's `alert_destination_group_key`: its template, and what it sends to. */
-const keyOf = (template: string, config: Record<string, unknown> | null) =>
-	JSON.stringify([
-		template,
-		config === null
-			? null
-			: Object.entries(config).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-	]);
-
-interface DestinationGroup {
-	type: string;
-	config: Record<string, unknown> | null;
-	ids: string[];
-	enabled: boolean;
-}
-
-/**
- * An alert's destinations as groups, PostHog's
- * `list_alert_destination_groups`: functions of one template sending to one
- * place, a template whose any function cannot be read all one group; in
- * the order they were made, each group's ids sorted.
- */
-function destinationGroups(owned: readonly StoredHogFunction[]): DestinationGroup[] {
-	const unreadable = new Set(
-		owned.filter((fn) => configOf(fn) === null).map((fn) => fn.template_id as string),
-	);
-	const groups = new Map<string, DestinationGroup>();
-	for (const fn of owned) {
-		const template = fn.template_id as string;
-		const config = unreadable.has(template) ? null : configOf(fn);
-		const key = keyOf(template, config);
-		const group = groups.get(key) ?? {
-			type: ALERT_DESTINATION_TYPES[template] as string,
-			config,
-			ids: [],
-			enabled: true,
-		};
-		group.ids.push(fn.id);
-		group.enabled &&= fn.enabled;
-		groups.set(key, group);
-	}
-	return [...groups.values()].map((group) => ({ ...group, ids: group.ids.sort() }));
-}
-
-/** A group as a read shows it: a webhook's URL cut to its scheme and host, which carry no secret. */
-function groupJson(group: DestinationGroup) {
-	const config = Object.fromEntries(
-		Object.entries(group.config ?? {})
-			.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-			.map(([key, value]) => [
-				key,
-				key === "webhook_url" && typeof value === "string" ? redactWebhookUrl(value) : value,
-			]),
-	);
-	return { hog_function_ids: group.ids, enabled: group.enabled, type: group.type, ...config };
-}
-
 /** PostHog's `destination_types`: the kinds a logs alert notifies, sorted. */
 function destinationTypes(owned: readonly StoredHogFunction[]): string[] {
 	const templates = new Set(owned.map((fn) => fn.template_id));
@@ -834,137 +761,40 @@ function destinationsOf(c: LogsAlertsContext): { flags: FlagStore; deps: Destina
 	return { flags: c.flags, deps: c.destinations };
 }
 
-const DESTINATION_FIELDS = new Set([
-	"type",
-	"slack_workspace_id",
-	"slack_channel_id",
-	"slack_channel_name",
-	"webhook_url",
-]);
-
-/** Django's `URLValidator`, as far as a webhook needs it: a scheme it takes, and a host. */
-function isUrl(value: string): boolean {
-	if (/\s/.test(value)) return false;
-	let url: URL;
-	try {
-		url = new URL(value);
-	} catch {
-		return false;
-	}
-	if (!["http:", "https:", "ftp:", "ftps:"].includes(url.protocol)) return false;
-	const host = url.hostname;
-	return (
-		host === "localhost" ||
-		/^\[[0-9a-f:.]+\]$/i.test(host) ||
-		/^\d{1,3}(\.\d{1,3}){3}$/.test(host) ||
-		/^([a-z0-9-]+\.)+[a-z][a-z0-9-]*\.?$/i.test(host)
-	);
-}
-
-/**
- * `POST /v0/logs/alerts/{id}/destinations`' body, PostHog's
- * `LogsAlertCreateDestinationSerializer` and `validate_destination_data`:
- * a kind it takes, and what that kind needs.
- */
-function destinationRequestOf(raw: unknown): { type: string; webhook_url?: string } {
-	const body = bodyOf(raw, "a destination", DESTINATION_FIELDS, new Set());
-	if (body.type === undefined) throw invalid("missing_field", "This field is required.", "type");
-	const type = choiceOf(body.type, "type", LOGS_DESTINATION_TYPES);
-	if (body.slack_workspace_id !== undefined) {
-		integerOf(body.slack_workspace_id, "slack_workspace_id");
-	}
-	for (const key of ["slack_channel_id", "slack_channel_name"] as const) {
-		const value = body[key];
-		if (value === undefined) continue;
-		notNull(value, key);
-		if (typeof value !== "string" && typeof value !== "number") {
-			throw invalid("invalid_value", "Not a valid string.", key);
-		}
-		if (key === "slack_channel_id" && String(value).trim() === "") {
-			throw invalid("invalid_value", "This field may not be blank.", key);
-		}
-	}
-	let webhookUrl: string | undefined;
-	if (body.webhook_url !== undefined) {
-		notNull(body.webhook_url, "webhook_url");
-		if (typeof body.webhook_url !== "string") {
-			throw invalid("invalid_value", "Not a valid string.", "webhook_url");
-		}
-		webhookUrl = body.webhook_url.trim();
-		if (webhookUrl === "") {
-			throw invalid("invalid_value", "This field may not be blank.", "webhook_url");
-		}
-		if (!isUrl(webhookUrl)) throw invalid("invalid_value", "Enter a valid URL.", "webhook_url");
-	}
-	const needs =
-		type === "slack"
-			? (["slack_workspace_id", "slack_channel_id"] as const)
-			: (["webhook_url"] as const);
-	const missing = needs.filter((field) => !body[field]);
-	const label = DESTINATION_LABELS[type] as string;
-	if (missing.length === 1) {
-		const field = missing[0] as string;
-		throw invalid("invalid_value", `${field} is required for ${label} destinations.`, field);
-	}
-	if (missing.length > 1) {
-		throw invalid("invalid_value", `${label} destinations require ${missing.join(" and ")}.`);
-	}
-	return { type, ...(webhookUrl === undefined ? {} : { webhook_url: webhookUrl }) };
-}
-
 /**
  * `POST /v0/logs/alerts/{id}/destinations`: PostHog's `create_destination`,
- * for a webhook: four internal destinations, one an event, made together or
- * not at all; one already sending to that URL refused. Slack and Teams come
- * with chat destinations. The ids made.
+ * its body `LogsAlertCreateDestinationSerializer`'s: four internal
+ * destinations, one an event — firing, resolved, auto-disabled, errored —
+ * made together or not at all; one already sending to that place refused. A
+ * webhook posts PostHog's body; Teams, Discord and email say PostHog's
+ * words (`LOGS_ALERT_NOTICES`). Slack is 501. The ids made.
  */
 export async function createLogsAlertDestination(c: LogsAlertsContext, id: string, raw: unknown) {
-	const request = destinationRequestOf(raw);
-	if (request.type !== "webhook" || request.webhook_url === undefined) {
-		throw new ApiError(501, {
-			type: "invalid_request",
-			code: "not_implemented",
-			detail: `A logs alert's ${DESTINATION_LABELS[request.type] as string} destinations come with chat destinations. Make a webhook destination: \`{"type": "webhook", "webhook_url": …}\`.`,
-		});
-	}
+	const body = bodyOf(raw, "a destination", DESTINATION_FIELDS, new Set());
+	if (body.type === undefined) throw invalid("missing_field", "This field is required.", "type");
+	const request = destinationRequestOf(body, choiceOf(body.type, "type", LOGS_DESTINATION_TYPES));
+	if (request.type === "slack") throw slackNotBuilt("A logs alert");
 	const view = await c.library.logsAlert(id, c.now);
 	if (!view) throw noLogsAlert(id);
 	const { flags, deps } = destinationsOf(c);
 	const owned = ownedDestinations(await flags.listHogFunctions(), id);
-	const wanted = keyOf("template-webhook", { webhook_url: request.webhook_url });
+	const template = TEMPLATE_OF[request.type] as string;
+	const wanted = keyOf(template, requestConfig(request));
 	if (owned.some((fn) => keyOf(fn.template_id as string, configOf(fn)) === wanted)) {
 		throw invalid("invalid_value", "This destination is already configured for this alert.");
 	}
+	const alert = { id: view.alert.id, name: view.alert.name };
+	const bodies =
+		request.type === "webhook"
+			? logsAlertWebhookFunctions(alert, request.webhook_url)
+			: LOGS_ALERT_NOTICES.map((spec) =>
+					noticeFunction(spec, request, {
+						name: alert.name,
+						properties: [{ key: "alert_id", value: alert.id, operator: "exact", type: "event" }],
+					}),
+				);
 	const writer = { by: c.by, now: c.now, newId: () => uuidT(c.now) };
-	const made: StoredHogFunction[] = [];
-	try {
-		for (const body of logsAlertWebhookFunctions(view.alert, request.webhook_url)) {
-			made.push(await writeHogFunction(body, null, flags, deps, writer));
-		}
-	} catch (error) {
-		// All four or none: those already made are deleted again.
-		for (const fn of made) {
-			await flags.putHogFunction({
-				...fn,
-				enabled: false,
-				deleted: true,
-				updated_at: c.now,
-			} as unknown as Parameters<FlagStore["putHogFunction"]>[0]);
-		}
-		throw error;
-	}
-	return { hog_function_ids: made.map((fn) => fn.id) };
-}
-
-const UUID = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
-
-/** A UUID as Python prints one: lower case, dashed. */
-function uuidOf(value: unknown, attr: string): string {
-	if (typeof value !== "string" || !UUID.test(value.trim())) {
-		throw invalid("invalid_value", "Must be a valid UUID.", attr);
-	}
-	const hex = value.trim().replace(/-/g, "").toLowerCase();
-	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+	return { hog_function_ids: await writeGroup(bodies, flags, deps, writer) };
 }
 
 /**
@@ -975,61 +805,11 @@ function uuidOf(value: unknown, attr: string): string {
  */
 export async function deleteLogsAlertDestinations(c: LogsAlertsContext, id: string, raw: unknown) {
 	const body = bodyOf(raw, "a destination's deletion", new Set(["hog_function_ids"]), new Set());
-	const listed = body.hog_function_ids;
-	if (listed === undefined) {
-		throw invalid("missing_field", "This field is required.", "hog_function_ids");
-	}
-	notNull(listed, "hog_function_ids");
-	if (!Array.isArray(listed)) {
-		throw invalid(
-			"invalid_value",
-			`Expected a list of items but got type "${typeName(listed)}".`,
-			"hog_function_ids",
-		);
-	}
-	if (listed.length === 0) {
-		throw invalid("invalid_value", "This list may not be empty.", "hog_function_ids");
-	}
-	const ids = listed.map((one, i) => uuidOf(one, `hog_function_ids[${i}]`));
+	const ids = deletedIdsOf(body.hog_function_ids);
 	if (!(await c.library.logsAlert(id, c.now))) throw noLogsAlert(id);
 	const { flags } = destinationsOf(c);
 	const owned = ownedDestinations(await flags.listHogFunctions(), id);
-	const groups = destinationGroups(owned);
-	const largest = Math.max(0, ...groups.map((group) => group.ids.length));
-	if (ids.length > Math.max(MAX_DESTINATION_IDS_PER_DELETE, largest)) {
-		throw invalid("invalid_value", "Too many destination IDs.", "hog_function_ids");
-	}
-	const unique = new Set(ids);
-	const ownedIds = new Set(owned.map((fn) => fn.id.toLowerCase()));
-	const strangers = [...unique].filter((one) => !ownedIds.has(one)).sort();
-	if (strangers.length > 0) {
-		throw invalid(
-			"invalid_value",
-			`These HogFunctions do not belong to this alert: ${strangers.join(", ")}. Refresh the alert and try again.`,
-			"hog_function_ids",
-		);
-	}
-	for (const group of groups) {
-		const named = group.ids.filter((one) => unique.has(one.toLowerCase())).length;
-		if (named > 0 && named < group.ids.length) {
-			throw invalid(
-				"invalid_value",
-				group.config !== null
-					? "Delete all destinations in this group together."
-					: "Some destinations of this type have settings that can no longer be read. To delete any of them, remove every destination of this type together.",
-				"hog_function_ids",
-			);
-		}
-	}
-	for (const fn of owned.filter((one) => unique.has(one.id.toLowerCase()))) {
-		await flags.putHogFunction({
-			...fn,
-			enabled: false,
-			deleted: true,
-			updated_at: c.now,
-		} as unknown as Parameters<FlagStore["putHogFunction"]>[0]);
-	}
-	return unique.size;
+	return deleteGroups(flags, owned, ids, c.now);
 }
 
 // ---------------------------------------------------------------------------

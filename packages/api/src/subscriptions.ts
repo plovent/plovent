@@ -9,9 +9,10 @@
  * skill (`products/subscriptions/skills/managing-subscriptions/`), at
  * `019dfc5109`.
  *
- * A delivery here is no email: each insight's question and answer, handed
- * to the project's internal destinations as `$subscription_delivered`
- * (§5.25). So a subscription has no target: `target_type`, `target_value`,
+ * A delivery here is each insight's question and answer, handed to the
+ * project's internal destinations as `$subscription_delivered` (§5.25),
+ * which email them where one is an email destination, its addresses the
+ * project's own. So a subscription has no target: `target_type`, `target_value`,
  * `integration_id` and `invite_message` are refused, as alerts refuse
  * `subscribed_users`; and no AI report or summary. Unknown fields are
  * refused; read-only ones passed over, as DRF passes them over.
@@ -245,7 +246,7 @@ function bodyOf(body: unknown, what: string): Record<string, unknown> {
 		if (TARGETS.has(key)) {
 			throw invalid(
 				"unknown_field",
-				`a subscription has no \`${key}\`: its deliveries go to the project's internal destinations (\`/v0/hog_functions\`, an \`internal_destination\` hearing \`$subscription_delivered\`)`,
+				`a subscription has no \`${key}\`: its deliveries go to the project's internal destinations (\`/v0/hog_functions\`, an \`internal_destination\` hearing \`$subscription_delivered\`), an email destination among them (\`template-email\`, its addresses its \`to\` and \`cc\`)`,
 				key,
 			);
 		}

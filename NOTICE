@@ -659,6 +659,42 @@ https://github.com/PostHog/posthog
       MAX_LOG_LENGTH of nodejs/src/cdp/utils.ts, at commit
       019dfc51092f0ffbee804bc3f7156de9402ef964
 
+PostHog's email, Discord and Microsoft Teams destinations, and its alert
+notices — https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
+  PostHog Inc.; its text is packages/destinations/LICENSES/posthog. From
+  commit 0899a94ab2a9f6f82f9a2e81bbdd847a21489f9d, each credited at the point
+  of use (API.md §5.25, §5.29, §5.41):
+
+    packages/destinations/src/templates/ (discord.ts, microsoft-teams.ts,
+    email.ts) and their tests
+      the templates and their tests, from products/cdp/backend/templates/
+      (discord/, microsoft_teams/) and nodejs/src/cdp/templates/
+      _destinations/email/
+    packages/destinations/src/email.ts and the sendEmail step of executor.ts
+      the email message, its subject cleaned, its preheader, a sender held to
+      its domain and the Auto-Submitted header, from nodejs/src/cdp/
+      async-functions/send-email.ts, nodejs/src/cdp/schema/cyclotron.ts and
+      nodejs/src/cdp/services/messaging/ (email.service.ts,
+      helpers/preheader.ts)
+    packages/destinations/src/notices.ts
+      EventKindSpec and teams_text, from products/alerts_platform/backend/
+      facade/contracts.py and products/alerts/backend/logic/
+      destination_configs.py; a logs alert's notices, from products/logs/
+      backend/alert_destinations.py; an insight alert's, from frontend/src/
+      scenes/hog-functions/sub-templates/sub-templates.ts and posthog/
+      templates/email/ (alert_check_failed_to_evaluate.html,
+      alert_disabled.html); a change request's, from posthog/templates/
+      email/approval_requested.html
+    packages/api/src/ (alertdestinations.ts, alerts.ts)
+      an alert's own destinations, their requests, groups and limits, from
+      products/alerts/backend/presentation/views/alert.py, products/alerts/
+      backend/facade/ (contracts.py, destinations.py) and logic/
+      destination_configs.py
+    packages/api/src/logs-alerts.node.test.ts
+      test_create_teams_destination_creates_one_hog_function_per_event_kind,
+      from products/logs/backend/test/test_alerts_api.py
+
 PostHog's data warehouse imports — https://github.com/PostHog/posthog
   MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
   PostHog Inc.; its text is packages/warehouse/LICENSES/posthog. From commit

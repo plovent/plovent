@@ -21,6 +21,12 @@
     "UnbackedDailyJob": { "type": "durable-object", "storage": "sqlite" },
     "OverkeptDailyJob": { "type": "durable-object", "storage": "sqlite" },
   },
+  // Email destinations' sender: miniflare's Email Service, which keeps what it is sent.
+  "send_email": [
+    { "name": "EMAIL" },
+    // One the account restricts to a recipient: anyone else is refused by the binding itself.
+    { "name": "EMAIL_TO_ONCALL", "allowed_destination_addresses": ["oncall@example.com"] },
+  ],
   "r2_buckets": [
     { "binding": "TABLES", "bucket_name": "tables" },
     { "binding": "BACKUP", "bucket_name": "backup" },

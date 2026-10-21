@@ -277,6 +277,7 @@ import {
 } from "@plovent/error-tracking";
 
 import { DAILY_JOB_NAME, DailyJob } from "./daily-job.ts";
+import { type EmailEnv, emailSenderOf } from "./email.ts";
 import {
 	checkHealth,
 	CronRun,
@@ -1726,6 +1727,14 @@ interface Env {
 	DESTINATIONS_QUEUE?: Queue<DestinationMessage>;
 	ENCRYPTION_KEY?: string;
 	/**
+	 * Email destinations (API.md §5.25), through Cloudflare's Email Service:
+	 * `EMAIL`, a `send_email` binding, and `EMAIL_FROM`, the address they
+	 * send from, on a domain onboarded to Email Sending (`wrangler email
+	 * sending enable <domain>`). Both, or email is off. See `email.ts`.
+	 */
+	EMAIL?: EmailEnv["EMAIL"];
+	EMAIL_FROM?: string;
+	/**
 	 * Batch exports (API.md §5.26): one object per project, its exports, runs,
 	 * backfills, logs and integrations, its alarm the schedule; and the
 	 * Workflow that runs each run, staging its rows in `TABLES`, reading them
@@ -2201,6 +2210,7 @@ const worker = {
 								object: objectDestinations(env.DESTINATIONS, project.id),
 								box: sealed,
 								fetch: (url, init) => fetch(url, init),
+								email: emailSenderOf(env),
 							},
 						}
 					: {}),
@@ -2439,6 +2449,7 @@ const worker = {
 			box: await boxOf(env),
 			destinations: (project) => objectDestinations(DESTINATIONS, project),
 			fetch: (url, init) => fetch(url, init),
+			email: emailSenderOf(env),
 			...(TABLES
 				? {
 						spilled: {

@@ -67,6 +67,12 @@ export const ERROR_TRACKING_ISSUE_REOPENED = "$error_tracking_issue_reopened";
 export const ERROR_TRACKING_ISSUE_SPIKING = "$error_tracking_issue_spiking";
 export const ERROR_TRACKING_ISSUE_THRESHOLD = "$error_tracking_issue_threshold";
 
+/**
+ * A change request made, waiting for a person to decide it (API.md §5.45):
+ * plovent's own, where PostHog emails and notifies its approvers in its app.
+ */
+export const CHANGE_REQUEST_CREATED = "$change_request_created";
+
 /** PostHog's `isInternalErrorTrackingEvent`, and plovent's threshold: the events whose exception's properties are spread for filters. */
 const ERROR_TRACKING_EVENTS: ReadonlySet<string> = new Set([
 	ERROR_TRACKING_ISSUE_CREATED,
@@ -91,6 +97,7 @@ export const INTERNAL_ALERT_EVENTS = [
 	ERROR_TRACKING_ISSUE_REOPENED,
 	ERROR_TRACKING_ISSUE_SPIKING,
 	ERROR_TRACKING_ISSUE_THRESHOLD,
+	CHANGE_REQUEST_CREATED,
 ] as const;
 
 /**
@@ -115,7 +122,7 @@ export interface InternalEvent {
 /**
  * A destination as a receipt names it: its display name, with any URL in it
  * reduced to its host, and its kind from its template (`webhook`, `slack`,
- * `discord`, `teams`), null where its template is none of those. PostHog's
+ * `discord`, `teams`, `email`), null where its template is none of those. PostHog's
  * `ActiveAlertDestination`.
  */
 export interface InternalEventTarget {
@@ -274,12 +281,17 @@ export function internalEvents(deps: InternalEventsDeps): InternalEvents {
 // ---------------------------------------------------------------------------
 // An alert's destinations.
 
-/** PostHog's alert destination templates, by template id, and the kind each makes (`SPEC_BY_TEMPLATE_ID`). */
+/**
+ * PostHog's alert destination templates, by template id, and the kind each
+ * makes (`SPEC_BY_TEMPLATE_ID`); and email, which PostHog sends an alert's
+ * subscribed users and plovent sends through an email destination.
+ */
 export const ALERT_DESTINATION_TYPES: Readonly<Record<string, string>> = {
 	"template-slack": "slack",
 	"template-webhook": "webhook",
 	"template-discord": "discord",
 	"template-microsoft-teams": "teams",
+	"template-email": "email",
 };
 
 /**

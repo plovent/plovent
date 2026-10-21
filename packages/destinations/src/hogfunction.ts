@@ -18,6 +18,7 @@
 import type { Bytecode } from "@plovent/hog";
 import { compileFilters, type FilterContext } from "./filters.ts";
 import { INTERNAL_ALERT_EVENTS, RESERVED_INTERNAL_EVENTS } from "./internal.ts";
+import { noticeDefaults } from "./notices.ts";
 import type {
 	DeliveryLimits,
 	FunctionInput,
@@ -330,6 +331,8 @@ function withDefaults(body: Record<string, unknown>, ctx: SaveContext) {
 				if (!("delivery_limits" in data) && own.delivery_limits)
 					data.delivery_limits = own.delivery_limits;
 			}
+			// A chat or email destination hearing one notice's event starts with its message.
+			data.inputs = noticeDefaults(template.id, data.filters, data.inputs);
 		}
 	}
 	return { data, template };

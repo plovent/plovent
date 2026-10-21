@@ -7,6 +7,7 @@
  */
 
 import type { Bytecode, VMState } from "@plovent/hog";
+import type { EmailRequest } from "./email.ts";
 
 /** One input's definition, PostHog's `inputs_schema` item. */
 export interface InputSchema {
@@ -221,10 +222,12 @@ export interface Invocation {
 	/** A suspended run, to resume. */
 	vmState?: VMState;
 	timings: Timing[];
-	/** Attempts at the fetch in `fetch`, reset when it is done. */
+	/** Attempts at the fetch in `fetch`, or the email in `email`, reset when it is done. */
 	attempts: number;
 	/** The fetch the run suspended on. */
 	fetch?: FetchRequest;
+	/** The email the run suspended on, `sendEmail(…)`'s: sent through the deployment's Email Service. */
+	email?: EmailRequest;
 }
 
 /** An event a function asked to capture, with `postHogCapture`. */
@@ -245,7 +248,7 @@ export interface InvocationResult {
 	capturedEvents: CapturedEvent[];
 	/** What the code returned. */
 	execResult?: unknown;
-	/** When a fetch is to be tried again, epoch ms: the run stops until then. */
+	/** When a fetch or an email is to be tried again, epoch ms: the run stops until then. */
 	retryAt?: number;
 }
 

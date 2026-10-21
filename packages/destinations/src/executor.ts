@@ -3,7 +3,9 @@
  * (`nodejs/src/cdp/services/hog-executor.service.ts` and
  * `hog-executor-async.service.ts` at `6e7cc9f`): build the inputs, run the
  * bytecode, keep its `print`s as logs, and when it suspends on `fetch`,
- * make the request and resume it with the response.
+ * make the request and resume it with the response; on `sendEmail`, send
+ * the email through the deployment's Email Service (`email.ts`) and resume
+ * it with `{success}`, as PostHog's email consumer does.
  *
  * One difference: PostHog's worker makes one fetch per dequeue and queues the
  * run again for the next, retries included, without honouring the backoff.
@@ -11,6 +13,7 @@
  */
 
 import { convertHogToJS, exec, HOG_EXTERNAL, OPS_PER_TIMEOUT_MS } from "@plovent/hog";
+import { composeEmail, type EmailSender, emailFailure, emailRequest } from "./email.ts";
 import {
 	attemptFetch,
 	backoffMs,
@@ -61,9 +64,12 @@ export interface ExecutorDeps {
 	maxFetchRetries?: number;
 	/**
 	 * A test invocation's: `fetch` answers at once, `{status: 200, body: {}}`,
-	 * and logs what it was asked, as PostHog's mock does (`fetch-handler.ts`).
+	 * and `sendEmail` `{success: true}`, each logging what it was asked, as
+	 * PostHog's mocks do (`fetch-handler.ts`, `send-email.ts`).
 	 */
 	mockFetch?: boolean;
+	/** The deployment's Email Service binding and sender. Without it, `sendEmail` fails, saying so. */
+	email?: EmailSender;
 }
 
 function formatNumber(value: number): string {
@@ -74,7 +80,7 @@ function emptyResult(
 	invocation: Invocation,
 	previous: Partial<InvocationResult> = {},
 ): InvocationResult {
-	const { fetch: _fetch, ...rest } = invocation;
+	const { fetch: _fetch, email: _email, ...rest } = invocation;
 	return {
 		finished: true,
 		logs: [...(previous.logs ?? [])],
@@ -127,7 +133,9 @@ export function executeStep(
 				globals,
 				timeout: deps.timeoutMs ?? HOG_TIMEOUT_MS,
 				maxAsyncSteps: MAX_ASYNC_STEPS,
-				asyncFunctions: deps.mockFetch ? {} : { fetch: async () => undefined },
+				asyncFunctions: deps.mockFetch
+					? {}
+					: { fetch: async () => undefined, sendEmail: async () => undefined },
 				external: HOG_EXTERNAL,
 				functions: {
 					print: (...args: unknown[]) => {
@@ -166,6 +174,11 @@ export function executeStep(
 									);
 									return { status: 200, body: {} };
 								},
+								sendEmail: (...args: unknown[]) => {
+									addLog("info", "Async function 'sendEmail' was mocked with arguments:");
+									addLog("info", `sendEmail(${JSON.stringify(args[0], null, 2)})`);
+									return { success: true };
+								},
 							}
 						: {}),
 				},
@@ -198,6 +211,9 @@ export function executeStep(
 			if (name === "fetch") {
 				const args = (execResult.asyncFunctionArgs ?? []).map((arg) => convertHogToJS(arg));
 				result.invocation.fetch = fetchRequest(args, deps.uuid ?? (() => crypto.randomUUID()));
+			} else if (name === "sendEmail") {
+				const [arg] = (execResult.asyncFunctionArgs ?? []).map((one) => convertHogToJS(one));
+				result.invocation.email = emailRequest(arg);
 			} else if (name) {
 				throw new Error(`Unknown async function '${name}'`);
 			} else {
@@ -375,6 +391,69 @@ export async function executeFetch(
 }
 
 /**
+ * The email a run suspended on: composed from what it asked and the
+ * deployment's sender, held to the destination's own recipients, sent, and
+ * `{success}` put where the run resumes, or a retry scheduled. An email
+ * that cannot be sent — email off, a recipient the destination does not
+ * name — resumes it with `{success: false, error}`, which the template
+ * throws, as PostHog's does.
+ */
+export async function executeEmail(
+	fn: RunnableFunction,
+	invocation: Invocation,
+	deps: Pick<ExecutorDeps, "email" | "now" | "random" | "maxFetchRetries">,
+): Promise<InvocationResult> {
+	const request = invocation.email;
+	if (!request) throw new Error("Bad invocation");
+	const now = deps.now ?? Date.now;
+	const result = emptyResult(invocation);
+	result.finished = false;
+	const addLog = addLogTo(result.logs, now);
+	const state = result.invocation.vmState;
+	if (!state) throw new Error("An email with no run to resume");
+
+	let response: { success: boolean; error?: string };
+	const composed = composeEmail(fn, request, deps.email ?? null);
+	if ("error" in composed) {
+		addLog("error", composed.error);
+		response = { success: false, error: composed.error };
+	} else {
+		const started = now();
+		const attempts = invocation.attempts + 1;
+		let failed: unknown;
+		try {
+			const sent = await (deps.email as EmailSender).send(composed.message);
+			const many = composed.recipients === 1 ? "1 recipient" : `${composed.recipients} recipients`;
+			addLog("info", `Email sent to ${many}, message ${sent.messageId}.`);
+		} catch (error) {
+			failed = error ?? new Error("The Email Service refused the email.");
+		}
+		result.invocation.timings.push({ kind: "async_function", duration_ms: now() - started });
+		if (failed === undefined) {
+			response = { success: true };
+		} else {
+			const failure = emailFailure(failed);
+			const willRetry = failure.retriable && attempts < (deps.maxFetchRetries ?? FETCH_RETRIES);
+			addLog(
+				"error",
+				`Email failed on attempt ${attempts}: ${failure.detail}.${willRetry ? " Retrying." : ""}`,
+			);
+			if (willRetry) {
+				result.invocation.attempts = attempts;
+				result.invocation.email = request;
+				result.retryAt = now() + backoffMs(attempts, deps.random);
+				return result;
+			}
+			response = { success: false, error: failure.detail };
+		}
+	}
+	result.invocation.attempts = 0;
+	state.stack.push(response);
+	result.execResult = response;
+	return result;
+}
+
+/**
  * A run from start to end: steps and fetches until it finishes
  * (`executeWithAsyncFunctions`). Logs and metrics are every step's.
  */
@@ -392,11 +471,11 @@ export async function runInvocation(
 	let result: InvocationResult | null = null;
 	while (!result || !result.finished) {
 		const next: Invocation = result?.invocation ?? invocation;
-		if (next.fetch) {
+		if (next.fetch || next.email) {
 			if (result?.retryAt !== undefined) await wait(Math.max(0, result.retryAt - now()));
-			// What the run captured before its fetch is still its own after it.
+			// What the run captured before its fetch or email is still its own after it.
 			const captured = result?.capturedEvents ?? [];
-			result = await executeFetch(fn, next, deps);
+			result = next.fetch ? await executeFetch(fn, next, deps) : await executeEmail(fn, next, deps);
 			result.capturedEvents = captured;
 		} else {
 			const { metrics: _metrics, logs: _logs, retryAt: _retryAt, ...previous } = result ?? {};

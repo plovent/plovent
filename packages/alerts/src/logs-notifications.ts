@@ -4,7 +4,8 @@
  * `019dfc5109`): the internal events a check announces with, the logs
  * scene's link among their properties, and a webhook destination's four
  * functions that deliver them, its URL redacted for reading and its fields
- * checked. Slack and Teams destinations are not served here.
+ * checked. Teams, Discord and email destinations say what
+ * `@plovent/destinations`' notices say (`notices.ts`); Slack's are not served.
  *
  * What PostHog leaves to Python — `json.dumps`, `urlencode`, `urlsplit` — is
  * written out as CPython does it.

@@ -530,13 +530,18 @@ export const OPERATIONS = [
 		id: "createAlertDestination",
 		method: "POST",
 		path: "/v0/alerts/{id}/destinations",
-		needs: "alert:write",
+		// A URL or an address the caller chooses: what making a destination needs, beside the alert's.
+		needs: {
+			scope: "alert:write",
+			also: ["hog_function:write"],
+			and: ["query:read", "sql:read", "metrics:read"],
+		},
 	},
 	{
 		id: "deleteAlertDestinations",
 		method: "POST",
 		path: "/v0/alerts/{id}/destinations/delete",
-		needs: "alert:write",
+		needs: { scope: "alert:write", and: ["query:read", "sql:read", "metrics:read"] },
 	},
 	// Subscriptions (§5.40): read with their own scope; made, changed and tested with it and what
 	// each of their questions needs, since their deliveries ask them. DELETE is 405: `deleted: true`.

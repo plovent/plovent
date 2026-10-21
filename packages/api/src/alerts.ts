@@ -4,11 +4,13 @@
  * PostHog's fields and words, kept in the project's library object
  * (`@plovent/library`), which also checks them against their insight and
  * keeps their schedule. Each check is a Workflow instance; an alert's owners
- * hear of it through internal destinations (`/v0/hog_functions`).
+ * hear of it through internal destinations (`/v0/hog_functions`), its own
+ * made by `POST /v0/alerts/{id}/destinations`: a webhook, Teams, Discord or
+ * email, which stands in for PostHog's emails to an alert's subscribed users.
  *
  * A request's fields are read here as PostHog's serializer reads them, with
  * this API's rules where they differ: unknown fields refused —
- * `subscribed_users` among them, as there are no users or email here — and
+ * `subscribed_users` among them, as there are no users here — and
  * read-only ones passed over, as DRF passes them over. What only the stored
  * state can decide (the insight, the config against it, the limits) the
  * object decides.
@@ -60,14 +62,34 @@ import {
 } from "@plovent/library";
 import type { FlagStore } from "@plovent/flags";
 import {
+	ALERT_DESTINATION_TYPES,
 	activeAlertDestinations,
 	alertDestinations,
+	clipFunctionName,
+	INSIGHT_ALERT_NOTICES,
 	type InternalEvent,
 	type InternalEventTarget,
+	type NoticeSpec,
+	noticeFunction,
 	type StoredHogFunction,
+	urlHostname,
 } from "@plovent/destinations";
 import { UTC, Zone, type WeekStart } from "@plovent/query";
-import { ApiError, conflict, invalid, notFound } from "./errors.ts";
+import { uuidT } from "@plovent/schema";
+import {
+	configOf,
+	DESTINATION_FIELDS,
+	deleteGroups,
+	deletedIdsOf,
+	destinationRequestOf,
+	keyOf,
+	requestConfig,
+	slackNotBuilt,
+	TEMPLATE_OF,
+	writeGroup,
+} from "./alertdestinations.ts";
+import { ApiError, conflict, invalid, notConfigured, notFound } from "./errors.ts";
+import type { DestinationsDeps } from "./hogfunctions.ts";
 import { one, readParams } from "./params.ts";
 import { questionScope, readQuestion } from "./question.ts";
 import { booleanParam, currentQuestion } from "./savedinsights.ts";
@@ -332,7 +354,7 @@ const bodyOf = (body: unknown, what: string): Record<string, unknown> => {
 		throw invalid(
 			"unknown_field",
 			key === "subscribed_users"
-				? "an alert has no `subscribed_users`: there are no users or email here, and an alert's owners hear of it through destinations (`/v0/hog_functions`, an `internal_destination` naming the alert)"
+				? "an alert has no `subscribed_users`: there are no users here, and an alert's owners hear of it through its destinations, email among them (`POST /v0/alerts/{id}/destinations`)"
 				: `${what} does not take \`${key}\``,
 			key,
 		);
@@ -1061,14 +1083,158 @@ export async function simulateAlert(
 }
 
 // ---------------------------------------------------------------------------
-// The Slack-only destinations endpoints.
+// The alert's own destinations (`alertdestinations.ts`).
 
-/** `POST /v0/alerts/{id}/destinations` and `…/destinations/delete`: PostHog's Slack-only endpoints, not here before chat destinations. */
-export function alertDestinationsNotBuilt(): never {
-	throw new ApiError(501, {
-		type: "invalid_request",
-		code: "not_implemented",
-		detail:
-			"An alert's own destinations are Slack channels, which come with chat destinations. Make a webhook destination for it with `POST /v0/hog_functions`: an `internal_destination` whose filters name the alert's `$insight_alert_firing` and its `alert_id`.",
-	});
+/** PostHog's `MAX_DESTINATIONS_PER_ALERT`: active destinations an alert may have. */
+export const MAX_DESTINATIONS_PER_ALERT = 5;
+
+/** The kinds an insight alert's destination may be: PostHog's Slack, and plovent's four. */
+const ALERT_DESTINATION_KINDS = ["slack", "webhook", "teams", "discord", "email"] as const;
+
+/** The events an insight alert's destinations hear: its firing, and for email its failures too. */
+const INSIGHT_ALERT_EVENTS: ReadonlySet<string> = new Set(
+	INSIGHT_ALERT_NOTICES.map((spec) => spec.event_id),
+);
+
+/**
+ * The alert's own destinations, PostHog's `owned_alert_destinations_qs`:
+ * internal destinations, on or off, not deleted, from an alert
+ * destination's template, naming the alert and one of its events; oldest
+ * first.
+ */
+function ownedAlertDestinations(functions: readonly unknown[], alertId: string) {
+	return alertDestinations(functions, alertId)
+		.filter(
+			(fn) =>
+				fn.template_id !== null &&
+				ALERT_DESTINATION_TYPES[fn.template_id] !== undefined &&
+				(fn.filters.events ?? []).some(
+					(event) => isObject(event) && INSIGHT_ALERT_EVENTS.has(String(event.id)),
+				),
+		)
+		.sort((a, b) => a.created_at - b.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/** What an alert's destinations are written with: the flags object and the destinations' deps. */
+export interface AlertDestinationsContext {
+	library: LibraryClient;
+	flags?: FlagStore | undefined;
+	destinations?: DestinationsDeps | undefined;
+	by: string;
+	now: number;
+	holds: (scope: Scope) => boolean;
+}
+
+function destinationsOf(c: AlertDestinationsContext) {
+	if (!c.flags || !c.destinations) {
+		throw notConfigured(
+			"an alert's destinations need the FLAGS and DESTINATIONS Durable Objects, which this deployment has not bound",
+		);
+	}
+	return { flags: c.flags, deps: c.destinations };
+}
+
+function destinationBodyOf(raw: unknown, what: string, fields: ReadonlySet<string>) {
+	if (!isObject(raw)) {
+		throw invalid(
+			"invalid_value",
+			`Invalid data. Expected a dictionary, but got ${typeName(raw)}.`,
+		);
+	}
+	for (const key of Object.keys(raw)) {
+		if (!fields.has(key)) throw invalid("unknown_field", `${what} does not take \`${key}\``, key);
+	}
+	return raw;
+}
+
+/**
+ * `POST /v0/alerts/{id}/destinations`: PostHog's `create_destination`, Slack
+ * there, and here a webhook, Microsoft Teams, Discord or email. A webhook
+ * hears the alert firing, with the template's body, the whole event; Teams
+ * and Discord the alert firing, in PostHog's sub-template's words; email the
+ * alert firing, failing and turned off, which PostHog emails an alert's
+ * subscribed users. Five active destinations at most, PostHog's limit; one
+ * already sending there refused. Slack is 501, after PostHog's checks of its
+ * fields. The ids made.
+ *
+ * PostHog keeps this to Slack because `alert:write` may be granted to an
+ * agent while a URL or an address is the caller's to choose; here making
+ * one needs `hog_function:write` too, the scope that already sends anywhere.
+ */
+export async function createAlertDestination(
+	c: AlertDestinationsContext,
+	id: string,
+	raw: unknown,
+) {
+	const body = destinationBodyOf(raw, "a destination", DESTINATION_FIELDS);
+	// PostHog's serializer's default.
+	const kind = body.type === undefined ? "slack" : body.type;
+	if (kind === null) throw invalid("invalid_value", "This field may not be null.", "type");
+	const text = typeof kind === "string" ? kind : JSON.stringify(kind);
+	if (!(ALERT_DESTINATION_KINDS as readonly string[]).includes(text)) {
+		throw invalid("invalid_choice", `"${text}" is not a valid choice.`, "type");
+	}
+	const request = destinationRequestOf(body, text);
+	if (request.type === "slack") throw slackNotBuilt("An alert");
+	const view = await visibleAlert(c.library, id, c.holds);
+	const { flags, deps } = destinationsOf(c);
+	const functions = await flags.listHogFunctions();
+	if (activeAlertDestinations(functions, id).length >= MAX_DESTINATIONS_PER_ALERT) {
+		throw invalid(
+			"invalid_value",
+			`This alert already has ${MAX_DESTINATIONS_PER_ALERT} destinations. Remove one to add another.`,
+		);
+	}
+	const owned = ownedAlertDestinations(functions, id);
+	const template = TEMPLATE_OF[request.type] as string;
+	const wanted = keyOf(template, requestConfig(request));
+	if (owned.some((fn) => keyOf(fn.template_id as string, configOf(fn)) === wanted)) {
+		throw invalid("invalid_value", "This destination is already configured for this alert.");
+	}
+	const alert = { id: view.alert.id, name: view.alert.name };
+	const properties = [{ key: "alert_id", value: alert.id, operator: "exact", type: "event" }];
+	const [firing] = INSIGHT_ALERT_NOTICES as [NoticeSpec];
+	let bodies: Record<string, unknown>[];
+	if (request.type === "webhook") {
+		// PostHog's sub-template: the webhook template's own body, the whole event.
+		bodies = [
+			{
+				type: "internal_destination",
+				enabled: true,
+				filters: {
+					source: "internal-events",
+					events: [{ id: firing.event_id, type: "events" }],
+					properties,
+				},
+				name: clipFunctionName(
+					`Alert — ${alert.name} (firing) → Webhook ${urlHostname(request.webhook_url)}`,
+				),
+				description: `Sends firing notifications for alert "${alert.name}".`,
+				template_id: "template-webhook",
+				inputs: { url: { value: request.webhook_url } },
+			},
+		];
+	} else {
+		const notices = request.type === "email" ? INSIGHT_ALERT_NOTICES : [firing];
+		bodies = notices.map((spec) => noticeFunction(spec, request, { name: alert.name, properties }));
+	}
+	const writer = { by: c.by, now: c.now, newId: () => uuidT(c.now) };
+	return { hog_function_ids: await writeGroup(bodies, flags, deps, writer) };
+}
+
+/**
+ * `POST /v0/alerts/{id}/destinations/delete`: PostHog's `delete_destination`,
+ * by whole groups, as a logs alert's. How many went.
+ */
+export async function deleteAlertDestinations(
+	c: AlertDestinationsContext,
+	id: string,
+	raw: unknown,
+) {
+	const body = destinationBodyOf(raw, "a destination's deletion", new Set(["hog_function_ids"]));
+	const ids = deletedIdsOf(body.hog_function_ids);
+	await visibleAlert(c.library, id, c.holds);
+	const { flags } = destinationsOf(c);
+	const owned = ownedAlertDestinations(await flags.listHogFunctions(), id);
+	return deleteGroups(flags, owned, ids, c.now);
 }

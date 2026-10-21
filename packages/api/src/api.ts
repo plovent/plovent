@@ -191,7 +191,9 @@ import {
 import { referenceCounts, referencesTo } from "./references.ts";
 import {
 	alertAt,
-	alertDestinationsNotBuilt,
+	type AlertDestinationsContext,
+	createAlertDestination,
+	deleteAlertDestinations,
 	alertJson,
 	type AlertsDeps,
 	checkEstimateJson,
@@ -1895,8 +1897,24 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 				202,
 			),
 	},
-	createAlertDestination: () => alertDestinationsNotBuilt(),
-	deleteAlertDestinations: () => alertDestinationsNotBuilt(),
+	createAlertDestination: {
+		holding: async (a, holds) => {
+			const made = await createAlertDestination(
+				alertDestinationsOf(a, holds),
+				a.id,
+				await readBody(a.request),
+			);
+			await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+			return json(made, 201);
+		},
+	},
+	deleteAlertDestinations: {
+		holding: async (a, holds) => {
+			await deleteAlertDestinations(alertDestinationsOf(a, holds), a.id, await readBody(a.request));
+			await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+			return new Response(null, { status: 204 });
+		},
+	},
 	// Subscriptions (§5.40): kept in the library object, delivered through internal destinations.
 	listSubscriptions: async (a) => json(await listSubscriptions(subscriptionsOf(a), a.url)),
 	createSubscription: {
@@ -3246,6 +3264,7 @@ async function answer(operation: Operation, asked: Asked): Promise<Response> {
 				killed: asked.env.AGENT_WRITES?.trim().toLowerCase() === "off",
 				project: projectOf(asked.env),
 				...(asked.options.approvalPage ? { page: asked.options.approvalPage } : {}),
+				...(asked.options.internalEvents ? { notify: notifyOf(asked) } : {}),
 			},
 			error,
 		);
@@ -3254,6 +3273,13 @@ async function answer(operation: Operation, asked: Asked): Promise<Response> {
 		throw error.named(asked.caller).asking(escalated !== null);
 	}
 }
+
+/** An internal event told to the asking project's internal destinations: a change request waiting (§5.45). */
+const notifyOf = (asked: Asked) => (event: InternalEvent) =>
+	(asked.options.internalEvents as NonNullable<ApiOptions["internalEvents"]>)(
+		projectOf(asked.env),
+		event,
+	);
 
 /** The scope the operation declares, checked, then its handler: there is no other check. */
 async function answered(operation: Operation, asked: Asked): Promise<Response> {
@@ -3950,6 +3976,18 @@ function logsAlertsOf(a: Asked): LogsAlertsContext {
 	};
 }
 
+/** What an alert's own destinations are written with: the library, flags and destinations objects, and who asks. */
+function alertDestinationsOf(a: Asked, holds: (scope: Scope) => boolean): AlertDestinationsContext {
+	return {
+		library: libraryOf(a),
+		flags: a.options.flags,
+		destinations: a.options.destinations,
+		by: a.caller.id,
+		now: a.now(),
+		holds,
+	};
+}
+
 /** An asking as the project, outside any request, as an alert's check asks: no token, so no hour metered. */
 function projectAsked(env: ApiEnv, options: ApiOptions, now: () => number): Asked {
 	const url = new URL("https://plovent.invalid/v0/alerts");
@@ -4077,6 +4115,8 @@ async function project({ env, options, caller, store, project: chosen }: Asked) 
 			experiment_points: options.flags !== undefined && options.experimentPoints !== undefined,
 			recordings: options.recordings !== undefined,
 			destinations: options.flags !== undefined && options.destinations !== undefined,
+			// Email destinations (§5.25): Cloudflare's Email Service bound, and a sender.
+			email: options.flags !== undefined && options.destinations?.email !== undefined,
 			insights: options.library !== undefined,
 			// Insight alerts (§5.29): kept in the library object, and checked.
 			alerts: options.library !== undefined && options.alerts !== undefined,

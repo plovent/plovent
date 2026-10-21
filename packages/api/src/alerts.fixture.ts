@@ -10,7 +10,12 @@
  */
 
 import { MemoryFlagStore } from "@plovent/flags";
-import type { InternalEvent, InternalEventTarget } from "@plovent/destinations";
+import {
+	type EmailSender,
+	type InternalEvent,
+	type InternalEventTarget,
+	SqlDestinations,
+} from "@plovent/destinations";
 import {
 	type AlertCheckParams,
 	type AskQuestion,
@@ -62,6 +67,8 @@ export interface AlertsProjectOptions {
 	targets?: (event: InternalEvent) => InternalEventTarget[] | Promise<InternalEventTarget[]>;
 	/** Without a Workflow to start checks with. */
 	noChecks?: boolean;
+	/** The destinations object's SQL, and the Email Service, where an alert's own destinations are made. */
+	destinations?: { sql: ConstructorParameters<typeof SqlDestinations>[0]; email?: EmailSender };
 }
 
 /**
@@ -136,6 +143,16 @@ export function alertsProject(sql: Sql, options: AlertsProjectOptions = {}) {
 		now: () => now,
 		library,
 		alerts: { emit, metrics: options.metrics ?? true },
+		...(options.destinations
+			? {
+					destinations: {
+						object: new SqlDestinations(options.destinations.sql, () => now),
+						box: null,
+						fetch: async () => new Response("{}", { status: 200 }),
+						...(options.destinations.email ? { email: options.destinations.email } : {}),
+					},
+				}
+			: {}),
 		...(options.tableFiles ? { tableFiles: options.tableFiles } : {}),
 		...(options.engine ? { engine: options.engine } : {}),
 		...(options.cache ? { cache: options.cache } : {}),

@@ -16,6 +16,9 @@ import {
 	DEFAULT_STATUS,
 	DestinationValidationError,
 	type DestinationsObject,
+	EMAIL_NOT_CONFIGURED,
+	EMAIL_TEMPLATE_ID,
+	type EmailSender,
 	type FilterContext,
 	type Fetcher,
 	hogFunctionJson,
@@ -34,7 +37,7 @@ import {
 	WatcherState,
 	type Inputs,
 } from "@plovent/destinations";
-import { ApiError, conflict, invalid, notFound } from "./errors.ts";
+import { ApiError, conflict, invalid, notConfigured, notFound } from "./errors.ts";
 import { searchTerm, trigramSearch } from "./search.ts";
 import { settingsOf } from "./settings.ts";
 import { type Clock, instantOf } from "./time.ts";
@@ -47,6 +50,11 @@ export interface DestinationsDeps {
 	box: SecretBox | null;
 	/** Where a test invocation's real requests go. */
 	fetch: Fetcher;
+	/**
+	 * The deployment's Email Service binding and sender (`EMAIL`, `EMAIL_FROM`).
+	 * Without it, email is off: an email destination is not made or turned on.
+	 */
+	email?: EmailSender | undefined;
 }
 
 /**
@@ -372,6 +380,15 @@ export async function writeHogFunction(
 		if (error instanceof DestinationValidationError) throw refusalOf(error);
 		throw error;
 	}
+	// Email is off without the Email Service: one is never left on to fail every send.
+	if (
+		!deps.email &&
+		saved.fn.template_id === EMAIL_TEMPLATE_ID &&
+		saved.fn.enabled &&
+		!saved.fn.deleted
+	) {
+		throw notConfigured(EMAIL_NOT_CONFIGURED);
+	}
 	const hasSecrets = Object.keys(saved.secrets).length > 0;
 	if (hasSecrets && !deps.box) throw keyMissing();
 	const fn: StoredHogFunction = {
@@ -529,7 +546,13 @@ export async function invokeHogFunction(
 				...(globals.project as Partial<InvocationGlobals["project"]> | undefined),
 			},
 		},
-		{ mock, fetch: deps.fetch, invocationId, now: () => context.now },
+		{
+			mock,
+			fetch: deps.fetch,
+			...(deps.email ? { email: deps.email } : {}),
+			invocationId,
+			now: () => context.now,
+		},
 	);
 	return outcome as unknown as Record<string, unknown>;
 }

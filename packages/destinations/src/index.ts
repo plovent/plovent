@@ -1,5 +1,6 @@
 export * from "./consumer.ts";
 export * from "./dispatch.ts";
+export * from "./email.ts";
 export * from "./executor.ts";
 export * from "./fetch.ts";
 export * from "./filtering.ts";
@@ -10,9 +11,11 @@ export * from "./inputs.ts";
 export * from "./internal.ts";
 export * from "./logs.ts";
 export * from "./masking.ts";
+export * from "./notices.ts";
 export * from "./object.ts";
 export * from "@plovent/secrets";
 export type * from "./types.ts";
 export * from "./templates/index.ts";
+export { EMAIL_TEMPLATE_ID } from "./templates/email.ts";
 export * from "./validation.ts";
 export * from "./watcher.ts";

@@ -142,8 +142,8 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 		"a saved question, asked by /v0/query's own `ask()`, then scored: the questions are compared through /v0/query",
 	"/v0/alerts/{id}": "an alert and its checks",
 	"/v0/alerts/{id}/test-delivery": "sends an internal event",
-	"/v0/alerts/{id}/destinations": "not built before chat destinations",
-	"/v0/alerts/{id}/destinations/delete": "not built before chat destinations",
+	"/v0/alerts/{id}/destinations": "an alert's own destinations: hog functions, read no event",
+	"/v0/alerts/{id}/destinations/delete": "writes",
 	"/v0/subscriptions":
 		"insight and dashboard subscriptions, kept in the library object (API.md §5.40): read no event",
 	"/v0/subscriptions/{id}": "a subscription",
