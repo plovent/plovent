@@ -136,6 +136,7 @@ function insightRecord(p: Project, fields: Json = {}): number {
 			deleted: false,
 			created_at: now,
 			created_by: "admin",
+			agent_made: false,
 			last_modified_at: now,
 			last_modified_by: "admin",
 			updated_at: now,

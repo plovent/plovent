@@ -88,6 +88,8 @@ export interface Escalation {
 	page?: (id: number, project: string) => string;
 	/** An alert's name, by its id, an insight alert's or a logs alert's: what a destination's request is for. */
 	alertName?: (id: string, logs: boolean) => Promise<string | null>;
+	/** An insight's name, by its id or short id: what a request about it is for. */
+	insightName?: (ref: string) => Promise<string | null>;
 	/**
 	 * The request told to the project's internal destinations, as
 	 * `$change_request_created` (§5.45): those hearing it, an email or a chat
@@ -271,6 +273,22 @@ const alertDestination =
 		};
 	};
 
+/** An insight a limited credential's write changes, by the id or short id in its path (§5.45). */
+const insightAsked = async (e: Pick<Escalation, "id" | "insightName">): Promise<Bound> => ({
+	scope: "Insight",
+	item_id: e.id,
+	item_key: (await e.insightName?.(e.id).catch(() => null)) || `insight ${e.id}`,
+	version: null,
+});
+
+/** An alert a limited credential's write changes, by its id (§5.45). */
+const alertAsked = async (e: Pick<Escalation, "id" | "alertName">): Promise<Bound> => ({
+	scope: "Alert",
+	item_id: e.id,
+	item_key: (await e.alertName?.(e.id, false).catch(() => null)) || e.id,
+	version: null,
+});
+
 /**
  * The operations whose refusals can be asked of a person, each with how it
  * finds the object it changes. One not listed is refused as before.
@@ -356,6 +374,15 @@ const BINDINGS: Record<string, (e: Escalation, body: Body) => Promise<Bound | nu
 	updateHogFunction: (e) => destinationById(e.store, e.id),
 	createAlertDestination: alertDestination(false),
 	createLogsAlertDestination: alertDestination(true),
+	// A limited credential's change to an insight or an alert a person made (§5.45), and a share link it opens (§5.47).
+	updateInsight: insightAsked,
+	updateInsightSharing: insightAsked,
+	refreshInsightSharing: insightAsked,
+	createInsightSharePassword: insightAsked,
+	deleteInsightSharePassword: insightAsked,
+	updateAlert: alertAsked,
+	deleteAlert: alertAsked,
+	deleteAlertDestinations: alertAsked,
 };
 
 /**
@@ -397,6 +424,7 @@ export type RequestScope =
 	| "early_access_feature:write"
 	| "llm_skill:write"
 	| "hog_function:write"
+	| "insight:write"
 	| "alert:write"
 	| "logs:write";
 
@@ -424,7 +452,11 @@ function scopeNeeded(request: Pick<ChangeRequest, "operation" | "scope">): Reque
 					? "llm_skill:write"
 					: request.scope === "Destination"
 						? "hog_function:write"
-						: "experiment:write")
+						: request.scope === "Insight"
+							? "insight:write"
+							: request.scope === "Alert"
+								? "alert:write"
+								: "experiment:write")
 	);
 }
 
@@ -687,11 +719,13 @@ export async function listRequests(a: ApprovalsAsked): Promise<Response> {
 		scope !== "Experiment" &&
 		scope !== "Cohort" &&
 		scope !== "Skill" &&
-		scope !== "Destination"
+		scope !== "Destination" &&
+		scope !== "Insight" &&
+		scope !== "Alert"
 	) {
 		throw invalid(
 			"invalid_choice",
-			"`scope` is FeatureFlag, Experiment, Cohort, Skill or Destination",
+			"`scope` is FeatureFlag, Experiment, Cohort, Skill, Destination, Insight or Alert",
 			"scope",
 		);
 	}
@@ -779,7 +813,14 @@ async function decisionOf(a: ApprovalsAsked): Promise<string | null> {
 /** The object a request was asked against, as it is now: why it may not be applied, or null where it may. */
 async function drift(store: FlagStore, request: ChangeRequest): Promise<string | null> {
 	// A skill's is its route's: a publish names the version it edits from, and a newer one is 409.
-	if (request.item_id === null || request.scope === "Skill") return null;
+	// An insight or an alert keeps no version: its call, made again, finds it or answers 404.
+	if (
+		request.item_id === null ||
+		request.scope === "Skill" ||
+		request.scope === "Insight" ||
+		request.scope === "Alert"
+	)
+		return null;
 	const now =
 		request.scope === "FeatureFlag"
 			? await flagById(store, request.item_id)

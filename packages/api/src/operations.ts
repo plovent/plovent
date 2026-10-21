@@ -299,6 +299,7 @@ export const OPERATIONS = [
 			"dashboard:write",
 			"llm_skill:write",
 			"hog_function:write",
+			"alert:write",
 		],
 	},
 	// Agents' tool calls and the gaps they report (§5.48): any credential reports one.
@@ -320,6 +321,7 @@ export const OPERATIONS = [
 			"early_access_feature:write",
 			"llm_skill:write",
 			"hog_function:write",
+			"insight:write",
 			"alert:write",
 			"logs:write",
 		],
@@ -336,6 +338,7 @@ export const OPERATIONS = [
 			"early_access_feature:write",
 			"llm_skill:write",
 			"hog_function:write",
+			"insight:write",
 			"alert:write",
 			"logs:write",
 		],

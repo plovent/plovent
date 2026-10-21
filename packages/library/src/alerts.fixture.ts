@@ -54,6 +54,7 @@ export function insightRow(
 			deleted: fields.deleted ?? false,
 			created_at: now,
 			created_by: "tok_1",
+			agent_made: false,
 			last_modified_at: now,
 			last_modified_by: "tok_1",
 			updated_at: now,

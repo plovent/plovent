@@ -120,7 +120,8 @@ export interface Refused {
 		| "agent_unmeasured"
 		| "agent_cohort_read"
 		| "agent_skill_review"
-		| "agent_destination_review";
+		| "agent_destination_review"
+		| "agent_share_review";
 	detail: string;
 	/** 429 where waiting is the answer, else 403. */
 	status: 403 | 429;
@@ -170,6 +171,7 @@ const RANK: Record<Refused["code"], number> = {
 	agent_cohort_read: 6,
 	agent_skill_review: 9,
 	agent_destination_review: 9,
+	agent_share_review: 9,
 	agent_no_ship: 7,
 	agent_unmeasured: 8,
 	agent_ceiling: 10,
@@ -357,4 +359,29 @@ export const DESTINATION_REVIEW: Refused = {
 	status: 403,
 	detail:
 		"A destination sends the project's data out, so a limited credential's write that makes one, or changes where or what it sends, or turns it back on, is made only once a person with full access approves it, as a change request where the project has approvals on. Turning one off and deleting it are made at once.",
+};
+
+/**
+ * An insight or an alert a person made (API.md §5.45): a limited credential
+ * changes, turns off and deletes only those limited credentials made, so
+ * that an agent fooled by text planted in events or errors cannot quietly
+ * silence a person's alerts or rewrite the numbers they watch. A change to
+ * one a person made is made once a person with full access approves it.
+ */
+export const notMadeByAgents = (thing: string): Refused => ({
+	code: "agent_not_yours",
+	status: 403,
+	detail: `${capitalized(thing)} was made by a person, and a limited credential changes only the insights and alerts limited credentials made: this change is made once a person with full access approves it, as a change request where the project has approvals on.`,
+});
+
+/**
+ * An insight's share link a limited credential would open (API.md §5.47):
+ * anyone with the link sees the insight, so it is a person's to approve,
+ * as a destination is. Turning it off never waits.
+ */
+export const SHARE_REVIEW: Refused = {
+	code: "agent_share_review",
+	status: 403,
+	detail:
+		"A share link shows the insight to anyone who has it, so a limited credential's turning one on, or taking its password off, is made only once a person with full access approves it, as a change request where the project has approvals on. Turning it off is made at once.",
 };

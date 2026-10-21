@@ -142,6 +142,11 @@ export interface StoredAlert {
 	name: string;
 	/** The token's id, or `oauth:<id>`. */
 	created_by: string;
+	/**
+	 * Whether a limited credential made it (API.md §5.45): theirs to change
+	 * then, where one a person made is asked of a person.
+	 */
+	agent_made: boolean;
 	created_at: number;
 	enabled: boolean;
 	state: AlertState;
@@ -243,6 +248,8 @@ export interface ThresholdInput {
 /** A new alert, its fields read by the API. */
 export interface NewAlert {
 	by: string;
+	/** A limited credential's (`agent_made`). */
+	agent?: boolean;
 	now: number;
 	insight: number;
 	name: string;
@@ -391,6 +398,7 @@ interface AlertRow extends Record<string, SqlStorageValue> {
 	insight_id: number;
 	name: string;
 	created_by: string;
+	agent_made: number;
 	created_at: number;
 	enabled: number;
 	state: string;
@@ -438,6 +446,7 @@ const alertOf = (row: AlertRow): StoredAlert => ({
 	insight_id: row.insight_id,
 	name: row.name,
 	created_by: row.created_by,
+	agent_made: row.agent_made === 1,
 	created_at: row.created_at,
 	enabled: row.enabled === 1,
 	state: row.state as AlertState,
@@ -609,11 +618,11 @@ export class AlertBook {
 
 	private put(alert: StoredAlert): void {
 		this.sql.exec(
-			`INSERT INTO alerts (id, insight_id, name, created_by, created_at, enabled, state, condition, config,
-				threshold, detector_config, calculation_interval, evaluation_delay_intervals, skip_weekend,
+			`INSERT INTO alerts (id, insight_id, name, created_by, agent_made, created_at, enabled, state, condition,
+				config, threshold, detector_config, calculation_interval, evaluation_delay_intervals, skip_weekend,
 				schedule_restriction, schedule_start_time, snoozed_until, next_check_at, last_checked_at,
 				last_notified_at, in_flight, in_flight_until, held_until)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT (id) DO UPDATE SET insight_id = excluded.insight_id, name = excluded.name,
 				enabled = excluded.enabled, state = excluded.state, condition = excluded.condition,
 				config = excluded.config, threshold = excluded.threshold, detector_config = excluded.detector_config,
@@ -628,6 +637,7 @@ export class AlertBook {
 			alert.insight_id,
 			alert.name,
 			alert.created_by,
+			alert.agent_made ? 1 : 0,
 			alert.created_at,
 			alert.enabled ? 1 : 0,
 			alert.state,
@@ -940,6 +950,7 @@ export class AlertBook {
 				insight_id: insight.id,
 				name: input.name,
 				created_by: input.by,
+				agent_made: input.agent === true,
 				created_at: now,
 				enabled: input.enabled,
 				state: "Not firing",

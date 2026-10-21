@@ -142,7 +142,14 @@ import {
 	writtenDefinitions,
 } from "./definitions.ts";
 import { problemOf } from "./issues.ts";
-import { agentWritesOf, DESTINATION_REVIEW, SKILL_REVIEW } from "./agentpolicy.ts";
+import {
+	agentWritesOf,
+	DESTINATION_REVIEW,
+	notMadeByAgents,
+	quoted,
+	SHARE_REVIEW,
+	SKILL_REVIEW,
+} from "./agentpolicy.ts";
 import * as agentWrites from "./agentwrites.ts";
 import * as approvals from "./approvals.ts";
 import * as ownerPolicy from "./ownerpolicy.ts";
@@ -1645,6 +1652,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	updateInsight: async (a) => {
 		const body = await readBody(a.request);
 		refuseParkedInsight(a, body);
+		await refuseUnlessAgentMade(a, "insight");
 		// Its alerts go with it, or with a question none can watch, and its subscriptions with it
 		// deleted: their destinations too (§5.29, §5.40).
 		const {
@@ -1756,31 +1764,29 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			json(await sharing.readSharing(shareOwnerOf(a, holds), "insight", a.id)),
 	},
 	updateInsightSharing: {
-		holding: async (a, holds) =>
-			json(
-				await sharing.updateSharing(
-					shareOwnerOf(a, holds),
-					"insight",
-					a.id,
-					await readBody(a.request),
-				),
-			),
+		holding: async (a, holds) => {
+			const body = await readBody(a.request);
+			await refuseUnlessAgentMade(a, "insight");
+			// A link opened, or its password taken off, by a limited credential is a person's to approve.
+			const opens = body as { enabled?: unknown; password_required?: unknown } | null;
+			if (isLimited(a.caller) && (opens?.enabled === true || opens?.password_required === false))
+				throw new agentWrites.PolicyRefusal(SHARE_REVIEW, a.now());
+			return json(await sharing.updateSharing(shareOwnerOf(a, holds), "insight", a.id, body));
+		},
 	},
 	refreshInsightSharing: {
-		holding: async (a, holds) =>
-			json(await sharing.refreshSharing(shareOwnerOf(a, holds), "insight", a.id)),
+		holding: async (a, holds) => {
+			await refuseUnlessAgentMade(a, "insight");
+			return json(await sharing.refreshSharing(shareOwnerOf(a, holds), "insight", a.id));
+		},
 	},
-	createInsightSharePassword: async (a) =>
-		json(
-			await sharing.createSharePassword(
-				shareOwnerOf(a),
-				"insight",
-				a.id,
-				await readBodyOrNothing(a.request),
-			),
-			201,
-		),
+	createInsightSharePassword: async (a) => {
+		const body = await readBodyOrNothing(a.request);
+		await refuseUnlessAgentMade(a, "insight");
+		return json(await sharing.createSharePassword(shareOwnerOf(a), "insight", a.id, body), 201);
+	},
 	deleteInsightSharePassword: async (a) => {
+		await refuseUnlessAgentMade(a, "insight");
 		await sharing.deleteSharePassword(shareOwnerOf(a), "insight", a.id, a.ids[1] ?? "");
 		return new Response(null, { status: 204 });
 	},
@@ -1879,6 +1885,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		scope: (read) => savedQuestionScope(read.question),
 		handle: async (a, read) => {
 			metricsAlertsServed(alertsServing(a), read.question);
+			await refuseUnlessAgentMade(a, "alert");
 			const library = libraryOf(a);
 			const estimate = pricedAtWrite(read.question)
 				? await alertWriteEstimate(
@@ -1899,6 +1906,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	}),
 	deleteAlert: {
 		holding: async (a, holds) => {
+			await refuseUnlessAgentMade(a, "alert");
 			const swept = await deleteAlert(libraryOf(a), a.options.flags, a.id, a.now(), holds);
 			if (swept > 0) await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
 			return new Response(null, { status: 204 });
@@ -1932,6 +1940,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	},
 	deleteAlertDestinations: {
 		holding: async (a, holds) => {
+			await refuseUnlessAgentMade(a, "alert");
 			await deleteAlertDestinations(alertDestinationsOf(a, holds), a.id, await readBody(a.request));
 			await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
 			return new Response(null, { status: 204 });
@@ -3302,7 +3311,10 @@ async function answer(operation: Operation, asked: Asked): Promise<Response> {
 				...(asked.options.approvalPage ? { page: asked.options.approvalPage } : {}),
 				...(asked.options.internalEvents ? { notify: notifyOf(asked) } : {}),
 				...(asked.options.library
-					? { alertName: alertNameOf(asked.options.library, asked.now) }
+					? {
+							alertName: alertNameOf(asked.options.library, asked.now),
+							insightName: insightNameOf(asked.options.library),
+						}
 					: {}),
 			},
 			error,
@@ -3320,6 +3332,14 @@ const alertNameOf =
 		logs
 			? ((await library.logsAlert(id, now()))?.alert.name ?? null)
 			: ((await library.alert(id))?.alert.name ?? null);
+
+/** An insight's name, or what a client derived for it, by its id or short id: what a change request is for. */
+const insightNameOf =
+	(library: LibraryClient) =>
+	async (ref: string): Promise<string | null> => {
+		const insight = await library.insight(ref, true);
+		return insight ? insight.name || insight.derived_name || null : null;
+	};
 
 /** An internal event told to the asking project's internal destinations: a change request waiting (§5.45). */
 const notifyOf = (asked: Asked) => (event: InternalEvent) =>
@@ -4595,8 +4615,41 @@ function libraryOf(a: Asked): LibraryClient {
 	return a.options.library;
 }
 
-/** Who writes an insight or a dashboard, and when. */
-const libraryWriterOf = (a: Asked): Writer => ({ by: a.caller.id, now: a.now() });
+/** Who writes an insight or a dashboard, and when; a limited credential's, marked so (§5.45). */
+const libraryWriterOf = (a: Asked): Writer => ({
+	by: a.caller.id,
+	now: a.now(),
+	...(isLimited(a.caller) ? { agent: true } : {}),
+});
+
+/**
+ * A limited credential's write to an insight or an alert (§5.45): one
+ * limited credentials made is theirs to change; one a person made is asked
+ * of a person, `answer` making the change request. One not there, or not
+ * the token's to see, is the write's to answer.
+ */
+async function refuseUnlessAgentMade(a: Asked, kind: "insight" | "alert"): Promise<void> {
+	if (!isLimited(a.caller)) return;
+	const library = libraryOf(a);
+	if (kind === "insight") {
+		const insight = await library.insight(a.id, true);
+		if (!insight || insight.agent_made) return;
+		const name = insight.name || insight.derived_name;
+		throw new agentWrites.PolicyRefusal(
+			notMadeByAgents(`the insight ${name ? quoted(name) : insight.short_id}`),
+			a.now(),
+		);
+	}
+	const view = await library.alert(a.id);
+	// One the token may not see is the write's to answer, 404, as if it were not there.
+	if (!view || !grants(a.caller.scopes, savedQuestionScope(view.insight.question))) return;
+	const { alert } = view;
+	if (alert.agent_made) return;
+	throw new agentWrites.PolicyRefusal(
+		notMadeByAgents(`the alert ${alert.name ? quoted(alert.name) : alert.id}`),
+		a.now(),
+	);
+}
 
 /**
  * What a share's owner's routes are given (§5.47): the library, whether the

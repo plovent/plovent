@@ -3901,9 +3901,10 @@ const ActivityScopeField = v.pipe(
 		"Dashboard",
 		"Skill",
 		"Destination",
+		"Alert",
 	]),
 	v.description(
-		"What the change was of: a flag, an experiment (a web experiment among them), a cohort, whose conditions decide whom the flags reading it reach, an insight's or a dashboard's share link (§5.47), a project skill, or a destination, whose limited credentials' writes are asked of a person (§5.44, §5.25)",
+		"What the change was of: a flag, an experiment (a web experiment among them), a cohort, whose conditions decide whom the flags reading it reach, an insight's or a dashboard's share link (§5.47), a project skill, or a destination, whose limited credentials' writes are asked of a person (§5.44, §5.25), or an insight or an alert a person made, whose limited credentials' changes are (§5.45)",
 	),
 );
 const ExposureField = v.pipe(

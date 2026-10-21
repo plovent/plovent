@@ -829,6 +829,7 @@ describe("TestAlert", () => {
 				deleted: false,
 				created_at: now,
 				created_by: "admin",
+				agent_made: false,
 				last_modified_at: now,
 				last_modified_by: "admin",
 				updated_at: now,
@@ -1653,7 +1654,8 @@ describe("TestAlertAPIKeyAccess", () => {
 		"test_alert_api_key_access: %j %s %s",
 		async (scopes, method, suffix, status, missing) => {
 			const { p, alert } = await keyed();
-			const token = await p.issue([...scopes, "query:read"]);
+			// A person's token: a limited credential's change to a person's alert is asked of one (§5.45).
+			const token = await p.issue([...scopes, "query:read"], true);
 			const response = await p.call(
 				method,
 				`/v0/alerts${suffix.replace("{alert_id}", alert)}`,
@@ -1976,7 +1978,7 @@ describe("an alert's own destinations (plovent's own)", () => {
 		expect((await p.call("POST", url, body, both)).status).toBe(201);
 	});
 
-	it("asks a person for a limited credential's, made as theirs once approved; deleting is at once", async () => {
+	it("asks a person for a limited credential's, made as theirs once approved; and to delete them from a person's alert", async () => {
 		const { p } = project();
 		const insight = await insightOf(p);
 		const alert = await alertOf(p, creation(insight.id));
@@ -2000,7 +2002,14 @@ describe("an alert's own destinations (plovent's own)", () => {
 		expect(approved.status, JSON.stringify(approved.body)).toBe(200);
 		const ids = (approved.body.answer as { hog_function_ids: string[] }).hog_function_ids;
 		expect(ids.length).toBeGreaterThan(0);
-		const removed = await p.call("POST", `${url}/delete`, { hog_function_ids: ids }, agent);
+		// The alert is a person's: taking its destinations off would silence it (§5.45).
+		const asked2 = await p.call("POST", `${url}/delete`, { hog_function_ids: ids }, agent);
+		expect(asked2.status, JSON.stringify(asked2.body)).toBe(202);
+		expect(asked2.body).toMatchObject({
+			request: { scope: "Alert", operation: "deleteAlertDestinations" },
+			refused: { code: "agent_not_yours" },
+		});
+		const removed = await p.call("POST", `${url}/delete`, { hog_function_ids: ids }, person);
 		expect(removed.status).toBe(204);
 	});
 

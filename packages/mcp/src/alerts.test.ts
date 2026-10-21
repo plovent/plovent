@@ -189,6 +189,17 @@ describe.skipIf(!hasDuckDb())("an alert an agent sets up over MCP", () => {
 
 	it("is the agent's to turn off and delete at once; full access makes its destinations directly", async () => {
 		const { p, tool } = setup();
+		const agent = await p.issue(["agent"]);
+		const { destinations: _none, ...quiet } = ALERT;
+		const own = await tool(agent, "create_alert", quiet);
+		const ownId = ((own.structuredContent as Json).alert as Json).id as string;
+		const off = await tool(agent, "update_alert", { id: ownId, enabled: false });
+		expect(off.isError, JSON.stringify(off)).toBe(false);
+		expect(off.structuredContent).toMatchObject({ enabled: false });
+		const deleted = await tool(agent, "delete_alert", { id: ownId });
+		expect(deleted).toMatchObject({ isError: false, structuredContent: { deleted: true } });
+		expect((await p.call("GET", `/v0/alerts/${ownId}`)).status).toBe(404);
+
 		const person = await p.issue(
 			["alert:write", "insight:write", "hog_function:write", "query:read"],
 			true,
@@ -199,13 +210,15 @@ describe.skipIf(!hasDuckDb())("an alert an agent sets up over MCP", () => {
 			{ type: "discord", status: "made", hog_function_ids: expect.any(Array) },
 		]);
 		const id = (answer.alert as Json).id as string;
-		const agent = await p.issue(["agent"]);
-		const off = await tool(agent, "update_alert", { id, enabled: false });
-		expect(off.isError, JSON.stringify(off)).toBe(false);
-		expect(off.structuredContent).toMatchObject({ enabled: false });
-		const deleted = await tool(agent, "delete_alert", { id });
-		expect(deleted).toMatchObject({ isError: false, structuredContent: { deleted: true } });
-		expect((await p.call("GET", `/v0/alerts/${id}`)).status).toBe(404);
+		// A person's alert: the agent's turning it off waits for a person (§5.45).
+		const asked = await tool(agent, "update_alert", { id, enabled: false });
+		expect(asked.structuredContent).toMatchObject({
+			refused: { code: "agent_not_yours" },
+			change_request: { id: 1, status: "pending" },
+		});
+		expect((await p.call("GET", `/v0/alerts/${id}`)).body.enabled).toBe(true);
+		const gone = await tool(person, "delete_alert", { id });
+		expect(gone).toMatchObject({ isError: false, structuredContent: { deleted: true } });
 		// Its destinations went with it.
 		expect(activeAlertDestinations(await p.flags.listHogFunctions(), id)).toEqual([]);
 	});

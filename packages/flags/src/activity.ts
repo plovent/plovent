@@ -32,6 +32,7 @@ export const ACTIVITY_SCOPES = [
 	"Dashboard",
 	"Skill",
 	"Destination",
+	"Alert",
 ] as const;
 /**
  * PostHog's scope names: what the record is of. A flag, whoever changes it:
@@ -44,6 +45,9 @@ export const ACTIVITY_SCOPES = [
  * of a person, and what came of it. The skill's versions are its own
  * history, kept in the library object. And a destination's change requests
  * (§5.25): what a limited credential asked to send, and what came of it.
+ * And an insight's or an alert's change requests (§5.45): a limited
+ * credential's change to one a person made, as an insight's share link's
+ * turning on, and what came of them.
  */
 export type ActivityScope = (typeof ACTIVITY_SCOPES)[number];
 
@@ -600,6 +604,7 @@ export function entryOf(id: number, draft: ActivityDraft): ActivityEntry {
 			: draft.scope === "Cohort" ||
 				  draft.scope === "Skill" ||
 				  draft.scope === "Destination" ||
+				  draft.scope === "Alert" ||
 				  SHARE_SCOPES.includes(draft.scope)
 				? (draft.exposure ?? "none")
 				: experimentExposure(draft.activity, draft.flag_before, draft.flag_after);

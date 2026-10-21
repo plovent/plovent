@@ -124,6 +124,7 @@ function insightRecord(p: Project, fields: Json = {}): number {
 			deleted: false,
 			created_at: now,
 			created_by: "admin",
+			agent_made: false,
 			last_modified_at: now,
 			last_modified_by: "admin",
 			updated_at: now,
@@ -295,8 +296,8 @@ describe("TestInsight: writes", () => {
 			last_modified_at: "2021-12-23T12:00:00Z",
 		});
 
-		// Another's change is theirs.
-		const other = await p.issue(["insight:write"]);
+		// Another person's change is theirs.
+		const other = await p.issue(["insight:write"], true);
 		p.travel("2022-01-01T12:00:00Z");
 		const changed = await p.call(
 			"PATCH",

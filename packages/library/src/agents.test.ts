@@ -67,7 +67,7 @@ describe("agents' tool calls", () => {
 		const sql = nodeSql();
 		const transact = savepoints(sql);
 		expect(migrate(sql, transact, NOW, MIGRATIONS.slice(0, 13))).toBe(13);
-		expect(migrate(sql, transact, NOW)).toBe(14);
+		expect(migrate(sql, transact, NOW, MIGRATIONS.slice(0, 14))).toBe(14);
 	});
 
 	it("are kept as recorded and listed newest first, a page at a time", () => {

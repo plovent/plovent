@@ -247,6 +247,8 @@ export interface Writer {
 	/** The token's id, or `oauth:<id>`. */
 	by: string;
 	now: number;
+	/** A limited credential's: what it makes is marked `agent_made` (API.md §5.45). */
+	agent?: boolean;
 }
 
 export interface NewInsight extends Writer {
@@ -420,6 +422,7 @@ export class Library {
 					deleted: false,
 					created_at: input.now,
 					created_by: input.by,
+					agent_made: input.agent === true,
 					last_modified_at: input.now,
 					last_modified_by: input.by,
 					updated_at: input.now,
@@ -668,6 +671,7 @@ export class Library {
 					deleted: false,
 					created_at: by.now,
 					created_by: by.by,
+					agent_made: by.agent === true,
 					last_modified_at: by.now,
 					last_modified_by: by.by,
 					updated_at: by.now,

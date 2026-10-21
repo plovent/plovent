@@ -1488,7 +1488,7 @@ const TOOLS_ALL: readonly Tool[] = [
 		name: "update_alert",
 		title: "Change an alert",
 		description:
-			"Change an insight alert: its threshold, condition, interval or name; `enabled: false` turns it off and `snoozed_until` snoozes it, at once. Its destinations are `create_alert`'s.",
+			"Change an insight alert: its threshold, condition, interval or name; `enabled: false` turns it off and `snoozed_until` snoozes it. One a person made changes once they approve. Its destinations are `create_alert`'s.",
 		scopes: ["alert:write"],
 		alsoScopes: ["query:read"],
 		feature: "alerts",
@@ -1518,7 +1518,7 @@ const TOOLS_ALL: readonly Tool[] = [
 		name: "delete_alert",
 		title: "Delete an alert",
 		description:
-			"Delete an insight alert, its checks and its destinations, at once: nothing is sent for it again.",
+			"Delete an insight alert, its checks and its destinations: nothing is sent for it again. One a person made goes once they approve.",
 		scopes: ["alert:write"],
 		alsoScopes: ["query:read"],
 		feature: "alerts",

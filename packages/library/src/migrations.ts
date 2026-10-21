@@ -50,6 +50,15 @@ export const MIGRATIONS: readonly Migration[] = [
 	{ version: 12, name: "skills", statements: SKILL_TABLES },
 	{ version: 13, name: "sharing", statements: SHARING_TABLES },
 	{ version: 14, name: "agents", statements: AGENT_TABLES },
+	// Which insights and alerts a limited credential made, theirs to change (API.md §5.45).
+	{
+		version: 15,
+		name: "agent_made",
+		statements: [
+			"ALTER TABLE insights ADD COLUMN agent_made INTEGER NOT NULL DEFAULT 0",
+			"ALTER TABLE alerts ADD COLUMN agent_made INTEGER NOT NULL DEFAULT 0",
+		],
+	},
 ];
 
 /**

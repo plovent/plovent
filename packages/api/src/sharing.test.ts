@@ -121,8 +121,11 @@ function setup(vars: Partial<ApiEnv> = {}) {
 		expect(changed.status, changed.text).toBe(200);
 		return changed.body as { access_token: string; url: string; enabled: boolean };
 	};
-	const issue = async (scopes: string[]) => {
-		const made = await call("POST", "/v0/tokens", { body: { label: "test", scopes } });
+	/** A token holding only these scopes: limited, unless it has full access. */
+	const issue = async (scopes: string[], fullAccess = false) => {
+		const made = await call("POST", "/v0/tokens", {
+			body: { label: "test", scopes, ...(fullAccess ? { full_access: true } : {}) },
+		});
 		expect(made.status, made.text).toBe(201);
 		return made.body.token as string;
 	};
@@ -757,7 +760,7 @@ describe("who may share", () => {
 			code: "missing_scope",
 			extra: { scope: "insight:write" },
 		});
-		const editor = await issue(["insight:write", "query:read"]);
+		const editor = await issue(["insight:write", "query:read"], true);
 		const made = await call("PATCH", `/v0/insights/${id}/sharing`, {
 			token: editor,
 			body: { enabled: true, settings: { noHeader: true, legend: true } },

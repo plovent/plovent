@@ -118,7 +118,11 @@ function asksTo(r: {
 					? "the skill"
 					: r.scope === "Destination"
 						? "the destination"
-						: "the experiment";
+						: r.scope === "Insight"
+							? "the insight"
+							: r.scope === "Alert"
+								? "the alert"
+								: "the experiment";
 	const made = MADE[r.operation];
 	if ((r.item_id === null || r.item_id === undefined) && made) {
 		return { heading: `asks to make ${made} ${r.item_key}`, what: made, making: true };

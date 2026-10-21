@@ -268,7 +268,7 @@ Scopes are written the way PostHog writes them:
 | `external_data_source:read` | Data warehouse sources, their tables, syncs and logs, without their secrets (§5.27). PostHog's scope | — |
 | `external_data_source:write` | Connecting, changing, syncing and deleting sources, and their tables' settings and data. PostHog's scope | Yes: a source's rows become tables `sql:read` reads |
 | `insight:read` | Saved insights, and with what its question needs, an insight's answer (§5.28). PostHog's scope | A saved question can name a person: a filter on an email |
-| `insight:write` | Saving, changing, deleting and restoring insights. PostHog's scope. On the `agent` template, and offered by OAuth, since 2026-10-21: an alert watches a saved insight | — |
+| `insight:write` | Saving, changing, deleting and restoring insights. PostHog's scope. On the `agent` template, and offered by OAuth, since 2026-10-21: an alert watches a saved insight. A limited credential changes only those limited credentials made; a person's waits for a person (§5.45) | — |
 | `dashboard:read` | Dashboards, their tiles, and the questions of the insights on them; with what each tile's question needs, their answers (§5.28). PostHog's scope | As `insight:read` |
 | `dashboard:write` | Making, changing, duplicating, deleting and restoring dashboards, and their tiles and texts. PostHog's scope | — |
 | `alert:read` | Insight alerts and their checks, with what each alert's question needs — `sql:read` for an SQL insight's, `metrics:read` for a metrics insight's — and simulating a detector with `insight:read` too (§5.29). PostHog's scope | A check's breaches name breakdown values: break down by email and they name emails; an any-row SQL alert's, its query's rows |
@@ -6470,7 +6470,10 @@ rows are `39d86ba8e4`'s (`posthog/scheduling/test/test_jitter.py`,
   destination is approved, and the next firing after reaching it. The MCP
   server's `create_alert` does the three in one call (§9). An agent's alerts
   count against the project's `ALERTS_MAX` (200) and its real-time ones
-  against `REAL_TIME_ALERTS_MAX`, as anyone's; no limit of their own.
+  against `REAL_TIME_ALERTS_MAX`, as anyone's; no limit of their own. An
+  agent changes, turns off and deletes the alerts limited credentials made,
+  and takes their destinations off, at once; one a person made, only once
+  a person approves (`agent_not_yours`, §5.45).
   `…/destinations/delete`, `{"hog_function_ids"}`,
   soft-deletes a destination's whole group, as a logs alert's (§5.41). Any
   destination may also be made through `POST /v0/hog_functions` (§5.25).
@@ -10790,7 +10793,15 @@ the project's to set, with the user's defaults:
   are judged only for whether the agent may touch the object.
 - **What an agent may touch:** what agents made, and a person's flag a
   person opened with `agent_access: "rollout"`, its rollout and on/off only
-  (`agent_not_yours`).
+  (`agent_not_yours`). Since 2026-10-21 the same holds for insights and
+  alerts (§5.28, §5.29): a limited credential changes, turns off and
+  deletes those limited credentials made, each marked so when made
+  (`agent_made` in the library object, migration 15; those made before it
+  read as a person's); a change to one a person made — an insight's
+  `PATCH`, its deletion and its share link among them, an alert's `PATCH`,
+  `DELETE` and the removal of its destinations — is `agent_not_yours`, so
+  that an agent fooled by planted text cannot quietly silence a person's
+  alerts. An alert an agent makes on a person's insight is the agent's.
 - **Never a whole config, never a delete:** an agent's `PATCH` and `DELETE`
   of a flag are refused (`agent_narrow_only`, `agent_no_delete`), as are an
   experiment's delete, archive or dates by `PATCH`, and its reset
@@ -10966,7 +10977,14 @@ unless a person approves it.
   destination send anew (`agent_destination_review`, §5.25), an alert's own
   among them, which approving needs `hog_function:write` for (and
   `alert:write` or `logs:write` for an alert's), asked against the
-  function's `version`; the page lists where it would send.
+  function's `version`; the page lists where it would send. And a limited
+  credential's change to an insight or an alert a person made
+  (`agent_not_yours`, scope `Insight` or `Alert`), which approving needs
+  `insight:write` or `alert:write` for, binding no version: the call made
+  again finds the object or answers 404. And an insight's share link a
+  limited credential would turn on, or take its password off, its own
+  insight's too (`agent_share_review`, §5.47): anyone with the link sees
+  the insight. Turning one off is made at once.
 - **What approving needs** (since 2026-10-21): a request says it, `needs`,
   the decision's scope and every scope its call's route declares, a
   question's reads among them. The approval page's token carries those the
@@ -11547,6 +11565,11 @@ and tokens objects (`packages/api/src/sharing.test.ts`,
 - **An SQL insight is not shared:** turning its share on is 400 at
   `enabled`, and on a shared dashboard its tile answers `not_shared`. Its
   rows could be events' or people's, which a link never shows.
+- **A limited credential's share waits for a person** (since 2026-10-21):
+  turning an insight's link on, or its password off, is a change request
+  (`agent_share_review`, §5.45), its own insight's too; any change to the
+  link of an insight a person made is (`agent_not_yours`). Turning its own
+  off, rotating it and its passwords are made at once.
 - **Each change is in the activity record** (§5.45), scope `Insight` or
   `Dashboard`, item its id, key its short id or name: `sharing_enabled`,
   `sharing_disabled`, `sharing_updated` (settings, its password asked or
@@ -12908,7 +12931,7 @@ the extension.
 | `alerts`, `alert` | `GET /v0/alerts`, `/{id}` | `alert:read` and `query:read` |
 | `alert_simulate` | `POST /v0/alerts/simulate` | `alert:read`, `insight:read` and `query:read` |
 | `create_alert` | `POST /v0/insights` where it sends a `question`, then `POST /v0/alerts`, then `POST /v0/alerts/{id}/destinations` for each destination: a limited credential's each a change request | `alert:write` and `query:read`; `insight:write` for a `question`, `hog_function:write` for destinations |
-| `update_alert`, `delete_alert` | `PATCH /v0/alerts/{id}`, `DELETE /v0/alerts/{id}` | `alert:write` and `query:read` |
+| `update_alert`, `delete_alert` | `PATCH /v0/alerts/{id}`, `DELETE /v0/alerts/{id}`: a limited credential's, to an alert a person made, a change request (§5.45) | `alert:write` and `query:read` |
 | `subscriptions`, `subscription` | `GET /v0/subscriptions`, `/{id}` | `subscription:read` |
 | `subscription_deliveries` | `GET /v0/subscriptions/{id}/deliveries` | `subscription:read` |
 | `annotations` | `GET /v0/annotations` | `annotation:read` |

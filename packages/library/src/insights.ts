@@ -69,6 +69,11 @@ export interface StoredInsight {
 	created_at: number;
 	/** The token's id, or `oauth:<id>`. */
 	created_by: string;
+	/**
+	 * Whether a limited credential made it (API.md §5.45): theirs to change
+	 * then, where one a person made is asked of a person.
+	 */
+	agent_made: boolean;
 	last_modified_at: number;
 	last_modified_by: string;
 	/** Any write. */
@@ -141,6 +146,7 @@ interface InsightRow extends Record<string, SqlStorageValue> {
 	deleted: number;
 	created_at: number;
 	created_by: string;
+	agent_made: number;
 	last_modified_at: number;
 	last_modified_by: string;
 	updated_at: number;
@@ -178,6 +184,7 @@ const insightOf = (row: InsightRow, tiles: InsightTile[] = []): StoredInsight =>
 	deleted: row.deleted === 1,
 	created_at: row.created_at,
 	created_by: row.created_by,
+	agent_made: row.agent_made === 1,
 	last_modified_at: row.last_modified_at,
 	last_modified_by: row.last_modified_by,
 	updated_at: row.updated_at,
@@ -203,8 +210,9 @@ export class InsightsState {
 	insert(record: InsightRecord, actions: readonly number[]): number {
 		this.sql.exec(
 			`INSERT INTO insights (short_id, name, derived_name, description, kind, question, display,
-				favorited, tags, deleted, created_at, created_by, last_modified_at, last_modified_by, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				favorited, tags, deleted, created_at, created_by, agent_made, last_modified_at, last_modified_by,
+				updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			record.short_id,
 			record.name,
 			record.derived_name,
@@ -217,6 +225,7 @@ export class InsightsState {
 			record.deleted ? 1 : 0,
 			record.created_at,
 			record.created_by,
+			record.agent_made ? 1 : 0,
 			record.last_modified_at,
 			record.last_modified_by,
 			record.updated_at,
