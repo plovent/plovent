@@ -270,7 +270,7 @@
     // Email destinations (API.md §5.25): the address they send from, on a
     // domain onboarded to Cloudflare's Email Sending, a display name before
     // it or not. With the EMAIL binding (below), or email is off.
-    // "EMAIL_FROM": "Plovent <alerts@example.com>",
+    "EMAIL_FROM": "Plovent <alerts@notifications.principlestash.com>",
   },
 
   // Workers AI (API.md §5.43): AI evaluations' keyless judges, the default
@@ -480,7 +480,12 @@
   // Optionally hold the binding to the sender, or to the addresses the
   // project may email: "allowed_sender_addresses": ["alerts@example.com"],
   // "allowed_destination_addresses": ["oncall@example.com"]. README.md, "Email".
-  // "send_email": [{ "name": "EMAIL" }],
+  "send_email": [
+    {
+      "name": "EMAIL",
+      "allowed_sender_addresses": ["alerts@notifications.principlestash.com"],
+    },
+  ],
 
   // Batch exports (API.md §5.26): each run a Workflow instance, started by
   // the project's BatchExportsDO when its interval is due.
