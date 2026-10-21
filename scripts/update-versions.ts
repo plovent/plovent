@@ -17,7 +17,7 @@
  * - a package another in the catalog peers on is held to that peer's range —
  *   vitest to what `@cloudflare/vitest-pool-workers` accepts;
  * - `@types/node` to the Node the project runs;
- * - Node to its newest LTS line;
+ * - Node to its newest LTS release;
  * - PySpark to the newest minor Iceberg publishes a runtime for, and Iceberg
  *   to that runtime's newest release;
  * - Java to what that Spark's own documentation says it runs on;
@@ -150,28 +150,34 @@ const wait =
 			: `${minutes} minutes`;
 const manifest = JSON.parse(read("package.json")) as {
 	packageManager: string;
-	engines: { node: string };
+	devEngines: { runtime: { name: string; version: string; onFail: string } };
 };
 
-const nodes = await json<Array<{ version: string; lts: string | false }>>(
+const nodes = await json<Array<{ version: string; date: string; lts: string | false }>>(
 	"https://nodejs.org/dist/index.json",
 );
-const lts = nodes.find((release) => release.lts);
-const nodeLine = semver.major(lts?.version ?? process.version);
-const nodeNow = Number(manifest.engines.node.split(".")[0]);
+const lts = nodes.find((release) => release.lts && ripe(release.date));
+const nodeNow = manifest.devEngines.runtime.version;
+const nodeTarget = lts && semver.gt(lts.version, nodeNow) ? lts.version.slice(1) : nodeNow;
 rows.push({
 	what: "Node",
-	home: "package.json engines",
-	current: `${nodeNow}.x`,
-	target: `${Math.max(nodeLine, nodeNow)}.x`,
+	home: "package.json devEngines",
+	current: nodeNow,
+	target: nodeTarget,
 	latest: nodes[0]?.version.slice(1) ?? "?",
-	held: `the newest LTS line is ${nodeLine} (${lts?.lts})`,
+	held: `the newest LTS (${lts?.lts}) at least ${wait} old`,
 	apply: () => {
-		const next = { ...manifest, engines: { node: `${Math.max(nodeLine, nodeNow)}.x` } };
+		const next = {
+			...manifest,
+			devEngines: {
+				...manifest.devEngines,
+				runtime: { ...manifest.devEngines.runtime, version: nodeTarget },
+			},
+		};
 		write("package.json", `${JSON.stringify(next, null, 2)}\n`);
 	},
 });
-const nodeMajor = Math.max(nodeLine, nodeNow);
+const nodeMajor = semver.major(nodeTarget);
 
 const packuments = new Map<string, Packument>();
 await Promise.all(
@@ -857,7 +863,7 @@ console.log(
 			? "DuckDB's pin moved: brew upgrade duckdb."
 			: "",
 		rows.some((row) => row.what === "Node" && row.current !== row.target)
-			? "Node's line moved: install it."
+			? "Node moved: the next `node` installs it (Vite+)."
 			: "",
 	]
 		.filter(Boolean)

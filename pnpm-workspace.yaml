@@ -90,7 +90,7 @@ catalog:
   "yaml": 2.9.1
   "zod": 4.6.5
 
-# The Node every tool and test runs on: package.json's engines, enforced.
+# A package that says it doesn't run on our Node (package.json's devEngines) is refused.
 engineStrict: true
 
 # A release is installed only once it is a week old: of ten well-known supply

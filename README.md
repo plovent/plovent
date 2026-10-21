@@ -146,7 +146,7 @@ same with every value an account's own as a `{{placeholder}}`, and `pnpm
 configure` writes yours from them; a test holds the examples to the live
 configs (`scripts/configure.test.ts`).
 
-You need Node 24 and pnpm; wrangler signed in to the account (`pnpm exec
+You need the Node in `package.json`'s `devEngines` and pnpm; wrangler signed in to the account (`pnpm exec
 wrangler login`); a `.env` with `CLOUDFLARE_ACCOUNT_ID`, and
 `CLOUDFLARE_API_TOKEN` for pushing the daily job's image; Docker, or Apple's
 `container`, to build it; and an R2 API token with Admin Read & Write, made

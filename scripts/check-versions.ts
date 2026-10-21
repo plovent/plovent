@@ -24,8 +24,9 @@
  *   `requires-python`, and the Python ruff lints for.
  * - **ruff**: `required-version` in `.ruff.toml`, exact, which ruff itself
  *   enforces and `scripts/ruff.sh` runs.
- * - **Node**: `engines` in the root `package.json`, which pnpm enforces
- *   (`engineStrict`); and `@types/node` of the same line.
+ * - **Node**: `devEngines.runtime` in the root `package.json`, exact, which
+ *   Vite+ runs and pnpm enforces (`onFail: "error"`); and `@types/node` of the
+ *   same line.
  * - **DuckDB**, which the answer tests run: `DUCKDB` below.
  * - **The Workers' runtime**: every Worker config's `compatibility_date`, the
  *   tests' among them, one date, and none past what the oldest workerd a test
@@ -257,16 +258,26 @@ if (pythonWanted && `${ruffPython?.[1]}.${ruffPython?.[2]}` !== pythonWanted) {
 // ---------------------------------------------------------------------------
 // Node, DuckDB and the Workers.
 
-const engines = (JSON.parse(read("package.json")) as { engines?: { node?: string } }).engines?.node;
-const nodeMajor = process.versions.node.split(".")[0];
+const runtime = (
+	JSON.parse(read("package.json")) as {
+		devEngines?: { runtime?: { name?: string; version?: string; onFail?: string } };
+	}
+).devEngines?.runtime;
 const typesNode = catalog.get("@types/node");
-if (typesNode && typesNode.split(".")[0] !== engines?.split(".")[0]) {
+if (typesNode && typesNode.split(".")[0] !== runtime?.version?.split(".")[0]) {
 	problem(
-		`@types/node is ${typesNode}: the types of another Node than the ${engines} the project runs`,
+		`@types/node is ${typesNode}: the types of another Node than the ${runtime?.version} the project runs`,
 	);
 }
-if (engines !== `${nodeMajor}.x`) {
-	problem(`Node is ${process.versions.node}; package.json's engines say ${engines ?? "nothing"}`);
+if (process.versions.node !== runtime?.version) {
+	problem(
+		`Node is ${process.versions.node}; package.json's devEngines.runtime says ${runtime?.version ?? "nothing"}`,
+	);
+}
+if (runtime?.onFail !== "error") {
+	problem(
+		`package.json's devEngines.runtime.onFail is ${runtime?.onFail ?? "unset"}: pnpm would install on the wrong Node`,
+	);
 }
 // The release-age guard: one age, everywhere a release is chosen.
 const age = Number(/^minimumReleaseAge:\s*(\d+)$/m.exec(read("pnpm-workspace.yaml"))?.[1] ?? 0);
@@ -321,7 +332,9 @@ for (const file of uvScripts) {
 	}
 }
 if (!/^engineStrict:\s*true$/m.test(read("pnpm-workspace.yaml"))) {
-	problem("pnpm-workspace.yaml does not set engineStrict: pnpm would install on the wrong Node");
+	problem(
+		"pnpm-workspace.yaml does not set engineStrict: pnpm would install packages that say they don't run on our Node",
+	);
 }
 const duckdb = versionOf("duckdb", ["--version"], /v?(\d+\.\d+)\.\d+/);
 if (duckdb !== DUCKDB)
