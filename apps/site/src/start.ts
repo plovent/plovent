@@ -60,8 +60,9 @@ const securityHeaders = createMiddleware().server(async ({ next }) => {
 });
 
 export const startInstance = createStart(() => ({
-	// plovent's inside the security headers: each request's span gets the
-	// visitor's random ids for Cloudflare's Issues and traces, a returning
-	// visitor's page gets their flags, and the response its Ray ID.
+	// plovent's inside the security headers, which pass it the nonce for its
+	// one inline script: each request's span gets the visitor's random ids for
+	// Cloudflare's Issues and traces, a returning visitor's page gets their
+	// flags, and the response its Ray ID.
 	requestMiddleware: [securityHeaders, createMiddleware().server(ploventRequest)],
 }));

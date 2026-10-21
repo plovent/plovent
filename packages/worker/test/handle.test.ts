@@ -116,6 +116,34 @@ describe("a returning visitor's page", () => {
 		);
 	});
 
+	it("runs it under the nonce it is given where the policy is set later, the policy's own first", async () => {
+		const options = {
+			projectToken: TOKEN,
+			host: "https://plovent.example.com",
+			fetch: async () => flags(),
+		};
+		// A middleware outside this one sets the policy: the nonce is passed on instead.
+		const later = await handle(navigation({ cookie }), () => page(), {
+			...options,
+			nonce: "8a1c-uuid-like",
+		});
+		expect(await later.text()).toContain(
+			'<head><script nonce="8a1c-uuid-like">window.__PLOVENT_BOOTSTRAP__=',
+		);
+		const own = await handle(
+			navigation({ cookie }),
+			() => page({ "content-security-policy": "script-src 'nonce-r4nd0m' 'strict-dynamic'" }),
+			{ ...options, nonce: "other" },
+		);
+		expect(await own.text()).toContain('<head><script nonce="r4nd0m">');
+		// Nothing that could close the attribute is written.
+		const odd = await handle(navigation({ cookie }), () => page(), {
+			...options,
+			nonce: '"><script>x',
+		});
+		expect(await odd.text()).toContain("<head><script>window.__PLOVENT_BOOTSTRAP__=");
+	});
+
 	it("waits no longer than its timeout for them, then goes without", async () => {
 		const started = Date.now();
 		const response = await handle(navigation({ cookie }), () => page(), {

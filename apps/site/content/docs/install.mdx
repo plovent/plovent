@@ -172,7 +172,7 @@ If your site sends one, add your deployment's origin to `connect-src`: the clien
 connect-src 'self' https://plovent.example.com
 ```
 
-The Vite plugin and the Astro integration bundle the client into your own scripts, so `script-src` needs nothing new, and the middleware writes its one inline script under your page's nonce. The script tag from jsDelivr needs `https://cdn.jsdelivr.net` in `script-src`.
+The Vite plugin and the Astro integration bundle the client into your own scripts, so `script-src` needs nothing new, and the middleware writes its one inline script under your page's nonce. In TanStack Start, where a middleware before plovent's sets the policy after the page renders, pass the nonce on to plovent's as `next({ context: { nonce } })`. The script tag from jsDelivr needs `https://cdn.jsdelivr.net` in `script-src`.
 
 ## Tokens
 

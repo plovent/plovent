@@ -1,0 +1,48 @@
+/**
+ * `ploventRequest` hands `@plovent/worker` the CSP nonce a middleware outside
+ * it passed on in the request's context, so the bootstrap runs under a
+ * policy set after it (`next({ context: { nonce } })`).
+ */
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const handled: Array<Record<string, unknown>> = [];
+
+vi.mock("virtual:plovent/server", () => ({
+	default: { projectToken: "phc_test", host: "https://plovent.example.com" },
+}));
+vi.mock("@tanstack/react-start/server", () => ({
+	transferResponseBodyOwnership: (_source: Response, derived: Response) => derived,
+}));
+vi.mock("@plovent/worker", () => ({
+	handle: async (
+		_request: Request,
+		next: () => Promise<Response>,
+		options: Record<string, unknown>,
+	) => {
+		handled.push(options);
+		return next();
+	},
+}));
+
+const { ploventRequest } = await import("./tanstack-start.ts");
+
+const request = new Request("https://site.example/");
+const next = async () => ({ response: new Response("<html></html>") });
+
+describe("ploventRequest", () => {
+	beforeEach(() => {
+		handled.length = 0;
+	});
+
+	it("passes on the nonce in its context", async () => {
+		await ploventRequest({ request, next, context: { nonce: "abc-123" } });
+		expect(handled[0]).toMatchObject({ projectToken: "phc_test", nonce: "abc-123" });
+	});
+
+	it("passes none where the context has none, or not a string", async () => {
+		await ploventRequest({ request, next });
+		await ploventRequest({ request, next, context: { nonce: 7 } });
+		expect(handled.map((options) => options.nonce)).toEqual([undefined, undefined]);
+	});
+});

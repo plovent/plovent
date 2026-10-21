@@ -37,7 +37,8 @@ function edge(
 ): Edge {
 	const sink = new MemorySink();
 	const project = `cookieless-${++projects}-${Math.floor(Math.random() * 1e9)}`;
-	const clock = { at: Date.now() };
+	// An hour into today, UTC: hours added stay in the day its salt is for, whenever the tests run.
+	const clock = { at: Math.floor(Date.now() / 86_400_000) * 86_400_000 + 3_600_000 };
 	const deps: IngestDeps = {
 		tenants: new StaticTenantResolver(TOKEN, project),
 		people: {

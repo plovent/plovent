@@ -240,6 +240,13 @@ export interface WorkerOptions {
 	 * it no longer recognises. Returns the response to serve.
 	 */
 	derive?: ((source: Response, derived: Response) => Response) | undefined;
+	/**
+	 * The page's Content-Security-Policy nonce for scripts, where its policy
+	 * is set after this runs, as by a middleware outside this one: the
+	 * bootstrap runs under it. A policy already on the response names its own,
+	 * which is used first.
+	 */
+	nonce?: string | undefined;
 }
 
 // Remove C0 controls, DEL, and C1 controls from the ids, as posthog-node does
@@ -1118,7 +1125,10 @@ async function boundTo(
 	return (await bindingFetch(options.binding, options.env)) !== undefined;
 }
 
-/** The page's Content-Security-Policy nonce for scripts, where it has one, so the bootstrap runs under it. */
+/** A nonce as a policy writes one, base64 or base64url: nothing that could close the attribute. */
+const NONCE = /^[A-Za-z0-9+/=_-]+$/u;
+
+/** The Content-Security-Policy nonce for scripts the response's own policy names, where it names one. */
 function scriptNonce(response: Response): string | undefined {
 	const policy = response.headers.get("content-security-policy") ?? "";
 	return /'nonce-([A-Za-z0-9+/=_-]+)'/u.exec(policy)?.[1];
@@ -1126,23 +1136,29 @@ function scriptNonce(response: Response): string | undefined {
 
 /**
  * The response with `script` written first into its `<head>`, while the page
- * streams: the head waits for the script, and nothing else does. The response
- * unchanged where it is not HTML, or the runtime has no `HTMLRewriter`.
+ * streams: the head waits for the script, and nothing else does. It runs
+ * under the nonce the response's policy names, else `nonce`, the one a
+ * policy set later will. The response unchanged where it is not HTML, or the
+ * runtime has no `HTMLRewriter`.
  */
-export function injectBootstrap(response: Response, script: Promise<string | undefined>): Response {
+export function injectBootstrap(
+	response: Response,
+	script: Promise<string | undefined>,
+	nonce?: string,
+): Response {
 	if (typeof HTMLRewriter === "undefined") {
 		return response;
 	}
 	if (!(response.headers.get("content-type") ?? "").includes("text/html")) {
 		return response;
 	}
-	const nonce = scriptNonce(response);
+	const runsUnder = scriptNonce(response) ?? (nonce && NONCE.test(nonce) ? nonce : undefined);
 	return new HTMLRewriter()
 		.on("head", {
 			async element(head) {
 				const text = await script.catch(() => undefined);
 				if (text) {
-					head.prepend(`<script${nonce ? ` nonce="${nonce}"` : ""}>${text}</script>`, {
+					head.prepend(`<script${runsUnder ? ` nonce="${runsUnder}"` : ""}>${text}</script>`, {
 						html: true,
 					});
 				}
@@ -1263,7 +1279,7 @@ export async function handle(
 	let response = served;
 	try {
 		if (flags) {
-			response = injectBootstrap(response, flags);
+			response = injectBootstrap(response, flags, options.nonce);
 		}
 		if (options.serverTiming !== false) {
 			response = withRayTiming(request, response);
