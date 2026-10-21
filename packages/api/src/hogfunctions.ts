@@ -353,6 +353,58 @@ export interface Writer {
 	by: string;
 	now: number;
 	newId: () => string;
+	/**
+	 * Called once a write is checked, before it is kept, where it would make
+	 * the function send anew (`sendsAnew`): a limited credential's write throws
+	 * there, and is asked of a person instead (§5.25, §5.45).
+	 */
+	review?: () => void;
+}
+
+/** What a function sends, and to where: every field but its name, description, icon, order and on or off. */
+const SENDING = [
+	"type",
+	"hog",
+	"inputs_schema",
+	"inputs",
+	"filters",
+	"mappings",
+	"masking",
+	"delivery_limits",
+	"template_id",
+] as const;
+
+/** A value as JSON with its objects' keys sorted: two writes of one thing compare equal. */
+function canonical(value: unknown): string {
+	return JSON.stringify(value ?? null, (_key, item: unknown) =>
+		item !== null && typeof item === "object" && !Array.isArray(item)
+			? Object.fromEntries(
+					Object.entries(item as Record<string, unknown>).sort(([a], [b]) =>
+						a < b ? -1 : a > b ? 1 : 0,
+					),
+				)
+			: item,
+	);
+}
+
+/**
+ * Whether a write makes a function send anew: a new one; one brought back
+ * or turned back on; or a change to where or what it sends — its code, its
+ * inputs, secret ones among them, its filters, mappings, masking, limits,
+ * template or type. Renaming it, describing it, ordering it, turning it off
+ * and deleting it send nothing new.
+ */
+export function sendsAnew(
+	current: StoredHogFunction | null,
+	next: Omit<StoredHogFunction, "encrypted_inputs">,
+	currentSecrets: Inputs,
+	nextSecrets: Inputs,
+): boolean {
+	if (!current) return true;
+	if (current.deleted && !next.deleted) return true;
+	if (!current.enabled && next.enabled && !next.deleted) return true;
+	if (SENDING.some((key) => canonical(current[key]) !== canonical(next[key]))) return true;
+	return canonical(currentSecrets) !== canonical(nextSecrets);
 }
 
 /** `POST /v0/hog_functions` and `PATCH /v0/hog_functions/{id}`: checked, compiled, sealed, kept. */
@@ -389,6 +441,7 @@ export async function writeHogFunction(
 	) {
 		throw notConfigured(EMAIL_NOT_CONFIGURED);
 	}
+	if (writer.review && sendsAnew(current, saved.fn, currentSecrets, saved.secrets)) writer.review();
 	const hasSecrets = Object.keys(saved.secrets).length > 0;
 	if (hasSecrets && !deps.box) throw keyMissing();
 	const fn: StoredHogFunction = {

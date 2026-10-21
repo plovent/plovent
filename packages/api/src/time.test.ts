@@ -50,6 +50,18 @@ describe("an instant", () => {
 	it("is refused as a date that does not exist, rather than slid into the next month", () => {
 		expect(refusal(() => at("2026-02-30"))).toEqual([400, "invalid_value", "window.from"]);
 	});
+
+	it("is refused as `now` for an end, saying to leave the end out: an agent's first guess", () => {
+		try {
+			instantOf("now", "to", sunday, "window.to");
+			expect.unreachable();
+		} catch (error) {
+			expect(error).toBeInstanceOf(ApiError);
+			expect((error as ApiError).body.detail).toBe(
+				"`window.to` has no `now`: leave `to` out to end the window now",
+			);
+		}
+	});
 });
 
 describe("a relative date, as PostHog reads one", () => {

@@ -1727,7 +1727,18 @@ describe("test_alerts_api.py: TestLogsAlertAPIPersonalAPIKeyScopes", () => {
 
 	it("test_create_destination_allowed_with_logs_write_scope", async () => {
 		const p = await project();
-		const token = await p.issue(["logs:write"]);
+		// plovent's needs `hog_function:write` too, as an insight alert's does: the URL or the
+		// address is the caller's to choose (since 2026-10-21).
+		const alone = await p.issue(["logs:write"]);
+		const refused = await p.call(
+			"POST",
+			destinationsUrl(unknown()),
+			{ type: "webhook", webhook_url: "https://example.com/hook" },
+			alone,
+		);
+		ok(refused, 403);
+		expect(refused.body).toMatchObject({ extra: { scope: "hog_function:write" } });
+		const token = await p.issue(["logs:write", "hog_function:write"], true);
 		const response = await p.call(
 			"POST",
 			destinationsUrl(unknown()),
@@ -1735,6 +1746,28 @@ describe("test_alerts_api.py: TestLogsAlertAPIPersonalAPIKeyScopes", () => {
 			token,
 		);
 		ok(response, 404);
+	});
+
+	it("asks a person for a limited credential's destination, made as theirs once approved (plovent's own)", async () => {
+		const p = await project();
+		const alert = await created(p);
+		const scopes = ["logs:write", "hog_function:write"];
+		const agent = await p.issue(scopes);
+		const asked = await p.call(
+			"POST",
+			destinationsUrl(idOf(alert)),
+			{ type: "webhook", webhook_url: "https://hooks.example/logs" },
+			agent,
+		);
+		ok(asked, 202);
+		expect(asked.body).toMatchObject({
+			request: { scope: "Destination", operation: "createLogsAlertDestination" },
+			refused: { code: "agent_destination_review" },
+		});
+		expect(await functions(p)).toEqual([]);
+		const person = await p.issue(scopes, true);
+		ok(await p.call("POST", "/v0/approvals/1/approve", {}, person), 200);
+		expect((await functions(p)).length).toBeGreaterThan(0);
 	});
 
 	it.each([

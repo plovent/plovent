@@ -14,7 +14,9 @@ import {
  * What a grant may carry: every one of the API's read scopes; the writes
  * OAuth offers (API.md §5.45, §9): annotations, which only add, flags and
  * experiments, and surveys, early access features and cohorts, which the
- * project's agent policy holds; `full_access`, which lifts that policy, for
+ * project's agent policy holds; event and property definitions; the
+ * project's skills and destinations, which a limited grant's write asks of
+ * a person wherever it would send anew; `full_access`, which lifts that policy, for
  * a person whose own role has it; and `offline_access`, for a refresh token.
  * No other write is offered.
  */

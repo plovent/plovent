@@ -276,6 +276,7 @@ import {
 	sourceMapHosts,
 } from "@plovent/error-tracking";
 
+import { agentCallsOf } from "./agentcalls.ts";
 import { DAILY_JOB_NAME, DailyJob } from "./daily-job.ts";
 import { type EmailEnv, emailSenderOf } from "./email.ts";
 import {
@@ -2312,6 +2313,7 @@ const worker = {
 		}
 		if (pathname === MCP_PATH) {
 			const { MCP_RATE } = env;
+			const agentCalls = agentCallsOf(env);
 			return handleMcp(request, {
 				// The caller where OAuth named it, and how the call came: its tool and client (§5.45).
 				api: async (asked, caller, via) =>
@@ -2328,6 +2330,10 @@ const worker = {
 				...(MCP_RATE ? { allowCall: async (key) => (await MCP_RATE.limit({ key })).success } : {}),
 				// What signs a change request's request state: a secret of its own, else ADMIN_TOKEN (§5.45).
 				...stateSecretOf(env),
+				// Each tool call's record, in the project's library object, never an event (§5.48).
+				...(agentCalls
+					? { record: (call) => agentCalls(call, (promise) => ctx.waitUntil(promise)) }
+					: {}),
 			});
 		}
 		// The approval page's calls: a person the auth Worker signed in (§5.45).

@@ -21,6 +21,7 @@
  * code (`first_party`), with what an agent needs to start on it.
  */
 
+import { visible } from "@plovent/schema";
 import type { StoredIssue } from "./store.ts";
 
 /** An issue made: PostHog's `$error_tracking_issue_created`. */
@@ -750,12 +751,16 @@ export const TOP_FRAMES = 5;
 /** How long a frame's or an occurrence's text may run in an event, past which it is cut. */
 const FIELD_CHARS = 500;
 
-const clipped = (value: unknown): string | undefined =>
-	typeof value === "string"
-		? value.length > FIELD_CHARS
-			? value.slice(0, FIELD_CHARS)
-			: value
-		: undefined;
+/**
+ * A frame's or a release's text as an agent's report says it: one line,
+ * without what no one can see (`visibleText`), and cut. A frame its map did
+ * not resolve names whatever the event sent.
+ */
+const clipped = (value: unknown): string | undefined => {
+	if (typeof value !== "string") return undefined;
+	const line = visible(value).replace(/[\r\n]+/g, " ");
+	return line.length > FIELD_CHARS ? line.slice(0, FIELD_CHARS) : line;
+};
 
 /** A frame as an event names it for an agent: where it is in the source, and what it is called. */
 export interface TopFrame {

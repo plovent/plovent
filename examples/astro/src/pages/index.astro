@@ -1,0 +1,51 @@
+---
+import Layout from "../layouts/Layout.astro";
+---
+
+<Layout title="plovent example: Astro">
+	<main>
+		<h1>plovent example</h1>
+		<p id="new-pricing" hidden>New pricing: $9 a month.</p>
+		<button id="signup" type="button">Sign up</button>
+		<button id="caught" type="button">Caught error</button>
+		<button id="uncaught" type="button">Uncaught error</button>
+	</main>
+</Layout>
+
+<script>
+	import { ErrorsExtension } from "@plovent/browser/errors";
+	import { FeatureFlagsExtension } from "@plovent/browser/flags";
+	import { plovent } from "virtual:plovent/client";
+
+	const signup = document.getElementById("signup") as HTMLButtonElement;
+	let cta = "control";
+
+	// `plovent` is the page's client, undefined where capture is off.
+	void plovent?.then((client) => {
+		const flags = client.getExtension(FeatureFlagsExtension);
+		flags?.onFeatureFlags(() => {
+			// A boolean flag: the new pricing shows only where it is on.
+			const newPricing = document.getElementById("new-pricing");
+			if (newPricing) newPricing.hidden = !flags.isFeatureEnabled("new-pricing");
+			// An experiment's flag: `variantKey` is the variant the visitor was split into.
+			cta = flags.getFeatureFlag("signup-cta-test")?.variantKey ?? "control";
+			signup.textContent = cta === "test" ? "Start free" : "Sign up";
+		});
+
+		// A custom event.
+		signup.addEventListener("click", () => client.capture("signed_up", { plan: "pro", cta }));
+
+		// An error caught by the site's own code; uncaught ones are captured without this.
+		document.getElementById("caught")?.addEventListener("click", () => {
+			try {
+				JSON.parse("{ not json");
+			} catch (error) {
+				client.getExtension(ErrorsExtension)?.captureException(error, { step: "import" });
+			}
+		});
+	});
+
+	document.getElementById("uncaught")?.addEventListener("click", () => {
+		throw new Error("plovent example: an uncaught error");
+	});
+</script>

@@ -22,6 +22,7 @@ import * as evaluationSchema from "./evaluationschema.ts";
 import * as experimentSchema from "./experimentschema.ts";
 import * as logsAlertSchema from "./logsalertschema.ts";
 import * as subscriptionSchema from "./subscriptionschema.ts";
+import * as agentSchema from "./agentschema.ts";
 import * as sharingSchema from "./sharingschema.ts";
 
 const COMPONENTS = {
@@ -472,6 +473,7 @@ const COMPONENTS = {
 	...logsAlertSchema.COMPONENTS,
 	...subscriptionSchema.COMPONENTS,
 	...sharingSchema.COMPONENTS,
+	...agentSchema.COMPONENTS,
 	Error: schema.ErrorBody,
 };
 
@@ -1228,8 +1230,11 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 		summary:
 			"The activity record of the project's flags, experiments and cohorts, newest first: every change, whoever made it and however it came, an agent's as any other's, a survey's or an early access feature's to the flags it owns, a web experiment's as an experiment's (§5.45)",
 		parameters: [
-			query("scope", "`FeatureFlag`, `Experiment` or `Cohort`"),
-			query("item_id", "One flag's, experiment's or cohort's id"),
+			query(
+				"scope",
+				"`FeatureFlag`, `Experiment`, `Cohort`, `Insight`, `Dashboard`, `Skill` or `Destination`",
+			),
+			query("item_id", "One flag's, experiment's, cohort's or destination's id, or a skill's name"),
 			...ACTIVITY_FILTERS,
 		],
 		responses: { "200": answer("The changes", "ActivityList"), ...failures(400, 401, 403, 404) },
@@ -1273,8 +1278,8 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 			"The project's change requests, newest first: what the agent policy refused an agent, asked of a person instead (§5.45)",
 		parameters: [
 			query("status", "`pending`, `applying`, `applied`, `denied`, `expired` or `failed`"),
-			query("scope", "`FeatureFlag` or `Experiment`"),
-			query("item_id", "One flag's or experiment's id"),
+			query("scope", "`FeatureFlag`, `Experiment`, `Cohort`, `Skill` or `Destination`"),
+			query("item_id", "One flag's, experiment's, cohort's or destination's id, or a skill's name"),
 			query("principal", "The agent that asked: its id, or `me` for the caller"),
 			query("cursor", "The `next` of the page before: older requests", { type: "integer" }),
 			query("limit", "1 to 500; 100 unless sent", { type: "integer", minimum: 1, maximum: 500 }),
@@ -3568,6 +3573,7 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	...subscriptionSchema.subscriptionDocs({ answer, body, failures, query, id: ID }),
 	// Share links (§5.47), described beside their shapes.
 	...sharingSchema.sharingDocs({ answer, body, failures, id: ID }),
+	...agentSchema.agentDocs({ answer, body, failures, query }),
 };
 
 /**

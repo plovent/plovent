@@ -15,6 +15,7 @@
     "jose": "catalog:"
   },
   "devDependencies": {
+    "@cfworker/json-schema": "catalog:",
     "@modelcontextprotocol/client": "catalog:",
     "@plovent/skills": "workspace:*",
     "yaml": "catalog:"

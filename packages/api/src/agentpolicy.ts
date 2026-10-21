@@ -118,7 +118,9 @@ export interface Refused {
 		| "agent_guardrail_pending"
 		| "agent_guardrail_breached"
 		| "agent_unmeasured"
-		| "agent_cohort_read";
+		| "agent_cohort_read"
+		| "agent_skill_review"
+		| "agent_destination_review";
 	detail: string;
 	/** 429 where waiting is the answer, else 403. */
 	status: 403 | 429;
@@ -166,6 +168,8 @@ const RANK: Record<Refused["code"], number> = {
 	agent_no_delete: 4,
 	agent_no_reset: 5,
 	agent_cohort_read: 6,
+	agent_skill_review: 9,
+	agent_destination_review: 9,
 	agent_no_ship: 7,
 	agent_unmeasured: 8,
 	agent_ceiling: 10,
@@ -327,3 +331,30 @@ export function unmeasured(why: string): Refused {
 		detail: `This change ${why}: a widening with no percentage to take one rung at a time, which one with full access makes.`,
 	};
 }
+
+/**
+ * A project skill a limited credential writes (API.md §5.44): every later
+ * agent reads it as guidance, so an agent fooled by text planted in events
+ * or errors could save the trick for all of them. Never made directly: a
+ * person with full access approves it, where the project has approvals on.
+ */
+export const SKILL_REVIEW: Refused = {
+	code: "agent_skill_review",
+	status: 403,
+	detail:
+		"A project skill is guidance every later agent reads, so a limited credential's write to one is made only once a person with full access approves it, as a change request where the project has approvals on.",
+};
+
+/**
+ * A destination a limited credential makes, or changes where or what it
+ * sends (API.md §5.25): the project's events or notices would go somewhere a
+ * person never chose. Never made directly: a person with full access
+ * approves it, where the project has approvals on. Turning one off, deleting
+ * it and a mocked test never wait.
+ */
+export const DESTINATION_REVIEW: Refused = {
+	code: "agent_destination_review",
+	status: 403,
+	detail:
+		"A destination sends the project's data out, so a limited credential's write that makes one, or changes where or what it sends, or turns it back on, is made only once a person with full access approves it, as a change request where the project has approvals on. Turning one off and deleting it are made at once.",
+};

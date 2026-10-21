@@ -1,6 +1,6 @@
 ---
 name: "installing-plovent"
-description: "Install plovent in a site: TanStack Start with @plovent/vite, Astro with @plovent/astro, any other Vite site with @plovent/vite, anything else with one script tag. Covers the PLOVENT_* variables and where each may live (the public project token in pages, the API token only in the build's secrets), the machine tokens to issue, why they never expire and how to revoke them, what a production build does (source maps uploaded and deleted, the release from git, the browser client in every page), the site's own server (the middleware that sets the visitor on Cloudflare's traces and Workers Issues, writes a returning visitor's flags into their page and names the Ray ID; its service binding to the deployment), the Content-Security-Policy, consent handled by default, connecting Workers Issues, how to confirm it worked, and what to check when frames stay minified. Read it before adding plovent to a site, when connecting Workers Issues, or when its errors do not resolve to source."
+description: "Install plovent in a site: TanStack Start with @plovent/vite, Astro with @plovent/astro, any other Vite site with @plovent/vite, anything else with one script tag. Covers the PLOVENT_* variables and where each may live (the public token in pages, the API token only in the build's secrets), the machine tokens to issue, never expiring, and revoking them, what a production build does (source maps uploaded and deleted, the release from git, the browser client in every page), the site's own server (the middleware that sets the visitor on Cloudflare's traces and Issues, writes a returning visitor's flags into their page and names the Ray ID; its service binding), the Content-Security-Policy, consent by default, connecting Workers Issues, flags and errors in code, confirming it worked, drafting the project's context for later agents (conversions, test accounts, a project skill), and frames left minified. Read it before adding plovent to a site, connecting Workers Issues, or when errors do not resolve to source."
 license: "Apache-2.0"
 metadata:
   "adapted-from": "PostHog's diagnosing-stacktrace-symbolication skill (MIT), products/error_tracking/skills at 019dfc5109, for the last section"
@@ -64,7 +64,11 @@ what each is for:
 The answer holds the secret, `token`, once. Put it straight into CI's
 secrets, keeping it out of the conversation where you can; never in a
 tracked file, and never in code. The plugin reads it from the environment,
-sends it to the deployment in a header, and prints it nowhere. Without it a
+sends it to the deployment in a header, and prints it nowhere. On a laptop,
+an untracked `.env.local` holds it; Cloudflare's Vite plugin, which TanStack
+Start's and Astro's builds run, copies every `.env` file's variables into
+the Worker's local secrets, `dist/server/.dev.vars`, which `vite dev` hands
+the Worker and no deploy uploads: leave `dist/` out of anything shared. Without it a
 build still captures events; it just uploads nothing, and says so.
 
 **It never expires, by choice.** Tokens last 90 days unless issued with
@@ -397,8 +401,10 @@ to give: a "Privacy choices" button in the footer (`<PrivacyChoices />` from
 `@plovent/vite/react`, or `@plovent/astro/components/PrivacyChoices.astro`,
 or any element with `data-plovent-consent-open`). Publish the privacy notice
 the deployment writes from what the project actually does
-(`<PrivacyNotice required />` in Astro, so the page fails its build rather
-than ship without it; `<PrivacyNotice />` from `@plovent/vite/react`, fed by
+(`<PrivacyNotice required />` in Astro, so the page fails rather than ship
+without it: prerendered, every build must reach the deployment, so where
+builds run offline, render it on demand, `export const prerender = false`,
+and it fails as it renders instead; `<PrivacyNotice />` from `@plovent/vite/react`, fed by
 `privacyNotice()` from `virtual:plovent/privacy`, which throws where it
 cannot be had), and point the banner at that page:
 `capture: { consent: { banner: { privacyUrl: "/privacy" } } }`. The notice
@@ -424,6 +430,55 @@ await client?.identify(user.id, { email: user.email });
 
 `release` (`{ name, version, commit, branch }`, or null) and
 `import.meta.env.PLOVENT_RELEASE` (the version) work on the server too.
+
+Flags, an experiment's variant and errors caught by hand are the client's
+extensions, which the plugin installs; `getExtension` finds each by a name
+`@plovent/browser` exports, so the site needs it as its own dependency:
+`pnpm add @plovent/browser`.
+
+```ts
+import { ErrorsExtension } from "@plovent/browser/errors";
+import { FeatureFlagsExtension } from "@plovent/browser/flags";
+
+const flags = client?.getExtension(FeatureFlagsExtension);
+// At once where flags are loaded (the middleware writes a returning visitor's into the page), and on each change.
+flags?.onFeatureFlags(() => {
+	flags.isFeatureEnabled("new-pricing"); // true, false, or undefined for no such flag
+	flags.getFeatureFlag("signup-cta-test")?.variantKey; // the experiment's variant: "control", "test"
+});
+client?.getExtension(ErrorsExtension)?.captureException(error, { step: "import" });
+```
+
+A read reports the visitor's exposure, `$feature_flag_called`, which an
+experiment counts: read a flag where what it decides is shown, not ahead.
+Uncaught errors and rejections are captured with no code. A page rendered
+on the server has no client there, so React reads flags after hydration,
+in an effect:
+
+```ts
+import { type FeatureFlagResult, FeatureFlagsExtension } from "@plovent/browser/flags";
+import { useEffect, useState } from "react";
+import { plovent } from "virtual:plovent/client";
+
+export function useFlag(key: string): FeatureFlagResult | undefined {
+	const [flag, setFlag] = useState<FeatureFlagResult>();
+	useEffect(() => {
+		let live = true;
+		let subscription: { dispose(): void } | undefined;
+		void plovent?.then((client) => {
+			const flags = client.getExtension(FeatureFlagsExtension);
+			if (live) subscription = flags?.onFeatureFlags(() => setFlag(flags.getFeatureFlag(key)));
+		});
+		return () => {
+			live = false;
+			subscription?.dispose();
+		};
+	}, [key]);
+	return flag;
+}
+```
+
+In Astro, a page's `<script>` imports `virtual:plovent/client` the same way.
 
 Options, all optional: `capture: false` to start the client yourself;
 `capture.options` for `createPostHog`'s own options (`personProfiles`,
@@ -480,7 +535,84 @@ and a chunk's symbol set, by the chunk id at the end of its file:
 GET /v0/error_tracking/symbol_sets?ref=0e9b3c7a-5d1f-52a8-b6c4-e2d0f8a17593
 ```
 
-## 12. When frames stay minified
+## 12. Leave context for the next agent
+
+Installed, the project knows its events' names, not what they mean. Before
+you finish, draft what a later agent could not work out from the events
+alone, and have the person review it. Ask them; never guess what they can
+say:
+
+1. **The site**: what it is or sells, for whom, and what a good week looks
+   like.
+2. **Its conversions**: the few events that matter, a sign-up, a purchase,
+   an upgrade, by the exact names the code captures, and the property that
+   tells them apart (`plan`, `amount`). Name new ones as the code's own are
+   named; never rename one already captured.
+3. **Test accounts**: what marks the team's own traffic beyond local hosts,
+   which are left out by default: an email domain, a person property, a
+   staging host.
+4. **What to trust**: which events and properties the team vouches for, and
+   which are noise to hide.
+
+Show the draft as one short message: each event and property with a line
+of description, an event's owner, whether to verify or hide it, the
+test-account filter, and the project skill below. Once they say so, make
+the writes yourself, with the `describe_event` and `describe_property`
+tools (the `PATCH` routes below). Verify only what they vouched for:
+`verified` is the team's word, and the MCP tools list verified names first.
+
+```json PATCH /v0/events/signed_up
+{ "description": "A person made an account: the sign-up funnel's goal", "owner": "Growth", "primary_property": "plan", "verified": true }
+```
+
+```json PATCH /v0/properties/event/plan
+{ "description": "The plan chosen at sign-up: free, pro or team", "property_type": "String", "verified": true }
+```
+
+The test-account filter is the project's setting, and the person's to
+write: it needs `project:write`, which the `agent` template leaves out
+because it reaches the project's other settings, where consent is asked
+and what the privacy notice says among them. Give them the write to make
+themselves, and never ask for a token holding that scope. A write replaces
+every filter, the default local hosts' among them: read them first (the
+`project_settings` tool) and give them back with the new one.
+
+```json PATCH /v0/project/settings
+{
+  "test_account_filters": [
+    { "type": "event", "key": "$host", "operator": "not_regex", "value": "^((.+\\.)?localhost|.+\\.test|127\\.0\\.0\\.1|\\[::1\\]|::1)(:\\d+)?$" },
+    { "type": "person", "key": "email", "operator": "not_icontains", "value": "@shop.example" }
+  ]
+}
+```
+
+Then a project skill, which every later agent finds beside plovent's own,
+short, and in the person's words where they gave them, with the
+`create_skill` tool (`publish_skill` for a later version):
+
+```json POST /v0/skills
+{
+  "name": "shop-context",
+  "description": "What shop.example is, its conversion events and its test accounts. Read before asking about its data or changing its site.",
+  "body": "# shop.example\n\nA store for hand-made ceramics; most buyers come from Instagram.\n\n## Conversions\n\n- `signed_up` (`plan`): an account made.\n- `purchase` (`amount`, `currency`): an order paid.\n\n## Test accounts\n\nEmails at `@shop.example`, and local hosts, are left out of every question.\n"
+}
+```
+
+**The skill waits for the person's approval.** A skill is guidance every
+later agent reads, so one a limited credential writes, the `agent`
+template's or a sign-in's without full access, is not made until a person
+with full access approves it: the call answers with a change request and
+the page to approve it on, which your client may open for them. Show them
+that page, say nothing of the skill is read until they approve it, and read
+it back after (`change_request` says what came of it). A skill whose text
+holds characters a reader cannot see is refused: write it plainly. The
+descriptions take effect at once.
+
+Read it back once written: `event_names` and `property_names` answer what
+was written, and `skills` lists the project's skill. When a later change
+adds a conversion event, add it here too.
+
+## 13. When frames stay minified
 
 Treat it as one pipeline: build, the files it wrote, the symbol set the
 deployment holds, and the frame the page sent. Check them in that order.

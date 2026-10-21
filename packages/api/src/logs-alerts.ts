@@ -121,6 +121,8 @@ export interface LogsAlertsContext {
 	maxBytes: number;
 	/** The project's questions, unmetered: what a write's check is priced with. Absent: not priced. */
 	pricing?: Answering | undefined;
+	/** Called once a destination is checked, before it is made: a limited credential's is asked of a person (§5.25). */
+	review?: () => void;
 }
 
 export const noLogsAlert = (id: string) => notFound(`there is no logs alert with the id ${id}`);
@@ -794,6 +796,7 @@ export async function createLogsAlertDestination(c: LogsAlertsContext, id: strin
 					}),
 				);
 	const writer = { by: c.by, now: c.now, newId: () => uuidT(c.now) };
+	c.review?.();
 	return { hog_function_ids: await writeGroup(bodies, flags, deps, writer) };
 }
 

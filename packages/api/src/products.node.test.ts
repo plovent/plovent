@@ -78,6 +78,9 @@ const LOOP_SEGMENTS = new Set<string | undefined>([
 	"hog_function_templates",
 	// The activity record of flags, experiments and cohorts (§5.45): the loop's, as they are.
 	"activity",
+	// Agents' tool calls and reported gaps (§5.48): MCP's, which is the loop's.
+	"agent_calls",
+	"agent_gaps",
 	// Their change requests and whom a condition reaches (§5.45), likewise.
 	"approvals",
 	"blast_radius",

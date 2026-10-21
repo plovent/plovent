@@ -181,9 +181,13 @@ export function alertsProject(sql: Sql, options: AlertsProjectOptions = {}) {
 			headers: response.headers,
 		};
 	};
-	/** A token holding only these scopes. */
-	const issue = async (scopes: string[]): Promise<string> => {
-		const made = await call("POST", "/v0/tokens", { label: "test", scopes });
+	/** A token holding only these scopes: limited, as every one is unless it has full access. */
+	const issue = async (scopes: string[], fullAccess = false): Promise<string> => {
+		const made = await call("POST", "/v0/tokens", {
+			label: "test",
+			scopes,
+			...(fullAccess ? { full_access: true } : {}),
+		});
 		if (made.status !== 201) throw new Error(`no token: ${JSON.stringify(made.body)}`);
 		return made.body.token as string;
 	};

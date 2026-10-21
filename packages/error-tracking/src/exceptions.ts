@@ -13,6 +13,7 @@
  * untagged frames; every current SDK sends the canonical order and tags.
  */
 
+import { visible } from "@plovent/schema";
 import type { Fingerprint } from "./fingerprint.ts";
 import {
 	type Context,
@@ -568,10 +569,14 @@ export function inferSeverity(level: unknown, handled: boolean | undefined): Sev
 	}
 }
 
-/** A new issue's name and description, from what the event proposed or its outermost exception. */
+/**
+ * A new issue's name and description, from what the event proposed or its
+ * outermost exception: without the characters no one reviewing it can see
+ * (`visibleText`), as anyone may send the message an agent is handed.
+ */
 export function newIssueText(event: ParsedException): { name: string; description: string } {
 	const first = event.exceptions[0] as Exception;
-	const cut = (value: string) => Array.from(value).slice(0, 255).join("");
+	const cut = (value: string) => Array.from(visible(value)).slice(0, 255).join("");
 	return {
 		name: cut(event.issueName ?? first.type),
 		description: cut(event.issueDescription ?? first.value),

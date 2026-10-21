@@ -11,6 +11,11 @@
  * to plovent's; `?source=` says which. A new or renamed project skill may
  * not take a name plovent ships, as PostHog's may not take one it bundles;
  * one that a later release starts shipping keeps working.
+ *
+ * What a skill holds is what every later agent reads as guidance, so a write
+ * is refused where its text hides characters from the person reviewing it,
+ * and a limited credential's write is made only when a person with full
+ * access approves it (`review`; §5.45's change requests).
  */
 
 import {
@@ -51,6 +56,7 @@ import {
 	SkillPathError,
 	utf8Size,
 } from "@plovent/skills";
+import { visibleText } from "@plovent/schema";
 import {
 	charField,
 	DRF,
@@ -94,6 +100,12 @@ export interface SkillsContext {
 	storeMaxBytes: number;
 	/** Whether the caller holds a scope its operation lists: the router answers it. */
 	holds: (scope: Scope) => boolean;
+	/**
+	 * Called before a write reaches the library, once what it sends is
+	 * checked: a limited credential's write throws there, and is asked of a
+	 * person instead (§5.44, §5.45). Absent, every write is made.
+	 */
+	review?: () => void;
 }
 
 /** `SKILLS_MAX_BYTES` read: a positive whole number of bytes, else the default. */
@@ -361,6 +373,13 @@ function checkWellFormed(value: unknown, attr: string): void {
 				"This text holds half of a surrogate pair, which is not Unicode.",
 				attr || undefined,
 			);
+		const hidden = hiddenCharacter(value);
+		if (hidden)
+			throw invalid(
+				"hidden_characters",
+				`This text holds ${hidden}, which a person reading it cannot see and a model still reads: a skill is guidance every later agent follows, so it holds only what its reviewer sees. Take it out.`,
+				attr || undefined,
+			);
 		return;
 	}
 	if (Array.isArray(value)) {
@@ -372,6 +391,24 @@ function checkWellFormed(value: unknown, attr: string): void {
 			checkWellFormed(key, attr);
 			checkWellFormed(item, attr ? `${attr}.${key}` : key);
 		}
+}
+
+/**
+ * The first character of a text a person cannot see and a model still
+ * reads, as `visibleText` (`@plovent/schema`) finds them — tag characters,
+ * bidirectional controls, zero-width and other format characters, controls
+ * but tab and line breaks, stray variation selectors, line and paragraph
+ * separators — named with where it is; null where there is none. An emoji's
+ * joiner and a joiner between letters are text, and kept.
+ */
+function hiddenCharacter(text: string): string | null {
+	const seen = visibleText(text);
+	if (seen.removed === 0) return null;
+	let at = 0;
+	while (at < text.length && text[at] === seen.text[at]) at++;
+	const code = (text.codePointAt(at) ?? 0).toString(16).toUpperCase().padStart(4, "0");
+	const before = Array.from(text.slice(0, at)).length;
+	return `U+${code} at character ${before + 1}`;
 }
 
 /**
@@ -829,7 +866,9 @@ export async function createSkill(ctx: SkillsContext, raw: unknown): Promise<Jso
 		body.allowed_tools === undefined ? [] : toolsField(body.allowed_tools, "allowed_tools");
 	const metadata = body.metadata === undefined ? {} : metadataField(body.metadata, "metadata");
 	const files = body.files === undefined ? [] : filesField(body.files, "files");
-	const made = await libraryOf(ctx).createSkill({
+	const library = libraryOf(ctx);
+	ctx.review?.();
+	const made = await library.createSkill({
 		name,
 		description,
 		body: text,
@@ -924,6 +963,7 @@ export async function publishSkill(ctx: SkillsContext, name: string, raw: unknow
 	if (files !== undefined && fileEdits !== undefined)
 		throw invalid("invalid", "Provide either 'files' or 'file_edits', not both.");
 	if (base === undefined) throw invalid("required", DRF.required, "base_version");
+	ctx.review?.();
 	const published = await library.publishSkill(name, {
 		base_version: base,
 		...(text === undefined ? {} : { body: text }),
@@ -947,7 +987,9 @@ export async function publishSkill(ctx: SkillsContext, name: string, raw: unknow
 
 /** `DELETE /v0/skills/{name}`: PostHog's `archive`, every version; 204. */
 export async function archiveSkill(ctx: SkillsContext, name: string): Promise<void> {
-	const archived = await libraryOf(ctx).archiveSkill(name, ctx.now);
+	const library = libraryOf(ctx);
+	ctx.review?.();
+	const archived = await library.archiveSkill(name, ctx.now);
 	if (archived === null) throw await noProjectSkill(ctx, name);
 }
 
@@ -971,6 +1013,7 @@ export async function createSkillFile(
 	const { base_version: _base, ...file } = body;
 	const input = fileField(file, "");
 	const base = baseVersionOf(body);
+	ctx.review?.();
 	const written = await library.createSkillFile(name, input, {
 		...(base === undefined ? {} : { base_version: base }),
 		by: ctx.by,
@@ -993,6 +1036,7 @@ export async function deleteSkillFile(
 	const path = filePathOf(raw);
 	const params = readParams(url, ["base_version"]);
 	const base = intParam(params, "base_version", 1);
+	ctx.review?.();
 	const written = await library.deleteSkillFile(name, path, {
 		...(base === undefined ? {} : { base_version: base }),
 		by: ctx.by,
@@ -1018,6 +1062,7 @@ export async function renameSkillFile(
 	const newPath = pathField(present(body, "new_path"), "new_path");
 	const base = baseVersionOf(body);
 	if (oldPath === newPath) throw invalid("invalid", "new_path must differ from old_path.");
+	ctx.review?.();
 	const written = await library.renameSkillFile(name, oldPath, newPath, {
 		...(base === undefined ? {} : { base_version: base }),
 		by: ctx.by,
@@ -1052,6 +1097,7 @@ export async function duplicateSkill(
 	const params = readParams(url, ["source"]);
 	const source = sourceParam(params);
 	const target = newNameOf(raw, "a skill's copy");
+	ctx.review?.();
 	const writer = { by: ctx.by, now: ctx.now, store_max_bytes: ctx.storeMaxBytes };
 	if (source !== "plovent") {
 		const copied = await library.duplicateSkill(name, target, writer);
@@ -1091,6 +1137,7 @@ export async function duplicateSkill(
 export async function renameSkill(ctx: SkillsContext, name: string, raw: unknown): Promise<Json> {
 	const library = libraryOf(ctx);
 	const target = newNameOf(raw, "a skill's rename");
+	ctx.review?.();
 	const renamed = await library.renameSkill(name, target, ctx.now);
 	if (renamed === null) throw await noProjectSkill(ctx, name);
 	if (isRefused(renamed)) throw refusalError(renamed.refused);

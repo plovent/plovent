@@ -997,6 +997,8 @@ const SCOPES_READ = new Set<string>([
 	"Cohort",
 	"Insight",
 	"Dashboard",
+	"Skill",
+	"Destination",
 ]);
 
 /** The record's page asked: filters, then a page of 1 to 500, 100 unless sent. */
@@ -1006,7 +1008,7 @@ function queryOf(url: URL, fixed: Partial<ActivityQuery>): ActivityQuery {
 	if (scope !== null && !SCOPES_READ.has(scope)) {
 		throw invalid(
 			"invalid_choice",
-			"`scope` is FeatureFlag, Experiment, Cohort, Insight or Dashboard",
+			"`scope` is FeatureFlag, Experiment, Cohort, Insight, Dashboard, Skill or Destination",
 			"scope",
 		);
 	}
@@ -1225,7 +1227,11 @@ export async function revertScope(store: FlagStore, id: string) {
 				? "insight:write"
 				: scope === "Dashboard"
 					? "dashboard:write"
-					: "experiment:write";
+					: scope === "Skill"
+						? "llm_skill:write"
+						: scope === "Destination"
+							? "hog_function:write"
+							: "experiment:write";
 }
 
 /** `POST /v0/activity/{id}/revert`: a change put back, itself an entry that can be put back. */

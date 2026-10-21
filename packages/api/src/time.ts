@@ -63,6 +63,18 @@ export function instantOf(
 		);
 	}
 	const at = instantAt(value, role, clock);
+	// The guess an agent makes first: an end of now is a window without one.
+	if (
+		at === null &&
+		role === "to" &&
+		typeof value === "string" &&
+		value.trim().toLowerCase() === "now"
+	)
+		throw invalid(
+			"invalid_value",
+			`\`${attr}\` has no \`now\`: leave \`to\` out to end the window now`,
+			attr,
+		);
 	if (at === null) throw invalid("invalid_value", `\`${attr}\` must be ${INSTANT_FORMS}`, attr);
 	return at;
 }

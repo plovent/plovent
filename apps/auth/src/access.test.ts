@@ -51,8 +51,8 @@ describe("what someone Access lets in may grant", () => {
 		);
 		expect(accessScopes(env, [])).toBe([...viewer, "offline_access"].join(" "));
 		expect(accessScopes(env, ["analysts"])).toBe([...READ_SCOPES, "offline_access"].join(" "));
-		// An admin's and an editor's add the writes OAuth offers, and no other, and full access to
-		// grant, which their templates have (API.md §3.2, §5.45).
+		// An admin's adds the writes OAuth offers, and no other, and full access to grant, which its
+		// template has (API.md §3.2, §5.45); an editor's the same, less destinations'.
 		expect(accessScopes(env, ["admins"])).toBe(
 			[...READ_SCOPES, ...OAUTH_WRITES, "full_access", "offline_access"].join(" "),
 		);
@@ -60,9 +60,10 @@ describe("what someone Access lets in may grant", () => {
 		for (const scope of ["tracing:read", "logs:read", "dashboard:read", "llm_analytics:read"])
 			expect(accessScopes(env, ["analysts"]).split(" ")).toContain(scope);
 		expect(accessScopes(env, ["flags"]).split(" ")).toContain("feature_flag:read");
+		// An editor's, less destinations', which send data out and are beyond an editor.
 		expect(groupScopes({ ACCESS_GROUP_SCOPES: '{"editors": "editor"}' }).get("editors")).toEqual([
 			...READ_SCOPES,
-			...OAUTH_WRITES,
+			...OAUTH_WRITES.filter((scope) => scope !== "hog_function:write"),
 			"full_access",
 		]);
 	});

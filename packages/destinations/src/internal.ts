@@ -73,6 +73,13 @@ export const ERROR_TRACKING_ISSUE_THRESHOLD = "$error_tracking_issue_threshold";
  */
 export const CHANGE_REQUEST_CREATED = "$change_request_created";
 
+/**
+ * A gap an agent reported (API.md §5.48): a tool it needed missing, one that
+ * failed in a way it could not act on, or docs that misled it. plovent's own,
+ * where PostHog's MCP captures `$mcp_missing_capability` as an event.
+ */
+export const AGENT_GAP_REPORTED = "$agent_gap_reported";
+
 /** PostHog's `isInternalErrorTrackingEvent`, and plovent's threshold: the events whose exception's properties are spread for filters. */
 const ERROR_TRACKING_EVENTS: ReadonlySet<string> = new Set([
 	ERROR_TRACKING_ISSUE_CREATED,
@@ -98,6 +105,7 @@ export const INTERNAL_ALERT_EVENTS = [
 	ERROR_TRACKING_ISSUE_SPIKING,
 	ERROR_TRACKING_ISSUE_THRESHOLD,
 	CHANGE_REQUEST_CREATED,
+	AGENT_GAP_REPORTED,
 ] as const;
 
 /**

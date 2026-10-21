@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { executeStep } from "./executor.ts";
 import { internalEventGlobals } from "./internal.ts";
 import {
+	AGENT_GAP_NOTICE,
 	CHANGE_REQUEST_NOTICE,
 	INSIGHT_ALERT_NOTICES,
 	LOGS_ALERT_NOTICES,
@@ -208,6 +209,31 @@ describe("notices", () => {
 		expect(text).toContain("updateFlag on new-checkout");
 		expect(text).toContain("none");
 		expect(text).toContain("POST /v0/approvals/7/approve or /deny");
+	});
+
+	it.each(TARGETS)("renders a gap an agent reported to $type", (target) => {
+		const text = said(
+			rendered(AGENT_GAP_NOTICE, target, {
+				gap_id: 3,
+				kind: "missing_tool",
+				goal: "Compare signups by plan",
+				tried: "trend broken down by plan",
+				problem: "No tool reads Stripe plans",
+				tool: "",
+				error: "",
+				credential: "tok_1",
+				reported_by: "laptop agent",
+				template: "agent",
+				via: "mcp",
+				client: "claude-code 2.1.0",
+				reported_at: "2026-10-21T12:00:00.000Z",
+			}),
+		);
+		expect(text).toContain("An agent hit a gap in Shop: missing_tool");
+		expect(text).toContain("Compare signups by plan");
+		expect(text).toContain("No tool reads Stripe plans");
+		expect(text).toContain("none named");
+		expect(text).toContain("laptop agent (agent, via mcp, claude-code 2.1.0)");
 	});
 });
 

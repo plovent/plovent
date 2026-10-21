@@ -72,7 +72,7 @@ export default {
 			severity: "error",
 			comment:
 				"Open-source code imports commercial/, whose license is proprietary (LICENSING.md). The dependency goes the other way only.",
-			from: { path: "^(apps|packages|bench|examples|conformance|scripts)/" },
+			from: { path: "^(apps|packages|bench|dogfood|examples|conformance|scripts)/" },
 			to: { path: "^commercial/" },
 		},
 		{
@@ -146,10 +146,14 @@ export default {
 			path: [
 				"/dist/",
 				"/\\.wrangler/",
+				// Astro's generated types, in a site after a build.
+				"/\\.astro/",
 				"routeTree\\.gen\\.ts$",
 				// Vendored: PostHog's own sources, recorded against, not ours to restructure.
 				"^conformance/(corpus|adapters|\\.harness|\\.posthog-js)/",
 				"^packages/error-tracking/src/fixtures/",
+				// The shop the dogfood tasks' agent reads: a fixture's source, never built or installed.
+				"^dogfood/app/",
 			],
 		},
 		// Workers' runtime modules, provided by workerd rather than installed; and the virtual

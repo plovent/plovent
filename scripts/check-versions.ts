@@ -419,5 +419,5 @@ if (problems.length > 0) {
 	process.exit(1);
 }
 console.log(
-	`versions: one of each — ${catalog.size} packages from the catalog; Spark ${pyspark}, Iceberg ${jars.map((j) => j.split(":")[1]).join("/")}, Java ${javaWanted}, Python ${pythonWanted}, ruff ${ruff}; Node ${nodeMajor}; DuckDB ${DUCKDB}`,
+	`versions: one of each — ${catalog.size} packages from the catalog; Spark ${pyspark}, Iceberg ${jars.map((j) => j.split(":")[1]).join("/")}, Java ${javaWanted}, Python ${pythonWanted}, ruff ${ruff}; Node ${runtime?.version}; DuckDB ${DUCKDB}`,
 );

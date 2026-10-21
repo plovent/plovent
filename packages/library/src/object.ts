@@ -26,6 +26,17 @@ import {
 } from "@plovent/alerts";
 import { DurableObject } from "cloudflare:workers";
 import { objectSql } from "@plovent/schema";
+import {
+	type AgentCall,
+	type AgentCallBreakdown,
+	type AgentCallGroup,
+	type AgentCallQuery,
+	type AgentGapQuery,
+	AgentRecord,
+	type NewAgentGap,
+	type StoredAgentCall,
+	type StoredAgentGap,
+} from "./agents.ts";
 import type { AlertCheckParams } from "./alert-checks.ts";
 import type { LogsAlertCheckParams } from "./logs-alert-checks.ts";
 import type { SubscriptionDeliveryParams } from "./subscription-deliveries.ts";
@@ -350,6 +361,8 @@ export class Library {
 	readonly subscriptions: SubscriptionBook;
 	/** Insights' and dashboards' share links (API.md §5.47). */
 	readonly sharing: Sharing;
+	/** Agents' tool calls and the gaps they report (API.md §5.48). */
+	readonly agents: AgentRecord;
 	private readonly transact: Transact;
 
 	constructor(sql: Sql, options: { transact?: Transact; now?: number } = {}) {
@@ -368,6 +381,7 @@ export class Library {
 		this.definitions = new Definitions(sql, this.transact);
 		this.subscriptions = new SubscriptionBook(sql, this.transact, this.insights, this.dashboards);
 		this.sharing = new Sharing(sql, this.transact);
+		this.agents = new AgentRecord(sql, this.transact);
 	}
 
 	/** A write as one transaction, a refusal answered rather than thrown. */
@@ -1335,6 +1349,23 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 	recordEndpointRun(project: string, run: RunRecord) {
 		this.of(project).endpoints.record(run);
 	}
+
+	// Agents' tool calls and reported gaps (API.md §5.48).
+	recordAgentCalls(project: string, calls: AgentCall[]) {
+		this.of(project).agents.recordCalls(calls);
+	}
+	agentCalls(project: string, query: AgentCallQuery) {
+		return this.of(project).agents.calls(query);
+	}
+	agentCallBreakdown(project: string, by: AgentCallBreakdown, query: AgentCallQuery) {
+		return this.of(project).agents.breakdown(by, query);
+	}
+	reportAgentGap(project: string, gap: NewAgentGap) {
+		return this.of(project).agents.reportGap(gap);
+	}
+	agentGaps(project: string, query: AgentGapQuery) {
+		return this.of(project).agents.gaps(query);
+	}
 	endpointUsage(project: string, query: UsageQuery) {
 		return this.of(project).endpoints.usage(query);
 	}
@@ -1973,6 +2004,23 @@ export function objectLibrary(namespace: DurableObjectNamespace<LibraryDO>, proj
 		},
 		endpointUsage: (query: UsageQuery) =>
 			answered<UsageRow[]>(stub().endpointUsage(project, structuredClone(query))),
+		recordAgentCalls: async (calls: AgentCall[]) => {
+			await stub().recordAgentCalls(project, structuredClone(calls));
+		},
+		agentCalls: (query: AgentCallQuery) =>
+			answered<{ calls: StoredAgentCall[]; has_more: boolean }>(
+				stub().agentCalls(project, structuredClone(query)),
+			),
+		agentCallBreakdown: (by: AgentCallBreakdown, query: AgentCallQuery) =>
+			answered<AgentCallGroup[]>(stub().agentCallBreakdown(project, by, structuredClone(query))),
+		reportAgentGap: (gap: NewAgentGap) =>
+			answered<StoredAgentGap | { retry_after: number }>(
+				stub().reportAgentGap(project, structuredClone(gap)),
+			),
+		agentGaps: (query: AgentGapQuery) =>
+			answered<{ gaps: StoredAgentGap[]; has_more: boolean }>(
+				stub().agentGaps(project, structuredClone(query)),
+			),
 		endpointFailures: (name: string, query: FailureQuery) =>
 			answered<StoredFailure[] | null>(
 				stub().endpointFailures(project, name, structuredClone(query)),

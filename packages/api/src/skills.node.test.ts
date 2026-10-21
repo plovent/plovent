@@ -1165,7 +1165,8 @@ describe("TestLLMSkillAPI", () => {
 		it(`test_delete_file_pak_scope_end_to_end_${label}`, async () => {
 			const p = project();
 			seed(p, { name: "pak-scope-delete", files: [{ path: "doomed.md", content: "bye" }] });
-			const token = await p.issue([...scopes]);
+			// A person's key, as PostHog's PAK is: a limited credential's write waits for one (§5.44).
+			const token = await p.issue([...scopes], true);
 			const response = await p.call(
 				"DELETE",
 				file("pak-scope-delete", "doomed.md"),

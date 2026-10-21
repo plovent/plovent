@@ -26,10 +26,14 @@ export default defineConfig({
 						"scripts/**/*.test.ts",
 						// The cost model's bill, against Cloudflare's own figures.
 						"bench/src/**/*.test.ts",
+						// The dogfood harness's graders and task files; its runs cost model usage, so never here.
+						"dogfood/src/**/*.test.ts",
 						// The site's pure logic; its components are checked in a browser.
 						"apps/site/src/**/*.test.ts",
 						// The daily job's object, against a stand-in container.
 						"apps/edge-self/src/**/*.test.ts",
+						// The example sites, built offline.
+						"examples/*.test.ts",
 					],
 				},
 			},

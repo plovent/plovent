@@ -207,6 +207,48 @@ const REQUESTS: Record<number, { needs: string; request: Record<string, unknown>
 			},
 		},
 	},
+	25: {
+		needs: "llm_skill:write",
+		request: {
+			scope: "Skill",
+			item_id: null,
+			item_key: "our-events",
+			operation: "createSkill",
+			method: "POST",
+			path: "/v0/skills",
+			body: { name: "our-events", description: "What our events mean", body: "# Events" },
+			links: {},
+			refused: {
+				code: "agent_skill_review",
+				detail:
+					"A project skill is guidance every later agent reads, so a limited credential's write to one is made only once a person with full access approves it, as a change request where the project has approvals on.",
+			},
+		},
+	},
+	26: {
+		needs: "hog_function:write",
+		request: {
+			scope: "Destination",
+			item_id: null,
+			item_key: "Orders hook",
+			operation: "createHogFunction",
+			method: "POST",
+			path: "/v0/hog_functions",
+			body: {
+				name: "Orders hook",
+				template_id: "template-webhook",
+				inputs: {
+					url: { value: "https://hooks.example/orders/s3cret-path" },
+					cc: { value: "Ops@Example.com" },
+				},
+			},
+			links: {},
+			refused: {
+				code: "agent_destination_review",
+				detail: "A destination sends the project's data out.",
+			},
+		},
+	},
 };
 
 /** The API's change requests, as far as the approval page asks them. */

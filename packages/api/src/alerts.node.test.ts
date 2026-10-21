@@ -1971,8 +1971,37 @@ describe("an alert's own destinations (plovent's own)", () => {
 		const body = { type: "discord", webhook_url: "https://discord.com/api/webhooks/1/a" };
 		const alertOnly = await p.issue(["alert:write", "query:read"]);
 		expect((await p.call("POST", url, body, alertOnly)).status).toBe(403);
-		const both = await p.issue(["alert:write", "query:read", "hog_function:write"]);
+		// A person's: a limited credential's is asked of a person (§5.25).
+		const both = await p.issue(["alert:write", "query:read", "hog_function:write"], true);
 		expect((await p.call("POST", url, body, both)).status).toBe(201);
+	});
+
+	it("asks a person for a limited credential's, made as theirs once approved; deleting is at once", async () => {
+		const { p } = project();
+		const insight = await insightOf(p);
+		const alert = await alertOf(p, creation(insight.id));
+		const url = `/v0/alerts/${alert.id as string}/destinations`;
+		const body = { type: "email", email_addresses: ["ops@example.com"] };
+		const scopes = ["alert:write", "query:read", "hog_function:write"];
+		const agent = await p.issue(scopes);
+		const asked = await p.call("POST", url, body, agent);
+		expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+		expect(asked.body).toMatchObject({
+			request: {
+				scope: "Destination",
+				item_key: `for the alert ${alert.id as string}`,
+				operation: "createAlertDestination",
+			},
+			refused: { code: "agent_destination_review" },
+		});
+		expect((await p.flags.listHogFunctions()).length).toBe(0);
+		const person = await p.issue(scopes, true);
+		const approved = await p.call("POST", "/v0/approvals/1/approve", {}, person);
+		expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+		const ids = (approved.body.answer as { hog_function_ids: string[] }).hog_function_ids;
+		expect(ids.length).toBeGreaterThan(0);
+		const removed = await p.call("POST", `${url}/delete`, { hog_function_ids: ids }, agent);
+		expect(removed.status).toBe(204);
 	});
 
 	it("keeps to five active destinations and one of each, and deletes them by group", async () => {

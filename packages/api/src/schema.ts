@@ -3893,9 +3893,17 @@ export const RevertRequest = v.pipe(
 );
 
 const ActivityScopeField = v.pipe(
-	v.picklist(["FeatureFlag", "Experiment", "Cohort", "Insight", "Dashboard"]),
+	v.picklist([
+		"FeatureFlag",
+		"Experiment",
+		"Cohort",
+		"Insight",
+		"Dashboard",
+		"Skill",
+		"Destination",
+	]),
 	v.description(
-		"What the change was of: a flag, an experiment (a web experiment among them), a cohort, whose conditions decide whom the flags reading it reach, or an insight's or a dashboard's share link (§5.47)",
+		"What the change was of: a flag, an experiment (a web experiment among them), a cohort, whose conditions decide whom the flags reading it reach, an insight's or a dashboard's share link (§5.47), a project skill, or a destination, whose limited credentials' writes are asked of a person (§5.44, §5.25)",
 	),
 );
 const ExposureField = v.pipe(

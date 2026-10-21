@@ -3,7 +3,10 @@ packages:
   - "apps/*"
   - "commercial/*"
   - "bench"
+  - "dogfood"
   - "examples"
+  # Sites with plovent installed as the docs say, built by examples/builds.test.ts.
+  - "examples/*"
   - "conformance"
 
 # Every dependency's one version, exact: each package.json says `catalog:`,

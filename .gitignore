@@ -8,9 +8,14 @@ worker-configuration.d.ts
 *.tsbuildinfo
 .DS_Store
 bench/results/
+# What `pnpm dogfood` ran: transcripts and scores, one directory a run.
+dogfood/results/
 .env
 .env.*
 !.env.example
+# The example sites' .env holds only what every page carries: the deployment's
+# URL and a placeholder public token.
+!examples/*/.env
 
 # The R2 API token provision.sh needs. Never committed.
 infra/.catalog-token

@@ -228,7 +228,7 @@ describe("the approval page", () => {
 	});
 });
 
-describe("the approval page, for what owns flags and what flags read", () => {
+describe("the approval page, for what owns flags, what flags read, and skills", () => {
 	/** Each kind of request, by its id in the stand-in, what it needs, and what the page calls it. */
 	const KINDS = [
 		{
@@ -242,7 +242,19 @@ describe("the approval page, for what owns flags and what flags read", () => {
 			heading: "asks to change the flag turbo, through its early access feature",
 		},
 		{ id: 23, needs: "cohort:write", heading: "asks to change the cohort Ada&#39;s" },
+		// A skill a limited credential writes (§5.44): every one is asked of a person.
+		{ id: 25, needs: "llm_skill:write", heading: "asks to make the skill our-events" },
+		// A destination a limited credential proposes (§5.25).
+		{ id: 26, needs: "hog_function:write", heading: "asks to make the destination Orders hook" },
 	] as const;
+
+	it("says where a destination would send: each host, never its path, and each address", async () => {
+		const { go } = await signedIn([...WRITES, "hog_function:write", "full_access"]);
+		const html = await (await go("/approve?request=26&project=default")).text();
+		expect(html).toContain("<strong>Where it sends</strong>");
+		expect(html).toMatch(/Hosts: <code>hooks\.example<\/code><br>/);
+		expect(html).toContain("Email addresses: <code>ops@example.com</code>");
+	});
 
 	for (const kind of KINDS) {
 		it(`decides a request needing ${kind.needs} for a person whose cap holds it`, async () => {

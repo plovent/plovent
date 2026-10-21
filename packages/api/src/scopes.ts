@@ -89,15 +89,22 @@ export const READ_SCOPES = SCOPES.filter((scope): scope is ReadScope => scope.en
 /**
  * The writes OAuth offers (API.md §9, §5.45): annotations, which only add;
  * flags and experiments, held to the project's agent policy unless the person
- * grants full access, which the `agent` template ticks; and surveys, early
- * access features and cohorts, held to the same policy wherever they widen
- * whom flags reach, offered unticked. Each within the person's own cap: an
- * approval's token carries what a request needs of them (`apps/auth`).
+ * grants full access; what is written about events and properties; and the
+ * project's skills and destinations, which a limited credential's write asks
+ * of a person wherever it would send anew: each of those the `agent`
+ * template ticks. Surveys, early access features
+ * and cohorts, held to the same policy wherever they widen whom flags reach,
+ * are offered unticked. Each within the person's own cap: an approval's
+ * token carries what a request needs of them (`apps/auth`).
  */
 export const OAUTH_WRITES = [
 	"annotation:write",
 	"feature_flag:write",
 	"experiment:write",
+	"event_definition:write",
+	"property_definition:write",
+	"llm_skill:write",
+	"hog_function:write",
 	"survey:write",
 	"early_access_feature:write",
 	"cohort:write",
@@ -142,7 +149,7 @@ export const DESCRIPTIONS: Record<Scope, string> = {
 	"experiment:write":
 		"Making, launching, ending and deleting experiments, and their shared metrics and holdouts",
 	"activity_log:read":
-		"The activity record of flags, experiments and cohorts: every change, who made it, and the object before and after",
+		"The activity record of flags, experiments and cohorts: every change, who made it, and the object before and after; and agents' tool calls and the gaps they reported",
 	"error_tracking:read": "Error tracking's issues, their events, rules and source maps",
 	"error_tracking:write": "Changing issues and their rules, and uploading source maps",
 	"logs:read": "Logs: OpenTelemetry log records, and logs alerts",
@@ -159,7 +166,8 @@ export const DESCRIPTIONS: Record<Scope, string> = {
 	"llm_provider_key:read": "LLM provider keys, masked",
 	"llm_provider_key:write": "Keeping, checking and deleting LLM provider keys",
 	"hog_function:read": "Destinations, their logs and counts",
-	"hog_function:write": "Making, changing and testing destinations, which can send events anywhere",
+	"hog_function:write":
+		"Making, changing and testing destinations, which can send events anywhere: a limited credential's new or changed one waits for a person's approval",
 	"batch_export:read": "Batch exports, their runs and logs",
 	"batch_export:write": "Making, changing, pausing and backfilling batch exports",
 	"integration:read": "Integrations, without their secrets",
@@ -287,10 +295,15 @@ export const PRESETS = {
 	 * An agent's, and what a credential is issued from unless it says (§3.2,
 	 * §5.45): the viewer's reads, heatmaps and scroll depth, error tracking,
 	 * recordings, the project's settings (its limits among them) and the
-	 * record of changes, to investigate; and flags, experiments and
-	 * annotations to change, held to the project's limits. Rows of people's
-	 * data (events, persons, heatmaps' points, SQL) only where the maker adds
-	 * their scopes.
+	 * record of changes, to investigate; flags, experiments and annotations
+	 * to change, held to the project's limits; and what is written about
+	 * events and properties, and the project's skills, to leave context for
+	 * the next agent: a skill it writes waits for a person's approval (§5.44);
+	 * and destinations, to read and to propose, each that would send anew
+	 * waiting for a person's approval (§5.25).
+	 * Not the project's settings, which reach consent and privacy: a person's.
+	 * Rows of people's data (events, persons, heatmaps' points, SQL) only
+	 * where the maker adds their scopes.
 	 */
 	agent: [
 		...VIEWER,
@@ -304,6 +317,11 @@ export const PRESETS = {
 		"feature_flag:write",
 		"experiment:write",
 		"annotation:write",
+		"event_definition:write",
+		"property_definition:write",
+		"llm_skill:write",
+		"hog_function:read",
+		"hog_function:write",
 	],
 	/** An analyst who builds too: insights, dashboards, flags, experiments, surveys and the rest. */
 	editor: [...READS, ...BUILT],

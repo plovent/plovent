@@ -30,14 +30,20 @@ export const ACTIVITY_SCOPES = [
 	"Cohort",
 	"Insight",
 	"Dashboard",
+	"Skill",
+	"Destination",
 ] as const;
 /**
  * PostHog's scope names: what the record is of. A flag, whoever changes it:
  * a person, an agent, or a survey or an early access feature writing the
  * flags it owns; an experiment, a web experiment among them; a cohort,
- * whose definition decides whom the flags reading it reach; and an insight's
+ * whose definition decides whom the flags reading it reach; an insight's
  * or a dashboard's share link (API.md §5.47), which the library object
- * keeps and records here after (`recordActivity` on the store).
+ * keeps and records here after (`recordActivity` on the store); and a
+ * project skill's change requests (§5.44): what a limited credential asked
+ * of a person, and what came of it. The skill's versions are its own
+ * history, kept in the library object. And a destination's change requests
+ * (§5.25): what a limited credential asked to send, and what came of it.
  */
 export type ActivityScope = (typeof ACTIVITY_SCOPES)[number];
 
@@ -399,6 +405,20 @@ export function reversibility(
 			irreversible: "A request changes nothing: what came of it is its own entry.",
 		};
 	}
+	if (scope === "Skill") {
+		return {
+			reversible: false,
+			irreversible:
+				"A skill's versions are its history: publish the one before again to put it back.",
+		};
+	}
+	if (scope === "Destination") {
+		return {
+			reversible: false,
+			irreversible:
+				"A destination is put back by changing it back, or turned off: what it sent stays sent.",
+		};
+	}
 	if (SHARE_SCOPES.includes(scope)) {
 		return {
 			reversible: false,
@@ -577,7 +597,10 @@ export function entryOf(id: number, draft: ActivityDraft): ActivityEntry {
 	const exposure =
 		draft.scope === "FeatureFlag"
 			? flagExposure(draft.before, draft.after)
-			: draft.scope === "Cohort" || SHARE_SCOPES.includes(draft.scope)
+			: draft.scope === "Cohort" ||
+				  draft.scope === "Skill" ||
+				  draft.scope === "Destination" ||
+				  SHARE_SCOPES.includes(draft.scope)
 				? (draft.exposure ?? "none")
 				: experimentExposure(draft.activity, draft.flag_before, draft.flag_after);
 	const { reversible, irreversible } = reversibility(

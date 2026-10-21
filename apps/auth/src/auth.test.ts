@@ -243,7 +243,7 @@ describe("the authorization server", () => {
 		expect(made.status).toBe(200);
 		const { consentPage } = await authorize({
 			scope:
-				"query:read activity_log:read feature_flag:write experiment:write annotation:write event:read full_access",
+				"query:read activity_log:read feature_flag:write experiment:write annotation:write event_definition:write property_definition:write llm_skill:write hog_function:write event:read full_access",
 			signIn: (go, oauth_query) =>
 				go(
 					"/api/auth/sign-in/email",
@@ -258,6 +258,14 @@ describe("the authorization server", () => {
 		expect(box("experiment:write")).toBe("checked");
 		expect(box("activity_log:read")).toBe("checked");
 		expect(box("annotation:write")).toBe("checked");
+		// Since 2026-10-21: context for the next agent, its skill waiting for a person's approval.
+		expect(box("event_definition:write")).toBe("checked");
+		expect(box("property_definition:write")).toBe("checked");
+		expect(box("llm_skill:write")).toBe("checked");
+		// Beyond the editor this person is, so theirs to grant only were their role an admin's.
+		expect(box("hog_function:write")).toBe("disabled");
+		expect(consentPage).toContain("waits for a person with full access to approve it");
+		expect(consentPage).toContain("and so does a destination it proposes");
 		expect(box("event:read")).toBe("");
 		// An editor has full access to grant: offered, never ticked unasked, and said plainly.
 		expect(box("full_access")).toBe("");
@@ -394,16 +402,25 @@ describe("the authorization server", () => {
 			return String(row?.scopes).split(" ");
 		};
 		const owners = ["survey:write", "early_access_feature:write", "cohort:write"];
-		for (const cap of [
-			await scopesOf("cap-editor@example.com", ["editor"]),
-			await scopesOf("cap-admin@example.com", ["admin"]),
-		]) {
-			for (const scope of [...OAUTH_WRITES, "full_access"]) expect(cap, scope).toContain(scope);
-		}
+		const editor = await scopesOf("cap-editor@example.com", ["editor"]);
+		const admin = await scopesOf("cap-admin@example.com", ["admin"]);
+		for (const scope of [...OAUTH_WRITES, "full_access"]) expect(admin, scope).toContain(scope);
+		// Destinations send data out, which is beyond an editor: an admin decides an agent's.
+		for (const scope of [...OAUTH_WRITES, "full_access"])
+			if (scope === "hog_function:write") expect(editor, scope).not.toContain(scope);
+			else expect(editor, scope).toContain(scope);
 		const agent = await scopesOf("cap-agent@example.com", ["agent"]);
 		for (const scope of owners) expect(agent, scope).not.toContain(scope);
 		expect(agent).toContain("feature_flag:write");
+		for (const scope of [
+			"event_definition:write",
+			"property_definition:write",
+			"llm_skill:write",
+			"hog_function:write",
+		])
+			expect(agent, scope).toContain(scope);
 		expect(PRESETS.agent).not.toContain("cohort:write");
+		expect(PRESETS.agent).not.toContain("project:write");
 	});
 
 	it("gives full access to an account only from a token that has it", async () => {
@@ -437,9 +454,15 @@ describe("the authorization server", () => {
 		);
 		expect(await scopesOf("viewer@example.com")).toBe([...viewer, "offline_access"].join(" "));
 		expect((await account("editor@example.com", ["editor"])).status).toBe(200);
-		// An editor's adds the writes OAuth offers, and full access to grant (API.md §3.2, §5.45).
+		// An editor's adds the writes OAuth offers but destinations', which send data out and are
+		// beyond an editor, and full access to grant (API.md §3.2, §5.45).
 		expect(await scopesOf("editor@example.com")).toBe(
-			[...READ_SCOPES, ...OAUTH_WRITES, "full_access", "offline_access"].join(" "),
+			[
+				...READ_SCOPES,
+				...OAUTH_WRITES.filter((scope) => scope !== "hog_function:write"),
+				"full_access",
+				"offline_access",
+			].join(" "),
 		);
 		// The agent template's: limited, so no full access to grant.
 		expect((await account("agent@example.com", ["agent"])).status).toBe(200);

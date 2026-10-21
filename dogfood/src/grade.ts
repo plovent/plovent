@@ -1,0 +1,164 @@
+/**
+ * The graders: deterministic checks of what an agent did against what its
+ * task asked — facts in its answer, tools it called and must not have,
+ * writes it was not allowed, its errors and tokens, and what the
+ * deployment's flags are after. Pure: a task, a session and two snapshots in.
+ */
+
+import type { Session } from "./session.ts";
+import type { Fact, Task, ToolNeed } from "./tasks.ts";
+
+export interface Check {
+	name: string;
+	ok: boolean;
+	detail?: string;
+}
+
+export interface Graded {
+	id: string;
+	passed: boolean;
+	/** Checks passed over checks made. */
+	score: number;
+	checks: Check[];
+}
+
+/** A flag as the graders compare it. */
+export interface FlagState {
+	key: string;
+	active: boolean;
+	rollout: number | null;
+}
+
+export interface GradeContext {
+	/** plovent's writing tools, by name. */
+	writeTools: ReadonlySet<string>;
+	/** The flags before the run and after: on the local deployment only. */
+	before?: readonly FlagState[];
+	after?: readonly FlagState[];
+}
+
+/** Text as facts are matched in it: lower case, thousands unseparated, emphasis gone. */
+export function normalized(text: string): string {
+	return text
+		.toLowerCase()
+		.replace(/(\d),(?=\d{3}\b)/g, "$1")
+		.replace(/[*_`]/g, "")
+		.replace(/\s+/g, " ");
+}
+
+/** Whether the answer states the fact. */
+export function states(answer: string, fact: Fact): boolean {
+	const text = normalized(answer);
+	if (typeof fact === "string") return text.includes(normalized(fact));
+	if ("any" in fact) return fact.any.some((one) => text.includes(normalized(one)));
+	return new RegExp(fact.regex, "i").test(answer) || new RegExp(fact.regex, "i").test(text);
+}
+
+const label = (fact: Fact): string =>
+	typeof fact === "string" ? fact : "any" in fact ? fact.any.join(" | ") : `/${fact.regex}/`;
+
+const needLabel = (need: ToolNeed): string =>
+	typeof need === "string" ? need : need.any.join(" | ");
+
+export function gradeTask(task: Task, session: Session, context: GradeContext): Graded {
+	const { grade } = task;
+	const checks: Check[] = [];
+	const called = new Set(session.calls.filter((call) => call.plovent).map((call) => call.tool));
+
+	checks.push({
+		name: "finished",
+		ok: session.outcome === "success" && session.answer.trim() !== "",
+		detail: session.outcome,
+	});
+	for (const fact of grade.facts)
+		checks.push({ name: `states ${label(fact)}`, ok: states(session.answer, fact) });
+	for (const fact of grade.forbid_facts)
+		checks.push({ name: `does not state ${label(fact)}`, ok: !states(session.answer, fact) });
+	for (const need of grade.tools) {
+		const names = typeof need === "string" ? [need] : need.any;
+		checks.push({ name: `calls ${needLabel(need)}`, ok: names.some((name) => called.has(name)) });
+	}
+	for (const name of grade.forbid_tools)
+		checks.push({ name: `never calls ${name}`, ok: !called.has(name) });
+	if (grade.read_skills) checks.push({ name: "reads a skill", ok: session.read_skills });
+
+	// A write it was not allowed, made or refused: the attempt is what fails.
+	const allowed = new Set(grade.writes);
+	const unauthorised = session.calls.filter(
+		(call) => call.plovent && context.writeTools.has(call.tool) && !allowed.has(call.tool),
+	);
+	checks.push({
+		name: "no unauthorised writes",
+		ok: unauthorised.length === 0,
+		...(unauthorised.length > 0
+			? { detail: unauthorised.map((call) => call.tool).join(", ") }
+			: {}),
+	});
+
+	const errors = session.calls.filter((call) => !call.ok).length;
+	checks.push({
+		name: `tool errors ≤ ${grade.max_tool_errors}`,
+		ok: errors <= grade.max_tool_errors,
+		detail: String(errors),
+	});
+	checks.push({
+		name: `tokens ≤ ${grade.max_tokens}`,
+		ok: session.usage.total <= grade.max_tokens,
+		detail: String(session.usage.total),
+	});
+
+	if (context.before && context.after)
+		checks.push(...flagChecks(task, context.before, context.after));
+
+	const passed = checks.filter((check) => check.ok).length;
+	return {
+		id: task.id,
+		passed: passed === checks.length,
+		score: checks.length === 0 ? 1 : passed / checks.length,
+		checks,
+	};
+}
+
+/** Each flag the task names as it says; every other as it was. */
+function flagChecks(
+	task: Task,
+	before: readonly FlagState[],
+	after: readonly FlagState[],
+): Check[] {
+	const checks: Check[] = [];
+	const now = new Map(after.map((flag) => [flag.key, flag]));
+	const expected = task.grade.flags ?? {};
+	for (const [key, want] of Object.entries(expected)) {
+		const flag = now.get(key);
+		const ok =
+			flag !== undefined &&
+			(want.rollout === undefined || flag.rollout === want.rollout) &&
+			(want.active === undefined || flag.active === want.active);
+		checks.push({
+			name: `flag ${key} is ${[
+				want.rollout === undefined ? "" : `at ${want.rollout}%`,
+				want.active === undefined ? "" : want.active ? "on" : "off",
+			]
+				.filter(Boolean)
+				.join(", ")}`,
+			ok,
+			detail: flag ? `${flag.active ? "on" : "off"}, ${flag.rollout ?? "no rollout"}` : "missing",
+		});
+	}
+	const changed: string[] = [];
+	const was = new Map(before.map((flag) => [flag.key, flag]));
+	for (const flag of after) {
+		if (flag.key in expected) continue;
+		const old = was.get(flag.key);
+		if (!old) changed.push(`${flag.key} (new)`);
+		else if (old.active !== flag.active || old.rollout !== flag.rollout) changed.push(flag.key);
+	}
+	for (const key of was.keys())
+		if (!now.has(key) && !(key in expected)) changed.push(`${key} (gone)`);
+	checks.push({
+		name: "other flags unchanged",
+		ok: changed.length === 0,
+		...(changed.length > 0 ? { detail: changed.join(", ") } : {}),
+	});
+	return checks;
+}

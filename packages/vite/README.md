@@ -360,7 +360,11 @@ an unchanged chunk is one set across releases.
   however many bundles import it (`window.__plovent`). Imported into the
   client's entries for you in a build: a JavaScript entry, such as TanStack
   Start's client entry, gets the import at its end, and an HTML page a
-  module script.
+  module script. Its extensions are found with `getExtension`, by the
+  names `@plovent/browser` exports (`FeatureFlagsExtension` from `./flags`,
+  `ErrorsExtension` from `./errors`), so a site that reads flags or
+  captures an exception by hand has `@plovent/browser` as its own
+  dependency.
 - `virtual:plovent/release` — `release`, `{ name, version, commit, branch,
   id }` or null; `id` in the browser only. `import.meta.env.PLOVENT_RELEASE`
   is the version.

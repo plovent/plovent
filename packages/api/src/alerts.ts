@@ -1123,6 +1123,8 @@ export interface AlertDestinationsContext {
 	by: string;
 	now: number;
 	holds: (scope: Scope) => boolean;
+	/** Called once a destination is checked, before it is made: a limited credential's is asked of a person (§5.25). */
+	review?: () => void;
 }
 
 function destinationsOf(c: AlertDestinationsContext) {
@@ -1219,6 +1221,7 @@ export async function createAlertDestination(
 		bodies = notices.map((spec) => noticeFunction(spec, request, { name: alert.name, properties }));
 	}
 	const writer = { by: c.by, now: c.now, newId: () => uuidT(c.now) };
+	c.review?.();
 	return { hog_function_ids: await writeGroup(bodies, flags, deps, writer) };
 }
 

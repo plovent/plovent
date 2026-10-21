@@ -185,7 +185,8 @@ export const OPERATIONS = [
 		id: "createLogsAlertDestination",
 		method: "POST",
 		path: "/v0/logs/alerts/{id}/destinations",
-		needs: "logs:write",
+		// A URL or an address the caller chooses, as an insight alert's (since 2026-10-21).
+		needs: { scope: "logs:write", also: ["hog_function:write"], and: [] },
 	},
 	{
 		id: "deleteLogsAlertDestinations",
@@ -296,8 +297,14 @@ export const OPERATIONS = [
 			"cohort:write",
 			"insight:write",
 			"dashboard:write",
+			"llm_skill:write",
+			"hog_function:write",
 		],
 	},
+	// Agents' tool calls and the gaps they report (§5.48): any credential reports one.
+	{ id: "listAgentCalls", method: "GET", path: "/v0/agent_calls", needs: "activity_log:read" },
+	{ id: "listAgentGaps", method: "GET", path: "/v0/agent_gaps", needs: "activity_log:read" },
+	{ id: "reportAgentGap", method: "POST", path: "/v0/agent_gaps", needs: "a token" },
 	// Change requests: what the agent policy refuses an agent, asked of a person (§5.45).
 	{ id: "listApprovals", method: "GET", path: "/v0/approvals", needs: "activity_log:read" },
 	{ id: "approval", method: "GET", path: "/v0/approvals/{id}", needs: "activity_log:read" },
@@ -311,6 +318,10 @@ export const OPERATIONS = [
 			"cohort:write",
 			"survey:write",
 			"early_access_feature:write",
+			"llm_skill:write",
+			"hog_function:write",
+			"alert:write",
+			"logs:write",
 		],
 	},
 	{
@@ -323,6 +334,10 @@ export const OPERATIONS = [
 			"cohort:write",
 			"survey:write",
 			"early_access_feature:write",
+			"llm_skill:write",
+			"hog_function:write",
+			"alert:write",
+			"logs:write",
 		],
 	},
 	{ id: "listCohorts", method: "GET", path: "/v0/cohorts", needs: "cohort:read" },

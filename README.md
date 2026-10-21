@@ -72,6 +72,7 @@ Five minutes is a design setting, not a guaranteed end-to-end upper bound. [ROAD
 | `apps/site`              | The website: TanStack Start on a Worker. The landing page runs `@plovent/browser` live, answering its own requests in the page until there is a deployment, and shows each event's progress through the pipeline and into the dashboard demo. `pnpm --filter @plovent/site dev` |
 | `commercial/edge-hosted` | Hosted Worker — many tenants, metering in the request path. **Not Apache-2.0**                                                                                                                                                                                                                                                                       |
 | `bench`                  | Simulation and cost model: the benchmark nobody has published                                                                                                                                                                                                                                                                                        |
+| `dogfood`                | `pnpm dogfood`: a real coding agent, Claude Code headless, asked a golden set of tasks over MCP on a local deployment whose seeded answers are known; graded, its transcripts kept to read. Costs model usage, so never in `pnpm test` ([dogfood/README.md](dogfood/README.md)) |
 | `scripts/verify.sh`      | `pnpm verify`: the lockfile current and every version in line, lint and format (oxc for TypeScript, ruff for Python), types, the type-aware lint, every test, and the Spark scripts' tests on the daily job's Spark 4.1. Refuses to run without DuckDB, uv and Java 17+, rather than skip what needs them |
 | `scripts/update-versions.ts` | `pnpm check:latest` says what is behind, and what holds anything back — a peer's range, Iceberg's Spark, Spark's Java, the test pool's runtime, the week every release waits; `pnpm update:latest` moves everything to the newest it may be, a release that fixes an advisory excepted from the week, installs, and runs `pnpm verify` |
 | `scripts/check-versions.ts` | One version of everything: each package's from the pnpm catalog, exact; Spark, Iceberg, Java and Python as the daily job's image has them; ruff; Node, DuckDB and the Workers' compatibility date. Part of `pnpm verify` |
@@ -88,6 +89,7 @@ Five minutes is a design setting, not a guaranteed end-to-end upper bound. [ROAD
 | `scripts/compact_firsts.py` | Drops the first-seen table's superseded rows and copies once a day settles, keeping each pair's first events, each once                                                                                                                                                                                                                                                                                                                                                                    |
 | `containers/daily`      | The daily job as a Cloudflare Container: a JVM, Spark and the Iceberg jars around those three scripts, started by the Worker's cron                                                                                                                                                                                                                                                                                                                                                              |
 | `conformance`            | Real SDK traffic in both capture protocols — posthog-js in Chrome, and posthog-node, -python, -go, -ruby, -php, -dotnet and -rs; PostHog's next browser client and plovent's own — recorded under PostHog's own compliance contracts and replayed through plovent. What it records is what [COMPATIBILITY.md](COMPATIBILITY.md) promises |
+| `examples`               | Example sites with plovent installed as the docs say, TanStack Start and Astro on Workers, built by `examples/builds.test.ts`; and `pnpm trace`, events traced through the real ingest code |
 | `research`               | The three research passes this is built on                                                                                                                                                                                                                                                                                                           |
 
 The core packages know nothing about how a tenant is identified or where its data lands. Both deploy targets bind the same ports. Extracting a self-deploy build out of a multi-tenant one later is the migration nobody finishes, so it is split from the first commit.
@@ -110,12 +112,20 @@ Content-Security-Policy adds the deployment's origin to `connect-src`. The
 `installing-plovent` skill (`packages/skills`) has all of it, for an agent,
 and the website's docs (`apps/site/content/docs`), for a person.
 
+`examples/tanstack-start` and `examples/astro` are those installs done as the
+docs say, on Cloudflare Workers: capture with consent by default, a custom
+event, errors caught by hand, a flag gating a component and an experiment's
+variant read. Copy from them. `examples/builds.test.ts` builds both offline,
+and `pnpm check:docs` holds the docs' install snippets to them.
+
 ## Connect an agent
 
 The deployment is an MCP server at `https://<host>/v0/mcp` (`packages/mcp`,
 API.md §9). With a token on the `agent` template, the default, which reads
-what an investigation needs and changes flags and experiments within the
-project's limits (API.md §3.2, §5.45):
+what an investigation needs, changes flags and experiments within the
+project's limits, describes events and properties, and proposes project
+skills and destinations, each waiting for a person's approval (API.md §3.2,
+§5.25, §5.44, §5.45):
 
 ```sh
 curl https://<host>/v0/tokens -H "authorization: Bearer $ADMIN_TOKEN" --json '{ "label": "claude: my laptop" }'
@@ -338,6 +348,7 @@ pnpm check       # oxlint + oxfmt + dependency-cruiser + ruff
 pnpm check:types # the lint rules that need a type checker (slower)
 pnpm check:deps  # import rules alone: no cycles, layers, licence boundary
 pnpm bench       # simulate the ingest path, print the DO touch ratio
+pnpm dogfood     # a real agent over MCP on the golden tasks, graded (costs model usage)
 pnpm provision   # generate infra/ and print the wrangler commands
 ```
 

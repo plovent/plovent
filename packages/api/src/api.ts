@@ -142,7 +142,7 @@ import {
 	writtenDefinitions,
 } from "./definitions.ts";
 import { problemOf } from "./issues.ts";
-import { agentWritesOf } from "./agentpolicy.ts";
+import { agentWritesOf, DESTINATION_REVIEW, SKILL_REVIEW } from "./agentpolicy.ts";
 import * as agentWrites from "./agentwrites.ts";
 import * as approvals from "./approvals.ts";
 import * as ownerPolicy from "./ownerpolicy.ts";
@@ -305,6 +305,7 @@ import {
 } from "./skills.ts";
 import * as promptsApi from "./prompts.ts";
 import * as sharing from "./sharing.ts";
+import * as agents from "./agents.ts";
 import { actionFieldsOf, actionIdsIn, actionJson, listedActions, loadActions } from "./actions.ts";
 import { cohortIdsIn, loadCohorts } from "./cohorts.ts";
 import { groupTypesOf, namesGroupTypes } from "./groups.ts";
@@ -1245,10 +1246,16 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	},
 	logsAlertEvents: async (a) => json(await logsAlertEvents(logsAlertsOf(a), a.id, a.url)),
 	resetLogsAlert: async (a) => json(await resetLogsAlert(logsAlertsOf(a), a.id)),
-	createLogsAlertDestination: async (a) => {
-		const made = await createLogsAlertDestination(logsAlertsOf(a), a.id, await readBody(a.request));
-		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
-		return json(made, 201);
+	createLogsAlertDestination: {
+		holding: async (a) => {
+			const made = await createLogsAlertDestination(
+				{ ...logsAlertsOf(a), review: destinationReview(a) },
+				a.id,
+				await readBody(a.request),
+			);
+			await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+			return json(made, 201);
+		},
 	},
 	deleteLogsAlertDestinations: async (a) => {
 		await deleteLogsAlertDestinations(logsAlertsOf(a), a.id, await readBody(a.request));
@@ -1471,6 +1478,21 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	flagActivity: (a) => agentWrites.flagActivity(writesAsked(a)),
 	flagGuardrails: (a) => guardrails.flagGuardrails(writesAsked(a)),
 	setFlagGuardrails: (a) => guardrails.setFlagGuardrails(writesAsked(a)),
+	// Agents' tool calls and reported gaps (§5.48), in the library object.
+	listAgentCalls: async (a) => json(await agents.listAgentCalls(libraryOf(a), a.url, clockOf(a))),
+	listAgentGaps: async (a) => json(await agents.listAgentGaps(libraryOf(a), a.url, clockOf(a))),
+	reportAgentGap: async (a) =>
+		json(
+			await agents.reportAgentGap({
+				store: libraryOf(a),
+				body: await readBody(a.request),
+				caller: a.caller,
+				...(a.options.via ? { via: a.options.via } : {}),
+				now: a.now(),
+				...(a.options.internalEvents ? { notify: notifyOf(a) } : {}),
+			}),
+			201,
+		),
 	listActivity: (a) => agentWrites.listActivity(writesAsked(a)),
 	activityEntry: (a) => agentWrites.activityEntry(writesAsked(a)),
 	revertActivity: choosing({
@@ -1900,7 +1922,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	createAlertDestination: {
 		holding: async (a, holds) => {
 			const made = await createAlertDestination(
-				alertDestinationsOf(a, holds),
+				{ ...alertDestinationsOf(a, holds), review: destinationReview(a) },
 				a.id,
 				await readBody(a.request),
 			);
@@ -2151,7 +2173,10 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		const store = flagsOf(a);
 		const deps = destinationsOf(a);
 		const body = await readBody(a.request, MAX_HOG_FUNCTION_BODY_BYTES);
-		const fn = await writeHogFunction(body, null, store, deps, writerOf(a));
+		const fn = await writeHogFunction(body, null, store, deps, {
+			...writerOf(a),
+			review: destinationReview(a),
+		});
 		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
 		return json(await hogFunctionOut(fn, deps), 201);
 	},
@@ -2164,7 +2189,10 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		// A deleted function is found only to be brought back.
 		const undeleting = (body as { deleted?: unknown } | null)?.deleted === false;
 		const current = await hogFunctionAt(store, a.id, undeleting);
-		const fn = await writeHogFunction(body, current, store, deps, writerOf(a));
+		const fn = await writeHogFunction(body, current, store, deps, {
+			...writerOf(a),
+			review: destinationReview(a),
+		});
 		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
 		return json(await hogFunctionOut(fn, deps));
 	},
@@ -2172,20 +2200,28 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		const store = flagsOf(a);
 		const current = a.id === "new" ? null : await hogFunctionAt(store, a.id);
 		const project = projectOf(a.env);
+		const body = await readBody(a.request, MAX_HOG_FUNCTION_BODY_BYTES);
+		// A mocked test sends nothing; a real one sends what a person never chose (§5.25).
+		if (
+			isLimited(a.caller) &&
+			(body as { mock_async_functions?: unknown } | null)?.mock_async_functions === false
+		) {
+			throw new ApiError(403, {
+				type: "permission_denied",
+				code: "agent_real_send",
+				detail:
+					"A limited credential's test invocation sends nothing for real: leave `mock_async_functions` out, or `true`, to see what it would send. One with full access can send it.",
+				extra: { template: a.caller.template ?? "custom", limited: true },
+			});
+		}
 		return json(
-			await invokeHogFunction(
-				await readBody(a.request, MAX_HOG_FUNCTION_BODY_BYTES),
-				current,
-				store,
-				destinationsOf(a),
-				{
-					project,
-					projectName: project,
-					siteUrl: siteUrlOf(a),
-					now: a.now(),
-					newId: () => crypto.randomUUID(),
-				},
-			),
+			await invokeHogFunction(body, current, store, destinationsOf(a), {
+				project,
+				projectName: project,
+				siteUrl: siteUrlOf(a),
+				now: a.now(),
+				newId: () => crypto.randomUUID(),
+			}),
 		);
 	},
 	hogFunctionLogs: async (a) =>
@@ -4656,6 +4692,10 @@ const skillsOf = (a: Asked, holds: (scope: Scope) => boolean = () => true): Skil
 	now: a.now(),
 	storeMaxBytes: skillsMaxBytes(a.env.SKILLS_MAX_BYTES),
 	holds,
+	// A limited credential's skill is asked of a person: `answer` makes the change request.
+	review: () => {
+		if (isLimited(a.caller)) throw new agentWrites.PolicyRefusal(SKILL_REVIEW, a.now());
+	},
 });
 
 /** What a prompt route is answered with (§5.42): the project's library object, who writes, and the location's cache a change drops. */
@@ -4899,6 +4939,14 @@ const importerOf = (a: Asked): warehouse.WarehouseCaller => ({
 
 /** Who writes a hog function or a batch export, and when; a new one's id time-ordered, as PostHog's `UUIDTModel`'s are. */
 const writerOf = (a: Asked) => ({ by: a.caller.id, now: a.now(), newId: () => uuidT(a.now()) });
+
+/**
+ * What a destination's write calls where it would send anew (§5.25): a
+ * limited credential's is asked of a person, `answer` making the change request.
+ */
+const destinationReview = (a: Asked) => () => {
+	if (isLimited(a.caller)) throw new agentWrites.PolicyRefusal(DESTINATION_REVIEW, a.now());
+};
 
 /** The deployment's public origin, which destinations' links are made from. */
 const siteUrlOf = (a: Asked) =>

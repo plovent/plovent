@@ -157,3 +157,4 @@ export {
 	privacyContactProblem,
 	privacyControllerProblem,
 } from "./privacy.ts";
+export { type Visible, visible, visibleText } from "./untrusted.ts";

@@ -1,0 +1,15 @@
+---
+// Rendered on demand: plovent's middleware runs for it, and the notice is
+// fetched as the page renders, so the build needs no deployment to reach.
+export const prerender = false;
+
+import PrivacyNotice from "@plovent/astro/components/PrivacyNotice.astro";
+import Layout from "../layouts/Layout.astro";
+---
+
+<Layout title="Privacy">
+	<main>
+		<h1>Privacy</h1>
+		<PrivacyNotice required />
+	</main>
+</Layout>

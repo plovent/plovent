@@ -16,9 +16,10 @@
  * (`frontend/src/scenes/hog-functions/sub-templates/sub-templates.ts`), and
  * its failure and auto-disable, which PostHog emails its owners
  * (`posthog/templates/email/alert_check_failed_to_evaluate.html`,
- * `alert_disabled.html`); and plovent's own, a subscription's delivery and
+ * `alert_disabled.html`); and plovent's own, a subscription's delivery,
  * a change request waiting for a person, after PostHog's approval email
- * (`posthog/templates/email/approval_requested.html`).
+ * (`posthog/templates/email/approval_requested.html`), and a gap an agent
+ * reported.
  *
  * Where it differs: PostHog's links point into its app, which plovent does
  * not have, so a notice links only where plovent serves a page — a change
@@ -33,6 +34,7 @@
 
 import { addressList } from "./email.ts";
 import {
+	AGENT_GAP_REPORTED,
 	CHANGE_REQUEST_CREATED,
 	INSIGHT_ALERT_AUTO_DISABLED,
 	INSIGHT_ALERT_ERRORED,
@@ -319,10 +321,39 @@ export const CHANGE_REQUEST_NOTICE: NoticeSpec = {
 	product_label: "change request",
 };
 
+/**
+ * A gap an agent reported (API.md §5.48): what it was doing, what it tried
+ * and what went wrong, in its words, and who reported it. What an agent
+ * writes is data to a person, never markup: Discord's and Teams' texts quote
+ * it as sent.
+ */
+export const AGENT_GAP_NOTICE: NoticeSpec = {
+	event_id: AGENT_GAP_REPORTED,
+	display_kind: "reported",
+	header: "An agent hit a gap in {project.name}: {event.properties.kind}",
+	details: [
+		["Trying to", "{event.properties.goal}"],
+		["Tried", "{event.properties.tried}"],
+		["What went wrong", "{event.properties.problem}"],
+		["Tool", "{notEmpty(event.properties.tool) ? event.properties.tool : 'none named'}"],
+		["Error", "{notEmpty(event.properties.error) ? event.properties.error : 'none given'}"],
+		[
+			"Reported by",
+			"{event.properties.reported_by} ({event.properties.template}, via {event.properties.via}{notEmpty(event.properties.client) ? concat(', ', event.properties.client) : ''})",
+		],
+		["Every gap", "GET /v0/agent_gaps, or the agent_gaps tool"],
+	],
+	product_label: "agent gap",
+};
+
 const NOTICES: ReadonlyMap<string, NoticeSpec> = new Map(
-	[...LOGS_ALERT_NOTICES, ...INSIGHT_ALERT_NOTICES, SUBSCRIPTION_NOTICE, CHANGE_REQUEST_NOTICE].map(
-		(spec) => [spec.event_id, spec],
-	),
+	[
+		...LOGS_ALERT_NOTICES,
+		...INSIGHT_ALERT_NOTICES,
+		SUBSCRIPTION_NOTICE,
+		CHANGE_REQUEST_NOTICE,
+		AGENT_GAP_NOTICE,
+	].map((spec) => [spec.event_id, spec]),
 );
 
 /** The notice for an internal event, where it has one. */

@@ -212,7 +212,7 @@ describe("the project's skills", () => {
 		);
 		expect(refused.status).toBe(403);
 		expect(refused.body).toMatchObject({ extra: { scope: "llm_skill:write" } });
-		const writer = await p.issue(["llm_skill:write"]);
+		const writer = await p.issue(["llm_skill:write"], true);
 		const ok = await p.call(
 			"POST",
 			"/v0/skills",
@@ -395,5 +395,126 @@ describe("without the library object", () => {
 		}
 		expect(((await p.call("GET", "/v0")).body.features as Json).skills).toBe(false);
 		expect(((await project().call("GET", "/v0")).body.features as Json).skills).toBe(true);
+	});
+});
+
+describe("a skill a limited credential writes (§5.44, §5.45)", () => {
+	const skill = { name: "our-events", description: "What our events mean", body: "# Events\n" };
+
+	it("waits for a person: a change request, nothing made until one approves it", async () => {
+		const p = project();
+		const agent = await p.issue(["agent"]);
+		const asked = await p.call("POST", "/v0/skills", skill, agent);
+		expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+		expect(asked.body).toMatchObject({
+			approval_required: true,
+			request: {
+				scope: "Skill",
+				item_id: null,
+				item_key: "our-events",
+				operation: "createSkill",
+				method: "POST",
+				path: "/v0/skills",
+				status: "pending",
+			},
+			refused: { code: "agent_skill_review" },
+		});
+		expect((await p.call("GET", "/v0/skills/our-events?source=project")).status).toBe(404);
+		// An agent never approves, its own or another's.
+		expect((await p.call("POST", "/v0/approvals/1/approve", {}, agent)).status).toBe(403);
+		const person = await p.issue(["llm_skill:write"], true);
+		const approved = await p.call("POST", "/v0/approvals/1/approve", { note: "ok" }, person);
+		expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+		expect(approved.body).toMatchObject({ applied: true, request: { status: "applied" } });
+		const read = await p.call("GET", "/v0/skills/our-events?source=project");
+		expect(read.status).toBe(200);
+		expect(read.body).toMatchObject({ version: 1, body: "# Events" });
+		// Made as the person approving it, and the request kept in the record.
+		const principal = ((asked.body.request as Json).principal as Json).id;
+		expect(read.body.created_by).toMatch(/^tok_/);
+		expect(read.body.created_by).not.toBe(principal);
+		const record = await p.call("GET", "/v0/activity?scope=Skill");
+		expect((record.body.entries as Json[]).map((entry) => entry.activity)).toEqual(["requested"]);
+	});
+
+	it("asks the same of each write: a new version, a file, an archive", async () => {
+		const p = project();
+		await made(p, { name: "our-events" });
+		const agent = await p.issue(["llm_skill:write"]);
+		const writes: Array<[string, string, unknown, string]> = [
+			["PATCH", "/v0/skills/our-events", { base_version: 1, body: "# New\n" }, "publishSkill"],
+			[
+				"POST",
+				"/v0/skills/our-events/files",
+				{ path: "guide.md", content: "hi" },
+				"createSkillFile",
+			],
+			["DELETE", "/v0/skills/our-events", undefined, "archiveSkill"],
+		];
+		for (const [method, path, body, operation] of writes) {
+			const asked = await p.call(method, path, body, agent);
+			expect(asked.status, path).toBe(202);
+			expect(asked.body.request).toMatchObject({
+				scope: "Skill",
+				item_key: "our-events",
+				operation,
+			});
+		}
+		expect((await p.call("GET", "/v0/skills/our-events?source=project")).body.version).toBe(1);
+		// A new version, approved, is published as the person; the base version still guards it.
+		const person = await p.issue(["llm_skill:write"], true);
+		expect((await p.call("POST", "/v0/approvals/1/approve", {}, person)).status).toBe(200);
+		expect((await p.call("GET", "/v0/skills/our-events?source=project")).body.version).toBe(2);
+	});
+
+	it("is refused where the project asks no person, and made directly with full access", async () => {
+		const p = project();
+		await p.call("PATCH", "/v0/project/settings", { agent_writes: { approvals: false } });
+		const agent = await p.issue(["agent"]);
+		const refused = await p.call("POST", "/v0/skills", skill, agent);
+		expect(refused.status).toBe(403);
+		expect(refused.body).toMatchObject({ code: "agent_skill_review", asks_person: false });
+		const person = await p.issue(["llm_skill:write"], true);
+		expect((await p.call("POST", "/v0/skills", skill, person)).status).toBe(201);
+	});
+});
+
+describe("hidden characters in a skill (§5.44)", () => {
+	it("refuses them in any text a write sends, whoever writes, naming the character and where", async () => {
+		const p = project();
+		const hidden = [
+			["body", { body: "Read the docs.\u{E0049}\u{E0067}\u{E006E}" }, "U+E0049"],
+			["description", { description: "Events​ here" }, "U+200B"],
+			["body", { body: "left ‮right" }, "U+202E"],
+			["files[0].content", { files: [{ path: "a.md", content: "a\u0007" }] }, "U+0007"],
+		] as const;
+		for (const [attr, change, code] of hidden) {
+			const refused = await p.call("POST", "/v0/skills", {
+				name: "hiding",
+				description: "d",
+				body: "b",
+				...change,
+			});
+			expect(refused.status, attr).toBe(400);
+			expect(refused.body, attr).toMatchObject({ code: "hidden_characters", attr });
+			expect(String(refused.body.detail), attr).toContain(code);
+		}
+		// An agent's is refused before it is asked of anyone.
+		const agent = await p.issue(["agent"]);
+		const asked = await p.call(
+			"POST",
+			"/v0/skills",
+			{ name: "hiding", description: "d", body: "x⁦y" },
+			agent,
+		);
+		expect(asked.status).toBe(400);
+		// What is text stays: an emoji's joiner, a joiner between letters, tabs and line breaks.
+		await made(p, { name: "visible", body: "👩‍💻 می‌خواهم\n\tdone\r\n" });
+		const published = await p.call("PATCH", "/v0/skills/visible", {
+			base_version: 1,
+			edits: [{ old: "done", new: "do​ne" }],
+		});
+		expect(published.status).toBe(400);
+		expect(published.body).toMatchObject({ code: "hidden_characters", attr: "edits[0].new" });
 	});
 });

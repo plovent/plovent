@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "Preserve",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    // plovent's virtual modules: `virtual:plovent/client` and the rest.
+    "types": ["vite/client", "@plovent/vite/client"]
+  },
+  "include": ["src", "vite.config.ts"]
+}

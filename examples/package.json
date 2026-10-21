@@ -6,5 +6,8 @@
   "scripts": {
     "trace": "node --experimental-strip-types trace.ts",
     "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "vitest": "catalog:"
   }
 }

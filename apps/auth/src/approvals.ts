@@ -28,8 +28,8 @@ import { recheckSignedIn } from "./token-sign-in.ts";
 
 /**
  * What an approval's token may carry: the writes an approval needs — a
- * flag's, an experiment's, and a survey's, an early access feature's or a
- * cohort's for theirs — reading the record, and full access, which deciding
+ * flag's, an experiment's, and a survey's, an early access feature's, a
+ * cohort's, a skill's or a destination's for theirs — reading the record, and full access, which deciding
  * a request needs (API.md §5.45): each only where the person may grant it.
  * The API checks the one the request needs.
  */
@@ -39,6 +39,8 @@ const APPROVAL_SCOPES = [
 	"survey:write",
 	"early_access_feature:write",
 	"cohort:write",
+	"llm_skill:write",
+	"hog_function:write",
 	"activity_log:read",
 	FULL,
 ];
@@ -50,7 +52,45 @@ const MADE: Readonly<Record<string, string>> = {
 	createWebExperiment: "the web experiment",
 	createSurvey: "the survey",
 	createFeature: "the early access feature",
+	createSkill: "the skill",
+	duplicateSkill: "the skill",
+	createHogFunction: "the destination",
+	createAlertDestination: "a destination",
+	createLogsAlertDestination: "a destination",
 };
+
+/**
+ * Where a destination's request would send, as its body names it: each
+ * URL's host, never its path, which may hold a webhook's secret, and each
+ * email address, wherever in the body they are — its inputs, its code, an
+ * alert destination's `webhook_url` and `email_addresses`.
+ */
+export function sendsTo(body: unknown): { hosts: string[]; addresses: string[] } {
+	const text = JSON.stringify(body ?? null);
+	const hosts = new Set<string>();
+	for (const [url] of text.matchAll(/https?:\/\/[^\s"'\\/?#]+/gi)) {
+		try {
+			hosts.add(new URL(url).host);
+		} catch {
+			// Not a URL after all: nothing to name.
+		}
+	}
+	const addresses = new Set(
+		[...text.matchAll(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g)].map(([one]) =>
+			one.toLowerCase(),
+		),
+	);
+	return { hosts: [...hosts].sort(), addresses: [...addresses].sort() };
+}
+
+/** The page's summary of where a destination's request sends: the person's to check before anything else. */
+function sendsToHtml(r: { scope: string; body: unknown }): string {
+	if (r.scope !== "Destination") return "";
+	const { hosts, addresses } = sendsTo(r.body);
+	const list = (items: string[]) =>
+		items.length > 0 ? items.map((one) => `<code>${escape(one)}</code>`).join(", ") : "none named";
+	return `<section><strong>Where it sends</strong><p>Hosts: ${list(hosts)}<br>Email addresses: ${list(addresses)}</p><p class="muted">As its body names them; a value in braces, <code>{event.properties.x}</code>, is filled from each event it hears.</p></section>`;
+}
 
 /** What owns a flag a request changes, by its link's kind: what the page says it goes through. */
 const OWNERS: Readonly<Record<string, string>> = {
@@ -70,7 +110,15 @@ function asksTo(r: {
 	links?: { owner?: string } | null;
 }): { heading: string; what: string; making: boolean } {
 	const what =
-		r.scope === "FeatureFlag" ? "the flag" : r.scope === "Cohort" ? "the cohort" : "the experiment";
+		r.scope === "FeatureFlag"
+			? "the flag"
+			: r.scope === "Cohort"
+				? "the cohort"
+				: r.scope === "Skill"
+					? "the skill"
+					: r.scope === "Destination"
+						? "the destination"
+						: "the experiment";
 	const made = MADE[r.operation];
 	if ((r.item_id === null || r.item_id === undefined) && made) {
 		return { heading: `asks to make ${made} ${r.item_key}`, what: made, making: true };
@@ -256,6 +304,7 @@ export async function approvalPage(request: Request, env: Env, auth: Auth): Prom
 		`<h1>${escape(r.principal.label)} ${escape(heading)}</h1>
 <p class="lead">This project lets agents make changes like this only with a person's approval. ${escape(r.refused.detail)}</p>
 ${decided}
+${sendsToHtml(r)}
 <section><strong>What it asks</strong><p><code>${escape(r.method)} ${escape(r.path)}</code></p><pre>${pretty(r.body)}</pre>
 ${r.reason ? `<p><strong>Its reason, as it gave it</strong> <small class="muted">(the agent's words, not plovent's)</small></p><blockquote>${escape(r.reason)}</blockquote>` : ""}
 <p class="muted">Asked${r.client ? ` through ${escape(r.client)}` : ""}; it waits until ${escape(r.expires_at)}.</p></section>

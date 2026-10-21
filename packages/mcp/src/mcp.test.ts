@@ -7,6 +7,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Validator } from "@cfworker/json-schema";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { type ApiEnv, type ApiOptions, handleApi, MemoryTokenStore } from "@plovent/api";
 import { describe, expect, it } from "vitest";
@@ -39,6 +40,16 @@ const ROWS = [
 ];
 
 type Json = Record<string, unknown>;
+
+/**
+ * Where a tool's answer breaks its whole output schema: none, as the
+ * official client checked while the list said each (`advertise.ts`).
+ */
+function breaks(name: string, answer: unknown): unknown[] {
+	const tool = TOOLS.find((one) => one.name === name);
+	if (!tool) throw new Error(`no tool ${name}`);
+	return new Validator(tool.outputSchema as never, "2020-12", false).validate(answer).errors;
+}
 
 function setup(extra: Partial<McpOptions> = {}, more: Partial<ApiOptions> = {}) {
 	const tokens = new MemoryTokenStore();
@@ -98,6 +109,7 @@ describe("the official client", () => {
 				"skills",
 				"skill",
 				"skill_file",
+				"tool_schema",
 				"event_names",
 				"property_names",
 				"property_values",
@@ -162,9 +174,10 @@ describe("the official client", () => {
 				arguments: { window: WINDOW, series: [{ event: "$pageview" }] },
 			});
 			expect(called.isError).toBe(false);
-			// The client checks it against the tool's `outputSchema`; it is also
-			// exactly the API's own answer, but for the SQL it ran, which is long,
-			// and left out unless `include_sql` asks for it.
+			// It is what the tool's whole output schema says; it is also exactly
+			// the API's own answer, but for the SQL it ran, which is long, and
+			// left out unless `include_sql` asks for it.
+			expect(breaks("trend", called.structuredContent)).toEqual([]);
 			const direct = (await (
 				await api(
 					new Request("https://example.com/v0/query", {
@@ -293,6 +306,7 @@ describe("the 2026-07-28 revision, on the wire", () => {
 			"skills",
 			"skill",
 			"skill_file",
+			"tool_schema",
 			"event_names",
 			"property_names",
 			"trend",
@@ -550,9 +564,14 @@ describe("what the server may answer from", () => {
 			"skills",
 			"skill",
 			"skill_file",
+			"create_skill",
+			"publish_skill",
+			"tool_schema",
 			"event_names",
 			"property_names",
 			"property_values",
+			"describe_event",
+			"describe_property",
 			"actions",
 			"action_references",
 			"surveys",
@@ -701,6 +720,9 @@ describe("what the server may answer from", () => {
 			"ship_variant",
 			"set_experiment_rollout",
 			"revert_change",
+			"report_gap",
+			"agent_gaps",
+			"agent_calls",
 		]);
 	});
 });
@@ -821,8 +843,10 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 			),
 		);
 		// What an agent on a default deployment chooses from, SQL's two among them: the loop's tools
-		// alone, the flag and experiment writes, their record, change requests and reach among them (§5.45).
-		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(95);
+		// alone, the flag and experiment writes, their record, change requests and reach among them (§5.45),
+		// agents' own record (§5.48), and what an agent writes for the next one: definitions and
+		// skills (§4.6, §5.44).
+		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(103);
 	});
 
 	it("offers a parked product's tools where the deployment names it, or names none", async () => {
@@ -937,7 +961,7 @@ describe("saved insights and dashboards (API.md §5.28)", () => {
 			],
 		});
 		expect(answers?.request({})).toEqual({ refused: "name the dashboard: `id`, a whole number" });
-		// Each answer as its `outputSchema` says, which the client checks.
+		// Each answer as its tool's whole output schema says.
 		const asking = await connected(
 			mcp,
 			{ pin: MODERN },
@@ -949,11 +973,13 @@ describe("saved insights and dashboards (API.md §5.28)", () => {
 			insight: { id: 1, short_id: "aBc12345" },
 			answer: { kind: "trend" },
 		});
+		expect(breaks("insight_answer", one.structuredContent)).toEqual([]);
 		const all = await asking.callTool({ name: "dashboard_answers", arguments: { id: 1 } });
 		expect(all.isError).toBe(false);
 		expect(all.structuredContent).toMatchObject({
 			tiles: [{ id: 1, order: 0, answer: { kind: "trend" } }],
 		});
+		expect(breaks("dashboard_answers", all.structuredContent)).toEqual([]);
 		await asking.close();
 		expect(
 			TOOLS.find((tool) => tool.name === "insight_answer")?.request({ id: "aBc12345" }),
@@ -994,7 +1020,9 @@ describe("annotations, notebooks and recording playlists (API.md §5.30 to §5.3
 		// Recordings are their own read, and this deployment does not record.
 		expect(names).not.toContain("playlist_recordings");
 		expect(names).not.toContain("create_annotation");
-		for (const tool of reading) expect(tool.annotations).toMatchObject({ readOnlyHint: true });
+		// Any token reports a gap (§5.48): it writes, and nothing of the site.
+		for (const tool of reading.filter((one) => one.name !== "report_gap"))
+			expect(tool.annotations).toMatchObject({ readOnlyHint: true });
 		const writing = await listed(mcp, await issue(["annotation:write"]));
 		const create = writing.find((tool) => tool.name === "create_annotation");
 		expect(create?.annotations).toMatchObject({
@@ -1003,7 +1031,9 @@ describe("annotations, notebooks and recording playlists (API.md §5.30 to §5.3
 			idempotentHint: false,
 		});
 		// Every other tool still reads.
-		for (const tool of writing.filter((one) => one.name !== "create_annotation"))
+		for (const tool of writing.filter(
+			(one) => one.name !== "create_annotation" && one.name !== "report_gap",
+		))
 			expect(tool.annotations).toMatchObject({ readOnlyHint: true });
 		const bare = setup();
 		expect(
@@ -1502,6 +1532,7 @@ describe("OAuth at the endpoint", () => {
 			"skills",
 			"skill",
 			"skill_file",
+			"tool_schema",
 			"event_names",
 			"property_names",
 			"trend",
@@ -1714,7 +1745,82 @@ describe("event and property definitions (API.md §4.6)", () => {
 		await client.close();
 	});
 
-	it("says what was written is people's text, leaves the hidden out by default, and offers no write", () => {
+	it("writes what the team knows on the agent template, through the routes and scopes the API has", async () => {
+		const { mcp, issue } = written();
+		const agent = await issue(["agent"]);
+		const client = await connected(mcp, { pin: MODERN }, agent);
+		const tools = (await client.listTools()).tools;
+		const describing = tools.find((tool) => tool.name === "describe_event");
+		expect(describing?.annotations).toMatchObject({
+			readOnlyHint: false,
+			destructiveHint: true,
+			idempotentHint: true,
+		});
+		expect(tools.map((tool) => tool.name)).toContain("describe_property");
+		const event = await client.callTool({
+			name: "describe_event",
+			arguments: { name: "$pageview", description: "A page seen", tags: ["Web"] },
+		});
+		expect(event.isError, JSON.stringify(event.content)).toBe(false);
+		expect(event.structuredContent).toMatchObject({
+			name: "$pageview",
+			description: "A page seen",
+			tags: ["web"],
+			verified: false,
+		});
+		const property = await client.callTool({
+			name: "describe_property",
+			arguments: {
+				type: "event",
+				key: "plan",
+				description: "The plan they pay for",
+				verified: true,
+			},
+		});
+		expect(property.isError, JSON.stringify(property.content)).toBe(false);
+		// Verified unhides it, as PostHog's does.
+		expect(property.structuredContent).toMatchObject({
+			name: "plan",
+			type: "event",
+			description: "The plan they pay for",
+			verified: true,
+			hidden: false,
+		});
+		const events = await client.callTool({ name: "event_names", arguments: {} });
+		expect((events.structuredContent as { events: Json[] }).events).toContainEqual(
+			expect.objectContaining({ name: "$pageview", description: "A page seen" }),
+		);
+		await client.close();
+		// Each needs its own scope: a reader is offered neither.
+		const reader = await connected(mcp, { pin: MODERN }, await issue(["query:read"]));
+		const offered = (await reader.listTools()).tools.map((tool) => tool.name);
+		expect(offered).not.toContain("describe_event");
+		expect(offered).not.toContain("describe_property");
+		await reader.close();
+	});
+
+	it("asks a group's property by its type, and refuses a call that names none", () => {
+		const property = TOOLS.find((one) => one.name === "describe_property");
+		if (!property) throw new Error("no describe_property");
+		expect(property.scopes).toEqual(["property_definition:write"]);
+		expect(
+			property.request({ type: "group", key: "seats", group_type_index: 1, description: "Paid" }),
+		).toEqual({
+			method: "PATCH",
+			path: "/v0/properties/group/seats?group_type_index=1",
+			body: { description: "Paid" },
+		});
+		expect(property.request({ key: "seats" })).toHaveProperty("refused");
+		const event = TOOLS.find((one) => one.name === "describe_event");
+		expect(event?.scopes).toEqual(["event_definition:write"]);
+		expect(event?.request({ name: "a/b", hidden: true })).toEqual({
+			method: "PATCH",
+			path: "/v0/events/a%2Fb",
+			body: { hidden: true },
+		});
+	});
+
+	it("says what was written is people's text, and leaves the hidden out by default", () => {
 		for (const name of ["event_names", "property_names"]) {
 			const tool = TOOLS.find((one) => one.name === name);
 			if (!tool) throw new Error(`no tool ${name}`);
@@ -1729,9 +1835,15 @@ describe("event and property definitions (API.md §4.6)", () => {
 				query: [["exclude_hidden", "false"]],
 			});
 		}
-		// MCP writes: `create_annotation`, and the flag and experiment writes the agent policy holds
-		// (API.md §9, §5.45). No other.
+		// MCP writes: the project's skills, which a limited credential's asks of a person (§5.44);
+		// what is written about events and properties (§4.6); `create_annotation`; the flag and
+		// experiment writes the agent policy holds (API.md §9, §5.45); and a gap an agent reports
+		// (§5.48). No other: no delete of a definition, nor archive of a skill.
 		expect(TOOLS.filter((tool) => tool.writes).map((tool) => tool.name)).toEqual([
+			"create_skill",
+			"publish_skill",
+			"describe_event",
+			"describe_property",
 			"create_annotation",
 			"set_guardrails",
 			"create_flag",
@@ -1746,6 +1858,7 @@ describe("event and property definitions (API.md §4.6)", () => {
 			"ship_variant",
 			"set_experiment_rollout",
 			"revert_change",
+			"report_gap",
 		]);
 	});
 });

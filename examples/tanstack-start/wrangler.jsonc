@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "plovent-example-tanstack-start",
+  "main": "@tanstack/react-start/server-entry",
+  "compatibility_date": "2026-08-15",
+  "compatibility_flags": ["nodejs_compat"],
+  // Where plovent's middleware puts the visitor's random ids, for Workers Issues.
+  "observability": {
+    "traces": { "enabled": true },
+    "issues": { "enabled": true },
+  },
+}

@@ -69,10 +69,24 @@ describe("a credential's template", () => {
 			"feature_flag:write",
 			"experiment:write",
 			"annotation:write",
+			// Since 2026-10-21: context for the next agent, a skill waiting for a person's approval.
+			"event_definition:write",
+			"property_definition:write",
+			"llm_skill:write",
+			// And destinations, to read and to propose: each that would send anew waits for a person.
+			"hog_function:read",
+			"hog_function:write",
 		]) {
 			expect(agent).toContain(scope);
 		}
-		for (const scope of ["person:read", "event:read", "sql:read", "session_recording:write"]) {
+		// Not the project's settings, which reach consent and privacy: a person's, as test-account filters are.
+		for (const scope of [
+			"person:read",
+			"event:read",
+			"sql:read",
+			"session_recording:write",
+			"project:write",
+		]) {
 			expect(agent).not.toContain(scope);
 		}
 	});

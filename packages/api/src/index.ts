@@ -21,6 +21,7 @@ export type { AlertsDeps } from "./alerts.ts";
 export type { SubscriptionsDeps } from "./subscriptions.ts";
 export { ADMIN, authenticate, type Caller, isLimited } from "./auth.ts";
 export { AGENT_WRITES_DEFAULTS, type AgentWritesSettings, agentWritesOf } from "./agentpolicy.ts";
+export { AGENT_CALL_BREAKDOWNS, type AgentCall, GAP_KINDS } from "./agents.ts";
 export { INTENT_HEADER, LINKS_HEADER, type Via } from "./agentwrites.ts";
 export { changeLink } from "./changelink.ts";
 export { ApiError, type ErrorBody, type ErrorType } from "./errors.ts";
@@ -35,6 +36,8 @@ export type { DroppedRows, Health, HealthProblem, Heartbeat } from "./health.ts"
 export { openApi } from "./openapi.ts";
 // The products a deployment parks (API.md §3.12), as `GET /v0` names them.
 export type { Product } from "@plovent/schema";
+// Text a site's visitors may have written, without what cannot be seen: as MCP answers carry it (§9).
+export { type Visible, visibleText } from "@plovent/schema";
 // And the scopes only their routes ask for, which OAuth offers no more while they are parked (§9).
 export { offeredScopes, PARKED_SCOPES } from "./products.ts";
 export { MAX_BLOCKS, type Recordings, recordingPageOf } from "./recordings.ts";

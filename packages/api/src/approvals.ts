@@ -214,6 +214,47 @@ const toBeMade =
 	});
 
 /**
+ * A project skill's write, asked against the skill by name: its version is
+ * the route's own to hold, as `base_version`, so none is bound here.
+ */
+const skillNamed = async (e: Pick<Escalation, "id">): Promise<Bound> => ({
+	scope: "Skill",
+	item_id: e.id,
+	item_key: e.id,
+	version: null,
+});
+
+/** A skill a write would make, by the name its body gives it. */
+const skillToBeMade =
+	(field: string) =>
+	async (_e: Escalation, body: Body): Promise<Bound> => ({
+		scope: "Skill",
+		item_id: null,
+		item_key: typeof body[field] === "string" ? (body[field] as string) : "a new skill",
+		version: null,
+	});
+
+/** A destination by its id, at the version of what it runs, which a request is asked against. */
+async function destinationById(store: FlagStore, id: string): Promise<Bound | null> {
+	const fn = (await store.getHogFunction(id)) as {
+		id: string;
+		name: string | null;
+		version: number;
+	} | null;
+	return fn
+		? { scope: "Destination", item_id: fn.id, item_key: fn.name || fn.id, version: fn.version }
+		: null;
+}
+
+/** A destination an alert's write would make, by the alert it is for. */
+const alertDestination = async (e: Pick<Escalation, "id">): Promise<Bound> => ({
+	scope: "Destination",
+	item_id: null,
+	item_key: `for the alert ${e.id}`,
+	version: null,
+});
+
+/**
  * The operations whose refusals can be asked of a person, each with how it
  * finds the object it changes. One not listed is refused as before.
  */
@@ -279,6 +320,25 @@ const BINDINGS: Record<string, (e: Escalation, body: Body) => Promise<Bound | nu
 	updateCohort: cohortOf,
 	addCohortPersons: cohortOf,
 	removeCohortPersons: cohortOf,
+	// A limited credential's every skill write (§5.44): guidance later agents read.
+	createSkill: skillToBeMade("name"),
+	duplicateSkill: skillToBeMade("new_name"),
+	publishSkill: skillNamed,
+	archiveSkill: skillNamed,
+	renameSkill: skillNamed,
+	createSkillFile: skillNamed,
+	renameSkillFile: skillNamed,
+	deleteSkillFile: skillNamed,
+	// A limited credential's destination that would send anew (§5.25): where the project's data goes.
+	createHogFunction: async (_e, body) => ({
+		scope: "Destination",
+		item_id: null,
+		item_key: typeof body.name === "string" && body.name !== "" ? body.name : "a new destination",
+		version: null,
+	}),
+	updateHogFunction: (e) => destinationById(e.store, e.id),
+	createAlertDestination: alertDestination,
+	createLogsAlertDestination: alertDestination,
 };
 
 /**
@@ -317,7 +377,11 @@ export type RequestScope =
 	| "experiment:write"
 	| "cohort:write"
 	| "survey:write"
-	| "early_access_feature:write";
+	| "early_access_feature:write"
+	| "llm_skill:write"
+	| "hog_function:write"
+	| "alert:write"
+	| "logs:write";
 
 /** What each operation a request makes again needs, where it is not its object's scope's. */
 const OPERATION_SCOPES: Readonly<Record<string, RequestScope>> = {
@@ -326,6 +390,9 @@ const OPERATION_SCOPES: Readonly<Record<string, RequestScope>> = {
 	launchSurvey: "survey:write",
 	createFeature: "early_access_feature:write",
 	updateFeature: "early_access_feature:write",
+	// An alert's destination is made again through its alert's route, which needs `hog_function:write` too.
+	createAlertDestination: "alert:write",
+	createLogsAlertDestination: "logs:write",
 };
 
 /** The write scope a request's decision needs: its call's. */
@@ -336,7 +403,11 @@ function scopeNeeded(request: Pick<ChangeRequest, "operation" | "scope">): Reque
 			? "feature_flag:write"
 			: request.scope === "Cohort"
 				? "cohort:write"
-				: "experiment:write")
+				: request.scope === "Skill"
+					? "llm_skill:write"
+					: request.scope === "Destination"
+						? "hog_function:write"
+						: "experiment:write")
 	);
 }
 
@@ -564,8 +635,19 @@ export async function listRequests(a: ApprovalsAsked): Promise<Response> {
 		);
 	}
 	const scope = p.get("scope");
-	if (scope !== null && scope !== "FeatureFlag" && scope !== "Experiment" && scope !== "Cohort") {
-		throw invalid("invalid_choice", "`scope` is FeatureFlag, Experiment or Cohort", "scope");
+	if (
+		scope !== null &&
+		scope !== "FeatureFlag" &&
+		scope !== "Experiment" &&
+		scope !== "Cohort" &&
+		scope !== "Skill" &&
+		scope !== "Destination"
+	) {
+		throw invalid(
+			"invalid_choice",
+			"`scope` is FeatureFlag, Experiment, Cohort, Skill or Destination",
+			"scope",
+		);
 	}
 	const whole = (name: string, low: number, high: number) => {
 		const given = p.get(name);
@@ -650,13 +732,16 @@ async function decisionOf(a: ApprovalsAsked): Promise<string | null> {
 
 /** The object a request was asked against, as it is now: why it may not be applied, or null where it may. */
 async function drift(store: FlagStore, request: ChangeRequest): Promise<string | null> {
-	if (request.item_id === null) return null;
+	// A skill's is its route's: a publish names the version it edits from, and a newer one is 409.
+	if (request.item_id === null || request.scope === "Skill") return null;
 	const now =
 		request.scope === "FeatureFlag"
 			? await flagById(store, request.item_id)
 			: request.scope === "Cohort"
 				? await cohortById(store, request.item_id)
-				: await experimentById(store, request.item_id);
+				: request.scope === "Destination"
+					? await destinationById(store, request.item_id)
+					: await experimentById(store, request.item_id);
 	if (!now) return `${request.item_key} is gone`;
 	if (request.version !== null && now.version !== request.version) {
 		return `${request.item_key} changed since the request was made: it was at version ${request.version}, and is at ${now.version}. The agent can ask again`;

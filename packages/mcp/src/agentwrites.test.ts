@@ -103,8 +103,9 @@ const AGENT_SCOPES = ["feature_flag:write", "experiment:write", "activity_log:re
 
 describe("the flag and experiment writes", () => {
 	it("are offered with honest hints: what changes something already there may destroy it", async () => {
-		const { issue, list } = setup();
-		const tools = await list(await issue(AGENT_SCOPES, true));
+		const { issue, list, tool } = setup();
+		const agent = await issue(AGENT_SCOPES, true);
+		const tools = await list(agent);
 		const hints = (name: string) => tools.find((tool) => tool.name === name)?.annotations as Json;
 		expect(hints("create_flag")).toMatchObject({
 			readOnlyHint: false,
@@ -119,15 +120,18 @@ describe("the flag and experiment writes", () => {
 			});
 		}
 		expect(hints("changes")).toMatchObject({ readOnlyHint: true });
-		// A writing tool's answer is what it made, or what refused it, its code kept.
-		const output = tools.find((tool) => tool.name === "set_flag_rollout")?.outputSchema as Json;
+		// A writing tool's answer is what it made, or what refused it, its code kept: said by
+		// `tool_schema`, as the list says no answer's schema.
+		const answerOf = async (name: string) =>
+			((await tool(agent, "tool_schema", { name, answer: true })).structuredContent as Json)
+				.schema as Json;
+		const output = await answerOf("set_flag_rollout");
 		expect(output.type).toBe("object");
 		const either = output.anyOf as Json[];
 		expect(either).toHaveLength(2);
 		expect(either[1]).toMatchObject({ required: ["refused"] });
-		const reading = tools.find((tool) => tool.name === "flags");
-		expect(reading).toBeDefined();
-		expect((reading?.outputSchema as Json | undefined)?.anyOf).toBeUndefined();
+		expect(tools.find((one) => one.name === "flags")).toBeDefined();
+		expect((await answerOf("flags")).anyOf).toBeUndefined();
 		// A reader is offered none of them.
 		const reader = await list(await issue(["feature_flag:read"], false));
 		expect(reader.map((tool) => tool.name)).toEqual(expect.arrayContaining(["flags", "flag"]));
@@ -343,7 +347,18 @@ describe("an experiment's estimate, before it is made and as it launches (API.md
 
 describe("the tools' list", () => {
 	it("holds every write the agent policy covers, each needing a write scope", () => {
-		for (const tool of TOOLS.filter((one) => one.writes && one.name !== "create_annotation")) {
+		// `create_annotation` only adds, and `report_gap` changes nothing of the site; the
+		// definition writes change only what lists say, and a limited credential's skill is
+		// asked of a person by its route (`mcp.test.ts`).
+		const outside = new Set([
+			"create_annotation",
+			"report_gap",
+			"describe_event",
+			"describe_property",
+			"create_skill",
+			"publish_skill",
+		]);
+		for (const tool of TOOLS.filter((one) => one.writes && !outside.has(one.name))) {
 			expect(tool.feature, tool.name).toEqual(["flags", "agent_writes"]);
 			expect(
 				tool.scopes.every(

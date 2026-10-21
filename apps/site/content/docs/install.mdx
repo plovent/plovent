@@ -50,7 +50,7 @@ PLOVENT_HOST=https://plovent.example.com
 PLOVENT_PROJECT_TOKEN=phc_…
 ```
 
-`PLOVENT_API_TOKEN`, which uploads the source maps, belongs in your CI's secrets, or an untracked `.env.local`: [tokens](#tokens). Add `"@plovent/vite/client"` to `compilerOptions.types` in tsconfig.json for its modules' types.
+`PLOVENT_API_TOKEN`, which uploads the source maps, belongs in your CI's secrets, or an untracked `.env.local`: [tokens](#tokens). Cloudflare's Vite plugin copies every `.env` file's variables into the Worker's local secrets, `dist/server/.dev.vars`, which no deploy uploads; keep `dist/` out of anything you share. Add `"@plovent/vite/client"` to `compilerOptions.types` in tsconfig.json for its modules' types.
 
 ## Astro
 
@@ -68,7 +68,7 @@ import { defineConfig } from "astro/config";
 export default defineConfig({ adapter: cloudflare(), integrations: [plovent()] });
 ```
 
-It takes the same `.env`. The integration adds plovent's middleware ahead of your own, for pages rendered on demand; a prerendered page has no request to run it for.
+It takes the same `.env`. The integration adds plovent's middleware ahead of your own, for pages rendered on demand; a prerendered page has no request to run it for. A privacy page showing the deployment's notice with `<PrivacyNotice required />`, from `@plovent/astro/components/PrivacyNotice.astro`, fetches it as the page is built, and fails the build where it cannot; render that page on demand (`export const prerender = false`) where your builds cannot reach the deployment.
 
 ## Any other Vite site
 
@@ -112,6 +112,29 @@ The client starts from a module script the plugin adds to each HTML page. Where 
 ```
 
 `apiHost` is your deployment's URL with `/posthog`. Each extension loads its own module from beside the script, so keep the version pinned. jsDelivr is a third party: it sees each visitor's address, and your deployment's privacy notice does not name it. To keep it out, serve the same files, `dist/plovent-*.min.*` from the `@plovent/browser` package, from your own site, and point the tag at them. This path uploads no source maps.
+
+## From your code
+
+The Vite plugin and the Astro integration hand your code the page's client as `virtual:plovent/client`: a promise in the browser, `undefined` on a server and where capture is off. Flags, an experiment's variant and errors you catch are its extensions, found by names `@plovent/browser` exports, so add it as your own dependency: `pnpm add @plovent/browser`.
+
+```ts
+import { ErrorsExtension } from "@plovent/browser/errors";
+import { FeatureFlagsExtension } from "@plovent/browser/flags";
+import { plovent } from "virtual:plovent/client";
+
+const client = await plovent;
+client?.capture("signed_up", { plan: "pro" });
+
+const flags = client?.getExtension(FeatureFlagsExtension);
+flags?.onFeatureFlags(() => {
+	flags.isFeatureEnabled("new-pricing"); // true, false, or undefined for no such flag
+	flags.getFeatureFlag("signup-cta-test")?.variantKey; // an experiment's variant: "control", "test"
+});
+
+client?.getExtension(ErrorsExtension)?.captureException(error, { step: "import" });
+```
+
+Reading a flag counts the visitor as exposed to it, which is what an experiment measures, so read it where what it decides is shown. Uncaught errors are captured with no code. In React, read flags in an effect, after hydration: the server renders without them.
 
 ## Your site's server
 
@@ -183,4 +206,4 @@ A revoked token stops working within the minute, and so does every token it issu
 - A page's response carries `Server-Timing: cf-ray;desc="…"`.
 - The first events reach the deployment's tables within about five minutes: its roll.
 
-Your coding agent can do all of this for you: [connect it](/docs/agents).
+Your coding agent can do all of this for you: [connect it](/docs/agents). Once it has installed plovent, it drafts what later agents should know of your project, what the site is, its conversion events and your test accounts, and asks you to review it before it keeps it. It writes the events' and properties' descriptions itself; the project skill it writes waits for you to approve it, and the test-account filter, a project setting, is yours to set.

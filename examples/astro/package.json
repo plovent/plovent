@@ -1,0 +1,21 @@
+{
+  "name": "@plovent/example-astro",
+  "version": "0.0.0",
+  "private": true,
+  "description": "An Astro site on Cloudflare Workers with plovent, installed as the docs say: what an agent copies and tests against.",
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "@astrojs/cloudflare": "catalog:",
+    "@plovent/astro": "workspace:*",
+    "@plovent/browser": "workspace:*",
+    "astro": "catalog:"
+  },
+  "devDependencies": {
+    "wrangler": "catalog:"
+  }
+}

@@ -34,6 +34,7 @@
     "packages/browser/dist",
     "conformance/adapters/**",
     "apps/site/src/routeTree.gen.ts",
+    "examples/*/src/routeTree.gen.ts",
     "apps/site/src/features/landing/rack/*.gen.ts",
     "apps/site/scripts/anatomy",
     ".dependency-cruiser-known-violations.json",

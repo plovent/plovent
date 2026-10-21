@@ -5,6 +5,7 @@
  * `LibraryDO` (API.md §5.28 to §5.32, §5.36, §5.47).
  */
 
+export * from "./agents.ts";
 export * from "./alert-checks.ts";
 export * from "./alerts.ts";
 export * from "./annotations.ts";

@@ -8,6 +8,7 @@
  * and records each: `migrations` says how far an object is.
  */
 
+import { AGENT_TABLES } from "./agents.ts";
 import { ALERT_COST_TABLES, ALERT_TABLES } from "./alerts.ts";
 import { ANNOTATION_TABLES } from "./annotations.ts";
 import { DASHBOARD_TABLES } from "./dashboards.ts";
@@ -48,6 +49,7 @@ export const MIGRATIONS: readonly Migration[] = [
 	{ version: 11, name: "prompts", statements: PROMPT_TABLES },
 	{ version: 12, name: "skills", statements: SKILL_TABLES },
 	{ version: 13, name: "sharing", statements: SHARING_TABLES },
+	{ version: 14, name: "agents", statements: AGENT_TABLES },
 ];
 
 /**
