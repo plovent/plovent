@@ -327,6 +327,7 @@ export {
 	ACTIVITY_VERBS,
 	type ActivityAnswer,
 	type ActivityCall,
+	type ActivityDraft,
 	type ActivityEntry,
 	type ActivityLinks,
 	type ActivityNote,
@@ -343,6 +344,7 @@ export {
 	MAX_REASON,
 	REQUEST_VERBS,
 	SERVER_LINKS,
+	SHARE_SCOPES,
 	sharesOf,
 } from "./activity.ts";
 export {

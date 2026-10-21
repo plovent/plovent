@@ -113,6 +113,8 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET /v0/insights/{id}/answer` | `insight:read` and what its question needs | Its question's answer, alone or as a dashboard shows it **[built]** |
 | Dashboards | `GET`, `POST /v0/dashboards`; `GET`, `PATCH /v0/dashboards/{id}`; `POST …/{id}/create_insight_tile`, `/create_text_tile`, `/update_text_tile`, `/delete_tile`, `/move_tile`, `/copy_tile`, `/reorder_tiles` | `dashboard:read`; `dashboard:write` to change | PostHog's dashboards: insights and texts as tiles, under filters laid over every question (§5.28) **[built]** |
 | | `GET /v0/dashboards/{id}/answers` | `dashboard:read`, and each tile what its question needs | Every insight tile's answer, PostHog's `run_insights` **[built]** |
+| Share links | `GET`, `PATCH /v0/insights/{id}/sharing`, `/v0/dashboards/{id}/sharing`; `POST …/sharing/refresh`, `…/sharing/passwords`; `DELETE …/sharing/passwords/{password}` | the object's scope, read or write, and what its questions need | PostHog's sharing: an unlisted link to an insight or a dashboard, turned on or off, rotated, behind passwords if asked (§5.47) **[built]** |
+| | `GET`, `POST /v0/shared/{token}` | none: the token is the credential | What a link shows, answered from the cache within its rates; a link's password unlocked (§5.47) **[built]** |
 | Alerts | `GET`, `POST /v0/alerts`; `GET`, `PATCH`, `DELETE /v0/alerts/{id}` | `alert:read`; `alert:write` to change; and what the insight's question needs: `sql:read` for SQL, `metrics:read` for metrics | PostHog's insight alerts: a saved trend, funnel, SQL or metrics insight checked on a schedule, against a threshold or an anomaly detector (§5.29) **[built]** |
 | | `POST /v0/alerts/{id}/test-delivery` | `alert:write`, and what its question needs | The alert's firing event to its destinations, as a test **[built]** |
 | | `POST /v0/alerts/simulate` | `alert:read`, `insight:read`, and what the question needs | A detector over an insight's history, every point scored **[built]** |
@@ -6177,14 +6179,15 @@ Where this deliberately differs from PostHog's:
 - **This API's shapes**: lists as `{"insights": […]}` and
   `{"dashboards": […]}` with `limit`, `offset` and `has_more`;
   `created_by` the token's id; `dashboard_tiles` `{id, dashboard_id}`.
-- **Not built:** sharing and public links, templates and unlisted
+- **Not built:** templates and unlisted
   dashboards, button tiles and widgets, variables, quick filters, color
   themes and `breakdown_colors`, bulk delete and restore, views, trending
-  and `last_accessed_at`, the activity log, access levels and
+  and `last_accessed_at`, the activity log (but for share links'), access levels and
   collaborators, folders, SSE (`stream_tiles`),
   `run_insights`' text output, a durable store of answers and cache
   warming, and HogQL, events and data-table insights. Alerts are §5.29, and
   subscriptions §5.40: an insight's soft delete takes its subscriptions.
+  Share links are §5.47: a soft delete turns its share off.
 - **Not measured live yet:** the object on Cloudflare, and a dashboard
   answered through Basin SQL, which need a redeploy.
 
@@ -10671,7 +10674,8 @@ anywhere yet, `{"commit", "branch", "repo"}`, kept as
 not one, or not the web's, is refused (400, `attr` `links.change`).
 
 - `GET /v0/activity` lists the project's, newest first: by `scope`
-  (`FeatureFlag`, `Experiment`, `Cohort`), `item_id`, `principal` (`me` for the
+  (`FeatureFlag`, `Experiment`, `Cohort`, and `Insight` and `Dashboard` for
+  their share links', §5.47), `item_id`, `principal` (`me` for the
   caller), `limited`, `via`, `since` and `until`, a page of 1 to 500 at a time
   by `cursor`. `GET /v0/flags/{key}/activity` and
   `GET /v0/experiments/{id}/activity` are a flag's and an experiment's,
@@ -11262,6 +11266,161 @@ visitors hash from one, and are told apart by user agent alone; PostHog's
 heatmaps and replay restrictions for cookieless visitors, which posthog-js
 applies itself (it sends no `$snapshot` in cookieless mode); and a notice in
 any language but English.
+
+### 5.47 Share links and embeds **[built: the API; the page and the embed are not]**
+
+PostHog's sharing of an insight or a dashboard (`posthog/models/sharing_configuration.py`,
+`share_password.py`, `posthog/api/sharing.py` and its tests, at `0899a94`):
+an unlisted link, read-only, that anyone holding it can open without an
+account. Each insight and dashboard has at most one share, kept in the
+library object beside it (§5.28), so deleting the one turns the other off in
+the same transaction. The link's token is its only credential; turning the
+share off, or rotating its token, is how a link is taken back. Held to the
+cases of PostHog's `posthog/api/test/test_sharing.py` that apply here, named
+after them, and to plovent's own, in workerd over the real library, flags
+and tokens objects (`packages/api/src/sharing.test.ts`,
+`packages/library/src/sharing.test.ts`).
+
+**The owner's routes**, PostHog's under its own:
+
+| Route | Scope | What |
+| --- | --- | --- |
+| `GET /v0/insights/{id}/sharing`, `/v0/dashboards/{id}/sharing` | the object's read, and what its questions need | The share: `enabled`, `access_token`, `url`, `settings`, `password_required`, `share_passwords`, `created_at`. Before its first write, off, its token, link and `created_at` null; `settings` null until set, as PostHog's are |
+| `PATCH …/sharing` | the object's write, and what its questions need | `enabled`, `settings` (replaced whole; not an object, 400 "Invalid settings format") and `password_required`; made on its first write, with its token |
+| `POST …/sharing/refresh` | the same | A new token. The old link stops at once in this location, and within a minute everywhere |
+| `POST …/sharing/passwords` | the object's write | A password, 201: `raw_password`, 8 to 128 characters, or one made (`token_urlsafe(16)`, as PostHog makes it), answered this once as `password`, with `note` (up to 100 characters). Refused, 400, until the share asks for one ("Password protection must be enabled before creating passwords"); ten at most |
+| `DELETE …/sharing/passwords/{password}` | the object's write | Taken off, 204; one the share does not have is 404 "Password not found" |
+
+- **What its questions need, too,** since the link shows their answers to
+  anyone: a token with `insight:read` but not `query:read` cannot read the
+  share, and so its token, nor publish what it may not ask (PostHog's
+  `blocked_access_for_publisher`). A dashboard's are its tiles'.
+- **`settings` are PostHog's `SharingConfigurationSettings`,** by its names:
+  `whitelabel`, `theme` (`light`, `dark`, `system`), `noHeader`, `legend`,
+  `detailed`, `hideExtraDetails`, and a recording's `showInspector`, kept.
+  Most say how the page draws; two decide what the link carries: `detailed`
+  adds each question as it runs, filters and all, and a dashboard's filters;
+  `hideExtraDetails` leaves out when an insight was made and last changed.
+- **An SQL insight is not shared:** turning its share on is 400 at
+  `enabled`, and on a shared dashboard its tile answers `not_shared`. Its
+  rows could be events' or people's, which a link never shows.
+- **Each change is in the activity record** (§5.45), scope `Insight` or
+  `Dashboard`, item its id, key its short id or name: `sharing_enabled`,
+  `sharing_disabled`, `sharing_updated` (settings, its password asked or
+  not, a password added or taken off) and `access_token_refreshed`, PostHog's
+  three activities and one more, each with its `exposure`: turned on, a
+  password dropped or details shown is `increase`; turned off, rotated or
+  closed again `decrease`. The snapshots keep the token's last six
+  characters, never the token, which anyone reading the record could open
+  the link with. None is put back (409): a share is changed back by
+  changing it. A change that changes nothing is recorded nowhere. The
+  record is the flags object's and the share the library's, so the entry is
+  written after the change, not with it: one not written is logged.
+
+**The link: `GET /v0/shared/{token}`**, public, no API token.
+
+- **What it answers:** `{"kind": "insight", "settings", "insight"}` — the
+  insight's `short_id`, `name`, `derived_name`, `description` and `display`,
+  its `question` (its kind alone unless `detailed`), and `answer`, its
+  `kind`, `results` and `meta`'s `window`, `timezone` and `computed_at`; or,
+  in place of the answer, `error`, `{code, detail}`. Or
+  `{"kind": "dashboard", "settings", "dashboard"}` — its `name`,
+  `description`, `filters` where `detailed`, and its live tiles in reading
+  order, each its `id`, `order`, `layouts`, `color`, `show_description` and
+  `transparent_background`, and a text's `body` or an insight as above, the
+  dashboard's filters and the tile's laid over its question as
+  `…/answers` lays them.
+- **Answered as `/answer` and `/answers` answer,** the same `ask()` and
+  cache, so a link and the owner share one cached answer. Nothing the link
+  is sent asks again: `refresh`, `Cache-Control: no-cache`, overrides and
+  any other parameter change nothing. A question is computed only where the
+  cache has nothing fresh, as the cache's own rules say (§3.8), so a link
+  read a thousand times a minute in one location computes each question
+  once per five minutes at most.
+- **Never more than it shows:** no SQL (`meta.sql`), no `scanned_bytes` or
+  estimate, no rows of events or people (no list question can be saved, and
+  SQL is not shared), no who-made-it (`created_by`, `last_modified_by`), no
+  insight's or dashboard's own id (a tile's `id` and an insight's `short_id`
+  are what a page keys them by), no `dashboard_tiles`, and nothing of the
+  project's other objects. A breakdown's values are shown, as the chart
+  draws them.
+  A question's error says only `throttled` (try later) or `unavailable`,
+  never why: an engine's refusal can quote the query.
+- **404, alike,** `{"code": "not_found", "detail": "There is nothing
+  shared at this link."}` with `Cache-Control: no-store`, for a token never
+  made, rotated, a share off, or what it shared deleted: the answer says
+  nothing of which. Deleting an insight or a dashboard turns its share off,
+  and bringing it back leaves it off; a link comes back only by being turned
+  on again.
+- **Within a minute everywhere:** each location keeps what a token shows
+  for a minute (`shareCache`, the Cache API), as tokens, endpoints and
+  definitions are kept. The location where a share changes forgets it at
+  once.
+- **Rates, in each location, a minute:** `SHARE_CLIENT_RATE_LIMIT` views
+  of any link from one client address, 120 unless set (an IPv6 address by
+  its /64), counted first, so an address over its own spends nothing of the
+  link's; then `SHARE_RATE_LIMIT` views of one link, 1,200 unless set;
+  false for none. Past either, 429 `rate_limited`, `Retry-After: 60`.
+  Unknown tokens count too, so guessing is held to the address's rate.
+  Counted on the `INGEST_RATE` binding, under keys of their own, as
+  ingest's limits are (§3.10); without it, none is held.
+- **An hour of its own:** a link's questions may read `SHARE_HOURLY_BYTES`
+  an hour, a token's hour (`TOKEN_HOURLY_BYTES`, 20 GB) unless set, kept in
+  the tokens' object by what it shares, so rotating its token starts no new
+  hour, and no person's token is charged. Past it, its answers say
+  `throttled`. Without `TOKENS`, not metered.
+- **Headers fit to embed:** `Access-Control-Allow-Origin: *`, so a page
+  anywhere can read it, as PostHog's embeds can;
+  `Content-Security-Policy: frame-ancestors *`, framed by any site, as
+  PostHog's `xframe_options_exempt` shared pages are; `X-Robots-Tag:
+  noindex, nofollow`, an unlisted link; `Referrer-Policy: no-referrer`, the
+  token never sent on; `Cache-Control: private, no-cache` and a weak
+  `ETag`, 304 for an `If-None-Match` that matches, so no shared cache keeps
+  a link past its share.
+
+**A password**, PostHog's `password_required` and its share passwords:
+
+- A share that asks for one answers 401 `password_required` to a view
+  without its share token, saying only the `theme` and `whitelabel` its
+  unlock page draws with.
+- `POST /v0/shared/{token}` with `{"password"}` unlocks it: one of its
+  passwords answers `{"share_token", "expires_at"}`, good for 24 hours, sent
+  as `Authorization: Bearer …` to view it (PostHog's `shareToken`). A wrong
+  one is 401 "Incorrect password"; a link that asks for none, 400
+  `no_password`.
+- **Guessing:** each link takes 60 unlocks a minute in a location, right or
+  wrong (PostHog's `SharePasswordVolumeThrottle`), and 10 wrong ones
+  (`SharePasswordThrottle`), past which a wrong one is 429 "Too many
+  attempts on this link. Wait a minute and try again." Only wrong ones count
+  toward that, so a right one is let in whatever someone guessing has spent.
+- **Kept as hashes,** PBKDF2-SHA256 in Django's layout
+  (`pbkdf2_sha256$100000$salt$hash`), 100,000 rounds, the most a Worker's
+  Web Crypto takes, where Django's default is more. The share token is kept
+  only as its SHA-256.
+- **A session ends** with its password taken off, the token rotated, the
+  share turned off, or its password asked no more or asked again.
+
+Where this differs from PostHog's, on purpose:
+- **A rotated token stops at once,** where PostHog lets the old one work five
+  more minutes (`SHARING_TOKEN_GRACE_PERIOD_SECONDS`), and the share keeps
+  its id and passwords, where PostHog makes a new configuration and copies
+  them.
+- **JSON, not a page:** PostHog's `/shared/{token}` and `/embedded/{token}`
+  render its app; here the API answers what a page draws (below).
+- **Its token is shown only to who may read the answers,** and a GET writes
+  nothing, where PostHog's answers a fresh unsaved token on each read
+  before the first write.
+- **Unknown settings are refused,** 400, where PostHog drops them; and a
+  password needs no paid feature.
+- **Activity:** PostHog logs a password's every try, right or wrong, in its
+  activity log; here none is, so a link's visitors cannot fill the record.
+
+**Not built:** the rendered page and the embed script (`research/follow-ups.md`);
+sharing recordings and notebooks, which PostHog has: a recording is a
+person's visit, which a link here never shows, and a notebook embeds
+questions and recordings both; the share's Open Graph image; a cookie for
+the share token; whitelabelling as a paid feature; and an organization's
+switch that forbids public links (`allow_publicly_shared_resources`).
 
 ## 6. SQL: `POST /v0/sql` **[built]**
 

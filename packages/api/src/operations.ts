@@ -290,7 +290,13 @@ export const OPERATIONS = [
 		id: "revertActivity",
 		method: "POST",
 		path: "/v0/activity/{id}/revert",
-		needs: ["feature_flag:write", "experiment:write", "cohort:write"],
+		needs: [
+			"feature_flag:write",
+			"experiment:write",
+			"cohort:write",
+			"insight:write",
+			"dashboard:write",
+		],
 	},
 	// Change requests: what the agent policy refuses an agent, asked of a person (§5.45).
 	{ id: "listApprovals", method: "GET", path: "/v0/approvals", needs: "activity_log:read" },
@@ -410,6 +416,70 @@ export const OPERATIONS = [
 		path: "/v0/dashboards/{id}/reorder_tiles",
 		needs: "dashboard:write",
 	},
+	// Share links (§5.47): the object's scope, then what its questions need, since a link shows their answers.
+	{
+		id: "insightSharing",
+		method: "GET",
+		path: "/v0/insights/{id}/sharing",
+		needs: { scope: "insight:read", and: ["query:read", "metrics:read"] },
+	},
+	{
+		id: "updateInsightSharing",
+		method: "PATCH",
+		path: "/v0/insights/{id}/sharing",
+		needs: { scope: "insight:write", and: ["query:read", "metrics:read"] },
+	},
+	{
+		id: "refreshInsightSharing",
+		method: "POST",
+		path: "/v0/insights/{id}/sharing/refresh",
+		needs: { scope: "insight:write", and: ["query:read", "metrics:read"] },
+	},
+	{
+		id: "createInsightSharePassword",
+		method: "POST",
+		path: "/v0/insights/{id}/sharing/passwords",
+		needs: "insight:write",
+	},
+	{
+		id: "deleteInsightSharePassword",
+		method: "DELETE",
+		path: "/v0/insights/{id}/sharing/passwords/{password}",
+		needs: "insight:write",
+	},
+	{
+		id: "dashboardSharing",
+		method: "GET",
+		path: "/v0/dashboards/{id}/sharing",
+		needs: { scope: "dashboard:read", and: ["query:read", "metrics:read"] },
+	},
+	{
+		id: "updateDashboardSharing",
+		method: "PATCH",
+		path: "/v0/dashboards/{id}/sharing",
+		needs: { scope: "dashboard:write", and: ["query:read", "metrics:read"] },
+	},
+	{
+		id: "refreshDashboardSharing",
+		method: "POST",
+		path: "/v0/dashboards/{id}/sharing/refresh",
+		needs: { scope: "dashboard:write", and: ["query:read", "metrics:read"] },
+	},
+	{
+		id: "createDashboardSharePassword",
+		method: "POST",
+		path: "/v0/dashboards/{id}/sharing/passwords",
+		needs: "dashboard:write",
+	},
+	{
+		id: "deleteDashboardSharePassword",
+		method: "DELETE",
+		path: "/v0/dashboards/{id}/sharing/passwords/{password}",
+		needs: "dashboard:write",
+	},
+	// What a share link shows, to anyone with the link: its token is the credential (§5.47).
+	{ id: "shared", method: "GET", path: "/v0/shared/{token}", needs: "nothing" },
+	{ id: "unlockShared", method: "POST", path: "/v0/shared/{token}", needs: "nothing" },
 	{
 		id: "listAlerts",
 		method: "GET",

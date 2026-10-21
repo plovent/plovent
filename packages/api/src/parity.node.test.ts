@@ -127,6 +127,16 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 	"/v0/dashboards/{id}/move_tile": "writes",
 	"/v0/dashboards/{id}/copy_tile": "writes",
 	"/v0/dashboards/{id}/reorder_tiles": "writes",
+	"/v0/insights/{id}/sharing": "a share link's settings (§5.47): reads no property",
+	"/v0/insights/{id}/sharing/refresh": "writes",
+	"/v0/insights/{id}/sharing/passwords": "writes",
+	"/v0/insights/{id}/sharing/passwords/{password}": "writes",
+	"/v0/dashboards/{id}/sharing": "a share link's settings (§5.47): reads no property",
+	"/v0/dashboards/{id}/sharing/refresh": "writes",
+	"/v0/dashboards/{id}/sharing/passwords": "writes",
+	"/v0/dashboards/{id}/sharing/passwords/{password}": "writes",
+	"/v0/shared/{token}":
+		"saved questions, asked by /v0/query's own `ask()` through a link: the questions are compared through /v0/query",
 	"/v0/alerts": "insight alerts, kept in the library object (API.md §5.29): read no event",
 	"/v0/alerts/simulate":
 		"a saved question, asked by /v0/query's own `ask()`, then scored: the questions are compared through /v0/query",

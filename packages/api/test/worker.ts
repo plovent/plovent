@@ -1,9 +1,10 @@
 // Test-only entrypoint: exists so the Workers test pool has a Worker to host
-// TokenDO, FlagsDO, DestinationsDO and IssuesDO. The real entrypoint is apps/edge-self.
+// TokenDO, FlagsDO, DestinationsDO, IssuesDO and LibraryDO. The real entrypoint is apps/edge-self.
 import { IssuesDO, type LifecycleStoreOptions } from "@plovent/error-tracking";
 import { type ActivityArchive, FlagsDO, r2ActivityArchive } from "@plovent/flags";
 
 export { DestinationsDO } from "@plovent/destinations";
+export { LibraryDO } from "@plovent/library";
 export { FlagsDO };
 export { TokenDO } from "../src/tokens.ts";
 export { IssuesDO };

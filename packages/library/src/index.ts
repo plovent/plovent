@@ -1,8 +1,8 @@
 /**
  * The project's library: what people save — insights, dashboards and their
- * tiles, alerts, annotations, notebooks, recording playlists and endpoints —
- * in one Durable Object per project, `LibraryDO` (API.md §5.28 to §5.32,
- * §5.36).
+ * tiles, alerts, annotations, notebooks, recording playlists, endpoints and
+ * insights' and dashboards' share links — in one Durable Object per project,
+ * `LibraryDO` (API.md §5.28 to §5.32, §5.36, §5.47).
  */
 
 export * from "./alert-checks.ts";
@@ -35,6 +35,7 @@ export * from "./notebooks.ts";
 export * from "./object.ts";
 export * from "./playlists.ts";
 export * from "./prompts.ts";
+export * from "./sharing.ts";
 export * from "./skills.ts";
 export * from "./refusals.ts";
 export * from "./rrule.ts";

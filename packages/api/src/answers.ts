@@ -65,7 +65,7 @@ export interface SqlAsked {
  * The question a tile or insight runs: its own, the layers over it, and as
  * `/v0/query` reads it; or its SQL, as `POST /v0/sql` answers it.
  */
-type Effective = {
+export type Effective = {
 	/** As shown: the saved question with the layers laid over it, and its version. */
 	shown: Record<string, unknown>;
 } & (
@@ -73,7 +73,7 @@ type Effective = {
 	| { sql: SqlAsked }
 );
 
-function effective(
+export function effective(
 	insight: StoredInsight,
 	dashboard: Layer | undefined,
 	tile: Layer | undefined,

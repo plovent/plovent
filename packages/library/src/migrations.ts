@@ -18,6 +18,7 @@ import { LOGS_ALERT_TABLES } from "./logs-alerts.ts";
 import { NOTEBOOK_TABLES } from "./notebooks.ts";
 import { PLAYLIST_TABLES } from "./playlists.ts";
 import { PROMPT_TABLES } from "./prompts.ts";
+import { SHARING_TABLES } from "./sharing.ts";
 import { SKILL_TABLES } from "./skills.ts";
 import { SUBSCRIPTION_TABLES } from "./subscriptions.ts";
 import type { Sql, Transact } from "./sql.ts";
@@ -46,6 +47,7 @@ export const MIGRATIONS: readonly Migration[] = [
 	{ version: 10, name: "subscriptions", statements: SUBSCRIPTION_TABLES },
 	{ version: 11, name: "prompts", statements: PROMPT_TABLES },
 	{ version: 12, name: "skills", statements: SKILL_TABLES },
+	{ version: 13, name: "sharing", statements: SHARING_TABLES },
 ];
 
 /**

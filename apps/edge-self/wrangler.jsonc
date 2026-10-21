@@ -151,6 +151,13 @@
     // "DAILY_EVENT_QUOTA": 1000000,
     // "INGEST_RATE_LIMIT": 12000,
     // "INGEST_CLIENT_RATE_LIMIT": 1200,
+    // Share links (API.md §5.47), counted on INGEST_RATE too: SHARE_RATE_LIMIT
+    // views of one link a minute in each location, 1,200 unless set, and
+    // SHARE_CLIENT_RATE_LIMIT from one client address, 120 (false for none);
+    // a link's questions read at most SHARE_HOURLY_BYTES an hour, a token's
+    // hour (TOKEN_HOURLY_BYTES) unless set.
+    // "SHARE_RATE_LIMIT": 1200,
+    // "SHARE_CLIENT_RATE_LIMIT": 120,
     // Error tracking fetches a script's source map from the project's own
     // hosts only — its `source_map_hosts` setting, else the site of the page
     // the exception came from — and at most SOURCE_MAP_FETCHES_PER_HOUR

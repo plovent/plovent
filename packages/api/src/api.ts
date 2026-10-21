@@ -302,6 +302,7 @@ import {
 	skillVersions,
 } from "./skills.ts";
 import * as promptsApi from "./prompts.ts";
+import * as sharing from "./sharing.ts";
 import { actionFieldsOf, actionIdsIn, actionJson, listedActions, loadActions } from "./actions.ts";
 import { cohortIdsIn, loadCohorts } from "./cohorts.ts";
 import { groupTypesOf, namesGroupTypes } from "./groups.ts";
@@ -592,6 +593,12 @@ export interface ApiEnv {
 	LOGS_ALERT_MAX_BYTES?: string | number;
 	/** `off`: no agent writes flags or experiments anywhere in the deployment (§5.45). */
 	AGENT_WRITES?: string;
+	/** Views a minute of one share link in each location: 1,200 unless set; false for none (§5.47). */
+	SHARE_RATE_LIMIT?: string | number | boolean;
+	/** Views a minute of share links from one client address in each location: 120 unless set; false for none. */
+	SHARE_CLIENT_RATE_LIMIT?: string | number | boolean;
+	/** What one share link's questions may read an hour, in bytes: a token's hour, `TOKEN_HOURLY_BYTES`, unless set. Kept only with `TOKENS`. */
+	SHARE_HOURLY_BYTES?: string | number;
 }
 
 /** What `GET /v0` says of a project's public ingest's limits (§3.10, §4.1); null for none held. */
@@ -708,6 +715,10 @@ export interface ApiOptions {
 	definitionCache?: EndpointCache;
 	/** Where a location keeps what PostHog's SDKs fetch prompts by, a minute (§5.42): the Cache API. Without it, every fetch asks the library object. */
 	promptCache?: EndpointCache;
+	/** Where a location keeps what a share link shows, a minute (§5.47): the Cache API. Without it, every view asks the library object. */
+	shareCache?: EndpointCache;
+	/** What holds share links to their rates (§5.47): Workers Rate Limiting. Without it, none is held. */
+	shareLimiter?: sharing.ShareLimiter;
 	/** Whether views can be materialized (§5.37): the `MODEL_RUNS` Workflow, `TABLES` and a catalog token that writes. */
 	models?: { materializes: boolean };
 	/** What AI evaluations need besides the flags object: their keys' seal, model calls, runs and backfills (§5.43). Without it, they answer `not_configured`. */
@@ -1715,6 +1726,77 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		json(dashboardJson(await copyTile(libraryOf(a), a.id, await readBody(a.request)))),
 	reorderTiles: async (a) =>
 		json(dashboardJson(await reorderTiles(libraryOf(a), a.id, await readBody(a.request)))),
+	// Share links (§5.47): the object's scope, then what the link would show, asked of the router.
+	insightSharing: {
+		holding: async (a, holds) =>
+			json(await sharing.readSharing(shareOwnerOf(a, holds), "insight", a.id)),
+	},
+	updateInsightSharing: {
+		holding: async (a, holds) =>
+			json(
+				await sharing.updateSharing(
+					shareOwnerOf(a, holds),
+					"insight",
+					a.id,
+					await readBody(a.request),
+				),
+			),
+	},
+	refreshInsightSharing: {
+		holding: async (a, holds) =>
+			json(await sharing.refreshSharing(shareOwnerOf(a, holds), "insight", a.id)),
+	},
+	createInsightSharePassword: async (a) =>
+		json(
+			await sharing.createSharePassword(
+				shareOwnerOf(a),
+				"insight",
+				a.id,
+				await readBodyOrNothing(a.request),
+			),
+			201,
+		),
+	deleteInsightSharePassword: async (a) => {
+		await sharing.deleteSharePassword(shareOwnerOf(a), "insight", a.id, a.ids[1] ?? "");
+		return new Response(null, { status: 204 });
+	},
+	dashboardSharing: {
+		holding: async (a, holds) =>
+			json(await sharing.readSharing(shareOwnerOf(a, holds), "dashboard", a.id)),
+	},
+	updateDashboardSharing: {
+		holding: async (a, holds) =>
+			json(
+				await sharing.updateSharing(
+					shareOwnerOf(a, holds),
+					"dashboard",
+					a.id,
+					await readBody(a.request),
+				),
+			),
+	},
+	refreshDashboardSharing: {
+		holding: async (a, holds) =>
+			json(await sharing.refreshSharing(shareOwnerOf(a, holds), "dashboard", a.id)),
+	},
+	createDashboardSharePassword: async (a) =>
+		json(
+			await sharing.createSharePassword(
+				shareOwnerOf(a),
+				"dashboard",
+				a.id,
+				await readBodyOrNothing(a.request),
+			),
+			201,
+		),
+	deleteDashboardSharePassword: async (a) => {
+		await sharing.deleteSharePassword(shareOwnerOf(a), "dashboard", a.id, a.ids[1] ?? "");
+		return new Response(null, { status: 204 });
+	},
+	// What a share link shows, to anyone with it: the token is the credential.
+	shared: (a) => sharing.answerShared(shareLinkOf(a), a.request, a.id),
+	unlockShared: async (a) =>
+		sharing.unlockShared(shareLinkOf(a), a.request, a.id, await readBody(a.request)),
 	// Insight alerts (§5.29): one the token may not ask the question of is not there.
 	listAlerts: {
 		holding: async (a, holds) => json(await listAlerts(libraryOf(a), a.url, holds)),
@@ -4428,6 +4510,88 @@ function libraryOf(a: Asked): LibraryClient {
 
 /** Who writes an insight or a dashboard, and when. */
 const libraryWriterOf = (a: Asked): Writer => ({ by: a.caller.id, now: a.now() });
+
+/**
+ * What a share's owner's routes are given (§5.47): the library, whether the
+ * caller holds what the link shows, the link's URL — under `PUBLIC_URL`, or
+ * the request's own origin, naming its project where the deployment serves
+ * several — and the activity record, where the flags object keeps one.
+ */
+function shareOwnerOf(
+	a: Asked,
+	holds: (scope: Scope) => boolean = () => true,
+): sharing.OwnerContext {
+	const flags = a.options.flags;
+	const record = flags?.recordActivity?.bind(flags);
+	const origin = a.env.PUBLIC_URL?.replace(/\/+$/u, "") ?? new URL(a.request.url).origin;
+	const project = a.project ? `?project=${encodeURIComponent(a.project.id)}` : "";
+	return {
+		store: libraryOf(a),
+		holds,
+		by: libraryWriterOf(a),
+		urlOf: (token) => `${origin}/v0/shared/${token}${project}`,
+		note: flags ? agentWrites.noteOf(writesAsked(a)) : null,
+		...(record ? { record } : {}),
+		...(a.options.shareCache ? { cache: a.options.shareCache } : {}),
+		project: projectOf(a.env),
+	};
+}
+
+/** A share link's limit from its var: the default unless set, false for none. */
+function shareLimitOf(
+	value: string | number | boolean | undefined,
+	fallback: number,
+): number | false {
+	if (value === undefined || value === "") return fallback;
+	if (value === false || String(value).trim().toLowerCase() === "false") return false;
+	const n = Number(value);
+	return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+}
+
+/**
+ * What a share link is answered with (§5.47): the project's library, the
+ * location's copy and rates, and `/v0/query`'s own asking, its questions
+ * metered an hour by what the link shares — not by its token, so rotating
+ * it starts no new hour.
+ */
+function shareLinkOf(a: Unauthenticated): sharing.LinkContext {
+	const { env, options, now } = a;
+	const tokens = options.tokens ?? (env.TOKENS ? objectTokenStore(env.TOKENS) : undefined);
+	const budget = Number(env.SHARE_HOURLY_BYTES ?? hourlyBytesOf(env));
+	return {
+		store: options.library,
+		project: projectOf(env),
+		now: now(),
+		...(options.shareCache ? { cache: options.shareCache } : {}),
+		...(options.shareLimiter ? { limiter: options.shareLimiter } : {}),
+		limits: {
+			link: shareLimitOf(env.SHARE_RATE_LIMIT, sharing.DEFAULT_SHARE_RATE_LIMIT),
+			client: shareLimitOf(env.SHARE_CLIENT_RATE_LIMIT, sharing.DEFAULT_SHARE_CLIENT_RATE_LIMIT),
+		},
+		ask: async (question, share) => {
+			const hour = hourOf(now());
+			const id = `share:${projectOf(env)}:${share.kind}:${share.object}`;
+			const meter: Meter | undefined = tokens
+				? {
+						budget: Number.isFinite(budget) && budget > 0 ? Math.floor(budget) : hourlyBytesOf(env),
+						resets: hour + 3_600_000,
+						used: () => tokens.used(id, hour),
+						charge: (bytes) => {
+							const charged = tokens.charge(id, hour, bytes).catch((error: unknown) => {
+								console.error(
+									"could not charge a share link's hour",
+									error instanceof Error ? error.message : "error",
+								);
+							});
+							options.waitUntil?.(charged);
+						},
+					}
+				: undefined;
+			const asking = { ...answering(env, options, now), ...(meter ? { meter } : {}) };
+			return ask(question, await preparing(asking, options, question));
+		},
+	};
+}
 
 /** An insight saved with a parked product's question, such as `metrics`, refused as asking it is (§3.12). */
 function refuseParkedInsight(a: Asked, body: unknown): void {

@@ -95,6 +95,7 @@ import {
 	MAX_BATCH_EVENTS,
 	rateLimits,
 	type RateLimitBinding,
+	shareLimiter,
 } from "@plovent/edge";
 import {
 	DEFAULT_MAX_RETENTION_DAYS,
@@ -1603,6 +1604,17 @@ interface Env {
 	/** Requests a minute one client address may send a project in one location: 1,200 unless set; false for none. */
 	INGEST_CLIENT_RATE_LIMIT?: string | number | boolean;
 	/**
+	 * Share links' rates (API.md §5.47), counted on `INGEST_RATE` under keys
+	 * of their own: views a minute of one link in each location, 1,200 unless
+	 * set, and from one client address, 120; false for none. Without the
+	 * binding, none is held, and the links' hourly budget alone holds what
+	 * they read.
+	 */
+	SHARE_RATE_LIMIT?: string | number | boolean;
+	SHARE_CLIENT_RATE_LIMIT?: string | number | boolean;
+	/** What one share link's questions may read an hour, in bytes: a token's hour unless set (§5.47). */
+	SHARE_HOURLY_BYTES?: string | number;
+	/**
 	 * Each project's usage (API.md §3.10, §5.22): its days' stored events,
 	 * which its daily quota is held to, and its hours' source map fetches.
 	 * Without it, no quota is held and fetches have no budget.
@@ -2223,6 +2235,9 @@ const worker = {
 			definitionCache: cacheApiEndpointCache(caches.default),
 			// What PostHog's SDKs fetch prompts by, a minute (API.md §5.42).
 			promptCache: cacheApiEndpointCache(caches.default),
+			// What a share link shows, a minute; its views held to their rates (§5.47).
+			shareCache: cacheApiEndpointCache(caches.default),
+			...(env.INGEST_RATE ? { shareLimiter: shareLimiter(env.INGEST_RATE) } : {}),
 			waitUntil: (promise) => ctx.waitUntil(promise),
 			...(rollup_covers ? { rollup_covers } : {}),
 			...(late_index ? { late_index } : {}),

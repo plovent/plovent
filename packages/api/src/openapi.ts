@@ -22,6 +22,7 @@ import * as evaluationSchema from "./evaluationschema.ts";
 import * as experimentSchema from "./experimentschema.ts";
 import * as logsAlertSchema from "./logsalertschema.ts";
 import * as subscriptionSchema from "./subscriptionschema.ts";
+import * as sharingSchema from "./sharingschema.ts";
 
 const COMPONENTS = {
 	Instant: schema.Instant,
@@ -470,6 +471,7 @@ const COMPONENTS = {
 	...experimentSchema.COMPONENTS,
 	...logsAlertSchema.COMPONENTS,
 	...subscriptionSchema.COMPONENTS,
+	...sharingSchema.COMPONENTS,
 	Error: schema.ErrorBody,
 };
 
@@ -3560,6 +3562,8 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	...logsAlertSchema.logsAlertDocs({ answer, body, failures, query, id: ID }),
 	// Subscriptions (§5.40), described beside their shapes.
 	...subscriptionSchema.subscriptionDocs({ answer, body, failures, query, id: ID }),
+	// Share links (§5.47), described beside their shapes.
+	...sharingSchema.sharingDocs({ answer, body, failures, id: ID }),
 };
 
 /**

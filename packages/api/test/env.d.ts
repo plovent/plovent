@@ -2,6 +2,7 @@ import type { DestinationsDO } from "@plovent/destinations";
 import type { FlagsDO } from "@plovent/flags";
 import type { TokenDO } from "../src/tokens.ts";
 import type { IssuesDO } from "@plovent/error-tracking";
+import type { LibraryDO } from "@plovent/library";
 import type { ArchivingFlagsDO, LimitedIssuesDO } from "./worker.ts";
 
 declare global {
@@ -16,6 +17,8 @@ declare global {
 			ISSUES: DurableObjectNamespace<IssuesDO>;
 			/** An issues object allowing two issue-created notices an hour. */
 			LIMITED_ISSUES: DurableObjectNamespace<LimitedIssuesDO>;
+			/** The project's library: insights, dashboards and their share links. */
+			LIBRARY: DurableObjectNamespace<LibraryDO>;
 			/** Set by the test projects' configs: `objectSql` holds each object's SQL to Cloudflare's limits. */
 			SQL_LIMITS_STRICT?: string;
 		}

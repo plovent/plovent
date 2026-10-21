@@ -15,6 +15,8 @@
       { "name": "ISSUES", "class_name": "IssuesDO" },
       // An issues object whose project may send two issue-created notices an hour.
       { "name": "LIMITED_ISSUES", "class_name": "LimitedIssuesDO" },
+      // The project's library: insights, dashboards and their share links (API.md §5.47).
+      { "name": "LIBRARY", "class_name": "LibraryDO" },
     ],
   },
   "exports": {
@@ -24,6 +26,7 @@
     "ArchivingFlagsDO": { "type": "durable-object", "storage": "sqlite" },
     "IssuesDO": { "type": "durable-object", "storage": "sqlite" },
     "LimitedIssuesDO": { "type": "durable-object", "storage": "sqlite" },
+    "LibraryDO": { "type": "durable-object", "storage": "sqlite" },
   },
   "r2_buckets": [{ "binding": "ARCHIVE", "bucket_name": "plovent-api-test-archive" }],
 }

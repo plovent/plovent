@@ -10,6 +10,7 @@ export {
 	type RateLimited,
 	rateLimits,
 	type RateLimitsOptions,
+	shareLimiter,
 } from "./limits.ts";
 export { RECORDING_LIMITS, type RecordingsPort } from "./recordings.ts";
 /** The most events one request may carry (API.md §3.10). */

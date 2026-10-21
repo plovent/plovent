@@ -127,6 +127,25 @@ export function rateLimits(
 }
 
 /**
+ * A share link's views and unlocks (API.md §5.47), counted on the same
+ * binding in the same unit: each key the API's own (`share-link:…`,
+ * `share-client:…`), so none shares a count with ingest's, and each request
+ * counted once.
+ */
+export function shareLimiter(
+	binding: RateLimitBinding,
+	random: () => number = Math.random,
+): {
+	take(key: string, limit: number): Promise<boolean>;
+	address(request: Request): string | null;
+} {
+	return {
+		take: (key, limit) => take(binding, key, limit, 1, random),
+		address: clientAddress,
+	};
+}
+
+/**
  * Counts a request against a limit of `limit` a minute, `counts` times: on
  * one of the limit's keys of a unit each, or more than once a count where
  * the limit is under a unit. False once any count is refused.

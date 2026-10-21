@@ -24,14 +24,25 @@
 import type { StoredExperiment } from "./experiments.ts";
 import type { Config, Rule } from "./types.ts";
 
-export const ACTIVITY_SCOPES = ["FeatureFlag", "Experiment", "Cohort"] as const;
+export const ACTIVITY_SCOPES = [
+	"FeatureFlag",
+	"Experiment",
+	"Cohort",
+	"Insight",
+	"Dashboard",
+] as const;
 /**
  * PostHog's scope names: what the record is of. A flag, whoever changes it:
  * a person, an agent, or a survey or an early access feature writing the
- * flags it owns; an experiment, a web experiment among them; and a cohort,
- * whose definition decides whom the flags reading it reach.
+ * flags it owns; an experiment, a web experiment among them; a cohort,
+ * whose definition decides whom the flags reading it reach; and an insight's
+ * or a dashboard's share link (API.md §5.47), which the library object
+ * keeps and records here after (`recordActivity` on the store).
  */
 export type ActivityScope = (typeof ACTIVITY_SCOPES)[number];
+
+/** The scopes whose entries are share links': none is a flag's, an experiment's or a cohort's. */
+export const SHARE_SCOPES: readonly ActivityScope[] = ["Insight", "Dashboard"];
 
 /** The scopes the agent policy's counts are of: what it limits. */
 export const POLICY_SCOPES: readonly ActivityScope[] = ["FeatureFlag", "Experiment"];
@@ -61,6 +72,12 @@ export const ACTIVITY_VERBS = [
 	"denied",
 	"expired",
 	"failed",
+	// A share link's (§5.47), PostHog's "sharing enabled", "sharing disabled" and
+	// "access token refreshed"; and its settings or passwords changed.
+	"sharing_enabled",
+	"sharing_disabled",
+	"sharing_updated",
+	"access_token_refreshed",
 ] as const;
 /** What happened, as PostHog's activity names it where it has the verb. */
 export type ActivityVerb = (typeof ACTIVITY_VERBS)[number];
@@ -382,6 +399,13 @@ export function reversibility(
 			irreversible: "A request changes nothing: what came of it is its own entry.",
 		};
 	}
+	if (SHARE_SCOPES.includes(scope)) {
+		return {
+			reversible: false,
+			irreversible:
+				"A share link is changed back by changing it: a rotated token is never brought back, and who saw the link while it was on has seen it.",
+		};
+	}
 	if (scope === "FeatureFlag" && owner !== undefined) {
 		return {
 			reversible: false,
@@ -478,6 +502,12 @@ const FIELDS_COMPARED = [
 	"metrics_secondary",
 	"holdout_id",
 	"tags",
+	// A share link's (§5.47).
+	"enabled",
+	"access_token_suffix",
+	"settings",
+	"password_required",
+	"passwords",
 ] as const;
 
 /** PostHog's `Change`s: each field that differs, before and after, worked out from the snapshots. */
@@ -547,7 +577,7 @@ export function entryOf(id: number, draft: ActivityDraft): ActivityEntry {
 	const exposure =
 		draft.scope === "FeatureFlag"
 			? flagExposure(draft.before, draft.after)
-			: draft.scope === "Cohort"
+			: draft.scope === "Cohort" || SHARE_SCOPES.includes(draft.scope)
 				? (draft.exposure ?? "none")
 				: experimentExposure(draft.activity, draft.flag_before, draft.flag_after);
 	const { reversible, irreversible } = reversibility(

@@ -860,6 +860,19 @@ PostHog's saved insights, dashboards, alerts, annotations, notebooks, recording 
       test_endpoint_versioning.py, test_endpoint_execution.py,
       test_endpoint_psak_auth.py, test_endpoint_logs.py,
       test_openapi_spec.py)
+    packages/library/src/sharing.ts and packages/api/src/ (sharing.ts,
+    sharingschema.ts), from commit 0899a94ab2a9f6f82f9a2e81bbdd847a21489f9d
+    (API.md §5.47)
+      share links as PostHog keeps them: a share's switch, access token,
+      settings and passwords, its rotation, the publish gate, the activity
+      it logs, and the throttles on a link's passwords, from posthog/models/
+      (sharing_configuration.py, share_password.py), posthog/api/sharing.py,
+      posthog/rate_limit.py (SharePasswordThrottle,
+      SharePasswordVolumeThrottle) and the SharingConfigurationSettings of
+      frontend/src/queries/schema/schema-general.ts
+    packages/api/src/sharing.test.ts, at that commit
+      the cases of posthog/api/test/test_sharing.py that apply here, each
+      named after PostHog's
     From commit 019dfc51092f0ffbee804bc3f7156de9402ef964 (API.md §5.29,
     §5.41), each credited at the point of use:
     packages/alerts/src/schedule.ts

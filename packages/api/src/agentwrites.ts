@@ -991,14 +991,24 @@ export async function annotateExperiment(
 // ---------------------------------------------------------------------------
 // The record.
 
-const SCOPES_READ = new Set<string>(["FeatureFlag", "Experiment", "Cohort"]);
+const SCOPES_READ = new Set<string>([
+	"FeatureFlag",
+	"Experiment",
+	"Cohort",
+	"Insight",
+	"Dashboard",
+]);
 
 /** The record's page asked: filters, then a page of 1 to 500, 100 unless sent. */
 function queryOf(url: URL, fixed: Partial<ActivityQuery>): ActivityQuery {
 	const p = url.searchParams;
 	const scope = p.get("scope");
 	if (scope !== null && !SCOPES_READ.has(scope)) {
-		throw invalid("invalid_choice", "`scope` is FeatureFlag, Experiment or Cohort", "scope");
+		throw invalid(
+			"invalid_choice",
+			"`scope` is FeatureFlag, Experiment, Cohort, Insight or Dashboard",
+			"scope",
+		);
 	}
 	const time = (name: string) => {
 		const given = p.get(name);
@@ -1200,14 +1210,22 @@ async function changedSince(store: FlagStore, entry: ActivityEntry): Promise<Api
 	return error;
 }
 
-/** Whether a revert's scope is a flag's, an experiment's or a cohort's: what it needs to be made. */
+/**
+ * Whether a revert's scope is a flag's, an experiment's or a cohort's: what
+ * it needs to be made. A share link's entry is never put back (§5.47), and
+ * is refused with its object's write scope held.
+ */
 export async function revertScope(store: FlagStore, id: string) {
 	const { scope } = await entryAt(store, id);
 	return scope === "FeatureFlag"
 		? "feature_flag:write"
 		: scope === "Cohort"
 			? "cohort:write"
-			: "experiment:write";
+			: scope === "Insight"
+				? "insight:write"
+				: scope === "Dashboard"
+					? "dashboard:write"
+					: "experiment:write";
 }
 
 /** `POST /v0/activity/{id}/revert`: a change put back, itself an entry that can be put back. */

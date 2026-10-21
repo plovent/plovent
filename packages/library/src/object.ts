@@ -152,6 +152,15 @@ import {
 } from "./prompts.ts";
 import type { Outcome } from "./refusals.ts";
 import {
+	type ShareChange,
+	type ShareChanged,
+	Sharing,
+	type ShareKind,
+	type SharePasswordView,
+	type ShareView,
+	type StoredShare,
+} from "./sharing.ts";
+import {
 	type CreationMode,
 	type DashboardFilter,
 	type DashboardSearchRow,
@@ -339,6 +348,8 @@ export class Library {
 	readonly definitions: Definitions;
 	/** Insight and dashboard subscriptions and their deliveries (API.md §5.40). */
 	readonly subscriptions: SubscriptionBook;
+	/** Insights' and dashboards' share links (API.md §5.47). */
+	readonly sharing: Sharing;
 	private readonly transact: Transact;
 
 	constructor(sql: Sql, options: { transact?: Transact; now?: number } = {}) {
@@ -356,6 +367,7 @@ export class Library {
 		this.prompts = new Prompts(sql, this.transact);
 		this.definitions = new Definitions(sql, this.transact);
 		this.subscriptions = new SubscriptionBook(sql, this.transact, this.insights, this.dashboards);
+		this.sharing = new Sharing(sql, this.transact);
 	}
 
 	/** A write as one transaction, a refusal answered rather than thrown. */
@@ -446,6 +458,8 @@ export class Library {
 				this.alerts.removeForInsight(id);
 			// Its subscriptions go with it, paused and deleted ones too, and their deliveries, as PostHog's do (§5.40).
 			if (change.deleted === true) this.subscriptions.removeForInsight(id);
+			// Its share link goes off with it, and stays off brought back (§5.47).
+			if (change.deleted === true) this.sharing.disable("insight", [id], change.now);
 			return this.insight(String(id), true);
 		});
 	}
@@ -714,9 +728,12 @@ export class Library {
 							: [],
 					);
 					this.insights.setDeleted(only, true, change.now);
+					this.sharing.disable("insight", only, change.now);
 				}
 				for (const tile of this.dashboards.tilesOf(id))
 					this.dashboards.putTile({ ...tile, deleted: true });
+				// Its share link goes off with it, and stays off brought back (§5.47).
+				this.sharing.disable("dashboard", [id], change.now);
 			}
 			this.dashboards.update(id, {
 				...current,
@@ -1011,7 +1028,60 @@ export class Library {
 			return { dashboard: this.view(dashboardId) };
 		});
 	}
+
+	// ---- Share links (§5.47) ------------------------------------------------
+
+	/** Whether what a share names is there: an insight or a dashboard, not deleted. */
+	private shareable(kind: ShareKind, id: number): boolean {
+		return kind === "insight" ? this.insights.byId(id) !== null : this.dashboards.get(id) !== null;
+	}
+
+	changeShare(kind: ShareKind, id: number, change: ShareChange, by: Writer): Outcome<ShareChanged> {
+		return this.sharing.change(kind, id, change, by, () => this.shareable(kind, id));
+	}
+
+	rotateShare(kind: ShareKind, id: number, by: Writer): Outcome<ShareChanged> {
+		return this.sharing.rotate(kind, id, by, () => this.shareable(kind, id));
+	}
+
+	addSharePassword(
+		kind: ShareKind,
+		id: number,
+		password: { hash: string; note: string },
+		by: Writer,
+	): Outcome<{ password: SharePasswordView; share: StoredShare }> {
+		return this.sharing.addPassword(kind, id, password, by, () => this.shareable(kind, id));
+	}
+
+	/**
+	 * What a share link shows, by its token: the share, on, and its insight or
+	 * its dashboard as read, live tiles only. Null for a token no share has,
+	 * a share off, or what it shares deleted: a link says nothing of which.
+	 */
+	shared(token: string): SharedObject | null {
+		const share = this.sharing.byToken(token);
+		if (!share?.enabled) return null;
+		if (share.kind === "insight") {
+			const insight = this.insights.byId(share.object);
+			return insight ? { share, insight } : null;
+		}
+		const dashboard = this.dashboard(share.object);
+		return dashboard ? { share, dashboard } : null;
+	}
+
+	/** A shared link's passwords' hashes, for its unlock to check: null where the link shows nothing. */
+	sharePasswords(
+		token: string,
+	): { share: StoredShare; hashes: Array<{ id: number; hash: string }> } | null {
+		const found = this.shared(token);
+		return found ? { share: found.share, hashes: this.sharing.hashes(found.share.id) } : null;
+	}
 }
+
+/** What a share link shows: the share, and its insight or its dashboard. */
+export type SharedObject =
+	| { share: StoredShare; insight: StoredInsight }
+	| { share: StoredShare; dashboard: DashboardView };
 
 /** What the object reads of its Worker's environment: alerts' checks and settings (API.md §5.29). */
 export interface LibraryEnv {
@@ -1141,6 +1211,47 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 	}
 	reorderTiles(project: string, dashboardId: number, order: number[], mode: ReorderLayout) {
 		return this.of(project).reorderTiles(dashboardId, order, mode);
+	}
+
+	// Share links (API.md §5.47).
+	share(project: string, kind: ShareKind, id: number) {
+		return this.of(project).sharing.get(kind, id);
+	}
+	changeShare(project: string, kind: ShareKind, id: number, change: ShareChange, by: Writer) {
+		return this.of(project).changeShare(kind, id, change, by);
+	}
+	rotateShare(project: string, kind: ShareKind, id: number, by: Writer) {
+		return this.of(project).rotateShare(kind, id, by);
+	}
+	addSharePassword(
+		project: string,
+		kind: ShareKind,
+		id: number,
+		password: { hash: string; note: string },
+		by: Writer,
+	) {
+		return this.of(project).addSharePassword(kind, id, password, by);
+	}
+	removeSharePassword(project: string, kind: ShareKind, id: number, passwordId: number) {
+		return this.of(project).sharing.removePassword(kind, id, passwordId);
+	}
+	shared(project: string, token: string) {
+		return this.of(project).shared(token);
+	}
+	sharePasswords(project: string, token: string) {
+		return this.of(project).sharePasswords(token);
+	}
+	openShareSession(
+		project: string,
+		token: string,
+		passwordId: number,
+		sessionHash: string,
+		now: number,
+	) {
+		return this.of(project).sharing.openSession(token, passwordId, sessionHash, now);
+	}
+	shareUnlocked(project: string, shareId: number, sessionHash: string, now: number) {
+		return this.of(project).sharing.unlocks(shareId, sessionHash, now);
 	}
 
 	// Annotations, notebooks and recording playlists (API.md §5.30 to §5.32).
@@ -1750,6 +1861,35 @@ export function objectLibrary(namespace: DurableObjectNamespace<LibraryDO>, proj
 			answered<DashboardOutcome>(stub().copyTile(project, dashboardId, fromDashboardId, tileId)),
 		reorderTiles: (dashboardId: number, order: number[], mode: ReorderLayout) =>
 			answered<DashboardOutcome>(stub().reorderTiles(project, dashboardId, order, mode)),
+		share: (kind: ShareKind, id: number) => answered<ShareView>(stub().share(project, kind, id)),
+		changeShare: (kind: ShareKind, id: number, change: ShareChange, by: Writer) =>
+			answered<Outcome<ShareChanged>>(
+				stub().changeShare(project, kind, id, structuredClone(change), structuredClone(by)),
+			),
+		rotateShare: (kind: ShareKind, id: number, by: Writer) =>
+			answered<Outcome<ShareChanged>>(stub().rotateShare(project, kind, id, structuredClone(by))),
+		addSharePassword: (
+			kind: ShareKind,
+			id: number,
+			password: { hash: string; note: string },
+			by: Writer,
+		) =>
+			answered<Outcome<{ password: SharePasswordView; share: StoredShare }>>(
+				stub().addSharePassword(project, kind, id, password, structuredClone(by)),
+			),
+		removeSharePassword: (kind: ShareKind, id: number, passwordId: number) =>
+			answered<boolean>(stub().removeSharePassword(project, kind, id, passwordId)),
+		shared: (token: string) => answered<SharedObject | null>(stub().shared(project, token)),
+		sharePasswords: (token: string) =>
+			answered<{ share: StoredShare; hashes: Array<{ id: number; hash: string }> } | null>(
+				stub().sharePasswords(project, token),
+			),
+		openShareSession: (token: string, passwordId: number, sessionHash: string, now: number) =>
+			answered<{ expires_at: number } | null>(
+				stub().openShareSession(project, token, passwordId, sessionHash, now),
+			),
+		shareUnlocked: (shareId: number, sessionHash: string, now: number) =>
+			answered<boolean>(stub().shareUnlocked(project, shareId, sessionHash, now)),
 		createAnnotation: (input: NewAnnotation) =>
 			answered<AnnotationOutcome>(stub().createAnnotation(project, structuredClone(input))),
 		annotation: (id: number) => answered<StoredAnnotation | null>(stub().annotation(project, id)),

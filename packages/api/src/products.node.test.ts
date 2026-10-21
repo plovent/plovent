@@ -54,6 +54,8 @@ const LOOP_SEGMENTS = new Set<string | undefined>([
 	"actions",
 	"insights",
 	"dashboards",
+	// Share links of insights and dashboards (§5.47).
+	"shared",
 	"alerts",
 	"annotations",
 	"session_recording_playlists",

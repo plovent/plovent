@@ -3893,9 +3893,9 @@ export const RevertRequest = v.pipe(
 );
 
 const ActivityScopeField = v.pipe(
-	v.picklist(["FeatureFlag", "Experiment", "Cohort"]),
+	v.picklist(["FeatureFlag", "Experiment", "Cohort", "Insight", "Dashboard"]),
 	v.description(
-		"What the change was of: a flag, an experiment (a web experiment among them), or a cohort, whose conditions decide whom the flags reading it reach",
+		"What the change was of: a flag, an experiment (a web experiment among them), a cohort, whose conditions decide whom the flags reading it reach, or an insight's or a dashboard's share link (§5.47)",
 	),
 );
 const ExposureField = v.pipe(
@@ -3915,10 +3915,17 @@ export const ActivityEntry = v.object({
 	id: v.number(),
 	at: v.string(),
 	scope: ActivityScopeField,
-	item_id: v.pipe(v.string(), v.description("The flag's id, the experiment's, or the cohort's")),
+	item_id: v.pipe(
+		v.string(),
+		v.description(
+			"The flag's id, the experiment's, the cohort's, the insight's or the dashboard's",
+		),
+	),
 	item_key: v.pipe(
 		v.string(),
-		v.description("The flag's key, the experiment's name, or the cohort's"),
+		v.description(
+			"The flag's key, the experiment's name, the cohort's, the insight's short id or the dashboard's name",
+		),
 	),
 	activity: v.picklist([
 		"created",
@@ -3942,6 +3949,10 @@ export const ActivityEntry = v.object({
 		"denied",
 		"expired",
 		"failed",
+		"sharing_enabled",
+		"sharing_disabled",
+		"sharing_updated",
+		"access_token_refreshed",
 	]),
 	principal: v.pipe(
 		v.object({ id: v.string(), label: v.string() }),

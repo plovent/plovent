@@ -287,8 +287,8 @@ export interface GuardrailRecorded {
 	annotation: { content: string; at: number; entry: number } | null;
 }
 
-/** What a widening is watched on: a flag or an experiment; a cohort's change widens nothing of its own. */
-export type GuardedScope = Exclude<ActivityScope, "Cohort">;
+/** What a widening is watched on: a flag or an experiment; a cohort's change widens nothing of its own, nor a share link's. */
+export type GuardedScope = Extract<ActivityScope, "FeatureFlag" | "Experiment">;
 
 /** A check due: the watch, and the number it is given. */
 export interface GuardrailDue {

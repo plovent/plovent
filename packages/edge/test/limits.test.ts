@@ -14,6 +14,7 @@ import {
 	RATE_UNIT,
 	type RateLimitBinding,
 	rateLimits,
+	shareLimiter,
 } from "../src/index.ts";
 
 const TOKEN = "phc_limits";
@@ -218,6 +219,24 @@ describe("rateLimits", () => {
 		const request = new Request(`${ORIGIN}/batch/`, { method: "POST", body: "{}" });
 		for (let n = 0; n < 200; n++) expect(await limits.admit(TENANT, request, 1)).toBeNull();
 		expect(held.counts.size).toBe(0);
+	});
+});
+
+describe("shareLimiter", () => {
+	it("counts a share link's view once on its own key, a limit under a unit more than once", async () => {
+		const fake = binding();
+		const limiter = shareLimiter(fake, () => 0);
+		for (let i = 0; i < 10; i++) expect(await limiter.take("share-wrong:t", 10)).toBe(true);
+		expect(await limiter.take("share-wrong:t", 10)).toBe(false);
+		// Ten a minute is each counted ten times against the unit, on a key of its own.
+		expect([...fake.counts.keys()]).toEqual(["share-wrong:t#0"]);
+		expect(await limiter.take("share-link:t", 1_200)).toBe(true);
+		expect(fake.counts.get("share-link:t#0")).toBe(1);
+		expect(
+			limiter.address(
+				new Request("https://x.test/", { headers: { "cf-connecting-ip": "2001:db8::1" } }),
+			),
+		).toBe("2001:db8:0:0::/64");
 	});
 });
 

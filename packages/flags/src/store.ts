@@ -42,6 +42,7 @@ import {
 	type ActivityAnswer,
 	type ActivityCall,
 	type ActivityDraft,
+	type ActivityEntry,
 	type ActivityNote,
 	activityCall,
 	type Exposure,
@@ -483,6 +484,13 @@ export interface FlagStore {
 	 * its entries, what the agent policy reads of them, and who may change what.
 	 */
 	activity<C extends ActivityCall>(call: C): Promise<ActivityAnswer<C>>;
+	/**
+	 * A change another object made, kept in the record after it: an insight's
+	 * or a dashboard's share link (API.md §5.47), which the library object
+	 * keeps. Not in the change's own write, as a flag's is: the two objects
+	 * are two transactions. Absent where a store keeps no record of them.
+	 */
+	recordActivity?(draft: ActivityDraft): Promise<ActivityEntry>;
 	/**
 	 * Change requests (`changerequests.ts`): what agents asked of a person,
 	 * each kept in the activity record with what came of it. Absent where a
@@ -2292,6 +2300,19 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 		return archive ? await withArchive(sql, archive, call, answer) : answer;
 	}
 
+	/** A share link's change (API.md §5.47), the library object's, kept in the record after it. */
+	async recordActivity(draft: ActivityDraft): Promise<ActivityEntry> {
+		const sql = this.sql();
+		const entry = recordActivity(
+			sql,
+			draft,
+			this.activityBudget(),
+			this.activityArchive() !== null,
+		);
+		this.archiveSoon(sql);
+		return entry;
+	}
+
 	/** Change requests (`changerequests.ts`), each kept in the record with what came of it. */
 	async requests<C extends RequestCall>(call: C): Promise<RequestAnswer<C>> {
 		const sql = this.sql();
@@ -3515,6 +3536,8 @@ export function objectFlagStore(
 			(await stub().update(key, fields, now, write)) as Written | null,
 		delete: async (key, now, write) => (await stub().delete(key, now, write)) as Deleted,
 		activity: async (call) => (await stub().activity(call)) as never,
+		recordActivity: async (draft) =>
+			(await stub().recordActivity(structuredClone(draft))) as ActivityEntry,
 		requests: async (call) => (await stub().requests(call)) as never,
 		guardrails: async (call) => (await stub().guardrails(call)) as never,
 		getCohort: async (id) => (await stub().getCohort(id)) as StoredCohort | null,
@@ -3878,6 +3901,11 @@ export class MemoryFlagStore implements FlagStore {
 
 	async activity<C extends ActivityCall>(call: C): Promise<ActivityAnswer<C>> {
 		return this.activityLog.call(call);
+	}
+
+	/** A share link's change, as the flags object records it. */
+	async recordActivity(draft: ActivityDraft): Promise<ActivityEntry> {
+		return this.activityLog.record(structuredClone(draft));
 	}
 
 	/** Change requests, as the flags object answers them. */

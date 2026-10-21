@@ -298,7 +298,7 @@ describe("a cohort's changes", () => {
 		const wrong = await p.call("GET", "/v0/activity?scope=Survey");
 		expect([wrong.status, wrong.body.detail]).toEqual([
 			400,
-			"`scope` is FeatureFlag, Experiment or Cohort",
+			"`scope` is FeatureFlag, Experiment, Cohort, Insight or Dashboard",
 		]);
 	});
 });
