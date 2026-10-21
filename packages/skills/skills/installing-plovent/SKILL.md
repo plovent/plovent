@@ -612,6 +612,14 @@ Read it back once written: `event_names` and `property_names` answer what
 was written, and `skills` lists the project's skill. When a later change
 adds a conversion event, add it here too.
 
+Then offer to watch a conversion: "Want me to tell you on Discord, or by
+email, when sign-ups drop?" Agreed, set it up yourself with the
+`create_alert` tool: a `question` (the conversion's `trend`), a threshold
+(`lower` for a drop), and `destinations`, the webhook or addresses they give
+you. The alert is made at once; where it sends waits for a person with full
+access to approve it on the page its answer names, so show them that link.
+Nothing is sent until they approve, and the alert's next firing reaches it.
+
 ## 13. When frames stay minified
 
 Treat it as one pipeline: build, the files it wrote, the symbol set the

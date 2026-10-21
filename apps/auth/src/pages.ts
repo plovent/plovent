@@ -38,9 +38,9 @@ const TICKED = new Set<string>([...PRESETS.agent, OFFLINE]);
 
 /**
  * The writes on the `agent` template, shown first: flags, experiments,
- * annotations, event and property definitions, skills and destinations.
- * The rest OAuth offers — surveys, early access features and cohorts — are
- * shown after them, never ticked unasked.
+ * annotations, insights and alerts, event and property definitions, skills
+ * and destinations. The rest OAuth offers — surveys, early access features
+ * and cohorts — are shown after them, never ticked unasked.
  */
 const AGENT_WRITES = new Set<string>(PRESETS.agent);
 
@@ -269,7 +269,7 @@ export async function consent(request: Request, env: Env, auth: Auth): Promise<R
 			.map(row)
 			.join("") +
 		(changes
-			? `<p><strong>Changes it may make</strong><br><small class="muted">On the agent template: flags and experiments, its own or those opened to it, widened a step at a time within this project's limits, rolled back by their guardrails, and every change recorded and reversible. Annotations add notes to charts. Descriptions, tags and verified marks on events and properties tell the next agent what they mean. A skill it writes for this project waits for a person with full access to approve it, and so does a destination it proposes, or a change to where one sends; it may turn one off at once.</small></p>${changes}`
+			? `<p><strong>Changes it may make</strong><br><small class="muted">On the agent template: flags and experiments, its own or those opened to it, widened a step at a time within this project's limits, rolled back by their guardrails, and every change recorded and reversible. Annotations add notes to charts. Insights and alerts watch this project's numbers. Descriptions, tags and verified marks on events and properties tell the next agent what they mean. A skill it writes for this project waits for a person with full access to approve it, and so does a destination it proposes, an alert's among them, or a change to where one sends; it may turn one off at once.</small></p>${changes}`
 			: "") +
 		(owners
 			? `<p><strong>Surveys, early access features and cohorts</strong><br><small class="muted">Off unless you tick them. Held to this project's limits too: a change that widens whom their flags reach goes a step at a time where it has a percentage, and to a person to approve where it has none, such as launching a survey to everyone it targets, opening a feature to whoever opted in, or changing a cohort a running flag reads. Every change is recorded.</small></p>${owners}`

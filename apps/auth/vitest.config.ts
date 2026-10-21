@@ -249,6 +249,24 @@ const REQUESTS: Record<number, { needs: string; request: Record<string, unknown>
 			},
 		},
 	},
+	27: {
+		needs: "alert:write",
+		request: {
+			scope: "Destination",
+			item_id: null,
+			item_key: 'for the alert "Sign-ups dropped" (0199b2c8-0000-7000-8000-000000000027)',
+			operation: "createAlertDestination",
+			method: "POST",
+			path: "/v0/alerts/0199b2c8-0000-7000-8000-000000000027/destinations",
+			body: { type: "discord", webhook_url: "https://discord.com/api/webhooks/1/secret" },
+			links: {},
+			needs: ["alert:write", "hog_function:write", "query:read", "sql:read", "metrics:read"],
+			refused: {
+				code: "agent_destination_review",
+				detail: "A destination sends the project's data out.",
+			},
+		},
+	},
 };
 
 /** The API's change requests, as far as the approval page asks them. */

@@ -243,7 +243,7 @@ describe("the authorization server", () => {
 		expect(made.status).toBe(200);
 		const { consentPage } = await authorize({
 			scope:
-				"query:read activity_log:read feature_flag:write experiment:write annotation:write event_definition:write property_definition:write llm_skill:write hog_function:write event:read full_access",
+				"query:read activity_log:read feature_flag:write experiment:write annotation:write event_definition:write property_definition:write llm_skill:write hog_function:write insight:write alert:write event:read full_access",
 			signIn: (go, oauth_query) =>
 				go(
 					"/api/auth/sign-in/email",
@@ -264,6 +264,9 @@ describe("the authorization server", () => {
 		expect(box("llm_skill:write")).toBe("checked");
 		// Beyond the editor this person is, so theirs to grant only were their role an admin's.
 		expect(box("hog_function:write")).toBe("disabled");
+		// Since 2026-10-21: an agent sets up its own alerts; where they send waits for a person.
+		expect(box("insight:write")).toBe("checked");
+		expect(box("alert:write")).toBe("checked");
 		expect(consentPage).toContain("waits for a person with full access to approve it");
 		expect(consentPage).toContain("and so does a destination it proposes");
 		expect(box("event:read")).toBe("");

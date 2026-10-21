@@ -3301,6 +3301,9 @@ async function answer(operation: Operation, asked: Asked): Promise<Response> {
 				project: projectOf(asked.env),
 				...(asked.options.approvalPage ? { page: asked.options.approvalPage } : {}),
 				...(asked.options.internalEvents ? { notify: notifyOf(asked) } : {}),
+				...(asked.options.library
+					? { alertName: alertNameOf(asked.options.library, asked.now) }
+					: {}),
 			},
 			error,
 		);
@@ -3309,6 +3312,14 @@ async function answer(operation: Operation, asked: Asked): Promise<Response> {
 		throw error.named(asked.caller).asking(escalated !== null);
 	}
 }
+
+/** An alert's name, an insight alert's or a logs alert's, for a change request to say which it is for. */
+const alertNameOf =
+	(library: LibraryClient, now: () => number) =>
+	async (id: string, logs: boolean): Promise<string | null> =>
+		logs
+			? ((await library.logsAlert(id, now()))?.alert.name ?? null)
+			: ((await library.alert(id))?.alert.name ?? null);
 
 /** An internal event told to the asking project's internal destinations: a change request waiting (§5.45). */
 const notifyOf = (asked: Asked) => (event: InternalEvent) =>

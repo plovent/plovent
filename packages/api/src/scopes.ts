@@ -91,8 +91,8 @@ export const READ_SCOPES = SCOPES.filter((scope): scope is ReadScope => scope.en
  * flags and experiments, held to the project's agent policy unless the person
  * grants full access; what is written about events and properties; and the
  * project's skills and destinations, which a limited credential's write asks
- * of a person wherever it would send anew: each of those the `agent`
- * template ticks. Surveys, early access features
+ * of a person wherever it would send anew; and insights and alerts, which an
+ * alert is made of: each of those the `agent` template ticks. Surveys, early access features
  * and cohorts, held to the same policy wherever they widen whom flags reach,
  * are offered unticked. Each within the person's own cap: an approval's
  * token carries what a request needs of them (`apps/auth`).
@@ -105,6 +105,8 @@ export const OAUTH_WRITES = [
 	"property_definition:write",
 	"llm_skill:write",
 	"hog_function:write",
+	"insight:write",
+	"alert:write",
 	"survey:write",
 	"early_access_feature:write",
 	"cohort:write",
@@ -299,8 +301,10 @@ export const PRESETS = {
 	 * to change, held to the project's limits; and what is written about
 	 * events and properties, and the project's skills, to leave context for
 	 * the next agent: a skill it writes waits for a person's approval (§5.44);
-	 * and destinations, to read and to propose, each that would send anew
-	 * waiting for a person's approval (§5.25).
+	 * destinations, to read and to propose, each that would send anew
+	 * waiting for a person's approval (§5.25); and insights and alerts, to
+	 * watch the project's numbers and say when they move (§5.28, §5.29),
+	 * only where an alert sends waiting for a person.
 	 * Not the project's settings, which reach consent and privacy: a person's.
 	 * Rows of people's data (events, persons, heatmaps' points, SQL) only
 	 * where the maker adds their scopes.
@@ -322,6 +326,8 @@ export const PRESETS = {
 		"llm_skill:write",
 		"hog_function:read",
 		"hog_function:write",
+		"insight:write",
+		"alert:write",
 	],
 	/** An analyst who builds too: insights, dashboards, flags, experiments, surveys and the rest. */
 	editor: [...READS, ...BUILT],

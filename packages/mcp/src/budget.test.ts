@@ -21,7 +21,7 @@ type Json = Record<string, unknown>;
 
 /**
  * The budget, in tokens: the agent template's whole list with every feature
- * on (104 tools), a token holding only `project:read` (8), and any one tool,
+ * on (107 tools), a token holding only `project:read` (8), and any one tool,
  * for any token. Measured at 2026-10-21 as 35,039, 1,575 and 1,159
  * (`experiment`), from 308,645, 13,705 and 32,561 before the sketches: room
  * for a few tools, not for a schema grown back. A new tool that needs more
@@ -30,9 +30,11 @@ type Json = Record<string, unknown>;
  * `create_skill`, `publish_skill`, about 1,490 between them), the list then
  * 37,204; and by 1,200 more, to read the destinations it may now propose
  * (`destinations`, `destination`, `destination_logs`, `destination_metrics`
- * and `destination_templates`, about 1,200), the list then 38,405.
+ * and `destination_templates`, about 1,200), the list then 38,405; and by
+ * 1,000 more for its alerts (`create_alert`, `update_alert`, `delete_alert`,
+ * about 950), the list then 39,358.
  */
-const BUDGET = { agent: 38_500, projectRead: 2_000, tool: 1_250 } as const;
+const BUDGET = { agent: 39_500, projectRead: 2_000, tool: 1_250 } as const;
 
 /**
  * claude.ai drops a tool whose `inputSchema` reaches this many characters,

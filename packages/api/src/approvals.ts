@@ -49,8 +49,18 @@ import {
 } from "./agentwrites.ts";
 import { type Caller, isLimited } from "./auth.ts";
 import { changeLink } from "./changelink.ts";
-import { ApiError, conflict, invalid, json, notConfigured, notFound } from "./errors.ts";
+import {
+	ApiError,
+	conflict,
+	invalid,
+	json,
+	missingScope,
+	notConfigured,
+	notFound,
+} from "./errors.ts";
 import { problemOf } from "./issues.ts";
+import { OPERATIONS } from "./operations.ts";
+import { grants, type Scope } from "./scopes.ts";
 import { ApprovalDecisionRequest } from "./schema.ts";
 
 /** Requests a project keeps waiting at most: past it, the policy's refusal stands. */
@@ -76,6 +86,8 @@ export interface Escalation {
 	project: string;
 	/** Where a person approves a request, where the deployment has the auth Worker. */
 	page?: (id: number, project: string) => string;
+	/** An alert's name, by its id, an insight alert's or a logs alert's: what a destination's request is for. */
+	alertName?: (id: string, logs: boolean) => Promise<string | null>;
 	/**
 	 * The request told to the project's internal destinations, as
 	 * `$change_request_created` (§5.45): those hearing it, an email or a chat
@@ -246,13 +258,18 @@ async function destinationById(store: FlagStore, id: string): Promise<Bound | nu
 		: null;
 }
 
-/** A destination an alert's write would make, by the alert it is for. */
-const alertDestination = async (e: Pick<Escalation, "id">): Promise<Bound> => ({
-	scope: "Destination",
-	item_id: null,
-	item_key: `for the alert ${e.id}`,
-	version: null,
-});
+/** A destination an alert's write would make, by the alert it is for, named where it can be. */
+const alertDestination =
+	(logs: boolean) =>
+	async (e: Pick<Escalation, "id" | "alertName">): Promise<Bound> => {
+		const name = await e.alertName?.(e.id, logs).catch(() => null);
+		return {
+			scope: "Destination",
+			item_id: null,
+			item_key: `for the ${logs ? "logs alert" : "alert"} ${name ? `${JSON.stringify(name)} (${e.id})` : e.id}`,
+			version: null,
+		};
+	};
 
 /**
  * The operations whose refusals can be asked of a person, each with how it
@@ -337,8 +354,8 @@ const BINDINGS: Record<string, (e: Escalation, body: Body) => Promise<Bound | nu
 		version: null,
 	}),
 	updateHogFunction: (e) => destinationById(e.store, e.id),
-	createAlertDestination: alertDestination,
-	createLogsAlertDestination: alertDestination,
+	createAlertDestination: alertDestination(false),
+	createLogsAlertDestination: alertDestination(true),
 };
 
 /**
@@ -411,6 +428,34 @@ function scopeNeeded(request: Pick<ChangeRequest, "operation" | "scope">): Reque
 	);
 }
 
+/**
+ * The scopes approving a request may need: its decision's, and every scope
+ * its call's route declares, one of a question's reads among them, as the
+ * object it is for asks. What the approval page's token carries of them is
+ * the person's own (`apps/auth`).
+ */
+export function requestNeeds(
+	request: Pick<ChangeRequest, "operation" | "scope">,
+	alternatives = true,
+): string[] {
+	const needs = new Set<string>([scopeNeeded(request)]);
+	const declared = OPERATIONS.find((one) => one.id === request.operation)?.needs;
+	if (typeof declared === "string") {
+		if (declared !== "nothing" && declared !== "a token") needs.add(declared);
+	} else if (declared && !Array.isArray(declared)) {
+		const { scope, also, and } = declared as {
+			scope: string;
+			also?: readonly string[];
+			and: readonly string[];
+		};
+		if (scope !== "a token") needs.add(scope);
+		for (const one of also ?? []) needs.add(one);
+		// One of these, as the object's question asks: each where they are all said.
+		if (alternatives) for (const one of and) needs.add(one);
+	}
+	return [...needs];
+}
+
 /** A request as the API shows one: its times as ISO 8601, its body as JSON, and where to approve it. */
 export function requestJson(
 	request: ChangeRequest,
@@ -433,6 +478,7 @@ export function requestJson(
 			request.status === "pending" && page && project !== undefined
 				? page(request.id, project)
 				: null,
+		needs: requestNeeds(request),
 	};
 }
 
@@ -757,6 +803,11 @@ export async function approveRequest(a: ApprovalsAsked): Promise<Response> {
 	refuseAgents(a.caller);
 	const note = await decisionOf(a);
 	const requests = storeOf(a);
+	// What its call is sure to need, checked before it is claimed: a refusal leaves it waiting.
+	const lacking = requestNeeds(await requestAt(a), false).find(
+		(scope) => !grants(a.caller.scopes, scope as Scope),
+	);
+	if (lacking) throw missingScope(lacking);
 	const by: Principal = {
 		id: a.caller.id,
 		label: a.caller.label,

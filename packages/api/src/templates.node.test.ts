@@ -76,6 +76,9 @@ describe("a credential's template", () => {
 			// And destinations, to read and to propose: each that would send anew waits for a person.
 			"hog_function:read",
 			"hog_function:write",
+			// And alerts, and the insights they watch: made at once, their destinations waiting.
+			"insight:write",
+			"alert:write",
 		]) {
 			expect(agent).toContain(scope);
 		}

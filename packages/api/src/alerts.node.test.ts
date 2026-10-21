@@ -1989,7 +1989,7 @@ describe("an alert's own destinations (plovent's own)", () => {
 		expect(asked.body).toMatchObject({
 			request: {
 				scope: "Destination",
-				item_key: `for the alert ${alert.id as string}`,
+				item_key: `for the alert "alert name" (${alert.id as string})`,
 				operation: "createAlertDestination",
 			},
 			refused: { code: "agent_destination_review" },

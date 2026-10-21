@@ -599,6 +599,9 @@ describe("what the server may answer from", () => {
 			"alerts",
 			"alert",
 			"alert_simulate",
+			"create_alert",
+			"update_alert",
+			"delete_alert",
 			"subscriptions",
 			"subscription",
 			"subscription_deliveries",
@@ -846,7 +849,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		// alone, the flag and experiment writes, their record, change requests and reach among them (§5.45),
 		// agents' own record (§5.48), and what an agent writes for the next one: definitions and
 		// skills (§4.6, §5.44).
-		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(103);
+		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(106);
 	});
 
 	it("offers a parked product's tools where the deployment names it, or names none", async () => {
@@ -1844,6 +1847,9 @@ describe("event and property definitions (API.md §4.6)", () => {
 			"publish_skill",
 			"describe_event",
 			"describe_property",
+			"create_alert",
+			"update_alert",
+			"delete_alert",
 			"create_annotation",
 			"set_guardrails",
 			"create_flag",

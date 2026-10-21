@@ -144,8 +144,17 @@ async function recheck(env: Env, auth: Auth, user: User) {
 	return recheckSignedIn(await auth.$context, user, env.TOKENS ? tokenFinder(env.TOKENS) : null);
 }
 
-/** A token for the person, for their approval's calls alone. */
-async function approvalToken(env: Env, auth: Auth, user: User): Promise<string> {
+/**
+ * A token for the person, for their approval's calls alone: what an approval
+ * needs, and what this request's call needs again (`needs`, as the API says
+ * it), each only where the person may grant it.
+ */
+async function approvalToken(
+	env: Env,
+	auth: Auth,
+	user: User,
+	needs: readonly string[] = [],
+): Promise<string> {
 	const may = new Set(parseScopes(user.scopes));
 	const projects = parseProjects(user.projects);
 	const now = Math.floor(Date.now() / 1000);
@@ -159,7 +168,9 @@ async function approvalToken(env: Env, auth: Auth, user: User): Promise<string> 
 				exp: now + TOKEN_SECONDS,
 				purpose: "approval",
 				name: user.name,
-				scope: APPROVAL_SCOPES.filter((scope) => may.has(scope)).join(" "),
+				scope: [...new Set([...APPROVAL_SCOPES, ...needs])]
+					.filter((scope) => may.has(scope))
+					.join(" "),
 				...(projects === null ? {} : { projects }),
 			},
 		},
@@ -384,7 +395,13 @@ export async function decide(request: Request, env: Env, auth: Auth): Promise<Re
 			503,
 		);
 	}
-	const token = await approvalToken(env, auth, session.user as User);
+	// What the request's call needs, read first: an alert's destination needs the alert's scopes too.
+	const reading = await approvalToken(env, auth, session.user as User);
+	const asked = await askApi(env, reading, project, `/v0/approvals/${id}`);
+	const needs = Array.isArray(asked.body.needs)
+		? asked.body.needs.filter((scope): scope is string => typeof scope === "string")
+		: [];
+	const token = await approvalToken(env, auth, session.user as User, needs);
 	const answered = await askApi(env, token, project, `/v0/approvals/${id}/${decision}`, {
 		method: "POST",
 		body: JSON.stringify(note === undefined ? {} : { note }),

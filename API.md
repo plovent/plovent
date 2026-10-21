@@ -268,11 +268,11 @@ Scopes are written the way PostHog writes them:
 | `external_data_source:read` | Data warehouse sources, their tables, syncs and logs, without their secrets (§5.27). PostHog's scope | — |
 | `external_data_source:write` | Connecting, changing, syncing and deleting sources, and their tables' settings and data. PostHog's scope | Yes: a source's rows become tables `sql:read` reads |
 | `insight:read` | Saved insights, and with what its question needs, an insight's answer (§5.28). PostHog's scope | A saved question can name a person: a filter on an email |
-| `insight:write` | Saving, changing, deleting and restoring insights. PostHog's scope | — |
+| `insight:write` | Saving, changing, deleting and restoring insights. PostHog's scope. On the `agent` template, and offered by OAuth, since 2026-10-21: an alert watches a saved insight | — |
 | `dashboard:read` | Dashboards, their tiles, and the questions of the insights on them; with what each tile's question needs, their answers (§5.28). PostHog's scope | As `insight:read` |
 | `dashboard:write` | Making, changing, duplicating, deleting and restoring dashboards, and their tiles and texts. PostHog's scope | — |
 | `alert:read` | Insight alerts and their checks, with what each alert's question needs — `sql:read` for an SQL insight's, `metrics:read` for a metrics insight's — and simulating a detector with `insight:read` too (§5.29). PostHog's scope | A check's breaches name breakdown values: break down by email and they name emails; an any-row SQL alert's, its query's rows |
-| `alert:write` | Making, changing, snoozing, testing and deleting alerts, with what each question needs. PostHog's scope | — |
+| `alert:write` | Making, changing, snoozing, testing and deleting alerts, with what each question needs. PostHog's scope. On the `agent` template, and offered by OAuth, since 2026-10-21: made at once, where it sends waiting for a person (§5.25) | — |
 | `subscription:read` | Insight and dashboard subscriptions, and their deliveries' history, which holds no answers (§5.40). PostHog's scope | Titles and names are what people wrote |
 | `subscription:write` | Making, changing, pausing, testing, deleting and restoring subscriptions, with what each of their questions needs: their deliveries ask them, and hand the answers to the project's internal destinations. PostHog's scope | Yes: a delivery carries its questions' answers to whatever destination hears it |
 | `annotation:read` | Listing and reading annotations (§5.30). PostHog's scope | Their text is what people wrote, and may name anyone |
@@ -370,7 +370,7 @@ can be added to.
 | --- | --- | --- |
 | `viewer` | `query:read`, and the reads of what people build: insights, dashboards, alerts, subscriptions, annotations, notebooks, flags, experiments, early access features, actions, group types, skills and prompts | Looking at dashboards and asking counting questions. No rows of people's data |
 | `analyst` | Every read scope | Reading everything: events, people, recordings, logs, traces and SQL among it |
-| `agent` | The viewer's reads, `heatmap:read`, `error_tracking:read`, `session_recording:read`, `project:read` and `activity_log:read`; and `feature_flag:write`, `experiment:write`, `annotation:write`, `event_definition:write`, `property_definition:write` and `llm_skill:write`; and `hog_function:read` and `hog_function:write` | An agent: investigating, changing flags, experiments and annotations within the project's limits (§5.45), leaving context for the next one: what events and properties mean (§4.6), and a project skill, which waits for a person's approval (§5.44); and proposing destinations, each that would send anew waiting for a person's approval (§5.25). Limited. A token is on it unless it says. Rows of people's data (events, persons, heatmaps' points, SQL) only where its maker adds the scopes. `heatmap:read` since 2026-10-15: heatmaps and scroll depth are aggregates, and the points behind them need `event:read` too. `session_recording:read` since 2026-10-16: an agent diagnosing a visit watches it as a person would, through its timeline (§5.8), which never says a text the recording masked nor an input's value; a token issued before keeps its scopes. The definition and skill writes since 2026-10-21, for the install skill's last step, and destinations the same day, which an editor may not approve: `hog_function:write` is beyond the editor; not `project:write`, which reaches consent and the privacy notice, so test-account filters stay a person's write |
+| `agent` | The viewer's reads, `heatmap:read`, `error_tracking:read`, `session_recording:read`, `project:read` and `activity_log:read`; and `feature_flag:write`, `experiment:write`, `annotation:write`, `event_definition:write`, `property_definition:write` and `llm_skill:write`; `hog_function:read` and `hog_function:write`; and `insight:write` and `alert:write` | An agent: investigating, changing flags, experiments and annotations within the project's limits (§5.45), leaving context for the next one: what events and properties mean (§4.6), and a project skill, which waits for a person's approval (§5.44); proposing destinations, each that would send anew waiting for a person's approval (§5.25); and setting up its own alerts, made at once, where they send waiting the same (§5.29). Limited. A token is on it unless it says. Rows of people's data (events, persons, heatmaps' points, SQL) only where its maker adds the scopes. `heatmap:read` since 2026-10-15: heatmaps and scroll depth are aggregates, and the points behind them need `event:read` too. `session_recording:read` since 2026-10-16: an agent diagnosing a visit watches it as a person would, through its timeline (§5.8), which never says a text the recording masked nor an input's value; a token issued before keeps its scopes. The definition and skill writes since 2026-10-21, for the install skill's last step, and destinations the same day, which an editor may not approve: `hog_function:write` is beyond the editor; not `project:write`, which reaches consent and the privacy notice, so test-account filters stay a person's write |
 | `editor` | Every read scope, and the writes of what people build: flags, cohorts, actions, groups, surveys, early access features, experiments, error tracking, logs' rules and alerts, insights, dashboards, alerts, subscriptions, annotations, notebooks, recording playlists, endpoints, views, skills, prompts, AI evaluations and scorers, and event and property definitions | An analyst who builds. Not erasure, deleting recordings, the project's settings, tokens, destinations, batch exports, integrations, imports or LLM provider keys |
 | `admin` | `*` | Everything |
 
@@ -379,14 +379,15 @@ scopes (`API_KEY_SCOPE_PRESETS` in PostHog's `frontend/src/lib/scopes.tsx`,
 at 39a866d): `local_evaluation` (`feature_flag:read`), `source_map_upload`
 (`error_tracking:write`), `analytics` (`query:read`), `endpoints`
 (`endpoint:read`), `read_only_access` (the analyst's) and `all_access`
-(`*`). OAuth grants reads, and ten writes (§5.45): `annotation:write`,
+(`*`). OAuth grants reads, and twelve writes (§5.45): `annotation:write`,
 `feature_flag:write`, `experiment:write`, `event_definition:write`,
-`property_definition:write`, `llm_skill:write` and `hog_function:write`,
-and `survey:write`, `early_access_feature:write` and `cohort:write`; so for
-a person a preset gives what it covers of them: `viewer` is the viewer's,
-`analyst` every read scope, `agent` the first seven writes, `editor` every
-read scope and the ten writes but `hog_function:write`, and `admin` every
-read scope and the ten writes (§9). `presets.test.ts` holds each to its rule, and a
+`property_definition:write`, `llm_skill:write`, `hog_function:write`,
+`insight:write` and `alert:write`, and `survey:write`,
+`early_access_feature:write` and `cohort:write`; so for a person a preset
+gives what it covers of them: `viewer` is the viewer's, `analyst` every
+read scope, `agent` the first nine writes, `editor` every read scope and
+the twelve writes but `hog_function:write`, and `admin` every read scope
+and the twelve writes (§9). `presets.test.ts` holds each to its rule, and a
 write scope added later fails it until it is placed.
 
 **Templates and limits** **[built]**, since 2026-10-08. Every credential
@@ -6461,7 +6462,15 @@ rows are `39d86ba8e4`'s (`posthog/scheduling/test/test_jitter.py`,
   to choose: here it needs `hog_function:write` too, the scope that already
   sends anywhere, and a limited credential's is asked of a person as a
   change request (`agent_destination_review`, §5.25), approving it needing
-  `alert:write`, `hog_function:write` and the alert's question's scope.
+  `alert:write`, `hog_function:write` and the alert's question's scope; the
+  request names the alert, `for the alert "<name>" (<id>)`. The alert itself
+  never waits: made by an agent (the `agent` template holds `alert:write`
+  and `insight:write` since 2026-10-21), it is checked on its schedule at
+  once, its firings telling no one (`targets_notified: false`) until a
+  destination is approved, and the next firing after reaching it. The MCP
+  server's `create_alert` does the three in one call (§9). An agent's alerts
+  count against the project's `ALERTS_MAX` (200) and its real-time ones
+  against `REAL_TIME_ALERTS_MAX`, as anyone's; no limit of their own.
   `…/destinations/delete`, `{"hog_function_ids"}`,
   soft-deletes a destination's whole group, as a logs alert's (§5.41). Any
   destination may also be made through `POST /v0/hog_functions` (§5.25).
@@ -10958,6 +10967,13 @@ unless a person approves it.
   among them, which approving needs `hog_function:write` for (and
   `alert:write` or `logs:write` for an alert's), asked against the
   function's `version`; the page lists where it would send.
+- **What approving needs** (since 2026-10-21): a request says it, `needs`,
+  the decision's scope and every scope its call's route declares, a
+  question's reads among them. The approval page's token carries those the
+  person may grant, beside the writes it always may, so an admin approves
+  an alert's destination on the page. A person lacking one of them that is
+  certain (not one of a question's reads) is refused, 403 naming it, before
+  the request is claimed: it stays waiting for someone who has it.
   Not the policy's own switches (`agent_writes_off`, `AGENT_WRITES=off`) or
   a change to the policy (`agent_no_limits`); not a refusal whose answer is
   waiting (`agent_dwell`, `agent_rate`, `agent_creates`), which the
@@ -12506,7 +12522,9 @@ holds, whatever the model makes of the words:
   command or flag change is taken from an error, a recording or a property.
 - **Writes are never aimed by data.** No MCP writing tool takes a URL to
   call, a recipient, a payload or code (a test holds every writing tool's
-  schema to it; `links` are kept as the writer's claim, never fetched). A
+  schema to it; `links` are kept as the writer's claim, never fetched), but
+  `create_alert`'s `destinations`, each of which a limited credential's
+  waits for a person to approve on a page naming its hosts and addresses. A
   flag's or experiment's rollout is the argument given, held to the agent
   policy (§5.45). Guardrails act on event data, which anyone can forge, but
   only narrow: they pause, turn off or put back the rollout before the
@@ -12889,6 +12907,8 @@ the extension.
 | `dashboard_answers` | `GET /v0/dashboards/{id}/answers` | `dashboard:read` and `query:read` |
 | `alerts`, `alert` | `GET /v0/alerts`, `/{id}` | `alert:read` and `query:read` |
 | `alert_simulate` | `POST /v0/alerts/simulate` | `alert:read`, `insight:read` and `query:read` |
+| `create_alert` | `POST /v0/insights` where it sends a `question`, then `POST /v0/alerts`, then `POST /v0/alerts/{id}/destinations` for each destination: a limited credential's each a change request | `alert:write` and `query:read`; `insight:write` for a `question`, `hog_function:write` for destinations |
+| `update_alert`, `delete_alert` | `PATCH /v0/alerts/{id}`, `DELETE /v0/alerts/{id}` | `alert:write` and `query:read` |
 | `subscriptions`, `subscription` | `GET /v0/subscriptions`, `/{id}` | `subscription:read` |
 | `subscription_deliveries` | `GET /v0/subscriptions/{id}/deliveries` | `subscription:read` |
 | `annotations` | `GET /v0/annotations` | `annotation:read` |
@@ -13060,11 +13080,21 @@ the extension.
     characters is refused. No tool duplicates, renames, archives or changes
     a skill's files. The install skill's last step uses all four, after
     the person agrees to the draft.
-  - **No tool writes a destination.** The `agent` template holds
+  - **Alerts, end to end** (§5.29), since 2026-10-21: `create_alert`
+    saves a `question` as an insight where it is sent (or takes `insight`),
+    makes the alert at once, and asks for each of its `destinations`
+    through the alert's destination route, each its own call held to its
+    own checks: made for full access; for a limited credential a change
+    request, its answer `waiting_for_approval` with the page, and words
+    telling the agent to show its user that page. One that fails says so
+    beside the alert, which stands. `update_alert` changes one, turning it
+    off or snoozing it; `delete_alert` deletes it and its destinations.
+    Neither waits. The server makes `create_alert` of several API calls,
+    each through its own route as the caller: the one tool so made.
+  - **No tool writes a destination by itself.** The `agent` template holds
     `hog_function:write` since 2026-10-21, so an agent may propose one
     through `POST /v0/hog_functions` (§5.25), held to a person's approval;
-    the five destination tools read them. No tool makes an alert, so none
-    makes an alert's destination either.
+    the five destination tools read them.
 
   Each write is offered only to a token holding its scope. OAuth offers an
   assistant `feature_flag:write`, `experiment:write`, `annotation:write`,

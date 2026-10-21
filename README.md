@@ -123,9 +123,9 @@ and `pnpm check:docs` holds the docs' install snippets to them.
 The deployment is an MCP server at `https://<host>/v0/mcp` (`packages/mcp`,
 API.md §9). With a token on the `agent` template, the default, which reads
 what an investigation needs, changes flags and experiments within the
-project's limits, describes events and properties, and proposes project
-skills and destinations, each waiting for a person's approval (API.md §3.2,
-§5.25, §5.44, §5.45):
+project's limits, describes events and properties, sets up its own
+alerts, and proposes project skills and destinations, each waiting for a
+person's approval (API.md §3.2, §5.25, §5.29, §5.44, §5.45):
 
 ```sh
 curl https://<host>/v0/tokens -H "authorization: Bearer $ADMIN_TOKEN" --json '{ "label": "claude: my laptop" }'

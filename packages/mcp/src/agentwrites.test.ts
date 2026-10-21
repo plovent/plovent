@@ -357,6 +357,10 @@ describe("the tools' list", () => {
 			"describe_property",
 			"create_skill",
 			"publish_skill",
+			// An alert watches the project's own numbers; where it sends waits for a person.
+			"create_alert",
+			"update_alert",
+			"delete_alert",
 		]);
 		for (const tool of TOOLS.filter((one) => one.writes && !outside.has(one.name))) {
 			expect(tool.feature, tool.name).toEqual(["flags", "agent_writes"]);

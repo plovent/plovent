@@ -248,6 +248,25 @@ describe("the approval page, for what owns flags, what flags read, and skills", 
 		{ id: 26, needs: "hog_function:write", heading: "asks to make the destination Orders hook" },
 	] as const;
 
+	it("approves an alert's destination with a token carrying what its call needs, of the person's own", async () => {
+		const { go } = await signedIn([...WRITES, "alert:write", "hog_function:write", "full_access"]);
+		const html = await (await go("/approve?request=27&project=default")).text();
+		expect(html).toContain("asks to make a destination for the alert &#34;Sign-ups dropped&#34;");
+		expect(html).toMatch(/Hosts: <code>discord\.com<\/code>/);
+		const answered = await go(
+			"/approve",
+			post({ request: 27, project: "default", decision: "approve" }),
+		);
+		expect(answered.status, await answered.clone().text()).toBe(200);
+		const { received } = (await answered.json()) as { received: { token: string } };
+		const scopes = String((await verified(received.token)).scope).split(" ");
+		// The alert's and the destination's writes, and the question's read the person holds.
+		for (const scope of ["alert:write", "hog_function:write", "query:read"])
+			expect(scopes, scope).toContain(scope);
+		// Never more than the person may grant.
+		expect(scopes).not.toContain("sql:read");
+	});
+
 	it("says where a destination would send: each host, never its path, and each address", async () => {
 		const { go } = await signedIn([...WRITES, "hog_function:write", "full_access"]);
 		const html = await (await go("/approve?request=26&project=default")).text();

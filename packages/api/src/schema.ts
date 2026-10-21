@@ -4306,6 +4306,12 @@ export const ChangeRequest = v.object({
 			"Where a person approves or denies it while it waits, where the deployment has its auth Worker",
 		),
 	),
+	needs: v.pipe(
+		v.array(v.string()),
+		v.description(
+			"The scopes approving it may need: deciding it, and making its call again, its route's every scope (one of a question's reads, as the object's question asks). The approval page's token carries those of them the person may grant",
+		),
+	),
 	preview: v.optional(
 		v.pipe(
 			v.object({

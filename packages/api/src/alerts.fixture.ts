@@ -69,6 +69,8 @@ export interface AlertsProjectOptions {
 	noChecks?: boolean;
 	/** The destinations object's SQL, and the Email Service, where an alert's own destinations are made. */
 	destinations?: { sql: ConstructorParameters<typeof SqlDestinations>[0]; email?: EmailSender };
+	/** Where a person approves a change request: the auth Worker's page (§5.45). */
+	approvalPage?: ApiOptions["approvalPage"];
 }
 
 /**
@@ -154,6 +156,7 @@ export function alertsProject(sql: Sql, options: AlertsProjectOptions = {}) {
 				}
 			: {}),
 		...(options.tableFiles ? { tableFiles: options.tableFiles } : {}),
+		...(options.approvalPage ? { approvalPage: options.approvalPage } : {}),
 		...(options.engine ? { engine: options.engine } : {}),
 		...(options.cache ? { cache: options.cache } : {}),
 		...(options.build ? { build: options.build } : {}),
@@ -199,6 +202,9 @@ export function alertsProject(sql: Sql, options: AlertsProjectOptions = {}) {
 		askSavedSql(env, api, question, options ?? {});
 	return {
 		id,
+		/** The deployment's vars and the API's options: what an MCP endpoint over it asks with. */
+		env,
+		options: api,
 		call,
 		issue,
 		flags,

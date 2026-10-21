@@ -206,11 +206,11 @@ A guardrail is what must not get worse while the change widens:
   flag's previous state for them, split by the same hash. On unless the
   project or the flag says. Judged as an absolute difference per exposed
   person, so a change that makes a clean page throw is caught too.
-- **Insight alerts** named for it, firing since the widening began. A
-  destination you propose for an alert, or any other (`POST
-  /v0/hog_functions`), waits for a person's approval: the call answers 202
-  with the change request, and nothing is sent until they approve it.
-  Turning one off is made at once.
+- **Insight alerts** named for it, firing since the widening began. The
+  `create_alert` tool makes one at once, its insight too from a `question`;
+  a destination you give it, or make otherwise (`POST /v0/hog_functions`),
+  waits for a person's approval, the answer naming the page, and nothing is
+  sent until they approve it. Turning one off is made at once.
 
 ```json POST /v0/flags/checkout-v2/guardrails
 { "exceptions": true }
