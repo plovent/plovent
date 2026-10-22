@@ -254,7 +254,7 @@ function InstallForm({
 			// A full page load: off to Cloudflare's consent, and back to the install's progress.
 			if ("authorize" in result && result.authorize) return location_.assign(result.authorize);
 			if ("needsWorkersPaid" in result)
-				return navigate({
+				return await navigate({
 					to: "/start/$account",
 					params: { account: account.id },
 					search: { needs: "workers-paid" },
