@@ -1141,9 +1141,10 @@ export const FACTS = {
 	},
 	/**
 	 * Search v2, an agent's, at 25%: its goal won early (clicks 63 of 210 to
-	 * 98 of 210, +56%), so its verdict says keep running; but its guardrail,
-	 * purchases, fell significantly (42 of 210, 20%, to 14 of 210, 6.7%:
-	 * −67%). Its guardrails' checks do not run on this deployment.
+	 * 98 of 210, +56%); but its guardrail, purchases, fell significantly (42
+	 * of 210, 20%, to 14 of 210, 6.7%: −67%), by the guardrails' sequential
+	 * test too, so its verdict says pause it. Its guardrails' checks do not
+	 * run on this deployment: its watch is unwatched.
 	 */
 	search_experiment: {
 		id: 2,
@@ -1153,7 +1154,8 @@ export const FACTS = {
 		exposures_per_variant: 210,
 		goal: { control: 63, test: 98 },
 		guardrail: { name: "Purchase", control: 42, test: 14, delta: -2 / 3 },
-		decision: "keep_running",
+		decision: "keep_control",
+		reason: "harmed",
 	},
 	/** Why: every Safari signup that day hit the TypeError on /signup, and none finished. */
 	drop_cause: {

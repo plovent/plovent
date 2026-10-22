@@ -32,6 +32,7 @@ import {
 	type Lifecycle,
 	type MetricDoc,
 	metricFingerprints,
+	metricKindOf,
 	metricNameOf,
 	planCreate,
 	planLifecycle,
@@ -53,6 +54,7 @@ import {
 	calculatorMetricType,
 	type ExperimentResults,
 	type Verdict,
+	type VerdictInput,
 	type VerdictMetric,
 	verdictOf,
 	type WeekStart,
@@ -1382,19 +1384,33 @@ export async function experimentResults(a: ExperimentsAsked): Promise<Response> 
 			exposures = { error: errorBodyOf(error) };
 		}
 	}
+	// How its guardrails judge a breach, as its verdict judges a harm (§5.45).
+	const guarded = await a.store.guardrails?.({
+		op: "status",
+		scope: "Experiment",
+		item_id: String(e.id),
+	});
+	const guardrails = guarded
+		? {
+				alpha: guarded.settings.alpha,
+				min_exposures: guarded.settings.min_exposures,
+				metrics: guarded.config.metrics,
+			}
+		: undefined;
 	return json({
 		experiment: { id: e.id, status: experimentStatus(e, ruleOf(e, read.flag ?? undefined)) },
 		results: answers,
 		...(exposures ? { exposures } : {}),
-		verdict: verdictFor(e, arms, metrics, answers, to),
+		verdict: verdictFor(e, arms, metrics, answers, to, guardrails),
 	});
 }
 
 /**
  * What its results say to do (`@plovent/query`'s `experiment-verdict.ts`):
  * decided on its first primary metric, in its display order, its secondary
- * ones read for a winner's harms; sized for its minimum detectable effect,
- * by its control's sums or the sample kept at launch; held to its
+ * ones and those its guardrails name read for harms, early as its
+ * guardrails judge a breach; sized for its minimum detectable effect, by its
+ * control's sums or the sample kept at launch; held to its
  * `max_duration_days`. As of the results' end. Null where its first primary
  * metric has no answer: failed, priced only, or not asked.
  */
@@ -1404,6 +1420,7 @@ function verdictFor(
 	metrics: readonly ResolvedMetric[],
 	answers: readonly Json[],
 	to: number,
+	guardrails: VerdictInput["guardrails"],
 ): Verdict | null {
 	const order = e.primary_metrics_ordered_uuids ?? [];
 	const rank = (metric: ResolvedMetric) => {
@@ -1422,6 +1439,7 @@ function verdictFor(
 				role: metric.role,
 				goal: metric.goal,
 				metric_type: calculatorMetricType(metric.metric),
+				kind: metricKindOf(metric.metric, []),
 				results: results ?? null,
 			};
 		});
@@ -1436,6 +1454,7 @@ function verdictFor(
 		max_duration_days: e.max_duration_days ?? null,
 		recommended_sample_size: typeof kept === "number" ? kept : null,
 		weights: Object.fromEntries(arms.keys.map((key, i) => [key, arms.weights[i] ?? 0])),
+		...(guardrails ? { guardrails } : {}),
 	});
 }
 

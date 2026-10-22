@@ -9087,8 +9087,23 @@ results' end. Null where that metric has no answer.
   reached early, which can turn back as people arrive, is
   `keep_running`, `reason: "early_significance"`. Where several win, the
   one furthest toward the goal. A winner that significantly harmed a
-  secondary metric is `keep_control`, `reason: "trade_off"`, those metrics
-  in `harmed`: a trade-off is a person's to decide.
+  guardrail is `keep_control`, `reason: "trade_off"`: a trade-off is a
+  person's to decide.
+- **`keep_control`, `reason: "harmed"`**: short of a winner that can be
+  acted on, a test variant significantly against the goal of a guardrail —
+  a secondary metric, or one its guardrails name (§5.45) — whenever that is
+  known, early or not: pause it, as a breach would, and let a person decide.
+  Read early, a harm is judged as a guardrail check judges a breach: a
+  frequentist sequential test from the metric's sums, valid however early
+  or often it is read, at the guardrails' `alpha`, each side past their
+  `min_exposures`; so a fixed-horizon or Bayesian significance reached
+  early on noise is not one. Once significance can be acted on, as its own
+  statistics say. Every harm known is in `harmed`, each `uuid`, `name`,
+  `variant` and `delta`, whatever the decision. PostHog's guidance flags
+  the trade-off for a person and warns against ending on early results
+  (its `configuring-experiment-analytics` skill at `c91dc0dd1d`); plovent
+  stops early only on a test built to be read early, since no person may
+  be watching.
 - **`keep_control`**: every variant significantly worse (`loses`), or
   ruled out from the effect it was sized for (`flat`: its interval short of
   the minimum detectable effect in the goal's direction; of the control's
@@ -11209,7 +11224,9 @@ breaches puts the change back on its own.
 `exceptions_captured`), what they cannot see (`warnings`), whether this
 deployment checks them (`checks_run`), and its latest `watch`: `watching`,
 `rolled_back`, `cleared` or `stopped`, its last check's verdicts and its
-rollback. `POST` to the same paths (`feature_flag:write`,
+rollback. Where `checks_run` is false, a watch that would be `watching` is
+`unwatched`, its `next_check_at` null and its `reason` saying no check
+runs: nothing has checked the widening, and nothing puts it back. `POST` to the same paths (`feature_flag:write`,
 `experiment:write`) sets `enabled` (null, `true` or `false`), `metrics` (an
 experiment's, by uuid; null its secondary ones), `exceptions` and `alerts`,
 each sent replacing its own. An agent sets them only on what it may change,

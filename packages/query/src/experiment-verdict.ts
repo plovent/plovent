@@ -9,8 +9,22 @@
  *   variant has the sample it was sized for, or the experiment is over, so a
  *   significance reached early, which can turn back as people arrive, is
  *   never shipped on (PostHog's "Significance reached ... is not a green
- *   light"). A secondary metric the winner significantly harmed makes it a
+ *   light"). A guardrail the winner significantly harmed makes it a
  *   trade-off for a person: `keep_control`.
+ * - **`keep_control`, `harmed`:** short of a winner it can act on, a test
+ *   variant significantly against a guardrail's goal — a secondary metric,
+ *   or one its guardrails name — whenever that is known, early or not: pause
+ *   it, as a guardrail's breach would. Read early, a harm is judged as
+ *   plovent's guardrail checks judge a breach (`@plovent/flags`'
+ *   `guardrails.ts`): a frequentist sequential test from its sums, always
+ *   valid however early or often it is read, at their `alpha`, each side
+ *   past their `min_exposures`; so an early harm is never hidden, nor a
+ *   peek's noise read as one. Once significance can be acted on, as its own
+ *   statistics say, as a winner's is. PostHog's guidance flags the
+ *   trade-off for a person and warns against ending on early results
+ *   (`products/experiments/skills/configuring-experiment-analytics/references/interpreting-results.md`
+ *   at `c91dc0dd1d`); plovent stops early only on a test built to be read
+ *   early, since no person may be watching.
  * - **`keep_control`:** every variant significantly worse, or ruled out from
  *   moving the metric by the effect it was sized for — its interval short of
  *   the minimum detectable effect in the goal's direction — or a mix.
@@ -39,13 +53,18 @@ import {
 	type Sizing,
 } from "./experiment-estimate.ts";
 import {
+	experimentResults,
 	MINIMUM_EXPOSURES,
 	type ExperimentResults,
+	type MetricKind,
 	type StatsSettings,
 	type ValidatedSums,
 	type VariantResult,
 } from "./experiment-results.ts";
-import { varianceOf as statisticVariance } from "./experiment-stats.ts";
+import {
+	DEFAULT_SEQUENTIAL_TUNING_PARAMETER,
+	varianceOf as statisticVariance,
+} from "./experiment-stats.ts";
 
 /** What to do. */
 export type Decision = "ship" | "keep_control" | "keep_running" | "inconclusive";
@@ -60,10 +79,14 @@ export type VerdictReason =
 	| "past_max_duration"
 	| "ended"
 	| "early_significance"
+	| "harmed"
 	| "unsized";
 
 /** An experiment's limit, where it sets none: four whole weeks. */
 export const DEFAULT_MAX_DURATION_DAYS = 28;
+
+/** Exposed each side needs before an early harm is judged, where none is given: the guardrails' default `min_exposures`. */
+export const HARM_MIN_EXPOSURES = 100;
 
 /** One of an experiment's metrics, as the verdict reads it. */
 export interface VerdictMetric {
@@ -73,6 +96,8 @@ export interface VerdictMetric {
 	goal: "increase" | "decrease";
 	/** What its control sizes it as (`calculatorMetricType`). */
 	metric_type: CalculatorMetricType;
+	/** What its statistics read it as, to judge a harm again; else as `metric_type` says. */
+	kind?: MetricKind;
 	/** Its answer's results; null where it failed. */
 	results: ExperimentResults | null;
 }
@@ -94,6 +119,13 @@ export interface VerdictInput {
 	recommended_sample_size: number | null;
 	/** Each variant's share of the split, by key: an even split where not given. */
 	weights?: Readonly<Record<string, number>>;
+	/**
+	 * How its guardrails judge a breach (`@plovent/flags`' `guardrails.ts`):
+	 * their sequential test's `alpha`, the `min_exposures` each side needs,
+	 * and the metrics it names as guardrails beside its secondary ones. Where
+	 * not given: its own level, 100, and its secondary metrics.
+	 */
+	guardrails?: { alpha: number; min_exposures: number; metrics: readonly string[] | null };
 }
 
 /** A test variant against the control: how it stands, and what the data still allow. */
@@ -136,8 +168,8 @@ export interface Verdict {
 		max_duration_days: number;
 	};
 	variants: VariantStanding[];
-	/** `keep_control` for a trade-off: the secondary metrics the winner significantly harmed. */
-	harmed: Array<{ uuid: string; name: string; delta: number | null }>;
+	/** The guardrails a test variant significantly harmed: a secondary metric, or one its guardrails name. */
+	harmed: Array<{ uuid: string; name: string; variant: string; delta: number | null }>;
 	/** What to do, in words. */
 	recommendation: string;
 }
@@ -316,6 +348,9 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 	}));
 	const reached = perVariant !== null && keys.every((key) => (exposures[key] ?? 0) >= perVariant);
 	const sequential = sizing.sequential !== null && sizing.sequential !== undefined;
+	// Whether a significance can be acted on now: a sequential test's at any time; else once sized, or over.
+	const actable = sequential || reached || over;
+	const harmed = harmsOf(input, decides, !actable);
 
 	const name = decides.name;
 	// In the words, quoted, as every name a person gave is in plovent's messages (agentpolicy's `quoted`).
@@ -341,7 +376,7 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 		projected_days: null,
 		sized_for: sizedFor,
 		variants: standings,
-		harmed: [],
+		harmed,
 		...fields,
 	});
 	const sizedWords = `the ${input.minimum_detectable_effect}% change in ${named} it was sized for`;
@@ -352,24 +387,48 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 		.filter((one) => one.outcome === "wins")
 		.sort((a, b) => (b.delta ?? 0) * toward - (a.delta ?? 0) * toward);
 	const best = winners[0];
-	if (best) {
-		const moved = `${best.key} moved ${named} ${lift(best.delta ?? 0, difference)}${best.interval ? ` (${range(best.interval, difference)})` : ""} against ${baseline.key}, significantly`;
-		if (sequential || reached || over) {
-			const harmed = harms(input.metrics, best.key);
-			if (harmed.length > 0) {
-				return made("keep_control", {
-					final: true,
-					reason: "trade_off",
-					harmed,
-					recommendation: `Keep ${baseline.key} unless a person decides otherwise: ${moved}, but it also harmed ${harmed.map((one) => JSON.stringify(one.name)).join(", ")}, significantly. A trade-off between them is a person's to decide, not an agent's to ship over.`,
-				});
-			}
-			return made("ship", {
+	const moved = (one: VariantStanding) =>
+		`${one.key} moved ${named} ${lift(one.delta ?? 0, difference)}${one.interval ? ` (${range(one.interval, difference)})` : ""} against ${baseline.key}, significantly`;
+	if (best && actable) {
+		const own = harmed.filter((one) => one.variant === best.key);
+		if (own.length > 0) {
+			return made("keep_control", {
 				final: true,
-				variant: best.key,
-				recommendation: `Ship ${best.key}: ${moved}${reached ? `, with the ${count(perVariant as number)} exposed a variant it was sized for` : ""}. Ship it with \`ship_variant\` where the project's ceiling allows, or ask a person to.`,
+				reason: "trade_off",
+				recommendation: `Keep ${baseline.key} unless a person decides otherwise: ${moved(best)}, but it also harmed ${own.map((one) => JSON.stringify(one.name)).join(", ")}, significantly. A trade-off between them is a person's to decide, not an agent's to ship over.`,
 			});
 		}
+		return made("ship", {
+			final: true,
+			variant: best.key,
+			recommendation: `Ship ${best.key}: ${moved(best)}${reached ? `, with the ${count(perVariant as number)} exposed a variant it was sized for` : ""}. Ship it with \`ship_variant\` where the project's ceiling allows, or ask a person to.`,
+		});
+	}
+
+	// A guardrail harmed, whatever its goal says yet: stop it, as a guardrail's breach would.
+	if (harmed.length > 0) {
+		const words = harmed
+			.map(
+				(one) =>
+					`${one.variant} moved ${JSON.stringify(one.name)} ${lift(one.delta ?? 0, difference)} against ${baseline.key}`,
+			)
+			.join("; ");
+		const how = actable
+			? "significantly the wrong way"
+			: "significantly the wrong way, by a sequential test, which holds however early it is read";
+		const wait = best
+			? `Don't wait for ${named}, where ${best.key} leads early:`
+			: "Don't wait to read it again:";
+		return made("keep_control", {
+			final: true,
+			reason: "harmed",
+			recommendation: ended
+				? `Keep ${baseline.key}: ${words}, ${how}.`
+				: `Pause it now with \`pause_experiment\`, as a guardrail's breach would: ${words}, ${how}. ${wait} whether it goes on, and at what cost, is a person's to decide.`,
+		});
+	}
+
+	if (best) {
 		const projected = perVariant === null ? null : daysTo(perVariant);
 		const before =
 			perVariant === null
@@ -378,7 +437,7 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 		return made("keep_running", {
 			reason: "early_significance",
 			projected_days: projected,
-			recommendation: `Keep it running: ${moved}, but ${before}, and a significance reached early can turn back as people arrive.${projected === null ? "" : ` At its rate so far that is about ${days(projected)} more.`} Read it again then; don't ship on it now.`,
+			recommendation: `Keep it running: ${moved(best)}, but ${before}, and a significance reached early can turn back as people arrive.${projected === null ? "" : ` At its rate so far that is about ${days(projected)} more.`} Read it again then; don't ship on it now.`,
 		});
 	}
 
@@ -451,16 +510,64 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 	});
 }
 
-/** The secondary metrics on which `variant` went significantly against their goal. */
-function harms(metrics: readonly VerdictMetric[], variant: string): Verdict["harmed"] {
+/** What the statistics read a metric as, where it does not say: a threshold's mean as a funnel's proportion. */
+function kindOf(metric: VerdictMetric): MetricKind {
+	if (metric.kind) return metric.kind;
+	const type = metric.metric_type;
+	return { kind: type === "mean_count" || type === "mean_sum_or_avg" ? "mean" : type };
+}
+
+/**
+ * The guardrails a test variant went significantly against the goal of: its
+ * secondary metrics and those its guardrails name, the deciding one aside.
+ * Read `early`, each is judged again as a guardrail check judges a breach —
+ * a frequentist sequential test from its sums, at the guardrails' `alpha`,
+ * each side past their `min_exposures` — since a fixed-horizon or Bayesian
+ * significance read early is a peek; else as its own statistics say.
+ */
+function harmsOf(input: VerdictInput, decides: VerdictMetric, early: boolean): Verdict["harmed"] {
+	const guard = input.guardrails;
+	const least = guard?.min_exposures ?? HARM_MIN_EXPOSURES;
+	const test: StatsSettings = {
+		...input.settings,
+		method: "frequentist",
+		sequential: true,
+		alpha: guard?.alpha ?? sizingAlphaOf(input.settings),
+		// As a guardrail check asks: the default, not the experiment's.
+		tuning_parameter: DEFAULT_SEQUENTIAL_TUNING_PARAMETER,
+	};
 	const harmed: Verdict["harmed"] = [];
-	for (const metric of metrics) {
-		if (metric.role !== "secondary" || !metric.results) continue;
-		const result = metric.results.variant_results.find((one) => one.key === variant);
-		if (!result?.significant || result.validation_failures.length > 0) continue;
+	for (const metric of input.metrics) {
+		if (metric === decides || !metric.results) continue;
+		if (metric.role !== "secondary" && !guard?.metrics?.includes(metric.uuid)) continue;
+		const { baseline, variant_results: tested } = metric.results;
+		let read: readonly VariantResult[] = tested;
+		if (early) {
+			const judged = tested.filter(
+				(one) => Math.min(one.number_of_samples, baseline.number_of_samples) >= least,
+			);
+			if (judged.length === 0) continue;
+			const kind = kindOf(metric);
+			// CUPED's sums are there where it was asked, as a guardrail check keeps it.
+			const cuped = baseline.covariate_sum !== undefined;
+			read = experimentResults(
+				cuped ? { ...kind, cuped } : kind,
+				[baseline, ...judged],
+				baseline.key,
+				test,
+			).variant_results;
+		}
 		const toward = metric.goal === "decrease" ? -1 : 1;
-		if ((result.delta ?? 0) * toward < 0) {
-			harmed.push({ uuid: metric.uuid, name: metric.name, delta: result.delta });
+		for (const result of read) {
+			if (!result.significant || result.validation_failures.length > 0) continue;
+			if ((result.delta ?? 0) * toward < 0) {
+				harmed.push({
+					uuid: metric.uuid,
+					name: metric.name,
+					variant: result.key,
+					delta: result.delta,
+				});
+			}
 		}
 	}
 	return harmed;

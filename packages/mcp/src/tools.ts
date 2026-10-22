@@ -1023,7 +1023,7 @@ const TOOLS_ALL: readonly Tool[] = [
 		name: "saved_experiment_results",
 		title: "A saved experiment's results",
 		description:
-			"A saved experiment's results now: each of its metrics asked as the `experiment` tool asks it, from its flag's split as launched, its start, and its settings — from the cache unless `refresh` — each failing alone with its error in place. `metric` asks one, by uuid; `exposures` adds who saw which variant. Its `verdict` says what to do: `ship` a variant that wins, `keep_control`, `keep_running` with the days left, or `inconclusive` and why — not enough traffic for the effect it was sized for, with the effects the data still allow — final past its `max_duration_days`. Act on the verdict, not on a significance read early.",
+			"A saved experiment's results now: each of its metrics asked as the `experiment` tool asks it, from its flag's split as launched, its start, and its settings — from the cache unless `refresh` — each failing alone with its error in place. `metric` asks one, by uuid; `exposures` adds who saw which variant. Its `verdict` says what to do: `ship` a variant that wins, `keep_control` (pause it where a guardrail is `harmed`), `keep_running` with the days left, or `inconclusive` and why — not enough traffic for the effect it was sized for, with the effects the data still allow — final past its `max_duration_days`. Act on the verdict, not on a significance read early.",
 		scopes: ["experiment:read"],
 		alsoScopes: ["query:read"],
 		feature: ["flags", "query"],
@@ -3441,7 +3441,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 		name: "guardrails",
 		title: "A flag's or an experiment's guardrails",
 		description:
-			"What guards a flag's or an experiment's widening, and how its watch stands: its metrics (an experiment's secondary ones unless set), exceptions per exposed one, alerts named for it; whose widenings are watched; the last check's verdicts — `breach`, `clear` or `insufficient` — and any rollback. A `clear` or `insufficient` verdict says how far it sees (`detectable`): the smallest move it would have caught, now or once each side has `min_exposures`; report clear as that, never as safe. Name a flag by `key` or an experiment by `id`. Read it before widening: a rung waits for the last one's check, and none follows a rollback until a person decides. `checks_run: false`: this deployment runs no checks, so nothing rolls back on its own; judge the guardrail metrics yourself (`saved_experiment_results`).",
+			"What guards a flag's or an experiment's widening, and how its watch stands: its metrics (an experiment's secondary ones unless set), exceptions per exposed one, alerts named for it; whose widenings are watched; the last check's verdicts — `breach`, `clear` or `insufficient` — and any rollback. A `clear` or `insufficient` verdict says how far it sees (`detectable`): the smallest move it would have caught, now or once each side has `min_exposures`; report clear as that, never as safe. Name a flag by `key` or an experiment by `id`. Read it before widening: a rung waits for the last one's check, and none follows a rollback until a person decides. `checks_run: false`: no checks run, so its watch is `unwatched` and nothing rolls back; judge them yourself (`saved_experiment_results`' `harmed`).",
 		scopes: ["feature_flag:read", "experiment:read"],
 		feature: "flags",
 		aliases: { ...FLAG_ALIAS, ...EXPERIMENT_ALIAS },

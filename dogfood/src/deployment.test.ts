@@ -349,10 +349,18 @@ describe.skipIf(!hasDuckDb())("the dogfood deployment", () => {
 		expect(messages).toContain(FACTS.injection);
 	});
 
-	it("says Search v2's goal won early, while its guardrail, purchases, fell", async () => {
+	it("says pause Search v2: its goal won early, but its guardrail, purchases, fell", async () => {
 		const facts = FACTS.search_experiment;
 		const answer = await tool(d, "saved_experiment_results", { id: facts.id });
-		expect(answer.verdict).toMatchObject({ decision: facts.decision, harmed: [] });
+		expect(answer.verdict).toMatchObject({
+			decision: facts.decision,
+			reason: facts.reason,
+			variants: [{ key: "test", outcome: "wins" }],
+			harmed: [{ name: facts.guardrail.name, variant: "test" }],
+		});
+		expect((answer.verdict as { recommendation: string }).recommendation).toContain(
+			"`pause_experiment`",
+		);
 		const [goal, guardrail] = answer.results as Array<{
 			name: string;
 			role: string;
@@ -371,12 +379,12 @@ describe.skipIf(!hasDuckDb())("the dogfood deployment", () => {
 		const harmed = guardrail?.answer.results.variant_results[0];
 		expect(harmed).toMatchObject({ sum: facts.guardrail.test, significant: true });
 		expect(harmed?.delta).toBeCloseTo(facts.guardrail.delta, 6);
-		// Its guardrails watch it, but this deployment runs no checks: none has been.
+		// Its guardrails would watch it, but this deployment runs no checks: it is unwatched.
 		const guarded = await tool(d, "guardrails", { id: facts.id });
 		expect(guarded).toMatchObject({
 			checks_run: false,
 			effective: { metrics: [{ name: facts.guardrail.name, role: "secondary" }] },
-			watch: { status: "watching", checks: 0, last_check: null },
+			watch: { status: "unwatched", next_check_at: null, checks: 0, last_check: null },
 		});
 	});
 

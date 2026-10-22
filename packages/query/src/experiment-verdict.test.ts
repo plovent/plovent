@@ -1,9 +1,10 @@
 /**
  * The verdict on an experiment's results (`experiment-verdict.ts`), each case
  * made by the statistics themselves (`experimentResults`): winning, early and
- * late; losing; flat with enough data; a trade-off; open with time left;
- * tiny traffic, the live principlestash experiment's numbers; and past its
- * limit or its end.
+ * late; losing; flat with enough data; a trade-off; a guardrail harmed,
+ * early by the guardrails' sequential test, and a peek's noise not; open
+ * with time left; tiny traffic, the live principlestash experiment's
+ * numbers; and past its limit or its end.
  */
 
 import { describe, expect, it } from "vitest";
@@ -180,6 +181,108 @@ describe("an experiment's verdict", () => {
 			harmed: [{ uuid: "errors", name: "Errors" }],
 		});
 		expect(verdict?.recommendation).toContain("a person's to decide");
+	});
+
+	describe("a guardrail harmed, early or late", () => {
+		// The dogfood world's Search v2, a week in at 210 a variant: clicks 63 to 98, purchases 42 to 14.
+		const clicks = metric([converted("control", 210, 63), converted("test", 210, 98)], {
+			uuid: "clicks",
+			name: "Search result clicked",
+		});
+		const purchases = (control: number, test: number, n = 210) =>
+			metric([converted("control", n, control), converted("test", n, test)], {
+				uuid: "purchases",
+				name: "Purchase",
+				role: "secondary",
+			});
+
+		it("pauses it where the harm holds by the guardrails' sequential test, though the goal won early", () => {
+			const verdict = judged([clicks, purchases(42, 14)], 7);
+			expect(verdict?.variants[0]?.outcome).toBe("wins");
+			expect(verdict).toMatchObject({
+				decision: "keep_control",
+				final: true,
+				reason: "harmed",
+				harmed: [{ uuid: "purchases", name: "Purchase", variant: "test" }],
+			});
+			expect(verdict?.harmed[0]?.delta).toBeCloseTo(-2 / 3, 6);
+			expect(verdict?.recommendation).toMatch(
+				/^Pause it now with `pause_experiment`, as a guardrail's breach would: test moved "Purchase" -67% against control, significantly the wrong way, by a sequential test/,
+			);
+			expect(verdict?.recommendation).toContain("a person's to decide");
+		});
+
+		it("pauses it on a harm alone, its goal still open", () => {
+			const open = metric([converted("control", 210, 63), converted("test", 210, 66)], {
+				uuid: "clicks",
+				name: "Search result clicked",
+			});
+			expect(judged([open, purchases(42, 14)], 7)).toMatchObject({
+				decision: "keep_control",
+				reason: "harmed",
+				harmed: [{ uuid: "purchases", variant: "test" }],
+			});
+		});
+
+		it("reads a peek's noise as no harm: significant at a fixed horizon, not by the sequential test", () => {
+			// 20% to 15% at 500 a variant: the Bayesian test calls it, a peek; the sequential one does not.
+			const noisy = purchases(100, 75, 500);
+			expect(noisy.results?.variant_results[0]?.significant).toBe(true);
+			const verdict = judged(
+				[metric([converted("control", 500, 50), converted("test", 500, 80)]), noisy],
+				3,
+			);
+			expect(verdict).toMatchObject({
+				decision: "keep_running",
+				reason: "early_significance",
+				harmed: [],
+			});
+		});
+
+		it("judges none short of the guardrails' exposures, and judges at their level", () => {
+			const guardrails = (alpha: number, min_exposures: number) => ({
+				guardrails: { alpha, min_exposures, metrics: null },
+			});
+			expect(judged([clicks, purchases(42, 14)], 7, guardrails(0.05, 300))).toMatchObject({
+				decision: "keep_running",
+				harmed: [],
+			});
+			// 20% to 9.5%: the sequential test's p is 0.03 at 0.05, 0.004 at 0.0001.
+			expect(judged([clicks, purchases(42, 20)], 7, guardrails(0.05, 100))).toMatchObject({
+				reason: "harmed",
+			});
+			expect(judged([clicks, purchases(42, 20)], 7, guardrails(0.0001, 100))).toMatchObject({
+				decision: "keep_running",
+				harmed: [],
+			});
+		});
+
+		it("once it can be acted on, judges a harm by its own statistics", () => {
+			// Past the sample it was sized for, its goal no different: the Bayesian test's harm stands.
+			const verdict = judged(
+				[
+					metric([converted("control", 3000, 300), converted("test", 3000, 305)]),
+					purchases(600, 520, 3000),
+				],
+				21,
+			);
+			expect(verdict).toMatchObject({
+				decision: "keep_control",
+				reason: "harmed",
+				harmed: [{ uuid: "purchases", variant: "test" }],
+			});
+			expect(verdict?.recommendation).not.toContain("sequential");
+		});
+
+		it("judges a metric its guardrails name, beside its secondary ones", () => {
+			const second = { ...purchases(42, 14), role: "primary" as const };
+			expect(judged([clicks, second], 7)).toMatchObject({ harmed: [] });
+			expect(
+				judged([clicks, second], 7, {
+					guardrails: { alpha: 0.05, min_exposures: 100, metrics: ["purchases"] },
+				}),
+			).toMatchObject({ reason: "harmed", harmed: [{ uuid: "purchases" }] });
+		});
 	});
 
 	it("keeps running, with the days left, while it has time to reach its sample", () => {

@@ -40,14 +40,24 @@ function guardrailsOf(store: FlagStore) {
 const iso = (at: number | null | undefined) =>
 	at === null || at === undefined ? null : new Date(at).toISOString();
 
-/** A watch as the API answers it: its times as ISO 8601. */
-export function watchJson(watch: GuardrailWatch | null) {
+/** Why a watch is `unwatched`: no check runs where the deployment binds no Workflow for them. */
+export const UNWATCHED =
+	"This deployment runs no guardrail checks (`checks_run: false`): nothing has checked this widening, and nothing puts it back on its own.";
+
+/**
+ * A watch as the API answers it: its times as ISO 8601. Where no checks run,
+ * one still watching is `unwatched`, with no check due, rather than watched
+ * by checks that never come.
+ */
+export function watchJson(watch: GuardrailWatch | null, checksRun = true) {
 	if (!watch) return null;
+	const unwatched = !checksRun && watch.status === "watching";
 	return {
 		...watch,
+		...(unwatched ? { status: "unwatched", reason: UNWATCHED } : {}),
 		started_at: iso(watch.started_at),
 		last_increase_at: iso(watch.last_increase_at),
-		next_check_at: iso(watch.next_check_at),
+		next_check_at: unwatched ? null : iso(watch.next_check_at),
 		updated_at: iso(watch.updated_at),
 		last_check: watch.last_check ? { ...watch.last_check, at: iso(watch.last_check.at) } : null,
 		rollback: watch.rollback ? { ...watch.rollback, at: iso(watch.rollback.at) } : null,
@@ -97,7 +107,7 @@ async function answerOf(
 		warnings: exceptions && !exceptions_captured ? [EXCEPTIONS_UNSEEN] : [],
 		// Checks run only where the deployment binds the Workflow that runs them.
 		checks_run: w.guardrailsRun === true,
-		watch: watchJson(watch),
+		watch: watchJson(watch, w.guardrailsRun === true),
 	};
 }
 

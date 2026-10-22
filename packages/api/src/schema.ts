@@ -4093,7 +4093,7 @@ export const GuardrailsAnswer = v.object({
 	watch: v.pipe(
 		v.nullable(v.looseObject({ status: v.string() })),
 		v.description(
-			"Its latest widening's watch: `watching`, `rolled_back`, `cleared` or `stopped`, its last check's verdicts — each `clear` or `insufficient` one with how far it sees, `detectable` — and its rollback; null where none was watched",
+			"Its latest widening's watch: `watching`, `rolled_back`, `cleared` or `stopped`; `unwatched` where no checks run; its last check's verdicts — each `clear` or `insufficient` one with how far it sees, `detectable` — and its rollback; null where none was watched",
 		),
 	),
 });

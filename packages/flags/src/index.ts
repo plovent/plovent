@@ -213,6 +213,7 @@ export {
 	experimentQuestion,
 	fingerprintOf,
 	metricFingerprints,
+	metricKindOf,
 	metricNameOf,
 	type PointSums,
 	pointAnswer,

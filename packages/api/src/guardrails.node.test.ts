@@ -90,11 +90,12 @@ interface Kit extends PointsKit {
 	annotations: string[];
 }
 
-function setup() {
-	const p = libraryProject(nodeSql(), {
-		// The points' Workflow bound: guardrails are checked.
-		experimentPoints: { start: async () => {} },
-	});
+function setup(checked = true) {
+	// The points' Workflow bound: guardrails are checked. Without it, none are.
+	const p = libraryProject(
+		nodeSql(),
+		checked ? { experimentPoints: { start: async () => {} } } : {},
+	);
 	const token = async (scopes: string[], agent = false) => {
 		const made = await p.call("POST", "/v0/tokens", {
 			label: agent ? "an agent" : "a person",
@@ -232,6 +233,25 @@ describe("a flag's guardrails", () => {
 		expect(verdict.detail).toContain("none on any side");
 		expect(verdict.detail).toContain("uncaught browser errors are not counted");
 		expect((await p.call("GET", "/v0/flags/blind")).body.active).toBe(true);
+	});
+
+	it("say a widening is unwatched where the deployment runs no checks, with no check due", async () => {
+		const p = setup(false);
+		const agent = await p.token(AGENT, true);
+		const made = await p.call("POST", "/v0/flags", { key: "checkout", filters: oneRule(1) }, agent);
+		expect(made.status, JSON.stringify(made.body)).toBe(201);
+		p.later(3 * 24 * 60 * MINUTE);
+		const read = await p.call("GET", "/v0/flags/checkout/guardrails", undefined, agent);
+		expect(read.body).toMatchObject({
+			checks_run: false,
+			watch: {
+				status: "unwatched",
+				next_check_at: null,
+				checks: 0,
+				last_check: null,
+				reason: expect.stringContaining("runs no guardrail checks"),
+			},
+		});
 	});
 
 	it("roll an agent's flag back on its own when its exceptions breach, once, recorded as `system`", async () => {

@@ -236,7 +236,9 @@ Each widening is checked every 15 minutes for a day unless the project says.
 A metric is judged by a sequential test, whose answers stay valid however
 often they are read, and only once each side has enough people exposed:
 until then it is `insufficient`, which holds nothing up and rolls nothing
-back.
+back. Where `checks_run` is false, this deployment runs no checks: the watch
+says `unwatched`, nothing rolls back on its own, and judging the guardrails
+is yours (an experiment's verdict names a harm in `harmed`).
 
 Read how far each check sees before you report it. A `clear` or
 `insufficient` verdict carries `detectable`: the smallest move it would
@@ -302,7 +304,10 @@ each metric now, and its `verdict` says what to do:
   person to.
 - **`keep_control`:** a variant lost, or the data rule out the change it was
   sized for. End it and turn its flag off. With `reason: "trade_off"`, the
-  winner harmed a metric in `harmed`: a person decides that, not you.
+  winner harmed a metric in `harmed`: a person decides that, not you. With
+  `reason: "harmed"`, a variant significantly harmed a guardrail, early or
+  not, by the test the guardrails use: pause it now (`pause_experiment`), as
+  a breach would, and tell a person. Don't wait for the goal to settle.
 - **`keep_running`:** wait `projected_days`, then read it again. With
   `reason: "early_significance"` a variant looks better already, before the
   people it was sized for: it can turn back as more arrive. Don't ship on it.
