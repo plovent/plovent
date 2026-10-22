@@ -564,3 +564,21 @@
 		}
 	}
 }
+
+/* A link down the install diagram: a dashed hairline with an arrowhead. */
+@utility install-flow {
+	position: relative;
+	display: block;
+	inline-size: 1px;
+	block-size: 28px;
+	margin-inline-start: 8px;
+	background: repeating-linear-gradient(to bottom, var(--line-strong) 0 3px, transparent 3px 6px);
+	&::after {
+		content: "";
+		position: absolute;
+		inset-block-end: -1px;
+		inset-inline-start: -3px;
+		border-inline: 3.5px solid transparent;
+		border-block-start: 5px solid var(--line-strong);
+	}
+}

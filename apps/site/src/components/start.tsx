@@ -227,12 +227,15 @@ export function CardChoice<T extends string>({
 	options,
 	value,
 	onChange,
+	marks,
 }: {
 	label: string;
 	name: string;
 	options: readonly { id: T; label: string; note: string }[];
 	value: T;
 	onChange: (value: T) => void;
+	/** A mark for each option, drawn above its label. */
+	marks?: Record<T, ReactNode>;
 }) {
 	return (
 		<fieldset className="m-0 grid gap-space-s border-0 p-0">
@@ -241,7 +244,7 @@ export function CardChoice<T extends string>({
 				{options.map((option) => (
 					<label
 						key={option.id}
-						className="press grid cursor-pointer gap-space-2xs rounded-corner border border-line-strong bg-page px-space-l py-space-m has-checked:border-accent has-checked:shadow-glow has-focus-visible:outline-2 has-focus-visible:outline-accent"
+						className="press grid cursor-pointer content-start gap-space-2xs rounded-corner border border-line-strong bg-page px-space-l py-space-m has-checked:border-accent has-checked:shadow-glow has-focus-visible:outline-2 has-focus-visible:outline-accent"
 					>
 						<input
 							className="sr-only"
@@ -251,6 +254,7 @@ export function CardChoice<T extends string>({
 							checked={value === option.id}
 							onChange={() => onChange(option.id)}
 						/>
+						{marks && <span className="mb-space-xs flex h-8 items-center">{marks[option.id]}</span>}
 						<span className="font-medium text-ink">{option.label}</span>
 						<span className="text-small text-muted">{option.note}</span>
 					</label>

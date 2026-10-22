@@ -40,20 +40,46 @@ export interface Install {
 	steps: Step[];
 }
 
+/**
+ * What an install makes, each named after the deployment: the name is a
+ * prefix, so one account can hold more than one, and each piece says whose
+ * it is. Streams take underscores, as Pipelines names them. (The install
+ * scripts of today name streams `plovent_*` whatever the name; the
+ * installer follows this.)
+ */
+export function partsOf(name: string) {
+	const id = name.replaceAll("-", "_");
+	return {
+		worker: name,
+		auth: `${name}-auth`,
+		database: `${name}-auth`,
+		streams: `${id}_events`,
+		bucket: `${name}-events`,
+		queue: `${name}-destinations`,
+		daily: `${name}-daily`,
+		token: `${name}-updates`,
+	};
+}
+
 /** Each step's label and what it says it leaves, for a deployment of this name. */
 export function stepsOf(name: string): Omit<Step, "state">[] {
+	const parts = partsOf(name);
 	return [
 		{
 			id: "bucket",
 			label: "A bucket and its tables",
-			detail: `${name}-events in R2, written every five minutes`,
+			detail: `${parts.bucket} in R2, fed by ${parts.streams} and the other streams`,
 		},
 		{
 			id: "queue",
 			label: "A queue and a database",
-			detail: "For destinations, and for signing in",
+			detail: `${parts.queue} for alerts, ${parts.database} for signing in`,
 		},
-		{ id: "image", label: "The daily job", detail: "Compacts the tables and carries out erasures" },
+		{
+			id: "image",
+			label: "The daily job",
+			detail: `${parts.daily}: compacts the tables, carries out erasures`,
+		},
 		{
 			id: "secrets",
 			label: "Its secrets",
@@ -62,13 +88,13 @@ export function stepsOf(name: string): Omit<Step, "state">[] {
 		{
 			id: "workers",
 			label: "Two Workers",
-			detail: `${name} and ${name}-auth, on your workers.dev`,
+			detail: `${parts.worker} and ${parts.auth}, on your workers.dev`,
 		},
 		{ id: "checks", label: "Checks", detail: "It answers, takes events and asks for a token" },
 		{
 			id: "token",
 			label: "A token for updates",
-			detail: "It can redeploy these two Workers, nothing else",
+			detail: `${parts.token}: it can redeploy these two Workers, nothing else`,
 		},
 	];
 }

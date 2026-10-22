@@ -9,7 +9,7 @@ import {
 	SIGN_IN_SCOPES,
 } from "./cloudflare.ts";
 import { cloudflareApi, DEPLOYMENT_TAG } from "./cloudflare-api.ts";
-import { failure, finished } from "./install.ts";
+import { failure, finished, partsOf, stepsOf } from "./install.ts";
 import { type Account, branchOf, nameProblem, statusOf } from "./journey.ts";
 import { challengeOf, seal, unseal } from "./seal.ts";
 
@@ -98,6 +98,31 @@ describe("what each consent asks of Cloudflare", () => {
 		};
 		expect(mayInstall((await grantFor(SIGN_IN_SCOPES)).scopes)).toBe(false);
 		expect(mayInstall((await grantFor([...SIGN_IN_SCOPES, ...INSTALL_SCOPES])).scopes)).toBe(true);
+	});
+});
+
+describe("what an install makes", () => {
+	it("names every piece after the deployment, streams with underscores as Pipelines takes them", () => {
+		const parts = partsOf("acme-analytics");
+		expect(parts).toEqual({
+			worker: "acme-analytics",
+			auth: "acme-analytics-auth",
+			database: "acme-analytics-auth",
+			streams: "acme_analytics_events",
+			bucket: "acme-analytics-events",
+			queue: "acme-analytics-destinations",
+			daily: "acme-analytics-daily",
+			token: "acme-analytics-updates",
+		});
+		for (const name of Object.values(parts))
+			expect(name.replaceAll("_", "-")).toMatch(/^acme-analytics/u);
+	});
+
+	it("says those same names in the install's steps", () => {
+		const said = stepsOf("acme")
+			.map((step) => step.detail)
+			.join(" ");
+		for (const name of Object.values(partsOf("acme"))) expect(said).toContain(name);
 	});
 });
 

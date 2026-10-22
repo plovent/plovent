@@ -56,10 +56,12 @@ export function mountWeatherScene(
 	root: HTMLElement,
 	canvas: HTMLCanvasElement,
 	target: WeatherTarget = "orb",
+	/** Whether hovering the sky names the weather: not behind a form, where it covers the fields. */
+	titled = true,
 ) {
 	const id = ++nextId;
 	const now = new Date();
-	root.title = "Local sky";
+	if (titled) root.title = "Local sky";
 	root.dataset.sky = now.getHours() >= 6 && now.getHours() < 18 ? "day" : "night";
 	const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
 	if (
@@ -97,7 +99,7 @@ export function mountWeatherScene(
 		if (message.type === "ready") {
 			root.dataset.orbReady = "true";
 		} else if (message.type === "weather") {
-			root.title = `${message.label} · Weather by Open-Meteo`;
+			if (titled) root.title = `${message.label} · Weather by Open-Meteo`;
 			root.dataset.orbWeather = "live";
 		} else {
 			failed = true;

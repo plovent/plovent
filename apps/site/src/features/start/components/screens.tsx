@@ -12,6 +12,8 @@ import { AgentCopy } from "../../../components/agent-copy.tsx";
 import { ButtonList } from "../../../components/button.tsx";
 import { CopyCommand } from "../../../components/copy-command.tsx";
 import { InstallCommand } from "../../../components/install-command.tsx";
+import { InstallDiagram } from "../../../components/install-diagram.tsx";
+import { LocationMark } from "../../../components/location-mark.tsx";
 import { Morph } from "../../../components/morph.tsx";
 import {
 	CardChoice,
@@ -29,7 +31,7 @@ import {
 import { Row, Stack } from "../../../components/ui/box.tsx";
 import { Text } from "../../../components/ui/text.tsx";
 import { live } from "../../../lib/live/live.ts";
-import { failure, finished, type Install } from "../install.ts";
+import { failure, finished, type Install, partsOf } from "../install.ts";
 import {
 	type Account,
 	type Branch,
@@ -241,6 +243,8 @@ function InstallForm({
 	const navigate = useNavigate();
 	const begin = useServerFn(beginInstall);
 	const [name, setName] = useState("plovent");
+	// What the diagram names things after: the name as typed, or a placeholder while it is empty.
+	const shown = name.trim() || "plovent";
 	const [location, setLocation] = useState<Location>("auto");
 	const [problem, setProblem] = useState<string | undefined>(
 		error ? INSTALL_ERRORS[error] : undefined,
@@ -274,7 +278,7 @@ function InstallForm({
 		<StartLayout
 			label={account.name}
 			title="Install plovent"
-			lede="Two Workers, a bucket and its tables, a queue and a database, in this account. Cloudflare bills it as part of Workers Paid."
+			lede="Everything it makes, in this account, named after what you call it. Cloudflare bills it as part of Workers Paid."
 			person={person}
 		>
 			<Panel enter={220}>
@@ -287,15 +291,21 @@ function InstallForm({
 							setName(value.toLowerCase());
 							setProblem(undefined);
 						}}
-						hint={`Its Workers will be ${name || "…"} and ${name || "…"}-auth`}
+						hint="The start of every name below"
 						problem={problem}
 					/>
+					<InstallDiagram prefix={shown} parts={partsOf(shown)} />
 					<CardChoice
 						label="Where its data is kept"
 						name="location"
 						options={LOCATIONS}
 						value={location}
 						onChange={setLocation}
+						marks={{
+							auto: <LocationMark location="auto" />,
+							eu: <LocationMark location="eu" />,
+							us: <LocationMark location="us" />,
+						}}
 					/>
 					<SubmitButton pending={pending ? "Starting…" : undefined}>Install</SubmitButton>
 				</Form>

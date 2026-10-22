@@ -141,6 +141,9 @@
 	/* nub's icon (github.com/nubjs/nub, site/public/icon.svg, MIT): a cream n and an orange dot on black. */
 	--brand-nub-ink: #ece6d8;
 	--brand-nub-dot: #ff5d3b;
+	/* The EU's flag, as the Council of Europe's graphic rules give it: reflex blue and yellow. */
+	--brand-eu-blue: #003399;
+	--brand-eu-gold: #ffcc00;
 	--action-hover-ring: inset 0 0 0 1.5px #0000;
 	--ghost: #ffffff99;
 	--ghost-hover: #ffffffd9;
@@ -384,6 +387,8 @@
 	--color-brand-yarn: var(--brand-yarn);
 	--color-brand-nub-ink: var(--brand-nub-ink);
 	--color-brand-nub-dot: var(--brand-nub-dot);
+	--color-brand-eu-blue: var(--brand-eu-blue);
+	--color-brand-eu-gold: var(--brand-eu-gold);
 	--color-ghost: var(--ghost);
 	--color-ghost-hover: var(--ghost-hover);
 	--color-glass: var(--glass);

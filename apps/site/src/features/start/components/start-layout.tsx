@@ -45,7 +45,7 @@ export function StartLayout({
 					paddingTop="hero-top"
 					paddingBottom="hero-bottom"
 				>
-					<WeatherHero />
+					<WeatherHero titled={false} />
 					<Stack marginX="auto" maxWidth="lede" gap="2xl" passThrough>
 						<Stack gap="l">
 							<Label tone="accent" dot enter={0}>

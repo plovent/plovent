@@ -4,7 +4,7 @@ import { live } from "../lib/live/live.ts";
 import { mountWeatherScene } from "../lib/weather-scene.ts";
 
 /** Local sky and weather behind the hero, with taps feeding the analytics demo. */
-export function WeatherHero() {
+export function WeatherHero({ titled = true }: { titled?: boolean } = {}) {
 	const ref = useRef<HTMLDivElement>(null);
 	useEffect(() => {
 		const root = ref.current;
@@ -12,12 +12,12 @@ export function WeatherHero() {
 		const canvas = document.createElement("canvas");
 		canvas.setAttribute("aria-hidden", "true");
 		root.append(canvas);
-		const dispose = mountWeatherScene(root, canvas, "hero");
+		const dispose = mountWeatherScene(root, canvas, "hero", titled);
 		return () => {
 			dispose();
 			canvas.remove();
 		};
-	}, []);
+	}, [titled]);
 	return (
 		<div
 			ref={ref}
