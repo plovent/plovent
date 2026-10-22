@@ -1704,7 +1704,7 @@ describe("event and property definitions (API.md §4.6)", () => {
 				return { rows: rows(plan.sql), scanned_bytes: 10, files_scanned: 1 };
 			},
 		};
-		return { ...setup({}, { library: p.library, engine }), asked };
+		return { ...setup({}, { library: p.library, engine, flags: p.flags }), asked };
 	}
 
 	it("lists what the team wrote, leaving out what it hid unless asked, as PostHog's pickers do", async () => {
@@ -1793,6 +1793,21 @@ describe("event and property definitions (API.md §4.6)", () => {
 		expect((events.structuredContent as { events: Json[] }).events).toContainEqual(
 			expect.objectContaining({ name: "$pageview", description: "A page seen" }),
 		);
+		// Each write is in the record of changes, as the agent's (§5.45).
+		const changes = await client.callTool({
+			name: "changes",
+			arguments: { scope: "EventDefinition" },
+		});
+		expect(changes.isError, JSON.stringify(changes.content)).toBe(false);
+		expect((changes.structuredContent as { entries: Json[] }).entries).toEqual([
+			expect.objectContaining({
+				scope: "EventDefinition",
+				item_id: "$pageview",
+				activity: "created",
+				limited: true,
+				template: "agent",
+			}),
+		]);
 		await client.close();
 		// Each needs its own scope: a reader is offered neither.
 		const reader = await connected(mcp, { pin: MODERN }, await issue(["query:read"]));

@@ -19,6 +19,7 @@ import {
 	type UploadRefusal,
 	uuidV7,
 } from "@plovent/error-tracking";
+import { noteBody } from "./apicalls.ts";
 import { ApiError, invalid, json, notConfigured, notFound, tooLarge } from "./errors.ts";
 import { iso } from "./time.ts";
 
@@ -71,11 +72,14 @@ async function readJson(request: Request): Promise<unknown> {
 	const text = await request.text();
 	if (text.length > MAX_BODY_BYTES) throw tooLarge(MAX_BODY_BYTES);
 	if (text.trim() === "") return {};
+	let body: unknown;
 	try {
-		return JSON.parse(text) as unknown;
+		body = JSON.parse(text) as unknown;
 	} catch {
 		throw invalid("invalid_json", "the body is not JSON");
 	}
+	noteBody(request, body);
+	return body;
 }
 
 const objectBody = (body: unknown): Record<string, unknown> => {

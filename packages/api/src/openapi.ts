@@ -1232,9 +1232,9 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 		parameters: [
 			query(
 				"scope",
-				"`FeatureFlag`, `Experiment`, `Cohort`, `Insight`, `Dashboard`, `Skill` or `Destination`",
+				"`FeatureFlag`, `Experiment`, `Cohort`, `Insight`, `Dashboard`, `Skill`, `Destination`, `Alert`, `EventDefinition` or `PropertyDefinition`",
 			),
-			query("item_id", "One flag's, experiment's, cohort's or destination's id, or a skill's name"),
+			query("item_id", "Its id or name; a property's `<type>/<key>`, `group/<index>/<key>`"),
 			...ACTIVITY_FILTERS,
 		],
 		responses: { "200": answer("The changes", "ActivityList"), ...failures(400, 401, 403, 404) },
@@ -1247,7 +1247,7 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	},
 	revertActivity: {
 		summary:
-			"Put a change back, as its entry says the object was before: only where nothing changed since, unless a person forces it. The revert is a change of its own, which can itself be put back. Needs the write scope of what it changes: a flag's, an experiment's or a cohort's. A flag a survey or an early access feature owns is put back by changing its owner back",
+			"Put a change back, as its entry says the object was before: only where nothing changed since, unless a person forces it. The revert is a change of its own, which can itself be put back. Needs the write scope of what it changes: a flag's, an experiment's, a cohort's, or an event's or a property's definition's. A flag a survey or an early access feature owns is put back by changing its owner back",
 		parameters: [ID],
 		requestBody: { required: false, ...body("RevertRequest") },
 		responses: {
@@ -1278,8 +1278,11 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 			"The project's change requests, newest first: what the agent policy refused an agent, asked of a person instead (§5.45)",
 		parameters: [
 			query("status", "`pending`, `applying`, `applied`, `denied`, `expired` or `failed`"),
-			query("scope", "`FeatureFlag`, `Experiment`, `Cohort`, `Skill` or `Destination`"),
-			query("item_id", "One flag's, experiment's, cohort's or destination's id, or a skill's name"),
+			query(
+				"scope",
+				"`FeatureFlag`, `Experiment`, `Cohort`, `Skill`, `Destination`, `Insight`, `Dashboard` or `Alert`",
+			),
+			query("item_id", "Its id, or a skill's name"),
 			query("principal", "The agent that asked: its id, or `me` for the caller"),
 			query("cursor", "The `next` of the page before: older requests", { type: "integer" }),
 			query("limit", "1 to 500; 100 unless sent", { type: "integer", minimum: 1, maximum: 500 }),

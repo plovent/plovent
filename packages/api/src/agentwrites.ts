@@ -17,6 +17,7 @@ import {
 	type ActivityScope,
 	changesOf,
 	type CohortFields,
+	DEFINITION_SCOPES,
 	type ExperimentFields,
 	type ExperimentRead,
 	experimentStatus,
@@ -46,9 +47,10 @@ import {
 	quoted,
 	type Refused,
 } from "./agentpolicy.ts";
+import { noteBody } from "./apicalls.ts";
 import { type Caller, isLimited } from "./auth.ts";
 import { changeLink } from "./changelink.ts";
-import { ApiError, conflict, invalid, json, notFound } from "./errors.ts";
+import { ApiError, conflict, invalid, json, notConfigured, notFound } from "./errors.ts";
 import { flagJson } from "./flagjson.ts";
 import { guardrailGate } from "./guardrails.ts";
 import { problemOf } from "./issues.ts";
@@ -91,6 +93,22 @@ export interface WritesAsked {
 	approval?: { request: number };
 	/** Whom a flag reaches now, and would once a write is made: a dry run's estimate (`blastradius.ts`). */
 	reach?(before: FlagShape, after: FlagShape): Promise<unknown>;
+	/**
+	 * Written definitions' changes, kept in the library object, put back
+	 * (§4.6): where the library is bound.
+	 */
+	definitions?: DefinitionReverts;
+}
+
+/** What putting a written definition's change back reads and writes, in the library object. */
+export interface DefinitionReverts {
+	/** Whether the definition was written since the entry. */
+	changedSince(entry: ActivityEntry): Promise<boolean>;
+	/** The definition written back as the entry says it was before, recorded with this note. */
+	restore(
+		entry: ActivityEntry,
+		note: ActivityNote,
+	): Promise<{ after: Record<string, unknown> | null; entry: number | null }>;
 }
 
 /** What a flag's reach is read from. */
@@ -104,6 +122,10 @@ async function reachOf(w: WritesAsked, before: FlagShape, after: FlagShape) {
 /** How soon a flag's change reaches what it serves: the definitions' cache, then SDKs' own. */
 const LANDS =
 	"Flag evaluation sees it within 30 seconds; SDKs that keep flag values see it when they next ask.";
+
+/** How soon a written definition's change reaches the lists: the locations' copies (§4.6). */
+const DEFINITION_LANDS =
+	"Lists show it at once in this location, and in others within a minute; no event changes.";
 
 /** Whether the agent policy applies: a limited credential, whoever is behind it (§3.2). */
 export { isLimited };
@@ -341,6 +363,8 @@ async function readBody<T extends v.GenericSchema>(
 			throw invalid("invalid_json", "the body is not JSON");
 		}
 	}
+	// Its fields' names, for the record of a REST request (§5.48).
+	noteBody(request, body);
 	const parsed = v.safeParse(schema, body);
 	if (!parsed.success) throw problemOf(parsed.issues, what);
 	return parsed.output;
@@ -1000,6 +1024,8 @@ const SCOPES_READ = new Set<string>([
 	"Skill",
 	"Destination",
 	"Alert",
+	"EventDefinition",
+	"PropertyDefinition",
 ]);
 
 /** The record's page asked: filters, then a page of 1 to 500, 100 unless sent. */
@@ -1009,7 +1035,7 @@ function queryOf(url: URL, fixed: Partial<ActivityQuery>): ActivityQuery {
 	if (scope !== null && !SCOPES_READ.has(scope)) {
 		throw invalid(
 			"invalid_choice",
-			"`scope` is FeatureFlag, Experiment, Cohort, Insight, Dashboard, Skill, Destination or Alert",
+			"`scope` is FeatureFlag, Experiment, Cohort, Insight, Dashboard, Skill, Destination, Alert, EventDefinition or PropertyDefinition",
 			"scope",
 		);
 	}
@@ -1095,7 +1121,7 @@ export async function entryAt(store: FlagStore, id: string): Promise<ActivityEnt
 /** `GET /v0/activity/{id}`: the entry whole, what it changed, and whether it can be put back now. */
 export async function activityEntry(w: WritesAsked) {
 	const entry = await entryAt(w.store, w.id);
-	const plan = await planRevert(w.store, entry).catch((error: unknown) =>
+	const plan = await planRevert(w.store, entry, false, w.definitions).catch((error: unknown) =>
 		error instanceof ApiError ? error.body.detail : "it cannot be put back",
 	);
 	return json({
@@ -1111,19 +1137,41 @@ export async function activityEntry(w: WritesAsked) {
 type RevertPlan =
 	| { kind: "flag"; flag: StoredFlag; fields: Record<string, unknown>; planned: StoredFlag }
 	| { kind: "lifecycle"; read: ExperimentRead; change: Lifecycle }
-	| { kind: "cohort"; cohort: StoredCohort; fields: CohortFields };
+	| { kind: "cohort"; cohort: StoredCohort; fields: CohortFields }
+	| { kind: "definition"; reverts: DefinitionReverts };
 
 /** What putting an entry back would do, or why it cannot: refused as the API answers it. */
 async function planRevert(
 	store: FlagStore,
 	entry: ActivityEntry,
 	force = false,
+	definitions?: DefinitionReverts,
 ): Promise<RevertPlan> {
 	if (entry.reverted_by !== null) {
 		throw conflict(`activity ${entry.id} was put back already, by activity ${entry.reverted_by}`);
 	}
 	if (entry.reversible === false) {
 		throw conflict(entry.irreversible ?? `activity ${entry.id} cannot be put back`);
+	}
+	if (DEFINITION_SCOPES.includes(entry.scope)) {
+		// A written definition, the library object's: written back as it was, where it is as the entry left it.
+		if (!definitions) {
+			throw notConfigured(
+				"written definitions are kept in the project's library object, which this deployment has not bound",
+			);
+		}
+		if (!force) {
+			// Written since: a newer entry of it, or a write the record missed.
+			const newer = await store.activity({
+				op: "newer",
+				scope: entry.scope,
+				item_id: entry.item_id,
+				after_id: entry.id,
+			});
+			if (newer.length > 0 || (await definitions.changedSince(entry)))
+				throw await changedSince(store, entry);
+		}
+		return { kind: "definition", reverts: definitions };
 	}
 	if (entry.scope === "Cohort") {
 		// A cohort's definition put back: its name, description and conditions as they were.
@@ -1234,7 +1282,11 @@ export async function revertScope(store: FlagStore, id: string) {
 							? "hog_function:write"
 							: scope === "Alert"
 								? "alert:write"
-								: "experiment:write";
+								: scope === "EventDefinition"
+									? "event_definition:write"
+									: scope === "PropertyDefinition"
+										? "property_definition:write"
+										: "experiment:write";
 }
 
 /** `POST /v0/activity/{id}/revert`: a change put back, itself an entry that can be put back. */
@@ -1253,8 +1305,37 @@ export async function revertActivity(w: WritesAsked): Promise<Response> {
 			w.now(),
 		);
 	}
-	const plan = await planRevert(w.store, entry, body.force === true);
+	const plan = await planRevert(w.store, entry, body.force === true, w.definitions);
 	const note = withBody(noteOf(w, { activity: "reverted", reverts: entry.id }), body);
+	if (plan.kind === "definition") {
+		// What lists say, never whom anything reaches: no limit of the policy's holds it.
+		const changes = changesOf(entry.after, entry.before);
+		if (body.dry_run) {
+			return json({
+				changed: changes.length > 0,
+				dry_run: true,
+				reverted: entry.id,
+				scope: entry.scope,
+				item_id: entry.item_id,
+				exposure: "none",
+				changes,
+				activity_id: null,
+				lands: DEFINITION_LANDS,
+				blockers: [],
+			});
+		}
+		const restored = await plan.reverts.restore(entry, note);
+		return json({
+			changed: true,
+			reverted: entry.id,
+			scope: entry.scope,
+			item_id: entry.item_id,
+			exposure: "none",
+			changes: changesOf(entry.after, restored.after),
+			activity_id: restored.entry,
+			lands: DEFINITION_LANDS,
+		});
+	}
 	if (plan.kind === "cohort") {
 		// A cohort's change widens nothing of its own: whom its flags reach is theirs to tell.
 		const changes = changesOf(

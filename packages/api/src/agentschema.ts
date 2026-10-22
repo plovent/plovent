@@ -64,7 +64,7 @@ export const AgentCall = v.object({
 	tool: describe(v.string(), "The MCP tool's name; a REST request's operation's id"),
 	via: describe(
 		v.picklist(["mcp", "api"]),
-		"An MCP tool call, or a REST request by a limited credential",
+		"An MCP tool call, or a REST request by a limited credential, or full access where `agent_calls` says",
 	),
 	outcome: v.picklist(["ok", "error"]),
 	code: v.nullable(
@@ -85,7 +85,7 @@ export const AgentCall = v.object({
 	protocol: v.nullable(describe(v.string(), "The MCP revision it spoke")),
 	arg_keys: describe(
 		v.array(v.string()),
-		"Its arguments' names, a REST request's query's, never their values",
+		"Its arguments' names, a REST request's query's then its body's, never their values",
 	),
 });
 
@@ -148,7 +148,7 @@ export function agentDocs(h: DocHelpers): Record<AgentOperation, Doc> {
 	return {
 		listAgentCalls: {
 			summary:
-				"Agents' MCP tool calls, and REST requests by limited credentials, the newest first, kept 30 days: each its tool (a request's operation), outcome and error code, milliseconds, answer size, credential and template, client, and its arguments' names, never their values or the answer. With `breakdown`, their totals by it. Never events: not counted in the daily quota, nor in any question",
+				"Agents' MCP tool calls, and REST requests by limited credentials (and full access, as the project's `agent_calls` says), the newest first, kept 30 days: each its tool (a request's operation), outcome and error code, milliseconds, answer size, credential and template, client, and its arguments' names, never their values or the answer. With `breakdown`, their totals by it. Never events: not counted in the daily quota, nor in any question",
 			parameters: [
 				query("from", "From, as any instant (§3.4); default `-7d`"),
 				query("to", "Before; default now"),

@@ -8,7 +8,7 @@
  * and records each: `migrations` says how far an object is.
  */
 
-import { AGENT_API_TABLES, AGENT_TABLES } from "./agents.ts";
+import { AGENT_API_TABLES, AGENT_RECOVERY_TABLES, AGENT_TABLES } from "./agents.ts";
 import { ALERT_COST_TABLES, ALERT_TABLES } from "./alerts.ts";
 import { ANNOTATION_TABLES } from "./annotations.ts";
 import { DASHBOARD_TABLES } from "./dashboards.ts";
@@ -61,6 +61,14 @@ export const MIGRATIONS: readonly Migration[] = [
 	},
 	// REST requests recorded as tool calls are, and failing tools told of (API.md §5.48).
 	{ version: 16, name: "agent_api_calls", statements: AGENT_API_TABLES },
+	// Which dashboards a limited credential made, theirs to change (API.md §5.45).
+	{
+		version: 17,
+		name: "dashboard_agent_made",
+		statements: ["ALTER TABLE dashboards ADD COLUMN agent_made INTEGER NOT NULL DEFAULT 0"],
+	},
+	// Whether a failing tool told of is still failing, for its recovery to be told (API.md §5.48).
+	{ version: 18, name: "agent_tool_recovery", statements: AGENT_RECOVERY_TABLES },
 ];
 
 /**

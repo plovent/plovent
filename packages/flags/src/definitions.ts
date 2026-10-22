@@ -51,6 +51,38 @@ function replaySettingsOf(settings: Readonly<Record<string, unknown>>): Record<s
 	return set;
 }
 
+/**
+ * Which agents' calls are recorded and when a failing tool is told (API.md
+ * §5.48): the project's `agent_calls`, which the API reads for each REST
+ * request by full access and the recorder for each batch holding a failure,
+ * from this copy rather than the project's object.
+ */
+export interface AgentCallsSettings {
+	/** Whether REST requests by full-access tokens are recorded too, as limited credentials' are. */
+	full_access: boolean;
+	/** How many failures of one tool in 30 minutes tell it failing: 1, the first. */
+	failures_to_tell: number;
+}
+
+export const AGENT_CALLS_DEFAULTS: AgentCallsSettings = { full_access: false, failures_to_tell: 1 };
+
+/** The project's `agent_calls` as kept, each one not kept, or not one, its default. */
+export function agentCallsSettingsOf(stored: unknown): AgentCallsSettings {
+	const kept =
+		stored !== null && typeof stored === "object" && !Array.isArray(stored)
+			? (stored as Record<string, unknown>)
+			: {};
+	const failures = kept.failures_to_tell;
+	return {
+		full_access:
+			typeof kept.full_access === "boolean" ? kept.full_access : AGENT_CALLS_DEFAULTS.full_access,
+		failures_to_tell:
+			typeof failures === "number" && Number.isInteger(failures) && failures >= 1 && failures <= 100
+				? failures
+				: AGENT_CALLS_DEFAULTS.failures_to_tell,
+	};
+}
+
 export interface Definitions {
 	flags: StoredFlag[];
 	cohorts: StoredCohort[];
@@ -115,6 +147,8 @@ export interface Definitions {
 	 * with (`@plovent/evaluations`).
 	 */
 	evaluations?: ListedEvaluations;
+	/** The project's `agent_calls`; absent in a copy from before, for the defaults. */
+	agentCalls?: AgentCallsSettings;
 	revision: number;
 	/** When they were read from the object, epoch ms. */
 	read_at: number;
@@ -180,6 +214,7 @@ export async function definitionsOf(
 		sessionReplay: replaySettingsOf(listed.settings),
 		capturePerformance: listed.settings.capture_performance_opt_in === true,
 		...consentDefinitionsOf(listed.settings),
+		agentCalls: agentCallsSettingsOf(listed.settings.agent_calls),
 		surveyFlags: listed.surveys.flatMap(surveyFlagIds),
 		earlyAccessFeatures: sdkFeatures(listed.features, listed.flags),
 		webExperiments: sdkWebExperiments(listed.webExperiments, listed.flags),

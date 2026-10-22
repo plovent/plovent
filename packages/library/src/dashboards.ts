@@ -67,6 +67,11 @@ export interface StoredDashboard {
 	deleted: boolean;
 	created_at: number;
 	created_by: string;
+	/**
+	 * Whether a limited credential made it (API.md §5.45): theirs to change
+	 * then, where one a person made is asked of a person.
+	 */
+	agent_made: boolean;
 	updated_at: number;
 }
 
@@ -144,6 +149,7 @@ interface DashboardRow extends Record<string, SqlStorageValue> {
 	deleted: number;
 	created_at: number;
 	created_by: string;
+	agent_made: number;
 	updated_at: number;
 }
 
@@ -184,6 +190,7 @@ const dashboardOf = (row: DashboardRow): StoredDashboard => ({
 	deleted: row.deleted === 1,
 	created_at: row.created_at,
 	created_by: row.created_by,
+	agent_made: row.agent_made === 1,
 	updated_at: row.updated_at,
 });
 
@@ -222,8 +229,8 @@ export class DashboardsState {
 	insert(record: DashboardRecord): number {
 		this.sql.exec(
 			`INSERT INTO dashboards (name, description, pinned, filters, tags, creation_mode, deleted,
-				created_at, created_by, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				created_at, created_by, agent_made, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			record.name,
 			record.description,
 			record.pinned ? 1 : 0,
@@ -233,6 +240,7 @@ export class DashboardsState {
 			record.deleted ? 1 : 0,
 			record.created_at,
 			record.created_by,
+			record.agent_made ? 1 : 0,
 			record.updated_at,
 		);
 		return this.lastId();

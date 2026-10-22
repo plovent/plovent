@@ -84,12 +84,17 @@ export function sendsTo(body: unknown): { hosts: string[]; addresses: string[] }
 }
 
 /** The page's summary of where a destination's request sends: the person's to check before anything else. */
-function sendsToHtml(r: { scope: string; body: unknown }): string {
+function sendsToHtml(r: { scope: string; operation?: string; body: unknown }): string {
 	if (r.scope !== "Destination") return "";
 	const { hosts, addresses } = sendsTo(r.body);
 	const list = (items: string[]) =>
 		items.length > 0 ? items.map((one) => `<code>${escape(one)}</code>`).join(", ") : "none named";
-	return `<section><strong>Where it sends</strong><p>Hosts: ${list(hosts)}<br>Email addresses: ${list(addresses)}</p><p class="muted">As its body names them; a value in braces, <code>{event.properties.x}</code>, is filled from each event it hears.</p></section>`;
+	// A logs alert's: made with its alert's `logs:write` for this call alone, which the person need not hold.
+	const logs =
+		r.operation === "createLogsAlertDestination"
+			? `<p class="muted">Approving it needs your <code>hog_function:write</code>: it makes this destination, exactly as asked, for the logs alert, and changes nothing else of logs.</p>`
+			: "";
+	return `<section><strong>Where it sends</strong><p>Hosts: ${list(hosts)}<br>Email addresses: ${list(addresses)}</p><p class="muted">As its body names them; a value in braces, <code>{event.properties.x}</code>, is filled from each event it hears.</p>${logs}</section>`;
 }
 
 /** What owns a flag a request changes, by its link's kind: what the page says it goes through. */
@@ -98,31 +103,31 @@ const OWNERS: Readonly<Record<string, string>> = {
 	early_access_feature: "its early access feature",
 };
 
+/** What a request changes, by its scope: what the page names it. */
+const CHANGES: Readonly<Record<string, string>> = {
+	FeatureFlag: "the flag",
+	Experiment: "the experiment",
+	Cohort: "the cohort",
+	Skill: "the skill",
+	Destination: "the destination",
+	Insight: "the insight",
+	Dashboard: "the dashboard",
+	Alert: "the alert",
+};
+
 /**
  * What a request asks, in words: to make something, to change a flag
- * through what owns it, or to change a flag, an experiment or a cohort.
+ * through what owns it, or to change a flag, an experiment, a cohort, a
+ * skill, a destination, an insight, a dashboard or an alert.
  */
-function asksTo(r: {
+export function asksTo(r: {
 	scope: string;
 	item_id?: string | null;
 	item_key: string;
 	operation: string;
 	links?: { owner?: string } | null;
 }): { heading: string; what: string; making: boolean } {
-	const what =
-		r.scope === "FeatureFlag"
-			? "the flag"
-			: r.scope === "Cohort"
-				? "the cohort"
-				: r.scope === "Skill"
-					? "the skill"
-					: r.scope === "Destination"
-						? "the destination"
-						: r.scope === "Insight"
-							? "the insight"
-							: r.scope === "Alert"
-								? "the alert"
-								: "the experiment";
+	const what = CHANGES[r.scope] ?? "the experiment";
 	const made = MADE[r.operation];
 	if ((r.item_id === null || r.item_id === undefined) && made) {
 		return { heading: `asks to make ${made} ${r.item_key}`, what: made, making: true };

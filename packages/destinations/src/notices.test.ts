@@ -11,6 +11,7 @@ import { internalEventGlobals } from "./internal.ts";
 import {
 	AGENT_GAP_NOTICE,
 	AGENT_TOOL_FAILED_NOTICE,
+	AGENT_TOOL_RECOVERED_NOTICE,
 	CHANGE_REQUEST_NOTICE,
 	INSIGHT_ALERT_NOTICES,
 	LOGS_ALERT_NOTICES,
@@ -263,6 +264,26 @@ describe("notices", () => {
 		expect(rest).toContain("query failed in Shop");
 		expect(rest).toContain("tok_1 (agent, via api)");
 		expect(rest).not.toContain("internal (");
+	});
+
+	it.each(TARGETS)("renders a tool that answers again to $type", (target) => {
+		const text = said(
+			rendered(AGENT_TOOL_RECOVERED_NOTICE, target, {
+				tool: "query",
+				via: "api",
+				status: 200,
+				credential: "tok_1",
+				template: "agent",
+				client: "",
+				failing_since: "2026-10-21T11:40:00.000Z",
+				recovered_at: "2026-10-21T12:00:00.000Z",
+			}),
+		);
+		expect(text).toContain("query answers again in Shop");
+		expect(text).toContain("2026-10-21T11:40:00.000Z");
+		expect(text).toContain("2026-10-21T12:00:00.000Z");
+		expect(text).toContain("tok_1 (agent, via api)");
+		expect(text).toContain("GET /v0/agent_calls?tool=query");
 	});
 });
 

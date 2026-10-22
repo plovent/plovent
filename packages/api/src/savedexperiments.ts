@@ -62,6 +62,7 @@ import {
 } from "@plovent/query";
 import * as v from "valibot";
 import { actionIdsIn, loadActions } from "./actions.ts";
+import { noteBody } from "./apicalls.ts";
 import { cohortIdsIn, loadCohorts } from "./cohorts.ts";
 import { ApiError, conflict, invalid, json, notFound, notImplemented } from "./errors.ts";
 import { effectOf, estimateOfSaved, runningTimeOf } from "./experimentestimate.ts";
@@ -196,6 +197,7 @@ async function bodyOf(request: Request, max = 256 * 1024): Promise<Json> {
 	if (typeof body !== "object" || body === null || Array.isArray(body)) {
 		throw invalid("invalid_value", "the body must be a JSON object");
 	}
+	noteBody(request, body);
 	return body as Json;
 }
 

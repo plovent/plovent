@@ -63,6 +63,7 @@ export function dashboardRow(
 		deleted: fields.deleted ?? false,
 		created_at: now,
 		created_by: "tok_1",
+		agent_made: false,
 		updated_at: now,
 	});
 }

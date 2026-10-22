@@ -267,6 +267,44 @@ const REQUESTS: Record<number, { needs: string; request: Record<string, unknown>
 			},
 		},
 	},
+	// A logs alert's destination: approved with `hog_function:write` alone, its call granted `logs:write`.
+	28: {
+		needs: "hog_function:write",
+		request: {
+			scope: "Destination",
+			item_id: null,
+			item_key: 'for the logs alert "Checkout errors" (0199b2c8-0000-7000-8000-000000000028)',
+			operation: "createLogsAlertDestination",
+			method: "POST",
+			path: "/v0/logs/alerts/0199b2c8-0000-7000-8000-000000000028/destinations",
+			body: { type: "discord", webhook_url: "https://discord.com/api/webhooks/2/secret" },
+			links: {},
+			needs: ["hog_function:write"],
+			refused: {
+				code: "agent_destination_review",
+				detail: "A destination sends the project's data out.",
+			},
+		},
+	},
+	// A dashboard a person made, its share link opened by a limited credential (§5.47).
+	29: {
+		needs: "dashboard:write",
+		request: {
+			scope: "Dashboard",
+			item_id: "7",
+			item_key: "Weekly",
+			operation: "updateDashboardSharing",
+			method: "PATCH",
+			path: "/v0/dashboards/7/sharing",
+			body: { enabled: true },
+			links: {},
+			needs: ["dashboard:write", "query:read", "metrics:read"],
+			refused: {
+				code: "agent_share_review",
+				detail: "A share link shows the insight or dashboard to anyone who has it.",
+			},
+		},
+	},
 };
 
 /** The API's change requests, as far as the approval page asks them. */

@@ -36,6 +36,7 @@ import {
 	type NewAgentGap,
 	type StoredAgentCall,
 	type StoredAgentGap,
+	type ToldCalls,
 } from "./agents.ts";
 import type { AlertCheckParams } from "./alert-checks.ts";
 import type { LogsAlertCheckParams } from "./logs-alert-checks.ts";
@@ -598,6 +599,7 @@ export class Library {
 				deleted: false,
 				created_at: input.now,
 				created_by: input.by,
+				agent_made: input.agent === true,
 				updated_at: input.now,
 			});
 			if (source) {
@@ -1355,11 +1357,14 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 	}
 
 	// Agents' tool calls and reported gaps (API.md §5.48).
-	recordAgentCalls(project: string, calls: AgentCall[]) {
-		return this.of(project).agents.recordCalls(calls);
+	recordAgentCalls(project: string, calls: AgentCall[], failuresToTell?: number) {
+		return this.of(project).agents.recordCalls(calls, failuresToTell);
 	}
 	releaseToolAlert(project: string, tool: string, at: number) {
 		this.of(project).agents.releaseAlert(tool, at);
+	}
+	releaseToolRecovery(project: string, tool: string, at: number) {
+		this.of(project).agents.releaseRecovery(tool, at);
 	}
 	agentCalls(project: string, query: AgentCallQuery) {
 		return this.of(project).agents.calls(query);
@@ -2011,11 +2016,24 @@ export function objectLibrary(namespace: DurableObjectNamespace<LibraryDO>, proj
 		},
 		endpointUsage: (query: UsageQuery) =>
 			answered<UsageRow[]>(stub().endpointUsage(project, structuredClone(query))),
-		/** The failures among them that claimed their tool's alert, to be told. */
-		recordAgentCalls: (calls: AgentCall[]) =>
-			answered<AgentCall[]>(stub().recordAgentCalls(project, structuredClone(calls))),
+		/**
+		 * The calls among them that claimed their tool's alert or its recovery,
+		 * to be told; a failure claims only once `failuresToTell` of its tool's
+		 * failed in 30 minutes. An object deployed before recoveries answers
+		 * the failures alone, read as such.
+		 */
+		recordAgentCalls: async (calls: AgentCall[], failuresToTell = 1): Promise<ToldCalls> => {
+			const told = await answered<ToldCalls | AgentCall[]>(
+				stub().recordAgentCalls(project, structuredClone(calls), failuresToTell),
+			);
+			return Array.isArray(told) ? { failed: told, recovered: [] } : told;
+		},
 		releaseToolAlert: async (tool: string, at: number) => {
 			await stub().releaseToolAlert(project, tool, at);
+		},
+		/** A recovery's claim given back, where telling of it failed. */
+		releaseToolRecovery: async (tool: string, at: number) => {
+			await stub().releaseToolRecovery(project, tool, at);
 		},
 		agentCalls: (query: AgentCallQuery) =>
 			answered<{ calls: StoredAgentCall[]; has_more: boolean }>(
@@ -2041,7 +2059,7 @@ export function objectLibrary(namespace: DurableObjectNamespace<LibraryDO>, proj
 				stub().writeEventDefinition(project, name, structuredClone(change)),
 			),
 		forgetEventDefinition: (name: string) =>
-			answered<boolean>(stub().forgetEventDefinition(project, name)),
+			answered<StoredEventDefinition | null>(stub().forgetEventDefinition(project, name)),
 		propertyDefinitions: (owner: PropertyOwner) =>
 			answered<StoredPropertyDefinition[]>(
 				stub().propertyDefinitions(project, structuredClone(owner)),
@@ -2060,7 +2078,9 @@ export function objectLibrary(namespace: DurableObjectNamespace<LibraryDO>, proj
 				),
 			),
 		forgetPropertyDefinition: (owner: PropertyOwner, name: string) =>
-			answered<boolean>(stub().forgetPropertyDefinition(project, structuredClone(owner), name)),
+			answered<StoredPropertyDefinition | null>(
+				stub().forgetPropertyDefinition(project, structuredClone(owner), name),
+			),
 		createSkill: (input: NewSkill) =>
 			answered<Outcome<StoredSkill>>(stub().createSkill(project, structuredClone(input))),
 		skill: (name: string, version?: number) =>

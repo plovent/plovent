@@ -213,10 +213,25 @@ export interface AlertView {
 
 /** Why a write was refused: a status, the API's code, PostHog's words, and the field at fault. */
 export interface AlertRefusal {
-	status: 400 | 404 | 409 | 429;
+	status: 400 | 403 | 404 | 409 | 429;
 	code: string;
 	detail: string;
 	attr?: string;
+	/** When it would be taken, epoch ms, where waiting is the answer: agents' daily makes. */
+	retry_at?: number;
+}
+
+/**
+ * What limited credentials' alerts are held to (API.md §5.29, §5.45): the
+ * project's `agent_writes`, below the deployment's caps, which are
+ * everyone's. Counted here, in the write's own transaction, so two at once
+ * cannot both pass.
+ */
+export interface AgentAlertCaps {
+	/** Alerts limited credentials made in the last 24 hours that still stand, at most. */
+	per_day: number;
+	/** Enabled real-time alerts limited credentials made, at most. */
+	real_time: number;
 }
 
 export type AlertOutcome = { alert: AlertView } | { refused: AlertRefusal };
@@ -250,6 +265,8 @@ export interface NewAlert {
 	by: string;
 	/** A limited credential's (`agent_made`). */
 	agent?: boolean;
+	/** A limited credential's limits, where it is one's. */
+	agent_caps?: AgentAlertCaps;
 	now: number;
 	insight: number;
 	name: string;
@@ -275,6 +292,8 @@ export interface NewAlert {
 export interface AlertChange {
 	by: string;
 	now: number;
+	/** A limited credential's limits, where it is one's: held where the alert is limited credentials'. */
+	agent_caps?: AgentAlertCaps;
 	/** Checked whole, as it would be kept, and not kept. */
 	dry?: boolean;
 	insight?: number;
@@ -940,6 +959,52 @@ export class AlertBook {
 		}
 	}
 
+	/**
+	 * Agents' own limits (`AgentAlertCaps`), after the project's: an alert a
+	 * limited credential makes within the day's, and one of theirs that
+	 * becomes an enabled real-time one within theirs.
+	 */
+	private checkAgentCaps(
+		alert: StoredAlert,
+		before: StoredAlert | null,
+		caps: AgentAlertCaps,
+		now: number,
+	) {
+		if (!before) {
+			const made = this.sql
+				.exec<{ n: number; oldest: number | null }>(
+					"SELECT count(*) AS n, min(created_at) AS oldest FROM alerts WHERE agent_made = 1 AND created_at > ?",
+					now - DAY_MS,
+				)
+				.toArray()[0];
+			if ((made?.n ?? 0) >= caps.per_day) {
+				throw new Refused({
+					status: 429,
+					code: "agent_alert_creates",
+					detail: `Limited credentials have made ${caps.per_day} alerts in this project in the last day.`,
+					retry_at: (made?.oldest ?? now) + DAY_MS,
+				});
+			}
+		}
+		if (!alert.agent_made || alert.calculation_interval !== "real_time" || !alert.enabled) return;
+		if (before && before.calculation_interval === "real_time" && before.enabled) return;
+		const theirs =
+			this.sql
+				.exec<{ n: number }>(
+					"SELECT count(*) AS n FROM alerts WHERE agent_made = 1 AND calculation_interval = 'real_time' AND enabled = 1 AND id != ?",
+					alert.id,
+				)
+				.toArray()[0]?.n ?? 0;
+		if (theirs >= caps.real_time) {
+			throw new Refused({
+				status: 403,
+				code: "agent_real_time_alerts",
+				detail: `Limited credentials' alerts check in real time ${caps.real_time} at a time in this project.`,
+				attr: "calculation_interval",
+			});
+		}
+	}
+
 	/** An alert made, PostHog's `create`: its threshold row with it; a start time computes its first check. */
 	create(input: NewAlert, settings: AlertSettings): AlertOutcome {
 		return this.write(() => {
@@ -985,6 +1050,7 @@ export class AlertBook {
 				throw refuse(`Your team has reached the limit of ${settings.maxAlerts} alerts.`, "alert");
 			}
 			this.checkRealTime(alert, null, settings);
+			if (input.agent_caps) this.checkAgentCaps(alert, null, input.agent_caps, now);
 			if (input.dry) return { alert: { alert, insight, last_value: null } };
 			if (alert.schedule_start_time !== null) {
 				alert.next_check_at = nextCheckAtAfterScheduleRestrictionChange(
@@ -1072,6 +1138,7 @@ export class AlertBook {
 				change.threshold !== undefined || change.detector_config !== undefined,
 			);
 			this.checkRealTime(alert, current, settings);
+			if (change.agent_caps) this.checkAgentCaps(alert, current, change.agent_caps, now);
 			if (change.dry) return { alert: { alert, insight, last_value: null } };
 
 			const enableNow = change.enabled === true && !current.enabled;

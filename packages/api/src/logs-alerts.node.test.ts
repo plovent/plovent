@@ -1770,6 +1770,42 @@ describe("test_alerts_api.py: TestLogsAlertAPIPersonalAPIKeyScopes", () => {
 		expect((await functions(p)).length).toBeGreaterThan(0);
 	});
 
+	it("is approved with `hog_function:write` alone, its call granted `logs:write`; never by an agent (plovent's own)", async () => {
+		const p = await project();
+		const alert = await created(p);
+		const agent = await p.issue(["logs:write", "hog_function:write"]);
+		const asked = await p.call(
+			"POST",
+			destinationsUrl(idOf(alert)),
+			{ type: "webhook", webhook_url: "https://hooks.example/logs" },
+			agent,
+		);
+		ok(asked, 202);
+		// What approving needs: the destination's scope, never logs' own, which OAuth offers no one.
+		expect(asked.body).toMatchObject({ request: { needs: ["hog_function:write"] } });
+		// An agent never approves, its own request or another's, whatever it holds.
+		const refused = await p.call("POST", "/v0/approvals/1/approve", {}, agent);
+		ok(refused, 403);
+		expect(refused.body).toMatchObject({ code: "agent_cannot_approve" });
+		// A person without `hog_function:write` is refused, and the request waits for one with it.
+		const reader = await p.issue(["logs:write", "activity_log:read"], true);
+		const lacking = await p.call("POST", "/v0/approvals/1/approve", {}, reader);
+		ok(lacking, 403);
+		expect(lacking.body).toMatchObject({ extra: { scope: "hog_function:write" } });
+		expect((await p.call("GET", "/v0/approvals/1")).body).toMatchObject({ status: "pending" });
+		const person = await p.issue(["hog_function:write"], true);
+		const approved = await p.call("POST", "/v0/approvals/1/approve", {}, person);
+		ok(approved, 200);
+		expect(approved.body).toMatchObject({ applied: true, request: { status: "applied" } });
+		// Exactly the destination asked for.
+		expect(JSON.stringify(await functions(p))).toContain("https://hooks.example/logs");
+		// The grant was the call's alone: the person still changes nothing else of logs.
+		ok(
+			await p.call("POST", destinationsDeleteUrl(idOf(alert)), { hog_function_ids: [] }, person),
+			403,
+		);
+	});
+
 	it.each([
 		["read_scope_cannot_satisfy_write", ["logs:read"]],
 		["unrelated_scope", ["insight:read"]],

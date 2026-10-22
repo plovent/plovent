@@ -87,6 +87,13 @@ export const AGENT_GAP_REPORTED = "$agent_gap_reported";
  */
 export const AGENT_TOOL_FAILED = "$agent_tool_failed";
 
+/**
+ * A tool told failing answered again (API.md §5.48): told once for each
+ * failure told, by its first answer after it. plovent's own, after PostHog's
+ * warehouse syncs' `…-recovered`.
+ */
+export const AGENT_TOOL_RECOVERED = "$agent_tool_recovered";
+
 /** PostHog's `isInternalErrorTrackingEvent`, and plovent's threshold: the events whose exception's properties are spread for filters. */
 const ERROR_TRACKING_EVENTS: ReadonlySet<string> = new Set([
 	ERROR_TRACKING_ISSUE_CREATED,
@@ -114,6 +121,7 @@ export const INTERNAL_ALERT_EVENTS = [
 	CHANGE_REQUEST_CREATED,
 	AGENT_GAP_REPORTED,
 	AGENT_TOOL_FAILED,
+	AGENT_TOOL_RECOVERED,
 ] as const;
 
 /**

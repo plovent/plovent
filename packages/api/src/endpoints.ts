@@ -36,6 +36,7 @@ import { knownZone, MIN_BILLED_BYTES, PRICE_PER_BYTE, UTC, Zone } from "@plovent
 import { hasParser, sqlLiteral, type SqlValue } from "@plovent/sql";
 import * as v from "valibot";
 import { tagsOf } from "./actions.ts";
+import { noteBody } from "./apicalls.ts";
 import { refusalError } from "./drf.ts";
 import { EndpointChange, EndpointRequest, type VariableType } from "./endpointschema.ts";
 import { ApiError, invalid, json, missingScope, notConfigured, notFound } from "./errors.ts";
@@ -665,6 +666,7 @@ export async function runInputOf(request: Request, url: URL, maxBody: number): P
 			throw invalid("invalid_json", "the body is not JSON");
 		}
 	}
+	noteBody(request, body);
 	if (!isObject(body)) return body;
 	const given: Json = {};
 	for (const name of ["version", "limit", "offset"]) {

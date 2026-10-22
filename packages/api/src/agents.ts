@@ -2,13 +2,19 @@
  * Agents' tool calls and reported gaps (API.md §5.48): what the MCP server
  * recorded of each tool call, and the API of each REST request by a limited
  * credential, read back, listed or added up; a tool that started failing,
- * told as `$agent_tool_failed`; and a gap an agent reports, kept in the
+ * told as `$agent_tool_failed`, and one that answers again, as
+ * `$agent_tool_recovered`; and a gap an agent reports, kept in the
  * project's library object and told to the project's internal destinations
  * as `$agent_gap_reported`, so a person hears of it. None is an event: none
  * counts toward the daily quota, nor shows in a question.
  */
 
-import { AGENT_GAP_REPORTED, AGENT_TOOL_FAILED, type InternalEvent } from "@plovent/destinations";
+import {
+	AGENT_GAP_REPORTED,
+	AGENT_TOOL_FAILED,
+	AGENT_TOOL_RECOVERED,
+	type InternalEvent,
+} from "@plovent/destinations";
 import {
 	AGENT_CALL_BREAKDOWNS,
 	type AgentCall,
@@ -16,6 +22,7 @@ import {
 	GAP_KINDS,
 	type GapKind,
 	type LibraryClient,
+	type RecoveredCall,
 	type StoredAgentCall,
 	type StoredAgentGap,
 } from "@plovent/library";
@@ -33,6 +40,7 @@ export {
 	type AgentCall,
 	GAP_KINDS,
 	isFailure,
+	type RecoveredCall,
 	TOOL_ALERT_MS,
 } from "@plovent/library";
 
@@ -185,7 +193,8 @@ export function gapEvent(gap: StoredAgentGap): InternalEvent {
  * What `$agent_tool_failed` carries: the failing call that opened its tool's
  * window, never its arguments nor its answer. Told once a tool, then again
  * after 30 minutes (`TOOL_ALERT_MS`), as PostHog's "A tool call failed"
- * masks one tool's.
+ * masks one tool's; where the project's `agent_calls.failures_to_tell` is
+ * above one, only once that many failed in 30 minutes.
  */
 export function toolFailedEvent(call: AgentCall): InternalEvent {
 	return {
@@ -200,6 +209,29 @@ export function toolFailedEvent(call: AgentCall): InternalEvent {
 			client: call.client ?? "",
 			ms: call.ms,
 			failed_at: iso(call.at),
+		},
+		timestamp: iso(call.at),
+	};
+}
+
+/**
+ * What `$agent_tool_recovered` carries: the first call that answered for a
+ * tool told failing, after that failure, and when the failure told was;
+ * never its arguments nor its answer. Told once for each failure told.
+ */
+export function toolRecoveredEvent(call: RecoveredCall): InternalEvent {
+	return {
+		event: AGENT_TOOL_RECOVERED,
+		properties: {
+			tool: call.tool,
+			via: call.via,
+			status: call.status ?? "",
+			credential: call.credential,
+			template: call.template ?? "",
+			client: call.client ?? "",
+			ms: call.ms,
+			failing_since: iso(call.failing_since),
+			recovered_at: iso(call.at),
 		},
 		timestamp: iso(call.at),
 	};

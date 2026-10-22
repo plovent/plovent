@@ -133,8 +133,15 @@ export interface PropertyDefinitionChange extends Writer {
 	property_type?: DefinitionPropertyType | null;
 }
 
-export type EventDefinitionOutcome = Outcome<{ definition: StoredEventDefinition }>;
-export type PropertyDefinitionOutcome = Outcome<{ definition: StoredPropertyDefinition }>;
+/** A write's outcome: the definition as written, and as it was before, null where none was (API.md §5.45's record). */
+export type EventDefinitionOutcome = Outcome<{
+	definition: StoredEventDefinition;
+	before: StoredEventDefinition | null;
+}>;
+export type PropertyDefinitionOutcome = Outcome<{
+	definition: StoredPropertyDefinition;
+	before: StoredPropertyDefinition | null;
+}>;
 
 interface WrittenRow extends Record<string, SqlStorageValue> {
 	description: string | null;
@@ -295,14 +302,14 @@ export class Definitions {
 				next.updated_at,
 				next.updated_by,
 			);
-			return { definition: this.event(name) as StoredEventDefinition };
+			return { definition: this.event(name) as StoredEventDefinition, before: current };
 		});
 	}
 
-	/** What was written about the event forgotten: whether there was anything. */
-	forgetEvent(name: string): boolean {
+	/** What was written about the event forgotten: what it was, or null where nothing was. */
+	forgetEvent(name: string): StoredEventDefinition | null {
 		return this.transact(() => {
-			const had = this.event(name) !== null;
+			const had = this.event(name);
 			if (had) this.sql.exec("DELETE FROM event_definitions WHERE name = ?", name);
 			return had;
 		});
@@ -373,14 +380,17 @@ export class Definitions {
 				change.now,
 				change.by,
 			);
-			return { definition: this.property(owner, name) as StoredPropertyDefinition };
+			return {
+				definition: this.property(owner, name) as StoredPropertyDefinition,
+				before: current,
+			};
 		});
 	}
 
-	/** What was written about the property forgotten: whether there was anything. */
-	forgetProperty(owner: PropertyOwner, name: string): boolean {
+	/** What was written about the property forgotten: what it was, or null where nothing was. */
+	forgetProperty(owner: PropertyOwner, name: string): StoredPropertyDefinition | null {
 		return this.transact(() => {
-			const had = this.property(owner, name) !== null;
+			const had = this.property(owner, name);
 			if (had)
 				this.sql.exec(
 					"DELETE FROM property_definitions WHERE type = ? AND group_type_index = ? AND name = ?",

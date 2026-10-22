@@ -26,8 +26,10 @@ export {
 	type AgentCall,
 	GAP_KINDS,
 	isFailure,
+	type RecoveredCall,
 	TOOL_ALERT_MS,
 	toolFailedEvent,
+	toolRecoveredEvent,
 } from "./agents.ts";
 export { INTENT_HEADER, LINKS_HEADER, type Via } from "./agentwrites.ts";
 export { changeLink } from "./changelink.ts";

@@ -731,6 +731,19 @@ function toolFailuresOf(env: Env) {
 		: undefined;
 }
 
+/**
+ * How many failures of one tool in 30 minutes tell it failing (API.md
+ * §5.48): the project's `agent_calls.failures_to_tell`, from the flags'
+ * cached definitions; 1, the first, without the flags object.
+ */
+function failuresToTellOf(env: Env) {
+	const { FLAGS } = env;
+	if (!FLAGS) return undefined;
+	return async (project: string) =>
+		(await definitionsOf(objectFlagStore(FLAGS, project), project, Date.now(), caches.default))
+			.agentCalls?.failures_to_tell ?? 1;
+}
+
 /** The API's way to the project's internal destinations, where there are destinations. */
 function internalEventsOptionOf(env: Env): Pick<ApiOptions, "internalEvents"> {
 	const events = internalEventsOf(env);
@@ -2371,7 +2384,7 @@ const worker = {
 		}
 		if (pathname === MCP_PATH) {
 			const { MCP_RATE } = env;
-			const agentCalls = agentCallsOf(env, toolFailuresOf(env));
+			const agentCalls = agentCallsOf(env, toolFailuresOf(env), failuresToTellOf(env));
 			return handleMcp(request, {
 				// The caller where OAuth named it, and how the call came: its tool and client (§5.45).
 				api: async (asked, caller, via) =>
@@ -2422,11 +2435,18 @@ const worker = {
 			);
 		}
 		// A REST request from the internet, recorded as a tool call is where a
-		// limited credential made it; never one through an entrypoint (§5.48).
-		// Only the API's paths: ingest's requests are spared the work.
+		// limited credential made it, or a full-access token where the project asks;
+		// never one through an entrypoint (§5.48). Only the API's paths: ingest's
+		// requests are spared the work.
 		const restCalls =
 			pathname === "/v0" || pathname.startsWith("/v0/")
-				? restCallsOf(env, request, (promise) => ctx.waitUntil(promise), toolFailuresOf(env))
+				? restCallsOf(
+						env,
+						request,
+						(promise) => ctx.waitUntil(promise),
+						toolFailuresOf(env),
+						failuresToTellOf(env),
+					)
 				: {};
 		const api = await handleApi(request, apiEnv, { ...apiOptions, ...restCalls });
 		if (api) return api;

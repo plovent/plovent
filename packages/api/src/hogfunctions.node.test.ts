@@ -445,7 +445,7 @@ describe("TestHogFunctionAPIWithoutAvailableFeature", () => {
 		expect(response.status, JSON.stringify(response.body)).toBe(400);
 		expect(response.body.attr).toBe("filters");
 		expect(response.body.detail).toBe(
-			'"$billing_alert_firing" is not emitted here: an internal destination hears "$insight_alert_firing", "$insight_alert_errored", "$insight_alert_auto_disabled", "$ai_evaluation_auto_disabled", "$experiment_metric_significant", "$logs_alert_firing", "$logs_alert_resolved", "$logs_alert_errored", "$logs_alert_auto_disabled", "$subscription_delivered", "$error_tracking_issue_created", "$error_tracking_issue_reopened", "$error_tracking_issue_spiking", "$error_tracking_issue_threshold", "$change_request_created", "$agent_gap_reported" or "$agent_tool_failed".',
+			'"$billing_alert_firing" is not emitted here: an internal destination hears "$insight_alert_firing", "$insight_alert_errored", "$insight_alert_auto_disabled", "$ai_evaluation_auto_disabled", "$experiment_metric_significant", "$logs_alert_firing", "$logs_alert_resolved", "$logs_alert_errored", "$logs_alert_auto_disabled", "$subscription_delivered", "$error_tracking_issue_created", "$error_tracking_issue_reopened", "$error_tracking_issue_spiking", "$error_tracking_issue_threshold", "$change_request_created", "$agent_gap_reported", "$agent_tool_failed" or "$agent_tool_recovered".',
 		);
 
 		for (const event of ["$insight_alert_errored", "$insight_alert_auto_disabled"]) {

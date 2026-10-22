@@ -3902,9 +3902,11 @@ const ActivityScopeField = v.pipe(
 		"Skill",
 		"Destination",
 		"Alert",
+		"EventDefinition",
+		"PropertyDefinition",
 	]),
 	v.description(
-		"What the change was of: a flag, an experiment (a web experiment among them), a cohort, whose conditions decide whom the flags reading it reach, an insight's or a dashboard's share link (§5.47), a project skill, or a destination, whose limited credentials' writes are asked of a person (§5.44, §5.25), or an insight or an alert a person made, whose limited credentials' changes are (§5.45)",
+		"What the change was of: a flag, an experiment (a web experiment among them), a cohort, whose conditions decide whom the flags reading it reach, an insight's or a dashboard's share link (§5.47), a project skill, or a destination, whose limited credentials' writes are asked of a person (§5.44, §5.25), an insight, a dashboard or an alert a person made, whose limited credentials' changes are (§5.45), or an event's or a property's written definition (§4.6)",
 	),
 );
 const ExposureField = v.pipe(
@@ -6164,9 +6166,21 @@ const SettingsFields = {
 				v.number(),
 				v.description("How long a change request waits for a person: 1440, a day, unless set"),
 			),
+			alerts_per_day: v.pipe(
+				v.number(),
+				v.description(
+					"Insight alerts limited credentials may make a day, those still kept: 10 unless set. Past it, 429 `agent_alert_creates`",
+				),
+			),
+			real_time_alerts: v.pipe(
+				v.number(),
+				v.description(
+					"Enabled real-time alerts limited credentials' own may be, below `REAL_TIME_ALERTS_MAX`: 2 unless set. Past it, 403 `agent_real_time_alerts`",
+				),
+			),
 		}),
 		v.description(
-			"The agent policy (API.md §5.45): what a limited credential (the `agent` template, an assistant signed in without full access, or any token without it) may change of flags and experiments, and how fast. Full access sets it: a limited credential may not",
+			"The agent policy (API.md §5.45): what a limited credential (the `agent` template, an assistant signed in without full access, or any token without it) may change of flags and experiments, and how fast, and how many alerts it makes (§5.29). Full access sets it: a limited credential may not",
 		),
 	),
 	guardrails: v.pipe(
@@ -6218,7 +6232,33 @@ const SettingsFields = {
 			"Guardrails (API.md §5.45): while a flag or an experiment widens, its guardrails are checked, and one that breaches puts the change back, recorded as `system`. Needs the `EXPERIMENT_POINTS` Workflow. Full access sets them: a limited credential may not",
 		),
 	),
+	agent_calls: v.pipe(
+		v.object({
+			full_access: v.pipe(
+				v.boolean(),
+				v.description(
+					"REST requests by full-access tokens are recorded too: off unless set. Never `ADMIN_TOKEN`'s",
+				),
+			),
+			failures_to_tell: v.pipe(
+				v.number(),
+				v.description("Failures of one tool in 30 minutes that tell it failing: 1 unless set"),
+			),
+		}),
+		v.description(
+			"What is recorded of agents' calls, and when a failing tool is told (API.md §5.48). Full access sets it",
+		),
+	),
 };
+
+/** A change to what is recorded of agents' calls: each setting sent replaces the one kept. */
+export const AgentCallsChange = v.pipe(
+	v.strictObject({
+		full_access: v.optional(v.boolean()),
+		failures_to_tell: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(100))),
+	}),
+	v.description("What is recorded of agents' calls, to change; those not sent are kept"),
+);
 
 /** A change to the guardrails: each setting sent replaces the one kept. */
 export const GuardrailsChange = v.pipe(
@@ -6300,6 +6340,10 @@ export const AgentWritesChange = v.pipe(
 		approvals: v.optional(v.boolean()),
 		approval_ttl_minutes: v.optional(
 			v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(10_080)),
+		),
+		alerts_per_day: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(10_000))),
+		real_time_alerts: v.optional(
+			v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(10_000)),
 		),
 	}),
 	v.description("The agent policy's limits to change; those not sent are kept"),
@@ -6397,9 +6441,10 @@ export const ProjectSettingsRequest = v.pipe(
 		privacy_contact: v.optional(SettingsFields.privacy_contact),
 		agent_writes: v.optional(AgentWritesChange),
 		guardrails: v.optional(GuardrailsChange),
+		agent_calls: v.optional(AgentCallsChange),
 	}),
 	v.description(
-		"The settings to change, each whole but `agent_writes` and `guardrails`, whose settings each replace their own; those not sent are kept",
+		"The settings to change, each whole but `agent_writes`, `guardrails` and `agent_calls`, whose settings each replace their own; those not sent are kept",
 	),
 );
 
@@ -8968,6 +9013,14 @@ export const Root = v.object({
 						v.boolean(),
 						v.description(
 							"A limited credential's: whether what the limits refuse becomes a change request a person approves",
+						),
+					),
+				),
+				alerts: v.optional(
+					v.pipe(
+						v.object({ per_day: v.number(), real_time: v.number() }),
+						v.description(
+							"A limited credential's: how many insight alerts limited credentials may make a day, and how many of theirs may check in real time (§5.29)",
 						),
 					),
 				),

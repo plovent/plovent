@@ -12,6 +12,8 @@
 
 import { type CookielessMode, DEFAULT_COOKIELESS_MODE } from "@plovent/cookieless/portable";
 import {
+	type AgentCallsSettings,
+	agentCallsSettingsOf,
 	exceptionAutocaptureOf,
 	type GuardrailSettings,
 	guardrailSettingsOf,
@@ -92,6 +94,8 @@ export interface ProjectSettings {
 	agent_writes: AgentWritesSettings;
 	/** What a widening's guardrails are, and how they are checked (§5.45). */
 	guardrails: GuardrailSettings;
+	/** Whose REST requests are recorded as agents' calls, and when a failing tool is told (§5.48). */
+	agent_calls: AgentCallsSettings;
 }
 
 /** A page a recording starts or pauses on, by a regular expression. */
@@ -279,6 +283,7 @@ export function settingsOf(stored: Readonly<Record<string, unknown>>): ProjectSe
 		privacy_contact: typeof stored.privacy_contact === "string" ? stored.privacy_contact : null,
 		agent_writes: agentWritesOf(stored.agent_writes),
 		guardrails: guardrailSettingsOf(stored.guardrails),
+		agent_calls: agentCallsSettingsOf(stored.agent_calls),
 	};
 }
 
@@ -402,6 +407,9 @@ export function changedSettings(kept: ProjectSettings, change: Change): ProjectS
 		guardrails: change.guardrails
 			? guardrailSettingsOf({ ...kept.guardrails, ...change.guardrails })
 			: kept.guardrails,
+		agent_calls: change.agent_calls
+			? agentCallsSettingsOf({ ...kept.agent_calls, ...change.agent_calls })
+			: kept.agent_calls,
 	};
 }
 

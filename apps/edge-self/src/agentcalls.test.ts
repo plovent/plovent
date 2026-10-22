@@ -130,6 +130,94 @@ describe("agentCallsOf", () => {
 			},
 		]);
 	});
+
+	it("tells a tool told failing that answers again, once, and again where telling failed", async () => {
+		const { LIBRARY } = library();
+		const told: InternalEvent[] = [];
+		let refusing = 0;
+		const record = agentCallsOf({ LIBRARY }, async (_project, event) => {
+			if (event.event === "$agent_tool_recovered" && refusing > 0) {
+				refusing -= 1;
+				throw new Error("queue down");
+			}
+			told.push(event);
+			return [];
+		});
+		if (!record) throw new Error("no recorder");
+		const write = async (calls: AgentCall[]) => {
+			const kept: Promise<unknown>[] = [];
+			for (const one of calls) record({ project: "shop", call: one }, (p) => kept.push(p));
+			await Promise.all(kept);
+		};
+		const failed = {
+			...call("trend"),
+			outcome: "error",
+			code: "engine_failed",
+			status: 502,
+		} as const;
+		await write([failed]);
+		refusing = 1;
+		// Not told: the queue was down, and the claim given back.
+		await write([{ ...call("trend"), at: NOW + 1 }]);
+		await write([
+			{ ...call("trend"), at: NOW + 2 },
+			{ ...call("trend"), at: NOW + 3 },
+		]);
+		expect(told.map((event) => event.event)).toEqual([
+			"$agent_tool_failed",
+			"$agent_tool_recovered",
+		]);
+		expect(told[1]).toEqual({
+			event: "$agent_tool_recovered",
+			properties: {
+				tool: "trend",
+				via: "mcp",
+				status: 200,
+				credential: "tok_1",
+				template: "agent",
+				client: "",
+				ms: 10,
+				failing_since: new Date(NOW).toISOString(),
+				recovered_at: new Date(NOW + 2).toISOString(),
+			},
+			timestamp: new Date(NOW + 2).toISOString(),
+		});
+	});
+
+	it("asks the project's threshold only of a batch holding a failure, and tells none under it", async () => {
+		const { LIBRARY } = library();
+		const told: InternalEvent[] = [];
+		const asked: string[] = [];
+		const record = agentCallsOf(
+			{ LIBRARY },
+			async (_project, event) => void told.push(event),
+			async (project) => {
+				asked.push(project);
+				return 2;
+			},
+		);
+		if (!record) throw new Error("no recorder");
+		const write = async (calls: AgentCall[]) => {
+			const kept: Promise<unknown>[] = [];
+			for (const one of calls) record({ project: "shop", call: one }, (p) => kept.push(p));
+			await Promise.all(kept);
+		};
+		const failed = (at: number): AgentCall => ({
+			...call("trend"),
+			at,
+			outcome: "error",
+			code: "engine_failed",
+			status: 502,
+		});
+		await write([call("trend")]);
+		expect(asked).toEqual([]);
+		await write([failed(NOW + 1)]);
+		expect([asked, told]).toEqual([["shop"], []]);
+		await write([failed(NOW + 2)]);
+		expect(told.map((event) => event.properties.failed_at)).toEqual([
+			new Date(NOW + 2).toISOString(),
+		]);
+	});
 });
 
 /** A library object over `node:sqlite`, its namespace, and the project's calls read back. */

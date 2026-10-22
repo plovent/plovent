@@ -193,18 +193,36 @@ describe("definitions in the library object", () => {
 		).toBeNull();
 	});
 
-	it("forgets what was written, saying whether there was anything", () => {
+	it("forgets what was written, saying what there was", () => {
 		const { definitions } = setup();
 		made(definitions.writeEvent("gone", { description: "soon", by: "tok_1", now: NOW }));
-		expect(definitions.forgetEvent("gone")).toBe(true);
+		expect(definitions.forgetEvent("gone")).toMatchObject({ name: "gone", description: "soon" });
 		expect(definitions.event("gone")).toBeNull();
-		expect(definitions.forgetEvent("gone")).toBe(false);
+		expect(definitions.forgetEvent("gone")).toBeNull();
 		made(definitions.writeProperty(EVENT, "gone", { tags: ["a"], by: "tok_1", now: NOW }));
-		expect(definitions.forgetProperty({ type: "person", group_type_index: null }, "gone")).toBe(
-			false,
-		);
-		expect(definitions.forgetProperty(EVENT, "gone")).toBe(true);
+		expect(
+			definitions.forgetProperty({ type: "person", group_type_index: null }, "gone"),
+		).toBeNull();
+		expect(definitions.forgetProperty(EVENT, "gone")).toMatchObject({ name: "gone", tags: ["a"] });
 		expect(definitions.properties(EVENT)).toEqual([]);
+	});
+
+	it("answers each write with what was written before, for the record", () => {
+		const { definitions } = setup();
+		const first = definitions.writeEvent("signed_up", { description: "a", by: "tok_1", now: NOW });
+		expect("refused" in first ? null : first.before).toBeNull();
+		const second = definitions.writeEvent("signed_up", { tags: ["x"], by: "tok_2", now: NOW + 1 });
+		expect("refused" in second ? null : second.before).toMatchObject({
+			description: "a",
+			tags: [],
+			updated_by: "tok_1",
+		});
+		const property = definitions.writeProperty(EVENT, "plan", {
+			verified: true,
+			by: "t",
+			now: NOW,
+		});
+		expect("refused" in property ? undefined : property.before).toBeNull();
 	});
 
 	it("keeps at most ten thousand of a kind, refusing a new one past that, and changing those it has", () => {

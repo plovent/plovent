@@ -74,6 +74,9 @@ export { BEHAVIOURS, INTERVALS, OPERATORS } from "./types.ts";
 export type * from "./types.ts";
 export { exceptionAutocaptureOf } from "./capture.ts";
 export {
+	AGENT_CALLS_DEFAULTS,
+	type AgentCallsSettings,
+	agentCallsSettingsOf,
 	type Definitions,
 	DEFINITIONS_TTL_MS,
 	definitionsOf,
@@ -338,6 +341,7 @@ export {
 	type ActivityVerb,
 	type AgentAccess,
 	changesOf,
+	DEFINITION_SCOPES,
 	type Exposure,
 	flagExposure,
 	LINK_KINDS,

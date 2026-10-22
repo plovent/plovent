@@ -19,6 +19,7 @@ import {
 import * as v from "valibot";
 import { mayTouch, quoted, type Refused } from "./agentpolicy.ts";
 import type { WritesAsked } from "./agentwrites.ts";
+import { noteBody } from "./apicalls.ts";
 import { isLimited } from "./auth.ts";
 import { ApiError, invalid, json, notFound } from "./errors.ts";
 import { problemOf } from "./issues.ts";
@@ -172,6 +173,7 @@ async function readConfig(request: Request): Promise<Partial<GuardrailConfig>> {
 			throw invalid("invalid_json", "the body is not JSON");
 		}
 	}
+	noteBody(request, body);
 	const parsed = v.safeParse(GuardrailsRequest, body);
 	if (!parsed.success) throw problemOf(parsed.issues, "guardrails");
 	return parsed.output as Partial<GuardrailConfig>;

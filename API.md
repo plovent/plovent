@@ -255,7 +255,7 @@ Scopes are written the way PostHog writes them:
 | `activity_log:read` | The activity record of flags, experiments and cohorts: every change, who made it and how, and the object before and after; and change requests (§5.45). Agents' tool calls and the gaps they reported (§5.48). PostHog's scope, which its flag and experiment activity routes ask | An entry's snapshots hold the flag's targeting, which can name people's emails, as `feature_flag:read`'s flags do |
 | `error_tracking:read` | Error tracking's issues, their live counts and where Cloudflare has their latest, their fingerprints and rules, the spike detection and the spikes found, the threshold, symbol sets, releases and resolved frames, and the `error_issues`, `error_issue_breakdowns`, `error_issue_releases` and `error_issue_correlation` questions (§5.22). PostHog's scope | The issue list searches and filters by people's emails, and its first and last events are events; an issue's latest occurrence names a person's distinct id and session |
 | `logs:read` | OpenTelemetry log records, the `logs` questions, and what the records hold (§5.23); logs alerts, their events, and their rules replayed (§5.41). PostHog's scope | A log's body and attributes are whatever a service wrote: data |
-| `logs:write` | Making, changing, ordering and deleting logs' drop, sampling, rate-limit and retention rules (§5.23), and logs alerts and their destinations (§5.41). PostHog's scope | A drop rule loses what it drops for good, and a retention rule shortens how long records are kept |
+| `logs:write` | Making, changing, ordering and deleting logs' drop, sampling, rate-limit and retention rules (§5.23), and logs alerts and their destinations (§5.41). PostHog's scope. A limited credential's logs alert destination is approved with `hog_function:write` alone: its call, bound to the destination asked for, is granted `logs:write` for that call only (§5.45) | A drop rule loses what it drops for good, and a retention rule shortens how long records are kept |
 | `metrics:read` | OpenTelemetry metrics, the `metrics` and `metric_samples` questions, and what there is (§5.24). PostHog's scope | A point's labels are whatever a service wrote |
 | `tracing:read` | OpenTelemetry traces and spans: the `traces`, `spans`, `trace`, `spans_count`, `spans_sparkline` and `spans_duration_histogram` questions, and what the spans hold (§5.38). PostHog's scope for its tracing routes | A span's name and attributes are whatever a service wrote, an AI library's prompt among them; and it names a person and a session |
 | `error_tracking:write` | Changing, merging, splitting and setting the status of issues; changing the spike detection and the threshold; making, changing, ordering and deleting rules; uploading and deleting symbol sets, and making and changing releases, as posthog-cli does. PostHog's scope | — |
@@ -270,7 +270,7 @@ Scopes are written the way PostHog writes them:
 | `insight:read` | Saved insights, and with what its question needs, an insight's answer (§5.28). PostHog's scope | A saved question can name a person: a filter on an email |
 | `insight:write` | Saving, changing, deleting and restoring insights. PostHog's scope. On the `agent` template, and offered by OAuth, since 2026-10-21: an alert watches a saved insight. A limited credential changes only those limited credentials made; a person's waits for a person (§5.45) | — |
 | `dashboard:read` | Dashboards, their tiles, and the questions of the insights on them; with what each tile's question needs, their answers (§5.28). PostHog's scope | As `insight:read` |
-| `dashboard:write` | Making, changing, duplicating, deleting and restoring dashboards, and their tiles and texts. PostHog's scope | — |
+| `dashboard:write` | Making, changing, duplicating, deleting and restoring dashboards, and their tiles and texts. PostHog's scope. A limited credential changes only those limited credentials made, and opens no share link by itself: a person's change, or a link opened, waits for a person (§5.45, §5.47). OAuth offers it, unticked, since 2026-10-21, so a person signed in can approve those (§9) | — |
 | `alert:read` | Insight alerts and their checks, with what each alert's question needs — `sql:read` for an SQL insight's, `metrics:read` for a metrics insight's — and simulating a detector with `insight:read` too (§5.29). PostHog's scope | A check's breaches name breakdown values: break down by email and they name emails; an any-row SQL alert's, its query's rows |
 | `alert:write` | Making, changing, snoozing, testing and deleting alerts, with what each question needs. PostHog's scope. On the `agent` template, and offered by OAuth, since 2026-10-21: made at once, where it sends waiting for a person (§5.25) | — |
 | `subscription:read` | Insight and dashboard subscriptions, and their deliveries' history, which holds no answers (§5.40). PostHog's scope | Titles and names are what people wrote |
@@ -1308,6 +1308,24 @@ definitions.ts`, its ninth migration).
   offers both, ticked (§3.2, §9): the install skill's last step has the
   agent write what the person agreed to. A write takes effect at once,
   limited or not: it changes no event, only what lists say.
+- **Each write is in the record of changes** (§5.45) **[built]**,
+  2026-10-21, whoever makes it, through the API or MCP's `describe_event`
+  and `describe_property`: scope `EventDefinition` or `PropertyDefinition`,
+  `item_id` the event's name or the property's `event/<key>`,
+  `person/<key>` or `group/<index>/<key>`, `item_key` its name; `created`,
+  `updated` or `deleted`, its `exposure` `none`; the definition before and
+  after, less `updated_at` and `updated_by`, which the entry says itself.
+  The definition is the library object's and the record the flags
+  object's, so the entry is written after the change, as a share link's is:
+  one not written is logged, and the change stands. A write that changes
+  nothing is recorded nowhere.
+- **A change is put back** with `POST /v0/activity/{id}/revert`, needing
+  the definition's own write scope: what it made is forgotten, what it
+  forgot written again, a change written back field by field; only where
+  nothing was written since, by a newer entry or a write the record
+  missed, unless a person forces it. A verification put back is stamped
+  as whoever puts it back, as any verifying write is. Lists show it at once
+  in the location, elsewhere within the minute.
 
 **Writing one.**
 - **`description`**: at most 2,000 characters, trimmed; null or blank
@@ -1439,7 +1457,8 @@ elsewhere within the minute. Each owner's properties are kept apart.
   label aliases in a search; appended virtual properties;
 - bulk tags and verification (each a `PATCH`); field-level access control;
   session property definitions (§5.12's are fixed); `primary_properties`
-  and `metrics`; the activity log; PostHog's core events;
+  and `metrics`; PostHog's activity log's paths (the record of changes,
+  §5.45, holds each write); PostHog's core events;
 - event schemas, property groups, their enforcement at ingest, and typed
   code (`research/follow-ups.md`);
 - an MCP tool that forgets a definition: `describe_event` and
@@ -3579,7 +3598,7 @@ them (§5.23); and `logs_retention_days`, PostHog's
 `logs_settings.retention_days`, how long the project's log records are
 kept, null for the deployment's, with `logs_retention_updated_at`, when it
 last changed; and `logs_pii_scrub`, PostHog's `pii_scrub_logs`, off until
-set: whether intake redacts secrets and emails in log records (§5.23). And `agent_writes`, plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, how each guardrail is judged and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; and `consent_required_unknown_country`, plovent's own, true until set: whether a visitor whose country is unknown is asked. And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
+set: whether intake redacts secrets and emails in log records (§5.23). And `agent_writes`, plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, how each guardrail is judged and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And `agent_calls`, plovent's own: `full_access`, off until set, whether REST requests by tokens with full access are recorded as agents' calls too, never `ADMIN_TOKEN`'s; and `failures_to_tell`, 1 to 100, 1 until set, how many failures of one tool in 30 minutes tell it failing (§5.48). Its settings each replace their own when sent; a limited credential may not change them, as what is heard of agents is the owners' to choose. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; and `consent_required_unknown_country`, plovent's own, true until set: whether a visitor whose country is unknown is asked. And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
 
 ```json
 {
@@ -5529,8 +5548,9 @@ party's script and a visitor's extension among them, a thousand an hour at
 most; an agent's templates hear only what is past a threshold, spiking or
 back, in the site's own code. A change request waiting for a person is
 `$change_request_created` (§5.45). A gap an agent reported is
-`$agent_gap_reported`, and a tool agents call that started failing
-`$agent_tool_failed` (§5.48).
+`$agent_gap_reported`, a tool agents call that started failing
+`$agent_tool_failed`, and one told failing that answers again
+`$agent_tool_recovered` (§5.48).
 
 **The MCP server's** `destinations`, `destination`, `destination_logs`,
 `destination_metrics` and `destination_templates` tools read them.
@@ -6471,7 +6491,8 @@ rows are `39d86ba8e4`'s (`posthog/scheduling/test/test_jitter.py`,
   destination is approved, and the next firing after reaching it. The MCP
   server's `create_alert` does the three in one call (§9). An agent's alerts
   count against the project's `ALERTS_MAX` (200) and its real-time ones
-  against `REAL_TIME_ALERTS_MAX`, as anyone's; no limit of their own. An
+  against `REAL_TIME_ALERTS_MAX`, as anyone's, and since 2026-10-21 against
+  agents' own limits too (below). An
   agent changes, turns off and deletes the alerts limited credentials made,
   and takes their destinations off, at once; one a person made, only once
   a person approves (`agent_not_yours`, §5.45).
@@ -6666,6 +6687,27 @@ them, 100 GB unless set: ten real-time alerts at Basin SQL's 10 MB floor read
 7.2 TB (§3.9). Without `ALERT_CHECKS`, alerts are kept and never checked, and
 `GET /v0`'s `features.alerts` is false. The MCP server's `alerts`, `alert`
 and `alert_simulate` tools read them.
+
+**Agents' own limits** **[built]**, 2026-10-21: the project's agent policy
+(`agent_writes`, §5.45) holds the alerts limited credentials make below
+the deployment's caps, which stay everyone's. Counted in the library object
+in the write's own transaction, after the project's caps, and only for a
+limited credential's write:
+- `alerts_per_day`, 10 unless set: alerts limited credentials made in the
+  last 24 hours that still stand. One more is 429 `agent_alert_creates`,
+  with `Retry-After` until the oldest of them is a day old. One deleted is
+  not counted: a make limit, not a ledger.
+- `real_time_alerts`, 2 unless set: limited credentials' own enabled
+  real-time alerts. Making one past it, or changing or turning one of
+  theirs on to it, is 403 `agent_real_time_alerts`, `attr`
+  `calculation_interval`; every other interval is taken.
+- **Refused, never asked of a person.** The daily makes are a pace, as
+  `creates_per_day` is, which time lifts; and an alert never waits for a
+  person, where a request approved would make it as the person, and so no
+  longer the agent's to change. The refusal says what to do instead: wait,
+  ask less often than in real time, or turn off one of theirs. Each names
+  the credential's template, as the policy's refusals do. `GET /v0`'s
+  `writes.alerts` says both to a limited credential.
 
 Where this deliberately differs from PostHog's:
 - **No users or email**: `subscribed_users` is refused as an unknown field;
@@ -9680,7 +9722,9 @@ own.
 PostHog's: a logs alert's events carry counts and filters, not records; a
 destination needs `hog_function:write` too, since 2026-10-21, as an insight
 alert's does, the URL or the address being the caller's to choose, and a
-limited credential's is asked of a person, §5.25):
+limited credential's is asked of a person, §5.25, who approves it with
+`hog_function:write` alone, on the approval page too: the call, bound to
+the destination asked for, is granted `logs:write` for itself, §5.45):
 - `POST /v0/logs/alerts` makes one: `name` (a blank one is "Untitled
   alert"), `enabled` (true), the scope as a `logs` question's —
   `severity_levels` (`trace`, `debug`, `info`, `warn`, `error`, `fatal`),
@@ -10804,20 +10848,28 @@ the project's to set, with the user's defaults:
 | `creates_per_day` | 20 | Flags and experiments agents make a day (429 `agent_creates`) |
 | `approvals` | `true` | What the policy refuses an agent becomes a change request a person decides, rather than a refusal (below) |
 | `approval_ttl_minutes` | 1440 | How long a change request waits for a person before it expires: 1 to 10080 (a week) |
+| `alerts_per_day` | 10 | Insight alerts limited credentials make a day, those still standing (429 `agent_alert_creates`, §5.29) |
+| `real_time_alerts` | 2 | Limited credentials' own enabled real-time alerts, below `REAL_TIME_ALERTS_MAX` (403 `agent_real_time_alerts`, §5.29) |
 
 - **Narrowing never waits.** Turning off, pausing and lowering a rollout
   are judged only for whether the agent may touch the object.
 - **What an agent may touch:** what agents made, and a person's flag a
   person opened with `agent_access: "rollout"`, its rollout and on/off only
-  (`agent_not_yours`). Since 2026-10-21 the same holds for insights and
-  alerts (§5.28, §5.29): a limited credential changes, turns off and
-  deletes those limited credentials made, each marked so when made
-  (`agent_made` in the library object, migration 15; those made before it
-  read as a person's); a change to one a person made — an insight's
-  `PATCH`, its deletion and its share link among them, an alert's `PATCH`,
-  `DELETE` and the removal of its destinations — is `agent_not_yours`, so
-  that an agent fooled by planted text cannot quietly silence a person's
-  alerts. An alert an agent makes on a person's insight is the agent's.
+  (`agent_not_yours`). Since 2026-10-21 the same holds for insights,
+  dashboards and alerts (§5.28, §5.29): a limited credential changes, turns
+  off and deletes those limited credentials made, each marked so when made
+  (`agent_made` in the library object, migration 15 for insights and
+  alerts, 17 for dashboards; those made before read as a person's); a
+  change to one a person made — an insight's `PATCH`, its deletion and its
+  share link among them; a dashboard's `PATCH`, its deletion, its tiles
+  (made, changed, moved, copied in, reordered, deleted; a tile moved onto a
+  person's dashboard too) and its share link; an alert's `PATCH`, `DELETE`
+  and the removal of its destinations — is `agent_not_yours`, so that an
+  agent fooled by planted text cannot quietly silence a person's alerts.
+  One the credential cannot see — not there, deleted, or a share link
+  showing a question it may not ask — is answered as the write would
+  answer it, 404 or 403, never a change request that says it is there. An
+  alert an agent makes on a person's insight is the agent's.
 - **Never a whole config, never a delete:** an agent's `PATCH` and `DELETE`
   of a flag are refused (`agent_narrow_only`, `agent_no_delete`), as are an
   experiment's delete, archive or dates by `PATCH`, and its reset
@@ -10831,7 +10883,7 @@ the project's to set, with the user's defaults:
   limits never waits for anyone; one past them, where the project has
   approvals on, asks a person (below).
 - **Full access sets the limits:** a limited credential may not change
-  `agent_writes` or `guardrails` (`agent_no_limits`).
+  `agent_writes`, `guardrails` or `agent_calls` (`agent_no_limits`).
 - **Every refusal names the template behind it:** its detail says so, and
   its `extra` carries `template` and `limited: true`.
 - **Every blocker at once** **[built]**. The policy judges every rule a
@@ -10918,7 +10970,10 @@ not one, or not the web's, is refused (400, `attr` `links.change`).
 - `GET /v0/activity` lists the project's, newest first: by `scope`
   (`FeatureFlag`, `Experiment`, `Cohort`, `Insight` and `Dashboard` for
   their share links', §5.47, and `Skill` and `Destination` for a project
-  skill's and a destination's change requests, §5.44, §5.25), `item_id`, `principal` (`me` for the
+  skill's and a destination's change requests, §5.44, §5.25, `Insight`,
+  `Dashboard` and `Alert` for those of a person's, and `EventDefinition`
+  and `PropertyDefinition` for what is written about events and
+  properties, §4.6), `item_id`, `principal` (`me` for the
   caller), `limited`, `via`, `since` and `until`, a page of 1 to 500 at a time
   by `cursor`. `GET /v0/flags/{key}/activity` and
   `GET /v0/experiments/{id}/activity` are a flag's and an experiment's,
@@ -10967,7 +11022,9 @@ is turned off; an experiment's launch or resume is put back as a pause, a
 pause as a resume, a ship as its flag's split. A delete, an end and a reset
 cannot be put back. A cohort's change is restored from its snapshot, its name,
 description and conditions, needing `cohort:write`; its making and deletion
-cannot be put back. Who was already served stays served, and the answer says
+cannot be put back. A written definition's change (§4.6) is written back as
+it was, needing `event_definition:write` or `property_definition:write`: one
+it made forgotten, one it forgot written again. Who was already served stays served, and the answer says
 how soon the revert lands: flag evaluation within 30 seconds, SDKs that keep
 flag values when they next ask. An agent's revert that widens is judged for
 the ceiling and the dwell, not the ladder. An archived entry is put back by
@@ -10992,15 +11049,20 @@ unless a person approves it.
   `base_version`. And every write of a limited credential that would make a
   destination send anew (`agent_destination_review`, §5.25), an alert's own
   among them, which approving needs `hog_function:write` for (and
-  `alert:write` or `logs:write` for an alert's), asked against the
-  function's `version`; the page lists where it would send. And a limited
-  credential's change to an insight or an alert a person made
-  (`agent_not_yours`, scope `Insight` or `Alert`), which approving needs
-  `insight:write` or `alert:write` for, binding no version: the call made
-  again finds the object or answers 404. And an insight's share link a
-  limited credential would turn on, or take its password off, its own
-  insight's too (`agent_share_review`, §5.47): anyone with the link sees
-  the insight. Turning one off is made at once.
+  `alert:write` for an insight alert's), asked against the
+  function's `version`; the page lists where it would send. A logs
+  alert's needs `hog_function:write` alone since 2026-10-21: its route
+  needs `logs:write`, which also changes logs' drop and retention rules
+  and which OAuth offers no one, so the call made again on approval, the
+  very one the request keeps, is granted `logs:write` for itself, and the
+  person approving holds nothing more of logs. And a limited
+  credential's change to an insight, a dashboard or an alert a person made
+  (`agent_not_yours`, scope `Insight`, `Dashboard` or `Alert`), which
+  approving needs `insight:write`, `dashboard:write` or `alert:write` for,
+  binding no version: the call made again finds the object or answers 404.
+  And an insight's or a dashboard's share link a limited credential would
+  turn on, or take its password off, its own's too (`agent_share_review`,
+  §5.47): anyone with the link sees it. Turning one off is made at once.
 - **What approving needs** (since 2026-10-21): a request says it, `needs`,
   the decision's scope and every scope its call's route declares, a
   question's reads among them. The approval page's token carries those the
@@ -11011,7 +11073,8 @@ unless a person approves it.
   Not the policy's own switches (`agent_writes_off`, `AGENT_WRITES=off`) or
   a change to the policy (`agent_no_limits`); not a refusal whose answer is
   waiting (`agent_dwell`, `agent_rate`, `agent_creates`), which the
-  guardrails' checks lean on; not a dry run. A project keeps 100 waiting at
+  guardrails' checks lean on; not agents' own limits on alerts
+  (`agent_alert_creates`, `agent_real_time_alerts`, §5.29); not a dry run. A project keeps 100 waiting at
   most: past that the refusal stands, and says so.
 - **What is kept:** the call as the agent made it (method, path and body,
   64 KiB at most), the object's version, the refusal, and who asked, how and
@@ -11587,10 +11650,13 @@ and tokens objects (`packages/api/src/sharing.test.ts`,
   `enabled`, and on a shared dashboard its tile answers `not_shared`. Its
   rows could be events' or people's, which a link never shows.
 - **A limited credential's share waits for a person** (since 2026-10-21):
-  turning an insight's link on, or its password off, is a change request
-  (`agent_share_review`, §5.45), its own insight's too; any change to the
-  link of an insight a person made is (`agent_not_yours`). Turning its own
-  off, rotating it and its passwords are made at once.
+  turning an insight's or a dashboard's link on, or its password off, is a
+  change request (`agent_share_review`, §5.45), its own's too; any change
+  to the link of an insight or a dashboard a person made is
+  (`agent_not_yours`). Turning its own off, rotating it and its passwords
+  are made at once. What the link would show is checked first: an object
+  not there is 404, and a question the credential may not ask 403
+  `missing_scope`, never a request to publish it.
 - **Each change is in the activity record** (§5.45), scope `Insight` or
   `Dashboard`, item its id, key its short id or name: `sharing_enabled`,
   `sharing_disabled`, `sharing_updated` (settings, its password asked or
@@ -11746,18 +11812,32 @@ is, written the same way: `tool` is its operation's id (`listEvents`,
 `query`, `updateFlag`; `GET /v0/openapi.json` lists them), `via` is `api`,
 `status` the answer's, `bytes` its body as sent (counted as it streams, never
 held), `ms` until it answered, `auth` `token`, `user_agent` the request's,
-and `arg_keys` its query's parameters' names, each once. `code` is the
-error's (§3.6), `http_<status>` where its body says none, and
+and `arg_keys` its query's parameters' names, then its JSON body's
+top-level fields' names, each once, as a tool call's arguments' are kept:
+any that does not read as a name is one `[redacted]`, twenty at most.
+`code` is the error's (§3.6), `http_<status>` where its body says none, and
 `approval_required` for a write asked of a person. `client`,
 `client_version` and `protocol` are null. **Never a value**: not a query's,
 a path's or a body's, nor the answer, nor the token.
-- **Which callers**: a limited credential's alone, a token from the `agent`
+- **A body's names** are taken from the body as its operation parses it,
+  noted against the request, so no body is read twice: the API's own
+  reader's, and endpoints' runs', experiments', guardrails' and symbol
+  sets', the agent writes' rollouts, enables, disables and reverts (§5.45)
+  and a change request's decision. Nor a body that is not a JSON object,
+  nor a nested field's name.
+- **Which callers**: a limited credential's, a token from the `agent`
   template or any other without full access (§3.2), which is what an agent
-  is given. Not a full-access token's, nor `ADMIN_TOKEN`'s: those are
+  is given. A token issued with full access only where the project's
+  `agent_calls.full_access` is on (§5.16), off until set: those are
   scripts, dashboards and people's own tools, which would fill the 100,000
   kept with their polling, crowd out what agents did, and set off the
-  failing-tool alert with their own bugs. Nor a request no credential made:
-  a 401, or what needs none (`/v0/openapi.json`, a share link).
+  failing-tool alert with their own bugs, unless their owners want their
+  failures heard. The setting is read only for such a request, from the
+  flags' copy of the project's definitions (§5.16, kept 30 seconds), while
+  the request is answered, so it costs no round trip to the project's
+  object. Never `ADMIN_TOKEN`'s, setting or not: the deployment's own
+  scripts, deploys and health checks. Nor a request no credential made: a
+  401, or what needs none (`/v0/openapi.json`, a share link).
 - **Which requests**: one from the internet. Not the MCP server's own: it
   asks the API in-process and says each call came through MCP (`via`) —
   a tool's, and its own `GET /v0` and skill reads — so the call is
@@ -11810,6 +11890,15 @@ it:
   opens, never moved by the failures in it (PostHog's `EXPIRE … NX`). Its
   key is the tool's name alone, an MCP tool's or an operation's. Claimed in
   the library object, as the batch is written, so every isolate shares it.
+- **After as many failures as the project asks**: `agent_calls.failures_to_tell`
+  (§5.16), 1 to 100, 1 until set, after PostHog's masker's threshold
+  (which tells one in every N). Above one, a failure opens its tool's window
+  only once that many of its tool's, itself among them, failed in the 30
+  minutes up to it, counted from the calls kept, so no isolate holds a
+  count; one under it is kept as a call and opens nothing. So one flaky 503
+  is not told as a broken tool is. The recorder reads the setting from the
+  flags' copy of the project's definitions, and only for a batch that
+  holds a failure.
 - **`$agent_tool_failed`**, an internal event, carrying `tool`, `via`,
   `code`, `status` (empty where there is none), `credential`, `template`,
   `client` (empty for none, and for every REST request), `ms` and
@@ -11819,6 +11908,20 @@ it:
   call it was and how, when, and where to read every failed call. A telling
   that fails is logged and gives the claim back, so the tool's next failure
   is told, as PostHog's masker releases what it could not deliver.
+- **`$agent_tool_recovered`**, an internal event, after PostHog's warehouse
+  syncs' (`…-recovered`): a tool told failing that answers again. Its first
+  call answered (`outcome` `ok`, MCP's or the API's) asked after the
+  failure told is told, once for each failure told, so at most one failing
+  and one recovered a tool a window. A 4xx is the agent's own, and no
+  recovery; nor is another tool's answer. It carries `tool`, `via`,
+  `status`, `credential`, `template`, `client`, `ms`, `failing_since` (when
+  the failure told was) and `recovered_at`: never its arguments, nor its
+  answer. Kept on the tool's alert in the library object, claimed as the
+  batch is written; a tool told failing before the object's eighteenth
+  migration tells none. One made from Discord's, Teams' or email's template
+  hearing it alone starts with its notice. A telling that fails is logged
+  and gives the claim back, so the tool's next answer tells it; where the
+  failure's telling failed, no recovery is told of it.
 
 **A gap** is what an agent reports where plovent fell short: a tool it
 needed missing, one that failed in a way it could not act on, or a skill or
@@ -11846,11 +11949,17 @@ description that misled it.
 
 Held to `packages/library/src/agents.test.ts` (PostHog's masker's tests
 ported: one told in a batch, one a tool, again after the window, a claim
-given back), `packages/api/src/agents.node.test.ts`,
+given back; a threshold counted from the calls kept; a recovery told once a
+window, given back, and never for a tool told before the eighteenth
+migration), `packages/api/src/agents.node.test.ts` (a body's names, never
+its values; a full-access token's request recorded only with the setting
+on, never `ADMIN_TOKEN`'s; a limited credential refused `agent_calls`),
 `packages/mcp/src/agentcalls.test.ts`,
 `packages/destinations/src/notices.test.ts` and
 `apps/edge-self/src/agentcalls.test.ts` (a request from outside recorded
-whatever headers it sends; one through an entrypoint never).
+whatever headers it sends; one through an entrypoint never; a recovery
+told, and told again where telling failed; the threshold read only for a
+batch holding a failure).
 
 Where this differs from PostHog's, on purpose:
 - **Not events.** PostHog captures `$mcp_tool_call` and
@@ -11874,8 +11983,7 @@ Where this differs from PostHog's, on purpose:
 - **One small gap tool for the project's people,** where PostHog's
   `agent-feedback` takes thirteen fields, praise among them, for PostHog's
   own team.
-- **Not built:** a REST request's body's names in `arg_keys`, which would
-  mean reading every body twice; and a page for any of it.
+- **Not built:** a nested field's name; and a page for any of it.
 
 ## 6. SQL: `POST /v0/sql` **[built]**
 
@@ -12604,7 +12712,8 @@ the conditions of a Worker, where code cannot be generated at runtime.
   event (§5.48). The server's own calls to the API, a tool's and its own
   (`GET /v0`, a skill read), each say they came through MCP, so none is
   recorded again as a REST request. A tool that starts failing is told to
-  the project's internal destinations, `$agent_tool_failed`. An agent that
+  the project's internal destinations, `$agent_tool_failed`, and once it
+  answers again, `$agent_tool_recovered`. An agent that
   finds plovent falls short says so with `report_gap`, which any token is
   offered, and a person hears of it.
 - **A page** may call it only from an origin in `MCP_ORIGINS`, or from the
@@ -12817,8 +12926,9 @@ failed has left Access out, so it is not kept.
   included; the consent page is not the only guard. OAuth offers every one
   of the API's read scopes, each described on the consent page, the six
   writes of §5.45 — flags', experiments' and annotations', ticked as the
-  `agent` template, and surveys', early access features' and cohorts',
-  offered unticked — `full_access` and `offline_access`. None that only a
+  `agent` template, and surveys', early access features', cohorts' and,
+  since 2026-10-21, dashboards', offered unticked — `full_access` and
+  `offline_access`. None that only a
   parked product's routes ask for (§3.12): the MCP endpoint's metadata and
   its challenge leave them out, and the consent page, which reads that
   metadata, shows them and grants none. A cap is what an approval's token
@@ -13053,7 +13163,7 @@ the extension.
 | `launch_experiment`, `pause_experiment`, `resume_experiment`, `end_experiment`, `ship_variant`, `set_experiment_rollout` | `POST /v0/experiments/{id}/launch`, `/pause`, `/resume`, `/end`, `/ship_variant`, `/rollout` | `experiment:write` |
 | `guardrails` | `GET /v0/flags/{key}/guardrails`, `/v0/experiments/{id}/guardrails` | `feature_flag:read` or `experiment:read` |
 | `set_guardrails` | `POST /v0/flags/{key}/guardrails`, `/v0/experiments/{id}/guardrails` | `feature_flag:write` or `experiment:write` |
-| `revert_change` | `POST /v0/activity/{id}/revert` | `feature_flag:write` or `experiment:write`, as what it changes needs |
+| `revert_change` | `POST /v0/activity/{id}/revert` | `feature_flag:write` or `experiment:write`, as what it changes needs; `cohort:write`, `event_definition:write` or `property_definition:write` for a cohort's or a definition's |
 | `notebooks`, `notebook` | `GET /v0/notebooks`, `/{short_id}` | `notebook:read` |
 | `recording_playlists`, `recording_playlist` | `GET /v0/session_recording_playlists`, `/{short_id}` | `session_recording_playlist:read` |
 | `playlist_recordings` | `GET /v0/session_recording_playlists/{short_id}/recordings` | `session_recording:read` |
@@ -13061,7 +13171,7 @@ the extension.
 | `endpoint_run` | `POST /v0/endpoints/{name}/run` | `endpoint:read` |
 | `event_names`, `property_names` | `GET /v0/events`, `GET /v0/properties` | `query:read` |
 | `property_values` | `GET /v0/properties/values` | `event:read` or `person:read` |
-| `describe_event` | `PATCH /v0/events/{name}` | `event_definition:write` |
+| `describe_event` | `PATCH /v0/events/{name}`, recorded in the record of changes (§4.6) | `event_definition:write` |
 | `describe_property` | `PATCH /v0/properties/{type}/{key}` | `property_definition:write` |
 | `trend`, `funnel`, `funnel_correlation`, `retention`, `stickiness`, `lifecycle`, `paths`, `paths_v1`, `web_overview`, `web_stats` | `POST /v0/query` | `query:read` |
 | `paths_funnel` | `POST /v0/paths/funnel` | `query:read` |
@@ -13231,8 +13341,10 @@ the extension.
   the `agent` template, each within the person's own cap (an editor's holds
   no `hog_function:write`); what an assistant signed in without full access
   writes is held to the project's limits, and its skills and destinations
-  to a person's approval. It offers `survey:write`, `early_access_feature:write`
-  and `cohort:write` too, unticked, which no tool writes yet. Not
+  to a person's approval. It offers `survey:write`, `early_access_feature:write`,
+  `cohort:write` and `dashboard:write` too, unticked, which no tool writes
+  yet: a person holding `dashboard:write` approves a limited credential's
+  dashboard change on the approval page. Not
   `project:write`: the project's settings reach consent and the privacy
   notice, so test-account filters stay a person's write. Other writes are
   not exposed.

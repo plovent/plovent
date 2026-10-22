@@ -94,8 +94,11 @@ export const READ_SCOPES = SCOPES.filter((scope): scope is ReadScope => scope.en
  * of a person wherever it would send anew; and insights and alerts, which an
  * alert is made of: each of those the `agent` template ticks. Surveys, early access features
  * and cohorts, held to the same policy wherever they widen whom flags reach,
- * are offered unticked. Each within the person's own cap: an approval's
- * token carries what a request needs of them (`apps/auth`).
+ * are offered unticked; and dashboards, whose limited credentials' changes
+ * to a person's, and share links opened, are asked of a person (§5.45), so
+ * a person may hold the scope that approves them. Each within the person's
+ * own cap: an approval's token carries what a request needs of them
+ * (`apps/auth`).
  */
 export const OAUTH_WRITES = [
 	"annotation:write",
@@ -110,6 +113,7 @@ export const OAUTH_WRITES = [
 	"survey:write",
 	"early_access_feature:write",
 	"cohort:write",
+	"dashboard:write",
 ] as const satisfies readonly Scope[];
 
 /** What OAuth may grant: every read, and the writes it offers. */

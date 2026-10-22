@@ -47,6 +47,7 @@ import {
 	type Via,
 	type WritesAsked,
 } from "./agentwrites.ts";
+import { noteBody } from "./apicalls.ts";
 import { type Caller, isLimited } from "./auth.ts";
 import { changeLink } from "./changelink.ts";
 import {
@@ -90,6 +91,8 @@ export interface Escalation {
 	alertName?: (id: string, logs: boolean) => Promise<string | null>;
 	/** An insight's name, by its id or short id: what a request about it is for. */
 	insightName?: (ref: string) => Promise<string | null>;
+	/** A dashboard's name, by its id: what a request about it is for. */
+	dashboardName?: (ref: string) => Promise<string | null>;
 	/**
 	 * The request told to the project's internal destinations, as
 	 * `$change_request_created` (§5.45): those hearing it, an email or a chat
@@ -281,6 +284,14 @@ const insightAsked = async (e: Pick<Escalation, "id" | "insightName">): Promise<
 	version: null,
 });
 
+/** A dashboard a limited credential's write changes, by its id: its tiles and its share link among it (§5.45). */
+const dashboardAsked = async (e: Pick<Escalation, "id" | "dashboardName">): Promise<Bound> => ({
+	scope: "Dashboard",
+	item_id: e.id,
+	item_key: (await e.dashboardName?.(e.id).catch(() => null)) || `dashboard ${e.id}`,
+	version: null,
+});
+
 /** An alert a limited credential's write changes, by its id (§5.45). */
 const alertAsked = async (e: Pick<Escalation, "id" | "alertName">): Promise<Bound> => ({
 	scope: "Alert",
@@ -383,6 +394,19 @@ const BINDINGS: Record<string, (e: Escalation, body: Body) => Promise<Bound | nu
 	updateAlert: alertAsked,
 	deleteAlert: alertAsked,
 	deleteAlertDestinations: alertAsked,
+	// And a dashboard a person made, and any dashboard's share link it opens (§5.45, §5.47).
+	updateDashboard: dashboardAsked,
+	createInsightTile: dashboardAsked,
+	createTextTile: dashboardAsked,
+	updateTextTile: dashboardAsked,
+	deleteTile: dashboardAsked,
+	moveTile: dashboardAsked,
+	copyTile: dashboardAsked,
+	reorderTiles: dashboardAsked,
+	updateDashboardSharing: dashboardAsked,
+	refreshDashboardSharing: dashboardAsked,
+	createDashboardSharePassword: dashboardAsked,
+	deleteDashboardSharePassword: dashboardAsked,
 };
 
 /**
@@ -425,8 +449,8 @@ export type RequestScope =
 	| "llm_skill:write"
 	| "hog_function:write"
 	| "insight:write"
-	| "alert:write"
-	| "logs:write";
+	| "dashboard:write"
+	| "alert:write";
 
 /** What each operation a request makes again needs, where it is not its object's scope's. */
 const OPERATION_SCOPES: Readonly<Record<string, RequestScope>> = {
@@ -437,7 +461,22 @@ const OPERATION_SCOPES: Readonly<Record<string, RequestScope>> = {
 	updateFeature: "early_access_feature:write",
 	// An alert's destination is made again through its alert's route, which needs `hog_function:write` too.
 	createAlertDestination: "alert:write",
-	createLogsAlertDestination: "logs:write",
+};
+
+/**
+ * What a request's call is granted, made again on its approval, beyond the
+ * person's own scopes: only where the request is bound to its exact call and
+ * what approving it needs decides what it does. A logs alert's destination
+ * (§5.41) is made through its alert's route, which needs `logs:write`, a
+ * scope that also changes logs' drop and retention rules and that OAuth
+ * offers no one; what the call does is make the destination the request
+ * holds, body and all, for that alert, which `hog_function:write`, the scope
+ * that already sends anywhere, decides. So a person with
+ * `hog_function:write` approves it, on the page or with a token, and the
+ * call alone is made with `logs:write`; nothing else of logs is theirs.
+ */
+export const GRANTED_ON_APPROVAL: Readonly<Record<string, readonly Scope[]>> = {
+	createLogsAlertDestination: ["logs:write"],
 };
 
 /** The write scope a request's decision needs: its call's. */
@@ -454,9 +493,11 @@ function scopeNeeded(request: Pick<ChangeRequest, "operation" | "scope">): Reque
 						? "hog_function:write"
 						: request.scope === "Insight"
 							? "insight:write"
-							: request.scope === "Alert"
-								? "alert:write"
-								: "experiment:write")
+							: request.scope === "Dashboard"
+								? "dashboard:write"
+								: request.scope === "Alert"
+									? "alert:write"
+									: "experiment:write")
 	);
 }
 
@@ -471,6 +512,7 @@ export function requestNeeds(
 	alternatives = true,
 ): string[] {
 	const needs = new Set<string>([scopeNeeded(request)]);
+	const granted: readonly string[] = GRANTED_ON_APPROVAL[request.operation] ?? [];
 	const declared = OPERATIONS.find((one) => one.id === request.operation)?.needs;
 	if (typeof declared === "string") {
 		if (declared !== "nothing" && declared !== "a token") needs.add(declared);
@@ -485,7 +527,8 @@ export function requestNeeds(
 		// One of these, as the object's question asks: each where they are all said.
 		if (alternatives) for (const one of and) needs.add(one);
 	}
-	return [...needs];
+	// What the call is granted on approval is never the person's to hold.
+	return [...needs].filter((one) => !granted.includes(one));
 }
 
 /** A request as the API shows one: its times as ISO 8601, its body as JSON, and where to approve it. */
@@ -721,11 +764,12 @@ export async function listRequests(a: ApprovalsAsked): Promise<Response> {
 		scope !== "Skill" &&
 		scope !== "Destination" &&
 		scope !== "Insight" &&
+		scope !== "Dashboard" &&
 		scope !== "Alert"
 	) {
 		throw invalid(
 			"invalid_choice",
-			"`scope` is FeatureFlag, Experiment, Cohort, Skill, Destination, Insight or Alert",
+			"`scope` is FeatureFlag, Experiment, Cohort, Skill, Destination, Insight, Dashboard or Alert",
 			"scope",
 		);
 	}
@@ -805,6 +849,8 @@ async function decisionOf(a: ApprovalsAsked): Promise<string | null> {
 			throw invalid("invalid_json", "the body is not JSON");
 		}
 	}
+	// Its fields' names, for the record of a REST request (§5.48).
+	noteBody(a.request, body);
 	const parsed = v.safeParse(ApprovalDecisionRequest, body);
 	if (!parsed.success) throw problemOf(parsed.issues, "a decision");
 	return parsed.output.note ?? null;
@@ -813,11 +859,12 @@ async function decisionOf(a: ApprovalsAsked): Promise<string | null> {
 /** The object a request was asked against, as it is now: why it may not be applied, or null where it may. */
 async function drift(store: FlagStore, request: ChangeRequest): Promise<string | null> {
 	// A skill's is its route's: a publish names the version it edits from, and a newer one is 409.
-	// An insight or an alert keeps no version: its call, made again, finds it or answers 404.
+	// An insight, a dashboard or an alert keeps no version: its call, made again, finds it or answers 404.
 	if (
 		request.item_id === null ||
 		request.scope === "Skill" ||
 		request.scope === "Insight" ||
+		request.scope === "Dashboard" ||
 		request.scope === "Alert"
 	)
 		return null;

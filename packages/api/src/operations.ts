@@ -300,6 +300,8 @@ export const OPERATIONS = [
 			"llm_skill:write",
 			"hog_function:write",
 			"alert:write",
+			"event_definition:write",
+			"property_definition:write",
 		],
 	},
 	// Agents' tool calls and the gaps they report (§5.48): any credential reports one.
@@ -322,8 +324,8 @@ export const OPERATIONS = [
 			"llm_skill:write",
 			"hog_function:write",
 			"insight:write",
+			"dashboard:write",
 			"alert:write",
-			"logs:write",
 		],
 	},
 	{
@@ -339,8 +341,8 @@ export const OPERATIONS = [
 			"llm_skill:write",
 			"hog_function:write",
 			"insight:write",
+			"dashboard:write",
 			"alert:write",
-			"logs:write",
 		],
 	},
 	{ id: "listCohorts", method: "GET", path: "/v0/cohorts", needs: "cohort:read" },

@@ -45,6 +45,7 @@ import {
 } from "@plovent/query";
 import {
 	type ActivityNote,
+	agentCallsSettingsOf,
 	type ChangeRequest,
 	cohortTallyKeys,
 	type CohortWritten,
@@ -134,15 +135,19 @@ import {
 	type WrittenDefinitions,
 } from "./discovery.ts";
 import {
+	type DefinitionRecord,
+	definitionChangedSince,
 	forgetEventDefinition,
 	forgetPropertyDefinition,
 	ownerOf,
+	restoreDefinition,
 	writeEventDefinition,
 	writePropertyDefinition,
 	writtenDefinitions,
 } from "./definitions.ts";
 import { problemOf } from "./issues.ts";
 import {
+	agentAlertCaps,
 	agentWritesOf,
 	DESTINATION_REVIEW,
 	notMadeByAgents,
@@ -166,6 +171,7 @@ import {
 	readQuestion,
 } from "./question.ts";
 import {
+	type AgentAlertCaps,
 	type AgentCall,
 	type AlertView,
 	checkQuestionAt,
@@ -314,7 +320,7 @@ import {
 import * as promptsApi from "./prompts.ts";
 import * as sharing from "./sharing.ts";
 import * as agents from "./agents.ts";
-import { recordApiCall, type RouteSeen } from "./apicalls.ts";
+import { mayRecordFullAccess, noteBody, recordApiCall, type RouteSeen } from "./apicalls.ts";
 import { actionFieldsOf, actionIdsIn, actionJson, listedActions, loadActions } from "./actions.ts";
 import { cohortIdsIn, loadCohorts } from "./cohorts.ts";
 import { groupTypesOf, namesGroupTypes } from "./groups.ts";
@@ -1202,6 +1208,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 				a.id,
 				await readBody(a.request),
 				libraryWriterOf(a),
+				definitionRecordOf(a),
 			),
 		),
 	deleteEventDefinition: async (a) => {
@@ -1210,6 +1217,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			a.options.definitionCache,
 			projectOf(a.env),
 			a.id,
+			{ ...definitionRecordOf(a), now: a.now() },
 		);
 		return new Response(null, { status: 204 });
 	},
@@ -1233,6 +1241,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 				a.ids[1] ?? "",
 				await readBody(a.request),
 				libraryWriterOf(a),
+				definitionRecordOf(a),
 			),
 		),
 	deletePropertyDefinition: async (a) => {
@@ -1242,6 +1251,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			projectOf(a.env),
 			ownerOf(a.url, a.id),
 			a.ids[1] ?? "",
+			{ ...definitionRecordOf(a), now: a.now() },
 		);
 		return new Response(null, { status: 204 });
 	},
@@ -1731,18 +1741,15 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			201,
 		),
 	dashboard: async (a) => json(dashboardJson(await dashboardAt(libraryOf(a), a.id))),
-	updateDashboard: async (a) =>
-		json(
+	updateDashboard: async (a) => {
+		const body = await readBody(a.request);
+		await refuseUnlessAgentMade(a, "dashboard");
+		return json(
 			dashboardJson(
-				await updateDashboard(
-					libraryOf(a),
-					a.id,
-					await readBody(a.request),
-					libraryWriterOf(a),
-					clockOf(a),
-				),
+				await updateDashboard(libraryOf(a), a.id, body, libraryWriterOf(a), clockOf(a)),
 			),
-		),
+		);
+	},
 	dashboardAnswers: {
 		// Each tile's question asked, or refused, alone: its scope asked of the router.
 		holding: async (a, holds) => {
@@ -1758,42 +1765,49 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			);
 		},
 	},
-	createInsightTile: async (a) =>
-		json(
-			tileJson(
-				await createInsightTile(
-					libraryOf(a),
-					a.id,
-					await readBody(a.request),
-					libraryWriterOf(a),
-					clockOf(a),
-				),
-			),
+	// A dashboard's tiles are the dashboard's: a person's changed by a limited credential is asked of a person (§5.45).
+	createInsightTile: async (a) => {
+		const body = await readBody(a.request);
+		await refuseUnlessAgentMade(a, "dashboard");
+		return json(
+			tileJson(await createInsightTile(libraryOf(a), a.id, body, libraryWriterOf(a), clockOf(a))),
 			201,
-		),
-	createTextTile: async (a) =>
-		json(
-			tileJson(
-				await createTextTile(libraryOf(a), a.id, await readBody(a.request), libraryWriterOf(a)),
-			),
-			201,
-		),
-	updateTextTile: async (a) =>
-		json(
-			tileJson(
-				await updateTextTile(libraryOf(a), a.id, await readBody(a.request), libraryWriterOf(a)),
-			),
-		),
+		);
+	},
+	createTextTile: async (a) => {
+		const body = await readBody(a.request);
+		await refuseUnlessAgentMade(a, "dashboard");
+		return json(tileJson(await createTextTile(libraryOf(a), a.id, body, libraryWriterOf(a))), 201);
+	},
+	updateTextTile: async (a) => {
+		const body = await readBody(a.request);
+		await refuseUnlessAgentMade(a, "dashboard");
+		return json(tileJson(await updateTextTile(libraryOf(a), a.id, body, libraryWriterOf(a))));
+	},
 	deleteTile: async (a) => {
-		await deleteTile(libraryOf(a), a.id, await readBody(a.request));
+		const body = await readBody(a.request);
+		await refuseUnlessAgentMade(a, "dashboard");
+		await deleteTile(libraryOf(a), a.id, body);
 		return new Response(null, { status: 204 });
 	},
-	moveTile: async (a) =>
-		json(dashboardJson(await moveTile(libraryOf(a), a.id, await readBody(a.request)))),
-	copyTile: async (a) =>
-		json(dashboardJson(await copyTile(libraryOf(a), a.id, await readBody(a.request)))),
-	reorderTiles: async (a) =>
-		json(dashboardJson(await reorderTiles(libraryOf(a), a.id, await readBody(a.request)))),
+	moveTile: async (a) => {
+		const body = await readBody(a.request);
+		await refuseUnlessAgentMade(a, "dashboard");
+		// The dashboard it moves to changes too.
+		const to = (body as { to_dashboard?: unknown } | null)?.to_dashboard;
+		if (typeof to === "number") await refuseUnlessAgentMade(a, "dashboard", String(to));
+		return json(dashboardJson(await moveTile(libraryOf(a), a.id, body)));
+	},
+	copyTile: async (a) => {
+		const body = await readBody(a.request);
+		await refuseUnlessAgentMade(a, "dashboard");
+		return json(dashboardJson(await copyTile(libraryOf(a), a.id, body)));
+	},
+	reorderTiles: async (a) => {
+		const body = await readBody(a.request);
+		await refuseUnlessAgentMade(a, "dashboard");
+		return json(dashboardJson(await reorderTiles(libraryOf(a), a.id, body)));
+	},
 	// Share links (§5.47): the object's scope, then what the link would show, asked of the router.
 	insightSharing: {
 		holding: async (a, holds) =>
@@ -1802,17 +1816,13 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	updateInsightSharing: {
 		holding: async (a, holds) => {
 			const body = await readBody(a.request);
-			await refuseUnlessAgentMade(a, "insight");
-			// A link opened, or its password taken off, by a limited credential is a person's to approve.
-			const opens = body as { enabled?: unknown; password_required?: unknown } | null;
-			if (isLimited(a.caller) && (opens?.enabled === true || opens?.password_required === false))
-				throw new agentWrites.PolicyRefusal(SHARE_REVIEW, a.now());
+			await refuseUnlessShareable(a, holds, "insight", body);
 			return json(await sharing.updateSharing(shareOwnerOf(a, holds), "insight", a.id, body));
 		},
 	},
 	refreshInsightSharing: {
 		holding: async (a, holds) => {
-			await refuseUnlessAgentMade(a, "insight");
+			await refuseUnlessShareable(a, holds, "insight");
 			return json(await sharing.refreshSharing(shareOwnerOf(a, holds), "insight", a.id));
 		},
 	},
@@ -1831,31 +1841,25 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			json(await sharing.readSharing(shareOwnerOf(a, holds), "dashboard", a.id)),
 	},
 	updateDashboardSharing: {
-		holding: async (a, holds) =>
-			json(
-				await sharing.updateSharing(
-					shareOwnerOf(a, holds),
-					"dashboard",
-					a.id,
-					await readBody(a.request),
-				),
-			),
+		holding: async (a, holds) => {
+			const body = await readBody(a.request);
+			await refuseUnlessShareable(a, holds, "dashboard", body);
+			return json(await sharing.updateSharing(shareOwnerOf(a, holds), "dashboard", a.id, body));
+		},
 	},
 	refreshDashboardSharing: {
-		holding: async (a, holds) =>
-			json(await sharing.refreshSharing(shareOwnerOf(a, holds), "dashboard", a.id)),
+		holding: async (a, holds) => {
+			await refuseUnlessShareable(a, holds, "dashboard");
+			return json(await sharing.refreshSharing(shareOwnerOf(a, holds), "dashboard", a.id));
+		},
 	},
-	createDashboardSharePassword: async (a) =>
-		json(
-			await sharing.createSharePassword(
-				shareOwnerOf(a),
-				"dashboard",
-				a.id,
-				await readBodyOrNothing(a.request),
-			),
-			201,
-		),
+	createDashboardSharePassword: async (a) => {
+		const body = await readBodyOrNothing(a.request);
+		await refuseUnlessAgentMade(a, "dashboard");
+		return json(await sharing.createSharePassword(shareOwnerOf(a), "dashboard", a.id, body), 201);
+	},
 	deleteDashboardSharePassword: async (a) => {
+		await refuseUnlessAgentMade(a, "dashboard");
 		await sharing.deleteSharePassword(shareOwnerOf(a), "dashboard", a.id, a.ids[1] ?? "");
 		return new Response(null, { status: 204 });
 	},
@@ -1877,16 +1881,18 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		handle: async (a, read) => {
 			metricsAlertsServed(alertsServing(a), read.question);
 			const library = libraryOf(a);
+			// A limited credential's alerts are held to agents' own limits too.
+			const caps = await alertCapsOf(a);
 			// An SQL or metrics alert is priced as its check would be now, refused over budget before it is kept.
 			const estimate = pricedAtWrite(read.question)
 				? await alertWriteEstimate(
 						a,
-						await createAlert(library, read.request, libraryWriterOf(a), { dry: true }),
+						await createAlert(library, read.request, libraryWriterOf(a), { dry: true, caps }),
 					)
 				: undefined;
 			return json(
 				alertJson(
-					await createAlert(library, read.request, libraryWriterOf(a)),
+					await createAlert(library, read.request, libraryWriterOf(a), { caps }),
 					undefined,
 					estimate,
 				),
@@ -1923,17 +1929,19 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			metricsAlertsServed(alertsServing(a), read.question);
 			await refuseUnlessAgentMade(a, "alert");
 			const library = libraryOf(a);
+			const caps = await alertCapsOf(a);
 			const estimate = pricedAtWrite(read.question)
 				? await alertWriteEstimate(
 						a,
 						await updateAlert(library, a.id, read.change, libraryWriterOf(a), () => true, {
 							dry: true,
+							caps,
 						}),
 					)
 				: undefined;
 			return json(
 				alertJson(
-					await updateAlert(library, a.id, read.change, libraryWriterOf(a), () => true),
+					await updateAlert(library, a.id, read.change, libraryWriterOf(a), () => true, { caps }),
 					undefined,
 					estimate,
 				),
@@ -3066,8 +3074,26 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 					}),
 				}
 			: {};
+		// What of agents' calls is recorded and told is the owners' to choose, each setting replacing its own (§5.48).
+		if (parsed.output.agent_calls && isLimited(a.caller)) {
+			throw new ApiError(403, {
+				type: "permission_denied",
+				code: "agent_no_limits",
+				detail: `What is recorded of agents' calls is set with full access: this credential, on the \`${a.caller.template ?? "custom"}\` template, is limited, and may not change \`agent_calls\`.`,
+				attr: "agent_calls",
+				extra: { template: a.caller.template ?? "custom", limited: true },
+			});
+		}
+		const callsKept = parsed.output.agent_calls
+			? {
+					agent_calls: agentCallsSettingsOf({
+						...agentCallsSettingsOf((await flagsOf(a).projectSettings()).agent_calls),
+						...parsed.output.agent_calls,
+					}),
+				}
+			: {};
 		const changed = await flagsOf(a).changeProjectSettings(
-			{ ...change, ...logsKept, ...agentsKept, ...guardsKept },
+			{ ...change, ...logsKept, ...agentsKept, ...guardsKept, ...callsKept },
 			a.now(),
 		);
 		if ("refused" in changed) throw refused(changed.refused);
@@ -3078,9 +3104,11 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			(await refreshed(a, leavesOutTestAccounts)) > 0;
 		// Remote config reads `surveys_opt_in`, the autocapture switches, replay's and consent's
 		// from the definitions' copy, and ingest and `/flags` the cookieless mode (§5.46), and
-		// ingest the hosts source maps are fetched from (§5.22).
+		// ingest the hosts source maps are fetched from (§5.22), and agents' calls' recorder
+		// what it records and tells (§5.48).
 		if (
 			refreshing ||
+			parsed.output.agent_calls !== undefined ||
 			parsed.output.surveys_opt_in !== undefined ||
 			parsed.output.autocapture_exceptions_opt_in !== undefined ||
 			parsed.output.source_map_hosts !== undefined ||
@@ -3276,9 +3304,19 @@ async function route(
 	refuseParked(options.products, pathProduct(operation.path));
 	const url = new URL(request.url);
 	const scoped = scopeOf(request, url, env, options, caller);
-	// Whose call this is, and to which operation and project, for its record (§5.48).
-	if (seen)
+	// Whose call this is, and to which operation and project, for its record (§5.48);
+	// and for a full-access token, whether the project records those too, read
+	// from the flags' cached copy while the request is answered.
+	if (seen) {
 		Object.assign(seen, { operation: operation.id, caller, project: projectOf(scoped.env) });
+		const flags = scoped.options.flags;
+		if (flags && mayRecordFullAccess(caller)) {
+			seen.fullAccess = definitionsOf(flags, projectOf(scoped.env), now(), options.flagsCache).then(
+				(definitions) => definitions.agentCalls?.full_access === true,
+				() => false,
+			);
+		}
+	}
 	const asked: Asked = {
 		request,
 		url,
@@ -3354,6 +3392,7 @@ async function answer(operation: Operation, asked: Asked, seen?: RouteSeen): Pro
 					? {
 							alertName: alertNameOf(asked.options.library, asked.now),
 							insightName: insightNameOf(asked.options.library),
+							dashboardName: dashboardNameOf(asked.options.library),
 						}
 					: {}),
 			},
@@ -3383,6 +3422,14 @@ const insightNameOf =
 		const insight = await library.insight(ref, true);
 		return insight ? insight.name || insight.derived_name || null : null;
 	};
+
+/** A dashboard's name, by its id: what a change request about it is for. */
+const dashboardNameOf =
+	(library: LibraryClient) =>
+	async (ref: string): Promise<string | null> =>
+		/^[1-9][0-9]{0,14}$/.test(ref)
+			? ((await library.dashboard(Number(ref)))?.dashboard.name ?? null)
+			: null;
 
 /** An internal event told to the asking project's internal destinations: a change request waiting (§5.45). */
 const notifyOf = (asked: Asked) => (event: InternalEvent) =>
@@ -3452,6 +3499,39 @@ async function discovering(a: Asked, type = a.url.searchParams.get("type")): Pro
 function definitionsWrittenOf(a: Asked): WrittenDefinitions | undefined {
 	const store = a.options.library;
 	return store ? writtenDefinitions(store, a.options.definitionCache, projectOf(a.env)) : undefined;
+}
+
+/**
+ * Where a written definition's change is recorded (§5.45): the flags
+ * object's record, after the write, where the deployment binds it.
+ */
+function definitionRecordOf(a: Asked): DefinitionRecord {
+	const flags = a.options.flags;
+	const record = flags?.recordActivity?.bind(flags);
+	return {
+		note: flags ? agentWrites.noteOf(writesAsked(a)) : null,
+		...(record ? { record } : {}),
+	};
+}
+
+/** A written definition's change put back, in the library object, and recorded with its note. */
+function definitionRevertsOf(a: Asked, library: LibraryClient): agentWrites.DefinitionReverts {
+	const flags = a.options.flags;
+	const record = flags?.recordActivity?.bind(flags);
+	return {
+		changedSince: (entry) => definitionChangedSince(library, entry),
+		restore: (entry, note) =>
+			restoreDefinition(
+				{
+					store: library,
+					cache: a.options.definitionCache,
+					project: projectOf(a.env),
+					writer: libraryWriterOf(a),
+					record: { note, ...(record ? { record } : {}) },
+				},
+				entry,
+			),
+	};
 }
 
 /** Where definitions are written: the library object, or `not_configured`. */
@@ -3705,14 +3785,18 @@ async function preparing(
 	return asking;
 }
 
+/** A JSON body, its fields' names noted for the request's record (§5.48). */
 async function readBody(request: Request, max = MAX_BODY_BYTES): Promise<unknown> {
 	const text = await request.text();
 	if (text.length > max) throw tooLarge(max);
+	let body: unknown;
 	try {
-		return JSON.parse(text) as unknown;
+		body = JSON.parse(text) as unknown;
 	} catch {
 		throw invalid("invalid_json", "the body is not JSON");
 	}
+	noteBody(request, body);
+	return body;
 }
 
 function weekStartOf(env: ApiEnv): WeekStart {
@@ -4333,6 +4417,7 @@ function writesOf(
 						creates_per_day: policy.creates_per_day,
 					},
 					approvals: policy.approvals,
+					alerts: { per_day: policy.alerts_per_day, real_time: policy.real_time_alerts },
 				}
 			: {}),
 		guardrails: {
@@ -4637,16 +4722,19 @@ async function readViews(a: Asked, materialized?: boolean) {
 	return read.views;
 }
 
-/** A body that may be empty: PostHog's actions take none. */
+/** A body that may be empty: PostHog's actions take none. Its fields' names noted, as `readBody`'s are. */
 async function readBodyOrNothing(request: Request): Promise<unknown> {
 	const text = await request.text();
 	if (text.trim() === "") return undefined;
 	if (text.length > MAX_BODY_BYTES) throw tooLarge(MAX_BODY_BYTES);
+	let body: unknown;
 	try {
-		return JSON.parse(text) as unknown;
+		body = JSON.parse(text) as unknown;
 	} catch {
 		throw invalid("invalid_json", "the body is not JSON");
 	}
+	noteBody(request, body);
+	return body;
 }
 
 function libraryOf(a: Asked): LibraryClient {
@@ -4666,14 +4754,41 @@ const libraryWriterOf = (a: Asked): Writer => ({
 });
 
 /**
- * A limited credential's write to an insight or an alert (§5.45): one
- * limited credentials made is theirs to change; one a person made is asked
- * of a person, `answer` making the change request. One not there, or not
- * the token's to see, is the write's to answer.
+ * A limited credential's own limits on alerts (§5.29): the project's
+ * `agent_writes`, its defaults where the flags object is not bound; none for
+ * full access.
  */
-async function refuseUnlessAgentMade(a: Asked, kind: "insight" | "alert"): Promise<void> {
+async function alertCapsOf(a: Asked): Promise<AgentAlertCaps | undefined> {
+	if (!isLimited(a.caller)) return undefined;
+	const flags = a.options.flags;
+	return agentAlertCaps(agentWritesOf(flags ? (await flags.projectSettings()).agent_writes : {}));
+}
+
+/**
+ * A limited credential's write to an insight, a dashboard or an alert
+ * (§5.45): one limited credentials made is theirs to change; one a person
+ * made is asked of a person, `answer` making the change request. One not
+ * there, or not the token's to see, is the write's to answer, 404, never a
+ * request that would say it is there. `ref` is a dashboard other than the
+ * path's: one a tile moves to.
+ */
+async function refuseUnlessAgentMade(
+	a: Asked,
+	kind: "insight" | "dashboard" | "alert",
+	ref = a.id,
+): Promise<void> {
 	if (!isLimited(a.caller)) return;
 	const library = libraryOf(a);
+	if (kind === "dashboard") {
+		if (!/^[1-9][0-9]{0,14}$/.test(ref)) return;
+		const view = await library.dashboard(Number(ref));
+		if (!view || view.dashboard.agent_made) return;
+		const { name, id } = view.dashboard;
+		throw new agentWrites.PolicyRefusal(
+			notMadeByAgents(`the dashboard ${name ? quoted(name) : String(id)}`),
+			a.now(),
+		);
+	}
 	if (kind === "insight") {
 		const insight = await library.insight(a.id, true);
 		if (!insight || insight.agent_made) return;
@@ -4692,6 +4807,28 @@ async function refuseUnlessAgentMade(a: Asked, kind: "insight" | "alert"): Promi
 		notMadeByAgents(`the alert ${alert.name ? quoted(alert.name) : alert.id}`),
 		a.now(),
 	);
+}
+
+/**
+ * A limited credential's change to a share link (§5.47): what the link
+ * would show checked first — the object there, and every question it shows
+ * the token's to ask, or 404 and 403 as the write would answer — then its
+ * object limited credentials made, or a person's to approve; and a link
+ * opened, or its password taken off, a person's to approve, its own
+ * object's too: anyone with the link sees it.
+ */
+async function refuseUnlessShareable(
+	a: Asked,
+	holds: (scope: Scope) => boolean,
+	kind: "insight" | "dashboard",
+	body?: unknown,
+): Promise<void> {
+	if (!isLimited(a.caller)) return;
+	await sharing.readSharing(shareOwnerOf(a, holds), kind, a.id);
+	await refuseUnlessAgentMade(a, kind);
+	const opens = body as { enabled?: unknown; password_required?: unknown } | null | undefined;
+	if (opens?.enabled === true || opens?.password_required === false)
+		throw new agentWrites.PolicyRefusal(SHARE_REVIEW, a.now());
 }
 
 /**
@@ -5446,12 +5583,17 @@ async function replayRequest(a: Asked, request: ChangeRequest, dryRun: boolean):
 		headers: call.headers,
 		...(call.body === null ? {} : { body: call.body }),
 	});
+	// What the call alone is granted, approved: a logs alert's destination's `logs:write` (§5.45).
+	const granted = dryRun ? [] : (approvals.GRANTED_ON_APPROVAL[request.operation] ?? []);
 	const asked: Asked = {
 		...a,
 		request: replay,
 		url,
 		id: found.id,
 		ids: found.ids,
+		...(granted.length > 0
+			? { caller: { ...a.caller, scopes: [...new Set([...a.caller.scopes, ...granted])] } }
+			: {}),
 		...(dryRun ? {} : { approval: { request: request.id } }),
 	};
 	try {
@@ -5481,6 +5623,7 @@ function writesAsked(a: Asked): agentWrites.WritesAsked {
 		forget: () => forgetDefinitions(projectOf(a.env), a.options.flagsCache),
 		...(a.options.library
 			? {
+					definitions: definitionRevertsOf(a, a.options.library),
 					annotate: async (content: string, at: number) => {
 						const made = await createAnnotation(
 							a.options.library as LibraryClient,

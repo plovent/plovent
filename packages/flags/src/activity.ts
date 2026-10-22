@@ -33,6 +33,8 @@ export const ACTIVITY_SCOPES = [
 	"Skill",
 	"Destination",
 	"Alert",
+	"EventDefinition",
+	"PropertyDefinition",
 ] as const;
 /**
  * PostHog's scope names: what the record is of. A flag, whoever changes it:
@@ -47,12 +49,20 @@ export const ACTIVITY_SCOPES = [
  * (§5.25): what a limited credential asked to send, and what came of it.
  * And an insight's or an alert's change requests (§5.45): a limited
  * credential's change to one a person made, as an insight's share link's
- * turning on, and what came of them.
+ * turning on, and what came of them. And an event's or a property's
+ * definition (API.md §4.6), which the library object keeps and records here
+ * after, as share links are, whoever writes it.
  */
 export type ActivityScope = (typeof ACTIVITY_SCOPES)[number];
 
 /** The scopes whose entries are share links': none is a flag's, an experiment's or a cohort's. */
 export const SHARE_SCOPES: readonly ActivityScope[] = ["Insight", "Dashboard"];
+
+/** The scopes whose entries are written definitions': what lists say, never whom anything reaches. */
+export const DEFINITION_SCOPES: readonly ActivityScope[] = [
+	"EventDefinition",
+	"PropertyDefinition",
+];
 
 /** The scopes the agent policy's counts are of: what it limits. */
 export const POLICY_SCOPES: readonly ActivityScope[] = ["FeatureFlag", "Experiment"];
@@ -423,6 +433,10 @@ export function reversibility(
 				"A destination is put back by changing it back, or turned off: what it sent stays sent.",
 		};
 	}
+	if (DEFINITION_SCOPES.includes(scope)) {
+		// What was written is written again: its making forgotten, its forgetting made again.
+		return { reversible: true, irreversible: null };
+	}
 	if (SHARE_SCOPES.includes(scope)) {
 		return {
 			reversible: false,
@@ -532,6 +546,14 @@ const FIELDS_COMPARED = [
 	"settings",
 	"password_required",
 	"passwords",
+	// A written definition's (API.md §4.6): `description` and `tags` above.
+	"verified",
+	"verified_at",
+	"verified_by",
+	"hidden",
+	"owner",
+	"primary_property",
+	"property_type",
 ] as const;
 
 /** PostHog's `Change`s: each field that differs, before and after, worked out from the snapshots. */
@@ -605,7 +627,8 @@ export function entryOf(id: number, draft: ActivityDraft): ActivityEntry {
 				  draft.scope === "Skill" ||
 				  draft.scope === "Destination" ||
 				  draft.scope === "Alert" ||
-				  SHARE_SCOPES.includes(draft.scope)
+				  SHARE_SCOPES.includes(draft.scope) ||
+				  DEFINITION_SCOPES.includes(draft.scope)
 				? (draft.exposure ?? "none")
 				: experimentExposure(draft.activity, draft.flag_before, draft.flag_after);
 	const { reversible, irreversible } = reversibility(

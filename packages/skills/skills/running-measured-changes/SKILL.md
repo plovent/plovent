@@ -210,7 +210,10 @@ A guardrail is what must not get worse while the change widens:
   `create_alert` tool makes one at once, its insight too from a `question`;
   a destination you give it, or make otherwise (`POST /v0/hog_functions`),
   waits for a person's approval, the answer naming the page, and nothing is
-  sent until they approve it. Turning one off is made at once.
+  sent until they approve it. Turning one off is made at once. Agents make
+  a few a day (`writes.alerts` in `GET /v0`, 10 unless set), and keep few
+  checking in real time (2): past those, 429 `agent_alert_creates` (wait)
+  or 403 `agent_real_time_alerts` (check every 15 minutes instead).
 
 ```json POST /v0/flags/checkout-v2/guardrails
 { "exceptions": true }

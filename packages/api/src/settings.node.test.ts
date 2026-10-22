@@ -11,7 +11,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { GUARDRAIL_DEFAULTS, MemoryFlagStore } from "@plovent/flags";
+import { AGENT_CALLS_DEFAULTS, GUARDRAIL_DEFAULTS, MemoryFlagStore } from "@plovent/flags";
 import { LOCAL_CATALOG } from "@plovent/query";
 import { type Made, type MadePerson, madeEngine, sessionId } from "@plovent/query/made";
 import { afterAll, describe, expect, it } from "vitest";
@@ -156,6 +156,7 @@ describe("the project's settings", () => {
 				...CONSENT_DEFAULTS,
 				agent_writes: AGENT_WRITES_DEFAULTS,
 				guardrails: GUARDRAIL_DEFAULTS,
+				agent_calls: AGENT_CALLS_DEFAULTS,
 			},
 		});
 	});
@@ -191,6 +192,7 @@ describe("the project's settings", () => {
 			...CONSENT_DEFAULTS,
 			agent_writes: AGENT_WRITES_DEFAULTS,
 			guardrails: GUARDRAIL_DEFAULTS,
+			agent_calls: AGENT_CALLS_DEFAULTS,
 		});
 		const cleaning = [{ regex: "\\/user\\/\\d+", alias: "/user/:id" }];
 		await call("PATCH", "/v0/project/settings", { path_cleaning_filters: cleaning });
@@ -223,6 +225,7 @@ describe("the project's settings", () => {
 			...CONSENT_DEFAULTS,
 			agent_writes: AGENT_WRITES_DEFAULTS,
 			guardrails: GUARDRAIL_DEFAULTS,
+			agent_calls: AGENT_CALLS_DEFAULTS,
 		});
 		await call("PATCH", "/v0/project/settings", { test_account_filters: [] });
 		expect((await call("GET", "/v0/project/settings")).body).toMatchObject({

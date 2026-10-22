@@ -15,8 +15,15 @@
  * a kind's whole set for a minute, as it keeps endpoints' definitions
  * (§5.36), and a write drops its location's copy: a change is seen there at
  * once, and elsewhere within the minute.
+ *
+ * Each change, whoever makes it, is kept in the activity record (§5.45) as
+ * an `EventDefinition` or a `PropertyDefinition`, the definition before and
+ * after, as a share link's change is: the record is the flags object's and
+ * the definition the library's, so the entry is written after the change, and
+ * one not written is logged. A change can be put back.
  */
 
+import type { ActivityDraft, ActivityEntry, ActivityNote, ActivityScope } from "@plovent/flags";
 import {
 	DEFINITION_PROPERTY_TYPES,
 	type EventDefinitionChange,
@@ -25,6 +32,8 @@ import {
 	type PropertyDefinitionChange,
 	type PropertyKind,
 	type PropertyOwner,
+	type StoredEventDefinition,
+	type StoredPropertyDefinition,
 	type Writer,
 } from "@plovent/library";
 import { tagsOf } from "./actions.ts";
@@ -93,6 +102,81 @@ export function writtenDefinitions(
 		properties: (owner) =>
 			kept(cache, propertiesKey(project, owner), () => store.propertyDefinitions(owner)),
 	};
+}
+
+// ---------------------------------------------------------------------------
+// The record of changes.
+
+/** Where a definition's change is recorded (§5.45): who made it, and the flags object's record. */
+export interface DefinitionRecord {
+	/** Who made the change, as the record keeps it; null where the deployment keeps no record. */
+	note: ActivityNote | null;
+	record?(draft: ActivityDraft): Promise<unknown>;
+}
+
+type Stored = StoredEventDefinition | StoredPropertyDefinition;
+
+/**
+ * A definition as the record keeps it: what was written, never when or by
+ * whom it was last written, which the entry itself says.
+ */
+function snapshotOf(definition: Stored | null): Record<string, unknown> | null {
+	if (!definition) return null;
+	const { updated_at: _at, updated_by: _by, ...kept } = definition;
+	return kept;
+}
+
+/** An event's definition's place in the record: its name. */
+const eventItem = (name: string) => ({ scope: "EventDefinition" as const, item_id: name });
+
+/** A property's: whose it is, and its name, `event/$browser`, `group/0/plan`. */
+const propertyItem = (owner: PropertyOwner, name: string) => ({
+	scope: "PropertyDefinition" as const,
+	item_id:
+		owner.type === "group" ? `group/${owner.group_type_index}/${name}` : `${owner.type}/${name}`,
+});
+
+/**
+ * A definition's change kept in the activity record: nothing where nothing
+ * changed. The record is the flags object's, the definition the library's:
+ * two writes, so a record that fails is logged, and the change stands. The
+ * entry's id, where one was made.
+ */
+async function recorded(
+	record: DefinitionRecord | undefined,
+	item: { scope: ActivityScope; item_id: string },
+	key: string,
+	before: Stored | null,
+	after: Stored | null,
+	now: number,
+	reverts?: number,
+): Promise<number | null> {
+	if (!record?.record || !record.note) return null;
+	const was = snapshotOf(before);
+	const is = snapshotOf(after);
+	if (JSON.stringify(was) === JSON.stringify(is)) return null;
+	try {
+		const entry = (await record.record({
+			at: now,
+			...item,
+			item_key: key,
+			activity: reverts !== undefined ? "reverted" : !was ? "created" : !is ? "deleted" : "updated",
+			note: reverts === undefined ? record.note : { ...record.note, reverts },
+			before: was,
+			after: is,
+			before_version: null,
+			after_version: null,
+			experiment_id: null,
+			exposure: "none",
+		})) as { id?: unknown } | null | undefined;
+		return typeof entry?.id === "number" ? entry.id : null;
+	} catch (error) {
+		console.error(
+			"a definition's change was not recorded",
+			error instanceof Error ? `${error.name}: ${error.message}` : "error",
+		);
+		return null;
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -237,12 +321,14 @@ export async function writeEventDefinition(
 	name: string,
 	raw: unknown,
 	writer: Writer,
+	record?: DefinitionRecord,
 ) {
 	eventNameOf(name);
 	const change = readEventChange(raw);
 	const outcome = await store.writeEventDefinition(name, { ...change, ...writer });
 	if (isRefused(outcome)) throw refusalError(outcome.refused);
 	await cache?.drop(eventsKey(project));
+	await recorded(record, eventItem(name), name, outcome.before, outcome.definition, writer.now);
 	return eventDefinitionJson(name, outcome.definition);
 }
 
@@ -255,10 +341,12 @@ export async function forgetEventDefinition(
 	cache: EndpointCache | undefined,
 	project: string,
 	name: string,
+	record?: DefinitionRecord & { now: number },
 ): Promise<void> {
 	eventNameOf(name);
-	await store.forgetEventDefinition(name);
+	const forgotten = await store.forgetEventDefinition(name);
 	await cache?.drop(eventsKey(project));
+	if (record) await recorded(record, eventItem(name), name, forgotten, null, record.now);
 }
 
 // ---------------------------------------------------------------------------
@@ -306,12 +394,21 @@ export async function writePropertyDefinition(
 	key: string,
 	raw: unknown,
 	writer: Writer,
+	record?: DefinitionRecord,
 ) {
 	propertyNameOf(owner.type, key);
 	const change = readPropertyChange(raw);
 	const outcome = await store.writePropertyDefinition(owner, key, { ...change, ...writer });
 	if (isRefused(outcome)) throw refusalError(outcome.refused);
 	await cache?.drop(propertiesKey(project, owner));
+	await recorded(
+		record,
+		propertyItem(owner, key),
+		key,
+		outcome.before,
+		outcome.definition,
+		writer.now,
+	);
 	return propertyDefinitionJson(outcome.definition);
 }
 
@@ -322,8 +419,127 @@ export async function forgetPropertyDefinition(
 	project: string,
 	owner: PropertyOwner,
 	key: string,
+	record?: DefinitionRecord & { now: number },
 ): Promise<void> {
 	propertyNameOf(owner.type, key);
-	await store.forgetPropertyDefinition(owner, key);
+	const forgotten = await store.forgetPropertyDefinition(owner, key);
 	await cache?.drop(propertiesKey(project, owner));
+	if (record) await recorded(record, propertyItem(owner, key), key, forgotten, null, record.now);
+}
+
+// ---------------------------------------------------------------------------
+// Putting a change back.
+
+/** What putting a definition's change back is given: the library, and who puts it back. */
+export interface DefinitionRevert {
+	store: LibraryClient;
+	cache: EndpointCache | undefined;
+	project: string;
+	writer: Writer;
+	record: DefinitionRecord;
+}
+
+/** Whose property an entry's snapshot is. */
+function ownerIn(entry: ActivityEntry): PropertyOwner {
+	const was = (entry.before ?? entry.after) as Partial<StoredPropertyDefinition> | null;
+	const type = was?.type ?? "event";
+	return { type, group_type_index: type === "group" ? (was?.group_type_index ?? 0) : null };
+}
+
+/** The definition an entry is of, as it is written now: null where nothing is. */
+async function currentOf(store: LibraryClient, entry: ActivityEntry): Promise<Stored | null> {
+	const listed =
+		entry.scope === "EventDefinition"
+			? await store.eventDefinitions()
+			: await store.propertyDefinitions(ownerIn(entry));
+	return listed.find((one) => one.name === entry.item_key) ?? null;
+}
+
+/**
+ * Whether an entry's definition was written since, as the record would say
+ * it: what putting it back is refused for, unless forced.
+ */
+export async function definitionChangedSince(
+	store: LibraryClient,
+	entry: ActivityEntry,
+): Promise<boolean> {
+	const now = JSON.stringify(snapshotOf(await currentOf(store, entry)));
+	return now !== JSON.stringify(entry.after ?? null);
+}
+
+/** The fields a write takes back from a snapshot: what was written, never its stamps. */
+function fieldsOf(scope: ActivityScope, was: Record<string, unknown>) {
+	const shared = {
+		description: (was.description as string | null | undefined) ?? null,
+		tags: (was.tags as string[] | undefined) ?? [],
+		verified: was.verified === true,
+		hidden: was.hidden === true,
+	};
+	return scope === "EventDefinition"
+		? {
+				...shared,
+				owner: (was.owner as string | null | undefined) ?? null,
+				primary_property: (was.primary_property as string | null | undefined) ?? null,
+			}
+		: {
+				...shared,
+				property_type:
+					(was.property_type as StoredPropertyDefinition["property_type"] | undefined) ?? null,
+			};
+}
+
+/**
+ * An entry's definition written back as it was before: one it made is
+ * forgotten, one it forgot written again, a change written back field by
+ * field. A verification put back is stamped as the reverter's, as any
+ * verifying write is. What it is after, and the entry it made, where the
+ * record kept one.
+ */
+export async function restoreDefinition(
+	r: DefinitionRevert,
+	entry: ActivityEntry,
+): Promise<{ after: Record<string, unknown> | null; entry: number | null }> {
+	const owner = ownerIn(entry);
+	const event = entry.scope === "EventDefinition";
+	const item = event ? eventItem(entry.item_key) : propertyItem(owner, entry.item_key);
+	const forget = () =>
+		r.cache?.drop(event ? eventsKey(r.project) : propertiesKey(r.project, owner));
+	const before = entry.before ?? null;
+	if (before === null) {
+		const forgotten = event
+			? await r.store.forgetEventDefinition(entry.item_key)
+			: await r.store.forgetPropertyDefinition(owner, entry.item_key);
+		await forget();
+		const made = await recorded(
+			r.record,
+			item,
+			entry.item_key,
+			forgotten,
+			null,
+			r.writer.now,
+			entry.id,
+		);
+		return { after: null, entry: made };
+	}
+	const outcome = event
+		? await r.store.writeEventDefinition(entry.item_key, {
+				...fieldsOf(entry.scope, before),
+				...r.writer,
+			})
+		: await r.store.writePropertyDefinition(owner, entry.item_key, {
+				...fieldsOf(entry.scope, before),
+				...r.writer,
+			});
+	if (isRefused(outcome)) throw refusalError(outcome.refused);
+	await forget();
+	const made = await recorded(
+		r.record,
+		item,
+		entry.item_key,
+		outcome.before,
+		outcome.definition,
+		r.writer.now,
+		entry.id,
+	);
+	return { after: snapshotOf(outcome.definition), entry: made };
 }

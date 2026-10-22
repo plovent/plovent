@@ -124,6 +124,7 @@ describe("dashboards", () => {
 				deleted: false,
 				created_at: NOW,
 				created_by: "tok_1",
+				agent_made: false,
 				updated_at: NOW,
 			}),
 		);

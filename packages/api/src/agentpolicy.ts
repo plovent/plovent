@@ -31,6 +31,17 @@ export interface AgentWritesSettings {
 	approvals: boolean;
 	/** How long a request waits for a person. */
 	approval_ttl_minutes: number;
+	/**
+	 * Insight alerts limited credentials make in a day, at most (API.md
+	 * §5.29): those made in the last 24 hours that still stand. Below the
+	 * deployment's `ALERTS_MAX`, which is everyone's.
+	 */
+	alerts_per_day: number;
+	/**
+	 * Enabled real-time alerts limited credentials made, at most: below the
+	 * deployment's `REAL_TIME_ALERTS_MAX`, which is everyone's.
+	 */
+	real_time_alerts: number;
 }
 
 export const AGENT_WRITES_DEFAULTS: AgentWritesSettings = {
@@ -42,6 +53,8 @@ export const AGENT_WRITES_DEFAULTS: AgentWritesSettings = {
 	creates_per_day: 20,
 	approvals: true,
 	approval_ttl_minutes: 24 * 60,
+	alerts_per_day: 10,
+	real_time_alerts: 2,
 };
 
 const numberIn = (value: unknown, low: number, high: number, fallback: number) =>
@@ -92,6 +105,13 @@ export function agentWritesOf(stored: unknown): AgentWritesSettings {
 			10_080,
 			AGENT_WRITES_DEFAULTS.approval_ttl_minutes,
 		),
+		alerts_per_day: numberIn(kept.alerts_per_day, 0, 10_000, AGENT_WRITES_DEFAULTS.alerts_per_day),
+		real_time_alerts: numberIn(
+			kept.real_time_alerts,
+			0,
+			10_000,
+			AGENT_WRITES_DEFAULTS.real_time_alerts,
+		),
 	};
 }
 
@@ -121,7 +141,9 @@ export interface Refused {
 		| "agent_cohort_read"
 		| "agent_skill_review"
 		| "agent_destination_review"
-		| "agent_share_review";
+		| "agent_share_review"
+		| "agent_alert_creates"
+		| "agent_real_time_alerts";
 	detail: string;
 	/** 429 where waiting is the answer, else 403. */
 	status: 403 | 429;
@@ -133,23 +155,29 @@ export interface Refused {
 const iso = (at: number) => new Date(at).toISOString();
 
 /**
- * Refusals no person is asked to lift: agents shut out, and what an agent
- * may never set. A change request is never made for one.
+ * Refusals no person is asked to lift: agents shut out, what an agent may
+ * never set, and agents' own cap on real-time alerts, which the agent meets
+ * by asking less often or turning one of theirs off: an alert never waits
+ * for a person (API.md §5.29), and one a person made as theirs would no
+ * longer be the agent's to change. A change request is never made for one.
  */
 export const STANDING: ReadonlySet<Refused["code"]> = new Set([
 	"agent_writes_off",
 	"agent_no_limits",
+	"agent_real_time_alerts",
 ]);
 
 /**
  * Refusals waiting answers, where no person is asked either: the dwell, which
- * guardrails' checks lean on, the hourly rate and the daily creates. A
- * guardrail's hold, though it says when to try again, is a person's to lift.
+ * guardrails' checks lean on, the hourly rate, and the daily makes of flags
+ * and experiments and of alerts. A guardrail's hold, though it says when to
+ * try again, is a person's to lift.
  */
 export const WAITED: ReadonlySet<Refused["code"]> = new Set([
 	"agent_dwell",
 	"agent_rate",
 	"agent_creates",
+	"agent_alert_creates",
 ]);
 
 /** Whether a person may lift a refusal by approving a change request (`approvals.ts`). */
@@ -181,6 +209,8 @@ const RANK: Record<Refused["code"], number> = {
 	agent_dwell: 21,
 	agent_rate: 22,
 	agent_creates: 23,
+	agent_real_time_alerts: 13,
+	agent_alert_creates: 24,
 };
 
 /** A write's blockers in the order they are said: the first is what it answers with. */
@@ -362,26 +392,63 @@ export const DESTINATION_REVIEW: Refused = {
 };
 
 /**
- * An insight or an alert a person made (API.md §5.45): a limited credential
- * changes, turns off and deletes only those limited credentials made, so
- * that an agent fooled by text planted in events or errors cannot quietly
- * silence a person's alerts or rewrite the numbers they watch. A change to
- * one a person made is made once a person with full access approves it.
+ * An insight, a dashboard or an alert a person made (API.md §5.45): a
+ * limited credential changes, turns off and deletes only those limited
+ * credentials made, so that an agent fooled by text planted in events or
+ * errors cannot quietly silence a person's alerts or rewrite the numbers they
+ * watch. A change to one a person made is made once a person with full
+ * access approves it.
  */
 export const notMadeByAgents = (thing: string): Refused => ({
 	code: "agent_not_yours",
 	status: 403,
-	detail: `${capitalized(thing)} was made by a person, and a limited credential changes only the insights and alerts limited credentials made: this change is made once a person with full access approves it, as a change request where the project has approvals on.`,
+	detail: `${capitalized(thing)} was made by a person, and a limited credential changes only the insights, dashboards and alerts limited credentials made: this change is made once a person with full access approves it, as a change request where the project has approvals on.`,
 });
 
 /**
- * An insight's share link a limited credential would open (API.md §5.47):
- * anyone with the link sees the insight, so it is a person's to approve,
- * as a destination is. Turning it off never waits.
+ * An insight's or a dashboard's share link a limited credential would open
+ * (API.md §5.47): anyone with the link sees it, so it is a person's to
+ * approve, as a destination is. Turning it off never waits.
  */
 export const SHARE_REVIEW: Refused = {
 	code: "agent_share_review",
 	status: 403,
 	detail:
-		"A share link shows the insight to anyone who has it, so a limited credential's turning one on, or taking its password off, is made only once a person with full access approves it, as a change request where the project has approvals on. Turning it off is made at once.",
+		"A share link shows the insight or dashboard to anyone who has it, so a limited credential's turning one on, or taking its password off, is made only once a person with full access approves it, as a change request where the project has approvals on. Turning it off is made at once.",
 };
+
+/**
+ * Agents' own limits on insight alerts (API.md §5.29), the project's
+ * `agent_writes`, below the deployment's caps: what the library object holds
+ * an alert a limited credential makes or changes to, in the write's own
+ * transaction.
+ */
+export const agentAlertCaps = (settings: AgentWritesSettings) => ({
+	per_day: settings.alerts_per_day,
+	real_time: settings.real_time_alerts,
+});
+
+/** The words of agents' alert limits, by the code the library object refuses with. */
+export function alertCapRefusal(
+	code: string,
+	caps: { per_day: number; real_time: number },
+	retryAt?: number,
+): Refused | null {
+	if (code === "agent_alert_creates") {
+		return {
+			code,
+			status: 429,
+			detail: `Limited credentials have made ${caps.per_day} alerts in this project in the last day, its limit (\`agent_writes.alerts_per_day\`): try again later, or one with full access can.`,
+			...(retryAt === undefined ? {} : { retryAt }),
+		};
+	}
+	if (code === "agent_real_time_alerts") {
+		return {
+			code,
+			status: 403,
+			detail: `Limited credentials' alerts check in real time ${caps.real_time} at a time in this project (\`agent_writes.real_time_alerts\`), and that many already do: check this one every 15 minutes or less often, or turn off one of theirs. One with full access can make it real time.`,
+			extra: { real_time_alerts: caps.real_time },
+		};
+	}
+	return null;
+}

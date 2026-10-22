@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import { nodeSql } from "../../destinations/src/sql.fixture.ts";
 import {
 	type AgentCall,
+	type AgentRecord,
 	CALL_RETENTION_MS,
 	GAPS_PER_HOUR,
 	isFailure,
@@ -168,10 +169,14 @@ describe("agents' tool calls", () => {
 	});
 });
 
-describe("a failing tool", () => {
-	const failed = (fields: Partial<AgentCall> = {}) =>
-		call({ outcome: "error", code: "engine_failed", status: 502, ...fields });
+const failed = (fields: Partial<AgentCall> = {}) =>
+	call({ outcome: "error", code: "engine_failed", status: 502, ...fields });
 
+/** The failures a batch claimed, to be told. */
+const failures = (agents: AgentRecord, calls: AgentCall[], failuresToTell?: number) =>
+	agents.recordCalls(calls, failuresToTell).failed;
+
+describe("a failing tool", () => {
 	it("is a 5xx but 501, an error with a success's status, or the server's own fault; never the agent's", () => {
 		expect(isFailure(failed())).toBe(true);
 		expect(isFailure(failed({ status: 500, code: "internal" }))).toBe(true);
@@ -198,13 +203,9 @@ describe("a failing tool", () => {
 	// PostHog's "should only allow one invocation call when masked for one function".
 	it("is told once in a batch, and not again in the next", () => {
 		const { agents } = new Library(nodeSql());
-		const claimed = agents.recordCalls([
-			failed(),
-			failed({ at: NOW + 1 }),
-			failed({ at: NOW + 2 }),
-		]);
+		const claimed = failures(agents, [failed(), failed({ at: NOW + 1 }), failed({ at: NOW + 2 })]);
 		expect(claimed.map((one) => one.at)).toEqual([NOW]);
-		expect(agents.recordCalls([failed({ at: NOW + 3 }), failed({ at: NOW + 4 })])).toEqual([]);
+		expect(failures(agents, [failed({ at: NOW + 3 }), failed({ at: NOW + 4 })])).toEqual([]);
 		// Every one is kept all the same.
 		expect(agents.calls({ ...ALL, to: NOW + 5 }).calls).toHaveLength(5);
 	});
@@ -212,7 +213,7 @@ describe("a failing tool", () => {
 	// PostHog's "should mask with custom hog hash": its hash is the tool's name.
 	it("is told once a tool: another tool's failure is its own", () => {
 		const { agents } = new Library(nodeSql());
-		const claimed = agents.recordCalls([
+		const claimed = failures(agents, [
 			failed(),
 			failed({ tool: "funnel" }),
 			failed({ tool: "query", via: "api" }),
@@ -225,37 +226,138 @@ describe("a failing tool", () => {
 	// PostHog's "should re-allow after the ttl expires", the window set once (`EXPIRE … NX`).
 	it("is told again once 30 minutes have passed since it was told, failures between moving nothing", () => {
 		const { agents } = new Library(nodeSql());
-		expect(agents.recordCalls([failed()])).toHaveLength(1);
-		expect(agents.recordCalls([failed({ at: NOW + 10 * 60_000 })])).toHaveLength(0);
-		expect(agents.recordCalls([failed({ at: NOW + TOOL_ALERT_MS - 1 })])).toHaveLength(0);
-		const again = agents.recordCalls([failed({ at: NOW + TOOL_ALERT_MS })]);
+		expect(failures(agents, [failed()])).toHaveLength(1);
+		expect(failures(agents, [failed({ at: NOW + 10 * 60_000 })])).toHaveLength(0);
+		expect(failures(agents, [failed({ at: NOW + TOOL_ALERT_MS - 1 })])).toHaveLength(0);
+		const again = failures(agents, [failed({ at: NOW + TOOL_ALERT_MS })]);
 		expect(again.map((one) => one.at)).toEqual([NOW + TOOL_ALERT_MS]);
-		expect(agents.recordCalls([failed({ at: NOW + TOOL_ALERT_MS + 1 })])).toHaveLength(0);
+		expect(failures(agents, [failed({ at: NOW + TOOL_ALERT_MS + 1 })])).toHaveLength(0);
 	});
 
 	it("is not told of a call that did not fail on plovent's side, nor does one hold the window", () => {
 		const { agents } = new Library(nodeSql());
 		expect(
-			agents.recordCalls([
+			failures(agents, [
 				call(),
 				failed({ status: 400, code: "invalid_value" }),
 				failed({ status: null, code: "unknown_tool" }),
 				failed({ status: 501, code: "not_implemented" }),
 			]),
 		).toEqual([]);
-		expect(agents.recordCalls([failed({ at: NOW + 1 })])).toHaveLength(1);
+		expect(failures(agents, [failed({ at: NOW + 1 })])).toHaveLength(1);
 	});
 
 	// PostHog's "release() undoes exactly the claims a call made, so a replay is not masked".
 	it("is told of again where telling of it failed and its claim was given back", () => {
 		const { agents } = new Library(nodeSql());
-		const [told] = agents.recordCalls([failed(), failed({ at: NOW + 1 })]);
+		const [told] = failures(agents, [failed(), failed({ at: NOW + 1 })]);
 		if (!told) throw new Error("not told");
 		agents.releaseAlert(told.tool, told.at);
-		expect(agents.recordCalls([failed({ at: NOW + 2 })]).map((one) => one.at)).toEqual([NOW + 2]);
+		expect(failures(agents, [failed({ at: NOW + 2 })]).map((one) => one.at)).toEqual([NOW + 2]);
 		// Only that claim: the one made since stands.
 		agents.releaseAlert(told.tool, told.at);
-		expect(agents.recordCalls([failed({ at: NOW + 3 })])).toEqual([]);
+		expect(failures(agents, [failed({ at: NOW + 3 })])).toEqual([]);
+	});
+
+	// PostHog's masker's threshold: one told every N.
+	it("is told only once as many failed in 30 minutes as the project asks, counted from the calls kept", () => {
+		const { agents } = new Library(nodeSql());
+		expect(failures(agents, [failed()], 3)).toEqual([]);
+		// The agent's own, and another tool's, count for nothing.
+		expect(
+			failures(
+				agents,
+				[failed({ at: NOW + 1, status: 400 }), failed({ at: NOW + 2, tool: "sql" })],
+				3,
+			),
+		).toEqual([]);
+		const third = failures(agents, [failed({ at: NOW + 3 }), failed({ at: NOW + 4 })], 3);
+		expect(third.map((one) => one.at)).toEqual([NOW + 4]);
+		// Its window open, nothing more told.
+		expect(failures(agents, [failed({ at: NOW + 5 }), failed({ at: NOW + 6 })], 3)).toEqual([]);
+	});
+
+	it("under its threshold, holds no window: failures more than 30 minutes apart never add up", () => {
+		const { agents } = new Library(nodeSql());
+		expect(failures(agents, [failed()], 2)).toEqual([]);
+		expect(failures(agents, [failed({ at: NOW + TOOL_ALERT_MS })], 2)).toEqual([]);
+		expect(failures(agents, [failed({ at: NOW + TOOL_ALERT_MS + 1 })], 2)).toHaveLength(1);
+	});
+});
+
+describe("a failing tool that answers again", () => {
+	it("is told recovered once, by its first answer after the failure told", () => {
+		const { agents } = new Library(nodeSql());
+		expect(agents.recordCalls([call({ at: NOW - 1 }), failed()])).toMatchObject({
+			failed: [{ at: NOW }],
+			recovered: [],
+		});
+		const told = agents.recordCalls([call({ at: NOW + 1 }), call({ at: NOW + 2 })]);
+		expect(told.failed).toEqual([]);
+		expect(told.recovered.map((one) => one.at)).toEqual([NOW + 1]);
+		expect(agents.recordCalls([call({ at: NOW + 3 })]).recovered).toEqual([]);
+	});
+
+	it("is not told by the agent's own refusal, another tool's answer, or one asked before the failure", () => {
+		const { agents } = new Library(nodeSql());
+		failures(agents, [failed()]);
+		expect(
+			agents.recordCalls([
+				failed({ at: NOW + 1, status: 400, code: "invalid_value" }),
+				call({ at: NOW + 2, tool: "funnel" }),
+				call({ at: NOW - 1 }),
+			]).recovered,
+		).toEqual([]);
+		expect(agents.recordCalls([call({ at: NOW + 3 })]).recovered).toHaveLength(1);
+	});
+
+	it("is told at most once a window: failing again in it tells neither", () => {
+		const { agents } = new Library(nodeSql());
+		const told = agents.recordCalls([
+			failed(),
+			call({ at: NOW + 1 }),
+			failed({ at: NOW + 2 }),
+			call({ at: NOW + 3 }),
+		]);
+		expect([told.failed.length, told.recovered.map((one) => one.at)]).toEqual([1, [NOW + 1]]);
+		expect(agents.recordCalls([failed({ at: NOW + 4 }), call({ at: NOW + 5 })])).toEqual({
+			failed: [],
+			recovered: [],
+		});
+		// The next window's failure and recovery are told.
+		const later = NOW + TOOL_ALERT_MS;
+		const next = agents.recordCalls([failed({ at: later }), call({ at: later + 1 })]);
+		expect([next.failed.length, next.recovered.length]).toEqual([1, 1]);
+	});
+
+	it("is told again where telling of it failed and its claim was given back; never where the failure's was", () => {
+		const { agents } = new Library(nodeSql());
+		failures(agents, [failed()]);
+		const [recovered] = agents.recordCalls([call({ at: NOW + 1 })]).recovered;
+		if (!recovered) throw new Error("not told");
+		agents.releaseRecovery(recovered.tool, recovered.at);
+		expect(agents.recordCalls([call({ at: NOW + 2 })]).recovered.map((one) => one.at)).toEqual([
+			NOW + 2,
+		]);
+		// A failure not told was never failing, so it recovers from nothing.
+		const other = new Library(nodeSql()).agents;
+		const [told] = failures(other, [failed()]);
+		if (!told) throw new Error("not told");
+		other.releaseAlert(told.tool, told.at);
+		expect(other.recordCalls([call({ at: NOW + 1 })]).recovered).toEqual([]);
+	});
+
+	it("is never told for a tool told failing before the eighteenth migration", () => {
+		expect(MIGRATIONS[17]).toMatchObject({ version: 18, name: "agent_tool_recovery" });
+		const sql = nodeSql();
+		const transact = savepoints(sql);
+		expect(migrate(sql, transact, NOW, MIGRATIONS.slice(0, 17))).toBe(17);
+		sql.exec("INSERT INTO agent_tool_alerts (tool, at) VALUES ('trend', ?)", NOW);
+		expect(migrate(sql, transact, NOW, MIGRATIONS.slice(0, 18))).toBe(18);
+		const { agents } = new Library(sql, { transact });
+		expect(agents.recordCalls([call({ at: NOW + 1 })]).recovered).toEqual([]);
+		// Its window stands as it was.
+		expect(failures(agents, [failed({ at: NOW + 2 })])).toEqual([]);
 	});
 });
 

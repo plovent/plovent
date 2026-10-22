@@ -159,6 +159,7 @@ function dashboardRecord(p: Project, fields: Json = {}): number {
 		deleted: false,
 		created_at: now,
 		created_by: "admin",
+		agent_made: false,
 		updated_at: now,
 		...fields,
 	} as Parameters<Project["work"]["dashboards"]["insert"]>[0]);
@@ -1182,7 +1183,8 @@ describe("test_dashboard_text_tiles.py", () => {
 		const both = tilesOf(await createTextTile(p, dashboard, "ciao il mondo"));
 		const ids = both.map((tile) => tile.id).sort((a, b) => a - b);
 		p.later(10 * 3_600_000);
-		const other = await p.issue(["dashboard:write"]);
+		// Another person: a limited credential's change to a person's dashboard is asked of one (§5.45).
+		const other = await p.issue(["dashboard:write"], true);
 		const otherId = ((await p.call("GET", "/v0", undefined, other)).body.token as Json).id;
 		const updated = await p.call(
 			"POST",
@@ -1378,7 +1380,8 @@ describe("TestDashboard: create_text_tile and update_text_tile", () => {
 			text_id: text,
 			layouts: { sm: { x: 0, y: 0, w: 6, h: 1 } },
 		});
-		const other = await p.issue(["dashboard:write"]);
+		// Another person: a limited credential's change to a person's dashboard is asked of one (§5.45).
+		const other = await p.issue(["dashboard:write"], true);
 		const updated = await p.call(
 			"POST",
 			`/v0/dashboards/${dashboard}/update_text_tile`,

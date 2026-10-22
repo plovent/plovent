@@ -36,6 +36,7 @@ import { addressList } from "./email.ts";
 import {
 	AGENT_GAP_REPORTED,
 	AGENT_TOOL_FAILED,
+	AGENT_TOOL_RECOVERED,
 	CHANGE_REQUEST_CREATED,
 	INSIGHT_ALERT_AUTO_DISABLED,
 	INSIGHT_ALERT_ERRORED,
@@ -376,6 +377,30 @@ export const AGENT_TOOL_FAILED_NOTICE: NoticeSpec = {
 	product_label: "failing tool",
 };
 
+/**
+ * A tool told failing answered again (API.md §5.48): which, the call that
+ * answered and whose it was, and since when it had been failing. Told once
+ * for each failure told.
+ */
+export const AGENT_TOOL_RECOVERED_NOTICE: NoticeSpec = {
+	event_id: AGENT_TOOL_RECOVERED,
+	display_kind: "recovered",
+	header: "{event.properties.tool} answers again in {project.name}",
+	details: [
+		["Failing since", "{event.properties.failing_since}"],
+		["Answered at", "{event.properties.recovered_at}"],
+		[
+			"Called by",
+			"{event.properties.credential} ({event.properties.template}, via {event.properties.via}{notEmpty(event.properties.client) ? concat(', ', event.properties.client) : ''})",
+		],
+		[
+			"Every call",
+			"{concat('GET /v0/agent_calls?tool=', event.properties.tool)}, or the agent_calls tool",
+		],
+	],
+	product_label: "failing tool",
+};
+
 const NOTICES: ReadonlyMap<string, NoticeSpec> = new Map(
 	[
 		...LOGS_ALERT_NOTICES,
@@ -384,6 +409,7 @@ const NOTICES: ReadonlyMap<string, NoticeSpec> = new Map(
 		CHANGE_REQUEST_NOTICE,
 		AGENT_GAP_NOTICE,
 		AGENT_TOOL_FAILED_NOTICE,
+		AGENT_TOOL_RECOVERED_NOTICE,
 	].map((spec) => [spec.event_id, spec]),
 );
 

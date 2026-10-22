@@ -12,12 +12,15 @@
  * Calls are kept 30 days and 100,000 a project, the newest; gaps 365 days and
  * 10,000. A credential reports at most ten gaps an hour.
  *
- * A REST request by a limited credential is a call too, `via: "api"`, its
- * operation's id the tool. A call that failed on plovent's side, not the
+ * A REST request by a limited credential, or by full access where the
+ * project asks, is a call too, `via: "api"`, its operation's id the tool. A call that failed on plovent's side, not the
  * agent's (`isFailure`), claims its tool's alert: the first a tool, then the
  * first after 30 minutes, as PostHog's "A tool call failed" masks one tool's
  * (`frontend/src/scenes/hog-functions/sub-templates/sub-templates.ts` and
- * `nodejs/src/cdp/services/monitoring/hog-masker.service.ts`, at `0899a94`).
+ * `nodejs/src/cdp/services/monitoring/hog-masker.service.ts`, at `0899a94`);
+ * where the project asks for more than one, only once that many failed in
+ * the 30 minutes before. A tool told failing that answers again claims its
+ * recovery, once, as PostHog's warehouse syncs tell theirs (`…-recovered`).
  */
 
 import type { Sql, Transact } from "./sql.ts";
@@ -92,6 +95,17 @@ export const AGENT_API_TABLES: readonly string[] = [
 	"CREATE TABLE agent_tool_alerts (tool TEXT PRIMARY KEY, at INTEGER NOT NULL)",
 ];
 
+/**
+ * Recoveries, as the eighteenth migration makes them: whether a tool told
+ * failing is failing still, for its recovery to be told once, and when that
+ * recovery was. A tool told failing before it was kept is not, so none of
+ * those tells a recovery.
+ */
+export const AGENT_RECOVERY_TABLES: readonly string[] = [
+	"ALTER TABLE agent_tool_alerts ADD COLUMN failing INTEGER NOT NULL DEFAULT 0",
+	"ALTER TABLE agent_tool_alerts ADD COLUMN recovered_at INTEGER",
+];
+
 /** One tool call, as the MCP server or the API saw it: never an argument's value, nor the answer. */
 export interface AgentCall {
 	/** When it was asked, epoch ms. */
@@ -149,6 +163,25 @@ export function isFailure(call: Pick<AgentCall, "outcome" | "status" | "code">):
 	if (call.status === null) return call.code === null || !AGENTS_OWN.has(call.code);
 	if (call.status === 501) return false;
 	return call.status >= 500 || call.status < 400;
+}
+
+/** `isFailure` in SQL, over `agent_calls`' columns. */
+const FAILURE_SQL = `outcome = 'error' AND CASE
+	WHEN status IS NULL THEN code IS NULL OR code NOT IN (${[...AGENTS_OWN].map((code) => `'${code}'`).join(", ")})
+	WHEN status = 501 THEN 0
+	ELSE status >= 500 OR status < 400
+END`;
+
+/** A call that answered for a tool told failing: its recovery. */
+export interface RecoveredCall extends AgentCall {
+	/** When the failure told was, epoch ms. */
+	failing_since: number;
+}
+
+/** The calls a batch claimed, to be told: tools that started failing, and tools told failing that answered again. */
+export interface ToldCalls {
+	failed: AgentCall[];
+	recovered: RecoveredCall[];
 }
 
 export interface StoredAgentCall extends AgentCall {
@@ -314,11 +347,27 @@ export class AgentRecord {
 	 * answered, to be told (`isFailure`): a tool's first, then its first 30
 	 * minutes or more after the one told, the window not moved by those in
 	 * it, as PostHog's masker sets its key's expiry only once (`EXPIRE … NX`).
+	 * With `failuresToTell` above one, a failure claims only once that many
+	 * of its tool's, itself among them, failed in the 30 minutes up to it; one
+	 * under it claims nothing. And a call that answered (`ok`) for a tool told
+	 * failing, after the failure told, claims its recovery: once for each
+	 * failure told, so at most one of each a window.
 	 */
-	recordCalls(calls: readonly AgentCall[]): AgentCall[] {
-		if (calls.length === 0) return [];
+	recordCalls(calls: readonly AgentCall[], failuresToTell = 1): ToldCalls {
+		if (calls.length === 0) return { failed: [], recovered: [] };
 		return this.transact(() => {
-			const claimed: AgentCall[] = [];
+			const told: ToldCalls = { failed: [], recovered: [] };
+			// The tools told failing and not recovered since, by when that was told: read once a batch.
+			let failing: Map<string, number> | undefined;
+			const failingNow = () => {
+				failing ??= new Map(
+					this.sql
+						.exec<Row>("SELECT tool, at FROM agent_tool_alerts WHERE failing = 1")
+						.toArray()
+						.map((row) => [row.tool as string, Number(row.at)]),
+				);
+				return failing;
+			};
 			for (const call of calls) {
 				this.sql.exec(
 					`INSERT INTO agent_calls (at, tool, via, outcome, code, status, ms, bytes, credential, template,
@@ -341,7 +390,23 @@ export class AgentRecord {
 					call.protocol,
 					JSON.stringify(call.arg_keys),
 				);
-				if (isFailure(call) && this.claimAlert(call.tool, call.at)) claimed.push(call);
+				if (isFailure(call)) {
+					if (this.claimAlert(call.tool, call.at, failuresToTell)) {
+						told.failed.push(call);
+						failingNow().set(call.tool, call.at);
+					}
+				} else if (call.outcome === "ok") {
+					const since = failingNow().get(call.tool);
+					if (since !== undefined && call.at > since) {
+						this.sql.exec(
+							"UPDATE agent_tool_alerts SET failing = 0, recovered_at = ? WHERE tool = ?",
+							call.at,
+							call.tool,
+						);
+						failingNow().delete(call.tool);
+						told.recovered.push({ ...call, failing_since: since });
+					}
+				}
 			}
 			const newest = Math.max(...calls.map((call) => call.at));
 			this.sql.exec("DELETE FROM agent_calls WHERE at < ?", newest - CALL_RETENTION_MS);
@@ -349,19 +414,35 @@ export class AgentRecord {
 				"DELETE FROM agent_calls WHERE seq <= (SELECT max(seq) FROM agent_calls) - ?",
 				CALLS_KEPT,
 			);
-			return claimed;
+			return told;
 		});
 	}
 
-	/** Whether a failure at `at` opens its tool's window: none open, or the last closed. */
-	private claimAlert(tool: string, at: number): boolean {
+	/**
+	 * Whether a failure at `at` opens its tool's window: none open, or the
+	 * last closed; and, with a threshold above one, that many of its tool's
+	 * failed in the 30 minutes up to it, counted from the calls kept.
+	 */
+	private claimAlert(tool: string, at: number, failuresToTell: number): boolean {
 		const open = this.sql
 			.exec<Row>("SELECT at FROM agent_tool_alerts WHERE tool = ?", tool)
 			.toArray()[0];
 		if (open && at < Number(open.at) + TOOL_ALERT_MS) return false;
+		if (failuresToTell > 1) {
+			const failed = this.sql
+				.exec<Row>(
+					`SELECT count(*) AS n FROM agent_calls
+					 WHERE at > ? AND at <= ? AND tool = ? AND (${FAILURE_SQL})`,
+					at - TOOL_ALERT_MS,
+					at,
+					tool,
+				)
+				.toArray()[0];
+			if (Number(failed?.n ?? 0) < failuresToTell) return false;
+		}
 		this.sql.exec(
-			`INSERT INTO agent_tool_alerts (tool, at) VALUES (?, ?)
-			 ON CONFLICT (tool) DO UPDATE SET at = excluded.at`,
+			`INSERT INTO agent_tool_alerts (tool, at, failing, recovered_at) VALUES (?, ?, 1, NULL)
+			 ON CONFLICT (tool) DO UPDATE SET at = excluded.at, failing = 1, recovered_at = NULL`,
 			tool,
 			at,
 		);
@@ -375,6 +456,18 @@ export class AgentRecord {
 	 */
 	releaseAlert(tool: string, at: number): void {
 		this.sql.exec("DELETE FROM agent_tool_alerts WHERE tool = ? AND at = ?", tool, at);
+	}
+
+	/**
+	 * A recovery's claim given back, where telling of it failed, so the
+	 * tool's next answer tells it: only the one claimed at `at`.
+	 */
+	releaseRecovery(tool: string, at: number): void {
+		this.sql.exec(
+			"UPDATE agent_tool_alerts SET failing = 1, recovered_at = NULL WHERE tool = ? AND recovered_at = ?",
+			tool,
+			at,
+		);
 	}
 
 	/** Calls, the newest first: a page, and whether there are more. */

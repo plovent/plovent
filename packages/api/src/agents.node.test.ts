@@ -301,6 +301,82 @@ describe("a REST request by a limited credential", () => {
 		expect(recorded[0]?.call.bytes).toBe(JSON.stringify(refused.body).length);
 	});
 
+	it("names its JSON body's top-level fields after its query's, never a value", async () => {
+		const p = recording();
+		const agent = await p.issue(["agent"]);
+		const kept = await p.call("POST", "/v0/agent_gaps?project=test", GAP, agent);
+		expect(kept.status).toBe(201);
+		const odd = await p.call(
+			"POST",
+			"/v0/agent_gaps",
+			{ ...GAP, "jane@example.com": "secret value", nested: { deep: "x" } },
+			agent,
+		);
+		expect(odd.status).toBe(400);
+		const recorded = await p.settled();
+		expect(recorded.map(({ call }) => call.arg_keys)).toEqual([
+			["project", "kind", "goal", "tried", "problem"],
+			["kind", "goal", "tried", "problem", "nested", "[redacted]"],
+		]);
+		const text = JSON.stringify(recorded);
+		for (const value of ["Stripe", "missing_tool", "jane", "secret value", "deep"])
+			expect(text).not.toContain(value);
+	});
+
+	it("is a full-access token's too where the project asks, never ADMIN_TOKEN's", async () => {
+		const p = recording({ id: "owners" });
+		const full = await p.issue(["*"], true);
+		expect((await p.call("GET", "/v0", undefined, full)).status).toBe(200);
+		const on = await p.call(
+			"PATCH",
+			"/v0/project/settings",
+			{ agent_calls: { full_access: true } },
+			full,
+		);
+		expect(on.status).toBe(200);
+		expect(on.body.agent_calls).toEqual({ full_access: true, failures_to_tell: 1 });
+		expect((await p.call("GET", "/v0", undefined, full)).status).toBe(200);
+		expect((await p.call("GET", "/v0", undefined, ADMIN)).status).toBe(200);
+		const recorded = await p.settled();
+		// The token's, by its id; ADMIN_TOKEN's never.
+		expect(recorded.map(({ call }) => [call.tool, call.via, call.credential === "admin"])).toEqual([
+			["project", "api", false],
+		]);
+		// Each setting replaces its own; off again, none.
+		const threshold = await p.call(
+			"PATCH",
+			"/v0/project/settings",
+			{ agent_calls: { failures_to_tell: 3 } },
+			full,
+		);
+		expect(threshold.body.agent_calls).toEqual({ full_access: true, failures_to_tell: 3 });
+		await p.call("PATCH", "/v0/project/settings", { agent_calls: { full_access: false } }, full);
+		const before = (await p.settled()).length;
+		expect((await p.call("GET", "/v0", undefined, full)).status).toBe(200);
+		expect((await p.settled()).length).toBe(before);
+	});
+
+	it("is set with full access: a limited credential may not change `agent_calls`", async () => {
+		const p = recording({ id: "limits" });
+		const limited = await p.issue(["agent", "project:write"]);
+		const refused = await p.call(
+			"PATCH",
+			"/v0/project/settings",
+			{ agent_calls: { full_access: false } },
+			limited,
+		);
+		expect(refused.status).toBe(403);
+		expect(refused.body).toMatchObject({ code: "agent_no_limits", attr: "agent_calls" });
+		const invalid = await p.call("PATCH", "/v0/project/settings", {
+			agent_calls: { failures_to_tell: 0 },
+		});
+		expect(invalid.status).toBe(400);
+		expect((await p.call("GET", "/v0/project/settings")).body.agent_calls).toEqual({
+			full_access: false,
+			failures_to_tell: 1,
+		});
+	});
+
 	it("is not a full-access token's, ADMIN_TOKEN's, or an unauthenticated one's", async () => {
 		const p = recording();
 		const full = await p.issue(["*"], true);

@@ -31,6 +31,7 @@ import {
 	type AlertChange,
 	AlertExtractionError,
 	type AlertFilter,
+	type AgentAlertCaps,
 	type AlertOutcome,
 	type AlertRefusal,
 	type AlertView,
@@ -88,6 +89,8 @@ import {
 	TEMPLATE_OF,
 	writeGroup,
 } from "./alertdestinations.ts";
+import { alertCapRefusal } from "./agentpolicy.ts";
+import { PolicyRefusal } from "./agentwrites.ts";
 import { ApiError, conflict, invalid, notConfigured, notFound } from "./errors.ts";
 import type { DestinationsDeps } from "./hogfunctions.ts";
 import { one, readParams } from "./params.ts";
@@ -644,16 +647,37 @@ export async function createAlert(
 	library: LibraryClient,
 	request: AlertRequest,
 	writer: Writer,
-	options: { dry?: boolean } = {},
+	options: { dry?: boolean; caps?: AgentAlertCaps } = {},
 ): Promise<AlertView> {
 	runs(await questionOfWrite(library, request.input.insight));
 	return viewOf(
-		await library.createAlert({
-			...request.input,
-			...writer,
-			...(options.dry ? { dry: true } : {}),
-		}),
+		capped(
+			await library.createAlert({
+				...request.input,
+				...writer,
+				...(options.dry ? { dry: true } : {}),
+				...(options.caps ? { agent_caps: options.caps } : {}),
+			}),
+			options.caps,
+			writer.now,
+		),
 	);
+}
+
+/**
+ * Agents' own limits refused by the library object (§5.29), as the agent
+ * policy refuses: with the credential's template, a wait where it has one,
+ * and never asked of a person (`agentpolicy.ts`).
+ */
+function capped(
+	outcome: AlertOutcome | null,
+	caps: AgentAlertCaps | undefined,
+	now: number,
+): AlertOutcome | null {
+	if (!caps || !outcome || !("refused" in outcome)) return outcome;
+	const policy = alertCapRefusal(outcome.refused.code, caps, outcome.refused.retry_at);
+	if (policy) throw new PolicyRefusal(policy, now);
+	return outcome;
 }
 
 /**
@@ -667,7 +691,7 @@ export async function updateAlert(
 	change: Omit<AlertChange, "by" | "now">,
 	writer: Writer,
 	holds: (scope: Scope) => boolean,
-	options: { dry?: boolean } = {},
+	options: { dry?: boolean; caps?: AgentAlertCaps } = {},
 ): Promise<AlertView> {
 	const view = await visibleAlert(library, id, holds);
 	runs(
@@ -676,7 +700,16 @@ export async function updateAlert(
 			: await questionOfWrite(library, change.insight),
 	);
 	return viewOf(
-		await library.updateAlert(id, { ...change, ...writer, ...(options.dry ? { dry: true } : {}) }),
+		capped(
+			await library.updateAlert(id, {
+				...change,
+				...writer,
+				...(options.dry ? { dry: true } : {}),
+				...(options.caps ? { agent_caps: options.caps } : {}),
+			}),
+			options.caps,
+			writer.now,
+		),
 		id,
 	);
 }
