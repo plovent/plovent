@@ -34,8 +34,8 @@ export function CloudflareLogo({ height = 14 }: { height?: number }) {
 					y2="23.4488"
 					gradientUnits="userSpaceOnUse"
 				>
-					<stop stopColor="#FBAD41" />
-					<stop offset="1" stopColor="#FF6633" />
+					<stop stopColor="var(--color-cloudflare-logo-from)" />
+					<stop offset="1" stopColor="var(--color-cloudflare-logo-to)" />
 				</linearGradient>
 				<linearGradient
 					id={`${id}-b`}
@@ -45,8 +45,8 @@ export function CloudflareLogo({ height = 14 }: { height?: number }) {
 					y2="24.0178"
 					gradientUnits="userSpaceOnUse"
 				>
-					<stop stopColor="#FBAD41" />
-					<stop offset="1" stopColor="#FF6633" />
+					<stop stopColor="var(--color-cloudflare-logo-from)" />
+					<stop offset="1" stopColor="var(--color-cloudflare-logo-to)" />
 				</linearGradient>
 			</defs>
 		</svg>

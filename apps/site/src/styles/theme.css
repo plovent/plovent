@@ -126,6 +126,8 @@
 	--cloudflare-button-hover: #1c1c1c;
 	--cloudflare-button-ink: #fff;
 	--cloudflare-button-rim: #f6821f;
+	--cloudflare-logo-from: #fbad41;
+	--cloudflare-logo-to: #ff6633;
 	--action-hover-ring: inset 0 0 0 1.5px #0000;
 	--ghost: #ffffff99;
 	--ghost-hover: #ffffffd9;
@@ -362,6 +364,8 @@
 	--color-cloudflare-button-hover: var(--cloudflare-button-hover);
 	--color-cloudflare-button-ink: var(--cloudflare-button-ink);
 	--color-cloudflare-button-rim: var(--cloudflare-button-rim);
+	--color-cloudflare-logo-from: var(--cloudflare-logo-from);
+	--color-cloudflare-logo-to: var(--cloudflare-logo-to);
 	--color-ghost: var(--ghost);
 	--color-ghost-hover: var(--ghost-hover);
 	--color-glass: var(--glass);
