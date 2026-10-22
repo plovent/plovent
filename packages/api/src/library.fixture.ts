@@ -47,6 +47,9 @@ export interface ProjectOptions {
 	approvalPage?: ApiOptions["approvalPage"];
 	/** Internal events handed to the project's internal destinations: a change request waiting (§5.45). */
 	internalEvents?: ApiOptions["internalEvents"];
+	/** Where REST requests by limited credentials are recorded (§5.48), and what keeps their records alive. */
+	agentCalls?: ApiOptions["agentCalls"];
+	waitUntil?: ApiOptions["waitUntil"];
 }
 
 /** A project over this SQL: its API, its library object's work, and its clock. */
@@ -74,6 +77,8 @@ export function libraryProject(sql: Sql, options: ProjectOptions = {}) {
 		...(options.experimentPoints ? { experimentPoints: options.experimentPoints } : {}),
 		...(options.approvalPage ? { approvalPage: options.approvalPage } : {}),
 		...(options.internalEvents ? { internalEvents: options.internalEvents } : {}),
+		...(options.agentCalls ? { agentCalls: options.agentCalls } : {}),
+		...(options.waitUntil ? { waitUntil: options.waitUntil } : {}),
 	};
 	const call = async (
 		method: string,

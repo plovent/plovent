@@ -21,7 +21,14 @@ export type { AlertsDeps } from "./alerts.ts";
 export type { SubscriptionsDeps } from "./subscriptions.ts";
 export { ADMIN, authenticate, type Caller, isLimited } from "./auth.ts";
 export { AGENT_WRITES_DEFAULTS, type AgentWritesSettings, agentWritesOf } from "./agentpolicy.ts";
-export { AGENT_CALL_BREAKDOWNS, type AgentCall, GAP_KINDS } from "./agents.ts";
+export {
+	AGENT_CALL_BREAKDOWNS,
+	type AgentCall,
+	GAP_KINDS,
+	isFailure,
+	TOOL_ALERT_MS,
+	toolFailedEvent,
+} from "./agents.ts";
 export { INTENT_HEADER, LINKS_HEADER, type Via } from "./agentwrites.ts";
 export { changeLink } from "./changelink.ts";
 export { ApiError, type ErrorBody, type ErrorType } from "./errors.ts";

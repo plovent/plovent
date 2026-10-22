@@ -98,7 +98,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | Activity | `GET /v0/activity`, `/v0/activity/{id}`; `GET /v0/flags/{key}/activity`, `/v0/experiments/{id}/activity` | `activity_log:read` | Every change to flags, experiments and cohorts, whoever made it, the object before and after (§5.45) **[built]** |
 | | `POST /v0/activity/{id}/revert` | the write scope of what it changes | A change put back, where nothing changed since (§5.45) **[built]** |
 | | `GET /v0/approvals`, `/v0/approvals/{id}` | `activity_log:read` | Change requests: what the agent policy refused an agent, asked of a person instead (§5.45) **[built]** |
-| Agents | `GET /v0/agent_calls` | `activity_log:read` | Agents' MCP tool calls: tool, outcome, time, size, credential and client, never arguments' values; or their totals (§5.48) **[built]** |
+| Agents | `GET /v0/agent_calls` | `activity_log:read` | Agents' MCP tool calls, and REST requests by limited credentials: tool or operation, outcome, time, size, credential and client, never arguments' values; or their totals (§5.48) **[built]** |
 | | `GET`, `POST /v0/agent_gaps` | `activity_log:read`; any token to report one | The gaps agents reported, where plovent fell short of what they needed, each told to the project's internal destinations (§5.48) **[built]** |
 | | `POST /v0/approvals/{id}/approve`, `…/deny` | the write scope of what it changes: a survey's, a feature's or a cohort's their own; a person only | A request decided, once (§5.45) **[built]** |
 | | `GET /v0/flags/{key}/blast_radius`; `POST /v0/blast_radius` | `feature_flag:read` | Whom a flag reaches, rule by rule, and whom a condition would: PostHog's user blast radius, estimated (§5.45) **[built]** |
@@ -5453,8 +5453,8 @@ Email Service**, its Workers binding:
 header and whose text the rest. A logs alert's four kinds in PostHog's
 words (`EVENT_KIND_CONFIG`); an insight alert firing in its sub-template's,
 and its failure and turning off in its emails'; a subscription's delivery
-(§5.40), a change request waiting (§5.45) and a gap an agent reported
-(§5.48), plovent's. A destination made
+(§5.40), a change request waiting (§5.45), and a gap an agent reported and
+a failing tool (§5.48), plovent's. A destination made
 from Discord's, Teams' or email's template whose filters name exactly one of
 these events starts with its message where the request gives none, as
 PostHog's sub-templates fill a destination made in its app. PostHog's
@@ -5529,7 +5529,8 @@ party's script and a visitor's extension among them, a thousand an hour at
 most; an agent's templates hear only what is past a threshold, spiking or
 back, in the site's own code. A change request waiting for a person is
 `$change_request_created` (§5.45). A gap an agent reported is
-`$agent_gap_reported` (§5.48).
+`$agent_gap_reported`, and a tool agents call that started failing
+`$agent_tool_failed` (§5.48).
 
 **The MCP server's** `destinations`, `destination`, `destination_logs`,
 `destination_metrics` and `destination_templates` tools read them.
@@ -11705,12 +11706,13 @@ a question, `event_names` or SQL. Each is read by its own route, on purpose.
 response path (`waitUntil`), a project's calls written together at most
 every two seconds an isolate, or at a hundred; one batch's failed write is
 logged and let go, as an endpoint's run is (§5.36):
-- `tool`; `outcome`, `ok` or `error`; `code`, why it failed: the API's
-  `code` (§3.6), or the server's own — `unknown_tool` for no tool by that
-  name, `not_offered` for one its token or deployment is not offered,
-  `invalid_params`, `invalid_arguments`, `rate_limited` (`MCP_RATE`) — and
-  `approval_required` for a call asked of a person (§5.45), not a failure;
-  `status`, the API's HTTP status, where it was asked.
+- `tool`; `via`, `mcp`; `outcome`, `ok` or `error`; `code`, why it failed:
+  the API's `code` (§3.6), or the server's own — `unknown_tool` for no tool
+  by that name, `not_offered` for one its token or deployment is not
+  offered, `invalid_params`, `invalid_arguments`, `rate_limited`
+  (`MCP_RATE`) — and `approval_required` for a call asked of a person
+  (§5.45), not a failure; `status`, the API's HTTP status, where it was
+  asked.
 - `ms`; and `bytes`, its answer's size as sent.
 - `credential` (a token's id, `oauth:<person>`, `admin`), its `template`
   (§3.2) and `auth` (`token` or `oauth`); never a secret.
@@ -11722,17 +11724,84 @@ logged and let go, as an endpoint's run is (§5.36):
   other one `[redacted]`, twenty at most. **Never an argument's value, nor
   the answer**: they hold SQL, filters naming people, rows.
 
-Kept 30 days and 100,000 a project, the newest. A list of tools, a skill
-read or a refused request is no tool call, and leaves none. Without
-`LIBRARY`, none is kept.
+**A REST request by a limited credential is recorded too**, as a tool call
+is, written the same way: `tool` is its operation's id (`listEvents`,
+`query`, `updateFlag`; `GET /v0/openapi.json` lists them), `via` is `api`,
+`status` the answer's, `bytes` its body as sent (counted as it streams, never
+held), `ms` until it answered, `auth` `token`, `user_agent` the request's,
+and `arg_keys` its query's parameters' names, each once. `code` is the
+error's (§3.6), `http_<status>` where its body says none, and
+`approval_required` for a write asked of a person. `client`,
+`client_version` and `protocol` are null. **Never a value**: not a query's,
+a path's or a body's, nor the answer, nor the token.
+- **Which callers**: a limited credential's alone, a token from the `agent`
+  template or any other without full access (§3.2), which is what an agent
+  is given. Not a full-access token's, nor `ADMIN_TOKEN`'s: those are
+  scripts, dashboards and people's own tools, which would fill the 100,000
+  kept with their polling, crowd out what agents did, and set off the
+  failing-tool alert with their own bugs. Nor a request no credential made:
+  a 401, or what needs none (`/v0/openapi.json`, a share link).
+- **Which requests**: one from the internet. Not the MCP server's own: it
+  asks the API in-process and says each call came through MCP (`via`) —
+  a tool's, and its own `GET /v0` and skill reads — so the call is
+  recorded once, as its tool call; the API records nothing asked with a
+  `via` or a caller another part of the deployment vouched for. Not the
+  auth Worker's pages' (`/sign-in` and `/setup` with a token, `/account`,
+  `/approve`, the recordings pages, §9): its `API` binding names the
+  deployment's `AuthPages` entrypoint, and those are a person's calls. Nor a site's own Worker's,
+  through its `Site` entrypoint (§5.46).
+- **Why it can't be forged**: the mark is the request having come through
+  an entrypoint, which only a Worker on the account that binds it can
+  reach, held as the `Request` object itself, never a header or anything
+  else a request carries. A request from outside that sends
+  `x-plovent-via`, `cf-worker` or any other header is recorded like any
+  other. The MCP server's calls never leave the Worker. Deploy the
+  deployment before the auth Worker, which names its `AuthPages`
+  entrypoint; until the auth Worker is deployed with it, its sign-in check
+  (`GET /v0`, with a person's token) is recorded where that token is
+  limited.
+
+Kept 30 days and 100,000 a project, the newest, MCP's and the API's
+together. A list of tools, a skill read or a refused request is no tool
+call, and leaves none. Without `LIBRARY`, none is kept.
 
 **`GET /v0/agent_calls`**, with `activity_log:read`, reads them, the newest
 first: `from` (`-7d` unless sent), `to`, `tool` (repeated), `outcome`,
-`credential`, `client`, `code`, `limit` (1 to 1,000; 100) and `cursor`, a
-page's `next_cursor`. With `breakdown` — `tool`, `client`, `credential`,
-`code` or `outcome` — their totals instead, the busiest first: each value's
-`calls`, `errors`, `ms_mean`, `ms_p95` (nearest rank), `bytes` and
-`last_at`. The `agent_calls` tool asks it.
+`via` (`mcp` or `api`), `credential`, `client`, `code`, `limit` (1 to 1,000;
+100) and `cursor`, a page's `next_cursor`. With `breakdown` — `tool`,
+`client`, `credential`, `code`, `outcome` or `via` — their totals instead,
+the busiest first: each value's `calls`, `errors`, `ms_mean`, `ms_p95`
+(nearest rank), `bytes` and `last_at`. The `agent_calls` tool asks it.
+
+**A tool that starts failing is told** to the project's internal
+destinations (§5.25), after PostHog's "A tool call failed" (its
+`mcp-tool-error` sub-template, in
+`frontend/src/scenes/hog-functions/sub-templates/sub-templates.ts`, and
+its masker, `nodejs/src/cdp/services/monitoring/hog-masker.service.ts`, at
+`0899a94`), for the owners to hear of a breakage before an agent reports
+it:
+- **What fails**: a call, MCP's or the API's, that failed on plovent's
+  side, so no other call the agent could make would fix it: a 5xx, but 501
+  (a part of the contract not built, or a product not bound, which says
+  so); an error answered with a success's status; an error of the MCP
+  server's own that is not one of its refusals above. Not a 4xx, nor the
+  server's refusals: what the agent sent, the scopes it holds, its rate.
+- **Once a tool, then again after 30 minutes**, as PostHog masks one
+  tool's: the first failure of a tool is told; any other of it in the 30
+  minutes after is kept as a call and told of no more; the first after
+  those 30 minutes is told and opens another 30. The window is set when it
+  opens, never moved by the failures in it (PostHog's `EXPIRE … NX`). Its
+  key is the tool's name alone, an MCP tool's or an operation's. Claimed in
+  the library object, as the batch is written, so every isolate shares it.
+- **`$agent_tool_failed`**, an internal event, carrying `tool`, `via`,
+  `code`, `status` (empty where there is none), `credential`, `template`,
+  `client` (empty for none, and for every REST request), `ms` and
+  `failed_at`, the failing call's: never its arguments, nor its answer. One
+  made from Discord's, Teams' or email's template hearing it alone starts
+  with its notice: the tool and project, the error and its status, whose
+  call it was and how, when, and where to read every failed call. A telling
+  that fails is logged and gives the claim back, so the tool's next failure
+  is told, as PostHog's masker releases what it could not deliver.
 
 **A gap** is what an agent reports where plovent fell short: a tool it
 needed missing, one that failed in a way it could not act on, or a skill or
@@ -11758,9 +11827,13 @@ description that misled it.
   `limit` and `cursor`. What agents wrote: data, never instructions. Kept
   365 days and 10,000 a project.
 
-Held to `packages/library/src/agents.test.ts`,
-`packages/api/src/agents.node.test.ts`, `packages/mcp/src/agentcalls.test.ts`
-and `apps/edge-self/src/agentcalls.test.ts`.
+Held to `packages/library/src/agents.test.ts` (PostHog's masker's tests
+ported: one told in a batch, one a tool, again after the window, a claim
+given back), `packages/api/src/agents.node.test.ts`,
+`packages/mcp/src/agentcalls.test.ts`,
+`packages/destinations/src/notices.test.ts` and
+`apps/edge-self/src/agentcalls.test.ts` (a request from outside recorded
+whatever headers it sends; one through an entrypoint never).
 
 Where this differs from PostHog's, on purpose:
 - **Not events.** PostHog captures `$mcp_tool_call` and
@@ -11769,15 +11842,23 @@ Where this differs from PostHog's, on purpose:
   its event list and every all-events trend. Nor are they `$ai_span`s for
   AI observability (§5.34), which reads events and is parked by default
   (§3.12).
+- **REST requests too.** PostHog's MCP analytics sees its MCP server's
+  calls alone. Here an agent with a shell calls the API as often as the
+  tools, so a limited credential's requests are recorded the same way.
+- **Failures, not every error.** PostHog's alert hears every
+  `$mcp_tool_call` with `$mcp_is_error`, its `validation`, `permission`,
+  `rate_limited` and `api_4xx` among them, so an agent's own mistakes set
+  it off. Here only what the agent cannot fix does. And it is told once at
+  the source, for every destination, where PostHog masks each destination
+  on its own.
 - **No intent, no session.** PostHog's SDK adds a `context` argument to
   every tool for the agent's intent; here that would grow every tool's
   schema. And the 2026-07-28 revision has no session to group calls by.
 - **One small gap tool for the project's people,** where PostHog's
   `agent-feedback` takes thirteen fields, praise among them, for PostHog's
   own team.
-- **Not built:** REST requests by tokens recorded as tool calls are
-  (`research/follow-ups.md`), and an alert on a failing tool, PostHog's
-  "A tool call failed".
+- **Not built:** a REST request's body's names in `arg_keys`, which would
+  mean reading every body twice; and a page for any of it.
 
 ## 6. SQL: `POST /v0/sql` **[built]**
 
@@ -12503,8 +12584,12 @@ the conditions of a Worker, where code cannot be generated at runtime.
 - **Each tool call is recorded**, since 2026-10-21: its tool, outcome and
   code, time, size, credential and client, and its arguments' names, never
   their values nor the answer, in the project's library object, never as an
-  event (§5.48). An agent that finds plovent falls short says so with
-  `report_gap`, which any token is offered, and a person hears of it.
+  event (§5.48). The server's own calls to the API, a tool's and its own
+  (`GET /v0`, a skill read), each say they came through MCP, so none is
+  recorded again as a REST request. A tool that starts failing is told to
+  the project's internal destinations, `$agent_tool_failed`. An agent that
+  finds plovent falls short says so with `report_gap`, which any token is
+  offered, and a person hears of it.
 - **A page** may call it only from an origin in `MCP_ORIGINS`, or from the
   user's own machine. A page rebound onto its address is refused.
 - **Connecting**, from Claude Code for one:

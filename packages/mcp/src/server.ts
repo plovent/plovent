@@ -112,7 +112,8 @@ const META = {
 export interface McpOptions {
 	/**
 	 * The API, in-process: `handleApi` with the deployment's options, and the
-	 * caller when OAuth has already said who it is.
+	 * caller when OAuth has already said who it is. `via` is always given,
+	 * so that no call is recorded as a REST request too (API.md §5.48).
 	 */
 	api: (request: Request, caller?: Caller, via?: Via) => Promise<Response>;
 	/** OAuth, when the deployment has an authorization server: a second way in. */
@@ -993,7 +994,12 @@ interface Answered {
 	retryAfter?: string;
 }
 
-/** Asks the API, in-process, with the caller's own token. */
+/**
+ * Asks the API, in-process, with the caller's own token. Every call says it
+ * came through MCP, a tool's with the tool and client, the server's own
+ * (`GET /v0`, a skill read) with neither: the API records none of them as a
+ * REST request, each part of its tool call's record (API.md §5.48).
+ */
 async function callApi(
 	options: McpOptions,
 	request: Request,
@@ -1020,7 +1026,7 @@ async function callApi(
 			...("body" in call ? { body: JSON.stringify(call.body) } : {}),
 		}),
 		caller,
-		via,
+		via ?? { via: "mcp" },
 	);
 	const text = await response.text();
 	let body: unknown = text;

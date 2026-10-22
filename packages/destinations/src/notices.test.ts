@@ -10,6 +10,7 @@ import { executeStep } from "./executor.ts";
 import { internalEventGlobals } from "./internal.ts";
 import {
 	AGENT_GAP_NOTICE,
+	AGENT_TOOL_FAILED_NOTICE,
 	CHANGE_REQUEST_NOTICE,
 	INSIGHT_ALERT_NOTICES,
 	LOGS_ALERT_NOTICES,
@@ -234,6 +235,34 @@ describe("notices", () => {
 		expect(text).toContain("No tool reads Stripe plans");
 		expect(text).toContain("none named");
 		expect(text).toContain("laptop agent (agent, via mcp, claude-code 2.1.0)");
+	});
+
+	it.each(TARGETS)("renders a failing tool to $type", (target) => {
+		const failed = (properties: Record<string, unknown>) =>
+			said(
+				rendered(AGENT_TOOL_FAILED_NOTICE, target, {
+					tool: "trend",
+					via: "mcp",
+					code: "engine_failed",
+					status: 502,
+					credential: "tok_1",
+					template: "agent",
+					client: "claude-code",
+					failed_at: "2026-10-21T12:00:00.000Z",
+					...properties,
+				}),
+			);
+		const text = failed({});
+		expect(text).toContain("trend failed in Shop");
+		expect(text).toContain("engine_failed (502)");
+		expect(text).toContain("tok_1 (agent, via mcp, claude-code)");
+		expect(text).toContain("after 30 minutes");
+		expect(text).toContain("GET /v0/agent_calls?outcome=error&tool=trend");
+		// A REST request's: no client, and an error with no status.
+		const rest = failed({ tool: "query", via: "api", client: "", status: "", code: "internal" });
+		expect(rest).toContain("query failed in Shop");
+		expect(rest).toContain("tok_1 (agent, via api)");
+		expect(rest).not.toContain("internal (");
 	});
 });
 

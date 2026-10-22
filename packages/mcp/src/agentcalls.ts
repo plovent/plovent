@@ -119,6 +119,7 @@ export function noteOf(seen: CallSeen): CallNote {
 		call: {
 			at: seen.at,
 			tool: typeof seen.name === "string" ? seen.name.slice(0, 64) : "",
+			via: "mcp",
 			...outcomeOf(seen),
 			ms: seen.ms,
 			credential: seen.credential,

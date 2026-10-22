@@ -50,12 +50,13 @@
       "migrations_dir": "migrations",
     },
   ],
-  // The deployment's Worker: it says what an API token is, for signing in with
-  // one; and through its Tokens entrypoint, whether the token a person signed
-  // in with is still live, at consent, each token issued and each refresh
-  // (API.md §9). Deploy plovent-test first: this names its entrypoint.
+  // The deployment's Worker: through its AuthPages entrypoint, the API as its
+  // pages ask it, a person's calls, never recorded as an agent's (API.md
+  // §5.48); and through its Tokens entrypoint, whether the token a person
+  // signed in with is still live, at consent, each token issued and each
+  // refresh (API.md §9). Deploy plovent-test first: this names its entrypoints.
   "services": [
-    { "binding": "API", "service": "plovent-test" },
+    { "binding": "API", "service": "plovent-test", "entrypoint": "AuthPages" },
     { "binding": "TOKENS", "service": "plovent-test", "entrypoint": "Tokens" },
   ],
 

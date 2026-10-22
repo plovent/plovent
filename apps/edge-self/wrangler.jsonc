@@ -392,6 +392,9 @@
     // What the auth Worker binds to, `"entrypoint": "Tokens"`: whether the API
     // token a person signed in with is still live (API.md §9).
     "Tokens": { "type": "worker" },
+    // What the auth Worker's `API` binds to, `"entrypoint": "AuthPages"`: its
+    // pages' calls, a person's, never recorded as an agent's (API.md §5.48).
+    "AuthPages": { "type": "worker" },
     // Renamed to DailyJob once it compacted the rollup as well as erasing. A
     // removed class needs a tombstone, which retires its namespace.
     "ErasureJob": { "type": "durable-object", "state": "deleted" },

@@ -685,7 +685,16 @@ notices — https://github.com/PostHog/posthog
       scenes/hog-functions/sub-templates/sub-templates.ts and posthog/
       templates/email/ (alert_check_failed_to_evaluate.html,
       alert_disabled.html); a change request's, from posthog/templates/
-      email/approval_requested.html
+      email/approval_requested.html; a failing tool's, after the
+      mcp-tool-error sub-template of frontend/src/scenes/hog-functions/
+      sub-templates/sub-templates.ts
+    packages/library/src/agents.ts and agents.test.ts (API.md §5.48)
+      a failing tool told once a tool, then again after 30 minutes, its
+      window set once and a claim given back where telling failed, and the
+      tests of it, from the mcp-tool-error sub-template's masking (frontend/
+      src/scenes/hog-functions/sub-templates/sub-templates.ts) and nodejs/
+      src/cdp/services/monitoring/ (hog-masker.service.ts,
+      hog-masker.service.test.ts)
     packages/api/src/ (alertdestinations.ts, alerts.ts)
       an alert's own destinations, their requests, groups and limits, from
       products/alerts/backend/presentation/views/alert.py, products/alerts/

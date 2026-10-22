@@ -1,15 +1,17 @@
 /**
  * Agents' tool calls and reported gaps (API.md §5.48): what the MCP server
- * recorded of each tool call, read back, listed or added up; and a gap an
- * agent reports, kept in the project's library object and told to the
- * project's internal destinations as `$agent_gap_reported`, so a person hears
- * of it. Neither is an event: neither counts toward the daily quota, nor shows
- * in a question.
+ * recorded of each tool call, and the API of each REST request by a limited
+ * credential, read back, listed or added up; a tool that started failing,
+ * told as `$agent_tool_failed`; and a gap an agent reports, kept in the
+ * project's library object and told to the project's internal destinations
+ * as `$agent_gap_reported`, so a person hears of it. None is an event: none
+ * counts toward the daily quota, nor shows in a question.
  */
 
-import { AGENT_GAP_REPORTED, type InternalEvent } from "@plovent/destinations";
+import { AGENT_GAP_REPORTED, AGENT_TOOL_FAILED, type InternalEvent } from "@plovent/destinations";
 import {
 	AGENT_CALL_BREAKDOWNS,
+	type AgentCall,
 	type AgentCallBreakdown,
 	GAP_KINDS,
 	type GapKind,
@@ -26,7 +28,13 @@ import { problemOf } from "./issues.ts";
 import { one, readParams } from "./params.ts";
 import { type Clock, instantOf } from "./time.ts";
 
-export { AGENT_CALL_BREAKDOWNS, type AgentCall, GAP_KINDS } from "@plovent/library";
+export {
+	AGENT_CALL_BREAKDOWNS,
+	type AgentCall,
+	GAP_KINDS,
+	isFailure,
+	TOOL_ALERT_MS,
+} from "@plovent/library";
 
 const iso = (at: number) => new Date(at).toISOString();
 
@@ -71,7 +79,7 @@ const gapJson = ({ id, at, ...gap }: StoredAgentGap) => ({ id, at: iso(at), ...g
 
 /**
  * `GET /v0/agent_calls`: the calls in a window (`from`, `-7d` unless sent;
- * `to`), of some tools, an outcome, a credential, a client or an error code,
+ * `to`), of some tools, an outcome, MCP's or the API's, a credential, a client or an error code,
  * the newest first, a page at a time; or, with `breakdown`, their totals by
  * one of their fields.
  */
@@ -81,6 +89,7 @@ export async function listAgentCalls(store: LibraryClient, url: URL, clock: Cloc
 		"to",
 		"tool",
 		"outcome",
+		"via",
 		"credential",
 		"client",
 		"code",
@@ -92,6 +101,7 @@ export async function listAgentCalls(store: LibraryClient, url: URL, clock: Cloc
 	if (tools.some((tool) => tool === "" || tool.length > 64) || tools.length > 50)
 		throw invalid("invalid_value", "`tool` is a tool's name, at most 50 of them", "tool");
 	const outcome = oneOf(params, "outcome", ["ok", "error"] as const);
+	const via = oneOf(params, "via", ["mcp", "api"] as const);
 	const credential = one(params, "credential", 128);
 	const client = one(params, "client", 64);
 	const code = one(params, "code", 64);
@@ -101,6 +111,7 @@ export async function listAgentCalls(store: LibraryClient, url: URL, clock: Cloc
 		...windowOf(params, clock, "-7d"),
 		...(tools.length ? { tools } : {}),
 		...(outcome ? { outcome } : {}),
+		...(via ? { via } : {}),
 		...(credential ? { credential } : {}),
 		...(client ? { client } : {}),
 		...(code ? { code } : {}),
@@ -167,6 +178,30 @@ export function gapEvent(gap: StoredAgentGap): InternalEvent {
 			reported_at: iso(gap.at),
 		},
 		timestamp: iso(gap.at),
+	};
+}
+
+/**
+ * What `$agent_tool_failed` carries: the failing call that opened its tool's
+ * window, never its arguments nor its answer. Told once a tool, then again
+ * after 30 minutes (`TOOL_ALERT_MS`), as PostHog's "A tool call failed"
+ * masks one tool's.
+ */
+export function toolFailedEvent(call: AgentCall): InternalEvent {
+	return {
+		event: AGENT_TOOL_FAILED,
+		properties: {
+			tool: call.tool,
+			via: call.via,
+			code: call.code ?? "",
+			status: call.status ?? "",
+			credential: call.credential,
+			template: call.template ?? "",
+			client: call.client ?? "",
+			ms: call.ms,
+			failed_at: iso(call.at),
+		},
+		timestamp: iso(call.at),
 	};
 }
 

@@ -96,15 +96,19 @@ export const AGENT_TOOLS: readonly Tool[] = [
 		name: "agent_calls",
 		title: "Agents' tool calls",
 		description:
-			"Agents' MCP tool calls here, the newest first, kept 30 days: tool, outcome and error code, ms, answer bytes, credential, client and argument names, never values. `breakdown` totals them instead.",
+			"Agents' MCP tool calls here, and REST requests by limited credentials (`via: api`, the operation as `tool`), the newest first, kept 30 days: tool, outcome and error code, ms, answer bytes, credential, client and argument names, never values. `breakdown` totals them instead.",
 		scopes: ["activity_log:read"],
 		feature: "library",
 		inputSchema: {
 			type: "object",
 			properties: {
-				breakdown: { type: "string", enum: ["tool", "client", "credential", "code", "outcome"] },
+				breakdown: {
+					type: "string",
+					enum: ["tool", "client", "credential", "code", "outcome", "via"],
+				},
 				tool: { type: "string" },
 				outcome: { type: "string", enum: ["ok", "error"] },
+				via: { type: "string", enum: ["mcp", "api"] },
 				code: { type: "string" },
 				credential: { type: "string" },
 				client: { type: "string" },

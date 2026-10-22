@@ -4,8 +4,9 @@
  * its tool, outcome and code, time, size, credential and client, and its
  * arguments' names, never their values nor the answer; and `report_gap`,
  * which any credential calls, kept, told to the project's internal
- * destinations and read back with `agent_gaps`. Then the batches the
- * deployment writes them in.
+ * destinations and read back with `agent_gaps`. That none of the server's
+ * own calls to the API is recorded as a REST request too, whatever the API is
+ * handed. Then the batches the deployment writes them in.
  */
 
 import { type ApiOptions, type Caller, handleApi, MemoryTokenStore, type Via } from "@plovent/api";
@@ -32,7 +33,11 @@ function setup() {
 	);
 	const library = objectLibrary({ getByName: () => object } as never, "test");
 	const told: InternalEvent[] = [];
+	// REST requests recorded (§5.48): handed to the in-process API too, as a
+	// deployment wired wrongly would, so that nothing but `via` keeps them out.
+	const rest: RecordedCall[] = [];
 	const options: ApiOptions = {
+		agentCalls: (project, call) => void rest.push({ project, call }),
 		tokens: new MemoryTokenStore(),
 		now: () => NOW,
 		library,
@@ -61,7 +66,7 @@ function setup() {
 		);
 		return ((await response.json()) as { token: string }).token;
 	};
-	return { mcp, recorded, told, issue, library };
+	return { mcp, api, recorded, rest, told, issue, library };
 }
 
 const META = {
@@ -110,6 +115,7 @@ describe("each tool call's record", () => {
 			call: {
 				at: expect.any(Number),
 				tool: "trend",
+				via: "mcp",
 				outcome: "ok",
 				code: null,
 				status: 200,
@@ -203,6 +209,46 @@ describe("each tool call's record", () => {
 		});
 		expect((await mcp(list)).status).toBe(200);
 		expect(recorded).toEqual([]);
+	});
+});
+
+describe("a tool call and the REST requests it makes", () => {
+	it("is recorded once, as the tool call: the server's own calls to the API never as REST requests", async () => {
+		const { mcp, api, recorded, rest, issue } = setup();
+		const agent = await issue(["agent"]);
+		rest.length = 0;
+		// A tool call, which asks `GET /v0` first and then the tool's route.
+		await mcp(called("trend", { series: [{ event: "$pageview" }], window: WINDOW }, agent));
+		await mcp(called("event_names", {}, agent));
+		// A list of tools, and a skill read: the server's own `GET /v0` and skills' routes.
+		const asked = (method: string, params: Json) =>
+			new Request(URL_, {
+				method: "POST",
+				headers: {
+					authorization: `Bearer ${agent}`,
+					"content-type": "application/json",
+					"mcp-protocol-version": MODERN,
+					"mcp-method": method,
+				},
+				body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { _meta: META, ...params } }),
+			});
+		expect((await mcp(asked("tools/list", {}))).status).toBe(200);
+		expect((await mcp(asked("resources/list", {}))).status).toBe(200);
+		expect(recorded.map(({ call }) => [call.tool, call.via])).toEqual([
+			["trend", "mcp"],
+			["event_names", "mcp"],
+		]);
+		expect(rest).toEqual([]);
+		// The same credential's request from outside is a REST request, recorded as one.
+		const outside = await api(
+			new Request("https://example.com/v0/events", {
+				headers: { authorization: `Bearer ${agent}` },
+			}),
+		);
+		// Recorded once its answer is sent.
+		await outside.text();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(rest.map(({ call }) => [call.tool, call.via])).toEqual([["listEvents", "api"]]);
 	});
 });
 

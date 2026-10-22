@@ -1,8 +1,11 @@
 /**
  * Agents' tool calls and reported gaps in the library object, over
  * `node:sqlite` (API.md §5.48): kept as recorded, listed newest first and
- * added up, old ones going as new ones come; a credential's gaps held to ten
- * an hour. The API's routes over them are `packages/api/src/agents.node.test.ts`.
+ * added up, old ones going as new ones come; a failing tool told once, then
+ * again after 30 minutes, ported from PostHog's masker's tests
+ * (`nodejs/src/cdp/services/monitoring/hog-masker.service.test.ts`, at
+ * `0899a94`); a credential's gaps held to ten an hour. The API's routes over
+ * them are `packages/api/src/agents.node.test.ts`.
  */
 
 import { describe, expect, it } from "vitest";
@@ -11,8 +14,10 @@ import {
 	type AgentCall,
 	CALL_RETENTION_MS,
 	GAPS_PER_HOUR,
+	isFailure,
 	type NewAgentGap,
 	type StoredAgentGap,
+	TOOL_ALERT_MS,
 } from "./agents.ts";
 import { MIGRATIONS, migrate } from "./migrations.ts";
 import { Library } from "./object.ts";
@@ -24,6 +29,7 @@ const ALL = { from: 0, to: NOW + 1, limit: 100 };
 const call = (fields: Partial<AgentCall> = {}): AgentCall => ({
 	at: NOW,
 	tool: "trend",
+	via: "mcp",
 	outcome: "ok",
 	code: null,
 	status: 200,
@@ -127,11 +133,129 @@ describe("agents' tool calls", () => {
 		]);
 	});
 
+	it("say whether they came over MCP or the API, from the sixteenth migration", () => {
+		expect(MIGRATIONS[15]).toMatchObject({ version: 16, name: "agent_api_calls" });
+		const sql = nodeSql();
+		const transact = savepoints(sql);
+		expect(migrate(sql, transact, NOW, MIGRATIONS.slice(0, 15))).toBe(15);
+		// A call kept before it: MCP's, the only kind there was.
+		sql.exec(
+			`INSERT INTO agent_calls (at, tool, outcome, ms, bytes, credential, auth)
+			 VALUES (?, 'trend', 'ok', 1, 1, 'tok_1', 'token')`,
+			NOW,
+		);
+		expect(migrate(sql, transact, NOW, MIGRATIONS)).toBe(MIGRATIONS.length);
+		const { agents } = new Library(sql, { transact });
+		agents.recordCalls([call({ tool: "query", via: "api", client: null, protocol: null })]);
+		const vias = (via?: "mcp" | "api") =>
+			agents.calls({ ...ALL, ...(via ? { via } : {}) }).calls.map((one) => [one.tool, one.via]);
+		expect(vias()).toEqual([
+			["query", "api"],
+			["trend", "mcp"],
+		]);
+		expect(vias("api")).toEqual([["query", "api"]]);
+		expect(agents.breakdown("via", ALL).map((group) => [group.key, group.calls])).toEqual([
+			["api", 1],
+			["mcp", 1],
+		]);
+	});
+
 	it("go after 30 days, and past the newest 100,000", () => {
 		const { agents } = new Library(nodeSql());
 		agents.recordCalls([call({ at: NOW - CALL_RETENTION_MS - 1, tool: "old" })]);
 		agents.recordCalls([call()]);
 		expect(agents.calls(ALL).calls.map((one) => one.tool)).toEqual(["trend"]);
+	});
+});
+
+describe("a failing tool", () => {
+	const failed = (fields: Partial<AgentCall> = {}) =>
+		call({ outcome: "error", code: "engine_failed", status: 502, ...fields });
+
+	it("is a 5xx but 501, an error with a success's status, or the server's own fault; never the agent's", () => {
+		expect(isFailure(failed())).toBe(true);
+		expect(isFailure(failed({ status: 500, code: "internal" }))).toBe(true);
+		expect(isFailure(failed({ status: 503 }))).toBe(true);
+		expect(isFailure(failed({ status: 200, code: "http_200" }))).toBe(true);
+		expect(isFailure(failed({ status: null, code: null }))).toBe(true);
+		// Not built, or not bound here: said so, not broken.
+		expect(isFailure(failed({ status: 501, code: "not_implemented" }))).toBe(false);
+		// What the agent sent, what its credential holds, its rate.
+		for (const status of [400, 401, 403, 404, 409, 413, 429])
+			expect(isFailure(failed({ status, code: "x" })), String(status)).toBe(false);
+		for (const code of [
+			"unknown_tool",
+			"not_offered",
+			"invalid_params",
+			"invalid_arguments",
+			"rate_limited",
+		])
+			expect(isFailure(failed({ status: null, code })), code).toBe(false);
+		expect(isFailure(call())).toBe(false);
+		expect(isFailure(call({ code: "approval_required", status: 202 }))).toBe(false);
+	});
+
+	// PostHog's "should only allow one invocation call when masked for one function".
+	it("is told once in a batch, and not again in the next", () => {
+		const { agents } = new Library(nodeSql());
+		const claimed = agents.recordCalls([
+			failed(),
+			failed({ at: NOW + 1 }),
+			failed({ at: NOW + 2 }),
+		]);
+		expect(claimed.map((one) => one.at)).toEqual([NOW]);
+		expect(agents.recordCalls([failed({ at: NOW + 3 }), failed({ at: NOW + 4 })])).toEqual([]);
+		// Every one is kept all the same.
+		expect(agents.calls({ ...ALL, to: NOW + 5 }).calls).toHaveLength(5);
+	});
+
+	// PostHog's "should mask with custom hog hash": its hash is the tool's name.
+	it("is told once a tool: another tool's failure is its own", () => {
+		const { agents } = new Library(nodeSql());
+		const claimed = agents.recordCalls([
+			failed(),
+			failed({ tool: "funnel" }),
+			failed({ tool: "query", via: "api" }),
+			failed({ tool: "funnel" }),
+			failed(),
+		]);
+		expect(claimed.map((one) => one.tool)).toEqual(["trend", "funnel", "query"]);
+	});
+
+	// PostHog's "should re-allow after the ttl expires", the window set once (`EXPIRE … NX`).
+	it("is told again once 30 minutes have passed since it was told, failures between moving nothing", () => {
+		const { agents } = new Library(nodeSql());
+		expect(agents.recordCalls([failed()])).toHaveLength(1);
+		expect(agents.recordCalls([failed({ at: NOW + 10 * 60_000 })])).toHaveLength(0);
+		expect(agents.recordCalls([failed({ at: NOW + TOOL_ALERT_MS - 1 })])).toHaveLength(0);
+		const again = agents.recordCalls([failed({ at: NOW + TOOL_ALERT_MS })]);
+		expect(again.map((one) => one.at)).toEqual([NOW + TOOL_ALERT_MS]);
+		expect(agents.recordCalls([failed({ at: NOW + TOOL_ALERT_MS + 1 })])).toHaveLength(0);
+	});
+
+	it("is not told of a call that did not fail on plovent's side, nor does one hold the window", () => {
+		const { agents } = new Library(nodeSql());
+		expect(
+			agents.recordCalls([
+				call(),
+				failed({ status: 400, code: "invalid_value" }),
+				failed({ status: null, code: "unknown_tool" }),
+				failed({ status: 501, code: "not_implemented" }),
+			]),
+		).toEqual([]);
+		expect(agents.recordCalls([failed({ at: NOW + 1 })])).toHaveLength(1);
+	});
+
+	// PostHog's "release() undoes exactly the claims a call made, so a replay is not masked".
+	it("is told of again where telling of it failed and its claim was given back", () => {
+		const { agents } = new Library(nodeSql());
+		const [told] = agents.recordCalls([failed(), failed({ at: NOW + 1 })]);
+		if (!told) throw new Error("not told");
+		agents.releaseAlert(told.tool, told.at);
+		expect(agents.recordCalls([failed({ at: NOW + 2 })]).map((one) => one.at)).toEqual([NOW + 2]);
+		// Only that claim: the one made since stands.
+		agents.releaseAlert(told.tool, told.at);
+		expect(agents.recordCalls([failed({ at: NOW + 3 })])).toEqual([]);
 	});
 });
 

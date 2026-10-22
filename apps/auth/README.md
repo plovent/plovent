@@ -83,8 +83,10 @@ openssl rand -base64 32 | pnpm exec wrangler secret put BETTER_AUTH_SECRET
 pnpm run deploy:direct                                          # the first deploy
 ```
 
-`wrangler.jsonc` binds the deployment's Worker twice, by name: `API`, which
-says what a token is, and `TOKENS`, its `Tokens` entrypoint. The deployment's
+`wrangler.jsonc` binds the deployment's Worker twice, by entrypoint: `API`,
+its `AuthPages` entrypoint, which says what a token is and answers the pages'
+calls, a person's, so none is recorded as an agent's (API.md §5.48); and
+`TOKENS`, its `Tokens` entrypoint. The deployment's
 Worker binds this one back (`AUTH`), and Cloudflare refuses a binding to a
 Worker that does not exist. Putting each Worker's secrets first makes both,
 empty, as `wrangler secret` makes a Worker where there is none, so on a new
@@ -108,7 +110,7 @@ uploaded, checked at 0% of the traffic through a version override — its
 OAuth metadata, key set and sign-in page — for up to three minutes while it
 reaches every location, and only then deployed; checked again, and the
 previous version put back if it fails. Deploy the deployment's Worker first
-where both change: this one names its `Tokens` entrypoint.
+where both change: this one names its `AuthPages` and `Tokens` entrypoints.
 
 To undo a deploy: `pnpm --filter @plovent/auth exec wrangler rollback
 <version> --message "<why>"`, the version the deploy printed. D1 is not rolled

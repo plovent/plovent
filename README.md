@@ -244,14 +244,15 @@ pnpm --filter @plovent/auth exec wrangler secret bulk ../../infra/.env.my-ploven
 
 `wrangler secret bulk` makes a Worker, empty, where there is none yet (in a
 terminal it asks first), so both exist before either is deployed. The two bind each other (the
-deployment binds `AUTH`; the auth Worker binds `API`, and the deployment's
-`Tokens` entrypoint as `TOKENS`), and Cloudflare refuses a binding to a
+deployment binds `AUTH`; the auth Worker binds the deployment's
+`AuthPages` entrypoint as `API`, and its `Tokens` entrypoint as `TOKENS`),
+and Cloudflare refuses a binding to a
 Worker that does not exist: made this way, neither first deploy waits on
 the other.
 
 **6. The first deploy**, each Worker whole, as a first deploy must be: the
-auth Worker's database first, then the deployment, whose `Tokens`
-entrypoint the auth Worker names, then the auth Worker; then the quick
+auth Worker's database first, then the deployment, whose `AuthPages` and
+`Tokens` entrypoints the auth Worker names, then the auth Worker; then the quick
 checks, which wait out the minute a new version takes to reach every
 location.
 
@@ -286,7 +287,8 @@ pnpm deploy:auth --migrate
 Each uploads a version, checks it at 0% of the traffic, and only then
 deploys it, putting the previous version back where it fails; `wrangler
 rollback <version>` undoes a deploy later. Deploy the deployment first
-where both change, as the auth Worker names its `Tokens` entrypoint. A
+where both change, as the auth Worker names its `AuthPages` and `Tokens`
+entrypoints. A
 deploy that adds or removes a Durable Object class is
 `run deploy:direct`, as a first one is, since Cloudflare takes no version
 across one. `pnpm notifications` has Cloudflare email the account when the

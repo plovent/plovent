@@ -61,7 +61,11 @@ export const AgentGapList = v.object({
 export const AgentCall = v.object({
 	id: v.number(),
 	at: describe(v.string(), "When it was asked, ISO 8601"),
-	tool: v.string(),
+	tool: describe(v.string(), "The MCP tool's name; a REST request's operation's id"),
+	via: describe(
+		v.picklist(["mcp", "api"]),
+		"An MCP tool call, or a REST request by a limited credential",
+	),
 	outcome: v.picklist(["ok", "error"]),
 	code: v.nullable(
 		describe(
@@ -79,7 +83,10 @@ export const AgentCall = v.object({
 	client_version: v.nullable(v.string()),
 	user_agent: v.nullable(v.string()),
 	protocol: v.nullable(describe(v.string(), "The MCP revision it spoke")),
-	arg_keys: describe(v.array(v.string()), "Its arguments' names, never their values"),
+	arg_keys: describe(
+		v.array(v.string()),
+		"Its arguments' names, a REST request's query's, never their values",
+	),
 });
 
 const AgentCallPage = v.object({
@@ -141,18 +148,19 @@ export function agentDocs(h: DocHelpers): Record<AgentOperation, Doc> {
 	return {
 		listAgentCalls: {
 			summary:
-				"Agents' MCP tool calls, the newest first, kept 30 days: each its tool, outcome and error code, milliseconds, answer size, credential and template, client, and its arguments' names, never their values or the answer. With `breakdown`, their totals by it. Never events: not counted in the daily quota, nor in any question",
+				"Agents' MCP tool calls, and REST requests by limited credentials, the newest first, kept 30 days: each its tool (a request's operation), outcome and error code, milliseconds, answer size, credential and template, client, and its arguments' names, never their values or the answer. With `breakdown`, their totals by it. Never events: not counted in the daily quota, nor in any question",
 			parameters: [
 				query("from", "From, as any instant (§3.4); default `-7d`"),
 				query("to", "Before; default now"),
 				query("tool", "Only these tools; repeat it for more"),
 				query("outcome", "`ok` or `error`", { type: "string", enum: ["ok", "error"] }),
+				query("via", "`mcp` or `api`", { type: "string", enum: ["mcp", "api"] }),
 				query("credential", "Only this credential's: a token's id, `oauth:<person>`, `admin`"),
 				query("client", "Only this client's, by the name it gives"),
 				query("code", "Only those that failed with this code"),
-				query("breakdown", "Totals by `tool`, `client`, `credential`, `code` or `outcome`", {
+				query("breakdown", "Totals by `tool`, `client`, `credential`, `code`, `outcome` or `via`", {
 					type: "string",
-					enum: ["tool", "client", "credential", "code", "outcome"],
+					enum: ["tool", "client", "credential", "code", "outcome", "via"],
 				}),
 				...page,
 			],

@@ -1356,7 +1356,10 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 
 	// Agents' tool calls and reported gaps (API.md §5.48).
 	recordAgentCalls(project: string, calls: AgentCall[]) {
-		this.of(project).agents.recordCalls(calls);
+		return this.of(project).agents.recordCalls(calls);
+	}
+	releaseToolAlert(project: string, tool: string, at: number) {
+		this.of(project).agents.releaseAlert(tool, at);
 	}
 	agentCalls(project: string, query: AgentCallQuery) {
 		return this.of(project).agents.calls(query);
@@ -2008,8 +2011,11 @@ export function objectLibrary(namespace: DurableObjectNamespace<LibraryDO>, proj
 		},
 		endpointUsage: (query: UsageQuery) =>
 			answered<UsageRow[]>(stub().endpointUsage(project, structuredClone(query))),
-		recordAgentCalls: async (calls: AgentCall[]) => {
-			await stub().recordAgentCalls(project, structuredClone(calls));
+		/** The failures among them that claimed their tool's alert, to be told. */
+		recordAgentCalls: (calls: AgentCall[]) =>
+			answered<AgentCall[]>(stub().recordAgentCalls(project, structuredClone(calls))),
+		releaseToolAlert: async (tool: string, at: number) => {
+			await stub().releaseToolAlert(project, tool, at);
 		},
 		agentCalls: (query: AgentCallQuery) =>
 			answered<{ calls: StoredAgentCall[]; has_more: boolean }>(

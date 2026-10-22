@@ -80,6 +80,13 @@ export const CHANGE_REQUEST_CREATED = "$change_request_created";
  */
 export const AGENT_GAP_REPORTED = "$agent_gap_reported";
 
+/**
+ * A tool agents call started failing (API.md §5.48), an MCP tool or a REST
+ * operation: told once a tool, then again after 30 minutes. plovent's own,
+ * where PostHog's "A tool call failed" hears `$mcp_tool_call` events.
+ */
+export const AGENT_TOOL_FAILED = "$agent_tool_failed";
+
 /** PostHog's `isInternalErrorTrackingEvent`, and plovent's threshold: the events whose exception's properties are spread for filters. */
 const ERROR_TRACKING_EVENTS: ReadonlySet<string> = new Set([
 	ERROR_TRACKING_ISSUE_CREATED,
@@ -106,6 +113,7 @@ export const INTERNAL_ALERT_EVENTS = [
 	ERROR_TRACKING_ISSUE_THRESHOLD,
 	CHANGE_REQUEST_CREATED,
 	AGENT_GAP_REPORTED,
+	AGENT_TOOL_FAILED,
 ] as const;
 
 /**

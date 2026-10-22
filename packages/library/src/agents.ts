@@ -11,6 +11,13 @@
  *
  * Calls are kept 30 days and 100,000 a project, the newest; gaps 365 days and
  * 10,000. A credential reports at most ten gaps an hour.
+ *
+ * A REST request by a limited credential is a call too, `via: "api"`, its
+ * operation's id the tool. A call that failed on plovent's side, not the
+ * agent's (`isFailure`), claims its tool's alert: the first a tool, then the
+ * first after 30 minutes, as PostHog's "A tool call failed" masks one tool's
+ * (`frontend/src/scenes/hog-functions/sub-templates/sub-templates.ts` and
+ * `nodejs/src/cdp/services/monitoring/hog-masker.service.ts`, at `0899a94`).
  */
 
 import type { Sql, Transact } from "./sql.ts";
@@ -28,6 +35,12 @@ export const GAP_RETENTION_MS = 365 * DAY_MS;
 export const GAPS_KEPT = 10_000;
 /** How many gaps one credential may report an hour. */
 export const GAPS_PER_HOUR = 10;
+/**
+ * How long one failing tool is told of once: PostHog's
+ * `MCP_ALERT_MASKING_TTL_SECONDS`, "long enough to collapse a retry loop,
+ * short enough that a breakage that is still happening reappears".
+ */
+export const TOOL_ALERT_MS = 30 * 60_000;
 
 /** The agents' tables, as the fourteenth migration makes them. */
 export const AGENT_TABLES: readonly string[] = [
@@ -69,11 +82,24 @@ export const AGENT_TABLES: readonly string[] = [
 	"CREATE INDEX agent_gaps_by_time ON agent_gaps (at)",
 ];
 
-/** One tool call, as the MCP server saw it: never an argument's value, nor the answer. */
+/**
+ * REST requests as calls, and the failing tools told of, as the sixteenth
+ * migration makes them: a call's `via`, every earlier one MCP's; and each
+ * tool's alert, when its window opened.
+ */
+export const AGENT_API_TABLES: readonly string[] = [
+	"ALTER TABLE agent_calls ADD COLUMN via TEXT NOT NULL DEFAULT 'mcp'",
+	"CREATE TABLE agent_tool_alerts (tool TEXT PRIMARY KEY, at INTEGER NOT NULL)",
+];
+
+/** One tool call, as the MCP server or the API saw it: never an argument's value, nor the answer. */
 export interface AgentCall {
 	/** When it was asked, epoch ms. */
 	at: number;
+	/** A tool's name; a REST request's operation's id. */
 	tool: string;
+	/** An MCP tool call, or a REST request by a limited credential. */
+	via: "mcp" | "api";
 	outcome: "ok" | "error";
 	/** The API's `code` where it refused, or the server's own: `unknown_tool`, `rate_limited`, … */
 	code: string | null;
@@ -93,8 +119,36 @@ export interface AgentCall {
 	user_agent: string | null;
 	/** The MCP revision the request spoke. */
 	protocol: string | null;
-	/** The arguments' names, as sent: at most 20. */
+	/** The arguments' names, as sent, a REST request's query's: at most 20. */
 	arg_keys: string[];
+}
+
+/**
+ * The codes the MCP server answers an agent's own mistake with, before the
+ * API is asked: a tool by no name it has, one it is not offered, a call of
+ * the wrong shape, or too many calls.
+ */
+const AGENTS_OWN = new Set([
+	"unknown_tool",
+	"not_offered",
+	"invalid_params",
+	"invalid_arguments",
+	"rate_limited",
+]);
+
+/**
+ * Whether a call failed on plovent's side, so no other call the agent could
+ * make would fix it: a 5xx, but 501, a part of the contract not built or not
+ * bound, which says so; or an error with a success's status. Not a 4xx, nor
+ * the MCP server's own refusals: what the agent sent, the scopes it holds, a
+ * rate. PostHog's alert hears every errored call (`$mcp_is_error`), its
+ * `validation`, `permission` and `api_4xx` too.
+ */
+export function isFailure(call: Pick<AgentCall, "outcome" | "status" | "code">): boolean {
+	if (call.outcome !== "error") return false;
+	if (call.status === null) return call.code === null || !AGENTS_OWN.has(call.code);
+	if (call.status === 501) return false;
+	return call.status >= 500 || call.status < 400;
 }
 
 export interface StoredAgentCall extends AgentCall {
@@ -108,6 +162,7 @@ export interface AgentCallQuery {
 	to: number;
 	tools?: string[];
 	outcome?: "ok" | "error";
+	via?: "mcp" | "api";
 	credential?: string;
 	client?: string;
 	code?: string;
@@ -116,7 +171,14 @@ export interface AgentCallQuery {
 	limit: number;
 }
 
-export const AGENT_CALL_BREAKDOWNS = ["tool", "client", "credential", "code", "outcome"] as const;
+export const AGENT_CALL_BREAKDOWNS = [
+	"tool",
+	"client",
+	"credential",
+	"code",
+	"outcome",
+	"via",
+] as const;
 export type AgentCallBreakdown = (typeof AGENT_CALL_BREAKDOWNS)[number];
 
 /** Calls added up by one of their fields. */
@@ -175,6 +237,7 @@ function callOf(row: Row): StoredAgentCall {
 		id: Number(row.seq),
 		at: Number(row.at),
 		tool: String(row.tool),
+		via: row.via === "api" ? "api" : "mcp",
 		outcome: row.outcome === "error" ? "error" : "ok",
 		code: text(row.code),
 		status: row.status === null || row.status === undefined ? null : Number(row.status),
@@ -219,6 +282,7 @@ function callsWhere(query: Omit<AgentCallQuery, "limit">): { where: string; bind
 	}
 	for (const [column, value] of [
 		["outcome", query.outcome],
+		["via", query.via],
 		["credential", query.credential],
 		["client", query.client],
 		["code", query.code],
@@ -244,17 +308,25 @@ export class AgentRecord {
 		this.transact = transact;
 	}
 
-	/** Tool calls kept, in one write; what is past 30 days, or past the newest 100,000, goes. */
-	recordCalls(calls: readonly AgentCall[]): void {
-		if (calls.length === 0) return;
-		this.transact(() => {
+	/**
+	 * Tool calls kept, in one write; what is past 30 days, or past the newest
+	 * 100,000, goes. The failures that claimed their tool's alert are
+	 * answered, to be told (`isFailure`): a tool's first, then its first 30
+	 * minutes or more after the one told, the window not moved by those in
+	 * it, as PostHog's masker sets its key's expiry only once (`EXPIRE … NX`).
+	 */
+	recordCalls(calls: readonly AgentCall[]): AgentCall[] {
+		if (calls.length === 0) return [];
+		return this.transact(() => {
+			const claimed: AgentCall[] = [];
 			for (const call of calls) {
 				this.sql.exec(
-					`INSERT INTO agent_calls (at, tool, outcome, code, status, ms, bytes, credential, template,
+					`INSERT INTO agent_calls (at, tool, via, outcome, code, status, ms, bytes, credential, template,
 						auth, client, client_version, user_agent, protocol, arg_keys)
-					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 					call.at,
 					call.tool,
+					call.via,
 					call.outcome,
 					call.code,
 					call.status,
@@ -269,6 +341,7 @@ export class AgentRecord {
 					call.protocol,
 					JSON.stringify(call.arg_keys),
 				);
+				if (isFailure(call) && this.claimAlert(call.tool, call.at)) claimed.push(call);
 			}
 			const newest = Math.max(...calls.map((call) => call.at));
 			this.sql.exec("DELETE FROM agent_calls WHERE at < ?", newest - CALL_RETENTION_MS);
@@ -276,7 +349,32 @@ export class AgentRecord {
 				"DELETE FROM agent_calls WHERE seq <= (SELECT max(seq) FROM agent_calls) - ?",
 				CALLS_KEPT,
 			);
+			return claimed;
 		});
+	}
+
+	/** Whether a failure at `at` opens its tool's window: none open, or the last closed. */
+	private claimAlert(tool: string, at: number): boolean {
+		const open = this.sql
+			.exec<Row>("SELECT at FROM agent_tool_alerts WHERE tool = ?", tool)
+			.toArray()[0];
+		if (open && at < Number(open.at) + TOOL_ALERT_MS) return false;
+		this.sql.exec(
+			`INSERT INTO agent_tool_alerts (tool, at) VALUES (?, ?)
+			 ON CONFLICT (tool) DO UPDATE SET at = excluded.at`,
+			tool,
+			at,
+		);
+		return true;
+	}
+
+	/**
+	 * A claim given back, where telling of it failed, so the tool's next
+	 * failure is told: PostHog's masker's `release`. Only the claim made at
+	 * `at`; a later one stands.
+	 */
+	releaseAlert(tool: string, at: number): void {
+		this.sql.exec("DELETE FROM agent_tool_alerts WHERE tool = ? AND at = ?", tool, at);
 	}
 
 	/** Calls, the newest first: a page, and whether there are more. */

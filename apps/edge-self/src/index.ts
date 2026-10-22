@@ -141,6 +141,7 @@ import {
 	type DestinationMessage,
 	destinationDispatcher,
 	DestinationsDO,
+	type InternalEvent,
 	internalEvents,
 	listeningDestinations,
 	objectDestinations,
@@ -276,7 +277,7 @@ import {
 	sourceMapHosts,
 } from "@plovent/error-tracking";
 
-import { agentCallsOf } from "./agentcalls.ts";
+import { agentCallsOf, restCallsOf, throughBinding } from "./agentcalls.ts";
 import { DAILY_JOB_NAME, DailyJob } from "./daily-job.ts";
 import { type EmailEnv, emailSenderOf } from "./email.ts";
 import {
@@ -717,6 +718,17 @@ function internalEventsOf(env: Env) {
 			siteUrl: (env.PUBLIC_URL ?? "").replace(/\/+$/, ""),
 		}),
 	});
+}
+
+/**
+ * A failing tool told to the project's internal destinations (API.md §5.48),
+ * where there are destinations.
+ */
+function toolFailuresOf(env: Env) {
+	const events = internalEventsOf(env);
+	return events
+		? (project: string, event: InternalEvent) => events.emit(project, event)
+		: undefined;
 }
 
 /** The API's way to the project's internal destinations, where there are destinations. */
@@ -2359,7 +2371,7 @@ const worker = {
 		}
 		if (pathname === MCP_PATH) {
 			const { MCP_RATE } = env;
-			const agentCalls = agentCallsOf(env);
+			const agentCalls = agentCallsOf(env, toolFailuresOf(env));
 			return handleMcp(request, {
 				// The caller where OAuth named it, and how the call came: its tool and client (§5.45).
 				api: async (asked, caller, via) =>
@@ -2409,7 +2421,14 @@ const worker = {
 				new Response(null, { status: 404 })
 			);
 		}
-		const api = await handleApi(request, apiEnv, apiOptions);
+		// A REST request from the internet, recorded as a tool call is where a
+		// limited credential made it; never one through an entrypoint (§5.48).
+		// Only the API's paths: ingest's requests are spared the work.
+		const restCalls =
+			pathname === "/v0" || pathname.startsWith("/v0/")
+				? restCallsOf(env, request, (promise) => ctx.waitUntil(promise), toolFailuresOf(env))
+				: {};
+		const api = await handleApi(request, apiEnv, { ...apiOptions, ...restCalls });
 		if (api) return api;
 
 		const cf = request.cf as IncomingRequestCfProperties | undefined;
@@ -2844,7 +2863,21 @@ export class Tokens extends placed(WorkerEntrypoint)<Env> {
 export class Site extends placed(WorkerEntrypoint)<Env> {
 	override async fetch(request: Request): Promise<Response> {
 		SITE_REQUESTS.add(request);
-		return worker.fetch(request, this.env, this.ctx);
+		return worker.fetch(throughBinding(request), this.env, this.ctx);
+	}
+}
+
+/**
+ * The entrypoint the auth Worker's `API` binding names (`"entrypoint":
+ * "AuthPages"`): everything the deployment answers, as over the internet,
+ * for its pages — a person signing in with a token, approving a change
+ * request, watching a recording. A person's calls, not an agent's, so none
+ * is recorded as an agent's call (API.md §5.48). Only a Worker on this
+ * account can hold such a binding, so no caller from outside can pass as it.
+ */
+export class AuthPages extends WorkerEntrypoint<Env> {
+	override async fetch(request: Request): Promise<Response> {
+		return worker.fetch(throughBinding(request), this.env, this.ctx);
 	}
 }
 

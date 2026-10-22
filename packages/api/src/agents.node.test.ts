@@ -3,15 +3,18 @@
  * kept with who reported it, told to the project's internal destinations,
  * refused past ten an hour a credential, and read back with
  * `activity_log:read`; tool calls the MCP server recorded, listed and added
- * up. Over a real `LibraryDO` on `node:sqlite`. How the MCP server records
- * them is `packages/mcp/src/agentcalls.test.ts`.
+ * up; and REST requests by limited credentials recorded as tool calls are,
+ * never a value, never a call made in-process. Over a real `LibraryDO` on
+ * `node:sqlite`. How the MCP server records them is
+ * `packages/mcp/src/agentcalls.test.ts`.
  */
 
 import type { InternalEvent } from "@plovent/destinations";
 import type { AgentCall } from "@plovent/library";
 import { describe, expect, it } from "vitest";
 import { nodeSql } from "../../destinations/src/sql.fixture.ts";
-import { type Json, libraryProject } from "./library.fixture.ts";
+import { handleApi } from "./api.ts";
+import { ADMIN, type Json, libraryProject } from "./library.fixture.ts";
 
 const GAP = {
 	kind: "missing_tool",
@@ -35,6 +38,7 @@ function project() {
 const call = (fields: Partial<AgentCall>): AgentCall => ({
 	at: Date.parse("2026-10-21T11:00:00Z"),
 	tool: "trend",
+	via: "mcp",
 	outcome: "ok",
 	code: null,
 	status: 200,
@@ -211,5 +215,133 @@ describe("GET /v0/agent_calls", () => {
 		expect(
 			(await p.call("GET", "/v0/agent_calls", undefined, await p.issue(["query:read"]))).status,
 		).toBe(403);
+	});
+});
+
+describe("a REST request by a limited credential", () => {
+	/** A project whose REST requests are recorded, each once its answer is sent. */
+	function recording(options: Parameters<typeof libraryProject>[1] = {}) {
+		const recorded: Array<{ project: string; call: AgentCall }> = [];
+		const kept: Promise<unknown>[] = [];
+		const p = libraryProject(nodeSql(), {
+			at: "2026-10-21T12:00:00Z",
+			agentCalls: (project, call) => void recorded.push({ project, call }),
+			waitUntil: (promise) => void kept.push(promise),
+			...options,
+		});
+		const settled = async () => {
+			await Promise.all(kept);
+			return recorded;
+		};
+		return { ...p, recorded, settled };
+	}
+
+	it("is recorded as a tool call is: its operation, via the API, status, bytes as sent and time", async () => {
+		const p = recording();
+		const agent = await p.issue(["agent"]);
+		const root = await p.call("GET", "/v0", undefined, agent);
+		const id = (root.body.token as Json).id as string;
+		const listed = await p.call(
+			"GET",
+			"/v0/agent_gaps?kind=missing_tool&from=-1d&tool=jane%40example.com",
+			undefined,
+			agent,
+		);
+		expect(listed.status).toBe(200);
+		const recorded = await p.settled();
+		expect(recorded.map(({ call }) => call.tool)).toEqual(["project", "listAgentGaps"]);
+		expect(recorded[1]).toEqual({
+			project: "test",
+			call: {
+				at: Date.parse("2026-10-21T12:00:00Z"),
+				tool: "listAgentGaps",
+				via: "api",
+				outcome: "ok",
+				code: null,
+				status: 200,
+				ms: expect.any(Number),
+				bytes: JSON.stringify(listed.body).length,
+				credential: id,
+				template: "agent",
+				auth: "token",
+				client: null,
+				client_version: null,
+				user_agent: null,
+				protocol: null,
+				arg_keys: ["kind", "from", "tool"],
+			},
+		});
+		// Never a value, nor the token.
+		const text = JSON.stringify(recorded);
+		for (const value of ["missing_tool", "-1d", "jane", agent]) expect(text).not.toContain(value);
+	});
+
+	it("says why it was refused or failed, by the API's code", async () => {
+		const engine = {
+			run: async () => {
+				throw new Error("R2 SQL is down");
+			},
+		};
+		const p = recording({ engine });
+		const narrow = await p.issue(["query:read"]);
+		const refused = await p.call("GET", "/v0/agent_gaps", undefined, narrow);
+		expect(refused.status).toBe(403);
+		const failed = await p.call(
+			"POST",
+			"/v0/query",
+			{ kind: "trend", series: [{ event: "$pageview" }], window: { from: "-7d" } },
+			narrow,
+		);
+		expect(failed.status).toBeGreaterThanOrEqual(500);
+		const recorded = await p.settled();
+		expect(recorded.map(({ call }) => [call.tool, call.outcome, call.status, call.code])).toEqual([
+			["listAgentGaps", "error", 403, refused.body.code],
+			["query", "error", failed.status, failed.body.code],
+		]);
+		expect(recorded[0]?.call.bytes).toBe(JSON.stringify(refused.body).length);
+	});
+
+	it("is not a full-access token's, ADMIN_TOKEN's, or an unauthenticated one's", async () => {
+		const p = recording();
+		const full = await p.issue(["*"], true);
+		expect((await p.call("GET", "/v0", undefined, full)).status).toBe(200);
+		expect((await p.call("GET", "/v0", undefined, ADMIN)).status).toBe(200);
+		expect((await p.call("GET", "/v0", undefined, "phx_not_a_token")).status).toBe(401);
+		expect((await p.call("GET", "/v0/openapi.json")).status).toBe(200);
+		expect(await p.settled()).toEqual([]);
+	});
+
+	it("is never one asked in-process, with the caller or `via` the MCP server gives", async () => {
+		const recorded: AgentCall[] = [];
+		const p = libraryProject(nodeSql());
+		const agent = await p.issue(["agent"]);
+		const ask = (options: Parameters<typeof handleApi>[2]) =>
+			handleApi(
+				new Request("https://example.com/v0/agent_gaps", {
+					headers: { authorization: `Bearer ${agent}` },
+				}),
+				{ ADMIN_TOKEN: ADMIN, PROJECT_ID: "test" },
+				{
+					tokens: undefined,
+					library: p.library,
+					...options,
+					agentCalls: (_, call) => recorded.push(call),
+				},
+			);
+		const caller = {
+			id: "oauth:jane",
+			label: "Jane",
+			scopes: ["activity_log:read" as const],
+			template: "agent",
+			limited: true,
+		};
+		for (const asked of [{ caller }, { caller, via: { via: "mcp" as const } }]) {
+			const answered = await ask(asked);
+			expect(answered?.status).toBe(200);
+			// Its answer sent, where a record would be made.
+			await answered?.text();
+		}
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(recorded).toEqual([]);
 	});
 });

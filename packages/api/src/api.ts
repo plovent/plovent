@@ -166,6 +166,7 @@ import {
 	readQuestion,
 } from "./question.ts";
 import {
+	type AgentCall,
 	type AlertView,
 	checkQuestionAt,
 	type LibraryClient,
@@ -313,6 +314,7 @@ import {
 import * as promptsApi from "./prompts.ts";
 import * as sharing from "./sharing.ts";
 import * as agents from "./agents.ts";
+import { recordApiCall, type RouteSeen } from "./apicalls.ts";
 import { actionFieldsOf, actionIdsIn, actionJson, listedActions, loadActions } from "./actions.ts";
 import { cohortIdsIn, loadCohorts } from "./cohorts.ts";
 import { groupTypesOf, namesGroupTypes } from "./groups.ts";
@@ -664,6 +666,14 @@ export interface ApiOptions {
 	 */
 	via?: agentWrites.Via;
 	/**
+	 * Where a REST request by a limited credential is recorded, as tool calls
+	 * are (§5.48): its operation, outcome, time and size, never a value. The
+	 * deployment hands it only for a request from outside, never one through
+	 * a service binding; and a call made with `caller` or `via`, in-process,
+	 * is never recorded here. Without it, none is.
+	 */
+	agentCalls?: (project: string, call: AgentCall) => void;
+	/**
 	 * Where a person approves a change request (§5.45): the auth Worker's
 	 * page, where the deployment has one. Without it, a request is approved
 	 * with its route alone.
@@ -803,26 +813,52 @@ export async function handleApi(
 	// PostHog's prompt fetch, at the path its SDKs ask (§5.42).
 	const prompts = promptsApi.sdkPromptsRoute(path);
 	if (!definitions && !prompts && path !== "/v0" && !path.startsWith("/v0/")) return null;
+	// A REST request recorded as a tool call is (§5.48): where the deployment
+	// hands a recorder, and never one asked in-process, as the MCP server's
+	// are, with their caller or `via`: those are their tool call's.
+	const record = options.agentCalls && !options.caller && !options.via ? options.agentCalls : null;
+	const at = (options.now ?? Date.now)();
+	const started = Date.now();
+	const seen: RouteSeen = {};
+	let response: Response;
+	let thrownCode: string | null = null;
 	try {
-		if (prompts) return await promptsForSdk(asked, env, options, prompts);
+		if (prompts) response = await promptsForSdk(asked, env, options, prompts);
 		// A site's own server's flags, asked as `/flags/definitions` is (§5.46).
-		if (path === "/v0/flags/local") return await localFlags(asked, env, options);
-		return definitions
-			? await flagDefinitions(asked, env, options)
-			: await route(path, asked, env, options);
+		else if (path === "/v0/flags/local") response = await localFlags(asked, env, options);
+		else
+			response = definitions
+				? await flagDefinitions(asked, env, options)
+				: await route(path, asked, env, options, record ? seen : undefined);
 	} catch (error) {
-		if (error instanceof ApiError) return error.response();
-		// Named, not dumped: a request body can hold a person's properties.
-		console.error(
-			"api failed",
-			error instanceof Error ? `${error.name}: ${error.message}` : "error",
-		);
-		return new ApiError(500, {
-			type: "server_error",
-			code: "internal",
-			detail: "something went wrong on the server; its logs say what",
-		}).response();
+		if (error instanceof ApiError) {
+			response = error.response();
+			thrownCode = error.body.code;
+		} else {
+			// Named, not dumped: a request body can hold a person's properties.
+			console.error(
+				"api failed",
+				error instanceof Error ? `${error.name}: ${error.message}` : "error",
+			);
+			response = new ApiError(500, {
+				type: "server_error",
+				code: "internal",
+				detail: "something went wrong on the server; its logs say what",
+			}).response();
+			thrownCode = "internal";
+		}
 	}
+	if (!record) return response;
+	return recordApiCall({
+		request: asked,
+		seen,
+		at,
+		started,
+		response,
+		thrownCode,
+		record,
+		...(options.waitUntil ? { waitUntil: options.waitUntil } : {}),
+	});
 }
 
 /**
@@ -3191,6 +3227,7 @@ async function route(
 	request: Request,
 	env: ApiEnv,
 	options: ApiOptions,
+	seen?: RouteSeen,
 ): Promise<Response> {
 	const found = operationsAt(path);
 	const operation = found?.operations.find((o) => o.method === request.method);
@@ -3239,6 +3276,9 @@ async function route(
 	refuseParked(options.products, pathProduct(operation.path));
 	const url = new URL(request.url);
 	const scoped = scopeOf(request, url, env, options, caller);
+	// Whose call this is, and to which operation and project, for its record (§5.48).
+	if (seen)
+		Object.assign(seen, { operation: operation.id, caller, project: projectOf(scoped.env) });
 	const asked: Asked = {
 		request,
 		url,
@@ -3251,7 +3291,7 @@ async function route(
 		now,
 		project: scoped.project,
 	};
-	return answer(operation, asked);
+	return answer(operation, asked, seen);
 }
 
 /**
@@ -3287,7 +3327,7 @@ function scopeOf(
  * copy of the call is kept before its handler reads it, for the request to
  * make again. A refusal that stands names the template behind it.
  */
-async function answer(operation: Operation, asked: Asked): Promise<Response> {
+async function answer(operation: Operation, asked: Asked, seen?: RouteSeen): Promise<Response> {
 	const copy =
 		isLimited(asked.caller) && asked.request.method !== "GET" ? asked.request.clone() : null;
 	try {
@@ -3319,7 +3359,10 @@ async function answer(operation: Operation, asked: Asked): Promise<Response> {
 			},
 			error,
 		);
-		if (escalated instanceof Response) return escalated;
+		if (escalated instanceof Response) {
+			if (seen) seen.escalated = true;
+			return escalated;
+		}
 		// Refused: a dry run's says whether the write itself would be asked of a person.
 		throw error.named(asked.caller).asking(escalated !== null);
 	}
