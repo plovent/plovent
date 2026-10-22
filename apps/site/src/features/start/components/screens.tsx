@@ -66,11 +66,13 @@ export function SignInScreen({ available, error }: { available: boolean; error?:
 					</Text>
 				)}
 				{available && (
-					<SignInButton
-						onClick={(link) => live.capture("cta_clicked", { cta: "start_sign_in" }, link)}
-					/>
+					<Row>
+						<SignInButton
+							onClick={(link) => live.capture("cta_clicked", { cta: "start_sign_in" }, link)}
+						/>
+					</Row>
 				)}
-				<Stack as="ul" gap="s">
+				<Stack gap="s">
 					<Text as="p" variant="small" tone="muted" wrap="pretty">
 						Cloudflare asks you what plovent may do: create Workers, a bucket and its tables, a
 						queue and a database in the account you choose.

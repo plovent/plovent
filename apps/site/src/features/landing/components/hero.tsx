@@ -63,8 +63,15 @@ export function Hero() {
 						actions={[
 							{
 								label: "Sign in with Cloudflare",
-								icon: <CloudIcon size={20} weight="fill" aria-hidden="true" />,
-								variant: "primary",
+								icon: (
+									<CloudIcon
+										size={22}
+										weight="fill"
+										className="text-cloudflare-button-rim"
+										aria-hidden="true"
+									/>
+								),
+								variant: "cloudflare",
 								href: "/auth/cloudflare",
 								onClick: (event) =>
 									live.capture("cta_clicked", { cta: "hero_sign_in" }, event.currentTarget),

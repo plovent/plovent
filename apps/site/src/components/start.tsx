@@ -36,11 +36,16 @@ export function Panel({ children, enter }: { children: ReactNode; enter?: number
 export function SignInButton({ onClick }: { onClick?: (link: HTMLAnchorElement) => void }) {
 	return (
 		<Button
-			variant="primary"
+			variant="cloudflare"
 			href="/auth/cloudflare"
 			onClick={(event) => onClick?.(event.currentTarget)}
 		>
-			<CloudIcon size={20} weight="fill" aria-hidden="true" />
+			<CloudIcon
+				size={22}
+				weight="fill"
+				className="text-cloudflare-button-rim"
+				aria-hidden="true"
+			/>
 			Sign in with Cloudflare
 		</Button>
 	);

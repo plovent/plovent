@@ -11,8 +11,11 @@ const SIZES = {
 
 const VARIANTS = {
 	primary:
-		"bg-action text-action-ink shadow-action hover:bg-action-hover hover:text-action-hover-ink hover:shadow-action-hover",
-	glass: "relative isolate text-hero-ink frost-ghost hover:frost-ghost-hover",
+		"rounded-full bg-action text-action-ink shadow-action hover:bg-action-hover hover:text-action-hover-ink hover:shadow-action-hover",
+	glass: "relative isolate rounded-full text-hero-ink frost-ghost hover:frost-ghost-hover",
+	/** Cloudflare's own button's look, for the one action that goes to Cloudflare. */
+	cloudflare:
+		"rounded-md border-2 border-cloudflare-button-rim bg-cloudflare-button text-cloudflare-button-ink hover:bg-cloudflare-button-hover",
 } as const;
 
 /** The glass each size refracts with: rounder and deeper on the bigger button. */
@@ -34,7 +37,7 @@ export function Button({ variant, size = "regular", children, ...props }: Button
 	return (
 		<a
 			className={cx(
-				"press inline-flex cursor-pointer items-center gap-2 rounded-full font-sans font-medium leading-none no-underline",
+				"press inline-flex cursor-pointer items-center gap-2 font-sans font-medium leading-none no-underline",
 				SIZES[size],
 				VARIANTS[variant],
 			)}
