@@ -14,6 +14,7 @@ describe("adding a package in each manager", () => {
 			"bun add -d @plovent/vite",
 			"npm install -D @plovent/vite",
 			"yarn add -D @plovent/vite",
+			"nub add -D @plovent/vite",
 		]);
 	});
 

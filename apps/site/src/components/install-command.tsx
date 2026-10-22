@@ -1,6 +1,6 @@
 /**
  * Adding a package, in the reader's package manager: a picker of pnpm, bun,
- * npm and yarn beside the command to copy, as obrigado.dev has it. The
+ * npm, yarn and nub beside the command to copy, as obrigado.dev has it. The
  * choice is remembered, and shared by every one on the page
  * (lib/package-managers.ts). The server renders pnpm's, which is also what a
  * reader without scripts gets.
@@ -28,7 +28,7 @@ import { CopyCommand } from "./copy-command.tsx";
  * a hand-made logo is a claim about someone else's identity. Bun's takes the
  * text's colour, as simple-icons records it without one.
  */
-const MARKS: Record<PackageManagerId, { fill: string; path: string }> = {
+const MARKS: Record<Exclude<PackageManagerId, "nub">, { fill: string; path: string }> = {
 	pnpm: {
 		fill: "fill-brand-pnpm",
 		path: "M0 0v7.5h7.5V0zm8.25 0v7.5h7.498V0zm8.25 0v7.5H24V0zM2 2h3.5v3.5H2zm8.25 0h3.498v3.5H10.25zm8.25 0H22v3.5h-3.5zM8.25 8.25v7.5h7.498v-7.5zm8.25 0v7.5H24v-7.5zm2 2H22v3.5h-3.5zM0 16.5V24h7.5v-7.5zm8.25 0V24h7.498v-7.5zm8.25 0V24H24v-7.5z",
@@ -47,7 +47,22 @@ const MARKS: Record<PackageManagerId, { fill: string; path: string }> = {
 	},
 };
 
+/** nub's own icon, from its repository (site/public/icon.svg, MIT): not in simple-icons yet. */
+function NubMark() {
+	return (
+		<svg className="size-4 flex-none" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+			<rect className="fill-black" width="32" height="32" rx="7" />
+			<path
+				className="fill-brand-nub-ink"
+				d="M10.977334851936218 11.698405466970385V20.64145785876993L13.050227790432801 21.337357630979497V21.9H6.106036446469248V21.337357630979497L8.223348519362187 20.611845102505693V12.03895216400911Q7.956833712984054 11.728018223234622 7.4904328018223225 11.468906605922548Q7.024031890660591 11.209794988610476 6.106036446469248 10.89886104783599V10.469476082004554L10.074145785876993 8.899999999999999H10.429498861047836ZM14.708542141230067 21.337357630979497 16.79624145785877 20.64145785876993V13.638041002277902Q16.79624145785877 12.882915717539861 16.485307517084284 12.342482915717538Q16.174373576309797 11.802050113895215 15.567312072892939 11.520728929384964Q14.960250569476083 11.239407744874713 14.071867881548975 11.239407744874713Q12.97619589977221 11.239407744874713 12.058200455580867 11.616970387243732Q11.140205011389522 11.994533029612754 10.740432801822323 12.542369020501138L10.162984054669703 12.024145785876991Q10.992141230068338 11.120956719817766 11.717653758542141 10.521298405466968Q12.443166287015945 9.92164009111617 13.109453302961274 9.566287015945328Q13.775740318906605 9.210933940774485 14.471640091116171 9.055466970387242Q15.16753986332574 8.899999999999999 15.922665148063782 8.899999999999999Q17.77346241457859 8.899999999999999 18.661845102505694 10.062300683371298Q19.5502277904328 11.224601366742595 19.5502277904328 13.712072892938494V20.611845102505693L21.69715261958998 21.337357630979497V21.9H14.708542141230067Z"
+			/>
+			<circle className="fill-brand-nub-dot" cx="25.295" cy="20.175" r="2.3" />
+		</svg>
+	);
+}
+
 function Mark({ id }: { id: PackageManagerId }) {
+	if (id === "nub") return <NubMark />;
 	return (
 		<svg className="size-4 flex-none" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
 			<path className={MARKS[id].fill} d={MARKS[id].path} />

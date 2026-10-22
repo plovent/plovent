@@ -1,7 +1,7 @@
 /**
  * The command that adds a package to a site, once per package manager, as
  * obrigado.dev's install picker has it: pnpm first, the one plovent's own
- * docs and skills use, then bun, npm and yarn. Each adds it as a dev
+ * docs and skills use, then bun, npm, yarn and nub. Each adds it as a dev
  * dependency, as the docs' `pnpm add -D` does, since the plugins run at
  * build time only.
  *
@@ -14,6 +14,8 @@ export const PACKAGE_MANAGERS = [
 	{ id: "bun", label: "bun", addDev: "bun add -d" },
 	{ id: "npm", label: "npm", addDev: "npm install -D" },
 	{ id: "yarn", label: "yarn", addDev: "yarn add -D" },
+	// Node with a pnpm-shaped installer (nubjs.com/docs: `nub add -E -D react`).
+	{ id: "nub", label: "nub", addDev: "nub add -D" },
 ] as const;
 
 export type PackageManagerId = (typeof PACKAGE_MANAGERS)[number]["id"];
