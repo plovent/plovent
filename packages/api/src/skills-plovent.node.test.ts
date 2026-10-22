@@ -163,9 +163,12 @@ describe("plovent's own skills", () => {
 			description: skill.frontmatter.description,
 			license: "Apache-2.0",
 		});
-		expect((copied.body.files as Json[]).map((file) => [file.path, file.sha256])).toEqual(
-			skill.files.map((file) => [file.path, file.sha256]),
-		);
+		// A project's files are listed by path; a shipped skill's, each level's files before its folders.
+		const byPath = (files: readonly Json[]) =>
+			files
+				.map((file) => [file.path, file.sha256])
+				.sort(([a], [b]) => String(a).localeCompare(String(b)));
+		expect(byPath(copied.body.files as Json[])).toEqual(byPath(skill.files as unknown as Json[]));
 		// Its frontmatter is the project's: its version written in.
 		expect((copied.body.frontmatter as Json).metadata).toMatchObject({ version: "1" });
 	});

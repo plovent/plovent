@@ -22,6 +22,7 @@ import { parse as parseYaml } from "yaml";
 import {
 	buildCatalog,
 	buildSkill,
+	LINKED,
 	MODULE_PATH,
 	parseFrontmatter,
 	renderModule,
@@ -201,6 +202,29 @@ describe("files and the entry point (test_build_skills.py)", () => {
 		]);
 	});
 
+	// plovent's own: the example sites ship from where they are built and tested.
+	it("ships a linked directory under its path, after its own files, leaving out installs and builds", () => {
+		const dir = root({
+			"linking/SKILL.md": skillMd("linking", "L", "See [it](references/site/vite.config.ts).\n"),
+			"linking/references/guide.md": "g",
+			"site/vite.config.ts": "export default {};\n",
+			"site/src/main.tsx": "main\n",
+			"site/node_modules/vite/index.js": "no",
+			"site/dist/client/main.js": "no",
+			"site/src/routeTree.gen.ts": "no",
+			"site/.env.local": "PLOVENT_API_TOKEN=no",
+		});
+		const skill = buildSkill(join(dir, "linking"), dir, {
+			"references/site": join(dir, "site"),
+		});
+		expect(skill.files.map((file) => [file.path, file.content_type])).toEqual([
+			["references/guide.md", "text/markdown"],
+			["references/site/vite.config.ts", "text/plain"],
+			["references/site/src/main.tsx", "text/plain"],
+		]);
+		expect(LINKED["installing-plovent"]).toBeDefined();
+	});
+
 	// plovent's own: the name a host lists a skill under is its directory's, as the spec has it.
 	it("refuses a skill named otherwise than its directory", () => {
 		const dir = root({ "on-disk/SKILL.md": skillMd("in-frontmatter", "D") });
@@ -314,7 +338,7 @@ describe("the catalog's names, lint, links and files (test_build_skills.py)", ()
 
 describe("the catalog that ships", () => {
 	it("is what a build of `skills/` makes now: run `pnpm --filter @plovent/skills build` if not", () => {
-		const { skills, errors } = buildCatalog(SKILLS_DIR);
+		const { skills, errors } = buildCatalog(SKILLS_DIR, LINKED);
 		expect(errors).toEqual([]);
 		expect(readFileSync(MODULE_PATH, "utf8")).toBe(renderModule(skills));
 	});

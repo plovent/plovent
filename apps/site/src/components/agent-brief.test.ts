@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { BRIEF } from "./agent-brief.ts";
+import { briefFor } from "./agent-brief.ts";
+
+const BRIEF = briefFor("https://plovent.example.com");
 
 describe("the brief for a coding agent", () => {
 	it("is a task, a working start and the installing-plovent skill, without its frontmatter", () => {
@@ -13,6 +15,13 @@ describe("the brief for a coding agent", () => {
 		expect(skill).toContain("# Installing plovent in a site");
 		expect(skill).not.toContain("adapted-from");
 		expect(skill).not.toMatch(/^---\n/m);
+	});
+
+	it("links the skill's own files where the site serves them, the example sites among them", () => {
+		expect(BRIEF).toContain(
+			"(https://plovent.example.com/skills/installing-plovent/references/examples/astro/astro.config.mjs)",
+		);
+		expect(BRIEF).not.toContain("](references/");
 	});
 
 	it("installs as the skill does", () => {

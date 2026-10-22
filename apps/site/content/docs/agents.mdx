@@ -55,4 +55,6 @@ plovent's skills teach an agent its API, and the deployment serves them, so they
 
 The last two are for products a deployment parks unless its `PRODUCTS` offers them. A client that loads MCP's skills extension finds them as `skill://plovent/<name>/SKILL.md`; any other reads them with the `skills`, `skill` and `skill_file` tools. Your project can add skills of its own beside them.
 
-To install plovent with an agent that is not connected yet, the landing page's **Copy for your agent** hands it the `installing-plovent` skill, with a task and a working start.
+`installing-plovent` ships two whole example sites, TanStack Start and Astro, which plovent's tests build on every change, so an agent copies from a site that works.
+
+To install plovent with an agent that is not connected yet, the landing page's **Copy for your agent** hands it the `installing-plovent` skill, with a task and a working start. An agent reading this site finds the same skills and examples from [`/llms.txt`](/llms.txt), with these docs whole at [`/llms-full.txt`](/llms-full.txt).

@@ -48,11 +48,22 @@ export const startInstance = createStart(() => ({
 /** A leading `---` YAML frontmatter block, which the skill opens with. */
 const FRONTMATTER = /^---\r?\n[\s\S]*?\r?\n---\r?\n+/;
 
-/** The brief, as the button copies it. */
-export const BRIEF = [
-	TASK,
-	"--- A WORKING START: TanStack Start on Cloudflare ---",
-	SNIPPET,
-	"--- REFERENCE: plovent's installing-plovent skill ---",
-	skill.replace(FRONTMATTER, "").trim(),
-].join("\n\n");
+/** A link to one of the skill's own files, `](references/…)`, which a pasted brief cannot follow. */
+const SKILL_LINK = /\]\((references\/[^)\s]+)\)/gu;
+
+/**
+ * The brief, as the button copies it from a page at this origin: the skill's
+ * links to its files, the example sites among them, made links to where the
+ * site serves them (`/skills/…`).
+ */
+export const briefFor = (origin: string) =>
+	[
+		TASK,
+		"--- A WORKING START: TanStack Start on Cloudflare ---",
+		SNIPPET,
+		"--- REFERENCE: plovent's installing-plovent skill ---",
+		skill
+			.replace(FRONTMATTER, "")
+			.trim()
+			.replace(SKILL_LINK, (_, path: string) => `](${origin}/skills/installing-plovent/${path})`),
+	].join("\n\n");

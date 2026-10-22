@@ -15,7 +15,7 @@ let brief: string | undefined;
 let loading: Promise<string> | undefined;
 function loadBrief(): Promise<string> {
 	loading ??= import("./agent-brief.ts").then(
-		(module) => (brief = module.BRIEF),
+		(module) => (brief = module.briefFor(location.origin)),
 		(error: unknown) => {
 			// A chunk that failed to arrive is asked for again next time.
 			loading = undefined;

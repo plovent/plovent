@@ -3,7 +3,8 @@
  * `hogli build:skills` (`products/posthog_ai/scripts/build_skills/` at
  * `019dfc5109`) reduced to what a deployment serves. Each directory of
  * `skills/` is a skill: its `SKILL.md` first, then every file under its
- * `references/` and `scripts/`, text only. Its frontmatter is parsed as YAML
+ * `references/` and `scripts/`, then any of the repository's own directories
+ * it ships (`LINKED`), text only. Its frontmatter is parsed as YAML
  * and held to the Agent Skills spec, and to the form plovent writes a
  * project's in, so that every parser reads it alike; every file's digest and
  * size are taken over its exact bytes.
@@ -68,7 +69,9 @@ const CONTENT_TYPES: Record<string, string> = {
 	".sh": "text/x-shellscript",
 	".py": "text/x-python",
 	".ts": "text/plain",
+	".tsx": "text/plain",
 	".js": "text/javascript",
+	".mjs": "text/javascript",
 };
 
 export const contentTypeOf = (path: string): string =>
@@ -149,22 +152,58 @@ function readText(path: string): string {
 	}
 }
 
-/** PostHog's `_bundle_files`: every file under `references/` and `scripts/`, sorted at each level. */
-function bundleFiles(skillDir: string): string[] {
+/** Every file under a directory, sorted at each level, but those of a name in `skip`. */
+function walkFiles(root: string, skip: ReadonlySet<string> = new Set()): string[] {
 	const out: string[] = [];
 	const walk = (dir: string) => {
-		const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
-			a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
-		);
+		const entries = readdirSync(dir, { withFileTypes: true })
+			.filter((entry) => !skip.has(entry.name))
+			.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 		for (const entry of entries.filter((one) => one.isFile())) out.push(join(dir, entry.name));
 		for (const entry of entries.filter((one) => one.isDirectory())) walk(join(dir, entry.name));
 	};
-	for (const subdir of [...ALLOWED_SUBDIRS].sort()) {
-		const path = join(skillDir, subdir);
-		if (existsSync(path) && statSync(path).isDirectory()) walk(path);
-	}
+	walk(root);
 	return out;
 }
+
+/** PostHog's `_bundle_files`: every file under `references/` and `scripts/`, sorted at each level. */
+function bundleFiles(skillDir: string): string[] {
+	return [...ALLOWED_SUBDIRS].sort().flatMap((subdir) => {
+		const path = join(skillDir, subdir);
+		return existsSync(path) && statSync(path).isDirectory() ? walkFiles(path) : [];
+	});
+}
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO = resolve(HERE, "..", "..", "..");
+
+/**
+ * The repository's own directories a skill ships, by the path each is
+ * published under: the example sites, which `examples/builds.test.ts` builds
+ * and checks on every change, so what an agent copies is a site that works.
+ * Read where they are, never copied into `skills/`, so the two cannot drift.
+ */
+export const LINKED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+	"installing-plovent": {
+		"references/examples/astro": join(REPO, "examples", "astro"),
+		"references/examples/tanstack-start": join(REPO, "examples", "tanstack-start"),
+	},
+};
+
+/**
+ * What a linked directory's walk leaves out: its installs and build output,
+ * what git ignores there, and the router's generated tree, which its plugin
+ * writes again on the first `vite dev` or build.
+ */
+const LINKED_SKIP = new Set([
+	"node_modules",
+	"dist",
+	".astro",
+	".tanstack",
+	".wrangler",
+	".env.local",
+	"routeTree.gen.ts",
+]);
 
 /** PostHog's `_MARKDOWN_LINK_RE`. */
 const MARKDOWN_LINK = /\]\(([^)\s]+)\)/g;
@@ -248,7 +287,11 @@ function frontmatterOf(fields: Record<string, unknown>, label: string): SkillFro
  * point and files; its frontmatter valid, named for its directory, in the
  * form plovent writes; its links resolving; within SEP-2640's limits.
  */
-export function buildSkill(skillDir: string, root: string): ShippedSkill {
+export function buildSkill(
+	skillDir: string,
+	root: string,
+	linked: Readonly<Record<string, string>> = {},
+): ShippedSkill {
 	const dirName = posix.basename(skillDir.split(sep).join("/"));
 	const entry = join(skillDir, SKILL_MD);
 	if (!existsSync(entry)) throw new Error(`Missing SKILL.md entry point in ${dirName}`);
@@ -272,9 +315,22 @@ export function buildSkill(skillDir: string, root: string): ShippedSkill {
 			`${label}: write the frontmatter as plovent renders it, each value a JSON string, metadata's keys sorted, then a blank line:\n${head}`,
 		);
 	const body = text.slice(head.length + 1);
-	const files: ShippedFile[] = bundleFiles(skillDir).map((path) => {
+	const sources: [path: string, rel: string][] = [
+		...bundleFiles(skillDir).map((path): [string, string] => [
+			path,
+			relative(skillDir, path).split(sep).join("/"),
+		]),
+		...Object.entries(linked)
+			.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+			.flatMap(([under, dir]) =>
+				walkFiles(dir, LINKED_SKIP).map((path): [string, string] => [
+					path,
+					`${under}/${relative(dir, path).split(sep).join("/")}`,
+				]),
+			),
+	];
+	const files: ShippedFile[] = sources.map(([path, rel]) => {
 		const content = readText(path);
-		const rel = relative(skillDir, path).split(sep).join("/");
 		return {
 			path: rel,
 			content,
@@ -321,7 +377,10 @@ export interface BuildResult {
  * `products/*\/skills/` and `lint_all`: each directory a skill, each error
  * collected rather than the first thrown, and no name twice.
  */
-export function buildCatalog(root: string): BuildResult {
+export function buildCatalog(
+	root: string,
+	linked: Readonly<Record<string, Readonly<Record<string, string>>>> = {},
+): BuildResult {
 	const skills: ShippedSkill[] = [];
 	const errors: string[] = [];
 	const dirs = existsSync(root)
@@ -333,7 +392,7 @@ export function buildCatalog(root: string): BuildResult {
 	const seen = new Map<string, string>();
 	for (const dir of dirs) {
 		try {
-			const skill = buildSkill(join(root, dir), root);
+			const skill = buildSkill(join(root, dir), root, linked[dir]);
 			const before = seen.get(skill.name);
 			if (before !== undefined) {
 				errors.push(`Duplicate skill name '${skill.name}': ${before} and ${dir}`);
@@ -359,12 +418,11 @@ export const SHIPPED: readonly ShippedSkill[] = ${JSON.stringify(skills, null, "
 `;
 }
 
-const HERE = dirname(fileURLToPath(import.meta.url));
 export const SKILLS_DIR = resolve(HERE, "..", "skills");
 export const MODULE_PATH = resolve(HERE, "..", "src", "catalog.generated.ts");
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-	const { skills, errors } = buildCatalog(SKILLS_DIR);
+	const { skills, errors } = buildCatalog(SKILLS_DIR, LINKED);
 	if (errors.length > 0) {
 		for (const error of errors) console.error(`ERROR: ${error}`);
 		process.exit(1);

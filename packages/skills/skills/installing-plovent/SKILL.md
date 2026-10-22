@@ -17,6 +17,26 @@ Which package, by the site:
 | Any other Vite site | `pnpm add -D @plovent/vite` | 4 |
 | Anything else | One script tag, `@plovent/browser`'s | 5 |
 
+Two whole sites ship with this skill, installed as it says: copy from them,
+and compare the site against them when something does not work. plovent's
+tests build both on every change, and check what each build carries of it.
+
+- [references/examples/tanstack-start/](references/examples/tanstack-start/vite.config.ts):
+  [vite.config.ts](references/examples/tanstack-start/vite.config.ts),
+  the middleware in [src/start.ts](references/examples/tanstack-start/src/start.ts),
+  the event, flag, experiment and errors in
+  [src/plovent.ts](references/examples/tanstack-start/src/plovent.ts) and
+  [src/routes/index.tsx](references/examples/tanstack-start/src/routes/index.tsx).
+- [references/examples/astro/](references/examples/astro/astro.config.mjs):
+  [astro.config.mjs](references/examples/astro/astro.config.mjs), and the
+  same in [src/pages/index.astro](references/examples/astro/src/pages/index.astro).
+
+Each has its `.env` (the deployment and the public token, both placeholders),
+its `wrangler.jsonc`, and a privacy page the consent banner links to. Their
+`package.json` names plovent's packages as the repository links them
+(`workspace:*`, `catalog:`): install with this section's commands instead.
+TanStack Start's `src/routeTree.gen.ts` is left out; its router writes it.
+
 `@plovent/vite` is a Vite plugin, Cloudflare's Vite plugin beside it or not;
 `@plovent/astro` adds that plugin to Astro's build. In a production build of
 the client, they:
