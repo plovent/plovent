@@ -6,7 +6,7 @@
  */
 
 import { CaretRightIcon, CheckIcon } from "@phosphor-icons/react/ssr";
-import { type ReactNode, useState } from "react";
+import { type CSSProperties, type ReactNode, useState } from "react";
 
 import { cx } from "../lib/cx.ts";
 import { Button } from "./button.tsx";
@@ -245,28 +245,47 @@ export function CardChoice<T extends string>({
 	/** A mark for each option, drawn above its label. */
 	marks?: Record<T, ReactNode>;
 }) {
+	const chosen = Math.max(
+		0,
+		options.findIndex((option) => option.id === value),
+	);
 	return (
 		<fieldset className="m-0 grid gap-space-s border-0 p-0">
 			<legend className="mb-space-s p-0 text-small font-medium text-ink">{label}</legend>
-			<div className="grid gap-space-s sm:grid-cols-3">
-				{options.map((option) => (
-					<label
-						key={option.id}
-						className="press grid cursor-pointer content-start gap-space-2xs rounded-corner border border-line-strong bg-page px-space-l py-space-m has-checked:border-accent has-checked:shadow-glow has-focus-visible:outline-2 has-focus-visible:outline-accent"
-					>
-						<input
-							className="sr-only"
-							type="radio"
-							name={name}
-							value={option.id}
-							checked={value === option.id}
-							onChange={() => onChange(option.id)}
-						/>
-						{marks && <span className="mb-space-xs flex h-8 items-center">{marks[option.id]}</span>}
-						<span className="font-medium text-ink">{option.label}</span>
-						<span className="text-small text-muted">{option.note}</span>
-					</label>
-				))}
+			<div className="relative">
+				<div className="choice-grid grid gap-space-s sm:grid-cols-3">
+					{options.map((option) => (
+						<label
+							key={option.id}
+							className="press grid cursor-pointer content-start gap-space-2xs rounded-corner border border-line-strong bg-page px-space-l py-space-m has-focus-visible:outline-2 has-focus-visible:outline-accent"
+						>
+							<input
+								className="sr-only"
+								type="radio"
+								name={name}
+								value={option.id}
+								checked={value === option.id}
+								onChange={() => onChange(option.id)}
+							/>
+							{marks && (
+								<span className="mb-space-xs flex h-8 items-center">{marks[option.id]}</span>
+							)}
+							<span className="font-medium text-ink">{option.label}</span>
+							<span className="text-small text-muted">{option.note}</span>
+						</label>
+					))}
+				</div>
+				{/* The chosen card's glow: a copy of the grid drawn chosen, clipped to the one chosen.
+				    The clip moves, so the glow slides across to a new choice rather than jumping. */}
+				<div
+					className="choice-glow choice-grid pointer-events-none absolute inset-0 grid gap-space-s sm:grid-cols-3"
+					style={{ "--i": chosen, "--n": options.length } as CSSProperties}
+					aria-hidden="true"
+				>
+					{options.map((option) => (
+						<span key={option.id} className="choice-ring rounded-corner" />
+					))}
+				</div>
 			</div>
 		</fieldset>
 	);

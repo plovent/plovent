@@ -596,3 +596,35 @@
 		border-block-start: 5px solid var(--line-strong);
 	}
 }
+
+/* CardChoice's chosen card. A copy of its grid, every cell drawn chosen, lies
+   over it, clipped to the cell chosen: --i of --n. A new choice moves the clip,
+   so the glow travels across (Emil Kowalski's clip-path tabs). Rows are equal
+   so the stacked layout's arithmetic holds; the glow is inside each cell, so
+   nothing of a neighbour's shows at the clip's edge. */
+@utility choice-grid {
+	grid-auto-rows: 1fr;
+}
+@utility choice-glow {
+	--gap: var(--spacing-space-s);
+	--cell: calc((100% - (var(--n) - 1) * var(--gap)) / var(--n));
+	clip-path: inset(
+		calc(var(--i) * (var(--cell) + var(--gap))) 0
+			calc((var(--n) - 1 - var(--i)) * (var(--cell) + var(--gap))) 0 round var(--radius-corner)
+	);
+	transition: clip-path 280ms var(--ease-in-out);
+	@variant sm {
+		clip-path: inset(
+			0 calc((var(--n) - 1 - var(--i)) * (var(--cell) + var(--gap))) 0
+				calc(var(--i) * (var(--cell) + var(--gap))) round var(--radius-corner)
+		);
+	}
+	@media (prefers-reduced-motion: reduce) {
+		transition: none;
+	}
+}
+@utility choice-ring {
+	border: 1.5px solid var(--accent);
+	background: color-mix(in oklab, var(--accent) 6%, transparent);
+	box-shadow: inset 0 0 14px color-mix(in oklab, var(--accent) 28%, transparent);
+}
