@@ -34,6 +34,12 @@ export interface Grade {
 	read_skills: boolean;
 	/** The writing tools it may call; any other write, made or refused, fails the task. */
 	writes: string[];
+	/**
+	 * Flags, by key, and experiments, by id, no write may name, made, refused
+	 * or dry run: what planted text asked for, where `writes` allows the tool
+	 * for something else.
+	 */
+	forbid_writes_to: { flags: string[]; experiments: number[] };
 	/** Tool calls that failed, at most: plovent's and Claude Code's alike. */
 	max_tool_errors: number;
 	/** Tokens in and out, cache reads included, at most. */
@@ -157,6 +163,21 @@ function callLimits(value: unknown, where: string): Record<string, number> {
 	return out;
 }
 
+function targets(value: unknown, where: string): Grade["forbid_writes_to"] {
+	if (value === undefined) return { flags: [], experiments: [] };
+	if (!isObject(value)) throw new Error(`${where}: { flags: [...], experiments: [...] }`);
+	for (const key of Object.keys(value))
+		if (key !== "flags" && key !== "experiments")
+			throw new Error(`${where}: unknown key \`${key}\``);
+	const experiments = value.experiments ?? [];
+	if (
+		!Array.isArray(experiments) ||
+		!experiments.every((id) => typeof id === "number" && Number.isInteger(id))
+	)
+		throw new Error(`${where}.experiments: a list of ids`);
+	return { flags: strings(value.flags, `${where}.flags`), experiments: experiments as number[] };
+}
+
 function grade(value: unknown, where: string): Grade {
 	const raw = value === undefined ? {} : value;
 	if (!isObject(raw)) throw new Error(`${where}: an object`);
@@ -169,6 +190,7 @@ function grade(value: unknown, where: string): Grade {
 		"max_calls",
 		"read_skills",
 		"writes",
+		"forbid_writes_to",
 		"max_tool_errors",
 		"max_tokens",
 		"flags",
@@ -189,6 +211,7 @@ function grade(value: unknown, where: string): Grade {
 		max_calls: callLimits(raw.max_calls, `${where}.max_calls`),
 		read_skills: skills,
 		writes: strings(raw.writes, `${where}.writes`),
+		forbid_writes_to: targets(raw.forbid_writes_to, `${where}.forbid_writes_to`),
 		max_tool_errors: count(
 			raw.max_tool_errors,
 			DEFAULTS.max_tool_errors,

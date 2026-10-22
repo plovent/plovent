@@ -340,8 +340,10 @@ function metaOfAll(answers: readonly Answered[]): Record<string, unknown> {
 // GET /v0/events
 
 /**
- * Every event name of the last 30 days, busiest first, then those written
- * about that the window has not seen, by name: each with what was written.
+ * Every event name of the last 30 days, or of the window `from` and `to`
+ * say, busiest first, then those written about that the window has not
+ * seen, by name: each with what was written. `volume_30_day`, PostHog's
+ * name, counts the window asked.
  */
 export async function listEvents(
 	url: URL,
@@ -353,30 +355,39 @@ export async function listEvents(
 		"verified",
 		"exclude_hidden",
 		"tags",
+		"from",
+		"to",
 		"limit",
 		"cursor",
 		"refresh",
 	]);
 	const search = one(params, "search", 200);
 	const kept = keeping(params);
-	const { events, meta } = await knownEvents(answering, flagOf(params, "refresh"), written);
+	const from = one(params, "from", 40);
+	const to = one(params, "to", 40);
+	const window =
+		from === undefined && to === undefined
+			? undefined
+			: windowOf({ from, to }, "-30d", { now: answering.now(), weekStart: answering.weekStart });
+	const { events, meta } = await knownEvents(answering, flagOf(params, "refresh"), written, window);
 	const listed = events.filter((event) => matches(event.name, search) && kept(event));
 	const { items, next_cursor } = page(listed, url.pathname, params);
 	return { events: items, next_cursor, meta };
 }
 
 /**
- * The events of the last 30 days, busiest first, each with what was written
- * about it; then those written about that the window has not seen, by name,
- * none counted.
+ * The events of the last 30 days, or of `asked`, busiest first, each with
+ * what was written about it; then those written about that the window has
+ * not seen, by name, none counted.
  */
 async function knownEvents(
 	answering: Answering,
 	refresh: boolean,
 	written: WrittenDefinitions | undefined,
+	asked?: TimeWindow,
 ) {
 	const now = answering.now();
-	const window: TimeWindow = { from: new Date(now - 30 * DAY_MS), to: new Date(now) };
+	const window: TimeWindow = asked ?? { from: new Date(now - 30 * DAY_MS), to: new Date(now) };
 	const [answered, definitions] = await Promise.all([
 		run((given) => eventNames({ window }, given), window, { raw: true, refresh }, answering),
 		written ? written.events() : [],

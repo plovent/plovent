@@ -715,6 +715,12 @@ describe("what is written, laid over the lists (plovent's)", () => {
 			"alpha_planned",
 			"zeta_planned",
 		]);
+		// Another window, `from` and `to`: its own counts, and a window without them none.
+		const window = await p.call("GET", "/v0/events?from=2026-10-06&to=2026-10-06T23:59:59Z");
+		expect((window.body.events as Json[])[0]).toMatchObject({ name: "common", volume_30_day: 2 });
+		expect((window.body.meta as Json).window).toMatchObject({ from: "2026-10-06T00:00:00Z" });
+		const before = await p.call("GET", "/v0/events?from=2026-10-01&to=2026-10-05");
+		expect(names(before.body, "events")).toEqual(["alpha_planned", "rare", "zeta_planned"]);
 	});
 
 	it("keeps by verified, hidden and tags, on events and properties alike", async () => {

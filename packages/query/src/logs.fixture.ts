@@ -175,6 +175,15 @@ const ATTRIBUTE_COLUMNS = `{project_id: 'VARCHAR', time_bucket: 'VARCHAR', servi
 /** A DuckDB engine over the rows and their attributes counted, and its cleanup. */
 export function logsEngine(rows: readonly LogRow[]): { engine: DuckDbEngine; done: () => void } {
 	const dir = mkdtempSync(join(tmpdir(), "logs-"));
+	const engine = new DuckDbEngine({ tables: writeLogTables(rows, dir) });
+	return { engine, done: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+/** The rows and their attributes counted, as Parquet in `dir`: the `logs` and `log_attributes` tables. */
+export function writeLogTables(
+	rows: readonly LogRow[],
+	dir: string,
+): { logs: string; log_attributes: string } {
 	const tabled = shared(rows);
 	writeFileSync(join(dir, "logs.jsonl"), tabled.logs.map((row) => JSON.stringify(row)).join("\n"));
 	writeFileSync(
@@ -197,8 +206,7 @@ export function logsEngine(rows: readonly LogRow[]): { engine: DuckDbEngine; don
 		       FROM read_json('${join(dir, "attributes.jsonl")}', format = 'newline_delimited', columns = ${ATTRIBUTE_COLUMNS}))
 		 TO '${tables.log_attributes}' (FORMAT PARQUET);`,
 	]);
-	const engine = new DuckDbEngine({ tables });
-	return { engine, done: () => rmSync(dir, { recursive: true, force: true }) };
+	return tables;
 }
 
 /** The same tables as DataFusion takes them. */

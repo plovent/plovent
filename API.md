@@ -70,7 +70,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | Method and path | Scope | What it does |
 | --- | --- | --- | --- |
 | Discovery | `GET /v0` | any token | What this deployment has: project, time zone, features, limits, the token's own scopes **[built]** |
-| | `GET /v0/events` | `query:read` | Event names seen, with 30-day volume, when last seen, and what people wrote about each **[built]** |
+| | `GET /v0/events` | `query:read` | Event names seen, with 30-day volume (or `from` and `to`'s), when last seen, and what people wrote about each **[built]** |
 | | `GET /v0/events/{name}`; `PATCH`, `DELETE` | `query:read`; `event_definition:write` to write | One event; what people write about it — a description, tags, an owner, its primary property, verified or hidden — and forgetting it (§4.6) **[built]** |
 | | `GET /v0/properties` | `query:read` | Property names, their types, the events that carry them, and what people wrote about each **[built]** |
 | | `GET /v0/properties/{type}/{key}`; `PATCH`, `DELETE` | `query:read`; `property_definition:write` to write | One property; what people write about it — its type, a description, tags, verified or hidden — and forgetting it (§4.6) **[built]** |
@@ -1104,11 +1104,15 @@ take, as a body's unknown field is refused.
 
 Takes `search`, `limit` and `cursor`; and, by what people wrote (§4.6),
 `verified`, `exclude_hidden` and `tags`.
+- `from` and `to` count another window than the last 30 days, as
+  `GET /v0/properties` takes them (since 2026-10-22): `volume_30_day`,
+  PostHog's name, is then that window's count, and `meta.window` says which.
+  So "the top events last week" is one call, not a `sql` grouped by `event`.
 - `search` is case-insensitive, and every word in it must appear, as in
   PostHog's.
 - Busiest first. It took 2.5 s cold over 386,000 events, and 56 ms cached
   **[M]**.
-- Then the events people wrote about that the 30 days have not seen, by
+- Then the events people wrote about that the window has not seen, by
   name, counting none.
 - Each with what was written about it, its defaults where nothing was.
 
@@ -12693,6 +12697,16 @@ the conditions of a Worker, where code cannot be generated at runtime.
   the call says `include_sql: true`, an argument the server takes off before
   asking the API; and `skill` reads a body 40,000 characters a page, every one
   of plovent's own skills whole, where the API's page is PostHog's 8,000.
+  Three more since 2026-10-22, each kept to MCP so the REST answers keep
+  PostHog's shapes: a flag or experiment write's `changes` (and
+  `revert_change`'s) say only the leaves that moved, each by its path, such
+  as `filters.rules[0].rollout_percentage` from 5 to 10, where the API says
+  each changed field whole, the flag's filters before and after beside the
+  flag (about 2.5 KB for one percentage); `error_issues`' `first_event` and
+  `last_event` carry `properties` as an object, not as its JSON in a string;
+  and `experiment` and `experiment_exposures` take a saved experiment's
+  `experiment_id` without `flag`, reading its flag, and its start and end as
+  the window unless one is sent, from `GET /v0/experiments/{id}` first.
 - **`project` says what the caller's changes are held to**: `GET /v0`'s
   `writes`, since 2026-10-15, is `project_settings`' `agent_writes` and
   `guardrails` as they apply to this token: whether it is limited and may
@@ -13176,7 +13190,7 @@ the extension.
 | `trend`, `funnel`, `funnel_correlation`, `retention`, `stickiness`, `lifecycle`, `paths`, `paths_v1`, `web_overview`, `web_stats` | `POST /v0/query` | `query:read` |
 | `paths_funnel` | `POST /v0/paths/funnel` | `query:read` |
 | `heatmap`, `scroll_depth`, `heatmap_events` | `POST /v0/query` | `heatmap:read` |
-| `experiment`, `experiment_exposures` | `POST /v0/query` | `query:read` |
+| `experiment`, `experiment_exposures` | `POST /v0/query`; named by `experiment_id` alone, `GET /v0/experiments/{id}` first | `query:read`; `experiment:read` by id |
 | `error_issues`, `error_issue_breakdowns`, `error_issue_releases`, `error_issue_correlation` | `POST /v0/query` | `error_tracking:read` |
 | `error_issue`, `error_spike_events` | `GET /v0/error_tracking/issues/{id}`, `GET /v0/error_tracking/spike_events` | `error_tracking:read` |
 | `cloudflare_occurrences` | `GET /v0/error_tracking/cloudflare/occurrences` | `error_tracking:read` |

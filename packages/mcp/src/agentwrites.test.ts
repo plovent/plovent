@@ -155,6 +155,11 @@ describe("the flag and experiment writes", () => {
 			reason: "first rung",
 		});
 		expect(widened.isError, JSON.stringify(widened)).toBe(false);
+		// What moved, by its path, not the flag's filters before and after beside the flag.
+		expect((widened.structuredContent as Json).changes).toEqual([
+			{ field: "filters.rules[0].rollout_percentage", before: 0, after: 1 },
+		]);
+		expect((widened.structuredContent as Json).flag).toMatchObject({ key: "checkout-fix" });
 		const { entries } = (await call("GET", "/v0/activity")) as { entries: Json[] };
 		expect(
 			entries.map((entry) => [entry.activity, entry.tool, entry.client, entry.reason]),

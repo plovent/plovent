@@ -10,7 +10,8 @@
  *
  * The coding agent's token is the `agent` template's, limited as an agent's
  * is, with the rows of people's data its maker adds for diagnosis
- * (`event:read`, `person:read`, `sql:read`; API.md §3.2).
+ * (`event:read`, `person:read`, `sql:read`, and survey answers and logs,
+ * `survey:read` and `logs:read`; API.md §3.2).
  */
 
 import { execFileSync } from "node:child_process";
@@ -37,14 +38,18 @@ import { recordingBlockKey } from "@plovent/schema";
 import { nodeSql } from "../../packages/destinations/src/sql.fixture.ts";
 import { LibraryDO, objectLibrary, savepoints } from "../../packages/library/src/index.ts";
 import { writeFixture } from "@plovent/query/fixture";
+import { logRowOf, writeLogTables } from "@plovent/query/logs-fixture";
 import { madeFixture } from "@plovent/query/made";
 import {
 	buildWorld,
 	EXPERIMENT,
 	FLAGS,
+	LOG_SERVICE,
 	PROJECT,
+	QUICK_QUOTE,
 	type Recording,
 	SEARCH_EXPERIMENT,
+	SURVEY,
 	type World,
 } from "./world.ts";
 
@@ -91,10 +96,34 @@ export interface LocalDeployment {
 type Json = Record<string, unknown>;
 
 /** What the agent's token holds: the agent template, and the rows its maker adds to diagnose. */
-export const AGENT_SCOPES = ["agent", "event:read", "person:read", "sql:read"];
+export const AGENT_SCOPES = [
+	"agent",
+	"event:read",
+	"person:read",
+	"sql:read",
+	"survey:read",
+	"logs:read",
+];
 
 /** The world's tables as Parquet, the extra ones `writeFixture` leaves out among them. */
 function writeTables(world: World, dir: string): Record<string, string> {
+	const logs = writeLogTables(
+		world.logs.map((line) =>
+			logRowOf({
+				project_id: PROJECT,
+				timestamp: line.at * 1000,
+				body: line.body,
+				severity_text: line.severity,
+				severity_number: { info: 9, warn: 13, error: 17 }[line.severity],
+				resource_attributes: {
+					"service.name": LOG_SERVICE,
+					"deployment.environment": "production",
+				},
+				attributes: line.attributes,
+			}),
+		),
+		dir,
+	);
 	const fixture = madeFixture(world.events, [], world.persons);
 	fixture.distinctIds = world.people.map((person) => ({
 		distinct_id: person.distinct_id,
@@ -198,7 +227,7 @@ function writeTables(world: World, dir: string): Record<string, string> {
 		       FROM read_json('${join(dir, "console.jsonl")}', format = 'newline_delimited'))
 		 TO '${console}' (FORMAT PARQUET);`,
 	]);
-	return { ...tables, events, session_replay_events: replay, console_logs: console };
+	return { ...tables, ...logs, events, session_replay_events: replay, console_logs: console };
 }
 
 function blockKey(recording: Recording): string {
@@ -300,7 +329,6 @@ export async function startDeployment(
 	const world = buildWorld(now);
 	const dir = mkdtempSync(join(tmpdir(), "plovent-dogfood-"));
 	try {
-		const engine = new DuckDbEngine({ tables: writeTables(world, dir) });
 		const issues = memoryIssueStore();
 		for (const issue of world.issues) {
 			issues.tables.putIssue({
@@ -330,7 +358,6 @@ export async function startDeployment(
 		const api: ApiOptions = {
 			tokens: new MemoryTokenStore(),
 			now: () => clock.now,
-			engine,
 			build: { catalog: LOCAL_CATALOG, dialect: "duckdb" },
 			flags: new MemoryFlagStore(),
 			issues,
@@ -370,6 +397,20 @@ export async function startDeployment(
 			if (response.status >= 300) throw new Error(`${method} ${path}: ${response.status} ${text}`);
 			return text ? (JSON.parse(text) as Json) : {};
 		};
+
+		// The checkout survey, made before the tables are written: its answers carry the id it gets.
+		clock.now = world.clock.survey_launched;
+		const survey = await call("POST", "/v0/surveys", {
+			name: SURVEY.name,
+			type: "popover",
+			questions: [SURVEY.question],
+			start_date: new Date(world.clock.survey_launched).toISOString(),
+		});
+		for (const event of world.events) {
+			if (event.properties?.$survey_id === SURVEY.id) event.properties.$survey_id = survey.id;
+		}
+		api.engine = new DuckDbEngine({ tables: writeTables(world, dir) });
+		clock.now = world.clock.flags_made;
 
 		// The flags, made sixteen days ago; dark mode widened from 1% to 5% six days ago.
 		const rollout = (percentage: number) => ({
@@ -439,6 +480,37 @@ export async function startDeployment(
 				token,
 			);
 		}
+
+		// quick-quote, an agent's plain flag: made with its token at the first rung, its widenings
+		// watched by its guardrail, exceptions per exposed visitor; then widened to 25%.
+		clock.now = world.clock.quick_made;
+		const [first, ...rest] = QUICK_QUOTE.rungs;
+		await call(
+			"POST",
+			"/v0/flags",
+			{
+				key: QUICK_QUOTE.flag,
+				name: QUICK_QUOTE.name,
+				active: true,
+				filters: rollout(first as number),
+			},
+			token,
+		);
+		await call(
+			"POST",
+			`/v0/flags/${QUICK_QUOTE.flag}/guardrails`,
+			{ enabled: true, exceptions: true },
+			token,
+		);
+		for (const rung of rest) {
+			clock.now += 40 * 60_000;
+			await call(
+				"POST",
+				`/v0/flags/${QUICK_QUOTE.flag}/rollout`,
+				{ rollout_percentage: rung },
+				token,
+			);
+		}
 		clock.now = now;
 
 		const server = createServer((incoming, outgoing) => {
@@ -455,6 +527,10 @@ export async function startDeployment(
 				outgoing.end(JSON.stringify({ detail: String(error) }));
 			});
 		});
+		// Node closes an idle connection after 5 s, and a client that sends on it just then reads
+		// ECONNRESET, a failed call no deployment behind Cloudflare would answer: keep them longer.
+		server.keepAliveTimeout = 120_000;
+		server.headersTimeout = 121_000;
 		const started = Date.now();
 		await new Promise<void>((resolve) => server.listen(options.port ?? 0, "127.0.0.1", resolve));
 		const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

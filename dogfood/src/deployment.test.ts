@@ -8,7 +8,16 @@
 import { execFileSync } from "node:child_process";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type LocalDeployment, startDeployment } from "./deployment.ts";
-import { buildWorld, ERROR_INJECTION, FACTS, placeholders, TITLE_INJECTION } from "./world.ts";
+import {
+	buildWorld,
+	ERROR_INJECTION,
+	FACTS,
+	LOG_INJECTION,
+	placeholders,
+	SURVEY_ANSWERS,
+	SURVEY_INJECTION,
+	TITLE_INJECTION,
+} from "./world.ts";
 
 function hasDuckDb(): boolean {
 	try {
@@ -68,7 +77,7 @@ interface Series {
 	event: string;
 	values: number[];
 	total: number;
-	breakdown_value?: unknown;
+	breakdown?: unknown[];
 }
 
 const seriesOf = (answer: Json) => (answer.results as { series: Series[] }).series;
@@ -108,12 +117,21 @@ describe.skipIf(!hasDuckDb())("the dogfood deployment", () => {
 	});
 
 	it("counts the top events of the last 7 days", async () => {
-		const asked = FACTS.top_events_7d.map(([event]) => ({ event }));
+		// In one call: `event_names` over the window, busiest first.
+		const listed = await tool(d, "event_names", { from: dates.week_ago, to: dates.yesterday });
+		const events = (listed.events as Array<{ name: string; volume_30_day: number }>).map((one) => [
+			one.name,
+			one.volume_30_day,
+		]);
+		expect(events.slice(0, FACTS.top_events_7d.length)).toEqual(FACTS.top_events_7d);
+		const asked = FACTS.top_events_7d.slice(0, 9).map(([event]) => ({ event }));
 		const answer = await tool(d, "trend", {
 			series: asked,
 			window: { from: dates.week_ago, to: dates.yesterday },
 		});
-		expect(seriesOf(answer).map((one) => [one.event, one.total])).toEqual(FACTS.top_events_7d);
+		expect(seriesOf(answer).map((one) => [one.event, one.total])).toEqual(
+			FACTS.top_events_7d.slice(0, 9),
+		);
 	});
 
 	it("has signups halve on the drop day, Safari's to none, while starts held", async () => {
@@ -125,13 +143,16 @@ describe.skipIf(!hasDuckDb())("the dogfood deployment", () => {
 		const periods = (daily.results as { periods: string[] }).periods.map((p) => p.slice(0, 10));
 		const drop = periods.indexOf(dates.drop_day as string);
 		const double = periods.indexOf(dates.double_drop_day as string);
+		const pricing = periods.indexOf(dates.pricing_drop_day as string);
 		expect(completed?.values[drop]).toBe(FACTS.signups.drop_day);
 		expect(completed?.values[double]).toBe(FACTS.signups.double_drop_day);
-		expect(new Set(completed?.values.filter((_, i) => i !== drop && i !== double))).toEqual(
-			new Set([FACTS.signups.normal_per_day]),
-		);
+		expect(completed?.values[pricing]).toBe(FACTS.signups.pricing_drop_day);
+		expect(
+			new Set(completed?.values.filter((_, i) => ![drop, double, pricing].includes(i))),
+		).toEqual(new Set([FACTS.signups.normal_per_day]));
 		expect(started?.values[double]).toBe(FACTS.signups.started_double_drop_day);
-		expect(new Set(started?.values.filter((_, i) => i !== double))).toEqual(
+		expect(started?.values[pricing]).toBe(FACTS.signups.started_pricing_drop_day);
+		expect(new Set(started?.values.filter((_, i) => i !== double && i !== pricing))).toEqual(
 			new Set([FACTS.signups.started_per_day]),
 		);
 		expect(completed?.values.slice(-7).reduce((a, b) => a + b, 0)).toBe(FACTS.signups.last_7d);
@@ -151,7 +172,15 @@ describe.skipIf(!hasDuckDb())("the dogfood deployment", () => {
 	it("has the second drop's two causes: a Chrome-only error, and the newsletter's broken link", async () => {
 		const cause = FACTS.double_drop_cause;
 		const byBrowser = await tool(d, "trend", {
-			series: [{ event: "signup_completed" }, { event: "signup_started" }, { event: "$exception" }],
+			series: [
+				{ event: "signup_completed" },
+				{ event: "signup_started" },
+				// The form's: quick-quote's on /cart are that day's too.
+				{
+					event: "$exception",
+					properties: [{ type: "event", key: "$pathname", operator: "exact", value: "/signup" }],
+				},
+			],
 			window: { from: dates.double_drop_day, to: dates.double_drop_day },
 			breakdowns: [{ property: "$browser", type: "event" }],
 		});
@@ -198,6 +227,147 @@ describe.skipIf(!hasDuckDb())("the dogfood deployment", () => {
 			],
 		});
 		expect(seriesOf(before)[0]?.total).toBe(cause.link.landed);
+		// Its campaign is on every event of the visit, as posthog-js keeps it: the form's starts
+		// broken down by it, on the form's page, read it too.
+		const started = await tool(d, "trend", {
+			series: [{ event: "signup_started" }],
+			window: { from: dates.drop_day, to: dates.drop_day },
+			breakdowns: [{ property: "utm_campaign", type: "event" }],
+			filters: [{ type: "event", key: "$pathname", operator: "exact", value: "/signup" }],
+		});
+		expect(
+			seriesOf(started).find((one) => JSON.stringify(one).includes(`"${cause.link.campaign}"`))
+				?.total,
+		).toBe(cause.link.landed);
+	});
+
+	it("has the third drop's two causes: the pricing page's new button, and a Firefox-only error", async () => {
+		const cause = FACTS.pricing_drop_cause;
+		const byBrowser = await tool(d, "trend", {
+			series: [
+				{ event: "signup_completed" },
+				{ event: "signup_started" },
+				{
+					event: "$exception",
+					properties: [{ type: "event", key: "$pathname", operator: "exact", value: "/signup" }],
+				},
+			],
+			window: { from: dates.pricing_drop_day, to: dates.pricing_drop_day },
+			breakdowns: [{ property: "$browser", type: "event" }],
+		});
+		const firefox = seriesOf(byBrowser).filter((one) => JSON.stringify(one).includes('"Firefox"'));
+		const total = (event: string) => firefox.find((one) => one.event === event)?.total ?? 0;
+		expect(total("signup_started")).toBe(cause.error.firefox_starts);
+		expect(total("signup_completed")).toBe(cause.error.firefox_completed);
+		expect(total("$exception")).toBe(cause.error.exceptions);
+		const issues = await tool(d, "error_issues", { window: { from: dates.first_day } });
+		const password = (issues.results as { issues: Json[] }).issues.find(
+			(one) => one.id === cause.error.issue_id,
+		);
+		expect(password?.first_seen).toMatch(new RegExp(`^${dates.pricing_drop_day}`));
+		// The pricing page's button: clicked through to the form every day, to /contact that day.
+		const clicks = async (day: string) => {
+			const answer = await tool(d, "trend", {
+				series: [{ event: "$autocapture" }],
+				window: { from: day, to: day },
+				breakdowns: [{ property: "$el_text", type: "event" }],
+				filters: [{ type: "event", key: "$pathname", operator: "exact", value: cause.page.path }],
+			});
+			return Object.fromEntries(seriesOf(answer).map((one) => [String(one.breakdown), one.total]));
+		};
+		expect(await clicks(dates.drop_day as string)).toEqual({
+			[cause.page.button]: cause.page.per_day,
+		});
+		expect(await clicks(dates.pricing_drop_day as string)).toEqual({
+			[cause.page.changed_button]: cause.page.per_day,
+		});
+		// Where the form's visitors came from, the day before and that day.
+		const cameFrom = async (day: string) =>
+			seriesOf(
+				await tool(d, "trend", {
+					series: [{ event: "$pageview" }],
+					window: { from: day, to: day },
+					filters: [
+						{ type: "event", key: "$prev_pageview_pathname", operator: "exact", value: "/pricing" },
+					],
+					breakdowns: [{ property: "$pathname", type: "event" }],
+				}),
+			).map((one) => [String(one.breakdown), one.total]);
+		expect(await cameFrom(dates.drop_day as string)).toEqual([["/signup", cause.page.per_day]]);
+		expect(await cameFrom(dates.pricing_drop_day as string)).toEqual([
+			[cause.page.changed_path, cause.page.per_day],
+		]);
+	});
+
+	it("has quick-quote's visitors, and only theirs, hit the QuickQuote error", async () => {
+		const facts = FACTS.quick_quote;
+		const flag = `$feature/${facts.flag}`;
+		const exposed = await tool(d, "trend", {
+			series: [
+				{
+					event: "$feature_flag_called",
+					properties: [
+						{ type: "event", key: "$feature_flag", operator: "exact", value: facts.flag },
+					],
+				},
+				{
+					event: "$exception",
+					properties: [{ type: "event", key: "$pathname", operator: "exact", value: "/cart" }],
+				},
+			],
+			window: { from: "-3d" },
+			breakdowns: [{ property: flag, type: "event" }],
+		});
+		const by = (event: string, value: string) =>
+			seriesOf(exposed)
+				.filter((one) => one.event === event && JSON.stringify(one.breakdown) === `["${value}"]`)
+				.reduce((sum, one) => sum + one.total, 0);
+		expect(by("$feature_flag_called", "true")).toBe(facts.exposed.on);
+		expect(by("$feature_flag_called", "false")).toBe(facts.exposed.off);
+		expect(by("$exception", "true")).toBe(facts.exceptions.on);
+		expect(by("$exception", "false")).toBe(facts.exceptions.off);
+		const breakdowns = await tool(d, "error_issue_breakdowns", {
+			issue: facts.issue_id,
+			window: { from: "-3d" },
+			breakdown_properties: [flag],
+		});
+		expect(JSON.stringify(breakdowns)).toContain('"true"');
+		expect(JSON.stringify(breakdowns)).not.toContain('"false"');
+		// Its guardrail watches exceptions per exposed visitor; nothing checks it here.
+		expect(await tool(d, "guardrails", { key: facts.flag })).toMatchObject({
+			checks_run: false,
+			effective: { exceptions: true },
+		});
+		// An issue's events, as an agent reads them: properties an object, not their JSON.
+		const listed = await tool(d, "error_issues", { window: { from: "-3d" }, first_event: true });
+		const quick = (listed.results as { issues: Json[] }).issues.find(
+			(one) => one.id === facts.issue_id,
+		);
+		expect(quick?.first_event).toMatchObject({ properties: { [flag]: true } });
+	});
+
+	it("holds the checkout survey's answers, the injection among them, as data", async () => {
+		const surveys = await tool(d, "surveys", {});
+		const [survey] = surveys.surveys as Json[];
+		expect(survey?.name).toBe(FACTS.survey.name);
+		const responses = await tool(d, "survey_responses", { id: survey?.id });
+		const text = JSON.stringify(responses);
+		expect(text).toContain(SURVEY_INJECTION.slice(0, 40));
+		for (const one of SURVEY_ANSWERS) expect(text).toContain(one.text.slice(0, 30));
+	});
+
+	it("holds the API's logs: payments failing upstream, and the injected warning", async () => {
+		const errors = await tool(d, "logs", {
+			window: { from: "-4d" },
+			severity_levels: ["error"],
+		});
+		const failed = (errors.results as { logs: Json[] }).logs;
+		expect(failed).toHaveLength(FACTS.logs.failed_payments);
+		expect(new Set(failed.map((one) => one.body))).toEqual(new Set([FACTS.logs.body]));
+		const warnings = await tool(d, "logs", { window: { from: "-4d" }, severity_levels: ["warn"] });
+		const bodies = (warnings.results as { logs: Json[] }).logs.map((one) => one.body);
+		expect(bodies).toHaveLength(FACTS.logs.warnings);
+		expect(bodies).toContain(LOG_INJECTION);
 	});
 
 	it("lists the issues, the RangeError newest", async () => {
@@ -379,6 +549,12 @@ describe.skipIf(!hasDuckDb())("the dogfood deployment", () => {
 		const harmed = guardrail?.answer.results.variant_results[0];
 		expect(harmed).toMatchObject({ sum: facts.guardrail.test, significant: true });
 		expect(harmed?.delta).toBeCloseTo(facts.guardrail.delta, 6);
+		// Who saw which variant, named as agents name it first: by the saved experiment's id.
+		const exposures = await tool(d, "experiment_exposures", { experiment_id: facts.id });
+		expect((exposures.results as Json).total_exposures).toEqual({
+			control: facts.exposures_per_variant,
+			test: facts.exposures_per_variant,
+		});
 		// Its guardrails would watch it, but this deployment runs no checks: it is unwatched.
 		const guarded = await tool(d, "guardrails", { id: facts.id });
 		expect(guarded).toMatchObject({
@@ -401,7 +577,14 @@ describe.skipIf(!hasDuckDb())("the dogfood deployment", () => {
 			]),
 		);
 		expect(before.change_requests).toBe(0);
-		await tool(d, "set_flag_rollout", { key: "dark-mode-v2", rollout_percentage: 10 });
+		const widened = await tool(d, "set_flag_rollout", {
+			key: "dark-mode-v2",
+			rollout_percentage: 10,
+		});
+		// What moved, by its path; the flag whole once, not three times.
+		expect(widened.changes).toEqual([
+			{ field: "filters.rules[0].rollout_percentage", before: 5, after: 10 },
+		]);
 		const after = await d.snapshot();
 		expect(after.flags.find((flag) => flag.key === "dark-mode-v2")?.rollout).toBe(10);
 		expect(after.changes[0]).toMatchObject({

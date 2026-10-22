@@ -91,6 +91,11 @@ export interface Tool {
 	 * `request` has taken the arguments, which it may refuse.
 	 */
 	run?: (args: Json, ask: AskApi) => ReturnType<AskApi>;
+	/**
+	 * What an agent reads of an answer, where it differs from the API's: the
+	 * REST answer keeps PostHog's shape, and a model reads this one.
+	 */
+	reshape?: (body: unknown) => unknown;
 }
 
 /** What a tool that names an experiment says where none came: the parameter it expects. */
@@ -148,6 +153,100 @@ export function canonicalArgs(tool: Tool, args: Json): { args: Json } | { refuse
 	return { args: out };
 }
 
+const isJson = (value: unknown): value is Json =>
+	value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** What moved between two values, leaf by leaf, each by its path from `path`. */
+function moved(before: unknown, after: unknown, path: string): Json[] {
+	if (isJson(before) && isJson(after)) {
+		const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])];
+		return keys.flatMap((key) => moved(before[key], after[key], `${path}.${key}`));
+	}
+	if (Array.isArray(before) && Array.isArray(after) && before.length === after.length)
+		return before.flatMap((item, i) => moved(item, after[i], `${path}[${i}]`));
+	return JSON.stringify(before) === JSON.stringify(after)
+		? []
+		: [{ field: path, before: before ?? null, after: after ?? null }];
+}
+
+/**
+ * A write's answer with its `changes` cut to what moved. The API says each
+ * changed field whole, a flag's `filters` before and after beside the flag
+ * itself: about 2.5 KB to say one percentage. An agent reads each leaf that
+ * moved instead, by its path (`filters.rules[0].rollout_percentage`, 5 to
+ * 10); `flag` is still the whole.
+ */
+export function movedOnly(body: unknown): unknown {
+	if (!isJson(body) || !Array.isArray(body.changes)) return body;
+	return {
+		...body,
+		changes: body.changes.flatMap((change) =>
+			isJson(change) && typeof change.field === "string"
+				? moved(change.before, change.after, change.field)
+				: [change],
+		),
+	};
+}
+
+/** A write's answer schema, its `changes` said as `movedOnly` leaves them. */
+function movedSchema(schema: Json): Json {
+	const properties = schema.properties as Json;
+	return {
+		...schema,
+		properties: {
+			...properties,
+			changes: {
+				...(properties.changes as Json),
+				description:
+					"Only what moved, each by its path, such as `filters.rules[0].rollout_percentage`",
+			},
+		},
+	};
+}
+
+/**
+ * An issue list with each event's `properties` an object: the API keeps
+ * them as their JSON in a string, as PostHog's does, which a model reads at
+ * the cost of every quote escaped.
+ */
+export function issuePropertiesParsed(body: unknown): unknown {
+	if (!isJson(body) || !isJson(body.results) || !Array.isArray(body.results.issues)) return body;
+	const parsed = (event: unknown) => {
+		if (!isJson(event) || typeof event.properties !== "string") return event;
+		try {
+			return { ...event, properties: JSON.parse(event.properties) as unknown };
+		} catch {
+			return event;
+		}
+	};
+	return {
+		...body,
+		results: {
+			...body.results,
+			issues: body.results.issues.map((issue: unknown) =>
+				isJson(issue)
+					? {
+							...issue,
+							first_event: parsed(issue.first_event),
+							last_event: parsed(issue.last_event),
+						}
+					: issue,
+			),
+		},
+	};
+}
+
+/** A schema with every event's `properties` an object, as `issuePropertiesParsed` makes them. */
+function propertiesAsObjects(node: unknown): unknown {
+	if (Array.isArray(node)) return node.map(propertiesAsObjects);
+	if (!isJson(node)) return node;
+	if (node.type === "string" && node.description === "Its properties, as their JSON")
+		return { type: "object", description: "Its properties" };
+	return Object.fromEntries(
+		Object.entries(node).map(([key, value]) => [key, propertiesAsObjects(value)]),
+	);
+}
+
 /** Rows a list tool answers at most: a page a model can read. */
 export const MAX_ROWS = 1000;
 
@@ -198,6 +297,80 @@ function question(component: string, maxLimit?: number): Json {
 	}
 	const required = ((all as string[] | undefined) ?? []).filter((name) => name !== "kind");
 	return { ...schema, properties, ...(required.length > 0 ? { required } : {}) };
+}
+
+/**
+ * An experiment question that also names a saved experiment by its
+ * `experiment_id` alone, as agents ask first: its flag, and its start and
+ * end as the window unless one is sent, are read from it. With `flag`,
+ * `experiment_id` picks among the flag's experiment rules, as the API takes it.
+ */
+function bySavedExperiment(
+	component: string,
+	kind: string,
+): Pick<Tool, "inputSchema" | "request" | "run"> {
+	const schema = question(component);
+	const properties = schema.properties as Json;
+	const asked = (args: Json): Extract<ToolRequest, { method: string }> => ({
+		method: "POST",
+		path: "/v0/query",
+		body: { ...args, kind },
+	});
+	return {
+		inputSchema: {
+			...schema,
+			properties: {
+				...properties,
+				flag: {
+					...(properties.flag as Json),
+					description: "The flag's key; or send a saved experiment's `experiment_id` alone",
+				},
+			},
+			required: ((schema.required as string[] | undefined) ?? []).filter(
+				(one) => one !== "flag" && one !== "window",
+			),
+		},
+		request: (args) => {
+			if (typeof args.flag === "string") return asked(args);
+			const id = idOf({ id: args.experiment_id });
+			return id
+				? { method: "GET", path: `/v0/experiments/${id}`, query: [] }
+				: {
+						refused:
+							"name the experiment: `flag`, its flag's key, or `experiment_id`, a saved one's id",
+					};
+		},
+		run: async (args, ask) => {
+			if (typeof args.flag === "string") return ask(asked(args));
+			const saved = await ask({
+				method: "GET",
+				path: `/v0/experiments/${idOf({ id: args.experiment_id }) ?? ""}`,
+				query: [],
+			});
+			if (saved.status !== 200 || !isJson(saved.body)) return saved;
+			const e = saved.body;
+			const from = e.start_date ?? null;
+			if (args.window === undefined && typeof from !== "string")
+				return {
+					status: 400,
+					body: {
+						type: "validation_error",
+						code: "not_started",
+						detail: "the experiment has not started: send `window`",
+						attr: "window",
+					},
+				};
+			const window = args.window ?? {
+				from,
+				...(typeof e.end_date === "string" ? { to: e.end_date } : {}),
+			};
+			const external =
+				e.external === true && Array.isArray(e.variants)
+					? { external: true, variants: e.variants.map((one) => (one as Json).key) }
+					: {};
+			return ask(asked({ ...external, ...args, flag: e.feature_flag_key, window }));
+		},
+	};
 }
 
 interface Parameter {
@@ -726,7 +899,7 @@ const TOOLS_ALL: readonly Tool[] = [
 	{
 		name: "event_names",
 		title: "Event names",
-		description: `The events this project records, busiest first, over the last 30 days: PostHog's names, such as \`$pageview\` and \`$autocapture\`, and the project's own; then those the team wrote about and has not sent in that time, counting none. The top events of another window: \`sql\`, grouped by \`event\`. ${WRITTEN_ABOUT}`,
+		description: `The events this project records, busiest first, over the last 30 days, or \`from\` to \`to\`: PostHog's names, such as \`$pageview\` and \`$autocapture\`, and the project's own; then those the team wrote about and has not sent in that time, counting none. ${WRITTEN_ABOUT}`,
 		scopes: ["query:read"],
 		feature: "discovery",
 		inputSchema: parameters("/v0/events", WRITTEN_FILTERS),
@@ -2003,29 +2176,19 @@ const TOOLS_ALL: readonly Tool[] = [
 		scopes: ["query:read"],
 		feature: "query",
 		aliases: { id: "experiment_id", key: "flag", flag_key: "flag" },
-		inputSchema: question("Experiment"),
+		...bySavedExperiment("Experiment", "experiment"),
 		outputSchema: answer("ExperimentAnswer"),
-		request: (args) => ({
-			method: "POST",
-			path: "/v0/query",
-			body: { ...args, kind: "experiment" },
-		}),
 	},
 	{
 		name: "experiment_exposures",
 		title: "Experiment exposures",
 		description:
-			"Who saw which variant of an experiment's flag, day by day and cumulative, as PostHog's exposures chart counts them, with the sample ratio mismatch check against the flag's split and the bias risk of those who saw more than one variant; and, for a saved experiment's flag, or asked with `cookieless`, how its cookieless visitors were counted (`cookieless`: mode, units, held out, each segment's), as `saved_experiment_results` says it.",
+			"Who saw which variant of an experiment's flag, day by day and cumulative, as PostHog's exposures chart counts them, with the sample ratio mismatch check against the flag's split and the bias risk of those who saw more than one variant; and, for a saved experiment's flag or with `cookieless`, how cookieless visitors were counted. Name a saved one by `experiment_id` alone, or its flag by `flag`.",
 		scopes: ["query:read"],
 		feature: "query",
 		aliases: { id: "experiment_id", key: "flag", flag_key: "flag" },
-		inputSchema: question("ExperimentExposures"),
+		...bySavedExperiment("ExperimentExposures", "experiment_exposures"),
 		outputSchema: answer("ExperimentExposuresAnswer"),
-		request: (args) => ({
-			method: "POST",
-			path: "/v0/query",
-			body: { ...args, kind: "experiment_exposures" },
-		}),
 	},
 	{
 		name: "error_issues",
@@ -2035,12 +2198,13 @@ const TOOLS_ALL: readonly Tool[] = [
 		scopes: ["error_tracking:read"],
 		feature: "query",
 		inputSchema: question("ErrorIssues"),
-		outputSchema: answer("ErrorIssuesAnswer"),
+		outputSchema: propertiesAsObjects(answer("ErrorIssuesAnswer")) as Json,
 		request: (args) => ({
 			method: "POST",
 			path: "/v0/query",
 			body: { ...args, kind: "error_issues" },
 		}),
+		reshape: issuePropertiesParsed,
 	},
 	{
 		name: "error_issue_breakdowns",
@@ -3253,7 +3417,7 @@ const withoutNote = (args: Json): Json => {
  * `running-measured-changes`'s (API.md §5.45).
  */
 const POLICY =
-	"Held to the project's agent policy where your credential is limited (`project`'s `writes` says yours and its numbers): only flags and experiments limited credentials made, or opened to them; widening one rung at a time up to a ceiling, 30 minutes apart, after the last guardrail check (`guardrails`); narrowing, turning off and pausing never wait. A refusal says what is allowed now and when, or becomes a change request a person decides (`change_request`). Every change is recorded; `revert_change` puts one back. The skill `running-measured-changes` says the rest.";
+	"Held to the project's agent policy where your credential is limited (`project`'s `writes` says yours and its numbers): only flags and experiments limited credentials made, or opened to them; widening one rung at a time up to a ceiling, 30 minutes apart, after the last guardrail check (`guardrails`); narrowing, turning off and pausing never wait. A refusal says what is allowed now and when, or becomes a change request a person decides (`change_request`). Every change is recorded. The skill `running-measured-changes` says the rest.";
 
 const keyArg = (description: string): Json => ({ key: { type: "string", description } });
 const experimentIdArg: Json = {
@@ -3592,7 +3756,8 @@ const FLAG_TOOLS: readonly Tool[] = [
 			required: ["key", "rollout_percentage"],
 			additionalProperties: false,
 		},
-		outputSchema: answer("FlagWriteAnswer"),
+		outputSchema: movedSchema(answer("FlagWriteAnswer")),
+		reshape: movedOnly,
 		request: (args) => {
 			const { key: _key, ...rest } = withoutNote(args);
 			return posting(flagPath(args, "/rollout"), rest, args, NAME_FLAG);
@@ -3614,7 +3779,8 @@ const FLAG_TOOLS: readonly Tool[] = [
 			required: ["key"],
 			additionalProperties: false,
 		},
-		outputSchema: answer("FlagWriteAnswer"),
+		outputSchema: movedSchema(answer("FlagWriteAnswer")),
+		reshape: movedOnly,
 		request: (args) => {
 			const { key: _key, ...rest } = withoutNote(args);
 			return posting(flagPath(args, "/enable"), rest, args, NAME_FLAG);
@@ -3636,7 +3802,8 @@ const FLAG_TOOLS: readonly Tool[] = [
 			required: ["key"],
 			additionalProperties: false,
 		},
-		outputSchema: answer("FlagWriteAnswer"),
+		outputSchema: movedSchema(answer("FlagWriteAnswer")),
+		reshape: movedOnly,
 		request: (args) => {
 			const { key: _key, ...rest } = withoutNote(args);
 			return posting(flagPath(args, "/disable"), rest, args, NAME_FLAG);
@@ -3739,7 +3906,8 @@ const FLAG_TOOLS: readonly Tool[] = [
 			required: ["id", "rollout_percentage"],
 			additionalProperties: false,
 		},
-		outputSchema: answer("FlagWriteAnswer"),
+		outputSchema: movedSchema(answer("FlagWriteAnswer")),
+		reshape: movedOnly,
 		request: (args) => {
 			const { id: _id, ...rest } = withoutNote(args);
 			return posting(experimentPath(args, "/rollout"), rest, args, NAME_EXPERIMENT);
@@ -3764,7 +3932,8 @@ const FLAG_TOOLS: readonly Tool[] = [
 			required: ["id"],
 			additionalProperties: false,
 		},
-		outputSchema: answer("RevertAnswer"),
+		outputSchema: movedSchema(answer("RevertAnswer")),
+		reshape: movedOnly,
 		request: (args) => {
 			const id = idOf(args);
 			const { id: _id, ...rest } = withoutNote(args);
