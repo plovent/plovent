@@ -121,7 +121,7 @@
 	--action-hover-ink: #fff;
 	/* "Sign in with Cloudflare", drawn as Cloudflare draws its Deploy to Cloudflare
 	   button (deploy.workers.cloudflare.com/button): black, an orange rim, white
-	   type. Their cloud is their logo, so ours is a plain one. Alike in both modes. */
+	   type, its logo. Alike in both modes. */
 	--cloudflare-button: #000;
 	--cloudflare-button-hover: #1c1c1c;
 	--cloudflare-button-ink: #fff;

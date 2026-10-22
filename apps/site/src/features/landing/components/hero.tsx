@@ -1,7 +1,7 @@
-import { CloudIcon } from "@phosphor-icons/react/ssr";
 import { Fragment } from "react";
 
 import { AgentCopy } from "../../../components/agent-copy.tsx";
+import { CloudflareLogo } from "../../../components/cloudflare-logo.tsx";
 import { ButtonList } from "../../../components/button.tsx";
 import { CopyCommand } from "../../../components/copy-command.tsx";
 import { Droplet } from "../../../components/droplet.tsx";
@@ -63,14 +63,7 @@ export function Hero() {
 						actions={[
 							{
 								label: "Sign in with Cloudflare",
-								icon: (
-									<CloudIcon
-										size={22}
-										weight="fill"
-										className="text-cloudflare-button-rim"
-										aria-hidden="true"
-									/>
-								),
+								icon: <CloudflareLogo height={18} />,
 								variant: "cloudflare",
 								href: "/auth/cloudflare",
 								onClick: (event) =>

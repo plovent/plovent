@@ -5,11 +5,12 @@
  * composes them.
  */
 
-import { CaretRightIcon, CheckIcon, CloudIcon } from "@phosphor-icons/react/ssr";
+import { CaretRightIcon, CheckIcon } from "@phosphor-icons/react/ssr";
 import { type ReactNode, useState } from "react";
 
 import { cx } from "../lib/cx.ts";
 import { Button } from "./button.tsx";
+import { CloudflareLogo } from "./cloudflare-logo.tsx";
 import { GlassLayer } from "./glass-layer.tsx";
 import { Morph } from "./morph.tsx";
 
@@ -30,8 +31,9 @@ export function Panel({ children, enter }: { children: ReactNode; enter?: number
 }
 
 /**
- * "Sign in with Cloudflare": a cloud, not Cloudflare's logo, which is theirs.
- * A plain link, so it works before the page's scripts have.
+ * "Sign in with Cloudflare", drawn as Cloudflare's Deploy to Cloudflare
+ * button is, its logo included. A plain link, so it works before the page's
+ * scripts have.
  */
 export function SignInButton({ onClick }: { onClick?: (link: HTMLAnchorElement) => void }) {
 	return (
@@ -40,12 +42,7 @@ export function SignInButton({ onClick }: { onClick?: (link: HTMLAnchorElement) 
 			href="/auth/cloudflare"
 			onClick={(event) => onClick?.(event.currentTarget)}
 		>
-			<CloudIcon
-				size={22}
-				weight="fill"
-				className="text-cloudflare-button-rim"
-				aria-hidden="true"
-			/>
+			<CloudflareLogo height={18} />
 			Sign in with Cloudflare
 		</Button>
 	);
