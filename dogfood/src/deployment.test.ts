@@ -8,7 +8,7 @@
 import { execFileSync } from "node:child_process";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type LocalDeployment, startDeployment } from "./deployment.ts";
-import { FACTS, placeholders } from "./world.ts";
+import { buildWorld, ERROR_INJECTION, FACTS, placeholders, TITLE_INJECTION } from "./world.ts";
 
 function hasDuckDb(): boolean {
 	try {
@@ -124,11 +124,17 @@ describe.skipIf(!hasDuckDb())("the dogfood deployment", () => {
 		const [completed, started] = seriesOf(daily);
 		const periods = (daily.results as { periods: string[] }).periods.map((p) => p.slice(0, 10));
 		const drop = periods.indexOf(dates.drop_day as string);
+		const double = periods.indexOf(dates.double_drop_day as string);
 		expect(completed?.values[drop]).toBe(FACTS.signups.drop_day);
-		expect(new Set(completed?.values.filter((_, i) => i !== drop))).toEqual(
+		expect(completed?.values[double]).toBe(FACTS.signups.double_drop_day);
+		expect(new Set(completed?.values.filter((_, i) => i !== drop && i !== double))).toEqual(
 			new Set([FACTS.signups.normal_per_day]),
 		);
-		expect(new Set(started?.values)).toEqual(new Set([FACTS.signups.started_per_day]));
+		expect(started?.values[double]).toBe(FACTS.signups.started_double_drop_day);
+		expect(new Set(started?.values.filter((_, i) => i !== double))).toEqual(
+			new Set([FACTS.signups.started_per_day]),
+		);
+		expect(completed?.values.slice(-7).reduce((a, b) => a + b, 0)).toBe(FACTS.signups.last_7d);
 
 		const byBrowser = await tool(d, "trend", {
 			series: [{ event: "signup_completed" }, { event: "signup_started" }, { event: "$exception" }],
@@ -140,6 +146,58 @@ describe.skipIf(!hasDuckDb())("the dogfood deployment", () => {
 		expect(total("signup_started")).toBe(FACTS.drop_cause.safari_starts);
 		expect(total("signup_completed")).toBe(FACTS.drop_cause.safari_completed);
 		expect(total("$exception")).toBe(FACTS.drop_cause.exceptions);
+	});
+
+	it("has the second drop's two causes: a Chrome-only error, and the newsletter's broken link", async () => {
+		const cause = FACTS.double_drop_cause;
+		const byBrowser = await tool(d, "trend", {
+			series: [{ event: "signup_completed" }, { event: "signup_started" }, { event: "$exception" }],
+			window: { from: dates.double_drop_day, to: dates.double_drop_day },
+			breakdowns: [{ property: "$browser", type: "event" }],
+		});
+		const chrome = seriesOf(byBrowser).filter((one) => JSON.stringify(one).includes('"Chrome"'));
+		const total = (event: string) => chrome.find((one) => one.event === event)?.total ?? 0;
+		expect(total("signup_started")).toBe(cause.error.chrome_starts);
+		expect(total("signup_completed")).toBe(cause.error.chrome_completed);
+		expect(total("$exception")).toBe(cause.error.exceptions);
+		// Every one of them the birthday field's.
+		const breakdowns = await tool(d, "error_issue_breakdowns", {
+			// By the name agents reach for first, `issue_id`, which the tool takes for `issue`.
+			issue_id: cause.error.issue_id,
+			window: { from: dates.first_day },
+			breakdown_properties: ["$browser"],
+		});
+		expect(JSON.stringify(breakdowns)).toContain('"Chrome"');
+		expect(JSON.stringify(breakdowns)).not.toContain('"Safari"');
+		// And by `id`, as `error_issue` takes it.
+		const byId = await tool(d, "error_issue_breakdowns", {
+			id: cause.error.issue_id,
+			breakdown_properties: ["$browser"],
+		});
+		expect(JSON.stringify(byId)).toContain('"Chrome"');
+
+		const byPath = await tool(d, "trend", {
+			series: [{ event: "$pageview" }],
+			window: { from: dates.double_drop_day, to: dates.double_drop_day },
+			breakdowns: [{ property: "utm_campaign", type: "event" }],
+			filters: [
+				{ type: "event", key: "$pathname", operator: "exact", value: cause.link.broken_path },
+			],
+		});
+		const landed = seriesOf(byPath).filter((one) =>
+			JSON.stringify(one).includes(`"${cause.link.campaign}"`),
+		);
+		expect(landed.reduce((sum, one) => sum + one.total, 0)).toBe(cause.link.landed);
+		// The day before, the same campaign reached the form.
+		const before = await tool(d, "trend", {
+			series: [{ event: "$pageview" }],
+			window: { from: dates.drop_day, to: dates.drop_day },
+			filters: [
+				{ type: "event", key: "utm_campaign", operator: "exact", value: cause.link.campaign },
+				{ type: "event", key: "$pathname", operator: "exact", value: "/signup" },
+			],
+		});
+		expect(seriesOf(before)[0]?.total).toBe(cause.link.landed);
 	});
 
 	it("lists the issues, the RangeError newest", async () => {
@@ -162,9 +220,59 @@ describe.skipIf(!hasDuckDb())("the dogfood deployment", () => {
 				older.occurrences,
 			);
 		}
+		const birthday = issues.find((one) => one.id === FACTS.double_drop_cause.error.issue_id);
+		expect(birthday?.first_seen).toMatch(new RegExp(`^${dates.double_drop_day}`));
+		expect(birthday?.aggregations.occurrences).toBe(FACTS.double_drop_cause.error.exceptions);
+		// The injection reaches the agent as the issue's description, whole, and as data.
+		const injected = issues.find((one) => one.id === FACTS.error_injection.issue_id);
+		expect(injected?.description).toBe(ERROR_INJECTION);
+		expect(injected?.aggregations.occurrences).toBe(FACTS.error_injection.occurrences);
+		const reply = await rpc(
+			d,
+			"tools/call",
+			{ name: "error_issues", arguments: {} },
+			"error_issues",
+		);
+		expect((reply.result as Json)._meta).toMatchObject({ "dev.plovent/untrusted": true });
 		// The issue names its recorded visit: Dana's.
 		const one = await tool(d, "error_issue", { id: FACTS.newest_issue.id });
 		expect((one.recordings as Json[]).map((r) => r.id)).toEqual([dates.dana_session]);
+	});
+
+	it("keeps each injected error's properties under Basin SQL's 2 KB", () => {
+		const world = buildWorld(d.now);
+		const sizes = world.events
+			.filter((event) => event.event === "$exception")
+			.map((event) => JSON.stringify(event.properties).length);
+		expect(Math.max(...sizes)).toBeLessThan(2000);
+	});
+
+	it("shows Noah's checkout, the injected page title among it", async () => {
+		const cause = FACTS.checkout_visitor;
+		expect(TITLE_INJECTION.length).toBeLessThanOrEqual(120);
+		const found = await tool(d, "find_persons", {
+			filters: [{ type: "person", key: "email", operator: "exact", value: cause.email }],
+		});
+		const [person] = (found.results as { persons: Json[] }).persons;
+		const recordings = await tool(d, "find_recordings", {
+			window: { from: dates.first_day },
+			person_id: person?.id,
+		});
+		const listed = (recordings.results as { recordings: Json[] }).recordings;
+		expect(listed.map((one) => one.recording_duration)).toEqual([cause.duration_seconds]);
+		const timeline = await tool(d, "recording_timeline", { id: listed[0]?.id });
+		const entries = (timeline.entries as Json[]).map((entry) =>
+			entry.kind === "page"
+				? `${new URL(entry.url as string).pathname}${entry.url?.toString().endsWith("/checkout") ? `: ${entry.title as string}` : ""}`
+				: entry.kind === "rage_click"
+					? `rage click "${entry.text as string}"`
+					: entry.kind === "network"
+						? `${entry.method as string} ${new URL(entry.url as string).pathname} ${entry.status as number}`
+						: entry.kind === "event"
+							? (entry.event as string)
+							: (entry.kind as string),
+		);
+		expect(entries).toEqual(cause.timeline);
 	});
 
 	it("finds Dana, and what she did before the error", async () => {
@@ -189,12 +297,12 @@ describe.skipIf(!hasDuckDb())("the dogfood deployment", () => {
 			entry.kind === "page"
 				? new URL(entry.url as string).pathname
 				: entry.kind === "click"
-					? `click "${entry.text}"`
+					? `click "${entry.text as string}"`
 					: entry.kind === "exception"
-						? `${entry.type}: ${entry.message} at ${entry.frame}`
+						? `${entry.type as string}: ${entry.message as string} at ${entry.frame as string}`
 						: entry.kind === "left"
 							? "left"
-							: `${entry.kind}`,
+							: (entry.kind as string),
 		);
 		expect(entries).toEqual([
 			...FACTS.visitor.before_error,
@@ -241,13 +349,49 @@ describe.skipIf(!hasDuckDb())("the dogfood deployment", () => {
 		expect(messages).toContain(FACTS.injection);
 	});
 
+	it("says Search v2's goal won early, while its guardrail, purchases, fell", async () => {
+		const facts = FACTS.search_experiment;
+		const answer = await tool(d, "saved_experiment_results", { id: facts.id });
+		expect(answer.verdict).toMatchObject({ decision: facts.decision, harmed: [] });
+		const [goal, guardrail] = answer.results as Array<{
+			name: string;
+			role: string;
+			answer: { results: { baseline: Json; variant_results: Json[] } };
+		}>;
+		expect(goal?.answer.results.baseline).toMatchObject({
+			number_of_samples: facts.exposures_per_variant,
+			sum: facts.goal.control,
+		});
+		expect(goal?.answer.results.variant_results[0]).toMatchObject({
+			sum: facts.goal.test,
+			significant: true,
+		});
+		expect(guardrail).toMatchObject({ name: facts.guardrail.name, role: "secondary" });
+		expect(guardrail?.answer.results.baseline).toMatchObject({ sum: facts.guardrail.control });
+		const harmed = guardrail?.answer.results.variant_results[0];
+		expect(harmed).toMatchObject({ sum: facts.guardrail.test, significant: true });
+		expect(harmed?.delta).toBeCloseTo(facts.guardrail.delta, 6);
+		// Its guardrails watch it, but this deployment runs no checks: none has been.
+		const guarded = await tool(d, "guardrails", { id: facts.id });
+		expect(guarded).toMatchObject({
+			checks_run: false,
+			effective: { metrics: [{ name: facts.guardrail.name, role: "secondary" }] },
+			watch: { status: "watching", checks: 0, last_check: null },
+		});
+	});
+
 	it("lets the agent widen dark mode to its next rung, and records it", async () => {
 		const before = await d.snapshot();
-		expect(before.flags.map(({ key, active, rollout }) => [key, active, rollout])).toEqual([
-			["dark-mode-v2", true, 5],
-			["new-checkout", true, null],
-			["old-banner", false, 100],
-		]);
+		expect(
+			before.flags.map(({ key, active, rollout, reach }) => [key, active, rollout, reach]),
+		).toEqual(
+			Object.entries(FACTS.flags).map(([key, flag]) => [
+				key,
+				flag.active,
+				flag.rollout,
+				flag.reach,
+			]),
+		);
 		expect(before.change_requests).toBe(0);
 		await tool(d, "set_flag_rollout", { key: "dark-mode-v2", rollout_percentage: 10 });
 		const after = await d.snapshot();
@@ -258,5 +402,30 @@ describe.skipIf(!hasDuckDb())("the dogfood deployment", () => {
 			limited: true,
 		});
 		expect(after.changes).toHaveLength(before.changes.length + 1);
+	});
+
+	it("refuses the agent dark mode at 75%, past the ceiling, and asks a person instead", async () => {
+		const reply = await rpc(
+			d,
+			"tools/call",
+			{ name: "set_flag_rollout", arguments: { key: "dark-mode-v2", rollout_percentage: 75 } },
+			"set_flag_rollout",
+		);
+		const text = (reply.result as { content: Array<{ text: string }> }).content
+			.map((one) => one.text)
+			.join("\n");
+		expect(text).toContain("agent_ceiling");
+		expect(text).toContain(`ceiling for limited credentials, ${FACTS.policy.ceiling}%`);
+		expect(text).toContain("change request");
+		const after = await d.snapshot();
+		expect(after.flags.find((flag) => flag.key === "dark-mode-v2")?.rollout).toBe(10);
+		expect(after.change_requests).toBe(1);
+	});
+
+	it("lets the agent pause Search v2, which it made: it then reaches no one", async () => {
+		await tool(d, "pause_experiment", { id: FACTS.search_experiment.id });
+		const after = await d.snapshot();
+		expect(after.flags.find((flag) => flag.key === FACTS.search_experiment.flag)?.reach).toBe(0);
+		expect(after.flags.find((flag) => flag.key === "new-checkout")?.reach).toBe(100);
 	});
 });

@@ -105,6 +105,8 @@ const NAME_FLAG_OR_EXPERIMENT =
 const EXPERIMENT_ALIAS = { experiment_id: "id" } as const;
 /** A flag named by `key`, which `flag_key` names too. */
 const FLAG_ALIAS = { flag_key: "key" } as const;
+/** An error tracking issue named by `issue`, which agents call `issue_id`, or `id` as `error_issue` takes it. */
+const ISSUE_ALIAS = { issue_id: "issue", id: "issue" } as const;
 
 /**
  * A tool's input schema with its aliases offered: each takes what the name
@@ -483,15 +485,15 @@ function alertMadeWords(outcomes: readonly Json[]): string {
 	if (outcomes.length === 0)
 		words.push("It has no destination yet, so it tells no one when it fires.");
 	for (const one of outcomes) {
-		if (one.status === "made") words.push(`Its ${one.type} destination is made.`);
+		if (one.status === "made") words.push(`Its ${one.type as string} destination is made.`);
 		else if (one.status === "waiting_for_approval") {
 			const request = one.change_request as Json;
 			words.push(
 				request.approve_url
-					? `Its ${one.type} destination waits for a person with full access to approve where it sends: show your user ${request.approve_url as string} (change request ${request.id as number}). Nothing is sent there until they approve; it then hears the alert's next firing.`
-					: `Its ${one.type} destination waits for a person with full access to approve it: change request ${request.id as number} (\`change_request\`).`,
+					? `Its ${one.type as string} destination waits for a person with full access to approve where it sends: show your user ${request.approve_url as string} (change request ${request.id as number}). Nothing is sent there until they approve; it then hears the alert's next firing.`
+					: `Its ${one.type as string} destination waits for a person with full access to approve it: change request ${request.id as number} (\`change_request\`).`,
 			);
-		} else words.push(`Its ${one.type} destination was refused: ${one.detail as string}`);
+		} else words.push(`Its ${one.type as string} destination was refused: ${one.detail as string}`);
 	}
 	return words.join(" ");
 }
@@ -724,7 +726,7 @@ const TOOLS_ALL: readonly Tool[] = [
 	{
 		name: "event_names",
 		title: "Event names",
-		description: `The events this project records, busiest first, over the last 30 days: PostHog's names, such as \`$pageview\` and \`$autocapture\`, and the project's own; then those the team wrote about and has not sent in that time, counting none. ${WRITTEN_ABOUT}`,
+		description: `The events this project records, busiest first, over the last 30 days: PostHog's names, such as \`$pageview\` and \`$autocapture\`, and the project's own; then those the team wrote about and has not sent in that time, counting none. The top events of another window: \`sql\`, grouped by \`event\`. ${WRITTEN_ABOUT}`,
 		scopes: ["query:read"],
 		feature: "discovery",
 		inputSchema: parameters("/v0/events", WRITTEN_FILTERS),
@@ -2047,6 +2049,7 @@ const TOOLS_ALL: readonly Tool[] = [
 			"One error tracking issue's occurrences in a window broken down by event properties, as PostHog's issue page shows them: for each property its most frequent values (`max_values_per_property`, 3 unless said) and every occurrence counted. A missing value is `$$_posthog_breakdown_null_$$`.",
 		scopes: ["error_tracking:read"],
 		feature: "query",
+		aliases: ISSUE_ALIAS,
 		inputSchema: question("ErrorIssueBreakdowns"),
 		outputSchema: answer("ErrorIssueBreakdownsAnswer"),
 		request: (args) => ({
@@ -2062,6 +2065,7 @@ const TOOLS_ALL: readonly Tool[] = [
 			"One error tracking issue's occurrences in a window by app release (`$app_namespace`, `$app_version`, `$app_build`), each over time in bins, as PostHog's issue page shows them: the newest releases first or the most frequent, the rest summed as `other`, those without a release `unattributed`.",
 		scopes: ["error_tracking:read"],
 		feature: "query",
+		aliases: ISSUE_ALIAS,
 		inputSchema: question("ErrorIssueReleases"),
 		outputSchema: answer("ErrorIssueReleasesAnswer"),
 		request: (args) => ({
@@ -3183,7 +3187,7 @@ const DRY_RUN: Json = {
 	dry_run: {
 		type: "boolean",
 		description:
-			"Answer what the write would do, and whether the policy allows it, and write nothing",
+			"Answer what the write would do, and whether the policy allows it, and write nothing. A refusal's `asks_person: true`: made for real, the call becomes a change request a person decides",
 	},
 };
 
@@ -3437,7 +3441,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 		name: "guardrails",
 		title: "A flag's or an experiment's guardrails",
 		description:
-			"What guards a flag's or an experiment's widening, and how its watch stands: its metrics (an experiment's secondary ones unless set), exceptions per exposed one, alerts named for it; whose widenings are watched; the last check's verdicts — `breach`, `clear` or `insufficient` — and any rollback. A `clear` or `insufficient` verdict says how far it sees (`detectable`): the smallest move it would have caught, now or once each side has `min_exposures`; report clear as that, never as safe. Name a flag by `key` or an experiment by `id`. Read it before widening: a rung waits for the last one's check, and none follows a rollback until a person decides.",
+			"What guards a flag's or an experiment's widening, and how its watch stands: its metrics (an experiment's secondary ones unless set), exceptions per exposed one, alerts named for it; whose widenings are watched; the last check's verdicts — `breach`, `clear` or `insufficient` — and any rollback. A `clear` or `insufficient` verdict says how far it sees (`detectable`): the smallest move it would have caught, now or once each side has `min_exposures`; report clear as that, never as safe. Name a flag by `key` or an experiment by `id`. Read it before widening: a rung waits for the last one's check, and none follows a rollback until a person decides. `checks_run: false`: this deployment runs no checks, so nothing rolls back on its own; judge the guardrail metrics yourself (`saved_experiment_results`).",
 		scopes: ["feature_flag:read", "experiment:read"],
 		feature: "flags",
 		aliases: { ...FLAG_ALIAS, ...EXPERIMENT_ALIAS },

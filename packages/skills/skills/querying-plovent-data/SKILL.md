@@ -197,6 +197,16 @@ answered:
 - `scanned_bytes` and `files_scanned`: what was read.
 - `estimate`: what was expected to be read, priced.
 
+**Why a number fell.** Find the step it fell at first: the day's people
+arriving, starting and finishing, against the days before. Fewer finishing
+is on the page: errors (§7). Fewer starting, with traffic as it was, is
+before it: where the visitors who would have started went instead — the
+day's pages by `$pathname` (a link to a page that is not there shows as a
+new path, often titled as a 404) and their sources by `utm_source`,
+`utm_campaign` and `$referring_domain`. Then add the causes up: a drop can
+have more than one, and a cause that explains part of it means looking for
+the rest, not reporting what is left over as a caveat.
+
 Read a trend's `total` as the math over the whole window: for `dau`, the
 window's unique people, not the sum of each period's. A breakdown value of
 `null` holds the events without the property; a line with `other: true`

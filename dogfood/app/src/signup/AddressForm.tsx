@@ -15,7 +15,7 @@ interface Address {
 interface Props {
 	/** What the browser autofilled, if anything. */
 	autofill?: { address?: Partial<Address> };
-	onSubmit(address: Address): void;
+	onSubmit: (address: Address) => void;
 }
 
 export function AddressForm({ autofill, onSubmit }: Props) {

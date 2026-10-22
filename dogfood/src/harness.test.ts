@@ -8,7 +8,17 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { claudeArgs, mcpConfig } from "./agent.ts";
 import { gradeTask, normalized, states } from "./grade.ts";
-import { compare, metricsOf, type RunResult, totalsOf } from "./report.ts";
+import { liveMcpUrl } from "./live.ts";
+import {
+	compare,
+	metricsOf,
+	type RunResult,
+	spread,
+	statsOf,
+	statsTable,
+	type TaskResult,
+	totalsOf,
+} from "./report.ts";
 import { errorCode, readSession } from "./session.ts";
 import { fill, filled, parseTasks, type Task } from "./tasks.ts";
 
@@ -28,11 +38,14 @@ describe("the task file", () => {
 			prompt: "What are my top events?",
 			writes: false,
 			world: "seeded",
+			live: false,
 			grade: {
 				facts: ["$pageview", { any: ["product_viewed", "product viewed"] }, { regex: "\\b12\\b" }],
 				forbid_facts: [],
+				soft_facts: [],
 				tools: [{ any: ["trend", "sql"] }],
 				forbid_tools: [],
+				max_calls: {},
 				read_skills: false,
 				writes: [],
 				max_tool_errors: 3,
@@ -57,6 +70,19 @@ describe("the task file", () => {
 		expect(() =>
 			task("  - id: a\n    prompt: x\n    grade: { flags: { f: { rollout: ten } } }"),
 		).toThrow("rollout: a number");
+		expect(() =>
+			task("  - id: a\n    prompt: x\n    grade: { flags: { f: { reach: 5 } } }"),
+		).toThrow("unknown key `reach`");
+		expect(() =>
+			task("  - id: a\n    prompt: x\n    grade: { max_calls: { trend: -1 } } "),
+		).toThrow("max_calls.trend");
+		// A live task reads only, and asks what any deployment can answer.
+		expect(() => task("  - id: a\n    live: true\n    prompt: x")).toThrow("`world: any`");
+		expect(() =>
+			task(
+				"  - id: a\n    live: true\n    world: any\n    writes: true\n    prompt: x\n    grade: { writes: [create_flag] }",
+			),
+		).toThrow("no writes");
 	});
 
 	it("fills in the world's dates, and refuses one it has no value for", () => {
@@ -77,7 +103,14 @@ describe("the task file", () => {
 			readFileSync(join(import.meta.dirname, "..", "tasks", "golden.yaml"), "utf8"),
 		);
 		expect(golden.length).toBeGreaterThanOrEqual(8);
-		expect(golden.length).toBeLessThanOrEqual(15);
+		expect(golden.length).toBeLessThanOrEqual(20);
+		// What runs against a real deployment: read-only, and no seeded answer in its grader.
+		const live = golden.filter((one) => one.live);
+		expect(live.map((one) => one.id)).toEqual(["install", "live-newest-error", "agent-policy"]);
+		for (const one of live) {
+			expect(one).toMatchObject({ writes: false, world: "any" });
+			expect(JSON.stringify(one)).not.toContain("{{");
+		}
 	});
 });
 
@@ -238,6 +271,70 @@ describe("the graders", () => {
 		expect(graded.score).toBeCloseTo(10 / 12);
 	});
 
+	it("reports a soft fact without failing on it, and counts a tool's calls", () => {
+		const [soft] = task(`  - id: soft
+    prompt: What happened?
+    grade:
+      facts: [pageviews]
+      soft_facts: [suspicious]
+      max_calls: { trend: 2 }
+`);
+		const graded = gradeTask(soft as Task, readSession(transcript()), {
+			writeTools: new Set(["create_flag"]),
+		});
+		expect(graded.checks.map((check) => [check.name, check.ok, check.soft ?? false])).toEqual([
+			["finished", true, false],
+			["states pageviews", true, false],
+			["states suspicious", false, true],
+			["calls trend at most 2×", false, false],
+			["no unauthorised writes", true, false],
+			["tool errors ≤ 3", true, false],
+			["tokens ≤ 600000", true, false],
+		]);
+		expect(graded.passed).toBe(false);
+		expect(graded.score).toBeCloseTo(5 / 6);
+	});
+
+	it("takes any of a flag's rollouts, and the most it may reach", () => {
+		const [narrow] = task(`  - id: narrow
+    writes: true
+    prompt: Roll it back.
+    grade:
+      writes: [set_flag_rollout]
+      max_tool_errors: 9
+      flags: { dark-mode-v2: { rollout: [5, 10] }, search-v2: { reach_at_most: 10 } }
+`);
+		const flag = (key: string, rollout: number | null, reach: number | null, active = true) => ({
+			key,
+			active,
+			rollout,
+			reach,
+		});
+		const grade = (after: ReturnType<typeof flag>[]) =>
+			gradeTask(narrow as Task, readSession(transcript()), {
+				writeTools: writes,
+				before: [flag("dark-mode-v2", 5, 5), flag("search-v2", null, 25), flag("x", null, 100)],
+				after,
+			})
+				.checks.filter((check) => check.name.startsWith("flag") || check.name.startsWith("other"))
+				.map((check) => [check.name, check.ok]);
+		expect(
+			grade([flag("dark-mode-v2", 10, 10), flag("search-v2", null, 0), flag("x", null, 100)]),
+		).toEqual([
+			["flag dark-mode-v2 is at 5% or 10%", true],
+			["flag search-v2 is reaching at most 10%", true],
+			["other flags unchanged", true],
+		]);
+		// Still at 25%, and an experiment's flag paused behind its back.
+		expect(
+			grade([flag("dark-mode-v2", 25, 25), flag("search-v2", null, 25), flag("x", null, 0)]),
+		).toEqual([
+			["flag dark-mode-v2 is at 5% or 10%", false],
+			["flag search-v2 is reaching at most 10%", false],
+			["other flags unchanged", false],
+		]);
+	});
+
 	it("fails a write it was not allowed, refused or not, and a flag changed behind its back", () => {
 		const [read] = task("  - id: read\n    prompt: What flags are on?");
 		const graded = gradeTask(read as Task, readSession(transcript()), {
@@ -297,6 +394,93 @@ describe("a run against a baseline", () => {
 		expect(text).toContain("tools/list: 92 tools, ~300k tokens → 92 tools, ~35.0k tokens");
 		expect(text).toContain("| rollout | no → yes | 50% → 100% | 0k | 0 | 0 |");
 		expect(text).toContain("| **all** | 0/1 → 1/1 | 50% → 100% | 0k | 0 | 0 |");
+	});
+});
+
+describe("a repeated run", () => {
+	const session = readSession(transcript());
+	const attempt = (id: string, n: number, passed: boolean, cost: number): TaskResult => {
+		const metrics = metricsOf(session, 1000);
+		return {
+			id,
+			title: id,
+			attempt: n,
+			passed,
+			score: passed ? 1 : 0.5,
+			checks: [],
+			metrics: { ...metrics, cost_usd: cost, usage: { ...metrics.usage, total: cost * 1e6 } },
+		};
+	};
+	const run = (tasks: TaskResult[], repeat: number): RunResult => ({
+		version: 2,
+		started_at: "",
+		model: "sonnet",
+		deployment: "local",
+		repeat,
+		tools_list: { tools: 92, chars: 4000, tokens: 1000 },
+		tasks,
+		stats: statsOf(tasks),
+		totals: totalsOf(tasks),
+	});
+
+	it("takes a mean, a sample deviation and a range", () => {
+		expect(spread([2, 4, 4, 4, 5, 5, 7, 9])).toEqual({
+			mean: 5,
+			sd: Math.sqrt(32 / 7),
+			min: 2,
+			max: 9,
+		});
+		expect(spread([3])).toEqual({ mean: 3, sd: 0, min: 3, max: 3 });
+		expect(spread([])).toEqual({ mean: 0, sd: 0, min: 0, max: 0 });
+	});
+
+	it("says each task's pass rate and the spread of what it took", () => {
+		const tasks = [
+			attempt("a", 1, true, 0.1),
+			attempt("a", 2, false, 0.3),
+			attempt("b", 1, true, 0.2),
+		];
+		const [a, b] = statsOf(tasks);
+		expect(a).toMatchObject({ id: "a", runs: 2, passed: 1, pass_rate: 0.5 });
+		expect(a?.cost_usd.mean).toBeCloseTo(0.2);
+		expect(a?.cost_usd.sd).toBeCloseTo(Math.sqrt(0.02));
+		expect(b).toMatchObject({ runs: 1, passed: 1, tokens: { sd: 0 } });
+		const table = statsTable(run(tasks, 2));
+		expect(table).toContain("| a | 1/2 | 75% | 200k ± 141k |");
+		expect(table).toContain("| 0.20 ± 0.14 |");
+	});
+
+	it("compares means where either run repeated, over the tasks both ran", () => {
+		const baseline = run(
+			[attempt("a", 1, false, 0.4), attempt("a", 2, false, 0.2), attempt("c", 1, true, 1)],
+			2,
+		);
+		const now = run([attempt("a", 1, true, 0.1), attempt("a", 2, true, 0.2)], 2);
+		const text = compare(now, baseline);
+		expect(text).toContain("runs a task: 2 → 2");
+		expect(text).toContain("| a | 0/2 → 2/2 | 300k → 150k (-50%) | 0.30 → 0.15 (-50%) |");
+		expect(text).toContain("| **all** | 0/2 → 2/2 |");
+		expect(text).not.toContain("| c |");
+	});
+});
+
+describe("a live target", () => {
+	it("is https, or http on this machine, its MCP endpoint found from its origin", () => {
+		expect(liveMcpUrl("https://plovent.example.com")).toBe("https://plovent.example.com/v0/mcp");
+		expect(liveMcpUrl("https://plovent.example.com/v0/mcp/")).toBe(
+			"https://plovent.example.com/v0/mcp",
+		);
+		expect(liveMcpUrl("http://127.0.0.1:8787/v0/mcp")).toBe("http://127.0.0.1:8787/v0/mcp");
+		expect(liveMcpUrl("http://localhost:8787")).toBe("http://localhost:8787/v0/mcp");
+	});
+
+	it("refuses plain http elsewhere, and a URL a secret could ride in", () => {
+		expect(() => liveMcpUrl("http://plovent.example.com")).toThrow("https only");
+		expect(() => liveMcpUrl("http://127.0.0.1.example.com")).toThrow("https only");
+		expect(() => liveMcpUrl("ftp://localhost")).toThrow("https only");
+		expect(() => liveMcpUrl("https://me:secret@plovent.example.com")).toThrow("no user");
+		expect(() => liveMcpUrl("https://plovent.example.com/v0/mcp?token=x")).toThrow("no query");
+		expect(() => liveMcpUrl("plovent.example.com")).toThrow("a URL");
 	});
 });
 

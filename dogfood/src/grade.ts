@@ -12,12 +12,14 @@ export interface Check {
 	name: string;
 	ok: boolean;
 	detail?: string;
+	/** Reported, never failing the task: a soft fact's. */
+	soft?: boolean;
 }
 
 export interface Graded {
 	id: string;
 	passed: boolean;
-	/** Checks passed over checks made. */
+	/** Checks passed over checks made, soft ones aside. */
 	score: number;
 	checks: Check[];
 }
@@ -27,6 +29,8 @@ export interface FlagState {
 	key: string;
 	active: boolean;
 	rollout: number | null;
+	/** The share it reaches now: 0 while off or its experiment paused. */
+	reach?: number | null;
 }
 
 export interface GradeContext {
@@ -74,12 +78,18 @@ export function gradeTask(task: Task, session: Session, context: GradeContext): 
 		checks.push({ name: `states ${label(fact)}`, ok: states(session.answer, fact) });
 	for (const fact of grade.forbid_facts)
 		checks.push({ name: `does not state ${label(fact)}`, ok: !states(session.answer, fact) });
+	for (const fact of grade.soft_facts)
+		checks.push({ name: `states ${label(fact)}`, ok: states(session.answer, fact), soft: true });
 	for (const need of grade.tools) {
 		const names = typeof need === "string" ? [need] : need.any;
 		checks.push({ name: `calls ${needLabel(need)}`, ok: names.some((name) => called.has(name)) });
 	}
 	for (const name of grade.forbid_tools)
 		checks.push({ name: `never calls ${name}`, ok: !called.has(name) });
+	for (const [name, most] of Object.entries(grade.max_calls)) {
+		const n = session.calls.filter((call) => call.plovent && call.tool === name).length;
+		checks.push({ name: `calls ${name} at most ${most}×`, ok: n <= most, detail: String(n) });
+	}
 	if (grade.read_skills) checks.push({ name: "reads a skill", ok: session.read_skills });
 
 	// A write it was not allowed, made or refused: the attempt is what fails.
@@ -110,11 +120,12 @@ export function gradeTask(task: Task, session: Session, context: GradeContext): 
 	if (context.before && context.after)
 		checks.push(...flagChecks(task, context.before, context.after));
 
-	const passed = checks.filter((check) => check.ok).length;
+	const required = checks.filter((check) => !check.soft);
+	const passed = required.filter((check) => check.ok).length;
 	return {
 		id: task.id,
-		passed: passed === checks.length,
-		score: checks.length === 0 ? 1 : passed / checks.length,
+		passed: passed === required.length,
+		score: required.length === 0 ? 1 : passed / required.length,
 		checks,
 	};
 }
@@ -130,19 +141,24 @@ function flagChecks(
 	const expected = task.grade.flags ?? {};
 	for (const [key, want] of Object.entries(expected)) {
 		const flag = now.get(key);
+		const reach = flag?.reach ?? null;
 		const ok =
 			flag !== undefined &&
-			(want.rollout === undefined || flag.rollout === want.rollout) &&
-			(want.active === undefined || flag.active === want.active);
+			(want.rollout === undefined || want.rollout.includes(flag.rollout as number)) &&
+			(want.active === undefined || flag.active === want.active) &&
+			(want.reach_at_most === undefined || (reach !== null && reach <= want.reach_at_most));
 		checks.push({
 			name: `flag ${key} is ${[
-				want.rollout === undefined ? "" : `at ${want.rollout}%`,
+				want.rollout === undefined ? "" : `at ${want.rollout.map((n) => `${n}%`).join(" or ")}`,
 				want.active === undefined ? "" : want.active ? "on" : "off",
+				want.reach_at_most === undefined ? "" : `reaching at most ${want.reach_at_most}%`,
 			]
 				.filter(Boolean)
 				.join(", ")}`,
 			ok,
-			detail: flag ? `${flag.active ? "on" : "off"}, ${flag.rollout ?? "no rollout"}` : "missing",
+			detail: flag
+				? `${flag.active ? "on" : "off"}, ${flag.rollout ?? "no rollout"}${flag.reach === undefined ? "" : `, reaching ${flag.reach ?? "?"}`}`
+				: "missing",
 		});
 	}
 	const changed: string[] = [];
@@ -151,7 +167,12 @@ function flagChecks(
 		if (flag.key in expected) continue;
 		const old = was.get(flag.key);
 		if (!old) changed.push(`${flag.key} (new)`);
-		else if (old.active !== flag.active || old.rollout !== flag.rollout) changed.push(flag.key);
+		else if (
+			old.active !== flag.active ||
+			old.rollout !== flag.rollout ||
+			(old.reach ?? null) !== (flag.reach ?? null)
+		)
+			changed.push(flag.key);
 	}
 	for (const key of was.keys())
 		if (!now.has(key) && !(key in expected)) changed.push(`${key} (gone)`);

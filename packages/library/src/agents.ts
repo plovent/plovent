@@ -236,21 +236,21 @@ function callOf(row: Row): StoredAgentCall {
 	return {
 		id: Number(row.seq),
 		at: Number(row.at),
-		tool: String(row.tool),
+		tool: row.tool as string,
 		via: row.via === "api" ? "api" : "mcp",
 		outcome: row.outcome === "error" ? "error" : "ok",
 		code: text(row.code),
 		status: row.status === null || row.status === undefined ? null : Number(row.status),
 		ms: Number(row.ms),
 		bytes: Number(row.bytes),
-		credential: String(row.credential),
+		credential: row.credential as string,
 		template: text(row.template),
 		auth: row.auth === "oauth" ? "oauth" : "token",
 		client: text(row.client),
 		client_version: text(row.client_version),
 		user_agent: text(row.user_agent),
 		protocol: text(row.protocol),
-		arg_keys: JSON.parse(String(row.arg_keys)) as string[],
+		arg_keys: JSON.parse(row.arg_keys as string) as string[],
 	};
 }
 
@@ -258,13 +258,13 @@ function gapOf(row: Row): StoredAgentGap {
 	return {
 		id: Number(row.seq),
 		at: Number(row.at),
-		kind: String(row.kind) as GapKind,
-		goal: String(row.goal),
-		tried: String(row.tried),
-		problem: String(row.problem),
+		kind: row.kind as GapKind,
+		goal: row.goal as string,
+		tried: row.tried as string,
+		problem: row.problem as string,
 		tool: text(row.tool),
 		error: text(row.error),
-		credential: String(row.credential),
+		credential: row.credential as string,
 		label: text(row.label),
 		template: text(row.template),
 		via: row.via === "api" ? "api" : "mcp",
@@ -411,7 +411,7 @@ export class AgentRecord {
 			)
 			.toArray();
 		return rows.map((row): AgentCallGroup => ({
-			key: row.key === null || row.key === undefined ? null : String(row.key),
+			key: row.key === null || row.key === undefined ? null : String(row.key as string | number),
 			calls: Number(row.calls),
 			errors: Number(row.errors),
 			ms_mean: Math.round(Number(row.ms_mean)),

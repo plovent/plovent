@@ -4,14 +4,16 @@
  *
  *   pnpm dogfood                                   # every golden task, local
  *   pnpm dogfood --only top-events,signup-drop     # some of them
+ *   pnpm dogfood --repeat 3                        # each three times: pass rates and means
  *   pnpm dogfood --baseline dogfood/results/<run>/results.json
- *   pnpm dogfood --url https://…/v0/mcp --token-file ~/.plovent-token
+ *   pnpm dogfood --target https://… --token-file ~/.plovent-agent-token
  *
- * Locally, each task gets a deployment of its own (`deployment.ts`), seeded
- * with the same world (`world.ts`), so a write in one cannot change
- * another's answer. Against `--url`, only tasks that need no seeded world
- * run, and no writing tool is offered unless `--allow-writes`. It costs
- * model usage: it is never part of `pnpm test`.
+ * Locally, each run of a task gets a deployment of its own
+ * (`deployment.ts`), seeded with the same world (`world.ts`), so a write in
+ * one cannot change another's answer. Against `--target`, a real
+ * deployment, only the tasks marked `live` run — they read only, and their
+ * graders need no seeded world — and no writing tool is offered at all. It
+ * costs model usage: it is never part of `pnpm test`.
  */
 
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -21,11 +23,13 @@ import { parseArgs } from "node:util";
 import { MODERN, TOOLS } from "@plovent/mcp";
 import { runAgent } from "./agent.ts";
 import { type FlagState, gradeTask } from "./grade.ts";
+import { liveMcpUrl } from "./live.ts";
 import {
 	compare,
 	failures,
 	metricsOf,
 	type RunResult,
+	statsOf,
 	summaryTable,
 	type TaskResult,
 	totalsOf,
@@ -43,16 +47,24 @@ const { values } = parseArgs({
 		model: { type: "string", default: "sonnet" },
 		"max-turns": { type: "string", default: "30" },
 		timeout: { type: "string", default: "600" },
+		repeat: { type: "string", default: "1" },
+		jobs: { type: "string", default: "1" },
 		out: { type: "string" },
 		baseline: { type: "string" },
-		url: { type: "string" },
+		target: { type: "string" },
 		"token-file": { type: "string" },
-		"allow-writes": { type: "boolean", default: false },
 		claude: { type: "string" },
 	},
 });
 
 const WRITE_TOOLS = new Set(TOOLS.filter((tool) => tool.writes).map((tool) => tool.name));
+
+function whole(name: string, low: number, high: number): number {
+	const n = Number(values[name as keyof typeof values]);
+	if (!Number.isInteger(n) || n < low || n > high)
+		throw new Error(`--${name}: a whole number from ${low} to ${high}`);
+	return n;
+}
 
 /** `tools/list` as this token is answered it: what the agent reads before its first word. */
 async function toolsList(mcpUrl: string, token: string): Promise<RunResult["tools_list"]> {
@@ -87,7 +99,6 @@ async function toolsList(mcpUrl: string, token: string): Promise<RunResult["tool
 interface Target {
 	mcpUrl: string;
 	token: string;
-	now?: number;
 	values: Record<string, string>;
 	flags(): Promise<FlagState[] | undefined>;
 	close(): Promise<void>;
@@ -100,18 +111,18 @@ async function localTarget(): Promise<Target> {
 	return {
 		mcpUrl: deployment.mcpUrl,
 		token: deployment.token,
-		now: deployment.now,
 		values: placeholders(deployment.now),
 		flags: async () => (await deployment.snapshot()).flags,
 		close: () => deployment.close(),
 	};
 }
 
-function remoteTarget(url: string, tokenFile: string): Target {
+/** A real deployment: its MCP endpoint, and the token from its file, which is never printed. */
+function liveTarget(mcpUrl: string, tokenFile: string): Target {
 	const token = readFileSync(tokenFile, "utf8").trim();
-	if (token === "") throw new Error(`${tokenFile} is empty`);
+	if (token === "") throw new Error(`${tokenFile} holds no token`);
 	return {
-		mcpUrl: url,
+		mcpUrl,
 		token,
 		values: { today: new Date().toISOString().slice(0, 10) },
 		flags: async () => undefined,
@@ -121,17 +132,19 @@ function remoteTarget(url: string, tokenFile: string): Target {
 
 async function runTask(
 	task: Task,
+	attempt: number | undefined,
 	target: Target,
 	out: string,
-	options: { remote: boolean; scratch: string },
+	options: { live: boolean; scratch: string },
 ): Promise<TaskResult> {
 	const asked = filled(task, target.values);
-	const scratch = mkdtempSync(join(options.scratch, `${task.id}-`));
-	// The developer's repository, fresh each task: the agent may read it, never write it.
+	const name = attempt === undefined ? task.id : `${task.id}.${attempt}`;
+	const scratch = mkdtempSync(join(options.scratch, `${name}-`));
+	// The developer's repository, fresh each run: the agent may read it, never write it.
 	const app = join(scratch, "app");
 	cpSync(join(ROOT, "app"), app, { recursive: true });
 	const before = await target.flags();
-	const transcript = join(out, `${task.id}.jsonl`);
+	const transcript = join(out, `${name}.jsonl`);
 	const run = await runAgent({
 		prompt: asked.prompt,
 		cwd: app,
@@ -142,35 +155,29 @@ async function runTask(
 		timeoutMs: Number(values.timeout) * 1000,
 		scratch,
 		transcript,
-		blocked: options.remote && !values["allow-writes"] ? [...WRITE_TOOLS] : [],
+		// Against a real deployment, no writing tool at all.
+		blocked: options.live ? [...WRITE_TOOLS] : [],
 		...(values.claude ? { claude: values.claude } : {}),
 	});
 	const after = await target.flags();
 	writeFileSync(
-		join(out, `${task.id}.md`),
-		`# ${task.id}: ${task.title}\n\n> ${asked.prompt.replaceAll("\n", "\n> ")}\n\n${readable(run.lines)}`,
+		join(out, `${name}.md`),
+		`# ${name}: ${task.title}\n\n> ${asked.prompt.replaceAll("\n", "\n> ")}\n\n${readable(run.lines)}`,
 	);
+	const head = { id: task.id, title: task.title, ...(attempt === undefined ? {} : { attempt }) };
 	if (run.lines.length === 0) {
 		const why = run.timed_out ? "timed out" : `exit ${run.exit}: ${run.stderr.trim().slice(-500)}`;
-		return {
-			id: task.id,
-			title: task.title,
-			skipped: `no transcript (${why})`,
-			passed: false,
-			score: 0,
-			checks: [],
-		};
+		return { ...head, skipped: `no transcript (${why})`, passed: false, score: 0, checks: [] };
 	}
 	const session = readSession(run.lines);
 	if (session.mcp_status !== "connected")
-		console.warn(`  ${task.id}: the MCP server's status was ${session.mcp_status}`);
+		console.warn(`  ${name}: the MCP server's status was ${session.mcp_status}`);
 	const graded = gradeTask(asked, session, {
 		writeTools: WRITE_TOOLS,
 		...(before && after ? { before, after } : {}),
 	});
 	return {
-		id: task.id,
-		title: task.title,
+		...head,
 		passed: graded.passed,
 		score: graded.score,
 		checks: graded.checks,
@@ -179,9 +186,27 @@ async function runTask(
 	};
 }
 
+/** Runs `work` over `items`, `jobs` at a time, keeping their order in what it returns. */
+async function pooled<T, R>(items: readonly T[], jobs: number, work: (item: T) => Promise<R>) {
+	const results: R[] = [];
+	let next = 0;
+	const worker = async () => {
+		while (next < items.length) {
+			const at = next++;
+			results[at] = await work(items[at] as T);
+		}
+	};
+	await Promise.all(Array.from({ length: Math.min(jobs, items.length) }, worker));
+	return results;
+}
+
 async function main() {
-	const remote = values.url !== undefined;
-	if (remote && !values["token-file"]) throw new Error("--url needs --token-file");
+	const live = values.target !== undefined;
+	if (live && !values["token-file"]) throw new Error("--target needs --token-file");
+	if (!live && values["token-file"]) throw new Error("--token-file is for --target");
+	const mcpUrl = live ? liveMcpUrl(values.target as string) : undefined;
+	const repeat = whole("repeat", 1, 20);
+	const jobs = whole("jobs", 1, 8);
 	let tasks = parseTasks(readFileSync(values.tasks, "utf8"));
 	if (values.only) {
 		const wanted = new Set(values.only.split(",").map((id) => id.trim()));
@@ -189,70 +214,61 @@ async function main() {
 		if (unknown.length > 0) throw new Error(`no task ${unknown.join(", ")}`);
 		tasks = tasks.filter((task) => wanted.has(task.id));
 	}
+	if (live) {
+		const unsafe = tasks.filter((task) => !task.live).map((task) => task.id);
+		if (values.only && unsafe.length > 0)
+			throw new Error(`not marked live, so never run against --target: ${unsafe.join(", ")}`);
+		tasks = tasks.filter((task) => task.live);
+	}
 	const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
 	const out = resolve(values.out ?? join(ROOT, "results", stamp));
 	mkdirSync(out, { recursive: true });
 	const scratch = mkdtempSync(join(tmpdir(), "plovent-dogfood-"));
 	const started = new Date().toISOString();
+	if (mcpUrl) console.log(`live: ${mcpUrl}, the tasks marked live, no writing tools`);
 
-	const results: TaskResult[] = [];
+	const runs = tasks.flatMap((task) =>
+		Array.from({ length: repeat }, (_, i) => ({ task, attempt: repeat > 1 ? i + 1 : undefined })),
+	);
 	let toolsListed: RunResult["tools_list"] | undefined;
+	let results: TaskResult[];
 	try {
-		for (const task of tasks) {
-			if (remote && task.world === "seeded") {
-				results.push({
-					id: task.id,
-					title: task.title,
-					skipped: "needs the seeded world",
-					passed: false,
-					score: 0,
-					checks: [],
-				});
-				continue;
-			}
-			if (remote && task.writes && !values["allow-writes"]) {
-				results.push({
-					id: task.id,
-					title: task.title,
-					skipped: "writes (--allow-writes)",
-					passed: false,
-					score: 0,
-					checks: [],
-				});
-				continue;
-			}
-			const target = remote
-				? remoteTarget(values.url as string, values["token-file"] as string)
+		results = await pooled(runs, jobs, async ({ task, attempt }): Promise<TaskResult> => {
+			const name = attempt === undefined ? task.id : `${task.id} #${attempt}`;
+			const target = mcpUrl
+				? liveTarget(mcpUrl, values["token-file"] as string)
 				: await localTarget();
 			try {
 				toolsListed ??= await toolsList(target.mcpUrl, target.token);
-				console.log(`${task.id}: running`);
-				const result = await runTask(task, target, out, { remote, scratch });
-				results.push(result);
+				console.log(`${name}: running`);
+				const result = await runTask(task, attempt, target, out, { live, scratch });
 				const m = result.metrics;
 				console.log(
-					`${task.id}: ${result.skipped ? `skipped (${result.skipped})` : `${result.passed ? "passed" : "FAILED"} ${Math.round(result.score * 100)}%`}${m ? `, ${m.usage.total} tokens, ${m.tool_calls} calls, ${m.tool_errors} errors, $${m.cost_usd.toFixed(2)}` : ""}`,
+					`${name}: ${result.skipped ? `skipped (${result.skipped})` : `${result.passed ? "passed" : "FAILED"} ${Math.round(result.score * 100)}%`}${m ? `, ${m.usage.total} tokens, ${m.tool_calls} calls, ${m.tool_errors} errors, $${m.cost_usd.toFixed(2)}` : ""}`,
 				);
+				return result;
 			} finally {
 				await target.close();
 			}
-		}
+		});
 	} finally {
 		rmSync(scratch, { recursive: true, force: true });
 	}
 
 	const run: RunResult = {
-		version: 1,
+		version: 2,
 		started_at: started,
 		model: values.model,
-		deployment: remote ? "remote" : "local",
+		deployment: live ? "live" : "local",
+		repeat,
 		tools_list: toolsListed ?? { tools: 0, chars: 0, tokens: 0 },
 		tasks: results,
+		stats: statsOf(results),
 		totals: totalsOf(results),
 	};
 	writeFileSync(join(out, "results.json"), `${JSON.stringify(run, null, "\t")}\n`);
 	const sections = [
-		`# dogfood ${started}\n\nmodel ${run.model}, ${run.deployment}; tools/list ${run.tools_list.tools} tools, ~${run.tools_list.tokens} tokens`,
+		`# dogfood ${started}\n\nmodel ${run.model}, ${run.deployment}${repeat > 1 ? `, each task ${repeat} times` : ""}; tools/list ${run.tools_list.tools} tools, ~${run.tools_list.tokens} tokens`,
 		summaryTable(run),
 	];
 	const failed = failures(run);

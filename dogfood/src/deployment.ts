@@ -38,11 +38,24 @@ import { nodeSql } from "../../packages/destinations/src/sql.fixture.ts";
 import { LibraryDO, objectLibrary, savepoints } from "../../packages/library/src/index.ts";
 import { writeFixture } from "@plovent/query/fixture";
 import { madeFixture } from "@plovent/query/made";
-import { buildWorld, EXPERIMENT, FLAGS, PROJECT, type World } from "./world.ts";
+import {
+	buildWorld,
+	EXPERIMENT,
+	FLAGS,
+	PROJECT,
+	type Recording,
+	SEARCH_EXPERIMENT,
+	type World,
+} from "./world.ts";
 
 export interface Snapshot {
-	/** Each flag: its key, whether on, and its first rule's rollout percentage (null when it has no plain rollout rule). */
-	flags: Array<{ key: string; active: boolean; rollout: number | null }>;
+	/**
+	 * Each flag: its key, whether on, its first plain rollout rule's
+	 * percentage (null without one), and the share it reaches now (`reach`):
+	 * 0 while off or its experiment paused, else its first rule's share, a
+	 * rollout's or an experiment's.
+	 */
+	flags: Array<{ key: string; active: boolean; rollout: number | null; reach: number | null }>;
 	/** Saved experiments: id, name, flag key, status. */
 	experiments: Array<{ id: number; name: string; flag: string; status: string }>;
 	/**
@@ -105,55 +118,58 @@ function writeTables(world: World, dir: string): Record<string, string> {
 			)
 			.join("\n"),
 	);
-	const { recording } = world;
-	const dana = recording.person;
-	const key = blockKey(world);
 	writeFileSync(
 		join(dir, "replay.jsonl"),
-		JSON.stringify({
-			session_id: recording.session,
-			project_id: PROJECT,
-			distinct_id: dana.distinct_id,
-			person_id: dana.id,
-			first_timestamp: iso(recording.start),
-			last_timestamp: iso(recording.end),
-			block_key: key,
-			first_url: recording.urls[0],
-			urls: JSON.stringify(recording.urls),
-			click_count: 2,
-			keypress_count: 0,
-			mouse_activity_count: 14,
-			active_milliseconds: 70_000,
-			console_log_count: 1,
-			console_warn_count: 0,
-			console_error_count: 1,
-			size: 4096,
-			event_count: recording.rrweb.length,
-			message_count: 1,
-			snapshot_source: "web",
-			snapshot_library: "web",
-			snapshot_mode: null,
-			retention_period_days: 30,
-			is_deleted: 0,
-			__ingest_ts: iso(recording.end + 5000),
-		}),
+		world.recordings
+			.map((recording) =>
+				JSON.stringify({
+					session_id: recording.session,
+					project_id: PROJECT,
+					distinct_id: recording.person.distinct_id,
+					person_id: recording.person.id,
+					first_timestamp: iso(recording.start),
+					last_timestamp: iso(recording.end),
+					block_key: blockKey(recording),
+					first_url: recording.urls[0],
+					urls: JSON.stringify(recording.urls),
+					click_count: recording.clicks,
+					keypress_count: 0,
+					mouse_activity_count: 14,
+					active_milliseconds: recording.active_ms,
+					console_log_count: recording.console.filter((line) => line.level === "info").length,
+					console_warn_count: recording.console.filter((line) => line.level === "warn").length,
+					console_error_count: recording.console.filter((line) => line.level === "error").length,
+					size: 4096,
+					event_count: recording.rrweb.length,
+					message_count: 1,
+					snapshot_source: "web",
+					snapshot_library: "web",
+					snapshot_mode: null,
+					retention_period_days: 30,
+					is_deleted: 0,
+					__ingest_ts: iso(recording.end + 5000),
+				}),
+			)
+			.join("\n"),
 	);
 	writeFileSync(
 		join(dir, "console.jsonl"),
-		recording.console
-			.map((line) =>
-				JSON.stringify({
-					project_id: PROJECT,
-					session_id: line.session,
-					distinct_id: line.distinct_id,
-					person_id: line.person_id,
-					timestamp: iso(line.at),
-					level: line.level,
-					message: line.message,
-					block_key: key,
-					retention_period_days: 30,
-					__ingest_ts: iso(recording.end + 5000),
-				}),
+		world.recordings
+			.flatMap((recording) =>
+				recording.console.map((line) =>
+					JSON.stringify({
+						project_id: PROJECT,
+						session_id: line.session,
+						distinct_id: line.distinct_id,
+						person_id: line.person_id,
+						timestamp: iso(line.at),
+						level: line.level,
+						message: line.message,
+						block_key: blockKey(recording),
+						retention_period_days: 30,
+						__ingest_ts: iso(recording.end + 5000),
+					}),
+				),
 			)
 			.join("\n"),
 	);
@@ -185,8 +201,7 @@ function writeTables(world: World, dir: string): Record<string, string> {
 	return { ...tables, events, session_replay_events: replay, console_logs: console };
 }
 
-function blockKey(world: World): string {
-	const { recording } = world;
+function blockKey(recording: Recording): string {
 	return recordingBlockKey(
 		"30d",
 		PROJECT,
@@ -197,14 +212,16 @@ function blockKey(world: World): string {
 	);
 }
 
-/** R2 in memory, holding Dana's block. */
+/** R2 in memory, holding each recording's block. */
 async function recordingsOf(world: World): Promise<Recordings> {
 	const objects = new Map<string, { bytes: Uint8Array; uploaded: number }>();
-	const lines = world.recording.rrweb.map((event) => `${JSON.stringify(["w1", event])}\n`).join("");
-	objects.set(blockKey(world), {
-		bytes: await compressBlock(lines),
-		uploaded: world.recording.end + 5000,
-	});
+	for (const recording of world.recordings) {
+		const lines = recording.rrweb.map((event) => `${JSON.stringify(["w1", event])}\n`).join("");
+		objects.set(blockKey(recording), {
+			bytes: await compressBlock(lines),
+			uploaded: recording.end + 5000,
+		});
+	}
 	const store: RecordingStore = {
 		put: async (key, bytes) => void objects.set(key, { bytes, uploaded: Date.now() }),
 		get: async (key) => objects.get(key)?.bytes ?? null,
@@ -336,11 +353,16 @@ export async function startDeployment(
 				headers: { "content-type": "application/json" },
 			});
 
-		const call = async (method: string, path: string, body?: unknown): Promise<Json> => {
+		const call = async (
+			method: string,
+			path: string,
+			body?: unknown,
+			bearer = admin,
+		): Promise<Json> => {
 			const response = await answer(
 				new Request(`https://${PROJECT}.local${path}`, {
 					method,
-					headers: { authorization: `Bearer ${admin}`, "content-type": "application/json" },
+					headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
 					...(body === undefined ? {} : { body: JSON.stringify(body) }),
 				}),
 			);
@@ -387,12 +409,37 @@ export async function startDeployment(
 		await call("POST", `/v0/experiments/${experiment.id as number}/launch`, {});
 		clock.now = world.clock.dark_mode_widened;
 		await call("PATCH", `/v0/flags/${FLAGS.dark.key}`, { filters: rollout(FLAGS.dark.rollout) });
-		clock.now = now;
 
 		const { token } = (await call("POST", "/v0/tokens", {
 			label: "coding agent (dogfood)",
 			scopes: AGENT_SCOPES,
 		})) as { token: string };
+
+		// Search v2, an agent's: made and launched with its token at the ladder's first rung, then
+		// widened a rung at a time, 40 minutes apart, to 25%.
+		clock.now = world.clock.search_launched;
+		const search = await call(
+			"POST",
+			"/v0/experiments",
+			{
+				name: SEARCH_EXPERIMENT.name,
+				feature_flag_key: SEARCH_EXPERIMENT.flag,
+				metrics: [SEARCH_EXPERIMENT.metric],
+				metrics_secondary: [SEARCH_EXPERIMENT.guardrail],
+			},
+			token,
+		);
+		await call("POST", `/v0/experiments/${search.id as number}/launch`, {}, token);
+		for (const rung of SEARCH_EXPERIMENT.rungs) {
+			clock.now += 40 * 60_000;
+			await call(
+				"POST",
+				`/v0/experiments/${search.id as number}/rollout`,
+				{ rollout_percentage: rung },
+				token,
+			);
+		}
+		clock.now = now;
 
 		const server = createServer((incoming, outgoing) => {
 			// The clock moves with the world's: a write is recorded when it happens.
@@ -416,10 +463,18 @@ export async function startDeployment(
 		const listOf = (answer: Json): Json[] =>
 			(Object.values(answer).find((value) => Array.isArray(value)) as Json[] | undefined) ?? [];
 		const snapshot = async (): Promise<Snapshot> => {
+			const rulesOf = (flag: Json) => ((flag.filters as Json | undefined)?.rules ?? []) as Json[];
 			const firstRollout = (flag: Json): number | null => {
-				const rules = ((flag.filters as Json | undefined)?.rules ?? []) as Json[];
-				const rule = rules.find((one) => one.rule_type === "percentage_rollout");
+				const rule = rulesOf(flag).find((one) => one.rule_type === "percentage_rollout");
 				return typeof rule?.rollout_percentage === "number" ? rule.rollout_percentage : null;
+			};
+			// Who it reaches now: none while off, or while its experiment is paused; else its
+			// first rule's share, a rollout's or an experiment's.
+			const reachOf = (flag: Json): number | null => {
+				if (flag.active !== true) return 0;
+				const rule = rulesOf(flag).find((one) => typeof one.rollout_percentage === "number");
+				if (!rule) return null;
+				return rule.paused === true ? 0 : (rule.rollout_percentage as number);
 			};
 			const text = (value: unknown) => (typeof value === "string" ? value : undefined);
 			return {
@@ -427,6 +482,7 @@ export async function startDeployment(
 					key: flag.key as string,
 					active: flag.active as boolean,
 					rollout: firstRollout(flag),
+					reach: reachOf(flag),
 				})),
 				experiments: listOf(await call("GET", "/v0/experiments")).map((one) => ({
 					id: one.id as number,
