@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import appCss from "../styles/app.css?url";
 
 const DESCRIPTION =
-	"Product analytics that lands in your own Cloudflare account: PostHog's SDKs send here, events become Iceberg tables in your R2.";
+	"Who visits, what they do, what broke and whether the last change worked, kept in your own Cloudflare account where you and your agent can act on it.";
 
 export const Route = createRootRoute({
 	head: () => ({
@@ -14,7 +14,7 @@ export const Route = createRootRoute({
 			{ charSet: "utf-8" },
 			{ name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
 			{ name: "color-scheme", content: "light dark" },
-			{ title: "plovent: product analytics in your own Cloudflare account" },
+			{ title: "plovent: the missing context layer for Cloudflare" },
 			{ name: "description", content: DESCRIPTION },
 			{ property: "og:title", content: "plovent" },
 			{ property: "og:description", content: DESCRIPTION },

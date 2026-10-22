@@ -11,7 +11,7 @@ import { WeatherHero } from "../../../components/weather-hero.tsx";
 import { live } from "../../../lib/live/live.ts";
 import { MiniRack } from "../rack/mini-rack.tsx";
 
-const HEADLINE = ["Every", "event", "falls", "into", "your", "own", "bucket."];
+const HEADLINE = ["The", "missing", "context", "layer", "for", "Cloudflare."];
 
 /** The hero: local weather, the pitch on the left, and the mini rack on the glass. */
 export function Hero() {
@@ -39,7 +39,7 @@ export function Hero() {
 			>
 				<Grid alignContent="center" gap="xl" passThrough>
 					<Label tone="accent" dot enter={0}>
-						Analytics for your Cloudflare account
+						Analytics, errors, replays, flags and experiments
 					</Label>
 					{/* The headline arrives word by word, 40ms apart: first view only. */}
 					<Text as="h1" id="hero-title" variant="h1" tone="hero-ink">
@@ -53,9 +53,9 @@ export function Hero() {
 						))}
 					</Text>
 					<Text as="p" variant="lede" tone="hero-copy" maxWidth="lede" enter={380}>
-						Captured in the browser, accepted at the nearest Cloudflare location, written to Iceberg
-						tables in your R2 on a five-minute roll. PostHog&apos;s SDKs send here when you change
-						one host.
+						Who visits, what they do, what broke and whether the last change worked, kept in your own
+						account where you and your agent can act on it. Today, a site you understand; next, one
+						that improves itself.
 					</Text>
 					<ButtonList
 						enter={440}
