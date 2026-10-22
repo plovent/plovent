@@ -1,6 +1,6 @@
 /**
- * Adding a package, in the reader's package manager: a picker of pnpm, npm,
- * yarn and bun beside the command to copy, as obrigado.dev has it. The
+ * Adding a package, in the reader's package manager: a picker of pnpm, bun,
+ * npm and yarn beside the command to copy, as obrigado.dev has it. The
  * choice is remembered, and shared by every one on the page
  * (lib/package-managers.ts). The server renders pnpm's, which is also what a
  * reader without scripts gets.

@@ -11,9 +11,9 @@ describe("adding a package in each manager", () => {
 	it("adds it as a dev dependency, in each one's own words", () => {
 		expect(PACKAGE_MANAGERS.map((manager) => addDevCommand(manager.id, "@plovent/vite"))).toEqual([
 			"pnpm add -D @plovent/vite",
+			"bun add -d @plovent/vite",
 			"npm install -D @plovent/vite",
 			"yarn add -D @plovent/vite",
-			"bun add -d @plovent/vite",
 		]);
 	});
 
