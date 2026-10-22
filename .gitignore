@@ -47,3 +47,8 @@ packages/*/NOTICE
 
 # TanStack Router's generator scratch files.
 .tanstack/
+
+# Research notes and the query lab: decision records and measurements, kept
+# locally, not part of the product.
+research/
+query-lab/
