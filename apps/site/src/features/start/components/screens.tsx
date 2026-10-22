@@ -144,12 +144,15 @@ export function AccountScreen({
 	account,
 	branch,
 	origin,
+	error,
 }: {
 	person: Person;
 	account: Account;
 	branch: Branch;
 	/** The site's own, for links to send. */
 	origin: string;
+	/** Why Install's consent came back without an install. */
+	error?: string;
 }) {
 	switch (branch.kind) {
 		case "open":
@@ -157,7 +160,7 @@ export function AccountScreen({
 		case "choose":
 			return <OpenScreen person={person} account={account} deployments={branch.deployments} />;
 		case "install":
-			return <InstallForm person={person} account={account} />;
+			return <InstallForm person={person} account={account} error={error} />;
 		case "upgrade":
 			return <UpgradeScreen person={person} account={account} />;
 		case "ask-admin":
@@ -205,18 +208,46 @@ function OpenScreen({
 	);
 }
 
-function InstallForm({ person, account }: { person: Person; account: Account }) {
+/** The window's location, apart from the form's own `location`, which is where data is kept. */
+const location_ = { assign: (url: string) => window.location.assign(url) };
+
+/** What /start/<account>?error= says, back from Install's consent. */
+const INSTALL_ERRORS: Record<string, string> = {
+	declined: "Cloudflare said you declined, so nothing was installed.",
+	narrowed:
+		"Installing needs every permission Cloudflare listed; one was unticked. Install again and leave them all ticked.",
+	expired: "That took too long, or came from another tab. Install again.",
+	refused: "Cloudflare refused part of the install. Nothing half-made is left running.",
+	"unavailable-install":
+		"This account can't take that install any more: the name may have been taken meanwhile.",
+	failed:
+		"Cloudflare didn't let it finish. Install again; if it keeps happening, the docs have the manual steps.",
+};
+
+function InstallForm({
+	person,
+	account,
+	error,
+}: {
+	person: Person;
+	account: Account;
+	error?: string;
+}) {
 	const navigate = useNavigate();
 	const begin = useServerFn(beginInstall);
 	const [name, setName] = useState("plovent");
 	const [location, setLocation] = useState<Location>("auto");
-	const [problem, setProblem] = useState<string>();
+	const [problem, setProblem] = useState<string | undefined>(
+		error ? INSTALL_ERRORS[error] : undefined,
+	);
 	const [pending, setPending] = useState(false);
 	const submit = async () => {
 		setPending(true);
 		live.capture("install_started", { location });
 		try {
 			const result = await begin({ data: { accountId: account.id, name, location } });
+			// A full page load: off to Cloudflare's consent, and back to the install's progress.
+			if ("authorize" in result && result.authorize) return location_.assign(result.authorize);
 			if ("installId" in result && result.installId)
 				await navigate({
 					to: "/start/$account/install/$install",

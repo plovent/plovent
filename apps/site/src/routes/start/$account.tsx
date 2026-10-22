@@ -6,6 +6,8 @@ import { loadAccount } from "../../features/start/server.ts";
 /** One account, and the screen it leads to (journey.ts). */
 export const Route = createFileRoute("/start/$account")({
 	codeSplitGroupings: [["loader"], ["component"]],
+	validateSearch: (search: Record<string, unknown>): { error?: string } =>
+		typeof search.error === "string" ? { error: search.error } : {},
 	loader: ({ params }) => loadAccount({ data: params.account }),
 	head: ({ loaderData }) => ({
 		meta: [{ title: `${loaderData?.account.name ?? "Account"} · plovent` }],
@@ -15,10 +17,17 @@ export const Route = createFileRoute("/start/$account")({
 
 function Account() {
 	const { person, account, branch, origin } = Route.useLoaderData();
+	const { error } = Route.useSearch();
 	const installing = useMatch({ from: "/start/$account/install/$install", shouldThrow: false });
 	return installing ? (
 		<Outlet />
 	) : (
-		<AccountScreen person={person} account={account} branch={branch} origin={origin} />
+		<AccountScreen
+			person={person}
+			account={account}
+			branch={branch}
+			origin={origin}
+			error={error}
+		/>
 	);
 }

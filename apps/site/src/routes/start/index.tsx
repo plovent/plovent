@@ -6,9 +6,8 @@ import { loadStart } from "../../features/start/server.ts";
 /** Sign in, then choose an account; one account goes straight on. */
 export const Route = createFileRoute("/start/")({
 	codeSplitGroupings: [["loader"], ["component"]],
-	validateSearch: (search: Record<string, unknown>) => ({
-		error: typeof search.error === "string" ? search.error : undefined,
-	}),
+	validateSearch: (search: Record<string, unknown>): { error?: string } =>
+		typeof search.error === "string" ? { error: search.error } : {},
 	loader: async () => {
 		const data = await loadStart();
 		const [only, ...others] = data.signedIn ? data.accounts : [];

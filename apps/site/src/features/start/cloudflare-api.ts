@@ -14,25 +14,6 @@ import type { Account, Deployment, Person } from "./journey.ts";
 const DASH = "https://dash.cloudflare.com";
 const API = "https://api.cloudflare.com/client/v4";
 
-/**
- * What the client asks for. Cloudflare's scope ids follow its API token
- * permissions; `account.read` and `user-details.read` are confirmed, the
- * rest inferred from the permission names. `GET /oauth/scopes` lists the
- * real ids: check these against it when the OAuth client is made.
- */
-export const SCOPES = [
-	"account.read",
-	"user-details.read",
-	"memberships.read",
-	"billing.read",
-	"workers-scripts.write",
-	"workers-r2-storage.write",
-	"d1.write",
-	"queues.write",
-	"pipelines.write",
-	"containers.write",
-] as const;
-
 /** The tag plovent's installer gives a deployment's main Worker, which finds it again. */
 export const DEPLOYMENT_TAG = "plovent:deployment";
 
@@ -84,12 +65,12 @@ export function cloudflareApi(
 	};
 
 	return {
-		authorizeUrl: ({ state, challenge, redirectUri }) =>
+		authorizeUrl: ({ state, challenge, redirectUri, scopes }) =>
 			`${DASH}/oauth2/auth?${new URLSearchParams({
 				response_type: "code",
 				client_id: options.clientId,
 				redirect_uri: redirectUri,
-				scope: SCOPES.join(" "),
+				scope: scopes.join(" "),
 				state,
 				code_challenge: challenge,
 				code_challenge_method: "S256",
@@ -113,12 +94,17 @@ export function cloudflareApi(
 			const body = (await response.json().catch(() => null)) as {
 				access_token?: string;
 				expires_in?: number;
+				scope?: string;
 			} | null;
 			if (!response.ok || !body?.access_token)
 				throw new CloudflareError("Cloudflare didn't hand over a token");
 			// An hour at most, whatever Cloudflare allows: the session holds no refresh token.
 			const seconds = Math.min(body.expires_in ?? 3600, 3600);
-			return { token: body.access_token, expiresAt: now() + seconds * 1000 };
+			return {
+				token: body.access_token,
+				expiresAt: now() + seconds * 1000,
+				scopes: (body.scope ?? "").split(" ").filter(Boolean),
+			};
 		},
 
 		person: async (token): Promise<Person> => {

@@ -10,7 +10,7 @@ import { env } from "cloudflare:workers";
 
 import { type Cloudflare, fakeCloudflare } from "./cloudflare.ts";
 import { cloudflareApi } from "./cloudflare-api.ts";
-import type { Person } from "./journey.ts";
+import type { Location, Person } from "./journey.ts";
 import { seal, unseal } from "./seal.ts";
 
 const SESSION = "plovent_session";
@@ -25,12 +25,22 @@ const DEV_SECRET = "plovent-site-dev-only";
 export interface Session {
 	person: Person;
 	token: string;
+	/** Whether the token may install: only once someone has pressed Install and Cloudflare agreed. */
+	canInstall: boolean;
+}
+
+/** An install waiting on Cloudflare's second consent, carried there and back. */
+export interface PendingInstall {
+	accountId: string;
+	name: string;
+	location: Location;
 }
 
 /** What the trip cookie holds. */
 export interface Trip {
 	state: string;
 	verifier: string;
+	install?: PendingInstall;
 }
 
 const text = (name: string) => {

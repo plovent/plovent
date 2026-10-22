@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { FAKE_FAILING_NAME, fakeCloudflare } from "./cloudflare.ts";
-import { cloudflareApi, DEPLOYMENT_TAG, planOf, SCOPES } from "./cloudflare-api.ts";
+import {
+	FAKE_FAILING_NAME,
+	fakeCloudflare,
+	INSTALL_SCOPES,
+	mayInstall,
+	SIGN_IN_SCOPES,
+} from "./cloudflare.ts";
+import { cloudflareApi, DEPLOYMENT_TAG, planOf } from "./cloudflare-api.ts";
 import { failure, finished } from "./install.ts";
 import { type Account, branchOf, nameProblem, statusOf } from "./journey.ts";
 import { challengeOf, seal, unseal } from "./seal.ts";
@@ -55,6 +61,41 @@ describe("where an account leads", () => {
 		expect(nameProblem("taken", account({ deployments: [deployment("taken")] }))).toMatch(
 			/already/u,
 		);
+	});
+});
+
+describe("what each consent asks of Cloudflare", () => {
+	it("signing in reads only, and installing asks for the writes besides", () => {
+		expect(SIGN_IN_SCOPES.filter((scope) => !scope.endsWith(".read"))).toEqual([]);
+		expect(INSTALL_SCOPES.filter((scope) => !scope.endsWith(".write"))).toEqual([]);
+	});
+
+	it("lets a grant install only with every install scope in it", () => {
+		expect(mayInstall([...SIGN_IN_SCOPES])).toBe(false);
+		expect(mayInstall([...SIGN_IN_SCOPES, ...INSTALL_SCOPES])).toBe(true);
+		// Unticked on Cloudflare's screen: one is enough to stop it.
+		expect(mayInstall([...SIGN_IN_SCOPES, ...INSTALL_SCOPES.slice(1)])).toBe(false);
+	});
+
+	it("in the stand-in, grants what was asked, so both consents can be walked", async () => {
+		const cloudflare = fakeCloudflare(() => 0);
+		const grantFor = async (scopes: readonly string[]) => {
+			const url = new URL(
+				cloudflare.authorizeUrl({
+					state: "s",
+					challenge: "c",
+					redirectUri: "https://x/cb",
+					scopes,
+				}),
+			);
+			return cloudflare.exchange({
+				code: url.searchParams.get("code") ?? "",
+				verifier: "v",
+				redirectUri: "https://x/cb",
+			});
+		};
+		expect(mayInstall((await grantFor(SIGN_IN_SCOPES)).scopes)).toBe(false);
+		expect(mayInstall((await grantFor([...SIGN_IN_SCOPES, ...INSTALL_SCOPES])).scopes)).toBe(true);
 	});
 });
 
@@ -149,14 +190,19 @@ describe("Cloudflare's API", () => {
 
 	it("sends the browser to Cloudflare's consent with PKCE and the scopes", () => {
 		const url = new URL(
-			api({}).cloudflare.authorizeUrl({ state: "s", challenge: "c", redirectUri: "https://x/cb" }),
+			api({}).cloudflare.authorizeUrl({
+				state: "s",
+				challenge: "c",
+				redirectUri: "https://x/cb",
+				scopes: SIGN_IN_SCOPES,
+			}),
 		);
 		expect(url.origin + url.pathname).toBe("https://dash.cloudflare.com/oauth2/auth");
 		expect(Object.fromEntries(url.searchParams)).toEqual({
 			response_type: "code",
 			client_id: "cid",
 			redirect_uri: "https://x/cb",
-			scope: SCOPES.join(" "),
+			scope: SIGN_IN_SCOPES.join(" "),
 			state: "s",
 			code_challenge: "c",
 			code_challenge_method: "S256",
@@ -165,13 +211,19 @@ describe("Cloudflare's API", () => {
 
 	it("trades the code with the client's secret, and keeps an hour at most", async () => {
 		const { asked, cloudflare } = api({
-			"/oauth2/token": { access_token: "tok", expires_in: 86_400, refresh_token: "never kept" },
+			"/oauth2/token": {
+				access_token: "tok",
+				expires_in: 86_400,
+				refresh_token: "never kept",
+				scope: "account.read user-details.read",
+			},
 		});
 		expect(
 			await cloudflare.exchange({ code: "c", verifier: "v", redirectUri: "https://x/cb" }),
 		).toEqual({
 			token: "tok",
 			expiresAt: 3_600_000,
+			scopes: ["account.read", "user-details.read"],
 		});
 		const [request] = asked;
 		expect(request?.headers.get("authorization")).toBe(`Basic ${btoa("cid:sec")}`);

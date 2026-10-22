@@ -38,11 +38,11 @@ async function accountFor(accountId: string) {
 	const { cloudflareOf, sessionOf } = await import("./session.ts");
 	const set = cloudflareOf();
 	const session = set && (await sessionOf(set.secret));
-	if (!set || !session) throw redirect({ to: "/start", search: { error: undefined } });
+	if (!set || !session) throw redirect({ to: "/start", search: {} });
 	const account = (await set.cloudflare.accounts(session.token)).find(
 		(one) => one.id === accountId,
 	);
-	if (!account) throw redirect({ to: "/start", search: { error: undefined } });
+	if (!account) throw redirect({ to: "/start", search: {} });
 	return { ...set, session, account };
 }
 
@@ -69,6 +69,11 @@ export const beginInstall = createServerFn({ method: "POST" })
 		if (branchOf(account).kind !== "install")
 			return { problem: "This account can't install plovent" };
 		const location = LOCATIONS.find((one) => one.id === data.location)?.id ?? "auto";
+		// Signed in to read only: Cloudflare is asked again, for what installing takes.
+		if (!session.canInstall)
+			return {
+				authorize: `/auth/cloudflare?${new URLSearchParams({ account: account.id, name, location })}`,
+			};
 		try {
 			return { installId: await cloudflare.install(session.token, account, { name, location }) };
 		} catch (error) {

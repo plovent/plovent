@@ -8,16 +8,53 @@
 import { type Install, STEP_IDS, stepsOf } from "./install.ts";
 import type { Account, Location, Person } from "./journey.ts";
 
+/**
+ * What each consent asks of Cloudflare. Signing in reads only: who signed in,
+ * their accounts and roles, each one's plan, and whether plovent is already
+ * there. Installing asks again, for what creating a deployment takes, and
+ * only then. The OAuth client lists the first as required and the second as
+ * optional (Cloudflare's task-based consent, 2026-09). `account.read` and
+ * `user-details.read` are confirmed ids; the rest follow Cloudflare's API
+ * token permission names, to check against `GET /oauth/scopes` when the
+ * client is made.
+ */
+export const SIGN_IN_SCOPES = [
+	"account.read",
+	"user-details.read",
+	"memberships.read",
+	"billing.read",
+	"workers-scripts.read",
+] as const;
+export const INSTALL_SCOPES = [
+	"workers-scripts.write",
+	"workers-r2-storage.write",
+	"d1.write",
+	"queues.write",
+	"pipelines.write",
+	"containers.write",
+] as const;
+
+/** Whether a grant's scopes include all an install needs. */
+export const mayInstall = (scopes: readonly string[]) =>
+	INSTALL_SCOPES.every((scope) => scopes.includes(scope));
+
 /** What signing in leaves the site holding, sealed in a cookie: never stored. */
 export interface Grant {
 	token: string;
 	/** Ms since the epoch; the session ends with it. */
 	expiresAt: number;
+	/** What Cloudflare granted, which the person may have narrowed on its consent screen. */
+	scopes: string[];
 }
 
 export interface Cloudflare {
 	/** Where "Sign in with Cloudflare" sends the browser. */
-	authorizeUrl(args: { state: string; challenge: string; redirectUri: string }): string;
+	authorizeUrl(args: {
+		state: string;
+		challenge: string;
+		redirectUri: string;
+		scopes: readonly string[];
+	}): string;
 	/** The code Cloudflare sent back, traded for a token. */
 	exchange(args: { code: string; verifier: string; redirectUri: string }): Promise<Grant>;
 	person(token: string): Promise<Person>;
@@ -85,9 +122,14 @@ interface FakeInstallId {
 /** The stand-in: no network, its installs computed from when they began. */
 export function fakeCloudflare(now: () => number = Date.now): Cloudflare {
 	return {
-		authorizeUrl: ({ state, redirectUri }) =>
-			`${redirectUri}?${new URLSearchParams({ code: "fake", state })}`,
-		exchange: async () => ({ token: "fake", expiresAt: now() + 60 * 60 * 1000 }),
+		// The code says what was asked, as Cloudflare's grant would say what was granted.
+		authorizeUrl: ({ state, redirectUri, scopes }) =>
+			`${redirectUri}?${new URLSearchParams({ code: `fake ${scopes.join(" ")}`, state })}`,
+		exchange: async ({ code }) => ({
+			token: "fake",
+			expiresAt: now() + 60 * 60 * 1000,
+			scopes: code.split(" ").slice(1),
+		}),
 		person: async () => ({ id: "fake-person", email: "you@example.com" }),
 		accounts: async () => structuredClone(FAKE_ACCOUNTS),
 		install: async (_token, account, { name, location }) =>
