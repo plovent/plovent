@@ -19,12 +19,15 @@ export function StartLayout({
 	title,
 	lede,
 	person,
+	wide,
 	children,
 }: {
 	label: string;
 	title: ReactNode;
 	lede?: ReactNode;
 	person?: Person;
+	/** Shown between the heading and the panels, across the page's width: a diagram. */
+	wide?: ReactNode;
 	children: ReactNode;
 }) {
 	// The flow's own analytics: its pageviews make the sign-in funnel.
@@ -46,8 +49,8 @@ export function StartLayout({
 					paddingBottom="hero-bottom"
 				>
 					<WeatherHero titled={false} />
-					<Stack marginX="auto" maxWidth="lede" gap="2xl" passThrough>
-						<Stack gap="l">
+					<Stack gap="2xl" passThrough>
+						<Stack marginX="auto" maxWidth="lede" gap="l">
 							<Label tone="accent" dot enter={0}>
 								{label}
 							</Label>
@@ -60,7 +63,17 @@ export function StartLayout({
 								</Text>
 							)}
 						</Stack>
-						{children}
+						{wide && (
+							// A block across the column, so the drawing takes the page's width, not its own.
+							<Box enter={180}>
+								<Box marginX="auto" maxWidth="content">
+									{wide}
+								</Box>
+							</Box>
+						)}
+						<Stack marginX="auto" maxWidth="lede" gap="2xl" passThrough>
+							{children}
+						</Stack>
 					</Stack>
 				</Box>
 				<Footer />

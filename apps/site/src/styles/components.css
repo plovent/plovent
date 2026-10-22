@@ -628,3 +628,48 @@
 	background: color-mix(in oklab, var(--accent) 6%, transparent);
 	box-shadow: inset 0 0 14px color-mix(in oklab, var(--accent) 28%, transparent);
 }
+
+/* The install scene: Cloudflare's icons on the pieces' tops, and the page's
+   labels over the drawing, each at its point (--x, --y), above a piece's top
+   or below its front. */
+@utility install-scene {
+	& .scene-icon {
+		color: var(--drawing-hi);
+	}
+	/* Filled icons take the drawing's ink; line icons keep fill="none" and stroke it. */
+	& .scene-icon :not([fill="none"]) {
+		fill: var(--drawing-hi);
+	}
+	/* Their own line weights, scaled with them, not the drawing's hairlines. */
+	& .scene-icon :is(path, circle) {
+		vector-effect: none;
+	}
+}
+@utility scene-label {
+	position: absolute;
+	inset-inline-start: var(--x);
+	inset-block-start: var(--y);
+	display: grid;
+	justify-items: center;
+	gap: 1px;
+	padding: 3px 8px;
+	border-radius: var(--radius-corner);
+	/* Frosted, as the site's glass is, so it reads over any sky the weather draws. */
+	background: var(--glass);
+	backdrop-filter: blur(8px);
+	white-space: nowrap;
+	text-align: center;
+	pointer-events: none;
+}
+@utility scene-credit {
+	padding: 2px 8px;
+	border-radius: var(--radius-corner);
+	background: var(--glass);
+	backdrop-filter: blur(8px);
+}
+@utility scene-label-above {
+	translate: -50% -100%;
+}
+@utility scene-label-below {
+	translate: -50% 0;
+}

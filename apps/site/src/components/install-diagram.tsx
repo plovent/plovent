@@ -95,10 +95,17 @@ function Flow({ label }: { label: string }) {
 	);
 }
 
+/**
+ * On a narrow screen, where the scene across the page (install-scene) won't
+ * fit, the same pieces as a list in the form.
+ */
 export function InstallDiagram({ prefix, parts }: { prefix: string; parts: InstallParts }) {
 	const icon = (Icon: typeof CubeIcon) => <Icon size={18} weight="duotone" />;
 	return (
-		<figure className="m-0 grid gap-space-m" aria-label={`What installing ${prefix} makes`}>
+		<figure
+			className="m-0 grid gap-space-m split:hidden"
+			aria-label={`What installing ${prefix} makes`}
+		>
 			<div className="grid">
 				<Node
 					outside

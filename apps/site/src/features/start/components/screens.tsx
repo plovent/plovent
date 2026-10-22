@@ -13,6 +13,7 @@ import { ButtonList } from "../../../components/button.tsx";
 import { CopyCommand } from "../../../components/copy-command.tsx";
 import { InstallCommand } from "../../../components/install-command.tsx";
 import { InstallDiagram } from "../../../components/install-diagram.tsx";
+import { InstallScene } from "../../../components/install-scene/install-scene.tsx";
 import { LocationMark } from "../../../components/location-mark.tsx";
 import { Morph } from "../../../components/morph.tsx";
 import {
@@ -287,6 +288,7 @@ function InstallForm({
 			title="Install plovent"
 			lede="Everything it makes, in this account, named after what you call it. Cloudflare bills it as part of Workers Paid."
 			person={person}
+			wide={<InstallScene prefix={shown} parts={partsOf(shown)} />}
 		>
 			<Panel enter={220}>
 				<Form onSubmit={() => void submit()}>
