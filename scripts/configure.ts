@@ -18,17 +18,24 @@
  * - **The project's public token**: a new `phc_` one, or `--project-token`.
  * - **The daily job's image**, named as `scripts/push-daily-image.sh` pushes
  *   it for this account: `registry.cloudflare.com/<account>/plovent-daily:<commit>`.
+ * - **Where the data is kept**, where given: `--jurisdiction`, `eu`, `us` or
+ *   `fedramp`, as `JURISDICTION`, which keeps every Durable Object there
+ *   (apps/edge-self/src/jurisdiction.ts); and `--location`, the buckets' R2
+ *   location hint as `pnpm provision --location` placed them. Both are said
+ *   in `DATA_LOCATION`, for the privacy notice.
  *
  * Run again for the same Worker, it keeps what the deployment has made its
  * own since, its projects with their tokens and the image pushed, and writes
  * the rest from the examples again: that is how a binding an update adds
  * reaches a deployment, so make a lasting change of your own in the
  * examples. It replaces a config naming another Worker only with `--force`:
- * this repository's own are its test deployment's.
+ * this repository's own are its test deployment's. Its jurisdiction is kept
+ * too, and changed, or set where there was none, only with `--force`: every
+ * object of a deployment that has run would start empty.
  *
  *   node --experimental-strip-types scripts/configure.ts --name <worker> --bucket <bucket> \
  *     (--subdomain <workers.dev subdomain> | --url <https://…> --auth-url <https://…>) \
- *     [--project-token phc_…] [--dry-run] [--force]
+ *     [--project-token phc_…] [--jurisdiction eu|us|fedramp] [--location <hint>] [--dry-run] [--force]
  *
  * `--dry-run` prints both configs and writes nothing.
  */
@@ -39,7 +46,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { productsOf } from "../packages/schema/src/index.ts";
 import { dailyImageInputs, pushedImageOf } from "./check-daily-image.ts";
-import { tablesFor } from "./provision.ts";
+import { type Jurisdiction, jurisdictionOf } from "../apps/edge-self/src/jurisdiction.ts";
+import { LOCATION_HINTS, type LocationHint, locationOf, tablesFor } from "./provision.ts";
 import { accountId } from "./r2-sql-direct.ts";
 import { parseJsonc } from "./setup-access.ts";
 
@@ -71,6 +79,38 @@ export interface Deployment {
 	d1Id: string;
 	/** Each stream's id, by its binding. */
 	streams: ReadonlyMap<string, string>;
+	/** Where its Durable Objects are kept, `--jurisdiction`; where not given, the config's own. */
+	jurisdiction?: Jurisdiction;
+	/** Where its buckets were placed, `--location`. */
+	location?: LocationHint;
+}
+
+/** Each jurisdiction as the privacy notice names it. */
+const JURISDICTION_NAMES: Record<Jurisdiction, string> = {
+	eu: "the EU",
+	us: "the US",
+	fedramp: "FedRAMP",
+};
+
+/**
+ * `DATA_LOCATION`, the place the privacy notice says the data is kept in
+ * (`It is kept in …, in Cloudflare R2 and Durable Objects.`): what holds
+ * where, for each of the two that is chosen; null where neither is.
+ */
+export function dataLocationOf(
+	location: LocationHint | undefined,
+	jurisdiction: Jurisdiction | undefined,
+): string | null {
+	const tables = location
+		? `${LOCATION_HINTS[location]} for the tables (R2 location hint ${location}, best effort)`
+		: null;
+	const objects = jurisdiction
+		? `${JURISDICTION_NAMES[jurisdiction]} for everything else (Cloudflare's ${jurisdiction} jurisdiction for Durable Objects)`
+		: null;
+	if (tables && objects) return `${tables}, and ${objects}`;
+	if (tables) return `${tables}, and wherever Cloudflare places everything else`;
+	if (objects) return `${objects}, and wherever Cloudflare places the tables`;
+	return null;
 }
 
 /** An example with its values filled in: every `{{…}}` known, or it throws, naming what is not. */
@@ -166,7 +206,21 @@ function carried(text: string, from: string, key: string): string {
 
 interface Config {
 	name?: string;
-	vars?: { PROJECT_TOKEN?: string };
+	vars?: { PROJECT_TOKEN?: string; JURISDICTION?: string; DATA_LOCATION?: string };
+}
+
+/**
+ * `text` with `vars`' `key` set to `value`: in place where it is set, or
+ * where the example leaves it commented out, `// "KEY": …`.
+ */
+export function withVar(text: string, key: string, value: string): string {
+	const span = valueSpan(text, key);
+	if (span) return `${text.slice(0, span[0])}${JSON.stringify(value)}${text.slice(span[1])}`;
+	const commented = new RegExp(`^(\\s*)// ${JSON.stringify(key)}:[^\\n]*$`, "m");
+	const at = commented.exec(text);
+	if (!at) throw new Error(`the example has no ${key} to set`);
+	const line = `${at[1]}${JSON.stringify(key)}: ${JSON.stringify(value)},`;
+	return `${text.slice(0, at.index)}${line}${text.slice(at.index + at[0].length)}`;
 }
 
 /** What a config already there means for the one written over it. */
@@ -174,7 +228,13 @@ export function existingOf(
 	text: string | null,
 	name: string,
 	account: string,
-): { sameWorker: boolean; worker?: string; projectToken?: string; image?: string } {
+): {
+	sameWorker: boolean;
+	worker?: string;
+	projectToken?: string;
+	image?: string;
+	jurisdiction?: string;
+} {
 	if (text === null) return { sameWorker: false };
 	const config = parseJsonc(text) as Config;
 	if (config.name !== name)
@@ -184,22 +244,36 @@ export function existingOf(
 		sameWorker: true,
 		worker: name,
 		...(config.vars?.PROJECT_TOKEN ? { projectToken: config.vars.PROJECT_TOKEN } : {}),
+		...(config.vars?.JURISDICTION ? { jurisdiction: config.vars.JURISDICTION } : {}),
 		...(pushed?.image.startsWith(`registry.cloudflare.com/${account}/`)
 			? { image: pushed.image }
 			: {}),
 	};
 }
 
-/** Both configs, written from their examples; the edge-self one keeping the projects of `existing`, the same Worker's config. */
+/**
+ * Both configs, written from their examples; the edge-self one keeping the
+ * projects of `existing`, the same Worker's config, and where its data is
+ * kept unless the deployment says anew.
+ */
 export function configsFor(
 	deployment: Deployment,
 	examples: { edge: string; auth: string },
 	existing: string | null,
 ): { edge: string; auth: string } {
 	let edge = fill(examples.edge, deployment);
-	if (existing !== null && (parseJsonc(existing) as Config).name === deployment.name) {
+	const same = existing !== null && (parseJsonc(existing) as Config).name === deployment.name;
+	const kept = same ? (parseJsonc(existing) as Config).vars : undefined;
+	if (same) {
 		for (const key of ["PROJECT_ID", "PROJECTS"]) edge = carried(edge, existing, key);
 	}
+	const jurisdiction = deployment.jurisdiction ?? jurisdictionOf(kept?.JURISDICTION) ?? undefined;
+	const location =
+		deployment.jurisdiction !== undefined || deployment.location !== undefined
+			? dataLocationOf(deployment.location, jurisdiction)
+			: kept?.DATA_LOCATION;
+	if (jurisdiction) edge = withVar(edge, "JURISDICTION", jurisdiction);
+	if (location) edge = withVar(edge, "DATA_LOCATION", location);
 	return { edge, auth: fill(examples.auth, deployment) };
 }
 
@@ -254,7 +328,7 @@ function option(name: string): string | undefined {
 
 function main(): number {
 	const usage =
-		"usage: node --experimental-strip-types scripts/configure.ts --name <worker> --bucket <bucket> (--subdomain <workers.dev subdomain> | --url <https://…> --auth-url <https://…>) [--project-token phc_…] [--dry-run] [--force]";
+		"usage: node --experimental-strip-types scripts/configure.ts --name <worker> --bucket <bucket> (--subdomain <workers.dev subdomain> | --url <https://…> --auth-url <https://…>) [--project-token phc_…] [--jurisdiction eu|us|fedramp] [--location <hint>] [--dry-run] [--force]";
 	const name = option("name");
 	const bucket = option("bucket");
 	const subdomain = option("subdomain");
@@ -289,6 +363,23 @@ function main(): number {
 			return 2;
 		}
 	}
+	let jurisdiction: Jurisdiction | undefined;
+	let location: LocationHint | undefined;
+	try {
+		if (process.argv.includes("--jurisdiction")) {
+			jurisdiction = jurisdictionOf(option("jurisdiction") ?? "") ?? undefined;
+			if (!jurisdiction) throw new Error("JURISDICTION: one of eu, us, fedramp");
+		}
+		location = locationOf(process.argv) ?? undefined;
+	} catch (error) {
+		console.error(
+			String(error instanceof Error ? error.message : error).replace(
+				/^JURISDICTION/,
+				"--jurisdiction",
+			),
+		);
+		return 2;
+	}
 	const account = accountId();
 	const read = (path: string) => {
 		try {
@@ -302,6 +393,19 @@ function main(): number {
 	if (current !== null && !existing.sameWorker && !process.argv.includes("--force")) {
 		console.error(
 			`${CONFIGS.edge.config} is ${existing.worker ?? "another Worker"}'s config, not ${name}'s. In a copy of plovent's repository it is the test deployment's: run again with --force to replace it, and the auth Worker's beside it.`,
+		);
+		return 1;
+	}
+	// A name means another object in another jurisdiction: a deployment that has
+	// run would start with every object empty, the old ones left where they are.
+	if (
+		existing.sameWorker &&
+		jurisdiction !== undefined &&
+		jurisdiction !== existing.jurisdiction &&
+		!process.argv.includes("--force")
+	) {
+		console.error(
+			`${CONFIGS.edge.config} keeps ${name}'s Durable Objects ${existing.jurisdiction ? `in ${existing.jurisdiction}` : "in no jurisdiction"}. Once it has been deployed, --jurisdiction ${jurisdiction} starts every one of them empty — people, flags, tokens, saved things — and leaves the old ones where they are. Run again with --force if it has never been deployed, or that is meant.`,
 		);
 		return 1;
 	}
@@ -351,6 +455,8 @@ function main(): number {
 		image,
 		d1Id,
 		streams,
+		...(jurisdiction ? { jurisdiction } : {}),
+		...(location ? { location } : {}),
 	};
 	const examples = {
 		edge: read(CONFIGS.edge.example) ?? "",
@@ -373,6 +479,7 @@ function main(): number {
 			`  the bucket          ${bucket}, and the loop's ${streams.size} streams`,
 			`  the project token   ${projectToken} (public: it ships in every page)`,
 			`  the daily job       ${image}${existing.image ? "" : ", not pushed yet: sh scripts/push-daily-image.sh"}`,
+			`  where it is kept    ${(parseJsonc(written.edge) as Config).vars?.DATA_LOCATION ?? "not said: --jurisdiction and --location say it"}`,
 			"",
 			'Next, README.md\'s "Deploy your own": the queue, the image, the secrets, then the first deploy.',
 		].join("\n"),

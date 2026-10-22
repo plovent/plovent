@@ -307,6 +307,18 @@ and the backup of a bucket one binds.
   parked. Name those to offer in `PRODUCTS` in `wrangler.jsonc`
   (`"logs,surveys"`, or `"all"`), and give `pnpm provision --products` the
   same so their tables are made (API.md §3.12).
+- **Where the data is kept**, Cloudflare's choice by default. Chosen before
+  the first deploy, never after: `pnpm provision --bucket my-events
+  --location weur` hints both buckets to a region (`wnam`, `enam`, `weur`,
+  `eeur`, `apac`, `oc`; best effort, and only for a bucket made then), and
+  `pnpm configure … --jurisdiction eu --location weur` sets `JURISDICTION`,
+  which keeps every Durable Object (people, flags, tokens, saved things) in
+  `eu`, `us` or `fedramp`, and `DATA_LOCATION`, which the privacy notice
+  says. The tables can only be hinted: Basin Catalog refuses a bucket with
+  a jurisdiction ([research/data-residency.md](research/data-residency.md)
+  §1). A deployment that changes its jurisdiction starts every object
+  empty, so `configure` changes it only with `--force`. `wrangler dev` has
+  no jurisdictions: set `JURISDICTION=` in `apps/edge-self/.dev.vars`.
 - **A daily backup of the tables**, off by default: the tables' history is
   a week, and R2 keeps no versions, so a mistake found later is undone only
   from a copy. `pnpm provision --bucket my-events --backup`, then

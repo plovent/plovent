@@ -55,6 +55,18 @@
     // its comment below says. A name that is no product fails every request.
     // "PRODUCTS": "logs,surveys",
 
+    // Where the data is kept. JURISDICTION, eu, us or fedramp, keeps every
+    // Durable Object (people, flags, tokens, saved things) in that Cloudflare
+    // jurisdiction, which it never leaves. Set it before the first deploy and
+    // never change it: changed, every object starts empty. Under `wrangler
+    // dev`, which has no jurisdictions, set `JURISDICTION=` in .dev.vars.
+    // The tables can only be hinted to a region, by the bucket's location
+    // (`pnpm provision --location`): Basin Catalog refuses a bucket with a
+    // jurisdiction. DATA_LOCATION says both in words in the privacy notice
+    // (API.md §5.46). `pnpm configure --jurisdiction --location` sets both.
+    // "JURISDICTION": "eu",
+    // "DATA_LOCATION": "Western Europe for the tables (R2 location hint weur, best effort), and the EU for everything else (Cloudflare's eu jurisdiction for Durable Objects)",
+
     // PostHog's per-project person switches, all off by default, as in PostHog.
     //
     // $feature_flag_called creates no person for a distinct id that has none:

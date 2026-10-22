@@ -288,29 +288,43 @@ import {
 	healthNow,
 	watchedAlarm,
 } from "./health.ts";
+import { placed, placedEnv } from "./jurisdiction.ts";
 import { offeredEnv, productsFor, publishedDefinitions } from "./products.ts";
 import { forRecordingsPage, recordingsViewerOf } from "./recordings-page.ts";
 import { stateSecretOf } from "./secrets.ts";
 import { tokenCheck } from "./tokens.ts";
 
+// Every object, Workflow and entrypoint is placed: its Durable Object
+// bindings scoped to the deployment's JURISDICTION (jurisdiction.ts).
+const PlacedCookielessDO = placed(CookielessDO);
+const PlacedDailyJob = placed(DailyJob);
+const PlacedDestinationsDO = placed(DestinationsDO);
+const PlacedErasureDO = placed(ErasureDO);
+const PlacedGroupDO = placed(GroupDO);
+const PlacedHealthDO = placed(HealthDO);
+const PlacedIssuesDO = placed(IssuesDO);
+const PlacedLogsLimiterDO = placed(LogsLimiterDO);
+const PlacedTokenDO = placed(TokenDO);
+const PlacedUsageDO = placed(UsageDO);
+
 export {
-	CookielessDO,
-	DailyJob,
-	DestinationsDO,
-	ErasureDO,
-	GroupDO,
-	HealthDO,
-	IssuesDO,
-	LogsLimiterDO,
-	TokenDO,
-	UsageDO,
+	PlacedCookielessDO as CookielessDO,
+	PlacedDailyJob as DailyJob,
+	PlacedDestinationsDO as DestinationsDO,
+	PlacedErasureDO as ErasureDO,
+	PlacedGroupDO as GroupDO,
+	PlacedHealthDO as HealthDO,
+	PlacedIssuesDO as IssuesDO,
+	PlacedLogsLimiterDO as LogsLimiterDO,
+	PlacedTokenDO as TokenDO,
+	PlacedUsageDO as UsageDO,
 };
 
 /**
  * The rollup's object (`@plovent/rollup`): its late index's walk, every five
  * minutes on its alarm, watched by the deployment's health check (§4.8).
  */
-export class RollupDO extends RollupObject {
+export class RollupDO extends placed(RollupObject) {
 	override async alarm(): Promise<void> {
 		await watchedAlarm(healthBinding(this.env), this.ctx.storage, "alarm:late_index", () =>
 			super.alarm(),
@@ -322,7 +336,7 @@ export class RollupDO extends RollupObject {
  * A project's batch exports (`@plovent/batch-exports`): while the product is
  * parked, its alarm starts no run, its Workflow left out (API.md §3.12).
  */
-export class BatchExportsDO extends BatchExportsObject<Env> {
+export class BatchExportsDO extends placed(BatchExportsObject)<Env> {
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, offeredEnv(env));
 	}
@@ -337,7 +351,7 @@ export class BatchExportsDO extends BatchExportsObject<Env> {
  * A project's imports and views (`@plovent/warehouse`): while either is
  * parked, its alarm starts none of its Workflow's runs (API.md §3.12).
  */
-export class WarehouseDO extends WarehouseObject<Env> {
+export class WarehouseDO extends placed(WarehouseObject)<Env> {
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, offeredEnv(env));
 	}
@@ -352,24 +366,26 @@ export class WarehouseDO extends WarehouseObject<Env> {
 const alarmName = (ctx: DurableObjectState) => `alarm:${ctx.id.name ?? ctx.id.toString()}`;
 
 /** A batch export's run (`@plovent/batch-exports`), as this Worker's Workflow. */
-export class BatchExportRunWorkflow extends BatchExportRunWorkflowBase<Env> {}
+export class BatchExportRunWorkflow extends placed(BatchExportRunWorkflowBase)<Env> {}
 
 /**
  * An import's sync (`@plovent/warehouse`), as this Worker's Workflow: Stripe
  * read into an Iceberg table of the deployment's own catalog, in the
  * `warehouse` namespace, which the Worker writes with `R2_CATALOG_TOKEN`.
  */
-export const WarehouseSyncWorkflow = warehouseSyncWorkflow<Env>(
-	() => sourceKits({ fetch: (url, init) => fetch(url, init) }),
-	(env) => {
-		const tables = warehouseTables(env);
-		if (!tables) {
-			throw new Error(
-				"imports write Iceberg tables: set TABLES, R2_CATALOG_TOKEN, R2_SQL_ACCOUNT_ID and R2_SQL_BUCKET",
-			);
-		}
-		return tables;
-	},
+export const WarehouseSyncWorkflow = placed(
+	warehouseSyncWorkflow<Env>(
+		() => sourceKits({ fetch: (url, init) => fetch(url, init) }),
+		(env) => {
+			const tables = warehouseTables(env);
+			if (!tables) {
+				throw new Error(
+					"imports write Iceberg tables: set TABLES, R2_CATALOG_TOKEN, R2_SQL_ACCOUNT_ID and R2_SQL_BUCKET",
+				);
+			}
+			return tables;
+		},
+	),
 );
 
 /**
@@ -379,35 +395,37 @@ export const WarehouseSyncWorkflow = warehouseSyncWorkflow<Env>(
  * written into a table of the `models` namespace of the deployment's own
  * catalog, which the Worker writes with `R2_CATALOG_TOKEN`.
  */
-export const ModelRunWorkflow = modelRunWorkflow<Env>((env, project) => {
-	const tables = warehouseTables(env);
-	const { WAREHOUSE, TABLES, R2_SQL_ACCOUNT_ID, R2_SQL_BUCKET, R2_SQL_TOKEN } = env;
-	if (!tables || !WAREHOUSE || !TABLES || !R2_SQL_ACCOUNT_ID || !R2_SQL_BUCKET || !R2_SQL_TOKEN) {
-		throw new Error(
-			"views' runs read R2 SQL and write Iceberg tables: set TABLES, R2_CATALOG_TOKEN, R2_SQL_ACCOUNT_ID, R2_SQL_BUCKET and R2_SQL_TOKEN",
-		);
-	}
-	const engine = new R2SqlEngine({
-		account_id: R2_SQL_ACCOUNT_ID,
-		bucket: R2_SQL_BUCKET,
-		token: R2_SQL_TOKEN,
-	});
-	const options: ApiOptions = {
-		...questionOptions(env, project),
-		warehouse: {
-			store: projectWarehouse(env, WAREHOUSE, project),
-			box: null,
-			...sourceChecks({ fetch: (url, init) => fetch(url, init) }),
-		},
-	};
-	return {
-		planner: modelPlanner(varsOf(env, project), options),
-		query: (plan) => textStreamOf(engine, plan as QueryPlan),
-		catalog: tables.catalog,
-		store: tables.store,
-		files: r2Files(TABLES, R2_SQL_BUCKET),
-	};
-});
+export const ModelRunWorkflow = placed(
+	modelRunWorkflow<Env>((env, project) => {
+		const tables = warehouseTables(env);
+		const { WAREHOUSE, TABLES, R2_SQL_ACCOUNT_ID, R2_SQL_BUCKET, R2_SQL_TOKEN } = env;
+		if (!tables || !WAREHOUSE || !TABLES || !R2_SQL_ACCOUNT_ID || !R2_SQL_BUCKET || !R2_SQL_TOKEN) {
+			throw new Error(
+				"views' runs read R2 SQL and write Iceberg tables: set TABLES, R2_CATALOG_TOKEN, R2_SQL_ACCOUNT_ID, R2_SQL_BUCKET and R2_SQL_TOKEN",
+			);
+		}
+		const engine = new R2SqlEngine({
+			account_id: R2_SQL_ACCOUNT_ID,
+			bucket: R2_SQL_BUCKET,
+			token: R2_SQL_TOKEN,
+		});
+		const options: ApiOptions = {
+			...questionOptions(env, project),
+			warehouse: {
+				store: projectWarehouse(env, WAREHOUSE, project),
+				box: null,
+				...sourceChecks({ fetch: (url, init) => fetch(url, init) }),
+			},
+		};
+		return {
+			planner: modelPlanner(varsOf(env, project), options),
+			query: (plan) => textStreamOf(engine, plan as QueryPlan),
+			catalog: tables.catalog,
+			store: tables.store,
+			files: r2Files(TABLES, R2_SQL_BUCKET),
+		};
+	}),
+);
 
 /**
  * An insight alert's check (`@plovent/library`), as this Worker's Workflow:
@@ -417,13 +435,15 @@ export const ModelRunWorkflow = modelRunWorkflow<Env>((env, project) => {
  * to; its events handed to the project's internal destinations on the
  * destinations' queue.
  */
-export const AlertCheckWorkflow = alertCheckWorkflow<Env>((env, project) => ({
-	ask: (question, options) =>
-		askSaved(varsOf(env, project), questionOptions(env, project), question, options ?? {}),
-	askSql: (question, options) =>
-		askSavedSql(varsOf(env, project), questionOptions(env, project), question, options ?? {}),
-	emit: async (event) => (await internalEventsOf(env)?.emit(project, event)) ?? [],
-}));
+export const AlertCheckWorkflow = placed(
+	alertCheckWorkflow<Env>((env, project) => ({
+		ask: (question, options) =>
+			askSaved(varsOf(env, project), questionOptions(env, project), question, options ?? {}),
+		askSql: (question, options) =>
+			askSavedSql(varsOf(env, project), questionOptions(env, project), question, options ?? {}),
+		emit: async (event) => (await internalEventsOf(env)?.emit(project, event)) ?? [],
+	})),
+);
 
 /**
  * A project's logs alerts' tick (`@plovent/library`, API.md §5.41), as this
@@ -432,11 +452,19 @@ export const AlertCheckWorkflow = alertCheckWorkflow<Env>((env, project) => ({
  * LOGS_ALERT_MAX_BYTES a check; its notifications handed to the project's
  * internal destinations on the destinations' queue.
  */
-export const LogsAlertCheckWorkflow = logsAlertCheckWorkflow<Env>((env, project) => ({
-	count: (requests, now, options) =>
-		askLogsAlertCounts(varsOf(env, project), questionOptions(env, project), requests, now, options),
-	emit: async (event) => (await internalEventsOf(env)?.emit(project, event)) ?? [],
-}));
+export const LogsAlertCheckWorkflow = placed(
+	logsAlertCheckWorkflow<Env>((env, project) => ({
+		count: (requests, now, options) =>
+			askLogsAlertCounts(
+				varsOf(env, project),
+				questionOptions(env, project),
+				requests,
+				now,
+				options,
+			),
+		emit: async (event) => (await internalEventsOf(env)?.emit(project, event)) ?? [],
+	})),
+);
 
 /**
  * A subscription's delivery (`@plovent/library`, API.md §5.40), as this
@@ -446,22 +474,24 @@ export const LogsAlertCheckWorkflow = logsAlertCheckWorkflow<Env>((env, project)
  * metered; who listens read from the project's destinations, as its internal
  * events are matched; its event handed to them on the destinations' queue.
  */
-export const SubscriptionDeliveryWorkflow = subscriptionDeliveryWorkflow<Env>((env, project) => ({
-	ask: (asked, options) =>
-		askSubscribed(varsOf(env, project), questionOptions(env, project), asked, options),
-	listening: async (subscriptionId) => {
-		const { FLAGS } = env;
-		if (!FLAGS) return [];
-		const { destinations } = await definitionsOf(
-			objectFlagStore(FLAGS, project),
-			project,
-			Date.now(),
-			caches.default,
-		);
-		return listeningDestinations(destinations ?? [], subscriptionId);
-	},
-	emit: async (event) => (await internalEventsOf(env)?.emit(project, event)) ?? [],
-}));
+export const SubscriptionDeliveryWorkflow = placed(
+	subscriptionDeliveryWorkflow<Env>((env, project) => ({
+		ask: (asked, options) =>
+			askSubscribed(varsOf(env, project), questionOptions(env, project), asked, options),
+		listening: async (subscriptionId) => {
+			const { FLAGS } = env;
+			if (!FLAGS) return [];
+			const { destinations } = await definitionsOf(
+				objectFlagStore(FLAGS, project),
+				project,
+				Date.now(),
+				caches.default,
+			);
+			return listeningDestinations(destinations ?? [], subscriptionId);
+		},
+		emit: async (event) => (await internalEventsOf(env)?.emit(project, event)) ?? [],
+	})),
+);
 
 /**
  * A saved experiment's day of points (`@plovent/flags`' `points.ts`, API.md
@@ -470,29 +500,31 @@ export const SubscriptionDeliveryWorkflow = subscriptionDeliveryWorkflow<Env>((e
  * R2 SQL and the query cache, as the project; a newly significant variant's
  * event handed to the project's internal destinations.
  */
-export const ExperimentPointsWorkflow = experimentPointsWorkflow<Env>((env, project) => ({
-	// Each read told as Basin reports it, which the project's day is charged (§5.39).
-	ask: (question, read) =>
-		askSaved(varsOf(env, project), questionOptions(env, project), question, read ? { read } : {}),
-	price: async (question) => {
-		try {
-			const dry = (await askSaved(varsOf(env, project), questionOptions(env, project), {
-				...question,
-				dry_run: true,
-			})) as { meta?: { estimate?: { bytes?: number } } };
-			return dry.meta?.estimate?.bytes ?? null;
-		} catch {
-			// Unpriced where the manifests cannot be read: admitted only while the day has room,
-			// and charged what its asking reads.
-			return null;
-		}
-	},
-	emit: async (event) => (await internalEventsOf(env)?.emit(project, event)) ?? [],
-	dailyBytes: experimentDailyBytes(env.EXPERIMENT_DAILY_BYTES),
-	zone: projectZone(varsOf(env, project)),
-	// A guardrail's rollback marked on the charts, and the alerts guardrails name (API.md §5.45).
-	...(env.LIBRARY ? guardrailKitOf(env.LIBRARY, project) : {}),
-}));
+export const ExperimentPointsWorkflow = placed(
+	experimentPointsWorkflow<Env>((env, project) => ({
+		// Each read told as Basin reports it, which the project's day is charged (§5.39).
+		ask: (question, read) =>
+			askSaved(varsOf(env, project), questionOptions(env, project), question, read ? { read } : {}),
+		price: async (question) => {
+			try {
+				const dry = (await askSaved(varsOf(env, project), questionOptions(env, project), {
+					...question,
+					dry_run: true,
+				})) as { meta?: { estimate?: { bytes?: number } } };
+				return dry.meta?.estimate?.bytes ?? null;
+			} catch {
+				// Unpriced where the manifests cannot be read: admitted only while the day has room,
+				// and charged what its asking reads.
+				return null;
+			}
+		},
+		emit: async (event) => (await internalEventsOf(env)?.emit(project, event)) ?? [],
+		dailyBytes: experimentDailyBytes(env.EXPERIMENT_DAILY_BYTES),
+		zone: projectZone(varsOf(env, project)),
+		// A guardrail's rollback marked on the charts, and the alerts guardrails name (API.md §5.45).
+		...(env.LIBRARY ? guardrailKitOf(env.LIBRARY, project) : {}),
+	})),
+);
 
 /** What guardrail checks read and write of the project's library: annotations, and its alerts. */
 function guardrailKitOf(
@@ -548,63 +580,66 @@ const PIPELINES_ROLL_MS = 300_000;
  * `$ai_evaluation` ingested as the queue's consumer ingests one; the daily
  * cap held to, and a user's error turning the evaluation off as a run's does.
  */
-export const EvaluationUnitsWorkflow = evaluationUnitsWorkflow<Env>((env, project) => {
-	const { FLAGS } = env;
-	if (!FLAGS) throw new Error("a unit's run needs the FLAGS object");
-	const store = objectFlagStore(FLAGS, project);
-	const reads = evaluationUnitReadsOf(varsOf(env, project), questionOptions(env, project));
-	const transport = modelTransportOf(env);
-	const deps: AggregateDeps = {
-		evaluation: async (_project, id) =>
-			(await store.evaluationDoc("evaluation", id)) as unknown as StoredEvaluation | null,
-		latestArrival: (probe) => reads.latestArrival(probe),
-		unitTimestamps: (params, from, to) => reads.unitTimestamps(params, from, to),
-		execute: unitExecutors({
-			reads,
-			judge: async (call) => {
-				const now = Date.now();
-				const definitions = (await definitionsOf(store, project, now, caches.default)).evaluations;
-				const used = new Set<string>();
-				const result = await callLlmJudge(
-					call,
-					{
-						keys: (definitions?.keys ?? []) as unknown as StoredProviderKey[],
-						activeKeyId:
-							(definitions?.config?.active_provider_key_id as string | null | undefined) ?? null,
-						keyUsed: (id) => used.add(id),
-					},
-					{ transport, box: await boxOf(env) },
-				);
-				if (used.size > 0) await markKeysUsed(store, used, now).catch(() => undefined);
-				return result;
-			},
+export const EvaluationUnitsWorkflow = placed(
+	evaluationUnitsWorkflow<Env>((env, project) => {
+		const { FLAGS } = env;
+		if (!FLAGS) throw new Error("a unit's run needs the FLAGS object");
+		const store = objectFlagStore(FLAGS, project);
+		const reads = evaluationUnitReadsOf(varsOf(env, project), questionOptions(env, project));
+		const transport = modelTransportOf(env);
+		const deps: AggregateDeps = {
+			evaluation: async (_project, id) =>
+				(await store.evaluationDoc("evaluation", id)) as unknown as StoredEvaluation | null,
+			latestArrival: (probe) => reads.latestArrival(probe),
+			unitTimestamps: (params, from, to) => reads.unitTimestamps(params, from, to),
+			execute: unitExecutors({
+				reads,
+				judge: async (call) => {
+					const now = Date.now();
+					const definitions = (await definitionsOf(store, project, now, caches.default))
+						.evaluations;
+					const used = new Set<string>();
+					const result = await callLlmJudge(
+						call,
+						{
+							keys: (definitions?.keys ?? []) as unknown as StoredProviderKey[],
+							activeKeyId:
+								(definitions?.config?.active_provider_key_id as string | null | undefined) ?? null,
+							keyUsed: (id) => used.add(id),
+						},
+						{ transport, box: await boxOf(env) },
+					);
+					if (used.size > 0) await markKeysUsed(store, used, now).catch(() => undefined);
+					return result;
+				},
+				now: Date.now,
+			}),
+			emit: unitEmitter({
+				capture: async (asked, events) => {
+					// A step has no request to outlive: what ingest leaves running is awaited here.
+					const pending: Promise<unknown>[] = [];
+					const ctx = {
+						waitUntil: (promise: Promise<unknown>) => void pending.push(promise),
+						passThroughOnException: () => undefined,
+						props: {},
+					} as unknown as ExecutionContext;
+					await evaluationCapture(env, ctx)(asked, events);
+					await Promise.allSettled(pending);
+				},
+				now: Date.now,
+			}),
+			admit: async (_project, wanted) =>
+				(await store.admitEvaluationRuns(utcDay(Date.now()), wanted, dailyRunsOf(env))).admitted >=
+				wanted,
+			store,
+			forget: (asked) => forgetDefinitions(asked, caches.default),
+			internal: async (asked, event) => (await internalEventsOf(env)?.emit(asked, event)) ?? [],
+			landingLagMs: PIPELINES_ROLL_MS,
 			now: Date.now,
-		}),
-		emit: unitEmitter({
-			capture: async (asked, events) => {
-				// A step has no request to outlive: what ingest leaves running is awaited here.
-				const pending: Promise<unknown>[] = [];
-				const ctx = {
-					waitUntil: (promise: Promise<unknown>) => void pending.push(promise),
-					passThroughOnException: () => undefined,
-					props: {},
-				} as unknown as ExecutionContext;
-				await evaluationCapture(env, ctx)(asked, events);
-				await Promise.allSettled(pending);
-			},
-			now: Date.now,
-		}),
-		admit: async (_project, wanted) =>
-			(await store.admitEvaluationRuns(utcDay(Date.now()), wanted, dailyRunsOf(env))).admitted >=
-			wanted,
-		store,
-		forget: (asked) => forgetDefinitions(asked, caches.default),
-		internal: async (asked, event) => (await internalEventsOf(env)?.emit(asked, event)) ?? [],
-		landingLagMs: PIPELINES_ROLL_MS,
-		now: Date.now,
-	};
-	return deps;
-});
+		};
+		return deps;
+	}),
+);
 
 /**
  * An evaluation's backfill (`@plovent/evaluations`' `backfill.ts`, API.md
@@ -613,27 +648,30 @@ export const EvaluationUnitsWorkflow = evaluationUnitsWorkflow<Env>((env, projec
  * project; each generation queued for the consumer, each trace or session a
  * unit's Workflow instance, the daily cap held to.
  */
-export const EvaluationBackfillsWorkflow = evaluationBackfillsWorkflow<Env>((env, project) => {
-	const { FLAGS, EVALUATIONS_QUEUE, EVALUATION_UNITS, TABLES } = env;
-	if (!FLAGS) throw new Error("a backfill needs the FLAGS object");
-	return {
-		store: objectFlagStore(FLAGS, project),
-		reads: evaluationBackfillReads(varsOf(env, project), questionOptions(env, project)),
-		send: async (messages) => {
-			if (!EVALUATIONS_QUEUE) throw new Error("a backfill needs EVALUATIONS_QUEUE");
-			await EVALUATIONS_QUEUE.sendBatch(messages.map((body) => ({ body })));
-		},
-		...(TABLES
-			? { spill: async (key: string, body: string) => void (await TABLES.put(key, body)) }
-			: {}),
-		createUnits: async (batch) => {
-			if (!EVALUATION_UNITS) throw new Error("a trace or session backfill needs EVALUATION_UNITS");
-			return (await EVALUATION_UNITS.createBatch(batch)).map((instance) => instance.id);
-		},
-		dailyRuns: dailyRunsOf(env),
-		now: Date.now,
-	};
-});
+export const EvaluationBackfillsWorkflow = placed(
+	evaluationBackfillsWorkflow<Env>((env, project) => {
+		const { FLAGS, EVALUATIONS_QUEUE, EVALUATION_UNITS, TABLES } = env;
+		if (!FLAGS) throw new Error("a backfill needs the FLAGS object");
+		return {
+			store: objectFlagStore(FLAGS, project),
+			reads: evaluationBackfillReads(varsOf(env, project), questionOptions(env, project)),
+			send: async (messages) => {
+				if (!EVALUATIONS_QUEUE) throw new Error("a backfill needs EVALUATIONS_QUEUE");
+				await EVALUATIONS_QUEUE.sendBatch(messages.map((body) => ({ body })));
+			},
+			...(TABLES
+				? { spill: async (key: string, body: string) => void (await TABLES.put(key, body)) }
+				: {}),
+			createUnits: async (batch) => {
+				if (!EVALUATION_UNITS)
+					throw new Error("a trace or session backfill needs EVALUATION_UNITS");
+				return (await EVALUATION_UNITS.createBatch(batch)).map((instance) => instance.id);
+			},
+			dailyRuns: dailyRunsOf(env),
+			now: Date.now,
+		};
+	}),
+);
 
 /** What a project's question asked outside a request reads with: the query cache, the rollup's and late index's reports, the manifests, its flags object. */
 function questionOptions(env: Env, project: string): ApiOptions {
@@ -1124,7 +1162,7 @@ async function fetchGuardOf(env: Env, project: string, context: BatchContext): P
  * each person's object (FLAGS.md §5). Without R2 SQL, a tally is never
  * ready, and a flag naming a cohort that asks what the person did fails.
  */
-export class FlagsDO extends FlagStoreDO<Env> {
+export class FlagsDO extends placed(FlagStoreDO)<Env> {
 	/** The project it keeps the flags of: its name says, `flags:<project>`. */
 	private project(): string {
 		return projectNamed(this.env, this.ctx.id.name, "flags:");
@@ -1186,7 +1224,7 @@ export class FlagsDO extends FlagStoreDO<Env> {
  * size goes to its project's flags object, which keeps and lists them
  * (API.md §4.7). Without `FLAGS`, nowhere.
  */
-export class PersonDO extends PersonObject<Env> {
+export class PersonDO extends placed(PersonObject)<Env> {
 	constructor(ctx: DurableObjectState, env: Env) {
 		// Parked batch exports' table is fed nothing (API.md §3.12).
 		super(ctx, offeredEnv(env));
@@ -1207,7 +1245,7 @@ export class PersonDO extends PersonObject<Env> {
  * A project's insights, dashboards and alerts (`@plovent/library`): its
  * alerts' schedules kept in its project's zone.
  */
-export class LibraryDO extends LibraryObject<Env> {
+export class LibraryDO extends placed(LibraryObject)<Env> {
 	constructor(ctx: DurableObjectState, env: Env) {
 		// A parked product's Workflows out: its alarm schedules none of them (API.md §3.12).
 		super(ctx, offeredEnv(env));
@@ -1491,6 +1529,14 @@ interface Env {
 	 * not stated.
 	 */
 	DATA_LOCATION?: string;
+	/**
+	 * The jurisdiction every Durable Object is kept in, `eu`, `us` or
+	 * `fedramp` (jurisdiction.ts): Cloudflare's guarantee that people, flags,
+	 * tokens and saved things never leave it. Unset, none. Set it before the
+	 * first deploy and never change it: changed, every object starts empty.
+	 * Anything else fails every request.
+	 */
+	JURISDICTION?: string;
 	/**
 	 * Who runs the site, and how to reach them about their data, an email
 	 * address or an http(s) URL, as the privacy notice names them (API.md
@@ -2118,7 +2164,7 @@ function cookielessOf(
 const worker = {
 	async fetch(request: Request, deployed: Env, ctx: ExecutionContext): Promise<Response> {
 		// A parked product's own bindings out, whatever is bound (API.md §3.12).
-		const env = offeredEnv(deployed);
+		const env = offeredEnv(placedEnv(deployed));
 		const products = productsFor(env);
 		// Before the SDK surface: an operator's control, with its own token, and
 		// no business sharing the router's CORS or its project token.
@@ -2419,7 +2465,7 @@ const worker = {
 	 * function captured with `postHogCapture` ingested as if sent.
 	 */
 	async queue(batch: MessageBatch, deployed: Env, ctx: ExecutionContext): Promise<void> {
-		const env = offeredEnv(deployed);
+		const env = offeredEnv(placedEnv(deployed));
 		// AI evaluations' queue (§5.43): every message of a batch is one queue's.
 		if (
 			batch.messages.some(
@@ -2505,7 +2551,7 @@ const worker = {
 	 */
 	async scheduled(controller: ScheduledController, deployed: Env, ctx: ExecutionContext) {
 		// A parked product's own bindings out: its hourly work is not done (API.md §3.12).
-		const env = offeredEnv(deployed);
+		const env = offeredEnv(placedEnv(deployed));
 		const products = productsFor(env);
 		const { ROLLUP, ROLLUP_CURSOR, R2_SQL_ACCOUNT_ID, R2_SQL_BUCKET, R2_SQL_TOKEN } = env;
 		const sql =
@@ -2777,7 +2823,7 @@ const SITE_CALLER: Caller = {
  * API token a person signed in with is still live, by its id (`tokens.ts`,
  * API.md §9). Only a Worker on this account can hold such a binding.
  */
-export class Tokens extends WorkerEntrypoint<Env> {
+export class Tokens extends placed(WorkerEntrypoint)<Env> {
 	override async fetch(request: Request): Promise<Response> {
 		const { TOKENS } = this.env;
 		return tokenCheck(
@@ -2795,7 +2841,7 @@ export class Tokens extends WorkerEntrypoint<Env> {
  * and its local flags feed without a token. Only a Worker on this account can
  * hold such a binding, so what comes through it is the account's own.
  */
-export class Site extends WorkerEntrypoint<Env> {
+export class Site extends placed(WorkerEntrypoint)<Env> {
 	override async fetch(request: Request): Promise<Response> {
 		SITE_REQUESTS.add(request);
 		return worker.fetch(request, this.env, this.ctx);

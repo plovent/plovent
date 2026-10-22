@@ -11,6 +11,8 @@
 # Their tables are made only where PRODUCTS offers them (API.md §3.12):
 # regenerate with `pnpm provision --products <list>` to make more.
 #
+# Buckets placed where Cloudflare puts them: regenerate with --location <hint> to choose.
+#
 # Requires CATALOG_TOKEN — a Cloudflare API token with R2 Admin Read & Write.
 # A wrangler OAuth login is NOT enough: the catalog and sink calls take a token
 # argument, and OAuth does not mint one. Make it at

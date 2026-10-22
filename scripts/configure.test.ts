@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import {
 	CONFIGS,
 	configsFor,
+	dataLocationOf,
 	databaseIdOf,
 	type Deployment,
 	existingOf,
@@ -17,6 +18,7 @@ import {
 	newProjectToken,
 	streamsOf,
 	valueSpan,
+	withVar,
 } from "./configure.ts";
 import { parseJsonc } from "./setup-access.ts";
 
@@ -125,6 +127,57 @@ describe("filling an example", () => {
 		expect(valueSpan(text, "b")).toBeNull();
 		expect(valueSpan('{ "a": "PROJECTS" }', "PROJECTS")).toBeNull();
 		expect(valueSpan(text, "missing")).toBeNull();
+	});
+});
+
+describe("where the data is kept", () => {
+	const shop = { ...TEST, name: "shop" };
+
+	it("says nothing where nothing is chosen, as the test deployment", () => {
+		const configs = written(configsFor(shop, examples, null).edge);
+		expect(configs.vars.JURISDICTION).toBeUndefined();
+		expect(configs.vars.DATA_LOCATION).toBeUndefined();
+	});
+
+	it("sets JURISDICTION where the example leaves it commented, and says both in DATA_LOCATION", () => {
+		const text = configsFor({ ...shop, jurisdiction: "eu", location: "weur" }, examples, null).edge;
+		const configs = written(text);
+		expect(configs.vars.JURISDICTION).toBe("eu");
+		expect(configs.vars.DATA_LOCATION).toBe(
+			"Western Europe for the tables (R2 location hint weur, best effort), and the EU for everything else (Cloudflare's eu jurisdiction for Durable Objects)",
+		);
+		// Once, in place of the example's commented line.
+		expect(text.match(/"JURISDICTION"/g)).toHaveLength(1);
+	});
+
+	it("keeps the same Worker's own when run again without them", () => {
+		const first = configsFor(
+			{ ...shop, jurisdiction: "eu", location: "eeur" },
+			examples,
+			null,
+		).edge;
+		const again = written(configsFor(shop, examples, first).edge);
+		expect(again.vars.JURISDICTION).toBe("eu");
+		expect(again.vars.DATA_LOCATION).toBe(written(first).vars.DATA_LOCATION);
+		// Another Worker's are not its own.
+		expect(written(configsFor(TEST, examples, first).edge).vars.JURISDICTION).toBeUndefined();
+	});
+
+	it("says what holds where for each of the two chosen", () => {
+		expect(dataLocationOf(undefined, undefined)).toBeNull();
+		expect(dataLocationOf("enam", undefined)).toBe(
+			"Eastern North America for the tables (R2 location hint enam, best effort), and wherever Cloudflare places everything else",
+		);
+		expect(dataLocationOf(undefined, "fedramp")).toBe(
+			"FedRAMP for everything else (Cloudflare's fedramp jurisdiction for Durable Objects), and wherever Cloudflare places the tables",
+		);
+	});
+
+	it("sets a var in place, or where it is commented out, and refuses one the example lacks", () => {
+		const text = '{\n  "vars": {\n    "A": "x",\n    // "B": "example",\n  },\n}';
+		expect(withVar(text, "A", "y")).toContain('"A": "y",');
+		expect(withVar(text, "B", "it's $` safe")).toContain('    "B": "it\'s $` safe",\n');
+		expect(() => withVar(text, "C", "z")).toThrow("the example has no C to set");
 	});
 });
 

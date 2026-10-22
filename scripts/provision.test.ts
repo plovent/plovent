@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { productsOf } from "../packages/schema/src/index.ts";
 import {
 	backupDaysOf,
+	locationOf,
 	provisionScript,
 	TABLES,
 	tablesFor,
@@ -109,6 +110,31 @@ function scripted(
 		return { status: done.status, out: `${done.stdout}${done.stderr}`, asked };
 	};
 }
+
+describe("where the buckets are placed", () => {
+	it("is R2's location hint, --location, and nowhere chosen without it", () => {
+		expect(locationOf(["node", "provision.ts", "--bucket", "my-events"])).toBeNull();
+		expect(locationOf(["node", "provision.ts", "--location", "weur"])).toBe("weur");
+		expect(() => locationOf(["node", "provision.ts", "--location", "eu"])).toThrow(
+			"--location eu: one of wnam, enam, weur, eeur, apac, oc",
+		);
+		expect(() => locationOf(["node", "provision.ts", "--location"])).toThrow(/one of/);
+		expect(() => locationOf(["node", "provision.ts", "--location", "toString"])).toThrow(/one of/);
+	});
+
+	it("is asked of wrangler for both buckets, the tables' and the backup's", () => {
+		const run = scripted({ "provision.sh": provisionScript(14, "eeur") });
+		const made = run("provision.sh", ["--backup-only"], { BUCKET: "my-events" });
+		expect(made.status, made.out).toBe(0);
+		expect(made.asked[0]).toBe("wrangler r2 bucket create my-events-backup --location eeur");
+		const plan = run("provision.sh", ["--dry-run"], {});
+		expect(plan.out).toContain("npx wrangler r2 bucket create plovent-events --location eeur");
+		expect(plan.out).toContain("Bucket, in Eastern Europe (eeur)");
+		expect(provisionScript(null, null)).toContain(
+			'run npx wrangler r2 bucket create "$BUCKET" || echo',
+		);
+	});
+});
 
 describe("the daily backup's bucket", () => {
 	it("is made only with --backup, its copies lasting the days given: 21 unless a number follows, and at most", () => {

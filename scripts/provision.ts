@@ -12,7 +12,7 @@
  * billable, immutable resources, and they should be read before they are run.
  *
  * Usage:
- *   node --experimental-strip-types scripts/provision.ts [--bucket NAME] [--products LIST] [--backup [DAYS]]
+ *   node --experimental-strip-types scripts/provision.ts [--bucket NAME] [--products LIST] [--backup [DAYS]] [--location HINT]
  *
  * A parked product's tables are made only where `--products`, or the
  * `PRODUCTS` the Worker is deployed with, offers it (API.md §3.12): by
@@ -24,6 +24,10 @@
  * `<bucket>-backup`, with the lifecycle rule that deletes each copy DAYS
  * after it was written: 21 unless given, and at most. `provision.sh
  * --backup-only` then makes it alone, for a deployment made before.
+ *
+ * `--location` asks R2 to keep both buckets in a region, by its location hint
+ * (`LOCATION_HINTS`); unset, Cloudflare places them near where they are
+ * first written.
  */
 
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
@@ -376,6 +380,42 @@ export function backupDaysOf(argv: readonly string[]): number | null {
 const BACKUP_DAYS = backupDaysOf(process.argv);
 
 /**
+ * R2's location hints, `wrangler r2 bucket create --location`, each by the
+ * region Cloudflare names it for. A hint is best effort, not a guarantee, and
+ * is honoured only when a bucket of its name is first made: one made before
+ * stays where it is. It is all the tables can have: Basin Catalog refuses a
+ * bucket with a jurisdiction, `R2 bucket not found` (research/data-residency.md
+ * §1; measured again 2026-10-21). The Durable Objects take a real one,
+ * `JURISDICTION` (apps/edge-self/src/jurisdiction.ts).
+ */
+export const LOCATION_HINTS = {
+	wnam: "Western North America",
+	enam: "Eastern North America",
+	weur: "Western Europe",
+	eeur: "Eastern Europe",
+	apac: "Asia-Pacific",
+	oc: "Oceania",
+} as const;
+
+export type LocationHint = keyof typeof LOCATION_HINTS;
+
+/** The buckets' location hint, `--location HINT`; null without it. Anything else is refused. */
+export function locationOf(argv: readonly string[]): LocationHint | null {
+	const at = argv.indexOf("--location");
+	if (at < 0) return null;
+	const given = argv[at + 1] ?? "";
+	if (!Object.hasOwn(LOCATION_HINTS, given)) {
+		throw new Error(`--location ${given}: one of ${Object.keys(LOCATION_HINTS).join(", ")}`);
+	}
+	return given as LocationHint;
+}
+
+const LOCATION = locationOf(process.argv);
+
+/** What `wrangler r2 bucket create` is given after the bucket's name. */
+const placing = (location: LocationHint | null) => (location ? ` --location ${location}` : "");
+
+/**
  * The transform. A plain projection today — no filtering, no aggregation —
  * because Pipelines SQL is stateless and because anything dropped here is
  * unrecoverable. Columns are listed explicitly rather than `SELECT *` so that
@@ -432,7 +472,10 @@ run npx wrangler pipelines create ${table.pipeline} --sql-file infra/${table.sql
  * With `backupDays`, the daily backup's bucket too, beside the tables' and
  * before anything is made in either, and `--backup-only` to make it alone.
  */
-export function provisionScript(backupDays: number | null = BACKUP_DAYS): string {
+export function provisionScript(
+	backupDays: number | null = BACKUP_DAYS,
+	location: LocationHint | null = LOCATION,
+): string {
 	const backup = backupDays !== null;
 	const steps = 5 + (backup ? 2 : 0) + MADE.length * 3;
 	let done = 0;
@@ -452,6 +495,13 @@ export function provisionScript(backupDays: number | null = BACKUP_DAYS): string
 # Parked products offered: ${products.size === 0 ? "none, so the loop's tables alone" : [...products].sort().join(", ")}.
 # Their tables are made only where PRODUCTS offers them (API.md §3.12):
 # regenerate with \`pnpm provision --products <list>\` to make more.
+#
+# ${
+		location
+			? `Buckets placed in ${LOCATION_HINTS[location]}, R2 location hint ${location}: best effort,
+# and only for a bucket made now, not one made before.`
+			: "Buckets placed where Cloudflare puts them: regenerate with --location <hint> to choose."
+	}
 #${
 		backup
 			? `
@@ -526,9 +576,9 @@ if [ -n "$DRY_RUN" ]; then
   echo "Bucket:  $BUCKET"${backup ? `\n  echo "Backup:  $BACKUP_BUCKET"` : ""}
   echo
 fi
-${backup ? backupSteps(backupDays) : ""}
-echo "==> ${step()}  Bucket"
-run npx wrangler r2 bucket create "$BUCKET" || echo "    (already exists, continuing)"
+${backup ? backupSteps(backupDays, location) : ""}
+echo "==> ${step()}  Bucket${location ? `, in ${LOCATION_HINTS[location]} (${location})` : ""}"
+run npx wrangler r2 bucket create "$BUCKET"${placing(location)} || echo "    (already exists, continuing)"
 ${backup ? `backup ${step()} ${step()}\n` : ""}
 # A recording's blocks go to R2 under recordings/{retention}/, and a session
 # expires at the start of the day it began plus its retention, as PostHog's
@@ -582,7 +632,7 @@ echo
 echo "  - Run ./infra/verify.sh to confirm compaction is actually on."
 echo
 echo "  - Write the Workers' configs with the stream IDs above in them:"
-echo "       pnpm configure --name <worker> --bucket $BUCKET --subdomain <workers.dev subdomain>"
+echo "       pnpm configure --name <worker> --bucket $BUCKET --subdomain <workers.dev subdomain>${location ? ` --location ${location}` : ""}"
 echo "    (scripts/configure.ts; README.md, \\"Deploy your own\\"). By hand, each binding is:"
 ${MADE.map((t) => `echo '       { "binding": "${t.binding}", "stream": "<${t.stream} ID>" }'`).join("\n")}
 echo${
@@ -602,7 +652,7 @@ echo "HTTP API wants the bucket name instead. They are not the same string."
  * The daily backup's two steps, a function `provision.sh` calls with their
  * numbers, and what to bind; and, with `--backup-only`, them alone.
  */
-function backupSteps(days: number): string {
+function backupSteps(days: number, location: LocationHint | null): string {
 	return `
 # The daily backup's bucket (docs/recovery.md §6), never the tables' own: its
 # rule deletes everything in it, each copy ${days} days after it was written,
@@ -611,7 +661,7 @@ function backupSteps(days: number): string {
 # changes it. The Worker copies to the bucket once it binds it as BACKUP.
 backup() {
   echo "==> $1  Backup bucket"
-  run npx wrangler r2 bucket create "$BACKUP_BUCKET" || echo "    (already exists, continuing)"
+  run npx wrangler r2 bucket create "$BACKUP_BUCKET"${placing(location)} || echo "    (already exists, continuing)"
   echo "==> $2  Backup expiry: each copy deleted ${days} days after it was written"
   run npx wrangler r2 bucket lifecycle remove "$BACKUP_BUCKET" --name backup-expiry 2>/dev/null || true
   run npx wrangler r2 bucket lifecycle add "$BACKUP_BUCKET" backup-expiry --expire-days ${days} --force
@@ -1016,7 +1066,7 @@ Then:
 
   CATALOG_TOKEN=<r2 admin read+write token> ./infra/provision.sh
   ./infra/verify.sh
-  pnpm configure --name <worker> --bucket ${bucket} --subdomain <workers.dev subdomain>
+  pnpm configure --name <worker> --bucket ${bucket} --subdomain <workers.dev subdomain>${LOCATION ? ` --location ${LOCATION}` : ""}
 
 Every resource it creates is immutable. Three choices are baked in and worth
 knowing before you run it:

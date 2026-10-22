@@ -11503,8 +11503,11 @@ project actually do:
   `cookieless_salts`, each where it applies.
 - **Who processes it, and where**: Cloudflare, Inc., as the site's
   processor, in the site's own account; `DATA_LOCATION`, a deployment var,
-  says where in words (such as `the EU (R2 location hint eeur)`); the
-  destinations events are sent on to, by name.
+  says where in words (such as `the EU (R2 location hint eeur)`; `pnpm
+  configure --jurisdiction --location` writes it from the deployment's
+  `JURISDICTION`, which keeps every Durable Object in `eu`, `us` or
+  `fedramp`, and its buckets' location hint); the destinations events are
+  sent on to, by name.
 - **Erasure**: by any id the site knows a person by (§7.4), and why visits
   counted without cookies have none to find.
 
