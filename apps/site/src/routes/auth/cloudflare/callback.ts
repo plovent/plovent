@@ -1,6 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { CloudflareError, mayInstall } from "../../../features/start/cloudflare.ts";
+import {
+	CloudflareError,
+	mayInstall,
+	NeedsWorkersPaid,
+} from "../../../features/start/cloudflare.ts";
 import { branchOf, nameProblem } from "../../../features/start/journey.ts";
 import { cloudflareOf, endTrip, startSession } from "../../../features/start/session.ts";
 
@@ -54,6 +58,9 @@ export const Route = createFileRoute("/auth/cloudflare/callback")({
 					const id = await set.cloudflare.install(grant.token, account, install);
 					return to(`/start/${account.id}/install/${encodeURIComponent(id)}`);
 				} catch (error) {
+					// Found at the install's first step, before anything was made: the upgrade screen.
+					if (error instanceof NeedsWorkersPaid && install)
+						return to(`/start/${install.accountId}?needs=workers-paid`);
 					return back(error instanceof CloudflareError ? "refused" : "failed");
 				}
 			},

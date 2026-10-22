@@ -56,6 +56,9 @@ export function cloudflareOf(): { cloudflare: Cloudflare; secret: string } | nul
 	const clientId = text("CF_OAUTH_CLIENT_ID");
 	const clientSecret = text("CF_OAUTH_CLIENT_SECRET");
 	const secret = text("SESSION_SECRET");
+	// `vite dev` with FAKE_CLOUDFLARE=1 walks the stand-in even where a real client is set up.
+	if (import.meta.env.DEV && text("FAKE_CLOUDFLARE") === "1")
+		return { cloudflare: fakeCloudflare(), secret: DEV_SECRET };
 	if (clientId && clientSecret && secret)
 		return { cloudflare: cloudflareApi({ clientId, clientSecret }), secret };
 	if (import.meta.env.DEV) return { cloudflare: fakeCloudflare(), secret: DEV_SECRET };

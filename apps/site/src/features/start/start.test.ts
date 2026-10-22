@@ -5,9 +5,10 @@ import {
 	fakeCloudflare,
 	INSTALL_SCOPES,
 	mayInstall,
+	NeedsWorkersPaid,
 	SIGN_IN_SCOPES,
 } from "./cloudflare.ts";
-import { cloudflareApi, DEPLOYMENT_TAG, planOf } from "./cloudflare-api.ts";
+import { cloudflareApi, DEPLOYMENT_TAG } from "./cloudflare-api.ts";
 import { failure, finished } from "./install.ts";
 import { type Account, branchOf, nameProblem, statusOf } from "./journey.ts";
 import { challengeOf, seal, unseal } from "./seal.ts";
@@ -66,8 +67,9 @@ describe("where an account leads", () => {
 
 describe("what each consent asks of Cloudflare", () => {
 	it("signing in reads only, and installing asks for the writes besides", () => {
-		expect(SIGN_IN_SCOPES.filter((scope) => !scope.endsWith(".read"))).toEqual([]);
-		expect(INSTALL_SCOPES.filter((scope) => !scope.endsWith(".write"))).toEqual([]);
+		const writes = /\.(write|edit)$/u;
+		expect(SIGN_IN_SCOPES.filter((scope) => writes.test(scope))).toEqual([]);
+		expect(INSTALL_SCOPES.filter((scope) => !writes.test(scope))).toEqual([]);
 	});
 
 	it("lets a grant install only with every install scope in it", () => {
@@ -119,6 +121,16 @@ describe("sealed cookies", () => {
 });
 
 describe("the stand-in's installs", () => {
+	it("meet Workers Paid's absence at install, as Cloudflare's will, before making anything", async () => {
+		const cloudflare = fakeCloudflare(() => 0);
+		const weekend = (await cloudflare.accounts("t")).find((one) => one.id === "acc-unknown-free");
+		expect(weekend?.plan).toBe("unknown");
+		expect(branchOf(weekend as Account).kind).toBe("install");
+		await expect(
+			cloudflare.install("t", weekend as Account, { name: "p", location: "auto" }),
+		).rejects.toBeInstanceOf(NeedsWorkersPaid);
+	});
+
 	it("go step by step to done, in the account they began in", async () => {
 		let clock = 0;
 		const cloudflare = fakeCloudflare(() => clock);
@@ -215,7 +227,7 @@ describe("Cloudflare's API", () => {
 				access_token: "tok",
 				expires_in: 86_400,
 				refresh_token: "never kept",
-				scope: "account.read user-details.read",
+				scope: "user-details.read account-settings.read",
 			},
 		});
 		expect(
@@ -223,7 +235,7 @@ describe("Cloudflare's API", () => {
 		).toEqual({
 			token: "tok",
 			expiresAt: 3_600_000,
-			scopes: ["account.read", "user-details.read"],
+			scopes: ["user-details.read", "account-settings.read"],
 		});
 		const [request] = asked;
 		expect(request?.headers.get("authorization")).toBe(`Basic ${btoa("cid:sec")}`);
@@ -235,7 +247,8 @@ describe("Cloudflare's API", () => {
 		});
 	});
 
-	it("reads each account's plan, role and deployments, and lets through what Cloudflare won't say", async () => {
+	// No billing scope is offered to third-party clients: every plan is unknown until an install meets it.
+	it("reads each account's role and deployments, and lets through what Cloudflare won't say", async () => {
 		const tagged = `?tags=${encodeURIComponent(`${DEPLOYMENT_TAG}:yes`)}`;
 		const { cloudflare } = api({
 			"/accounts?per_page=50": ok([
@@ -247,8 +260,6 @@ describe("Cloudflare's API", () => {
 				{ account: { id: "a1" }, roles: ["Super Administrator - All Privileges"] },
 				{ account: { id: "a2" }, roles: ["Analytics"] },
 			]),
-			"/accounts/a1/subscriptions": ok([{ rate_plan: { id: "workers_paid" } }]),
-			"/accounts/a2/subscriptions": ok([{ rate_plan: { id: "free" } }]),
 			[`/accounts/a1/workers/scripts${tagged}`]: ok([{ id: "plovent" }]),
 			"/accounts/a1/workers/subdomain": ok({ subdomain: "team" }),
 			[`/accounts/a2/workers/scripts${tagged}`]: ok([]),
@@ -257,11 +268,11 @@ describe("Cloudflare's API", () => {
 			{
 				id: "a1",
 				name: "Paid, admin, installed",
-				plan: "paid",
+				plan: "unknown",
 				canDeploy: true,
 				deployments: [{ name: "plovent", url: "https://plovent.team.workers.dev" }],
 			},
-			{ id: "a2", name: "Free, member", plan: "free", canDeploy: false, deployments: [] },
+			{ id: "a2", name: "Free, member", plan: "unknown", canDeploy: false, deployments: [] },
 			{ id: "a3", name: "Silent", plan: "unknown", canDeploy: true, deployments: [] },
 		]);
 	});
@@ -270,11 +281,5 @@ describe("Cloudflare's API", () => {
 		const { cloudflare } = api({ "/user": ok({ id: "u", email: "a@b.co", extra: 1 }) });
 		expect(await cloudflare.person("t")).toEqual({ id: "u", email: "a@b.co" });
 		await expect(api({}).cloudflare.person("t")).rejects.toThrow("no");
-	});
-
-	it("reads Workers Paid off the subscriptions", () => {
-		expect(planOf(null)).toBe("unknown");
-		expect(planOf([])).toBe("free");
-		expect(planOf([{ rate_plan: { id: "workers_paid" } }])).toBe("paid");
 	});
 });

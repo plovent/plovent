@@ -77,7 +77,8 @@ export const beginInstall = createServerFn({ method: "POST" })
 		try {
 			return { installId: await cloudflare.install(session.token, account, { name, location }) };
 		} catch (error) {
-			const { CloudflareError } = await import("./cloudflare.ts");
+			const { CloudflareError, NeedsWorkersPaid } = await import("./cloudflare.ts");
+			if (error instanceof NeedsWorkersPaid) return { needsWorkersPaid: true as const };
 			if (error instanceof CloudflareError) return { problem: error.message };
 			throw error;
 		}

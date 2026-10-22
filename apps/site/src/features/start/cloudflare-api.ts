@@ -3,7 +3,7 @@
  * Code with PKCE, the client's secret sent by HTTP Basic) and the API calls
  * that say who signed in and what each of their accounts holds. Checked
  * against Cloudflare's docs on 2026-10-22: fundamentals/oauth, the
- * accounts, memberships, subscriptions and Workers scripts references.
+ * accounts, memberships and Workers scripts references.
  *
  * Not built yet: the installer, which this answers with a CloudflareError.
  */
@@ -119,18 +119,14 @@ export function cloudflareApi(
 			]);
 			return Promise.all(
 				accounts.map(async (account): Promise<Account> => {
-					const [subscriptions, deployments] = await Promise.all([
-						maybe<{ rate_plan?: { id?: string } }[]>(
-							token,
-							`/accounts/${account.id}/subscriptions`,
-						),
-						deploymentsOf(token, account.id),
-					]);
+					const deployments = await deploymentsOf(token, account.id);
 					const roles = memberships?.find((one) => one.account.id === account.id)?.roles;
 					return {
 						id: account.id,
 						name: account.name,
-						plan: planOf(subscriptions),
+						// Cloudflare offers third-party clients no billing scope: the installer's
+						// first step finds out, before it creates anything (NeedsWorkersPaid).
+						plan: "unknown",
 						// Unknown roles let the person through: the installer meets Cloudflare's own answer.
 						canDeploy: roles === undefined || roles.some((role) => DEPLOYING_ROLE.test(role)),
 						deployments,
@@ -139,6 +135,8 @@ export function cloudflareApi(
 			);
 		},
 
+		// To build: its first step a preflight that throws NeedsWorkersPaid where
+		// Pipelines or Containers refuse the account, before anything is made.
 		install: async () => {
 			throw new CloudflareError(
 				"Installing from here isn't built yet. Until it is, your coding agent or the docs can set plovent up.",
@@ -150,13 +148,3 @@ export function cloudflareApi(
 
 /** Roles that may create Workers and buckets: the administrators, and Workers' own admin. */
 const DEPLOYING_ROLE = /administrator|workers platform admin|workers admin/iu;
-
-/**
- * Workers Paid from an account's subscriptions. `workers_paid` is the rate
- * plan a third-party tool reads it as, not a value Cloudflare documents:
- * check it against a paid account. Cloudflare saying nothing is unknown.
- */
-export function planOf(subscriptions: { rate_plan?: { id?: string } }[] | null): Account["plan"] {
-	if (!subscriptions) return "unknown";
-	return subscriptions.some((one) => one.rate_plan?.id === "workers_paid") ? "paid" : "free";
-}

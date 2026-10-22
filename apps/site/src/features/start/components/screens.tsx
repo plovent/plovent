@@ -145,6 +145,7 @@ export function AccountScreen({
 	branch,
 	origin,
 	error,
+	needsWorkersPaid = false,
 }: {
 	person: Person;
 	account: Account;
@@ -153,7 +154,11 @@ export function AccountScreen({
 	origin: string;
 	/** Why Install's consent came back without an install. */
 	error?: string;
+	/** An install's first step found the account without Workers Paid. */
+	needsWorkersPaid?: boolean;
 }) {
+	if (needsWorkersPaid && branch.kind === "install")
+		return <UpgradeScreen person={person} account={account} found />;
 	switch (branch.kind) {
 		case "open":
 			return <OpenScreen person={person} account={account} deployments={[branch.deployment]} />;
@@ -248,6 +253,12 @@ function InstallForm({
 			const result = await begin({ data: { accountId: account.id, name, location } });
 			// A full page load: off to Cloudflare's consent, and back to the install's progress.
 			if ("authorize" in result && result.authorize) return location_.assign(result.authorize);
+			if ("needsWorkersPaid" in result)
+				return navigate({
+					to: "/start/$account",
+					params: { account: account.id },
+					search: { needs: "workers-paid" },
+				});
 			if ("installId" in result && result.installId)
 				await navigate({
 					to: "/start/$account/install/$install",
@@ -293,12 +304,25 @@ function InstallForm({
 	);
 }
 
-function UpgradeScreen({ person, account }: { person: Person; account: Account }) {
-	const router = useRouter();
+function UpgradeScreen({
+	person,
+	account,
+	found = false,
+}: {
+	person: Person;
+	account: Account;
+	/** Found by an install's first step, rather than known at sign-in. */
+	found?: boolean;
+}) {
+	const navigate = useNavigate();
 	return (
 		<StartLayout
 			label={account.name}
-			title="This account needs Workers Paid"
+			title={
+				found
+					? "Cloudflare says this account needs Workers Paid"
+					: "This account needs Workers Paid"
+			}
 			lede="plovent takes events through Pipelines and tidies its tables with a Container, and both come with Workers Paid: $5 a month, billed by Cloudflare."
 			person={person}
 		>
@@ -324,7 +348,11 @@ function UpgradeScreen({ person, account }: { person: Person; account: Account }
 							href: `/start/${account.id}`,
 							onClick: (event) => {
 								event.preventDefault();
-								void router.invalidate();
+								void navigate({
+									to: "/start/$account",
+									params: { account: account.id },
+									search: {},
+								});
 							},
 						},
 					]}

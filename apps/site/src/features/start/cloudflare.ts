@@ -9,29 +9,31 @@ import { type Install, STEP_IDS, stepsOf } from "./install.ts";
 import type { Account, Location, Person } from "./journey.ts";
 
 /**
- * What each consent asks of Cloudflare. Signing in reads only: who signed in,
- * their accounts and roles, each one's plan, and whether plovent is already
- * there. Installing asks again, for what creating a deployment takes, and
- * only then. The OAuth client lists the first as required and the second as
- * optional (Cloudflare's task-based consent, 2026-09). `account.read` and
- * `user-details.read` are confirmed ids; the rest follow Cloudflare's API
- * token permission names, to check against `GET /oauth/scopes` when the
- * client is made.
+ * What each consent asks of Cloudflare, by the ids Cloudflare's own scope
+ * list gives them (`GET /oauth/scopes`, read 2026-10-22). Signing in reads
+ * only: who signed in, their accounts and roles, and whether plovent's
+ * Worker is already there. Installing asks again, for what creating a
+ * deployment takes, and only then; the OAuth client lists the first as
+ * required and the second as optional (task-based consent). Cloudflare
+ * offers third-party clients no billing scope, so the plan is unknown until
+ * the installer meets it.
  */
 export const SIGN_IN_SCOPES = [
-	"account.read",
 	"user-details.read",
+	"account-settings.read",
 	"memberships.read",
-	"billing.read",
-	"workers-scripts.read",
+	"workers-scripts.metadata_read",
 ] as const;
 export const INSTALL_SCOPES = [
-	"workers-scripts.write",
-	"workers-r2-storage.write",
+	"workers-scripts.edit",
+	"workers-r2.write",
+	"r2-catalog.write",
 	"d1.write",
 	"queues.write",
 	"pipelines.write",
 	"containers.write",
+	// The deployment's own tokens, R2's and the narrow one for its updates: made at install.
+	"account-api-tokens.write",
 ] as const;
 
 /** Whether a grant's scopes include all an install needs. */
@@ -72,6 +74,17 @@ export interface Cloudflare {
 /** Thrown where Cloudflare said no, with words for the person. */
 export class CloudflareError extends Error {}
 
+/**
+ * Thrown by an install's first step, before anything is made, where the
+ * account lacks Workers Paid: Cloudflare tells third-party clients no plan
+ * at sign-in, so this is where an account on the free plan is found.
+ */
+export class NeedsWorkersPaid extends CloudflareError {
+	constructor() {
+		super("This account needs Workers Paid");
+	}
+}
+
 // The stand-in, for `vite dev` without an OAuth client.
 
 /** Each account leads to one branch of the flow (journey.ts), so all can be seen. */
@@ -96,6 +109,8 @@ const FAKE_ACCOUNTS: Account[] = [
 	},
 	{ id: "acc-free", name: "Side project", plan: "free", canDeploy: true, deployments: [] },
 	{ id: "acc-member", name: "Acme", plan: "paid", canDeploy: false, deployments: [] },
+	// As every account reads through Cloudflare's own API: no plan said, found out at install.
+	{ id: "acc-unknown-free", name: "Weekend", plan: "unknown", canDeploy: true, deployments: [] },
 ];
 
 /** How long each step takes in the stand-in, in ms: long enough to watch. */
@@ -132,10 +147,12 @@ export function fakeCloudflare(now: () => number = Date.now): Cloudflare {
 		}),
 		person: async () => ({ id: "fake-person", email: "you@example.com" }),
 		accounts: async () => structuredClone(FAKE_ACCOUNTS),
-		install: async (_token, account, { name, location }) =>
-			btoa(
+		install: async (_token, account, { name, location }) => {
+			if (account.id === "acc-unknown-free") throw new NeedsWorkersPaid();
+			return btoa(
 				JSON.stringify({ a: account.id, n: name, l: location, t: now() } satisfies FakeInstallId),
-			),
+			);
+		},
 		progress: async (_token, accountId, installId) => {
 			let id: FakeInstallId;
 			try {
