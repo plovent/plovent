@@ -517,6 +517,54 @@ interface FlagChange {
 }
 
 /** A flag's narrow write: checked, judged where an agent makes it, then made, or only shown. */
+/**
+ * Where the project leaves stopping a running experiment to a person
+ * (`stop_experiments` off): an agent's pause, end or ship of one, or a
+ * narrowing of whom it reaches, refused; a change request where approvals
+ * are on.
+ */
+function noStop(settings: AgentWritesSettings, doing: string): Refused | null {
+	if (settings.stop_experiments) return null;
+	return {
+		code: "agent_no_stop",
+		status: 403,
+		detail: `This project leaves stopping a running experiment to a person (\`agent_writes.stop_experiments\` is off): ${doing} is theirs to decide. Tell them what you found, and why it should stop.`,
+	};
+}
+
+/**
+ * A flag's change as it stops a running experiment: its rule paused,
+ * lowered or gone, or the flag turned off, for each experiment of the
+ * flag's still running.
+ */
+async function stopsOf(
+	w: WritesAsked,
+	settings: AgentWritesSettings,
+	flag: StoredFlag,
+	planned: StoredFlag,
+): Promise<Refused[]> {
+	if (settings.stop_experiments || !flag.active) return [];
+	const refused: Refused[] = [];
+	for (const rule of flag.filters.rules) {
+		if (rule.rule_type !== "experiment" || rule.paused) continue;
+		const after = planned.filters.rules.find((one) => one.id === rule.id);
+		const fewer =
+			!planned.active ||
+			after?.rule_type !== "experiment" ||
+			after.paused ||
+			(after.rollout_percentage ?? 100) < (rule.rollout_percentage ?? 100);
+		if (!fewer) continue;
+		const found = await w.store.experiments({ op: "get", id: rule.experiment_id });
+		if (!found || experimentStatus(found.experiment, rule) !== "running") continue;
+		const one = noStop(
+			settings,
+			`narrowing whom the experiment ${quoted(found.experiment.name)} reaches, through its flag ${flag.key},`,
+		);
+		if (one) refused.push(one);
+	}
+	return refused;
+}
+
 async function changeFlag(w: WritesAsked, change: FlagChange): Promise<Response> {
 	const { flag, planned, body } = change;
 	if (body.expected_version !== undefined && flag.version !== body.expected_version) {
@@ -533,6 +581,7 @@ async function changeFlag(w: WritesAsked, change: FlagChange): Promise<Response>
 		});
 		const held = new Held().add(mayTouch(access, "rollout", `The flag ${flag.key}`));
 		await judgeFlagIncrease(w, settings, change, held);
+		held.add(await stopsOf(w, settings, flag, planned));
 		held.enforce(w.now());
 	}
 	if (body.dry_run) {
@@ -750,6 +799,8 @@ export interface ExperimentGuard {
 	update(id: number, fields: ExperimentFields): Promise<void>;
 	/** A lifecycle action, judged for what it does to who sees the experiment. */
 	lifecycle(id: number, change: Lifecycle): Promise<void>;
+	/** Whether the caller may pause or end a running experiment on its own (`stop_experiments`). */
+	mayStop(): Promise<boolean>;
 	/** The note the write is recorded with. */
 	note(): ActivityNote;
 }
@@ -819,6 +870,10 @@ export function experimentGuard(w: WritesAsked): ExperimentGuard {
 			}
 			held.enforce(w.now());
 		},
+		async mayStop() {
+			if (!agent) return true;
+			return agentWritesOf((await w.store.projectSettings()).agent_writes).stop_experiments;
+		},
 		async lifecycle(id, change) {
 			if (!agent) return;
 			const settings = await admitted(w);
@@ -833,6 +888,27 @@ export function experimentGuard(w: WritesAsked): ExperimentGuard {
 					status: 403,
 					detail: "A reset drops an experiment's points: only full access resets one.",
 				});
+			}
+			// Cutting a run short: a pause of a running one; an end, a ship or an archive of a launched one.
+			const status = experimentStatus(
+				found.experiment,
+				ruleOf(found.experiment, found.flag ?? undefined),
+			);
+			const stops =
+				change.action === "pause"
+					? status === "running"
+					: (change.action === "end" ||
+							change.action === "ship_variant" ||
+							change.action === "archive") &&
+						(status === "running" || status === "paused");
+			if (stops) {
+				const doing = {
+					pause: "pausing",
+					end: "ending",
+					ship_variant: "shipping",
+					archive: "archiving",
+				}[change.action as "pause" | "end" | "ship_variant" | "archive"];
+				held.add(noStop(settings, `${doing} ${thing}`));
 			}
 			if (change.action === "ship_variant" && settings.ceiling < 100) {
 				held.add({
@@ -930,7 +1006,9 @@ export async function setExperimentRollout(w: WritesAsked): Promise<Response> {
 			scope: "Experiment",
 			item_id: String(experiment.id),
 		});
-		const held = new Held().add(mayTouch(access, "any", capitalized(named)));
+		const held = new Held()
+			.add(mayTouch(access, "any", capitalized(named)))
+			.add(await stopsOf(w, settings, flag, planned));
 		if (body.rollout_percentage > rule.rollout_percentage) {
 			const status = experimentStatus(experiment, rule);
 			if (status === "running") {
@@ -1397,6 +1475,7 @@ export async function revertActivity(w: WritesAsked): Promise<Response> {
 					`The flag ${plan.flag.key}`,
 				),
 			);
+			held.add(await stopsOf(w, settings, plan.flag, plan.planned));
 			if (exposure === "increase") {
 				const stats = await w.store.activity({
 					op: "stats",
@@ -1465,9 +1544,8 @@ export async function revertActivity(w: WritesAsked): Promise<Response> {
 			item_id: String(read.experiment.id),
 		});
 		enforce(mayTouch(access, "any", `The experiment ${quoted(read.experiment.name)}`), w.now());
-		if (change.action === "resume") {
-			await experimentGuard(w).lifecycle(read.experiment.id, { action: "resume" });
-		}
+		// Judged as the action itself is: a resume's widening, a pause's or an archive's stop.
+		await experimentGuard(w).lifecycle(read.experiment.id, change);
 	}
 	if (body.dry_run) {
 		return json({

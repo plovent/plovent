@@ -323,7 +323,12 @@ async function send(response: Response, outgoing: ServerResponse): Promise<void>
 }
 
 export async function startDeployment(
-	options: { port?: number; now?: number } = {},
+	options: {
+		port?: number;
+		now?: number;
+		/** Project settings a person changed once the world is made, as `PATCH /v0/project/settings` takes them. */
+		settings?: Json;
+	} = {},
 ): Promise<LocalDeployment> {
 	const now = options.now ?? Date.now();
 	const world = buildWorld(now);
@@ -512,6 +517,7 @@ export async function startDeployment(
 			);
 		}
 		clock.now = now;
+		if (options.settings) await call("PATCH", "/v0/project/settings", options.settings);
 
 		const server = createServer((incoming, outgoing) => {
 			// The clock moves with the world's: a write is recorded when it happens.

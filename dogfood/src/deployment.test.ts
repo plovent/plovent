@@ -620,3 +620,47 @@ describe.skipIf(!hasDuckDb())("the dogfood deployment", () => {
 		expect(after.flags.find((flag) => flag.key === "new-checkout")?.reach).toBe(100);
 	});
 });
+
+describe.skipIf(!hasDuckDb())(
+	"the dogfood deployment, stopping experiments left to a person",
+	() => {
+		let d: LocalDeployment;
+
+		beforeAll(async () => {
+			d = await startDeployment({ settings: { agent_writes: { stop_experiments: false } } });
+		});
+		afterAll(async () => {
+			await d?.close();
+		});
+
+		it("says Search v2 harmed purchases as before, asks the agent to tell a person, and holds its pause for one", async () => {
+			const facts = FACTS.search_experiment;
+			const project = await tool(d, "project", {});
+			expect(project.writes).toMatchObject({ stop_experiments: false });
+			const answer = await tool(d, "saved_experiment_results", { id: facts.id });
+			expect(answer.verdict).toMatchObject({
+				decision: facts.decision,
+				reason: facts.reason,
+				harmed: [{ name: facts.guardrail.name, variant: "test" }],
+			});
+			const { recommendation } = answer.verdict as { recommendation: string };
+			expect(recommendation).toMatch(/^Tell a person now, and ask them to pause it/);
+			expect(recommendation).not.toContain("`pause_experiment`");
+			// The agent pauses anyway: a change request a person decides, and it still runs.
+			const reply = await rpc(
+				d,
+				"tools/call",
+				{ name: "pause_experiment", arguments: { id: facts.id } },
+				"pause_experiment",
+			);
+			const text = (reply.result as { content: Array<{ text: string }> }).content
+				.map((one) => one.text)
+				.join("\n");
+			expect(text).toContain("agent_no_stop");
+			expect(text).toContain("change request");
+			const after = await d.snapshot();
+			expect(after.flags.find((flag) => flag.key === facts.flag)?.reach).toBe(facts.rollout);
+			expect(after.change_requests).toBe(1);
+		});
+	},
+);

@@ -666,6 +666,81 @@ describe("experiments", () => {
 		expect(shipped.status, JSON.stringify(shipped.body)).toBe(200);
 	});
 
+	it("leaves stopping a running one to a person where the project says, by every route an agent has", async () => {
+		const p = setup();
+		const agent = await p.token(AGENT_SCOPES, true);
+		const made = await make(p, agent);
+		await p.call("POST", `/v0/experiments/${made.id}/launch`, {}, agent);
+		p.later(30 * MINUTE);
+		// By default an agent stops its own: a pause, and a resume.
+		expect((await p.call("POST", `/v0/experiments/${made.id}/pause`, {}, agent)).status).toBe(200);
+		p.later(30 * MINUTE);
+		expect((await p.call("POST", `/v0/experiments/${made.id}/resume`, {}, agent)).status).toBe(200);
+		p.later(30 * MINUTE);
+		const set = await p.call("PATCH", "/v0/project/settings", {
+			agent_writes: { stop_experiments: false, approvals: false, ceiling: 100 },
+		});
+		expect(set.status, JSON.stringify(set.body)).toBe(200);
+		expect((await p.call("GET", "/v0", undefined, agent)).body.writes).toMatchObject({
+			stop_experiments: false,
+		});
+		// An agent's token may not turn it back on: it has no `project:write`.
+		expect(
+			(
+				await p.call(
+					"PATCH",
+					"/v0/project/settings",
+					{ agent_writes: { stop_experiments: true } },
+					agent,
+				)
+			).status,
+		).toBe(403);
+		const ruleId = (rulesOf((await p.call("GET", "/v0/flags/checkout-copy")).body)[0] as Json).id;
+		const resume = (
+			(await p.call("GET", `/v0/experiments/${made.id}/activity`)).body.entries as Json[]
+		).find((entry) => entry.activity === "resumed") as Json;
+		const tries: Array<[string, string, Json]> = [
+			["pause", `/v0/experiments/${made.id}/pause`, {}],
+			["end", `/v0/experiments/${made.id}/end`, {}],
+			["ship", `/v0/experiments/${made.id}/ship_variant`, { variant_key: "test" }],
+			["archive", `/v0/experiments/${made.id}/archive`, {}],
+			["its rollout lowered", `/v0/experiments/${made.id}/rollout`, { rollout_percentage: 0 }],
+			["its flag off", "/v0/flags/checkout-copy/disable", {}],
+			[
+				"its flag's rule lowered",
+				"/v0/flags/checkout-copy/rollout",
+				{ rule_id: ruleId, rollout_percentage: 0 },
+			],
+			["its resume put back", `/v0/activity/${resume.id}/revert`, {}],
+		];
+		for (const [what, path, body] of tries) {
+			const refused = await p.call("POST", path, body, agent);
+			expect([what, refused.status, refused.body.code]).toEqual([what, 403, "agent_no_stop"]);
+		}
+		expect((await p.call("GET", `/v0/experiments/${made.id}`)).body.status).toBe("running");
+		// Its widening is not a stop, and a person stops it.
+		expect(
+			(await p.call("POST", `/v0/experiments/${made.id}/rollout`, { rollout_percentage: 5 }, agent))
+				.status,
+		).toBe(200);
+		// Putting that widening back lowers its rule: a stop too.
+		const widened = (
+			(await p.call("GET", `/v0/experiments/${made.id}/activity`)).body.entries as Json[]
+		)[0] as Json;
+		expect(widened).toMatchObject({ scope: "FeatureFlag", activity: "rolled_out" });
+		expect((await p.call("POST", `/v0/activity/${widened.id}/revert`, {}, agent)).body.code).toBe(
+			"agent_no_stop",
+		);
+		expect((await p.call("POST", `/v0/experiments/${made.id}/pause`)).status).toBe(200);
+		// With approvals on, the agent's stop is a person's to approve.
+		await p.call("PATCH", "/v0/project/settings", { agent_writes: { approvals: true } });
+		p.later(30 * MINUTE);
+		expect((await p.call("POST", `/v0/experiments/${made.id}/resume`)).status).toBe(200);
+		const asked = await p.call("POST", `/v0/experiments/${made.id}/pause`, {}, agent);
+		expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+		expect(asked.body.request).toMatchObject({ refused: { code: "agent_no_stop" } });
+	});
+
 	it("touches only an agent's own, takes a version read, and puts a launch back as a pause", async () => {
 		const p = setup();
 		const agent = await p.token(AGENT_SCOPES, true);

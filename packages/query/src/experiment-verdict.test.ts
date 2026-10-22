@@ -207,9 +207,22 @@ describe("an experiment's verdict", () => {
 			});
 			expect(verdict?.harmed[0]?.delta).toBeCloseTo(-2 / 3, 6);
 			expect(verdict?.recommendation).toMatch(
-				/^Pause it now with `pause_experiment`, as a guardrail's breach would: test moved "Purchase" -67% against control, significantly the wrong way, by a sequential test/,
+				/^Pause it now with `pause_experiment`, as a guardrail's breach would, and tell the person you did and why: test moved "Purchase" -67% against control, significantly the wrong way, by a sequential test/,
 			);
 			expect(verdict?.recommendation).toContain("a person's to decide");
+		});
+
+		it("asks a person to pause it instead, where its reader may not stop it", () => {
+			const verdict = judged([clicks, purchases(42, 14)], 7, { may_stop: false });
+			expect(verdict).toMatchObject({
+				decision: "keep_control",
+				reason: "harmed",
+				harmed: [{ uuid: "purchases", variant: "test" }],
+			});
+			expect(verdict?.recommendation).toMatch(
+				/^Tell a person now, and ask them to pause it, as this project leaves pausing an experiment to a person \(`stop_experiments`\): test moved "Purchase" -67%/,
+			);
+			expect(verdict?.recommendation).not.toContain("`pause_experiment`");
 		});
 
 		it("pauses it on a harm alone, its goal still open", () => {

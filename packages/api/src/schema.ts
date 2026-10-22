@@ -6178,6 +6178,12 @@ const SettingsFields = {
 					"Enabled real-time alerts limited credentials' own may be, below `REAL_TIME_ALERTS_MAX`: 2 unless set. Past it, 403 `agent_real_time_alerts`",
 				),
 			),
+			stop_experiments: v.pipe(
+				v.boolean(),
+				v.description(
+					"Whether limited credentials may pause, end, ship or archive a running experiment, or narrow whom it reaches, on their own: on unless set. Off, each is 403 `agent_no_stop`, a change request where approvals are on; a guardrail's rollback still pauses one",
+				),
+			),
 		}),
 		v.description(
 			"The agent policy (API.md §5.45): what a limited credential (the `agent` template, an assistant signed in without full access, or any token without it) may change of flags and experiments, and how fast, and how many alerts it makes (§5.29). Full access sets it: a limited credential may not",
@@ -6345,6 +6351,7 @@ export const AgentWritesChange = v.pipe(
 		real_time_alerts: v.optional(
 			v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(10_000)),
 		),
+		stop_experiments: v.optional(v.boolean()),
 	}),
 	v.description("The agent policy's limits to change; those not sent are kept"),
 );
@@ -9021,6 +9028,14 @@ export const Root = v.object({
 						v.object({ per_day: v.number(), real_time: v.number() }),
 						v.description(
 							"A limited credential's: how many insight alerts limited credentials may make a day, and how many of theirs may check in real time (§5.29)",
+						),
+					),
+				),
+				stop_experiments: v.optional(
+					v.pipe(
+						v.boolean(),
+						v.description(
+							"A limited credential's: whether it may pause, end, ship or archive a running experiment, or narrow whom it reaches, on its own. False: ask a person (`agent_no_stop`)",
 						),
 					),
 				),

@@ -70,8 +70,11 @@ GET /v0/project/settings
 
 - **`agent_writes`:** `ladder` (the rungs you widen by: 1, 5, 10, 25, 50 and
   100% unless set), `ceiling` (how far you may go alone: 50% unless set),
-  `dwell_minutes` (30 between increases), and `approvals`, whether a refusal
-  becomes a change request a person approves.
+  `dwell_minutes` (30 between increases), `approvals`, whether a refusal
+  becomes a change request a person approves, and `stop_experiments`:
+  where it is off, pausing, ending, shipping or narrowing a running
+  experiment is a person's (`agent_no_stop`). Tell them what you found and
+  ask them to stop it instead.
 - **`guardrails`:** whose widenings are watched (limited credentials' unless
   set), the
   significance level `alpha`, `min_exposures`, `check_minutes` and

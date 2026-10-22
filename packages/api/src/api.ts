@@ -4418,6 +4418,7 @@ function writesOf(
 					},
 					approvals: policy.approvals,
 					alerts: { per_day: policy.alerts_per_day, real_time: policy.real_time_alerts },
+					stop_experiments: policy.stop_experiments,
 				}
 			: {}),
 		guardrails: {

@@ -1403,7 +1403,15 @@ export async function experimentResults(a: ExperimentsAsked): Promise<Response> 
 		experiment: { id: e.id, status: experimentStatus(e, ruleOf(e, read.flag ?? undefined)) },
 		results: answers,
 		...(exposures ? { exposures } : {}),
-		verdict: verdictFor(e, arms, metrics, answers, to, guardrails),
+		verdict: verdictFor(
+			e,
+			arms,
+			metrics,
+			answers,
+			to,
+			guardrails,
+			(await a.guard?.mayStop()) ?? true,
+		),
 	});
 }
 
@@ -1413,7 +1421,8 @@ export async function experimentResults(a: ExperimentsAsked): Promise<Response> 
  * ones and those its guardrails name read for harms, early as its
  * guardrails judge a breach; sized for its minimum detectable effect, by its
  * control's sums or the sample kept at launch; held to its
- * `max_duration_days`. As of the results' end. Null where its first primary
+ * `max_duration_days`; a harm's pause asked of a person where the caller may
+ * not stop it. As of the results' end. Null where its first primary
  * metric has no answer: failed, priced only, or not asked.
  */
 function verdictFor(
@@ -1423,6 +1432,7 @@ function verdictFor(
 	answers: readonly Json[],
 	to: number,
 	guardrails: VerdictInput["guardrails"],
+	mayStop: boolean,
 ): Verdict | null {
 	const order = e.primary_metrics_ordered_uuids ?? [];
 	const rank = (metric: ResolvedMetric) => {
@@ -1457,6 +1467,7 @@ function verdictFor(
 		recommended_sample_size: typeof kept === "number" ? kept : null,
 		weights: Object.fromEntries(arms.keys.map((key, i) => [key, arms.weights[i] ?? 0])),
 		...(guardrails ? { guardrails } : {}),
+		may_stop: mayStop,
 	});
 }
 

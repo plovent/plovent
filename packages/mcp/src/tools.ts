@@ -1196,7 +1196,7 @@ const TOOLS_ALL: readonly Tool[] = [
 		name: "saved_experiment_results",
 		title: "A saved experiment's results",
 		description:
-			"A saved experiment's results now: each of its metrics asked as the `experiment` tool asks it, from its flag's split as launched, its start, and its settings — from the cache unless `refresh` — each failing alone with its error in place. `metric` asks one, by uuid; `exposures` adds who saw which variant. Its `verdict` says what to do: `ship` a variant that wins, `keep_control` (pause it where a guardrail is `harmed`), `keep_running` with the days left, or `inconclusive` and why — not enough traffic for the effect it was sized for, with the effects the data still allow — final past its `max_duration_days`. Act on the verdict, not on a significance read early.",
+			"A saved experiment's results now: each of its metrics asked as the `experiment` tool asks it, from its flag's split as launched, its start, and its settings — from the cache unless `refresh` — each failing alone with its error in place. `metric` asks one, by uuid; `exposures` adds who saw which variant. Its `verdict` says what to do: `ship` a variant that wins, `keep_control` (where a guardrail is `harmed`, pause it or ask a person, as it says), `keep_running` with the days left, or `inconclusive` and why — not enough traffic for the effect it was sized for, with the effects the data still allow — final past its `max_duration_days`. Act on the verdict, not on a significance read early.",
 		scopes: ["experiment:read"],
 		alsoScopes: ["query:read"],
 		feature: ["flags", "query"],
@@ -3417,7 +3417,7 @@ const withoutNote = (args: Json): Json => {
  * `running-measured-changes`'s (API.md §5.45).
  */
 const POLICY =
-	"Held to the project's agent policy where your credential is limited (`project`'s `writes` says yours and its numbers): only flags and experiments limited credentials made, or opened to them; widening one rung at a time up to a ceiling, 30 minutes apart, after the last guardrail check (`guardrails`); narrowing, turning off and pausing never wait. A refusal says what is allowed now and when, or becomes a change request a person decides (`change_request`). Every change is recorded. The skill `running-measured-changes` says the rest.";
+	"Held to the project's agent policy where your credential is limited (`project`'s `writes` says yours and its numbers): only flags and experiments limited credentials made, or opened to them; widening one rung at a time up to a ceiling, 30 minutes apart, after the last guardrail check (`guardrails`); narrowing, turning off and pausing never wait, unless `writes` says. A refusal says what is allowed now and when, or becomes a change request a person decides (`change_request`). Every change is recorded. The skill `running-measured-changes` says the rest.";
 
 const keyArg = (description: string): Json => ({ key: { type: "string", description } });
 const experimentIdArg: Json = {

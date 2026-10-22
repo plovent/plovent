@@ -10,7 +10,8 @@
  * 2026-10-08: on, a 50% ceiling, rungs of 1, 5, 10, 25, 50 and 100%, and 30
  * minutes between increases. Making exposure safer never waits: turning off,
  * pausing, lowering a rollout and putting a change back are judged only for
- * who may touch the object.
+ * who may touch the object — save a running experiment's, where the project
+ * leaves stopping one to a person (`stop_experiments`).
  */
 
 import type { ActivityStats, AgentAccess } from "@plovent/flags";
@@ -42,6 +43,14 @@ export interface AgentWritesSettings {
 	 * deployment's `REAL_TIME_ALERTS_MAX`, which is everyone's.
 	 */
 	real_time_alerts: number;
+	/**
+	 * Whether limited credentials may pause, end or ship a running
+	 * experiment, or narrow whom it reaches, on their own: on unless set.
+	 * Off, each is refused (`agent_no_stop`), a change request where
+	 * approvals are on, so a run is never cut short but by a person, or by
+	 * a guardrail's rollback, which is plovent's, not an agent's.
+	 */
+	stop_experiments: boolean;
 }
 
 export const AGENT_WRITES_DEFAULTS: AgentWritesSettings = {
@@ -55,6 +64,7 @@ export const AGENT_WRITES_DEFAULTS: AgentWritesSettings = {
 	approval_ttl_minutes: 24 * 60,
 	alerts_per_day: 10,
 	real_time_alerts: 2,
+	stop_experiments: true,
 };
 
 const numberIn = (value: unknown, low: number, high: number, fallback: number) =>
@@ -112,6 +122,10 @@ export function agentWritesOf(stored: unknown): AgentWritesSettings {
 			10_000,
 			AGENT_WRITES_DEFAULTS.real_time_alerts,
 		),
+		stop_experiments:
+			typeof kept.stop_experiments === "boolean"
+				? kept.stop_experiments
+				: AGENT_WRITES_DEFAULTS.stop_experiments,
 	};
 }
 
@@ -131,6 +145,7 @@ export interface Refused {
 		| "agent_rate"
 		| "agent_creates"
 		| "agent_no_ship"
+		| "agent_no_stop"
 		| "agent_no_reset"
 		| "agent_no_delete"
 		| "agent_narrow_only"
@@ -201,6 +216,7 @@ const RANK: Record<Refused["code"], number> = {
 	agent_destination_review: 9,
 	agent_share_review: 9,
 	agent_no_ship: 7,
+	agent_no_stop: 7,
 	agent_unmeasured: 8,
 	agent_ceiling: 10,
 	agent_ladder: 11,

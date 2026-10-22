@@ -9149,7 +9149,11 @@ results' end. Null where that metric has no answer.
   the trade-off for a person and warns against ending on early results
   (its `configuring-experiment-analytics` skill at `c91dc0dd1d`); plovent
   stops early only on a test built to be read early, since no person may
-  be watching.
+  be watching, and tells the agent to say so. Where the project leaves
+  stopping experiments to a person (`agent_writes.stop_experiments` off,
+  §5.45), a limited credential's verdict is the same, `harmed` and all, but
+  its `recommendation` asks it to tell a person and ask them to pause it,
+  as PostHog does: a pause of its own would be refused (`agent_no_stop`).
 - **`keep_control`**: every variant significantly worse (`loses`), or
   ruled out from the effect it was sized for (`flat`: its interval short of
   the minimum detectable effect in the goal's direction; of the control's
@@ -10854,9 +10858,26 @@ the project's to set, with the user's defaults:
 | `approval_ttl_minutes` | 1440 | How long a change request waits for a person before it expires: 1 to 10080 (a week) |
 | `alerts_per_day` | 10 | Insight alerts limited credentials make a day, those still standing (429 `agent_alert_creates`, §5.29) |
 | `real_time_alerts` | 2 | Limited credentials' own enabled real-time alerts, below `REAL_TIME_ALERTS_MAX` (403 `agent_real_time_alerts`, §5.29) |
+| `stop_experiments` | `true` | Whether an agent may cut a running experiment short on its own: pause it, end, ship or archive it (paused too, for those three), or narrow whom it reaches — its rollout lowered, its flag's rule lowered or the flag turned off, or a change put back that does any of these (403 `agent_no_stop`, below) |
 
 - **Narrowing never waits.** Turning off, pausing and lowering a rollout
-  are judged only for whether the agent may touch the object.
+  are judged only for whether the agent may touch the object — save a
+  running experiment's, where the project sets `stop_experiments` off
+  (since 2026-10-22). Then every way a limited credential has to cut one
+  short is refused, 403 `agent_no_stop`, a change request where approvals
+  are on: a run is never cut short but by a person, or by a guardrail's
+  rollback, which is recorded as `system`, not the agent. Turning off the
+  flag of a running experiment is a stop too, so it is refused as well:
+  the agent's off-switch, which a project that leaves stopping to a person
+  gives up for that flag, as the user chose on 2026-10-22, else the rule
+  would be one call around. A variant that starts failing within
+  `watch_hours` of its last widening is still paused by its guardrails; one
+  that starts after waits for a person's approval. Widening, and resuming
+  a paused one, are judged as ever. Its verdict (§5.39) then asks
+  the agent to tell a person of a harmed guardrail rather than pause it.
+  On by default: agents look after their own experiments unless a project
+  says otherwise. `GET /v0`'s `writes.stop_experiments` says it to a
+  limited credential.
 - **What an agent may touch:** what agents made, and a person's flag a
   person opened with `agent_access: "rollout"`, its rollout and on/off only
   (`agent_not_yours`). Since 2026-10-21 the same holds for insights,
@@ -12711,7 +12732,8 @@ the conditions of a Worker, where code cannot be generated at runtime.
   `writes`, since 2026-10-15, is `project_settings`' `agent_writes` and
   `guardrails` as they apply to this token: whether it is limited and may
   write at all, its ladder, ceiling and pace and whether a person approves
-  what they refuse, and whether its widenings are watched, how, and how
+  what they refuse, whether it may stop a running experiment on its own
+  (`stop_experiments`), and whether its widenings are watched, how, and how
   often (§5.45).
 - **Authentication is an API token, or OAuth** (below). An API token is a
   scheme of the server's own, which the spec allows. A request with neither,

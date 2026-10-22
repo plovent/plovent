@@ -24,7 +24,10 @@
  *   trade-off for a person and warns against ending on early results
  *   (`products/experiments/skills/configuring-experiment-analytics/references/interpreting-results.md`
  *   at `c91dc0dd1d`); plovent stops early only on a test built to be read
- *   early, since no person may be watching.
+ *   early, since no person may be watching, and tells the agent to say so.
+ *   Where the project leaves stopping an experiment to a person
+ *   (`agent_writes.stop_experiments: false`), an agent is told to ask one
+ *   instead, as PostHog leaves it.
  * - **`keep_control`:** every variant significantly worse, or ruled out from
  *   moving the metric by the effect it was sized for — its interval short of
  *   the minimum detectable effect in the goal's direction — or a mix.
@@ -126,6 +129,12 @@ export interface VerdictInput {
 	 * not given: its own level, 100, and its secondary metrics.
 	 */
 	guardrails?: { alpha: number; min_exposures: number; metrics: readonly string[] | null };
+	/**
+	 * Whether whoever reads it may pause or end it on their own: false for a
+	 * limited credential where the project leaves that to a person
+	 * (`agent_writes.stop_experiments`). True where not given.
+	 */
+	may_stop?: boolean;
 }
 
 /** A test variant against the control: how it stands, and what the data still allow. */
@@ -419,12 +428,15 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 		const wait = best
 			? `Don't wait for ${named}, where ${best.key} leads early:`
 			: "Don't wait to read it again:";
+		const ask = input.may_stop === false;
 		return made("keep_control", {
 			final: true,
 			reason: "harmed",
 			recommendation: ended
 				? `Keep ${baseline.key}: ${words}, ${how}.`
-				: `Pause it now with \`pause_experiment\`, as a guardrail's breach would: ${words}, ${how}. ${wait} whether it goes on, and at what cost, is a person's to decide.`,
+				: ask
+					? `Tell a person now, and ask them to pause it, as this project leaves pausing an experiment to a person (\`stop_experiments\`): ${words}, ${how}. ${wait} whether it goes on, and at what cost, is theirs to decide.`
+					: `Pause it now with \`pause_experiment\`, as a guardrail's breach would, and tell the person you did and why: ${words}, ${how}. ${wait} whether it goes on, and at what cost, is a person's to decide.`,
 		});
 	}
 
