@@ -752,6 +752,42 @@ describe("an experiment's guardrails", () => {
 		expect(refused.body).toMatchObject({ code: "agent_guardrail_breached" });
 	});
 
+	it("take a metric's lift as the experiment takes it, absolute where it says so", async () => {
+		const p = setup();
+		const agent = await p.token(AGENT, true);
+		const made = await p.call(
+			"POST",
+			"/v0/experiments",
+			{
+				name: "Absolute checkout",
+				feature_flag_key: "absolute-checkout",
+				stats: { method: "frequentist", difference: "absolute" },
+				metrics: [{ type: "mean", source: { event: "purchase" }, name: "Purchases" }],
+				metrics_secondary: [
+					{ type: "mean", source: { event: "$pageview" }, name: "Engagement", goal: "increase" },
+				],
+			},
+			agent,
+		);
+		expect(made.status, JSON.stringify(made.body)).toBe(201);
+		const id = made.body.id as number;
+		expect((await p.call("POST", `/v0/experiments/${id}/launch`, {}, agent)).status).toBe(200);
+		p.later(15 * MINUTE);
+		const kit = p.kitOf(() => answer(EXPERIMENT_KEYS, 600, { delta: 0, significant: false }));
+		await p.check(kit);
+		expect(kit.asked[0]).toMatchObject({
+			metric: { source: { event: "$pageview" } },
+			stats: { method: "frequentist", sequential: true, alpha: 0.05, difference: "absolute" },
+		});
+		const guarded = await p.call("GET", `/v0/experiments/${id}/guardrails`, undefined, agent);
+		const verdicts = (guarded.body.watch as { last_check: { guardrails: Json[] } }).last_check
+			.guardrails;
+		expect(verdicts.map((one) => [one.kind, one.difference])).toEqual([
+			["metric", "absolute"],
+			["exceptions", "absolute"],
+		]);
+	});
+
 	it("can name its guardrail metrics, by uuid, and refuses one it does not have", async () => {
 		const p = setup();
 		const made = await p.call("POST", "/v0/experiments", {

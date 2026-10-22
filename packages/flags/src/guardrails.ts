@@ -1132,13 +1132,18 @@ function shapeOf(metric: Json): Shift["shape"] {
 	return type === "funnel" ? "proportion" : type === "mean_count" ? "count" : "mean";
 }
 
-/** The statistics a guardrail is judged with: frequentist and sequential, always valid. */
+/**
+ * The statistics a guardrail is judged with: frequentist and sequential, always valid;
+ * its lift taken as its experiment takes it, so a breach and the verdict's harm agree.
+ */
 function guardrailStats(experimentStats: Json | null | undefined, alpha: number): Json {
-	const cuped = (experimentStats as { cuped?: Json } | null | undefined)?.cuped;
+	const { cuped, difference } =
+		(experimentStats as { cuped?: Json; difference?: unknown } | null | undefined) ?? {};
 	return {
 		method: "frequentist",
 		sequential: true,
 		alpha,
+		...(difference === "absolute" ? { difference } : {}),
 		...(cuped ? { cuped } : {}),
 	};
 }
@@ -1215,6 +1220,7 @@ export async function planGuardrails(
 				id: metric.uuid,
 				goal: metric.goal,
 				question: { ...question, stats },
+				...(stats.difference === "absolute" ? { difference: "absolute" as const } : {}),
 				shape: shapeOf(metric.metric),
 			});
 		}
