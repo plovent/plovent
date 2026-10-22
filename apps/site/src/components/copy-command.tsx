@@ -10,6 +10,8 @@ const HIDDEN = "translate-y-1.25 opacity-0 blur-xs";
 interface CopyCommandProps {
 	/** The shell command, shown after a prompt and copied whole. */
 	command: string;
+	/** A link to send rather than a command to run: no prompt, and said so. */
+	link?: boolean;
 	/** Arrives on first view after this many ms (the `enter` utility). */
 	enter?: number;
 	/** Told about each copy, before the clipboard is tried. */
@@ -20,7 +22,7 @@ interface CopyCommandProps {
  * A shell command to copy. If the clipboard is refused the command is selected
  * instead, and the label says which happened.
  */
-export function CopyCommand({ command, enter, onCopy }: CopyCommandProps) {
+export function CopyCommand({ command, link = false, enter, onCopy }: CopyCommandProps) {
 	const [state, setState] = useState<"copied" | "selected" | undefined>();
 	const [status, setStatus] = useState("");
 	const text = useRef<HTMLSpanElement>(null);
@@ -31,7 +33,7 @@ export function CopyCommand({ command, enter, onCopy }: CopyCommandProps) {
 		try {
 			await navigator.clipboard.writeText(command);
 			setState("copied");
-			setStatus("Copied the command");
+			setStatus(link ? "Copied the link" : "Copied the command");
 		} catch {
 			const selection = getSelection();
 			if (text.current && selection) {
@@ -41,7 +43,7 @@ export function CopyCommand({ command, enter, onCopy }: CopyCommandProps) {
 				selection.addRange(range);
 			}
 			setState("selected");
-			setStatus("Selected the command; press Command or Control C to copy it");
+			setStatus(`Selected the ${link ? "link" : "command"}; press Command or Control C to copy it`);
 		}
 		clearTimeout(reset.current);
 		reset.current = setTimeout(() => setState(undefined), 1800);
@@ -58,11 +60,12 @@ export function CopyCommand({ command, enter, onCopy }: CopyCommandProps) {
 				type="button"
 				data-copied={state === "copied" || undefined}
 				data-selected={state === "selected" || undefined}
-				aria-label={`Copy the command, ${command}`}
+				aria-label={`Copy the ${link ? "link" : "command"}, ${command}`}
 				onClick={(event) => void copy(event.currentTarget)}
 			>
 				<span ref={text}>
-					<span className="text-accent">$</span> {command}
+					{!link && <span className="text-accent">$ </span>}
+					{command}
 				</span>
 				<span
 					className="grid rounded-sm bg-raised px-2.25 py-1.75 font-mono text-label font-medium uppercase leading-none tracking-label transition-colors duration-200 ease-gentle group-hover:bg-line group-data-copied:bg-good-tint group-data-copied:text-good"

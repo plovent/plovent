@@ -9,7 +9,7 @@ import { Text } from "../components/ui/text.tsx";
 import { DashboardDemo } from "../features/dashboard-demo/components/dashboard-demo.tsx";
 import { EventToasts } from "../features/landing/components/event-toasts.tsx";
 import { Facts } from "../features/landing/components/facts.tsx";
-import { Footer } from "../features/landing/components/footer.tsx";
+import { Footer } from "../components/footer.tsx";
 import { Hero } from "../features/landing/components/hero.tsx";
 import { useEngagement } from "../features/landing/use-engagement.ts";
 import { live } from "../lib/live/live.ts";

@@ -1,0 +1,137 @@
+/**
+ * Cloudflare, as the sign-in and install flow asks it: OAuth's two legs, the
+ * person, their accounts with what each holds, and the installer. One shape
+ * with two makers: Cloudflare's API itself, and a stand-in for `vite dev`
+ * with no OAuth client, whose accounts lead to every screen.
+ */
+
+import { type Install, STEP_IDS, stepsOf } from "./install.ts";
+import type { Account, Location, Person } from "./journey.ts";
+
+/** What signing in leaves the site holding, sealed in a cookie: never stored. */
+export interface Grant {
+	token: string;
+	/** Ms since the epoch; the session ends with it. */
+	expiresAt: number;
+}
+
+export interface Cloudflare {
+	/** Where "Sign in with Cloudflare" sends the browser. */
+	authorizeUrl(args: { state: string; challenge: string; redirectUri: string }): string;
+	/** The code Cloudflare sent back, traded for a token. */
+	exchange(args: { code: string; verifier: string; redirectUri: string }): Promise<Grant>;
+	person(token: string): Promise<Person>;
+	accounts(token: string): Promise<Account[]>;
+	/** Starts installing plovent in an account; the install's id. */
+	install(
+		token: string,
+		account: Account,
+		options: { name: string; location: Location },
+	): Promise<string>;
+	/** An install's progress, or null where there is no such install. */
+	progress(token: string, accountId: string, installId: string): Promise<Install | null>;
+}
+
+/** Thrown where Cloudflare said no, with words for the person. */
+export class CloudflareError extends Error {}
+
+// The stand-in, for `vite dev` without an OAuth client.
+
+/** Each account leads to one branch of the flow (journey.ts), so all can be seen. */
+const FAKE_ACCOUNTS: Account[] = [
+	{ id: "acc-new", name: "Personal", plan: "paid", canDeploy: true, deployments: [] },
+	{
+		id: "acc-installed",
+		name: "Principle Stash",
+		plan: "paid",
+		canDeploy: true,
+		deployments: [{ name: "plovent", url: "https://plovent.principlestash.workers.dev" }],
+	},
+	{
+		id: "acc-two",
+		name: "Agency",
+		plan: "paid",
+		canDeploy: true,
+		deployments: [
+			{ name: "plovent-clients", url: "https://plovent-clients.agency.workers.dev" },
+			{ name: "plovent-staging", url: "https://plovent-staging.agency.workers.dev" },
+		],
+	},
+	{ id: "acc-free", name: "Side project", plan: "free", canDeploy: true, deployments: [] },
+	{ id: "acc-member", name: "Acme", plan: "paid", canDeploy: false, deployments: [] },
+];
+
+/** How long each step takes in the stand-in, in ms: long enough to watch. */
+const FAKE_MS: Record<(typeof STEP_IDS)[number], number> = {
+	bucket: 2400,
+	queue: 1200,
+	image: 3000,
+	secrets: 800,
+	workers: 2600,
+	checks: 1600,
+	token: 800,
+};
+
+/** A deployment of this name fails in the stand-in, to show what failing looks like. */
+export const FAKE_FAILING_NAME = "fail-demo";
+
+interface FakeInstallId {
+	a: string;
+	n: string;
+	l: Location;
+	t: number;
+}
+
+/** The stand-in: no network, its installs computed from when they began. */
+export function fakeCloudflare(now: () => number = Date.now): Cloudflare {
+	return {
+		authorizeUrl: ({ state, redirectUri }) =>
+			`${redirectUri}?${new URLSearchParams({ code: "fake", state })}`,
+		exchange: async () => ({ token: "fake", expiresAt: now() + 60 * 60 * 1000 }),
+		person: async () => ({ id: "fake-person", email: "you@example.com" }),
+		accounts: async () => structuredClone(FAKE_ACCOUNTS),
+		install: async (_token, account, { name, location }) =>
+			btoa(
+				JSON.stringify({ a: account.id, n: name, l: location, t: now() } satisfies FakeInstallId),
+			),
+		progress: async (_token, accountId, installId) => {
+			let id: FakeInstallId;
+			try {
+				id = JSON.parse(atob(installId)) as FakeInstallId;
+			} catch {
+				return null;
+			}
+			if (id.a !== accountId) return null;
+			let elapsed = now() - id.t;
+			let stopped = false;
+			const steps = stepsOf(id.n).map((step) => {
+				if (stopped) return { ...step, state: "waiting" as const };
+				const takes = FAKE_MS[step.id];
+				if (id.n === FAKE_FAILING_NAME && step.id === "image" && elapsed >= takes) {
+					stopped = true;
+					return {
+						...step,
+						state: "failed" as const,
+						error:
+							"Cloudflare refused the image: this account has no Containers yet. Turn them on in the dashboard, then try again.",
+					};
+				}
+				if (elapsed >= takes) {
+					elapsed -= takes;
+					return { ...step, state: "done" as const };
+				}
+				stopped = true;
+				return { ...step, state: "running" as const };
+			});
+			const subdomain = id.a.replace(/^acc-/u, "");
+			return {
+				id: installId,
+				accountId,
+				name: id.n,
+				location: id.l,
+				url: `https://${id.n}.${subdomain}.workers.dev`,
+				steps,
+			};
+		},
+	};
+}

@@ -1,0 +1,24 @@
+import { createFileRoute, Outlet, useMatch } from "@tanstack/react-router";
+
+import { AccountScreen } from "../../features/start/components/screens.tsx";
+import { loadAccount } from "../../features/start/server.ts";
+
+/** One account, and the screen it leads to (journey.ts). */
+export const Route = createFileRoute("/start/$account")({
+	codeSplitGroupings: [["loader"], ["component"]],
+	loader: ({ params }) => loadAccount({ data: params.account }),
+	head: ({ loaderData }) => ({
+		meta: [{ title: `${loaderData?.account.name ?? "Account"} · plovent` }],
+	}),
+	component: Account,
+});
+
+function Account() {
+	const { person, account, branch, origin } = Route.useLoaderData();
+	const installing = useMatch({ from: "/start/$account/install/$install", shouldThrow: false });
+	return installing ? (
+		<Outlet />
+	) : (
+		<AccountScreen person={person} account={account} branch={branch} origin={origin} />
+	);
+}

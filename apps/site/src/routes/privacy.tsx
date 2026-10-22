@@ -7,7 +7,7 @@ import { ChoicesLink, Notice } from "../components/privacy.tsx";
 import { SiteNav } from "../components/site-nav.tsx";
 import { Box, Stack } from "../components/ui/box.tsx";
 import { Text } from "../components/ui/text.tsx";
-import { Footer } from "../features/landing/components/footer.tsx";
+import { Footer } from "../components/footer.tsx";
 
 /**
  * The deployment's notice, written from how plovent is set up for this site,

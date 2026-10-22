@@ -1,8 +1,8 @@
-import { BuiltBy } from "../../../components/built-by.tsx";
-import { Logo, WeatherCredit } from "../../../components/logo.tsx";
-import { PrivacyLinks } from "../../../components/privacy.tsx";
-import { Box, Row } from "../../../components/ui/box.tsx";
-import { Text } from "../../../components/ui/text.tsx";
+import { BuiltBy } from "./built-by.tsx";
+import { Logo, WeatherCredit } from "./logo.tsx";
+import { PrivacyLinks } from "./privacy.tsx";
+import { Box, Row } from "./ui/box.tsx";
+import { Text } from "./ui/text.tsx";
 
 export function Footer() {
 	return (

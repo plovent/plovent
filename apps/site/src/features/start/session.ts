@@ -1,0 +1,84 @@
+/**
+ * The server's side of signing in: which Cloudflare to ask, and the two
+ * sealed cookies, one carrying OAuth's state and PKCE verifier across the
+ * trip to Cloudflare and back, one the session itself. Only the server
+ * imports this.
+ */
+
+import { getCookie, setCookie, deleteCookie } from "@tanstack/react-start/server";
+import { env } from "cloudflare:workers";
+
+import { type Cloudflare, fakeCloudflare } from "./cloudflare.ts";
+import { cloudflareApi } from "./cloudflare-api.ts";
+import type { Person } from "./journey.ts";
+import { seal, unseal } from "./seal.ts";
+
+const SESSION = "plovent_session";
+const TRIP = "plovent_oauth";
+/** How long the trip to Cloudflare and back may take. */
+const TRIP_MS = 10 * 60 * 1000;
+
+/** Signs the stand-in's cookies in `vite dev`, where there is no secret. */
+const DEV_SECRET = "plovent-site-dev-only";
+
+/** What the session cookie holds. */
+export interface Session {
+	person: Person;
+	token: string;
+}
+
+/** What the trip cookie holds. */
+export interface Trip {
+	state: string;
+	verifier: string;
+}
+
+const text = (name: string) => {
+	const value = (env as Record<string, unknown>)[name];
+	return typeof value === "string" && value !== "" ? value : undefined;
+};
+
+/**
+ * Cloudflare, or null where sign-in isn't set up. `vite dev` with no OAuth
+ * client gets the stand-in, never a deployed site.
+ */
+export function cloudflareOf(): { cloudflare: Cloudflare; secret: string } | null {
+	const clientId = text("CF_OAUTH_CLIENT_ID");
+	const clientSecret = text("CF_OAUTH_CLIENT_SECRET");
+	const secret = text("SESSION_SECRET");
+	if (clientId && clientSecret && secret)
+		return { cloudflare: cloudflareApi({ clientId, clientSecret }), secret };
+	if (import.meta.env.DEV) return { cloudflare: fakeCloudflare(), secret: DEV_SECRET };
+	return null;
+}
+
+const cookie = (maxAgeMs: number) => ({
+	httpOnly: true,
+	secure: !import.meta.env.DEV,
+	sameSite: "lax" as const,
+	path: "/",
+	maxAge: Math.floor(maxAgeMs / 1000),
+});
+
+export async function startTrip(trip: Trip, secret: string): Promise<void> {
+	setCookie(TRIP, await seal(trip, secret, Date.now() + TRIP_MS), cookie(TRIP_MS));
+}
+
+/** The trip, once: its cookie goes as it is read. */
+export async function endTrip(secret: string): Promise<Trip | null> {
+	const trip = await unseal<Trip>(getCookie(TRIP), secret);
+	deleteCookie(TRIP, { path: "/" });
+	return trip;
+}
+
+export async function startSession(session: Session, expiresAt: number, secret: string) {
+	setCookie(SESSION, await seal(session, secret, expiresAt), cookie(expiresAt - Date.now()));
+}
+
+export async function sessionOf(secret: string): Promise<Session | null> {
+	return unseal<Session>(getCookie(SESSION), secret);
+}
+
+export function endSession(): void {
+	deleteCookie(SESSION, { path: "/" });
+}

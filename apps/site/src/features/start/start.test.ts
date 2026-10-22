@@ -1,0 +1,228 @@
+import { describe, expect, it } from "vitest";
+
+import { FAKE_FAILING_NAME, fakeCloudflare } from "./cloudflare.ts";
+import { cloudflareApi, DEPLOYMENT_TAG, planOf, SCOPES } from "./cloudflare-api.ts";
+import { failure, finished } from "./install.ts";
+import { type Account, branchOf, nameProblem, statusOf } from "./journey.ts";
+import { challengeOf, seal, unseal } from "./seal.ts";
+
+const account = (over: Partial<Account> = {}): Account => ({
+	id: "a",
+	name: "A",
+	plan: "paid",
+	canDeploy: true,
+	deployments: [],
+	...over,
+});
+const deployment = (name: string) => ({ name, url: `https://${name}.a.workers.dev` });
+
+describe("where an account leads", () => {
+	it("opens a deployment that's there, whatever the plan or role", () => {
+		for (const over of [{}, { plan: "free" as const }, { canDeploy: false }])
+			expect(branchOf(account({ ...over, deployments: [deployment("p")] }))).toEqual({
+				kind: "open",
+				deployment: deployment("p"),
+			});
+	});
+
+	it("asks which, of several", () => {
+		expect(branchOf(account({ deployments: [deployment("p"), deployment("q")] })).kind).toBe(
+			"choose",
+		);
+	});
+
+	it("with none: an admin before an upgrade, an upgrade before installing", () => {
+		expect(branchOf(account({ canDeploy: false, plan: "free" })).kind).toBe("ask-admin");
+		expect(branchOf(account({ plan: "free" })).kind).toBe("upgrade");
+		expect(branchOf(account()).kind).toBe("install");
+		// A plan Cloudflare won't tell goes to the installer, which finds out.
+		expect(branchOf(account({ plan: "unknown" })).kind).toBe("install");
+	});
+
+	it("says each on the account list", () => {
+		expect(statusOf(account())).toBe("Ready to install");
+		expect(statusOf(account({ plan: "free" }))).toBe("Needs Workers Paid");
+		expect(statusOf(account({ deployments: [deployment("p"), deployment("q")] }))).toBe(
+			"2 deployments",
+		);
+	});
+
+	it("takes a name a Worker can have, and not one already there", () => {
+		expect(nameProblem("plovent", account())).toBeNull();
+		for (const bad of ["pl", "Plovent", "1plovent", "plovent-", "plo vent", "a".repeat(31)])
+			expect(nameProblem(bad, account()), bad).not.toBeNull();
+		expect(nameProblem("p1", account())).not.toBeNull();
+		expect(nameProblem("taken", account({ deployments: [deployment("taken")] }))).toMatch(
+			/already/u,
+		);
+	});
+});
+
+describe("sealed cookies", () => {
+	it("open under their secret before they lapse, and under nothing else", async () => {
+		const sealed = await seal({ token: "t" }, "secret", 2000);
+		expect(await unseal(sealed, "secret", 1000)).toEqual({ token: "t" });
+		expect(await unseal(sealed, "other", 1000)).toBeNull();
+		expect(await unseal(sealed, "secret", 2000)).toBeNull();
+		expect(await unseal(`${sealed.slice(0, -2)}AA`, "secret", 1000)).toBeNull();
+		expect(await unseal(undefined, "secret")).toBeNull();
+		expect(await unseal("not a seal", "secret")).toBeNull();
+	});
+
+	// The challenge as Python's hashlib and base64 make it, unpadded base64url of the SHA-256.
+	it("make PKCE's S256 challenge (RFC 7636 §4.2)", async () => {
+		expect(await challengeOf("dBjftJeZ4CVP-mJ92K9pYfDX0WjHCVJcmtxv5ZXaFlYvaEf2yJA4fFoz54k")).toBe(
+			"O-SjLrLHe3cLd_S7faGnTRu9V_aBHaYZ5J2dWUtKyZM",
+		);
+	});
+});
+
+describe("the stand-in's installs", () => {
+	it("go step by step to done, in the account they began in", async () => {
+		let clock = 0;
+		const cloudflare = fakeCloudflare(() => clock);
+		const id = await cloudflare.install("t", account({ id: "acc-new" }), {
+			name: "p",
+			location: "eu",
+		});
+		const at = async (ms: number) => {
+			clock = ms;
+			return (await cloudflare.progress("t", "acc-new", id)) as NonNullable<
+				Awaited<ReturnType<typeof cloudflare.progress>>
+			>;
+		};
+		expect((await at(0)).steps.map((step) => step.state)).toEqual([
+			"running",
+			"waiting",
+			"waiting",
+			"waiting",
+			"waiting",
+			"waiting",
+			"waiting",
+		]);
+		expect((await at(2500)).steps.slice(0, 2).map((step) => step.state)).toEqual([
+			"done",
+			"running",
+		]);
+		expect(finished(await at(60_000))).toBe(true);
+		expect(await cloudflare.progress("t", "elsewhere", id)).toBeNull();
+		expect(await cloudflare.progress("t", "acc-new", "not an id")).toBeNull();
+	});
+
+	it("fail at the daily job for one name, and stop there", async () => {
+		let clock = 0;
+		const cloudflare = fakeCloudflare(() => clock);
+		const id = await cloudflare.install("t", account(), {
+			name: FAKE_FAILING_NAME,
+			location: "auto",
+		});
+		clock = 60_000;
+		const install = await cloudflare.progress("t", "a", id);
+		expect(failure(install as NonNullable<typeof install>)?.id).toBe("image");
+		expect(install?.steps.at(-1)?.state).toBe("waiting");
+	});
+});
+
+describe("Cloudflare's API", () => {
+	/** A fetch that answers each path from a table, and records what was asked. */
+	function api(routes: Record<string, unknown>) {
+		const asked: Request[] = [];
+		const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const request = new Request(input, init);
+			asked.push(request);
+			const url = new URL(request.url);
+			const key = `${url.pathname.replace("/client/v4", "")}${url.search}`;
+			const found = Object.entries(routes).find(([path]) => key === path);
+			if (!found)
+				return Response.json(
+					{ success: false, errors: [{ code: 10000, message: "no" }] },
+					{ status: 403 },
+				);
+			return Response.json(found[1]);
+		}) as typeof fetch;
+		return {
+			asked,
+			cloudflare: cloudflareApi({ clientId: "cid", clientSecret: "sec" }, fetcher, () => 0),
+		};
+	}
+	const ok = (result: unknown) => ({ success: true, result });
+
+	it("sends the browser to Cloudflare's consent with PKCE and the scopes", () => {
+		const url = new URL(
+			api({}).cloudflare.authorizeUrl({ state: "s", challenge: "c", redirectUri: "https://x/cb" }),
+		);
+		expect(url.origin + url.pathname).toBe("https://dash.cloudflare.com/oauth2/auth");
+		expect(Object.fromEntries(url.searchParams)).toEqual({
+			response_type: "code",
+			client_id: "cid",
+			redirect_uri: "https://x/cb",
+			scope: SCOPES.join(" "),
+			state: "s",
+			code_challenge: "c",
+			code_challenge_method: "S256",
+		});
+	});
+
+	it("trades the code with the client's secret, and keeps an hour at most", async () => {
+		const { asked, cloudflare } = api({
+			"/oauth2/token": { access_token: "tok", expires_in: 86_400, refresh_token: "never kept" },
+		});
+		expect(
+			await cloudflare.exchange({ code: "c", verifier: "v", redirectUri: "https://x/cb" }),
+		).toEqual({
+			token: "tok",
+			expiresAt: 3_600_000,
+		});
+		const [request] = asked;
+		expect(request?.headers.get("authorization")).toBe(`Basic ${btoa("cid:sec")}`);
+		expect(Object.fromEntries(new URLSearchParams(await request?.text()))).toEqual({
+			grant_type: "authorization_code",
+			code: "c",
+			redirect_uri: "https://x/cb",
+			code_verifier: "v",
+		});
+	});
+
+	it("reads each account's plan, role and deployments, and lets through what Cloudflare won't say", async () => {
+		const tagged = `?tags=${encodeURIComponent(`${DEPLOYMENT_TAG}:yes`)}`;
+		const { cloudflare } = api({
+			"/accounts?per_page=50": ok([
+				{ id: "a1", name: "Paid, admin, installed" },
+				{ id: "a2", name: "Free, member" },
+				{ id: "a3", name: "Silent" },
+			]),
+			"/memberships?per_page=50": ok([
+				{ account: { id: "a1" }, roles: ["Super Administrator - All Privileges"] },
+				{ account: { id: "a2" }, roles: ["Analytics"] },
+			]),
+			"/accounts/a1/subscriptions": ok([{ rate_plan: { id: "workers_paid" } }]),
+			"/accounts/a2/subscriptions": ok([{ rate_plan: { id: "free" } }]),
+			[`/accounts/a1/workers/scripts${tagged}`]: ok([{ id: "plovent" }]),
+			"/accounts/a1/workers/subdomain": ok({ subdomain: "team" }),
+			[`/accounts/a2/workers/scripts${tagged}`]: ok([]),
+		});
+		expect(await cloudflare.accounts("t")).toEqual([
+			{
+				id: "a1",
+				name: "Paid, admin, installed",
+				plan: "paid",
+				canDeploy: true,
+				deployments: [{ name: "plovent", url: "https://plovent.team.workers.dev" }],
+			},
+			{ id: "a2", name: "Free, member", plan: "free", canDeploy: false, deployments: [] },
+			{ id: "a3", name: "Silent", plan: "unknown", canDeploy: true, deployments: [] },
+		]);
+	});
+
+	it("says who signed in, and why a call failed", async () => {
+		const { cloudflare } = api({ "/user": ok({ id: "u", email: "a@b.co", extra: 1 }) });
+		expect(await cloudflare.person("t")).toEqual({ id: "u", email: "a@b.co" });
+		await expect(api({}).cloudflare.person("t")).rejects.toThrow("no");
+	});
+
+	it("reads Workers Paid off the subscriptions", () => {
+		expect(planOf(null)).toBe("unknown");
+		expect(planOf([])).toBe("free");
+		expect(planOf([{ rate_plan: { id: "workers_paid" } }])).toBe("paid");
+	});
+});

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 import { Button } from "./button.tsx";
 import { GlassLayer } from "./glass-layer.tsx";
@@ -11,7 +11,14 @@ const LINK =
  * The site's nav: transparent over the page's top, settling onto glass once the
  * page moves. The landing page and the docs share it.
  */
-export function SiteNav({ onDeploy }: { onDeploy?: (link: HTMLAnchorElement) => void }) {
+export function SiteNav({
+	onDeploy,
+	trailing,
+}: {
+	onDeploy?: (link: HTMLAnchorElement) => void;
+	/** What ends the bar in place of the sign-in button: the sign-in flow's own account menu. */
+	trailing?: ReactNode;
+}) {
 	const [scrolled, setScrolled] = useState(false);
 	useEffect(() => {
 		const onScroll = () => setScrolled(window.scrollY > 8);
@@ -35,14 +42,16 @@ export function SiteNav({ onDeploy }: { onDeploy?: (link: HTMLAnchorElement) => 
 					<a className={LINK} href="/docs/posthog">
 						Compatibility
 					</a>
-					<Button
-						variant="glass"
-						size="small"
-						href="/docs/deploy"
-						onClick={(event) => onDeploy?.(event.currentTarget)}
-					>
-						Deploy
-					</Button>
+					{trailing ?? (
+						<Button
+							variant="glass"
+							size="small"
+							href="/start"
+							onClick={(event) => onDeploy?.(event.currentTarget)}
+						>
+							Sign in
+						</Button>
+					)}
 				</nav>
 			</div>
 		</header>

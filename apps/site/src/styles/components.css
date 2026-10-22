@@ -504,3 +504,42 @@
 		var(--color-kumo-tint) 0
 	);
 }
+
+/* The install's step marks. Each mark is a new element when its step's state
+   changes, so it arrives: a short scale-up from just under size, never from
+   nothing. The running one is an arc turning fast, which reads as quick. */
+@utility step-mark {
+	transition:
+		opacity 200ms var(--ease-out),
+		scale 200ms var(--ease-out);
+	@starting-style {
+		opacity: 0;
+		scale: 0.8;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		transition: opacity 200ms ease;
+		@starting-style {
+			scale: 1;
+		}
+	}
+}
+@keyframes step-turn {
+	to {
+		rotate: 1turn;
+	}
+}
+/* A step's row: its mark, then its words. */
+@utility grid-cols-step {
+	grid-template-columns: 20px minmax(0, 1fr);
+}
+@utility step-ring {
+	border: 1.5px solid var(--line-strong);
+}
+@utility step-spin {
+	border: 1.5px solid var(--line);
+	border-top-color: var(--accent);
+	animation: step-turn 700ms linear infinite;
+	@media (prefers-reduced-motion: reduce) {
+		animation-duration: 2s;
+	}
+}

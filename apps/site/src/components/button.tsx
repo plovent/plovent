@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 
 import { cx } from "../lib/cx.ts";
 import { GlassLayer } from "./glass-layer.tsx";
@@ -46,7 +46,11 @@ export function Button({ variant, size = "regular", children, ...props }: Button
 	);
 }
 
-export type ButtonAction = Omit<ButtonProps, "children" | "size"> & { label: string };
+export type ButtonAction = Omit<ButtonProps, "children" | "size"> & {
+	label: string;
+	/** Drawn before the label. */
+	icon?: ReactNode;
+};
 
 /**
  * A row of actions, drawn from data rather than assembled by hand, so every
@@ -64,8 +68,9 @@ export function ButtonList({
 }) {
 	return (
 		<Row flexWrap gap="m" enter={enter}>
-			{actions.map(({ label, ...action }) => (
+			{actions.map(({ label, icon, ...action }) => (
 				<Button key={label} size={size} {...action}>
+					{icon}
 					{label}
 				</Button>
 			))}

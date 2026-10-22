@@ -1,3 +1,4 @@
+import { CloudIcon } from "@phosphor-icons/react/ssr";
 import { Fragment } from "react";
 
 import { AgentCopy } from "../../../components/agent-copy.tsx";
@@ -61,11 +62,12 @@ export function Hero() {
 						enter={440}
 						actions={[
 							{
-								label: "Deploy to your account",
+								label: "Sign in with Cloudflare",
+								icon: <CloudIcon size={20} weight="fill" aria-hidden="true" />,
 								variant: "primary",
-								href: "/docs/deploy",
+								href: "/auth/cloudflare",
 								onClick: (event) =>
-									live.capture("cta_clicked", { cta: "hero_deploy" }, event.currentTarget),
+									live.capture("cta_clicked", { cta: "hero_sign_in" }, event.currentTarget),
 							},
 							{
 								label: "Read the docs",

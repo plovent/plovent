@@ -1,0 +1,424 @@
+/**
+ * The flow's screens, one per branch (journey.ts): sign in, choose an
+ * account, and what that account leads to. The routes under /start load
+ * their data and render these.
+ */
+
+import { useNavigate, useRouter } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
+import { useEffect, useState } from "react";
+
+import { AgentCopy } from "../../../components/agent-copy.tsx";
+import { ButtonList } from "../../../components/button.tsx";
+import { CopyCommand } from "../../../components/copy-command.tsx";
+import { Morph } from "../../../components/morph.tsx";
+import {
+	CardChoice,
+	Choice,
+	ChoiceList,
+	Form,
+	Panel,
+	SignInButton,
+	StepList,
+	SubmitButton,
+	TextField,
+	TextLink,
+	WaitlistForm,
+} from "../../../components/start.tsx";
+import { Row, Stack } from "../../../components/ui/box.tsx";
+import { Text } from "../../../components/ui/text.tsx";
+import { live } from "../../../lib/live/live.ts";
+import { failure, finished, type Install } from "../install.ts";
+import {
+	type Account,
+	type Branch,
+	type Deployment,
+	LOCATIONS,
+	type Location,
+	type Person,
+	statusOf,
+} from "../journey.ts";
+import { beginInstall, joinWaitlist } from "../server.ts";
+import { StartLayout } from "./start-layout.tsx";
+
+/** What /start?error= says. */
+const ERRORS: Record<string, string> = {
+	declined: "Cloudflare said you declined, so nothing was set up. Sign in again whenever you like.",
+	expired: "That sign-in took too long or came from another tab. Sign in again.",
+	failed:
+		"Cloudflare didn't let the sign-in finish. Sign in again; if it keeps happening, the docs have the manual steps.",
+	unavailable:
+		"Signing in with Cloudflare isn't open yet. Until it is, your coding agent or the docs can set plovent up.",
+};
+
+export function SignInScreen({ available, error }: { available: boolean; error?: string }) {
+	const message = error ? ERRORS[error] : undefined;
+	return (
+		<StartLayout
+			label="Get started"
+			title="Sign in with Cloudflare"
+			lede="plovent runs in your own Cloudflare account. Sign in, choose the account, and it sets itself up there."
+		>
+			<Panel enter={220}>
+				{message && (
+					<Text as="p" tone="accent-ink" wrap="pretty">
+						{message}
+					</Text>
+				)}
+				{available && (
+					<SignInButton
+						onClick={(link) => live.capture("cta_clicked", { cta: "start_sign_in" }, link)}
+					/>
+				)}
+				<Stack as="ul" gap="s">
+					<Text as="p" variant="small" tone="muted" wrap="pretty">
+						Cloudflare asks you what plovent may do: create Workers, a bucket and its tables, a
+						queue and a database in the account you choose.
+					</Text>
+					<Text as="p" variant="small" tone="muted" wrap="pretty">
+						Your token never leaves this browser&apos;s session: it is sealed in a cookie, and gone
+						when you sign out or in an hour.
+					</Text>
+				</Stack>
+			</Panel>
+			<Stack gap="m" enter={300}>
+				<Text as="p" variant="small" tone="hero-copy">
+					Rather set it up from your editor? Your coding agent can, or{" "}
+					<TextLink href="/docs/deploy">the docs say how</TextLink>.
+				</Text>
+				<Row flexWrap gap="m">
+					<AgentCopy onCopy={(button) => live.capture("agent_copied", { from: "start" }, button)} />
+				</Row>
+			</Stack>
+		</StartLayout>
+	);
+}
+
+const PLAN = { paid: "Workers Paid", free: "Free plan", unknown: "Plan not shown" } as const;
+
+const toneOf = (account: Account) => {
+	const status = statusOf(account);
+	if (account.deployments.length > 0) return "ready" as const;
+	return status === "Ready to install" ? ("plain" as const) : ("waiting" as const);
+};
+
+export function AccountsScreen({ person, accounts }: { person: Person; accounts: Account[] }) {
+	return (
+		<StartLayout
+			label="Signed in"
+			title="Choose an account"
+			lede="Where plovent runs, and where every event it takes is kept."
+			person={person}
+		>
+			<Panel enter={220}>
+				{accounts.length === 0 ? (
+					<Text as="p" wrap="pretty">
+						This Cloudflare login has no accounts plovent can see. Sign out and sign in with the one
+						your sites are on.
+					</Text>
+				) : (
+					<ChoiceList label="Your Cloudflare accounts">
+						{accounts.map((account) => (
+							<Choice
+								key={account.id}
+								href={`/start/${account.id}`}
+								title={account.name}
+								meta={PLAN[account.plan]}
+								status={statusOf(account)}
+								tone={toneOf(account)}
+							/>
+						))}
+					</ChoiceList>
+				)}
+			</Panel>
+		</StartLayout>
+	);
+}
+
+/** The screen an account leads to. */
+export function AccountScreen({
+	person,
+	account,
+	branch,
+	origin,
+}: {
+	person: Person;
+	account: Account;
+	branch: Branch;
+	/** The site's own, for links to send. */
+	origin: string;
+}) {
+	switch (branch.kind) {
+		case "open":
+			return <OpenScreen person={person} account={account} deployments={[branch.deployment]} />;
+		case "choose":
+			return <OpenScreen person={person} account={account} deployments={branch.deployments} />;
+		case "install":
+			return <InstallForm person={person} account={account} />;
+		case "upgrade":
+			return <UpgradeScreen person={person} account={account} />;
+		case "ask-admin":
+			return <AskAdminScreen person={person} account={account} origin={origin} />;
+	}
+}
+
+function OpenScreen({
+	person,
+	account,
+	deployments,
+}: {
+	person: Person;
+	account: Account;
+	deployments: Deployment[];
+}) {
+	const one = deployments.length === 1;
+	return (
+		<StartLayout
+			label={account.name}
+			title={one ? "plovent is already here" : "Choose a deployment"}
+			lede={
+				one
+					? `It runs in ${account.name}, and you're one of the account's members, so it's yours to open.`
+					: `${account.name} runs ${deployments.length} of them.`
+			}
+			person={person}
+		>
+			<Panel enter={220}>
+				<ChoiceList label="Deployments">
+					{deployments.map((deployment) => (
+						<Choice
+							key={deployment.name}
+							href={deployment.url}
+							title={deployment.name}
+							meta={new URL(deployment.url).host}
+							status="Open"
+							tone="ready"
+							external
+						/>
+					))}
+				</ChoiceList>
+			</Panel>
+		</StartLayout>
+	);
+}
+
+function InstallForm({ person, account }: { person: Person; account: Account }) {
+	const navigate = useNavigate();
+	const begin = useServerFn(beginInstall);
+	const [name, setName] = useState("plovent");
+	const [location, setLocation] = useState<Location>("auto");
+	const [problem, setProblem] = useState<string>();
+	const [pending, setPending] = useState(false);
+	const submit = async () => {
+		setPending(true);
+		live.capture("install_started", { location });
+		try {
+			const result = await begin({ data: { accountId: account.id, name, location } });
+			if ("installId" in result && result.installId)
+				await navigate({
+					to: "/start/$account/install/$install",
+					params: { account: account.id, install: result.installId },
+				});
+			else setProblem(result.problem);
+		} catch {
+			setProblem("That didn't go through. Try again.");
+		}
+		setPending(false);
+	};
+	return (
+		<StartLayout
+			label={account.name}
+			title="Install plovent"
+			lede="Two Workers, a bucket and its tables, a queue and a database, in this account. Cloudflare bills it as part of Workers Paid."
+			person={person}
+		>
+			<Panel enter={220}>
+				<Form onSubmit={() => void submit()}>
+					<TextField
+						label="Name"
+						name="name"
+						value={name}
+						onChange={(value) => {
+							setName(value.toLowerCase());
+							setProblem(undefined);
+						}}
+						hint={`Its Workers will be ${name || "…"} and ${name || "…"}-auth`}
+						problem={problem}
+					/>
+					<CardChoice
+						label="Where its data is kept"
+						name="location"
+						options={LOCATIONS}
+						value={location}
+						onChange={setLocation}
+					/>
+					<SubmitButton pending={pending ? "Starting…" : undefined}>Install</SubmitButton>
+				</Form>
+			</Panel>
+		</StartLayout>
+	);
+}
+
+function UpgradeScreen({ person, account }: { person: Person; account: Account }) {
+	const router = useRouter();
+	return (
+		<StartLayout
+			label={account.name}
+			title="This account needs Workers Paid"
+			lede="plovent takes events through Pipelines and tidies its tables with a Container, and both come with Workers Paid: $5 a month, billed by Cloudflare."
+			person={person}
+		>
+			<Panel enter={220}>
+				<Text as="p" variant="small" tone="muted" wrap="pretty">
+					At a few million events a month, the $5 is most of what plovent costs to run. Upgrade,
+					come back, and this page carries on.
+				</Text>
+				<ButtonList
+					actions={[
+						{
+							label: "Upgrade on Cloudflare",
+							variant: "primary",
+							href: `https://dash.cloudflare.com/${account.id}/workers/plans`,
+							target: "_blank",
+							rel: "noreferrer",
+							onClick: (event) =>
+								live.capture("cta_clicked", { cta: "upgrade_workers_paid" }, event.currentTarget),
+						},
+						{
+							label: "I've upgraded",
+							variant: "glass",
+							href: `/start/${account.id}`,
+							onClick: (event) => {
+								event.preventDefault();
+								void router.invalidate();
+							},
+						},
+					]}
+				/>
+			</Panel>
+			<Panel enter={300}>
+				<Waitlist reason="free_plan" />
+			</Panel>
+		</StartLayout>
+	);
+}
+
+function AskAdminScreen({
+	person,
+	account,
+	origin,
+}: {
+	person: Person;
+	account: Account;
+	origin: string;
+}) {
+	const link = `${origin}/start`;
+	return (
+		<StartLayout
+			label={account.name}
+			title="An admin installs plovent"
+			lede={`Your role in ${account.name} can't create Workers or buckets. Send an admin this link: they sign in, choose ${account.name}, and it's set up for everyone in it.`}
+			person={person}
+		>
+			<Panel enter={220}>
+				<CopyCommand command={link} link />
+				<Text as="p" variant="small" tone="muted" wrap="pretty">
+					Once it&apos;s installed, sign in again and it opens for you.
+				</Text>
+			</Panel>
+			<Panel enter={300}>
+				<Waitlist reason="no_rights" />
+			</Panel>
+		</StartLayout>
+	);
+}
+
+function Waitlist({ reason }: { reason: string }) {
+	const join = useServerFn(joinWaitlist);
+	return (
+		<WaitlistForm
+			join={async (email) => {
+				const result = await join({ data: { email, reason } });
+				if ("joined" in result) live.capture("hosted_waitlist_joined", { reason });
+				return result;
+			}}
+		/>
+	);
+}
+
+/** An install, from its first step to running: it asks again every second until it ends. */
+export function InstallScreen({ person, install }: { person: Person; install: Install }) {
+	const router = useRouter();
+	const done = finished(install);
+	const failed = failure(install);
+	useEffect(() => {
+		if (done || failed) return;
+		const timer = setInterval(() => void router.invalidate(), 1000);
+		return () => clearInterval(timer);
+	}, [done, failed, router]);
+	useEffect(() => {
+		if (done) live.capture("install_finished", { location: install.location });
+		if (failed) live.capture("install_failed", { step: failed.id });
+	}, [done, failed, install.location]);
+	return (
+		<StartLayout
+			label={done ? "Installed" : failed ? "Stopped" : "Installing"}
+			title={
+				<Morph
+					value={
+						done
+							? `${install.name} is running`
+							: failed
+								? "The install stopped"
+								: `Installing ${install.name}`
+					}
+				/>
+			}
+			lede={
+				done
+					? "Next, add it to a site: your coding agent can, or one command and two lines of config."
+					: failed
+						? "Nothing half-made is left running. Fix what it says, then start again."
+						: "This takes a couple of minutes. You can leave this page: it carries on in your account."
+			}
+			person={person}
+		>
+			<Panel enter={220}>
+				<StepList steps={install.steps} />
+			</Panel>
+			{done && (
+				<Panel enter={0}>
+					<Stack gap="m">
+						<Text as="p" weight="medium">
+							Add it to a site
+						</Text>
+						<Row flexWrap gap="m">
+							<AgentCopy
+								onCopy={(button) => live.capture("agent_copied", { from: "installed" }, button)}
+							/>
+						</Row>
+						<CopyCommand command="pnpm add -D @plovent/vite" />
+					</Stack>
+					<ButtonList
+						actions={[
+							{
+								label: `Open ${install.name}`,
+								variant: "glass",
+								href: install.url,
+								target: "_blank",
+								rel: "noreferrer",
+							},
+						]}
+					/>
+				</Panel>
+			)}
+			{failed && (
+				<ButtonList
+					actions={[
+						{ label: "Start again", variant: "primary", href: `/start/${install.accountId}` },
+					]}
+				/>
+			)}
+		</StartLayout>
+	);
+}
