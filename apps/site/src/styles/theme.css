@@ -134,6 +134,10 @@
 	--cloudflare-button-rim: #f6821f;
 	--cloudflare-logo-from: #fbad41;
 	--cloudflare-logo-to: #ff6633;
+	/* Package managers' marks, as simple-icons (CC0) records them; bun's has no colour. */
+	--brand-pnpm: #f69220;
+	--brand-npm: #cb3837;
+	--brand-yarn: #2c8ebb;
 	--action-hover-ring: inset 0 0 0 1.5px #0000;
 	--ghost: #ffffff99;
 	--ghost-hover: #ffffffd9;
@@ -372,6 +376,9 @@
 	--color-cloudflare-button-rim: var(--cloudflare-button-rim);
 	--color-cloudflare-logo-from: var(--cloudflare-logo-from);
 	--color-cloudflare-logo-to: var(--cloudflare-logo-to);
+	--color-brand-pnpm: var(--brand-pnpm);
+	--color-brand-npm: var(--brand-npm);
+	--color-brand-yarn: var(--brand-yarn);
 	--color-ghost: var(--ghost);
 	--color-ghost-hover: var(--ghost-hover);
 	--color-glass: var(--glass);

@@ -12,6 +12,8 @@ interface CopyCommandProps {
 	command: string;
 	/** A link to send rather than a command to run: no prompt, and said so. */
 	link?: boolean;
+	/** Inside another box that draws the frame (InstallCommand): no border or glass of its own. */
+	inset?: boolean;
 	/** Arrives on first view after this many ms (the `enter` utility). */
 	enter?: number;
 	/** Told about each copy, before the clipboard is tried. */
@@ -22,7 +24,13 @@ interface CopyCommandProps {
  * A shell command to copy. If the clipboard is refused the command is selected
  * instead, and the label says which happened.
  */
-export function CopyCommand({ command, link = false, enter, onCopy }: CopyCommandProps) {
+export function CopyCommand({
+	command,
+	link = false,
+	inset = false,
+	enter,
+	onCopy,
+}: CopyCommandProps) {
 	const [state, setState] = useState<"copied" | "selected" | undefined>();
 	const [status, setStatus] = useState("");
 	const text = useRef<HTMLSpanElement>(null);
@@ -53,7 +61,9 @@ export function CopyCommand({ command, link = false, enter, onCopy }: CopyComman
 		<>
 			<button
 				className={cx(
-					"group tap-none inline-flex min-h-11 max-w-full cursor-pointer items-center gap-3.5 whitespace-nowrap rounded-corner border border-dashed border-line-strong bg-glass ps-3.5 pe-1.5 text-start font-mono text-small leading-none text-ink backdrop-blur-sm transition-transform duration-160 ease-out active:scale-98 motion-reduce:transition-none motion-reduce:active:scale-100 max-xs:gap-2.5 max-xs:text-label",
+					"group tap-none inline-flex min-h-11 max-w-full cursor-pointer items-center gap-3.5 whitespace-nowrap rounded-corner ps-3.5 pe-1.5 text-start font-mono text-small leading-none text-ink transition-transform duration-160 ease-out active:scale-98 motion-reduce:transition-none motion-reduce:active:scale-100 max-xs:gap-2.5 max-xs:text-label",
+					!inset && "border border-dashed border-line-strong bg-glass backdrop-blur-sm",
+					inset && "min-w-0 flex-1",
 					enter !== undefined && "enter",
 				)}
 				style={enter === undefined ? undefined : ({ "--d": enter } as CSSProperties)}

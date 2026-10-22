@@ -11,6 +11,7 @@ import { useEffect, useState } from "react";
 import { AgentCopy } from "../../../components/agent-copy.tsx";
 import { ButtonList } from "../../../components/button.tsx";
 import { CopyCommand } from "../../../components/copy-command.tsx";
+import { InstallCommand } from "../../../components/install-command.tsx";
 import { Morph } from "../../../components/morph.tsx";
 import {
 	CardChoice,
@@ -399,7 +400,7 @@ export function InstallScreen({ person, install }: { person: Person; install: In
 								onCopy={(button) => live.capture("agent_copied", { from: "installed" }, button)}
 							/>
 						</Row>
-						<CopyCommand command="pnpm add -D @plovent/vite" />
+						<InstallCommand pkg="@plovent/vite" />
 					</Stack>
 					<ButtonList
 						actions={[

@@ -3,7 +3,7 @@ import { Fragment } from "react";
 import { AgentCopy } from "../../../components/agent-copy.tsx";
 import { CloudflareLogo } from "../../../components/cloudflare-logo.tsx";
 import { ButtonList } from "../../../components/button.tsx";
-import { CopyCommand } from "../../../components/copy-command.tsx";
+import { InstallCommand } from "../../../components/install-command.tsx";
 import { Droplet } from "../../../components/droplet.tsx";
 import { Label } from "../../../components/label.tsx";
 import { Box, Grid, Row } from "../../../components/ui/box.tsx";
@@ -83,10 +83,12 @@ export function Hero() {
 							enter={500}
 							onCopy={(button) => live.capture("code_copied", { snippet: "agent_brief" }, button)}
 						/>
-						<CopyCommand
-							command="pnpm add -D @plovent/vite"
+						<InstallCommand
+							pkg="@plovent/vite"
 							enter={520}
-							onCopy={(button) => live.capture("code_copied", { snippet: "install" }, button)}
+							onCopy={(button, manager) =>
+								live.capture("code_copied", { snippet: "install", manager }, button)
+							}
 						/>
 					</Row>
 					<Text as="p" variant="small" tone="hero-copy" maxWidth="hint" enter={560}>

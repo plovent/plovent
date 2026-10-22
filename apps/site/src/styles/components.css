@@ -543,3 +543,24 @@
 		animation-duration: 2s;
 	}
 }
+
+/* The package-manager picker's menu: it grows from its trigger, 150ms on the
+   strong ease-out, and goes as fast. Reduced motion keeps the fade. */
+@utility pm-popup {
+	transform-origin: var(--transform-origin);
+	transition:
+		opacity 150ms var(--ease-out),
+		scale 150ms var(--ease-out);
+	&[data-starting-style],
+	&[data-ending-style] {
+		opacity: 0;
+		scale: 0.96;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		transition: opacity 150ms ease;
+		&[data-starting-style],
+		&[data-ending-style] {
+			scale: 1;
+		}
+	}
+}
