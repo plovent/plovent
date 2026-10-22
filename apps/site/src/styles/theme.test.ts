@@ -80,6 +80,19 @@ describe("the site's one corner", () => {
 		expect(others).toEqual([]);
 	});
 
+	// Fumadocs draws its corners with Tailwind's radius steps: in the docs each is ours.
+	it("is every radius step Tailwind has, in the docs", () => {
+		const steps = [
+			...readFileSync(join(tailwind, "theme.css"), "utf8").matchAll(/(--radius-[\w-]+):/g),
+		].map(([, name]) => name);
+		const docs = readFileSync(join(src, "features", "docs", "docs.css"), "utf8");
+		const mapped = new Set(
+			[...docs.matchAll(/(--radius-[\w-]+):\s*var\(--radius-corner\);/g)].map(([, name]) => name),
+		);
+		expect(steps.length).toBeGreaterThan(0);
+		expect(steps.filter((step) => !mapped.has(step))).toEqual([]);
+	});
+
 	it("is the radius liquid glass is drawn with", () => {
 		const theme = readFileSync(join(import.meta.dirname, "theme.css"), "utf8");
 		expect(/--radius-corner:\s*([^;]+);/.exec(theme)?.[1]).toBe(`${CORNER}px`);
