@@ -535,6 +535,20 @@
 @utility step-ring {
 	border: 1.5px solid var(--line-strong);
 }
+/* A step waiting on the person: the accent, breathing, so the eye finds it. */
+@keyframes step-breathe {
+	50% {
+		box-shadow: 0 0 0 5px color-mix(in oklab, var(--accent) 22%, transparent);
+	}
+}
+@utility step-needs-you {
+	border: 1.5px solid var(--accent);
+	background: color-mix(in oklab, var(--accent) 18%, transparent);
+	animation: step-breathe 1.6s ease-in-out infinite;
+	@media (prefers-reduced-motion: reduce) {
+		animation: none;
+	}
+}
 @utility step-spin {
 	border: 1.5px solid var(--line);
 	border-top-color: var(--accent);

@@ -11,14 +11,15 @@ export const STEP_IDS = [
 	"bucket",
 	"queue",
 	"image",
+	"tokens",
 	"secrets",
 	"workers",
 	"checks",
-	"token",
 ] as const;
 export type StepId = (typeof STEP_IDS)[number];
 
-export type StepState = "waiting" | "running" | "done" | "failed";
+/** `needs-you`: the install waits on the person, as for its tokens (see `TOKEN_SCOPES`). */
+export type StepState = "waiting" | "running" | "done" | "failed" | "needs-you";
 
 export interface Step {
 	id: StepId;
@@ -81,6 +82,11 @@ export function stepsOf(name: string): Omit<Step, "state">[] {
 			detail: `${parts.daily}: compacts the tables, carries out erasures`,
 		},
 		{
+			id: "tokens",
+			label: "Its tokens",
+			detail: `Two for its tables, and ${parts.token}, which can only redeploy ${parts.worker} and ${parts.auth}`,
+		},
+		{
 			id: "secrets",
 			label: "Its secrets",
 			detail: "Made and sealed in the Workers; nobody handles them",
@@ -91,16 +97,15 @@ export function stepsOf(name: string): Omit<Step, "state">[] {
 			detail: `${parts.worker} and ${parts.auth}, on your workers.dev`,
 		},
 		{ id: "checks", label: "Checks", detail: "It answers, takes events and asks for a token" },
-		{
-			id: "token",
-			label: "A token for updates",
-			detail: `${parts.token}: it can redeploy these two Workers, nothing else`,
-		},
 	];
 }
 
 /** Whether every step is done. */
 export const finished = (install: Install) => install.steps.every((step) => step.state === "done");
+
+/** The step waiting on the person, if one is: the install pauses there. */
+export const waitingOnYou = (install: Install) =>
+	install.steps.find((step) => step.state === "needs-you");
 
 /** The step that failed, if one did: the install stops there. */
 export const failure = (install: Install) => install.steps.find((step) => step.state === "failed");

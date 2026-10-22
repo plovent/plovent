@@ -5,11 +5,13 @@ import {
 	fakeCloudflare,
 	INSTALL_SCOPES,
 	mayInstall,
+	mayMakeTokens,
 	NeedsWorkersPaid,
 	SIGN_IN_SCOPES,
+	TOKEN_SCOPES,
 } from "./cloudflare.ts";
 import { cloudflareApi, DEPLOYMENT_TAG } from "./cloudflare-api.ts";
-import { failure, finished, partsOf, stepsOf } from "./install.ts";
+import { failure, finished, partsOf, stepsOf, waitingOnYou } from "./install.ts";
 import { type Account, branchOf, nameProblem, statusOf } from "./journey.ts";
 import { challengeOf, seal, unseal } from "./seal.ts";
 
@@ -70,6 +72,11 @@ describe("what each consent asks of Cloudflare", () => {
 		const writes = /\.(write|edit)$/u;
 		expect(SIGN_IN_SCOPES.filter((scope) => writes.test(scope))).toEqual([]);
 		expect(INSTALL_SCOPES.filter((scope) => !writes.test(scope))).toEqual([]);
+		// Making tokens is asked for apart: Cloudflare lists it as sensitive, switched off.
+		expect(INSTALL_SCOPES).not.toContain("account-api-tokens.write");
+		expect(TOKEN_SCOPES).toEqual(["account-api-tokens.write"]);
+		expect(mayMakeTokens([...SIGN_IN_SCOPES, ...INSTALL_SCOPES])).toBe(false);
+		expect(mayMakeTokens([...TOKEN_SCOPES])).toBe(true);
 	});
 
 	it("lets a grant install only with every install scope in it", () => {
@@ -156,16 +163,16 @@ describe("the stand-in's installs", () => {
 		).rejects.toBeInstanceOf(NeedsWorkersPaid);
 	});
 
-	it("go step by step to done, in the account they began in", async () => {
+	it("go step by step, wait on the person at their tokens, and go on to done", async () => {
 		let clock = 0;
 		const cloudflare = fakeCloudflare(() => clock);
 		const id = await cloudflare.install("t", account({ id: "acc-new" }), {
 			name: "p",
 			location: "eu",
 		});
-		const at = async (ms: number) => {
+		const at = async (ms: number, installId = id) => {
 			clock = ms;
-			return (await cloudflare.progress("t", "acc-new", id)) as NonNullable<
+			return (await cloudflare.progress("t", "acc-new", installId)) as NonNullable<
 				Awaited<ReturnType<typeof cloudflare.progress>>
 			>;
 		};
@@ -182,7 +189,20 @@ describe("the stand-in's installs", () => {
 			"done",
 			"running",
 		]);
-		expect(finished(await at(60_000))).toBe(true);
+		// However long it is left, it waits at its tokens, and makes nothing past them.
+		const waiting = await at(60_000);
+		expect(waitingOnYou(waiting)?.id).toBe("tokens");
+		expect(
+			waiting.steps
+				.slice(waiting.steps.findIndex((step) => step.id === "tokens") + 1)
+				.map((step) => step.state),
+		).toEqual(["waiting", "waiting", "waiting"]);
+		expect(finished(waiting)).toBe(false);
+		// Let them be made, and it goes on from there.
+		const resumed = await cloudflare.makeTokens("t", "acc-new", id);
+		expect(waitingOnYou(await at(60_000, resumed))).toBeUndefined();
+		expect(finished(await at(120_000, resumed))).toBe(true);
+		await expect(cloudflare.makeTokens("t", "elsewhere", id)).rejects.toThrow();
 		expect(await cloudflare.progress("t", "elsewhere", id)).toBeNull();
 		expect(await cloudflare.progress("t", "acc-new", "not an id")).toBeNull();
 	});

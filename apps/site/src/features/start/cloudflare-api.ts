@@ -143,6 +143,9 @@ export function cloudflareApi(
 			);
 		},
 		progress: async () => null,
+		makeTokens: async () => {
+			throw new CloudflareError("Making the deployment's tokens from here isn't built yet.");
+		},
 	};
 }
 

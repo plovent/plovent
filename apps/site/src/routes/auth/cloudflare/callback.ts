@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import {
 	CloudflareError,
 	mayInstall,
+	mayMakeTokens,
 	NeedsWorkersPaid,
 } from "../../../features/start/cloudflare.ts";
 import { branchOf, nameProblem } from "../../../features/start/journey.ts";
@@ -11,8 +12,9 @@ import { cloudflareOf, endTrip, startSession } from "../../../features/start/ses
 /**
  * Back from Cloudflare: the state checked against the sealed trip, the code
  * traded for a token, and the session started. Back from Install's consent,
- * the install starts here and the browser goes to its progress. Every
- * failure lands on a page with a reason it can say.
+ * the install starts here and the browser goes to its progress; back from
+ * the tokens' consent, the waiting install carries on. Every failure lands
+ * on a page with a reason it can say, an install's form as it was left.
  */
 export const Route = createFileRoute("/auth/cloudflare/callback")({
 	server: {
@@ -25,8 +27,19 @@ export const Route = createFileRoute("/auth/cloudflare/callback")({
 				if (!set) return to("/start?error=unavailable");
 				const trip = await endTrip(set.secret);
 				const install = trip?.install;
-				const back = (error: string) =>
-					to(install ? `/start/${install.accountId}?error=${error}` : `/start?error=${error}`);
+				const tokens = trip?.tokens;
+				// Back where the person came from, with why, and an install's form as they left it.
+				const back = (error: string) => {
+					if (tokens)
+						return to(
+							`/start/${tokens.accountId}/install/${encodeURIComponent(tokens.installId)}?error=${error}`,
+						);
+					if (install)
+						return to(
+							`/start/${install.accountId}?${new URLSearchParams({ error, name: install.name, location: install.location })}`,
+						);
+					return to(`/start?error=${error}`);
+				};
 				const code = url.searchParams.get("code");
 				if (url.searchParams.get("error")) return back("declined");
 				if (!trip || !code || url.searchParams.get("state") !== trip.state) return back("expired");
@@ -38,13 +51,24 @@ export const Route = createFileRoute("/auth/cloudflare/callback")({
 					});
 					const person = await set.cloudflare.person(grant.token);
 					const canInstall = mayInstall(grant.scopes);
+					const canMakeTokens = mayMakeTokens(grant.scopes);
 					await startSession(
-						{ person, token: grant.token, canInstall },
+						{ person, token: grant.token, canInstall, canMakeTokens },
 						grant.expiresAt,
 						set.secret,
 					);
+					if (tokens) {
+						// Cloudflare shows the token scope switched off; left so, nothing is made.
+						if (!canMakeTokens || !canInstall) return back("tokens-off");
+						const id = await set.cloudflare.makeTokens(
+							grant.token,
+							tokens.accountId,
+							tokens.installId,
+						);
+						return to(`/start/${tokens.accountId}/install/${encodeURIComponent(id)}`);
+					}
 					if (!install) return to("/start");
-					// Unchecked on Cloudflare's screen, the install's permissions weren't granted.
+					// Switched off on Cloudflare's screen, the install's permissions weren't granted.
 					if (!canInstall) return back("narrowed");
 					const account = (await set.cloudflare.accounts(grant.token)).find(
 						(one) => one.id === install.accountId,

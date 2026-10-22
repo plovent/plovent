@@ -27,6 +27,8 @@ export interface Session {
 	token: string;
 	/** Whether the token may install: only once someone has pressed Install and Cloudflare agreed. */
 	canInstall: boolean;
+	/** Whether it may make the deployment's tokens: a consent of its own (TOKEN_SCOPES). */
+	canMakeTokens?: boolean;
 }
 
 /** An install waiting on Cloudflare's second consent, carried there and back. */
@@ -41,6 +43,8 @@ export interface Trip {
 	state: string;
 	verifier: string;
 	install?: PendingInstall;
+	/** An install waiting on its tokens, carried to their consent and back. */
+	tokens?: { accountId: string; installId: string };
 }
 
 const text = (name: string) => {

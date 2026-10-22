@@ -115,11 +115,17 @@ export interface StepView {
 	id: string;
 	label: string;
 	detail: string;
-	state: "waiting" | "running" | "done" | "failed";
+	state: "waiting" | "running" | "done" | "failed" | "needs-you";
 	error?: string;
 }
 
-const STEP_SPOKEN = { waiting: "waiting", running: "in progress", done: "done", failed: "failed" };
+const STEP_SPOKEN = {
+	waiting: "waiting",
+	running: "in progress",
+	done: "done",
+	failed: "failed",
+	"needs-you": "waiting on you",
+};
 
 /**
  * An install's steps, each with a mark for where it stands. A mark is keyed
@@ -167,6 +173,8 @@ function StepMark({ state }: { state: StepView["state"] }) {
 					<CheckIcon size={12} weight="bold" />
 				</span>
 			);
+		case "needs-you":
+			return <span className={cx(base, "step-needs-you")} aria-hidden="true" />;
 		case "failed":
 			return (
 				<span

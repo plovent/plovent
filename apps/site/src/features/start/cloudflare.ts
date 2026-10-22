@@ -32,9 +32,20 @@ export const INSTALL_SCOPES = [
 	"queues.write",
 	"pipelines.write",
 	"containers.write",
-	// The deployment's own tokens, R2's and the narrow one for its updates: made at install.
-	"account-api-tokens.write",
 ] as const;
+
+/**
+ * Asked for apart, when the install reaches its tokens: making the
+ * deployment's own, R2's and the narrow one for its updates. Cloudflare
+ * lists it under "Sensitive scopes", switched off until the person switches
+ * it on, so it is its own consent with its own words, never a line in
+ * Install's (found 2026-10-22).
+ */
+export const TOKEN_SCOPES = ["account-api-tokens.write"] as const;
+
+/** Whether a grant may make the deployment's tokens. */
+export const mayMakeTokens = (scopes: readonly string[]) =>
+	TOKEN_SCOPES.every((scope) => scopes.includes(scope));
 
 /** Whether a grant's scopes include all an install needs. */
 export const mayInstall = (scopes: readonly string[]) =>
@@ -69,6 +80,8 @@ export interface Cloudflare {
 	): Promise<string>;
 	/** An install's progress, or null where there is no such install. */
 	progress(token: string, accountId: string, installId: string): Promise<Install | null>;
+	/** Carries an install waiting on its tokens on, once the person has let them be made; its id. */
+	makeTokens(token: string, accountId: string, installId: string): Promise<string>;
 }
 
 /** Thrown where Cloudflare said no, with words for the person. */
@@ -118,10 +131,10 @@ const FAKE_MS: Record<(typeof STEP_IDS)[number], number> = {
 	bucket: 2400,
 	queue: 1200,
 	image: 3000,
+	tokens: 900,
 	secrets: 800,
 	workers: 2600,
 	checks: 1600,
-	token: 800,
 };
 
 /** A deployment of this name fails in the stand-in, to show what failing looks like. */
@@ -132,7 +145,17 @@ interface FakeInstallId {
 	n: string;
 	l: Location;
 	t: number;
+	/** When the person let its tokens be made: until then it waits at that step. */
+	k?: number;
 }
+
+const decodeFake = (installId: string): FakeInstallId | null => {
+	try {
+		return JSON.parse(atob(installId)) as FakeInstallId;
+	} catch {
+		return null;
+	}
+};
 
 /** The stand-in: no network, its installs computed from when they began. */
 export function fakeCloudflare(now: () => number = Date.now): Cloudflare {
@@ -153,18 +176,26 @@ export function fakeCloudflare(now: () => number = Date.now): Cloudflare {
 				JSON.stringify({ a: account.id, n: name, l: location, t: now() } satisfies FakeInstallId),
 			);
 		},
+		makeTokens: async (_token, accountId, installId) => {
+			const id = decodeFake(installId);
+			if (!id || id.a !== accountId) throw new CloudflareError("There is no such install");
+			return btoa(JSON.stringify({ ...id, k: now() } satisfies FakeInstallId));
+		},
 		progress: async (_token, accountId, installId) => {
-			let id: FakeInstallId;
-			try {
-				id = JSON.parse(atob(installId)) as FakeInstallId;
-			} catch {
-				return null;
-			}
-			if (id.a !== accountId) return null;
+			const id = decodeFake(installId);
+			if (!id || id.a !== accountId) return null;
 			let elapsed = now() - id.t;
 			let stopped = false;
 			const steps = stepsOf(id.n).map((step) => {
 				if (stopped) return { ...step, state: "waiting" as const };
+				// The tokens wait on the person; from when they let them be made, the clock runs on.
+				if (step.id === "tokens") {
+					if (id.k === undefined) {
+						stopped = true;
+						return { ...step, state: "needs-you" as const };
+					}
+					elapsed = now() - id.k;
+				}
 				const takes = FAKE_MS[step.id];
 				if (id.n === FAKE_FAILING_NAME && step.id === "image" && elapsed >= takes) {
 					stopped = true;

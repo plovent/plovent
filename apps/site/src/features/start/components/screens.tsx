@@ -31,7 +31,7 @@ import {
 import { Row, Stack } from "../../../components/ui/box.tsx";
 import { Text } from "../../../components/ui/text.tsx";
 import { live } from "../../../lib/live/live.ts";
-import { failure, finished, type Install, partsOf } from "../install.ts";
+import { failure, finished, type Install, partsOf, waitingOnYou } from "../install.ts";
 import {
 	type Account,
 	type Branch,
@@ -148,6 +148,7 @@ export function AccountScreen({
 	origin,
 	error,
 	needsWorkersPaid = false,
+	left,
 }: {
 	person: Person;
 	account: Account;
@@ -158,6 +159,8 @@ export function AccountScreen({
 	error?: string;
 	/** An install's first step found the account without Workers Paid. */
 	needsWorkersPaid?: boolean;
+	/** The install form as it was left, back from Cloudflare's consent. */
+	left?: { name?: string | undefined; location?: string | undefined };
 }) {
 	if (needsWorkersPaid && branch.kind === "install")
 		return <UpgradeScreen person={person} account={account} found />;
@@ -167,7 +170,7 @@ export function AccountScreen({
 		case "choose":
 			return <OpenScreen person={person} account={account} deployments={branch.deployments} />;
 		case "install":
-			return <InstallForm person={person} account={account} error={error} />;
+			return <InstallForm person={person} account={account} error={error} left={left} />;
 		case "upgrade":
 			return <UpgradeScreen person={person} account={account} />;
 		case "ask-admin":
@@ -222,7 +225,7 @@ const location_ = { assign: (url: string) => window.location.assign(url) };
 const INSTALL_ERRORS: Record<string, string> = {
 	declined: "Cloudflare said you declined, so nothing was installed.",
 	narrowed:
-		"Installing needs every permission Cloudflare listed; one was unticked. Install again and leave them all ticked.",
+		"Cloudflare didn't grant every permission installing needs: one was switched off on its screen. Install again and leave them on.",
 	expired: "That took too long, or came from another tab. Install again.",
 	refused: "Cloudflare refused part of the install. Nothing half-made is left running.",
 	"unavailable-install":
@@ -235,17 +238,21 @@ function InstallForm({
 	person,
 	account,
 	error,
+	left,
 }: {
 	person: Person;
 	account: Account;
-	error?: string;
+	error?: string | undefined;
+	left?: { name?: string | undefined; location?: string | undefined } | undefined;
 }) {
 	const navigate = useNavigate();
 	const begin = useServerFn(beginInstall);
-	const [name, setName] = useState("plovent");
+	const [name, setName] = useState(left?.name ?? "plovent");
 	// What the diagram names things after: the name as typed, or a placeholder while it is empty.
 	const shown = name.trim() || "plovent";
-	const [location, setLocation] = useState<Location>("auto");
+	const [location, setLocation] = useState<Location>(
+		LOCATIONS.find((one) => one.id === left?.location)?.id ?? "auto",
+	);
 	const [problem, setProblem] = useState<string | undefined>(
 		error ? INSTALL_ERRORS[error] : undefined,
 	);
@@ -419,22 +426,42 @@ function Waitlist({ reason }: { reason: string }) {
 }
 
 /** An install, from its first step to running: it asks again every second until it ends. */
-export function InstallScreen({ person, install }: { person: Person; install: Install }) {
+/** What the install page says, back from the tokens' consent. */
+const TOKEN_ERRORS: Record<string, string> = {
+	"tokens-off":
+		"Cloudflare left “Account API Tokens Write” switched off, so no token was made. It sits under Sensitive scopes, off until you switch it on.",
+	declined: "Cloudflare said you declined, so no token was made.",
+	expired: "That took too long, or came from another tab. Try again.",
+	refused: "Cloudflare refused to make the tokens.",
+	failed: "Cloudflare didn't let it finish. Try again.",
+};
+
+export function InstallScreen({
+	person,
+	install,
+	error,
+}: {
+	person: Person;
+	install: Install;
+	error?: string | undefined;
+}) {
 	const router = useRouter();
 	const done = finished(install);
 	const failed = failure(install);
+	const waiting = waitingOnYou(install);
 	useEffect(() => {
-		if (done || failed) return;
+		// Nothing moves while it waits on the person, so nothing to ask for.
+		if (done || failed || waiting) return;
 		const timer = setInterval(() => void router.invalidate(), 1000);
 		return () => clearInterval(timer);
-	}, [done, failed, router]);
+	}, [done, failed, waiting, router]);
 	useEffect(() => {
 		if (done) live.capture("install_finished", { location: install.location });
 		if (failed) live.capture("install_failed", { step: failed.id });
 	}, [done, failed, install.location]);
 	return (
 		<StartLayout
-			label={done ? "Installed" : failed ? "Stopped" : "Installing"}
+			label={done ? "Installed" : failed ? "Stopped" : waiting ? "Waiting on you" : "Installing"}
 			title={
 				<Morph
 					value={
@@ -451,13 +478,47 @@ export function InstallScreen({ person, install }: { person: Person; install: In
 					? "Next, add it to a site: your coding agent can, or one command and two lines of config."
 					: failed
 						? "Nothing half-made is left running. Fix what it says, then start again."
-						: "This takes a couple of minutes. You can leave this page: it carries on in your account."
+						: waiting
+							? "It has stopped at its tokens, and goes on once they're made. Nothing past them has been made yet."
+							: "This takes a couple of minutes. You can leave this page: it carries on in your account."
 			}
 			person={person}
 		>
 			<Panel enter={220}>
 				<StepList steps={install.steps} />
 			</Panel>
+			{waiting && (
+				<Panel enter={0}>
+					<Stack gap="s">
+						<Text as="p" weight="medium">
+							Let plovent make its tokens
+						</Text>
+						<Text as="p" variant="small" tone="muted" wrap="pretty">
+							{install.name} needs three tokens of its own: two to read and write its tables, and
+							one that can only redeploy its two Workers. Making them takes Cloudflare&apos;s
+							“Account API Tokens Write”, which it lists under Sensitive scopes, switched off:
+							switch it on, make them, and nothing else is done with it.
+						</Text>
+						{error && TOKEN_ERRORS[error] && (
+							<Text as="p" variant="small" tone="accent-ink" wrap="pretty">
+								{TOKEN_ERRORS[error]}
+							</Text>
+						)}
+					</Stack>
+					<ButtonList
+						actions={[
+							{
+								label: "Continue on Cloudflare",
+								variant: "primary",
+								href: `/auth/cloudflare?${new URLSearchParams({ account: install.accountId, tokens: install.id })}`,
+								onClick: (event) =>
+									live.capture("cta_clicked", { cta: "install_tokens" }, event.currentTarget),
+							},
+							{ label: "Or make them yourself", variant: "glass", href: "/docs/deploy" },
+						]}
+					/>
+				</Panel>
+			)}
 			{done && (
 				<Panel enter={0}>
 					<Stack gap="m">
