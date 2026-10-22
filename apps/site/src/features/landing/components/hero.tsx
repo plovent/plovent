@@ -53,9 +53,9 @@ export function Hero() {
 						))}
 					</Text>
 					<Text as="p" variant="lede" tone="hero-copy" maxWidth="lede" enter={380}>
-						Who visits, what they do, what broke and whether the last change worked, kept in your own
-						account where you and your agent can act on it. Today, a site you understand; next, one
-						that improves itself.
+						Who visits, what they do, what broke and whether the last change worked, kept in your
+						own account where you and your agent can act on it. Today, a site you understand; next,
+						one that improves itself.
 					</Text>
 					<ButtonList
 						enter={440}
