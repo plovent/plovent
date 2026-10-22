@@ -40,7 +40,7 @@ function StageChip({ view }: { view: EventView }) {
 	return (
 		<span
 			className={cx(
-				"inline-block flex-none whitespace-nowrap rounded-full px-2 py-0.75 font-sans text-micro font-medium leading-label transition-colors duration-200 ease-gentle",
+				"inline-block flex-none whitespace-nowrap rounded-corner px-2 py-0.75 font-sans text-micro font-medium leading-label transition-colors duration-200 ease-gentle",
 				CHIP[view.stage],
 			)}
 		>
@@ -72,7 +72,7 @@ export function EventTip({ view, at }: { view: EventView; at: { x: number; y: nu
 				{ "--x": `${at.x}px`, "--y": `${at.y}px`, "--nudge": `${fit.nudge}px` } as CSSProperties
 			}
 		>
-			<GlassLayer radius={999} behind="#page" depth={8} dome={6} strength={14} blur={7} />
+			<GlassLayer behind="#page" depth={8} dome={6} strength={14} blur={7} />
 			<Droplet stage={view.stage} size="lg" />
 			<span className="flex min-w-0 items-baseline gap-2.5">
 				<span className="font-medium text-strong">{view.event}</span>
@@ -101,7 +101,7 @@ export function EventToast({
 			data-buried={buried || undefined}
 			style={{ "--i": index } as CSSProperties}
 		>
-			<GlassLayer radius={12} behind="#page" depth={10} dome={6} strength={14} blur={7} />
+			<GlassLayer behind="#page" depth={10} dome={6} strength={14} blur={7} />
 			<Droplet stage={view.stage} size="lg" />
 			<span className="grid min-w-0 gap-0.5">
 				<span className="font-mono text-code font-medium leading-note text-strong">

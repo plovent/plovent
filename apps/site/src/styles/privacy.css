@@ -41,7 +41,7 @@
 	/* Cookie names run long: let one break rather than push the page sideways. */
 	& code {
 		padding: 0.1em 0.35em;
-		border-radius: 4px;
+		border-radius: var(--radius-corner);
 		background: var(--raised);
 		font: 400 var(--text-code) / 1 var(--font-mono);
 		overflow-wrap: anywhere;
@@ -58,7 +58,7 @@
 		--plovent-consent-color: var(--ink);
 		--plovent-consent-border: var(--line);
 		--plovent-consent-focus: var(--accent);
-		--plovent-consent-radius: 12px;
+		--plovent-consent-radius: var(--radius-corner);
 		--plovent-consent-shadow: 0 10px 30px -8px var(--shadow), 0 2px 6px var(--shadow);
 	}
 }

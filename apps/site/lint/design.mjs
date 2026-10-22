@@ -11,7 +11,11 @@
  *   `text-start`, `border-e`, `rounded-ss-lg`) flip with `dir`. Transform
  *   origins and translations are geometry, not reading direction, and pass.
  *
- * Both read every string in a file, as @shadcn/lint's scanAllStrings does: a
+ * - `one-corner`: any corner but the theme's one, `rounded-corner`
+ *   (theme.css's --radius-corner), so corners can't drift apart class by
+ *   class. `rounded-full` passes, for a circle; `rounded-none` for none.
+ *
+ * Each reads every string in a file, as @shadcn/lint's scanAllStrings does: a
  * class list can live in a constant, an object of variants or a cx() call.
  * Prose in JSX is text, not a string, and is not read.
  */
@@ -45,6 +49,9 @@ const strings = (check) => ({
 		check(node, node.value.cooked ?? node.value.raw);
 	},
 });
+
+/** A corner utility, any side or corner of it, and its size: `rounded`, `rounded-se-lg`. */
+const CORNER = /^rounded(?:-(?:s|e|t|b|l|r|ss|se|es|ee|tl|tr|bl|br))?(?:-(.+))?$/;
 
 /** Physical inline-direction utilities, and what to write instead. */
 const PHYSICAL = [
@@ -81,6 +88,26 @@ export default {
 						context.report({
 							node,
 							message: `"${token}" uses the arbitrary variant "${arbitrary}:". Use a named variant instead: a boolean data attribute (data-open:), a breakpoint from the theme (max-split:), or a named @utility in the CSS.`,
+						});
+					}
+				});
+			},
+		},
+		"one-corner": {
+			meta: {
+				type: "problem",
+				docs: { description: "Disallow every corner radius but the theme's one" },
+			},
+			create(context) {
+				return strings((node, text) => {
+					for (const token of tokens(text)) {
+						const all = parts(token);
+						const utility = all.at(-1)?.replace(/^!/, "") ?? "";
+						const m = CORNER.exec(utility);
+						if (!m || ["corner", "full", "none"].includes(m[1] ?? "")) continue;
+						context.report({
+							node,
+							message: `"${token}" is a corner of its own. Use "${[...all.slice(0, -1), "rounded-corner"].join(":")}", the site's one corner (theme.css's --radius-corner), or rounded-full for a circle.`,
 						});
 					}
 				});

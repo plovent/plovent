@@ -53,7 +53,7 @@ export function CopyCommand({ command, link = false, enter, onCopy }: CopyComman
 		<>
 			<button
 				className={cx(
-					"group tap-none inline-flex min-h-11 max-w-full cursor-pointer items-center gap-3.5 whitespace-nowrap rounded-sm border border-dashed border-line-strong bg-glass ps-3.5 pe-1.5 text-start font-mono text-small leading-none text-ink backdrop-blur-sm transition-transform duration-160 ease-out active:scale-98 motion-reduce:transition-none motion-reduce:active:scale-100 max-xs:gap-2.5 max-xs:text-label",
+					"group tap-none inline-flex min-h-11 max-w-full cursor-pointer items-center gap-3.5 whitespace-nowrap rounded-corner border border-dashed border-line-strong bg-glass ps-3.5 pe-1.5 text-start font-mono text-small leading-none text-ink backdrop-blur-sm transition-transform duration-160 ease-out active:scale-98 motion-reduce:transition-none motion-reduce:active:scale-100 max-xs:gap-2.5 max-xs:text-label",
 					enter !== undefined && "enter",
 				)}
 				style={enter === undefined ? undefined : ({ "--d": enter } as CSSProperties)}
@@ -68,7 +68,7 @@ export function CopyCommand({ command, link = false, enter, onCopy }: CopyComman
 					{command}
 				</span>
 				<span
-					className="grid rounded-sm bg-raised px-2.25 py-1.75 font-mono text-label font-medium uppercase leading-none tracking-label transition-colors duration-200 ease-gentle group-hover:bg-line group-data-copied:bg-good-tint group-data-copied:text-good"
+					className="grid rounded-corner bg-raised px-2.25 py-1.75 font-mono text-label font-medium uppercase leading-none tracking-label transition-colors duration-200 ease-gentle group-hover:bg-line group-data-copied:bg-good-tint group-data-copied:text-good"
 					aria-hidden="true"
 				>
 					<span

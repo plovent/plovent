@@ -11,17 +11,17 @@ const SIZES = {
 
 const VARIANTS = {
 	primary:
-		"rounded-full bg-action text-action-ink shadow-action hover:bg-action-hover hover:text-action-hover-ink hover:shadow-action-hover",
-	glass: "relative isolate rounded-full text-hero-ink frost-ghost hover:frost-ghost-hover",
+		"rounded-corner bg-action text-action-ink shadow-action hover:bg-action-hover hover:text-action-hover-ink hover:shadow-action-hover",
+	glass: "relative isolate rounded-corner text-hero-ink frost-ghost hover:frost-ghost-hover",
 	/** Cloudflare's own button's look, for the one action that goes to Cloudflare. */
 	cloudflare:
-		"rounded-md border-2 border-cloudflare-button-rim bg-cloudflare-button text-cloudflare-button-ink hover:bg-cloudflare-button-hover",
+		"rounded-corner border-2 border-cloudflare-button-rim bg-cloudflare-button text-cloudflare-button-ink hover:bg-cloudflare-button-hover",
 } as const;
 
-/** The glass each size refracts with: rounder and deeper on the bigger button. */
+/** The glass each size refracts with: deeper on the bigger button. */
 const GLASS = {
-	regular: { radius: 24, depth: 10, dome: 8, strength: 20, blur: 5 },
-	small: { radius: 18, depth: 8, dome: 6, strength: 18, blur: 5 },
+	regular: { depth: 10, dome: 8, strength: 20, blur: 5 },
+	small: { depth: 8, dome: 6, strength: 18, blur: 5 },
 } as const;
 
 type ButtonProps = Omit<ComponentProps<"a">, "className" | "style"> & {

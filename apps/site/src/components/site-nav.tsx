@@ -32,7 +32,7 @@ export function SiteNav({
 			data-scrolled={scrolled || undefined}
 		>
 			{/* Firefox refracts the page under the bar live; Chromium refracts it, Safari frosts it. */}
-			<GlassLayer radius={0} behind="#page" depth={12} strength={12} blur={8} />
+			<GlassLayer square behind="#page" depth={12} strength={12} blur={8} />
 			<div className="mx-auto flex min-h-nav max-w-content items-center gap-7">
 				<Logo />
 				<nav className="ms-auto flex items-center gap-6 text-small" aria-label="Site">

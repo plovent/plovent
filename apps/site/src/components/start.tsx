@@ -19,12 +19,12 @@ export function Panel({ children, enter }: { children: ReactNode; enter?: number
 	return (
 		<div
 			className={cx(
-				"relative isolate grid gap-space-xl rounded-3xl p-space-xl frost-glass shadow-panel sm:p-space-2xl",
+				"relative isolate grid gap-space-xl rounded-corner p-space-xl frost-glass shadow-panel sm:p-space-2xl",
 				enter !== undefined && "enter-materialize",
 			)}
 			style={enter === undefined ? undefined : ({ "--d": enter } as React.CSSProperties)}
 		>
-			<GlassLayer radius={24} depth={10} dome={8} strength={14} blur={8} />
+			<GlassLayer depth={10} dome={8} strength={14} blur={8} />
 			{children}
 		</div>
 	);
@@ -82,7 +82,7 @@ export function Choice({
 	return (
 		<li className="m-0">
 			<a
-				className="press group flex min-h-16 items-center gap-space-m rounded-2xl px-space-l py-space-m text-ink no-underline hover:bg-raised"
+				className="press group flex min-h-16 items-center gap-space-m rounded-corner px-space-l py-space-m text-ink no-underline hover:bg-raised"
 				href={href}
 				{...(external ? { target: "_blank", rel: "noreferrer" } : {})}
 			>
@@ -93,7 +93,7 @@ export function Choice({
 				{status && (
 					<span
 						className={cx(
-							"shrink-0 rounded-full px-space-s py-space-xs font-mono text-micro font-medium uppercase tracking-label",
+							"shrink-0 rounded-corner px-space-s py-space-xs font-mono text-micro font-medium uppercase tracking-label",
 							STATUS_TONE[tone],
 						)}
 					>
@@ -210,7 +210,7 @@ export function TextField({
 				spellCheck={false}
 				aria-invalid={problem ? true : undefined}
 				aria-describedby={`${id}-note`}
-				className="min-h-12 rounded-xl border border-line-strong bg-page px-space-l font-mono text-body text-ink outline-none transition duration-150 ease-gentle focus:border-accent focus:shadow-glow aria-invalid:border-warn"
+				className="min-h-12 rounded-corner border border-line-strong bg-page px-space-l font-mono text-body text-ink outline-none transition duration-150 ease-gentle focus:border-accent focus:shadow-glow aria-invalid:border-warn"
 				onChange={(event) => onChange(event.currentTarget.value)}
 			/>
 			<span id={`${id}-note`} className={cx("text-small", problem ? "text-warn" : "text-muted")}>
@@ -241,7 +241,7 @@ export function CardChoice<T extends string>({
 				{options.map((option) => (
 					<label
 						key={option.id}
-						className="press grid cursor-pointer gap-space-2xs rounded-xl border border-line-strong bg-page px-space-l py-space-m has-checked:border-accent has-checked:shadow-glow has-focus-visible:outline-2 has-focus-visible:outline-accent"
+						className="press grid cursor-pointer gap-space-2xs rounded-corner border border-line-strong bg-page px-space-l py-space-m has-checked:border-accent has-checked:shadow-glow has-focus-visible:outline-2 has-focus-visible:outline-accent"
 					>
 						<input
 							className="sr-only"
@@ -281,7 +281,7 @@ export function SubmitButton({ children, pending }: { children: string; pending?
 		<button
 			type="submit"
 			disabled={pending !== undefined}
-			className="press inline-flex min-h-12 cursor-pointer items-center justify-self-start rounded-full bg-action px-6 font-sans text-cta font-medium leading-none text-action-ink shadow-action hover:bg-action-hover hover:text-action-hover-ink hover:shadow-action-hover disabled:cursor-progress disabled:opacity-80"
+			className="press inline-flex min-h-12 cursor-pointer items-center justify-self-start rounded-corner bg-action px-6 font-sans text-cta font-medium leading-none text-action-ink shadow-action hover:bg-action-hover hover:text-action-hover-ink hover:shadow-action-hover disabled:cursor-progress disabled:opacity-80"
 		>
 			<Morph value={pending ?? children} />
 		</button>
@@ -293,7 +293,7 @@ export function QuietButton({ children, onClick }: { children: string; onClick: 
 	return (
 		<button
 			type="button"
-			className="press inline-flex min-h-12 cursor-pointer items-center rounded-full px-5 font-sans text-cta font-medium leading-none text-ink hover:bg-raised"
+			className="press inline-flex min-h-12 cursor-pointer items-center rounded-corner px-5 font-sans text-cta font-medium leading-none text-ink hover:bg-raised"
 			onClick={onClick}
 		>
 			{children}
@@ -312,7 +312,7 @@ export function SignOut({ email }: { email: string }) {
 			<span className="truncate text-muted max-sm:hidden">{email}</span>
 			<button
 				type="submit"
-				className="press cursor-pointer rounded-full px-space-m py-space-s font-medium text-ink hover:bg-raised"
+				className="press cursor-pointer rounded-corner px-space-m py-space-s font-medium text-ink hover:bg-raised"
 			>
 				Sign out
 			</button>
@@ -374,13 +374,13 @@ export function WaitlistForm({
 						placeholder="you@company.com"
 						value={email}
 						aria-invalid={problem ? true : undefined}
-						className="min-h-11 min-w-0 flex-1 rounded-full border border-line-strong bg-page px-space-l text-body text-ink outline-none transition duration-150 ease-gentle focus:border-accent focus:shadow-glow"
+						className="min-h-11 min-w-0 flex-1 rounded-corner border border-line-strong bg-page px-space-l text-body text-ink outline-none transition duration-150 ease-gentle focus:border-accent focus:shadow-glow"
 						onChange={(event) => setEmail(event.currentTarget.value)}
 					/>
 					<button
 						type="submit"
 						disabled={state === "sending"}
-						className="press min-h-11 cursor-pointer rounded-full bg-raised px-5 font-medium text-ink hover:bg-line disabled:cursor-progress"
+						className="press min-h-11 cursor-pointer rounded-corner bg-raised px-5 font-medium text-ink hover:bg-line disabled:cursor-progress"
 					>
 						<Morph value={state === "sending" ? "Joining…" : "Join"} />
 					</button>

@@ -82,6 +82,12 @@
 	--breakpoint-xs: 26.25rem;
 	--blur-flow: 18px;
 
+	/* corners: one radius for everything with a corner, the one Sign in with Cloudflare
+	   has, as Cloudflare's own buttons do. `rounded-corner` in classes, var(--radius-corner)
+	   in CSS, glass-layer.tsx's CORNER for liquid glass; rounded-full only for a circle.
+	   design.mjs's one-corner and theme.test.ts keep it the only one. */
+	--radius-corner: 6px;
+
 	/* motion: cloudflare.com's strong ease-out, Emil Kowalski's ease-in-out for movement,
 	   and the browser's own ease for colour and opacity */
 	--ease-out: cubic-bezier(0.16, 1, 0.3, 1);

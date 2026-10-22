@@ -262,7 +262,8 @@
           }
         ],
         "design/no-arbitrary-variants": "error",
-        "design/logical-direction": "error"
+        "design/logical-direction": "error",
+        "design/one-corner": "error"
       }
     },
     {
@@ -274,8 +275,15 @@
         "apps/site/src/components/dashboard/**"
       ],
       "rules": {
-        "shadcn/no-raw-colors": ["error", { "allow": ["*-kumo-*"] }]
+        "shadcn/no-raw-colors": ["error", { "allow": ["*-kumo-*"] }],
+        // Kumo's corners, as Cloudflare's dashboard ships them.
+        "design/one-corner": "off"
       }
+    },
+    {
+      // Tests draw nothing; a test's title may say "rounded" as a word.
+      "files": ["apps/site/src/**/*.test.{ts,tsx}"],
+      "rules": { "design/one-corner": "off" }
     },
     {
       // App code composes. Features and routes build from the layout primitives

@@ -1,9 +1,11 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 
 import { __unstable__loadDesignSystem, compile } from "tailwindcss";
 import { describe, expect, it } from "vitest";
+
+import { CORNER } from "../components/glass-layer.tsx";
 
 const require = createRequire(import.meta.url);
 const tailwind = dirname(require.resolve("tailwindcss/package.json"));
@@ -51,5 +53,35 @@ describe("the theme", () => {
 			return [`${name}: ${body.trim()} → ${now.trim()}`];
 		});
 		expect(redefined).toEqual([]);
+	});
+});
+
+describe("the site's one corner", () => {
+	const css = (dir: string): string[] =>
+		readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+			const path = join(dir, entry.name);
+			if (entry.isDirectory()) return entry.name === "dashboard-demo" ? [] : css(path);
+			return entry.name.endsWith(".css") ? [path] : [];
+		});
+	const src = join(import.meta.dirname, "..");
+
+	// Classes are held to it by design.mjs's one-corner; this holds the CSS.
+	it("is every radius the site's CSS sets, but a circle's", () => {
+		const others = css(src).flatMap((file) =>
+			[
+				...readFileSync(file, "utf8").matchAll(
+					/(border-radius|--plovent-consent-radius):\s*([^;]+);/g,
+				),
+			]
+				.map(([, , value]) => value?.trim())
+				.filter((value) => value !== "var(--radius-corner)" && value !== "50%")
+				.map((value) => `${file.slice(src.length)}: ${value}`),
+		);
+		expect(others).toEqual([]);
+	});
+
+	it("is the radius liquid glass is drawn with", () => {
+		const theme = readFileSync(join(import.meta.dirname, "theme.css"), "utf8");
+		expect(/--radius-corner:\s*([^;]+);/.exec(theme)?.[1]).toBe(`${CORNER}px`);
 	});
 });

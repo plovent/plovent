@@ -131,7 +131,7 @@ export function AgentCopy({
 		<>
 			<button
 				className={cx(
-					"group press relative isolate inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full ps-3.5 pe-4 font-sans text-small font-medium leading-none text-hero-ink frost-ghost hover:frost-ghost-hover",
+					"group press relative isolate inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-corner ps-3.5 pe-4 font-sans text-small font-medium leading-none text-hero-ink frost-ghost hover:frost-ghost-hover",
 					enter !== undefined && "enter",
 				)}
 				style={enter === undefined ? undefined : ({ "--d": enter } as CSSProperties)}
@@ -142,7 +142,7 @@ export function AgentCopy({
 				onFocus={preload}
 				onClick={(event) => void copy(event.currentTarget)}
 			>
-				<GlassLayer radius={22} depth={8} dome={6} strength={18} blur={5} />
+				<GlassLayer depth={8} dome={6} strength={18} blur={5} />
 				<AgentMarks />
 				<span className="grid" aria-hidden="true">
 					<span
