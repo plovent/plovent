@@ -260,6 +260,7 @@ export function CardChoice<T extends string>({
 	onChange,
 	mark,
 	wide,
+	hint,
 }: {
 	label: string;
 	name: string;
@@ -270,6 +271,8 @@ export function CardChoice<T extends string>({
 	mark?: (id: T) => ReactNode;
 	/** The option given a row of its own. */
 	wide?: T;
+	/** A line under the cards, for what the choice means beyond itself. */
+	hint?: string;
 }) {
 	const chosen = Math.max(
 		0,
@@ -336,6 +339,7 @@ export function CardChoice<T extends string>({
 					))}
 				</div>
 			</div>
+			{hint && <span className="text-small text-muted">{hint}</span>}
 		</fieldset>
 	);
 }

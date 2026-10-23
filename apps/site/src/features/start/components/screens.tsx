@@ -312,6 +312,7 @@ function InstallForm({
 						onChange={setLocation}
 						wide="auto"
 						mark={markOf}
+						hint="Set once. Cloudflare places storage when it's made, so moving it later means a new deployment, starting empty."
 					/>
 					<SubmitButton pending={pending ? "Starting…" : undefined}>Install</SubmitButton>
 				</Form>
