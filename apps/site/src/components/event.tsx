@@ -51,9 +51,21 @@ function StageChip({ view }: { view: EventView }) {
 
 /**
  * A bead on the glass beside the control or point an event came from, kept on
- * screen once its size is known.
+ * screen once its size is known. Tips from the same spot stack: `stack` 0 is
+ * the newest, by the point, and each older one sits a place above it.
  */
-export function EventTip({ view, at }: { view: EventView; at: { x: number; y: number } }) {
+export function EventTip({
+	view,
+	at,
+	stack = 0,
+	buried = false,
+}: {
+	view: EventView;
+	at: { x: number; y: number };
+	stack?: number;
+	/** Above the stack's visible few: still there, out of sight. */
+	buried?: boolean;
+}) {
 	const ref = useRef<HTMLDivElement>(null);
 	const [fit, setFit] = useState<{ nudge: number; flip: boolean }>({ nudge: 0, flip: false });
 	useLayoutEffect(() => {
@@ -68,8 +80,14 @@ export function EventTip({ view, at }: { view: EventView; at: { x: number; y: nu
 			className="tip"
 			data-leaving={view.leaving || undefined}
 			data-flip={fit.flip || undefined}
+			data-buried={buried || undefined}
 			style={
-				{ "--x": `${at.x}px`, "--y": `${at.y}px`, "--nudge": `${fit.nudge}px` } as CSSProperties
+				{
+					"--x": `${at.x}px`,
+					"--y": `${at.y}px`,
+					"--nudge": `${fit.nudge}px`,
+					"--stack": stack,
+				} as CSSProperties
 			}
 		>
 			<GlassLayer behind="#page" depth={8} dome={6} strength={14} blur={7} />

@@ -4,6 +4,28 @@ import { PrivacyLinks } from "./privacy.tsx";
 import { Box, Row } from "./ui/box.tsx";
 import { Text } from "./ui/text.tsx";
 
+/**
+ * The install diagram's product icons are Cloudflare's, from its docs
+ * (cloudflare-docs, src/icons), under CC BY 4.0, which asks for this credit.
+ */
+function IconsCredit() {
+	return (
+		<p className="text-small text-muted">
+			Product icons by{" "}
+			<a
+				href="https://github.com/cloudflare/cloudflare-docs/tree/production/src/icons"
+				className="hover:text-ink"
+			>
+				Cloudflare
+			</a>
+			,{" "}
+			<a href="https://creativecommons.org/licenses/by/4.0/" className="hover:text-ink">
+				CC BY 4.0
+			</a>
+		</p>
+	);
+}
+
 export function Footer() {
 	return (
 		<Box
@@ -39,6 +61,7 @@ export function Footer() {
 					<Box>
 						<BuiltBy />
 						<WeatherCredit />
+						<IconsCredit />
 					</Box>
 					<PrivacyLinks />
 				</Row>

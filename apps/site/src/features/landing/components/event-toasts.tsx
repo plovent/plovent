@@ -7,6 +7,9 @@ import { live, type LiveEntry } from "../../../lib/live/live.ts";
 const LINGER = 2600;
 const LEAVE = 760;
 const VISIBLE_TOASTS = 4;
+const VISIBLE_TIPS = 4;
+/** How near a new tip's point must be to a showing one's, in px, to join its stack. */
+const NEAR = { x: 120, y: 56 };
 
 interface Shown extends Omit<EventView, "status"> {
 	readonly id: number;
@@ -64,26 +67,39 @@ export function EventToasts() {
 			timers.add(t);
 		};
 		const offRecorded = live.on("recorded", (entry) => {
-			const at = anchor(entry);
-			setShown((list) => [
-				...list,
-				{
-					id: entry.id,
-					event: entry.event,
-					props: describe(entry),
-					stage: entry.stage,
-					...(at ? { at } : {}),
-					leaving: false,
-				},
-			]);
+			const point = anchor(entry);
+			setShown((list) => {
+				// Near a tip still showing, it joins that tip's stack, at its point.
+				const near =
+					point &&
+					list.find(
+						(s) =>
+							s.at &&
+							!s.leaving &&
+							Math.abs(s.at.x - point.x) < NEAR.x &&
+							Math.abs(s.at.y - point.y) < NEAR.y,
+					)?.at;
+				const at = near ?? point;
+				return [
+					...list,
+					{
+						id: entry.id,
+						event: entry.event,
+						props: describe(entry),
+						stage: entry.stage,
+						...(at ? { at } : {}),
+						leaving: false,
+					},
+				];
+			});
 			later(
 				() =>
 					setShown((list) => list.map((s) => (s.id === entry.id ? { ...s, leaving: true } : s))),
-				LINGER + (at ? 0 : 1400),
+				LINGER + (point ? 0 : 1400),
 			);
 			later(
 				() => setShown((list) => list.filter((s) => s.id !== entry.id)),
-				LINGER + (at ? 0 : 1400) + LEAVE,
+				LINGER + (point ? 0 : 1400) + LEAVE,
 			);
 		});
 		const offSent = live.on("sent", ({ entries, size }) => {
@@ -100,9 +116,23 @@ export function EventToasts() {
 	}, []);
 
 	const toasts = shown.filter((s) => !s.at);
+	/** A tip's place in its stack: how many from the same point came after it. */
+	const stackOf = (tip: Shown) => shown.filter((s) => s.at === tip.at && s.id > tip.id).length;
 	return (
 		<Box aria-live="polite">
-			{shown.map((s) => s.at && <EventTip key={s.id} view={view(s)} at={s.at} />)}
+			{shown.map((s) => {
+				if (!s.at) return null;
+				const stack = stackOf(s);
+				return (
+					<EventTip
+						key={s.id}
+						view={view(s)}
+						at={s.at}
+						stack={stack}
+						buried={stack >= VISIBLE_TIPS}
+					/>
+				);
+			})}
 			{toasts.map((s, i) => {
 				const index = toasts.length - 1 - i;
 				return (

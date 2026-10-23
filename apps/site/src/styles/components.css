@@ -93,42 +93,64 @@
 	white-space: nowrap;
 	pointer-events: none;
 	--glass-frost-bg: var(--glass);
-	/* --x and --y are the point it came from, in viewport pixels; --nudge keeps it on screen. */
+	/* --x and --y are the point it came from, in viewport pixels; --nudge keeps it on
+	   screen; --stack is its place among tips from the same spot, newest at 0 by the
+	   point and older ones above it. */
+	--rise: calc(var(--stack, 0) * (100% + 6px));
 	left: var(--x);
 	top: var(--y);
-	translate: calc(-50% + var(--nudge, 0px)) calc(-100% - 14px);
-	transition: translate 420ms var(--ease-out);
+	translate: calc(-50% + var(--nudge, 0px)) calc(-100% - 14px - var(--rise));
+	transition:
+		translate 420ms var(--ease-out),
+		box-shadow 220ms var(--ease-out);
 	@starting-style {
 		translate: calc(-50% + var(--nudge, 0px)) calc(-100% - 2px);
 	}
 	& > :not(.glass-layer),
 	& > .glass-layer > * {
-		transition: opacity 240ms var(--ease-out);
+		transition:
+			opacity 240ms var(--ease-out),
+			visibility 240ms;
 		@starting-style {
 			opacity: 0;
 		}
 	}
 	&[data-flip] {
-		translate: calc(-50% + var(--nudge, 0px)) 48px;
+		translate: calc(-50% + var(--nudge, 0px)) calc(48px + var(--rise));
 	}
-	/* Sent: the bead lets go and runs down the pane. */
+	/* Sent: the bead lets go and runs down the pane. Its shadow and its glass go with
+	   its content: the shadow is the host's own, and the glass's refraction stays
+	   painted at no opacity, so it is hidden as the nav's is. */
 	&[data-leaving] {
-		translate: calc(-50% + var(--nudge, 0px)) calc(-100% + 48px);
-		transition: translate 560ms var(--ease-in-out);
+		translate: calc(-50% + var(--nudge, 0px)) calc(-100% + 48px - var(--rise));
+		box-shadow: 0 12px 30px -10px transparent;
+		transition:
+			translate 560ms var(--ease-in-out),
+			box-shadow 220ms var(--ease-out);
 	}
 	&[data-leaving] > :not(.glass-layer),
 	&[data-leaving] > .glass-layer > * {
 		opacity: 0;
+		visibility: hidden;
 		transition-duration: 220ms;
+	}
+	/* Beyond the stack's few: there, but out of sight. */
+	&[data-buried] {
+		box-shadow: 0 12px 30px -10px transparent;
+	}
+	&[data-buried] > :not(.glass-layer),
+	&[data-buried] > .glass-layer > * {
+		opacity: 0;
+		visibility: hidden;
 	}
 	@media (prefers-reduced-motion: reduce) {
 		transition: none;
 		&,
 		&[data-leaving] {
-			translate: calc(-50% + var(--nudge, 0px)) calc(-100% - 14px);
+			translate: calc(-50% + var(--nudge, 0px)) calc(-100% - 14px - var(--rise));
 		}
 		&[data-flip] {
-			translate: calc(-50% + var(--nudge, 0px)) 48px;
+			translate: calc(-50% + var(--nudge, 0px)) calc(48px + var(--rise));
 		}
 	}
 }
