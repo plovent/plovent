@@ -39,9 +39,6 @@ export function SiteNav({
 					<a className={LINK} href="/docs">
 						Docs
 					</a>
-					<a className={LINK} href="/docs/posthog">
-						Compatibility
-					</a>
 					{trailing ?? (
 						<Button
 							variant="glass"

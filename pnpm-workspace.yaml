@@ -5,7 +5,7 @@ packages:
   - "bench"
   - "dogfood"
   - "examples"
-  # Sites with plovent installed as the docs say, built by examples/builds.test.ts.
+  # Sites with Plovent installed as the docs say, built by examples/builds.test.ts.
   - "examples/*"
   - "conformance"
 
@@ -32,8 +32,8 @@ catalog:
   "@fontsource-variable/jetbrains-mono": 5.3.0
   "@fumadocs/base-ui": 16.15.14
   "@guanmingchiu/sqlparser-ts": 0.62.0
-  "@liquidglassjs/core": 0.5.3
-  "@liquidglassjs/react": 0.5.3
+  "@liquidglassjs/core": 0.6.1
+  "@liquidglassjs/react": 0.6.1
   "@modelcontextprotocol/client": 2.1.0
   "@openfeature/core": 1.12.0
   "@openfeature/server-sdk": 1.23.0
@@ -70,7 +70,9 @@ catalog:
   "jose": 6.2.12
   "jsdom": 30.1.1
   "kysely": 0.29.6
+  "lucide": 1.52.0
   "luxon": 3.7.2
+  "morphicons": 1.7.1
   "nanostores": 1.5.3
   "oxc-transform-react": 0.145.0
   "oxfmt": 0.70.0

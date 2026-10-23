@@ -13,8 +13,11 @@
  * desktop rack, whose edge server's ACK light blinks once per `ok`. A patch
  * cable takes the batch down to the queue, the Pipelines stream: its LED bar
  * holds what waits, and its timer counts down to the roll, every five minutes
- * and every 20 s here. At the roll the bar drains down a second patch cable
+ * and every 5 s here. At the roll the bar drains down a second patch cable
  * into the storage shelf, the Iceberg table in your R2, a light per event.
+ * A third patch cable runs from the shelf to your agent, a small box on the
+ * desk: it reads what landed, its ring of lights turning while it works, and
+ * sends a change back over the air to the site on the device's screen.
  *
  * The scene is built twice, with each device, and each is audited; the drawing
  * holds both, and the page shows the one that fits the visitor's screen.
@@ -80,6 +83,14 @@ const LAP_H = 3.6;
 const LID = { tilt: 14, height: 40, thick: 1.4, r: 2.6 };
 const DISPLAY = { x: 2.6, w: LAP.w - 5.2, top: LID.height - 2.6, bottom: 4.2 };
 const LOG_LINES = 5;
+
+/* Your agent: a small box on the mat in front of the rack, a ring of lights on its top. */
+const AGENT = { x: 37, y: 24, w: 26, d: 16, r: 3.5 };
+const AGENT_H = 8;
+const RING = { r: 5.6, lights: 12 };
+/* Where its cable plugs into the storage shelf's front, left of the sleds, and how high it meets the agent's side. */
+const SHELF_PORT = { x: 26, z: 40 };
+const AGENT_PORT = { w: 3, d: 4, z: 3 };
 
 /* The phone, on a desk stand where the laptop would be. */
 const DOCK = { x: -66, y: -2, w: 36, d: 18, r: 3 };
@@ -442,6 +453,57 @@ function antennas() {
 	});
 }
 
+/* -------------------------------------------------------------- the agent */
+
+/**
+ * Your agent: a box on the mat, a ring of lights on its top that turns while
+ * it works, a count of the changes it has sent on its front, and a plug in
+ * its far side for the cable from the storage shelf.
+ */
+function agent() {
+	const cx = AGENT.x + AGENT.w / 2;
+	const cy = AGENT.y + AGENT.d / 2;
+	const lights = Array.from({ length: RING.lights }, (_, i) => {
+		const angle = (i / RING.lights) * Math.PI * 2;
+		const [x, y] = at([cx + RING.r * Math.cos(angle), cy + RING.r * Math.sin(angle), AGENT_H]);
+		return `<circle class="dw-led" data-ring="${i}" cx="${f2(x)}" cy="${f2(y)}" r="1"/>`;
+	}).join("");
+	const front = AGENT.y + AGENT.d;
+	box(
+		"agent.body",
+		AGENT,
+		0,
+		AGENT_H,
+		{ tone: "hi" },
+		{
+			bevel: 0.6,
+			steps: 4,
+			extra:
+				Ln(k.ring(cx, cy, RING.r + 1.6, AGENT_H, P), { tone: "lo" }) +
+				Ln(k.ring(cx, cy, RING.r - 1.6, AGENT_H, P), { tone: "faint" }) +
+				`<g data-part="ring">${lights}</g>` +
+				`<g transform="${k.sideMatrix([AGENT.x, front + 0.05], AGENT_H, P, "left")}">` +
+				digits(3, 2, 12, 4, "changes", "0000") +
+				led(AGENT.w - 3.4, 4, 0.7, ' data-led="power"') +
+				`</g>`,
+		},
+	);
+	box(
+		"agent.plug",
+		{
+			x: AGENT.x - AGENT_PORT.w,
+			y: cy - AGENT_PORT.d / 2,
+			w: AGENT_PORT.w,
+			d: AGENT_PORT.d,
+			r: 0.5,
+		},
+		AGENT_PORT.z - 1.8,
+		3.6,
+		{ tone: "hi" },
+		{ bevel: 0.3, steps: 2 },
+	);
+}
+
 /* --------------------------------------------------------------- the rack */
 
 function frame() {
@@ -573,7 +635,7 @@ function units() {
 		UNIT.queue,
 		rect("dw-port", px(EDGE_PORTS[2]) - 1.8, qTop - 90.6 - 1.5, 3.6, 3, 0.3) +
 			`<g data-part="bar">${bar}</g>` +
-			digits(px(50), qTop - 82.6, 16, 5.2, "timer", "0:20") +
+			digits(px(50), qTop - 82.6, 16, 5.2, "timer", "0:05") +
 			rect("dw-port", px(74) - 1.8, qTop - 77.4 - 1.5, 3.6, 3, 0.3) +
 			slots(px(26), 3, 3, 2, 0.9, 14) +
 			led(px(34), 3.4, 0.6, ' data-led="power"'),
@@ -607,18 +669,19 @@ function units() {
 			k
 				.faceTextSvg("", "R2", { size: 3.2, tone: "mid" })
 				.replace("<text", `<text x="${px(43.5)}" y="${f2(sTop - 54.9)}"`) +
-			rect("dw-port", px(74) - 1.8, sTop - 56.6 - 1.5, 3.6, 3, 0.3),
+			rect("dw-port", px(74) - 1.8, sTop - 56.6 - 1.5, 3.6, 3, 0.3) +
+			rect("dw-port", px(SHELF_PORT.x) - 1.8, sTop - SHELF_PORT.z - 1.5, 3.6, 3, 0.3),
 		{ lit: true },
 	);
 	for (let sled = 0; sled < 4; sled++) {
-		const x = 26 + sled * 12.75;
+		const x = 30 + sled * 11.75;
 		// Each sled's face: its vents, and a column of four lights, one for each event it holds.
 		const cells = Array.from({ length: CELLS / 4 }, (_, j) =>
-			led(9.6, 2.8 + j * 2.6, 0.62, ` data-cell="${sled * (CELLS / 4) + j}"`),
+			led(8.9, 2.8 + j * 2.6, 0.62, ` data-cell="${sled * (CELLS / 4) + j}"`),
 		).join("");
 		box(
 			`storage.sled${sled}`,
-			{ x, y: FACE, w: 11.75, d: 0.8, r: 0.5 },
+			{ x, y: FACE, w: 10.75, d: 0.8, r: 0.5 },
 			s0 + 2.8,
 			22,
 			{ tone: "hi", lit: true },
@@ -630,7 +693,7 @@ function units() {
 		);
 		box(
 			`storage.handle${sled}`,
-			{ x: x + 1.5, y: FACE + 0.8, w: 7, d: 1.2, r: 0.4 },
+			{ x: x + 1.4, y: FACE + 0.8, w: 6.4, d: 1.2, r: 0.4 },
 			s0 + 3.8,
 			2,
 			{ tone: "hi", lit: true },
@@ -641,9 +704,11 @@ function units() {
 		);
 	}
 	plug("storage.plugQueue", 74, 56.6);
+	plug("storage.plugAgent", SHELF_PORT.x, SHELF_PORT.z);
 
 	// A vent, and the power strip at the bottom.
-	panel("vent", UNIT.vent, slots(px(27), 2.6, 18, 2.9, 1.2, 5.8), { tone: "mid" });
+	// Its slots start right of the agent's cable, which runs down past it.
+	panel("vent", UNIT.vent, slots(px(29), 2.6, 17, 2.9, 1.2, 5.8), { tone: "mid" });
 	const [p0, p1] = UNIT.pdu;
 	const pTop = p1 - 0.15;
 	const outlet = (x) =>
@@ -685,6 +750,19 @@ function cables() {
 		],
 		0.8,
 	);
+	// From the shelf down past the vent and the power strip, out over the mat to the agent's far side.
+	const side = AGENT.x - AGENT_PORT.w;
+	const cy = AGENT.y + AGENT.d / 2;
+	ROUTES.agent = cable(
+		"patch.agent",
+		[
+			[SHELF_PORT.x, CABLE_Y, SHELF_PORT.z - PLUG.h / 2],
+			[SHELF_PORT.x, CABLE_Y, AGENT_PORT.z],
+			[SHELF_PORT.x, cy, AGENT_PORT.z],
+			[side, cy, AGENT_PORT.z],
+		],
+		0.8,
+	);
 }
 
 /* ---------------------------------------------------------------- assemble */
@@ -696,6 +774,7 @@ function build(device) {
 	frame();
 	antennas();
 	units();
+	agent();
 	if (device === "laptop") laptop();
 	else phone();
 	cables();
@@ -707,6 +786,7 @@ const PASSES = { laptop: build("laptop"), phone: build("phone") };
 
 // Each stage of the pipeline is a group of parts the key can light up.
 const GROUPS = [
+	["agent", /^(agent\.|patch\.agent|storage\.plugAgent)/],
 	["browser", /^(laptop|phone)\./],
 	["edge", /^(edge\.|rack\.antenna)/],
 	["stream", /^(queue|patch\.edge)/],
@@ -746,10 +826,8 @@ if (process.argv.includes("--sizes")) {
 const screenOf = (line) => line.map((point) => at(point).map(f2));
 /** The middle of a screen's top edge, where its device's radio is. */
 const topOf = (F, w, h) => G.add3(G.add3(F.o, G.mul3(F.u, w / 2)), G.mul3(F.v, h));
-/** A batch's flight over the air: up from the device's radio, over, and down onto the left antenna's tip. */
-const flight = (from) => {
-	const [x, y] = ANTENNA.at[0];
-	const to = [x, y, TOP + 5 + ANTENNA.height];
+/** A flight over the air: up from `from`, over, and down onto `to`. */
+const flight = (from, to) => {
 	const lift = G.add3(G.mul3(G.add3(from, to), 0.5), [0, 0, 26]);
 	return Array.from({ length: 33 }, (_, i) => {
 		const t = i / 32;
@@ -759,15 +837,29 @@ const flight = (from) => {
 		);
 	});
 };
+/** Each device's radio, and the left antenna's tip, where a batch lands. */
+const RADIO = {
+	laptop: topOf(LID_F, LAP.w, LID.height),
+	phone: topOf(PHONE_F, PHONE.w, PHONE.height),
+};
+const TIP = [ANTENNA.at[0][0], ANTENNA.at[0][1], TOP + 5 + ANTENNA.height];
+/** The middle of the agent's ring, where its changes leave over the air. */
+const RING_AT = [AGENT.x + AGENT.w / 2, AGENT.y + AGENT.d / 2, AGENT_H];
 const AIR = {
-	laptop: flight(topOf(LID_F, LAP.w, LID.height)),
-	phone: flight(topOf(PHONE_F, PHONE.w, PHONE.height)),
+	laptop: flight(RADIO.laptop, TIP),
+	phone: flight(RADIO.phone, TIP),
+};
+const CHANGE = {
+	laptop: flight(RING_AT, RADIO.laptop),
+	phone: flight(RING_AT, RADIO.phone),
 };
 const DATA = {
 	routes: {
 		air: { laptop: screenOf(AIR.laptop), phone: screenOf(AIR.phone) },
 		edge: screenOf(ROUTES.edge),
 		stream: screenOf(ROUTES.stream),
+		feedback: screenOf(ROUTES.agent),
+		change: { laptop: screenOf(CHANGE.laptop), phone: screenOf(CHANGE.phone) },
 	},
 	/** How many characters of an event's name each device's terminal has room for. */
 	chars: { laptop: 15, phone: 10 },
@@ -852,7 +944,7 @@ writeFileSync(
 writeFileSync(
 	join(FEATURE, "data.gen.ts"),
 	`${HEAD}\n/** The drawing's box, in viewBox units. */\nexport const WIDTH = ${W};\nexport const HEIGHT = ${H};\n\n` +
-		`/** The pulses' paths on screen, over the air and down the patch cables, what each terminal has room for, and where a tap's label shows. */\nexport const DATA = ${JSON.stringify(DATA)} as const;\n`,
+		`/** The pulses' paths on screen, over the air and along the patch cables, what each terminal has room for, and where a tap's label shows. */\nexport const DATA = ${JSON.stringify(DATA)} as const;\n`,
 );
 
 const PREVIEW_CSS = `
@@ -885,7 +977,7 @@ if (preview) {
 			fig: "Fig. 1",
 			title: "Rack",
 			hint: "Tap to send an event",
-			readout: "next roll 0:20",
+			readout: "next roll 0:05",
 			body: `<div class="iso-stage">${svg}</div>`,
 		});
 		const page = k.pageHtml({

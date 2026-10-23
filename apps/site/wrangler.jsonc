@@ -6,17 +6,32 @@
   "main": "@tanstack/react-start/server-entry",
   "compatibility_date": "2026-08-15",
   "compatibility_flags": ["nodejs_compat"],
-  // plovent's deployment, reached on Cloudflare's network: both Workers are on
+  // Plovent's deployment, reached on Cloudflare's network: both Workers are on
   // this account's workers.dev, where a fetch from one Worker to another gets
   // error 1042. Its `Site` entrypoint also gives the project's local flags
   // feed, so pages' flags are decided here, never waited for. In local
-  // development, with no deployment running beside the site, plovent asks it
+  // development, with no deployment running beside the site, Plovent asks it
   // over the internet. vite.config.ts names it.
   "services": [{ "binding": "PLOVENT", "service": "plovent-test", "entrypoint": "Site" }],
+  // The feedback form (features/landing/feedback/server.ts). It can send only to
+  // feedback@plovent.com, and only from noreply@mail.plovent.com (onboarded to
+  // Email Sending); Email Routing forwards feedback@ to a person. Turnstile's
+  // site key is the TURNSTILE_SITE_KEY var and its secret TURNSTILE_SECRET.
+  // A few messages a minute from any one address.
+  "ratelimits": [
+    { "name": "FEEDBACK_LIMIT", "namespace_id": "1001", "simple": { "limit": 3, "period": 60 } },
+  ],
+  "send_email": [
+    {
+      "name": "FEEDBACK",
+      "destination_address": "feedback@plovent.com",
+      "allowed_sender_addresses": ["noreply@mail.plovent.com"],
+    },
+  ],
   "observability": {
     "enabled": true,
     "logs": { "invocation_logs": true },
-    // Traces and Issues: plovent's middleware puts the visitor's random ids
+    // Traces and Issues: Plovent's middleware puts the visitor's random ids
     // on each request's span, so an issue says whom it hit.
     "traces": { "enabled": true },
     "issues": { "enabled": true },

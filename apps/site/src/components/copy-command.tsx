@@ -73,12 +73,13 @@ export function CopyCommand({
 				aria-label={`Copy the ${link ? "link" : "command"}, ${command}`}
 				onClick={(event) => void copy(event.currentTarget)}
 			>
-				<span ref={text}>
+				{/* Where there's too little room, the command ends in an ellipsis: the copy is still whole. */}
+				<span ref={text} className="min-w-0 truncate">
 					{!link && <span className="text-accent">$ </span>}
 					{command}
 				</span>
 				<span
-					className="grid rounded-corner bg-raised px-2.25 py-1.75 font-mono text-label font-medium uppercase leading-none tracking-label transition-colors duration-200 ease-gentle group-hover:bg-line group-data-copied:bg-good-tint group-data-copied:text-good"
+					className="grid flex-none rounded-corner bg-raised px-2.25 py-1.75 font-mono text-label font-medium uppercase leading-none tracking-label transition-colors duration-200 ease-gentle group-hover:bg-line group-data-copied:bg-good-tint group-data-copied:text-good"
 					aria-hidden="true"
 				>
 					<span

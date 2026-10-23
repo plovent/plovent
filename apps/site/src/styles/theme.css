@@ -173,6 +173,8 @@
 	--stage-recorded: oklch(64.5% 0.168 50);
 	--stage-sent: oklch(62.3% 0.214 259.815);
 	--stage-landed: oklch(59.6% 0.145 163.225);
+	/* a change your agent sends the site, after the stages */
+	--agent-change: oklch(58% 0.2 300);
 
 	/* the wordmark's orb, until public/mark.png paints its sunset over it */
 	--orb: #ff8a3d;
@@ -260,6 +262,7 @@
 		--stage-recorded: oklch(73.9% 0.177 58.2);
 		--stage-sent: oklch(70.7% 0.165 254.624);
 		--stage-landed: oklch(76.5% 0.177 163.223);
+		--agent-change: oklch(72% 0.17 300);
 		--series-2: #eeb720;
 		--drawing-paper: #1d1c1b;
 		--drawing-face: #262423;
@@ -326,6 +329,7 @@
 	--stage-recorded: oklch(73.9% 0.177 58.2);
 	--stage-sent: oklch(70.7% 0.165 254.624);
 	--stage-landed: oklch(76.5% 0.177 163.223);
+	--agent-change: oklch(72% 0.17 300);
 	--series-2: #eeb720;
 	--drawing-paper: #1d1c1b;
 	--drawing-face: #262423;

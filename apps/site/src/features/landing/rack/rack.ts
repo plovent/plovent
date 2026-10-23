@@ -5,6 +5,9 @@
  * antennas, and the edge server's ACK light blinks once for each answer; a
  * second pulse takes the batch down the patch cable into the queue's LED bar.
  * At the roll the bar drains down to the storage shelf, a light per event.
+ * Then your agent, the box on the desk, reads what landed down its own cable,
+ * its ring of lights turning while it works, and sends a change back over the
+ * air to the site on the device, where it shows as a line of its own.
  *
  * Nothing moves unless `live` says so, and every display reads what the
  * rack holds right now. Offscreen, or under reduced motion, it all arrives at
@@ -25,9 +28,11 @@ export interface RackCounts {
 	readonly waiting: number;
 	/** On the storage shelf. */
 	readonly landed: number;
+	/** Sent to the site by your agent. */
+	readonly changes: number;
 }
 
-const NO_COUNTS: RackCounts = { recorded: 0, ok: 0, waiting: 0, landed: 0 };
+const NO_COUNTS: RackCounts = { recorded: 0, ok: 0, waiting: 0, landed: 0, changes: 0 };
 
 interface RackOptions {
 	/** Called whenever a count changes. */
@@ -44,6 +49,8 @@ export interface Rack {
 }
 
 type Flat = readonly [number, number];
+/** What a pulse of light carries: events at a stage, or a change from your agent. */
+type Light = Stage | "change";
 type Line = readonly Flat[];
 
 /** Where an event is in the rack, in the order it passes through. */
@@ -67,6 +74,12 @@ const LIGHT_SPEED = 0.42;
 const BLINK = 110;
 const STEP = 70;
 const RIPPLE = 620;
+/** How long your agent works on what it read, and how fast its ring turns meanwhile. */
+const THINK = 1800;
+const TURN = 80;
+
+/** The changes your agent sends, in turn: short enough for the phone's terminal. */
+const CHANGES = ["↑ new copy", "↑ cta 25%", "↑ fix 404", "↑ fast img", "↑ new cta"];
 
 const lengthOf = (line: Line) => {
 	let total = 0;
@@ -109,6 +122,9 @@ export function mountRack(svg: SVGSVGElement, { onCounts, onSay }: RackOptions):
 	const timer = svg.querySelector('[data-part="timer"]');
 	const cells = [...svg.querySelectorAll("[data-cell]")];
 	const landedText = svg.querySelector('[data-part="landed"]');
+	const ring = [...svg.querySelectorAll("[data-ring]")];
+	const changesText = svg.querySelector('[data-part="changes"]');
+	const change = DATA.routes.change[device];
 	const lights = svg.querySelector('[data-slot="pulse"]');
 
 	const still = matchMedia("(prefers-reduced-motion: reduce)");
@@ -116,7 +132,9 @@ export function mountRack(svg: SVGSVGElement, { onCounts, onSay }: RackOptions):
 	const instant = () => still.matches || !visible;
 
 	const tracked = new Map<number, Tracked>();
-	const order: number[] = [];
+	/** The terminal's lines, oldest first: an event by its id, or a change your agent sent. */
+	const log: Array<number | string> = [];
+	let changes = 0;
 	let counts: RackCounts = NO_COUNTS;
 
 	/** Counts are read off where events are, so the key and the displays always agree. */
@@ -136,12 +154,13 @@ export function mountRack(svg: SVGSVGElement, { onCounts, onSay }: RackOptions):
 			if (item.place === "queue") waiting++;
 			if (item.place === "shelf") landed++;
 		}
-		const next = { recorded: tracked.size, ok, waiting, landed };
+		const next = { recorded: tracked.size, ok, waiting, landed, changes };
 		const changed =
 			next.recorded !== counts.recorded ||
 			next.ok !== counts.ok ||
 			next.waiting !== counts.waiting ||
-			next.landed !== counts.landed;
+			next.landed !== counts.landed ||
+			next.changes !== counts.changes;
 		counts = next;
 		if (changed) onCounts(counts);
 		paint();
@@ -154,23 +173,21 @@ export function mountRack(svg: SVGSVGElement, { onCounts, onSay }: RackOptions):
 				? "landed"
 				: "sent";
 
-	/** The displays: the terminal's last lines, the edge's count, the bar, the shelf. */
+	/** The displays: the terminal's last lines, the edge's count, the bar, the shelf, the agent's count. */
 	const paint = () => {
-		const recent = order.slice(-lines.length);
+		const recent = log.slice(-lines.length);
 		lines.forEach((line, index) => {
-			const id = recent[index];
-			const item = id === undefined ? undefined : tracked.get(id);
-			line.dataset.stage = item ? stageOf(item) : "";
+			const entry = recent[index];
+			const item = typeof entry === "number" ? tracked.get(entry) : undefined;
+			line.dataset.stage = typeof entry === "string" ? "change" : item ? stageOf(item) : "";
 			const text = line.querySelector("text");
-			const name = item
-				? item.event.length > chars
-					? `${item.event.slice(0, chars - 1)}…`
-					: item.event
-				: "";
+			const said = typeof entry === "string" ? entry : (item?.event ?? "");
+			const name = said.length > chars ? `${said.slice(0, chars - 1)}…` : said;
 			if (text && text.textContent !== name) text.textContent = name;
 		});
 		if (okText) okText.textContent = pad(counts.ok);
 		if (landedText) landedText.textContent = pad(counts.landed);
+		if (changesText) changesText.textContent = pad(counts.changes);
 		segments.forEach((segment, index) =>
 			segment.toggleAttribute("data-on", index < counts.waiting),
 		);
@@ -194,7 +211,7 @@ export function mountRack(svg: SVGSVGElement, { onCounts, onSay }: RackOptions):
 		until: number;
 		onArrive: (now: number) => void;
 	}> = [];
-	const pulse = (now: number, line: Line, stage: Stage, onArrive: (now: number) => void) => {
+	const pulse = (now: number, line: Line, stage: Light, onArrive: (now: number) => void) => {
 		if (instant() || !lights) {
 			onArrive(now);
 			return;
@@ -207,14 +224,14 @@ export function mountRack(svg: SVGSVGElement, { onCounts, onSay }: RackOptions):
 		pulses.push({ node, line, at: now, until: now + lengthOf(line) / LIGHT_SPEED, onArrive });
 	};
 
-	/** Rings spreading from the device's radio as a batch leaves it. */
+	/** Rings spreading from a radio as something leaves it over the air: a batch from the device, a change from your agent. */
 	const ripples: Array<{ node: SVGCircleElement; at: number }> = [];
-	const ripple = (now: number) => {
+	const ripple = (now: number, [x, y]: Flat, light: Light) => {
 		if (instant() || !lights) return;
-		const [x, y] = air[0] ?? [0, 0];
 		for (const delay of [0, 160]) {
 			const node = document.createElementNS(SVG_NS, "circle");
 			node.setAttribute("class", "dw-ripple");
+			node.dataset.stage = light;
 			node.setAttribute("cx", x.toFixed(1));
 			node.setAttribute("cy", y.toFixed(1));
 			node.setAttribute("r", "0");
@@ -242,7 +259,7 @@ export function mountRack(svg: SVGSVGElement, { onCounts, onSay }: RackOptions):
 	/** A batch the client sent: over the air, one answer at a time at the edge, then down to the queue. */
 	const send = (ids: readonly number[], now: number) => {
 		move(ids, "cable");
-		ripple(now);
+		ripple(now, air[0] ?? [0, 0], "recorded");
 		pulse(now, air, "recorded", (arrived) => {
 			ids.forEach((id, index) =>
 				after(arrived, index * BLINK, (t) => {
@@ -270,9 +287,34 @@ export function mountRack(svg: SVGSVGElement, { onCounts, onSay }: RackOptions):
 		after(now, ids.length * STEP, (emptied) =>
 			pulse(emptied, DATA.routes.stream, "landed", (arrived) => {
 				ids.forEach((id, index) => after(arrived, index * STEP, () => move([id], "shelf")));
+				after(arrived, ids.length * STEP, (t) => think(ids.length, t));
 			}),
 		);
 	};
+
+	/** Your agent's ring turns while it works, from `thinking` until `thoughtUntil`. */
+	let thinking = 0;
+	let thoughtUntil = 0;
+	/** Your agent reads what landed down its cable, works on it, and sends the site a change over the air. */
+	const think = (read: number, now: number) =>
+		pulse(now, DATA.routes.feedback, "landed", (arrived) => {
+			if (!instant()) {
+				if (arrived >= thoughtUntil) thinking = arrived;
+				thoughtUntil = Math.max(thoughtUntil, arrived + THINK);
+			}
+			after(arrived, THINK, (t) => {
+				const text = CHANGES[changes % CHANGES.length] ?? "";
+				ripple(t, change[0] ?? [0, 0], "change");
+				pulse(t, change, "change", () => {
+					changes++;
+					log.push(text);
+					recount();
+					onSay(
+						`Your agent read ${read} ${read === 1 ? "event" : "events"} and sent the site a change: ${text.slice(2)}.`,
+					);
+				});
+			});
+		});
 
 	const roll = (landed: readonly LiveEntry[], now: number) => {
 		const ready: number[] = [];
@@ -327,9 +369,22 @@ export function mountRack(svg: SVGSVGElement, { onCounts, onSay }: RackOptions):
 			blinkUntil = 0;
 			ack?.removeAttribute("data-on");
 		}
+		// The ring: one light runs round it with a short tail, until the work is done.
+		const working = thoughtUntil > now && !instant();
+		if (!working) thoughtUntil = 0;
+		const head = Math.floor((now - thinking) / TURN);
+		ring.forEach((light, index) => {
+			const behind = (head - index + ring.length * 4) % ring.length;
+			light.toggleAttribute("data-on", working && behind === 0);
+			light.toggleAttribute("data-trail", working && behind > 0 && behind < 4);
+		});
 	};
 	const moving = () =>
-		later.length > 0 || pulses.length > 0 || ripples.length > 0 || blinkUntil > 0;
+		later.length > 0 ||
+		pulses.length > 0 ||
+		ripples.length > 0 ||
+		blinkUntil > 0 ||
+		thoughtUntil > 0;
 
 	/** The queue's timer counts down to the model's own next roll, changing on the second. */
 	let clock = 0;
@@ -352,7 +407,7 @@ export function mountRack(svg: SVGSVGElement, { onCounts, onSay }: RackOptions):
 			place: entry.stage === "recorded" ? "laptop" : entry.stage === "sent" ? "queue" : "shelf",
 			rolled: false,
 		});
-		order.push(entry.id);
+		log.push(entry.id);
 	}
 	recount();
 	onCounts(counts);
@@ -369,7 +424,7 @@ export function mountRack(svg: SVGSVGElement, { onCounts, onSay }: RackOptions):
 
 	const offRecorded = live.on("recorded", (entry) => {
 		tracked.set(entry.id, { id: entry.id, event: entry.event, place: "laptop", rolled: false });
-		order.push(entry.id);
+		log.push(entry.id);
 		recount();
 		kick();
 	});

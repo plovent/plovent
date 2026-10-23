@@ -225,11 +225,11 @@ catalogs:
       specifier: 0.62.0
       version: 0.62.0
     '@liquidglassjs/core':
-      specifier: 0.5.3
-      version: 0.5.3
+      specifier: 0.6.1
+      version: 0.6.1
     '@liquidglassjs/react':
-      specifier: 0.5.3
-      version: 0.5.3
+      specifier: 0.6.1
+      version: 0.6.1
     '@modelcontextprotocol/client':
       specifier: 2.1.0
       version: 2.1.0
@@ -338,9 +338,15 @@ catalogs:
     kysely:
       specifier: 0.29.6
       version: 0.29.6
+    lucide:
+      specifier: 1.52.0
+      version: 1.52.0
     luxon:
       specifier: 3.7.2
       version: 3.7.2
+    morphicons:
+      specifier: 1.7.1
+      version: 1.7.1
     nanostores:
       specifier: 1.5.3
       version: 1.5.3
@@ -613,10 +619,10 @@ importers:
         version: 16.15.14(@date-fns/tz@1.5.0)(@types/mdx@2.0.14)(@types/react@19.3.0)(date-fns@4.4.0)(fumadocs-core@16.15.14(@mdx-js/mdx@3.1.1(supports-color@10.2.2))(@tanstack/react-router@1.170.39(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@types/estree-jsx@1.0.5)(@types/hast@3.0.5)(@types/mdast@4.0.4)(@types/react@19.3.0)(lucide-react@1.48.0(react@19.3.0))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@10.2.2)(zod@4.6.5))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(tailwindcss@4.3.3)
       '@liquidglassjs/core':
         specifier: 'catalog:'
-        version: 0.5.3(astro@7.3.5(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))
+        version: 0.6.1(astro@7.3.5(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))
       '@liquidglassjs/react':
         specifier: 'catalog:'
-        version: 0.5.3(astro@7.3.5(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(react@19.3.0)
+        version: 0.6.1(astro@7.3.5(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(react@19.3.0)
       '@orb3d/core':
         specifier: 'catalog:'
         version: 0.3.0(playwright@1.63.0)
@@ -647,6 +653,12 @@ importers:
       geoglyph:
         specifier: 'catalog:'
         version: 0.4.0(react@19.3.0)
+      lucide:
+        specifier: 'catalog:'
+        version: 1.52.0
+      morphicons:
+        specifier: 'catalog:'
+        version: 1.7.1(react@19.3.0)
       react:
         specifier: 'catalog:'
         version: 19.3.0
@@ -2505,16 +2517,16 @@ packages:
   '@levischuck/tiny-cbor@0.2.11':
     resolution: {integrity: sha512-llBRm4dT4Z89aRsm6u2oEZ8tfwL/2l6BwpZ7JcyieouniDECM5AqNgr/y08zalEIvW3RSK4upYyybDcmjXqAow==}
 
-  '@liquidglassjs/core@0.5.3':
-    resolution: {integrity: sha512-coyi7V4GoX4hE082uwahezPuJg7ZJTEvp3DwMAXleFyZ1AfYS6EAwLlUjqNgO51/Y6VjBkiSqFISBBLqRenyoQ==}
+  '@liquidglassjs/core@0.6.1':
+    resolution: {integrity: sha512-wGpvItEVHHnAFNSkQ9eXyR0d3unZWDef5i59RMEgBByZUBS8yzVnZ18wmLYbXXTyoI7WV6ZxdG8e2/8pB3bB5Q==}
     peerDependencies:
       astro: '>=4'
     peerDependenciesMeta:
       astro:
         optional: true
 
-  '@liquidglassjs/react@0.5.3':
-    resolution: {integrity: sha512-sU5iYhAE9aFL331LT00BqgRi8s4uzQMNvjJLZYZerZmzLye8prf9hA9lxVmY4SmjDRGjAQWIpEfFKXW3G7hswg==}
+  '@liquidglassjs/react@0.6.1':
+    resolution: {integrity: sha512-QVwbFKwiszTLrY5n2s/Px5bfFiGypSofR1ctWfJhOfINZdxBdDGbRLJiugRJNH1D4ozSVHAjn8vRVLjOm2tnpw==}
     peerDependencies:
       react: '>=18'
 
@@ -4946,6 +4958,9 @@ packages:
     peerDependencies:
       react: ^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0
 
+  lucide@1.52.0:
+    resolution: {integrity: sha512-XlP0U+m3seobjTPfT0Ybg9YqJeTwSxx1I6R2Ty7vwpA/4HtibMbV28p9tW7AnIwb77YkTboK9x/OPBEqGAzCFg==}
+
   luxon@3.7.2:
     resolution: {integrity: sha512-vtEhXh/gNjI9Yg1u4jX/0YVPMvxzHuGgCm6tC5kZyb08yjGWGnqAjGJvcXbqQR2P3MyMEFnRbpcdFS6PBcLqew==}
     engines: {node: '>=12'}
@@ -5134,6 +5149,26 @@ packages:
 
   mitt@3.0.1:
     resolution: {integrity: sha512-vKivATfr97l2/QBCYAkXYDbrIWPM2IIKEl7YPhjCvKlG3kE2gm+uBo6nEXK3M5/Ffh/FLpKExzOQ3JJoJGFKBw==}
+
+  morphicons@1.7.1:
+    resolution: {integrity: sha512-q5ylxy5/d7vBg0OAzanlooXf05PekovMYDuuQVpr6vAQZxl99lrJbaIi+jJ32PXQf9WEEaDO2pbNBsx1ZhEnFQ==}
+    peerDependencies:
+      react: '>=18'
+      react-native: '>=0.71'
+      react-native-svg: '>=14'
+      svelte: '>=5'
+      vue: '>=3.3'
+    peerDependenciesMeta:
+      react:
+        optional: true
+      react-native:
+        optional: true
+      react-native-svg:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
 
   motion-dom@12.43.0:
     resolution: {integrity: sha512-azKON4d9S65PEoFUiQTMTgPheEmzf2QngdRc50AKfJp9Q9mmcBVw22c8eMq9k8kxOFHdL7+WZY7N/5F/lwiDag==}
@@ -7067,13 +7102,13 @@ snapshots:
 
   '@levischuck/tiny-cbor@0.2.11': {}
 
-  '@liquidglassjs/core@0.5.3(astro@7.3.5(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))':
+  '@liquidglassjs/core@0.6.1(astro@7.3.5(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))':
     optionalDependencies:
       astro: 7.3.5(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1)
 
-  '@liquidglassjs/react@0.5.3(astro@7.3.5(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(react@19.3.0)':
+  '@liquidglassjs/react@0.6.1(astro@7.3.5(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(react@19.3.0)':
     dependencies:
-      '@liquidglassjs/core': 0.5.3(astro@7.3.5(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))
+      '@liquidglassjs/core': 0.6.1(astro@7.3.5(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))
       react: 19.3.0
     transitivePeerDependencies:
       - astro
@@ -9240,6 +9275,8 @@ snapshots:
     dependencies:
       react: 19.3.0
 
+  lucide@1.52.0: {}
+
   luxon@3.7.2: {}
 
   magic-string@0.30.21:
@@ -9707,6 +9744,10 @@ snapshots:
   minimist@1.2.8: {}
 
   mitt@3.0.1: {}
+
+  morphicons@1.7.1(react@19.3.0):
+    optionalDependencies:
+      react: 19.3.0
 
   motion-dom@12.43.0:
     dependencies:

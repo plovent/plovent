@@ -2,7 +2,7 @@
   "name": "@plovent/site",
   "version": "0.0.0",
   "private": true,
-  "description": "plovent's website: the landing page, running the browser client live, with the dashboard demo.",
+  "description": "Plovent's website: the landing page, running the browser client live, with the dashboard demo.",
   "type": "module",
   "scripts": {
     "dev": "vite dev",
@@ -32,6 +32,8 @@
     "fumadocs-core": "catalog:",
     "fumadocs-mdx": "catalog:",
     "geoglyph": "catalog:",
+    "lucide": "catalog:",
+    "morphicons": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:"
   },

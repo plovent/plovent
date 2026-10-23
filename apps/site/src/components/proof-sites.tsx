@@ -1,0 +1,46 @@
+import { PrincipleStash } from "./principle-stash.tsx";
+
+/**
+ * The sites Plovent runs on today, each as the site sets its own name, linking
+ * to it. They're the people behind Plovent's own sites, so the list is short
+ * and true rather than long.
+ */
+export function ProofSites({ onVisit }: { onVisit?: (site: string, link: HTMLElement) => void }) {
+	const link =
+		"inline-flex items-center gap-2 text-body text-ink no-underline transition-colors duration-200 ease-gentle hover:text-strong";
+	return (
+		<ul className="m-0 flex list-none flex-wrap items-center gap-x-8 gap-y-3 p-0">
+			<li>
+				<a
+					className={link}
+					href="https://principlestash.com"
+					aria-label="Principle Stash"
+					onClick={(event) => onVisit?.("principlestash.com", event.currentTarget)}
+				>
+					<PrincipleStash />
+				</a>
+			</li>
+			<li>
+				<a
+					className={link}
+					href="https://cashx.id"
+					onClick={(event) => onVisit?.("cashx.id", event.currentTarget)}
+				>
+					<img className="size-6" src="/cashx-mark.webp" alt="" width={24} height={24} />
+					<span className="font-display font-medium tracking-head">cashx.id</span>
+				</a>
+			</li>
+			<li>
+				<a
+					className={link}
+					href="https://obrigado.dev"
+					onClick={(event) => onVisit?.("obrigado.dev", event.currentTarget)}
+				>
+					<img className="size-6" src="/obrigado-mark.svg" alt="" width={24} height={24} />
+					<span className="font-display font-medium tracking-head">obrigado.dev</span>
+				</a>
+			</li>
+			<li className="text-small text-muted">and this page</li>
+		</ul>
+	);
+}

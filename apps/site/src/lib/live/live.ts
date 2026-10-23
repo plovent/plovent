@@ -21,7 +21,7 @@ import { answerBatch, readBody } from "./ingest.ts";
 
 export type { Stage };
 
-export const ROLL_MS = 20_000;
+export const ROLL_MS = 5_000;
 
 /** Where an event came from on screen: the control pressed, or a point tapped. */
 export type Origin = Element | { readonly x: number; readonly y: number };

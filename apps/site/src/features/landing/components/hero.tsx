@@ -4,15 +4,13 @@ import { AgentCopy } from "../../../components/agent-copy.tsx";
 import { CloudflareLogo } from "../../../components/cloudflare-logo.tsx";
 import { ButtonList } from "../../../components/button.tsx";
 import { InstallCommand } from "../../../components/install-command.tsx";
-import { Droplet } from "../../../components/droplet.tsx";
-import { Label } from "../../../components/label.tsx";
 import { Box, Grid, Row } from "../../../components/ui/box.tsx";
 import { Text } from "../../../components/ui/text.tsx";
 import { WeatherHero } from "../../../components/weather-hero.tsx";
 import { live } from "../../../lib/live/live.ts";
 import { MiniRack } from "../rack/mini-rack.tsx";
 
-const HEADLINE = ["The", "missing", "context", "layer", "for", "Cloudflare."];
+const HEADLINE = ["The", "missing", "context", "layer", "for", "your", "Cloudflare", "website."];
 
 /** The hero: local weather, the pitch on the left, and the mini rack on the glass. */
 export function Hero() {
@@ -39,9 +37,6 @@ export function Hero() {
 				passThrough
 			>
 				<Grid alignContent="center" gap="xl" passThrough>
-					<Label tone="accent" dot enter={0}>
-						Analytics, errors, replays, flags and experiments
-					</Label>
 					{/* The headline arrives word by word, 40ms apart: first view only. */}
 					<Text as="h1" id="hero-title" variant="h1" tone="hero-ink">
 						{HEADLINE.map((word, i) => (
@@ -54,9 +49,9 @@ export function Hero() {
 						))}
 					</Text>
 					<Text as="p" variant="lede" tone="hero-copy" maxWidth="lede" enter={380}>
-						Who visits, what they do, what broke and whether the last change worked, kept in your
-						own account where you and your agent can act on it. Today, a site you understand; next,
-						one that improves itself.
+						Analytics, errors, replays, flags and experiments: who visits, what they do, what broke
+						and whether the last change worked, kept in your own account where you and your agent
+						can act on it. Today, a site you understand; next, one that improves itself.
 					</Text>
 					<ButtonList
 						enter={440}
@@ -91,17 +86,6 @@ export function Hero() {
 							}
 						/>
 					</Row>
-					<Text as="p" variant="small" tone="hero-copy" maxWidth="hint" enter={560}>
-						<Row as="span" alignItems="start" gap="s">
-							<Box as="span" marginTop="2xs">
-								<Droplet stage="recorded" size="xl" />
-							</Box>
-							<Text>
-								Tap the glass. Each tap is an event, and its droplet changes colour as it moves
-								through the pipeline.
-							</Text>
-						</Row>
-					</Text>
 				</Grid>
 				<MiniRack />
 			</Grid>

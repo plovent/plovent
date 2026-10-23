@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 
-import { EventTip, EventToast, type EventView } from "../../../components/event.tsx";
+import { EventTip, EventToast, type EventView, type Size } from "../../../components/event.tsx";
 import { Box } from "../../../components/ui/box.tsx";
 import { live, type LiveEntry } from "../../../lib/live/live.ts";
 
 const LINGER = 2600;
 const LEAVE = 760;
-const VISIBLE_TOASTS = 4;
-const VISIBLE_TIPS = 4;
+/** How many of a stack show, in depth behind its front: Sonner's three. */
+const VISIBLE_TOASTS = 3;
+const VISIBLE_TIPS = 3;
 /** How near a new tip's point must be to a showing one's, in px, to join its stack. */
 const NEAR = { x: 120, y: 56 };
 
@@ -57,6 +58,14 @@ const view = (shown: Shown): EventView => ({ ...shown, status: stageLabel(shown)
  */
 export function EventToasts() {
 	const [shown, setShown] = useState<Shown[]>([]);
+	// Each one's own size, so those behind a stack's front can take its size.
+	const [sizes, setSizes] = useState<ReadonlyMap<number, Size>>(new Map());
+	const measured = (id: number, size: Size) =>
+		setSizes((was) => {
+			const old = was.get(id);
+			if (old && old.w === size.w && old.h === size.h) return was;
+			return new Map(was).set(id, size);
+		});
 	useEffect(() => {
 		const timers = new Set<ReturnType<typeof setTimeout>>();
 		const later = (fn: () => void, ms: number) => {
@@ -98,7 +107,14 @@ export function EventToasts() {
 				LINGER + (point ? 0 : 1400),
 			);
 			later(
-				() => setShown((list) => list.filter((s) => s.id !== entry.id)),
+				() => {
+					setShown((list) => list.filter((s) => s.id !== entry.id));
+					setSizes((was) => {
+						const next = new Map(was);
+						next.delete(entry.id);
+						return next;
+					});
+				},
 				LINGER + (point ? 0 : 1400) + LEAVE,
 			);
 		});
@@ -118,6 +134,10 @@ export function EventToasts() {
 	const toasts = shown.filter((s) => !s.at);
 	/** A tip's place in its stack: how many from the same point came after it. */
 	const stackOf = (tip: Shown) => shown.filter((s) => s.at === tip.at && s.id > tip.id).length;
+	/** The newest tip from a point: the front of its stack. */
+	const frontOf = (tip: Shown) =>
+		shown.filter((s) => s.at === tip.at).reduce((a, b) => (b.id > a.id ? b : a), tip);
+	const frontToast = toasts.at(-1);
 	return (
 		<Box aria-live="polite">
 			{shown.map((s) => {
@@ -130,13 +150,24 @@ export function EventToasts() {
 						at={s.at}
 						stack={stack}
 						buried={stack >= VISIBLE_TIPS}
+						front={sizes.get(frontOf(s).id)}
+						id={s.id}
+						onSize={measured}
 					/>
 				);
 			})}
 			{toasts.map((s, i) => {
 				const index = toasts.length - 1 - i;
 				return (
-					<EventToast key={s.id} view={view(s)} index={index} buried={index >= VISIBLE_TOASTS} />
+					<EventToast
+						key={s.id}
+						view={view(s)}
+						index={index}
+						buried={index >= VISIBLE_TOASTS}
+						front={frontToast ? sizes.get(frontToast.id) : undefined}
+						id={s.id}
+						onSize={measured}
+					/>
 				);
 			})}
 		</Box>

@@ -2,15 +2,21 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect } from "react";
 
 import { Frame } from "../components/frame.tsx";
-import { Label } from "../components/label.tsx";
 import { SiteNav } from "../components/site-nav.tsx";
-import { Box, Grid } from "../components/ui/box.tsx";
+import { Box } from "../components/ui/box.tsx";
 import { Text } from "../components/ui/text.tsx";
 import { DashboardDemo } from "../features/dashboard-demo/components/dashboard-demo.tsx";
 import { EventToasts } from "../features/landing/components/event-toasts.tsx";
+import { Closing } from "../features/landing/components/closing.tsx";
+import { Compare } from "../features/landing/components/compare.tsx";
+import { CostCalculator } from "../features/landing/components/cost-calculator.tsx";
 import { Facts } from "../features/landing/components/facts.tsx";
+import { Features } from "../features/landing/components/features.tsx";
 import { Footer } from "../components/footer.tsx";
 import { Hero } from "../features/landing/components/hero.tsx";
+import { Proof } from "../features/landing/components/proof.tsx";
+import { Questions } from "../features/landing/components/questions.tsx";
+import { YourData } from "../features/landing/components/your-data.tsx";
 import { useEngagement } from "../features/landing/use-engagement.ts";
 import { live } from "../lib/live/live.ts";
 
@@ -32,6 +38,7 @@ function Landing() {
 			<Box id="page">
 				<Box as="main" id="top">
 					<Hero />
+					<Proof />
 					<Box
 						as="section"
 						id="dashboard"
@@ -42,22 +49,9 @@ function Landing() {
 						aria-labelledby="demo-title"
 					>
 						<Box marginX="auto" maxWidth="content">
-							<Grid columns="section" alignItems="end" gapX="3xl" gapY="l" marginBottom="2xl">
-								<Grid gap="l">
-									<Label>The dashboard</Label>
-									<Text as="h2" id="demo-title" variant="h2" tone="strong">
-										Your visit, landing in the table.
-									</Text>
-								</Grid>
-								<Text as="p" tone="muted" wrap="pretty">
-									An example project with your own events mixed in, built on Kumo, the component
-									library Cloudflare&apos;s dashboard uses.{" "}
-									<Text as="strong" weight="medium" tone="ink">
-										Events become readable at the next roll, so a number is up to five minutes
-										behind. Here a roll is twenty seconds.
-									</Text>
-								</Text>
-							</Grid>
+							<Text as="h2" id="demo-title" visuallyHidden>
+								The dashboard
+							</Text>
 							<Frame>
 								<DashboardDemo />
 							</Frame>
@@ -66,6 +60,12 @@ function Landing() {
 							</Box>
 						</Box>
 					</Box>
+					<Features />
+					<CostCalculator />
+					<Compare />
+					<YourData />
+					<Questions />
+					<Closing />
 				</Box>
 				<Footer />
 			</Box>

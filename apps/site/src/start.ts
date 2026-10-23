@@ -23,8 +23,11 @@ const policy = (nonce: string) =>
 		"img-src 'self' data: blob:",
 		"font-src 'self'",
 		// The logo's worker uses approximate IP location and current weather;
-		// plovent's client sends its events to the test deployment.
-		"connect-src 'self' https://get.geojs.io https://api.open-meteo.com https://plovent-test.example.workers.dev",
+		// Plovent's client sends its events to the test deployment.
+		"connect-src 'self' https://get.geojs.io https://api.open-meteo.com https://plovent-test.example.workers.dev https://challenges.cloudflare.com",
+		// Turnstile, the feedback form's bot check: its script comes in through the
+		// page's own (strict-dynamic) and runs in a frame of its own.
+		"frame-src https://challenges.cloudflare.com",
 		"worker-src 'self'",
 		"object-src 'none'",
 		"base-uri 'none'",
@@ -60,7 +63,7 @@ const securityHeaders = createMiddleware().server(async ({ next }) => {
 });
 
 export const startInstance = createStart(() => ({
-	// plovent's inside the security headers, which pass it the nonce for its
+	// Plovent's inside the security headers, which pass it the nonce for its
 	// one inline script: each request's span gets the visitor's random ids for
 	// Cloudflare's Issues and traces, a returning visitor's page gets their
 	// flags, and the response its Ray ID.

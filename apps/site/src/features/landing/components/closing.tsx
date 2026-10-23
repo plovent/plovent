@@ -1,0 +1,45 @@
+import { ButtonList } from "../../../components/button.tsx";
+import { CloudflareLogo } from "../../../components/cloudflare-logo.tsx";
+import { Box, Stack } from "../../../components/ui/box.tsx";
+import { Text } from "../../../components/ui/text.tsx";
+import { live } from "../../../lib/live/live.ts";
+
+/** The page's last word: the same two ways in as the hero. */
+export function Closing() {
+	return (
+		<Box
+			as="section"
+			id="get-started"
+			scrollMarginTop="nav"
+			paddingX="gutter"
+			paddingTop="4xl"
+			paddingBottom="5xl"
+			aria-labelledby="closing-title"
+		>
+			<Stack marginX="auto" maxWidth="content" alignItems="start" gap="xl">
+				<Text as="h2" id="closing-title" variant="h2" tone="strong" maxWidth="lede">
+					See your own site the way this page sees you.
+				</Text>
+				<ButtonList
+					actions={[
+						{
+							label: "Sign in with Cloudflare",
+							icon: <CloudflareLogo height={18} />,
+							variant: "cloudflare",
+							href: "/auth/cloudflare",
+							onClick: (event) =>
+								live.capture("cta_clicked", { cta: "closing_sign_in" }, event.currentTarget),
+						},
+						{
+							label: "Read the docs",
+							variant: "primary",
+							href: "/docs",
+							onClick: (event) =>
+								live.capture("cta_clicked", { cta: "closing_docs" }, event.currentTarget),
+						},
+					]}
+				/>
+			</Stack>
+		</Box>
+	);
+}

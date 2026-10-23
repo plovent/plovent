@@ -1,5 +1,6 @@
 import { BuiltBy } from "./built-by.tsx";
 import { Logo, WeatherCredit } from "./logo.tsx";
+import { FeedbackLink } from "./feedback-prompt.tsx";
 import { PrivacyLinks } from "./privacy.tsx";
 import { Box, Row } from "./ui/box.tsx";
 import { Text } from "./ui/text.tsx";
@@ -47,12 +48,13 @@ export function Footer() {
 			>
 				<Logo size="small" />
 				<Text as="p" variant="small" maxWidth="measure">
-					plovent is independent and not affiliated with Cloudflare or PostHog.
-					&ldquo;PostHog&rdquo; is a trademark of PostHog Inc., used to describe interoperability.
+					Plovent is independent and not affiliated with Cloudflare, PostHog, Amplitude, Mixpanel or
+					Heap. Their names and logos are their owners&apos; trademarks, used to describe
+					interoperability and to compare prices.
 				</Text>
 				<Text as="p" variant="small" maxWidth="measure">
 					<Text as="i" upright tone="ink">
-						plovent
+						Plovent
 					</Text>
 					: Catalan for &ldquo;raining&rdquo;. Say PLOH-vent.
 				</Text>
@@ -63,7 +65,10 @@ export function Footer() {
 						<WeatherCredit />
 						<IconsCredit />
 					</Box>
-					<PrivacyLinks />
+					<Row flexWrap alignItems="center" gapX="xl" gapY="s">
+						<FeedbackLink />
+						<PrivacyLinks />
+					</Row>
 				</Row>
 			</Row>
 		</Box>

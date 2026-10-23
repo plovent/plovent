@@ -3,6 +3,7 @@ import interTight from "@fontsource-variable/inter-tight/files/inter-tight-latin
 import { createRootRoute, HeadContent, Scripts } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
+import { Feedback } from "../features/landing/components/feedback.tsx";
 import appCss from "../styles/app.css?url";
 
 const DESCRIPTION =
@@ -14,9 +15,9 @@ export const Route = createRootRoute({
 			{ charSet: "utf-8" },
 			{ name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
 			{ name: "color-scheme", content: "light dark" },
-			{ title: "plovent: the missing context layer for Cloudflare" },
+			{ title: "Plovent: the missing context layer for your Cloudflare website" },
 			{ name: "description", content: DESCRIPTION },
-			{ property: "og:title", content: "plovent" },
+			{ property: "og:title", content: "Plovent" },
 			{ property: "og:description", content: DESCRIPTION },
 		],
 		links: [
@@ -46,6 +47,7 @@ function Document({ children }: { children: ReactNode }) {
 			</head>
 			<body>
 				{children}
+				<Feedback />
 				<Scripts />
 			</body>
 		</html>

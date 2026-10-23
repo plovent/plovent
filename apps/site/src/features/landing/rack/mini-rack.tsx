@@ -1,4 +1,4 @@
-import { type PointerEvent, useEffect, useRef, useState } from "react";
+import { type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
 import { Drawing, DrawingPlate } from "../../../components/drawing.tsx";
 import { Droplet } from "../../../components/droplet.tsx";
@@ -6,30 +6,62 @@ import { Morph } from "../../../components/morph.tsx";
 import { Text } from "../../../components/ui/text.tsx";
 import { live } from "../../../lib/live/live.ts";
 import { reportError } from "../../../lib/report.ts";
-import type { Stage } from "../../../lib/stage.ts";
 import { HEIGHT, WIDTH } from "./data.gen.ts";
 import type { Rack, RackCounts } from "./rack.ts";
 
 const DESCRIPTION =
-	"A laptop, or on a touch screen a phone on a stand, its terminal listing the events this page records, beside a ten-unit desktop rack with two antennas on top: an edge server at the top, a queue with an LED bar and a countdown to the roll, a fan, a storage shelf of four drive sleds, a vent and a power strip. Patch cables run down the rack's front from the edge server to the queue and from the queue to the storage shelf.";
+	"A laptop, or on a touch screen a phone on a stand, its terminal listing the events this page records, beside a ten-unit desktop rack with two antennas on top: an edge server at the top, a queue with an LED bar and a countdown to the roll, a fan, a storage shelf of four drive sleds, a vent and a power strip. Patch cables run down the rack's front from the edge server to the queue and from the queue to the storage shelf, and a third from the storage shelf to your agent, a small box on the desk in front of the rack with a ring of lights on its top.";
 
-/** The pipeline's stages, each a group of the drawing's parts (`data-group`). */
+/** Your agent's swatch: the ring of lights on its top. */
+const Ring = () => (
+	<svg className="size-3 flex-none" viewBox="0 0 12 12" aria-hidden="true">
+		<circle cx="6" cy="6" r="4.2" fill="none" stroke="var(--agent-change)" strokeWidth="2.4" />
+	</svg>
+);
+
+/** The pipeline's stages, and your agent at its end, each a group of the drawing's parts (`data-group`). */
 const KEYS: ReadonlyArray<{
-	id: "browser" | "edge" | "stream" | "table";
+	id: "browser" | "edge" | "stream" | "table" | "agent";
 	count: keyof RackCounts;
-	stage: Stage;
+	swatch: ReactNode;
 	label: string;
-	unit: string;
+	/** What the count counts: one word, or a singular and a plural. */
+	unit: string | readonly [one: string, many: string];
 }> = [
-	{ id: "browser", count: "recorded", stage: "recorded", label: "This browser", unit: "recorded" },
-	{ id: "edge", count: "ok", stage: "sent", label: "Nearest Cloudflare location", unit: "ok" },
-	{ id: "stream", count: "waiting", stage: "sent", label: "Pipelines stream", unit: "waiting" },
+	{
+		id: "browser",
+		count: "recorded",
+		swatch: <Droplet stage="recorded" size="sm" />,
+		label: "This browser",
+		unit: "recorded",
+	},
+	{
+		id: "edge",
+		count: "ok",
+		swatch: <Droplet stage="sent" size="sm" />,
+		label: "Nearest Cloudflare location",
+		unit: "ok",
+	},
+	{
+		id: "stream",
+		count: "waiting",
+		swatch: <Droplet stage="sent" size="sm" />,
+		label: "Pipelines stream",
+		unit: "waiting",
+	},
 	{
 		id: "table",
 		count: "landed",
-		stage: "landed",
+		swatch: <Droplet stage="landed" size="sm" />,
 		label: "Iceberg table in your R2",
 		unit: "landed",
+	},
+	{
+		id: "agent",
+		count: "changes",
+		swatch: <Ring />,
+		label: "Your agent",
+		unit: ["tweak", "tweaks"],
 	},
 ];
 const STAGES = new Set<string>(KEYS.map(({ id }) => id));
@@ -56,8 +88,9 @@ const entranceOf = (scene: Element) =>
 /**
  * Where the visitor's own events are right now, as hardware: a laptop, or a
  * phone on a touch screen, that is this browser, beside a desktop rack whose
- * storage shelf is the table in your R2. Tap it, and the event you make shows
- * on the device's screen.
+ * storage shelf is the table in your R2, and your agent on the desk, which
+ * reads what lands there and sends the site a change. Tap it, and the event
+ * you make shows on the device's screen.
  *
  * The page doesn't wait for it: the panel and its key come with the page, and
  * the drawing and the code that moves it load once the panel is near the
@@ -133,13 +166,16 @@ export function MiniRack() {
 					onLeave={() => setFocus(null)}
 				/>
 			}
-			items={KEYS.map(({ id, count, stage, label, unit }) => ({
+			items={KEYS.map(({ id, count, swatch, label, unit }) => ({
 				id,
-				swatch: <Droplet stage={stage} size="sm" />,
+				swatch,
 				label,
 				value: (
 					<>
-						<Morph value={counts?.[count] ?? 0} /> <Text tone="muted">{unit}</Text>
+						<Morph value={counts?.[count] ?? 0} onGlass />{" "}
+						<Text tone="muted">
+							{typeof unit === "string" ? unit : (counts?.[count] ?? 0) === 1 ? unit[0] : unit[1]}
+						</Text>
 					</>
 				),
 			}))}

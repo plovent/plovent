@@ -48,6 +48,8 @@ interface TextProps {
 	display?: keyof typeof DISPLAY;
 	/** Upright, for an <i> that marks a word rather than slanting it. */
 	upright?: boolean;
+	/** Read out, never shown: a heading that what follows it already says. */
+	visuallyHidden?: boolean;
 	/** Arrives on first view after this many ms (the `enter` utility). */
 	enter?: number;
 }
@@ -64,6 +66,7 @@ export function Text({
 	wrap,
 	display,
 	upright,
+	visuallyHidden,
 	enter,
 }: TextProps) {
 	return (
@@ -78,6 +81,7 @@ export function Text({
 					wrap && WRAP[wrap],
 					display && DISPLAY[display],
 					upright && "not-italic",
+					visuallyHidden && "sr-only",
 					enter !== undefined && "enter",
 				) || undefined
 			}

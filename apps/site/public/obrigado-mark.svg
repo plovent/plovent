@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1614 1670" role="img" aria-label="Obrigado">
+  <!--
+    Wordmark initial: the letter O from Fraunces, the site's display serif, bold at wght 700 and
+    opsz 144 (its display cut), instanced from packages/web/public/fonts/fraunces-var.woff2 and
+    filled #56D364 — a bright terminal-mint (GitHub Dark's green, a hair warmer than the
+    palette's ansi-2 green #56d698). Upright: Fraunces ships no italic, so the slant explored
+    earlier was synthetic and is not used here. The counter is a clean ring, echoing the
+    cursor-and-dot favicon.
+  -->
+  <path d="M795 115Q955 115 1084.5 167.0Q1214 219 1307.0 313.5Q1400 408 1449.5 539.0Q1499 670 1499 827Q1499 990 1450.0 1124.5Q1401 1259 1310.5 1355.0Q1220 1451 1095.0 1503.0Q970 1555 819 1555Q659 1555 529.0 1503.5Q399 1452 306.5 1356.5Q214 1261 164.5 1127.0Q115 993 115 828Q115 671 164.5 540.0Q214 409 305.5 314.0Q397 219 521.0 167.0Q645 115 795 115ZM1142 1101Q1142 955 1119.0 815.0Q1096 675 1055.5 553.0Q1015 431 960.5 338.5Q906 246 844.0 194.0Q782 142 716 142Q641 142 586.5 189.0Q532 236 502.0 327.5Q472 419 472 553Q472 702 494.5 845.0Q517 988 558.0 1111.5Q599 1235 652.5 1328.5Q706 1422 768.5 1475.0Q831 1528 897 1528Q976 1528 1030.5 1482.0Q1085 1436 1113.5 1341.5Q1142 1247 1142 1101Z" fill="#56D364"/>
+</svg>
