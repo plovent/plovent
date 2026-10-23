@@ -2,16 +2,17 @@
  * What an install makes, as an isometric scene across the page
  * (scripts/install-scene.mjs writes the drawing): the events' path left to
  * right, what serves beside it in front, each piece with Cloudflare's own
- * product icon on top. The labels are the page's, laid over the drawing, so
- * the names follow what is typed, the deployment's own part of each in the
- * accent.
+ * product icon on top, all on plovent's ground, the sites outside it, and
+ * the events' lights crossing in. The labels are the page's, laid over the
+ * drawing, so the names follow what is typed, the deployment's own part of
+ * each in the accent.
  */
 
 import { type ReactNode, useEffect, useRef } from "react";
 
 import { cx } from "../../lib/cx.ts";
 import { SVG } from "./art.gen.ts";
-import { HEIGHT, LABELS, WIDTH } from "./data.gen.ts";
+import { GROUND, HEIGHT, LABELS, WIDTH } from "./data.gen.ts";
 
 /** The pieces' names, as features/start/install.ts's partsOf makes them. */
 export interface SceneParts {
@@ -79,6 +80,21 @@ export function InstallScene({ prefix, parts }: { prefix: string; parts: ScenePa
 			aria-label={`What installing ${prefix} makes`}
 		>
 			<div className="relative">
+				<div
+					className="scene-ground"
+					style={
+						{
+							"--x": `${(GROUND.x / WIDTH) * 100}%`,
+							"--y": `${(GROUND.y / HEIGHT) * 100}%`,
+							"--w": `${(GROUND.w / WIDTH) * 100}%`,
+							"--h": `${(GROUND.h / HEIGHT) * 100}%`,
+						} as React.CSSProperties
+					}
+				>
+					<span className="scene-ground-name font-mono text-label font-medium text-accent-ink">
+						plovent
+					</span>
+				</div>
 				<svg
 					ref={drawing}
 					className="drawing"

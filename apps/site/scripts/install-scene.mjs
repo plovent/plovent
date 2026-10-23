@@ -13,8 +13,11 @@
  * sign-in Worker and its D1, the queue, the daily job's container, and the
  * token that can only redeploy the Workers. Each wears Cloudflare's own
  * product icon on its top face (cloudflare-docs, src/icons, CC BY 4.0, at
- * 289645c66b); the names are the page's, laid over it, so they follow what
- * is typed.
+ * 289645c66b); the sites, not the install's, wear a browser of our own. All
+ * the install makes, names and all, stands in plovent's ground (GROUND: the
+ * page draws it); the events cross into it from the sites as lights along
+ * the path, coloured by stage as the hero's rack colours them. The names are
+ * the page's, laid over the drawing, so they follow what is typed.
  */
 
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -22,7 +25,19 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as k from "./anatomy/iso-kit.mjs";
-import { ICONS } from "./install-scene-icons.mjs";
+import { ICONS as CLOUDFLARE } from "./install-scene-icons.mjs";
+
+/** The sites' own mark: a browser window, a page in it. Lines in its ink, a block filled. */
+const SITES_ICON = {
+	width: 40,
+	height: 32,
+	body:
+		'<path fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round" d="M4 2.5h32a2.5 2.5 0 0 1 2.5 2.5v22a2.5 2.5 0 0 1-2.5 2.5H4A2.5 2.5 0 0 1 1.5 27V5A2.5 2.5 0 0 1 4 2.5ZM1.5 9.5h37"/>' +
+		'<circle cx="6" cy="6" r="1.3"/><circle cx="10" cy="6" r="1.3"/><circle cx="14" cy="6" r="1.3"/>' +
+		'<path d="M7 14h11v10H7z"/>' +
+		'<path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M23 15h10M23 19.5h10M23 24h6"/>',
+};
+const ICONS = { ...CLOUDFLARE, sites: SITES_ICON };
 
 const OUT = resolve(dirname(fileURLToPath(import.meta.url)), "../src/components/install-scene");
 const option = (name) => {
@@ -31,7 +46,7 @@ const option = (name) => {
 };
 
 const W = 1100;
-const H = 340;
+const H = 372;
 /** Along the row, one step: the main row runs (1, -1), across the screen. */
 const STEP = 30;
 /** The front row, toward the viewer. */
@@ -45,12 +60,12 @@ const PIECES = [
 	{
 		id: "sites",
 		kind: "box",
-		i: 0,
+		i: -0.35,
 		f: 0,
-		w: 15,
-		d: 11,
+		w: 17,
+		d: 13,
 		h: 1.2,
-		icon: null,
+		icon: "sites",
 		outside: true,
 		label: "above",
 	},
@@ -157,13 +172,14 @@ function solidOf(piece) {
 	}
 	const paths = k.slabOf(planOf(piece), 0, piece.h, projection, 8, 0.4);
 	if (piece.outside) {
-		// Not made by the install: drawn as an outline on the ground, dashed.
+		// Not made by the install: drawn as an outline on the ground, dashed, its mark lying in it.
 		return [
 			k.lineSvg(k.planOutline(planOf(piece), 0, projection), { tone: "lo", dashed: true }),
 			k.lineSvg(k.planOutline(k.insetPlan(planOf(piece), 2.4), 0, projection), {
 				tone: "faint",
 				dashed: true,
 			}),
+			iconOn(piece, 0),
 		].join("");
 	}
 	return k.solidSvg(paths, { tone: "hi", halo: true, inner: iconOn(piece, top) });
@@ -184,8 +200,21 @@ function linkOf({ from, to, flow, dotted }) {
 const order = [...PIECES].sort(
 	(a, b) => k.depthOf([...centreOf(a), 0], projection) - k.depthOf([...centreOf(b), 0], projection),
 );
+/** The events' path, centre to centre along the flow: what the pulses travel. */
+const FLOW = ["sites", "worker", "streams", "bucket"].map((id) =>
+	k.iso([...centreOf(PIECES.find((piece) => piece.id === id)), 0], projection),
+);
+/** Lights on the path, a third of the way apart; CSS moves them and colours each by stage. */
+const PULSES = 3;
+const pulses = Array.from(
+	{ length: PULSES },
+	(_, n) =>
+		`<circle class="scene-pulse" r="4.2" style="offset-path:path('${k.pathOf(FLOW)}');--n:${n}"/>`,
+).join("");
+
 const body = [
 	`<g data-name="links">${LINKS.map(linkOf).join("")}</g>`,
+	`<g class="scene-pulses">${pulses}</g>`,
 	...order.map(
 		(piece) => `<g data-name="${piece.id}" data-group="${piece.id}">${solidOf(piece)}</g>`,
 	),
@@ -211,6 +240,36 @@ const LABELS = Object.fromEntries(
 	}),
 );
 
+/**
+ * Plovent's ground, in the drawing's units: a box round all the install makes
+ * and their names, the sites left outside. The page draws it (a dotted line
+ * in the accent, the one corner), so its corners are the page's.
+ */
+const GROUND = (() => {
+	const MARGIN = 26;
+	/** About a label's height, two lines, in the drawing's units. */
+	const LABEL = 46;
+	const made = PIECES.filter((piece) => !piece.outside);
+	const points = made.flatMap((piece) => {
+		const [cx, cy] = centreOf(piece);
+		const half = piece.kind === "cylinder" ? piece.r : Math.max(piece.w, piece.d) / 2;
+		return [
+			[cx - half, cy - half, 0],
+			[cx + half, cy + half, 0],
+			[cx - half, cy + half, 0],
+			[cx + half, cy - half, heightOf(piece)],
+		].map((point) => k.iso(point, projection));
+	});
+	const named = made.map((piece) => LABELS[piece.id]).filter(Boolean);
+	const x0 = Math.min(...points.map(([x]) => x)) - MARGIN;
+	const x1 = Math.max(...points.map(([x]) => x)) + MARGIN;
+	const y0 =
+		Math.min(...named.filter(({ side }) => side === "above").map(({ y }) => y)) - LABEL - 10;
+	const y1 =
+		Math.max(...named.filter(({ side }) => side === "below").map(({ y }) => y)) + LABEL + 8;
+	return { x: Math.round(x0), y: Math.round(y0), w: Math.round(x1 - x0), h: Math.round(y1 - y0) };
+})();
+
 mkdirSync(OUT, { recursive: true });
 writeFileSync(
 	join(OUT, "art.gen.ts"),
@@ -218,7 +277,7 @@ writeFileSync(
 );
 writeFileSync(
 	join(OUT, "data.gen.ts"),
-	`// Written by scripts/install-scene.mjs: re-run it rather than editing this file.\n\nexport const WIDTH = ${W};\nexport const HEIGHT = ${H};\n\n/** Where each piece's label goes, in the drawing's units: above its top, or below its front. */\nexport const LABELS = ${JSON.stringify(LABELS, null, "\t")} as const;\n`,
+	`// Written by scripts/install-scene.mjs: re-run it rather than editing this file.\n\nexport const WIDTH = ${W};\nexport const HEIGHT = ${H};\n\n/** Where each piece's label goes, in the drawing's units: above its top, or below its front. */\nexport const LABELS = ${JSON.stringify(LABELS, null, "\t")} as const;\n\n/** Plovent's ground, in the drawing's units: round all the install makes and their names. */\nexport const GROUND = ${JSON.stringify(GROUND)} as const;\n`,
 );
 
 const preview = option("--preview");

@@ -523,6 +523,37 @@
 		}
 	}
 }
+/* The sites are 40% of the path, the Worker to the streams 30%, the streams to the bucket 30% (install-scene.mjs). */
+@keyframes scene-pulse {
+	0% {
+		offset-distance: 0%;
+		opacity: 0;
+		color: var(--stage-recorded);
+	}
+	6% {
+		opacity: 1;
+	}
+	38% {
+		color: var(--stage-recorded);
+	}
+	42% {
+		color: var(--stage-sent);
+	}
+	68% {
+		color: var(--stage-sent);
+	}
+	72% {
+		color: var(--stage-landed);
+	}
+	94% {
+		opacity: 1;
+	}
+	100% {
+		offset-distance: 100%;
+		opacity: 0;
+		color: var(--stage-landed);
+	}
+}
 @keyframes step-turn {
 	to {
 		rotate: 1turn;
@@ -636,8 +667,24 @@
 
 /* The install scene: Cloudflare's icons on the pieces' tops, and the page's
    labels over the drawing, each at its point (--x, --y), above a piece's top
-   or below its front. */
+   or below its front. Plovent's ground, dotted in the accent, holds all the
+   install makes; the events' lights cross into it from the sites. */
 @utility install-scene {
+	/* Each light runs the path in turn, a third of a lap apart (--n), and
+	   takes the stage it has reached: recorded at the sites, sent from the
+	   Worker, landed as the sink writes it to the bucket's table. */
+	& .scene-pulse {
+		offset-rotate: 0deg;
+		fill: currentColor;
+		filter: drop-shadow(0 0 3px currentColor);
+		animation: scene-pulse 3600ms linear infinite;
+		animation-delay: calc(var(--n) * -1200ms);
+	}
+	@media (prefers-reduced-motion: reduce) {
+		& .scene-pulses {
+			display: none;
+		}
+	}
 	& .scene-icon {
 		color: var(--drawing-hi);
 	}
@@ -677,4 +724,28 @@
 }
 @utility scene-label-below {
 	translate: -50% 0;
+}
+/* Plovent's ground, behind the drawing: dotted in the accent, washed with
+   it, at --x, --y, --w by --h of the drawing. Its name sits on its top edge,
+   as a fieldset's legend does. */
+@utility scene-ground {
+	position: absolute;
+	inset-inline-start: var(--x);
+	inset-block-start: var(--y);
+	inline-size: var(--w);
+	block-size: var(--h);
+	border: 2px dotted var(--accent);
+	border-radius: var(--radius-corner);
+	background: color-mix(in oklab, var(--accent) 9%, transparent);
+	pointer-events: none;
+}
+@utility scene-ground-name {
+	position: absolute;
+	inset-inline-start: 16px;
+	inset-block-start: 0;
+	translate: 0 -50%;
+	padding: 1px 8px;
+	border-radius: var(--radius-corner);
+	background: var(--glass);
+	backdrop-filter: blur(8px);
 }
