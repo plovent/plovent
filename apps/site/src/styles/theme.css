@@ -113,6 +113,8 @@
 	--muted: #707070;
 	--accent: var(--cf-accent-100);
 	--accent-ink: var(--cf-dark-accent);
+	/* The accent washed thin: a tinted ground for a mark in the accent's ink, as an avatar's. */
+	--accent-wash: color-mix(in oklab, var(--accent) 16%, transparent);
 	--hero-ink: #111;
 	--hero-copy: #262626;
 	--dot: #0000001f;
@@ -364,6 +366,7 @@
 	--color-muted: var(--muted);
 	--color-accent: var(--accent);
 	--color-accent-ink: var(--accent-ink);
+	--color-accent-wash: var(--accent-wash);
 	--color-hero-ink: var(--hero-ink);
 	--color-hero-copy: var(--hero-copy);
 	--color-dot: var(--dot);

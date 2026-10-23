@@ -40,17 +40,16 @@ async function accountFor(accountId: string) {
 	const set = cloudflareOf();
 	const session = set && (await sessionOf(set.secret));
 	if (!set || !session) throw redirect({ to: "/start", search: {} });
-	const account = (await set.cloudflare.accounts(session.token)).find(
-		(one) => one.id === accountId,
-	);
+	const accounts = await set.cloudflare.accounts(session.token);
+	const account = accounts.find((one) => one.id === accountId);
 	if (!account) throw redirect({ to: "/start", search: {} });
-	return { ...set, session, account };
+	return { ...set, session, account, accounts };
 }
 
 export const loadAccount = createServerFn({ method: "GET" })
 	.validator((accountId: string) => accountId)
 	.handler(async ({ data: accountId }) => {
-		const { session, account } = await accountFor(accountId);
+		const { session, account, accounts } = await accountFor(accountId);
 		const { getRequest, getRequestUrl } = await import("@tanstack/react-start/server");
 		// Cloudflare's edge says where the request came from; absent off Cloudflare.
 		const cf = (
@@ -61,6 +60,8 @@ export const loadAccount = createServerFn({ method: "GET" })
 		return {
 			person: session.person,
 			account,
+			// The rest, for the switcher at the top of the account's screens.
+			accounts,
 			branch: branchOf(account),
 			origin: getRequestUrl().origin,
 			// Where the install form starts: near the person installing.

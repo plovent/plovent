@@ -42,6 +42,7 @@ import {
 	statusOf,
 } from "../journey.ts";
 import { beginInstall, joinWaitlist } from "../server.ts";
+import { AccountSwitcher } from "./account-switcher.tsx";
 import { StartLayout } from "./start-layout.tsx";
 
 /** What /start?error= says. */
@@ -194,7 +195,7 @@ function OpenScreen({
 	const one = deployments.length === 1;
 	return (
 		<StartLayout
-			label={account.name}
+			above={<AccountSwitcher />}
 			title={one ? "plovent is already here" : "Choose a deployment"}
 			lede={
 				one
@@ -289,9 +290,9 @@ function InstallForm({
 	};
 	return (
 		<StartLayout
-			label={account.name}
+			above={<AccountSwitcher />}
 			title="Install plovent"
-			lede="Everything it makes, in this account, named after what you call it. Cloudflare bills it as part of Workers Paid."
+			lede="The following components will be deployed to your Cloudflare account."
 			person={person}
 			wide={<InstallScene prefix={shown} parts={partsOf(shown)} />}
 		>
@@ -341,7 +342,7 @@ function UpgradeScreen({
 	const navigate = useNavigate();
 	return (
 		<StartLayout
-			label={account.name}
+			above={<AccountSwitcher />}
 			title={
 				found
 					? "Cloudflare says this account needs Workers Paid"
@@ -401,7 +402,7 @@ function AskAdminScreen({
 	const link = `${origin}/start`;
 	return (
 		<StartLayout
-			label={account.name}
+			above={<AccountSwitcher />}
 			title="An admin installs plovent"
 			lede={`Your role in ${account.name} can't create Workers or buckets. Send an admin this link: they sign in, choose ${account.name}, and it's set up for everyone in it.`}
 			person={person}

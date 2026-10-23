@@ -16,13 +16,17 @@ import type { Person } from "../journey.ts";
  */
 export function StartLayout({
 	label,
+	above,
 	title,
 	lede,
 	person,
 	wide,
 	children,
 }: {
-	label: string;
+	/** The eyebrow over the title, unless `above` takes its place. */
+	label?: string;
+	/** In place of the label: the account switcher, on an account's screens. */
+	above?: ReactNode;
 	title: ReactNode;
 	lede?: ReactNode;
 	person?: Person;
@@ -51,9 +55,13 @@ export function StartLayout({
 					<WeatherHero titled={false} />
 					<Stack gap="2xl" passThrough>
 						<Stack marginX="auto" maxWidth="lede" gap="l">
-							<Label tone="accent" dot enter={0}>
-								{label}
-							</Label>
+							{above ? (
+								<Stack enter={0}>{above}</Stack>
+							) : (
+								<Label tone="accent" dot enter={0}>
+									{label}
+								</Label>
+							)}
 							<Text as="h1" variant="h2" tone="hero-ink" enter={60}>
 								{title}
 							</Text>

@@ -6,46 +6,46 @@ export const HEIGHT = 372;
 /** Where each piece's label goes, in the drawing's units: above its top, or below its front. */
 export const LABELS = {
 	sites: {
-		x: 123,
-		y: 137,
+		x: 86,
+		y: 142,
 		side: "above",
 	},
 	worker: {
-		x: 424,
-		y: 111,
+		x: 352,
+		y: 118,
 		side: "above",
 	},
 	streams: {
-		x: 647,
-		y: 108,
+		x: 548,
+		y: 116,
 		side: "above",
 	},
 	bucket: {
-		x: 869,
-		y: 102,
+		x: 745,
+		y: 110,
 		side: "above",
 	},
 	auth: {
-		x: 301,
-		y: 310,
+		x: 243,
+		y: 300,
 		side: "below",
 	},
 	queue: {
-		x: 557,
-		y: 310,
+		x: 470,
+		y: 300,
 		side: "below",
 	},
 	daily: {
-		x: 780,
-		y: 310,
+		x: 666,
+		y: 300,
 		side: "below",
 	},
 	token: {
-		x: 1003,
-		y: 307,
+		x: 863,
+		y: 296,
 		side: "below",
 	},
 } as const;
 
 /** Plovent's ground, in the drawing's units: round all the install makes and their names. */
-export const GROUND = { x: 231, y: 46, w: 835, h: 318 } as const;
+export const GROUND = { x: 178, y: 54, w: 744, h: 300 } as const;

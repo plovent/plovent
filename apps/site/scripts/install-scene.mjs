@@ -136,7 +136,43 @@ const corners = PIECES.flatMap((piece) => {
 		[cx, cy, top + 6],
 	];
 });
-const projection = k.fitProjection(corners, W, H, { pad: 60, headroom: 34 });
+const PAD = 60;
+const HEADROOM = 34;
+/** How far plovent's ground reaches past what the install makes, in the drawing's units. */
+const MARGIN = 26;
+
+/**
+ * The camera, fitted so plovent's ground is centred, not the whole scene:
+ * the ground is what the eye takes as the drawing, and the sites hang
+ * outside it to the left. Fitted to the pieces first, then zoomed out about
+ * the ground's centre until the sites fit too.
+ */
+const projection = (() => {
+	const first = k.fitProjection(corners, W, H, { pad: PAD, headroom: HEADROOM });
+	const across = (piece) => {
+		const [cx, cy] = centreOf(piece);
+		const half = piece.kind === "cylinder" ? piece.r : Math.max(piece.w, piece.d) / 2;
+		return [
+			[cx - half, cy - half, 0],
+			[cx + half, cy + half, 0],
+			[cx - half, cy + half, 0],
+			[cx + half, cy - half, 0],
+		].map((point) => k.iso(point, first)[0]);
+	};
+	const made = PIECES.filter((piece) => !piece.outside).flatMap(across);
+	const outside = PIECES.filter((piece) => piece.outside).flatMap(across);
+	const left = Math.min(...made) - MARGIN;
+	const right = Math.max(...made) + MARGIN;
+	const centre = (left + right) / 2;
+	const half = Math.max(centre - Math.min(...outside, left), right - centre);
+	const zoom = Math.min(1, (W / 2 - PAD / 2) / half);
+	const middle = HEADROOM + (H - HEADROOM) / 2;
+	return {
+		...first,
+		scale: first.scale * zoom,
+		origin: [W / 2 + (first.origin[0] - centre) * zoom, middle + (first.origin[1] - middle) * zoom],
+	};
+})();
 
 /** An icon laid flat on a piece's top face, `size` world units across, centred. */
 function iconOn(piece, top) {
@@ -246,7 +282,6 @@ const LABELS = Object.fromEntries(
  * in the accent, the one corner), so its corners are the page's.
  */
 const GROUND = (() => {
-	const MARGIN = 26;
 	/** About a label's height, two lines, in the drawing's units. */
 	const LABEL = 46;
 	const made = PIECES.filter((piece) => !piece.outside);
