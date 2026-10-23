@@ -23,7 +23,7 @@ export const Route = createFileRoute("/start/$account")({
 });
 
 function Account() {
-	const { person, account, branch, origin } = Route.useLoaderData();
+	const { person, account, branch, origin, near } = Route.useLoaderData();
 	const { error, needs, name, location } = Route.useSearch();
 	const installing = useMatch({ from: "/start/$account/install/$install", shouldThrow: false });
 	return installing ? (
@@ -37,6 +37,7 @@ function Account() {
 			error={error}
 			needsWorkersPaid={needs === "workers-paid"}
 			left={{ name, location }}
+			near={near}
 		/>
 	);
 }

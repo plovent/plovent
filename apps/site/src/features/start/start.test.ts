@@ -12,7 +12,7 @@ import {
 } from "./cloudflare.ts";
 import { cloudflareApi, DEPLOYMENT_TAG } from "./cloudflare-api.ts";
 import { failure, finished, partsOf, stepsOf, waitingOnYou } from "./install.ts";
-import { type Account, branchOf, nameProblem, statusOf } from "./journey.ts";
+import { type Account, branchOf, locationNear, nameProblem, statusOf } from "./journey.ts";
 import { challengeOf, seal, unseal } from "./seal.ts";
 
 const account = (over: Partial<Account> = {}): Account => ({
@@ -326,5 +326,24 @@ describe("Cloudflare's API", () => {
 		const { cloudflare } = api({ "/user": ok({ id: "u", email: "a@b.co", extra: 1 }) });
 		expect(await cloudflare.person("t")).toEqual({ id: "u", email: "a@b.co" });
 		await expect(api({}).cloudflare.person("t")).rejects.toThrow("no");
+	});
+});
+
+describe("where the install form's location starts", () => {
+	it("starts near the person installing", () => {
+		expect(locationNear({ country: "DE", continent: "EU", isEUCountry: "1" })).toBe("eu");
+		expect(locationNear({ country: "US", continent: "NA" })).toBe("us");
+		expect(locationNear({ country: "AU", continent: "OC" })).toBe("oc");
+		expect(locationNear({ country: "JP", continent: "AS" })).toBe("apac");
+		expect(locationNear({ country: "IN", continent: "AS" })).toBe("apac");
+	});
+
+	it("starts on Anywhere where no choice fits, or nothing is known", () => {
+		// Europe outside the EU, the Americas beyond the US, the Middle East, Africa.
+		expect(locationNear({ country: "GB", continent: "EU", isEUCountry: "0" })).toBe("auto");
+		expect(locationNear({ country: "CA", continent: "NA" })).toBe("auto");
+		expect(locationNear({ country: "AE", continent: "AS" })).toBe("auto");
+		expect(locationNear({ country: "KE", continent: "AF" })).toBe("auto");
+		expect(locationNear({})).toBe("auto");
 	});
 });

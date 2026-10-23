@@ -12,6 +12,7 @@ import {
 	branchOf,
 	LOCATIONS,
 	type Location,
+	locationNear,
 	nameProblem,
 	type Person,
 } from "./journey.ts";
@@ -50,12 +51,24 @@ export const loadAccount = createServerFn({ method: "GET" })
 	.validator((accountId: string) => accountId)
 	.handler(async ({ data: accountId }) => {
 		const { session, account } = await accountFor(accountId);
-		const { getRequestUrl } = await import("@tanstack/react-start/server");
+		const { getRequest, getRequestUrl } = await import("@tanstack/react-start/server");
+		// Cloudflare's edge says where the request came from; absent off Cloudflare.
+		const cf = (
+			getRequest() as Request & {
+				cf?: { country?: string; continent?: string; isEUCountry?: string };
+			}
+		).cf;
 		return {
 			person: session.person,
 			account,
 			branch: branchOf(account),
 			origin: getRequestUrl().origin,
+			// Where the install form starts: near the person installing.
+			near: locationNear({
+				country: cf?.country,
+				continent: cf?.continent,
+				isEUCountry: cf?.isEUCountry,
+			}),
 		};
 	});
 

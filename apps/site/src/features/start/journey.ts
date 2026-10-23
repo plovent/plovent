@@ -103,3 +103,53 @@ export const LOCATIONS = [
 	{ id: "oc", label: "Oceania", note: "Placed near it", hint: "oc", jurisdiction: null },
 ] as const;
 export type Location = (typeof LOCATIONS)[number]["id"];
+
+/**
+ * Asia's countries west of the Pacific's reach, which Cloudflare's `apac`
+ * hint does not serve: the Middle East and Central Asia, left to Anywhere.
+ */
+const WEST_ASIA = new Set([
+	"AE",
+	"AF",
+	"AM",
+	"AZ",
+	"BH",
+	"CY",
+	"GE",
+	"IL",
+	"IQ",
+	"IR",
+	"JO",
+	"KG",
+	"KW",
+	"KZ",
+	"LB",
+	"OM",
+	"PS",
+	"QA",
+	"SA",
+	"SY",
+	"TJ",
+	"TM",
+	"TR",
+	"UZ",
+	"YE",
+]);
+
+/**
+ * The location the install form starts on, from where the person installing
+ * is, as Cloudflare's edge saw the request: the EU from an EU country, the
+ * US from the US, Asia-Pacific or Oceania from theirs, and Anywhere from the
+ * rest, which lands near them anyway. Only where it starts: any is theirs to pick.
+ */
+export function locationNear(where: {
+	country?: string | undefined;
+	continent?: string | undefined;
+	isEUCountry?: string | undefined;
+}): Location {
+	if (where.isEUCountry === "1") return "eu";
+	if (where.country === "US") return "us";
+	if (where.continent === "OC") return "oc";
+	if (where.continent === "AS" && !WEST_ASIA.has(where.country ?? "")) return "apac";
+	return "auto";
+}

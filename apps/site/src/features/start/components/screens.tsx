@@ -150,6 +150,7 @@ export function AccountScreen({
 	error,
 	needsWorkersPaid = false,
 	left,
+	near,
 }: {
 	person: Person;
 	account: Account;
@@ -162,6 +163,8 @@ export function AccountScreen({
 	needsWorkersPaid?: boolean;
 	/** The install form as it was left, back from Cloudflare's consent. */
 	left?: { name?: string | undefined; location?: string | undefined };
+	/** Where the install form's location starts: near the person installing. */
+	near?: Location | undefined;
 }) {
 	if (needsWorkersPaid && branch.kind === "install")
 		return <UpgradeScreen person={person} account={account} found />;
@@ -171,7 +174,9 @@ export function AccountScreen({
 		case "choose":
 			return <OpenScreen person={person} account={account} deployments={branch.deployments} />;
 		case "install":
-			return <InstallForm person={person} account={account} error={error} left={left} />;
+			return (
+				<InstallForm person={person} account={account} error={error} left={left} near={near} />
+			);
 		case "upgrade":
 			return <UpgradeScreen person={person} account={account} />;
 		case "ask-admin":
@@ -240,11 +245,13 @@ function InstallForm({
 	account,
 	error,
 	left,
+	near,
 }: {
 	person: Person;
 	account: Account;
 	error?: string | undefined;
 	left?: { name?: string | undefined; location?: string | undefined } | undefined;
+	near?: Location | undefined;
 }) {
 	const navigate = useNavigate();
 	const begin = useServerFn(beginInstall);
@@ -252,7 +259,7 @@ function InstallForm({
 	// What the diagram names things after: the name as typed, or a placeholder while it is empty.
 	const shown = name.trim() || "plovent";
 	const [location, setLocation] = useState<Location>(
-		LOCATIONS.find((one) => one.id === left?.location)?.id ?? "auto",
+		LOCATIONS.find((one) => one.id === left?.location)?.id ?? near ?? "auto",
 	);
 	const [problem, setProblem] = useState<string | undefined>(
 		error ? INSTALL_ERRORS[error] : undefined,
