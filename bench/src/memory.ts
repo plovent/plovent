@@ -379,7 +379,7 @@ if (buildKey) {
 	const dir = mkdtempSync(join(tmpdir(), "plovent-memory-"));
 	try {
 		const run = (args: string[]): string => {
-			const child = spawnSync(process.execPath, ["--experimental-strip-types", here, ...args], {
+			const child = spawnSync(process.execPath, [...process.execArgv, here, ...args], {
 				encoding: "utf8",
 				maxBuffer: 64 * MIB,
 			});

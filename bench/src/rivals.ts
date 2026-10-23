@@ -51,7 +51,7 @@ export const AMPLITUDE_PLUS: readonly Plan[] = [
 /** The calculator's counters show the annual plan to the cent where it is not whole. */
 export const MIXPANEL_GROWTH: readonly Plan[] = [
 	{ events: 1e6, monthly: 0, annual: 0 },
-	{ events: 1.5e6, monthly: 140, annual: 120 },
+	{ events: 1.5e6, monthly: 140, annual: 100 },
 	{ events: 2e6, monthly: 258.72, annual: 185 },
 	{ events: 3e6, monthly: 378, annual: 270 },
 	{ events: 4e6, monthly: 504, annual: 360 },
@@ -69,3 +69,19 @@ export const MIXPANEL_GROWTH: readonly Plan[] = [
 export function planFor(events: number, plans: readonly Plan[]): Plan | null {
 	return plans.find((plan) => plan.events >= events) ?? null;
 }
+
+/**
+ * Session replay on each plan, as their pricing pages and docs said on
+ * 2026-10-23. Amplitude Plus includes 10,000 sessions a month and sells no
+ * more: past them, capture stops until the month resets, and the replay add-on
+ * is Growth's and Enterprise's, by quote (amplitude.com/pricing,
+ * amplitude.com/docs/session-replay). Mixpanel Growth includes 20,000 and sells
+ * up to 500,000 through its "Session Replay Add-On", whose price only its
+ * signed-in plan builder shows; past that, Enterprise by quote
+ * (mixpanel.com/pricing/, docs.mixpanel.com/docs/session-replay). Neither prices
+ * error tracking apart: errors show inside replay.
+ */
+export const REPLAY = {
+	amplitude: { included: 10_000 },
+	mixpanel: { included: 20_000, addOnUpTo: 500_000 },
+} as const;

@@ -104,11 +104,6 @@ const ALERTS = [
 /** A check's steps: evaluate, record, notify, and the occasional fourth. */
 const STEPS_PER_CHECK = 4;
 
-/** The daily job's minutes a day on its `standard-2` (1 vCPU, 6 GiB): erasures, compactions, expiries. One run measured 183 s. */
-const DAILY_JOB_MINUTES = 10;
-const DAILY_JOB_VCPU = 1;
-const DAILY_JOB_GIB = 6;
-
 // ---------------------------------------------------------------------------
 // What each uses.
 
@@ -135,12 +130,19 @@ const count = (n: number) =>
 		? `${(n / 1e6).toLocaleString("en-US", { maximumFractionDigits: 1 })}M`
 		: n.toLocaleString("en-US", { maximumFractionDigits: 0 });
 
+/** Exceptions for each event, as the scenario has them: for the site's calculator. */
+export const SCENARIO_EXCEPTIONS_PER_EVENT = EXCEPTIONS_PER_EVENT;
+
 /**
  * Each feature's month at `events` a month. `bytesPerEvent` is what Basin SQL
- * reads of an event's columns, from the core's layout.
+ * reads of an event's columns, from the core's layout. `recordings` is the
+ * scenario's, one in 200 events, unless a caller sets its own.
  */
-export function featureLines(events: number, bytesPerEvent: number): FeatureLine[] {
-	const recordings = events * RECORDINGS_PER_EVENT;
+export function featureLines(
+	events: number,
+	bytesPerEvent: number,
+	recordings = events * RECORDINGS_PER_EVENT,
+): FeatureLine[] {
 	const blocks = recordings * BLOCKS_PER_RECORDING;
 	const logsBytes = (events / 1e6) * LOGS_BYTES_PER_MILLION_EVENTS;
 	const exceptions = events * EXCEPTIONS_PER_EVENT;
@@ -156,7 +158,6 @@ export function featureLines(events: number, bytesPerEvent: number): FeatureLine
 	const drains = DRAINING_TABLES * MONTH_HOURS;
 	const checks = ALERTS.reduce((n, alert) => n + alert.count * alert.checks, 0);
 	const asked = ALERTS.reduce((n, alert) => n + alert.count * alert.checks * alert.asked, 0);
-	const jobSeconds = DAILY_JOB_MINUTES * 60 * 30;
 	const lines: Array<Omit<FeatureLine, "plovent">> = [
 		{
 			feature: "Session replay",
@@ -224,15 +225,6 @@ export function featureLines(events: number, bytesPerEvent: number): FeatureLine
 			},
 			posthog: null,
 		},
-		{
-			feature: "Daily job",
-			usage: `${DAILY_JOB_MINUTES} min a day`,
-			use: {
-				containerGibSeconds: jobSeconds * DAILY_JOB_GIB,
-				containerVcpuSeconds: jobSeconds * DAILY_JOB_VCPU,
-			},
-			posthog: null,
-		},
 	];
 	return lines.map((line) => ({ ...line, plovent: atListPrice(line.use) }));
 }
@@ -243,8 +235,7 @@ ${BLOCKS_PER_RECORDING} blocks and ${RECORDING_BYTES / MB} MB, kept ${REPLAY_RET
 ${LOGS_RETENTION_DAYS} days; an exception in a thousand events; one event in twenty to a webhook;
 an hourly batch export of every event; a Stripe row synced in 100 events, and
 ${DELIVERIES_PER_SYNCED_ROW} webhook deliveries a row, ${DRAINING_TABLES} tables drained hourly; ten
-alerts (two real-time, three hourly, five daily); and the daily job ${DAILY_JOB_MINUTES} minutes a
-day. Each line here is the feature's use at list price, before the free
+alerts (two real-time, three hourly, five daily). Each line here is the feature's use at list price, before the free
 allowances and the rounding, which the month's bill takes once, with the core's;
-PostHog's with its free tiers, as its bill has them. PostHog bills alerts and the
-daily job's work nowhere apart.`;
+PostHog's with its free tiers, as its bill has them. PostHog bills alerts nowhere
+apart. The daily job, which every deployment runs, is billed with the core.`;
