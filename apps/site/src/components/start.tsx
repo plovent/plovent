@@ -404,18 +404,6 @@ export function SignOut({ email }: { email: string }) {
 	);
 }
 
-/** A link in running text. */
-export function TextLink({ href, children }: { href: string; children: ReactNode }) {
-	return (
-		<a
-			className="cursor-pointer text-ink underline decoration-line-strong underline-offset-4 transition-colors duration-150 ease-gentle hover:decoration-ink"
-			href={href}
-		>
-			{children}
-		</a>
-	);
-}
-
 /**
  * The hosted plovent's waitlist: an address, and nothing else asked. Says it
  * worked in place of the form.
