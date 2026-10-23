@@ -87,6 +87,9 @@ export function SignInScreen({ available, error }: { available: boolean; error?:
 				</Stack>
 			</Panel>
 			<Stack gap="m" enter={300}>
+				<Text as="p" variant="small" tone="hero-copy">
+					Rather set it up from your editor? Let your agent handle setup.
+				</Text>
 				<Row flexWrap gap="m">
 					<AgentCopy onCopy={(button) => live.capture("agent_copied", { from: "start" }, button)} />
 				</Row>
