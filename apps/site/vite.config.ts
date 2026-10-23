@@ -17,7 +17,7 @@ export default defineConfig({
 	optimizeDeps: { include: ["fumadocs-mdx/runtime/macro"] },
 	environments: { ssr: { optimizeDeps: { include: ["fumadocs-mdx/runtime/macro"] } } },
 	plugins: [
-		// plovent's own capture, dogfooded against the test deployment: the
+		// Plovent's own capture, dogfooded against the test deployment: the
 		// client's source maps uploaded and deleted (PLOVENT_API_TOKEN, from
 		// .env.local or the build's env), the release, and the browser client
 		// started in every page; src/start.ts adds its server middleware.

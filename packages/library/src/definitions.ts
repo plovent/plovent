@@ -7,7 +7,7 @@
  * their enterprise children (`products/event_definitions/backend/models/`,
  * `posthog/api/event_definition.py` and
  * `posthog/taxonomy/property_definition_api.py`, at `019dfc5109`), kept as
- * plovent's own: nothing here is PostHog's enterprise code, which was never
+ * Plovent's own: nothing here is PostHog's enterprise code, which was never
  * read.
  *
  * Keyed by name, as questions name them: an event by its name; a property

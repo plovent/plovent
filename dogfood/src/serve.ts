@@ -28,7 +28,7 @@ chmodSync(tokenFile, 0o600);
 writeFileSync(tokenFile, `${deployment.token}\n`);
 
 const dates = placeholders(deployment.now);
-console.log(`plovent dogfood deployment, up in ${Date.now() - started} ms`);
+console.log(`Plovent dogfood deployment, up in ${Date.now() - started} ms`);
 console.log(`  MCP:    ${deployment.mcpUrl}`);
 console.log(`  API:    ${deployment.url}/v0`);
 console.log(`  token:  written to ${tokenFile} (the agent template's; send it as a bearer token)`);

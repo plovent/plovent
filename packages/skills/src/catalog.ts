@@ -1,5 +1,5 @@
 /**
- * plovent's own skills (API.md §5.44): the directories of `skills/`,
+ * Plovent's own skills (API.md §5.44): the directories of `skills/`,
  * compiled by `scripts/build.ts` into `catalog.generated.ts` — each file's
  * text, digest and size, each `SKILL.md`'s frontmatter as its YAML reads —
  * so a deployment serves the skills that describe the API it runs, from
@@ -20,7 +20,7 @@ export interface ShippedFile extends Digest {
 	char_count: number;
 }
 
-/** One of plovent's own skills. */
+/** One of Plovent's own skills. */
 export interface ShippedSkill {
 	name: string;
 	/** Its frontmatter, as YAML reads the block: what a listing carries. */
@@ -44,7 +44,7 @@ const BY_NAME = new Map(SHIPPED.map((skill) => [skill.name, skill]));
 /** The shipped skill of this name, or null. */
 export const shippedSkill = (name: string): ShippedSkill | null => BY_NAME.get(name) ?? null;
 
-/** Whether plovent ships a skill of this name: a project may not take one (PostHog's rule). */
+/** Whether Plovent ships a skill of this name: a project may not take one (PostHog's rule). */
 export const isShippedName = (name: string): boolean => BY_NAME.has(name.toLowerCase());
 
 /** A shipped skill's `SKILL.md`, exactly as its digest covers it. */

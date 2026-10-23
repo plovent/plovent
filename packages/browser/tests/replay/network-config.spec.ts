@@ -8,7 +8,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser/src/__tests__/extensions/replay/config.test.ts.
  *
- * Changed for plovent: options come from `sessionReplay()`, not posthog-js's
+ * Changed for Plovent: options come from `sessionReplay()`, not posthog-js's
  * config; a switch neither side sets reads `false`, where posthog-js leaves
  * it `undefined`; the client's own requests are those under its configured
  * hosts (`isIngestionEndpoint`), so a page's own `/s/` or `/i/` paths are

@@ -648,7 +648,7 @@ describe("test_export_error_slo_outcome", () => {
 			1,
 		],
 		[
-			"user_query_error_no_retry (plovent's 501: not built here)",
+			"user_query_error_no_retry (Plovent's 501: not built here)",
 			() => apiError(501, "not_implemented", "this filter is not built"),
 			999,
 			1,
@@ -760,9 +760,9 @@ it("test_serialize_insight_result_non_finite_floats_become_null: a number that i
 });
 
 // ---------------------------------------------------------------------------
-// plovent's own.
+// Plovent's own.
 
-describe("a delivery (plovent's own)", () => {
+describe("a delivery (Plovent's own)", () => {
 	it("sends $subscription_delivered: the subscription, its dashboard, each insight's question and answer in reading order", async () => {
 		const sql = nodeSql();
 		const library = libraryOn(sql);

@@ -1,7 +1,7 @@
 /*
  * Heatmaps for `@plovent/browser`: where a page's visitors click, rage
  * click, dead click and rest the mouse, sent every five seconds as
- * `$$heatmap` events, which plovent keeps as points of its `heatmaps` table
+ * `$$heatmap` events, which Plovent keeps as points of its `heatmaps` table
  * and answers the `heatmap` question from (API.md §5.17). Scroll depth comes
  * with every page view already (`$prev_pageview_max_scroll`).
  *
@@ -9,9 +9,9 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a: posthog-js
  * packages/browser/src/heatmaps.ts, which collector.ts holds.
  *
- * Changed for plovent: this entry is small, and the collector is loaded with
+ * Changed for Plovent: this entry is small, and the collector is loaded with
  * a dynamic import only while heatmaps are on: where the options say so, or
- * else where the project's remote config does (`heatmaps`, plovent's
+ * else where the project's remote config does (`heatmaps`, Plovent's
  * `HEATMAPS_OPT_IN`). What the project said is kept in the extension's own
  * storage, so the next page starts as this one left off.
  */

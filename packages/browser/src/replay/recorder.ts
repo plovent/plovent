@@ -9,7 +9,7 @@
  * This is the recorder chunk: the replay entry loads it with a dynamic import
  * once a session is to be recorded, so that a page pays for rrweb only then.
  *
- * Changed for plovent:
+ * Changed for Plovent:
  * - It drives `@plovent/browser`'s extension client rather than a posthog-js
  *   instance: the session comes from the client, a user's input in a
  *   recording counts as activity through the client's `touchSession`, small

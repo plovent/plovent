@@ -6,7 +6,7 @@
  * getsentry/sentry-javascript (MIT, (c) 2012 Functional Software, Inc. dba
  * Sentry).
  *
- * Changed for plovent: the wrapper is marked `__plovent_wrapped__`
+ * Changed for Plovent: the wrapper is marked `__plovent_wrapped__`
  * rather than `__posthog_wrapped__`, so that posthog-js on the same page, which
  * skips a history method already carrying its marker, still wraps its own.
  * Layers from posthog-js and rrweb are still recognized when splicing.

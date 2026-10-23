@@ -10,10 +10,10 @@
  * - PostHog's tests patch `OpenAIAdapter.complete` and `_non_chat_model_ids`;
  *   here OpenRouter answers the completion, and the catalogue is fetched, so
  *   the same cases run through the real requests.
- * - The attribution headers are plovent's (`X-Title: plovent`, no
- *   `HTTP-Referer` until plovent has a domain), where PostHog's name PostHog.
+ * - The attribution headers are Plovent's (`X-Title: plovent`, no
+ *   `HTTP-Referer` until Plovent has a domain), where PostHog's name PostHog.
  *
- * And plovent's own: the requests (the key read back at `/auth/key`, the
+ * And Plovent's own: the requests (the key read back at `/auth/key`, the
  * unauthenticated catalogue, the completion with its headers), how long the
  * catalogue is kept read and unread, a 402, and the adapter behind AI
  * Gateway.
@@ -292,7 +292,7 @@ describe("the catalogue", () => {
 });
 
 describe("a completion", () => {
-	it("sends the key and plovent's attribution to OpenRouter's API", async () => {
+	it("sends the key and Plovent's attribution to OpenRouter's API", async () => {
 		const { transport, sent } = stubTransport([jsonResponse(chatCompletion("hi"))]);
 		const response = await openrouterAdapter.complete(request("openai/gpt-4o"), KEY, transport);
 		expect(response.content).toBe("hi");

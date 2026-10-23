@@ -4,10 +4,10 @@
  * posthog-js packages/browser-common/src/utils/autocapture-utils.ts, with
  * `getTargetingUrl` from url-targeting-utils.ts.
  *
- * Changed for plovent:
+ * Changed for Plovent:
  * - Every class posthog-js reads with a `ph-` prefix is also read with
- *   plovent's own: `plovent-no-capture`, `plovent-sensitive` and
- *   `plovent-include`, and the default ignore lists hold plovent's
+ *   Plovent's own: `plovent-no-capture`, `plovent-sensitive` and
+ *   `plovent-include`, and the default ignore lists hold Plovent's
  *   selectors (`.plovent-no-autocapture`, `[data-plovent-no-autocapture]`,
  *   `.plovent-no-rageclick`, `.plovent-no-deadclick`) beside PostHog's, so
  *   markup written for either is kept private.
@@ -44,13 +44,13 @@ const trim = (str: string): string => str.trim();
 // chain could otherwise trap ancestor walks in an unbounded loop.
 export const MAX_DOM_ANCESTOR_DEPTH = 1000;
 
-/** Whether an element's classes hold `ph-<name>` or plovent's `plovent-<name>`. */
+/** Whether an element's classes hold `ph-<name>` or Plovent's `plovent-<name>`. */
 export const hasPrivacyClass = (classes: string[], name: string): boolean =>
 	includes(classes, `ph-${name}`) || includes(classes, `plovent-${name}`);
 
 /**
  * Whether the page itself is marked `ph-<name>` or `plovent-<name>`, on its
- * `<html>` or `<body>`, which posthog-js's checks stop below. plovent reads a
+ * `<html>` or `<body>`, which posthog-js's checks stop below. Plovent reads a
  * page-wide mark as covering the whole page, a dialog rendered straight into
  * `<body>` among it: `sensitive` keeps each click with its element text and
  * attributes dropped, and `no-capture` captures none. Never less than

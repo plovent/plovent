@@ -7,9 +7,9 @@
  * Ported from PostHog (MIT, (c) PostHog Inc.), commit
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a: posthog-js
  * packages/browser/src/__tests__/tracing-headers.test.ts, its fetch and XHR
- * cases kept with plovent's header names.
+ * cases kept with Plovent's header names.
  *
- * Changed for plovent: the ids come from the client as it stands; the config
+ * Changed for Plovent: the ids come from the client as it stands; the config
  * aliases posthog-js keeps for its deprecated options are not ported. Added:
  * the page's own hostname as the default, the client's own requests and a
  * visitor who may not be captured left alone, no id of a cookieless visitor,
@@ -283,7 +283,7 @@ describe("tracing headers", () => {
 		});
 	});
 
-	describe("what plovent adds", () => {
+	describe("what Plovent adds", () => {
 		it("leaves the client's own requests alone", async () => {
 			const originalFetch = downstream();
 			client.isIngestionEndpoint = (url) => url.startsWith("https://example.com/posthog");

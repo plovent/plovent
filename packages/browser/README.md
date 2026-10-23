@@ -1,6 +1,6 @@
 # @plovent/browser
 
-plovent's browser client. It speaks PostHog's Capture V1
+Plovent's browser client. It speaks PostHog's Capture V1
 (`POST /i/v1/analytics/events`), which answers for every event, so only the
 events that did not land are sent again.
 
@@ -45,7 +45,7 @@ Or, without a bundler:
 </script>
 ```
 
-`pnpm add @plovent/browser` adds it; it depends on no other plovent
+`pnpm add @plovent/browser` adds it; it depends on no other Plovent
 package. A site on `@plovent/vite` or `@plovent/astro` has it already,
 through them. The script and the modules it loads are `dist/plovent-*.min.*`,
 on npm's CDNs too, pinned to a version:
@@ -106,11 +106,11 @@ const posthog = await createPostHog({
 ```
 
 It records once the deployment's remote config says the project records
-(`SESSION_RECORDING`), with upstream rrweb, and sends to plovent's `/s/` as
+(`SESSION_RECORDING`), with upstream rrweb, and sends to Plovent's `/s/` as
 posthog-js does: `$snapshot` events, their full snapshots and mutations
 compressed as posthog-js compresses them (`cv: "2024-10"`), each request
 gzipped as `gzip-js` where the browser can, retried as the client's own
-deliveries are, and paused a minute when plovent answers `quota_limited`
+deliveries are, and paused a minute when Plovent answers `quota_limited`
 (REPLAY.md §3). A request refused over a rate limit, 429, is dropped, as
 posthog-js drops it and as the client's own events are, rather than sent
 again into the window that refused it (API.md §3.10). It is a port of posthog-js's recorder (packages/browser,
@@ -161,7 +161,7 @@ again into the window that refused it (API.md §3.10). It is a port of posthog-j
 - **Network:** where the project turns it on, each request's timing, and its
   headers and bodies, as posthog-js's network plugin records them: headers
   that carry credentials and bodies of more than 1 MB are left out, and
-  nothing sent to plovent itself is kept. `capturePerformance`,
+  nothing sent to Plovent itself is kept. `capturePerformance`,
   `recordHeaders` and `recordBody` set to `false` turn them off whatever the
   project says; `maskCapturedNetworkRequestFn` masks each request, and every
   URL a recording keeps. Each request's Cloudflare Ray ID (`cf-ray`) is kept
@@ -203,14 +203,14 @@ posthog.getExtension(ErrorsExtension)?.captureException(error, { step: "payment"
 
 It sends what posthog-js sends: a `$exception` event whose
 `$exception_list` holds each exception's type, value, mechanism and stack
-frames, delivered over Capture V1, where plovent's ingest groups it into an
+frames, delivered over Capture V1, where Plovent's ingest groups it into an
 issue and resolves its frames (API.md §5.22). It is a port of posthog-js's
 exception autocapture and error tracking (packages/browser
 `posthog-exceptions.ts` and `exception-autocapture`, packages/core
 `error-tracking`, MIT, at `524cc47`), with posthog-js's tests:
 
 - **What it captures:** uncaught errors and unhandled rejections when the
-  deployment's remote config turns exception autocapture on, as plovent's
+  deployment's remote config turns exception autocapture on, as Plovent's
   does unless the project set `autocapture_exceptions_opt_in` false (on by
   default, where PostHog's is off; API.md §5.16). `capture: true`
   captures both whatever it says, `false` neither, and `{ unhandledErrors,
@@ -218,7 +218,7 @@ exception autocapture and error tracking (packages/browser
   properties)` captures one by hand, always.
 - **Chunk ids and releases:** a frame in a chunk `@plovent/vite` built
   carries the chunk's id, read from `_ploventChunkIds` (and posthog-cli's
-  `_posthogChunkIds`), so plovent resolves it through the source map
+  `_posthogChunkIds`), so Plovent resolves it through the source map
   uploaded for that chunk; each exception carries the release the build
   pinned (`_ploventReleaseId`, else `_posthogReleaseId`) as `$release_id`.
 - **Rules:** remote config's suppression rules drop matching exceptions in
@@ -229,13 +229,13 @@ exception autocapture and error tracking (packages/browser
   `captureException` is not limited.
 - **The Ray ID:** each exception names the Ray ID of the request that served
   the page as `$cf_ray`, read from the document's `Server-Timing`, where the
-  site's Worker runs `@plovent/worker`, so plovent's issue leads to what
+  site's Worker runs `@plovent/worker`, so Plovent's issue leads to what
   Cloudflare kept of that request; one passed to `captureException` wins.
   There is no `$trace_id`: an exception belongs to no one request the page
   made, and the Worker cannot read its own trace's id yet.
 - **The anonymous id:** each exception carries the visitor's anonymous id
   as `$anonymous_id`, the random id `@plovent/worker` names them by on the
-  Worker's spans, so plovent joins its issue to their errors at Cloudflare
+  Worker's spans, so Plovent joins its issue to their errors at Cloudflare
   even once they have signed in; one passed to `captureException` wins.
 
 It adds about 2 KB gzipped to the client: the handlers, which go in at once.
@@ -267,7 +267,7 @@ featureFlags?.onFeatureFlags(() => {
 });
 ```
 
-It asks plovent's `/flags` for v3 (FLAGS.md §3), one typed value a flag (a
+It asks Plovent's `/flags` for v3 (FLAGS.md §3), one typed value a flag (a
 boolean, a string, a number, an object or null) with its reason and
 metadata, and never PostHog's legacy `?v=2`. It is a port of posthog-js's
 feature flags client (packages/browser-common `feature-flags.ts` and
@@ -280,7 +280,7 @@ browser-next's `flags.ts`, MIT, at `524cc47`), with posthog-js's tests:
   With `{ fresh: true }` a read answers from this page's `/flags` answer
   only, not one kept from an earlier page.
 - **Exposures:** a read reports `$feature_flag_called` once a flag and value
-  (once a session too, with `deduplicateCallsPerSession`), which plovent's
+  (once a session too, with `deduplicateCallsPerSession`), which Plovent's
   experiments count (`experiment_exposures`), with the Rules v2 contract's
   context as `/flags` decided it: `$feature_flag_reason_code`,
   `$feature_flag_config_version`, and, where the server's metadata has them,
@@ -354,7 +354,7 @@ const posthog = await createPostHog({
 
 It captures what posthog-js's autocapture does: clicks, changes and submits
 as `$autocapture`, with the element and its ancestors as `$elements_chain`,
-which plovent's actions match by selector, text, `href` and URL (API.md
+which Plovent's actions match by selector, text, `href` and URL (API.md
 §5.14); three clicks in a second in the same place as `$rageclick`; and, with
 `captureCopiedText`, a cut, copy or paste as `$copy_autocapture`, with what
 was cut or copied, never what was pasted. It is a port of
@@ -377,7 +377,7 @@ posthog-js's tests:
   either) leaves an element out of autocapture only, `plovent-no-rageclick`
   of rage clicks. `maskAllText`, `maskAllElementAttributes` and
   `elementAttributeIgnorelist` mask more. Unlike posthog-js, whose checks
-  stop below `<body>`, plovent reads either class on `<html>` or `<body>`
+  stop below `<body>`, Plovent reads either class on `<html>` or `<body>`
   as covering the whole page, dialogs rendered straight into `<body>`
   among it: `plovent-sensitive` there keeps each click, with every
   element's text and attributes dropped, and `plovent-no-capture` there
@@ -389,7 +389,7 @@ posthog-js's tests:
   what is captured; `rageclick: false` turns rage clicks off, and an object
   tunes them (`thresholdPx`, `timeoutMs`, `clickCount`,
   `cssSelectorIgnorelist`, `contentIgnorelist`, `ignoreTextSelection`).
-- **The chain alone:** plovent's remote config asks for the chain as a string
+- **The chain alone:** Plovent's remote config asks for the chain as a string
   (`elementsChainAsString`), so posthog-js's `$elements` list is not sent.
 
 It adds about 1 KB gzipped to the client. The part that captures, about 7 KB
@@ -407,10 +407,10 @@ createPostHog({ projectToken, apiHost, extensions: [heatmaps()] });
 Where visitors click, rage click, dead click and rest the mouse, as points:
 each where it was, the viewport, and whether the element was fixed, never
 the element or its text. They are buffered and sent every five seconds as
-one `$$heatmap` event, and as the page closes; plovent keeps them as points
+one `$$heatmap` event, and as the page closes; Plovent keeps them as points
 of its `heatmaps` table, never as events, and answers the `heatmap` question
 from them (API.md §5.17). Scroll depth needs nothing more: every page view
-carries the last page's (`$prev_pageview_max_scroll`), which plovent keeps as
+carries the last page's (`$prev_pageview_max_scroll`), which Plovent keeps as
 `scrolldepth` points. It is a port of posthog-js's heatmaps (packages/browser
 `heatmaps.ts`, MIT, at `524cc47`), with posthog-js's tests:
 
@@ -480,16 +480,16 @@ server (`@plovent/worker`) can set them on its trace: `x-plovent-distinct-id`,
 The Worker puts the random ones on its spans, never the distinct id. It is a
 port of posthog-js's tracing headers (`entrypoints/tracing-headers.ts`, MIT,
 at `524cc47`), with its tests: `fetch` and `XMLHttpRequest` are wrapped, and
-requests to plovent itself carry none.
+requests to Plovent itself carry none.
 
-- **Named for plovent,** not posthog-js's `x-posthog-*`: a server that reads
-  plovent's headers can tell them from a posthog-js page's. `@plovent/worker`
+- **Named for Plovent,** not posthog-js's `x-posthog-*`: a server that reads
+  Plovent's headers can tell them from a posthog-js page's. `@plovent/worker`
   reads both, so a site moving from posthog-js keeps its traces.
 - **Only the page's own host, unless told** (`hosts`, hostnames): a custom
   header on a request to another origin makes the browser ask that origin
   first (a CORS preflight), which fails where the origin does not allow it.
   posthog-js sends them to none unless told; the site's own server is the
-  point of them, so plovent sends them there by default. `hosts: []` sends
+  point of them, so Plovent sends them there by default. `hosts: []` sends
   none.
 - **`traceparent: true`** adds a W3C `traceparent` to the same requests,
   sampled, with a new trace id each, where the request has none of its own:
@@ -558,7 +558,7 @@ const plovent = await createPostHog({ projectToken, apiHost, consent: "auto" });
 consentBanner(plovent, { privacyUrl: "/privacy" });
 ```
 
-`consent` turns on plovent's consent handling, which asks a visitor only
+`consent` turns on Plovent's consent handling, which asks a visitor only
 where the law asks for it, and keeps nothing on the device of one who has
 not said yes. `@plovent/vite` and `@plovent/astro` turn it on for you.
 
@@ -568,12 +568,12 @@ not said yes. `@plovent/vite` and `@plovent/astro` turn it on for you.
   `$cookieless_mode` property, which Capture V1 sends as the option, as
   posthog-js does; stored events carry `$cookieless_mode: true`), no
   device, session or window id, and the page's
-  host, user agent and time zone, which plovent hashes with a salt it
+  host, user agent and time zone, which Plovent hashes with a salt it
   deletes after the day (API.md §5.46). The visitor is counted, by a daily
   id no one can reverse, and nothing is read from or written to their device
   but the answer's cookie. Replay does not record, the identity cookie is not
   set, tracing headers carry no id, and flags are asked for the sentinel,
-  which plovent evaluates as the day's hash, and kept in memory only.
+  which Plovent evaluates as the day's hash, and kept in memory only.
 - **Asked only where required.** `"auto"` asks where the visitor's country
   requires consent, as the deployment's remote config says
   (`consent.required`): by default the EU, the EEA, the UK and Switzerland,
@@ -706,7 +706,7 @@ aside.
 Surveys; and the first page posthog-js remembers for a person's `$initial_*`
 properties.
 Without it, those come from the first event that has a person — for an
-anonymous visitor, the page where they were identified — as plovent's
+anonymous visitor, the page where they were identified — as Plovent's
 server copies them from events.
 
 ## Where it differs from `@posthog/browser`
@@ -741,7 +741,7 @@ The tests are `@posthog/browser`'s and posthog-js's, ported case by case, plus
 `tests/plovent.spec.ts` and `tests/web/web.test.ts` for what this port
 adds; `tests/replay/` holds posthog-js's replay tests and the recorder's
 own, and `conformance/plovent-browser-replay.test.ts` records a page with
-real rrweb through plovent's own `/s/`, end to end. `tests/errors/` and
+real rrweb through Plovent's own `/s/`, end to end. `tests/errors/` and
 `tests/flags/` hold posthog-js's error tracking and feature flags tests,
 flags' on `/flags` v3; `conformance/plovent-browser-errors.test.ts` follows a
 thrown error to its issue, its frames resolved through an uploaded symbol
@@ -758,7 +758,7 @@ checks its web context there. `tests/consent-ui/` holds the banner's tests,
 axe-core over its shadow root among them.
 
 In real browsers, by hand: the scripts in `conformance/adapters/chrome/`
-run the one script against plovent under `wrangler dev`, in Chrome, release
+run the one script against Plovent under `wrangler dev`, in Chrome, release
 Firefox (over WebDriver BiDi) and Playwright's WebKit (`browsers.js`;
 `BROWSERS` picks): `plovent-site.js` (the identity cookie, tracing headers,
 flags from the site's server, and consent with the banner),

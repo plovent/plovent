@@ -4,7 +4,7 @@
  * posthog-js packages/browser-common/tests/feature-flags-reload.spec.ts and
  * feature-flags.spec.ts. Both run without a DOM, as upstream's do.
  *
- * Changed for plovent: answers are `/flags` v3's, so a legacy v1 answer
+ * Changed for Plovent: answers are `/flags` v3's, so a legacy v1 answer
  * (`featureFlags`) is an error here rather than a load, and a bootstrap's
  * payload is its record's.
  */

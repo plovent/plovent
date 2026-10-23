@@ -46,7 +46,7 @@ describe("withoutPersonUpdates", () => {
 		expect(withoutPersonUpdates({ event: "$ai_trace" })).toEqual({ event: "$ai_trace" });
 	});
 
-	// Where plovent differs: it takes the copy, and reads `$set` sent
+	// Where Plovent differs: it takes the copy, and reads `$set` sent
 	// beside the properties too, which PostHog's normalizeEvent moves into them.
 	it("strips them beside the properties too, keeps $unset, and changes nothing it was given", () => {
 		const wire = {

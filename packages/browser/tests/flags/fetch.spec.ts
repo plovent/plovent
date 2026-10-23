@@ -1,5 +1,5 @@
 /*
- * plovent's own: `fetchFlags`, the `/flags` v3 request a server rendering a
+ * Plovent's own: `fetchFlags`, the `/flags` v3 request a server rendering a
  * page makes, so the page starts with the flags it was rendered with.
  */
 

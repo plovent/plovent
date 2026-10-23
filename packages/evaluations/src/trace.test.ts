@@ -12,14 +12,14 @@
  * Left out, 17:
  * - `TestBackgroundEvaluationPropertyAccess` (10), and the
  *   `property_access_restricted` rows of `test_skips_without_llm_call` and
- *   `test_skips_without_running_hog` (2): plovent has no property access
+ *   `test_skips_without_running_hog` (2): Plovent has no property access
  *   control, so no fetch is ever skipped for it.
  * - `TestRunTraceEvaluationWorkflowInputs` (2): the inputs of PostHog's
  *   older trace workflow, Temporal's; a unit's Workflow is `aggregate.ts`'s.
  * - `test_emits_event_billing_limit` (2): PostHog's capture refusing a team
- *   over its billing quota, which plovent has none of.
+ *   over its billing quota, which Plovent has none of.
  * - `test_rewrites_promoted_ai_property_conditions` (1): PostHog's HogQL
- *   rewrite of a condition onto `ai_events`' columns; plovent's conditions
+ *   rewrite of a condition onto `ai_events`' columns; Plovent's conditions
  *   read the events' properties, as stored.
  *
  * How PostHog's setup maps here: a patched `fetch_trace_for_evaluation`,
@@ -32,7 +32,7 @@
  * `total_latency`; `compile_hog` is destinations' `compileDestinationCode`;
  * a patched `capture_ai_internal` is the emitter's `capture`.
  *
- * Asserted as PostHog asserts, but where plovent differs by design:
+ * Asserted as PostHog asserts, but where Plovent differs by design:
  * - `test_upper_bound_is_the_given_window_end_or_now` holds the read's
  *   window, and the count's, the same; `bound_events_to_date_range` has no
  *   counterpart, as a live read is bounded too, at now.
@@ -42,7 +42,7 @@
  *   no payload sum: PostHog's for a trace only feeds a metric. Its `user`
  *   is access control's.
  *
- * Then plovent's own: a trace whose properties no read can hold is skipped;
+ * Then Plovent's own: a trace whose properties no read can hold is skipped;
  * the count's bound, and a read that finds nothing; a sampled trace the
  * fetch skips says why; an evaluation no run can run is refused before
  * anything is read; and the event's id is the Workflow's.
@@ -809,9 +809,9 @@ describe("TestBuildTraceSystemPrompt", () => {
 	});
 });
 
-// ---- plovent's own ----------------------------------------------------------------------
+// ---- Plovent's own ----------------------------------------------------------------------
 
-describe("trace runs (plovent's own)", () => {
+describe("trace runs (Plovent's own)", () => {
 	it("skips a trace whose properties are more than one read holds, judging and running nothing", async () => {
 		const trace = createTrace([createTraceEvent("$ai_generation", { $ai_input: "q" })]);
 		const truncated = { trace, truncated: true };

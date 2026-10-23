@@ -15,7 +15,7 @@
  * Left out: the AI detector's unavailability (`LLMDetectorUnavailableError`)
  * and a query killed by its own cancellation, rows of
  * `test_evaluate_reraises_ch_transient_error` with nothing of them here.
- * The rest of `evaluateAlert`'s sorting is plovent's own, marked so.
+ * The rest of `evaluateAlert`'s sorting is Plovent's own, marked so.
  */
 
 import { describe, expect, it } from "vitest";
@@ -159,7 +159,7 @@ describe("TestEvaluateAlert", () => {
 	});
 });
 
-describe("evaluateAlert (plovent's own)", () => {
+describe("evaluateAlert (Plovent's own)", () => {
 	const never = async (): Promise<unknown> => {
 		throw new Error("the question is never asked");
 	};

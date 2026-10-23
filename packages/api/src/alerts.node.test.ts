@@ -11,8 +11,8 @@
  * They run over a project's real `LibraryDO`, on `node:sqlite`; a
  * simulation's question is answered by DuckDB.
  *
- * Asserted as PostHog asserts, but where plovent differs by design:
- * - An insight holds a plovent question: PostHog's `BoldNumber` trend is a
+ * Asserted as PostHog asserts, but where Plovent differs by design:
+ * - An insight holds a Plovent question: PostHog's `BoldNumber` trend is a
  *   trend over `interval: "total"`, its `ActionsLineGraph` one by the day,
  *   its pie a total too (PostHog's non-time-series trends), its
  *   `EventsQuery` a stickiness question (one no alert can watch).
@@ -21,7 +21,7 @@
  *   email rows and tests are left out. A destination is an
  *   `internal_destination` hog function kept in the flags object; a test
  *   delivery's 409 reads "Add an active destination before sending a test.",
- *   its breach "Test alert from plovent. No action is needed.".
+ *   its breach "Test alert from Plovent. No action is needed.".
  * - Where PostHog's tests write a model with the ORM (an `AlertCheck`, an
  *   `AlertConfiguration` that never passed the serializer, a moved
  *   `next_check_at`), these write the object's tables.
@@ -54,7 +54,7 @@
  * `TestAlertTestDelivery`; `TestInvestigationAgentValidation`,
  * `TestLLMDetectorValidation` and `test_an_ai_simulation_needs_a_write_scope`
  * (AI); `TestAlertEventProperties` (product analytics); `TestAlertDestinations`
- * (Slack's, which wait for a Slack app; plovent's kinds are tested below);
+ * (Slack's, which wait for a Slack app; Plovent's kinds are tested below);
  * and the entitlement rows of
  * `TestAlertRealTimeInterval` (plans).
  */
@@ -677,7 +677,7 @@ describe("TestAlert", () => {
 		expect((await p.call("GET", `/v0/alerts/${alert.id as string}`)).status).toBe(404);
 	});
 
-	it("keeps an alert whose trend is switched to a funnel, another kind an alert can watch (plovent's own)", async () => {
+	it("keeps an alert whose trend is switched to a funnel, another kind an alert can watch (Plovent's own)", async () => {
 		const { p } = setup();
 		const trends = await insightOf(p);
 		const alert = await alertOf(p, creation(trends.id, { name: "trends alert" }));
@@ -1442,7 +1442,7 @@ describe("TestAlertTestDelivery", () => {
 			event: "$insight_alert_firing",
 			properties: {
 				alert_id: id,
-				breaches: "Test alert from plovent. No action is needed.",
+				breaches: "Test alert from Plovent. No action is needed.",
 				is_test: true,
 				alert_name: "[TEST] Testable alert",
 			},
@@ -1814,7 +1814,7 @@ describe("TestAlertRealTimeInterval", () => {
 // ---------------------------------------------------------------------------
 // Plovent's own.
 
-describe("alerts' requests (plovent's own)", () => {
+describe("alerts' requests (Plovent's own)", () => {
 	it("refuses `subscribed_users`, saying there are no users", async () => {
 		const { p } = setup();
 		const insight = await insightOf(p);
@@ -1871,7 +1871,7 @@ describe("alerts' requests (plovent's own)", () => {
 	});
 });
 
-describe("an alert's own destinations (plovent's own)", () => {
+describe("an alert's own destinations (Plovent's own)", () => {
 	const SENDER = {
 		from: { email: "alerts@example.com", name: "" },
 		send: async () => ({ messageId: "x" }),

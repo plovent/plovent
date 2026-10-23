@@ -4,7 +4,7 @@
  * cadences, validation and its refusals, target bounds and their blame,
  * bounds folded across graphs, drift, clamping, and floors and ceilings in
  * one pass. `TestNormalizeSeedTarget` is left out with the function it
- * tests. Then plovent's own: each refusal's exact words.
+ * tests. Then Plovent's own: each refusal's exact words.
  */
 
 import { describe, expect, it } from "vitest";
@@ -275,7 +275,7 @@ describe("TestValidateFrequencyTarget", () => {
 	);
 
 	it("test_supported_targets_are_canonical_sync_frequency_buckets", () => {
-		// plovent's sources' frequencies are packages/warehouse's, PostHog's warehouse_sources'
+		// Plovent's sources' frequencies are packages/warehouse's, PostHog's warehouse_sources'
 		for (const interval of SCHEDULABLE_BUCKETS) {
 			const label = secondsToSyncFrequency(interval);
 			expect(label, `${interval} is not a canonical sync-frequency bucket`).not.toBeNull();
@@ -587,7 +587,7 @@ describe("TestBatchBounds", () => {
 	});
 });
 
-describe("plovent: the refusals' words", () => {
+describe("Plovent: the refusals' words", () => {
 	const chain: Edge[] = [
 		["src", "a"],
 		["a", "ep"],
@@ -695,7 +695,7 @@ describe("plovent: the refusals' words", () => {
 	});
 });
 
-describe("plovent: bounds tied, unseen and folded", () => {
+describe("Plovent: bounds tied, unseen and folded", () => {
 	it("blames the first by id of sources equally slow, whatever the order of the edges", () => {
 		const edges: Edge[] = [
 			["srcB", "m"],

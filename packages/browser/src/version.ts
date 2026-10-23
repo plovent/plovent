@@ -3,7 +3,7 @@
  * dea3a53a4094c7bef72ab60f0e365a68000dfd75:
  * posthog-js packages/browser-next/src/version.ts.
  *
- * Changed for plovent: the library's own name and version define.
+ * Changed for Plovent: the library's own name and version define.
  */
 
 declare const __PLOVENT_BROWSER_VERSION__: string;

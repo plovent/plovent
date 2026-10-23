@@ -72,7 +72,7 @@ export interface SyntheticPlaylist {
 	description: string;
 }
 
-/** The synthetic collections plovent has, in PostHog's order. */
+/** The synthetic collections Plovent has, in PostHog's order. */
 export const SYNTHETIC_PLAYLISTS: readonly SyntheticPlaylist[] = [
 	{
 		id: -7,

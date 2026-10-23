@@ -1,6 +1,6 @@
 # @plovent/worker
 
-plovent in a site's own Cloudflare Worker, around each request. Cloudflare
+Plovent in a site's own Cloudflare Worker, around each request. Cloudflare
 already keeps what the Worker does: its logs and traces, and its errors,
 which [Workers Issues](https://developers.cloudflare.com/workers/observability/issues/)
 groups with no SDK. What Cloudflare cannot know is which of the site's
@@ -9,10 +9,10 @@ visitors a request served. This package tells it, and links back:
 - **Who was served, by random ids.** The visitor's anonymous id and session
   go on the request's span as `user.id` and `session.id`, the attributes
   Issues shows beside each occurrence of an error, so an error leads to the
-  person and the session recording in plovent. Never their distinct id: see
+  person and the session recording in Plovent. Never their distinct id: see
   [Privacy](#privacy).
 - **Flags without a flicker.** A returning visitor's flags are asked of
-  plovent while their page renders and written into its head, so the page
+  Plovent while their page renders and written into its head, so the page
   starts with them and asks `/flags` nothing.
 - **The Ray ID.** Each response names its request's Ray ID in
   `Server-Timing`, which a session recording's network capture keeps, so a
@@ -137,8 +137,8 @@ attributes reach a real span (`test/handle.test.ts`).
 Cloudflare keeps what a Worker's spans carry, in its traces and its Workers
 Issues occurrences, until they expire, and what the Worker logs in Workers
 Logs. Nothing deletes a single record there sooner, so no erasure in
-plovent reaches them. This helper gives Cloudflare random ids only, whose
-one link to a person is plovent's:
+Plovent reaches them. This helper gives Cloudflare random ids only, whose
+one link to a person is Plovent's:
 
 - **Never the distinct id**, which may be an email or the site's own user
   id. `user.id` is the visitor's anonymous id: a random version 4 UUID the
@@ -149,11 +149,11 @@ one link to a person is plovent's:
   the first. Ids that are not random are not set at all: an email, a user
   id, or a UUID made from a name (versions 3 and 5), which anyone with the
   name can make again.
-- **plovent maps them back, and an erasure stops it.** plovent finds the
+- **Plovent maps them back, and an erasure stops it.** Plovent finds the
   person through its own records: the anonymous id merged into the person,
   their events, recordings, and error tracking's joins. Erasing the person
   (API.md §7.4) deletes those records. What stays at Cloudflare until it
-  expires is a random id that leads to no one through plovent. The
+  expires is a random id that leads to no one through Plovent. The
   erasure's answer names it (`external`).
 - **What Cloudflare keeps for itself** is beyond this helper: each request's
   URL, user agent, country and headers such as `Accept-Language` are on its
@@ -245,7 +245,7 @@ need:
   asks it for a minute (`FLAGS_PAUSE_MS`), per isolate: their browsers ask.
 - **At most 150 ms** (`bootstrap.timeoutMs`).
 
-**Said in `Server-Timing`.** A page names plovent's step:
+**Said in `Server-Timing`.** A page names Plovent's step:
 `plovent;dur=<ms>;desc="consent <how>, flags <what>[, feed <age>s old]"`:
 the consent decision's milliseconds; how it was had (`cached`, `assumed
 required` before the rule is kept, `answered`, `set` by the site, or `not
@@ -319,5 +319,5 @@ around a page, and the attributes on a real span.
 `conformance/plovent-cloudflare-issues.test.ts` follows a signed-in
 visitor's anonymous id from a Cloudflare occurrence to their person, and
 through an erasure. `conformance/plovent-worker-bootstrap.test.ts` runs a
-returning visitor end to end against plovent's own router, and
+returning visitor end to end against Plovent's own router, and
 `conformance/adapters/chrome/plovent-site.js` in Chrome, Firefox and WebKit.

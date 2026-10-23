@@ -16,7 +16,7 @@
  *   and `DW/tests/test_webhook_subscription_stale_check.py` as
  *   `missing_events`, Subscription's events found where Stripe sends them.
  *
- * And plovent's own: Stripe's signature computed by Stripe's own code for a
+ * And Plovent's own: Stripe's signature computed by Stripe's own code for a
  * fixed timestamp (Stripe publishes none), a rolled secret's 24 hours, the
  * tolerance's edges, a signature of another length.
  */

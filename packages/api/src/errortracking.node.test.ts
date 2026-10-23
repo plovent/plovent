@@ -93,7 +93,7 @@ describe("issues: test_error_tracking_api.py", () => {
 			description: "",
 			first_seen: "2025-01-01T00:00:00Z",
 			created_at: "2025-01-01T00:00:00.001Z",
-			// plovent's: its counts as exceptions arrive, the one that made it here (§5.22).
+			// Plovent's: its counts as exceptions arrive, the one that made it here (§5.22).
 			live: {
 				provisional: true,
 				last_5_minutes: 1,

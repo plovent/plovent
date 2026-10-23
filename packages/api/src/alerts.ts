@@ -162,8 +162,8 @@ const SHOWN_ERROR_CODES = new Set(["email_unavailable", "invalid_configuration",
 const GENERIC_ERROR =
 	"This alert encountered an error. Check the alert configuration and try again.";
 
-/** A test delivery's breach, PostHog's in plovent's name. */
-export const TEST_BREACH = "Test alert from plovent. No action is needed.";
+/** A test delivery's breach, PostHog's in Plovent's name. */
+export const TEST_BREACH = "Test alert from Plovent. No action is needed.";
 
 /** Checks a read shows unless asked: PostHog's `CHECKS_DEFAULT_LIMIT` and `CHECKS_MAX_LIMIT`. */
 const CHECKS_DEFAULT_LIMIT = 5;
@@ -1121,7 +1121,7 @@ export async function simulateAlert(
 /** PostHog's `MAX_DESTINATIONS_PER_ALERT`: active destinations an alert may have. */
 export const MAX_DESTINATIONS_PER_ALERT = 5;
 
-/** The kinds an insight alert's destination may be: PostHog's Slack, and plovent's four. */
+/** The kinds an insight alert's destination may be: PostHog's Slack, and Plovent's four. */
 const ALERT_DESTINATION_KINDS = ["slack", "webhook", "teams", "discord", "email"] as const;
 
 /** The events an insight alert's destinations hear: its firing, and for email its failures too. */

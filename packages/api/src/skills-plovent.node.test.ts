@@ -1,5 +1,5 @@
 /**
- * Skills (API.md §5.44): what plovent does that PostHog's tests do not ask.
+ * Skills (API.md §5.44): what Plovent does that PostHog's tests do not ask.
  * Its own skills, compiled in, which any token reads and none writes; the
  * project's, which need `llm_skill:read` and `llm_skill:write`; one name
  * space over the two; the deployment without its library object; the
@@ -29,7 +29,7 @@ const bytes = (text: string) => new TextEncoder().encode(text).byteLength;
 
 const first = (): ShippedSkill => {
 	const skill = SHIPPED_SKILLS[0];
-	if (!skill) throw new Error("plovent ships no skill");
+	if (!skill) throw new Error("Plovent ships no skill");
 	return skill;
 };
 
@@ -48,7 +48,7 @@ async function made(p: Project, body: Json = {}) {
 const names = (body: Json) =>
 	(body.skills as Json[]).map((skill) => `${skill.source}:${skill.name}`);
 
-describe("plovent's own skills", () => {
+describe("Plovent's own skills", () => {
 	it("are the six it ships, each an Agent Skills directory", () => {
 		expect(SHIPPED_SKILLS.map((skill) => skill.name)).toEqual([
 			"installing-plovent",
@@ -127,7 +127,7 @@ describe("plovent's own skills", () => {
 		expect(read.body).toMatchObject({ attr: "version" });
 	});
 
-	it("are never written: a write to a name plovent ships is 409, saying to duplicate it", async () => {
+	it("are never written: a write to a name Plovent ships is 409, saying to duplicate it", async () => {
 		const p = project();
 		const name = first().name;
 		const writes: Array<[string, string, Json | undefined]> = [
@@ -143,7 +143,7 @@ describe("plovent's own skills", () => {
 			expect(answered.status, `${method} ${path}: ${JSON.stringify(answered.body)}`).toBe(409);
 			expect(answered.body).toMatchObject({
 				code: "conflict",
-				detail: `plovent ships '${name}': duplicate it (\`POST /v0/skills/${name}/duplicate\`) to change it`,
+				detail: `Plovent ships '${name}': duplicate it (\`POST /v0/skills/${name}/duplicate\`) to change it`,
 			});
 		}
 	});
@@ -225,7 +225,7 @@ describe("the project's skills", () => {
 		expect(ok.status).toBe(201);
 	});
 
-	it("share one name space with plovent's: the project's first, `?source=` for either", async () => {
+	it("share one name space with Plovent's: the project's first, `?source=` for either", async () => {
 		const p = project();
 		const name = first().name;
 		// A skill of a name a later release starts shipping, as the project made it before.
@@ -367,7 +367,7 @@ describe("the project's skills", () => {
 		).toBe(true);
 	});
 
-	it("are searched with plovent's own, in a name or a description", async () => {
+	it("are searched with Plovent's own, in a name or a description", async () => {
 		const p = project();
 		await made(p, { name: "publish-notes", description: "How our team ships releases" });
 		const found = await p.call("GET", "/v0/skills?search=PUBLISH");
@@ -381,7 +381,7 @@ describe("the project's skills", () => {
 });
 
 describe("without the library object", () => {
-	it("answers plovent's own skills, and nothing of the project's", async () => {
+	it("answers Plovent's own skills, and nothing of the project's", async () => {
 		const p = project({ noLibrary: true });
 		const listed = await p.call("GET", "/v0/skills");
 		expect(listed.status).toBe(200);

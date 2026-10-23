@@ -9,7 +9,7 @@
  * (`filter-globals.json`, PostHog's own) and compiled.
  *
  * An internal destination's filters compile as events' do: the internal
- * event's name, and its properties. What plovent has no use for is left out:
+ * event's name, and its properties. What Plovent has no use for is left out:
  * data warehouse sources, the nested properties of PostHog's own internal
  * events (an activity log entry's), and property types that only exist in
  * ClickHouse (sessions, recordings, logs, spans, revenue). Those fail as

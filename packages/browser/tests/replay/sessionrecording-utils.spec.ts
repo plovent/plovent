@@ -3,7 +3,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser/src/__tests__/extensions/replay/sessionrecording-utils.test.ts.
  *
- * Changed for plovent: the `filterLargeDataURLs` cases are not ported, as
+ * Changed for Plovent: the `filterLargeDataURLs` cases are not ported, as
  * `ensureMaxMessageSize` is not; `largeString`, from upstream's test data,
  * is any string past the 2,000 characters a console line keeps.
  */

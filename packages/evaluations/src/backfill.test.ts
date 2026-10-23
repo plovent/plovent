@@ -10,7 +10,7 @@
  * once and keeps each sleep's name and length, as `aggregate.test.ts` runs a
  * unit's.
  *
- * Where plovent differs by design:
+ * Where Plovent differs by design:
  * - A tick is one step that finds, starts and advances, where PostHog runs
  *   an activity for each and continues as new after each tick: PostHog's
  *   "continues as new" is the walk sleeping a minute and ticking again, and
@@ -41,7 +41,7 @@
  *   `test_prepare_cancels_the_row_when_the_evaluation_cannot_run` that read
  *   the event, whose cancel-once is asserted here by its time.
  *
- * plovent's own, in the last `describe`: the settle horizon; a minute between
+ * Plovent's own, in the last `describe`: the settle horizon; a minute between
  * ticks; a walk that cannot finish within an instance's steps stopped and
  * counted; the daily cap; a generation too big to queue going through R2;
  * a rerun's runs; and the Workflow class.
@@ -574,7 +574,7 @@ describe("TestEvaluationBackfillActivities", () => {
 			await measureBackfillRemainder(deps, "B");
 
 			expect((await stored()).remaining_count).toBe(expected);
-			// plovent: what holds no result at all, whether or not the run reran units.
+			// Plovent: what holds no result at all, whether or not the run reran units.
 			expect(countReads[0]?.rerun_existing).toBe(false);
 		},
 	);
@@ -726,7 +726,7 @@ describe("TestEvaluationBackfillActivities", () => {
 	});
 });
 
-describe("plovent: a backfill's walk", () => {
+describe("Plovent: a backfill's walk", () => {
 	it("holds a trace or session back by its settle plan's maximum age, and a generation not at all", () => {
 		expect(settleHorizonMs("generation", { window_seconds: 900 })).toBe(0);
 		expect(settleHorizonMs("trace", { strategy: "fixed_window", window_seconds: 900 })).toBe(

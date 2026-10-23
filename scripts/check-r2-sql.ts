@@ -1,5 +1,5 @@
 /**
- * What plovent relies on R2 SQL doing, checked against R2 SQL itself.
+ * What Plovent relies on R2 SQL doing, checked against R2 SQL itself.
  *
  * R2 SQL is in beta, and changes under us: its 10,000-row cap went away
  * unannounced (`research/r2-sql-limits-2026-09-26.md`), and between

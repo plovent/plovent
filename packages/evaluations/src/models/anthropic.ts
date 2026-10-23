@@ -13,7 +13,7 @@
  * written into the description instead, so the model may still follow it.
  *
  * Not ported: streaming, thinking, tools and prompt caching, which only
- * PostHog's playground uses; PostHog's own default key, which plovent does
+ * PostHog's playground uses; PostHog's own default key, which Plovent does
  * not have; the SDK's telemetry headers.
  */
 
@@ -64,7 +64,7 @@ export const ANTHROPIC_CONFIG = {
 	/** Seconds a call may take: the SDK client's `timeout`. */
 	TIMEOUT: 300,
 	SUPPORTED_MODELS: CLAUDE_MODELS,
-	/** The models PostHog's own playground offers; plovent has no playground. */
+	/** The models PostHog's own playground offers; Plovent has no playground. */
 	PLAYGROUND_MODELS: ["claude-sonnet-4-6", "claude-haiku-4-5"],
 	DEFAULT_MODEL: "claude-haiku-4-5",
 	SUPPORTED_MODELS_WITH_CACHE_CONTROL: CLAUDE_MODELS,

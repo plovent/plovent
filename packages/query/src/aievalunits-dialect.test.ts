@@ -2,7 +2,7 @@
  * What a trace or session evaluation reads of its unit (`aievalunits.ts`),
  * as Basin SQL takes it, run in DuckDB and in DataFusion, Basin's engine,
  * with the same answers; and the answers themselves, over a few events made
- * by hand: plovent's own, as PostHog's own tests of these reads mock the
+ * by hand: Plovent's own, as PostHog's own tests of these reads mock the
  * query or the HogQL. PostHog's reads are at 019dfc5109, in
  * posthog/temporal/ai_observability/: run_aggregate_evaluation.py's settle
  * probes and quiet point, run_trace_evaluation.py's trace count and trace
@@ -288,7 +288,7 @@ describe.skipIf(!hasDuckDb() || !hasUv())("the unit reads' SQL, in both engines"
 const bytesOf = (properties: Record<string, unknown>) =>
 	new TextEncoder().encode(JSON.stringify(properties)).length;
 
-describe.skipIf(!hasDuckDb())("the unit reads' answers (plovent's own)", () => {
+describe.skipIf(!hasDuckDb())("the unit reads' answers (Plovent's own)", () => {
 	const { engine, done } = duckEngine();
 	afterAll(done);
 	const given = { project: PROJECT, catalog: LOCAL_CATALOG, dialect: "duckdb" } as const;

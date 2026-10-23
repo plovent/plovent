@@ -27,7 +27,7 @@
  * run with its properties whole), and, of `test_target_evaluates_whole_units`,
  * the window and user it hands the trace and session samplers.
  *
- * Then plovent's own: a sample as the `test_hog` endpoint answers it, which
+ * Then Plovent's own: a sample as the `test_hog` endpoint answers it, which
  * PostHog's API tests reach only through its query (API.md's tests port
  * those), and the previews' 200 code points and order.
  */
@@ -204,7 +204,7 @@ describe("TestRunHogEvalTestTool", () => {
 	});
 });
 
-describe("hog samples (plovent's own)", () => {
+describe("hog samples (Plovent's own)", () => {
 	it("answers a generation as the test endpoint does: its uuid, trace and previews, the boolean", () => {
 		const event: HogEventData = {
 			uuid: "0190-a",

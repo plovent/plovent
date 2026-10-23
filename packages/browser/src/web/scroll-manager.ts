@@ -3,7 +3,7 @@
  * dea3a53a4094c7bef72ab60f0e365a68000dfd75:
  * posthog-js packages/browser/src/scroll-manager.ts.
  *
- * Changed for plovent: measuring can be stopped, for when the client
+ * Changed for Plovent: measuring can be stopped, for when the client
  * shuts down.
  */
 

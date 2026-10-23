@@ -5,12 +5,12 @@
  * (`LazyLoadedDeadClicksAutocapture`), the dead-click and dead-swipe
  * detector posthog-js loads as a script of its own.
  *
- * Changed for plovent:
+ * Changed for Plovent:
  * - It is the part `deadClicks()` and `heatmaps()` load with a dynamic
  *   import, once dead clicks are on (index.ts; ../heatmaps/collector.ts).
  * - It captures through a host (`DeadClicksHost`), which the extension makes
  *   from the client, instead of posthog-js's instance.
- * - A dead click's properties carry `$elements_chain` alone, which plovent
+ * - A dead click's properties carry `$elements_chain` alone, which Plovent
  *   reads; posthog-js also sends the deprecated `$elements`, which PostHog's
  *   own interface still reads for dead clicks.
  *
@@ -954,7 +954,7 @@ export const createDeadClicksDetector = (
 
 /**
  * One detector a page, whoever asks: dead clicks for their events, heatmaps
- * for their points. plovent's change: posthog-js starts a detector for each,
+ * for their points. Plovent's change: posthog-js starts a detector for each,
  * so a page with both runs two mutation observers and two sets of listeners
  * for the same clicks. Here they subscribe to one, which starts with the
  * first subscriber and stops with the last.

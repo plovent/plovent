@@ -15,7 +15,7 @@
  * tests are proprietary and not read; what it takes is its generated
  * clients'.
  *
- * And plovent's own: its routes and their refusals, scopes, `features`, test
+ * And Plovent's own: its routes and their refusals, scopes, `features`, test
  * deliveries and the deliveries a write sends, the token's hour, the
  * project's zone, who listens, and one delivery end to end: started by the
  * alarm, its dashboard's questions asked of DuckDB with the dashboard's
@@ -132,7 +132,7 @@ describe("test_insight (subscriptions with their insight)", () => {
 		expect((await p.call("GET", `/v0/subscriptions/${subscription.id}`)).status).toBe(404);
 	});
 
-	it("soft-deletes the destinations naming only subscriptions its insight took, keeping others' (plovent's, as an alert's)", async () => {
+	it("soft-deletes the destinations naming only subscriptions its insight took, keeping others' (Plovent's, as an alert's)", async () => {
 		const p = await subscriptionsProject(fresh());
 		const doomed = await insight(p, "to be deleted");
 		const other = await insight(p, "other");
@@ -189,9 +189,9 @@ describe("test_derive_resource_type (as this API reads a subscription's source)"
 });
 
 // ---------------------------------------------------------------------------
-// plovent's own.
+// Plovent's own.
 
-describe("subscriptions' routes (plovent's own)", () => {
+describe("subscriptions' routes (Plovent's own)", () => {
 	it("makes, reads, lists, changes, pauses, deletes and restores one, in PostHog's fields", async () => {
 		const p = await subscriptionsProject(fresh());
 		const made = await insight(p, "Pageviews");
@@ -428,7 +428,7 @@ describe("subscriptions' routes (plovent's own)", () => {
 	});
 });
 
-describe("deliveries someone asks for (plovent's own)", () => {
+describe("deliveries someone asks for (Plovent's own)", () => {
 	it("tests one: 202 with its delivery, a manual one, its date left", async () => {
 		const p = await subscriptionsProject(fresh());
 		const made = await insight(p);

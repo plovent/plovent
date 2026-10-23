@@ -9,8 +9,8 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser/src/__tests__/extensions/replay/checkUrlTriggerConditions.test.ts.
  *
- * Changed for plovent: the property-based tests draw their samples from a
- * fixed seed (`samples` in trigger-support.ts), as plovent has no fast-check.
+ * Changed for Plovent: the property-based tests draw their samples from a
+ * fixed seed (`samples` in trigger-support.ts), as Plovent has no fast-check.
  */
 
 import {

@@ -3,12 +3,12 @@
  * PostHog's tests at `019dfc5109`: `test_marketplace_packaging.py`'s
  * `TestFrontmatter`; `test_marketplace_endpoints.py`'s
  * `TestSkillFilePathValidation`; and `test_skills.py`'s `TestSpecProblems`,
- * bar the rows of the Codex sidecar, which plovent does not generate, and of
- * the non-canonical path, which plovent keeps normalized. Each test is named
+ * bar the rows of the Codex sidecar, which Plovent does not generate, and of
+ * the non-canonical path, which Plovent keeps normalized. Each test is named
  * after PostHog's, a parameterized one's rows as pytest or `parameterized`
  * names them.
  *
- * Then plovent's own: the frontmatter read back by YAML 1.1 and 1.2 parsers
+ * Then Plovent's own: the frontmatter read back by YAML 1.1 and 1.2 parsers
  * alike, whatever its text holds; names, metadata and tool names as the
  * Agent Skills spec and SEP-2640 have them; digests over bytes; a body's
  * pages and outline; and Python's near names.
@@ -169,7 +169,7 @@ describe("TestSpecProblems (test_skills.py)", () => {
 	);
 });
 
-describe("the frontmatter, as plovent writes it", () => {
+describe("the frontmatter, as Plovent writes it", () => {
 	const ch = (code: number) => String.fromCharCode(code);
 	/** Text a YAML parser could take for something else, or for a line break, or refuse. */
 	const awkward = [

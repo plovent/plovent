@@ -10,7 +10,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser/src/__tests__/extensions/replay/external/network-plugin.test.ts.
  *
- * Changed for plovent: the masking options are `sessionReplay()`'s; the
+ * Changed for Plovent: the masking options are `sessionReplay()`'s; the
  * client's own requests are told by `isIngestionEndpoint`, where posthog-js
  * reads its `api_host`; the plugin warns through the logger it is given,
  * not the console; and posthog-js's deprecated `maskNetworkRequestFn` is not

@@ -4,7 +4,7 @@
  * One dead-click detector a page: dead clicks' events and heatmaps' points
  * come from the same detector, one mutation observer and one set of
  * listeners, which starts with the first subscriber and stops with the last.
- * plovent's change; posthog-js starts one for each.
+ * Plovent's change; posthog-js starts one for each.
  */
 
 import type { DeadClickCandidate } from "../../src/dom/types.ts";

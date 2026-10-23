@@ -25,7 +25,7 @@
  * unless its `properties.$set` already does; a top-level `$set` still wins.
  *
  * Not ported: `$sent_at` and `$ip`, which PostHog copies into properties from
- * the request. plovent keeps no IP, and `sent_at` is already applied to
+ * the request. Plovent keeps no IP, and `sent_at` is already applied to
  * the timestamp.
  */
 

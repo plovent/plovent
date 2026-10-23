@@ -42,7 +42,7 @@ if (notEmpty(inputs.ref)) {
 }
 let body := {
     'prompt': {'text': f'{inputs.instructions}\\n\\n{report}'},
-    'name': substring(f'plovent: {props.name}', 1, 100),
+    'name': substring(f'Plovent: {props.name}', 1, 100),
     'repos': [repo],
     'autoCreatePR': inputs.auto_create_pr,
     'agentId': agentId

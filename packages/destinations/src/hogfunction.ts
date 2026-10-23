@@ -9,9 +9,9 @@
  * changes to what runs; a rename is not one.
  *
  * `destination` functions are kept here, which run on events, and
- * `internal_destination`s, which run on the internal events plovent emits
+ * `internal_destination`s, which run on the internal events Plovent emits
  * (`internal.ts`): PostHog's other types run in its browser SDK, during
- * ingestion, or for products plovent does not have. Drafts, revisions and
+ * ingestion, or for products Plovent does not have. Drafts, revisions and
  * their publishing are not kept either.
  */
 
@@ -67,7 +67,7 @@ export interface StoredHogFunction {
 	filters: HogFunctionFilters;
 	mappings: Mapping[] | null;
 	masking: Masking | null;
-	/** How many deliveries it makes, plovent's own (`types.ts`); none where null or not kept. */
+	/** How many deliveries it makes, Plovent's own (`types.ts`); none where null or not kept. */
 	delivery_limits?: DeliveryLimits | null;
 	icon_url: string | null;
 	template_id: string | null;
@@ -285,7 +285,7 @@ function executionOrder(value: unknown): number | null {
 
 /**
  * The request as PostHog's serializer reads it (`to_internal_value`): stored
- * values beneath, a template's on create; and, from one of plovent's that
+ * values beneath, a template's on create; and, from one of Plovent's that
  * says so, its type, filters and delivery limits where none are sent.
  */
 function withDefaults(body: Record<string, unknown>, ctx: SaveContext) {

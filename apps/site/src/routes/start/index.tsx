@@ -15,7 +15,7 @@ export const Route = createFileRoute("/start/")({
 			throw redirect({ to: "/start/$account", params: { account: only.id } });
 		return data;
 	},
-	head: () => ({ meta: [{ title: "Get started · plovent" }] }),
+	head: () => ({ meta: [{ title: "Get started · Plovent" }] }),
 	component: Start,
 });
 

@@ -25,7 +25,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PUBLIC = path.join(ROOT, "dist/public");
 
 /** rrweb's npm package carries no licence file: its notice, and fflate's, ride in the bundle. */
-const BANNER = `/*! plovent's recording player (Apache-2.0). Bundles rrweb 2.1.6, MIT, (c) 2018 Contributors (https://github.com/rrweb-io/rrweb/graphs/contributors) and SmartX Inc., and fflate 0.8.3, MIT, (c) Arjun Barrett. */`;
+const BANNER = `/*! Plovent's recording player (Apache-2.0). Bundles rrweb 2.1.6, MIT, (c) 2018 Contributors (https://github.com/rrweb-io/rrweb/graphs/contributors) and SmartX Inc., and fflate 0.8.3, MIT, (c) Arjun Barrett. */`;
 
 /**
  * Asset responses: never sniffed as another type, and loaded by this

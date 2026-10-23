@@ -1,5 +1,5 @@
 /**
- * The compatibility tables, built from the recordings: which SDKs plovent
+ * The compatibility tables, built from the recordings: which SDKs Plovent
  * is tested against, at which versions, and which of PostHog's contracts each
  * one passed. What COMPATIBILITY.md promises about PostHog's SDKs is what these
  * tables say, so they are generated rather than written:

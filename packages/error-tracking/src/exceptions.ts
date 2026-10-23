@@ -328,7 +328,7 @@ export async function resolveExceptions(
 }
 
 // ---------------------------------------------------------------------------
-// What a frame keeps of what its event sent (plovent's own). A resolved frame
+// What a frame keeps of what its event sent (Plovent's own). A resolved frame
 // is kept in one row of the project's object, which holds 2 MB, and its
 // fingerprint is read from the same frame, so it is cut once, as it is made.
 // PostHog keeps a frame whole, in Postgres.

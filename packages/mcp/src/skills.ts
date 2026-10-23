@@ -2,7 +2,7 @@
  * Skills over MCP (API.md §9, §5.44): the Skills extension
  * (`io.modelcontextprotocol/skills`, SEP-2640) and the resources it rides
  * on, in both of the protocol's eras. A skill is served as one resource per
- * file — `skill://plovent/<name>/<path>` for plovent's own,
+ * file — `skill://plovent/<name>/<path>` for Plovent's own,
  * `skill://project/<name>/<path>` for the project's — listed by
  * `skills/list` with its frontmatter and a digest of every file, so a host
  * can check what it reads and bind its user's approval to it.
@@ -19,7 +19,7 @@ export const SKILLS_EXTENSION = "io.modelcontextprotocol/skills";
 
 /** How long a listing may be kept: a minute, as the project's skills change when its people publish. */
 export const LIST_TTL_MS = 60_000;
-/** plovent's own files change only with a deploy, and are the same for every token. */
+/** Plovent's own files change only with a deploy, and are the same for every token. */
 export const SHIPPED_TTL_MS = 3_600_000;
 /** A page of `skills/list` and `resources/list`: whole entries, each holding every file's digest. */
 export const PAGE = 50;

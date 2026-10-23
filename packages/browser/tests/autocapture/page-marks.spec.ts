@@ -2,7 +2,7 @@
 
 /*
  * A page marked sensitive, or not to capture, as a whole, on its `<html>` or
- * `<body>`: plovent's own reading, which posthog-js's checks stop below. A
+ * `<body>`: Plovent's own reading, which posthog-js's checks stop below. A
  * sensitive page keeps each click with nothing of what was clicked; a page
  * not to capture keeps none.
  */

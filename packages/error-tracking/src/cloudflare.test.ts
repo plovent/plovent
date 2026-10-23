@@ -1,5 +1,5 @@
 /**
- * Cloudflare Workers Issues as plovent reads them (`cloudflare.ts`): the
+ * Cloudflare Workers Issues as Plovent reads them (`cloudflare.ts`): the
  * deliveries and occurrences captured live on 2026-10-09
  * (`fixtures/cloudflare-issues.json`, undocumented by Cloudflare then), read
  * into an issue, occurrences and events; and the issues object's index of

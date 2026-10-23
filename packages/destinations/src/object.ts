@@ -3,7 +3,7 @@
  * Object per project: each function's health (`watcher.ts`), the masking
  * counters (`masking.ts`), its logs and its metrics, which PostHog keeps in
  * Redis and in ClickHouse's `log_entries` and `app_metrics2`. Logs and
- * metrics are kept 90 days, metrics in hours. And plovent's own: the
+ * metrics are kept 90 days, metrics in hours. And Plovent's own: the
  * deliveries a function with delivery limits made, kept as long as its
  * limits look back.
  *

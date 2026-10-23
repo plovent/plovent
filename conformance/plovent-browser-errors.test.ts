@@ -1,8 +1,8 @@
 /**
- * Error tracking from plovent's own browser library, end to end: a chunk built
+ * Error tracking from Plovent's own browser library, end to end: a chunk built
  * as `@plovent/vite` builds one (minified, its map uploaded as its symbol set,
  * the chunk-id snippet at its end), an error thrown in it caught by
- * `@plovent/browser/errors`, delivered over Capture V1 through plovent's own
+ * `@plovent/browser/errors`, delivered over Capture V1 through Plovent's own
  * router, and ingest's error tracking making an issue of it, its frames
  * resolved through the symbol set its chunk id names (API.md §5.22).
  */
@@ -200,7 +200,7 @@ afterEach(() => {
 	for (const key of ["_ploventChunkIds", "_ploventReleaseId", "checkoutApp"]) delete page[key];
 });
 
-describe("@plovent/browser's errors, through plovent", () => {
+describe("@plovent/browser's errors, through Plovent", () => {
 	it("makes an issue of a thrown error, its frames resolved through the chunk's symbol set", async () => {
 		const deployed = deployment();
 		const build = { host: HOST, token: ADMIN, fetch: deployed.fetch as typeof fetch };

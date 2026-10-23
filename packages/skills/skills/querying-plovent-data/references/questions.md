@@ -59,7 +59,7 @@ event) with a `math`, its own `filters` and a `label`.
 | `median`, `p75`, `p90`, `p95`, `p99` | Of `math_property`, approximately |
 | `avg_count_per_actor` … `p99_count_per_actor` | Events per person, averaged or ranked across people |
 | `unique_group` | Unique groups of the type `math_group_type_index` names |
-| `sql` | `math_sql`, an aggregate in plovent's SQL, such as `sum(try_cast(properties.price AS DOUBLE))` |
+| `sql` | `math_sql`, an aggregate in Plovent's SQL, such as `sum(try_cast(properties.price AS DOUBLE))` |
 
 **The answer:** `periods`, each period's start with its offset; and `series`,
 one line per series and breakdown value: `series` (its index), `label`,

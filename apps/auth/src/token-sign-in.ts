@@ -1,7 +1,7 @@
 /**
  * Two ways in that Better Auth does not have, as one plugin.
  *
- * - **Signing in with an API token.** A person holding a plovent API
+ * - **Signing in with an API token.** A person holding a Plovent API
  *   token can authorize an MCP client with it instead of an account: they
  *   are signed in as that token, and may grant no more than it holds
  *   (`coveredBy`), and no `offline_access`, so a grant made this way lasts no

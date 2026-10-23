@@ -1,10 +1,10 @@
 /**
- * Session replay as the SDKs send it, replayed through plovent (REPLAY.md
+ * Session replay as the SDKs send it, replayed through Plovent (REPLAY.md
  * §7): posthog-js recording a session in headless Chrome
  * (`adapters/chrome/session-replay.js`), and the iOS and Android SDKs'
  * golden `/s/` requests, from their own snapshot tests.
  *
- * Each request goes through plovent's `/posthog/s/` as sent, at the time it
+ * Each request goes through Plovent's `/posthog/s/` as sent, at the time it
  * was sent, and what was stored is held to what the SDK did: the session and
  * window it named, every rrweb event it sent, in order and unchanged, the
  * clicks and console lines the page made, its pages, and its source. Then

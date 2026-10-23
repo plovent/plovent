@@ -14,14 +14,14 @@
  * packages/browser/src/extensions/tracing-headers.ts, and `formatTraceparent`
  * from packages/core/src/traces/traceparent.ts.
  *
- * Changed for plovent:
- * - The headers are plovent's own, `x-plovent-distinct-id`,
- *   `x-plovent-session-id` and `x-plovent-window-id`: they carry plovent's ids
+ * Changed for Plovent:
+ * - The headers are Plovent's own, `x-plovent-distinct-id`,
+ *   `x-plovent-session-id` and `x-plovent-window-id`: they carry Plovent's ids
  *   to the site's own server, and on a page still running posthog-js beside
  *   this client, posthog-js's `x-posthog-*` stay its own.
  * - `x-plovent-anonymous-id` too, posthog-js's have no such header: the
  *   visitor's anonymous id, random, which is what a Worker may hand to
- *   Cloudflare, as plovent alone can tell whose it is.
+ *   Cloudflare, as Plovent alone can tell whose it is.
  * - The page's own hostname is the default, rather than none: the integrations
  *   are for a site whose server is its Worker.
  * - Reading the session does not count as activity, and a page that has not

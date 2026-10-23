@@ -1,7 +1,7 @@
 /**
  * Insights: saved questions (API.md §5.28), PostHog's `Insight`
  * (`products/product_analytics/backend/models/insight.py` at `6e7cc9f`), its
- * definition a plovent question rather than a PostHog query node. Kept as
+ * definition a Plovent question rather than a PostHog query node. Kept as
  * PostHog keeps them: a project's own id and an eight-character `short_id`,
  * `deleted` never purged, `last_modified_at` moving only for what changes the
  * insight (`MATERIAL_INSIGHT_FIELDS`).

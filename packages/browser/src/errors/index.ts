@@ -5,7 +5,7 @@
  * (`ExceptionObserver`) and the exception half of posthog-core.ts
  * (`captureException`), as an extension of this client.
  *
- * Changed for plovent:
+ * Changed for Plovent:
  * - `errors()` is an extension: what posthog-js keeps in its persistence
  *   (whether the project turned capture on, its suppression rules, whether
  *   browser extensions' exceptions are kept) is kept in the extension's own
@@ -20,7 +20,7 @@
  *   with the time it was caught.
  * - Each exception names the visitor's anonymous id (`$anonymous_id`): the
  *   random id `@plovent/worker` puts on the site's Worker spans as `user.id`,
- *   which plovent's issues join that Worker's errors in Cloudflare by.
+ *   which Plovent's issues join that Worker's errors in Cloudflare by.
  */
 
 import type { BrowserClient } from "../browser-client.ts";
@@ -399,7 +399,7 @@ export const errors = (options: ErrorsOptions = {}): Errors => {
 					return;
 				}
 				// Made now, where it was called: its stack is the caller's.
-				const syntheticException = new Error("plovent syntheticException");
+				const syntheticException = new Error("Plovent syntheticException");
 				caught({
 					kind: "captured",
 					input: error,

@@ -1,8 +1,8 @@
 /*
- * @posthog/ai's `Prompts` fetching prompts from plovent (API.md §5.42), each
+ * @posthog/ai's `Prompts` fetching prompts from Plovent (API.md §5.42), each
  * call one step of the scenario conformance/record-prompts.ts serves and
- * records: the SDK's own client and transport, pointed at plovent's
- * `/posthog` with a plovent token in its personal-key slot. Part of plovent
+ * records: the SDK's own client and transport, pointed at Plovent's
+ * `/posthog` with a Plovent token in its personal-key slot. Part of Plovent
  * (Apache-2.0). @posthog/ai's package names the MIT License and ships the
  * Apache License 2.0's text, (c) 2020 Posthog / Hiberly, Inc.; see NOTICE.
  *

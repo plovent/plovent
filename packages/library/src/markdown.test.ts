@@ -19,7 +19,7 @@
  *   `test_iter_prosemirror_nodes_handles_malformed_children`).
  *
  * Each test is named after PostHog's, a parameterized one's rows as pytest
- * names them. The cases after them are plovent's own; their expected values
+ * names them. The cases after them are Plovent's own; their expected values
  * are what PostHog's own functions gave for the same input.
  */
 
@@ -350,7 +350,7 @@ describe("TestExtractInlineQueryNodes", () => {
 	});
 });
 
-describe("what a notebook refers to (plovent's own)", () => {
+describe("what a notebook refers to (Plovent's own)", () => {
 	it("names each tag by its node type and identity: its id, a replay timestamp's recording, a group's type", () => {
 		const markdown = [
 			'<Recording id="0192f3a1-0000-7000-8000-000000000001" />',
@@ -459,7 +459,7 @@ describe("what a notebook refers to (plovent's own)", () => {
 	});
 });
 
-describe("read as PostHog's Python reads it (plovent's own)", () => {
+describe("read as PostHog's Python reads it (Plovent's own)", () => {
 	const props = (raw: string) => markdownComponents(raw)[0]?.props;
 
 	it("unescapes a quoted prop as `html.unescape` does: numeric references by the standard's rules, named ones longest first", () => {

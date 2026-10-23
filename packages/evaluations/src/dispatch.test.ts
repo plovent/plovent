@@ -16,7 +16,7 @@
  * `startAggregateEvaluationWorkflow` a trace's or a session's. Its `execHog`
  * mock is a spy on `@plovent/hog`'s `exec` that lets the VM run, so the
  * hand-written bytecode PostHog's tests pass returns what they say it does.
- * Where plovent differs by design:
+ * Where Plovent differs by design:
  * - A batch is one project's: ingest dispatches each project's stored events
  *   with its id, so `groupEventsByTeam`'s grouping is that call, and its test
  *   holds each project's generations to that project's evaluations.
@@ -50,7 +50,7 @@
  *   TLS and codec, its workflow ids, arguments and failures, which a queued
  *   message replaces.
  *
- * plovent's own, in the last `describe`: the md5 bucket pinned to values
+ * Plovent's own, in the last `describe`: the md5 bucket pinned to values
  * computed apart, the first set winning, a trace sampled whole and a
  * generation alone, a session target needing its trace id, what a run
  * carries, conditions as destinations' compiler makes them, only `true`
@@ -1110,7 +1110,7 @@ describe("TemporalService", () => {
 	});
 });
 
-describe("plovent: sampling generations at ingest", () => {
+describe("Plovent: sampling generations at ingest", () => {
 	afterEach(() => {
 		vi.clearAllMocks();
 	});

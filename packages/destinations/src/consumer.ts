@@ -3,7 +3,7 @@
  * a function's invocations: each project's batch first admitted, as
  * PostHog's invocation pipeline admits invocations (the watcher's state, a
  * disabled function's dropped; the masking counts, a masked one dropped),
- * then held to the function's delivery limits where it has them (plovent's
+ * then held to the function's delivery limits where it has them (Plovent's
  * own), then run, each with its inputs built from the function as it is
  * now, its secrets opened only here, its fetch retried as PostHog retries;
  * and what the runs logged, counted and cost reported to the project's

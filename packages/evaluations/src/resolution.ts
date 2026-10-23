@@ -6,7 +6,7 @@
  * pinned, the project's active key runs the evaluation when it is of the
  * evaluation's provider; with neither, the evaluation needs a key
  * (`provider_key_required`). Workers AI and AI Gateway's catalogue are the
- * deployment's own, plovent's providers `workers_ai` and `ai_gateway`, and
+ * deployment's own, Plovent's providers `workers_ai` and `ai_gateway`, and
  * resolve with no key.
  *
  * PostHog reads keys from its database; here they come with the run
@@ -232,7 +232,7 @@ export class ExplicitModelSpec {
 /**
  * The spec of an evaluation's model configuration (`model_spec`); null for an
  * evaluation that names no model, which PostHog's `DefaultModelSpec` would
- * run and plovent does not.
+ * run and Plovent does not.
  */
 export function modelSpec(configuration: ModelConfiguration | null): ExplicitModelSpec | null {
 	if (!configuration) return null;

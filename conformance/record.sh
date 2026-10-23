@@ -73,7 +73,7 @@ SKIPS_posthog_browser=(
 SKIPS_posthog_rs=(
   "enable_compression=the client takes compression from its own configuration at start-up, not per client"
 )
-# The same three: plovent's client keeps @posthog/browser's options here.
+# The same three: Plovent's client keeps @posthog/browser's options here.
 SKIPS_plovent_browser=("${SKIPS_posthog_browser[@]}")
 
 record() {

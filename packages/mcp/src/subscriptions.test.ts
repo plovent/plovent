@@ -1,5 +1,5 @@
 /**
- * The MCP server's subscription tools (API.md §5.40, §9), plovent's own:
+ * The MCP server's subscription tools (API.md §5.40, §9), Plovent's own:
  * three reads — the list, one subscription, its deliveries — each built
  * from the API's contract, each needing `subscription:read` and the library
  * object, and each turned into the API request it stands for.

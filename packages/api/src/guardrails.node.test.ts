@@ -315,7 +315,7 @@ describe("a flag's guardrails", () => {
 		const entry = await newest(p, `item_id=${made.body.id}`);
 		expect(entry).toMatchObject({
 			activity: "disabled",
-			principal: { id: "system", label: "plovent guardrails" },
+			principal: { id: "system", label: "Plovent guardrails" },
 			limited: false,
 			exposure: "decrease",
 		});

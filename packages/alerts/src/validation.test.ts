@@ -540,7 +540,7 @@ describe("TestValidateAlertConfig", () => {
 	});
 });
 
-// plovent's own: the messages whole, Python's `str()` of what was given in them.
+// Plovent's own: the messages whole, Python's `str()` of what was given in them.
 describe("messages as PostHog writes them", () => {
 	it("writes a refused value as Python's repr", () => {
 		expect(() => validate(baseQuery(), { type: "bogus" }, baseConfig(), null, "daily")).toThrow(

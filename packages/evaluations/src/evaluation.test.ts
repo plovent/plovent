@@ -16,7 +16,7 @@
  * Here ingest reads evaluations from the flags object's definitions copy,
  * which a save rewrites; there is no worker to tell, and no report to pause.
  *
- * Where plovent differs by design:
+ * Where Plovent differs by design:
  * - An error is an `EvaluationValidationError` where PostHog raises DRF's
  *   `ValidationError`, its `attr` the field DRF would name (none for an error
  *   of the whole evaluation).
@@ -29,7 +29,7 @@
  * - `set_status` saves only the status fields, as PostHog's `update_fields`
  *   does, after every check `save()` runs.
  *
- * Then plovent's own: the checks `save()` runs that PostHog's model tests do
+ * Then Plovent's own: the checks `save()` runs that PostHog's model tests do
  * not reach — a model configuration only on a judge, configs checked only
  * when given, the target's config, a Hog compile failure's message — the
  * order they run in, the coercion's other branches, and a condition compiled
@@ -489,7 +489,7 @@ describe("TestEvaluationStatusCoercion", () => {
 	});
 });
 
-describe("plovent: what save() checks, and in which order", () => {
+describe("Plovent: what save() checks, and in which order", () => {
 	const judge: Fields = {
 		name: "Judge",
 		evaluation_type: "llm_judge",
@@ -701,7 +701,7 @@ describe("plovent: what save() checks, and in which order", () => {
 	});
 });
 
-describe("plovent: the coercion's other branches", () => {
+describe("Plovent: the coercion's other branches", () => {
 	const loaded = { enabled: false, status: "paused" } as const;
 	const base = { status_reason: null, status_reason_detail: null };
 

@@ -1,5 +1,5 @@
 /**
- * plovent's Vite plugin. In a production build of the client:
+ * Plovent's Vite plugin. In a production build of the client:
  *
  * - **Source maps**: hidden maps are turned on, each chunk is given a chunk
  *   id as posthog-cli gives it, the chunks and their maps are uploaded to the
@@ -9,7 +9,7 @@
  *   the deployment, and pinned by the entry chunks in `_ploventReleaseId`,
  *   which the browser library sends with each exception. Code reads it from
  *   `virtual:plovent/release` or `import.meta.env.PLOVENT_RELEASE`.
- * - **Capture**: `virtual:plovent/client` starts plovent's own browser
+ * - **Capture**: `virtual:plovent/client` starts Plovent's own browser
  *   library, `@plovent/browser`, against the deployment, and is imported into
  *   the client's entries for you. The library comes with this plugin, so an
  *   app installs nothing else.
@@ -71,7 +71,7 @@ import { type ReleaseInfo, type ReleaseOptions, releaseInfo } from "./release.ts
 import { encodeSourceAndMap, MAX_SOURCE_AND_MAP_BYTES } from "./symbol-data.ts";
 
 /**
- * Where visitors are asked before anything is kept on their device: plovent's
+ * Where visitors are asked before anything is kept on their device: Plovent's
  * consent handling, which `@plovent/browser` documents (`consent`).
  */
 export type ConsentSetting = "auto" | "required" | "none";
@@ -185,7 +185,7 @@ export interface ServerOptions {
 	bootstrap?: boolean | { timeoutMs?: number; flagKeys?: string[] };
 	/**
 	 * Each response's Ray ID named in `Server-Timing`, which recordings keep,
-	 * and what plovent's step did (`plovent;dur=…;desc="flags …"`). Default `true`.
+	 * and what Plovent's step did (`plovent;dur=…;desc="flags …"`). Default `true`.
 	 */
 	serverTiming?: boolean;
 	/**
@@ -284,7 +284,7 @@ async function noticeLacks(origin: string, token: string): Promise<string | unde
 			missing.includes("privacy_controller") ? "who runs the site" : null,
 			missing.includes("privacy_contact") ? "how to reach them" : null,
 		].filter((part): part is string => part !== null);
-		return `plovent: the privacy notice does not say ${lacks.join(", or ")}: set ${missing.map((name) => `\`${name}\``).join(" and ")} in the project's settings (PATCH /v0/project/settings), or in its entry in the deployment's PROJECTS.`;
+		return `Plovent: the privacy notice does not say ${lacks.join(", or ")}: set ${missing.map((name) => `\`${name}\``).join(" and ")} in the project's settings (PATCH /v0/project/settings), or in its entry in the deployment's PROJECTS.`;
 	} catch {
 		return undefined;
 	}
@@ -454,7 +454,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			if (command !== "build" || !sourcemapOptions) return;
 			if (!host() || !(sourcemapOptions.apiToken ?? env.PLOVENT_API_TOKEN)) {
 				const asked = options.sourcemaps !== undefined;
-				const message = `plovent: source maps not uploaded: set ${host() ? "" : "PLOVENT_HOST and "}PLOVENT_API_TOKEN (a token with error_tracking:write) to upload them.`;
+				const message = `Plovent: source maps not uploaded: set ${host() ? "" : "PLOVENT_HOST and "}PLOVENT_API_TOKEN (a token with error_tracking:write) to upload them.`;
 				if (asked) warnOnce("no-upload", message);
 				// A note, once a process: a framework may run several Vite builds in one.
 				else if (!said.has(message)) {
@@ -466,7 +466,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 
 		configEnvironment(name, config) {
 			const consumer = config.consumer ?? (name === "client" ? "client" : "server");
-			// plovent's own packages import plovent's virtual modules, which a dependency
+			// Plovent's own packages import Plovent's virtual modules, which a dependency
 			// optimizer, bundling them ahead of the plugins, could not resolve.
 			const optimizeDeps = { exclude: ["@plovent/vite", "@plovent/astro", "@plovent/worker"] };
 			if (consumer !== "client" || command !== "build" || !uploads()) return { optimizeDeps };
@@ -482,7 +482,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			maps = asked === "inline" ? "inline" : "off";
 			warnOnce(
 				"maps-off",
-				`plovent: source maps not uploaded: the client's build.sourcemap is ${JSON.stringify(asked)}. Leave it unset, or set it to "hidden", to upload them.`,
+				`Plovent: source maps not uploaded: the client's build.sourcemap is ${JSON.stringify(asked)}. Leave it unset, or set it to "hidden", to upload them.`,
 			);
 			return { optimizeDeps };
 		},
@@ -543,7 +543,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			if (!origin || !token) {
 				warnOnce(
 					"no-capture",
-					`plovent: nothing is captured: set ${origin ? "" : "PLOVENT_HOST and "}PLOVENT_PROJECT_TOKEN, or turn capture off with capture: false.`,
+					`Plovent: nothing is captured: set ${origin ? "" : "PLOVENT_HOST and "}PLOVENT_PROJECT_TOKEN, or turn capture off with capture: false.`,
 				);
 				return inertClientModule();
 			}
@@ -551,8 +551,8 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 		},
 
 		onLog(_level, log) {
-			// Maps plovent turned on are its own: a stylesheet's, which it never uploads, being
-			// off concerns no one, and a script's is said in plovent's words, once.
+			// Maps Plovent turned on are its own: a stylesheet's, which it never uploads, being
+			// off concerns no one, and a script's is said in Plovent's words, once.
 			if (maps !== "ours" || log.code !== "SOURCEMAP_BROKEN") return;
 			const id = (log as { id?: unknown }).id;
 			const plugin = typeof log.plugin === "string" ? log.plugin : "a plugin";
@@ -560,7 +560,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			if (typeof id !== "string") return;
 			warnOnce(
 				`broken-map:${plugin}:${id}`,
-				`plovent: ${plugin} changes ${id} without a source map, so exceptions in it will be shown against the wrong lines of source. Its documentation may say how to turn its source maps on.`,
+				`Plovent: ${plugin} changes ${id} without a source map, so exceptions in it will be shown against the wrong lines of source. Its documentation may say how to turn its source maps on.`,
 			);
 			return false;
 		},
@@ -608,7 +608,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			try {
 				releaseId = await resolveRelease(target, release);
 			} catch (error) {
-				const message = `plovent: the release ${release.name}@${release.version} could not be made: ${(error as Error).message}. Its exceptions will carry no release.`;
+				const message = `Plovent: the release ${release.name}@${release.version} could not be made: ${(error as Error).message}. Its exceptions will carry no release.`;
 				if (sourcemapOptions?.failOnError) throw new Error(message, { cause: error });
 				warnOnce("release", message);
 			}
@@ -671,9 +671,9 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 					chunk.code += createChunkIdComment(chunkId);
 					kept.set(chunk.fileName, { chunkId, pristine, withRelease, mapFileName });
 				}
-				// Every map plovent turned on whose script it does not upload goes: a chunk a
+				// Every map Plovent turned on whose script it does not upload goes: a chunk a
 				// framework inlined into its pages, and a web worker's, which Vite emits as an
-				// asset beside its script. plovent's client does not run in workers.
+				// asset beside its script. Plovent's client does not run in workers.
 				if (kept && maps === "ours" && sourcemapOptions?.deleteAfterUpload !== false) {
 					for (const [fileName, output] of Object.entries(bundle)) {
 						if (
@@ -705,8 +705,8 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 				const kept = records.get(this.environment.name);
 				const target = deployment();
 				const dir = outputOptions.dir ?? (outputOptions.file ? dirname(outputOptions.file) : root);
-				// A web worker's map, which Vite adds to the bundle after plovent's look at it: written,
-				// never uploaded (plovent's client does not run in workers), so it goes from disk.
+				// A web worker's map, which Vite adds to the bundle after Plovent's look at it: written,
+				// never uploaded (Plovent's client does not run in workers), so it goes from disk.
 				if (kept && maps === "ours" && sourcemapOptions?.deleteAfterUpload !== false) {
 					const late = Object.keys(bundle).filter(
 						(fileName) => fileName.endsWith(".map") && !kept.has(fileName.slice(0, -4)),
@@ -732,7 +732,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 					mapPaths.push(mapPath);
 					if (Buffer.byteLength(chunk.code) + Buffer.byteLength(map) > MAX_SOURCE_AND_MAP_BYTES) {
 						logger.warn(
-							`plovent: ${fileName} and its map are past what plovent reads (16 MB), so its frames will not resolve.`,
+							`Plovent: ${fileName} and its map are past what Plovent reads (16 MB), so its frames will not resolve.`,
 						);
 						continue;
 					}
@@ -753,7 +753,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 					const summary = await uploadSymbolSets(target, sets);
 					const named = release ? ` for ${release.name}@${release.version}` : "";
 					logger.info(
-						`plovent: source maps${named}: ${summary.uploaded} uploaded, ${summary.present} already held.`,
+						`Plovent: source maps${named}: ${summary.uploaded} uploaded, ${summary.present} already held.`,
 					);
 				} catch (error) {
 					failure = error as Error;
@@ -767,7 +767,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 					results.forEach((result, index) => {
 						if (result.status === "rejected") {
 							logger.warn(
-								`plovent: ${mapPaths[index]} could not be deleted, and would be served with the site.`,
+								`Plovent: ${mapPaths[index]} could not be deleted, and would be served with the site.`,
 							);
 						}
 					});
@@ -776,7 +776,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 					const left = deleting
 						? "The .map files were deleted, so they will not be served, and this build's frames will not resolve to their source."
 						: `The .map files are left in ${dir}, as the app keeps its own.`;
-					const message = `plovent: source maps not uploaded: ${failure.message}. ${left}`;
+					const message = `Plovent: source maps not uploaded: ${failure.message}. ${left}`;
 					if (sourcemapOptions?.failOnError) throw new Error(message, { cause: failure });
 					logger.warn(message);
 				}

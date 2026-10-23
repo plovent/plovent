@@ -11,8 +11,8 @@
  * event handed to the alert's destinations. The alert and its newest check
  * are read back through the API.
  *
- * Asserted as PostHog asserts, but where plovent differs by design:
- * - An insight holds a plovent question: PostHog's `TrendsQuery` is written
+ * Asserted as PostHog asserts, but where Plovent differs by design:
+ * - An insight holds a Plovent question: PostHog's `TrendsQuery` is written
  *   as the question it maps to — `dateRange.date_from` as `window.from`, a
  *   breakdown filter as `breakdowns`, an `EventsNode`'s name or custom name
  *   as its `label`, a formula node as `formulas`, and a non-time-series

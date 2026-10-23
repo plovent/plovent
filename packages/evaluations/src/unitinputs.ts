@@ -11,7 +11,7 @@
  * other.
  *
  * Times are epoch ms where PostHog passes ISO strings: a step's input and
- * result are kept as structured-cloneable values, and every time plovent
+ * result are kept as structured-cloneable values, and every time Plovent
  * stores is epoch ms.
  */
 

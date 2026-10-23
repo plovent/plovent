@@ -154,7 +154,7 @@ def _install_hooks(skip_if_init: dict[str, str]) -> None:
         name = f"{self.name}/{test_name}"
         entry = {
             "description": test_def.get("description"),
-            # The contract's own steps, assertions included, so plovent's
+            # The contract's own steps, assertions included, so Plovent's
             # replay can check PostHog's expectations against what *it* stored.
             "steps": test_def.get("steps", []),
         }

@@ -94,7 +94,7 @@ describe("the spike detection: PostHog's spike_detection_config", () => {
 	});
 });
 
-describe("the threshold: plovent's own threshold_config", () => {
+describe("the threshold: Plovent's own threshold_config", () => {
 	it("is five occurrences from three visitors within an hour until changed, and takes any of its fields", async () => {
 		const { call } = project();
 		expect(await call("GET", "/v0/error_tracking/threshold_config")).toEqual({

@@ -3,7 +3,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser-next/tests/identity-listeners.spec.ts.
  *
- * plovent's own, below it: activity that is not an event touching the
+ * Plovent's own, below it: activity that is not an event touching the
  * session (the replay records by it), and the visitor a server-rendered
  * page's bootstrap names.
  */

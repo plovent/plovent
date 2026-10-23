@@ -5,10 +5,10 @@
  * and `error_issue_correlation`, held to
  * `test_error_tracking_issue_correlation_query_runner.py` and, as that holds
  * only its columns, to its runner's code; all at `6e7cc9f`. Their windows
- * are plovent's, `[from, to)`, their ends floored to five minutes: PostHog's
+ * are Plovent's, `[from, to)`, their ends floored to five minutes: PostHog's
  * events at its frozen now, the end of its window, are made earlier, and
  * its event at a window's end is one outside it here. Its clamps
- * of `resolution` and `maxReleases` are refusals here, as plovent refuses
+ * of `resolution` and `maxReleases` are refusals here, as Plovent refuses
  * any number out of range, and its folding is held where PostHog holds it,
  * on the fold itself.
  */

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /*
- * plovent's consent handling (`consent`): asked only where the visitor's
+ * Plovent's consent handling (`consent`): asked only where the visitor's
  * country requires it, cookieless until a yes there, the answer kept in a
  * cookie the site's server reads, and nothing else kept on the device before
  * a yes or after a no. And the browser's own no, Global Privacy Control and
@@ -12,7 +12,7 @@
  * packages/browser/src/__tests__/consent.test.ts ("with do not track
  * setting", "with global privacy control setting", "opt out event" and the
  * persistence values of "common consent functions"). posthog-js's `reset()`
- * clears the stored answer; plovent's, as browser-next's, keeps it, so those
+ * clears the stored answer; Plovent's, as browser-next's, keeps it, so those
  * cases are not ported.
  */
 
@@ -508,7 +508,7 @@ describe("consent handling", () => {
 	});
 
 	describe("opt in event, as posthog-js's", () => {
-		// posthog-js sends no `$cookieless_carried`: plovent's, which a cookieless visit sends as a
+		// posthog-js sends no `$cookieless_carried`: Plovent's, which a cookieless visit sends as a
 		// yes carries it over (API.md §5.46). These hold the rest to posthog-js's.
 		const posthogs = (events: CaptureV1Event[]) =>
 			events.filter(({ event }) => event !== "$cookieless_carried");

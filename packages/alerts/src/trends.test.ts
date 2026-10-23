@@ -1,5 +1,5 @@
 /**
- * plovent's own tests of how a trend's answer becomes series: the lines a
+ * Plovent's own tests of how a trend's answer becomes series: the lines a
  * check reads, their labels, the point compared, the guards a check refuses
  * on, and a detector's series. PostHog's own tests of its trends extractor
  * run an insight against events (`posthog/tasks/alerts/test/

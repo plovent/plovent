@@ -4,10 +4,10 @@
  * `rust/capture-logs/src/trace_record.rs` at `0567622`), less its Kafka and
  * retention columns, and `project_id` for its `team_id`.
  *
- * Kept as plovent's logs keep theirs, so a span joins a log or a metric by
+ * Kept as Plovent's logs keep theirs, so a span joins a log or a metric by
  * its ids: trace and span ids upper-case hex, where PostHog keeps base64;
  * attribute values a string's contents, other values JSON. Three columns are
- * plovent's own: `duration_nanos`, exact whatever the start's override did,
+ * Plovent's own: `duration_nanos`, exact whatever the start's override did,
  * and `distinct_id` and `session_id`, the join keys to a person and a
  * session that posthog-js stamps on every span. `__ingest_ts`, which
  * Pipelines appends, is when a row arrived.

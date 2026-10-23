@@ -9,7 +9,7 @@
  * rust/capture/src/otel/mod.rs, up to the point it hands events on, with the
  * conversion PostHog's ingestion then applies (`convertRawEvent`) done here.
  *
- * Left out of PostHog's handler, as plovent has neither: AI-gateway
+ * Left out of PostHog's handler, as Plovent has neither: AI-gateway
  * provenance signing, and event restrictions. Its answers are kept: `{}` for a
  * success, and 400 — which an OTLP exporter does not retry — for a request
  * that can never succeed.

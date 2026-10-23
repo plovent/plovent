@@ -8,7 +8,7 @@
  * without a body here; a plain `Error`'s message is not a provider's reason,
  * as a Python exception has no `message` at all.
  *
- * And plovent's own: every class's copy word for word, which PostHog's
+ * And Plovent's own: every class's copy word for word, which PostHog's
  * tests check only for not being the generic one; and the prefix tables
  * that place a key check's failure on a form field (`error_field_for_message`).
  */

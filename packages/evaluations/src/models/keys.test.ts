@@ -9,10 +9,10 @@
  * `test_zeabur_key_rejects_invalid_format`, and the providers whose keys
  * `…_accepts_any_format`), and the field a live check's failure lands on
  * (`_validation_error_field`). Those tests run through PostHog's API, which
- * the API's port runs through plovent's; here are the rules alone, so they
+ * the API's port runs through Plovent's; here are the rules alone, so they
  * are counted there.
  *
- * Where plovent differs: Zeabur AI Hub is an OpenAI-compatible key at
+ * Where Plovent differs: Zeabur AI Hub is an OpenAI-compatible key at
  * Zeabur's base URL, so its format is checked by that base URL.
  */
 

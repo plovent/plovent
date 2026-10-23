@@ -3,7 +3,7 @@
  * judged whole. A port of posthog/temporal/ai_observability/
  * run_aggregate_evaluation.py at 019dfc5109 — PostHog's
  * `RunAggregateEvaluationWorkflow`, its settle plan and its settle probes —
- * as the body of plovent's `EVALUATION_UNITS` Workflow (`units.ts`), one
+ * as the body of Plovent's `EVALUATION_UNITS` Workflow (`units.ts`), one
  * instance per evaluation and unit (`dispatch.ts`'s `unitInstanceId`).
  *
  * - **Settling.** A fixed window sleeps its window. Inactivity sleeps one
@@ -31,7 +31,7 @@
  * Every decision that reads the clock is made inside a step and its time
  * kept with the step's result, so a Workflow that replays its steps decides
  * the same way again. PostHog's settle bar adds 15 seconds for ingestion lag;
- * plovent keeps them and adds Pipelines' landing lag, which the deployment
+ * Plovent keeps them and adds Pipelines' landing lag, which the deployment
  * gives (`landingLagMs`), on top.
  */
 
@@ -449,7 +449,7 @@ const CHECK_STEP: WorkflowStepConfig = {
 	retries: { limit: 2, delay: "10 seconds", backoff: "constant" },
 	timeout: "30 seconds",
 };
-/** The daily cap's admission: plovent's own. */
+/** The daily cap's admission: Plovent's own. */
 const ADMIT_STEP: WorkflowStepConfig = {
 	retries: { limit: 2, delay: "1 second", backoff: "exponential" },
 	timeout: "30 seconds",

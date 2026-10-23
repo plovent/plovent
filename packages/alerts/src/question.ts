@@ -1,5 +1,5 @@
 /**
- * What an alert reads of the plovent question its insight saves (API.md
+ * What an alert reads of the Plovent question its insight saves (API.md
  * §5.29): whether it can carry an alert at all, PostHog's `alertable_query_kind`
  * (`products/product_analytics/backend/models/insight.py` at `6e7cc9f`); the
  * facts PostHog's alert rules read off a query, read off the question; and

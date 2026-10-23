@@ -112,7 +112,7 @@ export function InstallDiagram({ prefix, parts }: { prefix: string; parts: Insta
 					icon={icon(BrowsersIcon)}
 					kind="Your sites"
 					prefix={prefix}
-					does="plovent's client in each page, added later"
+					does="Plovent's client in each page, added later"
 				/>
 				<Flow label="events" />
 				<Node

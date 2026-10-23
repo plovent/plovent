@@ -3,7 +3,7 @@
  * dea3a53a4094c7bef72ab60f0e365a68000dfd75:
  * posthog-js packages/browser/src/page-view.ts.
  *
- * Changed for plovent: the manager is given what it reads — config, the
+ * Changed for Plovent: the manager is given what it reads — config, the
  * scroll manager, a session listener and a logger — rather than the whole
  * posthog-js client.
  */

@@ -19,7 +19,7 @@
  * rather than with the day the backfill ran.
  *
  * Left out: PostHog's usage telemetry for a skipped run, and its capture's
- * billing-limit refusal, which plovent has no quota for.
+ * billing-limit refusal, which Plovent has no quota for.
  */
 
 import {

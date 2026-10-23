@@ -33,6 +33,6 @@ export class ArchivingFlagsDO extends FlagsDO {
 
 export default {
 	fetch(): Response {
-		return new Response("plovent api test worker", { status: 200 });
+		return new Response("Plovent api test worker", { status: 200 });
 	},
 };

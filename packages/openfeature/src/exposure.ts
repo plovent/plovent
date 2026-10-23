@@ -1,12 +1,12 @@
 /**
  * Exposures from flags another service evaluates, Cloudflare Flagship's or
- * any OpenFeature provider's, sent to plovent so its experiments can read them
+ * any OpenFeature provider's, sent to Plovent so its experiments can read them
  * (API.md §5.18, `external`).
  *
  * An evaluation is an exposure when its reason says a split chose the variant:
  * OpenFeature's `SPLIT`, which Flagship gives a percentage rollout. A default,
  * a disabled flag, an error or a plain targeting match exposes no one. Each
- * becomes a `$feature_flag_called` that plovent's experiment questions count:
+ * becomes a `$feature_flag_called` that Plovent's experiment questions count:
  * the flag, the variant as `$feature_flag_response`, and the Rules v2
  * contract's `experiment_split` as the reason. The first exposure of a person
  * to a flag is the one that counts, so each is sent once per instance.
@@ -136,7 +136,7 @@ export type ExposureHook = BaseHook<FlagValue, Record<string, unknown>, void, vo
 };
 
 /**
- * An OpenFeature hook that sends plovent each evaluation a split decided, as
+ * An OpenFeature hook that sends Plovent each evaluation a split decided, as
  * an exposure. Register it on the API, a client or a provider:
  * `OpenFeature.addHooks(exposureHook({ host, token }))`.
  */

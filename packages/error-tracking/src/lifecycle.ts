@@ -14,7 +14,7 @@
  * buckets beside its fingerprints, as cymbal counts them in Redis, and a
  * spike is judged against the hour before.
  *
- * And plovent's own, for alerts an agent may act on (API.md §5.22): an issue
+ * And Plovent's own, for alerts an agent may act on (API.md §5.22): an issue
  * that reached a number of occurrences from a number of visitors within a
  * window, the counterpart of Cloudflare Workers Issues' occurrence-threshold
  * automation; and on every event, whether the exception is the site's own
@@ -32,7 +32,7 @@ export const ISSUE_REOPENED = "$error_tracking_issue_reopened";
 export const ISSUE_SPIKING = "$error_tracking_issue_spiking";
 /**
  * An issue that reached its threshold, occurrences from distinct visitors
- * within a window, once a window: plovent's own, where PostHog has none.
+ * within a window, once a window: Plovent's own, where PostHog has none.
  */
 export const ISSUE_THRESHOLD = "$error_tracking_issue_threshold";
 
@@ -272,7 +272,7 @@ export function charge(
 }
 
 // ---------------------------------------------------------------------------
-// Thresholds, plovent's own.
+// Thresholds, Plovent's own.
 
 /**
  * When an issue says it reached its threshold: once a window, when its
@@ -337,7 +337,7 @@ export interface SpikeEvent {
 	current_bucket_value: number;
 }
 
-/** How long spike events are kept: plovent's, as PostHog states none. */
+/** How long spike events are kept: Plovent's, as PostHog states none. */
 export const SPIKE_EVENT_DAYS = 90;
 
 /**
@@ -880,7 +880,7 @@ function releaseOf(properties: Record<string, unknown>): Record<string, unknown>
  * a reopened one, and none for a spike; and a spike's numbers. Its id is the
  * issue's, as `distinct_id`.
  *
- * And plovent's, on every one, kept when the exception's properties are left
+ * And Plovent's, on every one, kept when the exception's properties are left
  * off for size: `first_party`, whether the exception is the site's own code
  * (its top in-app frame resolved through a symbol set uploaded to the
  * project, `firstPartyOf`); `issue_id`; a threshold's numbers; and what an
@@ -948,7 +948,7 @@ export function lifecycleInternalEvent(
  * A reopen a person made, as PostHog's `prepare_issue_lifecycle_event` makes
  * it for a status set to active: the issue's name, description, first
  * sighting, severity, labelled status and one fingerprint it has, for the
- * links; no exception, so no `exception_timestamp`. And plovent's
+ * links; no exception, so no `exception_timestamp`. And Plovent's
  * `issue_id`, and `first_party` false: there is no exception to judge, and a
  * person's own reopening is not an agent's to act on.
  */

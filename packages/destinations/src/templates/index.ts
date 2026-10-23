@@ -1,10 +1,10 @@
 /**
- * The destination templates plovent ships: PostHog's that need nothing but
+ * The destination templates Plovent ships: PostHog's that need nothing but
  * `fetch` (and Clearbit, `postHogCapture`), as PostHog ships them, Discord's
  * and Microsoft Teams' incoming webhooks among them; Slack's, which posts
- * through PostHog's own OAuth app, waits for one of plovent's. PostHog's
+ * through PostHog's own OAuth app, waits for one of Plovent's. PostHog's
  * email, sent through Cloudflare's Email Service to the destination's own
- * recipients (`email.ts`). And plovent's own internal destinations for coding agents
+ * recipients (`email.ts`). And Plovent's own internal destinations for coding agents
  * (`agent-alerts.ts`): a webhook, and Claude Code routines, Devin and
  * Cursor, whose trigger APIs are documented.
  */

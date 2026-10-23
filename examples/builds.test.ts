@@ -3,10 +3,10 @@
  * their own directories, by Vite's and Astro's own CLIs, in a child process
  * whose environment holds a build machine's and nothing of the test runner's
  * (`@plovent/vite`'s test helpers). No API token, so nothing is uploaded and
- * nothing leaves the machine. What the built site carries of plovent is
+ * nothing leaves the machine. What the built site carries of Plovent is
  * checked: the client started against the deployment in each site's `.env`
  * with consent handled by default, the banner pointed at the site's own
- * privacy page, the site's own event, flag and experiment, and plovent's
+ * privacy page, the site's own event, flag and experiment, and Plovent's
  * middleware in the Worker.
  */
 
@@ -42,7 +42,7 @@ const withText = (files: Map<string, string>, pattern: RegExp | string) =>
 		typeof pattern === "string" ? text.includes(pattern) : pattern.test(text),
 	);
 
-/** What every example's client must carry: plovent started as the docs' install leaves it. */
+/** What every example's client must carry: Plovent started as the docs' install leaves it. */
 function expectClient(client: Map<string, string>) {
 	// One client, started against the deployment in .env, with consent handled by default.
 	const started = withText(client, property("apiHost", "https://plovent.example.com/posthog"));
@@ -63,7 +63,7 @@ function expectClient(client: Map<string, string>) {
 
 const offline = (output: string) =>
 	expect(output).toContain(
-		"plovent: source maps not uploaded: set PLOVENT_API_TOKEN (a token with error_tracking:write) to upload them.",
+		"Plovent: source maps not uploaded: set PLOVENT_API_TOKEN (a token with error_tracking:write) to upload them.",
 	);
 
 describe("examples/tanstack-start", () => {
@@ -85,11 +85,11 @@ describe("examples/tanstack-start", () => {
 		offline(run.output);
 	});
 
-	it("starts plovent's client in the browser, with the site's own event, flag and experiment", () => {
+	it("starts Plovent's client in the browser, with the site's own event, flag and experiment", () => {
 		expectClient(client);
 	});
 
-	it("runs plovent's middleware in the Worker, configured from the build", () => {
+	it("runs Plovent's middleware in the Worker, configured from the build", () => {
 		expect(withText(server, property("projectToken", "phc_example_public_token"))).not.toHaveLength(
 			0,
 		);
@@ -123,13 +123,13 @@ describe("examples/astro", () => {
 		offline(run.output);
 	});
 
-	it("starts plovent's client in the browser, with the site's own event, flag and experiment", () => {
+	it("starts Plovent's client in the browser, with the site's own event, flag and experiment", () => {
 		expectClient(client);
 		// From a module script in the prerendered page.
 		expect(html).toMatch(/<script type="module" src="\/_astro\/page\.[^"]+\.js"/u);
 	});
 
-	it("runs plovent's middleware for the privacy page, which renders on demand", async () => {
+	it("runs Plovent's middleware for the privacy page, which renders on demand", async () => {
 		expect(middleware).toContain("cf-ray");
 		expect(middleware).toMatch(property("projectToken", "phc_example_public_token"));
 		await expect(readFile(join(dir, "dist", "client", "privacy", "index.html"))).rejects.toThrow();

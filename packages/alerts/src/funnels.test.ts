@@ -345,7 +345,7 @@ describe("test_funnels_extractor", () => {
 	});
 });
 
-// plovent's own: what the answer's shape adds to PostHog's.
+// Plovent's own: what the answer's shape adds to PostHog's.
 describe("a funnel's answer, read", () => {
 	it("labels a line by its breakdown's values, no value and the rest by PostHog's words", () => {
 		const result = extract({

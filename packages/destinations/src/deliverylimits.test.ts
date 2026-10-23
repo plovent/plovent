@@ -1,5 +1,5 @@
 /**
- * Delivery limits, plovent's own (types.ts `DeliveryLimits`): any
+ * Delivery limits, Plovent's own (types.ts `DeliveryLimits`): any
  * destination's deliveries held to so many a day and so many a subject a
  * period, checked as a function is saved, counted in the project's object
  * once an invocation however often it is retried, and enforced where the

@@ -1,6 +1,6 @@
 /**
- * AI Gateway's catalogue as a judge: plovent's own provider, which PostHog
- * has no counterpart for, so every test here is plovent's own, against
+ * AI Gateway's catalogue as a judge: Plovent's own provider, which PostHog
+ * has no counterpart for, so every test here is Plovent's own, against
  * Cloudflare's docs (the binding's methods and Unified Billing, read
  * 2026-10-04; the catalogue's model pages and raw input schemas, read
  * 2026-10-07). The binding is a fake answering from a list
@@ -72,7 +72,7 @@ async function complete(
 	return { response, calls };
 }
 
-describe("plovent: no gateway, no catalogue", () => {
+describe("Plovent: no gateway, no catalogue", () => {
 	it("refuses to run without AI_GATEWAY, saying it must be set, before asking anything", async () => {
 		const { transport, calls } = bindingTransport([chatAnswer('{"verdict": true}')]);
 		const failure = aiGatewayAdapter.complete(request(), null, transport);
@@ -91,7 +91,7 @@ describe("plovent: no gateway, no catalogue", () => {
 	});
 });
 
-describe("plovent: each catalogue model asked in its format", () => {
+describe("Plovent: each catalogue model asked in its format", () => {
 	it.each(["openai/gpt-5-mini", "google/gemini-2.5-flash"])(
 		"asks %s in OpenAI's chat completion form, through the gateway, logs off",
 		async (model) => {
@@ -182,7 +182,7 @@ describe("plovent: each catalogue model asked in its format", () => {
 	});
 });
 
-describe("plovent: the answer, by its shape", () => {
+describe("Plovent: the answer, by its shape", () => {
 	it("reads whichever shape came back, whatever was asked", async () => {
 		const { response } = await complete(anthropicAnswer('{"verdict": true}'), {
 			model: "openai/gpt-4.1",
@@ -208,7 +208,7 @@ describe("plovent: the answer, by its shape", () => {
 	});
 });
 
-describe("plovent: the curated catalogue", () => {
+describe("Plovent: the curated catalogue", () => {
 	it("needs no key and lists the curated judges", async () => {
 		const { transport } = bindingTransport([], GATEWAY);
 		expect(aiGatewayAdapter.name).toBe("ai_gateway");

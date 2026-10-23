@@ -2,7 +2,7 @@
  * What an install makes, as an isometric scene across the page
  * (scripts/install-scene.mjs writes the drawing): the events' path left to
  * right, what serves beside it in front, each piece with Cloudflare's own
- * product icon on top, all on plovent's ground, the sites outside it, and
+ * product icon on top, all on Plovent's ground, the sites outside it, and
  * the events' lights going round the loop from them and back. The labels
  * are the page's, laid over the drawing, so the names follow what is typed,
  * the deployment's own part of each in the accent; hovering a piece says
@@ -26,7 +26,7 @@ const EXPLAINED: Record<keyof typeof HITS, string> = {
 	daily: "Tidies the tables once a day, so questions stay fast.",
 	queue: "Passes events and alerts on to your other tools.",
 	auth: "Your dashboard and its sign-in. D1 remembers who's allowed in.",
-	token: "Lets plovent update itself, and nothing else.",
+	token: "Lets Plovent update itself, and nothing else.",
 };
 
 /** A length in the drawing's units, as a percentage of its width or height. */
@@ -148,7 +148,7 @@ export function InstallScene({ prefix, parts }: { prefix: string; parts: ScenePa
 					}
 				>
 					<span className="scene-ground-name font-mono text-label font-medium text-accent-ink">
-						plovent
+						Plovent
 					</span>
 				</div>
 				<svg

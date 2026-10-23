@@ -2486,7 +2486,7 @@ const experimentScope = {
 		v.pipe(
 			v.picklist(["control", "visit_days"]),
 			v.description(
-				"plovent's: how the experiment treats cookieless visitors, whose flag calls carry `$cookieless_mode` (§5.46). `control`: it held them in its control, and counts none of them: the verdict is the stable visitors', and `cookieless.held_out` how many visit days were held. `visit_days`: it split them by their daily id, each visitor's day one; a metric reached within a day — a conversion window of a day or less — counts them beside the stable visitors, each segment's own results under `cookieless.segments`, and one spanning days leaves them out (`cookieless.left_out`). Without, as the saved experiment whose rule the question reads does, its own `cookieless`, as its saved results ask it; with no saved experiment, flag calls are counted as they come. Not with a group experiment",
+				"Plovent's: how the experiment treats cookieless visitors, whose flag calls carry `$cookieless_mode` (§5.46). `control`: it held them in its control, and counts none of them: the verdict is the stable visitors', and `cookieless.held_out` how many visit days were held. `visit_days`: it split them by their daily id, each visitor's day one; a metric reached within a day — a conversion window of a day or less — counts them beside the stable visitors, each segment's own results under `cookieless.segments`, and one spanning days leaves them out (`cookieless.left_out`). Without, as the saved experiment whose rule the question reads does, its own `cookieless`, as its saved results ask it; with no saved experiment, flag calls are counted as they come. Not with a group experiment",
 			),
 		),
 	),
@@ -2494,7 +2494,7 @@ const experimentScope = {
 		v.pipe(
 			name(400),
 			v.description(
-				"plovent's: the variant, one of `variants`, those the flag's rollout missed are counted in, whatever it answered them — a plain flag's rollout against its own misses, split by the same hash, as guardrails ask it (§5.45). Without, those misses are no exposures, as PostHog's are not. With the flag's own exposure only.",
+				"Plovent's: the variant, one of `variants`, those the flag's rollout missed are counted in, whatever it answered them — a plain flag's rollout against its own misses, split by the same hash, as guardrails ask it (§5.45). Without, those misses are no exposures, as PostHog's are not. With the flag's own exposure only.",
 			),
 		),
 	),
@@ -5263,7 +5263,7 @@ export const Issue = v.object({
 });
 
 /**
- * When a project's issues say they reached their threshold, plovent's own
+ * When a project's issues say they reached their threshold, Plovent's own
  * (§5.22): `$error_tracking_issue_threshold`, once a window.
  */
 export const ThresholdConfig = v.object({
@@ -8784,12 +8784,12 @@ export const ErasureRequest = v.strictObject({
 const ExternalCopy = v.object({
 	where: v.pipe(v.string(), v.description("Who keeps it: `cloudflare`.")),
 	holds: v.pipe(v.string(), v.description("What of the person it holds: random ids only.")),
-	deletable: v.pipe(v.boolean(), v.description("Whether plovent can delete it: never.")),
+	deletable: v.pipe(v.boolean(), v.description("Whether Plovent can delete it: never.")),
 	why: v.string(),
 	expires: v.pipe(v.string(), v.description("When it expires there, by plan.")),
 	link: v.pipe(
 		v.string(),
-		v.description("Why, once the erasure is done, it leads to no one through plovent."),
+		v.description("Why, once the erasure is done, it leads to no one through Plovent."),
 	),
 });
 
@@ -9361,7 +9361,7 @@ export const HogFunctionFilters = v.looseObject({
 	source: v.optional(
 		describe(
 			v.picklist(["events", "internal-events"]),
-			"What triggers it: events; an `internal_destination`'s, the internal events plovent emits, whatever is sent",
+			"What triggers it: events; an `internal_destination`'s, the internal events Plovent emits, whatever is sent",
 		),
 	),
 	events: v.optional(v.array(v.unknown())),
@@ -9411,7 +9411,7 @@ const HOG_FUNCTION_FIELDS = {
 	type: v.optional(
 		describe(
 			v.picklist(["destination", "internal_destination"]),
-			"`destination`, the default, run on events; or `internal_destination`, run on the internal events plovent emits: an insight alert's `$insight_alert_firing`, `$insight_alert_errored` and `$insight_alert_auto_disabled`, error tracking's `$error_tracking_issue_created`, `…_reopened`, `…_spiking` and plovent's `…_threshold`, and the rest API.md §5.25 lists. A template of plovent's own may say it",
+			"`destination`, the default, run on events; or `internal_destination`, run on the internal events Plovent emits: an insight alert's `$insight_alert_firing`, `$insight_alert_errored` and `$insight_alert_auto_disabled`, error tracking's `$error_tracking_issue_created`, `…_reopened`, `…_spiking` and Plovent's `…_threshold`, and the rest API.md §5.25 lists. A template of Plovent's own may say it",
 		),
 	),
 	name: v.optional(v.nullable(v.string())),
@@ -9437,7 +9437,7 @@ export const HogFunctionRequest = v.looseObject({
 	template_id: v.optional(
 		describe(
 			v.string(),
-			"The template to start from: its code, schema, name, description and icon where not sent; from plovent's own coding-agent templates, their type, filters and delivery limits too",
+			"The template to start from: its code, schema, name, description and icon where not sent; from Plovent's own coding-agent templates, their type, filters and delivery limits too",
 		),
 	),
 });
@@ -9467,7 +9467,7 @@ export const HogFunctionTemplate = v.object({
 	inputs_schema: v.array(HogFunctionInputSchemaItem),
 	type: describe(
 		v.picklist(["destination", "internal_destination"]),
-		"`internal_destination` only for plovent's own",
+		"`internal_destination` only for Plovent's own",
 	),
 	status: v.string(),
 	category: v.array(v.string()),

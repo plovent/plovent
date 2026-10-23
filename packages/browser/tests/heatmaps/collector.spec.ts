@@ -5,7 +5,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser/src/__tests__/heatmaps.test.ts.
  *
- * Changed for plovent: the collector (src/heatmaps/collector.ts) reads its
+ * Changed for Plovent: the collector (src/heatmaps/collector.ts) reads its
  * settings and captures through a host, which here stands in for posthog-js's
  * instance, with the same `sanitize_properties` the upstream test gives its
  * instance, so the pages' URLs read `http://replaced/`. The buffer is flushed

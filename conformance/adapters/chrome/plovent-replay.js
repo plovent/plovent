@@ -1,11 +1,11 @@
 /*
- * @plovent/browser's session replay in real browsers, against plovent served
+ * @plovent/browser's session replay in real browsers, against Plovent served
  * locally from another origin:
  *
  *   (cd ../../packages/browser && node scripts/build.mjs)
  *   node chrome/plovent-replay.js
  *
- * plovent runs under `wrangler dev` (plovent-replay/worker.ts: the edge's
+ * Plovent runs under `wrangler dev` (plovent-replay/worker.ts: the edge's
  * router, recordings in memory, a project recording console lines, network
  * timing and canvases). This server, on another origin, serves the page: the
  * one-script build, `plovent-browser.min.js`, whose replay imports its module,
@@ -13,7 +13,7 @@
  * `plovent-recorder.min.mjs`, and the parts the recording uses (console logs,
  * network capture, fflate) from beside itself. Each browser clicks,
  * types into an input, logs, draws on a canvas and fetches, then leaves the
- * page; the check reads back what plovent kept, and that no `/s/` request
+ * page; the check reads back what Plovent kept, and that no `/s/` request
  * went with a CORS preflight. The page and its API name a Ray ID in
  * `Server-Timing`, as a Worker with `@plovent/worker` does, and the check
  * reads which recorded requests kept it, with no headers recorded; then
@@ -25,7 +25,7 @@
  * WebKit by default, BROWSERS to pick. Prints a JSON summary per browser.
  * Headless browsers name themselves in their user agent, so the page turns
  * bot detection off, as posthog-js's adapter turns off its user agent
- * filter. Part of plovent (Apache-2.0).
+ * filter. Part of Plovent (Apache-2.0).
  */
 
 const { spawn } = require('node:child_process')
@@ -65,7 +65,7 @@ const PAGE = `<!doctype html>
         .createPostHog({
           projectToken: ${JSON.stringify(TOKEN)},
           apiHost: ${JSON.stringify(`${PLOVENT}/posthog`)},
-          // headless browsers say so in their user agent, which plovent drops otherwise
+          // headless browsers say so in their user agent, which Plovent drops otherwise
           disableBotDetection: true,
           extensions: [plovent.sessionReplay({ allowLocalhostNetworkCapture: true })],
         })
@@ -92,7 +92,7 @@ const PLAYBACK = `<!doctype html>
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-async function untilPlovent() {
+async function untilplovent() {
     for (let i = 0; i < 120; i++) {
         try {
             if ((await fetch(`${PLOVENT}/__seen`)).ok) return
@@ -106,7 +106,7 @@ async function untilPlovent() {
 
 const read = async (route) => (await fetch(`${PLOVENT}${route}`)).json()
 
-/** What reached plovent since `from`, and what it kept. */
+/** What reached Plovent since `from`, and what it kept. */
 async function landed(seenFrom, linesFrom) {
     const seen = (await read('/__seen')).slice(seenFrom)
     const { lines } = await read('/__recordings')
@@ -236,7 +236,7 @@ async function main() {
     )
     let results
     try {
-        await untilPlovent()
+        await untilplovent()
         results = await inEachBrowser((name, open) => check(name, open, staticHits))
     } finally {
         wrangler.kill('SIGINT')

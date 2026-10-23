@@ -2,7 +2,7 @@
  * Error tracking as exceptions arrive (API.md §5.22): the project's spike
  * detection and the spikes it found, as PostHog's error tracking API keeps
  * them (`products/error_tracking/backend/presentation/views/spike_detection_config.py`
- * and `spike_events.py` at PostHog `5593f28637`); plovent's own threshold,
+ * and `spike_events.py` at PostHog `5593f28637`); Plovent's own threshold,
  * the occurrences and visitors in a window an issue must reach to say so;
  * each issue's counts as the issues object saw its exceptions arrive,
  * before the batched tables have them; and where an occurrence's request is
@@ -184,7 +184,7 @@ export function readSpikeConfigChange(body: unknown): Partial<SpikeDetectionConf
 }
 
 // ---------------------------------------------------------------------------
-// The threshold: plovent's own.
+// The threshold: Plovent's own.
 
 const bounded = (max: number, what: string) =>
 	v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(max), v.description(what)));

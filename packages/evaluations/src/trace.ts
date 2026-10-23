@@ -21,13 +21,13 @@
  *   whose first matching generation is a whole window old, and runs the code
  *   over each as it would run online, emitting nothing.
  *
- * Where plovent differs: there is no property access control, so PostHog's
+ * Where Plovent differs: there is no property access control, so PostHog's
  * `property_access_restricted` skip has no counterpart; a trace's payload is
  * not summed, as PostHog sums it only to record what an enforced budget would
  * have done; the trace is read over the window its count read, from a day
  * before the run began to its end, where PostHog's runner reads a live trace
  * whatever its dates and a backfilled one up to its end, from any start —
- * plovent reads what it counted, so the count's 500 bound what the read
+ * Plovent reads what it counted, so the count's 500 bound what the read
  * holds and costs; and a trace whose properties are more than one read may
  * hold is skipped (`trace_payload_too_large`), where PostHog's would be read
  * whole.
@@ -85,7 +85,7 @@ export const RENDERABLE_TRACE_EVENT_NAMES = TRACE_EVENT_NAMES.filter(
 	(name) => name !== "$ai_trace",
 );
 
-/** What a skipped trace says (`_SKIP_REASONING`), and plovent's own for a trace no read can hold. */
+/** What a skipped trace says (`_SKIP_REASONING`), and Plovent's own for a trace no read can hold. */
 export const TRACE_SKIP_REASONING: Readonly<Record<string, string>> = {
 	trace_not_found: "No trace events were found within the evaluation window; evaluation skipped.",
 	trace_too_large: `Trace exceeds ${MAX_TRACE_EVAL_EVENTS} events — likely a shared or runaway trace id; evaluation skipped.`,

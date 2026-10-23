@@ -413,7 +413,7 @@ export function SignOut({ email }: { email: string }) {
 }
 
 /**
- * The hosted plovent's waitlist: an address, and nothing else asked. Says it
+ * The hosted Plovent's waitlist: an address, and nothing else asked. Says it
  * worked in place of the form.
  */
 export function WaitlistForm({

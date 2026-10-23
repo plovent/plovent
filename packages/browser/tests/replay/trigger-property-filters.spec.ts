@@ -7,7 +7,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser-common/tests/utils/property-utils.spec.ts.
  *
- * Changed for plovent: `matchPropertyFilters`, the surveys' map-level matcher
+ * Changed for Plovent: `matchPropertyFilters`, the surveys' map-level matcher
  * the original compares against, is not part of the replay, so those
  * comparisons are left out.
  */

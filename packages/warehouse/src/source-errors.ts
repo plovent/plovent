@@ -75,7 +75,7 @@ export interface SourceErrors {
 	retryable: readonly string[];
 }
 
-/** The sources whose errors plovent knows, by PostHog's source type. */
+/** The sources whose errors Plovent knows, by PostHog's source type. */
 export const SOURCE_ERRORS: Readonly<Record<string, SourceErrors>> = {
 	Stripe: { nonRetryable: STRIPE_NON_RETRYABLE_ERRORS, retryable: STRIPE_RETRYABLE_ERRORS },
 };
@@ -114,7 +114,7 @@ export function classifyError(message: string, errors: SourceErrors | undefined)
 
 /**
  * A failure's class for a source type, `Stripe` or another of PostHog's
- * (`update_external_data_job_model`); a source plovent has no errors for is
+ * (`update_external_data_job_model`); a source Plovent has no errors for is
  * matched against the shared ones alone. `message` is the failure as PostHog
  * finalizes it, `<class>: <message>`, which `String(error)` is for a
  * `StripeApiError`: the class is what Stripe's `PermissionError` catch-all

@@ -7,11 +7,11 @@
  * Licensed under the Apache License, Version 2.0 — see NOTICE and
  * https://www.apache.org/licenses/LICENSE-2.0
  *
- * MODIFIED by the plovent authors (Apache-2.0 §4(b)). The only changes:
+ * MODIFIED by the Plovent authors (Apache-2.0 §4(b)). The only changes:
  *   - load the published `posthog-node` package from npm, not the monorepo build
  *   - read the SDK version from that package, since its `exports` hide package.json
  * Everything else is PostHog's code, unchanged. It drives the real SDK through
- * PostHog's compliance harness so that plovent can record, and then
+ * PostHog's compliance harness so that Plovent can record, and then
  * replay, exactly what that SDK puts on the wire.
  */
 

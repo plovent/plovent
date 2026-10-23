@@ -12,7 +12,7 @@
  * `nodejs/src/ingestion/common/ingestion-warnings.ts`, from the registry in
  * `ingestion-warning-types.ts`).
  *
- * plovent records the two it drops for size: a person's properties that
+ * Plovent records the two it drops for size: a person's properties that
  * would pass what the person's row holds, PostHog's
  * `person_properties_size_violation`, and a count for a person's realtime
  * cohorts that would pass its tally's row, which PostHog has no tally to
@@ -32,7 +32,7 @@ export type IngestionWarningCategory =
 export type IngestionWarningSeverity = "info" | "warning" | "error";
 
 /**
- * The types plovent produces, each with its category and severity: PostHog's
+ * The types Plovent produces, each with its category and severity: PostHog's
  * own where it has the type, its convention where not ("error" when what was
  * sent is dropped).
  */
@@ -69,7 +69,7 @@ export const PERSON_PROPERTIES_TOO_LARGE = "Person properties exceeds size limit
 /** The same for a tally's count, which PostHog has no words for. */
 export const PERSON_TALLY_TOO_LARGE = "Person tally exceeds size limit and the count was dropped";
 
-/** A warning of one of plovent's types, as PostHog's producer serializes one. */
+/** A warning of one of Plovent's types, as PostHog's producer serializes one. */
 export function ingestionWarning(
 	type: IngestionWarningType,
 	fields: Record<string, unknown>,

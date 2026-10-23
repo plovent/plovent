@@ -11,7 +11,7 @@
  *
  * PostHog's batches are a slice's rows here: one query's answer, written as
  * one file and committed once, so a slice that fails writes none of itself.
- * Where plovent differs by design: an update that cannot be applied — its
+ * Where Plovent differs by design: an update that cannot be applied — its
  * columns, or its keys — drops the watermark and rebuilds in the same run,
  * where PostHog's activity fails and its retry rebuilds; each run is a job
  * of its own, where PostHog's tests run one job thrice; two rows of one key
@@ -291,7 +291,7 @@ describe.skipIf(!hasIceberg)(
 				[read(DAY2), 99],
 				[read(DAY3), 30],
 			]);
-			// plovent: readers read the view's table itself, which an update keeps — no copy to publish.
+			// Plovent: readers read the view's table itself, which an update keeps — no copy to publish.
 			expect(h.current(v).table?.table).toBe(table?.table);
 			expect(h.state(v).last_run_mode).toBe("incremental");
 			expect(job.run_mode).toBe("incremental");
@@ -356,7 +356,7 @@ describe.skipIf(!hasIceberg)(
 			await h.run(v, [batch([DAY1], [10])]);
 			const before = h.current(v).table;
 			const { job } = await h.run(v, [batch([DAY2], [20], "renamed")]);
-			// plovent: the watermark dropped, then the rebuild in this run, rather than its retry.
+			// Plovent: the watermark dropped, then the rebuild in this run, rather than its retry.
 			expect(job).toMatchObject({ status: "Completed", run_mode: "full_refresh" });
 			expect(job.full_refresh_reason).toMatch(
 				/^incremental update failed: The query's output changed/,
@@ -449,7 +449,7 @@ describe.skipIf(!hasIceberg)(
 			const h = harness();
 			const v = h.view();
 			await h.run(v, [batch([DAY1], [1])]);
-			// plovent: a slice each.
+			// Plovent: a slice each.
 			const { job } = await h.run(v, [batch([DAY2], [20]), batch([DAY3], [30])]);
 			expect(job.rows_materialized).toBe(2);
 			expect(h.rows(v)).toEqual([
@@ -469,7 +469,7 @@ describe.skipIf(!hasIceberg)(
 			]);
 			expect(job.status).toBe("Failed");
 			expect(job.error).toMatch(/does not identify a single row/);
-			// plovent: a slice is written whole or not at all, so none of it landed.
+			// Plovent: a slice is written whole or not at all, so none of it landed.
 			expect(h.rows(v)).toEqual([[read(DAY1), 1]]);
 			expect(h.state(v).watermark).toBeNull();
 		});
@@ -510,7 +510,7 @@ describe.skipIf(!hasIceberg)(
 	},
 );
 
-describe.skipIf(!hasIceberg)("incremental runs, plovent's", () => {
+describe.skipIf(!hasIceberg)("incremental runs, Plovent's", () => {
 	it("collapses rows of one key that are alike, and writes the one", async () => {
 		const h = harness();
 		const v = h.view();
@@ -650,7 +650,7 @@ describe("test_incremental_write.py", () => {
 		const tracker = new UniqueKeyTracker(["id", "name"]);
 		tracker.check(keyed([1, 1], ["a", "b"]));
 		tracker.check(keyed([2, 2], ["a", "b"]));
-		// plovent: a tuple repeated on a row alike collapses (decision 8); on a row that differs, fails.
+		// Plovent: a tuple repeated on a row alike collapses (decision 8); on a row that differs, fails.
 		expect(tracker.check(keyed([1], ["a"]))).toEqual([false]);
 		expect(() =>
 			tracker.check({ columns: ["id", "name", "n"], rows: [{ id: 1, name: "a", n: 2 }] }),

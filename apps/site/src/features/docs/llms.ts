@@ -1,6 +1,6 @@
 /**
  * What the site tells an agent that reads it without MCP, as llmstxt.org
- * has it: `/llms.txt`, an index of the docs and plovent's skills;
+ * has it: `/llms.txt`, an index of the docs and Plovent's skills;
  * `/llms-full.txt`, the docs whole; and `/skills/<name>/<file>`, each
  * skill's files as plain text. The skills are the catalog `@plovent/skills`
  * ships and every deployment serves, so the site and a deployment cannot
@@ -20,10 +20,10 @@ export interface LlmsPage {
 }
 
 const SUMMARY =
-	"plovent is product analytics, error tracking, feature flags, experiments and session replay that land in your own Cloudflare account, built to be run by your coding agent. It speaks PostHog's protocol, so PostHog's SDKs send to it by changing one host.";
+	"Plovent is product analytics, error tracking, feature flags, experiments and session replay that land in your own Cloudflare account, built to be run by your coding agent. It speaks PostHog's protocol, so PostHog's SDKs send to it by changing one host.";
 
 const SKILLS_NOTE =
-	"plovent's skills teach an agent its API. A deployment serves the same ones over MCP (`https://<your deployment>/v0/mcp`), and where the two differ, the deployment's matches what it runs. `installing-plovent` ships two whole example sites, TanStack Start and Astro, that plovent's tests build on every change.";
+	"Plovent's skills teach an agent its API. A deployment serves the same ones over MCP (`https://<your deployment>/v0/mcp`), and where the two differ, the deployment's matches what it runs. `installing-plovent` ships two whole example sites, TanStack Start and Astro, that Plovent's tests build on every change.";
 
 /** The first sentence of a skill's description: what it is for, before the list of what it covers. */
 const firstSentence = (text: string) => /^.*?\.(?=\s|$)/su.exec(text)?.[0] ?? text;
@@ -37,7 +37,7 @@ export function llmsIndex(
 	const link = (title: string, path: string, notes?: string) =>
 		`- [${title}](${origin}${path})${notes ? `: ${notes}` : ""}`;
 	return [
-		"# plovent",
+		"# Plovent",
 		"",
 		`> ${SUMMARY}`,
 		"",
@@ -67,7 +67,7 @@ const HEADING_ID = /(?<=^#{1,6} .*?) \[#[\w-]+\]$/gmu;
 /** `/llms-full.txt`: every docs page, in the sidebar's order. */
 export function llmsFull(origin: string, pages: readonly LlmsPage[]): string {
 	return [
-		"# plovent docs",
+		"# Plovent docs",
 		"",
 		`> ${SUMMARY}`,
 		...pages.flatMap((page) => [

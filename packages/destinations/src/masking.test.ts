@@ -2,7 +2,7 @@
  * PostHog's HogMasker tests
  * (`nodejs/src/cdp/services/monitoring/hog-masker.service.test.ts` at
  * `6e7cc9f`, MIT), for functions, over a map instead of Redis. Its hog
- * flow cases have no counterpart until plovent has flows.
+ * flow cases have no counterpart until Plovent has flows.
  */
 
 import { compileHog } from "@plovent/hog";

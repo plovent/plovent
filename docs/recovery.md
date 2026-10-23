@@ -16,7 +16,7 @@ Every restore below puts data back as it was at a point in time. An erasure
 made after that point (API.md §7.4) is undone with it: the person's objects,
 rows, files and recordings come back.
 
-- **plovent cannot redo it for you.** Once the daily job reports an erasure
+- **Plovent cannot redo it for you.** Once the daily job reports an erasure
   done, the queue keeps when and how many, not who (`research/dpa-erasure.md`
   §1). `GET /v0/erasures`'s `recent` says when each completed.
 - **So restore as little as you can, to a point after the last erasure.** One

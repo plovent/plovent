@@ -154,7 +154,7 @@ export function sentMessage(request: SentRequest | undefined, roles: readonly st
 
 /**
  * An evaluation as PostHog's tests write their dicts: a judge of `target`.
- * A judge names its model here, as plovent has no default model: OpenAI's,
+ * A judge names its model here, as Plovent has no default model: OpenAI's,
  * with no key pinned, which the project's active key runs, as PostHog's
  * null configuration resolves to its active key.
  */

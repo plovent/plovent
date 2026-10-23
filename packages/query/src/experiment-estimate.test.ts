@@ -5,7 +5,7 @@
  * calculator endpoint's cases (`test_presentation_api.py`'s
  * `TestCalculateRunningTimeEndpoint`), and the frontend's
  * `RunningTimeCalculator/calculations.test.ts` and `runningTimeLogic.test.ts`;
- * then plovent's sizing to closed-form sample sizes, to SciPy 1.18.1's
+ * then Plovent's sizing to closed-form sample sizes, to SciPy 1.18.1's
  * quantiles, and to the sequential test it sizes for.
  */
 
@@ -337,7 +337,7 @@ describe("PostHog's calculations.test.ts", () => {
 		expect(calculatorMetricType({ type: "funnel" })).toBe("funnel");
 		expect(calculatorMetricType({ type: "ratio" })).toBe("ratio");
 		expect(calculatorMetricType({ type: "retention" })).toBe("retention");
-		// plovent's: a mean with a threshold is a conversion, as its statistics read it.
+		// Plovent's: a mean with a threshold is a conversion, as its statistics read it.
 		expect(
 			calculatorMetricType({ type: "mean", source: { event: "evt", math: "sum" }, threshold: 3 }),
 		).toBe("funnel");
@@ -392,7 +392,7 @@ describe("PostHog's runningTimeLogic's remainingDays", () => {
 	});
 });
 
-describe("plovent's sizing", () => {
+describe("Plovent's sizing", () => {
 	it("factors the experiment's own level and power, SciPy 1.18.1's", () => {
 		scipy(normalQuantile(0.975), 1.959963984540054);
 		scipy(normalQuantile(0.8), 0.8416212335729143);
@@ -422,7 +422,7 @@ describe("plovent's sizing", () => {
 		expect(sized(0.1, 20)).toBe(3532);
 		expect(sized(0.031, 30)).toBe(5453);
 		expect(sized(0.005, 30)).toBe(34710);
-		// PostHog's 16 for the same: 1152 in all, 576 a variant, where plovent's 15.70 needs 566.
+		// PostHog's 16 for the same: 1152 in all, 576 a variant, where Plovent's 15.70 needs 566.
 		expect(calculateSampleSize("funnel", 0.1, 50, 2)).toBe(1152);
 		expect(sized(0.1, 50)).toBe(566);
 	});

@@ -77,7 +77,7 @@ const ANONYMOUS_SCOPE = ANONYMOUS >>> 0;
  * at its end (0.7.3: terser names the `(` after a private method). cymbal
  * runs 0.7.1, which has only the first.
  *
- * Then, plovent's own: the identifier the original source has where the
+ * Then, Plovent's own: the identifier the original source has where the
  * token at the identifier's start maps, from the map's `sourcesContent`.
  * Rolldown, Vite 8's bundler, writes maps with no `names` at all, so a
  * renamed declaration otherwise keeps its minified name, and an automatic

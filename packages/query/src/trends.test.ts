@@ -2162,7 +2162,7 @@ describe.skipIf(!hasDuckDb())("trends, through DuckDB, against the definitions",
 
 // ---------------------------------------------------------------------------
 // PostHog's own group cases (`test_trends.py`), event for event: `$group_N`
-// as the type that index names, as plovent's events carry `$groups`.
+// as the type that index names, as Plovent's events carry `$groups`.
 
 describe.skipIf(!hasDuckDb())("groups, as PostHog's trends test them", () => {
 	const RAW: BuildOptions = {

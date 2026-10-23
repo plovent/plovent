@@ -190,7 +190,7 @@ describe("the internal events (PostHog's `produce_issue_lifecycle_internal_event
 
 	it("a reopened issue: its fields, its labelled status, and the exception's properties (test_oversized_…'s first event)", () => {
 		const event = lifecycleInternalEvent(notice({}), exception);
-		// plovent's own, beside PostHog's: for alerts an agent may act on (API.md §5.22).
+		// Plovent's own, beside PostHog's: for alerts an agent may act on (API.md §5.22).
 		const {
 			issue_id,
 			first_party,
@@ -272,7 +272,7 @@ describe("the internal events (PostHog's `produce_issue_lifecycle_internal_event
 			status: "Active",
 			fingerprint: "fingerprint",
 		});
-		// plovent's: no exception to judge, and a person's reopening is no agent's to act on.
+		// Plovent's: no exception to judge, and a person's reopening is no agent's to act on.
 		expect({ issue_id, first_party, reopened_by }).toEqual({
 			issue_id: ISSUE.id,
 			first_party: false,

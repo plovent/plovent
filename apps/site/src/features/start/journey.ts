@@ -4,7 +4,7 @@
  * Pure, so every branch is tested without Cloudflare.
  */
 
-/** A plovent deployment found in an account: its Worker's name and where it answers. */
+/** A Plovent deployment found in an account: its Worker's name and where it answers. */
 export interface Deployment {
 	name: string;
 	url: string;
@@ -56,7 +56,7 @@ export function statusOf(account: Account): string {
 	const branch = branchOf(account);
 	switch (branch.kind) {
 		case "open":
-			return "plovent installed";
+			return "Plovent installed";
 		case "choose":
 			return `${branch.deployments.length} deployments`;
 		case "install":

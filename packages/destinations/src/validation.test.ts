@@ -7,8 +7,8 @@
  * filters, and the reserved functions its code may not name. Each test is
  * named after PostHog's, a parameterized one's rows after their names.
  *
- * Left out, as plovent does not serve them: email and native email inputs and
- * their senders, integration inputs (plovent keeps no integrations and refuses
+ * Left out, as Plovent does not serve them: email and native email inputs and
+ * their senders, integration inputs (Plovent keeps no integrations and refuses
  * one with "Integrations are not supported yet."), the task and signals scout
  * inputs, transformations, webhook sources, site destinations, and warehouse
  * sources with their `record` alias; a test's rows or halves for those go with

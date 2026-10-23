@@ -10,7 +10,7 @@
  * transcript budget: properties, states and tool catalogs are bytes in the
  * Worker but mostly never reach the judge. A session over it is skipped. A
  * trace's is not enforced: PostHog only records that it would have been, as
- * trace evaluations already ran without it, and plovent, with nothing to
+ * trace evaluations already ran without it, and Plovent, with nothing to
  * record, does not read it for a trace at all.
  */
 

@@ -1,5 +1,5 @@
 /**
- * Late data's hold (`late.ts`), plovent's own: a check that would read an
+ * Late data's hold (`late.ts`), Plovent's own: a check that would read an
  * interval still filling with late data waits until 15 minutes after it
  * ended, batch exports' rule (API.md §5.26, §5.29); one that reads the
  * interval under way, or an insight's own window, runs when due. PostHog

@@ -3,7 +3,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser/src/extensions/replay/external/sessionrecording-utils.ts.
  *
- * Changed for plovent: `ensureMaxMessageSize`, which posthog-js's recorder
+ * Changed for Plovent: `ensureMaxMessageSize`, which posthog-js's recorder
  * does not call ("Re-add ensureMaxMessageSize once we are confident in it"),
  * is not ported; `SnapshotBuffer` is declared here rather than in the recorder.
  */

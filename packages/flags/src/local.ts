@@ -4,7 +4,7 @@
  * answer the same request, without asking per page: as PostHog's server
  * libraries evaluate locally, posthog-node polling its definitions every 30
  * seconds (`featureFlagsPollingInterval`, posthog-node's
- * `FeatureFlagsPoller`). plovent's own; PostHog's feed for its SDKs is
+ * `FeatureFlagsPoller`). Plovent's own; PostHog's feed for its SDKs is
  * `/flags/definitions` (`feed.ts`), held to the contract's schema.
  * - **The flags, as `/flags` evaluates them**, seeds and all, with the
  *   running experiments' treatment of cookieless visitors.

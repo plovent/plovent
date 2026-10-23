@@ -1,5 +1,5 @@
 /**
- * The formatters' rules PostHog's tests hold only loosely (plovent's own):
+ * The formatters' rules PostHog's tests hold only loosely (Plovent's own):
  * each found by breaking it and seeing PostHog's ported tests still pass.
  * Each expected value is what PostHog's formatters at 019dfc5109 return
  * for the same input under CPython 3.14.7, the version PostHog pins.
@@ -20,7 +20,7 @@ import { formatTraceTextRepr, renderTree } from "./trace.ts";
 
 const SEPARATOR = "-".repeat(80);
 
-describe("the formatters' loose rules, exactly (plovent's own)", () => {
+describe("the formatters' loose rules, exactly (Plovent's own)", () => {
 	it("counts a newline between each two lines against an event's render budget", () => {
 		// An event's text has no final check of its own: its lines' running total is the budget.
 		const event = {

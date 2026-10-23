@@ -3,12 +3,12 @@
  * dea3a53a4094c7bef72ab60f0e365a68000dfd75:
  * posthog-js packages/browser-next/src/types.ts.
  *
- * Changed for plovent: `apiHost` is required; `personProfiles`,
+ * Changed for Plovent: `apiHost` is required; `personProfiles`,
  * `capturePageleave` and `web` are new; `capturePageview` also takes
  * posthog-js's `'history_change'` and URL-component options;
  * `remoteConfigLoader: false` turns off the default remote config request;
  * `bootstrap` takes the visitor a server chose; and consent is handled as
- * posthog-js handles it (`cookielessMode`, `respectDnt`), or as plovent does
+ * posthog-js handles it (`cookielessMode`, `respectDnt`), or as Plovent does
  * (`consent`), with its state and changes public (`getConsent`, `onConsent`).
  * The client is a `BrowserClient`, as browser-next's is from commit
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a.
@@ -76,7 +76,7 @@ export interface PostHogOptions {
 	/** Project token. */
 	projectToken: string;
 	/**
-	 * The origin of your plovent deployment, such as
+	 * The origin of your Plovent deployment, such as
 	 * `https://ingest.example.com`. Required: there is no default, and without
 	 * it the client captures and sends nothing.
 	 */
@@ -99,9 +99,9 @@ export interface PostHogOptions {
 	 */
 	consentPersistence?: "cookie" | "storage" | StorageLike;
 	/**
-	 * plovent's consent handling, off unless set. Before a visitor's yes,
+	 * Plovent's consent handling, off unless set. Before a visitor's yes,
 	 * nothing is kept on their device: events are sent cookieless, posthog-js's
-	 * cookieless mode, and plovent counts them by a daily hash it cannot
+	 * cookieless mode, and Plovent counts them by a daily hash it cannot
 	 * reverse. On a yes the client keeps the visitor on the device from then
 	 * on; on a no it stays cookieless, and forgets what it kept.
 	 *
@@ -281,9 +281,9 @@ export interface PostHog extends BrowserClient, Disposable {
 	optOut(): void;
 	/** Whether the visitor said no, or their browser did for them (`respectDnt`). */
 	hasOptedOut(): boolean;
-	/** plovent's: the visitor's consent, as the client sees it now. */
+	/** Plovent's: the visitor's consent, as the client sees it now. */
 	getConsent(): ConsentStatus;
-	/** plovent's: told whenever `getConsent()` changes. Does not replay. */
+	/** Plovent's: told whenever `getConsent()` changes. Does not replay. */
 	onConsent(listener: (status: ConsentStatus) => void): Disposable;
 	/**
 	 * Forgets the visitor's answer, as posthog-js's `clear_opt_in_out_capturing`

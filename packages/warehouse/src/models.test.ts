@@ -9,7 +9,7 @@
  * PostHog's notices, shadow engines, quality gates and its whole-DAG legacy
  * schedule are not here, nor their cases.
  *
- * Where plovent differs: one engine, so no shadow engines' jobs or markers;
+ * Where Plovent differs: one engine, so no shadow engines' jobs or markers;
  * a run is one Workflow instance over its views, so a run preempted is
  * marked, never cancelled — its instance may have other views still to do —
  * and stops at its next commit; jobs carry the run's instance, where

@@ -1,11 +1,11 @@
 /**
- * Records PostHog's SDKs fetching prompts from plovent (API.md §5.42), for
+ * Records PostHog's SDKs fetching prompts from Plovent (API.md §5.42), for
  * `prompts.test.ts` to replay: posthog-python's and @posthog/ai's own
  * `Prompts`, each driven step by step by its adapter (`adapters/python/
  * prompts.py`, `adapters/node/prompts.js`), sending through its own
- * transport to plovent's real router, which this serves over HTTP on
- * 127.0.0.1. PostHog's SDK test harness has no prompt contracts, so plovent
- * is the server here, as it is in the replay; every request and plovent's
+ * transport to Plovent's real router, which this serves over HTTP on
+ * 127.0.0.1. PostHog's SDK test harness has no prompt contracts, so Plovent
+ * is the server here, as it is in the replay; every request and Plovent's
  * answer is kept, under the step that sent it, beside what the SDK made of it.
  *
  *   RECORD_PROMPTS=1 pnpm exec vitest run --project core conformance/prompts.test.ts
@@ -33,7 +33,7 @@ export const PROMPT_SDKS: Record<string, string[]> = {
 	"posthog-ai": ["node", "node/prompts.js"],
 };
 
-/** A request an SDK sent, and plovent's answer. */
+/** A request an SDK sent, and Plovent's answer. */
 export interface Exchange {
 	method: string;
 	path: string;

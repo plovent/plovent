@@ -2,7 +2,7 @@
  * PostHog's tests of running an insight alert's check, on the library
  * object's alert book (`AlertBook`): `posthog/temporal/tests/
  * test_alerts_activities.py` and `test_alerts_retrieval.py` at `6e7cc9f`.
- * PostHog's phases are plovent's this way:
+ * PostHog's phases are Plovent's this way:
  *
  * - `retrieve_due_alerts` and `prepare_alert`'s schedule are the alarm's
  *   `prepare`: the due alerts, in PostHog's order, each skipped for a
@@ -882,7 +882,7 @@ describe("test_alerts_retrieval", () => {
 	});
 });
 
-describe("the schedule's alarm (plovent's own)", () => {
+describe("the schedule's alarm (Plovent's own)", () => {
 	it("holds a check that would read an interval still filling with late data, and keeps its schedule", () => {
 		const { sql, library } = alertsWork();
 		const id = alertRow(sql, library, {

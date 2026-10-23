@@ -2,7 +2,7 @@
  * What error tracking keeps of what events, servers and the CLI send, within
  * a Durable Object's row of 2 MB (`SQL_LIMITS`), cut as it is made: each
  * frame's text, JSON and context; a symbol set's failure; a release's
- * fields; an upload's ref and hash (plovent's own: PostHog keeps them whole,
+ * fields; an upload's ref and hash (Plovent's own: PostHog keeps them whole,
  * in Postgres). The tables here refuse what a Durable Object's would
  * (`nodeSql`).
  */

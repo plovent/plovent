@@ -70,7 +70,7 @@ function sqlDocs(): Docs {
 describe.each([
 	["the object's SQL", sqlDocs],
 	["memory", () => new MemoryEvaluationDocs() as Docs],
-])("plovent: evaluation documents, on %s", (_name, make) => {
+])("Plovent: evaluation documents, on %s", (_name, make) => {
 	it("keeps documents by kind, the newest change first", () => {
 		const docs = make();
 		docs.put("evaluation", { id: "a", updated_at: 1, name: "A" });

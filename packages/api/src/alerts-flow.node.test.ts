@@ -1,5 +1,5 @@
 /**
- * An insight alert's path end to end (API.md §5.29), plovent's own: made
+ * An insight alert's path end to end (API.md §5.29), Plovent's own: made
  * through the API on a saved trend; started by the library object's alarm;
  * checked as its Workflow checks it, the trend asked of DuckDB as
  * `/v0/query` answers it; recorded, its event handed to the internal

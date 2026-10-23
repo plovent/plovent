@@ -1129,7 +1129,7 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	},
 	erasePerson: {
 		summary:
-			"Erase the person a distinct id belongs to: from the person objects, error tracking and every query now, from the tables' files at the daily job; and say what is kept outside plovent, which no erasure reaches",
+			"Erase the person a distinct id belongs to: from the person objects, error tracking and every query now, from the tables' files at the daily job; and say what is kept outside Plovent, which no erasure reaches",
 		requestBody: { required: true, ...body("ErasureRequest") },
 		responses: {
 			"200": answer("What was erased, and what is left for the job", "Erasure"),
@@ -1138,7 +1138,7 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	},
 	erasures: {
 		summary:
-			"What erasure still owes the tables for the token's projects, in counts, naming nobody, and what is kept outside plovent",
+			"What erasure still owes the tables for the token's projects, in counts, naming nobody, and what is kept outside Plovent",
 		responses: {
 			"200": answer("What is owed", "Erasures"),
 			...failures(401, 403, 404),
@@ -2229,11 +2229,11 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	},
 	listHogFunctionTemplates: {
 		summary:
-			"The destinations to start from, PostHog's, and plovent's coding-agent templates with `type=internal_destination`: not deprecated, the most used first, then by name",
+			"The destinations to start from, PostHog's, and Plovent's coding-agent templates with `type=internal_destination`: not deprecated, the most used first, then by name",
 		parameters: [
 			query(
 				"type",
-				"Only this type: `destination`, the default, or `internal_destination`, plovent's coding-agent templates",
+				"Only this type: `destination`, the default, or `internal_destination`, Plovent's coding-agent templates",
 			),
 			query("types", "Only these types, comma-separated"),
 			query("template_id", "Only this one"),
@@ -2813,7 +2813,7 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	},
 	thresholdConfig: {
 		summary:
-			"The project's threshold, plovent's own counterpart of Cloudflare Workers Issues' occurrence-threshold automation: an issue says `$error_tracking_issue_threshold` once a window when its occurrences reach `occurrences` from at least `visitors` distinct visitors within `window_minutes`. The defaults are 5, 3 and 60",
+			"The project's threshold, Plovent's own counterpart of Cloudflare Workers Issues' occurrence-threshold automation: an issue says `$error_tracking_issue_threshold` once a window when its occurrences reach `occurrences` from at least `visitors` distinct visitors within `window_minutes`. The defaults are 5, 3 and 60",
 		responses: {
 			"200": answer("The threshold", "ThresholdConfig"),
 			...failures(401, 403, 404, 501),
@@ -2874,7 +2874,7 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	},
 	listCloudflareOccurrences: {
 		summary:
-			"The Worker's errors the project's Cloudflare connection recorded, newest first, kept 30 days: by session, by the anonymous id the span named (a distinct id), by Cloudflare issue, since a time. Each says where it is at Cloudflare. Cloudflare groups them; plovent keeps no issue of them",
+			"The Worker's errors the project's Cloudflare connection recorded, newest first, kept 30 days: by session, by the anonymous id the span named (a distinct id), by Cloudflare issue, since a time. Each says where it is at Cloudflare. Cloudflare groups them; Plovent keeps no issue of them",
 		parameters: [
 			query("session_id", "Sessions, comma-separated: at most 100"),
 			query("distinct_id", "People's distinct ids, comma-separated: at most 100"),
@@ -3739,7 +3739,7 @@ export function openApi(): Record<string, unknown> {
 			title: "plovent",
 			version: "1",
 			description:
-				"The HTTP API of a plovent deployment: questions about its events and people, in PostHog's vocabulary. See API.md.",
+				"The HTTP API of a Plovent deployment: questions about its events and people, in PostHog's vocabulary. See API.md.",
 		},
 		security: [{ bearer: [] }],
 		components: {

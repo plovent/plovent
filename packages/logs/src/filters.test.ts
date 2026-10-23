@@ -11,7 +11,7 @@
  *   the resource (every filter here has a type), and a quoted value that is
  *   not JSON.
  *
- * And plovent's own: this API's shape read as PostHog's groups, the caps
+ * And Plovent's own: this API's shape read as PostHog's groups, the caps
  * counted on it, and a `log` filter reading its column.
  */
 

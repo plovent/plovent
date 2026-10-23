@@ -507,7 +507,7 @@ describe("a live target", () => {
 });
 
 describe("Claude Code's arguments", () => {
-	it("offers plovent and read-only tools, blocks writes when told, and keeps the token out", () => {
+	it("offers Plovent and read-only tools, blocks writes when told, and keeps the token out", () => {
 		const args = claudeArgs(
 			{
 				prompt: "hi",

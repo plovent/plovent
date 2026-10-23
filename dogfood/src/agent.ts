@@ -1,6 +1,6 @@
 /**
  * Claude Code, headless, as a developer's agent runs: `claude -p` with
- * plovent as its one MCP server, read-only file tools over the developer's
+ * Plovent as its one MCP server, read-only file tools over the developer's
  * repository, and nothing of this machine's own settings, skills or servers.
  * The token reaches it in the environment, never on a command line or in a
  * file: the MCP config names `${PLOVENT_DOGFOOD_TOKEN}`, which Claude Code
@@ -51,7 +51,7 @@ export interface AgentRun {
 	stderr: string;
 }
 
-/** The MCP config: plovent over HTTP, its token from the environment. */
+/** The MCP config: Plovent over HTTP, its token from the environment. */
 export function mcpConfig(url: string): string {
 	return JSON.stringify({
 		mcpServers: {

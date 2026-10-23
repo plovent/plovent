@@ -275,7 +275,7 @@ describe("TestStripeSource", () => {
 		// A list read answered with a whole non-list body is retried while the budget lasts...
 		[true, 0, true],
 		[true, 2, false],
-		// ...and nothing else is: PostHog keys this on GET, plovent on the read (from the code).
+		// ...and nothing else is: PostHog keys this on GET, Plovent on the read (from the code).
 		[false, 0, false],
 	])("test_rate_limit_client_retries_non_list_read_only_for_gets %#", (list, retries, expected) => {
 		expect(
@@ -1200,7 +1200,7 @@ describe("append runs (from the code)", () => {
 	});
 });
 
-describe("the watermarks a call lets move (from the code: plovent's `promote`)", () => {
+describe("the watermarks a call lets move (from the code: Plovent's `promote`)", () => {
 	const charges = [50, 40, 30, 25, 20, 15, 10].map((created) => ({
 		id: `ch_${created}`,
 		object: "charge",

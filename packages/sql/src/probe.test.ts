@@ -8,7 +8,7 @@
  * (`TestAlertPaginator` in `posthog/hogql_queries/test/test_paginators.py`,
  * `test_saved_query_explicit_limit` in
  * `products/alerts/backend/evaluation/test/test_hogql_detector.py`), then
- * plovent's own, then the probed SQL run in both engines: DuckDB, the local
+ * Plovent's own, then the probed SQL run in both engines: DuckDB, the local
  * one, and DataFusion, the one Basin SQL runs.
  */
 

@@ -1,5 +1,5 @@
 /**
- * AI Gateway's model catalogue as a judge: plovent's provider `ai_gateway`,
+ * AI Gateway's model catalogue as a judge: Plovent's provider `ai_gateway`,
  * with no key. Through the deployment's `AI` binding and a gateway —
  * `ai.run("openai/gpt-4.1-mini", inputs, {gateway: {id}})` — the gateway
  * calls the model's provider with Cloudflare's credentials and charges the

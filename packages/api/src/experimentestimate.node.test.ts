@@ -2,7 +2,7 @@
  * How long an experiment needs, through the API (API.md §5.39): PostHog's
  * calculator endpoint's cases (`test_presentation_api.py`'s
  * `TestCalculateRunningTimeEndpoint`, MIT, (c) PostHog Inc., at
- * 7010e51660030249f57b81af64b48e408be9fff5), as plovent sizes them; then an
+ * 7010e51660030249f57b81af64b48e408be9fff5), as Plovent sizes them; then an
  * estimate measured over a project's events in DuckDB — its eligible traffic,
  * its metric's baseline, test traffic left out — a kept experiment's, a
  * create's and a launch's, real and dry; and the verdict its results give
@@ -98,7 +98,7 @@ type Estimate = Json & {
 	days: number | null;
 };
 
-describe("PostHog's TestCalculateRunningTimeEndpoint, as plovent sizes it", () => {
+describe("PostHog's TestCalculateRunningTimeEndpoint, as Plovent sizes it", () => {
 	const estimate = async (body: Json) => {
 		const p = project({ now: NOW });
 		return p.call("POST", "/v0/experiments/estimate", body);

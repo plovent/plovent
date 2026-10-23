@@ -453,7 +453,7 @@ const DESTINATION_TEMPLATES = Object.keys(ALERT_DESTINATION_TYPES);
 
 /**
  * The kinds a logs alert's destination may be: PostHog's
- * `LOGS_DESTINATION_TYPES` less PagerDuty, and plovent's Discord and email.
+ * `LOGS_DESTINATION_TYPES` less PagerDuty, and Plovent's Discord and email.
  */
 const LOGS_DESTINATION_TYPES = ["slack", "webhook", "teams", "discord", "email"] as const;
 

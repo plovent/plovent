@@ -7,7 +7,7 @@
  *
  * Left out: `TestFormatEventTextReprFromAiEventsRow` (7), the adapter for
  * callers that read `ai_events`' separate columns. The judges format a
- * trace's events with their properties whole, as plovent's trace read
+ * trace's events with their properties whole, as Plovent's trace read
  * answers them (its moved columns put back), so nothing here needs it.
  */
 

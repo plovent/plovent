@@ -27,7 +27,7 @@ One row per event in the request's `window`.
 | `session_id`, also `$session_id` | string | |
 | `window_id`, also `$window_id` | string | |
 | `elements_chain` | string | Autocapture's elements, in PostHog's format |
-| `created_at` | timestamp | When plovent received it |
+| `created_at` | timestamp | When Plovent received it |
 | `person_mode` | string | `full`, `propertyless` or `force_upgrade` |
 | `current_url`, `host`, `pathname`, `referrer`, `lib`, `lib_version` | string | `$current_url`, `$host`, `$pathname`, `$referrer`, `$lib`, `$lib_version` |
 | `browser`, `os`, `device_type` | string | `$browser`, `$os`, `$device_type` |

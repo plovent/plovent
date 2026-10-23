@@ -6,9 +6,9 @@
  * (`$elements_chain`, `$el_text`, `$external_click_url` and an element's
  * `data-ph-capture-attribute-*`). Dead-click capture reads them too.
  *
- * Changed for plovent:
- * - `ph-no-capture` has plovent's equivalent, `plovent-no-capture`, and
- *   `data-ph-capture-attribute-<name>` plovent's
+ * Changed for Plovent:
+ * - `ph-no-capture` has Plovent's equivalent, `plovent-no-capture`, and
+ *   `data-ph-capture-attribute-<name>` Plovent's
  *   `data-plovent-capture-attribute-<name>`.
  * - A page marked sensitive on its `<html>` or `<body>` (`pageMarked`),
  *   which posthog-js's checks stop below, keeps its clicks with every
@@ -16,8 +16,8 @@
  *   captures none.
  * - `$elements`, the deprecated array, goes with `$elements_chain` only where
  *   the caller asks for it (`elementsChainAsString: false`), as posthog-js
- *   does before remote config says otherwise. plovent's own callers send the
- *   chain alone, which is what plovent reads.
+ *   does before remote config says otherwise. Plovent's own callers send the
+ *   chain alone, which is what Plovent reads.
  */
 
 import { globals } from "../web/globals.ts";
@@ -41,7 +41,7 @@ import {
 import { isElementNode, isShadowRoot, isTag } from "./element-utils.ts";
 import type { Properties } from "./types.ts";
 
-/** The attribute prefixes whose values an element adds to its event, PostHog's and plovent's. */
+/** The attribute prefixes whose values an element adds to its event, PostHog's and Plovent's. */
 const CAPTURE_ATTRIBUTE_PREFIXES = [
 	"data-ph-capture-attribute-",
 	"data-plovent-capture-attribute-",
@@ -308,7 +308,7 @@ export function autocapturePropertiesForElement(
 		getDefaultProperties(e.type),
 		// the deprecated $elements only where asked for
 		!elementsChainAsString ? { $elements: elementsJson } : {},
-		// always $elements_chain, which plovent reads
+		// always $elements_chain, which Plovent reads
 		{ $elements_chain: getElementsChainString(elementsJson) },
 		first?.["$el_text"] ? { $el_text: first["$el_text"] } : {},
 		externalHref && e.type === "click" ? { $external_click_url: externalHref } : {},

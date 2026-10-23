@@ -12,7 +12,7 @@
  * A schema runs every interval, at `offset` past each multiple of the
  * interval since the epoch, and not before `startAt`: its time of day, or
  * when it has none a time PostHog draws from Python's `random.Random`
- * seeded with the schema's id, so plovent's runs land when PostHog's would.
+ * seeded with the schema's id, so Plovent's runs land when PostHog's would.
  * A weekly schema therefore runs on Thursdays, the epoch's weekday, and a
  * monthly one every 30 days from 1970. PostHog also starts a run as the
  * schedule is created, skips a run while one is still going, and pauses

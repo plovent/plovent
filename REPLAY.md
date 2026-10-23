@@ -8,7 +8,7 @@ what PostHog's SDKs send, stored, listed, played back and erased. A person
 watches one on the auth Worker's player, since 2026-10-16 (§5, API.md §9). It
 is also what v3's replay review needs.
 
-The aim is that an SDK moved from PostHog to plovent records exactly as it
+The aim is that an SDK moved from PostHog to Plovent records exactly as it
 did: the same requests answered the same way, and a recording that holds the
 same events, counted the same way. So each rule here is PostHog's own, from
 its code and tests at the commits below, and every departure is written down.
@@ -163,7 +163,7 @@ As PostHog's capture takes it, unless §2 says otherwise.
 
 ## 5. Reading, deleting, erasing
 
-PostHog's recordings API, in plovent's `/v0` shape (API.md §5.8), held to
+PostHog's recordings API, in Plovent's `/v0` shape (API.md §5.8), held to
 PostHog's tests: `test_session_recording_list_from_query.py`
 (`test_basic_query`, `test_duration_metrics_stay_in_valid_range`),
 `test_session_recordings.py` (`test_get_single_session_recording_metadata`)
@@ -199,7 +199,7 @@ and `test_session_recording_snapshots_api_blob_v2.py`.
 - **Playback** is PostHog's `blob_v2` in two steps: the blocks, then a range
   of up to 100 of them, decompressed as JSONL or framed as stored. It reads
   R2 alone.
-- **Its timeline** (API.md §5.8), plovent's own, says what happened in it
+- **Its timeline** (API.md §5.8), Plovent's own, says what happened in it
   for an agent: its session's events from the table, its console warnings
   and errors from `console_logs`, and its failed requests from its blocks,
   in order. What its recorder masked it never says: the recorder's
@@ -294,7 +294,7 @@ recordings to order by their TTL.
   without them gets them.
 - `capturePerformance` is `{network_timing: true, web_vitals: false,
   web_vitals_allowed_metrics: null}` where the project's
-  `capture_performance_opt_in` is on, and `false` otherwise: plovent keeps
+  `capture_performance_opt_in` is on, and `false` otherwise: Plovent keeps
   no web vitals.
 - **One difference:** a trigger group's flag goes as `linkedFlag` does, its
   key or `{flag, variant}`. PostHog sends it as kept, `{id, key, variant}`,
@@ -328,13 +328,13 @@ recordings to order by their TTL.
    `packages/replay/src/playback.test.ts`, `packages/person/src/hide.test.ts`
    and `scripts/test_erase.py`.
 7. **Recorded [built]:** posthog-js 1.435.6 recording in headless Chrome,
-   and the iOS and Android SDKs' golden requests, replayed through plovent
+   and the iOS and Android SDKs' golden requests, replayed through Plovent
    (`conformance/session-replay.test.ts`, conformance/README.md). posthog-js
    asked for its recorder at `/static/1.435.6/lazy-recorder.js`.
 8. **The player [built]**, 2026-10-16: the auth Worker's recordings pages
    (§5, API.md §9). Its reading of blocks and events held to PostHog's
    decompression tests, and both recorders' recordings read back whole
-   through plovent's own storage (`apps/auth/player/*.test.ts`); the pages'
+   through Plovent's own storage (`apps/auth/player/*.test.ts`); the pages'
    sign-in, scope, project and CSP in workerd (`apps/auth/src/recordings.test.ts`);
    and played in Chromium and WebKit under `wrangler dev`, a 50-minute
    recording of 150 blocks among them (`apps/auth/tests/player/check.mjs`).

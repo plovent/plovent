@@ -1,6 +1,6 @@
 /**
  * The tools of agents' own record (API.md §5.48): `report_gap`, which any
- * credential calls when plovent fell short of what it needed, and the two
+ * credential calls when Plovent fell short of what it needed, and the two
  * reads of what agents did here, the gaps reported and the tool calls made,
  * with the activity record's scope. Kept small, flat and few: every tool's
  * definition is read into every agent's context.
@@ -41,7 +41,7 @@ export const AGENT_TOOLS: readonly Tool[] = [
 		name: "report_gap",
 		title: "Report a gap",
 		description:
-			"Tell the project's people where plovent fell short: a tool you needed is missing, one failed in a way you could not act on, or a skill or description misled you. Once per gap, with no people's data or secrets; then carry on with the task.",
+			"Tell the project's people where Plovent fell short: a tool you needed is missing, one failed in a way you could not act on, or a skill or description misled you. Once per gap, with no people's data or secrets; then carry on with the task.",
 		scopes: [],
 		feature: "library",
 		writes: true,

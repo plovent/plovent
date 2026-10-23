@@ -7,7 +7,7 @@
  * from. PostHog multiplies and adds with `js-big-decimal` to avoid that, and
  * these are the three operations it uses: `multiply`, `add`, `subtract`.
  *
- * plovent's Worker carries no runtime dependencies, so this does the same
+ * Plovent's Worker carries no runtime dependencies, so this does the same
  * with `bigint`: a value is an integer and a scale, `digits / 10^scale`, and
  * every operation is exact. The result is a decimal string, which the caller
  * turns into a number exactly as PostHog does — so the number stored is the

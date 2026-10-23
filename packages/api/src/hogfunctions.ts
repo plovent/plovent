@@ -1,6 +1,6 @@
 /**
  * PostHog's hog functions, `destination`s and `internal_destination`s (API.md
- * §5.25): the first run on events, the second on the internal events plovent
+ * §5.25): the first run on events, the second on the internal events Plovent
  * emits, an insight alert's (§5.29). Kept with the
  * project's flags, actions and settings, which their filters compile with;
  * checked and compiled as PostHog's serializer does (`@plovent/destinations`'

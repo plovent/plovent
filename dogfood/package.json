@@ -2,7 +2,7 @@
   "name": "@plovent/dogfood",
   "version": "0.0.0",
   "private": true,
-  "description": "Runs a real coding agent headlessly against a plovent deployment over MCP, on a golden set of tasks, and grades what it did.",
+  "description": "Runs a real coding agent headlessly against a Plovent deployment over MCP, on a golden set of tasks, and grades what it did.",
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit"

@@ -1,5 +1,5 @@
 /**
- * plovent's own tests of when a schedule fires. Temporal has no tests of
+ * Plovent's own tests of when a schedule fires. Temporal has no tests of
  * `compiledCalendar.next` that run outside Go, so the expected times here
  * are Temporal's: its `next` and interval arithmetic (`calendar.go`,
  * `spec.go` at `92aff39`, MIT), copied verbatim into a Go program and run
@@ -44,7 +44,7 @@ function fires(spec: ScheduleSpec, after: string, count: number): string[] {
 	return times;
 }
 
-describe("plovent: Temporal's fire times", () => {
+describe("Plovent: Temporal's fire times", () => {
 	it.each<[string, ScheduleSpec, string, string[]]>([
 		[
 			"15min minute bucket, UTC",
@@ -287,7 +287,7 @@ describe("plovent: Temporal's fire times", () => {
 	});
 });
 
-describe("plovent: a tier's next fire", () => {
+describe("Plovent: a tier's next fire", () => {
 	it("spreads an unpinned tier by its project, in the project's zone", () => {
 		// "default"'s 6-hour bucket is hour 1 of every 6 (schedule.test.ts), read in New York
 		const after = Date.parse("2026-10-03T00:00:00Z");

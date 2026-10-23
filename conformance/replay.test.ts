@@ -1,7 +1,7 @@
 /**
  * Replays real PostHog SDK traffic, in both of PostHog's capture protocols,
- * through plovent, and checks PostHog's own contract assertions against
- * what plovent answered and stored.
+ * through Plovent, and checks PostHog's own contract assertions against
+ * what Plovent answered and stored.
  *
  * The corpus comes from `conformance/record.sh`: PostHog's SDK test harness
  * (MIT, (c) PostHog Inc.) drives each SDK, in each protocol it speaks (the
@@ -9,20 +9,20 @@
  * every request byte for byte along with its own answer. For each contract
  * test the harness passed, this:
  *
- *   1. sends every recorded request through plovent's HTTP surface and
+ *   1. sends every recorded request through Plovent's HTTP surface and
  *      requires it to be accepted — a 2xx;
  *   2. checks v1's answer: a result for exactly the events sent, keyed by
  *      uuid, each one PostHog defines; the request id echoed; `Retry-After`
  *      only alongside a retry — and, where the test did not script the mock's
  *      answer, the very results PostHog's mock gave;
- *   3. requires every event the mock parsed to reach plovent's sink with
+ *   3. requires every event the mock parsed to reach Plovent's sink with
  *      the same uuid, name and distinct id — a differential check against
  *      PostHog's own reading of the same bytes. An event sent cookieless goes
  *      on to PostHog's cookieless mode, as a deployment with `COOKIELESS`
  *      runs it (API.md §5.46): under the sentinel it is stored under its
  *      daily hash, and one without what the hash needs — server SDKs send
  *      no `$host` — is dropped there, as PostHog's ingestion drops it;
- *   4. evaluates the contract's content assertions against plovent's
+ *   4. evaluates the contract's content assertions against Plovent's
  *      stored events instead of the raw wire events.
  *
  * The first protocol answers the whole batch, not each event, so its requests
@@ -95,7 +95,7 @@ const HARNESS_TOKEN = "phc_test_key";
 const V1_RESULTS = new Set(["ok", "drop", "warning", "retry"]);
 
 /**
- * The project token this contract configured the SDK with. A plovent
+ * The project token this contract configured the SDK with. A Plovent
  * deployment would be set up with that token, so that is the one to accept.
  */
 function configuredToken(test: RecordedTest): string {
@@ -112,7 +112,7 @@ function loadCorpora(): Corpus[] {
 }
 
 /**
- * The recorded request, at the same path under the prefix plovent serves
+ * The recorded request, at the same path under the prefix Plovent serves
  * PostHog's protocol at: the SDKs were recorded pointed at the mock's root, and
  * a user points them at `…/posthog`.
  */
@@ -152,7 +152,7 @@ interface Replayed {
 	body: string;
 }
 
-/** Replays one test's requests and returns what plovent answered and stored. */
+/** Replays one test's requests and returns what Plovent answered and stored. */
 async function replay(test: RecordedTest) {
 	const sink = new MemorySink();
 	const token = configuredToken(test);
@@ -192,7 +192,7 @@ async function replay(test: RecordedTest) {
 /** The canonical form of a uuid, as v1 keys its results. */
 const canonical = (uuid: unknown) => String(uuid).trim().toLowerCase();
 
-/** Where a wire field lives on plovent's canonical event. */
+/** Where a wire field lives on Plovent's canonical event. */
 function storedField(event: Event, field: string): unknown {
 	switch (field) {
 		case "event":
@@ -268,7 +268,7 @@ const RFC3339_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * The contract's content assertions, evaluated against plovent's stored
+ * The contract's content assertions, evaluated against Plovent's stored
  * copy of the event the harness would have inspected.
  */
 function checkAssertion(
@@ -338,7 +338,7 @@ function checkAssertion(
 		case "assert_token_present":
 		case "assert_token_present_client":
 			// The token is consumed to find the project rather than stored, so the
-			// equivalent check is that it is what plovent resolved.
+			// equivalent check is that it is what Plovent resolved.
 			expect(tokens, step.action).toContain(params.expected);
 			return;
 	}

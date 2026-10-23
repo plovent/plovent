@@ -81,7 +81,7 @@ export const beginInstall = createServerFn({ method: "POST" })
 		const problem = nameProblem(name, account);
 		if (problem) return { problem };
 		if (branchOf(account).kind !== "install")
-			return { problem: "This account can't install plovent" };
+			return { problem: "This account can't install Plovent" };
 		const location = LOCATIONS.find((one) => one.id === data.location)?.id ?? "auto";
 		// Signed in to read only: Cloudflare is asked again, for what installing takes.
 		if (!session.canInstall)
@@ -110,7 +110,7 @@ export const loadInstall = createServerFn({ method: "GET" })
 /** Where the stand-in keeps the hosted waitlist, in `vite dev`. */
 const devWaitlist = new Map<string, string>();
 
-/** A hosted plovent's waitlist: an address and why, kept in the site's KV, never in analytics. */
+/** A hosted Plovent's waitlist: an address and why, kept in the site's KV, never in analytics. */
 export const joinWaitlist = createServerFn({ method: "POST" })
 	.validator((input: { email: string; reason: string }) => input)
 	.handler(async ({ data }) => {

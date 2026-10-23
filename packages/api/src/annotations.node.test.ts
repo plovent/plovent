@@ -8,7 +8,7 @@
  * `LibraryDO`, on `node:sqlite`; where PostHog's tests write a model with
  * the ORM, these write the object's table.
  *
- * Asserted as PostHog asserts, but where plovent differs by design:
+ * Asserted as PostHog asserts, but where Plovent differs by design:
  * - Unknown fields are refused, `team` among them; a scope is `project`
  *   unless sent; an insight's or a dashboard's scope needs its pointer.
  * - `hidden_in_user_interface=banana` is refused, where PostHog reads any
@@ -860,7 +860,7 @@ describe("relevantAnnotations (annotationsOverlayLogic.test.ts)", () => {
 	});
 });
 
-describe("annotations: plovent's own", () => {
+describe("annotations: Plovent's own", () => {
 	it("scopes one to the project unless said, and needs an insight's or a dashboard's pointer", async () => {
 		const p = project();
 		const made = await create(p, { content: "deploy", date_marker: "2026-10-01T09:00:00Z" });

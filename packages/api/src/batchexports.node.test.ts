@@ -13,7 +13,7 @@
  * the ORM (`create_run`, `create_backfill`, a model saved) is written
  * straight to the object's tables.
  *
- * Asserted as PostHog asserts, but where plovent differs by design:
+ * Asserted as PostHog asserts, but where Plovent differs by design:
  * - Only the `events` and `persons` models, and the `AwsS3` and
  *   `S3Compatible` destinations, writing JSON lines or Parquet. A test whose
  *   destination is another for no reason of its own (Databricks, BigQuery)
@@ -43,7 +43,7 @@
  *   of `test_create_batch_export_with_interval_schedule`, `test_can_put_config`
  *   and `test_can_patch_config` reading `last_modified_by` are left out.
  * - A backfill from the beginning of time is refused, no flag turning it on;
- *   the concurrent backfills' limit is plovent's 100, which the tests of it
+ *   the concurrent backfills' limit is Plovent's 100, which the tests of it
  *   write that many backfills to reach.
  *
  * Left out:
@@ -62,7 +62,7 @@
  *   row of `test_can_patch_schedule_configuration`, and
  *   `test_batch_export_earliest_backfill_rejected_without_feature_flag`: the
  *   earliest backfill is on for a persons export, off for an events one.
- * - Other models, and custom schemas (a `hogql_query`, which plovent
+ * - Other models, and custom schemas (a `hogql_query`, which Plovent
  *   refuses): `test_create_batch_export_with_custom_schema`,
  *   `test_create_batch_export_fails_with_invalid_query`,
  *   `test_create_batch_export_with_hogql_model`,
@@ -1226,7 +1226,7 @@ describe("test_runs.py", () => {
 		["None", null],
 		["-data_interval_start", "-data_interval_start"],
 	] as const)("test_get_batch_export_runs_filtered_by_status: %s", async (_id, ordering) => {
-		// PostHog's export is made with the ORM, its credentials inline, which plovent never keeps: an S3 one here.
+		// PostHog's export is made with the ORM, its credentials inline, which Plovent never keeps: an S3 one here.
 		const p = await project();
 		const batchExport = await createBatchExportOk(p, s3BatchExportData(await awsS3Integration(p)));
 		// Listed only where their intervals fall in the last 7 days, the default.
@@ -2660,7 +2660,7 @@ describe("test_integration.py", () => {
 
 	describe("TestAWSRoleBasedIntegration: aws-s3", () => {
 		it("test_create_with_valid_config", async () => {
-			// A role is assumed with PostHog's own AWS role, which plovent has not: refused.
+			// A role is assumed with PostHog's own AWS role, which Plovent has not: refused.
 			const p = await project();
 			const response = await createIntegration(p, "aws-s3", {
 				name: "prod-aws",
@@ -2891,7 +2891,7 @@ describe("batch exports through the API", () => {
 	});
 });
 
-describe("plovent's own: an export within one row of its object", () => {
+describe("Plovent's own: an export within one row of its object", () => {
 	it("merges a destination's config PATCH after PATCH, and refuses the one that would pass what one row holds", async () => {
 		const p = await project();
 		const integrationId = await awsS3Integration(p);

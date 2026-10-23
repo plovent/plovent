@@ -23,10 +23,10 @@
  * This unit's data is not the shape the code assumed — a string operation
  * on a list, JSON cut short, a division by a token count of zero, a score
  * past its bounds — and the unit alone is skipped (`hog_input_error`,
- * `score_out_of_bounds`). Or the failure is plovent's own, and it is thrown
+ * `score_out_of_bounds`). Or the failure is Plovent's own, and it is thrown
  * for the consumer to drop and log, as PostHog raises it to be paged.
  *
- * Where plovent differs: PostHog runs this code on its Python VM, plovent on
+ * Where Plovent differs: PostHog runs this code on its Python VM, Plovent on
  * `@plovent/hog`, the TypeScript VM PostHog's CDP runs destinations on,
  * which raises less. The regex hooks below refuse what Python's refuses, as
  * it refuses it: `like` on anything but a string is a type error (a skip),
@@ -151,7 +151,7 @@ export interface HogEvalRawResult {
 	user_input_error?: true;
 	/** The skip a `user_input_error` is, where it is not `hog_input_error`. */
 	skip_reason?: string;
-	/** The failure is plovent's own, not the code's or its data's. */
+	/** The failure is Plovent's own, not the code's or its data's. */
 	unexpected?: true;
 }
 
@@ -457,7 +457,7 @@ const failure = (error: string): HogEvalRawResult => ({ verdict: null, reasoning
  * (`Runtime error: …`); an error a value raised in the engine — a type, a
  * parse, a range — which is this unit's data's (PostHog's TypeError,
  * AttributeError, KeyError, ZeroDivisionError and JSONDecodeError); or
- * anything else, which is plovent's own. A plain `Error` the standard
+ * anything else, which is Plovent's own. A plain `Error` the standard
  * library throws refuses the call itself ("Hog arrays start from index
  * 1"), as Python's VM raises it, so it is the code's too.
  */
@@ -574,7 +574,7 @@ export function executeHogEvalBytecode(
 /**
  * A run made a result (PostHog's `finalize_hog_eval_result`, which the
  * generation, trace and session runs share, so a broken evaluation cannot
- * drift into retrying every unit on one path). A failure of plovent's own
+ * drift into retrying every unit on one path). A failure of Plovent's own
  * is thrown, naming the unit for whoever reads the log (`unitLabel`, none
  * for a generation). A unit whose data defeated the code is skipped with a
  * readable sentence first, the raw error after it. Any other failure is the

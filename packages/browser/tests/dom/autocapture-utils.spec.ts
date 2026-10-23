@@ -5,7 +5,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser/src/__tests__/autocapture-utils.test.ts.
  *
- * Changed for plovent: the utilities come from src/dom/; a URL override is the
+ * Changed for Plovent: the utilities come from src/dom/; a URL override is the
  * instance shape they read, not a mock PostHog.
  */
 

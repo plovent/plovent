@@ -854,7 +854,7 @@ async function withCookielessId(
 }
 
 /**
- * plovent's carry (API.md §5.46): a visitor who said yes keeps the buckets
+ * Plovent's carry (API.md §5.46): a visitor who said yes keeps the buckets
  * of the cookieless visit they said it on, so that nothing moves.
  * - **A request carrying `cookieless_carry`**, a visit sealed before, is
  *   bucketed by that visit's daily hash, and held in the control of the

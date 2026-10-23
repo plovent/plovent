@@ -3,7 +3,7 @@
  * `test_error_tracking_query_runner.py` at `6e7cc9f`, on its fixture: three
  * issues of one fingerprint each, events three, two and one hours before
  * 2020-01-10 12:11, the first issue's from both users. Its windows are
- * plovent's, `[from, to)` and their ends floored to five minutes, so
+ * Plovent's, `[from, to)` and their ends floored to five minutes, so
  * `date_from: "all"` is asked as a window from 2019, its relative windows as
  * instants, and its frozen now, 2022-01-10 12:11, as 12:15, past the events
  * it makes at 12:10. Left out: the ClickHouse

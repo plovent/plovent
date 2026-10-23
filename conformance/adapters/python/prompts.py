@@ -10,10 +10,10 @@
 # exclude-newer-package = { posthog = false }
 # ///
 #
-# posthog-python's `Prompts` fetching prompts from plovent (API.md §5.42),
+# posthog-python's `Prompts` fetching prompts from Plovent (API.md §5.42),
 # each call one step of the scenario conformance/record-prompts.ts serves and
-# records: the SDK's own client and transport, pointed at plovent's `/posthog`
-# with a plovent token in its personal-key slot. Part of plovent (Apache-2.0);
+# records: the SDK's own client and transport, pointed at Plovent's `/posthog`
+# with a Plovent token in its personal-key slot. Part of Plovent (Apache-2.0);
 # posthog-python is MIT, (c) 2023 PostHog (part of Hiberly Inc); see NOTICE.
 #
 #   HOST=... CONTROL=... PROJECT_TOKEN=... READER=... NOSCOPE=... uv run python/prompts.py
@@ -21,7 +21,7 @@
 # Before each step it names the step to CONTROL, so the recorder files each
 # request under it; then it prints {"step", "outcome"}, a line a step: what
 # the SDK answered, or the error it raised. The steps are node/prompts.js's.
-"""posthog-python's Prompts, driven step by step against plovent."""
+"""posthog-python's Prompts, driven step by step against Plovent."""
 
 import json
 import logging

@@ -1,7 +1,7 @@
 /**
  * What the plugin's tests check of a built site: the chunks as the browser
  * gets them, their snippets run as the browser runs them, and an exception
- * from one processed by plovent's own error tracking, sent as posthog-js
+ * from one processed by Plovent's own error tracking, sent as posthog-js
  * sends one (frames with their chunk ids, the page's release as
  * `$release_id`), against what the build uploaded.
  */
@@ -110,7 +110,7 @@ export function uploaded(deployment: TestDeployment, chunkId: string) {
 /**
  * An exception thrown at `needle` in `chunk`, sent as posthog-js sends one:
  * its frame named by the chunk's URL and chunk id, and the release the page
- * pinned as `$release_id`. Processed by plovent's error tracking against the
+ * pinned as `$release_id`. Processed by Plovent's error tracking against the
  * deployment's uploads.
  */
 export async function processThrow(

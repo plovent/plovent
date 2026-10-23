@@ -14,7 +14,7 @@ const describe = <T extends v.GenericSchema>(schema: T, text: string) =>
 
 /** PostHog's `SharingConfigurationSettings`, its names and nothing else. */
 export const SharingSettings = v.strictObject({
-	whitelabel: v.optional(describe(v.boolean(), "Draw it without plovent's name")),
+	whitelabel: v.optional(describe(v.boolean(), "Draw it without Plovent's name")),
 	theme: v.optional(
 		describe(v.picklist(["light", "dark", "system"]), "`light`, `dark` or `system`"),
 	),

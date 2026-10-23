@@ -1,12 +1,12 @@
 # Errors, and following them into Cloudflare
 
-plovent tracks the browser's errors as PostHog's error tracking does: each
+Plovent tracks the browser's errors as PostHog's error tracking does: each
 `$exception` is grouped into an issue as it arrives. Cloudflare keeps what
 the site's Workers did: Workers Logs, traces, and Workers Issues, which
 groups a Worker's own errors. One visit is named on both sides by the same
 ids, so an investigation can cross from one to the other.
 
-| Id | In plovent | In Cloudflare |
+| Id | In Plovent | In Cloudflare |
 | --- | --- | --- |
 | Session id | Every event's `$session_id`; a recording's id | A Worker's span attribute `session.id`, which `@plovent/worker` sets |
 | Anonymous id | One of a person's distinct ids, the one their browser made, merged into them when they signed in; an exception's `$anonymous_id` | The span attribute `user.id`; never an identified distinct id |
@@ -79,7 +79,7 @@ visitor did before it, and what they saw. The recording tools need
    before the first failure are usually the cause. A failed request's Ray ID
    leads into Cloudflare, below.
 3. **Give the person the link.** Each recording's `player_url` opens it in
-   plovent's player. Say which moment to watch, by its offset: "at 0:22 the
+   Plovent's player. Say which moment to watch, by its offset: "at 0:22 the
    cart request failed with a 502".
 
 The timeline never says a text the recording masked, nor anything typed,
@@ -88,7 +88,7 @@ and folds repeats into one entry with a `count`. Where it was cut,
 again with a higher `limit`, up to 1,000. `partial` names what was read only
 in part.
 
-## From plovent to Cloudflare
+## From Plovent to Cloudflare
 
 1. **Take the terms.** An issue's `cloudflare.search`, or a recording's
    from the `recording_cloudflare` tool (`GET /v0/recordings/{id}/cloudflare`):
@@ -119,7 +119,7 @@ A Ray ID's filter, as Workers Observability's query takes it:
 }
 ```
 
-## From Cloudflare to plovent
+## From Cloudflare to Plovent
 
 - **Connected to Workers Issues** (`installing-plovent`), the project has
   each of the Workers' errors already, as a `$cloudflare_issue_occurrence`
@@ -128,7 +128,7 @@ A Ray ID's filter, as Workers Observability's query takes it:
   `cloudflare_occurrences` tool lists them by session, person or Cloudflare
   issue, each with its Ray ID and trace id, and a recording's
   `recording_cloudflare` view names those in its session. Cloudflare owns
-  their grouping: they are no plovent issue. Guardrails count them as
+  their grouping: they are no Plovent issue. Guardrails count them as
   exceptions.
 - **A Workers Issue, a log or a span** shows `user.id` and `session.id`
   where the site runs `@plovent/worker`. `user.id` is the visitor's
@@ -152,7 +152,7 @@ event's `distinct_id` is the issue's id; it carries `issue_id`,
 `first_party`, `top_frames`, `release`, `occurrence` and
 `server_occurrences`, and the exception's own properties sit under it.
 
-**The threshold** is plovent's own, the counterpart of Workers Issues'
+**The threshold** is Plovent's own, the counterpart of Workers Issues'
 occurrence-threshold automation: an issue says so once a window when its
 occurrences reach `occurrences` from at least `visitors` distinct visitors
 within `window_minutes`, five from three within 60 unless set.

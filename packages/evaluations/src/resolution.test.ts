@@ -17,13 +17,13 @@
  *   dropped database connection; keys come with the run here, from the
  *   definitions copy, not from a read.
  *
- * Where plovent differs by design: a failure is a `ModelResolutionError`,
+ * Where Plovent differs by design: a failure is a `ModelResolutionError`,
  * its details PostHog's `ApplicationError` details; `test_keyless_requires_
  * provider_key` keeps PostHog's name for a configuration with no key pinned,
- * where plovent's keyless providers, Workers AI and AI Gateway's catalogue,
+ * where Plovent's keyless providers, Workers AI and AI Gateway's catalogue,
  * take none.
  *
- * plovent's own, marked `plovent:`: keyless providers; a key's config opened
+ * Plovent's own, marked `plovent:`: keyless providers; a key's config opened
  * with the deployment's box, which may be missing or another; a state checked
  * before the key is opened; an active key gone; a judge without a model.
  */
@@ -204,7 +204,7 @@ describe("TestExplicitModelSpec", () => {
 	});
 });
 
-describe("plovent: the deployment's own providers", () => {
+describe("Plovent: the deployment's own providers", () => {
 	it.each([
 		["workers_ai", "@cf/google/gemma-4-26b-a4b-it"],
 		["ai_gateway", "openai/gpt-5-mini"],
@@ -219,7 +219,7 @@ describe("plovent: the deployment's own providers", () => {
 	});
 });
 
-describe("plovent: a key's config, opened", () => {
+describe("Plovent: a key's config, opened", () => {
 	it("opens the sealed config, bound to its key, for the call", async () => {
 		const azure = await key("key-azure", "azure_openai", "ok", {
 			api_key: "azure-secret",
@@ -295,7 +295,7 @@ describe("plovent: a key's config, opened", () => {
 	});
 });
 
-describe("plovent: the active key", () => {
+describe("Plovent: the active key", () => {
 	it("asks for a key where the active key named is gone", async () => {
 		const { context } = team([], "key-deleted");
 		const error = await failure(
@@ -313,7 +313,7 @@ describe("plovent: the active key", () => {
 	});
 });
 
-describe("plovent: a judge without a model", () => {
+describe("Plovent: a judge without a model", () => {
 	it("has no spec, and resolves to no default model", async () => {
 		expect(modelSpec(null)).toBeNull();
 		const { context } = team();

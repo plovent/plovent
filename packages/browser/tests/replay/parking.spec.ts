@@ -10,7 +10,7 @@
  * posthog-js packages/browser/src/__tests__/extensions/replay/lazy-sessionrecording.test.ts,
  * "parking a held buffer across a page unload".
  *
- * Changed for plovent: the key is the project's token alone, as this client
+ * Changed for Plovent: the key is the project's token alone, as this client
  * names no persistence for its extensions; and a batch that does not fit the
  * browser's budget as the page goes is parked too, which posthog-js does not do.
  */

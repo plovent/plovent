@@ -1,5 +1,5 @@
 {
-	// The real-browser clicks check's local plovent (../plovent-clicks.js): `wrangler dev` only, never deployed.
+	// The real-browser clicks check's local Plovent (../plovent-clicks.js): `wrangler dev` only, never deployed.
 	"name": "plovent-clicks-real-browsers",
 	"main": "worker.ts",
 	// Node compat is default-on for dates >= 2026-08-04, as apps/edge-self's.

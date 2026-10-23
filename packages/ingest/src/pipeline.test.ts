@@ -1035,7 +1035,7 @@ describe("v1 skew correction", () => {
 
 // The GeoIP transformation's tests, nodejs/src/cdp/templates/_transformations/
 // geoip/geoip.template.test.ts and the legacy plugin's index.test.ts: where
-// plovent's geo comes from the request, not from $ip.
+// Plovent's geo comes from the request, not from $ip.
 describe("$geoip_disable", () => {
 	it("should skip processing when $geoip_disable is true", async () => {
 		const { deps: d, emitted } = deps();

@@ -2,7 +2,7 @@
   "name": "@plovent/conformance",
   "version": "0.0.0",
   "private": true,
-  "description": "Replays real PostHog SDK traffic, recorded under PostHog's compliance contracts, through plovent.",
+  "description": "Replays real PostHog SDK traffic, recorded under PostHog's compliance contracts, through Plovent.",
   "type": "module",
   "scripts": {
     "record": "./record.sh",

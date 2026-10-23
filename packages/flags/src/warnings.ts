@@ -14,7 +14,7 @@
  * here a type's count and its days are exact to the hour. A `q` found in a
  * type's name takes the whole type, as PostHog's does; one found only in
  * warnings' details searches the 50 kept, as there is nothing older here.
- * Types are bounded too, as a guard: plovent makes two
+ * Types are bounded too, as a guard: Plovent makes two
  * (`INGESTION_WARNING_TYPES`).
  *
  * The flags object holds them because it is the project's object that ingest
@@ -30,10 +30,10 @@ export const WARNING_WINDOW_MS = 30 * 86_400_000;
 /** PostHog's examples of a type: its 50 newest (`arraySlice(groupArray(…), 1, 50)`). */
 export const WARNING_EXAMPLES = 50;
 
-/** Types kept at most: a guard, as plovent makes two. */
+/** Types kept at most: a guard, as Plovent makes two. */
 export const WARNING_TYPES = 64;
 
-/** A warning's details kept at most, in characters; plovent's are a few hundred. A longer one is counted, not kept. */
+/** A warning's details kept at most, in characters; Plovent's are a few hundred. A longer one is counted, not kept. */
 export const WARNING_DETAILS = 4_096;
 
 const HOUR_MS = 3_600_000;

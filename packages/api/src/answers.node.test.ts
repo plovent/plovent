@@ -10,7 +10,7 @@
  * They run over a project's real `LibraryDO` on `node:sqlite`, their
  * questions answered by DuckDB, their answers cached as `/v0/query`'s are.
  *
- * Asserted as PostHog asserts, but where plovent differs by design:
+ * Asserted as PostHog asserts, but where Plovent differs by design:
  * - An answer always answers: from the cache, else computed. PostHog's
  *   dashboard read is cache-only, its tile's result `None` on a miss.
  * - A question's window moves every five minutes, the finest it is asked
@@ -510,7 +510,7 @@ describe.skipIf(!hasDuckDb())("test_insight.py: TestInsight, answers", () => {
 		expect(steps[0]?.breakdown).toEqual(["Chrome"]);
 	});
 
-	it("refuses a dashboard the insight has no tile on, where PostHog ignores it (plovent's own)", async () => {
+	it("refuses a dashboard the insight has no tile on, where PostHog ignores it (Plovent's own)", async () => {
 		const p = project();
 		const insight = await createInsight(p, PAGEVIEWS);
 		const dashboard = await createDashboard(p);
@@ -520,7 +520,7 @@ describe.skipIf(!hasDuckDb())("test_insight.py: TestInsight, answers", () => {
 		expect(bad).toMatchObject({ detail: "Invalid JSON passed in filters_override parameter" });
 	});
 
-	it("answers by short id, and not a deleted insight (plovent's own)", async () => {
+	it("answers by short id, and not a deleted insight (Plovent's own)", async () => {
 		const p = project();
 		const insight = await createInsight(p, PAGEVIEWS);
 		expect((await answer(p, insight.short_id)).insight).toEqual({
@@ -531,7 +531,7 @@ describe.skipIf(!hasDuckDb())("test_insight.py: TestInsight, answers", () => {
 		await answer(p, insight.id, {}, 404);
 	});
 
-	it("takes `/v0/query`'s run options as parameters: `dry_run` prices, and asks nothing; `max_bytes` (plovent's own)", async () => {
+	it("takes `/v0/query`'s run options as parameters: `dry_run` prices, and asks nothing; `max_bytes` (Plovent's own)", async () => {
 		const p = project([], { tableFiles: async () => FILES });
 		const insight = await createInsight(p, PRICED);
 		const body = await answer(p, insight.id, { dry_run: "true" });
@@ -774,7 +774,7 @@ describe.skipIf(!hasDuckDb())("test_dashboard.py: TestDashboard, answers", () =>
 		expect(body.tiles.find((tile) => tile.insight.name === "fine")?.answer).toBeDefined();
 	});
 
-	it("says a deployment cannot ask once, not once a tile (plovent's own)", async () => {
+	it("says a deployment cannot ask once, not once a tile (Plovent's own)", async () => {
 		const p = libraryProject(nodeSql());
 		const dashboard = await createDashboard(p);
 		await createInsight(p, PAGEVIEWS, { dashboards: [dashboard] });
@@ -937,7 +937,7 @@ describe.skipIf(!hasDuckDb())(
 			expect(tiles.map((tile) => tile.order)).toEqual([0, 1]);
 		});
 
-		it("lays `filters_override` over the dashboard's filters (plovent's own)", async () => {
+		it("lays `filters_override` over the dashboard's filters (Plovent's own)", async () => {
 			const p = project();
 			const dashboard = await createDashboard(p, { filters: { window: { from: "-14d" } } });
 			await createInsight(p, trend(), { dashboards: [dashboard] });
@@ -950,7 +950,7 @@ describe.skipIf(!hasDuckDb())(
 			});
 		});
 
-		it("prices a dry run whole: every tile's, added up (plovent's own)", async () => {
+		it("prices a dry run whole: every tile's, added up (Plovent's own)", async () => {
 			const p = project([], { tableFiles: async () => FILES });
 			const dashboard = await createDashboard(p);
 			await createInsight(p, PRICED, { dashboards: [dashboard] });

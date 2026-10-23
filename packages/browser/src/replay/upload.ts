@@ -1,12 +1,12 @@
 /**
  * Sending recordings: each flushed buffer becomes a `$snapshot` event, sent to
- * plovent's `/s/` as posthog-js's `$snapshot` capture sends it and plovent's
+ * Plovent's `/s/` as posthog-js's `$snapshot` capture sends it and Plovent's
  * capture reads it (REPLAY.md §3): the event's uuid, distinct id and token,
  * and its session, window and rrweb events in `properties`. The token is in
  * the event because `/s/` reads it from there, as PostHog's capture does.
  *
  * posthog-js batches these through its request queue, gzipped as `gzip-js`,
- * and retries a failed request with the same uuids, which plovent turns into
+ * and retries a failed request with the same uuids, which Plovent turns into
  * the same block written over itself (REPLAY.md §4). Here each event goes in
  * a request of its own through the host client's transport, gzipped where the
  * browser can, retried as `@plovent/browser`'s Capture V1 sender retries:

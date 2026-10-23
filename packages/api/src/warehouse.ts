@@ -259,7 +259,7 @@ const LOOKBACK_LIMIT = 5_184_000;
 const lookbackRefused = (name: string) =>
 	`incremental_field_lookback_seconds must be an integer between 0 and 5184000 (60 days) for schema '${name}'.`;
 
-// ---- plovent's own refusals -----------------------------------------------
+// ---- Plovent's own refusals -----------------------------------------------
 
 /** Every source type but Stripe, refused by name. */
 const sourceTypeRefused = (type: unknown) =>

@@ -1,6 +1,6 @@
 // The destinations object on Durable Object SQLite in workerd, held to what
 // its Node tests hold it to on `node:sqlite` (`@plovent/destinations`), and
-// the hog functions kept in the project's flags object; and plovent's own
+// the hog functions kept in the project's flags object; and Plovent's own
 // delivery limits, reserved there by consumers at once and by retries.
 
 import { objectDestinations, WatcherState } from "@plovent/destinations";

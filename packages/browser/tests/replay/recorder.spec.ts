@@ -121,7 +121,7 @@ describe("privacy", () => {
 		});
 	});
 
-	it("keeps posthog-js's privacy classes as well as plovent's", () => {
+	it("keeps posthog-js's privacy classes as well as Plovent's", () => {
 		const { rrweb } = setup();
 		const block = rrweb.options?.blockClass as RegExp;
 		const mask = rrweb.options?.maskTextClass as RegExp;

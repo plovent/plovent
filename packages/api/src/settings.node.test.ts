@@ -137,12 +137,12 @@ describe("the project's settings", () => {
 			status: 200,
 			body: {
 				test_account_filters: [...DEFAULT_TEST_ACCOUNT_FILTERS],
-				// On until set false: plovent's default, where PostHog's is off (§5.16).
+				// On until set false: Plovent's default, where PostHog's is off (§5.16).
 				test_account_filters_default_checked: true,
 				path_cleaning_filters: [],
 				custom_channel_type_rules: [],
 				surveys_opt_in: false,
-				// On until set false: plovent's default, where PostHog's is off (§5.16).
+				// On until set false: Plovent's default, where PostHog's is off (§5.16).
 				autocapture_exceptions_opt_in: true,
 				source_map_hosts: [],
 				autocapture_opt_out: false,
@@ -378,7 +378,7 @@ describe.skipIf(!hasDuckDb())(
 			expect(series[0]?.values.at(-1)).toBe(2);
 		});
 
-		it("until a project sets its own, by the local development hosts' events (plovent's own)", async () => {
+		it("until a project sets its own, by the local development hosts' events (Plovent's own)", async () => {
 			const at = (host: string | null, minute: number) =>
 				by(
 					`p${minute}`,

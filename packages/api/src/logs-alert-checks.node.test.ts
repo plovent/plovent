@@ -17,7 +17,7 @@
  * at `now`, the alert due; its checkpoint is the newest arrival the logs
  * table's manifests hold (`tableFiles`), within ten minutes (PostHog's five).
  *
- * Where plovent differs by design:
+ * Where Plovent differs by design:
  * - A tick is one instance a project, its alerts counted by one query: no
  *   cohorts, manifests or batches of them.
  * - A failed check's result carries no query duration.
@@ -663,7 +663,7 @@ describe.skipIf(!hasDuckDb())("test_logs_alerting_activities.py", () => {
 			expect(row(p, id).state).toBe("broken");
 		});
 
-		it("an alert changed while it is checked is let go, unrecorded (plovent's own: PostHog locks its row)", async () => {
+		it("an alert changed while it is checked is let go, unrecorded (Plovent's own: PostHog locks its row)", async () => {
 			const { engine } = faulty(breach());
 			const p = await project(engine, NOW);
 			const id = await alert(p, { service_names: ["test-service"] });
@@ -681,7 +681,7 @@ describe.skipIf(!hasDuckDb())("test_logs_alerting_activities.py", () => {
 			});
 		});
 
-		it("an alert changed before it notifies sends nothing for the check it outlived (plovent's own)", async () => {
+		it("an alert changed before it notifies sends nothing for the check it outlived (Plovent's own)", async () => {
 			const { engine } = faulty(breach());
 			const p = await project(engine, NOW);
 			const id = await alert(p, { service_names: ["test-service"] });
@@ -1067,7 +1067,7 @@ describe.skipIf(!hasDuckDb())("test_logs_alerting_activities.py", () => {
 	});
 });
 
-describe.skipIf(!hasDuckDb())("logs alerts' checks: what plovent adds", () => {
+describe.skipIf(!hasDuckDb())("logs alerts' checks: what Plovent adds", () => {
 	const NOW = "2025-01-01T00:01:00Z";
 
 	it("the day's budget for alert checks refuses a tick: of the moment, in its own words", async () => {

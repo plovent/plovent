@@ -1,12 +1,12 @@
 ---
 name: "modeling-plovent-views"
-description: "Model a plovent project's data as views, PostHog's saved queries: SQL kept by name, which `POST /v0/sql`, endpoints and other views read like a table, and which can be materialized into a table rebuilt on a cadence. Covers when to model, naming, a view's own window, columns, materializing and `sync_frequency`, incremental views, budgets, lineage and cleanup, with recipes for revenue on the revenue views, conversion, activation, product usage and dimension tables. Read it before creating or changing a view (`POST /v0/warehouse_saved_queries`)."
+description: "Model a Plovent project's data as views, PostHog's saved queries: SQL kept by name, which `POST /v0/sql`, endpoints and other views read like a table, and which can be materialized into a table rebuilt on a cadence. Covers when to model, naming, a view's own window, columns, materializing and `sync_frequency`, incremental views, budgets, lineage and cleanup, with recipes for revenue on the revenue views, conversion, activation, product usage and dimension tables. Read it before creating or changing a view (`POST /v0/warehouse_saved_queries`)."
 license: "Apache-2.0"
 metadata:
   "adapted-from": "PostHog's data modeling skills (MIT): modeling-warehouse-foundations, modeling-revenue-metrics, modeling-conversion-metrics, modeling-activation-metrics, modeling-product-usage-metrics and modeling-dimension-tables, products/data_modeling/skills at 019dfc5109"
 ---
 
-# Modeling plovent views
+# Modeling Plovent views
 
 A view is a named SQL query kept in the project. Every query, endpoint and
 view that names it reads it as a table, so a metric or a dimension defined
@@ -133,7 +133,7 @@ minute: a materialized view is as old as its last run.
 
 ## Recipes
 
-Each is SQL written for plovent and checked against it: the view, and what
+Each is SQL written for Plovent and checked against it: the view, and what
 to read from it. Pick the one for the user's metric, and change the event and
 property names to the project's own.
 

@@ -6,7 +6,7 @@
  * memory; the Durable Object behind them is `object.test.ts`'s.
  *
  * Their event's `$ip` is the request's address here (`ip` below), which is
- * where plovent reads it. Not ported, as nothing here can do them: the
+ * where Plovent reads it. Not ported, as nothing here can do them: the
  * Redis error counter's; a re-hash that fails in pass 3, and an `$identify`
  * failing there beside its batch, as the final hash takes the salt the base
  * hash did and the state is one call that fails whole; headers, which this
@@ -299,7 +299,7 @@ describe("timestamp out of range", () => {
 	});
 
 	it("counts an event from the future on the day it is stored under: today", async () => {
-		// PostHog's test drops an event two days ahead; its capture, as plovent's clock does,
+		// PostHog's test drops an event two days ahead; its capture, as Plovent's clock does,
 		// first moves anything over 23 hours ahead to now (`correctTimestamp`), and the hash
 		// takes the time the event is stored with. So it is today's visitor, not dropped.
 		const future = cookieless(new Date("2025-01-12T11:00:00Z"));
@@ -413,7 +413,7 @@ describe("ingestion warnings", () => {
 	});
 });
 
-describe("plovent's inputs", () => {
+describe("Plovent's inputs", () => {
 	it("reads the address from the request, never the event's `$ip`", async () => {
 		const actual1 = await processEvent({
 			...event,

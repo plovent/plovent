@@ -1,12 +1,12 @@
 /**
- * The chunk ids a page reads from its bundle, and the comment plovent finds
+ * The chunk ids a page reads from its bundle, and the comment Plovent finds
  * them by. The snippet is posthog-cli's (`cli/src/sourcemaps/constant.rs` in
  * PostHog's repository, MIT; ported through posthog-js's
- * `packages/plugin-utils`), with its globals renamed for plovent's own browser
+ * `packages/plugin-utils`), with its globals renamed for Plovent's own browser
  * library: each chunk records its own stack in `_ploventChunkIds`, keyed by the
  * stack as posthog-cli keys `_posthogChunkIds`, and an entry pins the release
  * in `_ploventReleaseId`. The `//# chunkId=` comment and the id's derivation
- * are the CLI's, so plovent resolves a frame through the symbol set uploaded
+ * are the CLI's, so Plovent resolves a frame through the symbol set uploaded
  * under its chunk id whichever tool injected it (API.md §5.22).
  */
 
@@ -26,7 +26,7 @@ export function createChunkIdSnippet(chunkId: string, releaseId?: string): strin
 	return `!function(){try{var e="undefined"!=typeof window?window:"undefined"!=typeof global?global:"undefined"!=typeof globalThis?globalThis:"undefined"!=typeof self?self:{};e._ploventReleaseId=e._ploventReleaseId||${JSON.stringify(releaseId)};var n=(new e.Error).stack;n&&(e._ploventChunkIds=e._ploventChunkIds||{},e._ploventChunkIds[n]=${chunk})}catch(e){}}();`;
 }
 
-/** The comment a chunk ends with, which posthog-cli and plovent find the chunk id by. */
+/** The comment a chunk ends with, which posthog-cli and Plovent find the chunk id by. */
 export function createChunkIdComment(chunkId: string): string {
 	return `\n//# chunkId=${chunkId}`;
 }

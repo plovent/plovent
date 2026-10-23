@@ -3,7 +3,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser/src/__tests__/posthog-exceptions.test.ts.
  *
- * Changed for plovent: the tests drive the `errors()` extension through a
+ * Changed for Plovent: the tests drive the `errors()` extension through a
  * test client, where posthog-js drives `PostHogExceptions` through a stub
  * instance: remote config is the client's, and what posthog-js persists is in
  * the extension's own storage. Not ported: exception steps, and the check for
@@ -74,7 +74,7 @@ async function harness(
 type Harness = Awaited<ReturnType<typeof harness>>;
 
 /**
- * What an exception is sent with, as plovent sends it: the visitor's anonymous
+ * What an exception is sent with, as Plovent sends it: the visitor's anonymous
  * id beside it (`$anonymous_id`), the test client's.
  */
 const withAnonymousId = (properties: object) => ({
@@ -319,8 +319,8 @@ describe("errors: sending exceptions", () => {
 			expect(captureMock).toBeCalled();
 		});
 
-		it("drops what plovent's own remote config suppresses: an icontains on the message", () => {
-			// plovent sends rules in PostHog's shape (`clientSuppressionRules` in @plovent/error-tracking).
+		it("drops what Plovent's own remote config suppresses: an icontains on the message", () => {
+			// Plovent sends rules in PostHog's shape (`clientSuppressionRules` in @plovent/error-tracking).
 			exceptions.onRemoteConfig({
 				ok: true,
 				config: {

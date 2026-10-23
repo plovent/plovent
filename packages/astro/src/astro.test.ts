@@ -1,7 +1,7 @@
 /**
  * The integration in a real build: an Astro site on Cloudflare's adapter, a
  * static page with a script and a server-rendered one, built by Astro's own
- * CLI in a child process and uploading to a plovent deployment served from
+ * CLI in a child process and uploading to a Plovent deployment served from
  * this process. The helpers are `@plovent/vite`'s (`src/tests/`).
  */
 
@@ -185,7 +185,7 @@ describe("an Astro site on Cloudflare", () => {
 		expect(clientFiles.filter((file) => file.endsWith(".map"))).toEqual([]);
 	});
 
-	it("keeps the client out of the Worker, and gives it the release and plovent's middleware", async () => {
+	it("keeps the client out of the Worker, and gives it the release and Plovent's middleware", async () => {
 		const serverFiles = (await filesUnder(join(dir, "dist", "server"))).filter((file) =>
 			/\.m?js$/u.test(file),
 		);

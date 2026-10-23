@@ -27,7 +27,7 @@ describe("/llms.txt", () => {
 	const text = llmsIndex(ORIGIN, pages);
 
 	it("opens as llmstxt.org has it: a title, then a summary in a blockquote", () => {
-		expect(text.split("\n").slice(0, 3)).toEqual(["# plovent", "", expect.stringMatching(/^> /u)]);
+		expect(text.split("\n").slice(0, 3)).toEqual(["# Plovent", "", expect.stringMatching(/^> /u)]);
 	});
 
 	it("lists every docs page at this origin, then the full text", () => {
@@ -47,7 +47,7 @@ describe("/llms.txt", () => {
 
 	it("says what each skill is for in its description's first sentence, not all of it", () => {
 		const installing = links(text).find((link) => link.title === "installing-plovent");
-		expect(installing?.notes).toMatch(/^Install plovent in a site: .*one script tag\.$/u);
+		expect(installing?.notes).toMatch(/^Install Plovent in a site: .*one script tag\.$/u);
 	});
 });
 

@@ -6,7 +6,7 @@
  * A UUIDv7 (RFC 9562), as posthog-js's main SDK and @posthog/core make their
  * session, window, anonymous and event ids (`uuidv7()`), where browser-next
  * makes version 4s: a session is the events of one UUIDv7 `$session_id`, in
- * PostHog's sessions table and plovent's, so a version 4's would be in none.
+ * PostHog's sessions table and Plovent's, so a version 4's would be in none.
  */
 
 let fallbackSequence = 0;

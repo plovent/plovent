@@ -19,7 +19,7 @@ export interface RemoteConfig {
 	/** Supported compression algorithms. */
 	supportedCompression: Compression[];
 	/**
-	 * plovent's: whether this visitor must agree before anything is kept on
+	 * Plovent's: whether this visitor must agree before anything is kept on
 	 * their device, by the country the deployment placed them in (API.md
 	 * §5.46). PostHog's remote config has none.
 	 */

@@ -3,7 +3,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/core/src/__tests__/gzip.spec.ts.
  *
- * Changed for plovent: `isGzipData` and `isGzipRequest` are not ported, so
+ * Changed for Plovent: `isGzipData` and `isGzipRequest` are not ported, so
  * neither are their cases; and the compressed output is held to fflate's
  * inflation of it rather than to Node's own gzip, since this package's tests
  * do not reach Node's modules. A stand-in CompressionStream is a function, not

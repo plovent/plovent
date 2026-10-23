@@ -52,7 +52,7 @@ const ERRORS: Record<string, string> = {
 	failed:
 		"Cloudflare didn't let the sign-in finish. Sign in again; if it keeps happening, the docs have the manual steps.",
 	unavailable:
-		"Signing in with Cloudflare isn't open yet. Until it is, your coding agent or the docs can set plovent up.",
+		"Signing in with Cloudflare isn't open yet. Until it is, your coding agent or the docs can set Plovent up.",
 };
 
 export function SignInScreen({ available, error }: { available: boolean; error?: string }) {
@@ -61,7 +61,7 @@ export function SignInScreen({ available, error }: { available: boolean; error?:
 		<StartLayout
 			label="Get started"
 			title="Sign in with Cloudflare"
-			lede="plovent runs in your own Cloudflare account. Sign in, choose the account, and it sets itself up there."
+			lede="Plovent runs in your own Cloudflare account. Sign in, choose the account, and it sets itself up there."
 		>
 			<Panel enter={220}>
 				{message && (
@@ -78,7 +78,7 @@ export function SignInScreen({ available, error }: { available: boolean; error?:
 				)}
 				<Stack gap="s">
 					<Text as="p" variant="small" tone="muted" wrap="pretty">
-						Cloudflare asks you what plovent may do: create Workers, a bucket and its tables, a
+						Cloudflare asks you what Plovent may do: create Workers, a bucket and its tables, a
 						queue and a database in the account you choose.
 					</Text>
 					<Text as="p" variant="small" tone="muted" wrap="pretty">
@@ -112,13 +112,13 @@ export function AccountsScreen({ person, accounts }: { person: Person; accounts:
 		<StartLayout
 			label="Signed in"
 			title="Choose an account"
-			lede="Where plovent runs, and where every event it takes is kept."
+			lede="Where Plovent runs, and where every event it takes is kept."
 			person={person}
 		>
 			<Panel enter={220}>
 				{accounts.length === 0 ? (
 					<Text as="p" wrap="pretty">
-						This Cloudflare login has no accounts plovent can see. Sign out and sign in with the one
+						This Cloudflare login has no accounts Plovent can see. Sign out and sign in with the one
 						your sites are on.
 					</Text>
 				) : (
@@ -196,7 +196,7 @@ function OpenScreen({
 	return (
 		<StartLayout
 			above={<AccountSwitcher />}
-			title={one ? "plovent is already here" : "Choose a deployment"}
+			title={one ? "Plovent is already here" : "Choose a deployment"}
 			lede={
 				one
 					? `It runs in ${account.name}, and you're one of the account's members, so it's yours to open.`
@@ -291,7 +291,7 @@ function InstallForm({
 	return (
 		<StartLayout
 			above={<AccountSwitcher />}
-			title="Install plovent"
+			title="Install Plovent"
 			lede="The following components will be deployed to your Cloudflare account."
 			person={person}
 			wide={<InstallScene prefix={shown} parts={partsOf(shown)} />}
@@ -348,12 +348,12 @@ function UpgradeScreen({
 					? "Cloudflare says this account needs Workers Paid"
 					: "This account needs Workers Paid"
 			}
-			lede="plovent takes events through Pipelines and tidies its tables with a Container, and both come with Workers Paid: $5 a month, billed by Cloudflare."
+			lede="Plovent takes events through Pipelines and tidies its tables with a Container, and both come with Workers Paid: $5 a month, billed by Cloudflare."
 			person={person}
 		>
 			<Panel enter={220}>
 				<Text as="p" variant="small" tone="muted" wrap="pretty">
-					At a few million events a month, the $5 is most of what plovent costs to run. Upgrade,
+					At a few million events a month, the $5 is most of what Plovent costs to run. Upgrade,
 					come back, and this page carries on.
 				</Text>
 				<ButtonList
@@ -403,7 +403,7 @@ function AskAdminScreen({
 	return (
 		<StartLayout
 			above={<AccountSwitcher />}
-			title="An admin installs plovent"
+			title="An admin installs Plovent"
 			lede={`Your role in ${account.name} can't create Workers or buckets. Send an admin this link: they sign in, choose ${account.name}, and it's set up for everyone in it.`}
 			person={person}
 		>
@@ -499,7 +499,7 @@ export function InstallScreen({
 				<Panel enter={0}>
 					<Stack gap="s">
 						<Text as="p" weight="medium">
-							Let plovent make its tokens
+							Let Plovent make its tokens
 						</Text>
 						<Text as="p" variant="small" tone="muted" wrap="pretty">
 							{install.name} needs three tokens of its own: two to read and write its tables, and

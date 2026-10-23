@@ -1,12 +1,12 @@
 ---
 name: "installing-plovent"
-description: "Install plovent in a site: TanStack Start with @plovent/vite, Astro with @plovent/astro, any other Vite site with @plovent/vite, anything else with one script tag. Covers the PLOVENT_* variables and where each may live (the public token in pages, the API token only in the build's secrets), the machine tokens to issue, never expiring, and revoking them, what a production build does (source maps uploaded and deleted, the release from git, the browser client in every page), the site's own server (the middleware that sets the visitor on Cloudflare's traces and Issues, writes a returning visitor's flags into their page and names the Ray ID; its service binding), the Content-Security-Policy, consent by default, connecting Workers Issues, flags and errors in code, confirming it worked, drafting the project's context for later agents (conversions, test accounts, a project skill), and frames left minified. Read it before adding plovent to a site, connecting Workers Issues, or when errors do not resolve to source."
+description: "Install Plovent in a site: TanStack Start with @plovent/vite, Astro with @plovent/astro, any other Vite site with @plovent/vite, anything else with one script tag. Covers the PLOVENT_* variables and where each may live (the public token in pages, the API token only in the build's secrets), the machine tokens to issue, never expiring, and revoking them, what a production build does (source maps uploaded and deleted, the release from git, the browser client in every page), the site's own server (the middleware that sets the visitor on Cloudflare's traces and Issues, writes a returning visitor's flags into their page and names the Ray ID; its service binding), the Content-Security-Policy, consent by default, connecting Workers Issues, flags and errors in code, confirming it worked, drafting the project's context for later agents (conversions, test accounts, a project skill), and frames left minified. Read it before adding Plovent to a site, connecting Workers Issues, or when errors do not resolve to source."
 license: "Apache-2.0"
 metadata:
   "adapted-from": "PostHog's diagnosing-stacktrace-symbolication skill (MIT), products/error_tracking/skills at 019dfc5109, for the last section"
 ---
 
-# Installing plovent in a site
+# Installing Plovent in a site
 
 Which package, by the site:
 
@@ -18,7 +18,7 @@ Which package, by the site:
 | Anything else | One script tag, `@plovent/browser`'s | 5 |
 
 Two whole sites ship with this skill, installed as it says: copy from them,
-and compare the site against them when something does not work. plovent's
+and compare the site against them when something does not work. Plovent's
 tests build both on every change, and check what each build carries of it.
 
 - [references/examples/tanstack-start/](references/examples/tanstack-start/vite.config.ts):
@@ -33,7 +33,7 @@ tests build both on every change, and check what each build carries of it.
 
 Each has its `.env` (the deployment and the public token, both placeholders),
 its `wrangler.jsonc`, and a privacy page the consent banner links to. Their
-`package.json` names plovent's packages as the repository links them
+`package.json` names Plovent's packages as the repository links them
 (`workspace:*`, `catalog:`): install with this section's commands instead.
 TanStack Start's `src/routeTree.gen.ts` is left out; its router writes it.
 
@@ -47,17 +47,17 @@ the client, they:
 2. work out the release from git (the repository's name, the commit) and make
    it on the deployment, then pin it in the entry chunks, so each exception
    names the release it came from;
-3. start plovent's browser client, `@plovent/browser`, in every page.
+3. start Plovent's browser client, `@plovent/browser`, in every page.
 
-Server code, the Worker's among it, gets the release and plovent's
+Server code, the Worker's among it, gets the release and Plovent's
 middleware (`@plovent/worker`), not the client. Cloudflare keeps the Worker's
 own logs and traces, and groups its errors in Workers Issues with no SDK;
 the middleware tells it which visitor each request served (section 6).
-Connected to the deployment, those errors come into plovent too (section 8).
+Connected to the deployment, those errors come into Plovent too (section 8).
 
 ## 1. The deployment, the variables and the tokens
 
-A site captures to a plovent deployment, on the Cloudflare account of
+A site captures to a Plovent deployment, on the Cloudflare account of
 whoever runs it: Workers Paid, which its Pipelines and its daily job's
 Container need. The site itself can be on any plan. Ask the person for the
 deployment's URL and the project's token; never guess either.
@@ -153,7 +153,7 @@ In `vite dev` it starts opted out, so nothing is sent from a laptop. Add
 `"@plovent/vite/client"` to `compilerOptions.types` in tsconfig.json for the
 virtual modules' types.
 
-Then the site's server: add plovent's request middleware in `src/start.ts`
+Then the site's server: add Plovent's request middleware in `src/start.ts`
 (create it if the app has none), configured from the build:
 
 ```ts
@@ -191,7 +191,7 @@ chunk id, since it runs at the page's URL and positions, so its frames stay
 as the browser reports them. `"@plovent/astro/client"` in tsconfig's
 `compilerOptions.types` gives the virtual modules' types.
 
-The integration adds plovent's middleware itself, ahead of the site's own;
+The integration adds Plovent's middleware itself, ahead of the site's own;
 it runs for pages rendered on demand (`export const prerender = false`, or
 `output: "server"`), never for prerendered ones. `plovent({ server: false })`
 leaves it out.
@@ -215,7 +215,7 @@ the client to each HTML page as a module script. A page served as a static
 asset passes through no Worker of the site's, so its browser asks for its
 flags, and whether its visitor must be asked for consent, as on a first
 visit. Where the site's own Worker serves its pages (Cloudflare's Vite
-plugin), plovent's server part can go around them: `pnpm add
+plugin), Plovent's server part can go around them: `pnpm add
 @plovent/worker`, and wrap the Worker's `fetch` with the build's options:
 
 ```ts
@@ -279,7 +279,7 @@ The middleware, for each request:
   `plovent.release`; it reads them from the `x-plovent-*` headers the client
   adds to the page's own requests, or the `plovent_<project token>` cookie
   it keeps. Cloudflare keeps them until they expire, beyond any erasure, so
-  plovent alone can say whose they are;
+  Plovent alone can say whose they are;
 - writes a returning visitor's flags into their page's head, so the page
   starts with them (a first visit is served as it is): at most 150 ms,
   never for a project with no active flags, and not for a minute after the
@@ -360,23 +360,23 @@ in `script-src` too, unless the site serves the files itself.
 connect-src 'self' https://plovent.example.com
 ```
 
-## 8. The Worker's errors in plovent: connecting Workers Issues
+## 8. The Worker's errors in Plovent: connecting Workers Issues
 
 Cloudflare groups the Worker's errors into issues itself. Connected, each
-occurrence also lands in plovent as an event under the visitor and session
+occurrence also lands in Plovent as an event under the visitor and session
 the middleware set on its span, beside the session's recording and the
-browser's own exceptions. plovent makes no issues of its own from them.
+browser's own exceptions. Plovent makes no issues of its own from them.
 
 1. In the Cloudflare dashboard, make an API token on the account with
    **Workers Observability: Read**, and nothing else.
-2. Connect the project with it, using a plovent token that holds
+2. Connect the project with it, using a Plovent token that holds
    `project:write`:
 
    ```json PUT /v0/error_tracking/cloudflare
    { "account_id": "<the account's id: 32 hex characters>", "api_token": "<the Cloudflare token>" }
    ```
 
-   plovent first asks Cloudflare whether the token reads the account's
+   Plovent first asks Cloudflare whether the token reads the account's
    issues, and refuses one that cannot. It keeps the token sealed. The
    answer gives `webhook_url` and, this once, `webhook_secret`. Neither
    secret is answered again: keep them out of tracked files.
@@ -402,14 +402,14 @@ count them with `$exception`.
 revoked token. Setting it again replaces the token and keeps the secret,
 unless a new `webhook_secret` is given. `DELETE` disconnects it, and what it
 recorded stays. Cloudflare has not documented these deliveries
-yet: plovent reads them as they were observed on 2026-10-09.
+yet: Plovent reads them as they were observed on 2026-10-09.
 
 ## 9. Consent: handled by default
 
 Leave it on. With `capture.consent: "auto"`, the default:
 
 - a visitor whose country requires consent (by default the EU, the EEA,
-  the UK and Switzerland, and anyone plovent cannot place, as the project's
+  the UK and Switzerland, and anyone Plovent cannot place, as the project's
   settings decide) is counted cookieless until they say yes, with nothing
   read from or written to their device but their answer, and asked by a
   small banner, `<plovent-consent>`, whose code loads only then;
@@ -606,7 +606,7 @@ every filter, the default local hosts' among them: read them first (the
 }
 ```
 
-Then a project skill, which every later agent finds beside plovent's own,
+Then a project skill, which every later agent finds beside Plovent's own,
 short, and in the person's words where they gave them, with the
 `create_skill` tool (`publish_skill` for a later version):
 

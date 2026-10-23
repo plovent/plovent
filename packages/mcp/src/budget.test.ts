@@ -220,7 +220,7 @@ describe("`tool_schema`", () => {
 		expect(JSON.parse((result.content as Array<{ text: string }>)[0]?.text ?? "")).toEqual(
 			result.structuredContent,
 		);
-		// plovent's own words, as a skill's are, never cut as visitors' text is.
+		// Plovent's own words, as a skill's are, never cut as visitors' text is.
 		expect((result._meta as Json)["dev.plovent/untrusted"]).toBe(false);
 	});
 

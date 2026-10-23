@@ -1,5 +1,5 @@
 /**
- * Skills (API.md §5.44): plovent's own, compiled in (`@plovent/skills`),
+ * Skills (API.md §5.44): Plovent's own, compiled in (`@plovent/skills`),
  * which any token reads, and the project's, kept in its library object,
  * which need `llm_skill:read` to read and `llm_skill:write` to write.
  * PostHog's `LLMSkillViewSet` (`products/skills/backend/api/skills.py`,
@@ -8,8 +8,8 @@
  * from what the caller can list, and its conflicts.
  *
  * One name space, two sources: a name resolves to the project's skill, else
- * to plovent's; `?source=` says which. A new or renamed project skill may
- * not take a name plovent ships, as PostHog's may not take one it bundles;
+ * to Plovent's; `?source=` says which. A new or renamed project skill may
+ * not take a name Plovent ships, as PostHog's may not take one it bundles;
  * one that a later release starts shipping keeps working.
  *
  * What a skill holds is what every later agent reads as guidance, so a write
@@ -91,7 +91,7 @@ const LIST_MOST = 1000;
 
 /** What a request about skills is answered with. */
 export interface SkillsContext {
-	/** The project's library object; without it, only plovent's own skills answer. */
+	/** The project's library object; without it, only Plovent's own skills answer. */
 	library: LibraryClient | undefined;
 	/** Who writes, and when. */
 	by: string;
@@ -131,7 +131,7 @@ export const skillUri = (source: Source, name: string, path: string = SKILL_MD):
 function libraryOf(ctx: SkillsContext): LibraryClient {
 	if (!ctx.library)
 		throw notConfigured(
-			"the project's skills need the LIBRARY Durable Object, which this deployment has not bound; plovent's own skills answer without it",
+			"the project's skills need the LIBRARY Durable Object, which this deployment has not bound; Plovent's own skills answer without it",
 		);
 	return ctx.library;
 }
@@ -310,15 +310,15 @@ const noVersion = (name: string, version: number, versions: readonly number[]): 
 		extra: { skill_name: name, available_versions: versions },
 	});
 
-/** A write to a name plovent ships, which the project has no skill of. */
+/** A write to a name Plovent ships, which the project has no skill of. */
 const shippedOnly = (name: string): ApiError =>
 	new ApiError(409, {
 		type: "invalid_request",
 		code: "conflict",
-		detail: `plovent ships '${name}': duplicate it (\`POST /v0/skills/${name}/duplicate\`) to change it`,
+		detail: `Plovent ships '${name}': duplicate it (\`POST /v0/skills/${name}/duplicate\`) to change it`,
 	});
 
-/** A write the project has no skill for: plovent's own is 409, anything else PostHog's 404. */
+/** A write the project has no skill for: Plovent's own is 409, anything else PostHog's 404. */
 async function noProjectSkill(ctx: SkillsContext, name: string): Promise<ApiError> {
 	if (isShippedName(name)) return shippedOnly(name);
 	return noSkill(ctx, name, { project: true, shipped: false });
@@ -413,7 +413,7 @@ function hiddenCharacter(text: string): string | null {
 
 /**
  * A name a skill is to take, PostHog's `validate_new_skill_name_value`:
- * DRF's length first, then the reserved names, the pattern, and none plovent
+ * DRF's length first, then the reserved names, the pattern, and none Plovent
  * ships.
  */
 function newName(value: unknown, attr: string): string {
@@ -430,7 +430,7 @@ function newName(value: unknown, attr: string): string {
 	if (isShippedName(name))
 		throw invalid(
 			"bundled_skill_name",
-			`plovent already ships a skill named '${name}'. Pick a different name.`,
+			`Plovent already ships a skill named '${name}'. Pick a different name.`,
 			attr,
 		);
 	return name;
@@ -577,7 +577,7 @@ type Resolved =
 
 /**
  * The skill a name means: the project's if it has one — which then needs
- * `llm_skill:read` — else plovent's, unless `source` says. A miss answers
+ * `llm_skill:read` — else Plovent's, unless `source` says. A miss answers
  * from what the caller can list.
  */
 async function resolve(
@@ -598,7 +598,7 @@ async function resolve(
 	return { source: "plovent", skill: await shippedOf(ctx, name, source, version) };
 }
 
-/** Once the project has no skill of the name: plovent's, unless `source` asked for the project's. */
+/** Once the project has no skill of the name: Plovent's, unless `source` asked for the project's. */
 async function shippedOf(
 	ctx: SkillsContext,
 	name: string,
@@ -615,7 +615,7 @@ async function shippedOf(
 	if (version !== undefined)
 		throw invalid(
 			"invalid_value",
-			"plovent's own skills have no versions: leave `version` out",
+			"Plovent's own skills have no versions: leave `version` out",
 			"version",
 		);
 	return shipped;
@@ -637,7 +637,7 @@ export async function skillAt(ctx: SkillsContext, name: string, url: URL): Promi
 }
 
 /**
- * `GET /v0/skills`: plovent's own, then the project's, each by name, a page;
+ * `GET /v0/skills`: Plovent's own, then the project's, each by name, a page;
  * the project's only with `llm_skill:read`. PostHog's list: no bodies;
  * `search` in the name or the description; with `manifests=true`, each
  * one's frontmatter and its files' digests, which MCP's `skills/list` asks.
@@ -671,7 +671,7 @@ export async function listSkills(ctx: SkillsContext, url: URL): Promise<Json> {
 		(!search ||
 			skillName.toLowerCase().includes(search) ||
 			description.toLowerCase().includes(search));
-	// plovent's own have no writer, so naming one leaves them out.
+	// Plovent's own have no writer, so naming one leaves them out.
 	const shipped =
 		source === "project" || createdBy.length > 0
 			? []
@@ -719,7 +719,7 @@ export async function skillVersions(ctx: SkillsContext, name: string, url: URL):
 			throw new ApiError(404, {
 				type: "invalid_request",
 				code: "not_found",
-				detail: `'${name}' is one of plovent's own skills, which have no versions; the project has no skill of that name`,
+				detail: `'${name}' is one of Plovent's own skills, which have no versions; the project has no skill of that name`,
 			});
 		throw await noSkill(ctx, name, { project: true, shipped: false });
 	}
@@ -843,11 +843,11 @@ const CREATE_FIELDS = [
 	"files",
 ];
 
-/** PostHog's fields plovent leaves out, said so by name. */
+/** PostHog's fields Plovent leaves out, said so by name. */
 const NOT_HERE: Record<string, string> = {
 	owners:
-		"`owners` is PostHog's: plovent has no people to own a skill; `created_by` says which token wrote each version",
-	category: "`category` is PostHog's, set by its Signals and ReviewHog: plovent has neither",
+		"`owners` is PostHog's: Plovent has no people to own a skill; `created_by` says which token wrote each version",
+	category: "`category` is PostHog's, set by its Signals and ReviewHog: Plovent has neither",
 };
 
 /** `POST /v0/skills`: PostHog's `create`, its fields in its serializer's order; 201 at version 1. */
@@ -1085,7 +1085,7 @@ function newNameOf(raw: unknown, what: string): string {
 /**
  * `POST /v0/skills/{name}/duplicate`: PostHog's `duplicate` — the latest
  * version copied to a new name at version 1 — of the project's skill, or of
- * plovent's, which is how one of plovent's own is changed; 201.
+ * Plovent's, which is how one of Plovent's own is changed; 201.
  */
 export async function duplicateSkill(
 	ctx: SkillsContext,

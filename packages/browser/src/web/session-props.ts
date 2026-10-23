@@ -7,7 +7,7 @@
  * stored for as long as the session lasts, from which every event gets its
  * `$session_entry_*` properties.
  *
- * Changed for plovent: only the current storage format is read. The
+ * Changed for Plovent: only the current storage format is read. The
  * legacy format posthog-js still reads (`initialPathName`, `referringDomain`
  * and five UTM fields) was never written by this client.
  */

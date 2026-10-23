@@ -287,7 +287,7 @@ describe("TestExperimentCRUD", () => {
 			exposure: { event: "$feature_flag_called", filters: [] },
 		});
 		expect(updated.status, JSON.stringify(updated.body)).toBe(200);
-		// PostHog's values are SHA-256 of its own metric JSON, plovent's of each metric's question
+		// PostHog's values are SHA-256 of its own metric JSON, Plovent's of each metric's question
 		// (`fingerprintOf`): so each is held to being one, and its metric's own.
 		const fingerprints = (updated.body as ExperimentJson).metrics.map((metric) => [
 			metric.type,
@@ -762,7 +762,7 @@ describe("TestExperimentAuxiliaryEndpoints", () => {
 
 	/**
 	 * The cohort read back, its one condition: PostHog's OR of an OR of it.
-	 * Its `explicit_datetime` is held to the instant, which plovent writes in
+	 * Its `explicit_datetime` is held to the instant, which Plovent writes in
 	 * its own ISO 8601 form.
 	 */
 	async function conditionOf(p: Project, cohort: Json, start: string) {

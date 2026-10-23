@@ -12,7 +12,7 @@
  * its JSON-LD tests under "recording", "URL masking with
  * maskCapturedNetworkRequestFn" and "$snapshot_host stamping".
  *
- * Changed for plovent: the settings are `sessionReplay()`'s options
+ * Changed for Plovent: the settings are `sessionReplay()`'s options
  * (`captureJsonLd`, `maskPersonalDataProperties`,
  * `customPersonalDataProperties`, `disableCaptureUrlHashes`,
  * `maskCapturedNetworkRequestFn`), not posthog-js's config; a masking

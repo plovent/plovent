@@ -13,7 +13,7 @@ other models join to slice by. Adapted from PostHog's
 2. **Shape it.** Name each column cleanly with `AS`, and make it one row per
    key: a key twice multiplies every row of a fact table joined to it,
    silently.
-3. **Read it by joining.** plovent has no saved joins: a model or query joins
+3. **Read it by joining.** Plovent has no saved joins: a model or query joins
    the dimension on its key, `LEFT JOIN plan_dimension AS d ON d.plan = …`.
    The column names are what everything joins on, so keep them stable.
 

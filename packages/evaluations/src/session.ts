@@ -26,7 +26,7 @@
  *   that have gone quiet for the quiet period, at most three, each read
  *   whole.
  *
- * Where plovent differs: there is no property access control, so PostHog's
+ * Where Plovent differs: there is no property access control, so PostHog's
  * `property_access_restricted` skip has no counterpart; and the dry run holds
  * its sample to three sessions itself, where PostHog's callers each do.
  */
@@ -76,7 +76,7 @@ export const MIN_TRACE_CHARS_IN_SESSION = 2_000;
 /**
  * How far back a session's count reaches (`AI_EVENTS_RETENTION_DAYS`):
  * PostHog's `ai_events` keep 30 days, so a session older than that cannot be
- * read whole however its window is chosen. plovent keeps events longer, but
+ * read whole however its window is chosen. Plovent keeps events longer, but
  * reads no further back, as a read further back costs more for the rare
  * session that old.
  */

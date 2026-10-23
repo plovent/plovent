@@ -14,7 +14,7 @@
  * - Where PostHog's test expects the SDK's own `APIStatusError` to escape, an
  *   unmapped status here is a `ProviderHttpError` with the status and body.
  *
- * And plovent's own, held to the openai SDK PostHog pins (2.30.0), run once
+ * And Plovent's own, held to the openai SDK PostHog pins (2.30.0), run once
  * against a mock transport to record what it does: the request
  * `chat.completions.parse` sends and the strict schema in it (PostHog's
  * judge models among the schemas), the text of its errors, how it reads a

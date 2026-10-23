@@ -7,7 +7,7 @@
  * won't fix.
  *
  * PostHog's form has more field kinds (switch groups, account pickers, file
- * uploads, SSH tunnels); these are the ones plovent's sources use.
+ * uploads, SSH tunnels); these are the ones Plovent's sources use.
  */
 
 /** A text input; `secret` must be decided for every one (`SourceFieldInputConfig`). */

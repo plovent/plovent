@@ -1,5 +1,5 @@
 /**
- * plovent from the site's own code. `plovent` is the page's client: a promise
+ * Plovent from the site's own code. `plovent` is the page's client: a promise
  * in the browser, undefined on the server and where capture is off, so each
  * of these does nothing there.
  */

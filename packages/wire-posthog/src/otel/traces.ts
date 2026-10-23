@@ -149,7 +149,7 @@ function checkedNanos(nanos: bigint): bigint {
  *   of JSON hold them, kept here as one JSON array each.
  * - **status**: its code, 0 where none was sent, and message.
  *
- * And plovent's: `duration_nanos`, the end less the start as sent;
+ * And Plovent's: `duration_nanos`, the end less the start as sent;
  * `distinct_id` and `session_id`, from the span's attributes, then its
  * resource's; and an id made from the project, trace and span, so a span an
  * exporter resends keeps it.

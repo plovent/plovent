@@ -1,10 +1,10 @@
 /*
  * A Capture V1 browser client in a real Chrome, behind PostHog's SDK compliance
  * harness, speaking Capture V1 (POST /i/v1/analytics/events): PostHog's
- * @posthog/browser, or with CLIENT=plovent, plovent's own
+ * @posthog/browser, or with CLIENT=plovent, Plovent's own
  * @plovent/browser (packages/browser), which is ported from it.
  *
- * Part of plovent (Apache-2.0). The endpoint semantics follow PostHog's
+ * Part of Plovent (Apache-2.0). The endpoint semantics follow PostHog's
  * own compliance adapters (../node/adapter.js, Apache-2.0, (c) 2020 Posthog /
  * Hiberly, Inc. and (c) 2015 Mixpanel, Inc.) so that the same harness
  * contracts mean the same thing against it.
@@ -30,9 +30,9 @@
  * request of its own — the integrator supplies a `remoteConfigLoader`, and
  * this adapter's fetches /array/<token>/config from the page's origin — while
  * @plovent/browser makes that same request itself. Either way
- * plovent answers it with its own handler (packages/wire-posthog/src/
+ * Plovent answers it with its own handler (packages/wire-posthog/src/
  * responses.ts), so the recording is of the client in its production mode,
- * and doubles as a check that plovent's remote config turns gzip on.
+ * and doubles as a check that Plovent's remote config turns gzip on.
  * `enable_compression: false` turns the request off, which leaves compression
  * off.
  *
@@ -92,13 +92,13 @@ const API_PORT = Number(process.env.PORT || 8080)
 const ORIGIN_PORT = API_PORT + 1
 const ORIGIN = `http://localhost:${ORIGIN_PORT}`
 
-/** Which client to drive: PostHog's, by default, or plovent's. */
+/** Which client to drive: PostHog's, by default, or Plovent's. */
 const CLIENT = process.env.CLIENT === 'plovent' ? 'plovent' : 'posthog'
 const SDK_NAME = `${CLIENT}-browser`
 
 const BUILD = path.join(__dirname, '.build')
 if (!existsSync(path.join(BUILD, `${SDK_NAME}.js`))) {
-    console.error(`No ${SDK_NAME} build. Run \`node chrome/build.mjs${CLIENT === 'plovent' ? ' plovent' : ''}\` first.`)
+    console.error(`No ${SDK_NAME} build. Run \`node chrome/build.mjs${CLIENT === 'Plovent' ? ' Plovent' : ''}\` first.`)
     process.exit(1)
 }
 const SDK_BUNDLE = readFileSync(path.join(BUILD, `${SDK_NAME}.js`), 'utf8')
@@ -109,7 +109,7 @@ const SDK_BUILD = JSON.parse(readFileSync(path.join(BUILD, `${SDK_NAME}.json`), 
  */
 const SDK_VERSION = SDK_BUILD.commit ? `${SDK_BUILD.version}+${SDK_BUILD.commit.slice(0, 7)}` : SDK_BUILD.version
 
-/** plovent's own responses, for remote config. Node 24 runs the TypeScript as is. */
+/** Plovent's own responses, for remote config. Node 24 runs the TypeScript as is. */
 const PLOVENT_RESPONSES = path.resolve(__dirname, '../../../packages/wire-posthog/src/responses.ts')
 let plovent
 async function ploventResponses() {
@@ -201,7 +201,7 @@ origin.get('/', (_req, res) => {
 origin.get('/__browser-client.js', (_req, res) => res.type('js').send(SDK_BUNDLE))
 origin.get('/favicon.ico', (_req, res) => res.status(204).end())
 
-/** Relays a web Response from plovent's handlers. */
+/** Relays a web Response from Plovent's handlers. */
 async function relay(response, res) {
     res.status(response.status)
     response.headers.forEach((value, key) => res.set(key, value))

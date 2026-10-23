@@ -12,7 +12,7 @@
  * that number their lines with `add_line_numbers`; those formatters are
  * not ported here.
  *
- * plovent's own, at the end: lengths and cuts in code points, as Python's
+ * Plovent's own, at the end: lengths and cuts in code points, as Python's
  * `len()` and slices count them, so an emoji is one character where
  * JavaScript's `length` counts two; the header's percentage rounded half to
  * even, as Python's `.0f` rounds, and its total written with commas. Each
@@ -199,7 +199,7 @@ describe("TestReduceByUniformSampling", () => {
 	});
 });
 
-describe("Python's lengths and its header, exactly (plovent's own)", () => {
+describe("Python's lengths and its header, exactly (Plovent's own)", () => {
 	const header = (percent: string, total: string) =>
 		`[SAMPLED VIEW: Showing ~${percent}% of ${total} lines. Gaps in line numbers indicate omitted content.]`;
 	/** A sample of `text` as PostHog writes it: the lines kept, by number, the note third. */

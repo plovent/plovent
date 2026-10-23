@@ -6,7 +6,7 @@
  * (`utils/standard-webhooks.ts`), sent with a 3-second limit and no redirects
  * followed, and its failure judged worth another attempt or not
  * (`utils/cdp-fetch.ts`, `services/hog-executor-async.service.ts`); or,
- * with plovent's own `'retry': false`, sent once.
+ * with Plovent's own `'retry': false`, sent once.
  *
  * A Worker resolves names itself, so the address checks PostHog makes after
  * DNS are made here only on addresses written into the URL.

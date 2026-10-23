@@ -1,5 +1,5 @@
 /**
- * plovent in an Astro site's own server: `@plovent/worker` around every
+ * Plovent in an Astro site's own server: `@plovent/worker` around every
  * request it renders. `@plovent/astro` adds it for you (`server: false` leaves
  * it out).
  *

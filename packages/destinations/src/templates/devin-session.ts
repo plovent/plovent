@@ -37,7 +37,7 @@ if (not match(inputs.org_id, '^org-[A-Za-z0-9_-]+$')) {
 }
 let body := {
     'prompt': f'{inputs.instructions}\\n\\n{report}',
-    'title': substring(f'plovent: {props.name}: {props.description}', 1, 200),
+    'title': substring(f'Plovent: {props.name}: {props.description}', 1, 200),
     'tags': ['plovent', 'error-tracking']
 }
 if (notEmpty(inputs.max_acu_limit)) {

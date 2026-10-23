@@ -1,5 +1,5 @@
 /**
- * Cloudflare Flagship's Workers binding, its evaluations sent to plovent as
+ * Cloudflare Flagship's Workers binding, its evaluations sent to Plovent as
  * exposures. A binding's calls do not go through OpenFeature, so its hooks
  * never see them; this wraps the binding instead:
  *

@@ -1,6 +1,6 @@
 /**
  * What an alert reads of the question its insight saves (`question.ts`),
- * plovent's own: the kinds that can carry an alert, as PostHog's
+ * Plovent's own: the kinds that can carry an alert, as PostHog's
  * `alertable_query_kind` (`products/product_analytics/backend/models/insight.py`
  * at `019dfc5109`) lets trends, funnels, SQL and metrics; the facts PostHog's rules read off
  * a query, read off a question; and the question a check asks, PostHog's

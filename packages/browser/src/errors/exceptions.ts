@@ -3,7 +3,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser/src/posthog-exceptions.ts.
  *
- * Changed for plovent:
+ * Changed for Plovent:
  * - The sender is handed what it decides by (the suppression rules, whether
  *   browser extensions' exceptions are kept) rather than reading posthog-js's
  *   persistence; the extension keeps those (`index.ts`).
@@ -29,7 +29,7 @@ import { getInjectedReleaseId } from "./release.ts";
 import { isArray, isNullish, isString } from "./type-utils.ts";
 import type { ExceptionList } from "./types.ts";
 
-/** One value of a suppression rule, as plovent's remote config sends it (`errorTracking.suppressionRules`). */
+/** One value of a suppression rule, as Plovent's remote config sends it (`errorTracking.suppressionRules`). */
 export interface SuppressionRuleValue {
 	key: string;
 	value: string | string[];

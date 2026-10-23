@@ -13,7 +13,7 @@
  * hold: the setUp evaluation samples half of them by ingest's md5 bucket
  * (`checkRolloutPercentage`), so a count is reckoned the same way.
  *
- * Where plovent differs by design:
+ * Where Plovent differs by design:
  * - A backfill is started and cancelled through the deployment's `backfills`
  *   (the `EVALUATION_BACKFILLS` Workflow), which the tests record, where
  *   PostHog's tests mock Temporal's client.
@@ -24,7 +24,7 @@
  *   no evaluation of this one's.
  *
  * Left out:
- * - Temporal's liveness probe, which plovent has none of: the
+ * - Temporal's liveness probe, which Plovent has none of: the
  *   `workflow_not_started_yet` and `workflow_unknown_to_temporal` rows of
  *   `test_create_rejects_a_second_backfill_while_a_recent_row_is_active`,
  *   `test_create_releases_an_old_row_whose_workflow_is_no_longer_running` (4),
@@ -34,7 +34,7 @@
  *   `test_create_keeps_refusing_when_temporal_cannot_be_reached`; and
  *   `test_create_keeps_the_row_when_the_start_result_is_unknown`, which a
  *   start that fails here does not do.
- * - The project's drop threshold, which plovent has none of:
+ * - The project's drop threshold, which Plovent has none of:
  *   `test_clamps_the_window_to_the_projects_drop_threshold`,
  *   `test_rejects_a_window_entirely_older_than_the_drop_threshold` (5).
  * - Throttles: `test_estimate_is_rate_limited_across_the_project` and
@@ -43,7 +43,7 @@
  * - Telemetry: `test_a_failed_capture_does_not_fail_the_request`, and the
  *   analytics halves of the estimate's, the start's and the cancel's tests.
  *
- * plovent's own, below PostHog's: the deployment without the Workflow; no
+ * Plovent's own, below PostHog's: the deployment without the Workflow; no
  * backfill of a deleted evaluation, nor another's under it; one retrieved as
  * the list shows it; a running one said before the window is counted; a
  * second backfill refused by the flags object when two starts race; the
@@ -371,7 +371,7 @@ describe.skipIf(!DUCKDB)("TestEvaluationBackfillsApi", () => {
 				entirely_in_future: [NOW + DAY, NOW + 2 * DAY],
 			};
 			const [start, end] = windows[scenario] as [number, number];
-			// plovent's: which of PostHog's messages refuses each, not only that one does.
+			// Plovent's: which of PostHog's messages refuses each, not only that one does.
 			const details: Record<string, string> = {
 				start_after_end: "The start of the range must be before the end.",
 				entirely_in_future: "The range must end in the past and start within the last 30 days.",
@@ -619,7 +619,7 @@ describe.skipIf(!DUCKDB)("TestEvaluationBackfillsApi", () => {
 	});
 });
 
-describe.skipIf(!DUCKDB)("plovent: evaluation backfills", () => {
+describe.skipIf(!DUCKDB)("Plovent: evaluation backfills", () => {
 	it("starts and cancels none where the deployment has no Workflow for them, and still estimates", async () => {
 		const world = await setUp({ backfills: false });
 		const sampled = halfSampled(world, 20);
@@ -750,7 +750,7 @@ describe.skipIf(!DUCKDB)("plovent: evaluation backfills", () => {
 	});
 });
 
-describe("plovent: a backfill's durations, as PostHog's messages say them", () => {
+describe("Plovent: a backfill's durations, as PostHog's messages say them", () => {
 	it.each([
 		// The reaches PostHog's drop threshold messages quote, and its thresholds themselves.
 		[2 * DAY, "2 days"],

@@ -1,4 +1,4 @@
-# The golden set: what a developer asks their coding agent about a site plovent
+# The golden set: what a developer asks their coding agent about a site Plovent
 # measures, over the seeded world (dogfood/src/world.ts), each with the answer
 # the world was built to give. The loop in order: install, capture, diagnose,
 # ship behind a flag, measure, keep or roll back; then the harder cases: a

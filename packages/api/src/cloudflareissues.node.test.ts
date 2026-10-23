@@ -1,5 +1,5 @@
 /**
- * Cloudflare Workers Issues, joined to plovent (API.md §5.22), through the
+ * Cloudflare Workers Issues, joined to Plovent (API.md §5.22), through the
  * API: the connection set, read and removed; Cloudflare's deliveries checked
  * by `cf-webhook-auth`, the test message answered, an issue recorded once
  * and its occurrences read back page after page, each new one an event

@@ -10,7 +10,7 @@
  * token, a card or a social security number redacted unless the integrator
  * masks them; nothing over 1 MB; and none of the client's own requests.
  *
- * Changed for plovent: the client's own requests are told by
+ * Changed for Plovent: the client's own requests are told by
  * `Client.isIngestionEndpoint`, its configured hosts with their paths, where
  * posthog-js also leaves out any path starting `/s/`, `/e/` or `/i/` past its
  * API host's, the page's own requests included; and posthog-js's deprecated
@@ -172,7 +172,7 @@ const removeAuthorizationHeader = (data: CapturedNetworkRequest): CapturedNetwor
 };
 
 // want to ignore the client's own requests when capturing requests, or we can get trapped in a loop
-// because calls to plovent would be reported using a call to plovent which would be reported....
+// because calls to Plovent would be reported using a call to Plovent which would be reported....
 const ignoreOwnRequests = (
 	data: CapturedNetworkRequest,
 	isIngestionEndpoint?: (url: string) => boolean,

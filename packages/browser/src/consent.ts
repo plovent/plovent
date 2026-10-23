@@ -20,7 +20,7 @@
  * (constants.ts), and the modes of `cookieless_mode` (`_inCookielessMode`,
  * `is_capturing` and `_is_persistence_disabled` in posthog-core.ts).
  *
- * plovent's own: `consent`, which asks only where the visitor's country
+ * Plovent's own: `consent`, which asks only where the visitor's country
  * requires it, and the answer kept in a first-party cookie, which the site's
  * own server reads (`@plovent/worker`).
  */
@@ -35,7 +35,7 @@ import type { BrowserNavigator, StorageLike } from "./types.ts";
 
 export { COOKIELESS_PROPERTY, COOKIELESS_SENTINEL } from "./sentinel.ts";
 
-/** plovent's consent handling: where the visitor is asked before anything is kept on their device. */
+/** Plovent's consent handling: where the visitor is asked before anything is kept on their device. */
 export type ConsentSetting = "auto" | "required" | "none";
 /** posthog-js's `cookieless_mode`. */
 export type CookielessMode = "always" | "on_reject";

@@ -12,7 +12,7 @@
  * the request first reads the scorer (`afterRead`), or failing its write
  * (`failWrite`).
  *
- * Asserted as PostHog asserts, but where plovent differs by design:
+ * Asserted as PostHog asserts, but where Plovent differs by design:
  * - A scorer's `created_by` is the token's id (`admin`), not a user.
  * - A scorer's versions are `{versions, count, next_cursor}`, where
  *   PostHog's page is `{results, count, next_cursor}`; the cursor is this
@@ -34,12 +34,12 @@
  * Left out:
  * - Telemetry: `test_create_reports_user_action`,
  *   `test_patch_reports_user_action` and both rows of
- *   `test_new_version_reports_user_action` (`report_user_action`); plovent
+ *   `test_new_version_reports_user_action` (`report_user_action`); Plovent
  *   reports nothing of its users.
  * - Per-object access control: `test_version_reads_hide_denied_scorers`;
- *   plovent's tokens hold scopes, not grants on one scorer.
+ *   Plovent's tokens hold scopes, not grants on one scorer.
  *
- * Then plovent's own: the answers' shapes, the refusals of what a change
+ * Then Plovent's own: the answers' shapes, the refusals of what a change
  * may not change, the list's pages and filters' refusals, PostHog's lock
  * where no `base_version` is sent, and the chain's indifference to a
  * version that never landed.
@@ -487,7 +487,7 @@ describe("TestScoreDefinitionsApi", () => {
 
 	it.each([
 		["read", ["llm_analytics:read"], 200],
-		// PostHog's `offline_evaluation_ingestion:write`, which plovent has not: a token for something else.
+		// PostHog's `offline_evaluation_ingestion:write`, which Plovent has not: a token for something else.
 		["upload_only", ["evaluation:read"], 403],
 	] as const)(
 		"test_version_reads_require_scorer_read_scope %s",
@@ -762,7 +762,7 @@ describe("TestScoreDefinitionVersionQueries", () => {
 	});
 });
 
-// ---- plovent's own ------------------------------------------------------------------------
+// ---- Plovent's own ------------------------------------------------------------------------
 
 describe("answers", () => {
 	it("answers a scorer and a version in PostHog's fields, times in ISO 8601", async () => {

@@ -88,7 +88,7 @@ export interface ParquetWriterOptions {
 	pageBytes?: number;
 	/** Whether to dictionary-encode a column chunk where that pays: unless false. */
 	dictionary?: boolean;
-	/** The footer's `created_by`: "plovent". */
+	/** The footer's `created_by`: "Plovent". */
 	createdBy?: string;
 }
 

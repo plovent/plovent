@@ -78,7 +78,7 @@ beforeEach(() => {
 	uid++;
 });
 
-describe("a PostHog SDK pointed at plovent", () => {
+describe("a PostHog SDK pointed at Plovent", () => {
 	it("accepts a gzipped batch and lands canonical events", async () => {
 		const distinctId = `visitor_${uid}`;
 		const response = await postAsPostHogJs("/e/", {
@@ -724,7 +724,7 @@ describe("a PostHog SDK pointed at plovent", () => {
 	});
 });
 
-describe("a v1 SDK pointed at plovent", () => {
+describe("a v1 SDK pointed at Plovent", () => {
 	const PATH = "/i/v1/analytics/events";
 
 	function v1Event(distinctId: string, extra: Record<string, unknown> = {}) {

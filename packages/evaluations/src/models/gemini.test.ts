@@ -10,11 +10,11 @@
  * ported. Left out: `TestGeminiStreamErrorSurfacing` (1 case), as the judge
  * does not stream and PostHog's playground, which does, is not built.
  *
- * Where plovent differs by design: a transport failure is whatever `fetch`
+ * Where Plovent differs by design: a transport failure is whatever `fetch`
  * throws, where PostHog's test raises httpx's `ReadError`; a call without a
  * key is refused, where PostHog falls back to its own key.
  *
- * plovent's own, marked `plovent:`: the request on the wire, through AI
+ * Plovent's own, marked `plovent:`: the request on the wire, through AI
  * Gateway too (`google-ai-studio`); the `responseSchema` google-genai 1.46.0
  * makes of a format; the answer read; one attempt only; `validateKey` and
  * `listModels`.
@@ -134,7 +134,7 @@ describe("TestGeminiAdapterErrorMapping", () => {
 	});
 });
 
-describe("plovent: the request on the wire", () => {
+describe("Plovent: the request on the wire", () => {
 	it("posts generateContent with the key, the conversation, the system prompt and a temperature of 0", async () => {
 		const { sent } = await complete([generated([{ text: "hello" }])], {
 			model: "gemini-2.5-flash",
@@ -227,7 +227,7 @@ describe("plovent: the request on the wire", () => {
 	});
 });
 
-describe("plovent: the answer", () => {
+describe("Plovent: the answer", () => {
 	it("joins the first candidate's text parts, leaving thoughts out, and reads the usage metadata", async () => {
 		const { response } = await complete([
 			generated([{ text: "thinking...", thought: true }, { text: "Hello" }, { text: ", world" }], {
@@ -265,7 +265,7 @@ describe("plovent: the answer", () => {
 	});
 });
 
-describe("plovent: errors", () => {
+describe("Plovent: errors", () => {
 	it("keeps an error PostHog does not map as the provider's, with google-genai's message", async () => {
 		const failure = complete([clientError(500, "INTERNAL", "An internal error has occurred.")]);
 		await expect(failure).rejects.toBeInstanceOf(ProviderHttpError);
@@ -320,7 +320,7 @@ describe("plovent: errors", () => {
 	});
 });
 
-describe("plovent: the response schema", () => {
+describe("Plovent: the response schema", () => {
 	it("folds a null variant into nullable, as handle_null_fields does", () => {
 		expect(
 			geminiResponseSchema({
@@ -418,7 +418,7 @@ describe("plovent: the response schema", () => {
 	});
 });
 
-describe("plovent: validateKey and listModels", () => {
+describe("Plovent: validateKey and listModels", () => {
 	it("lists the key's models to check it: any failure is an invalid key", async () => {
 		const good = stubTransport([jsonResponse({ models: [{ name: "models/gemini-2.5-flash" }] })]);
 		expect(await geminiAdapter.validateKey("key", {}, good.transport)).toEqual(["ok", null]);

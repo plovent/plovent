@@ -1,5 +1,5 @@
 /**
- * plovent in a TanStack Start site's own server: `@plovent/worker` around
+ * Plovent in a TanStack Start site's own server: `@plovent/worker` around
  * every request, as a request middleware.
  *
  * ```ts

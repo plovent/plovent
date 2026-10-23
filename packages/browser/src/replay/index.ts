@@ -1,6 +1,6 @@
 /*
  * Session replay for `@plovent/browser`: an extension that records a session
- * with rrweb when the project records, and sends it to plovent's `/s/`.
+ * with rrweb when the project records, and sends it to Plovent's `/s/`.
  *
  * Ported from PostHog (MIT, (c) PostHog Inc.), commit
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
@@ -8,7 +8,7 @@
  * (`SessionRecording`): it waits for remote config, loads the recorder only
  * when a session is to be recorded, and drives it.
  *
- * Changed for plovent: an extension of `@plovent/browser`'s client rather
+ * Changed for Plovent: an extension of `@plovent/browser`'s client rather
  * than part of posthog-js's instance; the recorder is a chunk of this package
  * loaded with a dynamic import, not a script from the asset host; remote
  * config is the client's own, read as it arrives each page, not persisted

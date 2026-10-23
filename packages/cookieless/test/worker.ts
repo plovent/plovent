@@ -4,6 +4,6 @@ export { CookielessDO } from "../src/object.ts";
 
 export default {
 	fetch(): Response {
-		return new Response("plovent cookieless test worker", { status: 200 });
+		return new Response("Plovent cookieless test worker", { status: 200 });
 	},
 };

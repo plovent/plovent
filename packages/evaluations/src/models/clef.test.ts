@@ -36,14 +36,14 @@
  * `test_refuses_an_unlabelled_call` 2) and its HTTP failures (two of
  * `test_gateway_failures_raise_request_failed`'s three rows).
  *
- * Where plovent differs by design: a question is a plain shape, made by
+ * Where Plovent differs by design: a question is a plain shape, made by
  * `noulQuestion`, `choiceQuestion` and `scoreQuestion` as PostHog's
  * dataclasses are constructed, a `RangeError` where PostHog raises a
  * `ValueError`; an answer carries its `type`; Clef is named in the request
  * by its selector (`clef`, `clef-flash`); and Clef's limits (64 questions,
  * 2 to 255 options) stand where the gateway's are its own model's (32, 16).
  *
- * plovent's own, marked `plovent:`: Clef through the binding — its
+ * Plovent's own, marked `plovent:`: Clef through the binding — its
  * selector, the gateway option, a missing binding, error codes — and the
  * protocol's messages and shapes PostHog's tests reach only through HTTP.
  */
@@ -324,9 +324,9 @@ describe("TestBuildSystemOneClient", () => {
 				]),
 			),
 		],
-		// plovent's own row: Clef wants two options at least, where System One takes one.
+		// Plovent's own row: Clef wants two options at least, where System One takes one.
 		[
-			"plovent: choice_under_clef's_option_minimum",
+			"Plovent: choice_under_clef's_option_minimum",
 			{ pick: choiceQuestion({ instructions: "Which one?", criteria: { only: null } }) },
 		],
 	])("test_gateway_rejects_an_oversized_request_before_sending %s", async (_name, questions) => {
@@ -336,7 +336,7 @@ describe("TestBuildSystemOneClient", () => {
 	});
 });
 
-describe("plovent: Clef through the binding", () => {
+describe("Plovent: Clef through the binding", () => {
 	const answer = {
 		model: "clef-2026-09",
 		answers: { verdict: { type: "noul", noul: 0.25 } },
@@ -400,7 +400,7 @@ describe("plovent: Clef through the binding", () => {
 	});
 });
 
-describe("plovent: the protocol", () => {
+describe("Plovent: the protocol", () => {
 	it("writes each question as System One's request carries it", () => {
 		expect(
 			questionJson(

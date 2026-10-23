@@ -4,13 +4,13 @@
  * tests/api/test_saved_query.py`'s cadence bounds, and its refusals of a
  * cadence on a write and on `materialize`; and the two of `products/
  * data_modeling/backend/test/test_node.py`'s names `views.node.test.ts`
- * leaves. Then plovent's own: what the graph's nodes say of their cadence,
+ * leaves. Then Plovent's own: what the graph's nodes say of their cadence,
  * the object's alarm firing a tier in the project's zone and pinning one to
  * its anchor, a source's change moving its readers' tier, and what a
  * revenue view reads (§5.35). Over the project's real imports object, as
  * `views.node.test.ts`.
  *
- * Where plovent differs by design: a cadence a view's lineage withholds is
+ * Where Plovent differs by design: a cadence a view's lineage withholds is
  * refused by the object, which keeps the lineage, before anything is
  * written, where PostHog validates inside its transaction and rolls back.
  */
@@ -199,7 +199,7 @@ describe.skipIf(!hasDuckDbIceberg())("test_node.py: TestNodeNameSync", () => {
 	});
 });
 
-describe.skipIf(!hasDuckDbIceberg())("plovent: a node's cadence", () => {
+describe.skipIf(!hasDuckDbIceberg())("Plovent: a node's cadence", () => {
 	const nodeOf = async (id: string) => (await p.call("GET", `${NODES}/${id}`)).body;
 
 	it("answers its tier's cadence and next fire, null for a table and a view no tier holds", async () => {
@@ -251,7 +251,7 @@ describe.skipIf(!hasDuckDbIceberg())("plovent: a node's cadence", () => {
 	});
 });
 
-describe.skipIf(!hasDuckDbIceberg())("plovent: the object's alarm fires the tiers", () => {
+describe.skipIf(!hasDuckDbIceberg())("Plovent: the object's alarm fires the tiers", () => {
 	it("starts a tier's run at its fire time, in the project's zone", async () => {
 		(p.bindings as Record<string, unknown>).PROJECT_TIMEZONE = "America/New_York";
 		const view = await made("daily_view");
@@ -380,7 +380,7 @@ describe.skipIf(!hasDuckDbIceberg())("plovent: the object's alarm fires the tier
 	});
 });
 
-describe("plovent: what a revenue view reads (§5.35)", () => {
+describe("Plovent: what a revenue view reads (§5.35)", () => {
 	const table = (name: string, extra: Partial<WarehouseTable> = {}): WarehouseTable => ({
 		id: `id-${name}`,
 		name,

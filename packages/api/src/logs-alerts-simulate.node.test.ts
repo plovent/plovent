@@ -255,7 +255,7 @@ describe.skipIf(!hasDuckDb())("test_alerts_api.py: TestLogsAlertAPI's simulate",
 		}
 	});
 
-	it("is priced and read as a logs question: a dry run reads nothing, `max_bytes` holds (plovent's own)", async () => {
+	it("is priced and read as a logs question: a dry run reads nothing, `max_bytes` holds (Plovent's own)", async () => {
 		const { engine, done } = logsEngine(cadenceBuckets([[0, 150]]));
 		cleanups.push(done);
 		const p = await logsAlertsProject(nodeSql(), nodeSql(), {

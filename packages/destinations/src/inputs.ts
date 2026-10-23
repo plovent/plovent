@@ -5,8 +5,8 @@
  * template's bytecode against the globals, and an input read by a later one
  * through `inputs.<key>`.
  *
- * Not here: Liquid templates, which no destination plovent ships uses, and
- * integration inputs, which need an integration store plovent does not have.
+ * Not here: Liquid templates, which no destination Plovent ships uses, and
+ * integration inputs, which need an integration store Plovent does not have.
  */
 
 import { convertHogToJS, exec, HOG_EXTERNAL } from "@plovent/hog";

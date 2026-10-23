@@ -1,6 +1,6 @@
 /**
  * Error alerts safe for a coding agent, end to end (API.md §5.22, §5.25):
- * plovent's browser library catching errors on a page, ingest's error
+ * Plovent's browser library catching errors on a page, ingest's error
  * tracking making issues of them in the issues object, each issue's
  * lifecycle events emitted to the project's internal destinations, and the
  * queue's consumer running the coding-agent webhook made from its template

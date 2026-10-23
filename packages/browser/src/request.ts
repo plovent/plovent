@@ -5,10 +5,10 @@
  *
  * Updated to commit 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a: a path keeps
  * the host's own path, so `/flags/` against `https://example.com/posthog` is
- * `https://example.com/posthog/flags/`, as plovent serves it; a caller's
+ * `https://example.com/posthog/flags/`, as Plovent serves it; a caller's
  * signal aborts the request.
  *
- * Changed for plovent: `compression` gzips a POST body, which upstream
+ * Changed for Plovent: `compression` gzips a POST body, which upstream
  * declares and does not do (`gzipBody`); and `gzippedBody`, a body the caller
  * gzipped, goes as it is, by beacon too.
  */
@@ -42,7 +42,7 @@ const toApiResponse = async (response: Response): Promise<ApiResponse> => {
 };
 
 /**
- * plovent's addition: a POST asking for `compression: "gzip-js"` (or
+ * Plovent's addition: a POST asking for `compression: "gzip-js"` (or
  * `"best-available"`) is gzipped where the browser can, as posthog-js sends
  * `gzip-js`, and goes as JSON where it cannot. A beacon is never compressed:
  * the browser's gzip is asynchronous, and a page sending one is going away.

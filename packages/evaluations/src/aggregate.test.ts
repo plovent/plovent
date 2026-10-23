@@ -20,11 +20,11 @@
  *
  * Counts: 52 cases (a parameterized row each), 50 ported. Left out:
  * `TestSettleErrorTypesAreNotReportedAsDefects` (2), which pins PostHog's
- * error-tracking exemptions, telemetry plovent has no counterpart for.
+ * error-tracking exemptions, telemetry Plovent has no counterpart for.
  * PostHog's internal telemetry activity is not ported either, so its
  * `"telemetry"` is gone from each expected `calls`.
  *
- * Where plovent differs by design:
+ * Where Plovent differs by design:
  * - Times are epoch ms; PostHog's ISO strings in the run's inputs are epoch
  *   ms here.
  * - `test_a_backfilled_inactivity_unit_reads_to_its_quiet_point` reads its
@@ -34,7 +34,7 @@
  * - A failed probe read is a probe that did not settle, where PostHog fails
  *   the run if its last try failed so.
  *
- * plovent's own, marked `plovent:`: an instance's steps under 10,000 at the
+ * Plovent's own, marked `plovent:`: an instance's steps under 10,000 at the
  * longest session budget; an evaluation turned off, deleted, missing or
  * retargeted while its unit settled; a backfill's unit judged from its quiet
  * point without waiting; the daily cap; a user's error applied once; the
@@ -339,7 +339,7 @@ describe("TestResolveSettlePlan", () => {
 		expect(resolveSettlePlan(settle)).toEqual(expected);
 	});
 
-	it("plovent: takes a setting that is not a number as its default, as `_clamp` does", () => {
+	it("Plovent: takes a setting that is not a number as its default, as `_clamp` does", () => {
 		expect(
 			resolveSettlePlan({
 				strategy: "inactivity",
@@ -740,7 +740,7 @@ describe("TestCheckSessionSettledActivity", () => {
 	});
 });
 
-describe("plovent: the instance's steps", () => {
+describe("Plovent: the instance's steps", () => {
 	it("stays under 10,000 steps at the longest session budget, and waits out exactly the maximum age", async () => {
 		const h = harness({ evaluation: evaluation({ target: "session" }), activity: active });
 		await h.run(
@@ -814,7 +814,7 @@ describe("plovent: the instance's steps", () => {
 	});
 });
 
-describe("plovent: an evaluation changed while its unit settled", () => {
+describe("Plovent: an evaluation changed while its unit settled", () => {
 	it.each([
 		["turned off", evaluation({ enabled: false, status: "paused" }), "evaluation_disabled", "hog"],
 		["deleted", evaluation({ deleted: true }), "evaluation_deleted", "hog"],
@@ -841,7 +841,7 @@ describe("plovent: an evaluation changed while its unit settled", () => {
 	});
 });
 
-describe("plovent: a backfill's unit", () => {
+describe("Plovent: a backfill's unit", () => {
 	it("is judged from its quiet point without waiting, its events read from the anchor to the ceiling", async () => {
 		const anchor = START - 5 * 86_400_000;
 		const h = harness({
@@ -864,7 +864,7 @@ describe("plovent: a backfill's unit", () => {
 	});
 });
 
-describe("plovent: the daily cap", () => {
+describe("Plovent: the daily cap", () => {
 	it("admits a judged run, and ends one past the cap without a verdict or an event", async () => {
 		const judge = evaluation({ evaluation_type: "llm_judge" });
 		const admitted = harness({ evaluation: judge });
@@ -894,7 +894,7 @@ describe("plovent: the daily cap", () => {
 	});
 });
 
-describe("plovent: a user's error", () => {
+describe("Plovent: a user's error", () => {
 	const HOG_ERROR: EvaluationResult = {
 		result_type: "boolean",
 		verdict: false,
@@ -930,7 +930,7 @@ describe("plovent: a user's error", () => {
 	});
 });
 
-describe("plovent: the judge's failures", () => {
+describe("Plovent: the judge's failures", () => {
 	const judge = evaluation({ evaluation_type: "llm_judge" });
 	const fixed = workflowInputs({ strategy: "fixed_window", window_seconds: 60 });
 
@@ -1002,7 +1002,7 @@ describe("plovent: the judge's failures", () => {
 	});
 });
 
-describe("plovent: the event", () => {
+describe("Plovent: the event", () => {
 	it("is emitted with the unit's uuid, the run's start after settling, and the generation's ids", async () => {
 		const h = harness();
 		await h.run(
@@ -1047,7 +1047,7 @@ describe("plovent: the event", () => {
 	});
 });
 
-describe("plovent: settling", () => {
+describe("Plovent: settling", () => {
 	it("bars settling at the quiet period and the 15-second margin", () => {
 		const at = (secondsAgo: number) => ({
 			last_seen: FROZEN - secondsAgo * SECOND,
@@ -1139,7 +1139,7 @@ describe("plovent: settling", () => {
 	});
 });
 
-describe("plovent: the Workflow class", () => {
+describe("Plovent: the Workflow class", () => {
 	it("runs a unit from its instance's creation, with its project's deployment", async () => {
 		const h = harness();
 		const asked: unknown[] = [];

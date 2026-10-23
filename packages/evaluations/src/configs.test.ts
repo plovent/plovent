@@ -8,8 +8,8 @@
  * `categoricalOutputConfig(raw)`, and `pytest.raises(ValueError)` is a throw
  * of `EvaluationConfigError`, this module's `ValueError`.
  *
- * Asserted as PostHog asserts, and where plovent says more:
- * - A refused config's reason is asserted too, in plovent's words: PostHog's
+ * Asserted as PostHog asserts, and where Plovent says more:
+ * - A refused config's reason is asserted too, in Plovent's words: PostHog's
  *   own messages as it writes them, and pydantic's after the path to the
  *   field, where PostHog's text is pydantic's whole report.
  * - pydantic makes a strict float of a JSON int, so `{"min": 0}` dumps as
@@ -20,7 +20,7 @@
  *   `InvalidEvaluationCategories` (the user's code at fault) from a plain
  *   `ValueError`, so the rows say which they raise.
  *
- * Then plovent's own, checked against PostHog's module run under pydantic
+ * Then Plovent's own, checked against PostHog's module run under pydantic
  * 2.13 while porting: the coercions pydantic's lax fields make, what is
  * stripped and how lengths count, the key order a dump keeps, the readers the
  * judge and the Hog runner use, and the small lookups PostHog's API and
@@ -428,7 +428,7 @@ describe("TestValidateSessionTargetConfig", () => {
 	});
 });
 
-describe("plovent: what pydantic makes of a config", () => {
+describe("Plovent: what pydantic makes of a config", () => {
 	it("dumps fields in the model's order, leaving out what is None", () => {
 		const [evaluation, output] = validateEvaluationConfigs(
 			"hog",
@@ -690,7 +690,7 @@ describe("plovent: what pydantic makes of a config", () => {
 	});
 });
 
-describe("plovent: the readers", () => {
+describe("Plovent: the readers", () => {
 	it("reads a numeric config's bounds and rule, the threshold held within them", () => {
 		const config = numericOutputConfig({
 			min: 0,
@@ -776,7 +776,7 @@ describe("plovent: the readers", () => {
 	});
 });
 
-describe("plovent: the lookups PostHog's API and reports call", () => {
+describe("Plovent: the lookups PostHog's API and reports call", () => {
 	it("knows the seven supported combinations and which may be saved empty", () => {
 		expect([...EVALUATION_CONFIG_MODELS.keys()].sort()).toEqual([
 			"hog/boolean",

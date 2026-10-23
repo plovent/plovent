@@ -14,7 +14,7 @@
  * token that can only redeploy the Workers. Each wears Cloudflare's own
  * product icon on its top face (cloudflare-docs, src/icons, CC BY 4.0, at
  * 289645c66b); the sites, not the install's, wear a browser of our own. All
- * the install makes, names and all, stands in plovent's ground (GROUND: the
+ * the install makes, names and all, stands in Plovent's ground (GROUND: the
  * page draws it); the events cross into it from the sites as lights along
  * the path, coloured by stage as the hero's rack colours them. The names are
  * the page's, laid over the drawing, so they follow what is typed.
@@ -140,11 +140,11 @@ const corners = PIECES.flatMap((piece) => {
 });
 const PAD = 60;
 const HEADROOM = 34;
-/** How far plovent's ground reaches past what the install makes, in the drawing's units. */
+/** How far Plovent's ground reaches past what the install makes, in the drawing's units. */
 const MARGIN = 26;
 
 /**
- * The camera, fitted so plovent's ground is centred, not the whole scene:
+ * The camera, fitted so Plovent's ground is centred, not the whole scene:
  * the ground is what the eye takes as the drawing, and the sites hang
  * outside it to the left. Fitted to the pieces first, then zoomed out about
  * the ground's centre until the sites fit too.

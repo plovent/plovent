@@ -7,7 +7,7 @@
  * Copyright (c) 2012 Functional Software, Inc. dba Sentry, licensed under the
  * MIT License: https://github.com/getsentry/sentry-javascript/blob/develop/LICENSE
  *
- * Changed for plovent: exception steps (breadcrumbs) are not ported.
+ * Changed for Plovent: exception steps (breadcrumbs) are not ported.
  */
 
 /** A JSON value, as `vars` on a frame carries them. */
@@ -26,7 +26,7 @@ export interface EventHint {
 	skipFirstLines?: number | undefined;
 }
 
-/** What an `$exception` event carries: PostHog's exception list, as plovent's error tracking reads it. */
+/** What an `$exception` event carries: PostHog's exception list, as Plovent's error tracking reads it. */
 export interface ErrorProperties {
 	$exception_list: Exception[];
 	$exception_level?: SeverityLevel;
@@ -57,7 +57,7 @@ export type StackLineParser = (line: string, platform: Platform) => StackFrame |
 
 /**
  * Which runtime a frame is from. This library's own frames are `web:javascript`,
- * which plovent's error tracking resolves through source maps.
+ * which Plovent's error tracking resolves through source maps.
  */
 export type Platform = "node:javascript" | "web:javascript" | "hermes";
 

@@ -8,8 +8,8 @@
  * Each test is named after PostHog's, a parameterized one's rows as pytest
  * names them. They run over a project's real `LibraryDO`, on `node:sqlite`.
  *
- * Asserted as PostHog asserts, but where plovent differs by design:
- * - An insight holds a plovent question, not a PostHog query node: each
+ * Asserted as PostHog asserts, but where Plovent differs by design:
+ * - An insight holds a Plovent question, not a PostHog query node: each
  *   test's query is written as the question it maps to (API.md §11), its
  *   drawing keys (`trendsFilter.display`, `funnelsFilter.layout`) as
  *   `display`. PostHog's `default_pageview_query()` is `PAGEVIEWS`.
@@ -464,7 +464,7 @@ describe("test_insight_write_validation.py (the reader, always)", () => {
 	});
 });
 
-describe("saved questions (plovent's own)", () => {
+describe("saved questions (Plovent's own)", () => {
 	it("keeps a question's version, takes one sent back as read, and refuses one it does not know", async () => {
 		const p = project();
 		const made = await createInsight(p);
@@ -705,7 +705,7 @@ describe("TestInsight: reads", () => {
 		expect(ids(await list(p, "?kind=paths_v1"))).toEqual([paths.id]);
 	});
 
-	it("pages by `limit` and `offset`, ties by id, `has_more` saying there are more (plovent's own)", async () => {
+	it("pages by `limit` and `offset`, ties by id, `has_more` saying there are more (Plovent's own)", async () => {
 		const p = project();
 		const made = [];
 		for (let i = 0; i < 5; i++) made.push(insightRecord(p, { name: `n${i}` }));
@@ -720,7 +720,7 @@ describe("TestInsight: reads", () => {
 		expect((await p.call("GET", "/v0/insights?limit=1001")).body.attr).toBe("limit");
 	});
 
-	it("filters by who made it, and by when it was made or last changed (plovent's own)", async () => {
+	it("filters by who made it, and by when it was made or last changed (Plovent's own)", async () => {
 		const p = project();
 		const other = await p.issue(["insight:write"]);
 		const theirs = await p.call("POST", "/v0/insights", { question: PAGEVIEWS }, other);
@@ -897,7 +897,7 @@ describe("TestInsight: search", () => {
 		expect(listed.map((one) => one.name)).not.toContain("Totally unrelated");
 	});
 
-	it("matches a tag's name, as PostHog's tag search does (plovent's own)", async () => {
+	it("matches a tag's name, as PostHog's tag search does (Plovent's own)", async () => {
 		const p = project();
 		const tagged = insightRecord(p, { name: "Unrelated", tags: ["onboarding"] });
 		named(p, "Something else");

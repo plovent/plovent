@@ -3,7 +3,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser-next/tests/request.spec.ts.
  *
- * plovent's own, at the end: a path stays on the configured host, as the
+ * Plovent's own, at the end: a path stays on the configured host, as the
  * deployment's `/posthog` prefix needs it to.
  */
 

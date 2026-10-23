@@ -16,7 +16,7 @@
  * saved `sql` question asked of DuckDB through the real parser, and a check
  * runs as the alert's Workflow runs it (`alerts.fixture.ts`): its rows read
  * as `/v0/sql` answers them, its own `LIMIT` probed one row more. Asserted as
- * PostHog asserts, but where plovent differs by design:
+ * PostHog asserts, but where Plovent differs by design:
  * - `arrayJoin(range(n))` is n events valued 0 to n−1, read as
  *   `CAST(properties.n AS BIGINT)`; `{filters}` with a saved date range is a
  *   saved `window`, which an SQL insight reading `events` keeps here, so
@@ -32,7 +32,7 @@
  * - An insight's read embeds no alerts here: `GET /v0/alerts?insight_id=`
  *   lists them.
  *
- * And plovent's own: an SQL insight saved (its variables' defaults, its
+ * And Plovent's own: an SQL insight saved (its variables' defaults, its
  * window) and answered, alone and on a dashboard; `sql:read` on every alert
  * route; what a check read and cost; the daily budget for alert checks;
  * the estimate a write answers; and any-row's breaching rows.
@@ -399,7 +399,7 @@ describe.skipIf(!hasDuckDb())("test_hogql_extractor.py", () => {
 	});
 });
 
-describe.skipIf(!hasDuckDb())("an SQL insight (plovent's own)", () => {
+describe.skipIf(!hasDuckDb())("an SQL insight (Plovent's own)", () => {
 	it("is saved with its version, each variable with its default, and a window where it reads events", async () => {
 		const { p } = project(valued(3));
 		const saved = await sqlInsight(p, "SELECT count(*) AS n FROM events WHERE event = :name", {
@@ -507,7 +507,7 @@ describe.skipIf(!hasDuckDb())("an SQL insight (plovent's own)", () => {
 	});
 });
 
-describe.skipIf(!hasDuckDb())("an SQL alert's routes need `sql:read` (plovent's own)", () => {
+describe.skipIf(!hasDuckDb())("an SQL alert's routes need `sql:read` (Plovent's own)", () => {
 	it("is made, read, listed, changed, deleted, tested and simulated only with `sql:read`", async () => {
 		const { p } = project(valued(40));
 		const insight = await sqlInsight(p, `SELECT ${VALUE} FROM events ORDER BY value`);
@@ -549,7 +549,7 @@ describe.skipIf(!hasDuckDb())("an SQL alert's routes need `sql:read` (plovent's 
 	});
 });
 
-describe.skipIf(!hasDuckDb())("what an SQL alert's checks read (plovent's own)", () => {
+describe.skipIf(!hasDuckDb())("what an SQL alert's checks read (Plovent's own)", () => {
 	it("records each check's bytes and its bill, and adds them to the day's reads", async () => {
 		const { p, sql } = project(valued(3));
 		const insight = await sqlInsight(p, `SELECT ${VALUE} FROM events ORDER BY value`);
@@ -629,7 +629,7 @@ describe.skipIf(!hasDuckDb())("what an SQL alert's checks read (plovent's own)",
 		expect(over.check.state).toBe("Errored");
 		expect(over.check.scanned_bytes).toBeNull();
 		expect(over.alert.enabled).toBe(true);
-		// Its reason is plovent's own, so the owner is shown it, as PostHog shows its own reasons.
+		// Its reason is Plovent's own, so the owner is shown it, as PostHog shows its own reasons.
 		expect(over.check.error).toEqual({
 			code: "daily_budget",
 			message: `Over the daily budget: the project's alert checks have read about ${bytes} bytes today, and this one would read about ${bytes} more: ALERTS_DAILY_BYTES is ${Math.floor(1.5 * bytes)}`,
@@ -637,7 +637,7 @@ describe.skipIf(!hasDuckDb())("what an SQL alert's checks read (plovent's own)",
 	});
 });
 
-describe.skipIf(!hasDuckDb())("an SQL alert's write is priced (plovent's own)", () => {
+describe.skipIf(!hasDuckDb())("an SQL alert's write is priced (Plovent's own)", () => {
 	it("answers the estimate of one check, and a day of them at its cadence", async () => {
 		const { p } = project(valued(3));
 		const insight = await sqlInsight(p, `SELECT ${VALUE} FROM events ORDER BY value`);
@@ -681,7 +681,7 @@ describe.skipIf(!hasDuckDb())("an SQL alert's write is priced (plovent's own)", 
 	});
 });
 
-describe.skipIf(!hasDuckDb())("any-row SQL alerts (plovent's own)", () => {
+describe.skipIf(!hasDuckDb())("any-row SQL alerts (Plovent's own)", () => {
 	it("fires on every breaching row, keeping them on the check", async () => {
 		const rates: Array<[string, number]> = [
 			["BR", 0.5],

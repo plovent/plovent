@@ -177,7 +177,7 @@ export const ResumeSchedulesRequest = v.object({ view_ids: v.array(v.string()) }
 
 export const CheckIncrementalRequest = describe(
 	v.object({
-		query: describe(v.string(), "plovent SQL (§6), 256 KiB at most: parsed, never run"),
+		query: describe(v.string(), "Plovent SQL (§6), 256 KiB at most: parsed, never run"),
 		incremental_key: v.optional(v.nullable(v.string())),
 		unique_key: v.optional(v.nullable(v.array(v.string()))),
 		lookback_seconds: v.optional(v.number()),
@@ -378,7 +378,7 @@ export function viewDocs(h: DocHelpers): Record<ViewOperation, Doc> {
 		},
 		createView: {
 			summary:
-				"Make a view: plovent SQL with its own window, its name checked against every table and view, its query compiled and its columns described by R2 SQL; a live view of the name is changed instead. Needs `sql:read` too",
+				"Make a view: Plovent SQL with its own window, its name checked against every table and view, its query compiled and its columns described by R2 SQL; a live view of the name is changed instead. Needs `sql:read` too",
 			requestBody: { required: true, ...body("ViewRequest") },
 			responses: {
 				"201": answer("The view", "View"),

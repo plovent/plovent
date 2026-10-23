@@ -6,7 +6,7 @@
 
 /**
  * Whether a project's browsers capture uncaught errors and rejected promises:
- * on unless its `autocapture_exceptions_opt_in` is false. plovent's default,
+ * on unless its `autocapture_exceptions_opt_in` is false. Plovent's default,
  * where PostHog's is off: errors are the loop's first diagnosis, and an
  * exceptions guardrail sees nothing a page throws without them. Before
  * consent they are captured cookieless, as every event is (API.md §5.46).

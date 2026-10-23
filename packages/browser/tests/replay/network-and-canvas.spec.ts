@@ -13,7 +13,7 @@
  * its "is canvas enabled", "network timing capture config", "network
  * capture plugin" and "canvas" tests.
  *
- * Changed for plovent: remote config reaches the recorder through
+ * Changed for Plovent: remote config reaches the recorder through
  * `resolveReplayConfig`, its top-level `capturePerformance` beside its
  * `sessionRecording` block; the integrator's settings are `sessionReplay()`'s
  * options, `capturePerformance` and `captureCanvas` among them; and the

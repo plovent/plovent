@@ -1,14 +1,14 @@
 /**
- * Cloudflare Workers Issues into plovent's tables, end to end in process: a
+ * Cloudflare Workers Issues into Plovent's tables, end to end in process: a
  * Worker's error, as Cloudflare's Issues automation delivers it and its
  * occurrences API answers it (captured live on 2026-10-09, undocumented
  * then: `@plovent/error-tracking`'s `fixtures/cloudflare-issues.json`),
- * through plovent's own router and ingest. Each occurrence lands as an event
+ * through Plovent's own router and ingest. Each occurrence lands as an event
  * under the person and session `@plovent/worker` put on the request's span,
  * the same person the browser's own events in that session have, and once
  * however often Cloudflare delivers it (API.md §5.22). A person who signed
  * in is named to Cloudflare by their anonymous id alone, found again through
- * plovent's merge, and an erasure leaves nothing in plovent that leads from
+ * Plovent's merge, and an erasure leaves nothing in Plovent that leads from
  * that id or their sessions back to them (§7.4, research/dpa-erasure.md).
  */
 
@@ -142,7 +142,7 @@ async function deployment(answered: unknown[] = FIXTURES.occurrences_result) {
 const properties = (event: { properties: string }) =>
 	JSON.parse(event.properties) as Record<string, unknown>;
 
-describe("a Worker's errors, from Cloudflare's Issues into plovent's tables", () => {
+describe("a Worker's errors, from Cloudflare's Issues into Plovent's tables", () => {
 	it("land as events under the browser's person and session, and once however often they come", async () => {
 		const { sink, deps, call } = await deployment();
 		// The browser's own pageview in the session, before the request that failed.
@@ -361,7 +361,7 @@ describe("a person who signed in, as Cloudflare names them, and erased", () => {
 			expect.objectContaining({ where: "cloudflare", deletable: false }),
 		]);
 
-		// Nothing in plovent leads from their ids or sessions to them.
+		// Nothing in Plovent leads from their ids or sessions to them.
 		for (const id of [ANONYMOUS, EMAIL]) {
 			expect((await findPerson(PERSON, PROJECT, id)).person_id).toBeNull();
 		}

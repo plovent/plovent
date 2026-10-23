@@ -4,7 +4,7 @@
  * `products/experiments/backend/running_time_calculator.py`, and its
  * frontend's helpers, `frontend/src/scenes/experiments/RunningTimeCalculator/`
  * (`calculations.ts`, `runningTimeLogic.ts`'s `remainingDays`), at
- * `7010e51660030249f57b81af64b48e408be9fff5` — and what plovent sizes with it.
+ * `7010e51660030249f57b81af64b48e408be9fff5` — and what Plovent sizes with it.
  *
  * - **PostHog's:** a sample of `16σ² / d²` a variant, `d` the minimum
  *   detectable effect times the baseline and 16 its rounding of
@@ -12,7 +12,7 @@
  *   conversion's p(1 − p), a count's twice its mean, a sum's a quarter of its
  *   square, a ratio's or a retention's the delta method's. Days are the total
  *   over exposures a day.
- * - **plovent's, beside it:** the factor 2(z₁₋α/₂ + z_power)² for the
+ * - **Plovent's, beside it:** the factor 2(z₁₋α/₂ + z_power)² for the
  *   experiment's own level and power, which is 15.70 at PostHog's; a mean's
  *   variance as measured, where its sums are, rather than guessed from its
  *   mean; a sequential test's sample from its confidence sequence, which
@@ -116,7 +116,7 @@ export function calculateVarianceFromStats(
  * `mde` a percentage of the baseline. None for no effect, a baseline of
  * nothing, a ratio without its variance, or a sample of no size — a
  * conversion past 1, a negative delta-method variance. `zFactor` is
- * plovent's: PostHog's 16 unless given.
+ * Plovent's: PostHog's 16 unless given.
  */
 export function calculateSampleSize(
 	metricType: CalculatorMetricType,
@@ -178,7 +178,7 @@ export function calculateRunningTimeDays(
 /**
  * What the calculator sizes a metric as, PostHog's `getCalculatorMetricType`:
  * a funnel, a ratio, a retention, a mean summing a property, else a count.
- * plovent's: a mean with a threshold is 1 or 0 for each exposed one, a
+ * Plovent's: a mean with a threshold is 1 or 0 for each exposed one, a
  * conversion, and its statistics read it as one (`experiment-results.ts`).
  */
 export function calculatorMetricType(metric: {
@@ -262,7 +262,7 @@ export function remainingDays(
 }
 
 // ---------------------------------------------------------------------------
-// plovent's sizing.
+// Plovent's sizing.
 
 /**
  * The factor a variant's sample is of σ²/d²: 2(z₁₋α/₂ + z_power)², the

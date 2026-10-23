@@ -1,5 +1,5 @@
 /*
- * plovent served locally for the real-browser clicks check
+ * Plovent served locally for the real-browser clicks check
  * (../plovent-clicks.js): the edge's router as a deployment runs it, under
  * `wrangler dev`, which runs it in workerd. A project that records heatmaps
  * and captures dead clicks (`heatmaps_opt_in`, `capture_dead_clicks`), as
@@ -7,7 +7,7 @@
  * memory; and three routes of its own for the check to read back what reached
  * it: `/__seen`, each request's method and path, `/__events`, the events the
  * sink was handed with their element chains, and `/__heatmaps`, the points.
- * Part of plovent (Apache-2.0).
+ * Part of Plovent (Apache-2.0).
  */
 
 import { handleRequest } from "../../../../packages/edge/src/index.ts";

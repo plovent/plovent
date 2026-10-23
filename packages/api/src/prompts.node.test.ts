@@ -10,7 +10,7 @@
  * the test's; where PostHog's tests write a model with the ORM, these write
  * the object's tables.
  *
- * Asserted as PostHog asserts, but where plovent differs by design:
+ * Asserted as PostHog asserts, but where Plovent differs by design:
  * - Routes are `/v0/prompts/{name}…`; `resolve/name/{name}/` is `…/versions`;
  *   PostHog's own path, `/posthog/api/environments/@current/llm_prompts/…`,
  *   is the SDKs' fetch, its answers kept a minute by the location.
@@ -25,7 +25,7 @@
  * - Reference resolution is always on: PostHog's `prompt-partials` flag is
  *   not here.
  *
- * Left out, each a thing plovent does not have: the activity log (5 cases),
+ * Left out, each a thing Plovent does not have: the activity log (5 cases),
  * the `$llm_prompt_fetched` event (2), request throttles (4), the ORM's
  * refresh fallback, a cache entry from before configs, the flag turned off
  * (1), a reference lookup failing in a database outage, Postgres's deadlocks,
@@ -2129,7 +2129,7 @@ describe("TestLLMPromptCache, through the location's cache of the SDKs' path", (
 	});
 });
 
-describe("PostHog's SDKs' path, as plovent serves it", () => {
+describe("PostHog's SDKs' path, as Plovent serves it", () => {
 	it("takes the project's token as `?token=` and a token with `llm_prompt:read` as the bearer", async () => {
 		const p = promptsProject();
 		seed(p, { name: "support" });

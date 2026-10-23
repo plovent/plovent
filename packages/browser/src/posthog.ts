@@ -3,7 +3,7 @@
  * dea3a53a4094c7bef72ab60f0e365a68000dfd75:
  * posthog-js packages/browser-next/src/posthog.ts.
  *
- * Changed for plovent:
+ * Changed for Plovent:
  * - `apiHost` is required; there is no default host. Without one, or with one
  *   that is not an http(s) URL, the client says so on the console and sends
  *   nothing.
@@ -32,7 +32,7 @@
  * and from it as the visitor answers (`opt_in_capturing`,
  * `opt_out_capturing`, `_enterCookielessMode` and `_syncCookielessIdentity`
  * in posthog-core.ts), `$opt_in`, and Do Not Track and Global Privacy
- * Control (`respectDnt`). And as plovent does (`consent`): asked only where
+ * Control (`respectDnt`). And as Plovent does (`consent`): asked only where
  * the visitor's country requires it, held until the client knows. See
  * consent.ts.
  */
@@ -149,7 +149,7 @@ const resolveApiHost = (read: () => unknown): string => {
 const reportMissingApiHost = (): void => {
 	try {
 		globalThis.console?.error?.(
-			"[plovent] apiHost is required: the URL of your plovent deployment, such as https://ingest.example.com. Nothing will be captured or sent.",
+			"[plovent] apiHost is required: the URL of your Plovent deployment, such as https://ingest.example.com. Nothing will be captured or sent.",
 		);
 	} catch {
 		// Logging must not affect the host application.
@@ -350,7 +350,7 @@ class PostHogBrowserClient implements PostHog {
 	private _initialPageviewPending = true;
 	private _pageviewListener: [Document, EventListener] | undefined;
 
-	// Consent handling: posthog-js's cookieless mode, and plovent's `consent`.
+	// Consent handling: posthog-js's cookieless mode, and Plovent's `consent`.
 	private readonly _consentSetting: ConsentSetting | undefined;
 	private readonly _cookielessMode: CookielessMode | undefined;
 	/** Whether this client handles consent: cookieless before a yes, and after a no. */
@@ -453,7 +453,7 @@ class PostHogBrowserClient implements PostHog {
 		this._consentManaged = this._consentSetting !== undefined || this._cookielessMode !== undefined;
 		this._optOutByDefault = readBoolean(() => options.optOutByDefault) ?? false;
 		const respectDnt = readBoolean(() => options.respectDnt) ?? this._consentSetting !== undefined;
-		// Global Privacy Control is a no wherever plovent's consent handling is on.
+		// Global Privacy Control is a no wherever Plovent's consent handling is on.
 		this._signal = privacySignal(browserNavigator, {
 			gpc: respectDnt || this._consentSetting !== undefined,
 			dnt: respectDnt,
@@ -1308,7 +1308,7 @@ class PostHogBrowserClient implements PostHog {
 	/**
 	 * Waits to hear whether consent is required: remote config is asked for
 	 * now, and a page hidden before it answers is counted cookieless, as a
-	 * visitor plovent cannot place is asked.
+	 * visitor Plovent cannot place is asked.
 	 */
 	private _startWaiting(): void {
 		this._decided = new Promise<void>((resolve) => {

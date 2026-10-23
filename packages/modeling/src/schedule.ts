@@ -14,8 +14,8 @@
  * moves with the clocks is no pin. A monthly one fires on the 30-day grid
  * from the epoch, the one a 30-day source syncs on.
  *
- * PostHog hashes a DAG's id; a plovent project has one graph, so this
- * hashes the project's. Its jitter is left out: plovent's tiers start at
+ * PostHog hashes a DAG's id; a Plovent project has one graph, so this
+ * hashes the project's. Its jitter is left out: Plovent's tiers start at
  * the time itself (`calendar.ts` says when that is).
  */
 

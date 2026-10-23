@@ -3,10 +3,10 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser/src/heatmaps.ts (`Heatmaps`): where the
  * page's visitors click, rage click, dead click and rest the mouse, kept
- * per page and sent every five seconds as `$$heatmap` events, which plovent
+ * per page and sent every five seconds as `$$heatmap` events, which Plovent
  * keeps as points of the `heatmaps` table, never as events (API.md §5.17).
  *
- * Changed for plovent:
+ * Changed for Plovent:
  * - This is the part `heatmaps()` loads with a dynamic import, once heatmaps
  *   are on (index.ts), and it reads its settings and captures through a host
  *   the extension makes from the client, instead of posthog-js's instance.
@@ -21,7 +21,7 @@
  *   script.
  * - Scroll depth needs nothing here: each page view's deepest scroll goes
  *   with the next `$pageview` or `$pageleave` (`$prev_pageview_max_scroll`,
- *   ../web/page-view.ts), which plovent reads as a `scrolldepth` point.
+ *   ../web/page-view.ts), which Plovent reads as a `scrolldepth` point.
  */
 
 import {

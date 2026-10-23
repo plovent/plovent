@@ -4,7 +4,7 @@
  * Cloudflare's Ray ID in recorded requests: kept from the response's `cf-ray`
  * where the wrappers read responses but headers are not recorded, and from a
  * `Server-Timing: cf-ray;desc="…"` entry, which `@plovent/worker` adds, where
- * only timings are recorded. plovent's addition; it names a request, not a
+ * only timings are recorded. Plovent's addition; it names a request, not a
  * person.
  */
 

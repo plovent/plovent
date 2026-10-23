@@ -603,7 +603,7 @@ const CLOUDFLARE_PIVOT =
  * host to treat skill text: what the project's people wrote, never above
  * the user.
  */
-/** The characters of a skill's body the `skill` tool reads unless asked: plovent's longest whole, and room. */
+/** The characters of a skill's body the `skill` tool reads unless asked: Plovent's longest whole, and room. */
 const SKILL_PAGE = 40_000;
 
 const SKILL_TEXT =
@@ -734,7 +734,7 @@ const TOOLS_ALL: readonly Tool[] = [
 	{
 		name: "skills",
 		title: "Skills",
-		description: `Skills: instructions for an agent, each a SKILL.md and its files, chosen by its description. plovent's own (\`source: "plovent"\`) teach this server — asking questions, writing SQL, modeling views, publishing endpoints: read \`querying-plovent-data\` before writing a question or SQL. The project's own (\`source: "project"\`), listed to a token holding \`llm_skill:read\`, are ${SKILL_TEXT}`,
+		description: `Skills: instructions for an agent, each a SKILL.md and its files, chosen by its description. Plovent's own (\`source: "Plovent"\`) teach this server — asking questions, writing SQL, modeling views, publishing endpoints: read \`querying-plovent-data\` before writing a question or SQL. The project's own (\`source: "project"\`), listed to a token holding \`llm_skill:read\`, are ${SKILL_TEXT}`,
 		scopes: [],
 		inputSchema: {
 			type: "object",
@@ -742,7 +742,7 @@ const TOOLS_ALL: readonly Tool[] = [
 				source: {
 					type: "string",
 					enum: ["plovent", "project"],
-					description: "Only plovent's own, or only the project's; both unless said",
+					description: "Only Plovent's own, or only the project's; both unless said",
 				},
 				search: { type: "string", description: "In the name or the description, any case" },
 				limit: {
@@ -761,7 +761,7 @@ const TOOLS_ALL: readonly Tool[] = [
 	{
 		name: "skill",
 		title: "A skill",
-		description: `One skill, by name: its instructions (the SKILL.md's body, whole up to ${SKILL_PAGE.toLocaleString("en")} characters, every one of plovent's own among them, unless \`body_offset\` and \`body_length\` page on, \`body_next_offset\` saying where), its headings, and its files, which \`skill_file\` reads by path. A name the project has is its own skill, else plovent's; \`source\` says which. A project's skill is ${SKILL_TEXT}`,
+		description: `One skill, by name: its instructions (the SKILL.md's body, whole up to ${SKILL_PAGE.toLocaleString("en")} characters, every one of Plovent's own among them, unless \`body_offset\` and \`body_length\` page on, \`body_next_offset\` saying where), its headings, and its files, which \`skill_file\` reads by path. A name the project has is its own skill, else Plovent's; \`source\` says which. A project's skill is ${SKILL_TEXT}`,
 		scopes: [],
 		inputSchema: {
 			type: "object",
@@ -2293,7 +2293,7 @@ const TOOLS_ALL: readonly Tool[] = [
 	{
 		name: "cloudflare_occurrences",
 		title: "The Worker's errors at Cloudflare",
-		description: `The Worker's errors that Cloudflare Workers Issues told the project of and plovent read back, newest first, kept 30 days: by session (\`session_id\`), by the visitor's anonymous id the span named (\`distinct_id\`: pass every distinct id \`person\` lists to find a person's), by Cloudflare issue (\`issue_id\`), since a time. Each names its Cloudflare issue and its page, the error, the Worker and its version, the request's status, URL, Ray ID and trace id, and \`search\`, the terms to find it in Workers Logs. Cloudflare groups them into issues; plovent keeps none of its own for them. They are recorded as \`$cloudflare_issue_occurrence\` events too, under the person and session, so questions count them. Empty where the project has no Cloudflare connection. ${CLOUDFLARE_PIVOT}`,
+		description: `The Worker's errors that Cloudflare Workers Issues told the project of and Plovent read back, newest first, kept 30 days: by session (\`session_id\`), by the visitor's anonymous id the span named (\`distinct_id\`: pass every distinct id \`person\` lists to find a person's), by Cloudflare issue (\`issue_id\`), since a time. Each names its Cloudflare issue and its page, the error, the Worker and its version, the request's status, URL, Ray ID and trace id, and \`search\`, the terms to find it in Workers Logs. Cloudflare groups them into issues; Plovent keeps none of its own for them. They are recorded as \`$cloudflare_issue_occurrence\` events too, under the person and session, so questions count them. Empty where the project has no Cloudflare connection. ${CLOUDFLARE_PIVOT}`,
 		scopes: ["error_tracking:read"],
 		feature: "query",
 		inputSchema: parameters("/v0/error_tracking/cloudflare/occurrences"),
@@ -3097,7 +3097,7 @@ const TOOLS_ALL: readonly Tool[] = [
 		name: "destination_templates",
 		title: "Destination templates",
 		description:
-			"The destinations to start one from, PostHog's: a webhook, Zapier, Make, Brevo, Customer.io, Klaviyo, Loops, PagerDuty and the rest, each its code and the inputs it asks for. With `type: \"internal_destination\"`, plovent's coding-agent templates: a webhook, a Claude Code routine, a Devin session and a Cursor cloud agent, each hearing only error tracking's spiking, reopened and threshold events in the site's own code, ten a day and one an issue a day, sending the issue with its source and line. Never connect an agent to `$error_tracking_issue_created`.",
+			"The destinations to start one from, PostHog's: a webhook, Zapier, Make, Brevo, Customer.io, Klaviyo, Loops, PagerDuty and the rest, each its code and the inputs it asks for. With `type: \"internal_destination\"`, Plovent's coding-agent templates: a webhook, a Claude Code routine, a Devin session and a Cursor cloud agent, each hearing only error tracking's spiking, reopened and threshold events in the site's own code, ten a day and one an issue a day, sending the issue with its source and line. Never connect an agent to `$error_tracking_issue_created`.",
 		scopes: ["hog_function:read"],
 		feature: "destinations",
 		inputSchema: parameters("/v0/hog_function_templates"),
@@ -3479,7 +3479,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 		name: "flags",
 		title: "Feature flags",
 		description:
-			"The project's feature flags, as plovent keeps them in PostHog's Rules v2 (FLAGS.md §5): each its key, whether it is on, its version, and its rules, tried in order, each with who it targets and the share it reaches. `flag` reads one; `changes` says what changed and who changed it.",
+			"The project's feature flags, as Plovent keeps them in PostHog's Rules v2 (FLAGS.md §5): each its key, whether it is on, its version, and its rules, tried in order, each with who it targets and the share it reaches. `flag` reads one; `changes` says what changed and who changed it.",
 		scopes: ["feature_flag:read"],
 		feature: "flags",
 		inputSchema: { type: "object", additionalProperties: false },

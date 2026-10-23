@@ -3,7 +3,7 @@
  * dea3a53a4094c7bef72ab60f0e365a68000dfd75:
  * posthog-js packages/browser-next/src/state.ts.
  *
- * Changed for plovent: `_remove`, which nothing called, is gone. The visitor's
+ * Changed for Plovent: `_remove`, which nothing called, is gone. The visitor's
  * answer can be kept apart from their state (`consentStorage`), in a cookie
  * the site's server reads. And a client handling consent keeps its state in
  * memory until it may keep it on the device (`persist`), as posthog-js's

@@ -1,4 +1,4 @@
-/** A symbol set's bytes, read back by plovent's own reader (`@plovent/error-tracking`). */
+/** A symbol set's bytes, read back by Plovent's own reader (`@plovent/error-tracking`). */
 
 import { readSourceAndMap } from "@plovent/error-tracking";
 import { describe, expect, it } from "vitest";

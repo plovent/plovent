@@ -2,7 +2,7 @@
  * What a destination is and what running one reads and writes, after
  * PostHog's CDP types (`nodejs/src/cdp/types.ts` at `6e7cc9f`): a hog
  * function of type `destination`, run on events, or `internal_destination`,
- * run on the internal events plovent emits; its inputs and filters, the
+ * run on the internal events Plovent emits; its inputs and filters, the
  * globals its code reads, and an invocation's logs and metrics.
  */
 
@@ -91,7 +91,7 @@ export interface Masking {
 }
 
 /**
- * How many deliveries a function makes, plovent's own: any destination may
+ * How many deliveries a function makes, Plovent's own: any destination may
  * set them. A delivery is an invocation let run; one a limit holds back is
  * dropped, logged and counted `rate_limited`, as PostHog's workflows count
  * theirs. PostHog's own rate limit is the platform's, the same for every
@@ -266,7 +266,7 @@ export interface HogFunctionTemplate {
 	id: string;
 	name: string;
 	description: string;
-	/** `internal_destination` only for plovent's own, which run on its internal events. */
+	/** `internal_destination` only for Plovent's own, which run on its internal events. */
 	type: "destination" | "internal_destination";
 	status: "stable" | "alpha" | "beta" | "deprecated" | "coming_soon" | "hidden";
 	free: boolean;

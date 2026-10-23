@@ -3,7 +3,7 @@
  * (API.md §4.7): each place it drops a write or a count, the warning it
  * reports — `person_properties_size_violation` with PostHog's fields
  * (`batch-writing-person-store.ts` and `person-create-service.ts` at
- * 019dfc5109), or plovent's `person_tally_size_violation` — and the object
+ * 019dfc5109), or Plovent's `person_tally_size_violation` — and the object
  * sending them to the deployment's store once an hour a project and type,
  * PostHog's limiter's pace, never in the way of the call that dropped it.
  */

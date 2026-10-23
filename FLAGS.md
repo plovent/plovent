@@ -5,7 +5,7 @@
 the decision layer (DESIGN.md §2 and §6, stage v2). PostHog's SDKs already
 ask `/flags` on every page.
 
-The aim is that an SDK moved from PostHog to plovent gets the same
+The aim is that an SDK moved from PostHog to Plovent gets the same
 values for the same people: the same rollout buckets and the same variants.
 So flags are evaluated as PostHog evaluates Rules v2, from PostHog's own code
 and test vectors. Where PostHog has no evaluator yet, this one follows the
@@ -136,7 +136,7 @@ record is:
   presence matrix requires them.
 
 A failed flag's value is null, and `failed` is added. Seeds are never sent.
-Whatever of ours reads flags reads v3: plovent's own browser client
+Whatever of ours reads flags reads v3: Plovent's own browser client
 (`@plovent/browser/flags`, and `fetchFlags` for a server rendering the
 page) does, and the dashboard and the MCP tool will when they come.
 
@@ -197,7 +197,7 @@ An empty `v` is no `v`, as PostHog reads it.
 
 **Whom rules assign:** the request's `distinct_id`. As in PostHog, a device
 id, hash key overrides and experience continuity do not apply to Rules v2.
-plovent's one exception (API.md §5.46): a request carrying a cookieless
+Plovent's one exception (API.md §5.46): a request carrying a cookieless
 visit sealed when its visitor said yes (`cookieless_carry`) is hashed by the
 visit's daily hash, a person's rules only, and held in the control of the
 experiments that held the visit out; a cookieless visitor (the sentinel) is
@@ -746,7 +746,7 @@ personal API key.
 - Every feed in the tests is held to the contract's feed, entry and config
   schemas, and those to its 32 definitions fixtures first.
 
-**The local flags feed**, `GET /v0/flags/local`, is plovent's own beside it
+**The local flags feed**, `GET /v0/flags/local`, is Plovent's own beside it
 (API.md §5.46): the flags as `/flags` evaluates them, for a site's own server
 (`@plovent/worker`) to decide its pages' flags with `/flags`' own code
 (`answerLocally`, `answerFrom`), never asking per page. Held to `/flags` by
@@ -1049,7 +1049,7 @@ After that, each its own slice:
   can reach;
 - resetting an assignment;
 - importing PostHog's Rules v1 flags, converted with each key as its seed;
-- flags in plovent's own browser client, on v3 alone: built 2026-10-08
+- flags in Plovent's own browser client, on v3 alone: built 2026-10-08
   (`@plovent/browser/flags`), its `$feature_flag_called` carrying the
   contract's reason code, variant key and experiment id, which
   `experiment_exposures` counts (`conformance/plovent-browser-flags.test.ts`).

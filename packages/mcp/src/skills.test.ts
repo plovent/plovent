@@ -2,7 +2,7 @@
  * Skills over MCP (API.md §9, §5.44): the Skills extension
  * (`io.modelcontextprotocol/skills`, SEP-2640) and the resources it rides
  * on, in both of the protocol's eras, over a project's real library object
- * with plovent's own skills and one of the project's.
+ * with Plovent's own skills and one of the project's.
  *
  * First the conformance suite's SEP-2640 server checks
  * (`@modelcontextprotocol/conformance` 0.2.0-alpha.12, MIT, its scenarios
@@ -12,7 +12,7 @@
  * them before. Its `sep-2640-skills-directory` checks SKIP while
  * `directoryRead` is undeclared, as it is here.
  *
- * Then plovent's own: every digest the bytes `resources/read` serves, every
+ * Then Plovent's own: every digest the bytes `resources/read` serves, every
  * frontmatter the file's; pages and cursors; scopes; errors in each era's
  * code; `Mcp-Name`; the rate limit; the official client's resources; the
  * three tools; and every tool a shipped skill names, one the server has.
@@ -463,7 +463,7 @@ for (const era of ["2026-07-28", "2025"] as const) {
 		});
 	});
 
-	describe(`skills over MCP, ${era}: plovent's own checks`, () => {
+	describe(`skills over MCP, ${era}: Plovent's own checks`, () => {
 		it("serves every file's bytes as its entry's digest and size say", async () => {
 			const { mcp, rest } = setup();
 			await ourSkill(rest);
@@ -724,7 +724,7 @@ describe("the three skills tools, and the tools the skills name", () => {
 			source: "project",
 			body: "# Our habits\n\nName events in snake case.",
 		});
-		// plovent's longest whole, in one call, where the API pages at PostHog's 8,000 characters.
+		// Plovent's longest whole, in one call, where the API pages at PostHog's 8,000 characters.
 		const longest = await tool("skill", { name: "installing-plovent" });
 		const whole = longest.structuredContent as Json;
 		expect(String(whole.body).length).toBeGreaterThan(8000);
@@ -761,7 +761,7 @@ describe("the three skills tools, and the tools the skills name", () => {
 		).toBe(true);
 	});
 
-	it("are named in plovent's skills only where the server has them", () => {
+	it("are named in Plovent's skills only where the server has them", () => {
 		const names = new Set(TOOLS.map((tool) => tool.name));
 		const problems = SHIPPED_SKILLS.flatMap((skill) => [
 			...toolProblems(shippedSkillMd(skill), `${skill.name}/SKILL.md`, names),

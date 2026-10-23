@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 /*
  * Cookieless mode: what a page sends and keeps as posthog-js's
- * `cookieless_mode` has it, through plovent's client and Capture V1.
+ * `cookieless_mode` has it, through Plovent's client and Capture V1.
  *
  * Ported from PostHog (Apache-2.0, (c) PostHog Inc.), commit
  * 9a196f9143d4434a3f3c650a374c367240c33dff: posthog-js
  * packages/browser/src/__tests__/cookieless.test.ts, each case under its
- * name there. Changed for plovent: what is sent is read off the wire, as
+ * name there. Changed for Plovent: what is sent is read off the wire, as
  * Capture V1 carries it (`options.cookieless_mode`, no `session_id`), rather
  * than from `before_send`; posthog-js's `has_opted_in_capturing` is read as
  * the client's mode (`getConsent()`); and what the device keeps is asserted
@@ -78,7 +78,7 @@ async function setup(options: Partial<CorePostHogOptions> = {}) {
 }
 
 /**
- * posthog-js sends no `$cookieless_carried`: plovent's, which a cookieless
+ * posthog-js sends no `$cookieless_carried`: Plovent's, which a cookieless
  * visit sends as a yes carries it over (API.md §5.46). The ported cases hold
  * the rest to posthog-js's.
  */

@@ -1,5 +1,5 @@
 /*
- * The `/flags` v3 answer, as plovent serves it (FLAGS.md §3, and the Rules v2
+ * The `/flags` v3 answer, as Plovent serves it (FLAGS.md §3, and the Rules v2
  * contract's `flags_response_v3.schema.json` vendored in
  * `conformance/flag-rules`), and what this client gives back for a flag.
  *
@@ -59,7 +59,7 @@ export interface FlagsResponse {
 	readonly evaluatedAt?: number | undefined;
 	readonly quotaLimited?: readonly string[] | undefined;
 	readonly minimalFlagCalledEvents?: boolean | undefined;
-	/** plovent's: the cookieless visit carried over at a yes, sealed by the deployment (API.md §5.46). */
+	/** Plovent's: the cookieless visit carried over at a yes, sealed by the deployment (API.md §5.46). */
 	readonly cookielessCarry?: string | undefined;
 }
 

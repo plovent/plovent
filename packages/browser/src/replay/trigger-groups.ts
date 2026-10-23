@@ -11,7 +11,7 @@
  * a part of the recorder of its own (parts.ts), loaded only where remote config
  * sends trigger groups, so that a project without them never downloads it.
  *
- * Changed for plovent: as triggers.ts and strategies.ts are.
+ * Changed for Plovent: as triggers.ts and strategies.ts are.
  */
 
 import type {

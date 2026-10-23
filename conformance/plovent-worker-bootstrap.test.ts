@@ -1,6 +1,6 @@
 /**
  * A returning visitor's page, rendered with their flags, end to end against
- * plovent's own router: the first visit's `@plovent/browser` keeps the
+ * Plovent's own router: the first visit's `@plovent/browser` keeps the
  * visitor in its identity cookie; on the next page, the site's server
  * (`@plovent/worker`) reads the cookie from the request, asks `/flags` for
  * that visitor, and writes them into the page; and the page's client starts

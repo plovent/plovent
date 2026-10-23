@@ -3,7 +3,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser/src/extensions/replay/external/mutation-throttler.ts.
  *
- * Changed for plovent: it logs through the recorder's logger rather than a
+ * Changed for Plovent: it logs through the recorder's logger rather than a
  * module-wide one.
  */
 

@@ -1,5 +1,5 @@
 /*
- * @plovent/browser's error tracking in real browsers, against plovent served
+ * @plovent/browser's error tracking in real browsers, against Plovent served
  * locally from another origin, with the chunk ids and release a build with
  * `@plovent/vite` leaves in a page:
  *
@@ -7,7 +7,7 @@
  *   (cd ../../packages/vite && node ../../scripts/build-package.mjs)
  *   node chrome/plovent-errors.js
  *
- * plovent runs under `wrangler dev` (plovent-errors/worker.ts: the edge's
+ * Plovent runs under `wrangler dev` (plovent-errors/worker.ts: the edge's
  * router with ingest's error tracking, and the API a build uploads to). As
  * `@plovent/vite` does, the check makes a release, builds a chunk with
  * esbuild, minified, with the chunk-id snippet and comment at its end, and
@@ -17,7 +17,7 @@
  * `plovent.errors()`, which imports its module from beside it, and the chunk,
  * with a Ray ID in `Server-Timing`. Each browser throws from the chunk
  * uncaught, rejects a promise in it unhandled, and captures one by hand; the
- * check reads back what plovent kept: each `$exception` with its mechanism,
+ * check reads back what Plovent kept: each `$exception` with its mechanism,
  * `$release_id` and the release it names, `$cf_ray`, the chunk's frames named
  * by its chunk id and resolved through its symbol set to the line that threw,
  * and the issue made of them. Each browser formats its stacks its own way,
@@ -26,7 +26,7 @@
  * The browsers are browsers.js's: Chrome, release Firefox and Playwright's
  * WebKit by default, BROWSERS to pick. Prints a JSON summary per browser.
  * Headless browsers name themselves in their user agent, so the page turns
- * bot detection off. Part of plovent (Apache-2.0).
+ * bot detection off. Part of Plovent (Apache-2.0).
  */
 
 const { spawn } = require('node:child_process')
@@ -107,7 +107,7 @@ const PAGE = `<!doctype html>
         .createPostHog({
           projectToken: ${JSON.stringify(TOKEN)},
           apiHost: ${JSON.stringify(`${PLOVENT}/posthog`)},
-          // headless browsers say so in their user agent, which plovent drops otherwise
+          // headless browsers say so in their user agent, which Plovent drops otherwise
           disableBotDetection: true,
           extensions: [plovent.errors()],
         })
@@ -118,7 +118,7 @@ const PAGE = `<!doctype html>
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-async function untilPlovent() {
+async function untilplovent() {
     for (let i = 0; i < 120; i++) {
         try {
             if ((await fetch(`${PLOVENT}/__events`)).ok) return
@@ -267,7 +267,7 @@ async function main() {
     let results
     let issues
     try {
-        await untilPlovent()
+        await untilplovent()
         const built = await build()
         chunk = built.chunk
         results = await inEachBrowser((name, open) => check(name, open, staticHits, built))

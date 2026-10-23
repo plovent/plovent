@@ -1,11 +1,11 @@
 /**
- * `@plovent/astro`: plovent for an Astro site on Cloudflare. It adds
+ * `@plovent/astro`: Plovent for an Astro site on Cloudflare. It adds
  * `@plovent/vite`'s plugin to Astro's Vite build, so the client's source maps
  * are uploaded for error tracking and the release goes with its exceptions,
- * and starts plovent's browser client, `@plovent/browser`, in every page with
+ * and starts Plovent's browser client, `@plovent/browser`, in every page with
  * a page script (`injectScript`).
  * Astro's server environments, the Worker's among them, get the release, and
- * plovent's middleware (`@plovent/astro/middleware`): the visitor set on each
+ * Plovent's middleware (`@plovent/astro/middleware`): the visitor set on each
  * request's span for Cloudflare's Issues and traces, a returning visitor's
  * flags written into their page, and each response's Ray ID named for
  * recordings. See README.md.

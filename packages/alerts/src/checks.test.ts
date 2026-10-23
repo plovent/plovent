@@ -8,7 +8,7 @@
  * not firing and erring checks recorded; no receipts, nothing recorded;
  * receipts written as PostHog writes them.
  *
- * plovent sends no email, so the email tests are left out, and so is the
+ * Plovent sends no email, so the email tests are left out, and so is the
  * legacy `users` list, which only ever held email addresses; the firing
  * path's receipt is a destination's. Left out too: the AI detector's verdict
  * fields, the delivery SLO and the Slack chart.

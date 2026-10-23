@@ -3,10 +3,10 @@
  * (`posthog/temporal/ai_observability/test_evaluation_payload.py`): 5 of
  * its 6 cases here. The sixth,
  * `test_expression_covers_every_column_the_fetch_materializes`, asserts what
- * PostHog's SQL sums; plovent's sum is a read, so it is held where the read
+ * PostHog's SQL sums; Plovent's sum is a read, so it is held where the read
  * is, to what the fetch reads (`packages/api/src/evaluationunits.node.test.ts`).
- * PostHog's metric of each outcome has no counterpart: plovent records none.
- * Then plovent's own: the budget's size, and its bound.
+ * PostHog's metric of each outcome has no counterpart: Plovent records none.
+ * Then Plovent's own: the budget's size, and its bound.
  */
 
 import { describe, expect, it } from "vitest";
@@ -34,7 +34,7 @@ describe("TestPayloadBudget", () => {
 	);
 });
 
-describe("the payload budget (plovent's own)", () => {
+describe("the payload budget (Plovent's own)", () => {
 	it("is eight bytes a character of the judge's transcript, and a session at it is read", () => {
 		expect(payloadBudgetBytes(500_000)).toBe(4_000_000);
 		expect(payloadBudgetBytes(150_000)).toBe(1_200_000);

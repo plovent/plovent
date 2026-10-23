@@ -261,7 +261,7 @@ const PARQUET_OF: Record<string, ParquetType> = {
 /** Whether an answer's column holds integers that may be past a `long`: unsigned 64-bit ones. */
 const unsigned = (type: string) => /^uint64$/i.test(type.trim());
 
-/** PostHog's refusal of a whole number a `long` cannot hold (`UnstorableIntegerError`), in plovent SQL's words. */
+/** PostHog's refusal of a whole number a `long` cannot hold (`UnstorableIntegerError`), in Plovent SQL's words. */
 export function unstorableInteger(column: string): ModelRunError {
 	return new ModelRunError(
 		`Column "${column}" has whole numbers larger than ${INT64_MAX}, which is the largest a materialized table can store. Wrap the column in CAST(${column} AS VARCHAR) to store it as text.`,

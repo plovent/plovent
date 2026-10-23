@@ -7,7 +7,7 @@
  * Each test is named after PostHog's, a parameterized one's rows as pytest
  * names them. They run over a project's real `LibraryDO`, on `node:sqlite`.
  *
- * Asserted as PostHog asserts, but where plovent differs by design:
+ * Asserted as PostHog asserts, but where Plovent differs by design:
  * - A dashboard read shows its insights' questions as saved: what a tile
  *   asks, the dashboard's filters laid over it, is `GET …/answers`'
  *   (`answers.node.test.ts`), where PostHog's every read runs its tiles.
@@ -761,7 +761,7 @@ describe("TestDashboard: filters", () => {
 		});
 	});
 
-	it("checks a filter as a question would read it, and a window's instants (plovent's own)", async () => {
+	it("checks a filter as a question would read it, and a window's instants (Plovent's own)", async () => {
 		const p = project();
 		const id = (await createDashboard(p)).id as number;
 		for (const [filters, attr] of [
@@ -1022,7 +1022,7 @@ describe("TestDashboard: tiles through PATCH", () => {
 		});
 	}
 
-	it("refuses tile ids not on the dashboard, naming them, and changes nothing (plovent's own)", async () => {
+	it("refuses tile ids not on the dashboard, naming them, and changes nothing (Plovent's own)", async () => {
 		const p = project();
 		const dashboard = (await createDashboard(p)).id as number;
 		const tile = tilesOf(await createTextTile(p, dashboard))[0] as Tile;
@@ -1847,7 +1847,7 @@ describe("TestDashboard: copy_tile and move_tile", () => {
 		expect(after[0]?.id).toBe(onB.id);
 	});
 
-	it("refuses a copy to the tile's own dashboard (plovent's own: PostHog's words)", async () => {
+	it("refuses a copy to the tile's own dashboard (Plovent's own: PostHog's words)", async () => {
 		const p = project();
 		const one = (await createDashboard(p, { name: "dashboard one" })).id as number;
 		const tile = tilesOf(await createTextTile(p, one, "hello"))[0] as Tile;
@@ -1897,7 +1897,7 @@ describe("TestDashboard: copy_tile and move_tile", () => {
 		expect(tilesOf(await getDashboard(p, dashboard))).toHaveLength(1);
 	});
 
-	it("refuses a move onto a dashboard where the insight already is, and `PATCH`, the method PostHog also takes (plovent's own)", async () => {
+	it("refuses a move onto a dashboard where the insight already is, and `PATCH`, the method PostHog also takes (Plovent's own)", async () => {
 		const p = project();
 		const one = (await createDashboard(p, { name: "one" })).id as number;
 		const two = (await createDashboard(p, { name: "two" })).id as number;

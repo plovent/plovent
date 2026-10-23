@@ -10,7 +10,7 @@
  * team's sources; `POST source_prefix/` checks only the clash. PostHog's
  * create answers a malformed prefix as DRF's bare list (`["Prefix …"]`) and
  * a clash as `{"message": …}`. Its reserved `managed_warehouse` name is
- * left out: plovent has no such source to keep it for.
+ * left out: Plovent has no such source to keep it for.
  */
 
 export const PREFIX_ONLY_UNDERSCORES = "Prefix cannot consist of only underscores";

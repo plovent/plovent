@@ -16,7 +16,7 @@
  * `totalCost` and `totalLatency` its `total_cost` and `total_latency`.
  *
  * The 2 MiB the diagnostic output must fit is Temporal's payload limit,
- * which PostHog's result crosses; plovent's crosses none, but the bound
+ * which PostHog's result crosses; Plovent's crosses none, but the bound
  * stands for what an `$ai_evaluation` event carries, and is kept.
  */
 

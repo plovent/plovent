@@ -3,7 +3,7 @@
  *
  * A running experiment and a cookieless visitor, end to end (API.md §5.46):
  * a page with `@plovent/browser`, `consent: "auto"`, flags and the identity
- * cookie, every request through plovent's own router as a deployment with
+ * cookie, every request through Plovent's own router as a deployment with
  * `COOKIELESS` and the experiment's flag answers it, from a visitor in a
  * country that asks. The visitor is shown a variant while cookieless; their
  * yes moves nothing — in their browser at once, after the deployment answers
@@ -295,7 +295,7 @@ afterEach(async () => {
 	page.sessionStorage.clear();
 });
 
-describe("a running experiment and a cookieless visitor, through plovent", () => {
+describe("a running experiment and a cookieless visitor, through Plovent", () => {
 	it("counting visit days: the variant they saw while cookieless stays theirs at a yes, in the browser and on the server", async () => {
 		// Visitors from addresses until both variants have turned up: either may be anyone's.
 		const seen = new Set<unknown>();

@@ -9,7 +9,7 @@
  *   (1), its sample read here rather than its HogQL inspected.
  * - test_run_session_evaluation.py: `TestCountSessionEvents` (3). Its
  *   `test_never_falls_back_to_the_stripped_events_table` keeps what the count
- *   answers; its `fall_back_to_events` has no counterpart, as plovent reads
+ *   answers; its `fall_back_to_events` has no counterpart, as Plovent reads
  *   one table, every event's properties whole.
  * - test_evaluation_payload.py:
  *   `test_expression_covers_every_column_the_fetch_materializes` (1): the sum
@@ -18,7 +18,7 @@
  * The rest of those files is `packages/evaluations/src/trace.test.ts`,
  * `session.test.ts` and `payload.test.ts`, over reads made in memory.
  *
- * Then plovent's own, marked so: a trace read as `ai_trace` reads it, put
+ * Then Plovent's own, marked so: a trace read as `ai_trace` reads it, put
  * together as `LLMTrace`, the same as the `ai_trace` question answers it,
  * and judged end to end; a session's caps; a dry run of Hog over the reads;
  * the settle reads; and the reads without an events table.
@@ -306,7 +306,7 @@ describe.skipIf(!hasDuckDb())("TestPayloadBudget", () => {
 	});
 });
 
-// ---- plovent's own ----------------------------------------------------------------------
+// ---- Plovent's own ----------------------------------------------------------------------
 
 const ADMIN = "admin-secret-for-tests";
 const ENV: ApiEnv = { ADMIN_TOKEN: ADMIN, PROJECT_ID: PROJECT };
@@ -339,7 +339,7 @@ async function aiTraceAnswer(engine: QueryEngine, traceId: string, atTime: numbe
 	return body.results.trace;
 }
 
-describe.skipIf(!hasDuckDb())("a trace, as `ai_trace` reads it (plovent's own)", () => {
+describe.skipIf(!hasDuckDb())("a trace, as `ai_trace` reads it (Plovent's own)", () => {
 	it("is put together as `LLMTrace` names it, the same as `ai_trace` answers it", async () => {
 		const { engine, reads } = made(EVENTS);
 
@@ -469,7 +469,7 @@ describe.skipIf(!hasDuckDb())("a trace, as `ai_trace` reads it (plovent's own)",
 	});
 });
 
-describe.skipIf(!hasDuckDb())("a session's caps (plovent's own)", () => {
+describe.skipIf(!hasDuckDb())("a session's caps (Plovent's own)", () => {
 	it("skips a session of more events than one evaluation reads", async () => {
 		const many = Array.from({ length: MAX_SESSION_EVAL_EVENTS + 1 }, (_, i) =>
 			ai(
@@ -557,7 +557,7 @@ describe.skipIf(!hasDuckDb())("a session's caps (plovent's own)", () => {
 	});
 });
 
-describe.skipIf(!hasDuckDb())("a dry run of Hog over the reads (plovent's own)", () => {
+describe.skipIf(!hasDuckDb())("a dry run of Hog over the reads (Plovent's own)", () => {
 	const request = (fields: Partial<HogUnitTestRequest> = {}): HogUnitTestRequest => ({
 		sample_count: 5,
 		allows_na: false,
@@ -608,7 +608,7 @@ describe.skipIf(!hasDuckDb())("a dry run of Hog over the reads (plovent's own)",
 	});
 });
 
-describe.skipIf(!hasDuckDb())("a dry run's samples (plovent's own)", () => {
+describe.skipIf(!hasDuckDb())("a dry run's samples (Plovent's own)", () => {
 	it("samples traces by their generations alone, as an online run starts from one", async () => {
 		const { reads } = made([
 			// A span before the generation does not start the run; a trace of spans alone is never one.
@@ -623,7 +623,7 @@ describe.skipIf(!hasDuckDb())("a dry run's samples (plovent's own)", () => {
 	});
 });
 
-describe.skipIf(!hasDuckDb())("the settle reads (plovent's own)", () => {
+describe.skipIf(!hasDuckDb())("the settle reads (Plovent's own)", () => {
 	it("probes a unit's latest arrival among its liveness events, by trace or by session", async () => {
 		const { reads } = made(EVENTS);
 		const probe = {
@@ -678,7 +678,7 @@ describe.skipIf(!hasDuckDb())("the settle reads (plovent's own)", () => {
 	});
 });
 
-describe("the reads' price (plovent's own)", () => {
+describe("the reads' price (Plovent's own)", () => {
 	it("prices each read as a question is, and refuses one over the deployment's budget unread", async () => {
 		const asked: QueryPlan[] = [];
 		const engine: QueryEngine = {
@@ -738,7 +738,7 @@ describe("the reads' price (plovent's own)", () => {
 	});
 });
 
-describe("without an events table (plovent's own)", () => {
+describe("without an events table (Plovent's own)", () => {
 	/** R2 SQL's answer for a table that is not there. */
 	const missing: QueryEngine = {
 		run: async (plan: QueryPlan) => {

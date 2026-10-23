@@ -21,7 +21,7 @@
  *   secret kept only when made, `pending_inputs`, and a reconcile that never
  *   raises.
  *
- * Asserted as PostHog asserts, but where plovent differs by design:
+ * Asserted as PostHog asserts, but where Plovent differs by design:
  * - Answers are this API's: a refusal's `{"message"}` is `detail`; the
  *   route's texts are PostHog's, as text; a delivery noted answers 200
  *   `{"status": "ok"}`, where PostHog's answers 201 `{"status": "queued"}`.

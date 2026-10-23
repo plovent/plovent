@@ -10,7 +10,7 @@
  * AST, as data, for whoever writes them as SQL.
  *
  * The `_dlt_id`, `_dlt_load_id`, `_ph_debug` and `_ph_partition_key`
- * columns PostHog hides on every table are left out: plovent writes none of
+ * columns PostHog hides on every table are left out: Plovent writes none of
  * them. Zendesk's and Paddle's curated tables are left for their sources.
  */
 

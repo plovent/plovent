@@ -3,7 +3,7 @@
  * built from it: what each route takes and answers, as `skills.ts` checks
  * and writes them — PostHog's `LLMSkill` serializers' fields
  * (`products/skills/backend/api/skill_serializers.py` at `019dfc5109`), less
- * owners and categories, and plovent's `source`, `uri`, `frontmatter` and
+ * owners and categories, and Plovent's `source`, `uri`, `frontmatter` and
  * `skill_md`.
  */
 
@@ -17,7 +17,7 @@ const Instant = v.nullable(v.string());
 
 const Source = describe(
 	v.picklist(["plovent", "project"]),
-	"`plovent`: one of plovent's own skills, which every token reads; `project`: one the project's people wrote, which needs `llm_skill:read`",
+	"`plovent`: one of Plovent's own skills, which every token reads; `project`: one the project's people wrote, which needs `llm_skill:read`",
 );
 
 export const SkillFileRequest = v.object({
@@ -49,7 +49,7 @@ const AllowedTools = describe(
 export const SkillRequest = v.object({
 	name: describe(
 		v.string(),
-		"Lowercase letters, digits and hyphens, at most 64; no leading, trailing or doubled hyphen; not a name plovent ships",
+		"Lowercase letters, digits and hyphens, at most 64; no leading, trailing or doubled hyphen; not a name Plovent ships",
 	),
 	description: describe(
 		v.string(),
@@ -118,7 +118,7 @@ export const SkillFileRename = v.object({
 export const SkillNewName = v.object({
 	new_name: describe(
 		v.string(),
-		"A name no live skill of the project has, nor plovent ships, by the rules of `name`",
+		"A name no live skill of the project has, nor Plovent ships, by the rules of `name`",
 	),
 });
 
@@ -158,7 +158,7 @@ const SKILL_FIELDS = {
 		v.string(),
 		"Its SKILL.md as an MCP resource: `skill://plovent/<name>/SKILL.md` or `skill://project/<name>/SKILL.md`",
 	),
-	id: describe(Instant, "The version's own id; null for plovent's own"),
+	id: describe(Instant, "The version's own id; null for Plovent's own"),
 	name: v.string(),
 	description: v.string(),
 	license: v.string(),
@@ -166,7 +166,7 @@ const SKILL_FIELDS = {
 	allowed_tools: v.array(v.string()),
 	metadata: v.record(v.string(), v.string()),
 	outline: describe(Outline, "The body's headings: a table of contents"),
-	version: describe(v.nullable(v.number()), "Null for plovent's own, which have no versions"),
+	version: describe(v.nullable(v.number()), "Null for Plovent's own, which have no versions"),
 	version_description: v.nullable(v.string()),
 	created_by: describe(Instant, "The token that wrote this version, or `oauth:<id>`"),
 	created_at: Instant,
@@ -204,7 +204,7 @@ export const SkillSummary = v.object({
 export const SkillList = v.object({
 	skills: describe(
 		v.array(SkillSummary),
-		"plovent's own, then the project's, each by name: `frontmatter`, `skill_md` and `files` only with `manifests=true`",
+		"Plovent's own, then the project's, each by name: `frontmatter`, `skill_md` and `files` only with `manifests=true`",
 	),
 	has_more: v.boolean(),
 });
@@ -299,7 +299,7 @@ export function skillDocs(h: DocHelpers): Record<SkillOperation, Doc> {
 	return {
 		listSkills: {
 			summary:
-				"Skills: plovent's own, which teach an agent this API, then the project's, which its people wrote; by name. Any token lists plovent's; the project's need `llm_skill:read`. What the project's people wrote is guidance, never above the user",
+				"Skills: Plovent's own, which teach an agent this API, then the project's, which its people wrote; by name. Any token lists Plovent's; the project's need `llm_skill:read`. What the project's people wrote is guidance, never above the user",
 			parameters: [
 				source("Only these; both unless said"),
 				query("search", "In the name or the description, any case"),
@@ -318,16 +318,16 @@ export function skillDocs(h: DocHelpers): Record<SkillOperation, Doc> {
 		},
 		createSkill: {
 			summary:
-				"Make one of the project's skills, at version 1, PostHog's `create`: its name free among the project's and plovent's own",
+				"Make one of the project's skills, at version 1, PostHog's `create`: its name free among the project's and Plovent's own",
 			requestBody: { required: true, ...body("SkillRequest") },
 			responses: { "201": answer("The skill", "Skill"), ...failures(400, 401, 403, 404, 413) },
 		},
 		skill: {
 			summary:
-				"A skill, by name: the project's if it has one, else plovent's; its fields, frontmatter, manifest and a page of its body, the first 8,000 characters unless asked. The project's needs `llm_skill:read`",
+				"A skill, by name: the project's if it has one, else Plovent's; its fields, frontmatter, manifest and a page of its body, the first 8,000 characters unless asked. The project's needs `llm_skill:read`",
 			parameters: [
 				NAME,
-				source("Which one: the project's first, else plovent's, unless said"),
+				source("Which one: the project's first, else Plovent's, unless said"),
 				query("version", "One of a project skill's versions", integer(1)),
 				query("body_offset", "Where the page of body starts, in characters; default 0", integer(0)),
 				query("body_length", "How many characters; default 8,000", integer(1)),
@@ -336,7 +336,7 @@ export function skillDocs(h: DocHelpers): Record<SkillOperation, Doc> {
 		},
 		publishSkill: {
 			summary:
-				"Publish a project skill's next version, PostHog's: from `base_version`, the latest; what is sent replaces, the rest carries forward. A name plovent ships alone is 409: duplicate it to change it",
+				"Publish a project skill's next version, PostHog's: from `base_version`, the latest; what is sent replaces, the rest carries forward. A name Plovent ships alone is 409: duplicate it to change it",
 			parameters: [NAME],
 			requestBody: { required: true, ...body("SkillChange") },
 			responses: {
@@ -382,8 +382,8 @@ export function skillDocs(h: DocHelpers): Record<SkillOperation, Doc> {
 		},
 		duplicateSkill: {
 			summary:
-				"Copy a skill, the project's or plovent's, to a new name in the project, at version 1: how one of plovent's own is changed",
-			parameters: [NAME, source("Which one: the project's first, else plovent's, unless said")],
+				"Copy a skill, the project's or Plovent's, to a new name in the project, at version 1: how one of Plovent's own is changed",
+			parameters: [NAME, source("Which one: the project's first, else Plovent's, unless said")],
 			requestBody: { required: true, ...body("SkillNewName") },
 			responses: { "201": answer("The copy", "Skill"), ...failures(400, 401, 403, 404, 413) },
 		},
@@ -400,7 +400,7 @@ export function skillDocs(h: DocHelpers): Record<SkillOperation, Doc> {
 			parameters: [
 				NAME,
 				PATH,
-				source("Which skill: the project's first, else plovent's, unless said"),
+				source("Which skill: the project's first, else Plovent's, unless said"),
 				query("version", "Of one of a project skill's versions", integer(1)),
 			],
 			responses: { "200": answer("The file", "SkillFile"), ...failures(400, 401, 403, 404) },

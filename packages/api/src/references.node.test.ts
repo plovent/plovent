@@ -6,7 +6,7 @@
  * after PostHog's. Insights are kept in a project's real `LibraryDO`, on
  * `node:sqlite`; cohorts and destinations in its flag store.
  *
- * Asserted as PostHog asserts, but where plovent differs by design: the
+ * Asserted as PostHog asserts, but where Plovent differs by design: the
  * references are `{"references": […]}`, without PostHog's `url` (there is no
  * app here to link to); and "another team" is another project, its own
  * object.
@@ -244,7 +244,7 @@ describe("test_action.py: TestActionApi, include_reference_count", () => {
 	});
 });
 
-describe("references (plovent's own)", () => {
+describe("references (Plovent's own)", () => {
 	it("follows an insight's question as it is rewritten, and its behavioural filters too", async () => {
 		const p = project();
 		const first = await createAction(p, "first");

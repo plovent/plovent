@@ -16,7 +16,7 @@
  *   nor posthog-js's cookieless sentinel is ever a hash key. A cookieless
  *   visitor's sentinel distinct id is replaced before any of this, by the id
  *   ingest gives them that day (`@plovent/cookieless`, API.md §5.46). The one
- *   exception is plovent's own: a visitor carried from a cookieless visit
+ *   exception is Plovent's own: a visitor carried from a cookieless visit
  *   when they said yes is hashed as that visit was (`hashKey`), and held in
  *   the control of the experiments that held them out (`held`), so that
  *   saying yes moves nothing.
@@ -59,10 +59,10 @@ export interface FlagsAsk {
 	/** The body's `sent_at`, epoch ms: when a cookieless visitor asked. */
 	sentAt?: number;
 	/**
-	 * The body's `cookieless_carry`, plovent's (API.md §5.46): `true` asks to
+	 * The body's `cookieless_carry`, Plovent's (API.md §5.46): `true` asks to
 	 * carry the cookieless visit the visitor just said yes on; text is a visit
 	 * carried before, sealed by the deployment. `$anon_distinct_id` is never
-	 * read: PostHog's experience continuity, which plovent's flags do not
+	 * read: PostHog's experience continuity, which Plovent's flags do not
 	 * keep, and posthog-js's sentinel there no request to carry.
 	 */
 	cookielessCarry?: string | true;

@@ -9,7 +9,7 @@
  * captured, a flag on, each alone or all together (version 1), or groups of
  * them, each with its own sample (version 2, trigger groups).
  *
- * Changed for plovent: the matchers keep what they decided in the replay
+ * Changed for Plovent: the matchers keep what they decided in the replay
  * extension's own storage, set the session's debugging properties, read the
  * page's URL, the flags and the person's properties through a `TriggerHost`
  * the recorder gives them, where posthog-js hands them its instance. A linked
@@ -78,7 +78,7 @@ export const SDK_DEBUG_REPLAY_TRIGGER_GROUPS_COUNT = "$sdk_debug_replay_trigger_
 export interface UrlTrigger {
 	url: string;
 	matching: "regex";
-	/** The regular expression's flags: plovent's, for a RegExp the integrator gave. */
+	/** The regular expression's flags: Plovent's, for a RegExp the integrator gave. */
 	flags?: string;
 }
 

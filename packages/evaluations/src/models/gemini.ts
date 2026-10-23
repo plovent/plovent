@@ -15,7 +15,7 @@
  * `google-ai-studio`.
  *
  * Not ported: streaming, tools and images, which only PostHog's playground
- * sends; PostHog's own default key, which plovent does not have.
+ * sends; PostHog's own default key, which Plovent does not have.
  */
 
 import { providerEndpoint } from "./gateway.ts";
@@ -55,7 +55,7 @@ export const GEMINI_CONFIG = {
 		"gemini-1.5-flash",
 		"gemini-1.5-pro",
 	],
-	/** The models PostHog's own playground offers; plovent has no playground. */
+	/** The models PostHog's own playground offers; Plovent has no playground. */
 	PLAYGROUND_MODELS: [
 		"gemini-2.5-pro",
 		"gemini-2.5-flash",

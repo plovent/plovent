@@ -378,7 +378,7 @@ describe("session replay through @plovent/browser", () => {
 		client.capture("$pageview", { $current_url: "https://example.com/" });
 		await vi.advanceTimersByTimeAsync(10);
 		const replay = client.getExtension(SessionReplay);
-		// posthog-js has no recorder in cookieless mode: nor does plovent.
+		// posthog-js has no recorder in cookieless mode: nor does Plovent.
 		expect(client.getConsent().mode).toBe("cookieless");
 		expect(replay?.started).toBe(false);
 		expect(load).not.toHaveBeenCalled();

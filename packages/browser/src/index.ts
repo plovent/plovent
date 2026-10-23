@@ -3,7 +3,7 @@
  * dea3a53a4094c7bef72ab60f0e365a68000dfd75:
  * posthog-js packages/browser-next/src/index.ts.
  *
- * Changed for plovent: the web context (web/web.ts) is installed by
+ * Changed for Plovent: the web context (web/web.ts) is installed by
  * default, as posthog-js has it.
  */
 

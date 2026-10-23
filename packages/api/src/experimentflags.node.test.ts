@@ -533,7 +533,7 @@ describe("test_set_holdout", () => {
 	});
 });
 
-describe("a holdout's rules (plovent's own)", () => {
+describe("a holdout's rules (Plovent's own)", () => {
 	it("a new share rewrites every rule naming it, in one write; deleted, they hold no one out", async () => {
 		const p = project();
 		const holdout = await p.call("POST", "/v0/experiment_holdouts", {

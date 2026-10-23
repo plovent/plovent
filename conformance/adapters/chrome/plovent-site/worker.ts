@@ -1,22 +1,22 @@
 /*
- * A site on Workers, and plovent, served locally for the real-browser site
+ * A site on Workers, and Plovent, served locally for the real-browser site
  * check (../plovent-site.js): one Worker under `wrangler dev`, which runs it
  * in workerd. The site's page is served through `@plovent/worker`'s
  * `handle`, as a site's middleware runs it: the visitor read from the
- * request, a returning visitor's flags asked of plovent and written into the
+ * request, a returning visitor's flags asked of Plovent and written into the
  * page's head (`HTMLRewriter`), and the request's Ray ID named in
  * `Server-Timing`. Cloudflare's edge names each request's Ray ID in `cf-ray`;
  * `wrangler dev` has no edge, so this Worker names one where there is none.
- * plovent's router answers at `/posthog` for a project with one flag,
+ * Plovent's router answers at `/posthog` for a project with one flag,
  * `new-checkout`, and the site's server asks it in process. `/__echo` answers
  * with the tracing headers a request came with, and allows no headers across
  * origins, so a request that sent them there would fail its preflight;
  * `/__seen` is each request's method, path and tracing header,
- * `/__asked` what the site's server asked plovent, and `/__events` the events
- * plovent kept, cookieless ones through a stand-in for the deployment's
+ * `/__asked` what the site's server asked Plovent, and `/__events` the events
+ * Plovent kept, cookieless ones through a stand-in for the deployment's
  * cookieless mode. `?consent=required` makes the page's client ask its
  * visitor first, with the banner. The browser library's scripts are the
- * Worker's static assets. Part of plovent (Apache-2.0).
+ * Worker's static assets. Part of Plovent (Apache-2.0).
  */
 
 import { handleRequest } from "../../../../packages/edge/src/index.ts";
@@ -24,7 +24,7 @@ import { type FlagsPort, MemoryFlagStore } from "../../../../packages/flags/src/
 import { handle } from "../../../../packages/worker/src/index.ts";
 
 const TOKEN = "phc_plovent_real_browsers";
-// where the site's server finds plovent: in process, through `fetch` below
+// where the site's server finds Plovent: in process, through `fetch` below
 const PLOVENT = "http://plovent.internal";
 
 const seen: Array<{ method: string; host: string; path: string; tracing: string | null }> = [];
@@ -55,7 +55,7 @@ const PAGE = `<!doctype html>
         .createPostHog({
           projectToken: ${JSON.stringify(TOKEN)},
           apiHost: location.origin + '/posthog',
-          // headless browsers say so in their user agent, which plovent drops otherwise
+          // headless browsers say so in their user agent, which Plovent drops otherwise
           disableBotDetection: true,
           ...(location.search.includes('storage=off') ? { storage: false } : {}),
           ...(asking ? { consent: 'required' } : {}),
@@ -180,7 +180,7 @@ export default {
 		});
 		if (url.pathname.startsWith("/posthog/")) return plovent(request);
 		if (url.pathname === "/__echo") {
-			// any origin, but no headers of its own: plovent's would fail the preflight
+			// any origin, but no headers of its own: Plovent's would fail the preflight
 			const cors = { "access-control-allow-origin": "*" };
 			if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
 			const header = (name: string) => request.headers.get(name);

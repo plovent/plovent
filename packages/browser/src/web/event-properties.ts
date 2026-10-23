@@ -4,7 +4,7 @@
  * posthog-js packages/browser-common/src/utils/event-utils.ts; and from
  * c360da1e93 (posthog-js#5046), the OpenAI Ads click id `oppref`.
  *
- * Changed for plovent: `getEventProperties` leaves out `$lib`,
+ * Changed for Plovent: `getEventProperties` leaves out `$lib`,
  * `$lib_version`, `$insert_id`, `$time` and `$sdk_dist_channel`. Capture V1
  * names the library in the PostHog-Sdk-Info header, which the server puts on
  * every event, and every event has its own uuid and timestamp. The initial
@@ -103,7 +103,7 @@ export function getCampaignParams(
 
 	// But some of them can also be found in the cookie store, e.g. LinkedIn's:
 	// https://learn.microsoft.com/en-us/linkedin/marketing/conversions/enabling-first-party-cookies?view=li-lms-2025-05#reading-li_fat_id-from-cookies
-	// plovent: not while capture is cookieless, as posthog-js reads no click-id cookie then.
+	// Plovent: not while capture is cookieless, as posthog-js reads no click-id cookie then.
 	const cookieCampaignParams = readCookies ? getCampaignParamsFromCookie() : {};
 
 	// The URL's values win where both have one.

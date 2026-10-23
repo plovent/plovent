@@ -4655,7 +4655,7 @@ describe.skipIf(!hasDuckDb())(
 	},
 );
 
-/** A flag of plovent's with one experiment rule: these variants, each its weight. */
+/** A flag of Plovent's with one experiment rule: these variants, each its weight. */
 function experimentFlag(variants: Array<[string, number]>, more: Json = {}): Json {
 	return {
 		version: 2,

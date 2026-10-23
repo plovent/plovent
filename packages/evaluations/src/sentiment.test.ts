@@ -18,18 +18,18 @@
  *
  * Left out: `sentiment/tests/test_model.py` (6 cases), which tests the ONNX
  * pipeline PostHog runs — loading it, its batches of 32, the lock that keeps
- * a second thread out of it. plovent runs no local model. What that file
+ * a second thread out of it. Plovent runs no local model. What that file
  * also checks of how scores are read — rounded, a missing label 0, the
- * margin applied, nothing asked for no texts — is held here by plovent's
+ * margin applied, nothing asked for no texts — is held here by Plovent's
  * own tests of the Clef classifier.
  *
- * Where plovent differs by design:
+ * Where Plovent differs by design:
  * - The activity's tests call `runSentimentEval`, which PostHog's activity
  *   only wraps; their database fixtures (an organization, a team, a stored
  *   evaluation) are not needed, as the evaluation is handed in.
  * - The classifier is Clef on Workers AI, asked one question a message.
  *
- * plovent's own, marked so: the Clef request made and its answer read,
+ * Plovent's own, marked so: the Clef request made and its answer read,
  * through a fake `AI` binding answering in Clef's documented shape
  * (`schema-output.json`); Python's counting of characters and its
  * arithmetic, where JavaScript's differs; rules of PostHog's code its tests
@@ -543,7 +543,7 @@ describe("test_sentiment_evaluations", () => {
 });
 
 // ---------------------------------------------------------------------------
-// plovent's own.
+// Plovent's own.
 
 /**
  * Clef's answer to the sentiment question as its schema documents it
@@ -560,7 +560,7 @@ function clefAnswer(probabilities: Record<string, number>) {
 	};
 }
 
-describe("plovent: the Clef classifier", () => {
+describe("Plovent: the Clef classifier", () => {
 	it("asks Clef one choice question about each text, the text its state", async () => {
 		const { transport, calls } = bindingTransport([
 			clefAnswer({ negative: 0.02, neutral: 0.08, positive: 0.9 }),
@@ -757,7 +757,7 @@ describe("plovent: the Clef classifier", () => {
 	});
 });
 
-describe("plovent: Python's counting and arithmetic", () => {
+describe("Plovent: Python's counting and arithmetic", () => {
 	it("counts characters as Python does, in code points rather than UTF-16 units", () => {
 		const smile = "\u{1F600}";
 		// 600 characters, 1,200 UTF-16 units: under the bound, as Python counts.
@@ -839,7 +839,7 @@ describe("plovent: Python's counting and arithmetic", () => {
 	});
 });
 
-describe("plovent: the run", () => {
+describe("Plovent: the run", () => {
 	it.each([
 		[
 			"another type",
@@ -1012,7 +1012,7 @@ describe("plovent: the run", () => {
 	});
 });
 
-describe("plovent: the read's latest evaluation per generation", () => {
+describe("Plovent: the read's latest evaluation per generation", () => {
 	const evaluated = (
 		traceId: string,
 		generation: string,

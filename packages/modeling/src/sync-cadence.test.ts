@@ -1,8 +1,8 @@
 /**
- * plovent's own tests of a view's `sync_frequency` and its bounds. PostHog
+ * Plovent's own tests of a view's `sync_frequency` and its bounds. PostHog
  * tests the bounds through its API (`products/data_warehouse/backend/tests/
  * api/test_saved_query.py`, `test_a_withheld_cadence_names_the_view_that_
- * withholds_it` and its neighbours, at `938cae8f0d`), which plovent ports
+ * withholds_it` and its neighbours, at `938cae8f0d`), which Plovent ports
  * through its own API; these hold the same expectations of the payload
  * alone, and the frequencies' words.
  */
@@ -35,7 +35,7 @@ const withConsumer = buildFrequencyGraph({
 	],
 });
 
-describe("plovent: sync_frequency", () => {
+describe("Plovent: sync_frequency", () => {
 	it("maps every choice to its interval and back", () => {
 		for (const choice of MATERIALIZE_SYNC_FREQUENCY_CHOICES) {
 			expect(secondsToSyncFrequency(syncFrequencyToSeconds(choice))).toEqual(choice);
@@ -57,7 +57,7 @@ describe("plovent: sync_frequency", () => {
 	});
 });
 
-describe("plovent: sync_frequency_bounds", () => {
+describe("Plovent: sync_frequency_bounds", () => {
 	const names = withConsumer.names;
 
 	it("offers the per-view cadence options", () => {

@@ -1,5 +1,5 @@
 /**
- * What posthog-js's trigger tests build their matchers on, for plovent's: a
+ * What posthog-js's trigger tests build their matchers on, for Plovent's: a
  * `TriggerHost` made from the posthog-js instance mock those tests write
  * (`createMockPostHog` in packages/browser/src/__tests__/helpers/posthog-instance.ts,
  * MIT, (c) PostHog Inc., at 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a), so
@@ -68,7 +68,7 @@ export function setWindowLocation(url: string): void {
 
 /**
  * fast-check's samples, which posthog-js's property tests draw: here from a
- * fixed seed, as plovent has no fast-check, so every run checks the same ones.
+ * fixed seed, as Plovent has no fast-check, so every run checks the same ones.
  */
 export function samples<T>(count: number, make: (draw: Draw) => T, seed = 524): T[] {
 	let state = seed;

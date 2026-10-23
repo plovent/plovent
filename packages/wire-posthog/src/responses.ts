@@ -142,7 +142,7 @@ export interface FlagsResponseOptions {
 	 */
 	config?: RemoteConfigOptions;
 	/**
-	 * plovent's: the cookieless visit carried over at a yes, sealed, for the
+	 * Plovent's: the cookieless visit carried over at a yes, sealed, for the
 	 * client to send back as `cookieless_carry` (API.md §5.46). PostHog's
 	 * SDKs ignore it.
 	 */
@@ -447,7 +447,7 @@ export interface RemoteConfigOptions {
 	 */
 	quotaLimited?: string[];
 	/**
-	 * plovent's own, which PostHog's config has no field of: whether the
+	 * Plovent's own, which PostHog's config has no field of: whether the
 	 * visitor must be asked before anything is stored on their device, and
 	 * the country that decided it; and the project's whole rule, by which a
 	 * site's own server decides for any country (API.md §5.46).

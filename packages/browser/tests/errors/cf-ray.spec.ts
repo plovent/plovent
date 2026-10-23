@@ -1,7 +1,7 @@
 /**
  * Each exception names the Ray ID of the request that served the page
  * (`$cf_ray`), read from the document's `Server-Timing` as `@plovent/worker`
- * writes it (`cf-ray;desc="…"`), so plovent's issue links to what Cloudflare
+ * writes it (`cf-ray;desc="…"`), so Plovent's issue links to what Cloudflare
  * kept of that request.
  */
 

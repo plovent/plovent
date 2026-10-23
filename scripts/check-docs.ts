@@ -13,7 +13,7 @@
  *   there is an operation. The table abbreviates (`…/{id}`, `/launch`, `/end`);
  *   each abbreviation is read every way it could mean, and must mean a route.
  * - **Skills**: every skill named (`skill://plovent/x/`, "the `x` skill", a
- *   name of plovent's own shape) is one `packages/skills` ships; the docs'
+ *   name of Plovent's own shape) is one `packages/skills` ships; the docs'
  *   table of skills and API.md §5.44 list every one.
  * - **Scopes**: every `x:read` or `x:write` the docs name is a scope.
  * - **Sections**: every `§n.m` that points into API.md is a heading there.
@@ -414,7 +414,7 @@ export function shippedSkills(): string[] {
 		.sort();
 }
 
-/** Skills named in a text: by URI, as "the `x` skill", to `skill`, or by plovent's own shape. */
+/** Skills named in a text: by URI, as "the `x` skill", to `skill`, or by Plovent's own shape. */
 export function skillMentions(text: string): string[] {
 	const patterns = [
 		/skill:\/\/plovent\/([a-z0-9-]+)\//gu,
@@ -461,7 +461,7 @@ export function skillListProblems(
 			),
 		...shipped
 			.filter((name) => !ours.includes(`\`${name}\``))
-			.map((name) => `API.md §5.44 does not name plovent's skill \`${name}\``),
+			.map((name) => `API.md §5.44 does not name Plovent's skill \`${name}\``),
 	];
 }
 
@@ -568,7 +568,7 @@ export const checks: DocCheck[] = [
 		run: () =>
 			scopeProblems(
 				SCOPES,
-				// API.md §11 maps PostHog's scopes to plovent's.
+				// API.md §11 maps PostHog's scopes to Plovent's.
 				files(proseFiles()).map(({ path, text }) => ({
 					path,
 					text:

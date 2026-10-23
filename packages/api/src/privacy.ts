@@ -341,7 +341,7 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 		id: "processor",
 		heading: "Who processes it, and where",
 		paragraphs: [
-			`The site runs its analytics in its own Cloudflare account, with plovent: Cloudflare, Inc. processes the data on the site's behalf, as its processor. ${
+			`The site runs its analytics in its own Cloudflare account, with Plovent: Cloudflare, Inc. processes the data on the site's behalf, as its processor. ${
 				facts.location
 					? `It is kept in ${facts.location}, in Cloudflare R2 and Durable Objects.`
 					: "It is kept in Cloudflare R2 and Durable Objects, where the site placed them."

@@ -12,7 +12,7 @@
 /**
  * Each model's columns as a Parquet file types them, as PostHog's record
  * batches do: times UTC microseconds, versions 64-bit, JSON as its text.
- * plovent's `team_id` is the project's id, so text, where PostHog's is a number.
+ * Plovent's `team_id` is the project's id, so text, where PostHog's is a number.
  */
 export const PARQUET_COLUMNS: Record<
 	"events" | "persons",

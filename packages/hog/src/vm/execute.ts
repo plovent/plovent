@@ -354,7 +354,7 @@ export function exec(input: any[] | VMState | Bytecodes, options?: ExecOptions):
     }
 
     function checkTimeout(): void {
-        // plovent: or past the operations the timeout allows, as a Worker's clock does not move.
+        // Plovent: or past the operations the timeout allows, as a Worker's clock does not move.
         if (syncDuration + Date.now() - startTime > timeout || ops > timeout * OPS_PER_TIMEOUT_MS) {
             throw new HogVMException(
                 `Execution timed out after ${timeout / 1000} seconds. Performed ${ops} ops.`,

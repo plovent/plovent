@@ -11,7 +11,7 @@ import type { Account, Location, Person } from "./journey.ts";
 /**
  * What each consent asks of Cloudflare, by the ids Cloudflare's own scope
  * list gives them (`GET /oauth/scopes`, read 2026-10-22). Signing in reads
- * only: who signed in, their accounts and roles, and whether plovent's
+ * only: who signed in, their accounts and roles, and whether Plovent's
  * Worker is already there. Installing asks again, for what creating a
  * deployment takes, and only then; the OAuth client lists the first as
  * required and the second as optional (task-based consent). Cloudflare
@@ -72,7 +72,7 @@ export interface Cloudflare {
 	exchange(args: { code: string; verifier: string; redirectUri: string }): Promise<Grant>;
 	person(token: string): Promise<Person>;
 	accounts(token: string): Promise<Account[]>;
-	/** Starts installing plovent in an account; the install's id. */
+	/** Starts installing Plovent in an account; the install's id. */
 	install(
 		token: string,
 		account: Account,

@@ -1,6 +1,6 @@
 /**
- * The two things a build asks of a plovent deployment: the release it is, and
- * the symbol sets of its chunks. Both at plovent's own paths
+ * The two things a build asks of a Plovent deployment: the release it is, and
+ * the symbol sets of its chunks. Both at Plovent's own paths
  * (`/v0/error_tracking/…`, API.md §5.22), as posthog-cli makes the same calls
  * at PostHog's (`cli/src/api/releases.rs` and `symbol_sets.rs` in PostHog's
  * repository, MIT). The token goes in a header and nowhere else, and no error

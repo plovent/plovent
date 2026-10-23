@@ -9,7 +9,7 @@
  * packages/browser/src/extensions/dead-clicks-autocapture.ts
  * (`DeadClicksAutocapture`), and its detector (detector.ts).
  *
- * Changed for plovent:
+ * Changed for Plovent:
  * - The detector is loaded with a dynamic import, and only while dead clicks
  *   are on, so a page that leaves them off never downloads it.
  * - The page has one detector, which dead clicks and heatmaps share
@@ -39,7 +39,7 @@ export interface DeadClicksOptions {
 	/**
 	 * Capture dead clicks whatever the project says (`true`), or never
 	 * (`false`). Unset, the project decides in its remote config
-	 * (`captureDeadClicks`, plovent's `CAPTURE_DEAD_CLICKS`).
+	 * (`captureDeadClicks`, Plovent's `CAPTURE_DEAD_CLICKS`).
 	 */
 	enabled?: boolean | undefined;
 	/** Not dead if a scroll follows within this. Default 100. */

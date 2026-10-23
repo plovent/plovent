@@ -14,7 +14,7 @@
  *   SDK client's arguments; here, the request it would send. Its timeout and
  *   retries are not per adapter here, so those two arguments are not checked.
  *
- * And plovent's own: the request the SDK's `AzureOpenAI` sends, recorded
+ * And Plovent's own: the request the SDK's `AzureOpenAI` sends, recorded
  * from openai 2.30.0 (the deployment in the path, both auth headers); a
  * completion refused before any request where the endpoint is missing or
  * not Azure's; the deployment list's other answers; and AI Gateway, which

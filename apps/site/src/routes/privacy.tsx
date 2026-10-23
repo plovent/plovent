@@ -10,7 +10,7 @@ import { Text } from "../components/ui/text.tsx";
 import { Footer } from "../components/footer.tsx";
 
 /**
- * The deployment's notice, written from how plovent is set up for this site,
+ * The deployment's notice, written from how Plovent is set up for this site,
  * fetched on the server as the page renders. Null where the deployment can't
  * be reached: the page then links to the deployment's own copy.
  */
@@ -25,7 +25,7 @@ export const Route = createFileRoute("/privacy")({
 	loader: () => loadNotice(),
 	head: () => ({
 		meta: [
-			{ title: "Privacy · plovent" },
+			{ title: "Privacy · Plovent" },
 			{
 				name: "description",
 				content:
@@ -51,7 +51,7 @@ function Privacy() {
 								{notice?.title ?? "How this site measures its use"}
 							</Text>
 							<Text as="p" variant="lede" tone="muted" wrap="pretty">
-								This notice is written by plovent, the analytics on these pages, from how it is set
+								This notice is written by Plovent, the analytics on these pages, from how it is set
 								up for this site, and changes when that does.
 							</Text>
 							<Text as="p" tone="muted" wrap="pretty">

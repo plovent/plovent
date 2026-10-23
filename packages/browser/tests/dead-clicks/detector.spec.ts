@@ -5,7 +5,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser/src/__tests__/entrypoints/lazy-loaded-dead-clicks-autocapture.test.ts.
  *
- * Changed for plovent: the detector is `DeadClicksDetector`, loaded by the
+ * Changed for Plovent: the detector is `DeadClicksDetector`, loaded by the
  * extension rather than as a script, and captures through a host
  * (src/dead-clicks/detector.ts); a dead click carries `$elements_chain` alone,
  * so expectations of the deprecated `$elements` read the chain instead.

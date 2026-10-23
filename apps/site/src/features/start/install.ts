@@ -1,5 +1,5 @@
 /**
- * What installing plovent does in an account, step by step, as the installer
+ * What installing Plovent does in an account, step by step, as the installer
  * screen shows it: the six steps of /docs/deploy, said by what each leaves
  * behind, then the checks, then the one token the deployment keeps for its
  * own updates.

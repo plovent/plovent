@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 
 import { skillFile, textResponse } from "../../features/docs/llms.ts";
 
-/** plovent's skills, each file as plain text: `/skills/<name>/SKILL.md` and the files it links. */
+/** Plovent's skills, each file as plain text: `/skills/<name>/SKILL.md` and the files it links. */
 export const Route = createFileRoute("/skills/$")({
 	server: {
 		handlers: {

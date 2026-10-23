@@ -1,6 +1,6 @@
 /**
  * What error tracking says for alerts an agent may act on (API.md §5.22),
- * plovent's own beside PostHog's lifecycle events: the threshold an issue
+ * Plovent's own beside PostHog's lifecycle events: the threshold an issue
  * reaches, once a window, from enough occurrences and visitors; whether an
  * exception is the site's own code (`first_party`); and what an event
  * carries for an agent to start from, the Worker's occurrences joined.

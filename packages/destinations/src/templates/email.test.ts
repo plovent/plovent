@@ -4,7 +4,7 @@
  * `0899a94`): the run suspends on `sendEmail` with the message rendered, its
  * `invocation.queueParameters` here `invocation.email`. PostHog's templates
  * are Liquid (`{{ person.name }}`) and its sender an integration's id;
- * here they are Hog's (`{person.name}`) and an address. Then plovent's own:
+ * here they are Hog's (`{person.name}`) and an address. Then Plovent's own:
  * the run resumed by what the Email Service answered, and the template's
  * rules — recipients written into the destination, the sender's domain —
  * held when it sends.

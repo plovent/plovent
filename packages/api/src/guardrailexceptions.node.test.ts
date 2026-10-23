@@ -27,7 +27,7 @@ const ENV: ApiEnv = { ADMIN_TOKEN: "admin-secret-for-tests", PROJECT_ID: "test" 
 const NOW = Date.parse("2026-10-09T17:00:00Z");
 const FLAG = "checkout";
 
-/** A call to the rolled-out flag: served, or missed by its rollout, as plovent's client says so. */
+/** A call to the rolled-out flag: served, or missed by its rollout, as Plovent's client says so. */
 const called = (person: string, served: boolean): Made => ({
 	person,
 	event: "$feature_flag_called",

@@ -299,7 +299,7 @@ export interface GuardrailDue {
 }
 
 /** Who a rollback is recorded as. */
-export const GUARDRAIL_PRINCIPAL = { id: "system", label: "plovent guardrails" } as const;
+export const GUARDRAIL_PRINCIPAL = { id: "system", label: "Plovent guardrails" } as const;
 
 /** The internal event a rollback sends to the project's destinations. */
 export const GUARDRAIL_ROLLBACK_EVENT = "$guardrail_rollback";

@@ -2,25 +2,25 @@
  * posthog-js recording a session in a real Chrome (REPLAY.md §7): a page
  * clicked, typed into, scrolled and navigated, its console written to, and
  * every request posthog-js sent to `/s/` kept with its bytes as sent, for
- * conformance/session-replay.test.ts to replay through plovent.
+ * conformance/session-replay.test.ts to replay through Plovent.
  *
  *   node chrome/session-replay.js
  *
- * writes ../session-replay/posthog-js@<version>.json. Part of plovent
+ * writes ../session-replay/posthog-js@<version>.json. Part of Plovent
  * (Apache-2.0).
  *
  * posthog-js runs as a site runs it: `array.js`, with `api_host` this
  * server's own `/posthog`, the reverse proxy PostHog recommends and the path
- * plovent serves PostHog's protocol at. So:
+ * Plovent serves PostHog's protocol at. So:
  *
- *   - remote config is plovent's own (packages/wire-posthog/src/responses.ts),
+ *   - remote config is Plovent's own (packages/wire-posthog/src/responses.ts),
  *     with recording on and console logs in it;
- *   - posthog-js loads its recorder from api_host, and plovent's script route
+ *   - posthog-js loads its recorder from api_host, and Plovent's script route
  *     (packages/edge/src/scripts.ts) answers, from the installed posthog-js's
  *     dist/ in place of jsDelivr, which has the same files;
- *   - `/s/` is answered `{"status":"Ok"}`, as plovent answers it.
+ *   - `/s/` is answered `{"status":"Ok"}`, as Plovent answers it.
  *
- * Every other request is answered as plovent would and only its path kept,
+ * Every other request is answered as Plovent would and only its path kept,
  * which says what posthog-js asked for, the recorder's script among them.
  *
  * opt_out_useragent_filter is on, as in posthog-js.js beside this: posthog-js
@@ -43,7 +43,7 @@ const OUT = path.resolve(__dirname, '../../session-replay', `posthog-js@${SDK_VE
 const RESPONSES = path.resolve(__dirname, '../../../packages/wire-posthog/src/responses.ts')
 const SCRIPTS = path.resolve(__dirname, '../../../packages/edge/src/scripts.ts')
 
-/** What the page is made to do: the test holds plovent's counts to it. */
+/** What the page is made to do: the test holds Plovent's counts to it. */
 const DID = {
     // #one twice, #two, #log; then #two on the second page.
     clicks: 5,
@@ -98,7 +98,7 @@ function chromePath() {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-/** A web Response, from plovent's handlers, written to Express. */
+/** A web Response, from Plovent's handlers, written to Express. */
 async function relay(response, res) {
     res.status(response.status)
     response.headers.forEach((value, key) => res.set(key, value))

@@ -10,7 +10,7 @@ function Home() {
 	const cta = useFlag("signup-cta-test");
 	return (
 		<main>
-			<h1>plovent example</h1>
+			<h1>Plovent example</h1>
 			{newPricing?.enabled ? <p id="new-pricing">New pricing: $9 a month.</p> : null}
 			<button
 				type="button"
@@ -33,7 +33,7 @@ function Home() {
 			<button
 				type="button"
 				onClick={() => {
-					throw new Error("plovent example: an uncaught error");
+					throw new Error("Plovent example: an uncaught error");
 				}}
 			>
 				Uncaught error

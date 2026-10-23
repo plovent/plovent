@@ -1,5 +1,5 @@
 /**
- * Workers AI as a judge: the deployment's own `AI` binding, plovent's
+ * Workers AI as a judge: the deployment's own `AI` binding, Plovent's
  * provider `workers_ai`, with no key — inference is billed to the customer's
  * Cloudflare account, which PostHog, judging only with provider keys, has no
  * counterpart for. A model is asked in the form it takes (Cloudflare's model

@@ -1,9 +1,9 @@
 /**
  * The chunk ids against posthog-cli's own constants (`cli/src/sourcemaps/
  * constant.rs` in PostHog's repository at `e519ba6304`, MIT): the snippets
- * byte for byte but for the globals, which are plovent's own
+ * byte for byte but for the globals, which are Plovent's own
  * (`_ploventChunkIds`, `_ploventReleaseId`) in the CLI's shape; the comment
- * the CLI and plovent's server find an id by; and the namespace a chunk's own
+ * the CLI and Plovent's server find an id by; and the namespace a chunk's own
  * bytes are hashed in.
  */
 
@@ -20,7 +20,7 @@ const CODE_SNIPPET_TEMPLATE = String.raw`!function(){try{var e="undefined"!=type
 const CODE_SNIPPET_WITH_RELEASE_TEMPLATE = String.raw`!function(){try{var e="undefined"!=typeof window?window:"undefined"!=typeof global?global:"undefined"!=typeof globalThis?globalThis:"undefined"!=typeof self?self:{};e._posthogReleaseId=e._posthogReleaseId||__POSTHOG_RELEASE_ID__;var n=(new e.Error).stack;n&&(e._posthogChunkIds=e._posthogChunkIds||{},e._posthogChunkIds[n]="__POSTHOG_CHUNK_ID__")}catch(e){}}();`;
 const CHUNKID_COMMENT_PREFIX = "\n//# chunkId=__POSTHOG_CHUNK_ID__";
 
-/** The CLI's templates with plovent's globals, which the browser library reads. */
+/** The CLI's templates with Plovent's globals, which the browser library reads. */
 const plovent = (template: string) =>
 	template
 		.replaceAll("_posthogChunkIds", "_ploventChunkIds")
@@ -29,7 +29,7 @@ const plovent = (template: string) =>
 const CHUNK = "0e9b3c7a-0000-5000-8000-000000000001";
 const RELEASE = "0192d0a8-0000-7000-8000-0000000000aa";
 
-describe("posthog-cli's snippets, with plovent's globals", () => {
+describe("posthog-cli's snippets, with Plovent's globals", () => {
 	it("is the CLI's snippet, the chunk id quoted as JSON", () => {
 		expect(createChunkIdSnippet(CHUNK)).toBe(
 			plovent(CODE_SNIPPET_TEMPLATE).replace('"__POSTHOG_CHUNK_ID__"', JSON.stringify(CHUNK)),

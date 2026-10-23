@@ -1,5 +1,5 @@
 /*
- * plovent's own: the chunk ids a page's scripts record as they load, by the
+ * Plovent's own: the chunk ids a page's scripts record as they load, by the
  * stack each recorded, from `@plovent/vite` (`_ploventChunkIds`) and from
  * posthog-cli (`_posthogChunkIds`).
  */
@@ -37,7 +37,7 @@ describe("getFilenameToChunkIdMap", () => {
 		});
 	});
 
-	it("reads posthog-cli's beside plovent's, plovent's winning for the same stack", async () => {
+	it("reads posthog-cli's beside Plovent's, Plovent's winning for the same stack", async () => {
 		vi.stubGlobal("_posthogChunkIds", {
 			[stackFor("legacy-c3.js")]: "cli-legacy",
 			[stackFor("index-a1.js")]: "cli-index",

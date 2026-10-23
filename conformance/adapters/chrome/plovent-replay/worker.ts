@@ -1,12 +1,12 @@
 /*
- * plovent served locally for the real-browser replay check
+ * Plovent served locally for the real-browser replay check
  * (../plovent-replay.js): the edge's router as a deployment runs it, its
  * recordings kept in memory, under `wrangler dev`, which runs it in workerd.
  * A project that records with console lines, network timing and canvases on,
  * as remote config tells the browser library; and three routes of its own for
  * the check to read back what reached it: `/__seen`, each request's method
  * and path, `/__recordings`, each stored line, and `/__events`, the events
- * the sink was handed. Part of plovent (Apache-2.0).
+ * the sink was handed. Part of Plovent (Apache-2.0).
  */
 
 import { MemoryRecordingSink, MemoryRecordingStore } from "../../../../packages/adapters/src/recordings.ts";

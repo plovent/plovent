@@ -719,7 +719,7 @@ describe("test_hogql_detector.py", () => {
 	);
 });
 
-// plovent's own: what JSON answers bring that PostHog's Python values do not.
+// Plovent's own: what JSON answers bring that PostHog's Python values do not.
 describe("an SQL answer's JSON", () => {
 	it("reads a config as PostHog's model validates one, every other field refused", () => {
 		expect(parseHogQLAlertConfig({ evaluation: "any_row" })).toEqual({

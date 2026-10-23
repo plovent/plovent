@@ -4,8 +4,8 @@
  * posthog-js packages/browser-common/src/feature-flags.ts
  * (`PostHogFeatureFlags`), the feature flags client browser-next installs.
  *
- * Changed for plovent:
- * - It asks plovent's `/flags` for v3 (FLAGS.md §3), and keeps v3's records:
+ * Changed for Plovent:
+ * - It asks Plovent's `/flags` for v3 (FLAGS.md §3), and keeps v3's records:
  *   one typed value per flag, its reason and its metadata. posthog-js asks
  *   for `?v=2` and keeps `variant ?? enabled` with a payload beside it; that
  *   legacy record is not read here, nor v1's.
@@ -20,7 +20,7 @@
  * - A server-rendered page's bootstrap applies only while the client is the
  *   visitor it was evaluated for (`FlagsBootstrap.distinctId`).
  * - Not ported: early access features and survey flags (both parked on
- *   plovent since 2026-10-08), client-side overrides (they serve PostHog's
+ *   Plovent since 2026-10-08), client-side overrides (they serve PostHog's
  *   toolbar), remote config payloads, posthog-js's cross-tab persistence hook
  *   and its browser-v1 facade's reloading callbacks.
  */
@@ -856,7 +856,7 @@ export class FeatureFlagsCore {
 			data.flag_keys = flagKeys;
 		}
 
-		// plovent's forward version: v3's records, never PostHog's legacy `?v=2`.
+		// Plovent's forward version: v3's records, never PostHog's legacy `?v=2`.
 		const path = "/flags/?v=3";
 		const requestGeneration = this._requestGeneration;
 		const completions = this._pendingReloads;
@@ -1129,7 +1129,7 @@ export class FeatureFlagsCore {
 				if (reason) {
 					properties.$feature_flag_reason = reason;
 				}
-				// The Rules v2 contract's own code, which plovent's experiments read beside the description.
+				// The Rules v2 contract's own code, which Plovent's experiments read beside the description.
 				if (flagDetails?.reason?.code) {
 					properties.$feature_flag_reason_code = flagDetails.reason.code;
 				}

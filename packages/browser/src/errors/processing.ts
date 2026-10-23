@@ -8,9 +8,9 @@
  * page pays for the parsers off the path to its first paint.
  *
  * What it does is posthog-js's `ExceptionObserver.captureException` and
- * `captureException`, as index.ts did before it was split. plovent's
+ * `captureException`, as index.ts did before it was split. Plovent's
  * addition: each exception names the Ray ID of the request that served the
- * page (`$cf_ray`), which plovent's issues link to Cloudflare by.
+ * page (`$cf_ray`), which Plovent's issues link to Cloudflare by.
  */
 
 import { BucketedRateLimiter } from "../common/bucketed-rate-limiter.ts";

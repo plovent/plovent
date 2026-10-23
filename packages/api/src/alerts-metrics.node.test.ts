@@ -11,7 +11,7 @@
  * is a saved `metrics` question asked of DuckDB over PostHog's seeder's rows
  * (`seedMetric`), and a check runs as the alert's Workflow runs it
  * (`alerts.fixture.ts`) at PostHog's frozen time, 08:55. Asserted as PostHog
- * asserts, but where plovent differs by design:
+ * asserts, but where Plovent differs by design:
  * - A check reads the bucket settled 15 minutes, not the second-to-last one
  *   any series has a point in (decision 2). At 08:55 both are 07:00 where the
  *   08:00 bucket has points, so the thresholds, group-by and formula tests
@@ -37,7 +37,7 @@
  * there are no investigations here, and `investigation_agent_enabled` is
  * refused as an unknown field.
  *
- * And plovent's own: a metrics insight saved, answered and on a dashboard,
+ * And Plovent's own: a metrics insight saved, answered and on a dashboard,
  * the 15-minute settle holding an hourly check, a dead metric read as 0, and
  * what a check read.
  */
@@ -416,7 +416,7 @@ describe.skipIf(!hasDuckDb())("TestMetricsAlerts", () => {
 	);
 });
 
-describe.skipIf(!hasDuckDb())("a metrics insight (plovent's own)", () => {
+describe.skipIf(!hasDuckDb())("a metrics insight (Plovent's own)", () => {
 	it("is saved with its version and answered as `/v0/query` answers it", async () => {
 		const p = project(gauge({ 6: 5.0, 7: 7.0 }));
 		const insight = await metricsInsight(p);
@@ -467,7 +467,7 @@ describe.skipIf(!hasDuckDb())("a metrics insight (plovent's own)", () => {
 	});
 });
 
-describe.skipIf(!hasDuckDb())("a metrics alert's check (plovent's own)", () => {
+describe.skipIf(!hasDuckDb())("a metrics alert's check (Plovent's own)", () => {
 	const SETTINGS = {
 		timezone: "UTC",
 		weekStart: "sunday" as const,

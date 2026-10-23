@@ -5,7 +5,7 @@
  * built by concatenation, so that no line reads as a live credential to a
  * secret scanner.
  *
- * And plovent's own: the rules run each alone and merged give what PostHog's
+ * And Plovent's own: the rules run each alone and merged give what PostHog's
  * one alternation gives, over every kind of match and their ties.
  */
 

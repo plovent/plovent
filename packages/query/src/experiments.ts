@@ -24,9 +24,9 @@
  * - A response that is no variant is no exposure.
  * - One whose `$feature_flag_reason` says the flag was not split — a holdout,
  *   a paused experiment, a rollout's miss, no rule matched — is no exposure
- *   either: plovent's flags give those the flag's default, which can be a
+ *   either: Plovent's flags give those the flag's default, which can be a
  *   variant's value, where PostHog's give `holdout-<id>` or `false`.
- * - Where plovent's flag's variants have keys other than their values, the
+ * - Where Plovent's flag's variants have keys other than their values, the
  *   SDKs report the value, and each is read as its variant's key.
  * - With an activation event, one is exposed at their first activation from
  *   their first flag exposure on, in the variant the flag gave them, as
@@ -116,14 +116,14 @@ import type { BuildOptions, QueryPlan, Scan, TimeWindow } from "./types.ts";
 export const MULTIPLE_VARIANT_KEY = "$multiple";
 
 /**
- * plovent's: the column each exposed one's segment is in, where an
+ * Plovent's: the column each exposed one's segment is in, where an
  * experiment treats cookieless visitors apart (API.md §5.46): `cookieless`
  * where their exposure carried `$cookieless_mode`, else `stable`.
  */
 export const COOKIELESS_SEGMENT = "cookieless_segment";
 
 /**
- * The event plovent's client sends, still cookieless, as its visitor says
+ * The event Plovent's client sends, still cookieless, as its visitor says
  * yes and their visit is carried over to the identity they keep from then on.
  */
 export const COOKIELESS_CARRIED_EVENT = "$cookieless_carried";
@@ -245,7 +245,7 @@ export interface ExperimentScope {
 	 */
 	matured?: boolean;
 	/**
-	 * plovent's cookieless visitors (API.md §5.46), whose exposures carry
+	 * Plovent's cookieless visitors (API.md §5.46), whose exposures carry
 	 * `$cookieless_mode`: with this, each exposed one is of a segment,
 	 * `COOKIELESS_SEGMENT`, the results' to read apart.
 	 * - `control`: the experiment held them in its control: those flag calls
@@ -260,12 +260,12 @@ export interface ExperimentScope {
 	/**
 	 * The arm those the flag's rollout missed are counted in, by key: a plain
 	 * flag's rollout against its own misses, the flag's previous state for
-	 * them, split by the same hash (plovent's guardrails, API.md §5.45). The
+	 * them, split by the same hash (Plovent's guardrails, API.md §5.45). The
 	 * misses are otherwise no exposures, as PostHog's are not.
 	 */
 	rollout_misses?: string;
 	/**
-	 * plovent's estimate (API.md §5.39): every exposure is this one arm's,
+	 * Plovent's estimate (API.md §5.39): every exposure is this one arm's,
 	 * whatever the flag answered or whether it split them — the eligible
 	 * traffic an experiment would read, and its metric over it, before it
 	 * runs. A flag's every call is one, any reason; a custom exposure's event

@@ -3,7 +3,7 @@
  * dea3a53a4094c7bef72ab60f0e365a68000dfd75:
  * posthog-js packages/browser-common/src/client.ts.
  *
- * Changed for plovent: a property producer is told which event it is
+ * Changed for Plovent: a property producer is told which event it is
  * building (`EventPropertyContext`). PostHog's producers take no argument, so
  * every one of them still works here. An extension can count activity that is
  * not an event, such as a recording's input, towards the session
@@ -53,7 +53,7 @@ export interface SessionContext {
 }
 
 /**
- * The event a property producer is building properties for. plovent's
+ * The event a property producer is building properties for. Plovent's
  * addition: posthog-js decides some properties by event — a `$pageview`'s
  * title, its `$prev_pageview_*` — and those need to know which one this is.
  */
@@ -133,7 +133,7 @@ export interface SendRequestInit {
 	compression?: Compression | "best-available";
 	/**
 	 * A body the caller has already gzipped, sent as it is in place of `body`,
-	 * as posthog-js's `gzip-js` is. plovent's addition: a page going away
+	 * as posthog-js's `gzip-js` is. Plovent's addition: a page going away
 	 * gzips synchronously what its beacon must fit into the browser's budget.
 	 */
 	gzippedBody?: Uint8Array;
@@ -145,25 +145,25 @@ export interface SendRequestInit {
 export interface ConsentChange {
 	/** Whether the host now permits capture. */
 	readonly canCapture: boolean;
-	/** Whether it now captures cookieless (`Client.cookieless`). plovent's addition. */
+	/** Whether it now captures cookieless (`Client.cookieless`). Plovent's addition. */
 	readonly cookieless?: boolean;
 	/**
 	 * The visitor said no, or consent was found required after all: what was
-	 * kept on the device goes, an extension's own included. plovent's addition.
+	 * kept on the device goes, an extension's own included. Plovent's addition.
 	 */
 	readonly forget?: boolean;
 	/**
 	 * The visitor said yes on a cookieless visit, and a new identity was made
 	 * for them: what an extension kept in memory meanwhile was carried over
 	 * to it, and their flags keep the visit's buckets (`cookielessCarry`).
-	 * plovent's addition (API.md §5.46).
+	 * Plovent's addition (API.md §5.46).
 	 */
 	readonly carried?: boolean;
 }
 
 /**
  * A cookieless visit carried over at a yes (API.md §5.46): asked for, until
- * the deployment answers the next `/flags` request with it sealed. plovent's.
+ * the deployment answers the next `/flags` request with it sealed. Plovent's.
  */
 export interface CookielessCarry {
 	/** Asked for, not yet sealed: the next `/flags` request asks with `cookieless_carry: true`. */
@@ -195,7 +195,7 @@ export interface Client {
 	/**
 	 * Counts activity at `timestamp` (now by default) towards the session, as
 	 * an event would: it keeps the session alive, or starts a new one where it
-	 * expired or none has started, and is the session's afterwards. plovent's
+	 * expired or none has started, and is the session's afterwards. Plovent's
 	 * addition, for activity that is not an event, such as a recording's input.
 	 */
 	readonly touchSession?: (timestamp?: number) => SessionContext;
@@ -205,7 +205,7 @@ export interface Client {
 	/**
 	 * Whether the host keeps state across pages: false where it was told to
 	 * keep nothing (`storage: false`), or keeps nothing for a client it
-	 * blocked. plovent's addition, so that an extension that would keep
+	 * blocked. Plovent's addition, so that an extension that would keep
 	 * something of its own, such as the identity cookie, keeps nothing either.
 	 */
 	readonly persistent?: boolean;
@@ -216,35 +216,35 @@ export interface Client {
 	 * the visitor. True too while it waits to hear whether consent is
 	 * required. An extension keeps nothing of its own on the device then,
 	 * reads nothing back, and leaves out what would identify the visitor.
-	 * plovent's addition.
+	 * Plovent's addition.
 	 */
 	readonly cookieless?: boolean;
 
 	/**
 	 * Fires when consent to capture changes, opted in or out, in this tab or
 	 * another, with whether the host now permits capture. Does not replay.
-	 * plovent's addition, so that an extension that records, such as session
+	 * Plovent's addition, so that an extension that records, such as session
 	 * replay, starts the moment it may rather than on the next event.
 	 */
 	readonly onConsentChange?: Listener<ConsentChange>;
 
 	/**
 	 * The cookieless visit this visitor was carried from when they said yes;
-	 * undefined for one who was not, and while cookieless. plovent's addition
+	 * undefined for one who was not, and while cookieless. Plovent's addition
 	 * (API.md §5.46).
 	 */
 	readonly cookielessCarry?: CookielessCarry | undefined;
 
 	/**
 	 * Keeps the deployment's sealed visit, the carry no longer pending; or,
-	 * undefined, forgets a carry the deployment could not make. plovent's addition.
+	 * undefined, forgets a carry the deployment could not make. Plovent's addition.
 	 */
 	readonly setCookielessCarry?: (token: string | undefined) => void;
 
 	/**
 	 * Fires once the deployment has sealed a carried visit, so that what keeps
 	 * it for the site's server, the identity cookie, writes it at once. Does
-	 * not replay. plovent's addition.
+	 * not replay. Plovent's addition.
 	 */
 	readonly onCookielessCarry?: Listener<void>;
 
@@ -277,7 +277,7 @@ export interface Client {
 	 * Whether a URL is under one of the host client's configured hosts: a
 	 * request to it is the SDK's own, which an extension recording the page's
 	 * requests leaves out, as posthog-js's `requestRouter.isIngestionEndpoint`
-	 * lets its recorder. plovent's addition.
+	 * lets its recorder. Plovent's addition.
 	 */
 	readonly isIngestionEndpoint?: (url: string) => boolean;
 

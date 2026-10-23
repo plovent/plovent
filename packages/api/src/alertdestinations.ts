@@ -11,7 +11,7 @@
  *
  * Kinds: a webhook, Microsoft Teams' and Discord's incoming webhooks, and
  * email to addresses the request names, sent through Cloudflare's Email
- * Service. Slack, PostHog's other kind, posts through an OAuth app plovent
+ * Service. Slack, PostHog's other kind, posts through an OAuth app Plovent
  * does not have: 501.
  */
 
@@ -303,12 +303,12 @@ export function destinationRequestOf(
 		: { type: type as "discord" | "teams", webhook_url: url };
 }
 
-/** Slack's refusal: its destinations post through an OAuth app plovent does not have. */
+/** Slack's refusal: its destinations post through an OAuth app Plovent does not have. */
 export function slackNotBuilt(what: string): ApiError {
 	return new ApiError(501, {
 		type: "invalid_request",
 		code: "not_implemented",
-		detail: `${what}'s Slack destinations post through a Slack app with OAuth, which plovent does not have yet. Make a Discord, Microsoft Teams, email or webhook destination instead: \`{"type": "teams", "webhook_url": …}\`, \`{"type": "email", "email_addresses": […]}\`.`,
+		detail: `${what}'s Slack destinations post through a Slack app with OAuth, which Plovent does not have yet. Make a Discord, Microsoft Teams, email or webhook destination instead: \`{"type": "teams", "webhook_url": …}\`, \`{"type": "email", "email_addresses": […]}\`.`,
 	});
 }
 

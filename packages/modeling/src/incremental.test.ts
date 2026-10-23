@@ -7,7 +7,7 @@
  * `posthog/temporal/tests/data_modeling/test_materialize_view_incremental.py`
  * whose assertions are the plan's and the state's — the rows each run writes
  * are the run's own tests, as is `test_flag_off_rebuilds_every_run`, whose
- * flag plovent has not.
+ * flag Plovent has not.
  *
  * PostHog saves the state on its row and reads it back; here each step
  * takes the state as stored and returns the next, and "the database" is a
@@ -410,7 +410,7 @@ describe("TestIncrementalMaterialization, the plan", () => {
 	});
 });
 
-describe("the plan, plovent's", () => {
+describe("the plan, Plovent's", () => {
 	const state = (fingerprint: string, watermark: Watermark) =>
 		saved(setIncrementalState(null, { watermark, fingerprint, mode: "full_refresh", now: NOW }));
 
@@ -500,7 +500,7 @@ describe("the plan, plovent's", () => {
 	});
 });
 
-describe("watermarks, plovent's", () => {
+describe("watermarks, Plovent's", () => {
 	it("reads a key's value by its column's type, as Basin SQL describes it", () => {
 		expect(watermarkOf("2026-09-21T00:00:00.123456Z", "timestamp")).toEqual(
 			instant("2026-09-21T00:00:00.123Z"),

@@ -9,20 +9,20 @@
  * A function a test writes with `HogFunction.objects.create` is written
  * straight to the store (`stored`), as the model would save it.
  *
- * Asserted as PostHog asserts, but where plovent differs by design:
+ * Asserted as PostHog asserts, but where Plovent differs by design:
  * - `created_by` is the caller's id (`admin`), not a user; there is no
  *   activity log, so the halves of tests that read one are left out.
  * - A list is `{hog_functions: [...]}`, not paginated.
  * - Only `destination`s and `internal_destination`s are kept. A test whose
  *   function is of another type for no reason of its own makes a destination
- *   (each says so); one about the type is refused, as plovent refuses other
+ *   (each says so); one about the type is refused, as Plovent refuses other
  *   types. An internal destination hears only the internal events emitted
  *   here, an insight alert's; PostHog's tests' others are refused, and there
  *   is no alert API that makes destinations, so its alert events are not
  *   kept for one.
  * - Errors are this API's: `attr` a path (`inputs.url` for `inputs__url`), a
  *   test invocation's refusals too, where PostHog relays its worker's.
- * - plovent ships PostHog's real templates, not its tests' mocks:
+ * - Plovent ships PostHog's real templates, not its tests' mocks:
  *   `template-webhook` is `stable` (the mock's `beta`), and its schema does
  *   not spell out the serializer's defaults, as the mock's does. Templates a
  *   test makes in PostHog's database are added to the registry here.
@@ -34,7 +34,7 @@
  *   unique, as PostHog's API does, so the second is named apart.
  *
  * Left out:
- * - Types plovent does not keep: site apps and site destinations (TypeScript
+ * - Types Plovent does not keep: site apps and site destinations (TypeScript
  *   code), transformations, log transformations (`TestLogTransformationAPI`
  *   whole), warehouse source webhooks, legacy destinations
  *   (`test_create_hog_function_with_site_app_type`,
@@ -43,15 +43,15 @@
  *   `test_transformation_*` and `test_limits_transformation_functions_per_team`,
  *   `test_warehouse_source_webhook_excluded`,
  *   `test_can_disable_a_migrated_legacy_destination`); and destinations an
- *   alert API manages, which plovent does not make
+ *   alert API manages, which Plovent does not make
  *   (`test_generic_api_lists_but_cannot_patch_managed_alert_destinations`).
  * - Warehouse sources (the three `test_a_materialized_view_*` tests and
  *   `test_a_warehouse_source_without_a_table_selection`): there is no data
- *   warehouse, and plovent refuses the sources.
+ *   warehouse, and Plovent refuses the sources.
  * - PostHog's internal destinations' tests name the Slack template, which
  *   needs an integration; here they name the webhook template, and an
  *   insight alert's event where PostHog's names an activity log entry's.
- * - What plovent does not have: masked secrets
+ * - What Plovent does not have: masked secrets
  *   (`test_masked_secrets_lists_only_functions_storing_the_mask`), reruns
  *   (the three `test_rerun_*`), folders (`test_create_in_folder`), batch-export
  *   backfills (the three `test_enable_backfills_*`), pagination
@@ -60,7 +60,7 @@
  *   (`test_create_hog_function_works_for_free_template`), a worker whose
  *   errors are relayed (two rows of
  *   `test_failed_test_invocation_relays_the_worker_error`), and Fernet: the
- *   secret inputs' ciphertext is plovent's box's.
+ *   secret inputs' ciphertext is Plovent's box's.
  */
 
 import {
@@ -85,7 +85,7 @@ import { MemoryTokenStore } from "./tokens.ts";
 
 /**
  * The templates PostHog's tests make in its database (`HogFunctionTemplate.objects.create`),
- * beside the ones plovent ships.
+ * beside the ones Plovent ships.
  */
 const { TEST_TEMPLATES } = vi.hoisted(() => {
 	const made = (id: string, fields: Record<string, unknown>) =>
@@ -353,7 +353,7 @@ async function testUsersCohort(p: Project): Promise<number> {
 	return made.cohort.id;
 }
 
-/** `template-webhook` as plovent ships it. */
+/** `template-webhook` as Plovent ships it. */
 function webhook(): HogFunctionTemplate {
 	const template = templateById("template-webhook");
 	if (!template) throw new Error("no template-webhook");
@@ -1359,7 +1359,7 @@ describe("TestHogFunctionAPI", () => {
 	});
 
 	it("test_list_with_type_filter", async () => {
-		// PostHog's test lists a transformation beside the destination; plovent refuses one (here
+		// PostHog's test lists a transformation beside the destination; Plovent refuses one (here
 		// at its template, which it does not ship: a template is read before the type, as PostHog reads it).
 		const p = await project();
 		const responseDestination = await post(p, {
@@ -1665,7 +1665,7 @@ describe("TestHogFunctionAPI", () => {
 	});
 
 	it("test_test_invocation_rejects_a_posthog_connection_input", async () => {
-		// plovent keeps no integrations: an integration input is refused whatever it names.
+		// Plovent keeps no integrations: an integration input is refused whatever it names.
 		const p = await project();
 		const response = await p.call("POST", "/v0/hog_functions/new/invocations", {
 			configuration: {
@@ -2167,7 +2167,7 @@ describe("internal destinations here", () => {
 	});
 });
 
-describe("plovent's own: coding agents' templates and delivery limits", () => {
+describe("Plovent's own: coding agents' templates and delivery limits", () => {
 	it("lists the agent templates as internal destinations, and none among PostHog's destinations", async () => {
 		const p = await project();
 		const internal = await p.call("GET", "/v0/hog_function_templates?type=internal_destination");
@@ -2240,7 +2240,7 @@ describe("plovent's own: coding agents' templates and delivery limits", () => {
 	});
 });
 
-describe("plovent's own: a function past what one row of the flags object holds", () => {
+describe("Plovent's own: a function past what one row of the flags object holds", () => {
 	it("is refused as the object refuses it: 400, `limit_exceeded`, naming its program", async () => {
 		const p = await project();
 		const detail =

@@ -307,7 +307,7 @@ describe("getNextDeliveryDate (PostHog's UI, asked of the server's rule)", () =>
 	});
 });
 
-describe("a schedule in the project's zone (plovent's own)", () => {
+describe("a schedule in the project's zone (Plovent's own)", () => {
 	it("keeps its wall time across changes of the clocks, where UTC moves it an hour", () => {
 		const mondays = schedule({
 			frequency: "weekly",

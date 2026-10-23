@@ -391,10 +391,10 @@ describe("scopes and their original names (js-source-scopes `tests/integration.r
 		expect(scopes[0]?.original).toBe("initServer");
 	});
 
-	// Upstream leaves `a` here: the named token is two back. plovent's own
+	// Upstream leaves `a` here: the named token is two back. Plovent's own
 	// fallback reads the identifier where the token at `a` maps in the map's
 	// `sourcesContent`, and finds `initServer`.
-	it("should_resolve_name_from_function_keyword_token_three_segments (plovent: from the source)", () => {
+	it("should_resolve_name_from_function_keyword_token_three_segments (Plovent: from the source)", () => {
 		const scopes = originalScopes(
 			fixture("js-source-scopes/ts-function-name/sentry-repro.js"),
 			fixture("js-source-scopes/ts-function-name/sentry-repro.js.map"),
@@ -404,7 +404,7 @@ describe("scopes and their original names (js-source-scopes `tests/integration.r
 	});
 });
 
-describe("a Rolldown map, which names nothing (plovent's own fallback)", () => {
+describe("a Rolldown map, which names nothing (Plovent's own fallback)", () => {
 	// `fixtures/sourcemaps/rolldown`: `main.ts` (kept as `main.ts.txt`) built by Vite 8.3.1 (Rolldown,
 	// its minifier on, `build.sourcemap: true`); the chunk renamed `index.js`.
 	// Its map's `names` is empty, so only `sourcesContent` says what was renamed.

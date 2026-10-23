@@ -1,5 +1,5 @@
 /**
- * The tables plovent writes, declared once here and used to create the
+ * The tables Plovent writes, declared once here and used to create the
  * Pipelines streams. Column order and types must stay in sync with `Event`,
  * `PersonOverride` and `PersonVersion`.
  *

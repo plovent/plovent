@@ -9,7 +9,7 @@
  * resolves to, a loopback, private, link-local, metadata or otherwise
  * internal address, an IPv6 form of one included.
  *
- * Where PostHog refuses its own buckets, plovent takes the deployment's
+ * Where PostHog refuses its own buckets, Plovent takes the deployment's
  * (`ownBuckets`, `ownStorageDomains`), and knows R2's endpoints besides
  * S3's and GCS's, since its own buckets are in R2. DNS is the caller's
  * (`resolve`). The verdict turns on how Python reads the URL, so this reads
@@ -478,7 +478,7 @@ export async function urlRefusal(rawUrl: string, resolve: Resolve): Promise<stri
 export const OWN_STORAGE_MESSAGE =
 	"This URL points to PostHog's internal storage and can't be used as a source. Enter the location of your own bucket instead.";
 
-// S3 in every endpoint form a bucket answers on, GCS, and, plovent's own, R2:
+// S3 in every endpoint form a bucket answers on, GCS, and, Plovent's own, R2:
 // a 32-hex account, maybe in a jurisdiction, so a path-style R2 host never reads as virtual-hosted.
 const STORAGE_ENDPOINT =
 	"(?:s3[.-][a-z0-9.-]*amazonaws\\.com|storage\\.googleapis\\.com|[0-9a-f]{32}(?:\\.(?:eu|fedramp))?\\.r2\\.cloudflarestorage\\.com)";

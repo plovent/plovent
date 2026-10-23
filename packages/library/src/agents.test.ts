@@ -234,7 +234,7 @@ describe("a failing tool", () => {
 		expect(failures(agents, [failed({ at: NOW + TOOL_ALERT_MS + 1 })])).toHaveLength(0);
 	});
 
-	it("is not told of a call that did not fail on plovent's side, nor does one hold the window", () => {
+	it("is not told of a call that did not fail on Plovent's side, nor does one hold the window", () => {
 		const { agents } = new Library(nodeSql());
 		expect(
 			failures(agents, [

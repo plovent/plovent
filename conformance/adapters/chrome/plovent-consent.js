@@ -10,7 +10,7 @@
  * whose `plovent.consentBanner()` imports the banner from beside the script.
  * The client is a stand-in that says what the visitor's consent is
  * (`?state=ask`, `granted` or `signal`), so that the banner is what is
- * checked, not plovent: plovent-site.js checks the banner with the real
+ * checked, not Plovent: plovent-site.js checks the banner with the real
  * client. In each browser, in light, dark and forced colours where it has
  * them, and under a site's own `--plovent-consent-*`:
  *
@@ -32,7 +32,7 @@
  * launched once for each; WebKit has no forced colours. Prints a JSON summary
  * per browser and colour scheme, `problems` listing what failed. The browsers
  * are browsers.js's: Chrome, release Firefox and Playwright's WebKit by
- * default, BROWSERS to pick. Part of plovent (Apache-2.0).
+ * default, BROWSERS to pick. Part of Plovent (Apache-2.0).
  */
 
 const { readFileSync } = require('node:fs')

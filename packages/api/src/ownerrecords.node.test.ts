@@ -478,7 +478,7 @@ describe("a survey's guardrails", () => {
 		const [rolledBack] = await p.entries(`scope=FeatureFlag&item_id=${targeting.id}`);
 		expect(rolledBack).toMatchObject({
 			activity: "disabled",
-			principal: { id: "system", label: "plovent guardrails" },
+			principal: { id: "system", label: "Plovent guardrails" },
 			exposure: "decrease",
 			links: { owner: `survey/${survey}` },
 			reversible: false,
@@ -524,7 +524,7 @@ describe("an early access feature's guardrails", () => {
 		const [rolledBack] = await p.entries(`scope=FeatureFlag&item_id=${flag.id}`);
 		expect(rolledBack).toMatchObject({
 			activity: "disabled",
-			principal: { id: "system", label: "plovent guardrails" },
+			principal: { id: "system", label: "Plovent guardrails" },
 			exposure: "decrease",
 			reversible: true,
 		});

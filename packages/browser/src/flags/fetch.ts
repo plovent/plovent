@@ -28,7 +28,7 @@ export interface FetchFlagsOptions {
 	/** Only flags sharing one of these tags. */
 	evaluationContexts?: readonly string[];
 	/**
-	 * Leave the `$geoip_*` properties out rather than have plovent fill them
+	 * Leave the `$geoip_*` properties out rather than have Plovent fill them
 	 * from where the request came from, which on a server is the server.
 	 */
 	disableGeoip?: boolean;

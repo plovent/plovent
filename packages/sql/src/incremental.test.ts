@@ -7,13 +7,13 @@
  * cases. Each query in DataFusion's SQL rather than HogQL:
  * `toStartOfDay(timestamp)` is `date_trunc('day', timestamp)`, `count()` is
  * `count(*)`, `quantileExact(0.5)(1)` is `median(1)`, `any(x)` is `min(x)`.
- * PostHog's `Database()` is plovent's virtual tables, `tables: {}`.
+ * PostHog's `Database()` is Plovent's virtual tables, `tables: {}`.
  *
  * Not ported: `test_nullable_unique_key_is_blocked`, which reads the stored
  * ClickHouse types for `Nullable(…)`; Basin SQL's description of a view's
  * columns says nothing of nulls, and a null key fails its run instead.
  *
- * Then plovent's own: pipe syntax, the window, DataFusion's constructs, the
+ * Then Plovent's own: pipe syntax, the window, DataFusion's constructs, the
  * literals, event time, and every rewrite run in both engines — DuckDB, and
  * DataFusion, which Basin SQL runs (`scripts/datafusion_sql.py`) — for the
  * rows it should answer.
@@ -349,7 +349,7 @@ describe("TestStarExpansion", () => {
 	});
 
 	it("test_key_candidates_carry_coarse_types", () => {
-		// Raw table columns resolve through the table's own types. plovent's `uuid` is text
+		// Raw table columns resolve through the table's own types. Plovent's `uuid` is text
 		// (API.md §6.2), as Basin SQL describes it, so it is tagged `string` where PostHog's
 		// UUID column is `uuid`; neither can be the key.
 		const result = check("SELECT event, timestamp, uuid, properties FROM events");
@@ -360,7 +360,7 @@ describe("TestStarExpansion", () => {
 	});
 
 	it("test_schema_expression_fields_are_typed_too", () => {
-		// PostHog's person_id is a computed field; plovent's is a column of `events`. Typed
+		// PostHog's person_id is a computed field; Plovent's is a column of `events`. Typed
 		// either way, it stays out of the key picker.
 		const result = check("SELECT person_id, timestamp FROM events");
 		expect(result.key_candidate_types).toHaveProperty("person_id");
@@ -464,7 +464,7 @@ describe("TestStarExpansion", () => {
 	});
 });
 
-describe("eligibility, plovent's", () => {
+describe("eligibility, Plovent's", () => {
 	it("refuses pipe syntax, which has no WHERE to carry the window", () => {
 		for (const query of [
 			"FROM events |> WHERE event = 'a' |> AGGREGATE count(*) AS c GROUP BY date_trunc('day', timestamp) AS day",
@@ -842,7 +842,7 @@ describe("TestInjectIncrementalFilter", () => {
 	});
 });
 
-describe("the rewrite, plovent's", () => {
+describe("the rewrite, Plovent's", () => {
 	const since = (value: string): Watermark => ({ type: "datetime", value });
 
 	it("edits the text in place: the rest exactly as written", () => {
@@ -1162,7 +1162,7 @@ describe("TestIncrementalConfig, its fingerprint cases", () => {
 	});
 });
 
-describe("the fingerprint, plovent's", () => {
+describe("the fingerprint, Plovent's", () => {
 	const CONFIG = { incremental_key: "day", unique_key: ["day"] };
 	const of = (query: string, window?: unknown, timezone?: unknown) =>
 		definitionFingerprint({ query, window, timezone }, CONFIG);

@@ -1,7 +1,7 @@
 /**
  * What the plugin says, and what it leaves unsaid, about source maps it turned
- * on: a stylesheet's map being off concerns no one, as plovent never uploads
- * one; a script's is said once, in plovent's words; and a build's note that
+ * on: a stylesheet's map being off concerns no one, as Plovent never uploads
+ * one; a script's is said once, in Plovent's words; and a build's note that
  * nothing was uploaded is said once a process, however many builds run in it.
  */
 
@@ -22,7 +22,7 @@ const call = (plugin: Plugin, name: keyof Plugin, ...args: unknown[]): unknown =
 	return fn?.apply({}, args);
 };
 
-/** A plugin as a production build of the client sees it, its maps turned on by plovent. */
+/** A plugin as a production build of the client sees it, its maps turned on by Plovent. */
 function building(options: Parameters<typeof plovent>[0] = {}) {
 	const said: string[] = [];
 	const logger = {
@@ -49,7 +49,7 @@ const broken = (id: string | undefined, plugin: string): RollupLog => ({
 });
 
 describe("the plugin's logs", () => {
-	it("drops what a stylesheet's broken map says, which plovent never uploads", () => {
+	it("drops what a stylesheet's broken map says, which Plovent never uploads", () => {
 		const { plugin, said } = building();
 		expect(
 			call(
@@ -66,13 +66,13 @@ describe("the plugin's logs", () => {
 		expect(said).toEqual([]);
 	});
 
-	it("says a script's in plovent's words, once, as the map plovent uploads for it will be off", () => {
+	it("says a script's in Plovent's words, once, as the map Plovent uploads for it will be off", () => {
 		const { plugin, said } = building();
 		const log = broken("/site/src/main.ts", "some-plugin");
 		expect(call(plugin, "onLog", "warn", log)).toBe(false);
 		expect(call(plugin, "onLog", "warn", log)).toBe(false);
 		expect(said).toEqual([
-			"warn plovent: some-plugin changes /site/src/main.ts without a source map, so exceptions in it will be shown against the wrong lines of source. Its documentation may say how to turn its source maps on.",
+			"warn Plovent: some-plugin changes /site/src/main.ts without a source map, so exceptions in it will be shown against the wrong lines of source. Its documentation may say how to turn its source maps on.",
 		]);
 		// Anything else passes as it is.
 		expect(
@@ -112,7 +112,7 @@ describe("the plugin's logs", () => {
 				} as unknown as ResolvedConfig);
 			}
 			expect(notes).toEqual([
-				"plovent: source maps not uploaded: set PLOVENT_API_TOKEN (a token with error_tracking:write) to upload them.",
+				"Plovent: source maps not uploaded: set PLOVENT_API_TOKEN (a token with error_tracking:write) to upload them.",
 			]);
 		} finally {
 			vi.unstubAllEnvs();

@@ -4,7 +4,7 @@
  * however the bytes arrive, then each block inflated, split and parsed.
  *
  * Both recorders' recordings go the whole way: sent to `/s/` as the SDK sent
- * them, stored as plovent stores them (`@plovent/replay`), played back
+ * them, stored as Plovent stores them (`@plovent/replay`), played back
  * framed, and read here into the events that were recorded, each compressed
  * one inflated. posthog-js's is its own recording in Chrome
  * (conformance/session-replay); `@plovent/browser`'s is compressed by its

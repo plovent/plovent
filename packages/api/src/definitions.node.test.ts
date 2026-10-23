@@ -1,6 +1,6 @@
 /**
  * Event and property definitions through the API (API.md §4.6): PostHog's
- * own cases, then plovent's.
+ * own cases, then Plovent's.
  *
  * Ported from `posthog/api/test/test_event_definition.py` and
  * `posthog/api/test/test_property_definition.py` at `019dfc5109`, each
@@ -693,9 +693,9 @@ describe("a tag, PostHog's MCP case (event-definition-tag-length.test.ts)", () =
 });
 
 // ---------------------------------------------------------------------------
-// plovent's own.
+// Plovent's own.
 
-describe("what is written, laid over the lists (plovent's)", () => {
+describe("what is written, laid over the lists (Plovent's)", () => {
 	it("lists the window's events busiest first, then those written about and not seen, by name", async () => {
 		const p = deployment([on("rare", {}), on("common", {}), on("common", {}, "p2")], {
 			at: PROPERTY_DAY,

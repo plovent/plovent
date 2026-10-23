@@ -5,7 +5,7 @@
  * posthog-js packages/browser-common/tests/feature-flags-behavior.spec.ts,
  * feature-flags-reload.spec.ts and feature-flags-evaluation-contexts.spec.ts.
  *
- * Changed for plovent: the answers are `/flags` v3's, one typed value per flag
+ * Changed for Plovent: the answers are `/flags` v3's, one typed value per flag
  * with its reason and metadata, asked at `/flags/?v=3`; the tests of v1 and v2
  * parsing, client-side overrides, early access features, survey-only answers
  * and remote config payloads are not ported, as none of those is in this
@@ -578,7 +578,7 @@ describe("featureflags", () => {
 			expect(requests(client).calls[0]![1].body.disable_flags).toBe(undefined);
 		});
 
-		it("asks for v3, plovent's forward version, and never v2", async () => {
+		it("asks for v3, Plovent's forward version, and never v2", async () => {
 			featureFlags.reloadFeatureFlags();
 			await vi.runOnlyPendingTimersAsync();
 

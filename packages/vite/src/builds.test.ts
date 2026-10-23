@@ -1,9 +1,9 @@
 /**
  * The plugin in real builds: a TanStack Start site on Cloudflare's Vite
  * plugin, and a plain Vite page, each built by Vite's own CLI in a child
- * process, uploading to a plovent deployment served from this process
+ * process, uploading to a Plovent deployment served from this process
  * (`tests/deployment.ts`). What the browser would get is checked, then an
- * exception from it is processed by plovent's own error tracking against what
+ * exception from it is processed by Plovent's own error tracking against what
  * the build uploaded.
  */
 
@@ -113,7 +113,7 @@ function Home() {
 }
 `,
 		"src/explode.ts": EXPLODE,
-		// The site's own server: plovent's request middleware around every request.
+		// The site's own server: Plovent's request middleware around every request.
 		"src/start.ts": `import { createMiddleware, createStart } from "@tanstack/react-start";
 import { ploventRequest } from ${JSON.stringify(TANSTACK_START_ENTRY)};
 
@@ -198,13 +198,13 @@ describe("a TanStack Start site on Cloudflare", () => {
 	it("builds, and says what it uploaded, for which release", () => {
 		expect(first.code, first.output).toBe(0);
 		expect(first.output).toContain(
-			`plovent: source maps for fixture-site@${sha}: ${chunks.length} uploaded, 0 already held.`,
+			`Plovent: source maps for fixture-site@${sha}: ${chunks.length} uploaded, 0 already held.`,
 		);
 		// The token went in a header, and is printed nowhere.
 		expect(first.output).not.toContain(deployment.token);
 		// The project names no one who runs the site: said once, and the build done all the same.
 		expect(first.output).toContain(
-			"plovent: the privacy notice does not say who runs the site, or how to reach them: set `privacy_controller` and `privacy_contact`",
+			"Plovent: the privacy notice does not say who runs the site, or how to reach them: set `privacy_controller` and `privacy_contact`",
 		);
 		expect(first.output.split("the privacy notice does not say")).toHaveLength(2);
 	});
@@ -296,13 +296,13 @@ describe("a TanStack Start site on Cloudflare", () => {
 		expect(String(frame.source)).toMatch(/\/src\/explode\.ts$/u);
 	});
 
-	it("starts plovent's browser library against the deployment in the client, and none of it in server code", async () => {
+	it("starts Plovent's browser library against the deployment in the client, and none of it in server code", async () => {
 		const client = chunks.map((chunk) => chunk.code).join("\n");
 		expect(client).toContain(PROJECT_TOKEN);
 		expect(client).toContain(`${deployment.url}/posthog`);
 		expect(client).toContain("__plovent");
 		expect(client).toContain("plovent-browser");
-		// posthog-js's own global, which nothing of plovent's sets.
+		// posthog-js's own global, which nothing of Plovent's sets.
 		expect(client).not.toContain("__PosthogExtensions__");
 		const serverFiles = (await filesUnder(join(dir, "dist", "server"))).filter((file) =>
 			file.endsWith(".js"),
@@ -473,7 +473,7 @@ describe("builds that do not upload", () => {
 				PLOVENT_PROJECT_TOKEN: PROJECT_TOKEN,
 			});
 			expect(run.code, run.output).toBe(0);
-			expect(run.output).toContain("plovent: source maps not uploaded: set PLOVENT_API_TOKEN");
+			expect(run.output).toContain("Plovent: source maps not uploaded: set PLOVENT_API_TOKEN");
 			const files = await filesUnder(join(dir, "dist", "client"));
 			expect(files.filter((file) => file.endsWith(".map"))).toEqual([]);
 			const chunks = await clientChunks(join(dir, "dist", "client"), files);
@@ -499,7 +499,7 @@ describe("builds that do not upload", () => {
 				PLOVENT_API_TOKEN: secret,
 			});
 			expect(run.code, run.output).toBe(0);
-			expect(run.output).toContain("plovent: source maps not uploaded:");
+			expect(run.output).toContain("Plovent: source maps not uploaded:");
 			expect(run.output).toContain("answered 401");
 			expect(run.output).toContain("The .map files were deleted, so they will not be served");
 			expect(run.output).not.toContain(secret);
@@ -626,10 +626,10 @@ document.getElementById("boom")?.addEventListener("click", () => explode("clicke
 					failure_reason: null,
 				});
 			}
-			// Rolldown's own warning is plovent's, once.
+			// Rolldown's own warning is Plovent's, once.
 			expect(run.output).not.toContain("SOURCEMAP_BROKEN");
-			expect(run.output).toContain("plovent: no-map changes");
-			expect(run.output.match(/plovent: no-map changes/gu)).toHaveLength(1);
+			expect(run.output).toContain("Plovent: no-map changes");
+			expect(run.output.match(/Plovent: no-map changes/gu)).toHaveLength(1);
 		},
 		BUILD_TIMEOUT,
 	);

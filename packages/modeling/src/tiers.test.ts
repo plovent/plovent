@@ -103,7 +103,7 @@ describe("TestTierScheduleId", () => {
 	});
 
 	it("test_pre_tier_schedule_id_parses_to_itself", () => {
-		// PostHog's first scheduler keyed a DAG's one schedule by its bare id; plovent never
+		// PostHog's first scheduler keyed a DAG's one schedule by its bare id; Plovent never
 		// had it, but a key that is not a tier's must still read as no tier, not as a cadence
 		expect(isTierKey(DAG_ID)).toBe(false);
 		expect(intervalSecondsFromTierKey(DAG_ID)).toBeNull();
@@ -359,7 +359,7 @@ describe("TestMaybeReconcileDag", () => {
 	});
 });
 
-describe("plovent: what a reconcile reports", () => {
+describe("Plovent: what a reconcile reports", () => {
 	it("orders writes by cadence and reports drifted targets", () => {
 		// ep's 15min target leaves mv's own 6h above its new ceiling: mv runs at 15min anyway
 		const project = graph(

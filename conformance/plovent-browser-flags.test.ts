@@ -1,6 +1,6 @@
 /**
- * Feature flags from plovent's own browser library, end to end: a page's
- * `@plovent/browser/flags` asks plovent's own router for `/flags` v3 and
+ * Feature flags from Plovent's own browser library, end to end: a page's
+ * `@plovent/browser/flags` asks Plovent's own router for `/flags` v3 and
  * reads its typed values; a server rendering the page asks first
  * (`fetchFlags`), so the page starts with them; and the exposure the page
  * reports, delivered over Capture V1, is what the `experiment_exposures`
@@ -167,7 +167,7 @@ afterAll(() => {
 	for (const done of cleanups) done();
 });
 
-describe("@plovent/browser's flags, through plovent", () => {
+describe("@plovent/browser's flags, through Plovent", () => {
 	const page = async (deployed: Awaited<ReturnType<typeof deployment>>, more = {}) => {
 		const { createPostHog, analytics, flags } = await library();
 		return createPostHog({

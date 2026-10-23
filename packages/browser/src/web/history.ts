@@ -3,7 +3,7 @@
  * dea3a53a4094c7bef72ab60f0e365a68000dfd75:
  * posthog-js packages/browser/src/extensions/history-autocapture.ts.
  *
- * Changed for plovent: `stop()` also unwraps `pushState` and
+ * Changed for Plovent: `stop()` also unwraps `pushState` and
  * `replaceState`, so a client that has shut down no longer sits in the page's
  * history calls.
  */

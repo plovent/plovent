@@ -1,5 +1,5 @@
 /**
- * Alerts' evaluation: PostHog's detectors and checks, as plovent runs them —
+ * Alerts' evaluation: PostHog's detectors and checks, as Plovent runs them —
  * insight alerts, SQL and metrics among them (API.md §5.29), and the shared
  * lifecycle logs alerts run on (§5.41).
  */

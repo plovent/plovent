@@ -10,7 +10,7 @@
  *   its unique key, and what stands in the way, in PostHog's words. Every rule
  *   of PostHog's, in DataFusion's terms — `QUALIFY` is a window function, and
  *   the clock, `random` and `uuid` are what make a run nondeterministic — and
- *   two of plovent's: no pipe syntax, and a window whose start does not move,
+ *   two of Plovent's: no pipe syntax, and a window whose start does not move,
  *   as an upsert never deletes what a moving window leaves behind.
  * - **The rewrite** (`injectIncrementalFilter`): the query narrowed to its
  *   key's window, `[since, until)`, edited in place by the parser's positions

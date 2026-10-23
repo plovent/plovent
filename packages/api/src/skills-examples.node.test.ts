@@ -1,5 +1,5 @@
 /**
- * Every example in plovent's own skills (API.md §5.44), asked of the real
+ * Every example in Plovent's own skills (API.md §5.44), asked of the real
  * API: each request a skill shows, in the order a reader meets it, of one
  * project a skill. The project is `fixtures/views.ts`'s — its imports object
  * on `node:sqlite`, DuckDB answering — with its library object (endpoints),
@@ -265,7 +265,7 @@ const where = (example: SkillExample) =>
 	`${example.file}:${example.line} ${example.kind === "sql" ? "sql" : `${example.method} ${example.path}`}`;
 
 describe.skipIf(!hasDuckDbIceberg() || !hasUv())(
-	"plovent's skills: every example, as written",
+	"Plovent's skills: every example, as written",
 	() => {
 		beforeAll(() => {
 			vi.useFakeTimers({ toFake: ["Date"] });

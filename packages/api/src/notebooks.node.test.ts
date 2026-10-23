@@ -9,7 +9,7 @@
  * parameterized one's rows as pytest names them. They run over a project's
  * real `LibraryDO`, on `node:sqlite`.
  *
- * Asserted as PostHog asserts, but where plovent differs by design:
+ * Asserted as PostHog asserts, but where Plovent differs by design:
  * - A notebook is its `markdown`: PostHog's ProseMirror `content` and its
  *   `text_content` are refused by name, so its rich-text cases are refused
  *   here, and its filtering cases, seeded as rich text, are written as the
@@ -681,7 +681,7 @@ describe("TestMarkdownCollabStream (products/notebooks/backend/test/test_collab.
 	});
 });
 
-describe("notebooks: plovent's own", () => {
+describe("notebooks: Plovent's own", () => {
 	it("needs the version a markdown save was made from", async () => {
 		const p = project();
 		const notebook = await create(p);

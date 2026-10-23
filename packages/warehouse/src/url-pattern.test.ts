@@ -14,10 +14,10 @@
  * PostHog's unpatched code.
  *
  * Left out: `TestBucketSettingsAreAllTriaged`, which audits Django settings
- * plovent doesn't have (the deployment lists its buckets); the rest of
+ * Plovent doesn't have (the deployment lists its buckets); the rest of
  * `test_util.py`, which isn't about URLs (column order kept through jsonb,
  * ClickHouse type names, tables looked up in the database); and the table
- * API's credential and upload rules. The R2 cases are plovent's.
+ * API's credential and upload rules. The R2 cases are Plovent's.
  */
 
 import { describe, expect, it } from "vitest";
@@ -295,7 +295,7 @@ describe("TestTable", () => {
 	});
 });
 
-describe("R2, where a plovent deployment's own buckets are", () => {
+describe("R2, where a Plovent deployment's own buckets are", () => {
 	const account = "0123456789abcdef0123456789abcdef";
 
 	it.each([
@@ -344,7 +344,7 @@ describe("read as Python reads it (each answer PostHog's code's, under Python 3.
 		["https:///x.csv", "URL pattern must include a valid hostname."],
 		["https:acme.example/x", "URL pattern must include a valid hostname."],
 		["https://acme.example/%5Cx", "Invalid URL: ambiguous authority"],
-		// Python's parser raises, and PostHog with it; plovent refuses the URL.
+		// Python's parser raises, and PostHog with it; Plovent refuses the URL.
 		["https://[1.2.3.4]/x", "Invalid URL"],
 		["https://[::1/x", "Invalid URL"],
 		["https://[fe80::1%25eth0]/x", "Private IP address not allowed"],

@@ -203,7 +203,7 @@ function asking(required: ApprovalRequired["request"], url: string): Json {
 		params: {
 			mode: "url",
 			url,
-			message: `An agent asks to change ${required.item_key}, past what this project lets agents do alone: ${required.refused.detail} Open plovent's page to approve or deny it, then return here.`,
+			message: `An agent asks to change ${required.item_key}, past what this project lets agents do alone: ${required.refused.detail} Open Plovent's page to approve or deny it, then return here.`,
 		},
 	};
 }

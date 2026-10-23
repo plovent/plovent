@@ -33,7 +33,7 @@
  * levels between the bounds, N/A one more question; no reasoning, and a
  * verdict's probability kept.
  *
- * Where plovent differs by design:
+ * Where Plovent differs by design:
  * - Workers AI and AI Gateway's catalogue take no key: they are the
  *   deployment's own. A model there not found or not permitted is the user's
  *   to fix, as on their own key, and turns the evaluation off; Workers AI's

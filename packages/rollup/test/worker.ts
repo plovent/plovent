@@ -25,6 +25,6 @@ export class WalkingRollupDO extends RollupDO {
 
 export default {
 	fetch(): Response {
-		return new Response("plovent rollup test worker", { status: 200 });
+		return new Response("Plovent rollup test worker", { status: 200 });
 	},
 };

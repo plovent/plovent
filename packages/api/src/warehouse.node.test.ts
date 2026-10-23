@@ -11,7 +11,7 @@
  * with the ORM, these write it straight to the object's tables; where they
  * describe a Temporal schedule, these read the object's (`scheduleOf`).
  *
- * Asserted as PostHog asserts, but where plovent differs by design:
+ * Asserted as PostHog asserts, but where Plovent differs by design:
  * - Only Stripe. A test whose source is Postgres or Redshift for no reason
  *   of its own (prefixes, the full-refresh clock, a schedule, a schema
  *   discovery cannot find) uses a Stripe source, and says so.
@@ -1547,7 +1547,7 @@ describe("TestExternalDataSource", () => {
 			"supports_column_selection",
 			"api_version",
 			"api_version_deprecation",
-			// plovent's, after PostHog's: the source's webhook in brief, none here.
+			// Plovent's, after PostHog's: the source's webhook in brief, none here.
 			"webhook",
 		]);
 		expect(read.body.webhook).toBeNull();
@@ -1907,7 +1907,7 @@ describe("TestExternalDataSource", () => {
 		expect(refreshed.body.detail).toBe("Could not fetch schemas from source.");
 	});
 
-	it("test_database_schema_unknown_source_type (refused as every type but Stripe is, in plovent's words)", async () => {
+	it("test_database_schema_unknown_source_type (refused as every type but Stripe is, in Plovent's words)", async () => {
 		const p = await project();
 		const answer = await p.call("POST", "/v0/external_data_sources/database_schema", {
 			source_type: "GoogleAds-",
@@ -2355,7 +2355,7 @@ describe("TestExternalDataSchema", () => {
 		});
 	});
 
-	it("test_incremental_fields_missing_source_type (a source of no type plovent has, and no settings)", async () => {
+	it("test_incremental_fields_missing_source_type (a source of no type Plovent has, and no settings)", async () => {
 		const p = await project();
 		const source = await sourceRecord(
 			p,
@@ -3700,9 +3700,9 @@ describe("TestSchemaDisplayStatus", () => {
 	});
 });
 
-// ---- plovent's own ------------------------------------------------------------------
+// ---- Plovent's own ------------------------------------------------------------------
 
-describe("imports, as plovent keeps them", () => {
+describe("imports, as Plovent keeps them", () => {
 	it("keeps a source's secret settings sealed to it, never in what it keeps or answers", async () => {
 		const p = await project();
 		const made = await p.call(
@@ -3841,7 +3841,7 @@ describe("imports, as plovent keeps them", () => {
 	});
 });
 
-describe("stopping a sync, and a table's data (from the code: PostHog's reasons, and plovent's catalog)", () => {
+describe("stopping a sync, and a table's data (from the code: PostHog's reasons, and Plovent's catalog)", () => {
 	it("stops a running sync turned off with PostHog's reason, and one deleted with its own", async () => {
 		const p = await project();
 		const made = await p.call(

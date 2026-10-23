@@ -29,7 +29,7 @@
  * query (2), and ClickHouse's planner: `EXPLAIN` and `indexHint` (2). A
  * team's checks are the project's, so the two team mismatches become every
  * read keeping to the project. The `date_to` clamp's bound is 10 minutes,
- * PostHog's 5: logs land here on a five-minute roll. And plovent's own: the
+ * PostHog's 5: logs land here on a five-minute roll. And Plovent's own: the
  * simulation's empty buckets filled, as PostHog's `_fill_empty_buckets`
  * (`presentation/views/alerts_api.py`) fills them.
  */
@@ -1780,7 +1780,7 @@ describe.skipIf(!hasDuckDb())("TestHoistedConfigProperties", () => {
 });
 
 // ---------------------------------------------------------------------------
-// plovent's own: the simulation's empty buckets filled, as `_fill_empty_buckets`.
+// Plovent's own: the simulation's empty buckets filled, as `_fill_empty_buckets`.
 
 describe("the simulation's buckets, filled", () => {
 	const T = micros("2025-12-16 10:00:00");
@@ -1838,7 +1838,7 @@ describe("the simulation's buckets, filled", () => {
 	});
 });
 
-// The newest arrival a check's windows may end at (plovent's own, standing
+// The newest arrival a check's windows may end at (Plovent's own, standing
 // in for PostHog's four Kafka checkpoint tests); the manifests' bounds it
 // reads are pinned in `@plovent/iceberg`'s `newest-arrival.test.ts`.
 describe("a table's newest arrival", () => {

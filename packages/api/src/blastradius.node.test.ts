@@ -2,12 +2,12 @@
  * Whom a flag reaches (API.md §5.45), through `handleApi` over DuckDB:
  * PostHog's `TestBlastRadius` (`products/feature_flags/backend/api/test/
  * test_feature_flag.py` at 0d892228384f, MIT), ported case by case with
- * its numbers, on plovent's persons, groups and Rules v2 conditions; then
- * what is plovent's own: a negated condition, a condition on another flag,
+ * its numbers, on Plovent's persons, groups and Rules v2 conditions; then
+ * what is Plovent's own: a negated condition, a condition on another flag,
  * a flag's reach rule by rule, and a dry run's before and after.
  *
  * Not ported: the cases weighing a condition on another flag by its odds
- * (`FlagDependencyEstimator`), which plovent counts as though it held; the
+ * (`FlagDependencyEstimator`), which Plovent counts as though it held; the
  * ClickHouse argMax modifier's; and the persons listing's.
  */
 
@@ -763,7 +763,7 @@ describe.skipIf(!hasDuckDb())("PostHog's TestBlastRadius, ported", () => {
 	});
 });
 
-describe.skipIf(!hasDuckDb())("plovent's own", () => {
+describe.skipIf(!hasDuckDb())("Plovent's own", () => {
 	it("reads people as they are now: their latest version, the erased and merged-away left out", async () => {
 		const d = await deployment({
 			persons: [

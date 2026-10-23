@@ -6,7 +6,7 @@
  * rules, marked `cv: '2024-10'` so that PostHog's player knows to inflate them,
  * with fflate synchronously or the browser's own gzip (gzip.ts) asynchronously.
  *
- * Changed for plovent: a module of its own, which keeps whether the browser's
+ * Changed for Plovent: a module of its own, which keeps whether the browser's
  * gzip has failed, as posthog-js's recorder module does, and takes a logger
  * for what it reports. fflate is a part of the recorder of its own
  * (sync-gzip.ts), loaded when the page is idle: until it has, an event that

@@ -17,7 +17,7 @@ export const Route = createFileRoute("/start/$account")({
 	}),
 	loader: ({ params }) => loadAccount({ data: params.account }),
 	head: ({ loaderData }) => ({
-		meta: [{ title: `${loaderData?.account.name ?? "Account"} · plovent` }],
+		meta: [{ title: `${loaderData?.account.name ?? "Account"} · Plovent` }],
 	}),
 	component: Account,
 });

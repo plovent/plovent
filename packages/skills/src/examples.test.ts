@@ -4,15 +4,15 @@
  * tool references are held to PostHog's tests of its skill lint at
  * `019dfc5109` (`products/posthog_ai/scripts/test/test_build_skills.py`'s
  * `test_check_tool_references_suggests_real_tool` and
- * `…_reports_line_and_column`), its tools renamed to plovent's form and
- * backticked, as plovent's convention names a tool; there a finding warns,
+ * `…_reports_line_and_column`), its tools renamed to Plovent's form and
+ * backticked, as Plovent's convention names a tool; there a finding warns,
  * here it fails.
  */
 
 import { describe, expect, it } from "vitest";
 import { examplesIn, fencedBlocks, toolMentions, toolProblems } from "./examples.ts";
 
-/** PostHog's `_REF_TOOLS`, in plovent's snake case. */
+/** PostHog's `_REF_TOOLS`, in Plovent's snake case. */
 const TOOLS = new Set([
 	"execute_sql",
 	"experiment_ship_variant",
@@ -57,7 +57,7 @@ describe("tool references (test_build_skills.py)", () => {
 	});
 });
 
-describe("plovent's convention for naming a tool", () => {
+describe("Plovent's convention for naming a tool", () => {
 	it("finds a tool backticked before 'tool', and every one of a list before 'tools', across lines", () => {
 		const text = [
 			"Over MCP, the `trend`, `funnel`",

@@ -1,5 +1,5 @@
 /**
- * What an experiment's results say to do: plovent's verdict over the
+ * What an experiment's results say to do: Plovent's verdict over the
  * statistics `experiment-results.ts` runs, PostHog's, read as they are — a
  * variant is significant only as they say, at the experiment's own level.
  *
@@ -15,7 +15,7 @@
  *   variant significantly against a guardrail's goal — a secondary metric,
  *   or one its guardrails name — whenever that is known, early or not: pause
  *   it, as a guardrail's breach would. Read early, a harm is judged as
- *   plovent's guardrail checks judge a breach (`@plovent/flags`'
+ *   Plovent's guardrail checks judge a breach (`@plovent/flags`'
  *   `guardrails.ts`): a frequentist sequential test from its sums, always
  *   valid however early or often it is read, at their `alpha`, each side
  *   past their `min_exposures`; so an early harm is never hidden, nor a
@@ -23,7 +23,7 @@
  *   statistics say, as a winner's is. PostHog's guidance flags the
  *   trade-off for a person and warns against ending on early results
  *   (`products/experiments/skills/configuring-experiment-analytics/references/interpreting-results.md`
- *   at `c91dc0dd1d`); plovent stops early only on a test built to be read
+ *   at `c91dc0dd1d`); Plovent stops early only on a test built to be read
  *   early, since no person may be watching, and tells the agent to say so.
  *   Where the project leaves stopping an experiment to a person
  *   (`agent_writes.stop_experiments: false`), an agent is told to ask one
@@ -210,7 +210,7 @@ export function sizingOf(
 /**
  * What a control's sums give to size by, where they give a statistic: its
  * value, and its variance per exposed one — a mean's as measured, s² over its
- * sums (plovent's, where PostHog guesses it from the mean), a ratio's or a
+ * sums (Plovent's, where PostHog guesses it from the mean), a ratio's or a
  * retention's by the delta method (PostHog's).
  */
 export function baselineOfSums(
@@ -362,7 +362,7 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 	const harmed = harmsOf(input, decides, !actable);
 
 	const name = decides.name;
-	// In the words, quoted, as every name a person gave is in plovent's messages (agentpolicy's `quoted`).
+	// In the words, quoted, as every name a person gave is in Plovent's messages (agentpolicy's `quoted`).
 	const named = JSON.stringify(name);
 	const sizedFor = {
 		minimum_detectable_effect: input.minimum_detectable_effect,

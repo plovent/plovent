@@ -8,13 +8,13 @@
  * test makes with `Evaluation.objects.create` is saved as the model saves one
  * (`saveEvaluationModel`) and written to the store; a provider key, and the
  * project's active key, are written as documents of theirs, as PostHog's
- * tests write the rows. Below PostHog's, plovent's own, each `plovent:`.
+ * tests write the rows. Below PostHog's, Plovent's own, each `plovent:`.
  *
  * Cases: test_evaluations.py has 153 (101 functions), 120 ported;
  * test_evaluation_runs.py 12, 6 ported; test_evaluation_directories.py 7, 6
  * ported.
  *
- * Asserted as PostHog asserts, but where plovent differs by design:
+ * Asserted as PostHog asserts, but where Plovent differs by design:
  * - Errors are this API's: `attr` a path (`model_configuration.provider` for
  *   PostHog's `model_configuration__provider`), a dry run's refusals too
  *   (PostHog answers those `{"error": …}`); a list is
@@ -23,12 +23,12 @@
  * - A judge needs a model: one PostHog's tests make without is made with
  *   their default, openai's `gpt-5-mini`; PostHog's model-less configs are not
  *   built.
- * - Providers and keys are plovent's (PROVIDERS): PostHog's six on a key, and
+ * - Providers and keys are Plovent's (PROVIDERS): PostHog's six on a key, and
  *   `workers_ai` and `ai_gateway` on none. Clef on Workers AI stands where
  *   System One does, its rules System One's: the `system_one` rows run on
  *   `@cf/cloudflare/clef`, with no key, and a categorical row's evaluation
  *   has its options, which the model needs to save one.
- * - Enabling checks what the evaluation runs on here (plovent's own, tested
+ * - Enabling checks what the evaluation runs on here (Plovent's own, tested
  *   below PostHog's): the deployment runs evaluations, a key provider's `ok`
  *   key and ENCRYPTION_KEY, the AI binding for Workers AI and sentiment, a
  *   gateway for AI Gateway. Every test's deployment has them, unless it says.
@@ -80,7 +80,7 @@
  *   nothing to run on (`noSamplesMessage`). The previews themselves read
  *   units as a run reads them (`evaluationunits.ts`), held to PostHog's
  *   `run_hog_eval_over_recent_traces` and `_sessions` cases in `trace.test.ts`
- *   and `session.test.ts`; here, plovent's own, the route answers them.
+ *   and `session.test.ts`; here, Plovent's own, the route answers them.
  */
 
 import { execFileSync } from "node:child_process";
@@ -1388,7 +1388,7 @@ describe("TestEvaluationConfigsApi", () => {
 		expect(conditions[0]?.properties[0]?.key).toBe("$ai_model_name");
 	});
 
-	// PostHog drops an unknown key (MCP sent `sampling_rate`); plovent refuses it, naming it (§3.3).
+	// PostHog drops an unknown key (MCP sent `sampling_rate`); Plovent refuses it, naming it (§3.3).
 	it("test_unknown_condition_keys_are_dropped_and_rollout_percentage_defaults_to_100", async () => {
 		const p = await project();
 		const typo = await p.call(
@@ -1997,9 +1997,9 @@ describe("TestEvaluationDirectoriesApi", () => {
 	});
 });
 
-// ---- plovent's own --------------------------------------------------------------------
+// ---- Plovent's own --------------------------------------------------------------------
 
-describe("plovent: an evaluation's answer", () => {
+describe("Plovent: an evaluation's answer", () => {
 	it("is PostHog's serializer's fields in its order, a key's name beside its id, conditions without their bytecode", async () => {
 		const p = await project();
 		const key = await p.key({ provider: "openai", name: "Team key", state: "ok" });
@@ -2074,7 +2074,7 @@ describe("plovent: an evaluation's answer", () => {
 	});
 });
 
-describe("plovent: what a write takes", () => {
+describe("Plovent: what a write takes", () => {
 	it.each([
 		["a read-only field", { status: "active" }, "status", "`status` is read only: leave it out"],
 		[
@@ -2443,7 +2443,7 @@ describe("plovent: what a write takes", () => {
 	});
 });
 
-describe("plovent: turning an evaluation on where it can run", () => {
+describe("Plovent: turning an evaluation on where it can run", () => {
 	const NO_AI: ModelTransport = { fetch: async () => new Response("{}") };
 	const sentiment = {
 		name: "Sentiment",
@@ -2565,7 +2565,7 @@ describe("plovent: turning an evaluation on where it can run", () => {
 	});
 });
 
-describe("plovent: changes over newer ones, and the definitions copy", () => {
+describe("Plovent: changes over newer ones, and the definitions copy", () => {
 	it("refuses a change made over a newer one, an evaluation's or a folder's", async () => {
 		const p = await project();
 		const made = await createdJudge(p);
@@ -2609,7 +2609,7 @@ describe("plovent: changes over newer ones, and the definitions copy", () => {
 	});
 });
 
-describe("plovent: dry runs", () => {
+describe("Plovent: dry runs", () => {
 	it.skipIf(!DUCKDB)(
 		"answers a trace's or session's preview with nothing to run on, saying why",
 		async () => {
@@ -2876,7 +2876,7 @@ describe("plovent: dry runs", () => {
 	});
 });
 
-describe("plovent: one-off runs", () => {
+describe("Plovent: one-off runs", () => {
 	const setUp = async (deps?: Partial<EvaluationsDeps> | null) => {
 		const p = await project(deps === undefined ? {} : { deps });
 		const evaluation = await p.create({
@@ -3005,7 +3005,7 @@ describe("plovent: one-off runs", () => {
 	});
 });
 
-describe("plovent: folders and templates", () => {
+describe("Plovent: folders and templates", () => {
 	it("answers a folder with its count, and the list by name", async () => {
 		const p = await project();
 		const made: Answer[] = [];

@@ -6,7 +6,7 @@
  * which sources only look fresh.
  *
  * PostHog reads these off its Node and Edge rows; here the warehouse
- * object hands them over as plain data. Its sources, in plovent's terms:
+ * object hands them over as plain data. Its sources, in Plovent's terms:
  * - `events`, `persons` and `groups` stream, so set no floor;
  * - a synced table delivers at its schema's `sync_frequency`, and one that
  *   does not sync — `never`, paused or gone — is best-effort: it sets no

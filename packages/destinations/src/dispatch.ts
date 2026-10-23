@@ -7,7 +7,7 @@
  * for the consumer to run; what the filters counted and logged is queued
  * beside the matches, one message a batch. Only `destination`s hear events,
  * as PostHog's events consumer loads only those (`cdp-events.consumer.ts`);
- * internal destinations hear the internal events plovent emits (`internal.ts`).
+ * internal destinations hear the internal events Plovent emits (`internal.ts`).
  *
  * Inputs are not built here, so secrets never travel through the queue:
  * the consumer builds them when it runs the function. An invocation too big
@@ -285,7 +285,7 @@ export function destinationDispatcher(deps: DispatchDeps): DestinationDispatcher
 				(async () => {
 					const definitions = await deps.definitions(projectId, now());
 					// Functions on person updates run from those, not from events; internal
-					// destinations from the internal events plovent emits.
+					// destinations from the internal events Plovent emits.
 					const functions = ((definitions.destinations ?? []) as StoredHogFunction[]).filter(
 						(fn) => hearsEvents(fn) && (fn.filters?.source ?? "events") === "events",
 					);

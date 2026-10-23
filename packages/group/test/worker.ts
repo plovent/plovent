@@ -4,6 +4,6 @@ export { GroupDO } from "../src/do.ts";
 
 export default {
 	fetch(): Response {
-		return new Response("plovent group test worker", { status: 200 });
+		return new Response("Plovent group test worker", { status: 200 });
 	},
 };

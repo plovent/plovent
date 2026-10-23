@@ -9,7 +9,7 @@
  * itself adopted from https://github.com/rrweb-io/rrweb/pull/1105 (MIT,
  * (c) rrweb contributors): `rrweb/network@1`, a recording's network requests.
  *
- * Changed for plovent: fetch is wrapped only by posthog-js's newer wrapper,
+ * Changed for Plovent: fetch is wrapped only by posthog-js's newer wrapper,
  * which calls the page's fetch before it reads anything, so a rejection keeps
  * the page's own call stack; the older one, which posthog-js keeps behind
  * `__preview_replay_sync_fetch` for recorders loaded from its CDN by older
@@ -547,7 +547,7 @@ const exposesServerTiming = (event: PerformanceEntry | null): event is Performan
 
 /**
  * Cloudflare's Ray ID for the request, `cf-ray`, which names it in
- * Cloudflare's logs and traces. plovent's addition: it is kept for every
+ * Cloudflare's logs and traces. Plovent's addition: it is kept for every
  * request recorded, whether or not headers are, so that a failed request in a
  * recording leads to what Cloudflare kept of it. It names a request, not a
  * person.

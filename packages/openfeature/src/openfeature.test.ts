@@ -21,7 +21,7 @@ function recording(...answers: Array<() => Response>) {
 	return { requests, fetch };
 }
 
-/** The events a recorded request carries, read by plovent's own Capture V1 decoder. */
+/** The events a recorded request carries, read by Plovent's own Capture V1 decoder. */
 async function decoded(request: Request) {
 	const batch = await readV1Batch(request.clone(), readV1Context(request.headers));
 	return batch.events.map((event) => event.wire);
@@ -116,7 +116,7 @@ describe("exposureOf", () => {
 });
 
 describe("CaptureClient", () => {
-	it("sends what plovent's own Capture V1 decoder takes", async () => {
+	it("sends what Plovent's own Capture V1 decoder takes", async () => {
 		const { requests, fetch } = recording();
 		const client = new CaptureClient({ host: `${HOST}/`, token: TOKEN, fetch });
 		client.capture({ event: "signup", distinct_id: "user-42", properties: { plan: "pro" } });
@@ -149,7 +149,7 @@ describe("CaptureClient", () => {
 		expect(requests).toHaveLength(1);
 	});
 
-	it("retries what plovent asks to have back, and stops at a refusal", async () => {
+	it("retries what Plovent asks to have back, and stops at a refusal", async () => {
 		const kept = crypto.randomUUID();
 		const { requests, fetch } = recording(
 			() => new Response("busy", { status: 503 }),
@@ -172,7 +172,7 @@ describe("CaptureClient", () => {
 			"2",
 			"3",
 		]);
-		// The third carried only the event plovent asked to have back.
+		// The third carried only the event Plovent asked to have back.
 		const third = await decoded(requests[2] as Request);
 		expect(third.map((event) => event?.uuid)).toEqual([kept]);
 		expect(errors).toHaveLength(1);

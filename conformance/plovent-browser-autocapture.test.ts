@@ -1,10 +1,10 @@
 /**
  * @vitest-environment jsdom
  *
- * Autocapture, heatmaps and dead clicks from plovent's own browser library,
+ * Autocapture, heatmaps and dead clicks from Plovent's own browser library,
  * end to end: a page with `@plovent/browser` and its `autocapture()`,
  * `heatmaps()` and `deadClicks()` extensions, every request it makes going
- * through plovent's own router as a deployment answers it. Remote config lets
+ * through Plovent's own router as a deployment answers it. Remote config lets
  * autocapture run and turns heatmaps and dead clicks on for the project
  * (`HEATMAPS_OPT_IN`, `CAPTURE_DEAD_CLICKS`), and Capture V1 keeps what is
  * sent. Then what was kept is asked as the API answers it, read through
@@ -160,7 +160,7 @@ interface Results {
 }
 
 describe.skipIf(!hasDuckDb())(
-	"@plovent/browser's autocapture, heatmaps and dead clicks, through plovent",
+	"@plovent/browser's autocapture, heatmaps and dead clicks, through Plovent",
 	() => {
 		it("keeps a click as $autocapture, a heatmap point and a dead click, and the API counts each", async () => {
 			const deployed = deployment();

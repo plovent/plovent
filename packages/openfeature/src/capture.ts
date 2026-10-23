@@ -1,10 +1,10 @@
 /**
- * Sends events to plovent from a server or a Worker: Capture V1, plovent's
+ * Sends events to Plovent from a server or a Worker: Capture V1, Plovent's
  * own wire (API.md §2), over `fetch` alone, so the same code runs in workerd,
  * Node and Bun. Events captured together wait a moment and go out as one
  * batch; a Worker passes its `waitUntil` so the send outlives the response.
  *
- * A send that fails is retried twice, and only the events plovent asked to
+ * A send that fails is retried twice, and only the events Plovent asked to
  * have back; then it is given up and reported to `onError`. Analytics must
  * never break the app, so nothing here throws at the caller.
  */
@@ -56,11 +56,11 @@ interface WireEvent {
 	properties: Record<string, unknown>;
 }
 
-/** A send plovent refused outright: not worth retrying. */
+/** A send Plovent refused outright: not worth retrying. */
 export class CaptureError extends Error {
 	readonly status: number;
 	constructor(status: number, detail: string) {
-		super(`plovent refused the events with ${status}: ${detail}`);
+		super(`Plovent refused the events with ${status}: ${detail}`);
 		this.name = "CaptureError";
 		this.status = status;
 	}
@@ -167,7 +167,7 @@ export class CaptureClient {
 			}
 			if (attempt < ATTEMPTS) await sleep(retryDelay(response, attempt));
 		}
-		throw new Error(`plovent did not take ${pending.length} events after ${ATTEMPTS} attempts`);
+		throw new Error(`Plovent did not take ${pending.length} events after ${ATTEMPTS} attempts`);
 	}
 
 	#request(events: WireEvent[], attempt: number): Request {

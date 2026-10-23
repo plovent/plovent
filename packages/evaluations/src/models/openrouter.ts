@@ -38,7 +38,7 @@ import type { KeyCheck, ModelTransport, ProviderAdapter } from "./types.ts";
 export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 
 /**
- * OpenRouter's app attribution. PostHog names itself here; plovent names
+ * OpenRouter's app attribution. PostHog names itself here; Plovent names
  * itself by title only, as it has no domain of its own yet to send as
  * `HTTP-Referer`.
  */

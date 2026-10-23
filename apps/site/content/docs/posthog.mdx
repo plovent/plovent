@@ -3,13 +3,13 @@ title: PostHog's SDKs
 description: What sends here when you change one host, and what that promises.
 ---
 
-plovent speaks PostHog's protocol, so a setup that sends to PostHog can send here by changing its host. Point the SDK at your deployment, with `/posthog` after it:
+Plovent speaks PostHog's protocol, so a setup that sends to PostHog can send here by changing its host. Point the SDK at your deployment, with `/posthog` after it:
 
 ```ts
 posthog.init("phc_…", { api_host: "https://plovent.example.com/posthog" });
 ```
 
-That is a way in, not a promise of parity with PostHog. What is promised is what has been recorded: each SDK below, at its version, sending through its own transport under PostHog's own compliance contracts, every request replayed through plovent on every test run.
+That is a way in, not a promise of parity with PostHog. What is promised is what has been recorded: each SDK below, at its version, sending through its own transport under PostHog's own compliance contracts, every request replayed through Plovent on every test run.
 
 | SDK            | Recorded at        |
 | -------------- | ------------------ |
@@ -30,6 +30,6 @@ Two exceptions in where to point them: posthog-ruby's capture keeps only the hos
 
 An event is acknowledged as fast as PostHog acknowledges it, but lands in the tables on a five-minute roll, so a number can be up to about five minutes behind, where PostHog's is seconds. An SDK cannot tell the difference.
 
-## plovent's own client
+## Plovent's own client
 
-[`@plovent/browser`](/docs/install) is the main path for a website: PostHog's next browser client, ported, with the page, device and campaign context, error tracking, flags, session replay, autocapture, heatmaps and dead clicks, consent handled by default, and where what only plovent does lives.
+[`@plovent/browser`](/docs/install) is the main path for a website: PostHog's next browser client, ported, with the page, device and campaign context, error tracking, flags, session replay, autocapture, heatmaps and dead clicks, consent handled by default, and where what only Plovent does lives.

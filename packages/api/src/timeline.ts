@@ -146,7 +146,7 @@ interface Masking {
 	selectors: Selector[];
 }
 
-/** plovent's recorder's classes and posthog-js's: masked text, and elements left out. */
+/** Plovent's recorder's classes and posthog-js's: masked text, and elements left out. */
 const RECORDER_CLASSES = ["plovent-mask", "ph-mask", "plovent-no-capture", "ph-no-capture"];
 
 /** The patterns the two recorders name their classes by, as `String(RegExp)` writes them. */

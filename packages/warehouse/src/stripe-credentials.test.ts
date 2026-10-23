@@ -12,7 +12,7 @@
  *
  * Left out: OAuth's integration and token lookups (`TestGetApiKey`, the
  * OAuth case of the configuration message, the generic reason for a lookup
- * that fails), as plovent's source is handed its key; the `oauth` flag's
+ * that fails), as Plovent's source is handed its key; the `oauth` flag's
  * effect on probing Account is kept.
  */
 

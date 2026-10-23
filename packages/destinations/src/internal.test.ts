@@ -18,7 +18,7 @@
  *
  * Left out: parsing Kafka's messages and its retries, and team filtering,
  * which a project's own object has no use for; the hog flows (workflows) the
- * same consumer starts, which plovent does not have; of `test_destinations.py`,
+ * same consumer starts, which Plovent does not have; of `test_destinations.py`,
  * the alert API's Slack destinations — their groups, duplicates and grouped
  * deletes (`TestAlertDestinationGroupKey`, `TestGroupAlertDestinationRows`,
  * `TestRaiseIfAlertAlreadyHasTheseDestinationConfigs`,
@@ -467,7 +467,7 @@ describe("TestRedactUrlsInName", () => {
 });
 
 // ---------------------------------------------------------------------------
-// plovent's own: emitting, end to end, and what deleting an alert reaches.
+// Plovent's own: emitting, end to end, and what deleting an alert reaches.
 
 const CONTEXT_FILTERS: FilterContext = { actions: new Map() };
 

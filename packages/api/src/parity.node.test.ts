@@ -215,7 +215,7 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 	"/v0/error_tracking/spike_events":
 		"the spikes found as exceptions arrived, kept in the issues object",
 	"/v0/error_tracking/threshold_config":
-		"a project's threshold, plovent's own, kept in the issues object",
+		"a project's threshold, Plovent's own, kept in the issues object",
 	"/v0/error_tracking/cloudflare":
 		"a project's link to Cloudflare Workers Issues, kept in the issues object (API.md §5.22)",
 	"/v0/error_tracking/cloudflare/webhook": "Cloudflare's deliveries, which PostHog has none of",

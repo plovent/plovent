@@ -1,5 +1,5 @@
 /**
- * The release and symbol set calls against plovent's own handlers, served
+ * The release and symbol set calls against Plovent's own handlers, served
  * over HTTP (`tests/deployment.ts`), with a token holding
  * `error_tracking:write` and nothing else.
  */

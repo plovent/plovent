@@ -289,7 +289,7 @@ const BUILT: readonly Scope[] = [
  * token's, an account's, Access's) and kept as the scopes they stand for,
  * so changing one here changes no token already issued (API.md §3.2).
  * Roles first, by what someone does with the project; then PostHog's own API
- * key presets, where plovent has their scopes (`API_KEY_SCOPE_PRESETS` in
+ * key presets, where Plovent has their scopes (`API_KEY_SCOPE_PRESETS` in
  * PostHog's `frontend/src/lib/scopes.tsx` at 39a866d).
  */
 export const PRESETS = {

@@ -1,6 +1,6 @@
 /**
  * The library object's alarm as the alerts' schedule (API.md §5.29),
- * plovent's own tests: PostHog's scheduler is a Temporal schedule polling
+ * Plovent's own tests: PostHog's scheduler is a Temporal schedule polling
  * every minute (`posthog/temporal/alerts/schedule.py` at `6e7cc9f`), which a
  * Durable Object's one alarm replaces. A write arms it for the earliest due
  * alert; its tick starts a check Workflow for each due alert, once, marking

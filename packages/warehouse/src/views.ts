@@ -47,7 +47,7 @@ export const TERMINAL_MODEL_JOB_STATUSES: ReadonlySet<ModelJobStatus> = new Set(
  */
 export type SettingValue = string | number | boolean | null | string[];
 
-/** A view's query, as kept: plovent SQL (API.md §6) with its own window. */
+/** A view's query, as kept: Plovent SQL (API.md §6) with its own window. */
 export interface ViewQuery {
 	kind: "sql";
 	query: string;

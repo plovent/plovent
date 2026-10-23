@@ -1,6 +1,6 @@
 /**
  * What "Copy for your agent" hands a coding agent: a task line, a working
- * snippet, and plovent's `installing-plovent` skill whole, the file
+ * snippet, and Plovent's `installing-plovent` skill whole, the file
  * `@plovent/skills` ships and every deployment serves, so the brief and the
  * skill cannot drift. Its YAML frontmatter is for the tools that load skills,
  * noise to an agent reading the brief as prose, so it is left out.
@@ -11,10 +11,10 @@
 
 import skill from "@plovent/skills/skills/installing-plovent/SKILL.md?raw";
 
-const TASK = `Add plovent to this site: product analytics, error tracking, feature flags and session replay, landing in my own Cloudflare account.
+const TASK = `Add Plovent to this site: product analytics, error tracking, feature flags and session replay, landing in my own Cloudflare account.
 
-1. Work out what the site is built with, and install plovent as the skill below says for it: TanStack Start, Astro, any other Vite site, or one script tag for anything else.
-2. Ask me for my plovent deployment's URL (PLOVENT_HOST) and the project's token (PLOVENT_PROJECT_TOKEN), and never guess them.
+1. Work out what the site is built with, and install Plovent as the skill below says for it: TanStack Start, Astro, any other Vite site, or one script tag for anything else.
+2. Ask me for my Plovent deployment's URL (PLOVENT_HOST) and the project's token (PLOVENT_PROJECT_TOKEN), and never guess them.
 3. The token that uploads source maps (PLOVENT_API_TOKEN) goes in CI's secrets only: never in a tracked file, and kept out of this conversation where you can.
 4. Build, and check it worked as the skill's "Confirm it worked" says.
 
@@ -61,7 +61,7 @@ export const briefFor = (origin: string) =>
 		TASK,
 		"--- A WORKING START: TanStack Start on Cloudflare ---",
 		SNIPPET,
-		"--- REFERENCE: plovent's installing-plovent skill ---",
+		"--- REFERENCE: Plovent's installing-plovent skill ---",
 		skill
 			.replace(FRONTMATTER, "")
 			.trim()

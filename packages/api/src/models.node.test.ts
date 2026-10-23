@@ -5,14 +5,14 @@
  * `TestSavedQueryRun`, `test_datamodelingjob.py`),
  * `products/data_warehouse/backend/test/test_saved_query_dag_sync_integration.py`'s
  * node types, and `products/data_modeling/backend/test/test_saved_query_materialized_at.py`.
- * Then plovent's own: a view over events materialized, read back and
+ * Then Plovent's own: a view over events materialized, read back and
  * rebuilt; what a run reads and costs, and the budgets that hold it; a
  * materialized view read from its table (decision 9); and erasure
  * (decision 4). Runs are played through `runModels` over the project's real
  * object, SQL answered by DuckDB as Basin SQL would answer it, tables
  * written to an in-memory catalog and read back.
  *
- * Where plovent differs by design (§5.37): `run` of a view never
+ * Where Plovent differs by design (§5.37): `run` of a view never
  * materialized is 400; a cancel marks the view's jobs, which their run
  * stops at, rather than cancelling another run's instance, so it cannot half
  * fail; jobs are listed `{jobs, count, has_more}`, and each project's are

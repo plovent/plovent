@@ -5,7 +5,7 @@
  * types/rrweb.ts, themselves rrweb's own types (MIT, (c) rrweb contributors,
  * https://github.com/rrweb-io/rrweb).
  *
- * Changed for plovent: trimmed to what the recorder reads, an incremental
+ * Changed for Plovent: trimmed to what the recorder reads, an incremental
  * event's data typed loosely by its source, and the record function typed as
  * upstream rrweb 2.1 exports it rather than PostHog's fork of rrweb. As in
  * posthog-js, these are values and types of our own, so that the replay entry

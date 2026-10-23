@@ -10,14 +10,14 @@
  * serializer's `validated_data`, its `{errors}` the serializer's `errors`.
  * A `Decimal` is its text, a float a number.
  *
- * Asserted as PostHog asserts, and where plovent differs by design:
+ * Asserted as PostHog asserts, and where Plovent differs by design:
  * - DRF's float field makes a float of an int, so `{"min": 0}` is kept as
  *   `0.0`; JavaScript has one number for both, so `toEqual` of the payload
  *   stands for PostHog's `assertEqual` of it.
  * - A message DRF leaves bare (`{"non_field_errors": "Only category keys
  *   …"}`) is in a list here, as its others are.
  *
- * Then plovent's own, each checked against PostHog's modules run under
+ * Then Plovent's own, each checked against PostHog's modules run under
  * Django 5.2.17 and DRF 3.17.2 (PostHog's `uv.lock`) while porting: the
  * whole report of each refused passing rule, where PostHog asserts only its
  * field; what a config keeps (key order, normalized keys, sorted
@@ -400,7 +400,7 @@ describe("TestScoreValueValidation", () => {
 	});
 });
 
-// ---- plovent's own ------------------------------------------------------------------
+// ---- Plovent's own ------------------------------------------------------------------
 
 describe("passing rules refused, whole", () => {
 	it.each([

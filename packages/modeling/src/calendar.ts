@@ -9,7 +9,7 @@
  * A calendar's defaults are Temporal's Python SDK's (`ScheduleCalendarSpec`,
  * sdk-python 1.33.0, MIT): second, minute and hour 0, every day, month and
  * weekday, any year. No jitter, start or end time, or exclusion: PostHog's
- * schedules set only jitter, which plovent leaves out.
+ * schedules set only jitter, which Plovent leaves out.
  *
  * Times are epoch milliseconds; Temporal's resolution is a second.
  */

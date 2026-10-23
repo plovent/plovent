@@ -1,11 +1,11 @@
 /**
- * Builds plovent's own skills into `src/catalog.generated.ts`: PostHog's
+ * Builds Plovent's own skills into `src/catalog.generated.ts`: PostHog's
  * `hogli build:skills` (`products/posthog_ai/scripts/build_skills/` at
  * `019dfc5109`) reduced to what a deployment serves. Each directory of
  * `skills/` is a skill: its `SKILL.md` first, then every file under its
  * `references/` and `scripts/`, then any of the repository's own directories
  * it ships (`LINKED`), text only. Its frontmatter is parsed as YAML
- * and held to the Agent Skills spec, and to the form plovent writes a
+ * and held to the Agent Skills spec, and to the form Plovent writes a
  * project's in, so that every parser reads it alike; every file's digest and
  * size are taken over its exact bytes.
  *
@@ -285,7 +285,7 @@ function frontmatterOf(fields: Record<string, unknown>, label: string): SkillFro
 /**
  * One skill, PostHog's `SkillBuilder.build_skill` and its lint: its entry
  * point and files; its frontmatter valid, named for its directory, in the
- * form plovent writes; its links resolving; within SEP-2640's limits.
+ * form Plovent writes; its links resolving; within SEP-2640's limits.
  */
 export function buildSkill(
 	skillDir: string,
@@ -312,7 +312,7 @@ export function buildSkill(
 	const head = renderFrontmatter(frontmatter);
 	if (!text.startsWith(`${head}\n`))
 		throw new Error(
-			`${label}: write the frontmatter as plovent renders it, each value a JSON string, metadata's keys sorted, then a blank line:\n${head}`,
+			`${label}: write the frontmatter as Plovent renders it, each value a JSON string, metadata's keys sorted, then a blank line:\n${head}`,
 		);
 	const body = text.slice(head.length + 1);
 	const sources: [path: string, rel: string][] = [

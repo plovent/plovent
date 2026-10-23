@@ -1,5 +1,5 @@
 /**
- * What plovent's internal events say to a person, in a chat channel or an
+ * What Plovent's internal events say to a person, in a chat channel or an
  * email: PostHog's `EventKindSpec` and the message builders its alert
  * destinations share (`products/alerts_platform/backend/facade/contracts.py`
  * and `products/alerts/backend/logic/destination_configs.py` at `0899a94`,
@@ -16,13 +16,13 @@
  * (`frontend/src/scenes/hog-functions/sub-templates/sub-templates.ts`), and
  * its failure and auto-disable, which PostHog emails its owners
  * (`posthog/templates/email/alert_check_failed_to_evaluate.html`,
- * `alert_disabled.html`); and plovent's own, a subscription's delivery,
+ * `alert_disabled.html`); and Plovent's own, a subscription's delivery,
  * a change request waiting for a person, after PostHog's approval email
  * (`posthog/templates/email/approval_requested.html`), and a gap an agent
  * reported.
  *
- * Where it differs: PostHog's links point into its app, which plovent does
- * not have, so a notice links only where plovent serves a page — a change
+ * Where it differs: PostHog's links point into its app, which Plovent does
+ * not have, so a notice links only where Plovent serves a page — a change
  * request's approval page. Email is text, never HTML: what an event carries
  * is never markup in an inbox.
  *
@@ -253,7 +253,7 @@ export const INSIGHT_ALERT_NOTICES: readonly NoticeSpec[] = [
 		display_kind: "errored",
 		header: "🟡 Alert '{event.properties.alert_name}' couldn't evaluate",
 		intro_lines: [
-			"Plovent could not evaluate this alert. This can happen when the insight or alert settings need attention, or when plovent has a temporary problem.",
+			"Plovent could not evaluate this alert. This can happen when the insight or alert settings need attention, or when Plovent has a temporary problem.",
 		],
 		details: [
 			["Insight", "{event.properties.insight_name}"],

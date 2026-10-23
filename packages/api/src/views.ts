@@ -5,7 +5,7 @@
  * `938cae8f0d`, MIT), kept in the project's imports object
  * (`@plovent/warehouse`'s `models.ts`) beside the synced tables they read.
  *
- * A view is plovent SQL (§6) with its own window, compiled where it is read:
+ * A view is Plovent SQL (§6) with its own window, compiled where it is read:
  * as a CTE of its own compile in front of the query, or, materialized, as a
  * read of its table. Its parents are what that compile reads, so a save that
  * does not compile is refused, and its lineage is never stale. Its runs are
@@ -337,7 +337,7 @@ async function checkName(ctx: ViewsContext, raw: unknown, selfId?: string): Prom
 	return name;
 }
 
-/** A query's shape, PostHog's `validate_query`, as plovent SQL: `{kind: "sql", query, window, timezone}`. */
+/** A query's shape, PostHog's `validate_query`, as Plovent SQL: `{kind: "sql", query, window, timezone}`. */
 function readQuery(raw: unknown): ViewQuery {
 	if (!isObject(raw)) {
 		throw invalid(
@@ -365,7 +365,7 @@ function readQuery(raw: unknown): ViewQuery {
 	if (raw.kind !== undefined && raw.kind !== "sql") {
 		throw invalid(
 			"invalid_value",
-			'`query.kind` is `"sql"`: a view is plovent SQL (§6), not HogQL',
+			'`query.kind` is `"sql"`: a view is Plovent SQL (§6), not HogQL',
 			"query.kind",
 		);
 	}

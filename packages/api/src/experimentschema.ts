@@ -158,10 +158,10 @@ export const RunningTimeCalculation = describe(
 	"PostHog's running-time calculator state: the effect its primary metric is sized for, and the sample and days its estimate gave at launch, which its verdict sizes by until its own control can (§5.39)",
 );
 
-/** plovent's limit on how long one runs: past it, undecided, its verdict is a final `inconclusive`. */
+/** Plovent's limit on how long one runs: past it, undecided, its verdict is a final `inconclusive`. */
 const MaxDurationDays = describe(
 	integer(1, 365),
-	"plovent's: the days it may run. Past them, a verdict not yet decided is a final `inconclusive`, and an estimate past them warns; 28 unless set",
+	"Plovent's: the days it may run. Past them, a verdict not yet decided is a final `inconclusive`, and an estimate past them warns; 28 unless set",
 );
 
 /** What a create and a change take alike. */
@@ -203,7 +203,7 @@ const WRITTEN = {
 	cookieless: v.optional(
 		describe(
 			v.picklist(["control", "visit_days"]),
-			"plovent's: how it treats cookieless visitors (§5.46). `control`, the default: while it runs, each gets its control, unsplit, and none is counted; its results are its stable visitors', and say how many visit days were held out. `visit_days`: each is split by their daily id, one participant a day, counted for metrics reached within the day — a conversion window of a day or less — and left out of those spanning days; results show each segment beside the verdict. Either way, a visitor who says yes keeps what they were shown. Changed at any time, from then on",
+			"Plovent's: how it treats cookieless visitors (§5.46). `control`, the default: while it runs, each gets its control, unsplit, and none is counted; its results are its stable visitors', and say how many visit days were held out. `visit_days`: each is split by their daily id, one participant a day, counted for metrics reached within the day — a conversion window of a day or less — and left out of those spanning days; results show each segment beside the verdict. Either way, a visitor who says yes keeps what they were shown. Changed at any time, from then on",
 		),
 	),
 	filter_test_accounts: v.optional(
@@ -539,7 +539,7 @@ export const SavedExperiment = describe(
 	"A saved experiment: its flag's rule as it splits people now, its metrics with their fingerprints, and its settings, PostHog's in this API's names (§5.39).",
 );
 
-/** How long an experiment needs (§5.39): PostHog's calculator's answer, and plovent's. */
+/** How long an experiment needs (§5.39): PostHog's calculator's answer, and Plovent's. */
 export const ExperimentEstimate = describe(
 	v.object({
 		metric: v.nullable(v.object({ uuid: v.nullable(v.string()), name: v.nullable(v.string()) })),

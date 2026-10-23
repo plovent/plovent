@@ -6,16 +6,16 @@
  * sync fills (`DataWarehouseTable`). Field names are PostHog's, so its API
  * reads them back as they are; times are epoch milliseconds.
  *
- * Where plovent's differ: a source's secret settings are sealed apart from
+ * Where Plovent's differ: a source's secret settings are sealed apart from
  * the rest of its `job_inputs`, with `ENCRYPTION_KEY`; and a synced table is
- * an Iceberg table in the deployment's own catalog, which plovent writes,
+ * an Iceberg table in the deployment's own catalog, which Plovent writes,
  * where PostHog's is a Delta table in its bucket.
  */
 
 import type { SyncTypeConfig } from "./cursor.ts";
 import type { JobStatus, SchemaStatus, SourceCreatedVia, SyncType } from "./types.ts";
 
-/** The sources plovent syncs. */
+/** The sources Plovent syncs. */
 export const SOURCE_TYPES = ["Stripe"] as const;
 export type SourceType = (typeof SOURCE_TYPES)[number];
 
@@ -102,7 +102,7 @@ export interface WarehouseSchema {
 	/** The table its syncs fill, once one has. */
 	table_id: string | null;
 	should_sync: boolean;
-	/** Set where plovent turned the schema off after an error retrying cannot mend. */
+	/** Set where Plovent turned the schema off after an error retrying cannot mend. */
 	auto_disabled_at: number | null;
 	latest_error: string | null;
 	status: SchemaStatus | null;

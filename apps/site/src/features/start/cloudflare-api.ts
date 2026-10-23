@@ -14,7 +14,7 @@ import type { Account, Deployment, Person } from "./journey.ts";
 const DASH = "https://dash.cloudflare.com";
 const API = "https://api.cloudflare.com/client/v4";
 
-/** The tag plovent's installer gives a deployment's main Worker, which finds it again. */
+/** The tag Plovent's installer gives a deployment's main Worker, which finds it again. */
 export const DEPLOYMENT_TAG = "plovent:deployment";
 
 /** Cloudflare's v4 envelope. */
@@ -139,7 +139,7 @@ export function cloudflareApi(
 		// Pipelines or Containers refuse the account, before anything is made.
 		install: async () => {
 			throw new CloudflareError(
-				"Installing from here isn't built yet. Until it is, your coding agent or the docs can set plovent up.",
+				"Installing from here isn't built yet. Until it is, your coding agent or the docs can set Plovent up.",
 			);
 		},
 		progress: async () => null,

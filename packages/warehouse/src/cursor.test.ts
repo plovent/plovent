@@ -15,7 +15,7 @@
  * legacy keys are xmin's. The JavaScript `Date.toString()` cursor at
  * GMT-0800 is read as a date, so dateutil's reading of its offset, the
  * opposite of JavaScript's, never shows in PostHog's tests; the last case
- * here shows plovent reads it as JavaScript means.
+ * here shows Plovent reads it as JavaScript means.
  */
 
 import { describe, expect, it } from "vitest";

@@ -22,7 +22,7 @@
  *   evaluation with no model, which PostHog runs on the key's provider's
  *   default (`gpt-5-mini`) — is an evaluation naming `openai`/`gpt-5-mini`
  *   with no key pinned, the OpenAI key the project's active key: the same key
- *   and model, by the path plovent builds (an evaluation without a model is
+ *   and model, by the path Plovent builds (an evaluation without a model is
  *   not built).
  * - A judge PostHog patches onto its own key (`provider_key=None`) runs on a
  *   key of the project's where nothing asserted depends on whose key it is
@@ -59,7 +59,7 @@
  * among them), emails, turning an evaluation off (consumer.test.ts), the
  * event (event.test.ts), Hog and sentiment.
  *
- * Asserted as PostHog asserts, but where plovent differs by design:
+ * Asserted as PostHog asserts, but where Plovent differs by design:
  * - PostHog's metrics (`increment_errors`, `increment_user_errors`) and its
  *   error capture have no counterpart: those assertions are left out.
  * - A connection failure is thrown as the `ProviderConnectionError` it is,
@@ -73,7 +73,7 @@
  *   event.ts says 0: the count is asserted on the result here.
  * - Messages that name System One name Clef.
  *
- * plovent's own, marked `plovent:`: the six formats, prompts, Clef questions
+ * Plovent's own, marked `plovent:`: the six formats, prompts, Clef questions
  * and scores against reference values PostHog's own code computed
  * (`fixtures/judge-oracle.json`: the models and prompt builders of
  * evaluation_llm_judge.py and the config models of evaluation_configs.py, run
@@ -1539,7 +1539,7 @@ describe("TestJudgePromptAssembly", () => {
 	});
 });
 
-// ---- plovent: against PostHog's own code -------------------------------------------------
+// ---- Plovent: against PostHog's own code -------------------------------------------------
 
 interface Oracle {
 	generated_by: string;
@@ -1581,7 +1581,7 @@ const FORMATS = {
 
 const formatOf = (name: string) => FORMATS[name as keyof typeof FORMATS];
 
-describe("plovent: the six answers, as pydantic writes and reads them", () => {
+describe("Plovent: the six answers, as pydantic writes and reads them", () => {
 	it("was computed by PostHog's pins", () => {
 		expect(ORACLE.generated_by).toBe("Python 3.14.7, pydantic 2.12.5, openai 2.30.0");
 	});
@@ -1625,7 +1625,7 @@ describe("plovent: the six answers, as pydantic writes and reads them", () => {
 	);
 });
 
-describe("plovent: the prompts, as PostHog builds them", () => {
+describe("Plovent: the prompts, as PostHog builds them", () => {
 	it.each(
 		ORACLE.prompts.map(
 			(built) =>
@@ -1682,7 +1682,7 @@ describe("plovent: the prompts, as PostHog builds them", () => {
 	);
 });
 
-// ---- plovent: the deployment's own models -------------------------------------------------
+// ---- Plovent: the deployment's own models -------------------------------------------------
 
 /** A Workers AI answer in OpenAI's chat completion shape. */
 const workersAiChat = (
@@ -1699,7 +1699,7 @@ const workersAiChat = (
 	usage: { ...usage, total_tokens: usage.prompt_tokens + usage.completion_tokens },
 });
 
-describe("plovent: Workers AI as the judge", () => {
+describe("Plovent: Workers AI as the judge", () => {
 	it("asks a chat model in OpenAI's form and prices its call", async () => {
 		const h = await harness({ answers: [workersAiChat({ reasoning: "Correct.", verdict: true })] });
 		const judged = evaluation({
@@ -1902,7 +1902,7 @@ describe("plovent: Workers AI as the judge", () => {
 	});
 });
 
-describe("plovent: the deployment's own models' failures", () => {
+describe("Plovent: the deployment's own models' failures", () => {
 	const onGemma = evaluation({
 		model_configuration: { provider: "workers_ai", model: GEMMA, provider_key_id: null },
 	});
@@ -1970,7 +1970,7 @@ describe("plovent: the deployment's own models' failures", () => {
 	});
 });
 
-describe("plovent: keys sealed with ENCRYPTION_KEY", () => {
+describe("Plovent: keys sealed with ENCRYPTION_KEY", () => {
 	it("opens the key's config for its provider, and says the key was used", async () => {
 		const h = await harness({
 			...ACTIVE_KEY,
@@ -2026,7 +2026,7 @@ describe("plovent: keys sealed with ENCRYPTION_KEY", () => {
 	});
 });
 
-describe("plovent: Clef's limits", () => {
+describe("Plovent: Clef's limits", () => {
 	const oneOption = {
 		options: [{ key: "resolved", label: "Resolved issue" }],
 		selection_mode: "single",
@@ -2173,7 +2173,7 @@ describe("plovent: Clef's limits", () => {
 	});
 });
 
-describe("plovent: an oversized prompt", () => {
+describe("Plovent: an oversized prompt", () => {
 	it("is numbered line by line before it is sampled, so the gaps show what was left out", async () => {
 		const h = await harness({
 			...ACTIVE_KEY,
@@ -2198,8 +2198,8 @@ describe("plovent: an oversized prompt", () => {
 	});
 });
 
-describe("plovent: what is not judged", () => {
-	it("turns off a judge that names no model: plovent picks none for it", async () => {
+describe("Plovent: what is not judged", () => {
+	it("turns off a judge that names no model: Plovent picks none for it", async () => {
 		const h = await harness(ACTIVE_KEY);
 		const result = await judge(evaluation({ model_configuration: null }), mockEvent(), h);
 		expect(result).toMatchObject({

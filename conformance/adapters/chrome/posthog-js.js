@@ -2,7 +2,7 @@
  * posthog-js in a real Chrome, behind PostHog's SDK compliance harness: the
  * first protocol, as every site running posthog-js sends it.
  *
- * Part of plovent (Apache-2.0). The endpoint semantics follow PostHog's own
+ * Part of Plovent (Apache-2.0). The endpoint semantics follow PostHog's own
  * browser compliance adapter (posthog-js compliance/browser/adapter.js at
  * dea3a53a4094c7bef72ab60f0e365a68000dfd75, Apache-2.0, (c) 2020 Posthog /
  * Hiberly, Inc. and (c) 2015 Mixpanel, Inc.) so that the same harness contracts
@@ -25,13 +25,13 @@
  *   - the mock records precisely what Chrome sent, byte for byte;
  *   - this adapter sees every response, which /state reports.
  *
- * Remote config is the one thing not forwarded: plovent answers it, with
+ * Remote config is the one thing not forwarded: Plovent answers it, with
  * its own handler (packages/wire-posthog/src/responses.ts). posthog-js only
  * compresses once remote config says the server takes gzip, and PostHog's mock
  * has no remote config — behind it, posthog-js sends uncompressed JSON, which is
- * not what it sends to PostHog or to plovent. Served by plovent, the
+ * not what it sends to PostHog or to Plovent. Served by Plovent, the
  * recording is of posthog-js in its production mode, and doubles as a check that
- * plovent's remote config really does turn gzip on.
+ * Plovent's remote config really does turn gzip on.
  *
  * Differences from PostHog's adapter, all deliberate:
  *
@@ -73,7 +73,7 @@ const ORIGIN = `http://localhost:${ORIGIN_PORT}`
 const SDK_VERSION = require('posthog-js/package.json').version
 const SDK_BUNDLE = readFileSync(require.resolve('posthog-js/dist/array.full.js'), 'utf8')
 
-/** plovent's own responses, for remote config. Node 24 runs the TypeScript as is. */
+/** Plovent's own responses, for remote config. Node 24 runs the TypeScript as is. */
 const PLOVENT_RESPONSES = path.resolve(__dirname, '../../../packages/wire-posthog/src/responses.ts')
 let plovent
 async function ploventResponses() {
@@ -143,7 +143,7 @@ origin.get('/', (_req, res) => {
 origin.get('/__posthog.js', (_req, res) => res.type('js').send(SDK_BUNDLE))
 origin.get('/favicon.ico', (_req, res) => res.status(204).end())
 
-/** Relays a web Response from plovent's handlers. */
+/** Relays a web Response from Plovent's handlers. */
 async function relay(response, res) {
     res.status(response.status)
     response.headers.forEach((value, key) => res.set(key, value))

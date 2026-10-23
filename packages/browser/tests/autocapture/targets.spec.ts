@@ -5,7 +5,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser/src/__tests__/autocapture-targets.test.ts.
  *
- * Changed for plovent: the extension is `DomAutocapture` (src/autocapture/capture.ts);
+ * Changed for Plovent: the extension is `DomAutocapture` (src/autocapture/capture.ts);
  * a root marked sensitive keeps a recovered click, with what was clicked dropped,
  * where posthog-js drops it.
  */

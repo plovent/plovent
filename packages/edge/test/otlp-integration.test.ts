@@ -38,7 +38,7 @@ beforeEach(() => {
 	sink.events.length = 0;
 });
 
-describe("an OpenTelemetry exporter pointed at plovent", () => {
+describe("an OpenTelemetry exporter pointed at Plovent", () => {
 	it("lands @posthog/ai's Vercel AI SDK spans as a trace and its generation", async () => {
 		const response = await exportToWorker(vercelJson);
 

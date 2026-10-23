@@ -407,7 +407,7 @@ function validateInput(
 				throw new Error("Value must be a dictionary.");
 			break;
 		case "native_email":
-			// Its recipients are addresses written here, never templates: plovent's rule.
+			// Its recipients are addresses written here, never templates: Plovent's rule.
 			checkEmailMessage(value);
 			break;
 		case "integration":
@@ -661,7 +661,7 @@ function boundedInteger(value: unknown, attr: string, min: number, max: number):
 const DELIVERY_LIMIT_KEYS = new Set(["per_day", "per_subject"]);
 const PER_SUBJECT_KEYS = new Set(["count", "period_hours"]);
 
-/** A function's delivery limits (plovent's, `types.ts`): each null or within its bounds; null where none is set. */
+/** A function's delivery limits (Plovent's, `types.ts`): each null or within its bounds; null where none is set. */
 export function validateDeliveryLimits(given: unknown): DeliveryLimits | null {
 	if (given === null || given === undefined) return null;
 	if (typeof given !== "object" || Array.isArray(given))

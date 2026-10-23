@@ -27,21 +27,21 @@
  * internal call cannot be patched — the code fails for real the way the
  * patch pretends: `return continue` reads a global that does not exist, the
  * failure PostHog's canned answer names; and a property no JSON carries (a
- * Symbol), which the VM cannot add, is a failure of plovent's own, where
+ * Symbol), which the VM cannot add, is a failure of Plovent's own, where
  * PostHog's canned answer is a KeyError. `TestRunHogEvalAllowsNA`'s patched
  * `execute_hog_eval_bytecode` is read through `buildGenerationHogGlobals`,
  * the globals `runHogEval` hands it.
  *
- * Asserted as PostHog asserts, but where plovent differs by design:
+ * Asserted as PostHog asserts, but where Plovent differs by design:
  * - `test_hog_eval_vm_user_errors_return_skipped[array-assignment-index]`
- *   is expected to fail: plovent's VM, the TypeScript one, extends an array
+ *   is expected to fail: Plovent's VM, the TypeScript one, extends an array
  *   assigned past its end, where PostHog's Python VM raises "Index 1 out of
  *   range". That needs a change to `@plovent/hog`.
  * - An input error's detail is the engine's own error: `TypeError:
  *   expected string or bytes-like object, got 'list'`, `SyntaxError:
  *   Unexpected end of JSON input` where Python writes `JSONDecodeError`.
  *
- * Then plovent's own, below PostHog's, for what PostHog's tests leave
+ * Then Plovent's own, below PostHog's, for what PostHog's tests leave
  * unpinned: the time and memory limits, the 10 seconds counted by the VM's
  * clock; a `throw` nothing catches and a standard-library refusal, both the
  * code's; `print`'s lines and their memory; `sleep`; a numeric answer that is
@@ -436,7 +436,7 @@ describe("TestExecuteHogEvalActivity", () => {
 
 	it("test_hog_eval_runtime_error_returns_skipped", async () => {
 		// A HogVM runtime error in user-authored Hog (e.g. unsupported function, unknown global) is
-		// recorded as skipped, not raised — so it never reaches the log of plovent's own failures.
+		// recorded as skipped, not raised — so it never reaches the log of Plovent's own failures.
 		const result = await runHogEvalForEvent(
 			hogEvaluation("return continue"),
 			createMockEventData(),
@@ -499,7 +499,7 @@ describe("TestExecuteHogEvalActivity", () => {
 		vmUserError(source, properties, expected),
 	);
 
-	// plovent's VM extends an array assigned past its end, where PostHog's Python VM raises "Index
+	// Plovent's VM extends an array assigned past its end, where PostHog's Python VM raises "Index
 	// 1 out of range for array of length 0": this passes once `@plovent/hog` refuses it.
 	it.fails("test_hog_eval_vm_user_errors_return_skipped[array-assignment-index]", () =>
 		vmUserError(
@@ -510,7 +510,7 @@ describe("TestExecuteHogEvalActivity", () => {
 
 	it("test_hog_eval_unexpected_error_raises", async () => {
 		// An unexpected error is a bug in our code, so it must still surface, to the consumer's log.
-		// A Symbol is no JSON value, and the VM cannot add one: plovent's failure, not the code's.
+		// A Symbol is no JSON value, and the VM cannot add one: Plovent's failure, not the code's.
 		const event = createMockEventData({
 			properties: { $ai_input: "test input", $ai_output: "test output", foo: Symbol("foo") },
 		});
@@ -874,7 +874,7 @@ describe("TestExecuteSessionActivities", () => {
 
 	it("test_our_bug_page_names_the_session_target", async () => {
 		// PostHog patches the run to answer a KeyError; here a Symbol, which no JSON carries and the
-		// VM cannot add, fails the run on plovent's side for real.
+		// VM cannot add, fails the run on Plovent's side for real.
 		const trace = sessionTrace(0, 0);
 		const firstEvent = trace.events[0] as HogUnitEvent;
 		firstEvent.properties.foo = Symbol("foo");
@@ -888,9 +888,9 @@ describe("TestExecuteSessionActivities", () => {
 	});
 });
 
-// ---- plovent's own -------------------------------------------------------------
+// ---- Plovent's own -------------------------------------------------------------
 
-describe("hog evaluations (plovent's own)", () => {
+describe("hog evaluations (Plovent's own)", () => {
 	const generation = (source: string, options: Parameters<typeof runHogEval>[2] = {}) =>
 		runHogEval(compileEvaluationHog(source), createMockEventData(), options);
 

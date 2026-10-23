@@ -4,7 +4,7 @@
  * posthog-js packages/browser-next/src/flags.ts, flags-options.ts and
  * flags-token.ts.
  *
- * Changed for plovent: flags are `/flags` v3's (`feature-flags.ts`); the
+ * Changed for Plovent: flags are `/flags` v3's (`feature-flags.ts`); the
  * extension's reads are typed values, with `getFeatureFlagValue`,
  * `isFeatureEnabled` and `getFeatureFlagPayload` beside browser-next's
  * `getFeatureFlag`; a server-rendered page's bootstrap is a `FlagsBootstrap`;
@@ -102,7 +102,7 @@ export const FeatureFlagsExtension = "featureFlags" as ExtensionToken<FeatureFla
 
 const NO_BOOTSTRAP: FlagsBootstrap = {};
 
-/** Feature flags from plovent's `/flags` v3. */
+/** Feature flags from Plovent's `/flags` v3. */
 export const flags = (options: FlagsOptions = {}): FeatureFlags => {
 	let snapshot: FlagsOptions;
 	try {

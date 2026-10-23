@@ -74,7 +74,7 @@ describe("spans to rows: trace_record.rs", () => {
 		expect(row.kind).toBe(2);
 		expect(row.trace_flags).toBe(1);
 		expect(row.status_code).toBe(1);
-		// A string's contents, as plovent's logs keep them; PostHog's Kafka row has `"GET"`.
+		// A string's contents, as Plovent's logs keep them; PostHog's Kafka row has `"GET"`.
 		expect(row.attributes["http.method"]).toBe("GET");
 		expect(row.timestamp).toBe(NOW * 1000 - 1_000_000);
 		expect(row.end_time).toBe(NOW * 1000);
@@ -198,7 +198,7 @@ describe("spans to rows: trace_record.rs", () => {
 	});
 });
 
-describe("spans to rows: plovent's own", () => {
+describe("spans to rows: Plovent's own", () => {
 	it("joins a span to its person and session, as posthog-js names them", async () => {
 		const { row } = await rowOf(
 			makeSpan({

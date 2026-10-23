@@ -43,7 +43,7 @@ export const givesFullAccess = (names: readonly string[]): boolean =>
 	);
 
 /**
- * The API scopes a plovent token's grants cover, as the API reads them
+ * The API scopes a Plovent token's grants cover, as the API reads them
  * (`packages/api/src/scopes.ts`): `*` is everything, and `x:write` holds
  * `x:read`.
  */

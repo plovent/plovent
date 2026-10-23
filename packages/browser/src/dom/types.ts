@@ -6,7 +6,7 @@
  * `DeadClickCandidate`), the settings the ported autocapture, heatmaps and
  * dead-click code reads, in posthog-js's own names.
  *
- * Changed for plovent: these are the internal settings; each extension takes
+ * Changed for Plovent: these are the internal settings; each extension takes
  * its options in camel case (autocapture/, heatmaps/, dead-clicks/) and maps
  * them here.
  */
@@ -45,7 +45,7 @@ export interface AutocaptureConfig {
 	css_selector_allowlist?: string[] | undefined;
 	/**
 	 * CSS selectors not to capture on. Unset, `.ph-no-autocapture`,
-	 * `[data-ph-no-autocapture]` and plovent's `.plovent-no-autocapture` and
+	 * `[data-ph-no-autocapture]` and Plovent's `.plovent-no-autocapture` and
 	 * `[data-plovent-no-autocapture]`; a list replaces them.
 	 */
 	css_selector_ignorelist?: string[] | undefined;
@@ -58,7 +58,7 @@ export interface AutocaptureConfig {
 export interface RageclickConfig {
 	/**
 	 * CSS selectors not to count rage clicks on. Unset, `.ph-no-rageclick`
-	 * and `.ph-no-capture`, and plovent's `.plovent-no-rageclick` and
+	 * and `.ph-no-capture`, and Plovent's `.plovent-no-rageclick` and
 	 * `.plovent-no-capture`; a list replaces them.
 	 */
 	css_selector_ignorelist?: string[] | undefined;
@@ -148,7 +148,7 @@ export type DeadClicksAutoCaptureConfig = {
 	max_dead_swipes_per_page_load?: number | undefined;
 	/**
 	 * CSS selectors not to count dead clicks on. Unset, `.ph-no-deadclick` and
-	 * `.ph-no-capture`, and plovent's `.plovent-no-deadclick` and
+	 * `.ph-no-capture`, and Plovent's `.plovent-no-deadclick` and
 	 * `.plovent-no-capture`; a list replaces them.
 	 */
 	css_selector_ignorelist?: string[] | undefined;

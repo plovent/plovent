@@ -48,7 +48,7 @@ export interface AgentWritesSettings {
 	 * experiment, or narrow whom it reaches, on their own: on unless set.
 	 * Off, each is refused (`agent_no_stop`), a change request where
 	 * approvals are on, so a run is never cut short but by a person, or by
-	 * a guardrail's rollback, which is plovent's, not an agent's.
+	 * a guardrail's rollback, which is Plovent's, not an agent's.
 	 */
 	stop_experiments: boolean;
 }

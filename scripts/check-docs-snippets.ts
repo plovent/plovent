@@ -25,7 +25,7 @@ import { type FencedBlock, fencedBlocks } from "../packages/skills/src/examples.
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
 
-/** Where the docs show a site how to install plovent and use it from code. */
+/** Where the docs show a site how to install Plovent and use it from code. */
 export const SNIPPET_DOCS = [
 	"packages/skills/skills/installing-plovent/SKILL.md",
 	"apps/site/content/docs/install.mdx",
@@ -150,7 +150,7 @@ export function workspace(): Workspace {
 
 /**
  * What one import is refused for, if anything: a module the package does not
- * export, or a name the module does not. Imports of anything but plovent's
+ * export, or a name the module does not. Imports of anything but Plovent's
  * own are not checked.
  */
 export function importProblem(found: Import, world: Workspace): string | null {

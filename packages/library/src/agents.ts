@@ -2,7 +2,7 @@
  * What agents do here (API.md §5.48): every MCP tool call as it was made —
  * its tool, how it ended, how long it took and how much it answered, the
  * credential and client behind it, and its arguments' names, never their
- * values — and the gaps agents report, where plovent fell short of what they
+ * values — and the gaps agents report, where Plovent fell short of what they
  * needed. PostHog's MCP analytics keeps both as events (`$mcp_tool_call`,
  * `$mcp_missing_capability`, in `products/mcp_analytics` at `0899a94`);
  * here they are the project's library object's rows, so they are never in
@@ -13,7 +13,7 @@
  * 10,000. A credential reports at most ten gaps an hour.
  *
  * A REST request by a limited credential, or by full access where the
- * project asks, is a call too, `via: "api"`, its operation's id the tool. A call that failed on plovent's side, not the
+ * project asks, is a call too, `via: "api"`, its operation's id the tool. A call that failed on Plovent's side, not the
  * agent's (`isFailure`), claims its tool's alert: the first a tool, then the
  * first after 30 minutes, as PostHog's "A tool call failed" masks one tool's
  * (`frontend/src/scenes/hog-functions/sub-templates/sub-templates.ts` and
@@ -151,7 +151,7 @@ const AGENTS_OWN = new Set([
 ]);
 
 /**
- * Whether a call failed on plovent's side, so no other call the agent could
+ * Whether a call failed on Plovent's side, so no other call the agent could
  * make would fix it: a 5xx, but 501, a part of the contract not built or not
  * bound, which says so; or an error with a success's status. Not a 4xx, nor
  * the MCP server's own refusals: what the agent sent, the scopes it holds, a

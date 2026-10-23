@@ -3,7 +3,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/core/src/error-tracking/error-properties-builder.parse.spec.ts.
  *
- * Changed for plovent: upstream counts its own runner's frames (13); this
+ * Changed for Plovent: upstream counts its own runner's frames (13); this
  * repo's vitest runs at a different depth, so the test holds what the count
  * stood for: the runner's stack is parsed, and its repeated frames collapse.
  */

@@ -101,7 +101,7 @@ function AgentMarks() {
 }
 
 /**
- * "Copy for your agent": hands plovent to a coding agent in one paste, whichever
+ * "Copy for your agent": hands Plovent to a coding agent in one paste, whichever
  * agent it is. The brief is plain text, so it needs no skills folder.
  */
 export function AgentCopy({
@@ -187,7 +187,7 @@ export function AgentCopy({
 						Copy failed
 					</span>
 				</span>
-				<span className="sr-only">Copy a brief about plovent for your coding agent</span>
+				<span className="sr-only">Copy a brief about Plovent for your coding agent</span>
 			</button>
 			<p className="sr-only" aria-live="polite">
 				{status}

@@ -1,12 +1,12 @@
 /*
- * A site on Workers with plovent, in real browsers: the browser side of
+ * A site on Workers with Plovent, in real browsers: the browser side of
  * `@plovent/worker`.
  *
  *   (cd ../../packages/browser && node scripts/build.mjs)
  *   node chrome/plovent-site.js
  *
  * One Worker runs under `wrangler dev` (plovent-site/worker.ts): the site's
- * page served through `@plovent/worker`'s `handle`, and plovent's router at
+ * page served through `@plovent/worker`'s `handle`, and Plovent's router at
  * `/posthog`. The page runs the one-script build, `plovent-browser.min.js`,
  * with `identityCookie()`, `tracingHeaders({ traceparent: true })` and
  * `flags()`, each loaded from beside it. A forward proxy in this process
@@ -17,7 +17,7 @@
  * its identity cookie, and its requests to the page's own host carry the
  * tracing headers (fetch and XHR), while one to another origin carries none
  * and so needs no preflight. Then it opens shop: the cookie goes with the
- * request, the site's server asks plovent for the visitor's flags and writes
+ * request, the site's server asks Plovent for the visitor's flags and writes
  * them into the page, and the client starts as the same visitor with them.
  * Opting out removes the cookie, and the next page is a first visit's again;
  * a page with storage off sets none. Each page's Ray ID is read from its
@@ -39,7 +39,7 @@
  *
  * The browsers are browsers.js's: Chrome, release Firefox and Playwright's
  * WebKit by default, BROWSERS to pick. Headless browsers name themselves in
- * their user agent, so the page turns bot detection off. Part of plovent
+ * their user agent, so the page turns bot detection off. Part of Plovent
  * (Apache-2.0).
  */
 

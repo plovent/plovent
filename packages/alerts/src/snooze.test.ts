@@ -1,5 +1,5 @@
 /**
- * When a snooze ends (`snooze.ts`), plovent's own, after PostHog's reading
+ * When a snooze ends (`snooze.ts`), Plovent's own, after PostHog's reading
  * of `snoozed_until` (`relative_date_parse(value, UTC, increase=True,
  * always_truncate=True)`, `posthog/utils.py` at `6e7cc9f`): a time from now,
  * in UTC, to the hour for hours and to midnight otherwise; an instant with

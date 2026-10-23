@@ -12,7 +12,7 @@
  * (no email here), AI windows and plans, analytics events, `delivery_config`,
  * plan tiers.
  *
- * And plovent's own: a schedule that would never deliver refused, naming its
+ * And Plovent's own: a schedule that would never deliver refused, naming its
  * field; the kind fixed; a dashboard's choice held to its tiles; a resume
  * scheduled from now, a due date kept across a change that leaves the rule;
  * the object's alarm as their schedule beside alerts'; deliveries kept 90
@@ -338,9 +338,9 @@ describe("TestSubscriptionLimit", () => {
 });
 
 // ---------------------------------------------------------------------------
-// plovent's own.
+// Plovent's own.
 
-describe("a subscription's writes (plovent's own)", () => {
+describe("a subscription's writes (Plovent's own)", () => {
 	const NOW = at("2026-10-07T12:00:00Z");
 	const base = (insight: number): NewSubscription => ({
 		by: "tok_1",
@@ -579,7 +579,7 @@ async function tick(object: LibraryDO, now: number): Promise<void> {
 	}
 }
 
-describe("the alarm, as subscriptions' schedule (plovent's own)", () => {
+describe("the alarm, as subscriptions' schedule (Plovent's own)", () => {
 	const NOW = at("2026-10-07T08:00:00Z");
 	const DUE = at("2026-10-07T09:00:00Z");
 	const daily = (insight: string, now = NOW): NewSubscription => ({

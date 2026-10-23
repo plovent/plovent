@@ -647,7 +647,7 @@ export interface IssueStore extends SymbolStore, CloudflareStore {
 	eraseVisitors(distinctIds: readonly string[]): Promise<ErasedVisitors>;
 	spikeConfig(): Promise<SpikeDetectionConfig>;
 	updateSpikeConfig(change: Partial<SpikeDetectionConfig>): Promise<SpikeDetectionConfig>;
-	/** The threshold an issue says it reached, plovent's own (`ISSUE_THRESHOLD`). */
+	/** The threshold an issue says it reached, Plovent's own (`ISSUE_THRESHOLD`). */
 	thresholdConfig(): Promise<ThresholdConfig>;
 	updateThresholdConfig(change: Partial<ThresholdConfig>): Promise<ThresholdConfig>;
 	spikeEvents(query: SpikeEventsQuery): Promise<{ results: NamedSpikeEvent[]; count: number }>;

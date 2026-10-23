@@ -1,9 +1,9 @@
 /**
  * @vitest-environment jsdom
  *
- * Session replay from plovent's own browser library, end to end: a page
+ * Session replay from Plovent's own browser library, end to end: a page
  * records with `@plovent/browser` and its `sessionReplay()` extension, real
- * rrweb in jsdom, and every request it makes goes through plovent's own
+ * rrweb in jsdom, and every request it makes goes through Plovent's own
  * router as a deployment would answer it: remote config turns recording on,
  * and `/posthog/s/` keeps what is sent (REPLAY.md §3, §4). Then the recording
  * is read back as the API serves it: its blocks played back, and the session
@@ -170,7 +170,7 @@ async function until(check: () => boolean, ms = 10_000) {
 	}
 }
 
-describe("@plovent/browser recording a page, through plovent", () => {
+describe("@plovent/browser recording a page, through Plovent", () => {
 	// The deployment's code runs here too, and streams its blocks from a Blob as a
 	// Worker's does; jsdom's Blob has no `stream()`, so Node's stands in for both.
 	const jsdomBlob = page.Blob;

@@ -2,7 +2,7 @@
  * The vocabulary of PostHog's warehouse imports, value for value
  * (`products/warehouse_sources/backend/facade/types.py` at `6e7cc9f`, MIT):
  * the strings a schema's sync type, its cursor's field type and the
- * statuses carry in PostHog's API, so plovent's carry the same.
+ * statuses carry in PostHog's API, so Plovent's carry the same.
  */
 
 /** How a table syncs (`ExternalDataSchemaSyncType`). */

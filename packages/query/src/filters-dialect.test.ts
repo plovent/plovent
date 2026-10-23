@@ -4,7 +4,7 @@
  * `019dfc5109` that read a property by its definition's type
  * (`filters.fixture.ts`), over the rows DuckDB answers from, keeping the
  * rows PostHog keeps. Each filter's SQL is checked against the dialect too,
- * and keeps every read to its project. plovent's own differences are
+ * and keeps every read to its project. Plovent's own differences are
  * `filters.test.ts`'s: no definition is made, the rows are asked for where
  * PostHog prints an expression or counts, and a date filter's value is read
  * on the project's clock, as the API reads it.

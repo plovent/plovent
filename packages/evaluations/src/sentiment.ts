@@ -22,7 +22,7 @@
  * PostHog classifies with a local ONNX build of
  * `cardiffnlp/twitter-roberta-base-sentiment-latest`, which a Worker cannot
  * host. Here the classifier is injected (`SentimentClassify`), and the one
- * plovent runs is Cloudflare's Clef on Workers AI (`clefSentimentClassifier`):
+ * Plovent runs is Cloudflare's Clef on Workers AI (`clefSentimentClassifier`):
  * one `choice` question over negative, neutral and positive, its probability
  * for each option standing for the model's softmax score. Those go through
  * PostHog's reading unchanged — rounded to four places, a missing label
@@ -456,7 +456,7 @@ export const CLEF_SENTIMENT_MODEL = "@cf/cloudflare/clef-flash";
 export const SENTIMENT_QUESTION_ID = "sentiment";
 
 /**
- * The question asked of Clef about each message: plovent's wording, as
+ * The question asked of Clef about each message: Plovent's wording, as
  * PostHog's model is asked nothing. The message is the request's `state` and
  * the question names it rather than quoting it, as System One's guidance
  * has it, so nothing a user wrote can become an instruction. The options are

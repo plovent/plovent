@@ -99,7 +99,7 @@ export function page(
 	};
 	return new Response(
 		`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${escape(title)} · plovent</title>
+<title>${escape(title)} · Plovent</title>
 <style>
 :root{color-scheme:light dark;--fg:#1b1f24;--muted:#5b6470;--line:#d5dae0;--bg:#fff;--accent:#2457d6;--danger:#b42318}
 @media (prefers-color-scheme:dark){:root{--fg:#e6e9ee;--muted:#9aa4b0;--line:#343a42;--bg:#12151a;--accent:#7aa2ff;--danger:#ff8a80}}
@@ -188,7 +188,7 @@ export function signIn(env: Env): Response {
 <label for="pw">Password</label><input id="pw" name="password" type="password" autocomplete="current-password" required><button>Sign in</button></form>
 <form id="passkey"><strong>Passkey</strong><p class="muted">If you have added one to your account.</p><button class="secondary">Sign in with a passkey</button></form>
 ${access}
-<form id="token"><strong>API token</strong><p class="muted">Sign in as a plovent API token: you can grant no more than it holds, for an hour at a time, and only while it lasts. It is checked, never stored. Not <code>ADMIN_TOKEN</code>: issue yourself a token with it.</p>
+<form id="token"><strong>API token</strong><p class="muted">Sign in as a Plovent API token: you can grant no more than it holds, for an hour at a time, and only while it lasts. It is checked, never stored. Not <code>ADMIN_TOKEN</code>: issue yourself a token with it.</p>
 <label for="t">Token</label><input id="t" name="token" type="password" autocomplete="off" required><button class="secondary">Sign in with a token</button></form>`,
 		signInScript,
 	);

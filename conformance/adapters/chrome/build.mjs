@@ -3,7 +3,7 @@
  * can load:
  *
  *   node chrome/build.mjs                 PostHog's @posthog/browser (default)
- *   node chrome/build.mjs plovent   plovent's @plovent/browser
+ *   node chrome/build.mjs Plovent   Plovent's @plovent/browser
  *
  * @posthog/browser is PostHog's next browser client, and until
  * @plovent/browser the only browser client that spoke Capture V1

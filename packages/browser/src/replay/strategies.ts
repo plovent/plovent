@@ -8,7 +8,7 @@
  * trigger groups, each with its own conditions and its own sample, a session
  * recorded where any group's conditions match and its sample says so.
  *
- * Changed for plovent: decisions are kept in the replay extension's own
+ * Changed for Plovent: decisions are kept in the replay extension's own
  * storage, and the session's debugging properties set, through the
  * recorder's `TriggerHost`; events are watched through the client's
  * `onEvent`.

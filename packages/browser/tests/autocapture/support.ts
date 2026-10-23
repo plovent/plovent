@@ -1,7 +1,7 @@
 /*
  * What posthog-js's autocapture tests build on, for their port here: a stand-in
  * for posthog-js's instance (`createPosthogInstance`), as far as those tests
- * read one, around plovent's extension client (../support/test-client.ts).
+ * read one, around Plovent's extension client (../support/test-client.ts).
  *
  * Ported in part from PostHog (MIT, (c) PostHog Inc.), commit
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a: posthog-js
@@ -15,7 +15,7 @@
  * posthog-js's test defaults: autocapture on, `rageclick: true`, remote
  * config saying `autocapture_opt_out: false`, and the deprecated `$elements`
  * sent beside the chain, as posthog-js sends them until remote config asks for
- * the chain alone (plovent's extension sends the chain alone from the start).
+ * the chain alone (Plovent's extension sends the chain alone from the start).
  */
 
 import {

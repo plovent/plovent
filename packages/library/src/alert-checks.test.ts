@@ -1,5 +1,5 @@
 /**
- * PostHog's tests of an alert's check as a workflow, on plovent's check
+ * PostHog's tests of an alert's check as a workflow, on Plovent's check
  * Workflow (`runAlertCheck`) over the library object's alert book:
  * `posthog/temporal/tests/test_alerts_workflows.py` at `6e7cc9f` — the
  * firing chain end to end; a skip that notifies nobody; an errored check
@@ -11,7 +11,7 @@
  * PostHog's tests patch `check_alert_for_insight` and the senders.
  *
  * Where PostHog's workflow fails after recording an evaluation that ran out
- * of tries, plovent's records it and ends: the next check is the alarm's.
+ * of tries, Plovent's records it and ends: the next check is the alarm's.
  * Left out: the AI detector's queue and its cases, SLO events, the
  * scheduler's paging, admission and Temporal patching
  * (`test_schedule_due_alert_checks_*` but the two adapted here), and the
@@ -339,7 +339,7 @@ describe("the alarm starting checks", () => {
 	});
 });
 
-describe("the Workflow class (plovent's own)", () => {
+describe("the Workflow class (Plovent's own)", () => {
 	it("runs a check from its event, over the project's library object", async () => {
 		const { sql, library, object } = libraryObject(async () => ({}));
 		const id = alertRow(sql, library);

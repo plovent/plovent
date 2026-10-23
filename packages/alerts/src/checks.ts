@@ -4,7 +4,7 @@
  * in `posthog/tasks/alerts/utils.py` at `6e7cc9f`), as values for whatever
  * stores alerts to write: the check, what changes on the alert, whether to
  * notify; the firing event's properties; a receipt per destination that
- * took it. plovent sends no email, so receipts are destinations' only, and
+ * took it. Plovent sends no email, so receipts are destinations' only, and
  * `targets_notified` holds no legacy `users` list.
  */
 

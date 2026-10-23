@@ -392,7 +392,7 @@ function main(): number {
 	const existing = existingOf(current, name, account);
 	if (current !== null && !existing.sameWorker && !process.argv.includes("--force")) {
 		console.error(
-			`${CONFIGS.edge.config} is ${existing.worker ?? "another Worker"}'s config, not ${name}'s. In a copy of plovent's repository it is the test deployment's: run again with --force to replace it, and the auth Worker's beside it.`,
+			`${CONFIGS.edge.config} is ${existing.worker ?? "another Worker"}'s config, not ${name}'s. In a copy of Plovent's repository it is the test deployment's: run again with --force to replace it, and the auth Worker's beside it.`,
 		);
 		return 1;
 	}

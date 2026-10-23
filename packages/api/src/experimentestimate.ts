@@ -20,7 +20,7 @@
  *   mean and its variance. Or PostHog's inputs: `baseline_value` and
  *   `variance`, or `baseline_stats`.
  * - **What it answers:** PostHog's `recommended_sample_size` and
- *   `recommended_running_time_days`, and plovent's: the sample a variant
+ *   `recommended_running_time_days`, and Plovent's: the sample a variant
  *   needs at the experiment's level and power, the days that takes at its
  *   rollout and split and at full rollout, the guardrails' days to
  *   `min_exposures` and what they could see then, a guarded rollout's days
@@ -114,7 +114,7 @@ export interface Estimate {
 	variance: number | null;
 	recommended_sample_size: number | null;
 	recommended_running_time_days: number | null;
-	/** plovent's. */
+	/** Plovent's. */
 	minimum_detectable_effect: number;
 	alpha: number;
 	power: number;

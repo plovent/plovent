@@ -11,7 +11,7 @@
  * packages/browser/src/extensions/replay/session-recording.ts's
  * `SESSION_DEBUG_PROPERTY_KEYS`.
  *
- * Changed for plovent: kept in the replay extension's own storage with the
+ * Changed for Plovent: kept in the replay extension's own storage with the
  * session they belong to, where posthog-js keeps them in the tab's
  * sessionStorage and clears them when the session changes. Nothing here
  * imports rrweb: the replay entry reads them before the recorder loads.

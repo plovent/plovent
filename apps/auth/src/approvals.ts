@@ -326,7 +326,7 @@ export async function approvalPage(request: Request, env: Env, auth: Auth): Prom
 ${decided}
 ${sendsToHtml(r)}
 <section><strong>What it asks</strong><p><code>${escape(r.method)} ${escape(r.path)}</code></p><pre>${pretty(r.body)}</pre>
-${r.reason ? `<p><strong>Its reason, as it gave it</strong> <small class="muted">(the agent's words, not plovent's)</small></p><blockquote>${escape(r.reason)}</blockquote>` : ""}
+${r.reason ? `<p><strong>Its reason, as it gave it</strong> <small class="muted">(the agent's words, not Plovent's)</small></p><blockquote>${escape(r.reason)}</blockquote>` : ""}
 <p class="muted">Asked${r.client ? ` through ${escape(r.client)}` : ""}; it waits until ${escape(r.expires_at)}.</p></section>
 ${preview}
 ${

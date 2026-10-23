@@ -1,5 +1,5 @@
 /**
- * plovent's own: the runners a deployment judges with (`runners.ts`), as
+ * Plovent's own: the runners a deployment judges with (`runners.ts`), as
  * the queue's consumer, a unit's Workflow and a one-off run call them — the
  * judge, Hog and sentiment each reached through its own module, and a run
  * on the deployment's own models refused for good, rather than tried again,
@@ -68,7 +68,7 @@ const noBinding: ModelTransport = {
 	fetch: () => Promise.reject(new Error("no call is made")),
 };
 
-describe("plovent: the deployment's runners", () => {
+describe("Plovent: the deployment's runners", () => {
 	it("judges on Workers AI through the binding, the call priced", async () => {
 		const { transport, calls } = bindingTransport([
 			{

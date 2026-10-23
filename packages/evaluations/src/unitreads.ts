@@ -7,7 +7,7 @@
  * sessions a dry run samples — as an interface the runs take, so the runs
  * are pure and a Worker (`packages/api/src/evaluationunits.ts`) or a test
  * answers them. A trace comes back as PostHog's `LLMTrace` holds one, under
- * the names plovent's trace answer gives it (`ai_trace`): what the judge's
+ * the names Plovent's trace answer gives it (`ai_trace`): what the judge's
  * transcript, Hog's globals and a sample's preview read.
  *
  * Times are epoch ms; a window's ends are both included, as PostHog's

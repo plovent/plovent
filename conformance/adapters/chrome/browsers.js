@@ -20,7 +20,7 @@
  * BROWSERS picks which, in order (default `chrome,firefox,webkit`).
  * Playwright is PLAYWRIGHT_CORE's playwright-core, else apps/site's
  * playwright, and runs only the browsers its cache already holds: nothing
- * is downloaded. Part of plovent (Apache-2.0).
+ * is downloaded. Part of Plovent (Apache-2.0).
  */
 
 const { execFileSync, spawn } = require('node:child_process')

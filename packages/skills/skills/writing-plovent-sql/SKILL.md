@@ -1,12 +1,12 @@
 ---
 name: "writing-plovent-sql"
-description: "Write SQL that plovent's `POST /v0/sql` (the `sql` tool) accepts and its engine runs: the DataFusion dialect, the virtual tables `events`, `persons` and `groups`, property paths, windows and time zones, `:name` variables, what is refused and what to write instead, and what a query costs. Read it before writing SQL against plovent, or translating HogQL or ClickHouse SQL into it."
+description: "Write SQL that Plovent's `POST /v0/sql` (the `sql` tool) accepts and its engine runs: the DataFusion dialect, the virtual tables `events`, `persons` and `groups`, property paths, windows and time zones, `:name` variables, what is refused and what to write instead, and what a query costs. Read it before writing SQL against Plovent, or translating HogQL or ClickHouse SQL into it."
 license: "Apache-2.0"
 metadata:
   "adapted-from": "PostHog's querying-posthog-data skill and its SQL guidelines (MIT), products/posthog_ai/skills at 019dfc5109"
 ---
 
-# Writing plovent SQL
+# Writing Plovent SQL
 
 `POST /v0/sql` runs one query over a project's data, with `sql:read`. Over
 MCP it is the `sql` tool, and the `sql_schema` tool describes the tables.

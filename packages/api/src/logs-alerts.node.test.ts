@@ -10,7 +10,7 @@
  * Where PostHog's tests write a model with the ORM, these write the
  * object's tables.
  *
- * Asserted as PostHog asserts, but where plovent differs by design:
+ * Asserted as PostHog asserts, but where Plovent differs by design:
  * - The scope is a logs question's: `severity_levels`, `service_names` and
  *   `filters` (§5.23's list) at the top level, where PostHog has one
  *   `filters` object; a refusal's `attr` names the field at fault, so an
@@ -20,9 +20,9 @@
  * - A list is `{"alerts": [...]}`, unpaged; events `{"events", "has_more"}`.
  * - There is no `PUT`: `test_update` sends the whole alert as a `PATCH`.
  * - Another team is another project: its own library object.
- * - Destinations are webhooks, Teams, and plovent's Discord and email:
+ * - Destinations are webhooks, Teams, and Plovent's Discord and email:
  *   `slack` answers 501 after PostHog's field checks, needing a Slack app;
- *   a Teams message has no link into an app plovent does not have.
+ *   a Teams message has no link into an app Plovent does not have.
  * - Four functions made in one millisecond share a `created_at`, so a
  *   group is found by the function made first, not by its place.
  * - The per-team cap's exemption is `LOGS_ALERTS_MAX`, not a list of teams.
@@ -841,13 +841,13 @@ describe("test_alerts_api.py: TestLogsAlertAPI", () => {
 			expect(fn.template_id).toBe("template-microsoft-teams");
 			const inputs = fn.inputs as Record<string, { value?: unknown }>;
 			expect(inputs.webhookUrl?.value).toBe(teamsUrl);
-			// Adaptive Card markdown: a bold header. PostHog's ends with a link into its app; plovent has none.
+			// Adaptive Card markdown: a bold header. PostHog's ends with a link into its app; Plovent has none.
 			expect(String(inputs.text?.value)).toMatch(/^\*\*/);
 			expect(String(inputs.text?.value)).not.toContain("](");
 		}
 	});
 
-	it("makes a Discord destination of PostHog's teams_text, one function an event kind (plovent's own)", async () => {
+	it("makes a Discord destination of PostHog's teams_text, one function an event kind (Plovent's own)", async () => {
 		const p = await project();
 		const alert = await created(p);
 		const ids = await destination(p, idOf(alert), {
@@ -878,7 +878,7 @@ describe("test_alerts_api.py: TestLogsAlertAPI", () => {
 		]);
 	});
 
-	it("refuses a chat URL its template would refuse at every send (plovent's own)", async () => {
+	it("refuses a chat URL its template would refuse at every send (Plovent's own)", async () => {
 		const p = await project();
 		const alert = await created(p);
 		for (const [type, url] of [
@@ -894,7 +894,7 @@ describe("test_alerts_api.py: TestLogsAlertAPI", () => {
 		}
 	});
 
-	it("makes an email destination only where the Email Service is set up (plovent's own)", async () => {
+	it("makes an email destination only where the Email Service is set up (Plovent's own)", async () => {
 		const off = await project();
 		const alert = await created(off);
 		const refused = await off.call("POST", destinationsUrl(idOf(alert)), {
@@ -954,7 +954,7 @@ describe("test_alerts_api.py: TestLogsAlertAPI", () => {
 			"email_addresses[0]",
 		],
 		["discord_missing_url", { type: "discord" }, "webhook_url"],
-	])("refuses %s (plovent's own)", async (_name, payload, attr) => {
+	])("refuses %s (Plovent's own)", async (_name, payload, attr) => {
 		const p = await project();
 		const alert = await created(p);
 		const response = await p.call("POST", destinationsUrl(idOf(alert)), payload);
@@ -1507,7 +1507,7 @@ describe("test_alerts_api.py: TestLogsAlertAPI", () => {
 		ok(await p.call("GET", eventsUrl(idOf(otherAlert))), 404);
 	});
 
-	it("events pages, newest first, and says when there are more (plovent's own)", async () => {
+	it("events pages, newest first, and says when there are more (Plovent's own)", async () => {
 		const p = await project();
 		const alert = await created(p);
 		const at = p.now();
@@ -1662,7 +1662,7 @@ describe("test_alerts_api.py: TestLogsAlertAPI", () => {
 		]);
 	});
 
-	it("simulate refuses a cadence over its window, and `from` over 30 days back (plovent's own: PostHog's serializer)", async () => {
+	it("simulate refuses a cadence over its window, and `from` over 30 days back (Plovent's own: PostHog's serializer)", async () => {
 		const p = await project();
 		const cadence = await p.call(
 			"POST",
@@ -1727,7 +1727,7 @@ describe("test_alerts_api.py: TestLogsAlertAPIPersonalAPIKeyScopes", () => {
 
 	it("test_create_destination_allowed_with_logs_write_scope", async () => {
 		const p = await project();
-		// plovent's needs `hog_function:write` too, as an insight alert's does: the URL or the
+		// Plovent's needs `hog_function:write` too, as an insight alert's does: the URL or the
 		// address is the caller's to choose (since 2026-10-21).
 		const alone = await p.issue(["logs:write"]);
 		const refused = await p.call(
@@ -1748,7 +1748,7 @@ describe("test_alerts_api.py: TestLogsAlertAPIPersonalAPIKeyScopes", () => {
 		ok(response, 404);
 	});
 
-	it("asks a person for a limited credential's destination, made as theirs once approved (plovent's own)", async () => {
+	it("asks a person for a limited credential's destination, made as theirs once approved (Plovent's own)", async () => {
 		const p = await project();
 		const alert = await created(p);
 		const scopes = ["logs:write", "hog_function:write"];
@@ -1770,7 +1770,7 @@ describe("test_alerts_api.py: TestLogsAlertAPIPersonalAPIKeyScopes", () => {
 		expect((await functions(p)).length).toBeGreaterThan(0);
 	});
 
-	it("is approved with `hog_function:write` alone, its call granted `logs:write`; never by an agent (plovent's own)", async () => {
+	it("is approved with `hog_function:write` alone, its call granted `logs:write`; never by an agent (Plovent's own)", async () => {
 		const p = await project();
 		const alert = await created(p);
 		const agent = await p.issue(["logs:write", "hog_function:write"]);
@@ -1851,7 +1851,7 @@ describe("test_alerts_api.py: TestLogsAlertAPIPersonalAPIKeyScopes", () => {
 		ok(await p.call("POST", `${BASE}/${unknown()}/reset`, {}, token), 403);
 	});
 
-	it("reads and writes need `logs:read` and `logs:write` (plovent's own)", async () => {
+	it("reads and writes need `logs:read` and `logs:write` (Plovent's own)", async () => {
 		const p = await project();
 		const alert = await created(p);
 		const reader = await p.issue(["logs:read"]);
@@ -1865,7 +1865,7 @@ describe("test_alerts_api.py: TestLogsAlertAPIPersonalAPIKeyScopes", () => {
 	});
 });
 
-describe("logs alerts: what plovent adds", () => {
+describe("logs alerts: what Plovent adds", () => {
 	/** The logs table's files as their manifests would say, for pricing a check. */
 	const FILES = {
 		snapshot_id: "1",

@@ -14,7 +14,7 @@
  *   checks; failures that never break, or enter an errored state; disabling
  *   when broken; and which firing a check concerns.
  *
- * And three of plovent's own, pinning what PostHog's leave open: the
+ * And three of Plovent's own, pinning what PostHog's leave open: the
  * cooldown's end, the window cut to M, and the insight policy as PostHog's
  * adopter writes it.
  */
@@ -223,7 +223,7 @@ describe("test_alert_state_machine", () => {
 			expect(outcome.notification).toBe("fire");
 		});
 
-		// plovent's own: the cooldown is half open, so at its very end a notification goes.
+		// Plovent's own: the cooldown is half open, so at its very end a notification goes.
 		it("the cooldown ends at last_notified_at plus its minutes", () => {
 			const at = (minutesAgo: number) =>
 				evaluateLogsAlertCheck(
@@ -465,7 +465,7 @@ describe("test_alert_state_machine", () => {
 			expect(outcome.new_state).toBe("firing");
 		});
 
-		// plovent's own: breaches older than the newest M are not counted.
+		// Plovent's own: breaches older than the newest M are not counted.
 		it("breaches past the window do not count toward N", () => {
 			const snapshot = snapshotOf({
 				state: "not_firing",
@@ -1085,7 +1085,7 @@ describe("test_state_machine", () => {
 	});
 });
 
-// plovent's own: the insight policy is PostHog's adopter's (`insight_alert_state_machine.py`),
+// Plovent's own: the insight policy is PostHog's adopter's (`insight_alert_state_machine.py`),
 // every other flag the default.
 describe("INSIGHT_ALERT_POLICY", () => {
 	it("is PostHog's insight policy over the defaults", () => {

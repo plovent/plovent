@@ -1,6 +1,6 @@
 # @plovent/vite
 
-plovent's Vite plugin, for TanStack Start and any other Vite app on
+Plovent's Vite plugin, for TanStack Start and any other Vite app on
 Cloudflare. In a production build of the client it:
 
 1. **uploads the source maps** for error tracking: hidden maps turned on, a
@@ -9,7 +9,7 @@ Cloudflare. In a production build of the client it:
    served;
 2. **works out the release** from git, makes it on the deployment, and pins
    it in the entry chunks, so each exception names the release it came from;
-3. **starts plovent's browser client**,
+3. **starts Plovent's browser client**,
    [`@plovent/browser`](https://www.npmjs.com/package/@plovent/browser), in
    every page.
 
@@ -17,7 +17,7 @@ Server environments (the Worker, SSR) get the release, and what the site's
 server needs to run
 [`@plovent/worker`](https://www.npmjs.com/package/@plovent/worker)
 (`virtual:plovent/server`): Cloudflare keeps a Worker's own logs, traces and
-errors, and plovent tells it which visitor each request served (below).
+errors, and Plovent tells it which visitor each request served (below).
 
 ```bash
 pnpm add -D @plovent/vite
@@ -99,7 +99,7 @@ Other options:
   across the site's subdomains. Replay records only where
   the deployment's remote config asks, and its recorder loads only once a
   session is recorded. Autocapture captures clicks, changes, submits and rage
-  clicks where remote config lets it, as plovent's does; heatmaps and dead
+  clicks where remote config lets it, as Plovent's does; heatmaps and dead
   clicks only where the project turns them on (`HEATMAPS_OPT_IN`,
   `CAPTURE_DEAD_CLICKS`), unless their `enabled` option says. Each loads what
   does the work only then.
@@ -108,7 +108,7 @@ Other options:
 - `server: false`: give the site's server nothing (`virtual:plovent/server`
   is then null, and the middleware does nothing). `server.bootstrap`:
   `false`, or `{ timeoutMs, flagKeys }` (150 ms, every flag);
-  `server.serverTiming: false` names no Ray ID, nor plovent's step;
+  `server.serverTiming: false` names no Ray ID, nor Plovent's step;
   `server.binding`: a service binding's name, which the site's server asks
   the deployment through (below).
 - `sourcemaps: false`: leave the build's maps alone.
@@ -123,7 +123,7 @@ Other options:
 ## The site's server
 
 Cloudflare already keeps a Worker's logs and traces, and groups its errors
-in Workers Issues with no SDK. plovent tells it which visitor each request
+in Workers Issues with no SDK. Plovent tells it which visitor each request
 served, and links back, with
 [`@plovent/worker`](https://www.npmjs.com/package/@plovent/worker) around every
 request: TanStack Start's request middleware, from
@@ -167,7 +167,7 @@ release (`virtual:plovent/server`). For each request it:
   cookie is read only after a yes, or where no one need ask; and each page is
   told what was decided, so the browser starts with it;
 - **names the Ray ID** in `Server-Timing: cf-ray;desc="…"`, which a session
-  recording keeps with each request, and on a page plovent's own step:
+  recording keeps with each request, and on a page Plovent's own step:
   `plovent;dur=<the consent decision's ms>;desc="flags asked|none|paused|not asked"`.
   `asked` means the page's head waits for them, at most `timeoutMs`.
 
@@ -220,14 +220,14 @@ is set, and the rest still runs. The middleware never fails a request.
 
 ## Consent and privacy
 
-plovent handles consent for the site, by default (`capture.consent:
+Plovent handles consent for the site, by default (`capture.consent:
 "auto"`):
 
 - **Asked only where the law asks.** A visitor whose country requires
   consent, by default the EU, the EEA, the UK and Switzerland and anyone
-  plovent cannot place, as the project's settings decide, is counted
+  Plovent cannot place, as the project's settings decide, is counted
   cookieless until they say yes: PostHog's cookieless mode, a daily hash
-  plovent cannot reverse, with nothing read from or written to their device
+  Plovent cannot reverse, with nothing read from or written to their device
   but the answer. They are asked with a small banner. Everyone else is
   captured as before, keeping the identity cookie, and can opt out from the
   site's "Privacy choices".
@@ -308,7 +308,7 @@ unset. Set to `true` or `"hidden"`, the app's maps are uploaded and kept;
 `false` or `"inline"` leaves nothing to upload, and the build says so.
 
 Each client chunk with a map starts with this line, posthog-cli's snippet
-with plovent's globals (`<chunk id>` and `<release id>` JSON strings). Where a
+with Plovent's globals (`<chunk id>` and `<release id>` JSON strings). Where a
 chunk's dynamic imports have dependencies to preload, Vite writes its own
 `const __vite__mapDeps=…` line after the plugins' banners, so the snippet is
 then the second line; it runs the same, and the map stays right:
@@ -445,9 +445,9 @@ adds `@plovent/worker`, about 3.7 KB gzipped, to the Worker.
 
 `src/builds.test.ts` builds a TanStack Start site on Cloudflare's Vite plugin
 and a plain Vite page with Vite's own CLI, in child processes, uploading to
-plovent's own API handlers served from the test process; then it runs each
+Plovent's own API handlers served from the test process; then it runs each
 snippet as a page would, and processes an exception from the built page
-through plovent's error tracking against what was uploaded. The release, the
+through Plovent's error tracking against what was uploaded. The release, the
 upload's dedupe, a refused token, a build without a token, and an app's own
 maps are covered too, as are the errors, flags, replay, autocapture, heatmaps
 and dead clicks extensions in the client, with replay's recorder, and what

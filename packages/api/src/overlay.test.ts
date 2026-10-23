@@ -134,7 +134,7 @@ describe("test_dashboard_filter_conflicts.py: TestFiltersContradict", () => {
 		});
 	}
 
-	it("compares an expression's or a behavioral filter never, as PostHog its `hogql` (plovent's own)", () => {
+	it("compares an expression's or a behavioral filter never, as PostHog its `hogql` (Plovent's own)", () => {
 		for (const type of ["sql", "behavioral"])
 			expect(
 				filtersContradict({ type, key: "x", value: "a" }, { type, key: "x", value: "b" }),
@@ -403,14 +403,14 @@ describe("test_merge_filters_by_priority.py: TestRemoveQueryPropertiesOverridden
 		]);
 	});
 
-	it("drops a group the contradicted filter leaves empty (plovent's own: an empty group is not a question's)", () => {
+	it("drops a group the contradicted filter leaves empty (Plovent's own: an empty group is not a question's)", () => {
 		const question = trend({ filters: [{ any: [event("$browser", undefined, "Chrome")] }] });
 		expect(
 			overlay(question, { filters: [event("$browser", undefined, "Firefox")] }, undefined).filters,
 		).toEqual([event("$browser", undefined, "Firefox")]);
 	});
 
-	it("leaves the saved question as it was (plovent's own: the overlay is a copy)", () => {
+	it("leaves the saved question as it was (Plovent's own: the overlay is a copy)", () => {
 		const question = trend({
 			filters: [event("$browser", undefined, "Chrome")],
 			window: { from: "-7d" },
@@ -443,7 +443,7 @@ describe("test_dashboard_filters_overrides.py", () => {
 		);
 	});
 
-	it("never sets a trend's `total`, its display here, not its periods (plovent's own)", () => {
+	it("never sets a trend's `total`, its display here, not its periods (Plovent's own)", () => {
 		expect(overlay(trend({ interval: "total" }), { interval: "week" }, undefined).interval).toBe(
 			"total",
 		);
@@ -524,7 +524,7 @@ describe("test_insight_model.py: test_dashboard_with_query_insight_and_filters (
 			{ filters: [FIREFOX, MAC] },
 		],
 		[
-			"properties on the same key that cannot both hold: the dashboard's (plovent's own row)",
+			"properties on the same key that cannot both hold: the dashboard's (Plovent's own row)",
 			{ filters: [FIREFOX] },
 			{ filters: [CHROME] },
 			{ filters: [CHROME] },
@@ -538,7 +538,7 @@ describe("test_insight_model.py: test_dashboard_with_query_insight_and_filters (
 	}
 });
 
-describe("breakdowns (plovent's own: PostHog's `test_dashboard_breakdown_filter_migration` and `test_funnel_breakdown_override` ask theirs)", () => {
+describe("breakdowns (Plovent's own: PostHog's `test_dashboard_breakdown_filter_migration` and `test_funnel_breakdown_override` ask theirs)", () => {
 	const BROWSER = [{ type: "event", property: "$browser" }];
 
 	it("replaces a trend's, a funnel's and a retention's whole breakdown, `breakdown_path_cleaning` too", () => {

@@ -48,7 +48,7 @@ const generation = (distinctId: string) => ({
 	properties: { distinct_id: distinctId, $ai_trace_id: "trace-1", $ai_model: "gpt-5-mini" },
 });
 
-describe("plovent: evaluations at ingest", () => {
+describe("Plovent: evaluations at ingest", () => {
 	it("hands the dispatcher every stored event of a settled batch", async () => {
 		const stored: Event[] = [];
 		const { deps: d, dispatched } = deps({ emit: async (events) => void stored.push(...events) });

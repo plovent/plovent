@@ -57,6 +57,6 @@ export class CountedErasureDO extends ErasureDO {
 
 export default {
 	fetch(): Response {
-		return new Response("plovent person test worker", { status: 200 });
+		return new Response("Plovent person test worker", { status: 200 });
 	},
 };

@@ -19,7 +19,7 @@ import type { NetworkRecordOptions } from "./network-types.ts";
 import type { PartLoaders, PartsHost } from "./parts.ts";
 import type { FlagVariant, TriggerGroup, TriggerType, UrlTrigger } from "./triggers.ts";
 
-/** Where plovent takes recordings, unless remote config names another path. */
+/** Where Plovent takes recordings, unless remote config names another path. */
 export const DEFAULT_ENDPOINT = "/s/";
 
 /** The tag of the custom events JSON-LD capture adds (json-ld.ts), which the recorder reads without loading it. */
@@ -31,7 +31,7 @@ export const DEFAULT_FULL_SNAPSHOT_INTERVAL_MS = 5 * 60 * 1000;
 
 /**
  * Elements whose class says so are left out of a recording, or their text
- * masked: plovent's classes, and posthog-js's, so that markup written for
+ * masked: Plovent's classes, and posthog-js's, so that markup written for
  * posthog-js keeps its privacy.
  */
 export const BLOCK_CLASS = /^(plovent|ph)-no-capture$/;

@@ -5,9 +5,9 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser/src/__tests__/autocapture.test.ts.
  *
- * Changed for plovent: the extension is `DomAutocapture` (src/autocapture/capture.ts),
+ * Changed for Plovent: the extension is `DomAutocapture` (src/autocapture/capture.ts),
  * its element properties come from src/dom/, and posthog-js's instance is the
- * stand-in in ./support.ts, around plovent's extension client.
+ * stand-in in ./support.ts, around Plovent's extension client.
  */
 
 import type { Mock as VitestMock } from "vitest";

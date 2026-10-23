@@ -3,7 +3,7 @@ title: Install on your site
 description: TanStack Start, Astro, any other Vite site, or one script tag for anything else.
 ---
 
-You need two things from your plovent deployment: its URL, and the project's token, `phc_…`. The token is public: it ships in every page, and lets a page send events and nothing more. The deployment's config names it, `PROJECT_TOKEN`, or the site's entry in `PROJECTS`.
+You need two things from your Plovent deployment: its URL, and the project's token, `phc_…`. The token is public: it ships in every page, and lets a page send events and nothing more. The deployment's config names it, `PROJECT_TOKEN`, or the site's entry in `PROJECTS`.
 
 | Your site                                      | Install                         |
 | ---------------------------------------------- | ------------------------------- |
@@ -12,7 +12,7 @@ You need two things from your plovent deployment: its URL, and the project's tok
 | [Any other Vite site](#any-other-vite-site)    | `pnpm add -D @plovent/vite`     |
 | [Anything else](#anything-else-one-script-tag) | One script tag                  |
 
-With the Vite plugin or the Astro integration, a production build uploads the client's source maps for error tracking and deletes them, so they are never served; pins the release, from git, into the code; and starts plovent's browser client in every page, with error tracking, feature flags, session replay, autocapture, heatmaps and dead clicks. Consent is handled by default: where the law asks for it, a visitor is asked, and counted without cookies until they say yes.
+With the Vite plugin or the Astro integration, a production build uploads the client's source maps for error tracking and deletes them, so they are never served; pins the release, from git, into the code; and starts Plovent's browser client in every page, with error tracking, feature flags, session replay, autocapture, heatmaps and dead clicks. Consent is handled by default: where the law asks for it, a visitor is asked, and counted without cookies until they say yes.
 
 ## TanStack Start
 
@@ -68,7 +68,7 @@ import { defineConfig } from "astro/config";
 export default defineConfig({ adapter: cloudflare(), integrations: [plovent()] });
 ```
 
-It takes the same `.env`. The integration adds plovent's middleware ahead of your own, for pages rendered on demand; a prerendered page has no request to run it for. A privacy page showing the deployment's notice with `<PrivacyNotice required />`, from `@plovent/astro/components/PrivacyNotice.astro`, fetches it as the page is built, and fails the build where it cannot; render that page on demand (`export const prerender = false`) where your builds cannot reach the deployment.
+It takes the same `.env`. The integration adds Plovent's middleware ahead of your own, for pages rendered on demand; a prerendered page has no request to run it for. A privacy page showing the deployment's notice with `<PrivacyNotice required />`, from `@plovent/astro/components/PrivacyNotice.astro`, fetches it as the page is built, and fails the build where it cannot; render that page on demand (`export const prerender = false`) where your builds cannot reach the deployment.
 
 ## Any other Vite site
 
@@ -138,7 +138,7 @@ Reading a flag counts the visitor as exposed to it, which is what an experiment 
 
 ## Your site's server
 
-With TanStack Start and Astro, plovent's middleware runs around each page your site's Worker renders. It puts the visitor on the request's trace, by random ids only, so Cloudflare's Workers Issues says whom an error hit; it writes a returning visitor's flags into their page, so nothing flickers; and it names the request's Ray ID in `Server-Timing`, which a session recording keeps.
+With TanStack Start and Astro, Plovent's middleware runs around each page your site's Worker renders. It puts the visitor on the request's trace, by random ids only, so Cloudflare's Workers Issues says whom an error hit; it writes a returning visitor's flags into their page, so nothing flickers; and it names the request's Ray ID in `Server-Timing`, which a session recording keeps.
 
 **On your deployment's Cloudflare account, bind it.** A Worker that fetches another on the same zone, the account's `workers.dev` included, gets Cloudflare's error 1042, so the site's server would have no flags and no consent decision. A service binding to the deployment's `Site` entrypoint goes over Cloudflare's own network instead, and through it the site's server reads the project's flags with no token and decides each page's flags itself, never waiting:
 
@@ -172,7 +172,7 @@ If your site sends one, add your deployment's origin to `connect-src`: the clien
 connect-src 'self' https://plovent.example.com
 ```
 
-The Vite plugin and the Astro integration bundle the client into your own scripts, so `script-src` needs nothing new, and the middleware writes its one inline script under your page's nonce. In TanStack Start, where a middleware before plovent's sets the policy after the page renders, pass the nonce on to plovent's as `next({ context: { nonce } })`. The script tag from jsDelivr needs `https://cdn.jsdelivr.net` in `script-src`.
+The Vite plugin and the Astro integration bundle the client into your own scripts, so `script-src` needs nothing new, and the middleware writes its one inline script under your page's nonce. In TanStack Start, where a middleware before Plovent's sets the policy after the page renders, pass the nonce on to Plovent's as `next({ context: { nonce } })`. The script tag from jsDelivr needs `https://cdn.jsdelivr.net` in `script-src`.
 
 ## Tokens
 
@@ -206,4 +206,4 @@ A revoked token stops working within the minute, and so does every token it issu
 - A page's response carries `Server-Timing: cf-ray;desc="…"`.
 - The first events reach the deployment's tables within about five minutes: its roll.
 
-Your coding agent can do all of this for you: [connect it](/docs/agents). Once it has installed plovent, it drafts what later agents should know of your project, what the site is, its conversion events and your test accounts, and asks you to review it before it keeps it. It writes the events' and properties' descriptions itself; the project skill it writes waits for you to approve it, and the test-account filter, a project setting, is yours to set.
+Your coding agent can do all of this for you: [connect it](/docs/agents). Once it has installed Plovent, it drafts what later agents should know of your project, what the site is, its conversion events and your test accounts, and asks you to review it before it keeps it. It writes the events' and properties' descriptions itself; the project skill it writes waits for you to approve it, and the test-account filter, a project setting, is yours to set.

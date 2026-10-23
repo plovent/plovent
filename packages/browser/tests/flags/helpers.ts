@@ -3,7 +3,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser-common/tests/helpers/feature-flags.ts.
  *
- * Changed for plovent: answers are `/flags` v3's (`record`, `answer`).
+ * Changed for Plovent: answers are `/flags` v3's (`record`, `answer`).
  */
 
 import { type FeatureFlagsConfig, FeatureFlagsCore } from "../../src/flags/feature-flags.ts";

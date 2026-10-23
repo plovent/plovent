@@ -204,7 +204,7 @@ function dates(
 	}));
 }
 
-/** PostHog's cases, as plovent asks them: each one's filters and the rows PostHog keeps. */
+/** PostHog's cases, as Plovent asks them: each one's filters and the rows PostHog keeps. */
 export const FILTER_CASES: FilterCase[] = [
 	{
 		rule: "a boolean asked of a Boolean property is its text",

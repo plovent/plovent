@@ -7,7 +7,7 @@
  * After PostHog's tests (MIT, (c) PostHog Inc.), commit
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a: posthog-js
  * packages/browser/src/__tests__/extensions/dead-clicks-autocapture.test.ts,
- * whose cases are kept where they apply to plovent's extension, which loads
+ * whose cases are kept where they apply to Plovent's extension, which loads
  * its detector with a dynamic import rather than as a script: the client and
  * project settings matrix, stopping when the project turns dead clicks off,
  * and the persisted setting. The heatmaps path, which takes the points and

@@ -1,5 +1,5 @@
 /**
- * Internal events: what plovent itself emits for destinations to hear, an
+ * Internal events: what Plovent itself emits for destinations to hear, an
  * insight alert firing, failing to evaluate, or turned off, matched to the
  * project's `internal_destination`s as PostHog's CDP matches its internal
  * events (`nodejs/src/cdp/consumers/cdp-internal-event.consumer.ts`,
@@ -58,7 +58,7 @@ export const SUBSCRIPTION_DELIVERED = "$subscription_delivered";
  * Error tracking's issues as exceptions arrive (API.md §5.22): one made, a
  * resolved one reopened (by an exception or a person), one spiking. PostHog's
  * cymbal emits them from its pipeline; here the issues object does. And
- * plovent's own: one past its threshold of occurrences and visitors in a
+ * Plovent's own: one past its threshold of occurrences and visitors in a
  * window, the counterpart of Cloudflare Workers Issues' occurrence-threshold
  * automation.
  */
@@ -69,32 +69,32 @@ export const ERROR_TRACKING_ISSUE_THRESHOLD = "$error_tracking_issue_threshold";
 
 /**
  * A change request made, waiting for a person to decide it (API.md §5.45):
- * plovent's own, where PostHog emails and notifies its approvers in its app.
+ * Plovent's own, where PostHog emails and notifies its approvers in its app.
  */
 export const CHANGE_REQUEST_CREATED = "$change_request_created";
 
 /**
  * A gap an agent reported (API.md §5.48): a tool it needed missing, one that
- * failed in a way it could not act on, or docs that misled it. plovent's own,
+ * failed in a way it could not act on, or docs that misled it. Plovent's own,
  * where PostHog's MCP captures `$mcp_missing_capability` as an event.
  */
 export const AGENT_GAP_REPORTED = "$agent_gap_reported";
 
 /**
  * A tool agents call started failing (API.md §5.48), an MCP tool or a REST
- * operation: told once a tool, then again after 30 minutes. plovent's own,
+ * operation: told once a tool, then again after 30 minutes. Plovent's own,
  * where PostHog's "A tool call failed" hears `$mcp_tool_call` events.
  */
 export const AGENT_TOOL_FAILED = "$agent_tool_failed";
 
 /**
  * A tool told failing answered again (API.md §5.48): told once for each
- * failure told, by its first answer after it. plovent's own, after PostHog's
+ * failure told, by its first answer after it. Plovent's own, after PostHog's
  * warehouse syncs' `…-recovered`.
  */
 export const AGENT_TOOL_RECOVERED = "$agent_tool_recovered";
 
-/** PostHog's `isInternalErrorTrackingEvent`, and plovent's threshold: the events whose exception's properties are spread for filters. */
+/** PostHog's `isInternalErrorTrackingEvent`, and Plovent's threshold: the events whose exception's properties are spread for filters. */
 const ERROR_TRACKING_EVENTS: ReadonlySet<string> = new Set([
 	ERROR_TRACKING_ISSUE_CREATED,
 	ERROR_TRACKING_ISSUE_REOPENED,
@@ -185,7 +185,7 @@ export function internalEventIds(filters: unknown): string[] | null {
  * event with no element chain, no capture time and no URL; no person. An
  * error tracking event's exception properties are spread under its own, so a
  * destination's filters can read them (its "KLUDGE", PostHog `5593f28637`);
- * and, plovent's, its issue's link, `issue_url`, where the API serves it.
+ * and, Plovent's, its issue's link, `issue_url`, where the API serves it.
  */
 export function internalEventGlobals(
 	project: { id: string; name: string; siteUrl: string },
@@ -308,7 +308,7 @@ export function internalEvents(deps: InternalEventsDeps): InternalEvents {
 /**
  * PostHog's alert destination templates, by template id, and the kind each
  * makes (`SPEC_BY_TEMPLATE_ID`); and email, which PostHog sends an alert's
- * subscribed users and plovent sends through an email destination.
+ * subscribed users and Plovent sends through an email destination.
  */
 export const ALERT_DESTINATION_TYPES: Readonly<Record<string, string>> = {
 	"template-slack": "slack",

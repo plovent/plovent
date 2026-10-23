@@ -1,10 +1,10 @@
 /*
  * Privacy: the deployment's notice as the site's privacy page shows it
- * (components/privacy.tsx), and plovent's consent banner, both in the site's
+ * (components/privacy.tsx), and Plovent's consent banner, both in the site's
  * type and colours.
  */
 
-/* The notice's sections, as plovent writes them: a heading, then paragraphs and lists. */
+/* The notice's sections, as Plovent writes them: a heading, then paragraphs and lists. */
 @utility privacy-notice {
 	& section + section {
 		margin-top: var(--spacing-space-3xl);
@@ -49,7 +49,7 @@
 }
 
 /*
- * <plovent-consent>, plovent's banner: its own stylesheet reads these through
+ * <plovent-consent>, Plovent's banner: its own stylesheet reads these through
  * its shadow root, so it sits on the page as a toast does, in either theme.
  */
 @layer base {

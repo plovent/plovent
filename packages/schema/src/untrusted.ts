@@ -1,5 +1,5 @@
 /**
- * Text anyone could have written, as plovent hands it to a model or a
+ * Text anyone could have written, as Plovent hands it to a model or a
  * person's agent: an event's name and properties, a URL, an error's message
  * and frames, what a recording kept. Anyone with a site's public key can
  * send any of it, so what a model reads of it must be what a person

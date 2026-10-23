@@ -1,5 +1,5 @@
 /**
- * A subscription's destinations (API.md §5.40), plovent's own: PostHog has
+ * A subscription's destinations (API.md §5.40), Plovent's own: PostHog has
  * no internal event for a subscription, which emails images. Who may hear
  * `$subscription_delivered` for a subscription, asked before anything is;
  * which destinations are a subscription's own, deleted with it; and the

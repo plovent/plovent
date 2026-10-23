@@ -243,7 +243,7 @@ describe("portable consent persistence", () => {
 		expect(storage.values.has("ph_ph_test_posthog_browser_v2")).toBe(true);
 	});
 
-	it("tells extensions when consent changes, here or in another tab (plovent's onConsentChange)", async () => {
+	it("tells extensions when consent changes, here or in another tab (Plovent's onConsentChange)", async () => {
 		const changes: boolean[] = [];
 		const storage = new ObservableStorage();
 		const posthog = await createPostHog({

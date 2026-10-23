@@ -9,7 +9,7 @@
  * `TestHogqlTableEmptyResults` and `TestHogqlTableDuplicateOutputColumns`,
  * and `test_unsigned_transform.py`. Tables are read back by DuckDB.
  *
- * Where plovent differs: one instance runs a run's views one at a time, so a
+ * Where Plovent differs: one instance runs a run's views one at a time, so a
  * failure is a view's own result rather than a child workflow's; there is
  * no Trino, no shadow engine, no quality gate and no failure notice; a
  * table's slices are steps rather than a Delta writer's batches; lists,

@@ -1,7 +1,7 @@
 /**
  * Who may ask.
  *
- * plovent's own routes — the rollup's admin paths and the query route —
+ * Plovent's own routes — the rollup's admin paths and the query route —
  * each take a bearer token of their own, and both compare it here, so a fix to
  * how it is compared is made once.
  */

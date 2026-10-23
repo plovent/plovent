@@ -172,7 +172,7 @@ function revenueAnalyticsOf(stored: unknown): RevenueAnalytics {
  * local development host, `localhost`, a `*.localhost`, a `*.test`,
  * `127.0.0.1` or `::1`, bracketed as a browser's `$host` has it or not, any
  * port. PostHog's new team excludes a cohort of people marked
- * `$internal_or_test_user`, and of the creator's email domain; plovent knows
+ * `$internal_or_test_user`, and of the creator's email domain; Plovent knows
  * no creator, and a Vite site's preview and Wrangler's dev serve on these.
  * Set to `[]`, a project excludes nothing.
  */
@@ -227,12 +227,12 @@ export function settingsOf(stored: Readonly<Record<string, unknown>>): ProjectSe
 			stored.test_account_filters === undefined
 				? [...DEFAULT_TEST_ACCOUNT_FILTERS]
 				: listed(stored.test_account_filters),
-		// On unless set false: plovent's default, where PostHog's is off (API.md §5.16).
+		// On unless set false: Plovent's default, where PostHog's is off (API.md §5.16).
 		test_account_filters_default_checked: stored.test_account_filters_default_checked !== false,
 		path_cleaning_filters: listed(stored.path_cleaning_filters),
 		custom_channel_type_rules: listed(stored.custom_channel_type_rules),
 		surveys_opt_in: stored.surveys_opt_in === true,
-		// On unless set false: plovent's default, where PostHog's is off (API.md §5.16).
+		// On unless set false: Plovent's default, where PostHog's is off (API.md §5.16).
 		autocapture_exceptions_opt_in: exceptionAutocaptureOf(stored),
 		source_map_hosts: listed<unknown>(stored.source_map_hosts).filter(
 			(host): host is string => typeof host === "string",

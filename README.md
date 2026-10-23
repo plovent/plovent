@@ -1,4 +1,4 @@
-# plovent
+# Plovent
 
 **Product analytics that closes the loop.** Ingest that PostHog's SDKs can send to, open Iceberg tables in your own Cloudflare account, and a decision layer that acts on what the data says — then proves it worked.
 
@@ -25,7 +25,7 @@ Three things make it buildable now: Cloudflare has the whole stack in one reques
 ## What makes it different
 
 - **Your data, your account, open format.** Events land as Iceberg tables in _your_ R2 bucket. PostHog's self-hosted build is [officially unsupported](https://posthog.com/docs/self-host/open-source/disclaimer), all paid features are Cloud-only, and their own docs steer you to Cloud above 300k events/month; a team at 10M+ events that wants its data in its own region has nowhere to go.
-- **PostHog's SDKs are a way in.** Point `api_host` at `https://<your host>/posthog` and events keep flowing. What that promises — which SDKs, at which versions, with which features — is what [COMPATIBILITY.md](COMPATIBILITY.md) lists, from recordings of the SDKs themselves; plovent's own clients are the main path.
+- **PostHog's SDKs are a way in.** Point `api_host` at `https://<your host>/posthog` and events keep flowing. What that promises — which SDKs, at which versions, with which features — is what [COMPATIBILITY.md](COMPATIBILITY.md) lists, from recordings of the SDKs themselves; Plovent's own clients are the main path.
 - **Runs on your Cloudflare account for tens of dollars.** The free build is genuinely complete, not crippled.
 - **Never trained on your data.** No opt-out fine print.
 
@@ -65,7 +65,7 @@ Five minutes is a design setting, not a guaranteed end-to-end upper bound. [ROAD
 | `packages/alerts`        | Insight alerts (API.md §5.29): PostHog's config checks, extractors, comparator, schedules, quiet hours, state machine and its threshold, z-score, MAD, IQR and ensemble detectors, numerically as PostHog's; checks run as a Workflow from the library object's alarm |
 | `packages/secrets`       | AES-256-GCM sealing under the `ENCRYPTION_KEY` secret, each secret bound to what holds it: destinations' secret inputs and integrations' key pairs |
 | `packages/iceberg`       | Iceberg's files and commits, as far as a Worker needs them: Avro manifests, a streaming Parquet writer with every codec PostHog's exports offer, a REST catalog client, equality deletes committed with retries, and tables of the Worker's own made, appended to, overwritten and upserted                                                                                                                                                                                                             |
-| `packages/browser`       | plovent's browser client: PostHog's Capture V1 client, ported, with the page, device and campaign context websites need; and, as extensions ported from posthog-js, error capture (`./errors`), feature flags (`./flags`, `/flags` v3, with a server's bootstrap) and session replay (`./replay`, rrweb's recorder loaded only once a session is recorded) |
+| `packages/browser`       | Plovent's browser client: PostHog's Capture V1 client, ported, with the page, device and campaign context websites need; and, as extensions ported from posthog-js, error capture (`./errors`), feature flags (`./flags`, `/flags` v3, with a server's bootstrap) and session replay (`./replay`, rrweb's recorder loaded only once a session is recorded) |
 | `packages/vite`          | `@plovent/vite`, the Vite plugin for sites on Cloudflare, TanStack Start first: the client's source maps uploaded for error tracking and deleted, chunk ids and the release pinned in the client, and `@plovent/browser` started in every page with errors, flags and replay |
 | `packages/astro`         | `@plovent/astro`, the Astro integration (`astro add`): `@plovent/vite`'s plugin in Astro's build, the client started from a page script |
 | `apps/edge-self`         | Self-deploy Worker — your sites, your Cloudflare account                                                                                                                                                                                                                                                                                             |
@@ -88,8 +88,8 @@ Five minutes is a design setting, not a guaranteed end-to-end upper bound. [ROAD
 | `scripts/test_*.py`      | The Spark scripts' tests: `erase.py`, `compact_rollup.py`, `compact_firsts.py` and `rebuild_rollup.py`, each run unchanged against local Iceberg tables made from production's schemas (`spark_testing.py`), the Worker's equality deletes among them. Part of `pnpm verify` |
 | `scripts/compact_firsts.py` | Drops the first-seen table's superseded rows and copies once a day settles, keeping each pair's first events, each once                                                                                                                                                                                                                                                                                                                                                                    |
 | `containers/daily`      | The daily job as a Cloudflare Container: a JVM, Spark and the Iceberg jars around those three scripts, started by the Worker's cron                                                                                                                                                                                                                                                                                                                                                              |
-| `conformance`            | Real SDK traffic in both capture protocols — posthog-js in Chrome, and posthog-node, -python, -go, -ruby, -php, -dotnet and -rs; PostHog's next browser client and plovent's own — recorded under PostHog's own compliance contracts and replayed through plovent. What it records is what [COMPATIBILITY.md](COMPATIBILITY.md) promises |
-| `examples`               | Example sites with plovent installed as the docs say, TanStack Start and Astro on Workers, built by `examples/builds.test.ts`; and `pnpm trace`, events traced through the real ingest code |
+| `conformance`            | Real SDK traffic in both capture protocols — posthog-js in Chrome, and posthog-node, -python, -go, -ruby, -php, -dotnet and -rs; PostHog's next browser client and Plovent's own — recorded under PostHog's own compliance contracts and replayed through Plovent. What it records is what [COMPATIBILITY.md](COMPATIBILITY.md) promises |
+| `examples`               | Example sites with Plovent installed as the docs say, TanStack Start and Astro on Workers, built by `examples/builds.test.ts`; and `pnpm trace`, events traced through the real ingest code |
 | `research`               | The three research passes this is built on                                                                                                                                                                                                                                                                                                           |
 
 The core packages know nothing about how a tenant is identified or where its data lands. Both deploy targets bind the same ports. Extracting a self-deploy build out of a multi-tenant one later is the migration nobody finishes, so it is split from the first commit.
@@ -136,7 +136,7 @@ It lasts 90 days. Or, with the auth Worker deployed, leave out the header,
 and the client signs a person in through it (OAuth): with an account (made
 at `<auth host>/setup` with a token holding `token:write`), a passkey,
 Cloudflare Access (`scripts/setup-access.ts`) or an API token; the consent
-page ticks the `agent` template. The deployment serves plovent's skills
+page ticks the `agent` template. The deployment serves Plovent's skills
 (`packages/skills/skills`) over MCP's Skills extension and the `skills`,
 `skill` and `skill_file` tools, so an agent learns the API it is talking
 to.
@@ -376,7 +376,7 @@ together: bump each `version` and add to each `CHANGELOG.md` first, and a
 version npm has already is left as it is. To try an unreleased change
 in a site outside this repository, `pnpm pack:sites` packs the four into
 `.tarballs/`, and the site points pnpm's `overrides` in its
-`pnpm-workspace.yaml` at them, each plovent package it installs by its
+`pnpm-workspace.yaml` at them, each Plovent package it installs by its
 tarball, as `"@plovent/browser": file:vendor/plovent-browser-0.1.0.tgz`.
 
 ## The number v0 exists to find
@@ -428,12 +428,12 @@ the reasoning.
 
 The boundary rule:
 
-> Everything you need to run plovent for yourself is Apache-2.0.
+> Everything you need to run Plovent for yourself is Apache-2.0.
 > Only what exists to run it as a service _for other people_ is commercial.
 
 So ingest, the storage schema, person resolution, the query layer, the decision
 loop and the lift dashboard are all open. The multi-tenant control plane,
-billing and metered AI features are not. **A self-deployed plovent is a
+billing and metered AI features are not. **A self-deployed Plovent is a
 complete product, not a trial** — if a feature is ever withheld to force an
 upgrade, the boundary has been drawn in the wrong place.
 
@@ -443,7 +443,7 @@ relicense later. You keep the copyright in your contribution.
 Built with close reference to PostHog's own code, and credited where it is
 used: PostHog's repository is MIT outside its proprietary `ee/` directory, whose
 code is never read or used. PostHog's SDK compliance harness and adapters are used
-directly to test plovent against PostHog's own contracts — see
+directly to test Plovent against PostHog's own contracts — see
 `conformance/` and `NOTICE`. Not derived from Hogflare, which carries no license
 at all. "PostHog" is a trademark of PostHog Inc., used here only to describe
 interoperability.

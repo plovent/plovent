@@ -20,7 +20,7 @@
  * - PostHog's telemetry: the `posthoganalytics` client wrapper and its
  *   analytics arguments.
  *
- * Where plovent differs by design:
+ * Where Plovent differs by design:
  * - An SDK error is its HTTP answer: the `anthropic.BadRequestError` PostHog
  *   leaves unmapped is a `ProviderHttpError` with status 400 and the SDK's
  *   message.
@@ -31,7 +31,7 @@
  * - `test_list_models_error_returns_supported` fails the listing with a 401,
  *   where PostHog's patched client raises before any request.
  *
- * plovent's own, marked `plovent:`: the request on the wire, through AI
+ * Plovent's own, marked `plovent:`: the request on the wire, through AI
  * Gateway too; the SDK's retries; `validateKey`'s answers; the rest of
  * `transform_schema`'s rules, the SDK docstring's example among them.
  */
@@ -442,7 +442,7 @@ describe("TestAnthropicAdapterErrorMapping", () => {
 	});
 });
 
-describe("plovent: the request on the wire", () => {
+describe("Plovent: the request on the wire", () => {
 	it("posts PostHog's messages.create to /v1/messages with the key and API version", async () => {
 		const { sent } = await complete([message("yes")]);
 		expect(sent[0]?.url).toBe("https://api.anthropic.com/v1/messages");
@@ -550,7 +550,7 @@ describe("plovent: the request on the wire", () => {
 	});
 });
 
-describe("plovent: the SDK's retries", () => {
+describe("Plovent: the SDK's retries", () => {
 	afterEach(() => {
 		vi.useRealTimers();
 	});
@@ -637,7 +637,7 @@ describe("plovent: the SDK's retries", () => {
 	});
 });
 
-describe("plovent: validateKey", () => {
+describe("Plovent: validateKey", () => {
 	afterEach(() => {
 		vi.useRealTimers();
 	});
@@ -692,7 +692,7 @@ describe("plovent: validateKey", () => {
 	});
 });
 
-describe("plovent: transform_schema's other rules", () => {
+describe("Plovent: transform_schema's other rules", () => {
 	it("writes keywords the API cannot hold into the description (the SDK docstring's example)", () => {
 		expect(
 			transformSchema({ type: "integer", minimum: 1, maximum: 10, description: "A number" }),

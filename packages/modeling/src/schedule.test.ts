@@ -3,8 +3,8 @@
  * backend/test/test_schedule.py` at `938cae8f0d`, MIT), case by case: the
  * hash, the minute, hour, weekly and monthly buckets, their spread over a
  * thousand ids, tiers of one id kept apart, the boundaries between kinds,
- * and pinned phases. Not its jitter (plovent has none), nor its guards for
- * PostHog's first scheduler or Temporal. Then plovent's own: the buckets
+ * and pinned phases. Not its jitter (Plovent has none), nor its guards for
+ * PostHog's first scheduler or Temporal. Then Plovent's own: the buckets
  * PostHog's arithmetic gives for named ids, run in Python, and a pin's zone.
  */
 
@@ -383,7 +383,7 @@ describe("TestAnchoredSpec", () => {
 	});
 });
 
-describe("plovent: PostHog's buckets for named ids", () => {
+describe("Plovent: PostHog's buckets for named ids", () => {
 	// From PostHog's own arithmetic (`_deterministic_int` and the spec builders' lines),
 	// run in Python 3 over these ids.
 	it.each<[string, string, bigint]>([

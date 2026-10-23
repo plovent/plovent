@@ -130,7 +130,7 @@ export interface StoredExperiment {
 	exposure: Json | null;
 	activation: Json | null;
 	multiple_variants: "exclude" | "first_seen";
-	/** plovent's: how it treats cookieless visitors. Absent in one kept before, which is `control`. */
+	/** Plovent's: how it treats cookieless visitors. Absent in one kept before, which is `control`. */
 	cookieless?: CookielessTreatment;
 	filter_test_accounts: boolean;
 	stats: Json;
@@ -138,11 +138,11 @@ export interface StoredExperiment {
 	only_matured: boolean;
 	/**
 	 * PostHog's running-time calculator state: `minimum_detectable_effect`, and
-	 * `recommended_sample_size` and `recommended_running_time`, which plovent
+	 * `recommended_sample_size` and `recommended_running_time`, which Plovent
 	 * keeps from its estimate at launch. Absent in one kept before, which is `{}`.
 	 */
 	running_time_calculation?: Json;
-	/** plovent's: days after which an undecided one is a final `inconclusive`; null for none. */
+	/** Plovent's: days after which an undecided one is a final `inconclusive`; null for none. */
 	max_duration_days?: number | null;
 	exposure_cohort: number | null;
 	tags: string[];
@@ -1260,7 +1260,7 @@ const sameKeys = (a: readonly string[], b: readonly string[]) =>
 export type Lifecycle =
 	| {
 			action: "launch";
-			/** plovent's estimate as it launches, kept over its calculator state (API.md §5.39). */
+			/** Plovent's estimate as it launches, kept over its calculator state (API.md §5.39). */
 			running_time_calculation?: Json;
 	  }
 	| { action: "end"; conclusion?: Conclusion | null; conclusion_comment?: string | null }
@@ -1469,7 +1469,7 @@ export function planDuplicate(
 		stats: source.stats,
 		baseline: source.baseline,
 		only_matured: source.only_matured,
-		// PostHog's copy keeps its calculator state, as plovent keeps its limit.
+		// PostHog's copy keeps its calculator state, as Plovent keeps its limit.
 		running_time_calculation: structuredClone(source.running_time_calculation ?? {}),
 		max_duration_days: source.max_duration_days ?? null,
 		tags: [],

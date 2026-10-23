@@ -1,13 +1,13 @@
 # From PostHog's queries
 
-A PostHog query becomes a plovent question by renaming, for everything plovent
+A PostHog query becomes a Plovent question by renaming, for everything Plovent
 supports; the rest is refused with an error naming the field. PostHog's MCP
 tools send `Assistant*Query` shapes, strict subsets of the full kinds, so the
 same mapping covers them.
 
 ## Kinds
 
-| PostHog | plovent |
+| PostHog | Plovent |
 | --- | --- |
 | `TrendsQuery` | `trend` |
 | `FunnelsQuery` | `funnel` |
@@ -23,7 +23,7 @@ same mapping covers them.
 
 ## Fields
 
-| PostHog | plovent |
+| PostHog | Plovent |
 | --- | --- |
 | `dateRange.date_from`, `date_to` | `window.from`, `window.to`. A bare date as `to` includes that day, at every interval |
 | `properties`, a list or a `PropertyGroupFilter` | `filters`; `{"type": "OR", "values": …}` is `{"any": …}` |
@@ -64,7 +64,7 @@ same mapping covers them.
 
 ## Numbers that differ on purpose
 
-When a plovent number differs from PostHog's for the same question, check
+When a Plovent number differs from PostHog's for the same question, check
 these before anything else:
 
 - **A trend's `total`** is the math over the whole window. For `dau`, that is

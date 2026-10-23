@@ -49,12 +49,12 @@ export const Route = createFileRoute("/docs/$")({
 	head: ({ loaderData }) => ({
 		meta: loaderData
 			? [
-					{ title: `${loaderData.title} · plovent docs` },
+					{ title: `${loaderData.title} · Plovent docs` },
 					...(loaderData.description
 						? [{ name: "description", content: loaderData.description }]
 						: []),
 				]
-			: [{ title: "Not found · plovent docs" }],
+			: [{ title: "Not found · Plovent docs" }],
 		links: [{ rel: "stylesheet", href: docsCss }],
 	}),
 	component: Page,

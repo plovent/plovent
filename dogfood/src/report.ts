@@ -21,7 +21,7 @@ export interface TaskMetrics {
 	repeats: number;
 	used_tool_schema: boolean;
 	read_skills: boolean;
-	/** The plovent tools whose schemas the agent loaded, Claude Code deferring the list. */
+	/** The Plovent tools whose schemas the agent loaded, Claude Code deferring the list. */
 	loaded: string[];
 	outcome: string;
 	/** Each call's tool and whether it came back, in order. */

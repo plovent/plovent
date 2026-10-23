@@ -1,4 +1,4 @@
-# The plovent API, v1
+# The Plovent API, v1
 
 **A draft for review, 2026-09-24.** This is the HTTP API a deployment answers
 for dashboards, scripts and agents. It is the contract the MCP server is
@@ -99,7 +99,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `POST /v0/activity/{id}/revert` | the write scope of what it changes | A change put back, where nothing changed since (§5.45) **[built]** |
 | | `GET /v0/approvals`, `/v0/approvals/{id}` | `activity_log:read` | Change requests: what the agent policy refused an agent, asked of a person instead (§5.45) **[built]** |
 | Agents | `GET /v0/agent_calls` | `activity_log:read` | Agents' MCP tool calls, and REST requests by limited credentials: tool or operation, outcome, time, size, credential and client, never arguments' values; or their totals (§5.48) **[built]** |
-| | `GET`, `POST /v0/agent_gaps` | `activity_log:read`; any token to report one | The gaps agents reported, where plovent fell short of what they needed, each told to the project's internal destinations (§5.48) **[built]** |
+| | `GET`, `POST /v0/agent_gaps` | `activity_log:read`; any token to report one | The gaps agents reported, where Plovent fell short of what they needed, each told to the project's internal destinations (§5.48) **[built]** |
 | | `POST /v0/approvals/{id}/approve`, `…/deny` | the write scope of what it changes: a survey's, a feature's or a cohort's their own; a person only | A request decided, once (§5.45) **[built]** |
 | | `GET /v0/flags/{key}/blast_radius`; `POST /v0/blast_radius` | `feature_flag:read` | Whom a flag reaches, rule by rule, and whom a condition would: PostHog's user blast radius, estimated (§5.45) **[built]** |
 | Guardrails | `GET`, `POST /v0/flags/{key}/guardrails`, `/v0/experiments/{id}/guardrails` | `feature_flag:read`, `experiment:read`; their writes to set | What guards a widening, its watch, and its rollback: checked as it widens, a breach put back as `system` (§5.45) **[built]** |
@@ -142,7 +142,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET`, `POST /v0/experiment_saved_metrics`, `/v0/experiment_holdouts`; `GET`, `PATCH`, `DELETE …/{id}` | `experiment:read`; `experiment:write` to change | Shared metrics experiments link, and holdouts their rules name **[built]** |
 | Error tracking | `GET /v0/error_tracking/issues`; `GET`, `PATCH /v0/error_tracking/issues/{id}`; `POST /v0/error_tracking/issues/{id}/merge`, `/split`; `POST /v0/error_tracking/issues/bulk`; `GET /v0/error_tracking/fingerprints`, `/fingerprints/resolve` | `error_tracking:read`; `error_tracking:write` to change | PostHog's issues, each the exceptions of its fingerprints, grouped as they are ingested (§5.22) **[built]** |
 | | `GET`, `PATCH /v0/error_tracking/spike_detection_config`; `GET /v0/error_tracking/spike_events` | `error_tracking:read`; `error_tracking:write` to change | When an issue is spiking, and the spikes found, as PostHog's spike detection judges them (§5.22) **[built]** |
-| | `GET`, `PATCH /v0/error_tracking/threshold_config` | `error_tracking:read`; `error_tracking:write` to change | When an issue says it reached its threshold of occurrences and visitors in a window: plovent's own, the counterpart of Workers Issues' occurrence-threshold automation (§5.22) **[built]** |
+| | `GET`, `PATCH /v0/error_tracking/threshold_config` | `error_tracking:read`; `error_tracking:write` to change | When an issue says it reached its threshold of occurrences and visitors in a window: Plovent's own, the counterpart of Workers Issues' occurrence-threshold automation (§5.22) **[built]** |
 | | `GET`, `POST /v0/error_tracking/{kind}_rules`; `PATCH …/reorder`; `GET`, `PATCH`, `DELETE …/{id}`, for `suppression`, `grouping` and `severity` | `error_tracking:read`; `error_tracking:write` to change | The rules ingest applies to exceptions: which to drop, which to group together, and what severity a new issue has **[built]** |
 | | `GET /v0/error_tracking/symbol_sets`; `POST …/bulk_check_upload`, `/bulk_start_upload`, `/bulk_finish_upload`, `/bulk_delete`; `GET`, `PUT`, `PATCH`, `DELETE …/{id}`; `GET …/{id}/download`; and at PostHog's paths for posthog-cli | `error_tracking:read`; `error_tracking:write` to change | Source maps: uploaded with posthog-cli, and those fetched from scripts' URLs **[built]** |
 | | `PUT /v0/error_tracking/symbol_sets/{id}/upload`, `GET …/{id}/file` | the secret in its URL | Where an upload's file goes, and a download's comes from **[built]** |
@@ -154,7 +154,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET`, `POST /v0/logs/alerts`; `GET`, `PATCH`, `DELETE …/{id}`; `GET …/{id}/events`; `POST …/{id}/reset`, `…/{id}/destinations`, `…/{id}/destinations/delete`; `POST /v0/logs/alerts/simulate` | `logs:read`; `logs:write` to change | PostHog's logs alerts: a count of matching records over a window, checked every five minutes against a threshold, N of M, heard through internal destinations; and their rules replayed over history (§5.41) **[built]** |
 | Metrics | `GET /v0/metrics/names`, `GET`/`POST /v0/metrics/values`, `GET /v0/metrics/attributes`, `/v0/metrics/attribute_values`, `/v0/metrics/overview`, `/v0/metrics/has_metrics` | `metrics:read` | What OpenTelemetry metrics there are; their series and points are the `metrics` and `metric_samples` questions (§5.24) **[built]** |
 | Traces | `GET /v0/traces/attributes`, `/v0/traces/values`, `/v0/traces/services`, `/v0/traces/has_spans` | `tracing:read` | What OpenTelemetry spans hold; the spans and traces themselves are the `traces`, `spans` and `trace` questions (§5.38) **[built]** |
-| Destinations | `GET`, `POST /v0/hog_functions`; `GET`, `PATCH /v0/hog_functions/{id}`; `POST …/{id}/invocations`; `GET …/{id}/logs`, `/metrics`, `/metrics/totals`; `GET /v0/hog_function_templates`, `/{id}` | `hog_function:read`; `hog_function:write` to change or test | PostHog's hog functions, `destination`s: Hog code each event its filters match runs, sending it on; and `internal_destination`s on plovent's internal events, coding agents' among them, each held to its delivery limits where set (§5.25) **[built]** |
+| Destinations | `GET`, `POST /v0/hog_functions`; `GET`, `PATCH /v0/hog_functions/{id}`; `POST …/{id}/invocations`; `GET …/{id}/logs`, `/metrics`, `/metrics/totals`; `GET /v0/hog_function_templates`, `/{id}` | `hog_function:read`; `hog_function:write` to change or test | PostHog's hog functions, `destination`s: Hog code each event its filters match runs, sending it on; and `internal_destination`s on Plovent's internal events, coding agents' among them, each held to its delivery limits where set (§5.25) **[built]** |
 | Batch exports | `GET`, `POST /v0/batch_exports`; `GET`, `PUT`, `PATCH`, `DELETE /v0/batch_exports/{id}`; `POST …/{id}/pause`, `/unpause`; `GET …/{id}/logs`, `/runs`; `GET`, `POST …/{id}/backfills`; `GET /v0/batch_export_runs/{id}`, `POST …/retry`, `/cancel`; `GET /v0/batch_export_backfills/{id}`, `POST …/cancel` | `batch_export:read`; `batch_export:write` to change | PostHog's batch exports: the project's events, every interval, to S3 or an S3-compatible store such as R2 (§5.26) **[built]** |
 | | `GET`, `POST /v0/integrations`; `GET`, `DELETE /v0/integrations/{id}` | `integration:read`; `integration:write` to change | The key pairs batch exports write with, kept encrypted (§5.26) **[built]** |
 | Data warehouse | `GET`, `POST /v0/external_data_sources`; `GET`, `PATCH`, `DELETE …/{id}`; `POST …/{id}/reload`, `/refresh_schemas`; `PATCH …/{id}/bulk_update_schemas`, `/revenue_analytics_config`; `GET …/{id}/jobs`; `GET …/wizard`; `POST …/database_schema`, `/source_prefix` | `external_data_source:read`; `external_data_source:write` to change | PostHog's data warehouse sources: Stripe, synced into Iceberg tables SQL reads (§5.27) **[built]** |
@@ -164,7 +164,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | Data modeling | `GET`, `POST /v0/warehouse_saved_queries`; `GET`, `PATCH`, `DELETE …/{id}`; `POST …/{id}/materialize`, `/revert_materialization`, `/run`, `/cancel`, `/resume`, `/ancestors`, `/descendants`; `GET …/{id}/dependencies`, `/run_history`, `/logs`; `POST …/resume_schedules`, `/check_incremental` | `warehouse_view:read`; `warehouse_view:write` to change, and `sql:read` too to make one, change its query or cadence, materialize or run it | PostHog's saved queries: views SQL reads by name, and materialized ones, their rows written to tables read in their place (§5.37) **[built]** |
 | | `GET /v0/data_modeling_jobs`, `…/running`, `…/recent`, `…/{id}` | `warehouse_view:read` | Views' runs: what each wrote, read and cost **[built]** |
 | | `GET /v0/data_modeling_nodes`, `…/{id}`, `…/lineage`; `POST …/{id}/run` | `warehouse_view:read`; `warehouse_view:write` and `sql:read` to run | Views and the tables they read, as a graph; a run of a view and everything above or below it **[built]** |
-| Skills | `GET /v0/skills`; `GET /v0/skills/{name}`, `…/{name}/files/{path}` | any token for plovent's own; `llm_skill:read` for the project's | Instructions for agents, each a `SKILL.md` and its files, by name: plovent's own, which teach this API, and the project's (§5.44) **[built]** |
+| Skills | `GET /v0/skills`; `GET /v0/skills/{name}`, `…/{name}/files/{path}` | any token for Plovent's own; `llm_skill:read` for the project's | Instructions for agents, each a `SKILL.md` and its files, by name: Plovent's own, which teach this API, and the project's (§5.44) **[built]** |
 | | `POST /v0/skills`; `PATCH`, `DELETE /v0/skills/{name}`; `GET …/{name}/versions`; `POST …/{name}/files`, `/files_rename`, `/duplicate`, `/rename`; `DELETE …/{name}/files/{path}` | `llm_skill:read` for the versions; `llm_skill:write` to change | The project's skills: made, published as numbered versions, their files changed, renamed, duplicated and archived, as PostHog's skills store keeps them **[built]** |
 | Prompts | `GET`, `POST /v0/prompts`; `GET`, `PATCH /v0/prompts/{name}`; `GET …/{name}/versions`; `POST …/{name}/archive`, `/duplicate`; `PUT`, `DELETE …/{name}/labels/{label}` | `llm_prompt:read`; `llm_prompt:write` to change | PostHog's managed prompts: texts an application sends its models, kept as numbered versions with movable labels, and spliced into one another by reference (§5.42) **[built]** |
 | | `GET /posthog/api/environments/@current/llm_prompts/name/{name}/?token=…`, `…/llm_prompts/` | `llm_prompt:read` | Prompts as posthog-python and `@posthog/ai` fetch them, at PostHog's path, where PostHog takes a personal API key; kept a minute by the location **[built]** |
@@ -245,7 +245,7 @@ Scopes are written the way PostHog writes them:
 | `project:read` | The project's settings: its test account filters, path cleaning filters and own channel types (§5.16); and its Cloudflare connection, never its secrets (§5.22). PostHog's scope | Test account filters can name people's emails |
 | `project:write` | Changing them. PostHog's scope | — |
 | `ingestion_warning:read` | Ingestion warnings: what ingest dropped for size (§4.7). PostHog's scope, which its v2 list of them asks | A warning names the person, and the distinct id their event carried |
-| `heatmap:read` | Heatmaps: `heatmap`, `scroll_depth` and `heatmap_events` (§5.17). PostHog's scope. `heatmap_events` needs `event:read` too, as an events list does: plovent's own, stricter than PostHog | `heatmap_events` lists sessions and distinct ids |
+| `heatmap:read` | Heatmaps: `heatmap`, `scroll_depth` and `heatmap_events` (§5.17). PostHog's scope. `heatmap_events` needs `event:read` too, as an events list does: Plovent's own, stricter than PostHog | `heatmap_events` lists sessions and distinct ids |
 | `survey:read` | Surveys, their stats, responses and question labels (§5.19). PostHog's scope, which for responses also asks `query:read` | Responses are what people wrote, with their distinct ids |
 | `survey:write` | Making, changing, launching, stopping and deleting surveys, and archiving responses. Each writes the flags the survey owns. PostHog's scope. Limited, held to the agent policy where a write widens whom they reach (§5.45). OAuth offers it, unticked, while surveys are offered (§9) | — |
 | `early_access_feature:read` | Listing and reading early access features (§5.20). PostHog's scope | — |
@@ -291,7 +291,7 @@ Scopes are written the way PostHog writes them:
 | `endpoint:write` | Making, changing and deleting endpoints, with what each one's query needs: `query:read` for a question, `sql:read` for SQL. PostHog's scope | — |
 | `warehouse_view:read` | Views, their lineage, runs and logs, and the graph's nodes (§5.37). PostHog's scope, which here reads nodes and lineage too | A view's SQL may name people; its rows are `sql:read`'s |
 | `warehouse_view:write` | Making, changing, deleting, materializing, reverting, running, cancelling and resuming views; making one, changing its query or cadence, materializing or running it needs `sql:read` too. PostHog's scope | Yes: a materialized view keeps rows that `sql:read` reads |
-| `llm_skill:read` | The project's skills: their bodies, files and versions (§5.44). plovent's own skills need no scope: any token reads them. PostHog's scope | Whatever the project's people wrote |
+| `llm_skill:read` | The project's skills: their bodies, files and versions (§5.44). Plovent's own skills need no scope: any token reads them. PostHog's scope | Whatever the project's people wrote |
 | `llm_skill:write` | Making, publishing, renaming, duplicating and archiving the project's skills, and adding, renaming and removing their files. PostHog's scope. Limited, every write is asked of a person (§5.44, §5.45). On the `agent` template since 2026-10-21 | Yes: a skill is guidance every later agent reads |
 | `llm_prompt:read` | The project's prompts, their versions, labels and references, by the API and as posthog-python and `@posthog/ai` fetch them (§5.42). PostHog's scope, which its personal API keys hold to fetch | A prompt's text may hold anything its people wrote: an example conversation, a customer's name |
 | `llm_prompt:write` | Making, publishing, labeling, duplicating and archiving the project's prompts. PostHog's scope | Moving a label changes what applications that fetch it send their models |
@@ -374,7 +374,7 @@ can be added to.
 | `editor` | Every read scope, and the writes of what people build: flags, cohorts, actions, groups, surveys, early access features, experiments, error tracking, logs' rules and alerts, insights, dashboards, alerts, subscriptions, annotations, notebooks, recording playlists, endpoints, views, skills, prompts, AI evaluations and scorers, and event and property definitions | An analyst who builds. Not erasure, deleting recordings, the project's settings, tokens, destinations, batch exports, integrations, imports or LLM provider keys |
 | `admin` | `*` | Everything |
 
-PostHog's own presets are taken by their names where plovent has their
+PostHog's own presets are taken by their names where Plovent has their
 scopes (`API_KEY_SCOPE_PRESETS` in PostHog's `frontend/src/lib/scopes.tsx`,
 at 39a866d): `local_evaluation` (`feature_flag:read`), `source_map_upload`
 (`error_tracking:write`), `analytics` (`query:read`), `endpoints`
@@ -1399,7 +1399,7 @@ purpose different from PostHog.
   its filter, and so what agents are told; not what a question counts. It
   pins a type a window's values could flip, as PostHog's ingestion's first
   type does.
-- **Why:** plovent's operators already read numbers, dates and text as each
+- **Why:** Plovent's operators already read numbers, dates and text as each
   needs (§5.2): numbers for `gt` through `between`, math and bins; instants
   for `is_date_*`; text for the rest. That is what PostHog's casts are for:
   ClickHouse cannot compare text with a number. And one question gets one
@@ -1410,7 +1410,7 @@ purpose different from PostHog.
   property matches `"5.0"`, and here it does not; `is_set` there is false
   for a value that does not read as the type, `"abc"` on a `Numeric` one,
   and here true; and a breakdown's labels are typed there and text here.
-  Where PostHog's typed reads and plovent's agree, its own cases hold it
+  Where PostHog's typed reads and Plovent's agree, its own cases hold it
   (§5.2): booleans as text, numbers against text, date filters in the
   project's zone, `between` on what is no number.
 
@@ -1523,7 +1523,7 @@ its newer list asks, as this one asks none an API key can hold.
     and the person kept as they were, or a new person made without them.
     `distinctId` is the event's where the call has one, and absent where a
     write reached the person by id, after a merge.
-  - `person_tally_size_violation`, plovent's: a count for a person's
+  - `person_tally_size_violation`, Plovent's: a count for a person's
     realtime cohorts (FLAGS.md §5) that would pass its tally's row,
     dropped, with the tally's `key`. PostHog has no tally, so no type.
 - **And PostHog's cookieless types** (§5.46), each an event dropped, with
@@ -2834,7 +2834,7 @@ Held to PostHog's tests: 40 of its test functions, 46 cases, from
 (`test_session_recording_list_from_query.py`,
 `test_session_recording_list_operands_queries.py`,
 `test_session_recording_list_by_top_level_event_property.py`), in
-`packages/api/src/recordingfilters.node.test.ts`; 7 of plovent's own, in
+`packages/api/src/recordingfilters.node.test.ts`; 7 of Plovent's own, in
 DuckDB and DataFusion.
 
 Where this differs from PostHog's:
@@ -2893,7 +2893,7 @@ within minutes of its first block; nor once it expires or is deleted.
 
 **Its timeline**, `GET /v0/recordings/{id}/timeline` **[built]**, since
 2026-10-16: what happened in the recording, in order, for a model to read
-and a person to be told, plovent's own. `{"id", "start_time", "end_time",
+and a person to be told, Plovent's own. `{"id", "start_time", "end_time",
 "recording_duration", "ongoing", "player_url", "entries", "truncated",
 "omitted", "partial"}`; each entry its `offset` from the recording's first
 moment (`m:ss`, `h:mm:ss`, a minus before it began), its `time`, its `kind`,
@@ -3570,9 +3570,9 @@ development host's events — `localhost`, a `*.localhost`, a `*.test`,
 `127.0.0.1` or `::1`, bracketed or not, on any port: `$host` matching
 `^((.+\.)?localhost|.+\.test|127\.0\.0\.1|\[::1\]|::1)(:\d+)?$`, an event
 without one kept: a Vite site's preview and Wrangler's dev serve there.
-plovent's own since 2026-10-15; PostHog's new team excludes a cohort of
+Plovent's own since 2026-10-15; PostHog's new team excludes a cohort of
 people marked `$internal_or_test_user` and of its creator's email domain,
-and plovent knows no creator. Set to `[]`, nothing is left out. And
+and Plovent knows no creator. Set to `[]`, nothing is left out. And
 `test_account_filters_default_checked`, PostHog's, **on until set false**,
 where PostHog's is off: whether a question that says nothing of
 `filter_test_accounts` leaves them out (below). The MCP
@@ -3589,7 +3589,7 @@ of uncaught errors and rejected promises, `@plovent/browser`'s and
 posthog-js's (§5.22). Errors are what an agent diagnoses first, and an
 exceptions guardrail (§5.45) counts nothing a page throws without them;
 before consent they are captured cookieless, as every event is (§5.46);
-and `source_map_hosts`, plovent's own, empty until set: the hosts error
+and `source_map_hosts`, Plovent's own, empty until set: the hosts error
 tracking fetches a script's source map from, each a host, such as
 `cdn.example.com`, or `*.` before a domain for the domain and every host
 under it, at most 50, each kept once in lower case; empty, for the site of
@@ -3602,7 +3602,7 @@ them (§5.23); and `logs_retention_days`, PostHog's
 `logs_settings.retention_days`, how long the project's log records are
 kept, null for the deployment's, with `logs_retention_updated_at`, when it
 last changed; and `logs_pii_scrub`, PostHog's `pii_scrub_logs`, off until
-set: whether intake redacts secrets and emails in log records (§5.23). And `agent_writes`, plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, how each guardrail is judged and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And `agent_calls`, plovent's own: `full_access`, off until set, whether REST requests by tokens with full access are recorded as agents' calls too, never `ADMIN_TOKEN`'s; and `failures_to_tell`, 1 to 100, 1 until set, how many failures of one tool in 30 minutes tell it failing (§5.48). Its settings each replace their own when sent; a limited credential may not change them, as what is heard of agents is the owners' to choose. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; and `consent_required_unknown_country`, plovent's own, true until set: whether a visitor whose country is unknown is asked. And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
+set: whether intake redacts secrets and emails in log records (§5.23). And `agent_writes`, Plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, Plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, how each guardrail is judged and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And `agent_calls`, Plovent's own: `full_access`, off until set, whether REST requests by tokens with full access are recorded as agents' calls too, never `ADMIN_TOKEN`'s; and `failures_to_tell`, 1 to 100, 1 until set, how many failures of one tool in 30 minutes tell it failing (§5.48). Its settings each replace their own when sent; a limited credential may not change them, as what is heard of agents is the owners' to choose. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, Plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; and `consent_required_unknown_country`, Plovent's own, true until set: whether a visitor whose country is unknown is asked. And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each Plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
 
 ```json
 {
@@ -3624,7 +3624,7 @@ set: whether intake redacts secrets and emails in log records (§5.23). And `age
   user passes. A question asking `filter_test_accounts: true` adds them to
   its own `filters`; an `actors` question, to its question's.
   - **A question that says nothing of it** is asked with
-    `test_account_filters_default_checked`, plovent's departure from
+    `test_account_filters_default_checked`, Plovent's departure from
     PostHog, whose setting only sets its interface's toggle: every kind that
     takes the field — read off the questions' own schemas, as PostHog reads
     `filterTestAccounts` off its own — wherever it is asked: `/v0/query`,
@@ -3858,8 +3858,8 @@ Both kinds take:
 | `exposure` | PostHog's custom exposure: an event or action, with `filters`, its variant read from `$feature/<flag>`, so refused where a variant's value is a number, an object or another's, which only a key tells; `$feature_flag_called` or `$experiment_exposure` read as the flag's own | `$feature_flag_called` of the flag |
 | `activation` | PostHog's `activation_config`: one is exposed only once they do this event or action, from their first flag exposure on, and then; with the flag's own exposure only | none |
 | `multiple_variants` | One exposed to more than one variant: `exclude`d as `$multiple`, or counted in the `first_seen` | `exclude` |
-| `cookieless` | plovent's: how the experiment treats cookieless visitors, those whose flag calls carry `$cookieless_mode` (§5.46). `control`: it held them in its control, and counts none of them; the verdict is the stable visitors', and the answer's `cookieless.held_out` how many visit days were held. `visit_days`: it split them by their daily id, each visitor's day one; a metric reached within a day — a conversion window of a day or less, or a retention in hours ending within one — counts them beside the stable visitors, each segment's own results in `cookieless.segments`; one spanning days leaves them out, `cookieless.left_out`. A visit a `$cookieless_carried` event says was carried over at a yes is counted as the identity it became, not as a visit day as well. Not with a group experiment (400) | the saved experiment's own, where the flag's experiment rule is one's, as its saved results ask it **[built]**; else none, flag calls counted as they come |
-| `rollout_misses_as` | plovent's: one of `variants`, which those the flag's rollout missed are counted in, whatever it answered them (a reason or code of `rollout_miss`, `out_of_rollout_bound`, "Out of rollout bound", or "Rule … rollout miss"): a plain flag's rollout against its own misses, split by the same hash, as guardrails ask it (§5.45). With the flag's own exposure only | none: misses are no exposures, as in PostHog |
+| `cookieless` | Plovent's: how the experiment treats cookieless visitors, those whose flag calls carry `$cookieless_mode` (§5.46). `control`: it held them in its control, and counts none of them; the verdict is the stable visitors', and the answer's `cookieless.held_out` how many visit days were held. `visit_days`: it split them by their daily id, each visitor's day one; a metric reached within a day — a conversion window of a day or less, or a retention in hours ending within one — counts them beside the stable visitors, each segment's own results in `cookieless.segments`; one spanning days leaves them out, `cookieless.left_out`. A visit a `$cookieless_carried` event says was carried over at a yes is counted as the identity it became, not as a visit day as well. Not with a group experiment (400) | the saved experiment's own, where the flag's experiment rule is one's, as its saved results ask it **[built]**; else none, flag calls counted as they come |
+| `rollout_misses_as` | Plovent's: one of `variants`, which those the flag's rollout missed are counted in, whatever it answered them (a reason or code of `rollout_miss`, `out_of_rollout_bound`, "Out of rollout bound", or "Rule … rollout miss"): a plain flag's rollout against its own misses, split by the same hash, as guardrails ask it (§5.45). With the flag's own exposure only | none: misses are no exposures, as in PostHog |
 | `filter_test_accounts` | The project's test accounts left out of the exposures (§5.16) | **`true`**, PostHog's experiments' default, whatever the project's `test_account_filters_default_checked` says; a saved experiment asks with its own |
 | `aggregation_group_type_index` | Groups of this type are exposed, in place of people | the flag's |
 | `timezone`, `dry_run`, `max_bytes`, `refresh` | §5.1 | |
@@ -3872,7 +3872,7 @@ Both kinds take:
   (`$feature_flag_experiment_id`),
   this one; its reason not one that
   says the flag was not split — a holdout, a paused experiment, a
-  rollout's miss — which plovent's flags answer with their default. The
+  rollout's miss — which Plovent's flags answer with their default. The
   reason is read from `$feature_flag_reason`, as a code, PostHog's v2
   description or `/flags` v3's (`Held out by rule 2`), and from the Rules v2
   contract's `$feature_flag_reason_code`; OpenFeature's `DEFAULT`,
@@ -3880,7 +3880,7 @@ Both kinds take:
 - **Each exposed one once**, at their first exposure, which their metric
   starts from: one exposed to two variants is `$multiple`, left out of the
   results, unless `first_seen`.
-- **A variant's value**, where a plovent flag's differs from its key, is
+- **A variant's value**, where a Plovent flag's differs from its key, is
   read as its key: the SDKs report the value. A number or an object, which
   PostHog's SDKs report as `true` and the contract's first release lets no
   response be, and a value two variants share, report none of them: a call
@@ -4000,7 +4000,7 @@ Where this deliberately differs from PostHog's:
   metrics, saved metrics and settings; here the question carries them, and a
   saved experiment (§5.39) is one kept.
 - **What a no-split answer is.** PostHog's flags give a holdout `holdout-<id>`
-  and a miss `false`; plovent's give the flag's default, which can be a
+  and a miss `false`; Plovent's give the flag's default, which can be a
   variant's value, so those answers are told by their reason and left out.
 - **Refused, where PostHog falls back.** Settings out of range, the other
   method's settings, CUPED of a metric it cannot adjust, an activation with
@@ -4408,7 +4408,7 @@ fires.
   before it for descending; newest first unless said), `limit` (100, at
   most 1,000) and `offset`, answering `{"count", "next", "previous",
   "results"}`, each result its issue's `id`, `name` and `description`.
-- **Past its threshold**, plovent's own, the counterpart of Cloudflare
+- **Past its threshold**, Plovent's own, the counterpart of Cloudflare
   Workers Issues' occurrence-threshold automation for the site's own
   errors: an issue sends `$error_tracking_issue_threshold` when its
   occurrences in a window reach `occurrences` and came from at least
@@ -4475,7 +4475,7 @@ fires.
   (`session.id`) and the visitor's anonymous id (`user.id`), the attributes
   `@plovent/worker` sets on a Worker's spans and Workers Issues shows beside
   each error; a Ray ID or trace id where the exception named one (`$cf_ray`,
-  `$trace_id`, plovent's, which a server library in a Worker can add);
+  `$trace_id`, Plovent's, which a server library in a Worker can add);
   `search`, the terms to find it in Workers Logs, the most exact first: a
   Ray ID's hex part, which `$metadata.rayId` starts with whether or not it
   keeps the data centre, the trace id (`$metadata.traceId`), the session,
@@ -4514,7 +4514,7 @@ fires.
   visitor's anonymous id, one of their person's distinct ids, and its
   `session.id` a recording.
 
-**What Cloudflare is given, and how plovent finds the person.**
+**What Cloudflare is given, and how Plovent finds the person.**
 `@plovent/worker` sets random ids only on a Worker's spans: `user.id`, the
 visitor's anonymous id (a version 4 UUID their browser made, and makes
 again at each `reset()` and when a signed-in visitor is identified as
@@ -4526,7 +4526,7 @@ Nothing is set for a visitor who opted out where the server can tell:
 `@plovent/browser` drops its identity cookie and tracing headers as they
 do, and posthog-js says so only where it keeps consent in a cookie
 (`opt_out_capturing_persistence_type: 'cookie'`). The anonymous id leads to
-the person through plovent alone: their `$identify` merged it into them, so
+the person through Plovent alone: their `$identify` merged it into them, so
 an occurrence's event under it lands on their person, as their other events
 under it do; the issues object joins by it, as the exception's
 `$anonymous_id` names it; and guardrails count it for them. An erasure
@@ -4534,10 +4534,10 @@ deletes those links (§7.4). A posthog-js page sends no anonymous id once its
 visitor has signed in: their spans get `session.id` alone.
 
 **Workers Issues, connected.** Cloudflare groups a Worker's errors into
-issues itself; plovent makes no issues of them. It records each occurrence
+issues itself; Plovent makes no issues of them. It records each occurrence
 as an event under the visitor and session `@plovent/worker` set on its span,
 so the loop sees the server's errors beside the client's. Cloudflare
-documents neither the deliveries nor the occurrences yet: plovent reads them
+documents neither the deliveries nor the occurrences yet: Plovent reads them
 as they were captured live on 2026-10-09 (`@plovent/error-tracking`'s
 `fixtures/cloudflare-issues.json`), to be checked against Cloudflare's docs
 once it publishes them (`research/follow-ups.md`).
@@ -4658,7 +4658,7 @@ none does.
 and a column:
 - **By its chunk id**, an upload: posthog-cli's `sourcemap inject` writes
   one into each script, and `sourcemap upload` uploads the script and its
-  map under it (below). plovent's own browser library,
+  map under it (below). Plovent's own browser library,
   `@plovent/browser/errors`, sends each frame's chunk id as posthog-js does,
   from `@plovent/vite`'s `_ploventChunkIds` or posthog-cli's
   `_posthogChunkIds`, and the build's release as `$release_id`, over
@@ -4849,14 +4849,14 @@ Where this deliberately differs from PostHog's:
   spiking. PostHog's for an issue a person resolved, suppressed, assigned,
   unassigned, merged or split are not, nor its alert sub-templates (Slack,
   Discord, Microsoft Teams, Linear, GitHub and others), which need
-  integrations plovent does not have: `template-webhook` takes their place.
+  integrations Plovent does not have: `template-webhook` takes their place.
 - **The Worker is the upload and download URL**, with a secret of its
   own, where PostHog presigns S3's: so the CLI `PUT`s to it, as it does to
   R2, and its form `POST`, AWS's alone, is not taken.
 - **Not read:** Hermes maps, ProGuard mappings, dSYMs and native debug
   files: those frames stay unresolved, and their names are not demangled,
   where cymbal demangles Swift, C++ and Rust.
-- **Windows are plovent's**: `[from, to)`, their ends floored to five
+- **Windows are Plovent's**: `[from, to)`, their ends floored to five
   minutes as every question's are (§3.4), where PostHog's issue questions
   count an occurrence at `to`, and ask to the second.
 - **Numbers out of range are refused**, where PostHog clamps
@@ -5345,7 +5345,7 @@ checks them**, in its words:
 - **Masking** (`ttl` 60 to 86,400 s, `threshold`, `hash` a template) and
   **mappings** (each its own filters and inputs) are kept and run as
   PostHog's are.
-- **Delivery limits**, plovent's own, any destination's:
+- **Delivery limits**, Plovent's own, any destination's:
   `delivery_limits: {"per_day", "per_subject"}`, either null for none.
   `per_day`, 1 to 10,000: deliveries in any 24 hours. `per_subject`,
   `{"count", "period_hours"}`, 1 to 1,000 in any 1 to 168 hours: deliveries
@@ -5432,7 +5432,7 @@ and email, their code as PostHog ships it. `/{id}` reads one.
 - A webhook's URL is its credential, kept a plain input as PostHog keeps
   it; a receipt or an alert's destinations show only its host.
 - Slack's template posts through PostHog's own Slack app with OAuth, which
-  plovent does not have: not shipped (`research/follow-ups.md`).
+  Plovent does not have: not shipped (`research/follow-ups.md`).
 
 **Email** (`template-email`, PostHog's code, `sendEmail(inputs.email)`, and
 its one `native_email` input, at `0899a94`), sent through **Cloudflare's
@@ -5469,7 +5469,7 @@ Email Service**, its Workers binding:
   quota, 3,000 a month on Workers Paid before $0.35 a thousand, is the
   account's.
 
-**Notices**: what plovent's own internal events say to a person, PostHog's
+**Notices**: what Plovent's own internal events say to a person, PostHog's
 `EventKindSpec` and its message builders (`destination_configs.py`, at
 `0899a94`): a header, lines, labelled details, rendered as PostHog's
 `teams_text` for Teams and for Discord, and as an email whose subject is the
@@ -5477,14 +5477,14 @@ header and whose text the rest. A logs alert's four kinds in PostHog's
 words (`EVENT_KIND_CONFIG`); an insight alert firing in its sub-template's,
 and its failure and turning off in its emails'; a subscription's delivery
 (§5.40), a change request waiting (§5.45), and a gap an agent reported and
-a failing tool (§5.48), plovent's. A destination made
+a failing tool (§5.48), Plovent's. A destination made
 from Discord's, Teams' or email's template whose filters name exactly one of
 these events starts with its message where the request gives none, as
 PostHog's sub-templates fill a destination made in its app. PostHog's
-messages link into its app; these link only where plovent serves a page, a
+messages link into its app; these link only where Plovent serves a page, a
 change request's approval page.
 
-**Coding agents' templates**, plovent's own, internal destinations:
+**Coding agents' templates**, Plovent's own, internal destinations:
 `?type=internal_destination` lists them. A function made from one with its
 `template_id` and its inputs alone is safe as made: it takes the
 template's type, filters and delivery limits where the request sends none
@@ -5531,7 +5531,7 @@ an exception's message is text the site's visitors can shape.
 - Not built: a preset for Cursor's automations' webhook triggers, which
   Cursor does not document (`research/follow-ups.md`).
 
-**Internal events**: an `internal_destination` hears the events plovent
+**Internal events**: an `internal_destination` hears the events Plovent
 itself emits, never stored as events, in place of the project's own (§5.29,
 §5.41). A subscription's delivery is one, `$subscription_delivered`
 (§5.40): each of its insights' questions and answers, in one event of at
@@ -5540,12 +5540,12 @@ Zapier and Make take it on as they are. Filters naming `subscription_id`
 hear one subscription's deliveries; without it, every subscription's.
 Error tracking's are an issue made, reopened, spiking or past its
 threshold, `$error_tracking_issue_created`, `$error_tracking_issue_reopened`,
-`$error_tracking_issue_spiking` and plovent's
+`$error_tracking_issue_spiking` and Plovent's
 `$error_tracking_issue_threshold` (§5.22), sent as ingest links the
 exception: as PostHog's CDP does, the exception's properties
 (`exception_props`) are laid under the event's own, so a filter on
 `$exception_types` or `$exception_issue_id`, or a template's
-`{event.properties.$session_id}`, reads them; and plovent's `issue_url`
+`{event.properties.$session_id}`, reads them; and Plovent's `issue_url`
 beside them. **Never connect a coding agent to
 `$error_tracking_issue_created`**: every new issue sends it, a third
 party's script and a visitor's extension among them, a thousand an hour at
@@ -5570,15 +5570,15 @@ Where this deliberately differs from PostHog's:
 - **A degraded function still runs**, in turn, where PostHog moves it to a
   slower queue; the masking hash reads the event's globals, not the
   function's inputs, which are built only when it runs.
-- **Delivery limits are plovent's**, a function's own, enforced; PostHog's
+- **Delivery limits are Plovent's**, a function's own, enforced; PostHog's
   rate limit is the platform's, the same for every function, and only
   watched for hog functions. The coding-agent templates, `'retry': false`
-  and `issue_url` are plovent's too.
+  and `issue_url` are Plovent's too.
 - **Email is a destination**, offered, where PostHog hides its template
   behind its workflows; sent through Cloudflare's Email Service from the
   deployment's sender, only to addresses written into it, with Hog
   templates, not Liquid; no tracking, unsubscribe links or suppression
-  list of plovent's own (the Email Service keeps its own).
+  list of Plovent's own (the Email Service keeps its own).
 - **Not built:** drafts, revisions and publishing (PostHog's review step for
   an agent's change), re-running past invocations, the icon search,
   Slack's template (which needs a Slack app with OAuth), and destinations on
@@ -5667,7 +5667,7 @@ table (Basin's pipelines write files every 5 minutes):
 - **Parquet** is written as PostHog's pyarrow writes it: every column
   nullable, times UTC microseconds, versions 64-bit, `is_deleted` a
   boolean, JSON columns as their text; dictionary-encoded where that pays,
-  with each column chunk's statistics (plovent's own streaming writer,
+  with each column chunk's statistics (Plovent's own streaming writer,
   `packages/iceberg`). A persons file's `team_id` is the project's id, as
   text.
 - **A step that fails is retried**, as PostHog retries it: staging backs
@@ -5953,7 +5953,7 @@ replays and late retries change nothing but how often an object is read.
   `schema_mapping` (each object type to its table), `inputs` masked
   (`{"signing_secret": {"secret": true}}`), `external_status` (the
   endpoint as Stripe reports it), `missing_events` (its tables' events the
-  endpoint is not sent) and `missing_inputs`; and plovent's `state`
+  endpoint is not sent) and `missing_inputs`; and Plovent's `state`
   (`needs_setup` without a secret, else `missing`, `disabled`, `healthy` or
   `unknown`), `deliveries` over 24 hours (`received`, `dropped`, `skipped`,
   `rejected`, `last_received_at`) and `pending`, by table. A source's own
@@ -6136,7 +6136,7 @@ create, read, list, search, soft-delete, dashboard and answer cases, and
 `hogql_queries/test/test_merge_filters_by_priority.py` and
 `test_dashboard_filters_overrides.py`, and the references cases of
 `products/actions/backend/api/test/test_action.py`: 333 ported tests, 54 of
-plovent's own.
+Plovent's own.
 
 **Insights**:
 - `POST /v0/insights` saves one: `question`, as `POST /v0/query` takes it,
@@ -6364,7 +6364,7 @@ detectors (`evaluation/test/`, `posthog/tasks/alerts/test/`,
 `test_alerts_workflows.py`, `test_alerts_retrieval.py`), and internal
 destinations (`test_hog_function.py`, `test_validation.py`,
 `cdp-internal-events-consumer.test.ts`, `test_destinations.py`):
-354 ported tests, 153 of plovent's own, beside the 308 the rules themselves
+354 ported tests, 153 of Plovent's own, beside the 308 the rules themselves
 were ported with before. SQL and metrics alerts added 196 ported tests, at
 `019dfc5109`: the shared lifecycle machine's
 (`products/alerts_platform/backend/tests/test_state_machine.py`), the SQL
@@ -6373,7 +6373,7 @@ extractor's and detector's (`evaluation/test/test_hogql_extractor.py`,
 `LIMIT` probe's (`posthog/hogql_queries/test/test_paginators.py`), the API's
 and checks' (`test_alert.py`, `posthog/tasks/alerts/test/test_metrics_alerts.py`,
 `test_detector_breakdowns.py`) and config validation's SQL rows
-(`test_validate_alert_config.py`); and 114 of plovent's own. The schedule's
+(`test_validate_alert_config.py`); and 114 of Plovent's own. The schedule's
 rows are `39d86ba8e4`'s (`posthog/scheduling/test/test_jitter.py`,
 `test_scheduling.py`, `test_alert_15_minute_interval.py`,
 `test_schedule_restriction.py`).
@@ -6418,7 +6418,7 @@ rows are `39d86ba8e4`'s (`posthog/scheduling/test/test_jitter.py`,
   `checks_date_from` and `checks_date_to` (`-24h`, `-7d`: now less that much;
   or an instant), and `checks_total`, how many the dates select. A check
   shows its value, the state it left, its error where the reason is written
-  for the owner (`invalid_configuration`, and plovent's `daily_budget`;
+  for the owner (`invalid_configuration`, and Plovent's `daily_budget`;
   anything else is "This alert encountered an error. Check the alert
   configuration and try again."),
   whether a destination took its event, the detector's scores and flagged
@@ -6444,7 +6444,7 @@ rows are `39d86ba8e4`'s (`posthog/scheduling/test/test_jitter.py`,
   exact matches where there are any, each with `search_match_type`.
 - `POST /v0/alerts/{id}/test-delivery` sends the alert's
   `$insight_alert_firing` to its active destinations, its breach "Test alert
-  from plovent. No action is needed.", `is_test: true` and its name marked
+  from Plovent. No action is needed.", `is_test: true` and its name marked
   `[TEST]`; nothing about the alert changes and no check is written. 202
   `{"destination_count", "email_recipient_count": 0,
   "failed_delivery_channels": []}`; 409 "Add an active destination before
@@ -6746,7 +6746,7 @@ Where this deliberately differs from PostHog's:
 - **Late data** holds a check that reads a completed interval 15 minutes
   past its end.
 - **Errors and auto-disables are events**, where PostHog emails them.
-- **SQL and metrics insights hold plovent's questions**: SQL as an
+- **SQL and metrics insights hold Plovent's questions**: SQL as an
   endpoint keeps it (§5.36), a `metrics` question as `/v0/query` takes it,
   no wrapper node; an SQL insight's variables are declared with defaults,
   which every check splices, where PostHog runs a variable registry's saved
@@ -6756,7 +6756,7 @@ Where this deliberately differs from PostHog's:
 - **Rows proven whole for a set operation too**, where PostHog's paginator
   takes only a plain `SELECT`: the outermost `LIMIT` bounds the whole result.
 - **Metrics anchored by time**, after a 15-minute settle, where PostHog reads
-  the second-to-last bucket any series has a point in: plovent's metrics land
+  the second-to-last bucket any series has a point in: Plovent's metrics land
   minutes late, and a positional anchor keeps reading a dead metric's last
   point. A check asks its trailing buckets, its interval pinned, which can
   change only which 100 series a clause keeps.
@@ -6784,7 +6784,7 @@ Held to PostHog's tests, ported, each named after PostHog's and run over the
 real object on `node:sqlite`: `products/annotations/backend/api/test/test_annotation.py`
 and, for `?insight=`, the chart overlay's `relevantAnnotations` cases in
 `frontend/src/lib/components/AnnotationsOverlay/annotationsOverlayLogic.test.ts`:
-63 ported tests, 7 of plovent's own.
+63 ported tests, 7 of Plovent's own.
 
 - `POST /v0/annotations` makes one: `content` (at most 8,192 characters,
   trimmed; null or blank), `date_marker` (when it happened: an ISO 8601
@@ -6853,7 +6853,7 @@ Where this deliberately differs from PostHog's:
   pointer, so one stored without stays editable.
 - **The organization** is the project: one scoped to it is stored, and
   shown, in its project alone. A deployment's projects share no
-  annotations (§3.2). It becomes organization-wide if plovent groups
+  annotations (§3.2). It becomes organization-wide if Plovent groups
   projects under an organization.
 - **Instants are §3.4's**: a date-time needs its offset, where PostHog reads
   one without as UTC; a relative instant such as `-7d` is taken, where
@@ -6868,7 +6868,7 @@ Where this deliberately differs from PostHog's:
 - **This API's shapes**: a list `{"annotations": […], "next_cursor"}`, 100 a
   page and at most 1,000, where PostHog's default page is its 1,000 with no
   most; `created_by` the token's id.
-- **`?insight=`** is plovent's: agents have no overlay. The insight's own
+- **`?insight=`** is Plovent's: agents have no overlay. The insight's own
   `showAnnotations` and `annotationsScope` are not read, saved insights not
   keeping them; `scope` says the second.
 - **Not built:** the activity log, analytics events, and PostHog's January
@@ -6893,7 +6893,7 @@ tags PostHog writes for them), and of `products/notebooks/backend/test/`,
 `test_collab_api.py` (`TestNotebookMarkdownSaveAPI`), `test_collab.py`
 (`TestMarkdownCollabStream`, `TestUtf16Diff`, `TestBuildMarkdownUpdateDiff`),
 `test_notebook_api_serializers.py`, `test_sql_v2_state.py`'s tag scanning
-and `test_sharing.py`'s markdown cases: 116 ported tests, 20 of plovent's
+and `test_sharing.py`'s markdown cases: 116 ported tests, 20 of Plovent's
 own.
 
 - **A notebook is its `markdown`**, PostHog's current format, the string its
@@ -6979,7 +6979,7 @@ server's `notebooks` and `notebook` tools read them.
 Where this deliberately differs from PostHog's:
 - **`markdown`, not `content`.** PostHog's ProseMirror document, its
   `content`, and `text_content` are refused by name: `text_content` is the
-  markdown itself, which search reads, and plovent has no rich-text
+  markdown itself, which search reads, and Plovent has no rich-text
   notebooks to convert. An importer from PostHog unwraps one field.
 - **One `PATCH`**, PostHog's two saves: markdown without its `version` is a
   400 at `version`, where PostHog's `PATCH` answers 409; the same markdown
@@ -7024,7 +7024,7 @@ real object on `node:sqlite`, recordings and events read through DuckDB:
 `posthog/session_recordings/test/test_session_recording_playlist.py` and
 `test_synthetic_playlists.py` (its "Frustration signals" cases whole), and
 the frustration query in DataFusion beside DuckDB: 97 ported tests, 8 of
-plovent's own.
+Plovent's own.
 
 - `POST /v0/session_recording_playlists` makes one: `type` (`collection` or
   `filters`, required, fixed once made: "Must provide a valid playlist type:
@@ -7311,7 +7311,7 @@ not apply it. Needs `person:read`, or `group:read` for groups.
 - **The breakdown is set aside:** under `step`, `all_events` or cohort
   attribution PostHog's funnel counts an actor once per value, on both
   sides; here once.
-- **Not taken**, as §11 refuses them or plovent has none: sampling, warehouse
+- **Not taken**, as §11 refuses them or Plovent has none: sampling, warehouse
   steps, `funnelStepBreakdown`, `includeRecordings`, modifiers.
 
 **Not built:**
@@ -8055,9 +8055,9 @@ last-run cases, `TestEndpointTags`, a list case), `test_endpoint_versioning.py`
 (20 of 26), `test_endpoint_execution.py`'s inline runs (36 of 100),
 `test_endpoint_psak_auth.py`'s token cases (9 of 30), `test_endpoint_logs.py`
 (all 16) and `test_openapi_spec.py` (16 of 24): 146 ported cases, 26 tests
-of plovent's own, the library object's 6, and the placeholders' 30
+of Plovent's own, the library object's 6, and the placeholders' 30
 (`packages/sql/src/variables.test.ts`). The rest are materialization,
-access control, ClickHouse's types and the variable registry, which plovent
+access control, ClickHouse's types and the variable registry, which Plovent
 does not have.
 
 **Endpoints:**
@@ -8317,34 +8317,34 @@ the run's structure, the jobs' creation, failure and success, suspension,
 `test_node_suspension.py`, `test_log_routing.py`, a revert) and
 `model-run.test.ts` (30: `TestExecuteDAGWorkflowWithMocks`,
 `TestMaterializeViewActivity`, empty answers, repeated names,
-`test_unsigned_transform.py`). 370 ported cases, and 111 of plovent's own:
+`test_unsigned_transform.py`). 370 ported cases, and 111 of Plovent's own:
 generations, steps retried, exact integers, the budgets, erasure, and days and
 decimals written (`packages/iceberg/src/parquet-types.test.ts`). Cadence tiers:
 `packages/modeling/src/` (151 ported — `test_freshness.py` but its seeding,
 `test_cohort_scheduling.py`, `test_schedule.py`'s fire times, the frontend's
 `freshness.test.ts`, and the pure cases of `test_node_frequency.py` and
-`test_schedule_reconcile.py` — and 86 of plovent's own, Temporal's fire times
+`test_schedule_reconcile.py` — and 86 of Plovent's own, Temporal's fire times
 among them), `packages/warehouse/src/tiers.test.ts` (29 ported, of the store's
 parts of `test_node_frequency.py`, `test_schedule_reconcile.py` and
-`test_schedule_materialization.py`, and 14 of plovent's own: the alarm, what
+`test_schedule_materialization.py`, and 14 of Plovent's own: the alarm, what
 views read) and `packages/api/src/tiers.node.test.ts` (9 ported: 7 of
 `test_saved_query.py`'s cadence bounds and refusals, 2 of `test_node.py`'s names;
-and 11 of plovent's own: nodes, the alarm and anchors, a source's change, revenue
+and 11 of Plovent's own: nodes, the alarm and anchors, a source's change, revenue
 views). Incremental views: `packages/api/src/views-incremental.node.test.ts`
-(14 of `test_saved_query_incremental.py`'s 15, and 35 of plovent's own: the
+(14 of `test_saved_query_incremental.py`'s 15, and 35 of Plovent's own: the
 setting, `check_incremental`, runs end to end, the key ranges and what each
 slice and each run may read),
 `packages/warehouse/src/model-run-incremental.test.ts` (26:
 `TestIncrementalMaterialization` but its flag's case, and
-`test_incremental_write.py`; and 7 of plovent's own: compaction, a slice's
+`test_incremental_write.py`; and 7 of Plovent's own: compaction, a slice's
 watermark and its retries) and, for their rules, `packages/sql/src/` and
 `packages/modeling/src/incremental.test.ts` (115 ported, of
 `test_incremental_eligibility.py`, `test_incremental_config.py`,
-`test_incremental_filter.py` and the plan's cases, and 92 of plovent's own).
+`test_incremental_filter.py` and the plan's cases, and 92 of Plovent's own).
 
 **Views:**
 - `POST /v0/warehouse_saved_queries` makes one: `name`; `query`, `{"kind":
-  "sql", "query", "window", "timezone"}`, plovent SQL (§6), at most 20,000
+  "sql", "query", "window", "timezone"}`, Plovent SQL (§6), at most 20,000
   characters; and optionally `description` (at most 4,000), `sync_frequency` and
   `max_bytes`. 201. A live view of the name is changed instead, 200: PostHog's
   upsert.
@@ -8742,7 +8742,7 @@ project has is 401; a failure to store, 503, which OTLP exporters retry.
   `name@version`; `attributes` and `resource_attributes`, a string's text and
   any other value's JSON; `events` and `links`, each one JSON array of their
   times, names, ids and attributes; `status_code` (0 unset, 1 ok, 2 error) and
-  `status_message`; the dropped counts; `bytes_uncompressed`. And plovent's:
+  `status_message`; the dropped counts; `bytes_uncompressed`. And Plovent's:
   `uuid`, a UUIDv5 of the project, trace and span, so a span an exporter
   resends keeps one; `duration_nanos`, its end less its start as sent, exact;
   `distinct_id`, from the first of `posthogDistinctId`, `posthog.distinct_id`,
@@ -8812,7 +8812,7 @@ still a month's.
   read, priced as one. Its spans earliest first, each with what a span has and
   `trace_state`, `instrumentation_scope`, `events`, `links` and
   `self_time_nano`, its duration less what its children cover, their overlaps
-  once (`annotate_self_time`). Then plovent's: `tree`, the spans by parent,
+  once (`annotate_self_time`). Then Plovent's: `tree`, the spans by parent,
   siblings by start, a span whose parent was not sent a root of its own,
   nested 256 deep at most, deeper spans listed under their ancestor there;
   `timeline`, each span in tree order with its `depth`, `start_ms` from the
@@ -8914,7 +8914,7 @@ Where this deliberately differs from PostHog's:
   one by the numeric operators, as PostHog's float map does.
 - **A span's id is its own**: a UUIDv5 of the project, trace and span, so a
   resent span is listed and shown once; counts count rows, as PostHog's do.
-- **Three columns of plovent's**: `duration_nanos`, exact as sent, where
+- **Three columns of Plovent's**: `duration_nanos`, exact as sent, where
   PostHog's is the microseconds between its stored times, after any
   override; and `distinct_id` and `session_id`, read at intake from the keys
   posthog-js and OpenTelemetry use, where PostHog reads a team's configured
@@ -8980,10 +8980,10 @@ actions, funnels, excluded variants), `sharedmetrics.node.test.ts` (52 of
 `test_metric_utils.py`'s event filters), `experimentflags.node.test.ts` (24
 of `test_facade.py`, `test_experiment_psak_auth.py`, the flags API's tests of
 a running experiment's flag, and the flags facade's ship and holdout; and 1
-of plovent's own) and `experimentpoints.node.test.ts` (35 of
+of Plovent's own) and `experimentpoints.node.test.ts` (35 of
 `test_significance_transition.py`, `test_cache_warming.py`,
 `test_recalculation_time_filter.py`, `test_timeseries_backfill.py` and the
-service's timeseries tests; and 12 of plovent's own: the alarm's schedule,
+service's timeseries tests; and 12 of Plovent's own: the alarm's schedule,
 statistics restated, a backfill's price, the daily budget, external flags).
 Both stores are held to one set of cases in workerd by
 `experimentstore.test.ts`, with the move of the web experiments kept before
@@ -9006,10 +9006,10 @@ and the object's alarm starting points.
   `saved_metrics: [{id, type, breakdowns}]`; `exposure`, `activation`,
   `multiple_variants`, `filter_test_accounts` (as the project's
   `test_account_filters_default_checked` says unless sent, §5.16), `stats`,
-  `baseline`, `only_matured` and `excluded_variants`; plovent's `cookieless`
+  `baseline`, `only_matured` and `excluded_variants`; Plovent's `cookieless`
   (below); PostHog's `running_time_calculation`, its
   `minimum_detectable_effect` (a percentage, 30 unless set) and what a launch
-  keeps of its estimate (below), its keys and none other; plovent's
+  keeps of its estimate (below), its keys and none other; Plovent's
   `max_duration_days`, 1 to 365 or null, the days it may run before an
   undecided verdict is final; and `description`,
   `tags`, `holdout_id`, `conclusion` and its comment, and the metrics' display
@@ -9110,7 +9110,7 @@ its place. `metric` asks one, by uuid; `to` ends sooner, never after its end;
 "saved_metric", "answer" | "error"}], "exposures", "verdict"}`. A draft's is
 400, "Experiment has not been started yet".
 
-**Its verdict** (`@plovent/query`'s `experiment-verdict.ts`, plovent's own):
+**Its verdict** (`@plovent/query`'s `experiment-verdict.ts`, Plovent's own):
 what its results say to do, decided on its first primary metric in
 `primary_metrics_ordered_uuids`' order, from the statistics as they are —
 a variant is significant only as they say, at its own level — as of the
@@ -9147,7 +9147,7 @@ results' end. Null where that metric has no answer.
   statistics say. Every harm known is in `harmed`, each `uuid`, `name`,
   `variant` and `delta`, whatever the decision. PostHog's guidance flags
   the trade-off for a person and warns against ending on early results
-  (its `configuring-experiment-analytics` skill at `c91dc0dd1d`); plovent
+  (its `configuring-experiment-analytics` skill at `c91dc0dd1d`); Plovent
   stops early only on a test built to be read early, since no person may
   be watching, and tells the agent to say so. Where the project leaves
   stopping experiments to a person (`agent_writes.stop_experiments` off,
@@ -9418,7 +9418,7 @@ carried in place, a large answer; and `test_insight_snapshot.py`'s numbers
 that are not finite), an insight's delete taking its subscriptions
 (`products/product_analytics/backend/tests/api/test_insight.py`), and the
 schedule rules of PostHog's UI (`utils.test.ts`): 88 ported tests, 83 of
-PostHog's Python cases and 5 of its UI's, and 73 of plovent's own. The rule
+PostHog's Python cases and 5 of its UI's, and 73 of Plovent's own. The rule
 itself is held to dateutil 2.9, PostHog's pin: 414 rules, in UTC and in
 zones whose clocks change, are asked of it through
 `scripts/dateutil_rrule.py`.
@@ -9491,7 +9491,7 @@ not):
   tile, place, and its error or `omitted` — never its answer),
   `recipient_results` (a receipt per destination that took the event,
   labelled as an alert check's, never a webhook's URL), `error`,
-  `created_at`, `last_updated_at` and `finished_at`; and plovent's
+  `created_at`, `last_updated_at` and `finished_at`; and Plovent's
   `scanned_bytes`, `billed_bytes`, `cost_usd` and `instance`, its Workflow
   instance. Kept 90 days, pruned once a day, as destinations' logs are.
 
@@ -9723,7 +9723,7 @@ query, through DuckDB over PostHog's own logs fixture and its SQL through
 DataFusion too (`test_alert_check_query.py`, `test_alert_hoisting_sweep.py`);
 the API's, through `handleApi` over a real `LibraryDO` (`test_alerts_api.py`);
 and the checks', a tick run as its Workflow runs one
-(`test_logs_alerting_activities.py`): 671 ported tests, and 93 of plovent's
+(`test_logs_alerting_activities.py`): 671 ported tests, and 93 of Plovent's
 own.
 
 **Alerts** (`logs:read`; `logs:write` to change, destinations included, as
@@ -9962,11 +9962,11 @@ through the location's cache of the SDKs' path, below; all 21 of
 `posthog/models/test/test_llm_prompt.py`; and 17 of the 21 of
 `products/ai_observability/backend/test/test_prompt_references.py`, its
 parsing (`packages/api/src/prompts.node.test.ts`,
-`packages/library/src/prompts.test.ts`). With them, 21 of plovent's own: the
+`packages/library/src/prompts.test.ts`). With them, 21 of Plovent's own: the
 SDKs' path, its pages and its cache; Python's JSON; the object's tables and a
 Durable Object's limits, which `node:sqlite` does not keep. Each rule was
 broken once by hand, 39 of them, and a test failed. And PostHog's SDKs
-themselves, recorded fetching from plovent (below).
+themselves, recorded fetching from Plovent (below).
 
 | Method and path | Needs | Does |
 | --- | --- | --- |
@@ -10089,12 +10089,12 @@ PostHog's protocol is served (§3.1): posthog-python from 7.8.0 and
   checked through its own minute's cache (§8). A miss is one call to the
   library object.
 - **Recorded**, as COMPATIBILITY.md promises: each SDK's own `Prompts`,
-  posthog-python 7.62.0 and `@posthog/ai` 8.13.3, fetching from plovent
+  posthog-python 7.62.0 and `@posthog/ai` 8.13.3, fetching from Plovent
   through its own transport — by name, version and label; a JSON prompt; a
   reference; its cache, fallback and misses; its paged list and a labeled
   one; and three refusals (`conformance/record-prompts.ts`).
   `conformance/prompts.test.ts` replays every request on each `pnpm test`,
-  and holds plovent to the answers the SDKs read.
+  and holds Plovent to the answers the SDKs read.
 
 **Cost** (§3.9). A read or a write is one call to the library object, and
 nothing reads events, so no estimate, budget or hour applies. A fetch the
@@ -10294,7 +10294,7 @@ what was judged: `$ai_target_event_id`, `$ai_target_id`, `$ai_target_type`
 `$session_id`, and the generation's `$ai_prompt_name` and
 `$ai_prompt_version`.
 - Its uuid is derived from what was judged, `uuid5(URL,
-  "plovent://ai-evaluation/{evaluation}/{unit}")`, a one-off run's or a
+  "Plovent://ai-evaluation/{evaluation}/{unit}")`, a one-off run's or a
   rerunning backfill's id added, as PostHog's derives its from the workflow
   id: a run tried twice, or a generation stored twice, counts once (§5.6).
 - A Workers AI judge's cost is priced by the run from Cloudflare's table and
@@ -10574,10 +10574,10 @@ PostHog's skills (`products/skills/backend` at `019dfc5109`): instructions
 for an agent, each an Agent Skills directory — a `SKILL.md`, YAML
 frontmatter and then Markdown, and text files beside it — which an agent
 loads when its description fits the task. Two kinds, in one name space:
-- **plovent's own**, which teach an agent this API: `querying-plovent-data`
+- **Plovent's own**, which teach an agent this API: `querying-plovent-data`
   (§3.4 to §5.15, §11), `writing-plovent-sql` (§6), `modeling-plovent-views`
   (§5.37, §5.35), `publishing-plovent-endpoints` (§5.36) and
-  `installing-plovent`, which sets plovent up in a site: TanStack Start or
+  `installing-plovent`, which sets Plovent up in a site: TanStack Start or
   any other Vite site with `@plovent/vite`, Astro with `@plovent/astro`,
   anything else with `@plovent/browser`'s script, and the tokens a site's
   build and server hold, issued never to expire (§3.2); and
@@ -10604,7 +10604,7 @@ cases; `TestLLMSkillOwners`' one that holds without owners;
 (15 of 84) and `test_marketplace_packaging.py`'s `TestFrontmatter` (6 of
 29); and `products/posthog_ai/scripts/test/test_build_skills.py` (28 of
 75). 165 ported cases, in `packages/api/src/skills.node.test.ts` and
-`packages/skills/src/`. With them, plovent's own: 15 of the two sources,
+`packages/skills/src/`. With them, Plovent's own: 15 of the two sources,
 the scopes and the caps (`skills-plovent.node.test.ts`); 6 of the object's
 tables (`packages/library/src/skills.test.ts`); 59 of the format, the build
 and the catalog; on the wire, the MCP conformance suite's SEP-2640 checks
@@ -10613,9 +10613,9 @@ written (below).
 
 | Method and path | Needs | Does |
 | --- | --- | --- |
-| `GET /v0/skills` | any token; the project's listed with `llm_skill:read` | plovent's own, then the project's latest versions, each by name: `source`, `search` (in the name or the description), `name`, `created_by`, `limit` (1 to 1,000, 100 unless sent) and `offset`. `manifests=true` adds each one's frontmatter and its files' digests. `{"skills", "has_more"}` |
+| `GET /v0/skills` | any token; the project's listed with `llm_skill:read` | Plovent's own, then the project's latest versions, each by name: `source`, `search` (in the name or the description), `name`, `created_by`, `limit` (1 to 1,000, 100 unless sent) and `offset`. `manifests=true` adds each one's frontmatter and its files' digests. `{"skills", "has_more"}` |
 | `POST /v0/skills` | `llm_skill:write` | Makes one, 201, at version 1 |
-| `GET /v0/skills/{name}` | any token for plovent's; `llm_skill:read` for the project's | One skill: its fields, frontmatter, files and `uri`, and its body paged as PostHog pages it, the first 8,000 characters unless `body_offset` and `body_length` say; `version` for an older one, `source` for whose |
+| `GET /v0/skills/{name}` | any token for Plovent's; `llm_skill:read` for the project's | One skill: its fields, frontmatter, files and `uri`, and its body paged as PostHog pages it, the first 8,000 characters unless `body_offset` and `body_length` say; `version` for an older one, `source` for whose |
 | `PATCH /v0/skills/{name}` | `llm_skill:write` | Publishes the next version |
 | `DELETE /v0/skills/{name}` | `llm_skill:write` | Archives every version, 204: PostHog's `archive` |
 | `GET /v0/skills/{name}/versions` | `llm_skill:read` | Its versions, newest first: `limit` (1 to 100, 50 unless sent), and `offset` or `before_version` |
@@ -10629,7 +10629,7 @@ or a file of a million bytes fits in one request.
 **A project's skill** is PostHog's `LLMSkill`:
 - **`name`**: 1 to 64 lowercase letters, digits and hyphens, with no
   leading, trailing or doubled hyphen, in PostHog's words. Not `new`,
-  `scouts`, `review-hog` or `community`; not a name plovent ships ("plovent
+  `scouts`, `review-hog` or `community`; not a name Plovent ships ("Plovent
   already ships a skill named 'x'. Pick a different name."); and no other
   live skill's ("A skill with this name already exists.").
 - **`description`**, 1 to 1,024 characters, not blank; **`body`**, the
@@ -10691,21 +10691,21 @@ budget or hour applies.
 **One name space.**
 - A name means the project's skill if it has one, which then needs
   `llm_skill:read`, else 403, as PostHog's check by object refuses; else
-  plovent's. `?source=plovent` or `project` says which.
-- A new or renamed skill may not take a name plovent ships, as PostHog's may
+  Plovent's. `?source=plovent` or `project` says which.
+- A new or renamed skill may not take a name Plovent ships, as PostHog's may
   not take one it bundles. One a later release starts shipping keeps
-  working by its name; plovent's is read with `?source=plovent`.
-- A write to a name plovent ships, which the project has no skill of, is
-  409 `conflict`: "plovent ships 'x': duplicate it (`POST
-  /v0/skills/x/duplicate`) to change it". `version` on plovent's own is
+  working by its name; Plovent's is read with `?source=plovent`.
+- A write to a name Plovent ships, which the project has no skill of, is
+  409 `conflict`: "Plovent ships 'x': duplicate it (`POST
+  /v0/skills/x/duplicate`) to change it". `version` on Plovent's own is
   refused: they have none.
 
-**plovent's own skills** are built by `pnpm --filter @plovent/skills build`
+**Plovent's own skills** are built by `pnpm --filter @plovent/skills build`
 (`packages/skills/scripts/build.ts`, PostHog's `hogli build:skills` reduced
 to what a deployment serves) into a module that is checked in and that a
 test builds again and compares.
 - **The build holds each to PostHog's lint, and more**: frontmatter of the
-  Agent Skills spec's fields, in the one form plovent renders; a name that
+  Agent Skills spec's fields, in the one form Plovent renders; a name that
   is its directory's; a description of at most 1,024 characters; text
   files only, under `references/` and `scripts/`; every relative link in
   `SKILL.md` resolving to one of its files; paths that unpack on any disk;
@@ -10730,7 +10730,7 @@ test builds again and compares.
   contributions by pull request, under CLA.md. There is no community
   catalog.
 
-**Who may do what.** Any token reads plovent's own skills. `llm_skill:read`
+**Who may do what.** Any token reads Plovent's own skills. `llm_skill:read`
 reads the project's, and `llm_skill:write` makes, publishes, renames,
 duplicates and archives them: the viewer's preset holds the first, the
 editor's and, since 2026-10-21, the `agent` template's the second (§3.2),
@@ -10769,7 +10769,7 @@ paragraph separators, as `visibleText` finds them (§9, "Untrusted text").
 emoji's joiner and a joiner between letters are text, and kept. A skill
 made before keeps what it holds.
 
-Without the `LIBRARY` object, plovent's own skills answer and the project's
+Without the `LIBRARY` object, Plovent's own skills answer and the project's
 are 404 `not_configured`; `GET /v0`'s `features.skills` says the object is
 bound.
 
@@ -11157,7 +11157,7 @@ unless a person approves it.
 
 **Whom a change reaches** (`blastradius.ts`): PostHog's user blast radius
 (`products/feature_flags/backend/user_blast_radius.py` at 0d892228384f,
-MIT, with its tests), on plovent's persons, groups and Rules v2. A rule's
+MIT, with its tests), on Plovent's persons, groups and Rules v2. A rule's
 conditions count the people (a group flag's groups of its type) whose
 properties match them now, of all of them; its rollout is a share of those.
 
@@ -11282,7 +11282,7 @@ breaches puts the change back on its own.
   early access feature's opt-ins, its stage kept for a person to decide; a
   survey's flag is put back through its survey, which is stopped, its flags
   off with it. It is recorded as
-  `system` (`principal: {"id": "system", "label": "plovent guardrails"}`),
+  `system` (`principal: {"id": "system", "label": "Plovent guardrails"}`),
   its reason the breach in words; marked on the charts and linked; and
   `$guardrail_rollback` sent to the project's internal destinations
   (§5.25), a webhook's to deliver, once, its uuid its own whatever the try:
@@ -11332,7 +11332,7 @@ a condition reaches (PostHog's `user_blast_radius_persons`).
 
 ### 5.46 Consent: cookieless counting, where to ask, and the privacy notice **[built]**
 
-plovent asks for consent only where it has to, and counts visitors without
+Plovent asks for consent only where it has to, and counts visitors without
 storing anything on their device until they give it. Four parts, each a
 contract the browser library (and posthog-js) builds on: remote config's
 `consent`, cookieless events at ingest, `/flags` for a cookieless visitor,
@@ -11358,7 +11358,7 @@ carries, beside PostHog's fields, which have no `consent`:
     country codes, which replaces the default list.
   - `consent_required_unknown_country`: the answer for a visitor whose
     country is unknown, under the default or a list. `true` unless set, so
-    a visitor plovent cannot place is asked. Under `true` or `false` it is
+    a visitor Plovent cannot place is asked. Under `true` or `false` it is
     that.
 - **The client's part.** Where `required` is true: start cookieless — send
   events as below, write no cookie and no storage — and ask; on a yes,
@@ -11396,7 +11396,7 @@ carries, beside PostHog's fields, which have no `consent`:
 **The local flags feed, `GET /v0/flags/local?token=<project token>`.** What a
 site's own server keeps, per isolate, to decide its pages' flags itself, as
 `/flags` would answer the same request, never asking per page: as PostHog's
-server libraries evaluate locally, polling every 30 seconds. plovent's own;
+server libraries evaluate locally, polling every 30 seconds. Plovent's own;
 `/flags/definitions` (FLAGS.md §5) stays PostHog's, held to the contract's
 schema.
 - **Who may ask.** A token with `feature_flag:read` (PostHog's
@@ -11466,7 +11466,7 @@ is counted with no identifier from the device:
     without.
   - `1`, stateless: one session a visitor a day, nothing kept but the salt,
     and `$identify` dropped. PostHog has retired it, processing every project
-    as stateful; plovent keeps it as the cheapest.
+    as stateful; Plovent keeps it as the cheapest.
   - `0`: cookieless events are dropped, as PostHog's default drops them.
 
   `$create_alias` and `$merge_dangerously` are dropped in both modes.
@@ -11495,7 +11495,7 @@ questions ask with it (§5.18); changed at any time, from then on.
 - **Gradual rollouts and their guardrails (§5.45)** count everyone: errors
   and latency are per event, and their questions name no `cookieless`.
 
-**A visit carried over at a yes [built 2026-10-14].** plovent's, which
+**A visit carried over at a yes [built 2026-10-14].** Plovent's, which
 PostHog has not: a visitor who says yes on a cookieless visit keeps what
 they were shown. `@plovent/browser`, making a new identity for them, keeps
 the flags it holds and asks its next `/flags` with `"cookieless_carry":
@@ -11547,7 +11547,7 @@ Nothing is asked of a request that turns flags off.
 - **Refused as PostHog refuses**: 400 `Missing required property: ip`,
   `host` or `user_agent`; 400 for a `sent_at` whose day's salt may not be
   used; 500 where the salt or the state cannot be read.
-- **The sentinel is never a hash key**: plovent's flags take no hash key
+- **The sentinel is never a hash key**: Plovent's flags take no hash key
   override, `$anon_distinct_id` or otherwise (FLAGS.md §3), so PostHog's
   rule that the sentinel is never one holds by construction. The one hash
   key they take is a carried visit's daily hash, above, never the sentinel.
@@ -11647,7 +11647,7 @@ library object beside it (§5.28), so deleting the one turns the other off in
 the same transaction. The link's token is its only credential; turning the
 share off, or rotating its token, is how a link is taken back. Held to the
 cases of PostHog's `posthog/api/test/test_sharing.py` that apply here, named
-after them, and to plovent's own, in workerd over the real library, flags
+after them, and to Plovent's own, in workerd over the real library, flags
 and tokens objects (`packages/api/src/sharing.test.ts`,
 `packages/library/src/sharing.test.ts`).
 
@@ -11902,7 +11902,7 @@ destinations (§5.25), after PostHog's "A tool call failed" (its
 its masker, `nodejs/src/cdp/services/monitoring/hog-masker.service.ts`, at
 `0899a94`), for the owners to hear of a breakage before an agent reports
 it:
-- **What fails**: a call, MCP's or the API's, that failed on plovent's
+- **What fails**: a call, MCP's or the API's, that failed on Plovent's
   side, so no other call the agent could make would fix it: a 5xx, but 501
   (a part of the contract not built, or a product not bound, which says
   so); an error answered with a success's status; an error of the MCP
@@ -11948,7 +11948,7 @@ it:
   and gives the claim back, so the tool's next answer tells it; where the
   failure's telling failed, no recovery is told of it.
 
-**A gap** is what an agent reports where plovent fell short: a tool it
+**A gap** is what an agent reports where Plovent fell short: a tool it
 needed missing, one that failed in a way it could not act on, or a skill or
 description that misled it.
 - **`POST /v0/agent_gaps`**, the `report_gap` tool, with any token: an
@@ -12132,7 +12132,7 @@ table at all.
 | `session_id`, also `$session_id` | string | |
 | `window_id`, also `$window_id` | string | |
 | `elements_chain` | string | Autocapture, in PostHog's format: `$elements_chain`, or `$elements` as sent |
-| `created_at` | timestamp | When plovent received it |
+| `created_at` | timestamp | When Plovent received it |
 | `person_mode` | string | `full`, `propertyless` or `force_upgrade`, as PostHog records it |
 | `current_url`, `host`, `pathname`, `referrer`, `lib`, `lib_version` | string | `$current_url`, `$host`, `$pathname`, `$referrer`, `$lib`, `$lib_version`, as the SDK sent them |
 | `browser`, `os`, `device_type` | string | `$browser`, `$os`, `$device_type`: a breakdown or filter by one reads the column, not every property (DESIGN.md §5) |
@@ -12439,7 +12439,7 @@ each issue's latest occurrence was.
       "deletable": false,
       "why": "Cloudflare deletes no single log, trace or Issues record on request: they expire.",
       "expires": "Traces and Issues' occurrence details after 7 days; …",
-      "link": "Once the erasure is done, nothing in plovent maps those ids to the person: …"
+      "link": "Once the erasure is done, nothing in Plovent maps those ids to the person: …"
     }
   ]
 }
@@ -12458,7 +12458,7 @@ each issue's latest occurrence was.
   them (`thresholds`). It is tried twice; where both fail, `issues` is
   `{"error"}`, and the kept occurrences expire within 30 days. Left out
   where the deployment has no error tracking.
-- `external` names the copies outside plovent that no erasure reaches, and
+- `external` names the copies outside Plovent that no erasure reaches, and
   says so even where nothing was sent there: what Cloudflare keeps of the
   site's own Worker where it runs `@plovent/worker` with traces or Workers
   Issues on (random ids only, §5.22), that it cannot be deleted, when it
@@ -12473,7 +12473,7 @@ each issue's latest occurrence was.
   leave R2, 21 days at most, and a day of R2's lifecycle after that: about
   30 days from the call in all, within the month. So the setting is never
   more than 21, and the backup bucket's lifecycle rule is what deletes them:
-  plovent deletes nothing there **[built]**.
+  Plovent deletes nothing there **[built]**.
 - Erasing again is harmless.
 - However many distinct ids a person has, or hours their events arrived in,
   the erasure is queued: the queue keeps each list in rows of its own rather
@@ -12519,7 +12519,7 @@ requests queued before projects were kept, which have none.
 is, and the recent completions, in counts, of the token's projects. It
 names nobody. Where the deployment has views, `views_owed` counts those
 still owing an erasure's rebuild (§5.37) **[built]**. `external` names the
-copies outside plovent no erasure reaches, as §7.4's answer does
+copies outside Plovent no erasure reaches, as §7.4's answer does
 **[built]**.
 
 ```json
@@ -12717,7 +12717,7 @@ the conditions of a Worker, where code cannot be generated at runtime.
   2026-10-15: an answer's `meta.sql`, diagnostic and long, is left out unless
   the call says `include_sql: true`, an argument the server takes off before
   asking the API; and `skill` reads a body 40,000 characters a page, every one
-  of plovent's own skills whole, where the API's page is PostHog's 8,000.
+  of Plovent's own skills whole, where the API's page is PostHog's 8,000.
   Three more since 2026-10-22, each kept to MCP so the REST answers keep
   PostHog's shapes: a flag or experiment write's `changes` (and
   `revert_change`'s) say only the leaves that moved, each by its path, such
@@ -12750,7 +12750,7 @@ the conditions of a Worker, where code cannot be generated at runtime.
   recorded again as a REST request. A tool that starts failing is told to
   the project's internal destinations, `$agent_tool_failed`, and once it
   answers again, `$agent_tool_recovered`. An agent that
-  finds plovent falls short says so with `report_gap`, which any token is
+  finds Plovent falls short says so with `report_gap`, which any token is
   offered, and a person hears of it.
 - **A page** may call it only from an origin in `MCP_ORIGINS`, or from the
   user's own machine. A page rebound onto its address is refused.
@@ -12943,7 +12943,7 @@ failed has left Access out, so it is not kept.
     - Access returns a client secret only when it makes the application,
       and its API cannot read or rotate one after. A Worker without the
       secret therefore needs `--recreate`, which changes the client id.
-  - **A plovent API token**, checked by the API and never stored. It
+  - **A Plovent API token**, checked by the API and never stored. It
     caps the grant at what the token holds, and allows no refresh.
     - **Not `ADMIN_TOKEN`** (§3.2), refused since 2026-10-16: it signed a
       person in with full access to everything, for good.
@@ -13093,7 +13093,7 @@ approval pages (`apps/auth/src/recordings.ts`; REPLAY.md §5).
 - **Checked:** in workerd on D1, sign-in, cap, project, HTML, CSP, the token
   and what is passed on (`apps/auth/src/recordings.test.ts`); the blocks and
   events of posthog-js's Chrome recording and of `@plovent/browser`'s
-  compression, read back through plovent's own storage, and PostHog's
+  compression, read back through Plovent's own storage, and PostHog's
   decompression tests (`apps/auth/player/*.test.ts`); the token at the API,
   with a real key pair (`apps/edge-self/src/recordings-page.test.ts`); and the
   pages in Chromium and WebKit under `wrangler dev`, signing in, playing,
@@ -13109,7 +13109,7 @@ the extension.
   `resources: {}` beside the tools, and `extensions:
   {"io.modelcontextprotocol/skills": {}}`, without `directoryRead`.
 - **Each file of a skill is a resource**: `skill://plovent/<name>/<path>`
-  for plovent's own, `skill://project/<name>/<path>` for the project's, each
+  for Plovent's own, `skill://project/<name>/<path>` for the project's, each
   segment of the path percent-encoded. The segment before `SKILL.md` is the
   skill's name.
 - **`skills/list`** pages whole entries, 50 a page, its cursor an opaque
@@ -13117,7 +13117,7 @@ the extension.
   `resources`, every file as `{uri, digest: "sha256:…", size}`, `SKILL.md`
   first. **`skills/get {uri}`** answers one entry, or -32602 for a URI it
   does not serve. In 2026-07-28 both carry `ttlMs` and `cacheScope`: a
-  listing a minute, `private`; one of plovent's own skills an hour,
+  listing a minute, `private`; one of Plovent's own skills an hour,
   `public`.
 - **`resources/list`** names each skill's `SKILL.md`, its `name` and
   `description` its frontmatter's, `text/markdown`, so a client without the
@@ -13140,7 +13140,7 @@ the extension.
   `skill://plovent/querying-plovent-data/SKILL.md`, to read before writing
   a question or SQL: SEP-2640's pointer from a server's instructions. They
   name the `skill` tool first, and `installing-plovent` before adding
-  plovent to a site, and they map the loop's steps to their tools — an
+  Plovent to a site, and they map the loop's steps to their tools — an
   error's issues, breakdowns, recordings and timeline; a saved
   experiment's verdict; a flag's rollout — because a client that defers a
   long tool list (Claude Code past a few dozen) shows an agent only the
@@ -13310,7 +13310,7 @@ the extension.
     `45bfdc1`) is one tool by default, `exec`, whose commands list, search
     and describe its 1,000-odd tools and summarize a schema past 12,000
     tokens. It holds a test to claude.ai's 16,384 characters and lists no
-    output schemas. plovent's 92 tools fit in a list, so each stays a
+    output schemas. Plovent's 92 tools fit in a list, so each stays a
     tool.
 - **Other names for the same thing** **[built]**: a tool that names an
   experiment by `id` takes `experiment_id` too, and one that names a flag
@@ -13578,7 +13578,7 @@ the full kinds. So the same mapping covers them.
 | `/api/projects/{id}/logs/alerts/…`: its `simulate/`, and an alert's `events/`, `reset/`, `destinations/` and `destinations/delete/` | `/v0/logs/alerts/…`, the same (§5.41) |
 | A logs alert's `filters`: `severityLevels`, `serviceNames`, `filterGroup` | `severity_levels`, `service_names` and `filters`, a `logs` question's, at the top level |
 | Its list's and its events' pages; simulate's `date_from`; its `created_by`, a user | `{"alerts"}`, unpaged, and `{"events", "has_more"}`; `from`; a token's id |
-| A logs alert's `slack`, `teams` and `pagerduty` destinations | `slack` 501, needing a Slack app; `teams` and `webhook` as PostHog makes them, less links into its app; plovent's `discord` and `email` too; `pagerduty` through `/v0/hog_functions` |
+| A logs alert's `slack`, `teams` and `pagerduty` destinations | `slack` 501, needing a Slack app; `teams` and `webhook` as PostHog makes them, less links into its app; Plovent's `discord` and `email` too; `pagerduty` through `/v0/hog_functions` |
 | `sampling_rules/{id}/simulate/`, `retention_rules/suggest_name/` | Not built (§5.23) |
 | The team's `base_currency` and `revenue_analytics_config`: `filter_test_accounts`, and `events[]`' `eventName`, `revenueProperty`, `revenueCurrencyProperty`, `currencyAwareDecimal`, `productProperty`, `couponProperty`, `subscriptionProperty`, `subscriptionDropoffDays`, `subscriptionDropoffMode` | `base_currency` and `revenue_analytics`: `filter_test_accounts`, and `events[]`' `event`, `revenue_property`, `currency`, `currency_aware_decimal`, `product_property`, `coupon_property`, `subscription_property`, `subscription_dropoff_days`, `subscription_dropoff_mode` (§5.16, §5.35) |
 | A series' `math_property_revenue_currency` (`property`, `static`) | The same (§5.3) |

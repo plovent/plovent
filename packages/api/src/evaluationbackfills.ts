@@ -17,7 +17,7 @@
  * estimate and the start count the window's units by one priced read
  * (`backfillReads`), the same predicate the walk pages through.
  *
- * Where plovent differs, by design:
+ * Where Plovent differs, by design:
  * - **No liveness probe.** PostHog asks Temporal whether a running row's
  *   workflow still runs before it refuses a second backfill, and releases the
  *   row when it does not. Here a walk that keeps failing, or outruns its
@@ -26,7 +26,7 @@
  * - **A start that fails is undone**: the backfill is deleted and the
  *   request answers 502. An instance that started regardless finds no
  *   backfill on its first tick, and ends.
- * - **No drop threshold**: plovent keeps an event whatever its age, so a
+ * - **No drop threshold**: Plovent keeps an event whatever its age, so a
  *   verdict stamped at its unit's time is never dropped, and the window is
  *   not held to one.
  * - **Conditions are a question's filters**: one a question cannot read

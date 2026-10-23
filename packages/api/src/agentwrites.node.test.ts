@@ -3,7 +3,7 @@
 //
 // The narrow writes' cases marked "PostHog" are ported from PostHog's
 // `products/feature_flags/backend/api/test/test_feature_flag_rollout_actions.py`
-// at 78e684445b (MIT), where they apply: plovent names a rule by its id, not
+// at 78e684445b (MIT), where they apply: Plovent names a rule by its id, not
 // its index, keeps Rules v2 only, and has no approval policies.
 
 import { MemoryFlagStore } from "@plovent/flags";

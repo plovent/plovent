@@ -1,6 +1,6 @@
 /**
- * Workers AI as a judge: plovent's own provider, which PostHog has no
- * counterpart for, so every test here is plovent's own, against Cloudflare's
+ * Workers AI as a judge: Plovent's own provider, which PostHog has no
+ * counterpart for, so every test here is Plovent's own, against Cloudflare's
  * docs read 2026-10-04 (the model pages, JSON Mode, and the error codes at
  * /workers-ai/platform/errors/) and workerd's binding (its
  * `cloudflare-internal:ai-api` module: a failed call throws an
@@ -111,7 +111,7 @@ async function complete(
 	return { response, calls };
 }
 
-describe("plovent: each model asked in its form", () => {
+describe("Plovent: each model asked in its form", () => {
 	it.each([GEMMA, GLM])(
 		"asks %s in OpenAI's chat completion form, with no output ceiling",
 		async (model) => {
@@ -190,7 +190,7 @@ describe("plovent: each model asked in its form", () => {
 	});
 });
 
-describe("plovent: both answer shapes, whichever form was sent", () => {
+describe("Plovent: both answer shapes, whichever form was sent", () => {
 	it("reads OpenAI's shape from a model asked in the older form", async () => {
 		const { response } = await complete(chatAnswer('{"verdict": false}'), { model: GPT_OSS });
 		expect(response.parsed).toEqual({ verdict: false });
@@ -261,7 +261,7 @@ describe("plovent: both answer shapes, whichever form was sent", () => {
 	});
 });
 
-describe("plovent: the error codes", () => {
+describe("Plovent: the error codes", () => {
 	it.each([
 		[3040, "Capacity temporarily exceeded, please try again.", RetryableRateLimitError],
 		[3036, "You have used up your daily free allocation of 10,000 neurons.", QuotaExceededError],
@@ -342,7 +342,7 @@ describe("plovent: the error codes", () => {
 	});
 });
 
-describe("plovent: the gateway option on every binding call", () => {
+describe("Plovent: the gateway option on every binding call", () => {
 	it.each([GEMMA, GPT_OSS])(
 		"asks %s through AI Gateway where the deployment names one, logs off",
 		async (model) => {
@@ -363,7 +363,7 @@ describe("plovent: the gateway option on every binding call", () => {
 	});
 });
 
-describe("plovent: pricing", () => {
+describe("Plovent: pricing", () => {
 	// One judged generation of 3,000 input and 200 output tokens, as the spec's cost table prices it.
 	it.each([
 		[GEMMA, 0.0003, 0.00006],
@@ -395,7 +395,7 @@ describe("plovent: pricing", () => {
 	});
 });
 
-describe("plovent: the catalogue and the adapter", () => {
+describe("Plovent: the catalogue and the adapter", () => {
 	afterEach(() => {
 		vi.useRealTimers();
 	});

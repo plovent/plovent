@@ -1,7 +1,7 @@
 /**
  * The virtual modules the plugin serves.
  *
- * - `virtual:plovent/client` starts plovent's own browser library,
+ * - `virtual:plovent/client` starts Plovent's own browser library,
  *   `@plovent/browser`, against the deployment, once per page, and is empty
  *   on a server, so it can be imported from code that runs on both. It
  *   exports `plovent`, the client's promise in a browser and undefined
@@ -270,7 +270,7 @@ export function privacyModule(target: {
 		`\t\tconst fetch = await bound();`,
 		`\t\treturn await fetchPrivacyNotice({ ...target, format, ...(fetch ? { fetch } : {}) });`,
 		`\t} catch (error) {`,
-		`\t\tconst message = "plovent: the privacy notice could not be had: " + (error && error.message ? error.message : String(error));`,
+		`\t\tconst message = "Plovent: the privacy notice could not be had: " + (error && error.message ? error.message : String(error));`,
 		`\t\tif (required) throw new Error(message, { cause: error });`,
 		`\t\tconsole.warn(message);`,
 		`\t\treturn null;`,

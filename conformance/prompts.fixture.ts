@@ -1,7 +1,7 @@
 /**
  * The deployment PostHog's SDKs fetch prompts from (API.md §5.42), for their
  * recording (`record-prompts.ts`) and its replay (`prompts.test.ts`):
- * plovent's API over a project's real `LibraryDO` on `node:sqlite`, a
+ * Plovent's API over a project's real `LibraryDO` on `node:sqlite`, a
  * location's cache, and the prompts the SDKs' steps read, written through
  * the API on a clock of its own. A replay builds the same project, version
  * for version, that the SDKs were recorded against.

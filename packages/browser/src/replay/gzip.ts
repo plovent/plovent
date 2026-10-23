@@ -5,7 +5,7 @@
  * before it is trusted, since some browsers' Compression Streams have
  * produced output that is not gzip.
  *
- * Changed for plovent: only what the recorder uses; `isGzipData` and
+ * Changed for Plovent: only what the recorder uses; `isGzipData` and
  * `isGzipRequest`, which posthog-js's request code reads, are not ported.
  */
 

@@ -764,7 +764,7 @@ function treeJson(roots: readonly TreeOf<TracedSpan>[]): unknown[] {
 
 /**
  * `trace`: one trace's spans, as PostHog's `trace/` view answers them, each
- * with its self time (`annotate_self_time`); and plovent's: the tree they
+ * with its self time (`annotate_self_time`); and Plovent's: the tree they
  * make and its timeline, the trace's totals, and with `include_ai` how many
  * LLM analytics events carry its id. Read in its window, or in every
  * retained span without one, as PostHog finds a trace without a date range.

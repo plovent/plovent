@@ -10,7 +10,7 @@
  * `update_search_keyword`, `update_referrer_info`) and the calls to them at
  * the start of `capture()` in posthog-core.ts.
  *
- * Changed for plovent: the tab's storage can change as consent does
+ * Changed for Plovent: the tab's storage can change as consent does
  * (`setStorage`): none while capture is cookieless, as posthog-js's session
  * persistence is disabled then, and the tab's own again on a yes.
  */

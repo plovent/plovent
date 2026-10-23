@@ -2,9 +2,9 @@
 import Layout from "../layouts/Layout.astro";
 ---
 
-<Layout title="plovent example: Astro">
+<Layout title="Plovent example: Astro">
 	<main>
-		<h1>plovent example</h1>
+		<h1>Plovent example</h1>
 		<p id="new-pricing" hidden>New pricing: $9 a month.</p>
 		<button id="signup" type="button">Sign up</button>
 		<button id="caught" type="button">Caught error</button>
@@ -46,6 +46,6 @@ import Layout from "../layouts/Layout.astro";
 	});
 
 	document.getElementById("uncaught")?.addEventListener("click", () => {
-		throw new Error("plovent example: an uncaught error");
+		throw new Error("Plovent example: an uncaught error");
 	});
 </script>

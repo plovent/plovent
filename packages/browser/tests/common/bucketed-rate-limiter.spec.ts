@@ -5,7 +5,7 @@
  * `BucketedRateLimiter` cases: exception autocapture limits each exception
  * type by it, and the replay's mutation throttler each node.
  *
- * Changed for plovent: a logger is given where upstream casts an empty object,
+ * Changed for Plovent: a logger is given where upstream casts an empty object,
  * since an out-of-range option logs through it; `resolveExceptionRateLimiterConfig`,
  * which posthog-js's own configuration needs, is not ported.
  */

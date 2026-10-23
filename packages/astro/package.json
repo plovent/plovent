@@ -1,7 +1,7 @@
 {
   "name": "@plovent/astro",
   "version": "0.1.0",
-  "description": "plovent's Astro integration: source maps uploaded for error tracking, the build's release, and the browser's capture started, for Astro sites on Cloudflare.",
+  "description": "Plovent's Astro integration: source maps uploaded for error tracking, the build's release, and the browser's capture started, for Astro sites on Cloudflare.",
   "keywords": [
     "analytics",
     "astro-integration",

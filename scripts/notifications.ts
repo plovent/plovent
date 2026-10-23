@@ -118,7 +118,7 @@ export function wanted(plan: Plan, issuesAlert: string): Policy[] {
 		{
 			name: ISSUES_POLICY,
 			description:
-				"Each new issue in this account's Workers: an uncaught exception, a failed invocation, a 5xx or a logged error, the plovent health check's among them (API.md §4.8).",
+				"Each new issue in this account's Workers: an uncaught exception, a failed invocation, a 5xx or a logged error, the Plovent health check's among them (API.md §4.8).",
 			enabled: true,
 			alert_type: issuesAlert,
 			mechanisms: email,

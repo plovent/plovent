@@ -3,7 +3,7 @@
  * dea3a53a4094c7bef72ab60f0e365a68000dfd75:
  * posthog-js packages/browser-next/src/capture-v1.ts.
  *
- * Changed for plovent: the PostHog-Sdk-Info header names this library.
+ * Changed for Plovent: the PostHog-Sdk-Info header names this library.
  */
 
 import { type AnalyticsMessage, MAX_ANALYTICS_BATCH_EVENTS } from "./analytics-internal.ts";

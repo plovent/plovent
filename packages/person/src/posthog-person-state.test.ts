@@ -1,5 +1,5 @@
 /**
- * PostHog's own person-state scenarios, run against plovent.
+ * PostHog's own person-state scenarios, run against Plovent.
  *
  * Ported from PostHog (MIT, (c) PostHog Inc.), commit
  * 5a40956369fb2eac8ff4c1569416c9c94715322f:
@@ -15,12 +15,12 @@
  * distinct ids, timestamps, properties and identified flags, seeded the way
  * PostHog's `createPerson` seeds them — straight into storage. The difference
  * is where the scenario runs: PostHog calls its merge and property services
- * directly; these send the same events through plovent's whole ingest
+ * directly; these send the same events through Plovent's whole ingest
  * pipeline, into real Durable Objects, and check what ends up stored.
  *
  * Where PostHog's test stops early (its merge-service tests do not run the
  * event's own person processing) the port asserts the whole outcome, and says
- * so. Where plovent deliberately differs, the test says how and why.
+ * so. Where Plovent deliberately differs, the test says how and why.
  *
  * Not ported, because they test PostHog's machinery rather than its semantics:
  * Postgres race injection, the batch store's cache internals, Kafka and
@@ -268,7 +268,7 @@ describe("PersonState.processEvent()", () => {
 			const captured = await capture(pageview);
 
 			// PostHog stores U+FFFD for the NUL, because Postgres jsonb cannot hold
-			// one. Durable Object SQLite can, so plovent keeps the value sent.
+			// one. Durable Object SQLite can, so Plovent keeps the value sent.
 			// PostHog's person also gets $creator_event_uuid; this one does not.
 			expect(await personOf(newUserDistinctId)).toEqual({
 				uuid: await uuidFor(newUserDistinctId),
@@ -781,7 +781,7 @@ describe("PersonState.processEvent()", () => {
 				expect(captured.overrides).toEqual([]);
 				expect(await personOf("anonymous_id")).toBeNull();
 				if (illegalId.trim() === "") {
-					// No distinct id at all: plovent stores nothing it cannot attribute.
+					// No distinct id at all: Plovent stores nothing it cannot attribute.
 					expect(captured.result.rejected).toBe(1);
 				} else {
 					// The event still gets its own person, as in PostHog; it is just not
@@ -966,7 +966,7 @@ describe("normalizeProcessPersonFlagStep", () => {
 	);
 });
 
-// Beyond PostHog's tests: what plovent's protocol adds.
+// Beyond PostHog's tests: what Plovent's protocol adds.
 describe("across Durable Objects", () => {
 	it("moves every distinct id of a merged person, not only the one named", async () => {
 		const oldUserUuid = await createPerson({

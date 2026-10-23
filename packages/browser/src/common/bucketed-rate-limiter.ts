@@ -5,7 +5,7 @@
  * (`BucketedRateLimiter`), and `clampToRange` from
  * packages/core/src/utils/number-utils.ts.
  *
- * Changed for plovent: one copy for the extensions that limit by it, as
+ * Changed for Plovent: one copy for the extensions that limit by it, as
  * upstream's core is: exception autocapture limits each exception type, and
  * the replay's mutation throttler each node. Each extension's own defaults
  * stay with it, and posthog-js's `resolveExceptionRateLimiterConfig`, which

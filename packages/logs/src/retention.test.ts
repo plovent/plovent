@@ -10,7 +10,7 @@
  *   the project's PII setting too (`document.ts`). Not its metrics, nor its
  *   spans' rules.
  *
- * And plovent's own: PostHog's tiers and words under the deployment's cap,
+ * And Plovent's own: PostHog's tiers and words under the deployment's cap,
  * the 24-hour rule, the cap on every stamp, and the document's copies.
  */
 

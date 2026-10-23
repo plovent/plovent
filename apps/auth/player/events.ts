@@ -7,7 +7,7 @@
  * event rrweb's Replayer would throw on. What PostHog's player does to a
  * recording's events before its Replayer sees them.
  *
- * Changed for plovent: gzip only, which is what browsers send, posthog-js and
+ * Changed for Plovent: gzip only, which is what browsers send, posthog-js and
  * @plovent/browser alike (`cv: "2024-10"`); PostHog's player also inflates
  * zstd, which only its own anonymizer writes. Nothing is reported where an
  * event fails to inflate: it is passed on as it came, as PostHog's is, and the

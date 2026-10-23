@@ -1,5 +1,5 @@
 /**
- * A plovent deployment on this machine, seeded with the dogfood world
+ * A Plovent deployment on this machine, seeded with the dogfood world
  * (`world.ts`): the API's own handlers (`handleApi`) and the MCP server
  * (`handleMcp`), as the Worker serves them at `/v0` and `/v0/mcp`, over
  * HTTP on 127.0.0.1. DuckDB answers questions over Parquet written from the

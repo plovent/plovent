@@ -7,7 +7,7 @@
  * its policy allows and told which try it is.
  *
  * PostHog's own factory (`create_subscription`) lives in its `ee/` tests and
- * is not read: `subscriptionRow`'s defaults are plovent's — a daily
+ * is not read: `subscriptionRow`'s defaults are Plovent's — a daily
  * subscription from 09:00 UTC on 1 January 2022 — chosen so that PostHog's
  * cases' timings hold.
  */

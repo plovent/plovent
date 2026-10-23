@@ -1,16 +1,16 @@
 /**
- * PostHog's SDKs fetching prompts from plovent (API.md §5.42), replayed:
+ * PostHog's SDKs fetching prompts from Plovent (API.md §5.42), replayed:
  * posthog-python's and @posthog/ai's own `Prompts`, recorded by
- * `record-prompts.ts` sending through their own transports to plovent's
+ * `record-prompts.ts` sending through their own transports to Plovent's
  * router. The SDKs' own tests (posthog-python's `test_prompts.py`,
  * @posthog/ai's `prompts.test.ts`) stub the server, so they are not ported:
- * the SDKs themselves ran, and this holds plovent to what they were answered.
+ * the SDKs themselves ran, and this holds Plovent to what they were answered.
  *
  * For each recording, a deployment with the same prompts, written the same
  * way, answers every request the SDK sent, in order, at the URL it sent it
  * to: the same status and the same body, ids aside, which are made afresh.
  * And each step's outcome is held to what the SDK should have made of
- * plovent's answers: the text, version, label and config asked for; its
+ * Plovent's answers: the text, version, label and config asked for; its
  * cache, fallback and errors; its paged `get_all` and its labeled one.
  *
  *   RECORD_PROMPTS=1 pnpm exec vitest run --project core conformance/prompts.test.ts
@@ -70,7 +70,7 @@ const support = (version: 1 | 2, extra: Record<string, unknown> = {}) => ({
 
 type Result = Record<string, unknown>;
 
-/** What each step should have made of plovent's answers, whichever SDK took it. */
+/** What each step should have made of Plovent's answers, whichever SDK took it. */
 const EXPECTED: Record<string, (outcome: RecordedStep["outcome"], sdk: string) => void> = {
 	get_latest: (outcome) => expect(outcome).toEqual({ ok: true, result: support(2) }),
 	get_cached: (outcome) =>
@@ -145,14 +145,14 @@ const EXPECTED: Record<string, (outcome: RecordedStep["outcome"], sdk: string) =
 /** How many requests a step should have sent: the SDK's cache answers one, its list pages another. */
 const REQUESTS: Record<string, number> = { get_cached: 0, get_all: 2 };
 
-describe.runIf(RECORDING)("recording PostHog's SDKs fetching prompts from plovent", () => {
+describe.runIf(RECORDING)("recording PostHog's SDKs fetching prompts from Plovent", () => {
 	it("records each SDK's steps", async () => {
 		const files = await recordPrompts(RECORDING === "1" ? [] : (RECORDING ?? "").split(","));
 		expect(files.length).toBeGreaterThan(0);
 	}, 900_000);
 });
 
-describe.skipIf(RECORDING)("PostHog's SDKs fetching prompts, replayed through plovent", () => {
+describe.skipIf(RECORDING)("PostHog's SDKs fetching prompts, replayed through Plovent", () => {
 	it("are recorded: posthog-python and @posthog/ai, each from the release the adapters pin", () => {
 		expect(corpora.map((corpus) => `${corpus.sdk.name} ${corpus.sdk.version}`)).toEqual([
 			"@posthog/ai 8.13.3",
@@ -162,7 +162,7 @@ describe.skipIf(RECORDING)("PostHog's SDKs fetching prompts, replayed through pl
 
 	for (const corpus of corpora)
 		describe(`${corpus.sdk.name} ${corpus.sdk.version}`, () => {
-			it("took every step, each as plovent means its answers to be read", () => {
+			it("took every step, each as Plovent means its answers to be read", () => {
 				expect(corpus.steps.map((step) => step.name)).toEqual(Object.keys(EXPECTED));
 				for (const step of corpus.steps) {
 					EXPECTED[step.name]?.(step.outcome, corpus.sdk.name);

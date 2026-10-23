@@ -1,6 +1,6 @@
 /**
  * A chunk and its source map as one symbol set's bytes, the format posthog-cli
- * uploads and plovent reads (`posthog-symbol-data`, which plovent's
+ * uploads and Plovent reads (`posthog-symbol-data`, which Plovent's
  * `@plovent/error-tracking` reads in `symboldata.ts`): `posthog_error_tracking`,
  * a little-endian version 2 and type 2 (`SourceAndMap`), a compression byte,
  * then the source and the map, each after its little-endian 64-bit length.
@@ -17,7 +17,7 @@ const NONE = 0;
 const ZSTD = 1;
 
 /**
- * The most plovent reads of a source and its map together, decoded, within a
+ * The most Plovent reads of a source and its map together, decoded, within a
  * Worker's memory (`MAX_SYMBOL_SET_BYTES`). A chunk past it is not uploaded.
  */
 export const MAX_SOURCE_AND_MAP_BYTES = 16_000_000;

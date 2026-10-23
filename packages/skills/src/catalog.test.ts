@@ -1,12 +1,12 @@
 /**
- * plovent's own skills, built (API.md §5.44): `scripts/build.ts` held to
+ * Plovent's own skills, built (API.md §5.44): `scripts/build.ts` held to
  * PostHog's tests of its skill build at `019dfc5109`,
  * `products/posthog_ai/scripts/test/test_build_skills.py` — frontmatter
  * parsed and validated, the files and the entry point, the catalog's names,
  * lint, links and binary files — each over a temporary directory, as
- * PostHog's use `tmp_path`, and named after PostHog's. Where plovent's build
+ * PostHog's use `tmp_path`, and named after PostHog's. Where Plovent's build
  * differs by design, the case says so: no Jinja, no products, a skill's name
- * its directory's, and its frontmatter in the one form plovent writes.
+ * its directory's, and its frontmatter in the one form Plovent writes.
  *
  * Then the catalog that ships: the module checked in is what a build makes
  * now; every skill within SEP-2640's limits; every digest its bytes'; every
@@ -48,7 +48,7 @@ function root(files: Record<string, string | Uint8Array>): string {
 	return dir;
 }
 
-/** A `SKILL.md` in the one form plovent's build takes: canonical frontmatter, a blank line, the body. */
+/** A `SKILL.md` in the one form Plovent's build takes: canonical frontmatter, a blank line, the body. */
 const skillMd = (name: string, description: string, body = "# Body\n") =>
 	`${renderFrontmatter({ name, description })}\n${body}`;
 
@@ -110,14 +110,14 @@ describe("frontmatter (test_build_skills.py)", () => {
 		expect(buildCatalog(dir).errors.join("\n")).toContain("at most 1024 characters");
 	});
 
-	// plovent's own: one form, so that every YAML parser reads the block alike.
-	it("refuses frontmatter in any form but plovent's, saying the form", () => {
+	// Plovent's own: one form, so that every YAML parser reads the block alike.
+	it("refuses frontmatter in any form but Plovent's, saying the form", () => {
 		const dir = root({
 			"my-skill/SKILL.md": "---\nname: my-skill\ndescription: A skill\n---\n\n# Body\n",
 		});
 		const { errors } = buildCatalog(dir);
 		expect(errors).toHaveLength(1);
-		expect(errors[0]).toContain("write the frontmatter as plovent renders it");
+		expect(errors[0]).toContain("write the frontmatter as Plovent renders it");
 		expect(errors[0]).toContain('name: "my-skill"');
 	});
 
@@ -202,7 +202,7 @@ describe("files and the entry point (test_build_skills.py)", () => {
 		]);
 	});
 
-	// plovent's own: the example sites ship from where they are built and tested.
+	// Plovent's own: the example sites ship from where they are built and tested.
 	it("ships a linked directory under its path, after its own files, leaving out installs and builds", () => {
 		const dir = root({
 			"linking/SKILL.md": skillMd("linking", "L", "See [it](references/site/vite.config.ts).\n"),
@@ -225,7 +225,7 @@ describe("files and the entry point (test_build_skills.py)", () => {
 		expect(LINKED["installing-plovent"]).toBeDefined();
 	});
 
-	// plovent's own: the name a host lists a skill under is its directory's, as the spec has it.
+	// Plovent's own: the name a host lists a skill under is its directory's, as the spec has it.
 	it("refuses a skill named otherwise than its directory", () => {
 		const dir = root({ "on-disk/SKILL.md": skillMd("in-frontmatter", "D") });
 		expect(() => buildSkill(join(dir, "on-disk"), dir)).toThrow(
@@ -322,7 +322,7 @@ describe("the catalog's names, lint, links and files (test_build_skills.py)", ()
 		expect(buildCatalog(dir).errors).toHaveLength(1);
 	});
 
-	// plovent's own: a reserved name, and text that is not UTF-8.
+	// Plovent's own: a reserved name, and text that is not UTF-8.
 	it("refuses a reserved name, and a file that is not UTF-8 text", () => {
 		const reserved = root({ "new/SKILL.md": skillMd("new", "D") });
 		expect(buildCatalog(reserved).errors[0]).toContain(

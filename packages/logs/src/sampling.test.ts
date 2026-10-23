@@ -9,7 +9,7 @@
  *   the limiter faked where it fakes Redis; the batch's header its body's
  *   bytes.
  *
- * And plovent's own: a record with no trace id sampled by its uuid.
+ * And Plovent's own: a record with no trace id sampled by its uuid.
  */
 
 import { NO_SPAN_ID, NO_TRACE_ID } from "@plovent/schema";

@@ -29,7 +29,7 @@ import type { Scope } from "./scopes.ts";
  *   `alert:read` and `insight:read`, as PostHog's does, then its question's
  *   (§5.29).
  * - or any token, and then a scope its handler names from what it finds: a
- *   skill is plovent's own, which any token reads, or the project's, which
+ *   skill is Plovent's own, which any token reads, or the project's, which
  *   needs `llm_skill:read` (§5.44).
  */
 export type Needs =
@@ -714,7 +714,7 @@ export const OPERATIONS = [
 	},
 	{ id: "endpointLogs", method: "GET", path: "/v0/endpoints/{name}/logs", needs: "endpoint:read" },
 	{ id: "endpointUsage", method: "GET", path: "/v0/endpoint_usage", needs: "endpoint:read" },
-	// Skills (API.md §5.44): plovent's own to any token, the project's with `llm_skill:read`,
+	// Skills (API.md §5.44): Plovent's own to any token, the project's with `llm_skill:read`,
 	// which the handler names once it finds the skill is the project's.
 	{
 		id: "listSkills",

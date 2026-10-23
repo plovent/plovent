@@ -10,7 +10,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser/src/__tests__/extensions/replay/external/fetch-wrapper-invariants.test.ts.
  *
- * Changed for plovent: there is one fetch wrapper, posthog-js's newer one,
+ * Changed for Plovent: there is one fetch wrapper, posthog-js's newer one,
  * so its private opt-in's gate is a test that the page's fetch is called
  * before a request body is read.
  */

@@ -4,7 +4,7 @@
  * at `6e7cc9f`, `test_get_object_key`), and of its prefixes' templates
  * (`tests/temporal/destinations/s3/test_workflow_with_local_object_storage.py`,
  * the prefixes it runs). PostHog's `S3InsertInputs` defaults
- * `legacy_parquet_extension` on; new exports have it off, and plovent keeps
+ * `legacy_parquet_extension` on; new exports have it off, and Plovent keeps
  * no such option, so its Parquet case is named without the codec.
  */
 

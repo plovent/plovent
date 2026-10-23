@@ -299,7 +299,7 @@ describe("isRandomId", () => {
 });
 
 describe("the span's attributes", () => {
-	it("name the visitor by their anonymous id and session, as Issues reads them, and the release as plovent's", () => {
+	it("name the visitor by their anonymous id and session, as Issues reads them, and the release as Plovent's", () => {
 		expect(
 			spanAttributes(
 				{
@@ -477,7 +477,7 @@ describe("bootstrapFor", () => {
 });
 
 describe("handle", () => {
-	it("serves the handler's response, with the Ray ID, whatever plovent could not do", async () => {
+	it("serves the handler's response, with the Ray ID, whatever Plovent could not do", async () => {
 		const response = await handle(
 			request({ "cf-ray": RAY, accept: "text/html" }),
 			() =>
@@ -843,7 +843,7 @@ describe("the flags in a page's head (guards)", () => {
 		expect(await bootstrapFor(visitor, after)).toContain("new-checkout");
 	});
 
-	it("says in Server-Timing what plovent's step did", async () => {
+	it("says in Server-Timing what Plovent's step did", async () => {
 		const cookie = cookieOf({ distinctId: "visitor-1", isIdentified: false });
 		const page = () =>
 			new Response("<html><head></head></html>", { headers: { "content-type": "text/html" } });

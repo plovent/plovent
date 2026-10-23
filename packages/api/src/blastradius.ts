@@ -1,7 +1,7 @@
 /**
  * Who a flag reaches (API.md §5.45): PostHog's user blast radius
  * (`products/feature_flags/backend/user_blast_radius.py`, MIT, at
- * 0d892228384f), on plovent's persons and groups and Rules v2.
+ * 0d892228384f), on Plovent's persons and groups and Rules v2.
  *
  * As PostHog's, a condition's reach is counted from its properties: the
  * people (or, for a group flag, the groups of its type) whose properties

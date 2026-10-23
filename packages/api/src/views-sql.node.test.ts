@@ -7,7 +7,7 @@
  * where read (`Compiled.reads`); a view read is compiled with the views being
  * compiled as its stack — one met again is a cycle, 32 deep the most.
  *
- * Where plovent differs: no table functions, `WITH RECURSIVE`, `VALUES` or
+ * Where Plovent differs: no table functions, `WITH RECURSIVE`, `VALUES` or
  * `PREWHERE` (refused, §6.1); `count()` is `count(*)`; views nest 32 deep
  * at most, where PostHog's bound is 100, as DataFusion's parser takes no more.
  */

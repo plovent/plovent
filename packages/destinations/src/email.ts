@@ -10,7 +10,7 @@
  * its HTML, a sender override held to the sender's domain, and the
  * `Auto-Submitted` header.
  *
- * One rule of plovent's own: an email goes only to addresses written into
+ * One rule of Plovent's own: an email goes only to addresses written into
  * the destination. A recipient is never a template, so no event, person or
  * visitor chooses who is emailed, and at send time every recipient must be
  * one the destination's stored inputs name, whatever its templates rendered.
@@ -18,7 +18,7 @@
 
 import type { RunnableFunction } from "./types.ts";
 
-/** What the binding sends, Cloudflare's `EmailMessageBuilder` as far as plovent uses it. */
+/** What the binding sends, Cloudflare's `EmailMessageBuilder` as far as Plovent uses it. */
 export interface OutgoingEmail {
 	from: { email: string; name: string } | string;
 	to: ({ email: string; name: string } | string)[];

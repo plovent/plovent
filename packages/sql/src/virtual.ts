@@ -53,7 +53,7 @@ const EVENTS_SAID: Readonly<Record<EventsViewName, string>> = {
 	session_id: "`$session_id`, also readable by that name",
 	window_id: "`$window_id`, also readable by that name",
 	elements_chain: "Autocapture, in PostHog's format: `$elements_chain`, or `$elements` as sent",
-	created_at: "When plovent received it",
+	created_at: "When Plovent received it",
 	person_mode: "`full`, `propertyless` or `force_upgrade`, as PostHog records it",
 	current_url: "`$current_url`",
 	host: "`$host`",

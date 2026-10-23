@@ -27,11 +27,11 @@
  *
  * Besides the distinct id, which the site's server needs to evaluate the
  * visitor's flags, it holds their anonymous id: the random id the client made
- * on their first visit, made again at each `reset()`, which plovent merges
+ * on their first visit, made again at each `reset()`, which Plovent merges
  * into their person once they are identified. That one, never the distinct
  * id, is what `@plovent/worker` puts on Cloudflare's spans, so what
  * Cloudflare keeps of a request is a random id whose only link to the person
- * is plovent's, and goes with an erasure.
+ * is Plovent's, and goes with an erasure.
  */
 
 import type { BrowserClient } from "../browser-client.ts";

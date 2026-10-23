@@ -5,7 +5,7 @@
  *
  * The `$exception_list` an `$exception` event carries: the thrown value
  * coerced into exceptions, each with its stack parsed into raw frames and
- * its causes and aggregated errors after it, as plovent's error tracking reads
+ * its causes and aggregated errors after it, as Plovent's error tracking reads
  * them (`@plovent/error-tracking`'s `frames.ts`).
  */
 

@@ -508,7 +508,7 @@ export type WebhookCreation =
 
 /**
  * An endpoint made (`POST /v1/webhook_endpoints`): the source's URL, every
- * event of the pinned list, plovent's description, and no `api_version` — a
+ * event of the pinned list, Plovent's description, and no `api_version` — a
  * delivery is read only for its type, account, mode and object's type and
  * id, which no version moves, and Stripe lets an account pin only three
  * endpoints. Its secret comes back with it, and only then.

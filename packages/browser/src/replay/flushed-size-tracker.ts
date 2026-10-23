@@ -6,7 +6,7 @@
  * How many bytes of this session's recording have been sent, which events
  * carry as `$sdk_debug_replay_flushed_size`.
  *
- * Changed for plovent: kept in the replay extension's own storage.
+ * Changed for Plovent: kept in the replay extension's own storage.
  */
 
 import type { KeyValueStore } from "../common/index.ts";

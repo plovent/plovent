@@ -3,7 +3,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser/src/entrypoints/exception-autocapture.ts.
  *
- * Changed for plovent: the wrappers are imported, never loaded as a script
+ * Changed for Plovent: the wrappers are imported, never loaded as a script
  * of their own and set on `window`, so posthog-js's lazy loading and its
  * legacy aliases are left out. A console line this library logs itself
  * (`[plovent]`) is not captured, as posthog-js leaves its own. And a wrapper
@@ -153,7 +153,7 @@ export const wrapConsoleError = (captureFn: Capture): Unwrap => {
 		);
 		if (!isInternalDiagnostic) {
 			// Made here, in the console's own frame, which the hint's two lines skip with the header.
-			const syntheticException = new Error("plovent syntheticException");
+			const syntheticException = new Error("Plovent syntheticException");
 			safely(() => {
 				let event: unknown;
 				if (args.length === 1) {

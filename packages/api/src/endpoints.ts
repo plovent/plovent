@@ -1448,7 +1448,7 @@ export async function endpointDocument(
 export function endpointOpenApi(view: EndpointView, origin: string): Json {
 	const { endpoint, version } = view;
 	const query = version.query;
-	const description = version.description || `plovent endpoint: ${endpoint.name}`;
+	const description = version.description || `Plovent endpoint: ${endpoint.name}`;
 	const properties: Json = {};
 	const required: string[] = [];
 	if (query.kind === "sql") {
@@ -1617,7 +1617,7 @@ export function endpointOpenApi(view: EndpointView, origin: string): Json {
 				bearer: {
 					type: "http",
 					scheme: "bearer",
-					description: "A plovent API token holding `endpoint:read`",
+					description: "A Plovent API token holding `endpoint:read`",
 				},
 			},
 			schemas: {

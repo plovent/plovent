@@ -1,5 +1,5 @@
 /*
- * plovent served locally for the real-browser errors check
+ * Plovent served locally for the real-browser errors check
  * (../plovent-errors.js): the edge's router with ingest's error tracking, as
  * a deployment runs them, and the API the build uploads its release and
  * symbol sets to, under `wrangler dev`, which runs them in workerd. Issues
@@ -8,7 +8,7 @@
  * own let the check read back what reached it: `/__events`, the events the
  * sink was handed, their frames resolved, and `/__issues`, the issues made.
  * The admin token is this fixture's own, for `wrangler dev` only. Part of
- * plovent (Apache-2.0).
+ * Plovent (Apache-2.0).
  */
 
 import { handleApi } from "../../../../packages/api/src/index.ts";

@@ -5,7 +5,7 @@
  *
  * PostHog has no test of `extract_event_io` itself: its judge, Hog,
  * sentiment and trace tests reach it through their activities, and are
- * ported with those. plovent's own, below, pin the rules
+ * ported with those. Plovent's own, below, pin the rules
  * `evaluation_event_io.py` writes: a generation's fallbacks taken as
  * Python's `or` takes them, past an empty string, list or dict, zero or
  * false; the last fallback taken as `dict.get` answers it, a null kept and
@@ -35,7 +35,7 @@ describe("TestExtractEventTools", () => {
 	});
 });
 
-describe("extract_event_io (plovent's own)", () => {
+describe("extract_event_io (Plovent's own)", () => {
 	const full = {
 		$ai_input: "in",
 		$ai_input_state: "state-in",

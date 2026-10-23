@@ -39,7 +39,7 @@ one does. Groups nest three deep, 50 filters to a list. PostHog's
 | `person_metadata` | `created_at`: when the event's person was first seen |
 | `element` | What was clicked: `selector`, `tag_name`, `href` or `text` |
 | `behavioral` | Whether the person did an event in a window: `{"type": "behavioral", "value": "performed_event", "key": "signed_up", "time_value": 30, "time_interval": "day"}` |
-| `sql` | A boolean expression in plovent's SQL over the event, its `key`: `try_cast(properties.$screen_width AS DOUBLE) > 1200` |
+| `sql` | A boolean expression in Plovent's SQL over the event, its `key`: `try_cast(properties.$screen_width AS DOUBLE) > 1200` |
 
 ## Operators
 
@@ -66,7 +66,7 @@ A filter without an `operator` is `exact`.
 - Values compare as text: `13` matches `"13"`, `true` matches `"true"`. An
   empty string counts as set.
 
-**Where plovent differs on purpose:**
+**Where Plovent differs on purpose:**
 
 - `gt`, `lt` and their kin compare numbers: `"10" > "9"` holds.
 - Text operators match literally: `%` and `_` are themselves, never
@@ -89,7 +89,7 @@ combination of their values.
 | `{"type": "event", "property": "$browser"}` | An event property; `person` and `session` likewise |
 | `{"type": "group", "group_type_index": 0, "property": "industry"}` | A property of the event's group, as the group is now |
 | `{"type": "event_metadata", "property": "distinct_id"}` | One of the event's own fields |
-| `{"type": "sql", "property": "concat(properties.$os, ' ', properties.$browser)"}` | An expression in plovent's SQL, as text |
+| `{"type": "sql", "property": "concat(properties.$os, ' ', properties.$browser)"}` | An expression in Plovent's SQL, as text |
 | `{"type": "cohort", "cohorts": [5, "all"]}` | A line per cohort, `all` for everyone; alone, never beside another breakdown |
 
 Each property breakdown may take `normalize_url` (trailing `/`, `?` and `#`

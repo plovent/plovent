@@ -1,5 +1,5 @@
 /**
- * Cloudflare Workers Issues, joined to plovent (API.md §5.22): a project's
+ * Cloudflare Workers Issues, joined to Plovent (API.md §5.22): a project's
  * connection to its Cloudflare account, the route Cloudflare's Issues
  * automations deliver to, and the occurrences read back from Cloudflare,
  * each under the person and session `@plovent/worker` put on the request's
@@ -19,7 +19,7 @@
  *   person. The read is after the answer, where the Worker allows, and a
  *   refusal is noted on the connection, never answered to Cloudflare.
  *
- * Cloudflare owns the grouping: nothing here makes or changes a plovent
+ * Cloudflare owns the grouping: nothing here makes or changes a Plovent
  * issue. The shapes are observed, not documented (`@plovent/error-tracking`'s
  * `cloudflare.ts`).
  */
@@ -104,7 +104,7 @@ export const CloudflareConnectionSet = v.strictObject({
 		v.minLength(1),
 		v.maxLength(400),
 		v.description(
-			"An API token of that account able to read Workers Observability (Account, Workers Observability, Read). plovent reads each issue's occurrences with it. Kept sealed; never answered",
+			"An API token of that account able to read Workers Observability (Account, Workers Observability, Read). Plovent reads each issue's occurrences with it. Kept sealed; never answered",
 		),
 	),
 	webhook_secret: v.optional(

@@ -5,6 +5,6 @@ export { UsageDO } from "../src/usage.ts";
 
 export default {
 	fetch(): Response {
-		return new Response("plovent adapters test worker", { status: 200 });
+		return new Response("Plovent adapters test worker", { status: 200 });
 	},
 };

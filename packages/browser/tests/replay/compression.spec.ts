@@ -5,7 +5,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser/src/__tests__/extensions/replay/lazy-sessionrecording-compression.test.ts.
  *
- * Changed for plovent: what upstream reads from `posthog.capture('$snapshot', …)`
+ * Changed for Plovent: what upstream reads from `posthog.capture('$snapshot', …)`
  * is read from the requests the recorder sends to `/s/`; the browser's gzip is
  * stubbed in this package's gzip module, where upstream stubs `@posthog/core`;
  * a session rotates through the client's session rather than posthog-js's

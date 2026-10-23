@@ -3,7 +3,7 @@
  * so that tests can hold the text to both: every request it shows, and every
  * tool it names.
  *
- * The conventions plovent's own skills write in:
+ * The conventions Plovent's own skills write in:
  * - a fenced block whose info string is `json METHOD /path` is a request and
  *   its body; `http`, a request line, `METHOD /path?query`, and no body;
  * - a fenced `sql` block is a query, to post to `POST /v0/sql`;
@@ -128,7 +128,7 @@ function position(text: string, offset: number): { line: number; col: number } {
 }
 
 /**
- * Every tool a text names, by plovent's convention: backticked, before
+ * Every tool a text names, by Plovent's convention: backticked, before
  * "tool" or "tools"; or backticked in a table's column headed "MCP tool" or
  * "Tool".
  */

@@ -14,7 +14,7 @@ const PREFIX = `mcp__${SERVER}__`;
 export interface ToolCall {
 	/** The name the agent called: `mcp__plovent__trend`, `Read`. */
 	name: string;
-	/** plovent's own name for it, `trend`; a built-in's as it is. */
+	/** Plovent's own name for it, `trend`; a built-in's as it is. */
 	tool: string;
 	plovent: boolean;
 	input: unknown;
@@ -59,7 +59,7 @@ export interface Session {
 	used_tool_schema: boolean;
 	read_skills: boolean;
 	permission_denials: number;
-	/** The plovent tools whose schemas Claude Code's ToolSearch loaded: the list is deferred. */
+	/** The Plovent tools whose schemas Claude Code's ToolSearch loaded: the list is deferred. */
 	loaded: string[];
 	model: string;
 }
@@ -104,7 +104,7 @@ function textOf(content: unknown): string {
 }
 
 /**
- * A failed call's code: plovent's API problem (`code`), a write's refusal
+ * A failed call's code: Plovent's API problem (`code`), a write's refusal
  * (`refused.code`), MCP's JSON-RPC error (`MCP error -32602`), or Claude
  * Code's own (`InputValidationError`); otherwise none.
  */
@@ -249,7 +249,7 @@ export function readSession(lines: readonly string[]): Session {
 	};
 }
 
-/** A call that reads plovent's skills: its tools, or a `skill://` resource. */
+/** A call that reads Plovent's skills: its tools, or a `skill://` resource. */
 function readsSkill(call: ToolCall): boolean {
 	if (call.plovent)
 		return call.tool === "skill" || call.tool === "skill_file" || call.tool === "skills";

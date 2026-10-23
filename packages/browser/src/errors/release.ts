@@ -3,7 +3,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/core/src/error-tracking/release.ts.
  *
- * Changed for plovent: the release id is read from `_ploventReleaseId`,
+ * Changed for Plovent: the release id is read from `_ploventReleaseId`,
  * which `@plovent/vite` injects, then from posthog-cli's `_posthogReleaseId`.
  */
 

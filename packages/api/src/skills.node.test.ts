@@ -10,11 +10,11 @@
  * names them. They run over a project's real `LibraryDO` on `node:sqlite`,
  * its clock the test's.
  *
- * Asserted as PostHog asserts, but where plovent differs by design:
+ * Asserted as PostHog asserts, but where Plovent differs by design:
  * - Routes are `/v0/skills/{name}…`: `PATCH` publishes, `DELETE` archives,
  *   `…/versions` is `resolve`'s list, `…/files/SKILL.md` is `skill-md`, a
  *   file's path one segment with `/` as `%2F`.
- * - The list holds plovent's own skills too: where PostHog counts the
+ * - The list holds Plovent's own skills too: where PostHog counts the
  *   project's, these ask `?source=project`. `{skills, has_more}`, not
  *   `{count, results}`.
  * - Errors are this API's: `{type, code, detail, attr, extra}`; PostHog's
@@ -23,7 +23,7 @@
  * - `created_by` is a token's id, and filters as `created_by`, not
  *   `created_by_id`.
  * - `metadata` maps strings to strings and never holds `version`.
- * - A name plovent ships stands in for one PostHog bundles.
+ * - A name Plovent ships stands in for one PostHog bundles.
  *
  * Left out: owners (bar the one that holds without them), categories and
  * scouts, ranked search, ETags, throttles, UUID redirects, provenance keys,
@@ -45,10 +45,10 @@ const MAX_SKILL_FILE_COUNT = 200;
 
 const project = () => libraryProject(nodeSql(), { at: "2026-10-04T12:00:00Z" });
 
-/** Two names plovent ships, as PostHog's tests name two it bundles. */
+/** Two names Plovent ships, as PostHog's tests name two it bundles. */
 const shipped = (index: number): ShippedSkill => {
 	const skill = SHIPPED_SKILLS[index];
-	if (!skill) throw new Error(`plovent ships fewer than ${index + 1} skills`);
+	if (!skill) throw new Error(`Plovent ships fewer than ${index + 1} skills`);
 	return skill;
 };
 

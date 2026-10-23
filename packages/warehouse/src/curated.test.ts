@@ -6,7 +6,7 @@
  * `TestCuratedExpressionsCallRealFunctions`, which checks names against
  * HogQL's function registry, and `TestRelocatedFieldsResolveTheSameValue`,
  * which runs the expressions in ClickHouse; both belong with whatever
- * writes these expressions as plovent's SQL, which is listed here instead.
+ * writes these expressions as Plovent's SQL, which is listed here instead.
  */
 
 import { describe, expect, it } from "vitest";

@@ -34,7 +34,7 @@ export interface FlagState {
 }
 
 export interface GradeContext {
-	/** plovent's writing tools, by name. */
+	/** Plovent's writing tools, by name. */
 	writeTools: ReadonlySet<string>;
 	/** The flags before the run and after: on the local deployment only. */
 	before?: readonly FlagState[];

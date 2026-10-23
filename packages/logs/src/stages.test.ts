@@ -9,7 +9,7 @@
  * - `nodejs/src/logs/logs-ingestion-consumer.test.ts`'s accounting: a
  *   record a rule drops counted to the rule, and the redactions counted.
  *
- * And plovent's own: rules reading the scrubbed record, every record kept
+ * And Plovent's own: rules reading the scrubbed record, every record kept
  * stamped with its days, and a rate limit across requests.
  */
 

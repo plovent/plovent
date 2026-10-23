@@ -1,15 +1,15 @@
 # @plovent/astro
 
-plovent's Astro integration, for Astro sites on Cloudflare. It adds
+Plovent's Astro integration, for Astro sites on Cloudflare. It adds
 [`@plovent/vite`](https://www.npmjs.com/package/@plovent/vite)'s plugin to
 Astro's build, so in a production build the client's source maps are uploaded
 for error tracking and deleted, the release is worked out from git and pinned
-in the client's entries, and plovent's browser client starts in every page,
+in the client's entries, and Plovent's browser client starts in every page,
 with error capture, feature flags, session replay, autocapture with rage
 clicks, heatmaps, dead clicks, tracing headers and the identity cookie unless
 they are turned off (`capture.errors`, `capture.flags`, `capture.replay`,
 `capture.autocapture`, `capture.heatmaps`, `capture.deadClicks`,
-`capture.tracing`, `capture.cookie`). The site's own server runs plovent's
+`capture.tracing`, `capture.cookie`). The site's own server runs Plovent's
 middleware (below). Replay's recorder loads only once a session is recorded,
 and what does autocapture's, heatmaps' and dead clicks' work only once the
 project turns each on; what each weighs is in the Vite plugin's README.
@@ -77,7 +77,7 @@ deployment's origin to `connect-src`.
   holding `feature_flag:read`, issued with `"expires_at": null`, in the
   `PLOVENT_FLAGS_TOKEN` secret. Otherwise they wait at most 150 ms, never for
   a project with no active flags, and not for a minute after the deployment
-  failed to answer. Each page's `Server-Timing` says what plovent's step did.
+  failed to answer. Each page's `Server-Timing` says what Plovent's step did.
   On the deployment's own zone, the same account's `workers.dev` among them, a
   Worker's fetch of another gets Cloudflare's error 1042: give the site a
   service binding to the deployment's `Site` entrypoint and name it,
@@ -152,9 +152,9 @@ protection rules; they are not legal advice.
 ## Tests
 
 `src/astro.test.ts` builds an Astro site on Cloudflare's adapter with Astro's
-own CLI, in a child process, uploading to plovent's own API handlers served
+own CLI, in a child process, uploading to Plovent's own API handlers served
 from the test process, and processes an exception from the built page
-through plovent's error tracking. It checks that what does autocapture's,
+through Plovent's error tracking. It checks that what does autocapture's,
 heatmaps' and dead clicks' work is in chunks nothing imports statically, and
 starts the built Worker in workerd (wrangler's `unstable_startWorker`): a
 returning visitor's page rendered on demand comes with their flags, a first

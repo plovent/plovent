@@ -1,6 +1,6 @@
 /**
  * The command that adds a package to a site, once per package manager, as
- * obrigado.dev's install picker has it: pnpm first, the one plovent's own
+ * obrigado.dev's install picker has it: pnpm first, the one Plovent's own
  * docs and skills use, then bun, npm, yarn and nub. Each adds it as a dev
  * dependency, as the docs' `pnpm add -D` does, since the plugins run at
  * build time only.

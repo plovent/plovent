@@ -3,7 +3,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser-common/tests/helpers/test-client.ts.
  *
- * Changed for plovent: the client also hears identify, group and reset
+ * Changed for Plovent: the client also hears identify, group and reset
  * (`BrowserClient`), and changes of consent, which tests publish themselves;
  * and it says whether it keeps anything across pages (`persistent`) and which
  * requests are its own (`isIngestionEndpoint`).

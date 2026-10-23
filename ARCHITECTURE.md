@@ -1,4 +1,4 @@
-# How plovent works
+# How Plovent works
 
 This is the _how_: what the pieces are, and what happens to one event from the
 moment a visitor's browser sends it to the moment you can query it. For the
@@ -71,7 +71,7 @@ flowchart LR
 | Box                    | What it does                                                                                                                                     | Cloudflare product                    | Code                                      |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------- | ----------------------------------------- |
 | posthog-js             | Captures events in the browser. Unmodified.                                                                                                      | —                                     | —                                         |
-| @plovent/browser | plovent's own browser client, speaking Capture V1. Optional.                                                                               | —                                     | `packages/browser`                        |
+| @plovent/browser | Plovent's own browser client, speaking Capture V1. Optional.                                                                               | —                                     | `packages/browser`                        |
 | Ingest Worker          | Decodes, identifies, normalizes and forwards every batch                                                                                         | Workers                               | `packages/edge`, `packages/ingest`        |
 | Cache                  | Remembers which person a visitor is, so most events never reach a Durable Object                                                                 | Cache API, plus memory in the isolate | `packages/person/src/resolver.ts`         |
 | PersonDO               | The durable record of identity: which person a distinct id belongs to, and that person's properties. The only stateful part of ingest            | Durable Objects (SQLite)              | `packages/person/src/`                    |
@@ -123,7 +123,7 @@ sequenceDiagram
 ### 1 · The browser sends a batch
 
 posthog-js wraps events in an envelope, gzips it, and POSTs it to `/e/` under
-its host, `/posthog/e/` here: plovent serves PostHog's protocol under
+its host, `/posthog/e/` here: Plovent serves PostHog's protocol under
 `/posthog/`, at PostHog's own paths, and the root is its own API's. This is
 the body before gzip, exactly as `pnpm trace` builds it:
 
@@ -195,7 +195,7 @@ chunk at a time and abandoned past its ceiling, so a few kilobytes of gzip
 that would inflate to gigabytes are refused after the first few megabytes.
 
 posthog-js only compresses at all once the server's remote config says it
-accepts gzip; without that it falls back to plain JSON. plovent's remote
+accepts gzip; without that it falls back to plain JSON. Plovent's remote
 config says so, and `conformance/` checks it in a real browser.
 
 It then recognises which of three envelope shapes this is:
@@ -216,7 +216,7 @@ against the source of every current PostHog SDK before it went.
 
 PostHog is replacing all of this with a clean one of its own, Capture V1, which
 posthog-node, posthog-python, posthog-go and posthog-rs already speak behind an
-opt-in, and its next browser client speaks exclusively. plovent accepts
+opt-in, and its next browser client speaks exclusively. Plovent accepts
 it too ([handleV1Capture](packages/edge/src/router.ts#L181), ported from
 PostHog's `rust/capture/src/v1/`):
 
@@ -279,7 +279,7 @@ capture-logs keeps them (API.md §5.38). Point an exporter there for the
 requests around an LLM call as well as the call.
 
 Browsers have a V1 client too. PostHog's is `@posthog/browser`, private and
-unreleased; plovent has its own, `@plovent/browser`
+unreleased; Plovent has its own, `@plovent/browser`
 (`packages/browser`), a port of it with what a website needs that it leaves
 out — posthog-js's page, device and campaign context on every event, the
 page's title and the previous page's on each `$pageview`, a `$pageview` on
@@ -287,7 +287,7 @@ single-page navigation, `$pageleave`, and person profiles for anonymous
 visitors — and a site switching to it from posthog-js keeps its visitors, whose
 identity it takes from where posthog-js left it. Sites that run posthog-js
 carry on as they are: nothing about the first protocol changes for them. What
-plovent promises about PostHog's SDKs, and does not, is in
+Plovent promises about PostHog's SDKs, and does not, is in
 [COMPATIBILITY.md](COMPATIBILITY.md).
 
 Output of this stage:
@@ -1037,7 +1037,7 @@ This is v0: the ingest spine. What exists ends at step 9 above.
 | **Logs**                                                   | Built ([API.md](API.md) §5.23), not yet deployed: `/posthog/i/v1/logs` takes OpenTelemetry logs as PostHog's capture-logs does, each record a row of `logs` and its attributes counted into `log_attributes`; the `logs` questions read them, a window exact to the microsecond, and the daily job expires them after 14 days. |
 | **Metrics**                                                | Built ([API.md](API.md) §5.24), not yet deployed: `/posthog/i/v1/metrics` takes OpenTelemetry metrics as PostHog's capture-logs does, each data point a row of `metrics` with its labels and PostHog's series fingerprint, its attributes counted into `metric_attributes`; the `metrics` question charts them per series first, as PostHog's metrics product does (counters, histogram quantiles, formulas), `metric_samples` lists them, and the daily job expires them after 30 days. |
 | **Traces**                                                 | Built ([API.md](API.md) §5.38), not yet deployed: `/posthog/i/v1/traces`, and OTLP's own `/v1/traces`, take OpenTelemetry spans as PostHog's capture-logs does, each span a row of `spans` and its attributes counted into `log_attributes`; the `traces`, `spans`, `trace` and count, sparkline and duration questions read them, and the daily job expires them after 14 days. A trace names its LLM trace (`ai_trace_id`, §5.34) and counts its AI events, so an app's requests and its LLM calls are read side by side. |
-| **Batch exports**                                          | Built ([API.md](API.md) §5.26), not yet deployed: PostHog's batch exports of the `events` and `persons` models to S3 or an S3-compatible store such as R2 (`packages/batch-exports`); the persons model reads `persons` and `person_distinct_ids`, which PersonDO delivers each distinct id's home to. Each project's exports, runs, backfills, logs and integrations live in its `BatchExportsDO`, whose alarm is the schedule; each run is a Cloudflare Workflow (`BatchExportRunWorkflow`) that reads the interval's events from Basin SQL a slice at a time, stages them as lines in `TABLES`, and streams them to the destination in multipart uploads signed with the integration's key pair, opened with `ENCRYPTION_KEY`, as JSON lines or as Parquet from plovent's own streaming writer (`packages/iceberg`); its steps retried as PostHog's activities are. A persons backfill from the beginning of time, PostHog's earliest, goes a page of distinct ids a step, a file a page, after the daily job has seeded `person_distinct_ids` once on a deployment older than the table. |
+| **Batch exports**                                          | Built ([API.md](API.md) §5.26), not yet deployed: PostHog's batch exports of the `events` and `persons` models to S3 or an S3-compatible store such as R2 (`packages/batch-exports`); the persons model reads `persons` and `person_distinct_ids`, which PersonDO delivers each distinct id's home to. Each project's exports, runs, backfills, logs and integrations live in its `BatchExportsDO`, whose alarm is the schedule; each run is a Cloudflare Workflow (`BatchExportRunWorkflow`) that reads the interval's events from Basin SQL a slice at a time, stages them as lines in `TABLES`, and streams them to the destination in multipart uploads signed with the integration's key pair, opened with `ENCRYPTION_KEY`, as JSON lines or as Parquet from Plovent's own streaming writer (`packages/iceberg`); its steps retried as PostHog's activities are. A persons backfill from the beginning of time, PostHog's earliest, goes a page of distinct ids a step, a file a page, after the daily job has seeded `person_distinct_ids` once on a deployment older than the table. |
 | **Destinations**                                           | Built ([API.md](API.md) §5.25), not yet deployed: PostHog's hog functions, `destination`s, kept in the project's flags object beside the actions and settings their filters compile with (`packages/destinations`, with PostHog's Hog compiler and VM in `packages/hog`). Once a batch is stored, ingest matches each event to them through the `DestinationDispatcher` port, from the same copy of the definitions flags read, and queues each match, without its inputs; a Cloudflare Queue's consumer in the same Worker admits each project's batch (health and masking, in its `DestinationsDO`), renders the inputs, opening the secrets sealed with `ENCRYPTION_KEY`, runs the code and its `fetch`es as PostHog's CDP does, and keeps its logs and counts there for 90 days. |
 | **Data warehouse imports**                                 | Built ([API.md](API.md) §5.27), not yet deployed: PostHog's data warehouse sources, Stripe for now (`packages/warehouse`). Each project's sources, their tables, syncs and logs live in its `WarehouseDO`, whose alarm is the tables' schedules; each sync is a Cloudflare Workflow (`WarehouseSyncWorkflow`) that reads Stripe with the source's key, opened with `ENCRYPTION_KEY`, about 2,000 rows a step, and writes them as Parquet into an Iceberg table of the `TABLES` catalog's `warehouse` namespace, committing to the catalog itself with `R2_CATALOG_TOKEN` (`packages/iceberg`): each batch appended, or merged on its key with equality deletes, or the table replaced at the end; its steps retried as PostHog's import activity is. SQL reads each synced table through a CTE of its columns. |
 | **Group analytics**                                        | Kept: a `$groupidentify` writes its group — one Durable Object per group, its properties merged as PostHog merges them — and the `groups` table holds each version, of which the highest per type and key is current. Events carry the groups they name, and each group type gets its index on first sight, which group flags name and read a group's object for (FLAGS.md). What is not built is querying by them: no dashboard reads the table yet.                                                                  |

@@ -4,7 +4,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser/src/__tests__/extensions/exception-autocapture/error-wrapping-functions.test.ts.
  *
- * Changed for plovent: the wrappers are imported (wrapping.ts), and mark
+ * Changed for Plovent: the wrappers are imported (wrapping.ts), and mark
  * themselves `__PLOVENT_INSTRUMENTED__`.
  */
 

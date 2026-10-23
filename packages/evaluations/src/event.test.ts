@@ -13,11 +13,11 @@
  *
  * Left out: the billing-limit cases (`test_emit_evaluation_event_activity_
  * billing_limit`), which are PostHog's capture refusing a team over quota,
- * where plovent has no quota; the thin-reference hydration cases, which are
+ * where Plovent has no quota; the thin-reference hydration cases, which are
  * Temporal's payload limit; and the internal usage telemetry
  * (`capture_evaluation_run_usage`).
  *
- * Where plovent differs by design: the uuid is derived from the evaluation
+ * Where Plovent differs by design: the uuid is derived from the evaluation
  * and the unit (`plovent://ai-evaluation/{evaluation}/{unit}`) rather than
  * from a Temporal workflow id, and a keyless judge's key type is
  * `workers_ai` where PostHog's is `posthog`.
@@ -312,7 +312,7 @@ describe("TestRunLocalEvaluationActivity", () => {
 	});
 });
 
-describe("plovent: the event's identity and time", () => {
+describe("Plovent: the event's identity and time", () => {
 	it("derives the uuid as Python's uuid5 over the URL namespace does", () => {
 		expect(evaluationEventUuid("eval-1", "gen-1")).toBe("4a309367-7446-531b-80cf-83f6f84aa213");
 		expect(uuid5("6ba7b811-9dad-11d1-80b4-00c04fd430c8", "ünïcode/✓")).toBe(

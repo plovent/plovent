@@ -7,7 +7,7 @@
  * and `chooseCookieDomain` from posthog-js packages/browser/src/storage.ts,
  * and `isCrossDomainCookie` from packages/browser-common/src/utils/general-utils.ts.
  *
- * Changed for plovent: the jar is a parameter rather than the global
+ * Changed for Plovent: the jar is a parameter rather than the global
  * `document`, so a test (or a sandboxed page) can hand one in, and the
  * discovered domain is remembered per hostname rather than once.
  */

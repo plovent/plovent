@@ -11,7 +11,7 @@
  * rest of `TestLLMDetectorValidation`): the `llm` type is refused here
  * whatever its config, as every PyOD type is, naming the types there are.
  * PostHog has no test of the ranges' messages or of the config as kept;
- * plovent's own below hold them to PostHog's code.
+ * Plovent's own below hold them to PostHog's code.
  */
 
 import { describe, expect, it } from "vitest";
@@ -49,7 +49,7 @@ describe("TestAlertSimulate", () => {
 	});
 });
 
-// plovent's own.
+// Plovent's own.
 describe("a detector's config, checked and kept", () => {
 	it.each(UNSUPPORTED_DETECTOR_TYPES.map((type) => [type]))(
 		"refuses the %s detector, naming the types there are",

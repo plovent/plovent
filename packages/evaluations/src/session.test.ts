@@ -14,7 +14,7 @@
  * `test_our_bug_page_names_the_session_target` (1). Left out, 4: the
  * `property_access_restricted` rows of
  * `test_hog_skips_carry_a_session_specific_reason` and
- * `test_judge_skips_without_judging` (2 each), as plovent has no property
+ * `test_judge_skips_without_judging` (2 each), as Plovent has no property
  * access control.
  *
  * How PostHog's setup maps here: a patched `fetch_session_for_evaluation`,
@@ -26,7 +26,7 @@
  * judge's patched `model_spec` and `Client` are an OpenAI key, the model
  * named, whose `fetch` answers the judge's reply.
  *
- * Asserted as PostHog asserts, but where plovent differs by design:
+ * Asserted as PostHog asserts, but where Plovent differs by design:
  * - `test_queries_in_evaluation_mode_with_both_date_bounds`: the runner's
  *   evaluation mode, which refuses an unbounded read and the events table's
  *   stripped fallback, has no counterpart: every read here is bounded, of
@@ -35,7 +35,7 @@
  *   is access control's. Held instead: the windows the sample and the fetch
  *   read.
  *
- * Then plovent's own: an evaluation no session run can run is refused
+ * Then Plovent's own: an evaluation no session run can run is refused
  * before anything is read; a sampled session the fetch skips says why; the
  * fetch's bounds, and a session of no traces; the judge's framing; the
  * Workflow's four runs (`unitruns.ts`); and the dry run's three sessions.
@@ -575,9 +575,9 @@ describe("TestExecuteSessionActivities", () => {
 	});
 });
 
-// ---- plovent's own ----------------------------------------------------------------------
+// ---- Plovent's own ----------------------------------------------------------------------
 
-describe("session runs (plovent's own)", () => {
+describe("session runs (Plovent's own)", () => {
 	it("refuses, before reading anything, an evaluation a session's run cannot run", async () => {
 		const { reads, calls } = memoryReads();
 		const deps = { reads, judge: neverJudged, now: () => FROZEN_NOW };

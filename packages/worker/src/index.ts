@@ -1,5 +1,5 @@
 /**
- * `@plovent/worker`: plovent in a site's own Cloudflare Worker.
+ * `@plovent/worker`: Plovent in a site's own Cloudflare Worker.
  *
  * Cloudflare already keeps what a Worker does: its logs and traces, and its
  * errors, which Workers Issues groups and sends to a coding agent, with no SDK
@@ -16,7 +16,7 @@
  *   distinct id, which may be an email or the site's own user id: Cloudflare
  *   keeps what it is given until it expires, and nothing can delete it there
  *   sooner, so it is given only ids that are random, version 4 or 7 UUIDs,
- *   whose one link to the person is plovent's, and goes with an erasure.
+ *   whose one link to the person is Plovent's, and goes with an erasure.
  * - **Flags without a flicker, and without a wait.** A returning visitor's
  *   flags are written into their page's head (`bootstrapScript`), so the
  *   browser starts with them. Where the Worker may read the project's local
@@ -114,7 +114,7 @@ export interface VisitorConsent {
 
 /** The visitor a request is for. */
 export interface Visitor {
-	/** Their plovent distinct id: what their flags are asked for. Never set on a span. */
+	/** Their Plovent distinct id: what their flags are asked for. Never set on a span. */
 	readonly distinctId: string;
 	/**
 	 * Their anonymous id: random, made by the browser library on their first
@@ -461,14 +461,14 @@ export async function bindingFetch(
 			if (!/dev (registry|session)|running locally/iu.test(String(error))) throw error;
 			warnOnce(
 				`miss:${name}`,
-				`plovent: the service binding \`${name}\` has no Worker running here: asking the deployment over the internet, as only local development does`,
+				`Plovent: the service binding \`${name}\` has no Worker running here: asking the deployment over the internet, as only local development does`,
 			);
 			return globalThis.fetch(input, init);
 		}
 		if (!(await localMiss(response))) return response;
 		warnOnce(
 			`miss:${name}`,
-			`plovent: the service binding \`${name}\` has no Worker running here: asking the deployment over the internet, as only local development does`,
+			`Plovent: the service binding \`${name}\` has no Worker running here: asking the deployment over the internet, as only local development does`,
 		);
 		return globalThis.fetch(input, init);
 	}) as typeof fetch;
@@ -489,7 +489,7 @@ export async function deploymentFetch(
 		if (bound) return bound;
 		warnOnce(
 			`binding:${options.binding}`,
-			`plovent: the Worker has no service binding \`${options.binding}\`: asking the deployment over the internet`,
+			`Plovent: the Worker has no service binding \`${options.binding}\`: asking the deployment over the internet`,
 		);
 	}
 	return globalThis.fetch;
@@ -690,7 +690,7 @@ function localFeedOf(
 						entry.retryAt = at + REFUSED_MS;
 						warnOnce(
 							`feed:${key}`,
-							`plovent: the deployment refused the local flags feed (${had.refused}): each page asks /flags instead. Bind its \`Site\` entrypoint (\`"entrypoint": "Site"\` in the service binding), or set PLOVENT_FLAGS_TOKEN to a token with feature_flag:read`,
+							`Plovent: the deployment refused the local flags feed (${had.refused}): each page asks /flags instead. Bind its \`Site\` entrypoint (\`"entrypoint": "Site"\` in the service binding), or set PLOVENT_FLAGS_TOKEN to a token with feature_flag:read`,
 						);
 					} else {
 						entry.retryAt = at + FLAGS_PAUSE_MS;
@@ -784,7 +784,7 @@ function optedOut(cookies: string, projectToken: string): boolean {
  * The visitor posthog-js keeps in its own cookie, `ph_<token>_posthog`, for
  * a site moving from it. Ported from PostHog (MIT, (c) PostHog Inc.), commit
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a: `getPostHogCookieName` and
- * `parsePostHogCookie` in packages/core/src/cookie.ts. Changed for plovent:
+ * `parsePostHogCookie` in packages/core/src/cookie.ts. Changed for Plovent:
  * an anonymous visitor's distinct id is their anonymous id; an identified
  * one's posthog-js does not keep, so it is unknown.
  */
@@ -907,7 +907,7 @@ function releaseName(release: Release | undefined): string | undefined {
 /**
  * The span attributes for a visitor and release: `user.id`, the visitor's
  * anonymous id, and `session.id`, which Workers Issues shows on each
- * occurrence, and plovent's own beside them. Only random ids
+ * occurrence, and Plovent's own beside them. Only random ids
  * (`isRandomId`): never the distinct id, and no id where the visitor's is
  * not random, or unknown.
  */
@@ -1168,7 +1168,7 @@ export function injectBootstrap(
 }
 
 /**
- * The response, saying in `Server-Timing` what plovent's step did: how long
+ * The response, saying in `Server-Timing` what Plovent's step did: how long
  * its consent decision took (`dur`), how it was had (`consent cached`,
  * `assumed required` before the project's rule is kept, `answered`, `set`
  * or `not asked`), and how the page's flags were had (`flags local`, decided
@@ -1212,7 +1212,7 @@ export function withPloventTiming(
 }
 
 /**
- * plovent around a Worker's own handler: the visitor and release set on the
+ * Plovent around a Worker's own handler: the visitor and release set on the
  * request's span, a returning visitor's flags written into their page, and
  * the Ray ID named for recordings. `next` is the handler. Nothing here waits
  * on the deployment but `/flags`, asked only where the local flags feed
@@ -1243,7 +1243,7 @@ export async function handle(
 	} catch {
 		// the page is served whatever happens here
 	}
-	// The page renders while plovent's step runs.
+	// The page renders while Plovent's step runs.
 	const rendering = (async () => next())();
 	rendering.catch(() => {});
 	let visitor: Visitor | undefined;

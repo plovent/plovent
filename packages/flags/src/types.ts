@@ -357,7 +357,7 @@ export type Outcome =
 			holdout_id: number;
 	  }
 	/**
-	 * plovent's (API.md §5.46): a running experiment's control, given without a
+	 * Plovent's (API.md §5.46): a running experiment's control, given without a
 	 * split to a cookieless visitor where the experiment holds them out
 	 * (`cookieless: "control"`), and to one carried from a cookieless visit
 	 * while it ran. Not counted: no exposure.

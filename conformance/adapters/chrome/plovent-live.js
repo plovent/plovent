@@ -1,5 +1,5 @@
 /*
- * A live site running plovent, visited once in each browser: what its page
+ * A live site running Plovent, visited once in each browser: what its page
  * keeps on the visitor's device, and who set it. Visits only: nothing is
  * clicked, no banner answered, no form sent.
  *
@@ -18,7 +18,7 @@
  * cookie written by script (`document.cookie`) at seven days, where one the
  * site's own server sets, from the site's own address, keeps the lifetime it
  * was given. The browsers are browsers.js's, BROWSERS to pick. Part of
- * plovent (Apache-2.0).
+ * Plovent (Apache-2.0).
  */
 
 const { inEachBrowser, sleep } = require('./browsers.js')

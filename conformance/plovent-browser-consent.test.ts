@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  *
  * Consent end to end: a page with `@plovent/browser` and `consent: "auto"`,
- * every request it makes going through plovent's own router as a deployment
+ * every request it makes going through Plovent's own router as a deployment
  * with `COOKIELESS` answers it, the visitor in a country that asks (API.md
  * §5.46). Remote config says they must be asked; the page's events go out
  * cookieless and are kept under the day's hash, the same visitor all along,
@@ -145,7 +145,7 @@ afterAll(async () => {
 	await Promise.all(clients.map((client) => client.shutdown(0)));
 });
 
-describe("@plovent/browser's consent, through plovent", () => {
+describe("@plovent/browser's consent, through Plovent", () => {
 	it("counts a visitor who must be asked under the day's hash, keeping nothing, then keeps them on a yes", async () => {
 		const deployed = deployment();
 		const { createPostHog, analytics, webAnalytics } = await library();

@@ -1,14 +1,14 @@
 /**
- * Cloudflare Workers Issues, joined to plovent (API.md §5.22): a project's
+ * Cloudflare Workers Issues, joined to Plovent (API.md §5.22): a project's
  * connection to its Cloudflare account; what Cloudflare's Issues
  * automations deliver to a generic webhook; the occurrences of each issue
  * read back through Cloudflare's API; and both as events in the project's
  * tables, each occurrence under the person and session `@plovent/worker`
  * put on the request's span as `user.id` and `session.id`: random ids, the
  * visitor's anonymous id and session, whose one link to the person is
- * plovent's own, which an erasure cuts.
+ * Plovent's own, which an erasure cuts.
  *
- * Cloudflare groups a Worker's errors into its issues; plovent keeps
+ * Cloudflare groups a Worker's errors into its issues; Plovent keeps
  * neither issue nor grouping of its own for them. It records what happened,
  * joined to who it happened to, and links back to Cloudflare.
  *
@@ -89,7 +89,7 @@ export interface CloudflareConnection {
 	/** The account its Workers are in: 32 hex characters. */
 	account_id: string;
 	/**
-	 * The API token plovent reads occurrences with and the secret
+	 * The API token Plovent reads occurrences with and the secret
 	 * Cloudflare's deliveries carry in `cf-webhook-auth`, sealed together
 	 * with `ENCRYPTION_KEY` (`CloudflareSecrets`), bound to the project.
 	 */
@@ -348,10 +348,10 @@ export interface CloudflareEvent {
 	properties: Json;
 }
 
-/** plovent's own namespace for the uuids of what Cloudflare told it. */
+/** Plovent's own namespace for the uuids of what Cloudflare told it. */
 const NAMESPACE = "5c2e0d8a-7d64-4f0b-9b36-1f6b2f0d9e41";
 
-/** A UUIDv5 (RFC 9562) of `name` in plovent's namespace: the same name, the same id. */
+/** A UUIDv5 (RFC 9562) of `name` in Plovent's namespace: the same name, the same id. */
 export async function cloudflareUuid(name: string): Promise<string> {
 	const namespace = NAMESPACE.replaceAll("-", "");
 	const bytes = new Uint8Array(16 + new TextEncoder().encode(name).length);

@@ -191,7 +191,7 @@ describe("what a variant needs for statistics: test_experiment_utils.py's TestVa
 		]);
 	});
 
-	it("a baseline whose sum is 0, for an absolute difference, which divides by nothing (plovent's)", () => {
+	it("a baseline whose sum is 0, for an absolute difference, which divides by nothing (Plovent's)", () => {
 		expect(
 			validateVariant(sums("c", 100, 0, 0), MEAN, true, "absolute").validation_failures,
 		).toEqual([]);

@@ -8,7 +8,7 @@
  * become one case: a first sync of one charge, a delivery for another, a
  * drain giving both, and nothing pending after.
  *
- * The rest is plovent's own, as the rule a row is the newest read of its
+ * The rest is Plovent's own, as the rule a row is the newest read of its
  * object asks: every order of an invoice's, a customer's and a
  * subscription's deliveries, with duplicates, Stripe's "two Event objects"
  * and a late retry, drained as they come or several at once, and again with

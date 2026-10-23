@@ -1,11 +1,11 @@
 /*
  * @plovent/browser's autocapture, heatmaps and dead clicks in real browsers,
- * against plovent served locally from another origin:
+ * against Plovent served locally from another origin:
  *
  *   (cd ../../packages/browser && node scripts/build.mjs)
  *   node chrome/plovent-clicks.js
  *
- * plovent runs under `wrangler dev` (plovent-clicks/worker.ts: the edge's
+ * Plovent runs under `wrangler dev` (plovent-clicks/worker.ts: the edge's
  * router, a project recording heatmaps and capturing dead clicks, events and
  * points in memory). This server, on another origin, serves the page: the
  * one-script build, `plovent-browser.min.js`, whose `autocapture()`,
@@ -15,7 +15,7 @@
  * themselves once remote config turns each on. Each browser clicks a button
  * that changes the page, one that changes nothing, and a third three times
  * fast, moves the mouse, then closes the tab; the check reads back what
- * plovent kept: `$autocapture` with its element chain, `$rageclick`,
+ * Plovent kept: `$autocapture` with its element chain, `$rageclick`,
  * `$dead_click` for the button that changed nothing only, the `$pageleave`,
  * and heatmap points by type, never kept as events. Heatmaps and dead clicks
  * share the page's one dead-click detector, which the check reads back as
@@ -24,7 +24,7 @@
  * The browsers are browsers.js's: Chrome, release Firefox and Playwright's
  * WebKit by default, BROWSERS to pick. Prints a JSON summary per browser.
  * Headless browsers name themselves in their user agent, so the page turns
- * bot detection off. Part of plovent (Apache-2.0).
+ * bot detection off. Part of Plovent (Apache-2.0).
  */
 
 const { spawn } = require('node:child_process')
@@ -66,7 +66,7 @@ const PAGE = `<!doctype html>
         .createPostHog({
           projectToken: ${JSON.stringify(TOKEN)},
           apiHost: ${JSON.stringify(`${PLOVENT}/posthog`)},
-          // headless browsers say so in their user agent, which plovent drops otherwise
+          // headless browsers say so in their user agent, which Plovent drops otherwise
           disableBotDetection: true,
           extensions: [
             plovent.autocapture(),
@@ -86,7 +86,7 @@ const PAGE = `<!doctype html>
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-async function untilPlovent() {
+async function untilplovent() {
     for (let i = 0; i < 120; i++) {
         try {
             if ((await fetch(`${PLOVENT}/__seen`)).ok) return
@@ -215,7 +215,7 @@ async function main() {
     )
     let results
     try {
-        await untilPlovent()
+        await untilplovent()
         results = await inEachBrowser((name, open) => check(name, () => open({ viewport: { width: 1024, height: 768 } }), staticHits))
     } finally {
         wrangler.kill('SIGINT')

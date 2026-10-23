@@ -14,7 +14,7 @@
  * (`formatters/test/test_message_formatter.py`'s `TestMessageContent` and
  * `TestOtelPartsMessages`), which is not ported here.
  *
- * plovent's own, at the end: the exact text where JavaScript would write it
+ * Plovent's own, at the end: the exact text where JavaScript would write it
  * otherwise (a dict's `repr()`, `json.dumps`' escapes, a role or an id that
  * is not a string), the messages `flatten_parts_message` returns, and the
  * two inputs PostHog raises on, which raise here too. Each expected value is
@@ -772,7 +772,7 @@ describe("TestFormatToolDefinitions", () => {
 	});
 });
 
-describe("the judge's text, exactly as Python writes it (plovent's own)", () => {
+describe("the judge's text, exactly as Python writes it (Plovent's own)", () => {
 	it.each<[string, unknown, string]>([
 		[
 			"an unknown block is its repr",
@@ -1000,7 +1000,7 @@ describe("the judge's text, exactly as Python writes it (plovent's own)", () => 
 	});
 });
 
-describe("flatten_parts_message (plovent's own)", () => {
+describe("flatten_parts_message (Plovent's own)", () => {
 	it.each<[string, Record<string, unknown>]>([
 		["a role that is not a string", { role: 1, parts: [{ type: "text", content: "a" }] }],
 		["parts that are not a list", { role: "user", parts: "x" }],

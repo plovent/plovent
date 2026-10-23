@@ -1,6 +1,6 @@
 # Contributor License Agreement
 
-Thank you for wanting to contribute to plovent.
+Thank you for wanting to contribute to Plovent.
 
 We ask every contributor to agree to this before we merge their first pull
 request. It is short, and it is the same agreement for everyone.

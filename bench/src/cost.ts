@@ -260,7 +260,7 @@ export function tiered(units: number, tiers: readonly Tier[]): number {
 }
 
 /**
- * PostHog's list prices for each product plovent now has, from its billing
+ * PostHog's list prices for each product Plovent now has, from its billing
  * API (`billing.posthog.com/api/products-v2?plan=standard`) on 2026-10-03,
  * each product's paid plan; batch exports are the realtime destinations'
  * addon. `productAnalytics` gives back `POSTHOG_LIST_USD`'s anonymous prices,

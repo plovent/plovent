@@ -20,7 +20,7 @@
  * Cadences are seconds, smaller being fresher. Edges are
  * `[upstream, downstream]`: data flows from the first to the second.
  * PostHog's `normalize_seed_target` is left out: it rounds the cadences of
- * PostHog's first scheduler, which plovent never had.
+ * PostHog's first scheduler, which Plovent never had.
  */
 
 import { pythonStringList, pythonTimedelta } from "./python.ts";
@@ -452,7 +452,7 @@ function boundsFrom(floor: Bound, ceiling: Bound | null): TargetBounds {
  * Bounds of one node folded across several graphs, the tightest side
  * winning: the coarsest floor and the finest ceiling. A bound that blocks
  * nothing is absent, and absent widens nothing. PostHog folds a saved query
- * duplicated into several DAGs; a plovent project has one graph, so this
+ * duplicated into several DAGs; a Plovent project has one graph, so this
  * folds one.
  */
 export function intersectTargetBounds(bounds: Iterable<TargetBounds>): TargetBounds {

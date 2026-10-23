@@ -5,7 +5,7 @@
  * (`decompressEvent`): a recording's `cv: "2024-10"` events as PostHog's
  * player inflates them, each compressed field a latin1 string of gzip.
  *
- * Changed for plovent: gzip only, which is what browsers send; PostHog's
+ * Changed for Plovent: gzip only, which is what browsers send; PostHog's
  * player also takes zstd, which no browser SDK sends.
  */
 

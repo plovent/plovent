@@ -12,7 +12,7 @@ export const COOKIELESS_SENTINEL = "$posthog_cookieless";
 export const COOKIELESS_PROPERTY = "$cookieless_mode";
 
 /**
- * plovent's: the event a cookieless visit sends, still cookieless, as its
+ * Plovent's: the event a cookieless visit sends, still cookieless, as its
  * visitor says yes and is carried over to an identity of their own (API.md
  * §5.46), so that an experiment counting visit days counts it as that
  * identity alone. It carries nothing else.

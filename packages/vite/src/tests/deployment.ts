@@ -1,10 +1,10 @@
 /**
- * A plovent deployment for the plugin's tests: the API's own handlers
+ * A Plovent deployment for the plugin's tests: the API's own handlers
  * (`handleApi`), with the issues object and R2 in memory, served over HTTP on
  * a local port, so a build uploads to it as it would to a Worker. A token
  * holding `error_tracking:write` alone is issued through the API, as a person
  * would issue one. `/posthog/flags/` answers every visitor one flag, as a
- * site's server asks it for a returning visitor's page: plovent's own `/flags`
+ * site's server asks it for a returning visitor's page: Plovent's own `/flags`
  * is held to its tests elsewhere (conformance/plovent-worker-bootstrap.test.ts).
  */
 

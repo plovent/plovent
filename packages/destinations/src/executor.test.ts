@@ -4,7 +4,7 @@
  * logging with secrets masked, `postHogCapture`, and `fetch` with its retries,
  * Standard Webhooks signing and non-failure status codes. Left out: tickets,
  * accounts, warehouse webhooks, email and push (workflow functions), AWS
- * SigV4, OAuth access tokens and the self-loop guard, which plovent does not
+ * SigV4, OAuth access tokens and the self-loop guard, which Plovent does not
  * serve. PostHog's tests answer from a server on localhost, which the URL
  * guard here refuses at any time (PostHog's only in production): they answer
  * from a stand-in for `fetch` instead.

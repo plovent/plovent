@@ -2,7 +2,7 @@
  * Incremental views (API.md §5.37), held to PostHog's tests at `938cae8f0d`
  * (MIT): `products/data_warehouse/backend/tests/api/
  * test_saved_query_incremental.py`, each named after PostHog's. Then
- * plovent's own: the setting read as PostHog's serializer reads one, and
+ * Plovent's own: the setting read as PostHog's serializer reads one, and
  * runs end to end — played through `runModels` over the project's real
  * object, SQL answered by DuckDB as Basin SQL would answer it, tables written
  * to an in-memory catalog and read back: a first run's rebuild and an update
@@ -10,7 +10,7 @@
  * priced near a gigabyte; an update whose columns changed, or whose filter
  * cannot be applied, rebuilt; and an erasure's debt paid by a rebuild.
  *
- * Where plovent differs by design (§5.37): plovent SQL with a window of its
+ * Where Plovent differs by design (§5.37): Plovent SQL with a window of its
  * own for HogQL — `date_trunc` for `toStartOfDay` — and that window's start
  * must not move; a change of the query names the revision it was read at;
  * `run` of a view never materialized is 400, so the run cases materialize
@@ -131,7 +131,7 @@ describe.skipIf(!hasDuckDbIceberg())(
 			const created = await create(GROUPED, CONFIG);
 			const response = await p.call("PATCH", `${VIEWS}/${String(created.body.id)}`, {
 				query: sql(UNGROUPED_KEY),
-				// plovent: a change of the query names the revision it was read at.
+				// Plovent: a change of the query names the revision it was read at.
 				edited_history_id: created.body.latest_history_id,
 			});
 			expect(response.status).toBe(400);
@@ -183,7 +183,7 @@ describe.skipIf(!hasDuckDbIceberg())(
 
 		it("test_run_with_full_refresh_clears_the_watermark", async () => {
 			const created = await create(GROUPED, CONFIG);
-			// plovent: `run` asks for a view materialized.
+			// Plovent: `run` asks for a view materialized.
 			await p.call("POST", `${VIEWS}/${String(created.body.id)}/materialize`);
 			const view = stored(created.body.id);
 			p.views.putView({
@@ -210,7 +210,7 @@ describe.skipIf(!hasDuckDbIceberg())(
 	},
 );
 
-describe.skipIf(!hasDuckDbIceberg())("the setting, plovent's", () => {
+describe.skipIf(!hasDuckDbIceberg())("the setting, Plovent's", () => {
 	it.each([
 		[
 			{ enabled: true, unique_key: ["day"] },
@@ -449,7 +449,7 @@ async function ordersView() {
 /** A token that may run views. */
 const runner = () => p.issue(["warehouse_view:read", "warehouse_view:write", "sql:read"]);
 
-describe.skipIf(!hasDuckDbIceberg())("runs, plovent's", () => {
+describe.skipIf(!hasDuckDbIceberg())("runs, Plovent's", () => {
 	it("rebuilds on its first run, then updates only its window, in its own table", async () => {
 		const id = await materialized();
 		expect(await newestJob(id)).toMatchObject({

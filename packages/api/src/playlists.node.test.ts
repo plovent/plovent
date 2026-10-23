@@ -7,7 +7,7 @@
  * real `LibraryDO`, on `node:sqlite`, recordings and events read through
  * DuckDB, blocks from R2 in memory.
  *
- * Asserted as PostHog asserts, but where plovent differs by design:
+ * Asserted as PostHog asserts, but where Plovent differs by design:
  * - A saved filter's `filters` is a `recordings` question: PostHog's
  *   `{"events": [{"id": "test"}]}` is `{"events": ["test"]}` here, and
  *   `{"foo": "bar"}` is refused.
@@ -1323,7 +1323,7 @@ describe.skipIf(!hasDuckDb())("TestFrustrationSignalsSyntheticPlaylist", () => {
 	});
 });
 
-describe.skipIf(!hasDuckDb())("playlists: plovent's own", () => {
+describe.skipIf(!hasDuckDb())("playlists: Plovent's own", () => {
 	it("runs a saved filter's question as its recordings, where PostHog answers its legacy pins", async () => {
 		const p = project(
 			[

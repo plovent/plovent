@@ -1,6 +1,6 @@
 /**
  * Python's values read out of text, as PostHog's formatters read them
- * (plovent's own). PostHog's formatter tests reach `ast.literal_eval`,
+ * (Plovent's own). PostHog's formatter tests reach `ast.literal_eval`,
  * `json.loads` and `json.dumps` only through the formatters; these hold the
  * reading itself to CPython 3.14.7, the version PostHog pins, each expected
  * value what CPython answers for the same text.
@@ -50,7 +50,7 @@ function loadsOutcome(text: string): string {
 	return `ok:${pyJsonDumps(value)}|${pyJsonDumps(value, 2)}`;
 }
 
-describe("ast.literal_eval, then json.dumps (plovent's own)", () => {
+describe("ast.literal_eval, then json.dumps (Plovent's own)", () => {
 	it.each<[string, string, string]>([
 		[
 			"a Python SDK's str() of a dict",
@@ -124,7 +124,7 @@ describe("ast.literal_eval, then json.dumps (plovent's own)", () => {
 	});
 });
 
-describe("json.loads, then json.dumps (plovent's own)", () => {
+describe("json.loads, then json.dumps (Plovent's own)", () => {
 	it.each<[string, string, string]>([
 		[
 			"a float kept a float, an int of any length",

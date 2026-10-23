@@ -60,7 +60,7 @@ describe("modelsBehindSchedule", () => {
 		expect(behind[0]?.ageSeconds).toEqual(10 * 3600);
 	});
 
-	it("plovent: counts an endpoint's materialization, which stores rows too", () => {
+	it("Plovent: counts an endpoint's materialization, which stores rows too", () => {
 		const endpoint = node("endpoint_v1", { type: "endpoint", last_run_at: hoursAgo(3) });
 
 		expect(modelsBehindSchedule([endpoint], NOW).map((row) => row.node.name)).toEqual([

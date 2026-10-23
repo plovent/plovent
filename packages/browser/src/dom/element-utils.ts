@@ -4,7 +4,7 @@
  * posthog-js packages/browser-common/src/utils/element-utils.ts, with the
  * toolbar's id and class from packages/browser-common/src/constants.ts.
  *
- * Changed for plovent: `isElementInToolbar` asks whether `Element` exists
+ * Changed for Plovent: `isElementInToolbar` asks whether `Element` exists
  * before using it, so these can be loaded where there is no DOM.
  */
 

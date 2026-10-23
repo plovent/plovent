@@ -13,7 +13,7 @@
  *   tiers, the cap for the flag and feature, and the 24-hour rule. Not its
  *   JSON attribute key (JSON parsing is not built).
  *
- * And plovent's own: what is refused here where PostHog takes and ignores
+ * And Plovent's own: what is refused here where PostHog takes and ignores
  * it, and the settings' answer.
  */
 

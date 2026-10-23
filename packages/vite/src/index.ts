@@ -1,7 +1,7 @@
 /**
- * `@plovent/vite`: plovent for a Vite site on Cloudflare, TanStack Start's
+ * `@plovent/vite`: Plovent for a Vite site on Cloudflare, TanStack Start's
  * among them. Source maps uploaded for error tracking, the build's release
- * worked out and sent with exceptions, and plovent's own browser client,
+ * worked out and sent with exceptions, and Plovent's own browser client,
  * `@plovent/browser`, started against the deployment. See README.md.
  */
 

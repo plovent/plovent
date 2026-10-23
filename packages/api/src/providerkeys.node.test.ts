@@ -9,7 +9,7 @@
  * `objects.create` is written straight to the object, sealed as a kept key
  * is.
  *
- * Asserted as PostHog asserts, but where plovent differs by design:
+ * Asserted as PostHog asserts, but where Plovent differs by design:
  * - A key is checked with its provider by a live call, through the
  *   provider's adapter, where PostHog's tests patch `validate_provider_key`:
  *   `fetch` answers each provider's check, and what a test asserts of the
@@ -29,7 +29,7 @@
  *   (`model_configuration.provider_key_id`), so PostHog's tests that make a
  *   `LLMModelConfiguration` make an evaluation that carries it.
  * - There are no PostHog-funded models: without a key, a provider lists its
- *   curated models. Workers AI and AI Gateway are plovent's own, listed when
+ *   curated models. Workers AI and AI Gateway are Plovent's own, listed when
  *   the deployment can run them.
  *
  * Left out:
@@ -45,7 +45,7 @@
  *   `test_can_create_provider_key`'s System One row,
  *   `test_custom_system_one_connection_round_trip`, and
  *   `test_system_one_cannot_become_the_shared_active_key`.
- * - RBAC and access control, which plovent has not: its tokens' scopes are
+ * - RBAC and access control, which Plovent has not: its tokens' scopes are
  *   checked instead, as `TestLLMProviderKeyScopedTokenAccess` checks them.
  *   PostHog's evaluation access on key routes is ported as scopes
  *   (`evaluation:write` beside the key's own): see "TestLLMProviderKeyEvaluationAccess,
@@ -1383,7 +1383,7 @@ describe("TestLLMProviderKeyEvaluationAccess, as scopes", () => {
 		expect(await p.stored(pinnedKey.id)).not.toBeNull();
 	});
 
-	it("deletes a key nothing runs on with the key's own scope, and any with evaluation:write too (plovent's own)", async () => {
+	it("deletes a key nothing runs on with the key's own scope, and any with evaluation:write too (Plovent's own)", async () => {
 		const p = await project();
 		const loose = await p.keyMade({ name: "Loose" });
 		const pinnedKey = await p.keyMade({ name: "Pinned" });
@@ -1665,7 +1665,7 @@ describe("TestLLMModelsViewSet", () => {
 	});
 });
 
-describe("the judge models plovent offers", () => {
+describe("the judge models Plovent offers", () => {
 	it("lists Workers AI's judges where the AI binding is bound, the default recommended and Clef said to give no reasoning", async () => {
 		const p = await project({ ai: true });
 		const answer = await p.call("GET", `${MODELS}?provider=workers_ai`);
@@ -1760,7 +1760,7 @@ describe("the judge models plovent offers", () => {
 	});
 });
 
-describe("plovent's keeping of keys", () => {
+describe("Plovent's keeping of keys", () => {
 	it("keeps a key sealed, bound to its own id, and answers it masked", async () => {
 		const p = await project();
 		const answer = await p.call("POST", KEYS, {
@@ -1858,7 +1858,7 @@ describe("plovent's keeping of keys", () => {
 
 	it.each([
 		[
-			"a provider plovent has not",
+			"a provider Plovent has not",
 			{ provider: "fireworks", name: "K", api_key: "fw" },
 			"provider",
 			"invalid_choice",

@@ -1,5 +1,5 @@
 # A workspace of its own, so the SDK versions under test stay pinned here and
-# out of plovent's main install.
+# out of Plovent's main install.
 packages: []
 
 # The project's release-age policy, a week (the root pnpm-workspace.yaml).

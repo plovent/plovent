@@ -1,7 +1,7 @@
 /**
  * PostHog's evaluation templates
  * (products/ai_observability/frontend/evaluations/templates.ts at
- * 019dfc5109), which no PostHog test pins: plovent's own, that the eight are
+ * 019dfc5109), which no PostHog test pins: Plovent's own, that the eight are
  * PostHog's in its order, that each Hog template runs the shared example's
  * code, and that each makes an evaluation that saves — its code compiles,
  * its prompt is a judge's.
@@ -13,7 +13,7 @@ import { validateEvaluationConfigs } from "./configs.ts";
 import EXAMPLES from "./fixtures/hogEvalExamples.json" with { type: "json" };
 import { EVALUATION_TEMPLATES } from "./templates.ts";
 
-describe("plovent: PostHog's evaluation templates", () => {
+describe("Plovent: PostHog's evaluation templates", () => {
 	it("lists the eight in PostHog's order, each kind's fields and no other", () => {
 		expect(EVALUATION_TEMPLATES.map((template) => template.key)).toEqual([
 			"sentiment",

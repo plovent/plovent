@@ -1,5 +1,5 @@
 /**
- * What plovent's client does differently from @posthog/browser: the host
+ * What Plovent's client does differently from @posthog/browser: the host
  * it must be given, the library it names, person profiles, the remote config
  * it loads, and what property producers are told. The ported tests run with
  * these switched off or defaulted (see tests/support/); these hold them.
@@ -212,7 +212,7 @@ describe("person profiles", () => {
 });
 
 describe("remote config", () => {
-	// As plovent's server answers it, "gzip" and all.
+	// As Plovent's server answers it, "gzip" and all.
 	const remoteConfig = { supportedCompression: ["gzip", "gzip-js"] } as unknown as RemoteConfig;
 
 	it("is loaded from /array/<token>/config on the host, and turns gzip on", async () => {

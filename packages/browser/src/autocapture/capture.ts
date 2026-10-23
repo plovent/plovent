@@ -6,14 +6,14 @@
  * `$autocapture`, rage clicks as `$rageclick`, and, where asked, cut, copy
  * and paste as `$copy_autocapture`.
  *
- * Changed for plovent:
+ * Changed for Plovent:
  * - This is the part `autocapture()` loads with a dynamic import, once the
  *   project's remote config lets it capture (index.ts), so a page that does
  *   not autocapture never downloads it.
  * - `$elements_chain` alone is sent from the start, where posthog-js also
  *   sends the deprecated `$elements` until remote config's
- *   `elementsChainAsString` says not to; plovent's remote config always does.
- * - `ph-no-capture` and `ph-sensitive` have plovent's equivalents,
+ *   `elementsChainAsString` says not to; Plovent's remote config always does.
+ * - `ph-no-capture` and `ph-sensitive` have Plovent's equivalents,
  *   `plovent-no-capture` and `plovent-sensitive`.
  * - A page marked sensitive on its `<html>` or `<body>` keeps a recovered
  *   click, as it keeps any other, with what was clicked dropped
@@ -74,7 +74,7 @@ export class DomAutocapture {
 	_elementSelectors: Set<string> | null;
 	private _elementSelectorsByOwner = new Map<object, Set<string>>();
 	rageclicks: RageClick;
-	/** Send `$elements_chain` alone: plovent's default; posthog-js's once remote config asks. */
+	/** Send `$elements_chain` alone: Plovent's default; posthog-js's once remote config asks. */
 	_elementsChainAsString = true;
 	private _client?: Client | undefined;
 	private readonly _config: AutocaptureConfig = {

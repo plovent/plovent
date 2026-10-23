@@ -10,7 +10,7 @@
  * `TestNegativeOperatorNullParityWithData`'s
  * `test_between_operators_treat_uncoercible_value_as_out_of_range`.
  *
- * plovent's own differences:
+ * Plovent's own differences:
  * - No definition is made: a stored type does not change what a question
  *   counts. Each filter keeps the rows PostHog's typed read keeps all the
  *   same, a boolean or a number being its text.

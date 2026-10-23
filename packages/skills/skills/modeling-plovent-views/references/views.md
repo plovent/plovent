@@ -27,7 +27,7 @@ materializing or running it need `sql:read` too.
 | Field | |
 | --- | --- |
 | `name` | Lower-case letters, digits and `_`, dot-separated, each part starting with a letter or `_`, at most 128. Not `system` or under it, not starting `__`, not a table's or another view's name |
-| `query` | `{"kind": "sql", "query", "window", "timezone"}`: plovent SQL, at most 20,000 characters; `window` required when it reads `events` |
+| `query` | `{"kind": "sql", "query", "window", "timezone"}`: Plovent SQL, at most 20,000 characters; `window` required when it reads `events` |
 | `description` | At most 4,000 characters |
 | `sync_frequency` | The cadence, once materialized |
 | `max_bytes` | What one slice of a run may read, at most the deployment's limit |

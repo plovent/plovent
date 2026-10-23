@@ -33,7 +33,7 @@
  * Together AI answers its model list as a bare list, which this adapter
  * reads, as PostHog's Together adapter does.
  *
- * And plovent's own: the name checks PostHog makes before DNS, the bounded
+ * And Plovent's own: the name checks PostHog makes before DNS, the bounded
  * requests (identity encoding, no redirect, no retry), the deadlines, a rate
  * limit's `Retry-After`, the answer at the size limit, and AI Gateway, which
  * an arbitrary endpoint never goes through.

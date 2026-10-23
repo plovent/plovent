@@ -5,7 +5,7 @@
  * Three ways to sign in, each ending in the same consent:
  * - an account: email and password, and passkeys once added;
  * - Cloudflare Access, as an OIDC provider, when it is set up;
- * - a plovent API token (`token-sign-in.ts`).
+ * - a Plovent API token (`token-sign-in.ts`).
  *
  * Whatever the way in, a person may grant no more than their `scopes` say,
  * and `customAccessTokenClaims` holds every token issued to that, refreshes

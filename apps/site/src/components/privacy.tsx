@@ -11,7 +11,7 @@ const TEXT_LINK =
 	"cursor-pointer text-ink underline decoration-line-strong underline-offset-4 transition-colors duration-150 ease-gentle hover:decoration-ink";
 
 /**
- * The privacy notice, and the visitor's choices, which reopen plovent's consent
+ * The privacy notice, and the visitor's choices, which reopen Plovent's consent
  * banner: at the foot of every page, as the law asks an answer be as easy to
  * change as it was to give.
  */
@@ -43,7 +43,7 @@ export function Notice({ notice }: { notice: ComponentProps<typeof PrivacyNotice
 			The notice could not be fetched just now.{" "}
 			{privacyUrl ? (
 				<a className={TEXT_LINK} href={privacyUrl}>
-					Read it where plovent publishes it.
+					Read it where Plovent publishes it.
 				</a>
 			) : (
 				"Try again in a moment."

@@ -86,7 +86,7 @@ async function optedOutEdge() {
 }
 
 /**
- * Remote config's `autocaptureExceptions`: plovent's default is on, where
+ * Remote config's `autocaptureExceptions`: Plovent's default is on, where
  * PostHog's `bool(team.autocapture_exceptions_opt_in)` is off until a team
  * opts in. Errors are what an agent diagnoses first, and an exceptions
  * guardrail sees nothing a page throws without them (API.md §5.16, §5.45).

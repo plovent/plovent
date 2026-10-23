@@ -3,7 +3,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser-next/tests/flags.spec.ts.
  *
- * Changed for plovent: flags are an extension the page installs, never
+ * Changed for Plovent: flags are an extension the page installs, never
  * installed for it, so upstream's tests of the automatic flags module are not
  * ported; answers are `/flags` v3's, read as typed values; and the
  * extension's own cases follow: the request keeps the deployment's PostHog

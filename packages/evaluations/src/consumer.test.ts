@@ -384,7 +384,7 @@ describe("TestRunLocalEvaluationActivity", () => {
 	});
 });
 
-describe("plovent: the queue", () => {
+describe("Plovent: the queue", () => {
 	it("tries a failed run again from 10 s, doubling to 60 s, three attempts in all", async () => {
 		expect([1, 2, 3, 4, 5].map(retryDelaySeconds)).toEqual([10, 20, 40, 60, 60]);
 		const p = await project();
@@ -517,7 +517,7 @@ describe("plovent: the queue", () => {
 		expect((await p.store.evaluationDoc("llm_provider_key", "key-1"))?.last_used_at).toBe(NOW);
 	});
 
-	it("keeps a provider's error on its key cut as a status reason's detail is (plovent's own)", async () => {
+	it("keeps a provider's error on its key cut as a status reason's detail is (Plovent's own)", async () => {
 		const { applyTerminalError } = await import("./consumer.ts");
 		const p = await project([evaluation({ evaluation_type: "llm_judge" })]);
 		await p.store.putEvaluationDoc("llm_provider_key", {
@@ -553,7 +553,7 @@ describe("plovent: the queue", () => {
 		expect(String(key?.error_message)).toHaveLength(MAX_STATUS_REASON_DETAIL_LENGTH);
 	});
 
-	it("tells the internal destinations when the deployment's own model is not found (plovent's own)", async () => {
+	it("tells the internal destinations when the deployment's own model is not found (Plovent's own)", async () => {
 		const p = await project([
 			evaluation({
 				name: "Judge",

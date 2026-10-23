@@ -15,7 +15,7 @@
  * ingest reads carries the enabled ones, so a write that changes one is
  * followed by `forget()`.
  *
- * Where plovent differs, by design:
+ * Where Plovent differs, by design:
  * - **Who runs a judge.** Besides PostHog's six providers on a key of the
  *   project's, `workers_ai` (the deployment's `AI` binding) and `ai_gateway`
  *   (AI Gateway's catalogue, paid with Unified Billing) need no key; Clef on
@@ -583,7 +583,7 @@ async function effectiveKey(
 
 /**
  * Whether an evaluation being turned on can run here (`_validate_can_run`):
- * PostHog's checks of a judge's key, and plovent's of what each kind runs
+ * PostHog's checks of a judge's key, and Plovent's of what each kind runs
  * on. Refused otherwise, so a 200 is not followed by a first run that turns
  * it off again.
  */

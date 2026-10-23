@@ -596,7 +596,7 @@ const EVENTS: Made[] = [
 		...expo("x4", "test", "2020-01-10T10:00:00Z"),
 		properties: { $feature_flag: "other", $feature_flag_response: "test" },
 	},
-	// The rolled-out flag: r1 and r2 served, r1 failing twice; n1 to n3 missed, as plovent's
+	// The rolled-out flag: r1 and r2 served, r1 failing twice; n1 to n3 missed, as Plovent's
 	// client, posthog-js and a description say it, n1 failing once; d1 off, which is no miss.
 	rolled("r1", "2020-01-10T10:00:00Z", { $feature_flag_response: true }),
 	exception("r1", "2020-01-10T10:05:00Z"),
@@ -702,7 +702,7 @@ describe.skipIf(!hasDuckDb() || !hasUv())("experiments' SQL, in both engines", (
 	const fusionPlans = plans({ ...local, dialect: "r2sql" });
 	const tables = madeFusionTables(EVENTS, GROUPS);
 
-	it("tells variants by their keys, the contract's and plovent's browser library's, and the rest by their responses", async () => {
+	it("tells variants by their keys, the contract's and Plovent's browser library's, and the rest by their responses", async () => {
 		const plan = experimentQuery({ ...SCOPE, ...TYPED }, PURCHASES, {
 			...local,
 			dialect: "duckdb",

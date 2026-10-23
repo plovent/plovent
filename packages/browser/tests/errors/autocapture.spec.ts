@@ -4,7 +4,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser/src/__tests__/extensions/exception-autocapture/exception-observer.test.ts.
  *
- * Changed for plovent: the `errors()` extension, on a test client, in place
+ * Changed for Plovent: the `errors()` extension, on a test client, in place
  * of `ExceptionObserver` on a posthog-js instance: remote config comes from
  * the client, `capture` names posthog-js's `capture_exceptions`, and the
  * events are the client's captures rather than requests to `/e/`. Added: the

@@ -257,7 +257,7 @@ export async function checkSave(
 /** PostHog's bound on a query `check_incremental` parses, on the request (`CHECK_INCREMENTAL_MAX_QUERY_LENGTH`). */
 export const CHECK_INCREMENTAL_MAX_QUERY_LENGTH = 256 * 1024;
 
-/** What `check_incremental` takes: PostHog's fields, and plovent's `window`. */
+/** What `check_incremental` takes: PostHog's fields, and Plovent's `window`. */
 const CHECK_FIELDS: readonly string[] = [
 	"query",
 	"incremental_key",

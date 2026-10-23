@@ -370,7 +370,7 @@ describe("the consent and privacy modules", () => {
 		const ask = unknown.privacyNotice as (asked?: unknown) => Promise<unknown>;
 		// Required unless said: a page never ships without its notice.
 		await expect(ask()).rejects.toThrow(
-			/plovent: the privacy notice could not be had: no privacy notice to fetch/,
+			/Plovent: the privacy notice could not be had: no privacy notice to fetch/,
 		);
 		// Or none, said, for a page that shows its own fallback.
 		await expect(ask({ required: false })).resolves.toBeNull();

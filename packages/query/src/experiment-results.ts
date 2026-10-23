@@ -131,7 +131,7 @@ export interface CookielessSummary {
 /**
  * PostHog's `validate_variant_result`. A baseline of nothing is refused for a
  * relative lift, which divides by it, as PostHog refuses it; an absolute one
- * needs no baseline above zero, so plovent judges it (PostHog refuses that too).
+ * needs no baseline above zero, so Plovent judges it (PostHog refuses that too).
  */
 export function validateVariant(
 	sums: VariantSums,

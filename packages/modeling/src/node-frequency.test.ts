@@ -5,7 +5,7 @@
  * floors; a target propagating over a streamed source; a synced table's
  * floor refusing a finer target. Storing targets and anchors is the
  * warehouse object's, and seeding them is PostHog's first scheduler's.
- * Then plovent's own sources: `exchange_rate`, revenue views, the unknown.
+ * Then Plovent's own sources: `exchange_rate`, revenue views, the unknown.
  */
 
 import { describe, expect, it } from "vitest";
@@ -121,7 +121,7 @@ describe("TestBuildFrequencyGraph", () => {
 	});
 });
 
-describe("plovent: its sources", () => {
+describe("Plovent: its sources", () => {
 	it("keeps an anchor anywhere in the week", () => {
 		for (const anchor of [0, 1560, 10079]) expect(() => checkAnchorMinutes(anchor)).not.toThrow();
 		expect(() => checkAnchorMinutes(1.5)).toThrow("anchor_minutes must be in [0, 10080), got 1.5");

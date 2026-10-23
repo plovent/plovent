@@ -1,6 +1,6 @@
 /**
  * Skills (API.md §5.44): Agent Skills directories — a `SKILL.md` of YAML
- * frontmatter and a Markdown body, and the files beside it — as plovent ships
+ * frontmatter and a Markdown body, and the files beside it — as Plovent ships
  * its own and as a project keeps its people's. What both share: PostHog's
  * rules for names, paths, fields and sizes, and its rendering of `SKILL.md`
  * (`products/skills/backend/api/skill_services.py`, `skill_serializers.py`
@@ -346,7 +346,7 @@ export interface SkillFields {
 	compatibility: string;
 	allowed_tools: readonly string[];
 	metadata: Readonly<Record<string, string>>;
-	/** A project skill's version, PostHog's `metadata.version`; none for plovent's own. */
+	/** A project skill's version, PostHog's `metadata.version`; none for Plovent's own. */
 	version?: number;
 }
 

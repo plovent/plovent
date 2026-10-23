@@ -5,7 +5,7 @@
  * comparisons a suppression rule's values are matched with.
  */
 
-/** A suppression rule's operator: those plovent's remote config sends, and the rest posthog-js compares. */
+/** A suppression rule's operator: those Plovent's remote config sends, and the rest posthog-js compares. */
 export type PropertyOperator =
 	| "exact"
 	| "is_not"

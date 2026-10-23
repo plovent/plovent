@@ -6,7 +6,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser/src/__tests__/extensions/replay/rrweb-plugins/patch.test.ts.
  *
- * Changed for plovent: the tests of splicing through PostHog's rrweb fork's
+ * Changed for Plovent: the tests of splicing through PostHog's rrweb fork's
  * own layers are left out, as upstream rrweb's `patch` builds none.
  */
 

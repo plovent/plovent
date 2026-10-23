@@ -12,7 +12,7 @@
  * its "URL blocking", "Event triggering", "linked flags", "trigger activation
  * re-entry guard" and "V2 Trigger Groups Integration" tests.
  *
- * Changed for plovent: remote config reaches the recorder through
+ * Changed for Plovent: remote config reaches the recorder through
  * `resolveReplayConfig` as the replay entry reads it; captured events come
  * from the client's `onEvent`; flags from the flags extension
  * (`fakeFlags`); the person's properties from the replay's own storage, where

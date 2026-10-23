@@ -9,7 +9,7 @@
  * and cleared by a revert). What they test of Temporal, of PostHog's first
  * scheduler and of seeding targets from it is not here.
  *
- * Then plovent's own: the alarm firing a tier at its time in the project's
+ * Then Plovent's own: the alarm firing a tier at its time in the project's
  * zone, skipping a fire while its last run goes on, running once after the
  * object slept, starting nothing for a tier of plain views; a revenue view
  * taking its tables' cadence; and a view's bounds.
@@ -252,7 +252,7 @@ describe("test_node_frequency.py: TestBuildFrequencyGraph", () => {
 		expect(s.models.state.view(mv.id)?.sync_frequency).toBeNull();
 	});
 
-	it("plovent: a view made with a target its sources cannot meet is refused, and nothing is kept", () => {
+	it("Plovent: a view made with a target its sources cannot meet is refused, and nothing is kept", () => {
 		// PostHog validates inside the create's transaction and rolls it back; here the
 		// target is checked before anything is written
 		const s = setup();
@@ -346,7 +346,7 @@ describe("test_schedule_reconcile.py: TestReconcileDagSchedules", () => {
 		expect(s.tiers()).toEqual([]);
 	});
 
-	it("plovent: a view deleted leaves its tier, as PostHog's delete reconciles its DAG", () => {
+	it("Plovent: a view deleted leaves its tier, as PostHog's delete reconciles its DAG", () => {
 		const s = setup();
 		const kept = s.make("kept", ["posthog:events"], { sync_frequency: "15min" });
 		const gone = s.make("gone", ["posthog:events"], { sync_frequency: "15min" });
@@ -487,7 +487,7 @@ describe("test_schedule_materialization.py: TestScheduleMaterializationV2Guard",
 	});
 });
 
-describe("plovent: the alarm fires the tiers", () => {
+describe("Plovent: the alarm fires the tiers", () => {
 	/** A materialized view at a cadence, its first run already played. */
 	async function materialized(s: ReturnType<typeof setup>, name: string, frequency: string) {
 		const view = s.make(name);
@@ -617,7 +617,7 @@ describe("plovent: the alarm fires the tiers", () => {
 	});
 });
 
-describe("plovent: what views read", () => {
+describe("Plovent: what views read", () => {
 	it("gives a revenue view its tables' cadence, as the API last compiled it", () => {
 		const s = setup();
 		const charges = s.synced("stripe_charge", { sync_frequency_interval: H6 });

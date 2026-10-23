@@ -6,7 +6,7 @@
  * page, device and campaign context, another on navigation with the previous
  * page's, and a $pageleave on the way out.
  *
- *   node chrome/build.mjs plovent && node chrome/check-web.mjs
+ *   node chrome/build.mjs Plovent && node chrome/check-web.mjs
  */
 
 import assert from 'node:assert/strict'

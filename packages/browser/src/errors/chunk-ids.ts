@@ -7,7 +7,7 @@
  * Copyright (c) 2012 Functional Software, Inc. dba Sentry, licensed under the
  * MIT License: https://github.com/getsentry/sentry-javascript/blob/develop/LICENSE
  *
- * Changed for plovent: the chunk ids are read from `_ploventChunkIds`, which
+ * Changed for Plovent: the chunk ids are read from `_ploventChunkIds`, which
  * `@plovent/vite` injects, and from `_posthogChunkIds`, which posthog-cli
  * does. Both are keyed by the stack each chunk recorded as it loaded.
  */
@@ -21,7 +21,7 @@ let parsedStackResults: Record<StackString, CachedResult> | undefined;
 let lastKeysCount: number | undefined;
 let cachedFilenameChunkIds: ChunkIdMapType | undefined;
 
-/** Every chunk id the page's scripts recorded, plovent's and posthog-cli's. */
+/** Every chunk id the page's scripts recorded, Plovent's and posthog-cli's. */
 function injectedChunkIds(): ChunkIdMapType | undefined {
 	const scope = globalThis as { _ploventChunkIds?: unknown; _posthogChunkIds?: unknown };
 	const plovent = scope._ploventChunkIds as ChunkIdMapType | undefined;

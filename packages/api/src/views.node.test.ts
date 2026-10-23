@@ -11,8 +11,8 @@
  * one's rows as pytest names them. They run over the project's real imports
  * object, SQL answered by DuckDB as Basin SQL would answer it.
  *
- * Asserted as PostHog asserts, but where plovent differs by design (§5.37):
- * plovent SQL with a window of its own for HogQL; lower-case names; `:name`
+ * Asserted as PostHog asserts, but where Plovent differs by design (§5.37):
+ * Plovent SQL with a window of its own for HogQL; lower-case names; `:name`
  * for `{variables.x}` and `?` for HogQL's `{filters}`; columns `[{name,
  * type}]` described by the engine; one graph a project, so no DAGs; a view
  * another reads keeps its name; errors in this API's layout, PostHog's

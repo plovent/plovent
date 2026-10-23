@@ -7,7 +7,7 @@
  * After PostHog's tests (MIT, (c) PostHog Inc.), commit
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a: posthog-js
  * packages/browser/src/__tests__/heatmaps.test.ts, its `isEnabled()` and
- * `onRemoteConfig` cases, for plovent's extension: `enabled` stands for
+ * `onRemoteConfig` cases, for Plovent's extension: `enabled` stands for
  * posthog-js's `capture_heatmaps`, and its deprecated `enable_heatmaps` is not
  * ported.
  */
@@ -91,7 +91,7 @@ describe("heatmaps()", () => {
 			expect(client.kv.get(HEATMAPS_ENABLED_SERVER_SIDE)).toBe(false);
 		});
 
-		it("takes plovent's block, which says where points are kept, as on", async () => {
+		it("takes Plovent's block, which says where points are kept, as on", async () => {
 			const { client, extension } = await installed();
 			client.setRemoteConfig({
 				...REMOTE,

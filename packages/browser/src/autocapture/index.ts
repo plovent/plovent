@@ -9,7 +9,7 @@
  * packages/browser/src/autocapture.ts and its utilities, which capture.ts
  * and ../dom/ hold.
  *
- * Changed for plovent: this entry is small. As posthog-js does, autocapture
+ * Changed for Plovent: this entry is small. As posthog-js does, autocapture
  * waits for the project's remote config, which may opt the project out
  * (`autocapture_opt_out`), unless told not to (`waitForRemoteConfig: false`).
  * Only once it may capture is the part that captures loaded, with a dynamic

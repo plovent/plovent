@@ -1,5 +1,5 @@
 /**
- * The templates plovent ships, compiled here. Where PostHog's Node tests
+ * The templates Plovent ships, compiled here. Where PostHog's Node tests
  * committed the bytecode its compiler wrote (`nodejs/tests/fixtures/hog-bytecode`
  * at `6e7cc9f`, keyed by the SHA-256 of the source), this compiler must
  * write the same: each template's code, and each input default as Node's

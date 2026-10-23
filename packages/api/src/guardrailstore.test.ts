@@ -252,7 +252,7 @@ describe.each(stores)("%s, every flag's owner", (_name, open) => {
 		});
 		expect(entries[0]).toMatchObject({
 			activity: "disabled",
-			principal: { id: "system", label: "plovent guardrails" },
+			principal: { id: "system", label: "Plovent guardrails" },
 			links: { owner: `survey/${made.survey.id}` },
 		});
 	});

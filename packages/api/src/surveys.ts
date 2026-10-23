@@ -894,7 +894,7 @@ function currentIteration(survey: StoredSurvey, today: number): number {
  */
 /** Who the hourly survey tasks' changes are recorded as: the system, with no limit held. */
 const SURVEY_TASKS: ActivityNote = {
-	principal: { id: "system", label: "plovent survey schedule" },
+	principal: { id: "system", label: "Plovent survey schedule" },
 	template: "system",
 	limited: false,
 	via: "api",

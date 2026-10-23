@@ -11,7 +11,7 @@
  * SQL answered by DuckDB, its clock moved by the test as PostHog's
  * `time_machine` moves its.
  *
- * Asserted as PostHog asserts, but where plovent differs by design:
+ * Asserted as PostHog asserts, but where Plovent differs by design:
  * - HogQL is this API's SQL (§6): `{variables.x}` is `:x`, declared on the
  *   endpoint with its type and default, as there is no variable registry;
  *   `count()` is `count(*)`; a query reading `events` keeps a `window`, and
@@ -2059,7 +2059,7 @@ describe.skipIf(!hasDuckDb())("test_openapi_spec.py: TestEndpointOpenAPISpec", (
 	});
 });
 
-describe.skipIf(!hasDuckDb())("variables on POST /v0/sql (plovent's own)", () => {
+describe.skipIf(!hasDuckDb())("variables on POST /v0/sql (Plovent's own)", () => {
 	const ask = (p: Project, body: Json) => p.call("POST", "/v0/sql", { window: WINDOW, ...body });
 
 	it("splices each value as the literal of its JSON type", async () => {
@@ -2139,7 +2139,7 @@ describe.skipIf(!hasDuckDb())("variables on POST /v0/sql (plovent's own)", () =>
 	});
 });
 
-describe.skipIf(!hasDuckDb())("an SQL endpoint's variables (plovent's own)", () => {
+describe.skipIf(!hasDuckDb())("an SQL endpoint's variables (Plovent's own)", () => {
 	it("takes each of PostHog's five types, a date relative in the project's zone", async () => {
 		const p = project();
 		const made = await create(p, {
@@ -2275,7 +2275,7 @@ describe.skipIf(!hasDuckDb())("an SQL endpoint's variables (plovent's own)", () 
 	});
 });
 
-describe.skipIf(!hasDuckDb())("the answer cache, and the definition's (plovent's own)", () => {
+describe.skipIf(!hasDuckDb())("the answer cache, and the definition's (Plovent's own)", () => {
 	const BY_EVENT = sqlQuery("SELECT count(*) AS n FROM events WHERE event = :e", {
 		variables: { e: { type: "string", default: "$pageview" } },
 	});
@@ -2351,7 +2351,7 @@ describe.skipIf(!hasDuckDb())("the answer cache, and the definition's (plovent's
 	});
 });
 
-describe.skipIf(!hasDuckDb())("GET /v0/endpoint_usage (plovent's own)", () => {
+describe.skipIf(!hasDuckDb())("GET /v0/endpoint_usage (Plovent's own)", () => {
 	it("counts every token's runs by the hour, split as asked, with what they read and cost", async () => {
 		const p = project({ engine: reading(engineOver(EVENTS), 20_000_000) });
 		await create(p, { name: "first", query: SAMPLE });
@@ -2444,7 +2444,7 @@ describe.skipIf(!hasDuckDb())("GET /v0/endpoint_usage (plovent's own)", () => {
 	});
 });
 
-describe.skipIf(!hasDuckDb())("making and changing one (plovent's own)", () => {
+describe.skipIf(!hasDuckDb())("making and changing one (Plovent's own)", () => {
 	it("needs what its query needs to make or change, and only `endpoint:read` to run", async () => {
 		const p = project();
 		const questions = await token(p, ["endpoint:write", "query:read"]);

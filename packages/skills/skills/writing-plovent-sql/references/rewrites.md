@@ -1,6 +1,6 @@
 # From HogQL and ClickHouse
 
-plovent's SQL is DataFusion's, which is close to PostgreSQL's. Some HogQL
+Plovent's SQL is DataFusion's, which is close to PostgreSQL's. Some HogQL
 habits already work: `count()`, `properties.$browser`, `person.properties.x`.
 ClickHouse's own functions do not, and the server does not translate them:
 the engine refuses the query, naming the function (`Invalid function
@@ -8,7 +8,7 @@ the engine refuses the query, naming the function (`Invalid function
 
 ## Functions
 
-| HogQL or ClickHouse | plovent |
+| HogQL or ClickHouse | Plovent |
 | --- | --- |
 | `toStartOfHour(t)`, `toStartOfDay(t)`, `toStartOfMonth(t)` | `date_trunc('hour', t)`, `date_trunc('day', t)`, `date_trunc('month', t)` |
 | `toStartOfWeek(t)` | `date_trunc('week', t)`: weeks from Monday |
@@ -54,7 +54,7 @@ the engine refuses the query, naming the function (`Invalid function
 ## Checked
 
 Each function above that ClickHouse has under another name, in one query
-plovent's engine runs:
+Plovent's engine runs:
 
 ```sql
 SELECT

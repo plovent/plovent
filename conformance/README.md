@@ -1,6 +1,6 @@
 # conformance
 
-plovent, tested against **PostHog's own compliance contracts**, using
+Plovent, tested against **PostHog's own compliance contracts**, using
 **real SDK traffic**, in both of PostHog's capture protocols: the first one,
 which every PostHog SDK sends by default, and **Capture V1**
 (`POST /i/v1/analytics/events`), its clean-slate replacement. What these
@@ -17,17 +17,17 @@ endpoint, the required headers, the `{created_at, batch}` envelope, the event
 fields and `options`, the per-event results in the response, and which
 failures are retried.
 
-The harness tests SDKs, not servers, so it cannot be pointed at plovent.
+The harness tests SDKs, not servers, so it cannot be pointed at Plovent.
 But its mock keeps every request it receives, byte for byte, and the response
 it gave. So we run it unmodified, keep those bytes, and replay them through
-plovent.
+Plovent.
 
 ```sh
 pnpm test                    # includes conformance/replay.test.ts
 ./conformance/record.sh      # re-record every SDK
 ```
 
-`replay.test.ts` replays each recorded request through plovent and checks
+`replay.test.ts` replays each recorded request through Plovent and checks
 it against the contract that produced it; its header says exactly what it
 checks.
 
@@ -55,11 +55,11 @@ checks.
 All fourteen are **wire** recordings: the SDK's own transport sent every byte,
 with its own queue, retries, backoff and compression.
 
-Replayed through plovent, every request of the 799 contracts that passed
+Replayed through Plovent, every request of the 799 contracts that passed
 and sent anything is accepted; every event is stored with the uuid, name and
 distinct id PostHog's mock read; the contracts' own assertions hold on the
 stored events; and wherever a contract did not script the mock's answer,
-plovent's per-event answer is exactly the mock's.
+Plovent's per-event answer is exactly the mock's.
 
 Each corpus file records the harness commit it was made with and, for every
 contract, the harness's own verdict, the contract's steps, every request —
@@ -69,7 +69,7 @@ carries a result per event, `ok`, `warning`, `drop` or `retry`, and the SDK's
 next request depends on it.
 
 Requests from a contract the SDK itself failed are kept but are not requests
-plovent must accept. Contracts that did not run are listed as skipped,
+Plovent must accept. Contracts that did not run are listed as skipped,
 with the reason:
 
 - **Capabilities the adapter does not advertise** — the harness's own rule,
@@ -94,7 +94,7 @@ with the reason:
 One contract failed that is not about a server: posthog-js's
 `respects_retry_after_header`. posthog-js never retries a 429 — its retry
 queue retries only status 0 and 5xx (`retry-queue.ts`) — so the second request
-the contract expects is never sent. It is why plovent answers an
+the contract expects is never sent. It is why Plovent answers an
 over-quota project with a 200 and never a 429: to posthog-js, a 429 is a
 silent drop.
 
@@ -171,7 +171,7 @@ Not everything it sends is V1. `$ai_*` events stay on the v0 transport in V1
 mode "until AI v1 is designed" (`packages/node/src/capture-v1/routing.ts`): a
 plain `capture()` of one goes to `/batch/`, and `captureAi()` to
 `/i/v0/ai/batch/`, both with the v0 `{api_key, sent_at, batch}` body. Those 5
-requests are in the corpus under `capture_ai/`. plovent also serves
+requests are in the corpus under `capture_ai/`. Plovent also serves
 PostHog's V1 AI endpoint, `/i/v1/ai/events`, but no released SDK sends there
 yet, so nothing here exercises it; its tests are ported from PostHog's server.
 For the same reason the harness's `capture_ai_v1` suite (1.11.0) is not
@@ -185,7 +185,7 @@ posthog-js itself — what websites run today — speaks only v0. @posthog/brows
 is **private, unreleased and marked experimental** (0.0.3): there is no npm
 package, its API and its traffic may change before it ships, and nothing in
 this recording is what a website sends today. It is here because it is the
-only way to hold plovent to what a browser will send under V1.
+only way to hold Plovent to what a browser will send under V1.
 
 `adapters/chrome/build.mjs` builds it from source at a pinned commit: it
 fetches just the four packages it needs (`browser-next`, and the workspace
@@ -215,7 +215,7 @@ this one sends as `posthog-js/0.0.3`.
 
 ### @plovent/browser
 
-plovent's own browser client, `packages/browser`: a port of
+Plovent's own browser client, `packages/browser`: a port of
 @posthog/browser with what a website needs added from posthog-js — its page,
 device and campaign context on every event, pageviews on single-page
 navigation, `$pageleave`, and person profiles for anonymous visitors. It is
@@ -270,10 +270,10 @@ a page sends as it unloads, so a closed tab's `$pageleave` is checked by
 `plovent-clicks.js`, which needs no proxy.
 
 `adapters/chrome/plovent-replay.js` checks @plovent/browser's session replay
-in real browsers, against plovent's edge router under `wrangler dev` on
+in real browsers, against Plovent's edge router under `wrangler dev` on
 another origin (`chrome/plovent-replay/worker.ts`). It checks that the one
 script imports its recorder from beside it and that `/s/` takes a gzipped
-`text/plain` POST with no CORS preflight. It reads back what plovent kept:
+`text/plain` POST with no CORS preflight. It reads back what Plovent kept:
 console lines, network requests, a canvas, a masked input, and each
 request's Ray ID, read from the `Server-Timing` the page and its API are
 served with, as `@plovent/worker` names it, with no headers recorded. Then
@@ -295,7 +295,7 @@ cd conformance/adapters && node chrome/plovent-clicks.js
 ```
 
 `adapters/chrome/plovent-errors.js` checks error tracking with what a build
-with `@plovent/vite` leaves in a page: plovent under `wrangler dev` with
+with `@plovent/vite` leaves in a page: Plovent under `wrangler dev` with
 ingest's error tracking and the API a build uploads to
 (`chrome/plovent-errors/worker.ts`); a release made, a chunk built by
 esbuild with the chunk-id snippet and comment, and its source map uploaded
@@ -336,7 +336,7 @@ each URL tagged `?qa=browsers`: the cookies the site's server set on the
 page, the cookies and storage the page leaves (names and attributes, never
 values), the visitor's consent as the page's client sees it, the hosts it
 sent to, and its errors. Visits only: nothing is clicked or answered. A
-browser driven by WebDriver says so (`navigator.webdriver`), so plovent's bot
+browser driven by WebDriver says so (`navigator.webdriver`), so Plovent's bot
 filter keeps the client from capturing on a live site.
 
 ```sh
@@ -346,7 +346,7 @@ cd conformance/adapters && BROWSERS=firefox node chrome/plovent-live.js https://
 `adapters/chrome/plovent-site.js` checks a site on Workers with
 `@plovent/worker`: one Worker under `wrangler dev`
 (`chrome/plovent-site/worker.ts`) serving the site's page through `handle`
-and plovent's router at `/posthog`, given two subdomains by a forward proxy
+and Plovent's router at `/posthog`, given two subdomains by a forward proxy
 in the check. A first visit keeps the visitor in the identity cookie, on the
 site's top domain; the page's own requests (fetch and XHR) carry the tracing
 headers and `traceparent`, a request to another origin none, and nothing
@@ -373,7 +373,7 @@ its own (REPLAY.md §7), in `session-replay/`, and replayed by
 - **posthog-js 1.435.6 recording in headless Chrome**
   (`adapters/chrome/session-replay.js`, `pnpm --dir conformance/adapters
   session-replay`). A page loads `array.js` with `api_host` at its own
-  `/posthog`; plovent's remote config turns recording on, plovent's script
+  `/posthog`; Plovent's remote config turns recording on, Plovent's script
   route serves the recorder posthog-js asks for
   (`/static/1.435.6/lazy-recorder.js`), from the installed package in place
   of jsDelivr. The page is clicked, typed into, scrolled, logs to its console
@@ -393,8 +393,8 @@ its own (REPLAY.md §7), in `session-replay/`, and replayed by
 ## Prompts
 
 PostHog's harness has no prompt contracts either, and prompts are fetched,
-not captured: the SDK asks plovent and reads what it is answered. So
-`record-prompts.ts` serves plovent's own router over HTTP on 127.0.0.1, with
+not captured: the SDK asks Plovent and reads what it is answered. So
+`record-prompts.ts` serves Plovent's own router over HTTP on 127.0.0.1, with
 the prompts a scenario reads (`prompts.fixture.ts`), and each SDK's own
 `Prompts`, driven by an adapter of ours, fetches from it through its own
 transport, a step at a time (API.md §5.42):
@@ -408,7 +408,7 @@ Each fetches by name, version and label; a JSON prompt; a prompt with a
 reference spliced in; from its own cache; a miss, with a fallback and
 without; `get_all` over two pages and by label; and with a token lacking
 `llm_prompt:read`, one never issued, and another project's token. Every
-request is kept under its step, with plovent's answer and what the SDK made
+request is kept under its step, with Plovent's answer and what the SDK made
 of it, in `prompts/<sdk>@<version>.json`. `prompts.test.ts` replays every
 request through a deployment built the same way, at the URL it was sent to,
 and requires the same answer, ids aside; and holds each step's outcome to
@@ -429,7 +429,7 @@ port, checks the adapter reports the SDK it expects, runs the harness via
 `record.py`, and stops the adapter by PID.
 
 The SDKs are recorded pointed at the mock's root, and replayed at the same
-paths under `/posthog/`, where plovent serves PostHog's protocol.
+paths under `/posthog/`, where Plovent serves PostHog's protocol.
 
 `record.py` runs the harness exactly as PostHog does, from a checkout pinned to
 a specific commit, and takes nothing released in the last week (`exclude-newer`,
@@ -452,7 +452,7 @@ Things learned the hard way, recorded so nobody relearns them:
   bytes either way.
 - posthog-js only compresses once remote config says the server takes gzip,
   and the mock has no remote config. The Chrome adapter answers
-  `/array/<token>/config` with plovent's own handler, so the recording
+  `/array/<token>/config` with Plovent's own handler, so the recording
   is of posthog-js in production mode.
 - posthog-js drops every event from a detected bot, and headless Chrome is
   detected three ways (user agent, Client Hints brands, `navigator.webdriver`).
@@ -468,8 +468,8 @@ Things learned the hard way, recorded so nobody relearns them:
 - @posthog/browser only gzips once remote config lists `gzip-js`, and it has no
   remote-config request of its own: the integrator passes a
   `remoteConfigLoader`. The adapter's loader fetches `/array/<token>/config`,
-  which it answers with plovent's own handler — so the recording is of
-  the client in production mode, and checks that plovent's remote config
+  which it answers with Plovent's own handler — so the recording is of
+  the client in production mode, and checks that Plovent's remote config
   turns gzip on. Even then it only compresses a body of at least 1 KiB, so a
   batch of one small event goes uncompressed.
 - It drops every event from a detected bot, and headless Chrome is detected
@@ -499,7 +499,7 @@ The node adapter is Apache-2.0, © 2020 Posthog / Hiberly, Inc. and © 2015
 Mixpanel, Inc., and the Python adapter is MIT, © 2023 PostHog (part of
 Hiberly Inc) and © 2013 Segment Inc.; each says so, and what was changed, at
 the top of the file. The Chrome adapters, the build script and the web check
-are plovent's; the @posthog/browser source they build is MIT, © PostHog
+are Plovent's; the @posthog/browser source they build is MIT, © PostHog
 Inc., and is fetched at record time rather than vendored. The golden requests
 in `session-replay/` are MIT, © 2023 PostHog, from posthog-ios and
 posthog-android. See the repository's `NOTICE`.

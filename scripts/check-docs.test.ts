@@ -96,7 +96,7 @@ describe("routes", () => {
 });
 
 describe("skills", () => {
-	it("reads skills named by URI, as skills, and by plovent's own shape", () => {
+	it("reads skills named by URI, as skills, and by Plovent's own shape", () => {
 		expect(
 			skillMentions(
 				"`skill://plovent/querying-plovent-data/SKILL.md`; the `running-measured-changes` skill; `installing-plovent-site`; PostHog's `modeling-conversion-metrics` skill",
@@ -110,7 +110,7 @@ describe("skills", () => {
 		expect(skillListProblems(["a-skill", "b-skill"], agents, api)).toEqual([
 			"apps/site/content/docs/agents.mdx's table of skills leaves out `b-skill`",
 			"apps/site/content/docs/agents.mdx's table of skills lists `gone-skill`, not shipped",
-			"API.md §5.44 does not name plovent's skill `b-skill`",
+			"API.md §5.44 does not name Plovent's skill `b-skill`",
 		]);
 	});
 });

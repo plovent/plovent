@@ -5,7 +5,7 @@
  * `EvaluationBackfillWorkflow` and its activities
  * (posthog/temporal/ai_observability/evaluation_backfill.py at 019dfc5109)
  * and its row (products/ai_observability/backend/models/evaluation_backfill.py),
- * as plovent's `EVALUATION_BACKFILLS` Workflow over a document of the
+ * as Plovent's `EVALUATION_BACKFILLS` Workflow over a document of the
  * project's flags object.
  *
  * The document is the walk's whole state, as PostHog's row is: each tick
@@ -18,7 +18,7 @@
  * instance (`units.ts`) anchored at the unit's first generation, which reads
  * it settled, without waiting.
  *
- * Where plovent differs by design:
+ * Where Plovent differs by design:
  * - **One step a tick**, where PostHog runs an activity for each phase and
  *   continues as new after each: a tick's step finds, starts and advances,
  *   so an instance's 10,000 steps hold a long walk, its sleeps costing none.

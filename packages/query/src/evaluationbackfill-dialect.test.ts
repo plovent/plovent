@@ -8,7 +8,7 @@
  * case's assertions are then PostHog's, on that answer. Every plan is also
  * held to Basin SQL's documented subset and to its project.
  *
- * Where plovent differs by design:
+ * Where Plovent differs by design:
  * - The conditions are a question's filters (`FilterNode`), as the API reads
  *   PostHog's property filters into them; here they are written as such.
  * - `$session_id` is in the `session_id` column, where ingest keeps it.
@@ -20,7 +20,7 @@
  *   `test_a_condition_on_a_heavy_property_reads_the_native_ai_events_column`,
  *   is left out.
  *
- * plovent's own, in the last `describe`s: the bucket in SQL is ingest's
+ * Plovent's own, in the last `describe`s: the bucket in SQL is ingest's
  * (`@plovent/evaluations`' `dispatch.ts`, its `checkRolloutPercentage`) over
  * a thousand keys and several rollouts, in both engines, and a unit at the
  * threshold's own bucket is left out as ingest leaves it; a trace id sent as
@@ -528,7 +528,7 @@ describe.skipIf(!hasDuckDb() || !hasUv())("TestBackfillCandidates", () => {
 	});
 });
 
-describe("plovent: a backfill's SQL, as Basin SQL takes it", () => {
+describe("Plovent: a backfill's SQL, as Basin SQL takes it", () => {
 	const given = { project: "test", dialect: "r2sql" } as const;
 	const scope = {
 		evaluation_id: EVALUATION,
@@ -572,7 +572,7 @@ describe("plovent: a backfill's SQL, as Basin SQL takes it", () => {
 	}
 });
 
-describe.skipIf(!hasDuckDb() || !hasUv())("plovent: the backfill's bucket is ingest's", () => {
+describe.skipIf(!hasDuckDb() || !hasUv())("Plovent: the backfill's bucket is ingest's", () => {
 	// Keys of every kind a unit has: uuids, trace and session ids, numbers' text, other scripts.
 	const keys = [
 		...Array.from({ length: 400 }, (_, i) => generationUuid(i * 7919 + 1)),
@@ -608,7 +608,7 @@ describe.skipIf(!hasDuckDb() || !hasUv())("plovent: the backfill's bucket is ing
 	});
 });
 
-describe("plovent: a rollout's threshold", () => {
+describe("Plovent: a rollout's threshold", () => {
 	it.each([
 		[100, null],
 		[100.5, null],
@@ -626,7 +626,7 @@ describe("plovent: a rollout's threshold", () => {
 	});
 });
 
-describe.skipIf(!hasDuckDb() || !hasUv())("plovent: a backfill reads units as ingest does", () => {
+describe.skipIf(!hasDuckDb() || !hasUv())("Plovent: a backfill reads units as ingest does", () => {
 	it("takes a trace id sent as a number as the text ingest samples it by", async () => {
 		const { fetch } = world(
 			[created(40, "", 6 * HOUR)].map((made) => ({

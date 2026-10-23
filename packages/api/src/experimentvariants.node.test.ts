@@ -3,7 +3,7 @@
  * DuckDB. A flag call carrying its variant's key — the Rules v2 contract's
  * `$feature_flag_variant` (PostHog's SDK test harness, MIT, `e32f08b`,
  * `contracts/feature_flag_rules_v2/schemas/feature_flag_called_context.schema.json`),
- * which plovent's browser library sends too — is of that variant, so number
+ * which Plovent's browser library sends too — is of that variant, so number
  * and object variants, and variants sharing a
  * value, are split as the contract has it: "Equal-valued arms remain
  * separate analytical identities through their variant keys". A v1 client's

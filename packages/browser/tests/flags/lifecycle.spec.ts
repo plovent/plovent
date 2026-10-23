@@ -4,7 +4,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser-common/tests/feature-flags-lifecycle.spec.ts.
  *
- * Changed for plovent: answers are `/flags` v3's, and a bootstrap's payload
+ * Changed for Plovent: answers are `/flags` v3's, and a bootstrap's payload
  * is its record's. Not ported, as their features are not in this client: the
  * legacy `initialize`/`destroy` facade, reloading callbacks and early access
  * enrollment. Upstream's snapshot of a v2 answer's persistence is an explicit

@@ -11,7 +11,7 @@
  *
  * Where PostHog derives the uuid from the Temporal workflow id, here it is
  * derived from the evaluation and the unit: `uuid5(URL,
- * "plovent://ai-evaluation/{evaluation}/{unit}")`, a one-off run's id or a
+ * "Plovent://ai-evaluation/{evaluation}/{unit}")`, a one-off run's id or a
  * rerunning backfill's added, as PostHog's manual and backfill workflow ids
  * add theirs.
  *

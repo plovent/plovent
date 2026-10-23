@@ -2154,7 +2154,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		json(await endpointDocument(libraryOf(a), a.id, a.url, siteUrlOf(a))),
 	endpointLogs: async (a) => json(await endpointLogs(libraryOf(a), a.id, a.url, a.now())),
 	endpointUsage: async (a) => json(await endpointUsage(libraryOf(a), a.url, clockOf(a))),
-	// Skills (§5.44): plovent's own to any token; the project's, in the library object, with `llm_skill:read`.
+	// Skills (§5.44): Plovent's own to any token; the project's, in the library object, with `llm_skill:read`.
 	listSkills: { holding: async (a, holds) => json(await listSkills(skillsOf(a, holds), a.url)) },
 	createSkill: async (a) =>
 		json(await createSkill(skillsOf(a), await readBody(a.request, MAX_NOTEBOOK_BODY_BYTES)), 201),
@@ -4316,7 +4316,7 @@ async function project({ env, options, caller, store, project: chosen }: Asked) 
 			alerts: options.library !== undefined && options.alerts !== undefined,
 			// The library object: annotations and recording playlists, and notebooks where offered (§5.30 to §5.32).
 			library: options.library !== undefined,
-			// The project's own skills (§5.44): kept in the library object. plovent's own answer without it.
+			// The project's own skills (§5.44): kept in the library object. Plovent's own answer without it.
 			skills: options.library !== undefined,
 			// Each parked product (§3.12): offered, and its machinery bound.
 			batch_exports: options.batchExports !== undefined && on("batch_exports"),

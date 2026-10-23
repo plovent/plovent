@@ -8,7 +8,7 @@
  * shared ones; and from `workflow_activities/tests/test_import_data_sync.py`,
  * what `_handle_import_error` decides for shared and source-classified ones.
  *
- * Left out: the cases that need a source plovent has no errors for (a
+ * Left out: the cases that need a source Plovent has no errors for (a
  * Postgres `NoSuchTableError`), the classification by exception type (a
  * deleted schema, the REST client's, an integration-service failure,
  * Temporal's timeouts and cancellations), the app-database failures PostHog

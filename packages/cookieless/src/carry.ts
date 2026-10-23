@@ -2,7 +2,7 @@
  * A cookieless visit carried over when the visitor says yes (API.md §5.46):
  * the day's hash their flags were bucketed by, and the running experiments
  * that held them in their control, sealed by the deployment so that their
- * flags stay where they were. plovent's own; PostHog has no such thing.
+ * flags stay where they were. Plovent's own; PostHog has no such thing.
  *
  * The visitor's client keeps it, once they have said yes, and sends it with
  * each `/flags` request (`cookieless_carry`); the site's server reads it from

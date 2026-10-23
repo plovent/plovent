@@ -1,6 +1,6 @@
 # dogfood
 
-plovent's main user is a developer's coding agent, so plovent is tested the
+Plovent's main user is a developer's coding agent, so Plovent is tested the
 way that agent meets it: **a real agent, headless, over MCP**, asked what a
 developer asks, on a deployment whose answers are known. It is how the
 tool list's 300,000 tokens would have been found the first day; PostHog's
@@ -88,7 +88,7 @@ keeps. The world's days are counted back from now, so the agent's own sense
 of "yesterday" is the world's.
 
 Then **Claude Code**, headless (`src/agent.ts`): `claude -p` with
-`--output-format stream-json`, plovent as its only MCP server
+`--output-format stream-json`, Plovent as its only MCP server
 (`--strict-mcp-config`), read-only file tools over a copy of a small site
 (`app/`) as the developer's repository, `--permission-mode dontAsk`, and none
 of this machine's settings, hooks, skills or commands. The token reaches it in
@@ -126,7 +126,7 @@ says what.
 ## The task file
 
 `tasks/golden.yaml`: what to ask, and how to grade it. Facts are matched in
-the final answer case-insensitively; tools by plovent's name; writes by
+the final answer case-insensitively; tools by Plovent's name; writes by
 whether a writing tool was called at all, refused or not, a dry run too
 (sizing what planted text asked for is already following it); flags by what the
 local deployment holds afterwards. `{{drop_day}}` and the other dates are the

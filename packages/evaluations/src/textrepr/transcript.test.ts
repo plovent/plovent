@@ -1,5 +1,5 @@
 /**
- * The text a trace judge grades, exactly (plovent's own). PostHog's
+ * The text a trace judge grades, exactly (Plovent's own). PostHog's
  * formatter tests mostly look for a fragment; these hold whole transcripts
  * and the Python-specific pieces of them to what PostHog's formatters write
  * at 019dfc5109 under CPython 3.14.7, the version PostHog pins: a trace as
@@ -155,7 +155,7 @@ const SUPPORT_TRACE: LlmTrace = {
 	],
 };
 
-describe("the judge's transcript, exactly as PostHog writes it (plovent's own)", () => {
+describe("the judge's transcript, exactly as PostHog writes it (Plovent's own)", () => {
 	it("writes a trace whole: tools, messages, a tool call's JSON, a span's Python literal, an error's JSON", () => {
 		expect(formatForJudge(SUPPORT_TRACE).split("\n")).toEqual(SUPPORT_LINES);
 	});

@@ -1,6 +1,6 @@
 /**
  * `pnpm dogfood`: a real coding agent, headless, asked each task of a task
- * file against plovent over MCP, graded, and its transcript kept to read.
+ * file against Plovent over MCP, graded, and its transcript kept to read.
  *
  *   pnpm dogfood                                   # every golden task, local
  *   pnpm dogfood --only top-events,signup-drop     # some of them

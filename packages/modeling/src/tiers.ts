@@ -6,7 +6,7 @@
  * schedule, which runs its views together.
  *
  * PostHog keys a tier's Temporal schedule `{dag}:{seconds}[:{anchor}]`. A
- * plovent project has one graph, and its tiers are rows of its own object,
+ * Plovent project has one graph, and its tiers are rows of its own object,
  * so a tier's key is `{seconds}[:{anchor}]`. Reconciling makes the rows
  * match the graph after any change to a view, a target or a source: every
  * tier the graph wants is written before any it no longer wants is

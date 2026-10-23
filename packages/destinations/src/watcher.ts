@@ -6,7 +6,7 @@
  * took, each timing on its own curve; the bucket refills; a function whose
  * bucket falls to 80% is degraded, and one that overdraws it is disabled
  * where automatic disabling is on. PostHog's production leaves it off, and
- * so does plovent: a degraded function still runs, after the healthy ones.
+ * so does Plovent: a degraded function still runs, after the healthy ones.
  *
  * Storage is the caller's: a synchronous store of one record per function,
  * a Durable Object's SQLite in production, a map in tests.

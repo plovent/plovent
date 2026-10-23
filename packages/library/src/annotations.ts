@@ -14,7 +14,7 @@
  * the parent is restored; one scoped to the project or the organization is
  * not, since every annotation records where it was made.
  *
- * Two of plovent's rules on top of PostHog's: a scope defaults to `project`,
+ * Two of Plovent's rules on top of PostHog's: a scope defaults to `project`,
  * as PostHog's own modal and facade default it (its model's default,
  * `dashboard_item`, makes an annotation no chart shows); and an insight or a
  * dashboard scope needs its pointer, which PostHog does not check.
@@ -376,7 +376,7 @@ export class Annotations {
 	}
 
 	/**
-	 * PostHog's `validate_dashboard_item` and `validate`, then plovent's
+	 * PostHog's `validate_dashboard_item` and `validate`, then Plovent's
 	 * pointer rule, over the annotation as it will be: each pointer sent one
 	 * of the project's, and soft-deleted only where `current` already holds
 	 * it; its own scope's parent not soft-deleted; and that parent named.

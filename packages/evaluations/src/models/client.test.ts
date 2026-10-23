@@ -6,7 +6,7 @@
  * - Left out: `TestClientInitialization` (3), the analytics context
  *   PostHog's telemetry rides on; `test_config.py` (2) and the two
  *   `TestEffectiveCredentials` cases about a `ProviderConfig`, the override
- *   PostHog's playground runs its own keys with, which plovent has not.
+ *   PostHog's playground runs its own keys with, which Plovent has not.
  * - The adapters keep no state here: where PostHog builds Azure's and an
  *   OpenAI-compatible adapter from a key's `encrypted_config` and checks the
  *   adapter's attributes, the same configuration comes with each call, and
@@ -17,7 +17,7 @@
  * - A call without a key is refused with a `ProviderConfigurationError`:
  *   there is no PostHog-funded key to fall back on.
  *
- * And plovent's own: the eight providers' adapters, the models an
+ * And Plovent's own: the eight providers' adapters, the models an
  * evaluation runs when it names none (Workers AI's among them), and the
  * key checks and model lists the client hands to each provider.
  */

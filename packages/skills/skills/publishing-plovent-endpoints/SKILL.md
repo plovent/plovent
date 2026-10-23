@@ -1,12 +1,12 @@
 ---
 name: "publishing-plovent-endpoints"
-description: "Publish a plovent query as an endpoint: a named, versioned copy of a question or SQL that an app runs at `/v0/endpoints/{name}/run` with its variables and a window, answered from a cache kept as long as the endpoint says. Covers whether to publish at all, names, SQL or a question, variables, freshness and budgets, versions and rollback, the token an app should hold, and reading usage, logs and cost. Read it before creating, changing or wiring up an endpoint (`POST /v0/endpoints`)."
+description: "Publish a Plovent query as an endpoint: a named, versioned copy of a question or SQL that an app runs at `/v0/endpoints/{name}/run` with its variables and a window, answered from a cache kept as long as the endpoint says. Covers whether to publish at all, names, SQL or a question, variables, freshness and budgets, versions and rollback, the token an app should hold, and reading usage, logs and cost. Read it before creating, changing or wiring up an endpoint (`POST /v0/endpoints`)."
 license: "Apache-2.0"
 metadata:
   "adapted-from": "PostHog's endpoint skills (MIT): creating-an-endpoint, managing-endpoint-versions and consuming-endpoints-from-client-code, products/endpoints/skills at 019dfc5109"
 ---
 
-# Publishing plovent endpoints
+# Publishing Plovent endpoints
 
 An endpoint is a name and a numbered history of versions, each a copy of one
 query: a question, or SQL with `:name` variables. An app runs it at

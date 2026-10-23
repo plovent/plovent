@@ -1,5 +1,5 @@
 /**
- * The SQL plovent may write, and the two engines that run it.
+ * The SQL Plovent may write, and the two engines that run it.
  *
  * R2 SQL is the engine in a deployment; DuckDB stands in for it locally, over
  * the same Parquet layout Pipelines produces (`query-lab/`). They agree on

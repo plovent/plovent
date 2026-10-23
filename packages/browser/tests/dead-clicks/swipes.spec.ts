@@ -5,7 +5,7 @@
  * 524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a:
  * posthog-js packages/browser/src/__tests__/entrypoints/lazy-loaded-dead-swipes-autocapture.test.ts.
  *
- * Changed for plovent: the detector is `DeadClicksDetector` (src/dead-clicks/detector.ts),
+ * Changed for Plovent: the detector is `DeadClicksDetector` (src/dead-clicks/detector.ts),
  * capturing through a host.
  */
 

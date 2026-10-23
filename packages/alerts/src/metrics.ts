@@ -8,7 +8,7 @@
  *
  * Anchored by time, where PostHog anchors by position (decision 2): with
  * `check_ongoing_interval`, the bucket now is in; else the latest bucket
- * that ended at least 15 minutes before the check. plovent's grid gives each
+ * that ended at least 15 minutes before the check. Plovent's grid gives each
  * series every bucket any series has, 0 where it had no point, so a bucket
  * no series reached reads 0, where PostHog's second-to-last observed bucket
  * keeps reading a dead metric's last point until its window passes it.

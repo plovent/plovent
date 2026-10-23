@@ -8,8 +8,8 @@
  * posthog-js packages/browser/src/extensions/replay/rrweb-plugins/patch.ts,
  * itself copied from rrweb's `patch` (MIT, (c) rrweb contributors).
  *
- * Changed for plovent: upstream rrweb's own patches mark the original with
- * `__rrweb_original__` and no spliceable layer, so a plovent wrapper buried
+ * Changed for Plovent: upstream rrweb's own patches mark the original with
+ * `__rrweb_original__` and no spliceable layer, so a Plovent wrapper buried
  * under one of them is left in place when restored, as under any wrapper
  * this cannot splice.
  */

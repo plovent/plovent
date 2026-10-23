@@ -21,6 +21,6 @@ export class OverkeptDailyJob extends DailyJob {
 
 export default {
 	fetch(): Response {
-		return new Response("plovent edge-self test worker", { status: 200 });
+		return new Response("Plovent edge-self test worker", { status: 200 });
 	},
 };

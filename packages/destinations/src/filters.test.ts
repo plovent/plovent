@@ -1,8 +1,8 @@
 /**
  * PostHog's filter compiler tests (`posthog/cdp/test/test_filters.py` at
  * `6e7cc9f`). Left out: data warehouse sources and internal events'
- * dotted keys, which plovent does not serve. PostHog's messages point to its
- * settings page; plovent's point to the project's settings.
+ * dotted keys, which Plovent does not serve. PostHog's messages point to its
+ * settings page; Plovent's point to the project's settings.
  */
 
 import { exec, HOG_EXTERNAL, HOGQL_BYTECODE_VERSION } from "@plovent/hog";

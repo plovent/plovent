@@ -1,8 +1,8 @@
 /**
- * Metrics alerts' reading of a `metrics` answer (`metrics.ts`), plovent's
+ * Metrics alerts' reading of a `metrics` answer (`metrics.ts`), Plovent's
  * own: PostHog's `MetricsExtractor` (`products/alerts/backend/evaluation/
  * metrics.py` at `019dfc5109`) is held to its tests through the API, in
- * `alerts-metrics.node.test.ts`; these hold what plovent decides apart from
+ * `alerts-metrics.node.test.ts`; these hold what Plovent decides apart from
  * it — the anchor by time and its 15-minute settle (an hourly check due at
  * 08:05 held to 08:15, a five-minute grid stepping back), the bucket no
  * series reached reading 0, the interval the saved window picks, PostHog's
