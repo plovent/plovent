@@ -55,13 +55,18 @@ const FRONT = 26;
 /** A point `i` steps along the main row, `f` steps toward the viewer, at height `z`. */
 const at = (i, f = 0, z = 0) => [i * STEP + f * FRONT, -i * STEP + f * FRONT, z];
 
-/** Each piece: where it stands, its plan and height, its icon, and which side its label goes. */
+/**
+ * Each piece: where it stands, its plan and height, its icon, and which side
+ * its label goes. They stand round one loop, as the hero's rack has it: from
+ * the sites along the back row as the events go in, and back along the front
+ * as what they become comes round to the sites again.
+ */
 const PIECES = [
 	{
 		id: "sites",
 		kind: "box",
-		i: -0.35,
-		f: 0,
+		i: -0.75,
+		f: 0.5,
 		w: 17,
 		d: 13,
 		h: 1.2,
@@ -69,11 +74,11 @@ const PIECES = [
 		outside: true,
 		label: "above",
 	},
-	{ id: "worker", kind: "box", i: 1, f: 0, w: 16, d: 16, h: 7, icon: "workers", label: "above" },
+	{ id: "worker", kind: "box", i: 0.5, f: 0, w: 16, d: 16, h: 7, icon: "workers", label: "above" },
 	{
 		id: "streams",
 		kind: "stack",
-		i: 2,
+		i: 1.85,
 		f: 0,
 		w: 15,
 		d: 15,
@@ -82,34 +87,31 @@ const PIECES = [
 		icon: "pipelines",
 		label: "above",
 	},
-	{ id: "bucket", kind: "cylinder", i: 3, f: 0, r: 8.5, h: 9, icon: "r2", label: "above" },
-	{ id: "auth", kind: "box", i: 0.45, f: 1, w: 12, d: 12, h: 5, icon: "workers", label: "below" },
-	{ id: "database", kind: "cylinder", i: 0.85, f: 1, r: 4.6, h: 4, icon: "d1", label: null },
-	{ id: "queue", kind: "box", i: 1.6, f: 1, w: 12, d: 12, h: 4, icon: "queues", label: "below" },
+	{ id: "bucket", kind: "cylinder", i: 3.2, f: 0, r: 8.5, h: 9, icon: "r2", label: "above" },
 	{
 		id: "daily",
 		kind: "box",
-		i: 2.6,
-		f: 1,
+		i: 3.2,
+		f: 1.1,
 		w: 12,
 		d: 12,
 		h: 6,
 		icon: "containers",
 		label: "below",
 	},
-	{ id: "token", kind: "box", i: 3.6, f: 1, w: 10, d: 10, h: 1.6, icon: "api", label: "below" },
+	{ id: "queue", kind: "box", i: 2.3, f: 1.1, w: 12, d: 12, h: 4, icon: "queues", label: "below" },
+	{ id: "auth", kind: "box", i: 1.4, f: 1.1, w: 12, d: 12, h: 5, icon: "workers", label: "below" },
+	{ id: "database", kind: "cylinder", i: 1.4, f: 0.58, r: 4.6, h: 4, icon: "d1", label: null },
+	{ id: "token", kind: "box", i: 0.5, f: 1.1, w: 10, d: 10, h: 1.6, icon: "api", label: "below" },
 ];
 
-/** The links between pieces, from and to, each running along the ground, `flow` for the events. */
+/** The loop the events go round, piece to piece. */
+const LOOP = ["sites", "worker", "streams", "bucket", "daily", "queue", "auth", "token", "sites"];
+
+/** The links between pieces: the loop's, the events', and the sign-in's database beside it. */
 const LINKS = [
-	{ from: "sites", to: "worker", flow: true },
-	{ from: "worker", to: "streams", flow: true },
-	{ from: "streams", to: "bucket", flow: true },
-	{ from: "auth", to: "worker" },
+	...LOOP.slice(1).map((to, at) => ({ from: LOOP[at], to, flow: true })),
 	{ from: "database", to: "auth" },
-	{ from: "worker", to: "queue" },
-	{ from: "daily", to: "bucket" },
-	{ from: "token", to: "daily", dotted: true },
 ];
 
 const centreOf = (piece) => {
@@ -236,17 +238,32 @@ function linkOf({ from, to, flow, dotted }) {
 const order = [...PIECES].sort(
 	(a, b) => k.depthOf([...centreOf(a), 0], projection) - k.depthOf([...centreOf(b), 0], projection),
 );
-/** The events' path, centre to centre along the flow: what the pulses travel. */
-const FLOW = ["sites", "worker", "streams", "bucket"].map((id) =>
+/** The loop's path on screen, centre to centre: what the pulses travel. */
+const FLOW = LOOP.map((id) =>
 	k.iso([...centreOf(PIECES.find((piece) => piece.id === id)), 0], projection),
 );
-/** Lights on the path, a third of the way apart; CSS moves them and colours each by stage. */
-const PULSES = 3;
+/** Lights round the loop, evenly apart; CSS moves them (pulse.gen.css) and colours each by stage. */
+const PULSES = 6;
+/** A lap, in ms. */
+const LAP = 9000;
 const pulses = Array.from(
 	{ length: PULSES },
 	(_, n) =>
 		`<circle class="scene-pulse" r="4.2" style="offset-path:path('${k.pathOf(FLOW)}');--n:${n}"/>`,
 ).join("");
+
+/**
+ * Where on the lap each stage begins, as a share of its length: sent from
+ * the Worker, landed from the bucket, and from the token, a change on its way
+ * back to the sites, in the agent's colour as the hero has it.
+ */
+const STAGES = (() => {
+	const lengths = FLOW.slice(1).map(([x, y], at) => Math.hypot(x - FLOW[at][0], y - FLOW[at][1]));
+	const total = lengths.reduce((sum, length) => sum + length, 0);
+	const upTo = (id) =>
+		lengths.slice(0, LOOP.indexOf(id)).reduce((sum, length) => sum + length, 0) / total;
+	return { sent: upTo("worker"), landed: upTo("bucket"), change: upTo("token") };
+})();
 
 const body = [
 	`<g data-name="links">${LINKS.map(linkOf).join("")}</g>`,
@@ -305,6 +322,52 @@ const GROUND = (() => {
 	return { x: Math.round(x0), y: Math.round(y0), w: Math.round(x1 - x0), h: Math.round(y1 - y0) };
 })();
 
+/**
+ * Where hovering each piece explains it, in the drawing's units: the piece
+ * and its label together (the sign-in Worker with its database).
+ */
+const HITS = (() => {
+	const LABEL = 46;
+	const groups = { auth: ["auth", "database"] };
+	return Object.fromEntries(
+		Object.keys(LABELS).map((id) => {
+			const points = (groups[id] ?? [id]).flatMap((one) => {
+				const piece = PIECES.find((candidate) => candidate.id === one);
+				const [cx, cy] = centreOf(piece);
+				const half = piece.kind === "cylinder" ? piece.r : Math.max(piece.w, piece.d) / 2;
+				return [
+					[cx - half, cy - half, heightOf(piece)],
+					[cx + half, cy + half, 0],
+					[cx - half, cy + half, 0],
+					[cx + half, cy - half, heightOf(piece)],
+				].map((point) => k.iso(point, projection));
+			});
+			const { y, side } = LABELS[id];
+			const xs = points.map(([px]) => px);
+			const ys = [...points.map(([, py]) => py), side === "above" ? y - LABEL : y + LABEL];
+			const x0 = Math.min(...xs);
+			const x1 = Math.max(...xs);
+			const w = Math.max(x1 - x0, 110);
+			const centre = (x0 + x1) / 2;
+			const y0 = Math.min(...ys);
+			return [
+				id,
+				{
+					x: Math.round(centre - w / 2),
+					y: Math.round(y0),
+					w: Math.round(w),
+					h: Math.round(Math.max(...ys) - y0),
+				},
+			];
+		}),
+	);
+})();
+
+const percent = (share) => `${(share * 100).toFixed(1)}%`;
+/** A stage's colour from just before `share` of the lap to just after, so it turns as it passes a piece. */
+const turn = (share, from, to) =>
+	`\t${percent(share - 0.01)} {\n\t\tcolor: var(${from});\n\t}\n\t${percent(share + 0.01)} {\n\t\tcolor: var(${to});\n\t}\n`;
+
 mkdirSync(OUT, { recursive: true });
 writeFileSync(
 	join(OUT, "art.gen.ts"),
@@ -312,7 +375,18 @@ writeFileSync(
 );
 writeFileSync(
 	join(OUT, "data.gen.ts"),
-	`// Written by scripts/install-scene.mjs: re-run it rather than editing this file.\n\nexport const WIDTH = ${W};\nexport const HEIGHT = ${H};\n\n/** Where each piece's label goes, in the drawing's units: above its top, or below its front. */\nexport const LABELS = ${JSON.stringify(LABELS, null, "\t")} as const;\n\n/** Plovent's ground, in the drawing's units: round all the install makes and their names. */\nexport const GROUND = ${JSON.stringify(GROUND)} as const;\n`,
+	`// Written by scripts/install-scene.mjs: re-run it rather than editing this file.\n\nexport const WIDTH = ${W};\nexport const HEIGHT = ${H};\n\n/** Where each piece's label goes, in the drawing's units: above its top, or below its front. */\nexport const LABELS = ${JSON.stringify(LABELS, null, "\t")} as const;\n\n/** Plovent's ground, in the drawing's units: round all the install makes and their names. */\nexport const GROUND = ${JSON.stringify(GROUND)} as const;\n\n/** Where hovering explains each piece, in the drawing's units: the piece and its label. */\nexport const HITS = ${JSON.stringify(HITS, null, "\t")} as const;\n`,
+);
+writeFileSync(
+	join(OUT, "pulse.gen.css"),
+	`/* Written by scripts/install-scene.mjs: re-run it rather than editing this file. */\n\n` +
+		`/* The lights round the loop: ${PULSES} a lap of ${LAP} ms, each taking the stage it has reached. */\n` +
+		`.install-scene .scene-pulse {\n\tanimation: scene-pulse ${LAP}ms linear infinite;\n\tanimation-delay: calc(var(--n) * -${LAP / PULSES}ms);\n}\n\n` +
+		`@keyframes scene-pulse {\n\t0% {\n\t\toffset-distance: 0%;\n\t\tcolor: var(--stage-recorded);\n\t}\n` +
+		turn(STAGES.sent, "--stage-recorded", "--stage-sent") +
+		turn(STAGES.landed, "--stage-sent", "--stage-landed") +
+		turn(STAGES.change, "--stage-landed", "--agent-change") +
+		`\t100% {\n\t\toffset-distance: 100%;\n\t\tcolor: var(--agent-change);\n\t}\n}\n`,
 );
 
 const preview = option("--preview");

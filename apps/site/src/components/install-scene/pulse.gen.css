@@ -1,0 +1,36 @@
+/* Written by scripts/install-scene.mjs: re-run it rather than editing this file. */
+
+/* The lights round the loop: 6 a lap of 9000 ms, each taking the stage it has reached. */
+.install-scene .scene-pulse {
+	animation: scene-pulse 9000ms linear infinite;
+	animation-delay: calc(var(--n) * -1500ms);
+}
+
+@keyframes scene-pulse {
+	0% {
+		offset-distance: 0%;
+		color: var(--stage-recorded);
+	}
+	14.1% {
+		color: var(--stage-recorded);
+	}
+	16.1% {
+		color: var(--stage-sent);
+	}
+	46.1% {
+		color: var(--stage-sent);
+	}
+	48.1% {
+		color: var(--stage-landed);
+	}
+	83.8% {
+		color: var(--stage-landed);
+	}
+	85.8% {
+		color: var(--agent-change);
+	}
+	100% {
+		offset-distance: 100%;
+		color: var(--agent-change);
+	}
+}

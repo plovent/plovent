@@ -5,7 +5,7 @@
  * composes them.
  */
 
-import { CaretRightIcon, CheckIcon } from "@phosphor-icons/react/ssr";
+import { CaretRightIcon, CheckIcon, WarningIcon } from "@phosphor-icons/react/ssr";
 import { type CSSProperties, type ReactNode, useState } from "react";
 
 import { cx } from "../lib/cx.ts";
@@ -260,7 +260,7 @@ export function CardChoice<T extends string>({
 	onChange,
 	mark,
 	wide,
-	hint,
+	warning,
 }: {
 	label: string;
 	name: string;
@@ -271,8 +271,8 @@ export function CardChoice<T extends string>({
 	mark?: (id: T) => ReactNode;
 	/** The option given a row of its own. */
 	wide?: T;
-	/** A line under the cards, for what the choice means beyond itself. */
-	hint?: string;
+	/** A warning under the cards, for what the choice means beyond itself. */
+	warning?: string;
 }) {
 	const chosen = Math.max(
 		0,
@@ -339,7 +339,15 @@ export function CardChoice<T extends string>({
 					))}
 				</div>
 			</div>
-			{hint && <span className="text-small text-muted">{hint}</span>}
+			{warning && (
+				<span className="flex items-start gap-space-s text-small text-warn">
+					<span className="mt-px flex flex-none items-center gap-space-2xs rounded-corner border border-warn px-space-xs font-mono text-micro font-medium uppercase tracking-label">
+						<WarningIcon size={12} weight="bold" aria-hidden="true" />
+						Warning
+					</span>
+					<span>{warning}</span>
+				</span>
+			)}
 		</fieldset>
 	);
 }

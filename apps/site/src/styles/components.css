@@ -523,37 +523,6 @@
 		}
 	}
 }
-/* The sites are 40% of the path, the Worker to the streams 30%, the streams to the bucket 30% (install-scene.mjs). */
-@keyframes scene-pulse {
-	0% {
-		offset-distance: 0%;
-		opacity: 0;
-		color: var(--stage-recorded);
-	}
-	6% {
-		opacity: 1;
-	}
-	38% {
-		color: var(--stage-recorded);
-	}
-	42% {
-		color: var(--stage-sent);
-	}
-	68% {
-		color: var(--stage-sent);
-	}
-	72% {
-		color: var(--stage-landed);
-	}
-	94% {
-		opacity: 1;
-	}
-	100% {
-		offset-distance: 100%;
-		opacity: 0;
-		color: var(--stage-landed);
-	}
-}
 @keyframes step-turn {
 	to {
 		rotate: 1turn;
@@ -670,15 +639,12 @@
    or below its front. Plovent's ground, dotted in the accent, holds all the
    install makes; the events' lights cross into it from the sites. */
 @utility install-scene {
-	/* Each light runs the path in turn, a third of a lap apart (--n), and
-	   takes the stage it has reached: recorded at the sites, sent from the
-	   Worker, landed as the sink writes it to the bucket's table. */
+	/* Each light runs the loop in turn (--n), and takes the stage it has
+	   reached: its timing and colours are pulse.gen.css's. */
 	& .scene-pulse {
 		offset-rotate: 0deg;
 		fill: currentColor;
 		filter: drop-shadow(0 0 3px currentColor);
-		animation: scene-pulse 3600ms linear infinite;
-		animation-delay: calc(var(--n) * -1200ms);
 	}
 	@media (prefers-reduced-motion: reduce) {
 		& .scene-pulses {
@@ -713,12 +679,6 @@
 	text-align: center;
 	pointer-events: none;
 }
-@utility scene-credit {
-	padding: 2px 8px;
-	border-radius: var(--radius-corner);
-	background: var(--glass);
-	backdrop-filter: blur(8px);
-}
 @utility scene-label-above {
 	translate: -50% -100%;
 }
@@ -738,6 +698,38 @@
 	border-radius: var(--radius-corner);
 	background: color-mix(in oklab, var(--accent) 9%, transparent);
 	pointer-events: none;
+}
+/* Where hovering a piece explains it: over the piece and its label, unseen. */
+@utility scene-hit {
+	position: absolute;
+	inset-inline-start: var(--x);
+	inset-block-start: var(--y);
+	inline-size: var(--w);
+	block-size: var(--h);
+	border-radius: var(--radius-corner);
+	cursor: help;
+	&:focus-visible {
+		outline: 2px solid var(--accent);
+	}
+}
+/* The explanation: a small card in the page's ink, quick to come and go. */
+@utility scene-tip {
+	transform-origin: var(--transform-origin);
+	transition:
+		opacity 125ms var(--ease-out),
+		scale 125ms var(--ease-out);
+	&[data-starting-style],
+	&[data-ending-style] {
+		opacity: 0;
+		scale: 0.97;
+	}
+	/* Once one is open, the next comes at once. */
+	&[data-instant] {
+		transition-duration: 0ms;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		scale: 1;
+	}
 }
 @utility scene-ground-name {
 	position: absolute;
