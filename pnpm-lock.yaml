@@ -327,8 +327,8 @@ catalogs:
       specifier: 0.1.1
       version: 0.1.1
     geoglyph:
-      specifier: 0.3.1
-      version: 0.3.1
+      specifier: 0.4.0
+      version: 0.4.0
     jose:
       specifier: 6.2.12
       version: 6.2.12
@@ -646,7 +646,7 @@ importers:
         version: 15.4.4(@types/mdast@4.0.4)(@types/mdx@2.0.14)(@types/react@19.3.0)(fumadocs-core@16.15.14(@mdx-js/mdx@3.1.1(supports-color@10.2.2))(@tanstack/react-router@1.170.39(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@types/estree-jsx@1.0.5)(@types/hast@3.0.5)(@types/mdast@4.0.4)(@types/react@19.3.0)(lucide-react@1.48.0(react@19.3.0))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@10.2.2)(zod@4.6.5))(react@19.3.0)(rolldown@1.2.9)(satteri@0.10.5)(supports-color@10.2.2)(vite@8.3.1(@types/node@24.13.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       geoglyph:
         specifier: 'catalog:'
-        version: 0.3.1(react@19.3.0)
+        version: 0.4.0(react@19.3.0)
       react:
         specifier: 'catalog:'
         version: 19.3.0
@@ -4569,8 +4569,8 @@ packages:
     resolution: {integrity: sha512-3hN7NaskYvMDLQY55gnW3NQ+mesEAepTqlg+VEbj7zzqEMBVNhzcGYYeqFo/TlYz6eQiFcp1HcsCZO+nGgS8zg==}
     engines: {node: '>=6.9.0'}
 
-  geoglyph@0.3.1:
-    resolution: {integrity: sha512-n9Z1JLzCXPFC4XO5KFnTI/doseIfyivaz7LzNcVTdP/6RjJ9aCVJPPDfRdbjFVQLro4eSPbyb5mQUB2AWNa0bQ==}
+  geoglyph@0.4.0:
+    resolution: {integrity: sha512-htc41EMDEuhOmWwhNUfLPlcV1/331NJ4lOcN5QT+M8xrqoP3rKCDRHvD6xcbf3+mcPztha4kp0ypAxtxg+YfHw==}
     engines: {node: '>=20'}
     peerDependencies:
       react: '>=18'
@@ -8845,7 +8845,7 @@ snapshots:
 
   gensync@1.0.0-beta.2: {}
 
-  geoglyph@0.3.1(react@19.3.0):
+  geoglyph@0.4.0(react@19.3.0):
     optionalDependencies:
       react: 19.3.0
 

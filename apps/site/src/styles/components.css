@@ -598,10 +598,11 @@
 }
 
 /* CardChoice's chosen card. A copy of its grid, every cell drawn chosen, lies
-   over it, clipped to the cell chosen: --i of --n. A new choice moves the clip,
-   so the glow travels across (Emil Kowalski's clip-path tabs). Rows are equal
-   so the stacked layout's arithmetic holds; the glow is inside each cell, so
-   nothing of a neighbour's shows at the clip's edge. */
+   over it, clipped to the cell chosen. A new choice moves the clip, so the
+   glow travels across (Emil Kowalski's clip-path tabs). Stacked, the cell is
+   --i of --n; from sm up, the cell at --row, --col spanning --span of a
+   --rows by --cols grid. Rows are equal so the arithmetic holds; the glow is
+   inside each cell, so nothing of a neighbour's shows at the clip's edge. */
 @utility choice-grid {
 	grid-auto-rows: 1fr;
 }
@@ -614,9 +615,13 @@
 	);
 	transition: clip-path 280ms var(--ease-in-out);
 	@variant sm {
+		--row-h: calc((100% - (var(--rows) - 1) * var(--gap)) / var(--rows));
+		--col-w: calc((100% - (var(--cols) - 1) * var(--gap)) / var(--cols));
 		clip-path: inset(
-			0 calc((var(--n) - 1 - var(--i)) * (var(--cell) + var(--gap))) 0
-				calc(var(--i) * (var(--cell) + var(--gap))) round var(--radius-corner)
+			calc(var(--row) * (var(--row-h) + var(--gap)))
+				calc((var(--cols) - var(--col) - var(--span)) * (var(--col-w) + var(--gap)))
+				calc((var(--rows) - 1 - var(--row)) * (var(--row-h) + var(--gap)))
+				calc(var(--col) * (var(--col-w) + var(--gap))) round var(--radius-corner)
 		);
 	}
 	@media (prefers-reduced-motion: reduce) {

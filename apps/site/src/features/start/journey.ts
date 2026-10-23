@@ -81,12 +81,25 @@ export function nameProblem(name: string, account: Account): string | null {
 }
 
 /**
- * Where a deployment keeps its data: the jurisdictions `pnpm configure` takes
- * (apps/edge-self/src/jurisdiction.ts), FedRAMP's left to the CLI.
+ * Where a deployment keeps its data. Each is an R2 location hint for its
+ * buckets, the events table's home, since Basin Catalog refuses a
+ * jurisdiction's bucket (DESIGN.md, residency), and where Cloudflare has one,
+ * the jurisdiction its Durable Objects and D1 are kept in
+ * (apps/edge-self/src/jurisdiction.ts); FedRAMP's left to the CLI. Asia-Pacific
+ * and Oceania have hints only, so they are "near", never "in". The US has two
+ * hints; the east is the one taken.
  */
 export const LOCATIONS = [
-	{ id: "auto", label: "Anywhere", note: "The nearest region" },
-	{ id: "eu", label: "EU", note: "Kept in the EU" },
-	{ id: "us", label: "US", note: "Kept in the US" },
+	{
+		id: "auto",
+		label: "Anywhere",
+		note: "Near where it's installed from",
+		hint: null,
+		jurisdiction: null,
+	},
+	{ id: "eu", label: "EU", note: "Stored in the EU", hint: "weur", jurisdiction: "eu" },
+	{ id: "us", label: "US", note: "Stored in the US", hint: "enam", jurisdiction: "us" },
+	{ id: "apac", label: "Asia-Pacific", note: "Placed near it", hint: "apac", jurisdiction: null },
+	{ id: "oc", label: "Oceania", note: "Placed near it", hint: "oc", jurisdiction: null },
 ] as const;
 export type Location = (typeof LOCATIONS)[number]["id"];

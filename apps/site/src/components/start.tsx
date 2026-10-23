@@ -228,36 +228,71 @@ export function TextField({
 	);
 }
 
-/** Choose one of a few: radios drawn as cards side by side. */
+/** Two columns from `sm` up; one card may span them, as a row of its own. */
+const CHOICE_COLUMNS = 2;
+
+/**
+ * Where each card falls in the grid from `sm` up, row by row, and how many
+ * rows that makes: the glow's clip needs both.
+ */
+function placesOf(ids: readonly string[], wide: string | undefined) {
+	let row = 0;
+	let col = 0;
+	const places = ids.map((id) => {
+		const span = id === wide ? CHOICE_COLUMNS : 1;
+		if (col + span > CHOICE_COLUMNS) {
+			row += 1;
+			col = 0;
+		}
+		const place = { row, col, span };
+		col += span;
+		return place;
+	});
+	return { places, rows: row + 1 };
+}
+
+/** Choose one of a few: radios drawn as cards, two to a row, stacked on a phone. */
 export function CardChoice<T extends string>({
 	label,
 	name,
 	options,
 	value,
 	onChange,
-	marks,
+	mark,
+	wide,
 }: {
 	label: string;
 	name: string;
 	options: readonly { id: T; label: string; note: string }[];
 	value: T;
 	onChange: (value: T) => void;
-	/** A mark for each option, drawn above its label. */
-	marks?: Record<T, ReactNode>;
+	/** Each option's mark, drawn before its label. */
+	mark?: (id: T) => ReactNode;
+	/** The option given a row of its own. */
+	wide?: T;
 }) {
 	const chosen = Math.max(
 		0,
 		options.findIndex((option) => option.id === value),
 	);
+	const { places, rows } = placesOf(
+		options.map((option) => option.id),
+		wide,
+	);
+	const place = places[chosen] ?? { row: 0, col: 0, span: 1 };
+	const spans = (id: T) => (id === wide ? "sm:col-span-2" : undefined);
 	return (
 		<fieldset className="m-0 grid gap-space-s border-0 p-0">
 			<legend className="mb-space-s p-0 text-small font-medium text-ink">{label}</legend>
 			<div className="relative">
-				<div className="choice-grid grid gap-space-s sm:grid-cols-3">
+				<div className="choice-grid grid gap-space-s sm:grid-cols-2">
 					{options.map((option) => (
 						<label
 							key={option.id}
-							className="press grid cursor-pointer content-start gap-space-2xs rounded-corner border border-line-strong bg-page px-space-l py-space-m has-focus-visible:outline-2 has-focus-visible:outline-accent"
+							className={cx(
+								"press flex cursor-pointer items-center gap-space-m rounded-corner border border-line-strong bg-page px-space-l py-space-m has-focus-visible:outline-2 has-focus-visible:outline-accent",
+								spans(option.id),
+							)}
 						>
 							<input
 								className="sr-only"
@@ -267,23 +302,37 @@ export function CardChoice<T extends string>({
 								checked={value === option.id}
 								onChange={() => onChange(option.id)}
 							/>
-							{marks && (
-								<span className="mb-space-xs flex h-8 items-center">{marks[option.id]}</span>
+							{mark && (
+								<span className="flex h-8 w-12 flex-none items-center justify-center">
+									{mark(option.id)}
+								</span>
 							)}
-							<span className="font-medium text-ink">{option.label}</span>
-							<span className="text-small text-muted">{option.note}</span>
+							<span className="grid gap-space-2xs">
+								<span className="font-medium text-ink">{option.label}</span>
+								<span className="text-small text-muted">{option.note}</span>
+							</span>
 						</label>
 					))}
 				</div>
 				{/* The chosen card's glow: a copy of the grid drawn chosen, clipped to the one chosen.
 				    The clip moves, so the glow slides across to a new choice rather than jumping. */}
 				<div
-					className="choice-glow choice-grid pointer-events-none absolute inset-0 grid gap-space-s sm:grid-cols-3"
-					style={{ "--i": chosen, "--n": options.length } as CSSProperties}
+					className="choice-glow choice-grid pointer-events-none absolute inset-0 grid gap-space-s sm:grid-cols-2"
+					style={
+						{
+							"--i": chosen,
+							"--n": options.length,
+							"--row": place.row,
+							"--col": place.col,
+							"--span": place.span,
+							"--rows": rows,
+							"--cols": CHOICE_COLUMNS,
+						} as CSSProperties
+					}
 					aria-hidden="true"
 				>
 					{options.map((option) => (
-						<span key={option.id} className="choice-ring rounded-corner" />
+						<span key={option.id} className={cx("choice-ring rounded-corner", spans(option.id))} />
 					))}
 				</div>
 			</div>

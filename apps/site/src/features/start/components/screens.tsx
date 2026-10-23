@@ -310,11 +310,8 @@ function InstallForm({
 						options={LOCATIONS}
 						value={location}
 						onChange={setLocation}
-						marks={{
-							auto: <LocationMark location="auto" />,
-							eu: <LocationMark location="eu" />,
-							us: <LocationMark location="us" />,
-						}}
+						wide="auto"
+						mark={markOf}
 					/>
 					<SubmitButton pending={pending ? "Starting…" : undefined}>Install</SubmitButton>
 				</Form>
@@ -322,6 +319,8 @@ function InstallForm({
 		</StartLayout>
 	);
 }
+
+const markOf = (location: Location) => <LocationMark location={location} />;
 
 function UpgradeScreen({
 	person,
