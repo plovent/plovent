@@ -15,6 +15,7 @@ import {
 
 import { Cell, CellGrid } from "../../../components/cells.tsx";
 import { Section } from "../../../components/section.tsx";
+import { Tweak } from "../../../components/tweak.tsx";
 import { Text } from "../../../components/ui/text.tsx";
 
 /** What Plovent does, by the job each part does in the loop. */
@@ -24,8 +25,8 @@ export function Features() {
 			<CellGrid>
 				<Cell icon={{ rest: ChartColumn, hover: ChartLine }} title="Web and product analytics">
 					<Text as="p">
-						Visitors, sources and pages, then trends, funnels, retention and paths, on
-						PostHog&apos;s definitions. Ask in the dashboard, over the API, or in SQL.
+						Visitors, sources and pages, then trends, funnels, retention and paths. Ask in the
+						dashboard, over the API, or in SQL.
 					</Text>
 				</Cell>
 				<Cell
@@ -56,10 +57,15 @@ export function Features() {
 					</Text>
 				</Cell>
 				<Cell icon={{ rest: Bot, hover: Wrench }} title="Your agent, within limits">
-					<Text as="p">
-						An MCP server gives your coding agent the view you have. It widens a rollout a step at a
-						time, up to the cap you set, and every change it makes is recorded and can be undone.
-					</Text>
+					<Tweak slot="features-agent">
+						{(variant, { made }) => (
+							<Text as="p">
+								{variant === 0
+									? "An MCP server gives your coding agent the view you have. It widens a rollout a step at a time, up to the cap you set, and every change it makes is recorded and can be undone."
+									: `An MCP server gives your coding agent the view you have. It widens a rollout a step at a time, up to your cap, and records every change, undoable like the ${made === "1" ? "one" : made} on this page.`}
+							</Text>
+						)}
+					</Tweak>
 				</Cell>
 			</CellGrid>
 		</Section>

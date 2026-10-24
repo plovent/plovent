@@ -6,8 +6,9 @@
  * second pulse takes the batch down the patch cable into the queue's LED bar.
  * At the roll the bar drains down to the storage shelf, a light per event.
  * Then your agent, the box on the desk, reads what landed down its own cable,
- * its ring of lights turning while it works, and sends a change back over the
- * air to the site on the device, where it shows as a line of its own.
+ * its ring of lights turning while it works, and when what it read calls for
+ * one, sends a change back over the air to the site on the device, where it
+ * shows as a line of its own and the page itself changes (../tweaks.ts).
  *
  * Nothing moves unless `live` says so, and every display reads what the
  * rack holds right now. Offscreen, or under reduced motion, it all arrives at
@@ -17,6 +18,7 @@
 
 import { live, ROLL_MS, type LiveEntry } from "../../../lib/live/live.ts";
 import type { Stage } from "../../../lib/stage.ts";
+import { drawAgent, makeChange, nextChange, THINK_MS } from "../tweaks.ts";
 import { DATA, HEIGHT, WIDTH } from "./data.gen.ts";
 
 export interface RackCounts {
@@ -74,12 +76,8 @@ const LIGHT_SPEED = 0.42;
 const BLINK = 110;
 const STEP = 70;
 const RIPPLE = 620;
-/** How long your agent works on what it read, and how fast its ring turns meanwhile. */
-const THINK = 1800;
+/** How fast your agent's ring turns while it works on what it read (THINK_MS). */
 const TURN = 80;
-
-/** The changes your agent sends, in turn: short enough for the phone's terminal. */
-const CHANGES = ["↑ new copy", "↑ cta 25%", "↑ fix 404", "↑ fast img", "↑ new cta"];
 
 const lengthOf = (line: Line) => {
 	let total = 0;
@@ -287,7 +285,7 @@ export function mountRack(svg: SVGSVGElement, { onCounts, onSay }: RackOptions):
 		after(now, ids.length * STEP, (emptied) =>
 			pulse(emptied, DATA.routes.stream, "landed", (arrived) => {
 				ids.forEach((id, index) => after(arrived, index * STEP, () => move([id], "shelf")));
-				after(arrived, ids.length * STEP, (t) => think(ids.length, t));
+				after(arrived, ids.length * STEP, (t) => think(t));
 			}),
 		);
 	};
@@ -295,23 +293,27 @@ export function mountRack(svg: SVGSVGElement, { onCounts, onSay }: RackOptions):
 	/** Your agent's ring turns while it works, from `thinking` until `thoughtUntil`. */
 	let thinking = 0;
 	let thoughtUntil = 0;
-	/** Your agent reads what landed down its cable, works on it, and sends the site a change over the air. */
-	const think = (read: number, now: number) =>
+	/**
+	 * Your agent reads what landed down its cable and works on it. When what it
+	 * has read calls for a change, it sends it over the air, and the page changes
+	 * as it reaches the device.
+	 */
+	const think = (now: number) =>
 		pulse(now, DATA.routes.feedback, "landed", (arrived) => {
 			if (!instant()) {
 				if (arrived >= thoughtUntil) thinking = arrived;
-				thoughtUntil = Math.max(thoughtUntil, arrived + THINK);
+				thoughtUntil = Math.max(thoughtUntil, arrived + THINK_MS);
 			}
-			after(arrived, THINK, (t) => {
-				const text = CHANGES[changes % CHANGES.length] ?? "";
+			after(arrived, THINK_MS, (t) => {
+				const next = nextChange();
+				if (!next) return;
 				ripple(t, change[0] ?? [0, 0], "change");
 				pulse(t, change, "change", () => {
 					changes++;
-					log.push(text);
+					log.push(next.short);
 					recount();
-					onSay(
-						`Your agent read ${read} ${read === 1 ? "event" : "events"} and sent the site a change: ${text.slice(2)}.`,
-					);
+					// The page says the change itself, and why (TweakStatus).
+					makeChange(next);
 				});
 			});
 		});
@@ -448,6 +450,8 @@ export function mountRack(svg: SVGSVGElement, { onCounts, onSay }: RackOptions):
 		{ rootMargin: "120px 0px" },
 	);
 	observer.observe(svg);
+	// While it is mounted, the rack runs your agent, and the page leaves it the rolls.
+	const release = drawAgent();
 	tick(performance.now());
 	keepTime();
 
@@ -465,6 +469,7 @@ export function mountRack(svg: SVGSVGElement, { onCounts, onSay }: RackOptions):
 			offRecorded();
 			offSent();
 			offRoll();
+			release();
 			for (const light of pulses) light.node.remove();
 			for (const ring of ripples) ring.node.remove();
 		},

@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import { PrincipleStash } from "./principle-stash.tsx";
 
 /**
@@ -5,7 +7,14 @@ import { PrincipleStash } from "./principle-stash.tsx";
  * to it. They're the people behind Plovent's own sites, so the list is short
  * and true rather than long.
  */
-export function ProofSites({ onVisit }: { onVisit?: (site: string, link: HTMLElement) => void }) {
+export function ProofSites({
+	onVisit,
+	thisPage = "and this page",
+}: {
+	onVisit?: (site: string, link: HTMLElement) => void;
+	/** The last item: this page itself. */
+	thisPage?: ReactNode;
+}) {
 	const link =
 		"inline-flex items-center gap-2 text-body text-ink no-underline transition-colors duration-200 ease-gentle hover:text-strong";
 	return (
@@ -40,7 +49,7 @@ export function ProofSites({ onVisit }: { onVisit?: (site: string, link: HTMLEle
 					<span className="font-display font-medium tracking-head">obrigado.dev</span>
 				</a>
 			</li>
-			<li className="text-small text-muted">and this page</li>
+			<li className="text-small text-muted">{thisPage}</li>
 		</ul>
 	);
 }

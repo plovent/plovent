@@ -1,4 +1,5 @@
 import { ProofSites } from "../../../components/proof-sites.tsx";
+import { Tweak } from "../../../components/tweak.tsx";
 import { Box, Row } from "../../../components/ui/box.tsx";
 import { Text } from "../../../components/ui/text.tsx";
 import { live } from "../../../lib/live/live.ts";
@@ -11,7 +12,16 @@ export function Proof() {
 				<Text variant="small" tone="muted">
 					Running on
 				</Text>
-				<ProofSites onVisit={(site, link) => live.capture("proof_clicked", { site }, link)} />
+				<ProofSites
+					onVisit={(site, link) => live.capture("proof_clicked", { site }, link)}
+					thisPage={
+						<Tweak slot="proof-this-page" as="span" inline>
+							{(variant, { seconds }) =>
+								variant === 0 ? "and this page" : `and this page, drawn for you in ${seconds} s`
+							}
+						</Tweak>
+					}
+				/>
 			</Row>
 		</Box>
 	);

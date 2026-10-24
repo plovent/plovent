@@ -58,6 +58,8 @@ export function mountWeatherScene(
 	target: WeatherTarget = "orb",
 	/** Whether hovering the sky names the weather: not behind a form, where it covers the fields. */
 	titled = true,
+	/** Called with the local weather's label once it is known. */
+	onWeather?: (label: string) => void,
 ) {
 	const id = ++nextId;
 	const now = new Date();
@@ -100,6 +102,7 @@ export function mountWeatherScene(
 			root.dataset.orbReady = "true";
 		} else if (message.type === "weather") {
 			if (titled) root.title = `${message.label} · Weather by Open-Meteo`;
+			onWeather?.(message.label);
 			root.dataset.orbWeather = "live";
 		} else {
 			failed = true;

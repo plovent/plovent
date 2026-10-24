@@ -72,6 +72,16 @@ const createLive = () => {
 	const pending: number[] = [];
 	// Captures made before the client finished loading.
 	const early: Array<[string, Record<string, unknown>]> = [];
+	// The last click, for the events the client makes of clicks itself: autocapture,
+	// rage clicks and dead clicks show where the click was, as the page's own do.
+	let lastClick: { from: Origin; at: number } | null = null;
+	const FROM_CLICK = new Set(["$autocapture", "$rageclick", "$dead_click"]);
+	const CLICK_MS = 4000;
+	const onClick = (event: MouseEvent) => {
+		const target = event.target instanceof Element ? event.target : null;
+		const control = target?.closest("a, button, summary, input, select, label, [role='button']");
+		lastClick = { from: control ?? { x: event.clientX, y: event.clientY }, at: Date.now() };
+	};
 
 	const set = (next: Partial<LiveSnapshot>) => {
 		snapshot = { ...snapshot, ...next };
@@ -156,7 +166,11 @@ const createLive = () => {
 			if (snapshot.status !== "idle") return;
 			set({ status: "loading" });
 			try {
-				const { createPostHog, version } = await import("@plovent/browser");
+				const [{ createPostHog, version }, { autocapture }, { deadClicks }] = await Promise.all([
+					import("@plovent/browser"),
+					import("@plovent/browser/autocapture"),
+					import("@plovent/browser/dead-clicks"),
+				]);
 				client = await createPostHog({
 					projectToken: "phc_plovent_site",
 					// Never contacted: `fetch` answers in the page.
@@ -170,21 +184,39 @@ const createLive = () => {
 					// No sendBeacon, so $pageleave goes through `fetch` as well.
 					navigator: { userAgent: navigator.userAgent, onLine: navigator.onLine, webdriver: false },
 					analytics: { load: "eager", flushAt: 4, flushInterval: 1200 },
+					// The pageview is captured below, once the page is listening, so it shows.
+					capturePageview: false,
+					capturePageleave: true,
+					// Clicks, changes and rage clicks, and clicks that change nothing, as on any site.
+					// There is no remote config to wait for.
+					extensions: [
+						autocapture({ waitForRemoteConfig: false, rageclick: true }),
+						deadClicks({ enabled: true }),
+					],
 				});
+				document.addEventListener("click", onClick, { capture: true, passive: true });
 				client.onEvent((info) => {
 					const at = origins.findIndex(([event]) => event === info.event);
+					const clicked =
+						at === -1 &&
+						FROM_CLICK.has(info.event) &&
+						lastClick &&
+						Date.now() - lastClick.at < CLICK_MS
+							? lastClick.from
+							: null;
 					const entry: LiveEntry = {
 						id: nextId++,
 						event: info.event,
 						properties: info.properties,
 						stage: "recorded",
 						recordedAt: Date.now(),
-						from: at === -1 ? null : (origins.splice(at, 1)[0]?.[1] ?? null),
+						from: at === -1 ? clicked : (origins.splice(at, 1)[0]?.[1] ?? null),
 					};
 					pending.push(entry.id);
 					set({ entries: [...snapshot.entries, entry] });
 					emit("recorded", entry);
 				});
+				client.capture("$pageview");
 				for (const [event, properties] of early.splice(0)) client.capture(event, properties);
 				setInterval(roll, ROLL_MS);
 				set({ status: "ready", version, nextRollAt: Date.now() + ROLL_MS });

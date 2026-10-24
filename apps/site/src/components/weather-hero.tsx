@@ -12,7 +12,13 @@ export function WeatherHero({ titled = true }: { titled?: boolean } = {}) {
 		const canvas = document.createElement("canvas");
 		canvas.setAttribute("aria-hidden", "true");
 		root.append(canvas);
-		const dispose = mountWeatherScene(root, canvas, "hero", titled);
+		// The local weather, once: the analytics demo reads it like any event.
+		let told = false;
+		const dispose = mountWeatherScene(root, canvas, "hero", titled, (label) => {
+			if (told) return;
+			told = true;
+			live.capture("weather_shown", { weather: label });
+		});
 		return () => {
 			dispose();
 			canvas.remove();

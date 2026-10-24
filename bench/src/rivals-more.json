@@ -622,7 +622,8 @@
           }
         ]
       ],
-      "note": "Team plan: errors and replay, no product analytics"
+      "note": "Team plan: errors and replay",
+      "lacks": ["No product analytics"]
     },
     {
       "name": "LogRocket",
@@ -1241,7 +1242,8 @@
           }
         ]
       ],
-      "note": "Priced by sessions, yearly only; analytics and errors unlimited"
+      "note": "Priced by sessions; analytics and errors unlimited",
+      "lacks": []
     },
     {
       "name": "Fullstory",
@@ -1772,7 +1774,8 @@
           }
         ]
       ],
-      "note": "Free to 30k sessions; every paid plan by quote"
+      "note": "Free to 30k sessions",
+      "lacks": ["Paid plans by quote only"]
     },
     {
       "name": "Hotjar (Contentsquare)",
@@ -2279,7 +2282,8 @@
           }
         ]
       ],
-      "note": "Growth, priced by the sessions those recordings need; replays are a sample of them"
+      "note": "Growth, priced by the sessions those recordings need",
+      "lacks": ["Replays only a sample of sessions"]
     },
     {
       "name": "Plausible",
@@ -2830,7 +2834,8 @@
           }
         ]
       ],
-      "note": "Starter: pageviews and events, no replay"
+      "note": "Starter: pageviews and events",
+      "lacks": ["No replay", "No error tracking"]
     },
     {
       "name": "Fathom Analytics",
@@ -3387,7 +3392,8 @@
           }
         ]
       ],
-      "note": "Pageviews and events, no replay"
+      "note": "Pageviews and events",
+      "lacks": ["No replay", "No error tracking"]
     },
     {
       "name": "Matomo Cloud",
@@ -3921,7 +3927,8 @@
           }
         ]
       ],
-      "note": "Priced by hits, some recordings included"
+      "note": "Priced by hits, some recordings included",
+      "lacks": ["No price for more recordings"]
     },
     {
       "name": "Simple Analytics",
@@ -4544,7 +4551,8 @@
           }
         ]
       ],
-      "note": "Pageviews and events, no replay"
+      "note": "Pageviews and events",
+      "lacks": ["No replay", "No error tracking"]
     },
     {
       "name": "Umami Cloud",
@@ -5083,7 +5091,8 @@
           }
         ]
       ],
-      "note": "Events; replay only on Business"
+      "note": "Events",
+      "lacks": ["Replay only on Business", "No error tracking"]
     },
     {
       "name": "LaunchDarkly",
@@ -5611,7 +5620,8 @@
           }
         ]
       ],
-      "note": "Replay and errors; flags priced by MAU on top"
+      "note": "Replay and errors",
+      "lacks": ["Flags priced by MAU on top", "No product analytics"]
     },
     {
       "name": "Statsig",
@@ -6126,7 +6136,8 @@
           }
         ]
       ],
-      "note": "Pro: events and replay; its exposures count as events too, so real bills run higher"
+      "note": "Pro: events and replay",
+      "lacks": ["Its exposures count as events too"]
     },
     {
       "name": "GrowthBook",
@@ -6668,7 +6679,8 @@
           }
         ]
       ],
-      "note": "Pro, one seat, events in its warehouse; no replay"
+      "note": "Pro, one seat, events in its warehouse",
+      "lacks": ["No replay", "No error tracking"]
     },
     {
       "name": "Google Analytics 4 / GA360",
@@ -7224,7 +7236,8 @@
           }
         ]
       ],
-      "note": "GA4 is free; GA360 by quote; no replay or errors"
+      "note": "GA4 is free; GA360 by quote",
+      "lacks": ["No replay", "No error tracking"]
     },
     {
       "name": "Pendo",
@@ -7691,7 +7704,8 @@
           }
         ]
       ],
-      "note": "Priced by monthly active users, by quote"
+      "note": "Priced by monthly active users",
+      "lacks": ["By quote only"]
     },
     {
       "name": "Datadog RUM",
@@ -8309,7 +8323,8 @@
           }
         ]
       ],
-      "note": "RUM with replay, for recorded sessions only; other sessions cost more"
+      "note": "RUM with replay, for recorded sessions",
+      "lacks": ["Other sessions cost more"]
     }
   ]
 }

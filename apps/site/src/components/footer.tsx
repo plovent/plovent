@@ -48,11 +48,6 @@ export function Footer() {
 			>
 				<Logo size="small" />
 				<Text as="p" variant="small" maxWidth="measure">
-					Plovent is independent and not affiliated with Cloudflare, PostHog, Amplitude, Mixpanel or
-					Heap. Their names and logos are their owners&apos; trademarks, used to describe
-					interoperability and to compare prices.
-				</Text>
-				<Text as="p" variant="small" maxWidth="measure">
 					<Text as="i" upright tone="ink">
 						Plovent
 					</Text>

@@ -3,6 +3,7 @@ import { useEffect } from "react";
 
 import { Frame } from "../components/frame.tsx";
 import { SiteNav } from "../components/site-nav.tsx";
+import { TweakStatus } from "../components/tweak.tsx";
 import { Box } from "../components/ui/box.tsx";
 import { Text } from "../components/ui/text.tsx";
 import { DashboardDemo } from "../features/dashboard-demo/components/dashboard-demo.tsx";
@@ -17,6 +18,7 @@ import { Hero } from "../features/landing/components/hero.tsx";
 import { Proof } from "../features/landing/components/proof.tsx";
 import { Questions } from "../features/landing/components/questions.tsx";
 import { YourData } from "../features/landing/components/your-data.tsx";
+import { runAgent } from "../features/landing/tweaks.ts";
 import { useEngagement } from "../features/landing/use-engagement.ts";
 import { live } from "../lib/live/live.ts";
 
@@ -30,10 +32,15 @@ function Landing() {
 		void live.start();
 	}, []);
 	useEngagement();
+	// Your agent, even where the rack is never drawn; the rack takes over once it is.
+	useEffect(() => runAgent(), []);
 
 	return (
 		<>
-			<SiteNav onDeploy={(link) => live.capture("cta_clicked", { cta: "nav_deploy" }, link)} />
+			<SiteNav
+				onDeploy={(link) => live.capture("cta_clicked", { cta: "nav_deploy" }, link)}
+				onPricing={(link) => live.capture("cta_clicked", { cta: "nav_pricing" }, link)}
+			/>
 			{/* What the nav and the toasts refract: a sibling of both, never an ancestor. */}
 			<Box id="page">
 				<Box as="main" id="top">
@@ -70,6 +77,7 @@ function Landing() {
 				<Footer />
 			</Box>
 			<EventToasts />
+			<TweakStatus />
 		</>
 	);
 }

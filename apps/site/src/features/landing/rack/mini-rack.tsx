@@ -3,6 +3,7 @@ import { type PointerEvent, type ReactNode, useEffect, useRef, useState } from "
 import { Drawing, DrawingPlate } from "../../../components/drawing.tsx";
 import { Droplet } from "../../../components/droplet.tsx";
 import { Morph } from "../../../components/morph.tsx";
+import { AgentRing } from "../../../components/tweak.tsx";
 import { Text } from "../../../components/ui/text.tsx";
 import { live } from "../../../lib/live/live.ts";
 import { reportError } from "../../../lib/report.ts";
@@ -11,13 +12,6 @@ import type { Rack, RackCounts } from "./rack.ts";
 
 const DESCRIPTION =
 	"A laptop, or on a touch screen a phone on a stand, its terminal listing the events this page records, beside a ten-unit desktop rack with two antennas on top: an edge server at the top, a queue with an LED bar and a countdown to the roll, a fan, a storage shelf of four drive sleds, a vent and a power strip. Patch cables run down the rack's front from the edge server to the queue and from the queue to the storage shelf, and a third from the storage shelf to your agent, a small box on the desk in front of the rack with a ring of lights on its top.";
-
-/** Your agent's swatch: the ring of lights on its top. */
-const Ring = () => (
-	<svg className="size-3 flex-none" viewBox="0 0 12 12" aria-hidden="true">
-		<circle cx="6" cy="6" r="4.2" fill="none" stroke="var(--agent-change)" strokeWidth="2.4" />
-	</svg>
-);
 
 /** The pipeline's stages, and your agent at its end, each a group of the drawing's parts (`data-group`). */
 const KEYS: ReadonlyArray<{
@@ -59,7 +53,7 @@ const KEYS: ReadonlyArray<{
 	{
 		id: "agent",
 		count: "changes",
-		swatch: <Ring />,
+		swatch: <AgentRing />,
 		label: "Your agent",
 		unit: ["tweak", "tweaks"],
 	},
@@ -89,7 +83,7 @@ const entranceOf = (scene: Element) =>
  * Where the visitor's own events are right now, as hardware: a laptop, or a
  * phone on a touch screen, that is this browser, beside a desktop rack whose
  * storage shelf is the table in your R2, and your agent on the desk, which
- * reads what lands there and sends the site a change. Tap it, and the event
+ * reads what lands there and, when it calls for one, sends the site a change. Tap it, and the event
  * you make shows on the device's screen.
  *
  * The page doesn't wait for it: the panel and its key come with the page, and

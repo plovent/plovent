@@ -14,6 +14,8 @@ export interface PriceRow {
 	name: string;
 	/** What the figure is for, under the name. */
 	note: string;
+	/** What it lacks, or charges on top: each said with a cross, in the theme's bad colour. */
+	lacks?: readonly string[];
 	/** USD a month: a figure, a range, or null where only a sale sets one. */
 	usd: number | { low: number; high: number } | null;
 	/** Said in place of a figure when there is none: "Quote". */
@@ -111,7 +113,24 @@ export function PriceBars({
 										(row.wordmark ?? row.name)
 									)}
 								</span>
-								<span className="text-small text-pretty text-muted">{row.note}</span>
+								{row.note && <span className="text-small text-pretty text-muted">{row.note}</span>}
+								{row.lacks && row.lacks.length > 0 && (
+									<ul className="m-0 flex list-none flex-wrap gap-x-3 gap-y-1 p-0 text-small text-bad">
+										{row.lacks.map((lack) => (
+											<li key={lack} className="inline-flex items-center gap-1">
+												<svg className="size-3 flex-none" viewBox="0 0 12 12" aria-hidden="true">
+													<path
+														d="M3 3l6 6M9 3l-6 6"
+														stroke="currentColor"
+														strokeWidth="1.6"
+														strokeLinecap="round"
+													/>
+												</svg>
+												{lack}
+											</li>
+										))}
+									</ul>
+								)}
 							</div>
 							<div
 								className={cx(

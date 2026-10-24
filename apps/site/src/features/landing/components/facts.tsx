@@ -1,13 +1,10 @@
 import { Stat, StatGrid, StatUnit } from "../../../components/stat.tsx";
+import { Tweak } from "../../../components/tweak.tsx";
 
 /** What is true about Plovent today, in numbers the repository backs. */
 export function Facts() {
 	return (
 		<StatGrid>
-			<Stat figure="8">
-				PostHog SDKs recorded under PostHog&apos;s own compliance contracts, replayed on every test
-				run.
-			</Stat>
 			<Stat
 				figure={
 					<>
@@ -15,8 +12,13 @@ export function Facts() {
 					</>
 				}
 			>
-				How far behind a dashboard number can be. Set by the pipeline&apos;s roll, and said up
-				front.
+				<Tweak as="span" slot="facts-roll">
+					{(variant, { landed }) =>
+						variant === 0
+							? "How far behind a dashboard number can be. Set by the pipeline's roll, and said up front."
+							: `How far behind a dashboard number can be. Here it's 5 s, and ${landed} of your events have landed.`
+					}
+				</Tweak>
 			</Stat>
 			<Stat
 				figure={

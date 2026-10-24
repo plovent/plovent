@@ -166,6 +166,8 @@
 	--info: oklch(42.4% 0.199 265.638);
 	--info-tint: oklch(93.2% 0.032 255.6 / 0.45);
 	--warn: oklch(50% 0.13 55);
+	/* what a product lacks, or costs on top: the calculator's crosses */
+	--bad: oklch(52% 0.19 27);
 	--warn-tint: oklch(93.1% 0.107 94.6 / 0.35);
 	--prop: var(--cf-dark-accent);
 
@@ -257,6 +259,7 @@
 		--info: oklch(70.7% 0.165 254.624);
 		--info-tint: oklch(38% 0.145 265.5 / 0.24);
 		--warn: oklch(80% 0.15 70);
+		--bad: oklch(70% 0.17 25);
 		--warn-tint: oklch(35.3% 0.079 65 / 0.37);
 		--prop: #fcad32;
 		--stage-recorded: oklch(73.9% 0.177 58.2);
@@ -324,6 +327,7 @@
 	--info: oklch(70.7% 0.165 254.624);
 	--info-tint: oklch(38% 0.145 265.5 / 0.24);
 	--warn: oklch(80% 0.15 70);
+	--bad: oklch(70% 0.17 25);
 	--warn-tint: oklch(35.3% 0.079 65 / 0.37);
 	--prop: #fcad32;
 	--stage-recorded: oklch(73.9% 0.177 58.2);
@@ -399,6 +403,8 @@
 	--color-info: var(--info);
 	--color-info-tint: var(--info-tint);
 	--color-warn: var(--warn);
+	--color-bad: var(--bad);
+	--color-agent-change: var(--agent-change);
 	--color-warn-tint: var(--warn-tint);
 	--color-prop: var(--prop);
 	--color-stage-recorded: var(--stage-recorded);

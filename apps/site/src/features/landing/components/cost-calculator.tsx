@@ -7,8 +7,11 @@ import { DisclosureButton } from "../../../components/disclosure.tsx";
 import { SeeOneMissing } from "../../../components/feedback-prompt.tsx";
 import { dearest, formatUsd, PriceBars, type PriceRow } from "../../../components/price-bars.tsx";
 import { Range } from "../../../components/range.tsx";
+import { Segmented } from "../../../components/segmented.tsx";
 import { Section } from "../../../components/section.tsx";
-import { Box, Grid, Stack } from "../../../components/ui/box.tsx";
+import { Tweak } from "../../../components/tweak.tsx";
+import { Box, Grid, Row, Stack } from "../../../components/ui/box.tsx";
+import { Text } from "../../../components/ui/text.tsx";
 import { openFeedback } from "../../../lib/feedback.ts";
 import { live } from "../../../lib/live/live.ts";
 import {
@@ -94,12 +97,23 @@ const spoken = (events: number) =>
 			? `${events / 1e3} thousand`
 			: String(events);
 
-/** A self-serve plan's note: free, its monthly price beside the yearly one, or past its largest. */
-const planNote = (plan: Plan | null, free: number, largest: number) => {
-	if (plan === null) return `Past its ${short(largest)}-event plan, by quote`;
-	if (plan.annual === 0) return `Free to ${short(free)} events`;
-	return `Billed yearly; ${formatUsd(plan.monthly)} billed monthly`;
+/** A self-serve plan's facts: free, or billed yearly (its monthly price said), or past its largest, a quote. */
+const planFacts = (plan: Plan | null, free: number, largest: number) => {
+	if (plan === null) return { note: "", lacks: [`Quote only past ${short(largest)} events`] };
+	if (plan.annual === 0) return { note: `Free to ${short(free)} events`, lacks: [] };
+	return { note: "", lacks: [] };
 };
+
+/** How the prices are billed: month to month, or a year at a time, shown as a month's share. */
+type Billing = "monthly" | "yearly";
+const BILLING = [
+	{ value: "monthly", label: "Monthly" },
+	{ value: "yearly", label: "Yearly" },
+] as const satisfies ReadonlyArray<{ value: Billing; label: string }>;
+
+/** A self-serve plan's price as billed: yearly where it's sold yearly. */
+const planUsd = (plan: Plan, billing: Billing) =>
+	billing === "yearly" ? plan.annual : plan.monthly;
 
 /** PostHog's month: product analytics at its anonymous price, session replay and error tracking. */
 const posthogAt = (stop: Stop, r: number) =>
@@ -117,7 +131,7 @@ const gap = (stop: Stop, r: number) => {
 	return null;
 };
 
-const rowsAt = (stop: Stop, r: number): PriceRow[] => [
+const rowsAt = (stop: Stop, r: number, billing: Billing): PriceRow[] => [
 	{
 		name: "Plovent",
 		note: "Your own Cloudflare bill: analytics, replay, errors and alerts",
@@ -136,21 +150,25 @@ const rowsAt = (stop: Stop, r: number): PriceRow[] => [
 	},
 	{
 		name: "PostHog",
-		note:
+		note: posthogAt(stop, r) === 0 ? "Inside its free tiers" : "Analytics, replay and errors",
+		lacks:
 			posthogAt(stop, r) === 0
-				? "Inside its free tiers"
-				: `Analytics, replay and errors; ${formatUsd(posthogAt(stop, r) - stop.posthog.anonymous + stop.posthog.identified)} with identified events`,
+				? []
+				: [
+						`${formatUsd(posthogAt(stop, r) - stop.posthog.anonymous + stop.posthog.identified)} if events are identified`,
+					],
 		usd: posthogAt(stop, r),
 		// PostHog asks for its lockup, not its name set beside its mark.
 		wordmark: <Mark src="/logos/posthog.svg" dark="/logos/posthog-dark.svg" wide alt="PostHog" />,
 		href: LINKS.PostHog,
 		onVisit: visit("posthog"),
 	},
-	amplitudeRow(stop, RECORDINGS[r] ?? 0),
-	mixpanelRow(stop, RECORDINGS[r] ?? 0),
+	amplitudeRow(stop, RECORDINGS[r] ?? 0, billing),
+	mixpanelRow(stop, RECORDINGS[r] ?? 0, billing),
 	{
 		name: "Heap",
-		note: `Prices sessions; free to ${FREE.heapSessions.toLocaleString("en-US")} a month, replay an add-on`,
+		note: `Free to ${FREE.heapSessions.toLocaleString("en-US")} sessions a month`,
+		lacks: ["Paid plans by quote only", "Replay an add-on"],
 		usd: null,
 		none: "Sales only",
 		logo: <Mark src="/logos/heap.svg" dark="/logos/heap-dark.svg" />,
@@ -175,15 +193,31 @@ const QUOTED_FIRST = [
 	"hotjar",
 ];
 
+/** A cell's price as billed, falling back to the way it is sold where it isn't sold the other. */
+const priceOf = (
+	cell: { monthly: number | null; yearly: number | null } | null,
+	billing: Billing,
+) =>
+	cell === null
+		? null
+		: billing === "yearly"
+			? (cell.yearly ?? cell.monthly)
+			: (cell.monthly ?? cell.yearly);
+
 /** The other products at a stop, dearest first: loaded only when the longer list opens. */
-const moreRowsAt = (more: More, e: number, r: number) =>
+const moreRowsAt = (more: More, e: number, r: number, billing: Billing) =>
 	more
 		.map((product) => {
 			const cell = product.grid[e]?.[r] ?? null;
 			const row: PriceRow = {
 				name: product.name,
-				note: cell?.yearly ? `${product.note}; billed yearly` : product.note,
-				usd: cell?.usd ?? null,
+				note: product.note,
+				// Sold only one way: its price that way, said where it's the other way that's missing.
+				lacks:
+					billing === "monthly" && cell && cell.monthly === null
+						? [...product.lacks, "Yearly only"]
+						: product.lacks,
+				usd: priceOf(cell, billing),
 				none: "Quote",
 				...(cell?.from ? { prefix: "from" } : {}),
 				logo: <Mark src={`/logos/${product.slug}.svg`} dark={`/logos/${product.slug}-dark.svg`} />,
@@ -194,7 +228,10 @@ const moreRowsAt = (more: More, e: number, r: number) =>
 			return {
 				row,
 				// Quotes above every figure, in the order above; then figures, dearest first.
-				rank: cell === null ? -1e9 + (quoted === -1 ? QUOTED_FIRST.length : quoted) : -cell.usd,
+				rank:
+					cell === null
+						? -1e9 + (quoted === -1 ? QUOTED_FIRST.length : quoted)
+						: -(priceOf(cell, billing) ?? 0),
 			};
 		})
 		.sort((a, b) => a.rank - b.rank)
@@ -204,7 +241,7 @@ const moreRowsAt = (more: More, e: number, r: number) =>
  * Amplitude Plus: its events plan, with 10k recordings included. It sells no
  * more on Plus; past them, Growth's add-on, by quote.
  */
-const amplitudeRow = (stop: Stop, recordings: number): PriceRow => {
+const amplitudeRow = (stop: Stop, recordings: number, billing: Billing): PriceRow => {
 	const base = {
 		name: "Amplitude Plus",
 		none: "Quote",
@@ -213,17 +250,21 @@ const amplitudeRow = (stop: Stop, recordings: number): PriceRow => {
 		onVisit: visit("amplitude"),
 	};
 	if (stop.amplitude === null)
-		return { ...base, note: planNote(null, FREE.amplitude, LARGEST.amplitude), usd: null };
+		return { ...base, ...planFacts(null, FREE.amplitude, LARGEST.amplitude), usd: null };
+	const included = `${short(REPLAY.amplitude.included)} recordings included`;
 	if (recordings > REPLAY.amplitude.included)
 		return {
 			...base,
-			note: `Plus includes ${short(REPLAY.amplitude.included)} recordings; more needs Growth, by quote`,
+			note: included,
+			lacks: ["More recordings need Growth, by quote"],
 			usd: null,
 		};
+	const plan = planFacts(stop.amplitude, FREE.amplitude, LARGEST.amplitude);
 	return {
 		...base,
-		note: `${planNote(stop.amplitude, FREE.amplitude, LARGEST.amplitude)}; ${short(REPLAY.amplitude.included)} recordings included`,
-		usd: stop.amplitude.annual,
+		note: [plan.note, included].filter(Boolean).join("; "),
+		lacks: plan.lacks,
+		usd: planUsd(stop.amplitude, billing),
 	};
 };
 
@@ -232,7 +273,7 @@ const amplitudeRow = (stop: Stop, recordings: number): PriceRow => {
  * replay add-on whose price only its signed-in plan builder shows, so the
  * figure is a floor; past that, Enterprise, by quote.
  */
-const mixpanelRow = (stop: Stop, recordings: number): PriceRow => {
+const mixpanelRow = (stop: Stop, recordings: number, billing: Billing): PriceRow => {
 	const base = {
 		name: "Mixpanel Growth",
 		none: "Quote",
@@ -241,25 +282,29 @@ const mixpanelRow = (stop: Stop, recordings: number): PriceRow => {
 		onVisit: visit("mixpanel"),
 	};
 	if (stop.mixpanel === null)
-		return { ...base, note: planNote(null, FREE.mixpanel, LARGEST.mixpanel), usd: null };
+		return { ...base, ...planFacts(null, FREE.mixpanel, LARGEST.mixpanel), usd: null };
+	const included = `${short(REPLAY.mixpanel.included)} recordings included`;
 	if (recordings > REPLAY.mixpanel.addOnUpTo)
 		return {
 			...base,
-			note: `Past ${short(REPLAY.mixpanel.addOnUpTo)} recordings, Enterprise, by quote`,
+			note: included,
+			lacks: [`Past ${short(REPLAY.mixpanel.addOnUpTo)} recordings, Enterprise by quote`],
 			usd: null,
 		};
+	const plan = planFacts(stop.mixpanel, FREE.mixpanel, LARGEST.mixpanel);
+	const note = [plan.note, included].filter(Boolean).join("; ");
 	if (recordings > REPLAY.mixpanel.included)
 		return {
 			...base,
-			note: `Plus a replay add-on past ${short(REPLAY.mixpanel.included)} recordings, priced only after sign-up`,
-			usd: stop.mixpanel.annual,
+			note,
+			lacks: [
+				`Replay add-on past ${short(REPLAY.mixpanel.included)}, priced only after sign-up`,
+				...plan.lacks,
+			],
+			usd: planUsd(stop.mixpanel, billing),
 			prefix: "from",
 		};
-	return {
-		...base,
-		note: `${planNote(stop.mixpanel, FREE.mixpanel, LARGEST.mixpanel)}; ${short(REPLAY.mixpanel.included)} recordings included`,
-		usd: stop.mixpanel.annual,
-	};
+	return { ...base, note, lacks: plan.lacks, usd: planUsd(stop.mixpanel, billing) };
 };
 
 /**
@@ -271,6 +316,7 @@ export function CostCalculator() {
 	const [index, setIndex] = useState(START);
 	const [r, setR] = useState(START_RECORDINGS);
 	const [open, setOpen] = useState(false);
+	const [billing, setBilling] = useState<Billing>("monthly");
 	const [more, setMore] = useState<More | null>(null);
 	const toggle = () => {
 		setOpen((was) => !was);
@@ -284,8 +330,8 @@ export function CostCalculator() {
 	const stop = STOPS[index] ?? STOPS[START];
 	if (!stop) return null;
 	const saving = gap(stop, r);
-	const main = rowsAt(stop, r);
-	const extra = open && more ? moreRowsAt(more, index, r) : null;
+	const main = rowsAt(stop, r, billing);
+	const extra = open && more ? moreRowsAt(more, index, r, billing) : null;
 	// One scale for every bar, so a long bar in the longer list reads against the rest.
 	const scale = Math.max(dearest(main), extra ? dearest(extra) : 0);
 	const recordings = RECORDINGS[r] ?? 0;
@@ -299,6 +345,17 @@ export function CostCalculator() {
 
 	return (
 		<Section id="cost" title="What a month costs">
+			<Box marginBottom="l">
+				<Tweak slot="cost-lede">
+					{(variant) => (
+						<Text as="p" variant="lede" tone="muted" wrap="balance">
+							{variant === 0
+								? "Compare all you like. We'll save you the trouble: Plovent was literally engineered to be the best."
+								: "Still comparing? Fair. Every price here is read off the product's own pricing page."}
+						</Text>
+					)}
+				</Tweak>
+			</Box>
 			<Frame>
 				<Grid gap="2xl">
 					<Grid gap="m">
@@ -326,20 +383,31 @@ export function CostCalculator() {
 								record(stop.events, RECORDINGS[next] ?? 0, input);
 							}}
 						/>
-						{/* A flex box, so the label sets the line's height with its dot or without. */}
-						<Box display="flex" aria-live="polite">
-							<Label tone={saving?.less ? "accent" : "muted"} dot={saving?.less}>
-								{saving?.text ?? "\u00a0"}
-							</Label>
-						</Box>
+						<Row flexWrap alignItems="center" justifyContent="between" gapX="l" gapY="s">
+							{/* A flex box, so the label sets the line's height with its dot or without. */}
+							<Box display="flex" aria-live="polite">
+								<Label tone={saving?.less ? "accent" : "muted"} dot={saving?.less}>
+									{saving?.text ?? "\u00a0"}
+								</Label>
+							</Box>
+							<Segmented
+								label="Billing"
+								options={BILLING}
+								value={billing}
+								onChange={(next) => {
+									setBilling(next);
+									live.capture("calculator_billing", { billing: next });
+								}}
+							/>
+						</Row>
 					</Grid>
 					<PriceBars rows={main} per="/mo" scale={scale} />
 					<Stack gap="2xl">
-						<Box>
+						<Row flexWrap alignItems="center" gapX="l" gapY="s">
 							<DisclosureButton open={open} controls="more-products" onToggle={toggle}>
 								{open ? "Hide" : "Show"} {MORE_COUNT} more products
 							</DisclosureButton>
-						</Box>
+						</Row>
 						{open && extra && (
 							<Box id="more-products" minWidth="0">
 								<PriceBars rows={extra} per="/mo" scale={scale} />

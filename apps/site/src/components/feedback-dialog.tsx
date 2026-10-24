@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type SubmitEvent, useEffect, useRef, useState } from "react";
 
 import { FEEDBACK_KINDS, type FeedbackKind, onOpenFeedback } from "../lib/feedback.ts";
 
@@ -21,6 +21,9 @@ const SAID: Record<Exclude<FeedbackOutcome, "sent">, string> = {
 	unavailable: "The form can't send right now. Write to feedback@plovent.com instead.",
 	failed: "That didn't go through. Try again, or write to feedback@plovent.com.",
 };
+
+/** A form field's text: a file, or a field that isn't there, is no text. */
+const textOf = (value: FormDataEntryValue | null) => (typeof value === "string" ? value : "");
 
 /** Turnstile's browser API, as far as the dialog uses it. */
 interface Turnstile {
@@ -112,7 +115,7 @@ export function FeedbackDialog({
 		[siteKey],
 	);
 
-	const submit = async (event: FormEvent<HTMLFormElement>) => {
+	const submit = async (event: SubmitEvent<HTMLFormElement>) => {
 		event.preventDefault();
 		const form = event.currentTarget;
 		const data = new FormData(form);
@@ -120,10 +123,10 @@ export function FeedbackDialog({
 		const outcome = await onSend(
 			{
 				kind,
-				subject: String(data.get("subject") ?? ""),
-				message: String(data.get("message") ?? ""),
-				reply: String(data.get("reply") ?? ""),
-				website: String(data.get("website") ?? ""),
+				subject: textOf(data.get("subject")),
+				message: textOf(data.get("message")),
+				reply: textOf(data.get("reply")),
+				website: textOf(data.get("website")),
 				token,
 			},
 			form,
@@ -215,6 +218,15 @@ export function FeedbackDialog({
 						className={field}
 						autoComplete="email"
 					/>
+					<span className="text-label text-muted">
+						Used only to reply.{" "}
+						<a
+							className="text-ink underline decoration-line-strong underline-offset-3"
+							href="/privacy#contact"
+						>
+							How we handle it
+						</a>
+					</span>
 				</label>
 				{/* Not for people: hidden from sight and from the keyboard, so only a bot fills it. */}
 				<input

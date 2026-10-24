@@ -3,7 +3,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { privacyNotice } from "virtual:plovent/privacy";
 
 import { Label } from "../components/label.tsx";
-import { ChoicesLink, Notice } from "../components/privacy.tsx";
+import { ChoicesLink, ContactNotice, Notice } from "../components/privacy.tsx";
 import { SiteNav } from "../components/site-nav.tsx";
 import { Box, Stack } from "../components/ui/box.tsx";
 import { Text } from "../components/ui/text.tsx";
@@ -29,7 +29,7 @@ export const Route = createFileRoute("/privacy")({
 			{
 				name: "description",
 				content:
-					"How this site measures its use: what is collected, the cookie, when you are asked, how long it is kept, and erasure.",
+					"How this site measures its use: what is collected, the cookie, when you are asked, how long it is kept, and erasure; and what happens to what you send through its feedback form.",
 			},
 		],
 	}),
@@ -60,6 +60,9 @@ function Privacy() {
 							</Text>
 						</Stack>
 						<Notice notice={notice ?? undefined} />
+						<Box marginTop="3xl">
+							<ContactNotice />
+						</Box>
 					</Box>
 				</Box>
 				<Footer />

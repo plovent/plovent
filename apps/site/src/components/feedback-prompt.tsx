@@ -1,3 +1,4 @@
+import { cx } from "../lib/cx.ts";
 import { openFeedback } from "../lib/feedback.ts";
 
 /**
@@ -18,6 +19,27 @@ export function SeeOneMissing({ onOpen }: { onOpen: () => void }) {
 			<span className="text-muted">
 				. We&apos;re probably cheaper, and if we&apos;re not, we want to know.
 			</span>
+		</p>
+	);
+}
+
+/** Under the questions: one they didn't find. `held` keeps its place, unseen and out of reach. */
+export function AskYourOwn({ held = false }: { held?: boolean }) {
+	return (
+		<p
+			className={cx("m-0 text-body text-muted", held && "invisible")}
+			aria-hidden={held || undefined}
+			inert={held}
+		>
+			Didn&apos;t find yours?{" "}
+			<button
+				type="button"
+				onClick={() => openFeedback("other")}
+				className="cursor-pointer border-0 bg-transparent p-0 text-accent-ink underline decoration-line-strong underline-offset-3 hover:decoration-accent"
+			>
+				Ask us
+			</button>
+			, and we&apos;ll answer it here too.
 		</p>
 	);
 }

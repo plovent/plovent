@@ -11,7 +11,8 @@
 
 import { useLayoutEffect, useRef } from "react";
 
-const animateIn = (el: HTMLElement, blur: boolean) => {
+/** Rises `el` into place, with a short blur unless `blur` is false. */
+export const riseIn = (el: HTMLElement, blur = true) => {
 	// A value that changes again mid-animation just updates: restarting from
 	// zero on every change would flicker.
 	if (el.getAnimations().some((a) => a.playState === "running")) return;
@@ -40,7 +41,7 @@ export function Morph({ value, onGlass = false }: { value: string | number; onGl
 	useLayoutEffect(() => {
 		if (previous.current === value) return;
 		previous.current = value;
-		if (ref.current) animateIn(ref.current, !onGlass);
+		if (ref.current) riseIn(ref.current, !onGlass);
 	}, [value, onGlass]);
 	return (
 		<span ref={ref} className={onGlass ? "inline-block will-change-transform" : "inline-block"}>

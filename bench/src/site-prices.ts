@@ -193,19 +193,30 @@ export const STOPS: readonly Stop[] = ${JSON.stringify(stops)};
 const more = `// Written by bench/src/site-prices.ts (pnpm bench:prices): re-run it rather than editing this file.
 // Read from each vendor's own pricing page or calculator data on the date in MORE_READ.
 
-/** The other products the calculator lists, by group: a price at every stop, \`[events][recordings]\`. */
+/**
+ * The other products the calculator lists: a price at every stop, \`[events][recordings]\`,
+ * billed monthly and billed yearly (a month's share), each null where it isn't sold that
+ * way; the whole cell null where only a quote sets one.
+ */
 export const MORE = ${JSON.stringify(
 	MORE.products.map((product) => ({
 		name: product.name,
 		slug: product.slug,
 		group: product.group,
 		note: product.note,
+		lacks: product.lacks,
 		link: product.link,
 		grid: product.grid.map((row) =>
 			row.map((cell) =>
 				cell.quote || cell.usd === null
 					? null
-					: { usd: cell.usd, yearly: cell.billed === "yearly", from: cell.prefix === "from" },
+					: {
+							// A free plan is free billed either way.
+							monthly:
+								cell.billed === "monthly" || cell.usd === 0 ? cell.usd : (cell.monthly ?? null),
+							yearly: cell.billed === "yearly" ? cell.usd : null,
+							from: cell.prefix === "from",
+						},
 			),
 		),
 	})),

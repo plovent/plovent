@@ -23,6 +23,12 @@
 	}
 }
 
+/* One column no wider than its box, however wide what's in it would like to be:
+   a long command truncates instead of widening the column. */
+@utility grid-cols-single {
+	grid-template-columns: minmax(0, 1fr);
+}
+
 /* A key's row: its swatch, what it names, and a count. */
 @utility grid-cols-key {
 	grid-template-columns: auto minmax(0, 1fr) auto;

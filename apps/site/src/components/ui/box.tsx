@@ -77,7 +77,11 @@ const JUSTIFY = {
 } as const;
 const ALIGN_CONTENT = { start: "content-start", center: "content-center" } as const;
 /** Grid presets: each knows where it stacks to one column (styles/primitives.css). */
-const COLUMNS = { hero: "grid-cols-hero", section: "grid-cols-section" } as const;
+const COLUMNS = {
+	hero: "grid-cols-hero",
+	section: "grid-cols-section",
+	single: "grid-cols-single",
+} as const;
 const MAX_WIDTH = {
 	content: "max-w-content",
 	lede: "max-w-lede",

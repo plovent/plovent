@@ -4,6 +4,7 @@ import { AgentCopy } from "../../../components/agent-copy.tsx";
 import { CloudflareLogo } from "../../../components/cloudflare-logo.tsx";
 import { ButtonList } from "../../../components/button.tsx";
 import { InstallCommand } from "../../../components/install-command.tsx";
+import { Tweak } from "../../../components/tweak.tsx";
 import { Box, Grid, Row } from "../../../components/ui/box.tsx";
 import { Text } from "../../../components/ui/text.tsx";
 import { WeatherHero } from "../../../components/weather-hero.tsx";
@@ -36,7 +37,7 @@ export function Hero() {
 				gap="hero"
 				passThrough
 			>
-				<Grid alignContent="center" gap="xl" passThrough>
+				<Grid columns="single" alignContent="center" gap="xl" passThrough>
 					{/* The headline arrives word by word, 40ms apart: first view only. */}
 					<Text as="h1" id="hero-title" variant="h1" tone="hero-ink">
 						{HEADLINE.map((word, i) => (
@@ -48,31 +49,47 @@ export function Hero() {
 							</Fragment>
 						))}
 					</Text>
-					<Text as="p" variant="lede" tone="hero-copy" maxWidth="lede" enter={380}>
-						Analytics, errors, replays, flags and experiments: who visits, what they do, what broke
-						and whether the last change worked, kept in your own account where you and your agent
-						can act on it. Today, a site you understand; next, one that improves itself.
-					</Text>
-					<ButtonList
-						enter={440}
-						actions={[
-							{
-								label: "Sign in with Cloudflare",
-								icon: <CloudflareLogo height={18} />,
-								variant: "cloudflare",
-								href: "/auth/cloudflare",
-								onClick: (event) =>
-									live.capture("cta_clicked", { cta: "hero_sign_in" }, event.currentTarget),
-							},
-							{
-								label: "Read the docs",
-								variant: "glass",
-								href: "/docs",
-								onClick: (event) =>
-									live.capture("cta_clicked", { cta: "hero_docs" }, event.currentTarget),
-							},
-						]}
-					/>
+					<Tweak slot="hero-lede" passThrough>
+						{(variant) => (
+							<Text as="p" variant="lede" tone="hero-copy" maxWidth="lede" enter={380}>
+								{variant === 0
+									? "Analytics, errors, replays, flags and experiments: who visits, what they do, what broke and whether the last change worked, kept in your own account where you and your agent can act on it. Today, a site you understand; next, one that improves itself."
+									: "Analytics, errors, replays, flags and experiments, kept in your own Cloudflare account, where your agent can act on them. As it just did here."}
+							</Text>
+						)}
+					</Tweak>
+					<Tweak slot="hero-actions" passThrough>
+						{(variant) => (
+							<ButtonList
+								enter={440}
+								actions={[
+									{
+										label: "Sign in with Cloudflare",
+										icon: <CloudflareLogo height={18} />,
+										variant: "cloudflare",
+										href: "/auth/cloudflare",
+										onClick: (event) =>
+											live.capture("cta_clicked", { cta: "hero_sign_in" }, event.currentTarget),
+									},
+									variant === 0
+										? {
+												label: "Read the docs",
+												variant: "glass",
+												href: "/docs",
+												onClick: (event) =>
+													live.capture("cta_clicked", { cta: "hero_docs" }, event.currentTarget),
+											}
+										: {
+												label: "See it live",
+												variant: "glass",
+												href: "#dashboard",
+												onClick: (event) =>
+													live.capture("cta_clicked", { cta: "hero_live" }, event.currentTarget),
+											},
+								]}
+							/>
+						)}
+					</Tweak>
 					<Row flexWrap alignItems="center" gap="m">
 						<AgentCopy
 							enter={500}

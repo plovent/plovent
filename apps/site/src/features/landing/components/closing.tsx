@@ -1,5 +1,6 @@
 import { ButtonList } from "../../../components/button.tsx";
 import { CloudflareLogo } from "../../../components/cloudflare-logo.tsx";
+import { Tweak } from "../../../components/tweak.tsx";
 import { Box, Stack } from "../../../components/ui/box.tsx";
 import { Text } from "../../../components/ui/text.tsx";
 import { live } from "../../../lib/live/live.ts";
@@ -17,9 +18,15 @@ export function Closing() {
 			aria-labelledby="closing-title"
 		>
 			<Stack marginX="auto" maxWidth="content" alignItems="start" gap="xl">
-				<Text as="h2" id="closing-title" variant="h2" tone="strong" maxWidth="lede">
-					See your own site the way this page sees you.
-				</Text>
+				<Tweak slot="closing-title">
+					{(variant, { events }) => (
+						<Text as="h2" id="closing-title" variant="h2" tone="strong" maxWidth="lede">
+							{variant === 0
+								? "See your own site the way this page sees you."
+								: `You made ${events} events here. See your own site this way.`}
+						</Text>
+					)}
+				</Tweak>
 				<ButtonList
 					actions={[
 						{

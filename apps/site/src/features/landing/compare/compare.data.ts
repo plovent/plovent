@@ -179,8 +179,8 @@ export const ROWS: ReadonlyArray<Row> = [
 		group: "Product",
 		feature: "Native mobile SDKs",
 		cells: {
-			Plovent: { mark: "partial", text: "PostHog's, not recorded" },
-			"Plovent Hosted": { mark: "partial", text: "PostHog's, not recorded" },
+			Plovent: { mark: "partial", text: "web and Worker only" },
+			"Plovent Hosted": { mark: "partial", text: "web and Worker only" },
 			PostHog: { mark: "yes" },
 			Amplitude: { mark: "yes" },
 			Mixpanel: { mark: "yes" },
@@ -518,13 +518,8 @@ export const FAQ: ReadonlyArray<{ q: string; a: string; source: string }> = [
 		source: "apps/site/content/docs/deploy.mdx#what-it-is",
 	},
 	{
-		q: "Can I keep using PostHog's SDKs?",
-		a: "As a way in, not as a promise of parity: point the SDK's api_host at https://<your deployment>/posthog. What is promised is the SDKs and versions recorded in COMPATIBILITY.md (posthog-js, -node, -python, -go, -ruby, -php, -dotnet and -rs) and the features it marks supported. PostHog's mobile SDKs send the same batches but are not recorded, so they are supported rather than promised.",
-		source: "COMPATIBILITY.md#what-is-promised; COMPATIBILITY.md#recorded-sdks",
-	},
-	{
 		q: "How fresh is the data?",
-		a: "Events land in the tables on a five-minute roll and dashboard answers are cached for five minutes, so a number can be up to about five minutes behind, where PostHog's is readable in seconds. An SDK's event is acknowledged as quickly as PostHog acknowledges it. A faster path for urgent errors is planned, not built.",
+		a: "Events land in the tables on a five-minute roll and dashboard answers are cached for five minutes, so a number can be up to about five minutes behind. A faster path for urgent errors is planned, not built.",
 		source: "COMPATIBILITY.md#what-is-not-promised-freshness; ROADMAP.md#freshness-has-two-paths",
 	},
 	{
@@ -545,7 +540,7 @@ export const FAQ: ReadonlyArray<{ q: string; a: string; source: string }> = [
 	},
 	{
 		q: "Is Plovent affiliated with Cloudflare?",
-		a: "No. Plovent is independent and not affiliated with Cloudflare or PostHog.",
+		a: "No. Plovent is independent and not affiliated with Cloudflare.",
 		source: "apps/site/src/components/footer.tsx (line 28); NOTICE",
 	},
 	{

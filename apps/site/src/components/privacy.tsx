@@ -51,3 +51,44 @@ export function Notice({ notice }: { notice: ComponentProps<typeof PrivacyNotice
 		</Text>
 	);
 }
+
+/**
+ * The site's own addition to the notice: the feedback form, which the
+ * deployment's notice can't know about, since it describes the analytics.
+ */
+export function ContactNotice() {
+	return (
+		<div className="privacy-notice">
+			<section id="contact" aria-labelledby="contact-title">
+				<h2 id="contact-title">If you write to us</h2>
+				<p>
+					The feedback form asks what it&apos;s about, a subject, your message and your email
+					address. We use them only to read what you wrote and to answer you: our legitimate
+					interest in replying to someone who has written to us.
+				</p>
+				<ul>
+					<li>
+						<strong>Cloudflare</strong> runs the form&apos;s server. Its Turnstile checks that a
+						person, not a bot, is sending, from signals about your browser, and its Email Service
+						delivers the message to feedback@plovent.com, which it forwards to our mailbox.
+					</li>
+					<li>
+						The page&apos;s analytics records that the form was sent and what it was about, never
+						what you wrote or your address.
+					</li>
+					<li>
+						We keep your message and address in our mailbox for as long as the conversation needs
+						them, and delete them when you ask.
+					</li>
+				</ul>
+				<p>
+					To see, correct or delete what you sent, write to{" "}
+					<a className={TEXT_LINK} href="mailto:amir@principlestash.com">
+						amir@principlestash.com
+					</a>
+					.
+				</p>
+			</section>
+		</div>
+	);
+}
