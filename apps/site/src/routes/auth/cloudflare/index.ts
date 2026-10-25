@@ -5,6 +5,7 @@ import {
 	SIGN_IN_SCOPES,
 	TOKEN_SCOPES,
 } from "../../../features/start/cloudflare.ts";
+import { RENEW_SCOPE } from "../../../features/start/installer/oauth.ts";
 import { LOCATIONS } from "../../../features/start/journey.ts";
 import { challengeOf, randomToken } from "../../../features/start/seal.ts";
 import { cloudflareOf, type PendingInstall, startTrip } from "../../../features/start/session.ts";
@@ -36,10 +37,11 @@ export const Route = createFileRoute("/auth/cloudflare/")({
 					challenge: await challengeOf(verifier),
 					redirectUri: `${url.origin}/auth/cloudflare/callback`,
 					// The tokens' consent asks again for the install's too: a grant holds what it asked for.
+					// An install's may renew, so it never stops to ask again; signing in's may not.
 					scopes: tokens
-						? [...SIGN_IN_SCOPES, ...INSTALL_SCOPES, ...TOKEN_SCOPES]
+						? [...SIGN_IN_SCOPES, ...INSTALL_SCOPES, ...TOKEN_SCOPES, RENEW_SCOPE]
 						: install
-							? [...SIGN_IN_SCOPES, ...INSTALL_SCOPES]
+							? [...SIGN_IN_SCOPES, ...INSTALL_SCOPES, RENEW_SCOPE]
 							: SIGN_IN_SCOPES,
 				});
 				return new Response(null, { status: 302, headers: { Location: location } });

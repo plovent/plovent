@@ -100,6 +100,12 @@
 	background-size: 16px 16px;
 }
 
+/* The browser library's marker: left out of the page's recordings and autocapture,
+   for what is secret, as a token shown once. Selected whole where it is selected. */
+@utility plovent-no-capture {
+	user-select: all;
+}
+
 /* Liquid glass (@liquidglassjs/core) as a layer under its host's content. */
 @utility glass-layer {
 	position: absolute;

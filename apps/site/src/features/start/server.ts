@@ -76,26 +76,18 @@ export const loadAccount = createServerFn({ method: "GET" })
 export const beginInstall = createServerFn({ method: "POST" })
 	.validator((input: { accountId: string; name: string; location: string }) => input)
 	.handler(async ({ data }) => {
-		const { cloudflare, session, account } = await accountFor(data.accountId);
+		const { account } = await accountFor(data.accountId);
 		const name = data.name.trim();
 		const problem = nameProblem(name, account);
 		if (problem) return { problem };
 		if (branchOf(account).kind !== "install")
 			return { problem: "This account can't install Plovent" };
 		const location = LOCATIONS.find((one) => one.id === data.location)?.id ?? "auto";
-		// Signed in to read only: Cloudflare is asked again, for what installing takes.
-		if (!session.canInstall)
-			return {
-				authorize: `/auth/cloudflare?${new URLSearchParams({ account: account.id, name, location })}`,
-			};
-		try {
-			return { installId: await cloudflare.install(session.token, account, { name, location }) };
-		} catch (error) {
-			const { CloudflareError, NeedsWorkersPaid } = await import("./cloudflare.ts");
-			if (error instanceof NeedsWorkersPaid) return { needsWorkersPaid: true as const };
-			if (error instanceof CloudflareError) return { problem: error.message };
-			throw error;
-		}
+		// Cloudflare is asked again each time, for what installing takes and to renew it as it
+		// runs: the install starts back from its consent (routes/auth/cloudflare/callback.ts).
+		return {
+			authorize: `/auth/cloudflare?${new URLSearchParams({ account: account.id, name, location })}`,
+		};
 	});
 
 export const loadInstall = createServerFn({ method: "GET" })
@@ -105,6 +97,18 @@ export const loadInstall = createServerFn({ method: "GET" })
 		const install = await cloudflare.progress(session.token, data.accountId, data.installId);
 		if (!install) throw redirect({ to: "/start/$account", params: { account: data.accountId } });
 		return install;
+	});
+
+/** A done install's admin token, shown once: Plovent forgets it as it hands it over. */
+export const revealAdminToken = createServerFn({ method: "POST" })
+	.validator((input: { accountId: string; installId: string }) => input)
+	.handler(async ({ data }) => {
+		const { cloudflare, session, account } = await accountFor(data.accountId);
+		// Full access to the deployment: only to someone who could have deployed it.
+		if (!account.canDeploy) return { token: null };
+		return {
+			token: await cloudflare.revealAdminToken(session.token, data.accountId, data.installId),
+		};
 	});
 
 /** Where the stand-in keeps the hosted waitlist, in `vite dev`. */

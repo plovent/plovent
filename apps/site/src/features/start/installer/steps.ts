@@ -1,0 +1,719 @@
+/**
+ * What each step of an install does in the account, through Cloudflare's
+ * API alone (research/install-engine-2026-10-24). Every step can be run
+ * again: it looks for what it makes before making it, and notes each thing
+ * made as soon as it is, so a retry after a failure, or after Cloudflare was
+ * busy, carries on from where the last try stopped.
+ */
+
+import { LOCATIONS, type Location } from "../journey.ts";
+import { DEPLOYMENT_TAG, partsOf, type StepId, tablePartsOf } from "../install.ts";
+import {
+	type Fill,
+	filled,
+	pipelineSql,
+	type Release,
+	type ReleaseAsset,
+	type ReleaseStore,
+	type WorkerBundle,
+} from "./release.ts";
+import { API, ApiError, type Rest } from "./rest.ts";
+
+/** What an install has made, noted as it goes. */
+export interface Made {
+	bucket?: boolean;
+	expiry?: boolean;
+	catalog?: boolean;
+	queueId?: string;
+	databaseId?: string;
+	/** auth's migrations applied, by name. */
+	migrated?: string[];
+	tablesTokenId?: string;
+	analyticsTokenId?: string;
+	/** Why the analytics token wasn't made, where it wasn't: the install goes on without it. */
+	analyticsNote?: string;
+	maintained?: boolean;
+	/** Each table's stream, sink and pipeline ids, by the stream's binding. */
+	streams: Record<string, string>;
+	sinks: Record<string, string>;
+	pipelines: Record<string, string>;
+	subdomain?: string;
+	/** The edge Worker, first without its auth binding, as auth binds it back. */
+	edge?: boolean;
+	auth?: boolean;
+	linked?: boolean;
+	workflows: string[];
+	consumer?: boolean;
+	routes?: boolean;
+	namespaceId?: string;
+	applicationId?: string;
+	updateTokenId?: string;
+	/** Why the update token wasn't made, where it wasn't. */
+	updatesNote?: string;
+}
+
+export const nothingMade = (): Made => ({
+	streams: {},
+	sinks: {},
+	pipelines: {},
+	workflows: [],
+});
+
+/** What an install holds that Cloudflare shows once or nobody else may read: kept sealed. */
+export interface Kept {
+	tablesToken?: string;
+	analyticsToken?: string;
+	/** The edge Worker's own secrets (README, the deployment's secrets). */
+	secrets?: Record<string, string>;
+	authSecret?: string;
+	projectToken?: string;
+	updateToken?: string;
+}
+
+export interface StepContext {
+	api: Rest;
+	install: { name: string; location: Location };
+	release: Release;
+	store: ReleaseStore;
+	made: Made;
+	kept: Kept;
+	/** Whether the person has let Plovent make tokens in the account. */
+	mayMakeTokens: boolean;
+	/** Keeps what was made so far: called after each thing made. */
+	save: () => Promise<void>;
+	fetch: typeof fetch;
+}
+
+/** The install stops for the person: a consent to give, or a sign-in that lapsed. */
+export class NeedsYou extends Error {}
+
+/** Not there yet, as a Worker just deployed: asked again in a while. */
+export class NotYet extends Error {}
+
+/** Something to put right in the account before the install can go on. */
+export class FixFirst extends Error {}
+
+const placing = (location: Location) => LOCATIONS.find((one) => one.id === location);
+
+// The steps.
+
+async function bucket({ api, install, release, made, save }: StepContext) {
+	const { bucket: name } = partsOf(install.name);
+	if (!made.bucket) {
+		if (!(await api.find(`/r2/buckets/${name}`))) {
+			const hint = placing(install.location)?.hint;
+			await api.post("/r2/buckets", { name, ...(hint ? { locationHint: hint } : {}) });
+		}
+		made.bucket = true;
+		await save();
+	}
+	if (!made.expiry) {
+		// Setting rules replaces them all: Cloudflare's own, and any the person added, stay.
+		const current = await api.find<{ rules?: { id: string }[] }>(`/r2/buckets/${name}/lifecycle`);
+		const ours = new Set(release.expiry.map((rule) => rule.id));
+		await api.put(`/r2/buckets/${name}/lifecycle`, {
+			rules: [
+				...(current?.rules ?? []).filter((rule) => !ours.has(rule.id)),
+				...release.expiry.map((rule) => ({
+					id: rule.id,
+					enabled: true,
+					conditions: { prefix: rule.prefix },
+					deleteObjectsTransition: { condition: { type: "Age", maxAge: rule.days * 86_400 } },
+				})),
+			],
+		});
+		made.expiry = true;
+		await save();
+	}
+	if (!made.catalog) {
+		const catalog = await api.find<{ status?: string }>(`/basin-catalog/${name}`);
+		if (catalog?.status !== "active") await api.post(`/basin-catalog/${name}/enable`);
+		made.catalog = true;
+		await save();
+	}
+}
+
+async function queue({ api, install, release, made, save }: StepContext) {
+	const parts = partsOf(install.name);
+	if (!made.queueId) {
+		const found = await api.get<{ queue_id: string; queue_name: string }[]>(
+			`/queues?name=${encodeURIComponent(parts.queue)}`,
+		);
+		made.queueId =
+			found.find((one) => one.queue_name === parts.queue)?.queue_id ??
+			(await api.post<{ queue_id: string }>("/queues", { queue_name: parts.queue })).queue_id;
+		await save();
+	}
+	if (!made.databaseId) {
+		const found = await api.get<{ uuid: string; name: string }[]>(
+			`/d1/database?name=${encodeURIComponent(parts.database)}`,
+		);
+		const where = placing(install.location);
+		made.databaseId =
+			found.find((one) => one.name === parts.database)?.uuid ??
+			(
+				await api.post<{ uuid: string }>("/d1/database", {
+					name: parts.database,
+					...(where?.hint ? { primary_location_hint: where.hint } : {}),
+					...(where?.jurisdiction ? { jurisdiction: where.jurisdiction } : {}),
+				})
+			).uuid;
+		await save();
+	}
+	// As `wrangler d1 migrations apply` keeps them, so a later apply agrees.
+	const query = (sql: string) =>
+		api.post<{ results?: { name?: string }[] }[]>(`/d1/database/${made.databaseId}/query`, { sql });
+	await query(
+		'CREATE TABLE IF NOT EXISTS "d1_migrations"(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL);',
+	);
+	const applied = new Set(
+		(await query('SELECT name FROM "d1_migrations" ORDER BY id'))[0]?.results?.map(
+			(row) => row.name,
+		),
+	);
+	for (const migration of release.migrations) {
+		if (applied.has(migration.name)) continue;
+		await query(
+			`${migration.sql}\nINSERT INTO "d1_migrations" (name) values ('${migration.name.replaceAll("'", "''")}');`,
+		);
+	}
+	made.migrated = release.migrations.map((migration) => migration.name);
+	await save();
+}
+
+/** A permission group's id, by its name: Cloudflare says names may change, ids don't, so it looks. */
+async function groupsNamed(api: Rest, names: readonly string[]) {
+	const groups = await api.get<{ id: string; name: string }[]>("/tokens/permission_groups");
+	return names.map((name) => {
+		const group = groups.find((one) => one.name === name);
+		if (!group) throw new FixFirst(`Cloudflare offers no "${name}" permission in this account`);
+		return { id: group.id };
+	});
+}
+
+/**
+ * A token of this name, made anew: one an earlier try made, whose value was
+ * never kept, goes first, so no token is left that nothing holds.
+ */
+async function freshToken(api: Rest, name: string, policies: unknown[]) {
+	const tokens = await api.get<{ id: string; name: string }[]>("/tokens?per_page=50");
+	for (const token of tokens.filter((one) => one.name === name))
+		await api.delete(`/tokens/${token.id}`);
+	return api.post<{ id: string; value: string }>("/tokens", { name, policies });
+}
+
+async function tokens({ api, install, made, kept, mayMakeTokens, save }: StepContext) {
+	if (!mayMakeTokens)
+		throw new NeedsYou("Cloudflare asks you to let Plovent make the deployment's tokens");
+	const parts = partsOf(install.name);
+	const account = { [`com.cloudflare.api.account.${api.accountId}`]: "*" };
+	if (!kept.tablesToken) {
+		// Writes the tables (the sinks, compaction) and reads them (Basin SQL), as the
+		// dashboard's R2 Admin Read & Write does.
+		const token = await freshToken(api, parts.tablesToken, [
+			{
+				effect: "allow",
+				resources: account,
+				permission_groups: await groupsNamed(api, [
+					"Workers R2 Data Catalog Write",
+					"Workers R2 Storage Write",
+					"Workers R2 SQL Read",
+				]),
+			},
+		]);
+		kept.tablesToken = token.value;
+		made.tablesTokenId = token.id;
+		await save();
+	}
+	if (!kept.analyticsToken && !made.analyticsNote) {
+		// Only the health check's count of rows Pipelines dropped: without it, it goes on.
+		try {
+			const token = await freshToken(api, parts.analyticsToken, [
+				{
+					effect: "allow",
+					resources: account,
+					permission_groups: await groupsNamed(api, ["Account Analytics Read"]),
+				},
+			]);
+			kept.analyticsToken = token.value;
+			made.analyticsTokenId = token.id;
+		} catch (error) {
+			if (error instanceof ApiError && error.passing) throw error;
+			made.analyticsNote = error instanceof Error ? error.message : String(error);
+		}
+		await save();
+	}
+}
+
+const ROLL_SECONDS = 300;
+const ROW_GROUP_BYTES = 256 * 1024 * 1024;
+
+/** The id of what a Pipelines list holds by this name, or null. */
+async function idNamed(api: Rest, kind: "streams" | "sinks" | "pipelines", name: string) {
+	const found = await api.get<{ id: string; name: string }[]>(
+		`/pipelines/v1/${kind}?name=${encodeURIComponent(name)}&per_page=100`,
+	);
+	return found.find((one) => one.name === name)?.id ?? null;
+}
+
+async function tables({ api, install, release, made, kept, save }: StepContext) {
+	const parts = partsOf(install.name);
+	const token = kept.tablesToken;
+	if (!token) throw new NeedsYou("The tables' token isn't made yet");
+	if (!made.maintained) {
+		// Before any table exists, so each is made compacted, its old snapshots expiring
+		// (scripts/provision.ts says why for both).
+		await api.post(`/basin-catalog/${parts.bucket}/credential`, { token });
+		await api.post(`/basin-catalog/${parts.bucket}/maintenance-configs`, {
+			compaction: { state: "enabled", target_size_mb: "128" },
+			snapshot_expiration: { state: "enabled", max_snapshot_age: "7d", min_snapshots_to_keep: 1 },
+		});
+		made.maintained = true;
+		await save();
+	}
+	for (const table of release.tables) {
+		const names = tablePartsOf(install.name, table.table);
+		if (!made.streams[table.binding]) {
+			made.streams[table.binding] =
+				(await idNamed(api, "streams", names.stream)) ??
+				(
+					await api.post<{ id: string }>("/pipelines/v1/streams", {
+						name: names.stream,
+						format: { type: "json" },
+						// Records arrive through the Worker's binding alone.
+						http: { enabled: false, authentication: true },
+						worker_binding: { enabled: true },
+						schema: { fields: table.fields },
+					})
+				).id;
+			await save();
+		}
+		if (!made.sinks[table.binding]) {
+			made.sinks[table.binding] =
+				(await idNamed(api, "sinks", names.sink)) ??
+				(
+					await api.post<{ id: string }>("/pipelines/v1/sinks", {
+						name: names.sink,
+						type: "r2_data_catalog",
+						format: { type: "parquet", compression: "zstd", row_group_bytes: ROW_GROUP_BYTES },
+						config: {
+							account_id: api.accountId,
+							bucket: parts.bucket,
+							namespace: table.namespace,
+							table_name: table.table,
+							token,
+							rolling_policy: { interval_seconds: ROLL_SECONDS },
+						},
+					})
+				).id;
+			await save();
+		}
+		if (!made.pipelines[table.binding]) {
+			made.pipelines[table.binding] =
+				(await idNamed(api, "pipelines", names.pipeline)) ??
+				(
+					await api.post<{ id: string }>("/pipelines/v1/pipelines", {
+						name: names.pipeline,
+						sql: pipelineSql(table, names.stream, names.sink),
+					})
+				).id;
+			await save();
+		}
+	}
+}
+
+const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+
+const randomBytes = (count: number) => crypto.getRandomValues(new Uint8Array(count));
+const hex = (count: number) =>
+	Array.from(randomBytes(count), (byte) => byte.toString(16).padStart(2, "0")).join("");
+const base64 = (count: number) => btoa(String.fromCharCode(...randomBytes(count)));
+
+/** A project token: `phc_` and 32 letters and digits, as scripts/configure.ts writes one. */
+export function projectToken() {
+	// 248 is the largest multiple of 62 a byte holds: above it, a byte is drawn again.
+	let token = "phc_";
+	while (token.length < 36)
+		for (const byte of randomBytes(32))
+			if (byte < 248 && token.length < 36) token += LETTERS[byte % LETTERS.length];
+	return token;
+}
+
+async function secrets({ kept, save }: StepContext) {
+	kept.secrets ??= {
+		ADMIN_TOKEN: hex(32),
+		ERASURE_TOKEN: hex(32),
+		ENCRYPTION_KEY: base64(32),
+		MCP_STATE_SECRET: base64(32),
+	};
+	kept.authSecret ??= base64(32);
+	kept.projectToken ??= projectToken();
+	await save();
+}
+
+interface Binding {
+	type: string;
+	name: string;
+	[key: string]: unknown;
+}
+
+interface Metadata {
+	bindings?: Binding[];
+	[key: string]: unknown;
+}
+
+/** What fills a release's placeholders for this install. */
+export function fillOf(context: StepContext): Fill {
+	const { api, install, made, kept } = context;
+	const parts = partsOf(install.name);
+	const where = placing(install.location);
+	const subdomain = made.subdomain ?? "";
+	return {
+		name: parts.worker,
+		authName: parts.auth,
+		account: api.accountId,
+		subdomain,
+		url: `https://${parts.worker}.${subdomain}.workers.dev`,
+		authUrl: `https://${parts.auth}.${subdomain}.workers.dev`,
+		bucket: parts.bucket,
+		queue: parts.queue,
+		database: made.databaseId ?? "",
+		databaseName: parts.database,
+		projectToken: kept.projectToken ?? "",
+		image: context.release.image,
+		jurisdiction: where?.jurisdiction ?? "",
+		locationHint: where?.hint ?? "",
+		...Object.fromEntries(
+			Object.entries(made.streams).map(([binding, id]) => [`stream:${binding}`, id]),
+		),
+	};
+}
+
+/** Each location hint as the privacy notice names its region (scripts/provision.ts). */
+const REGIONS: Record<string, string> = {
+	weur: "Western Europe",
+	enam: "Eastern North America",
+	apac: "Asia-Pacific",
+	oc: "Oceania",
+};
+
+/**
+ * Where the deployment keeps its data, as scripts/configure.ts sets it:
+ * `JURISDICTION`, which keeps every Durable Object there, and
+ * `DATA_LOCATION`, which the privacy notice says. Nothing where the person
+ * chose Anywhere.
+ */
+export function whereKept(location: Location): Record<string, string> {
+	const where = placing(location);
+	const tables = where?.hint
+		? `${REGIONS[where.hint] ?? where.hint} for the tables (R2 location hint ${where.hint}, best effort)`
+		: null;
+	const objects = where?.jurisdiction
+		? `the ${where.jurisdiction.toUpperCase()} for everything else (Cloudflare's ${where.jurisdiction} jurisdiction for Durable Objects)`
+		: null;
+	const said =
+		tables && objects
+			? `${tables}, and ${objects}`
+			: tables
+				? `${tables}, and wherever Cloudflare places everything else`
+				: null;
+	return {
+		...(where?.jurisdiction ? { JURISDICTION: where.jurisdiction } : {}),
+		...(said ? { DATA_LOCATION: said } : {}),
+	};
+}
+
+/** Cloudflare's content type for an asset, by its extension. */
+const TYPES: Record<string, string> = {
+	html: "text/html",
+	css: "text/css",
+	js: "application/javascript",
+	mjs: "application/javascript",
+	json: "application/json",
+	svg: "image/svg+xml",
+	png: "image/png",
+	jpg: "image/jpeg",
+	webp: "image/webp",
+	ico: "image/x-icon",
+	woff2: "font/woff2",
+	txt: "text/plain",
+	wasm: "application/wasm",
+};
+const typeOf = (path: string) =>
+	TYPES[path.slice(path.lastIndexOf(".") + 1).toLowerCase()] ?? "application/octet-stream";
+
+/** A file's bytes in base64, a slice at a time, as one large spread would overflow the stack. */
+async function base64Of(blob: Blob) {
+	const bytes = new Uint8Array(await blob.arrayBuffer());
+	let binary = "";
+	for (let at = 0; at < bytes.length; at += 0x8000)
+		binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+	return btoa(binary);
+}
+
+/** A Worker's static files, sent as Cloudflare asks for those it hasn't: the upload's token. */
+async function uploadAssets(
+	{ api, store }: StepContext,
+	script: string,
+	files: readonly ReleaseAsset[],
+) {
+	const session = await api.post<{ jwt: string; buckets?: string[][] }>(
+		`/workers/scripts/${script}/assets-upload-session`,
+		{
+			manifest: Object.fromEntries(
+				files.map((file) => [file.name, { hash: file.hash, size: file.size }]),
+			),
+		},
+	);
+	let jwt = session.jwt;
+	for (const bucket of session.buckets ?? []) {
+		const form = new FormData();
+		for (const hash of bucket) {
+			const file = files.find((one) => one.hash === hash);
+			if (!file) continue;
+			const content = await base64Of(await store.file(file.key));
+			form.append(hash, new File([content], hash, { type: typeOf(file.name) }));
+		}
+		const answer = await api.raw<{ jwt?: string } | null>(
+			`${API}/accounts/${api.accountId}/workers/assets/upload?base64=true`,
+			{ method: "POST", headers: { Authorization: `Bearer ${session.jwt}` }, body: form },
+		);
+		if (answer?.jwt) jwt = answer.jwt;
+	}
+	return jwt;
+}
+
+/** Uploads one Worker: its metadata filled, its secrets bound, and `leave` bindings left out. */
+async function upload(
+	context: StepContext,
+	bundle: WorkerBundle,
+	script: string,
+	options: {
+		secrets: Record<string, string>;
+		/** Plain values it is given besides its release's. */
+		vars?: Record<string, string>;
+		leave?: (binding: Binding) => boolean;
+		tags?: string[];
+	},
+) {
+	const metadata = filled(bundle.metadata, fillOf(context)) as Metadata;
+	const added = { ...options.vars, ...options.secrets };
+	metadata.bindings = [
+		...(metadata.bindings ?? []).filter(
+			(binding) => !options.leave?.(binding) && !(binding.name in added),
+		),
+		...Object.entries(options.vars ?? {}).map(([name, text]) => ({
+			type: "plain_text",
+			name,
+			text,
+		})),
+		...Object.entries(options.secrets).map(([name, text]) => ({
+			type: "secret_text",
+			name,
+			text,
+		})),
+	];
+	if (options.tags) metadata.tags = options.tags;
+	if (bundle.assets)
+		metadata.assets = {
+			jwt: await uploadAssets(context, script, bundle.assets.files),
+			...(bundle.assets.config ? { config: bundle.assets.config } : {}),
+		};
+	const form = new FormData();
+	form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
+	for (const module of bundle.modules)
+		form.append(
+			module.name,
+			new File([await context.store.file(module.key)], module.name, {
+				type: module.type ?? "application/javascript+module",
+			}),
+		);
+	await context.api.form(
+		"PUT",
+		`/workers/scripts/${script}?excludeScript=true&bindings_inherit=strict`,
+		form,
+	);
+	return metadata;
+}
+
+async function workers(context: StepContext) {
+	const { api, install, release, made, kept, save } = context;
+	const parts = partsOf(install.name);
+	if (!made.subdomain) {
+		const subdomain = await api.find<{ subdomain: string }>("/workers/subdomain");
+		if (!subdomain)
+			throw new FixFirst(
+				"This account has no workers.dev subdomain yet: choose one in the dashboard (Workers & Pages), then try again",
+			);
+		made.subdomain = subdomain.subdomain;
+		await save();
+	}
+	const own = kept.secrets;
+	if (!own || !kept.authSecret || !kept.tablesToken) throw new Error("Its secrets aren't made yet");
+	const secretsOfEdge = {
+		...own,
+		R2_SQL_TOKEN: kept.tablesToken,
+		R2_CATALOG_TOKEN: kept.tablesToken,
+		...(kept.analyticsToken ? { ACCOUNT_ANALYTICS_TOKEN: kept.analyticsToken } : {}),
+	};
+	const vars = whereKept(install.location);
+	const bindsAuth = (binding: Binding) =>
+		binding.type === "service" && binding.service === parts.auth;
+	// The two bind each other: the edge Worker first without auth, then auth, then the edge again.
+	if (!made.edge && !made.auth) {
+		await upload(context, release.edge, parts.worker, {
+			secrets: secretsOfEdge,
+			vars,
+			leave: bindsAuth,
+			tags: [DEPLOYMENT_TAG],
+		});
+		made.edge = true;
+		await save();
+	}
+	if (!made.auth) {
+		await upload(context, release.auth, parts.auth, {
+			secrets: { BETTER_AUTH_SECRET: kept.authSecret },
+		});
+		made.auth = true;
+		await save();
+	}
+	let metadata: Metadata | null = null;
+	if (!made.linked) {
+		metadata = await upload(context, release.edge, parts.worker, {
+			secrets: secretsOfEdge,
+			vars,
+			tags: [DEPLOYMENT_TAG],
+		});
+		made.linked = true;
+		await save();
+	}
+	metadata ??= filled(release.edge.metadata, fillOf(context)) as Metadata;
+	for (const binding of metadata.bindings ?? []) {
+		if (binding.type !== "workflow" || typeof binding.workflow_name !== "string") continue;
+		if (made.workflows.includes(binding.workflow_name)) continue;
+		await api.put(`/workflows/${binding.workflow_name}`, {
+			script_name: parts.worker,
+			class_name: binding.class_name,
+		});
+		made.workflows.push(binding.workflow_name);
+		await save();
+	}
+	if (!made.consumer) {
+		const consumers = await api.get<
+			{ consumer_id: string; script?: string; script_name?: string }[]
+		>(`/queues/${made.queueId}/consumers`);
+		if (!consumers.some((one) => (one.script ?? one.script_name) === parts.worker))
+			await api.post(`/queues/${made.queueId}/consumers`, {
+				type: "worker",
+				script_name: parts.worker,
+				dead_letter_queue: null,
+				settings: { batch_size: 100, max_retries: 3, max_wait_time_ms: 2000 },
+			});
+		made.consumer = true;
+		await save();
+	}
+	if (!made.routes) {
+		for (const script of [parts.worker, parts.auth])
+			await api.post(`/workers/scripts/${script}/subdomain`, {
+				enabled: true,
+				previews_enabled: false,
+			});
+		made.routes = true;
+		await save();
+	}
+}
+
+async function daily({ api, install, release, made, save }: StepContext) {
+	const parts = partsOf(install.name);
+	if (!made.namespaceId) {
+		const namespaces = await api.get<{ id: string; script?: string; class?: string }[]>(
+			"/workers/durable_objects/namespaces?per_page=1000",
+		);
+		const namespace = namespaces.find(
+			(one) => one.script === parts.worker && one.class === release.daily.className,
+		);
+		if (!namespace) throw new NotYet("The daily job's Durable Object isn't there yet");
+		made.namespaceId = namespace.id;
+		await save();
+	}
+	if (!made.applicationId) {
+		const applications = await api.get<{ id: string; name: string }[]>("/containers/applications");
+		made.applicationId =
+			applications.find((one) => one.name === parts.application)?.id ??
+			(
+				await api.post<{ id: string }>("/containers/applications", {
+					name: parts.application,
+					scheduling_policy: "default",
+					configuration: { image: release.image, instance_type: release.daily.instanceType },
+					instances: 0,
+					max_instances: 1,
+					constraints: { tiers: [1, 2] },
+					durable_objects: { namespace_id: made.namespaceId },
+					rollout_active_grace_period: 0,
+				})
+			).id;
+		await save();
+	}
+}
+
+/**
+ * The one token the deployment keeps, for its own updates: it can redeploy
+ * its two Workers and nothing else (Individual Workers Editor). Cloudflare
+ * doesn't say how a token names one Worker; this is the form its R2 tokens
+ * take, untried. Where it is refused, the install goes on without it, and
+ * updates are deployed with a token of the person's own.
+ */
+async function updates({ api, install, made, kept, save }: StepContext) {
+	if (made.updateTokenId || made.updatesNote) return;
+	const parts = partsOf(install.name);
+	try {
+		const script = (name: string) => `com.cloudflare.edge.worker.script.${api.accountId}_${name}`;
+		const token = await freshToken(api, parts.token, [
+			{
+				effect: "allow",
+				resources: { [script(parts.worker)]: "*", [script(parts.auth)]: "*" },
+				permission_groups: await groupsNamed(api, ["Individual Workers Editor"]),
+			},
+		]);
+		kept.updateToken = token.value;
+		made.updateTokenId = token.id;
+		await save();
+		await api.patch(`/workers/scripts/${parts.worker}/secrets-bulk`, {
+			secrets: { UPDATE_TOKEN: { name: "UPDATE_TOKEN", type: "secret_text", text: token.value } },
+		});
+	} catch (error) {
+		if (error instanceof ApiError && error.passing) throw error;
+		made.updatesNote = error instanceof Error ? error.message : String(error);
+	}
+	await save();
+}
+
+/** The quick checks of scripts/smoke.ts, those a new deployment can pass. */
+async function checks(context: StepContext) {
+	const fill = fillOf(context);
+	const ask = async (url: string) => {
+		try {
+			return await context.fetch(url, { redirect: "manual" });
+		} catch {
+			return null;
+		}
+	};
+	const openapi = await ask(`${fill.url}/v0/openapi.json`);
+	if (openapi?.status !== 200) throw new NotYet("It doesn't answer yet");
+	const api = await ask(`${fill.url}/v0`);
+	if (api?.status !== 401) throw new NotYet("Its API doesn't ask for a token yet");
+	const keys = await ask(`${fill.authUrl}/api/auth/jwks`);
+	if (keys?.status !== 200) throw new NotYet("Its sign-in doesn't answer yet");
+}
+
+export const STEPS: Record<StepId, (context: StepContext) => Promise<void>> = {
+	bucket,
+	queue,
+	tokens,
+	tables,
+	secrets,
+	workers,
+	daily,
+	updates,
+	checks,
+};

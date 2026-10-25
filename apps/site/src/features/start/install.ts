@@ -1,8 +1,9 @@
 /**
  * What installing Plovent does in an account, step by step, as the installer
- * screen shows it: the six steps of /docs/deploy, said by what each leaves
- * behind, then the checks, then the one token the deployment keeps for its
- * own updates.
+ * screen shows it: the steps of /docs/deploy, said by what each leaves
+ * behind, in the order Cloudflare needs them: the tables' sinks write with
+ * a token the install makes, and the token for its updates can only name
+ * Workers already there. Then the checks.
  */
 
 import type { Location } from "./journey.ts";
@@ -10,10 +11,12 @@ import type { Location } from "./journey.ts";
 export const STEP_IDS = [
 	"bucket",
 	"queue",
-	"image",
 	"tokens",
+	"tables",
 	"secrets",
 	"workers",
+	"daily",
+	"updates",
 	"checks",
 ] as const;
 export type StepId = (typeof STEP_IDS)[number];
@@ -26,9 +29,12 @@ export interface Step {
 	label: string;
 	detail: string;
 	state: StepState;
-	/** Why it failed, in words to act on. */
+	/** Why it failed, or what it waits on you for, in words to act on. */
 	error?: string;
 }
+
+/** The tag an install gives a deployment's main Worker, by which signing in finds it again. */
+export const DEPLOYMENT_TAG = "plovent:deployment";
 
 /** An install as the screen shows it. */
 export interface Install {
@@ -39,6 +45,8 @@ export interface Install {
 	/** Where the deployment answers once its Workers are up. */
 	url: string;
 	steps: Step[];
+	/** Done, whether its admin token waits to be shown, once. */
+	adminTokenHeld?: boolean;
 }
 
 /**
@@ -58,7 +66,21 @@ export function partsOf(name: string) {
 		bucket: `${name}-events`,
 		queue: `${name}-destinations`,
 		daily: `${name}-daily`,
+		/** The daily job's container application, named as wrangler names it. */
+		application: `${name}-dailyjob`,
+		tablesToken: `${name}-tables`,
+		analyticsToken: `${name}-analytics`,
 		token: `${name}-updates`,
+	};
+}
+
+/** A table's stream, sink and pipeline, named as `partsOf` names the events'. */
+export function tablePartsOf(name: string, table: string) {
+	const id = name.replaceAll("-", "_");
+	return {
+		stream: `${id}_${table}`,
+		sink: `${id}_${table}_sink`,
+		pipeline: `${id}_${table}_pipeline`,
 	};
 }
 
@@ -68,8 +90,8 @@ export function stepsOf(name: string): Omit<Step, "state">[] {
 	return [
 		{
 			id: "bucket",
-			label: "A bucket and its tables",
-			detail: `${parts.bucket} in R2, fed by ${parts.streams} and the other streams`,
+			label: "A bucket and its catalog",
+			detail: `${parts.bucket} in R2, its tables kept as Iceberg`,
 		},
 		{
 			id: "queue",
@@ -77,14 +99,14 @@ export function stepsOf(name: string): Omit<Step, "state">[] {
 			detail: `${parts.queue} for alerts, ${parts.database} for signing in`,
 		},
 		{
-			id: "image",
-			label: "The daily job",
-			detail: `${parts.daily}: compacts the tables, carries out erasures`,
-		},
-		{
 			id: "tokens",
 			label: "Its tokens",
-			detail: `Two for its tables, and ${parts.token}, which can only redeploy ${parts.worker} and ${parts.auth}`,
+			detail: `${parts.tablesToken}, which writes and reads its tables, and ${parts.analyticsToken}`,
+		},
+		{
+			id: "tables",
+			label: "Its tables",
+			detail: `${parts.streams} and the other streams, each written to its table every five minutes`,
 		},
 		{
 			id: "secrets",
@@ -96,7 +118,17 @@ export function stepsOf(name: string): Omit<Step, "state">[] {
 			label: "Two Workers",
 			detail: `${parts.worker} and ${parts.auth}, on your workers.dev`,
 		},
-		{ id: "checks", label: "Checks", detail: "It answers, takes events and asks for a token" },
+		{
+			id: "daily",
+			label: "The daily job",
+			detail: `${parts.daily}: compacts the tables, carries out erasures`,
+		},
+		{
+			id: "updates",
+			label: "A token for its updates",
+			detail: `${parts.token}, which can only redeploy ${parts.worker} and ${parts.auth}`,
+		},
+		{ id: "checks", label: "Checks", detail: "It answers, and asks for a token" },
 	];
 }
 

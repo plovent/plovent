@@ -1,0 +1,130 @@
+/**
+ * Cloudflare's v4 API, as the installer calls it: one account, one OAuth
+ * token, and every answer read from Cloudflare's envelope. A refusal keeps
+ * its status and codes, so a step can tell "not there yet" from "not
+ * allowed" from "try again".
+ */
+
+import { CloudflareError } from "../cloudflare.ts";
+
+export const API = "https://api.cloudflare.com/client/v4";
+
+/** Cloudflare said no: its status, its error codes and its first message. */
+export class ApiError extends CloudflareError {
+	readonly status: number;
+	readonly codes: readonly number[];
+	readonly path: string;
+
+	constructor(status: number, codes: readonly number[], message: string, path: string) {
+		super(message);
+		this.status = status;
+		this.codes = codes;
+		this.path = path;
+	}
+
+	/** Whether another try could go differently: Cloudflare busy, or rate limiting. */
+	get passing() {
+		return this.status === 429 || this.status >= 500;
+	}
+
+	/** Whether the thing asked for isn't there. */
+	get missing() {
+		return this.status === 404;
+	}
+}
+
+interface Envelope<T> {
+	success: boolean;
+	result: T;
+	errors?: { code: number; message: string }[];
+}
+
+export interface Rest {
+	readonly accountId: string;
+	/** `path` under the account, e.g. `/r2/buckets`. */
+	get<T>(path: string): Promise<T>;
+	/** As `get`, null where Cloudflare says it isn't there. */
+	find<T>(path: string): Promise<T | null>;
+	post<T>(path: string, body?: unknown): Promise<T>;
+	put<T>(path: string, body: unknown): Promise<T>;
+	patch<T>(path: string, body: unknown): Promise<T>;
+	delete<T>(path: string): Promise<T>;
+	/** A multipart body, as a Worker's upload is. */
+	form<T>(
+		method: "PUT" | "POST",
+		path: string,
+		form: FormData,
+		headers?: Record<string, string>,
+	): Promise<T>;
+	/** A call outside the account, as the assets upload is, with a token of its own. */
+	raw<T>(url: string, init: RequestInit): Promise<T>;
+}
+
+export function rest(token: string, accountId: string, fetcher: typeof fetch = fetch): Rest {
+	const send = async <T>(url: string, init: RequestInit, path: string): Promise<T> => {
+		let response: Response;
+		try {
+			response = await fetcher(url, init);
+		} catch (error) {
+			// No answer at all reads as Cloudflare busy: worth another try.
+			throw new ApiError(
+				503,
+				[],
+				`Cloudflare didn't answer: ${error instanceof Error ? error.message : String(error)}`,
+				path,
+			);
+		}
+		const body = (await response.json().catch(() => null)) as Envelope<T> | null;
+		if (!response.ok || !body?.success) {
+			const first = body?.errors?.[0];
+			throw new ApiError(
+				response.status,
+				body?.errors?.map((error) => error.code) ?? [],
+				first?.message ?? `Cloudflare answered ${response.status}`,
+				path,
+			);
+		}
+		return body.result;
+	};
+	const call = <T>(method: string, path: string, body?: unknown) =>
+		send<T>(
+			`${API}/accounts/${accountId}${path}`,
+			{
+				method,
+				headers: {
+					Authorization: `Bearer ${token}`,
+					Accept: "application/json",
+					...(body === undefined ? {} : { "Content-Type": "application/json" }),
+				},
+				...(body === undefined ? {} : { body: JSON.stringify(body) }),
+			},
+			path,
+		);
+	return {
+		accountId,
+		get: (path) => call("GET", path),
+		find: async <T>(path: string) => {
+			try {
+				return await call<T>("GET", path);
+			} catch (error) {
+				if (error instanceof ApiError && error.missing) return null;
+				throw error;
+			}
+		},
+		post: (path, body) => call("POST", path, body),
+		put: (path, body) => call("PUT", path, body),
+		patch: (path, body) => call("PATCH", path, body),
+		delete: (path) => call("DELETE", path),
+		form: (method, path, form, headers = {}) =>
+			send(
+				`${API}/accounts/${accountId}${path}`,
+				{
+					method,
+					headers: { Authorization: `Bearer ${token}`, Accept: "application/json", ...headers },
+					body: form,
+				},
+				path,
+			),
+		raw: (url, init) => send(url, init, new URL(url).pathname),
+	};
+}

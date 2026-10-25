@@ -9,7 +9,7 @@ import { getCookie, setCookie, deleteCookie } from "@tanstack/react-start/server
 import { env } from "cloudflare:workers";
 
 import { type Cloudflare, fakeCloudflare } from "./cloudflare.ts";
-import { cloudflareApi } from "./cloudflare-api.ts";
+import { cloudflareApi, type Installer } from "./cloudflare-api.ts";
 import type { Location, Person } from "./journey.ts";
 import { seal, unseal } from "./seal.ts";
 
@@ -25,8 +25,6 @@ const DEV_SECRET = "plovent-site-dev-only";
 export interface Session {
 	person: Person;
 	token: string;
-	/** Whether the token may install: only once someone has pressed Install and Cloudflare agreed. */
-	canInstall: boolean;
 	/** Whether it may make the deployment's tokens: a consent of its own (TOKEN_SCOPES). */
 	canMakeTokens?: boolean;
 }
@@ -64,9 +62,19 @@ export function cloudflareOf(): { cloudflare: Cloudflare; secret: string } | nul
 	if (import.meta.env.DEV && text("FAKE_CLOUDFLARE") === "1")
 		return { cloudflare: fakeCloudflare(), secret: DEV_SECRET };
 	if (clientId && clientSecret && secret)
-		return { cloudflare: cloudflareApi({ clientId, clientSecret }), secret };
+		return {
+			cloudflare: cloudflareApi({ clientId, clientSecret, installer: installerOf() }),
+			secret,
+		};
 	if (import.meta.env.DEV) return { cloudflare: fakeCloudflare(), secret: DEV_SECRET };
 	return null;
+}
+
+/** The installs' Durable Objects and the release they install, where both are set up. */
+function installerOf(): Installer | undefined {
+	const namespace = (env as Record<string, unknown>).INSTALLS as Installer["namespace"] | undefined;
+	const release = text("RELEASES_URL");
+	return namespace && release ? { namespace, release } : undefined;
 }
 
 const cookie = (maxAgeMs: number) => ({

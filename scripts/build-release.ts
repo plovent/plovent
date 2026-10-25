@@ -1,0 +1,249 @@
+/**
+ * Builds a release: what the installer behind "Sign in with Cloudflare"
+ * puts in an account (apps/site/src/features/start/installer). Both Workers
+ * are built as `wrangler deploy --dry-run --outfile` writes their uploads,
+ * for a deployment of made-up names; every made-up value in their metadata
+ * then becomes the placeholder the installer fills (`{{name}}`,
+ * `{{stream:STREAM}}`), so the release names nothing of any account. With
+ * them, auth's migrations and static files, the loop's tables and the
+ * recordings' expiry rules.
+ *
+ *   node --experimental-strip-types scripts/build-release.ts \
+ *     --image docker.io/<namespace>/plovent-daily@sha256:… [--version <v>] [--out <dir>]
+ *
+ * `--image` is the daily job's image, public on Docker Hub and pinned by its
+ * digest. The release is written to `--out` (dist/release/<version>), as
+ * `release.json` and each file at the key it names, ready to publish at the
+ * URL the site's `RELEASES_URL` gives.
+ */
+
+import { execFileSync } from "node:child_process";
+import {
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, extname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { EVENTS_NAMESPACE, productsOf, RETENTION_DAYS } from "../packages/schema/src/index.ts";
+import type {
+	Release,
+	ReleaseAsset,
+	ReleaseFile,
+	WorkerBundle,
+} from "../apps/site/src/features/start/installer/release.ts";
+import { CONFIGS, configsFor, type Deployment } from "./configure.ts";
+import { tablesFor } from "./provision.ts";
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+
+/** The made-up deployment a release is built for, each value one no real one has. */
+const NAME = "zzrelease";
+const SUBDOMAIN = "zzsubdomain";
+const ACCOUNT = "f00dfacef00dfacef00dfacef00dface";
+const PROJECT_TOKEN = `phc_${"Z".repeat(32)}`;
+const DATABASE = "00000000-0000-4000-8000-0000000000d1";
+const streamId = (index: number) => `5e${String(index).padStart(30, "0")}`;
+
+/** Each made-up value, and the placeholder it becomes. Longest first, so none cuts another. */
+function placeholders(streams: ReadonlyMap<string, string>): [string, string][] {
+	return [
+		...[...streams].map(([binding, id]): [string, string] => [id, `{{stream:${binding}}}`]),
+		[ACCOUNT, "{{account}}"],
+		[PROJECT_TOKEN, "{{projectToken}}"],
+		[DATABASE, "{{database}}"],
+		[SUBDOMAIN, "{{subdomain}}"],
+		[NAME, "{{name}}"],
+	];
+}
+
+function option(name: string): string | undefined {
+	const at = process.argv.indexOf(`--${name}`);
+	return at >= 0 ? process.argv[at + 1] : undefined;
+}
+
+/** The parts of a multipart body wrangler wrote, as the API would read them. */
+async function partsOf(file: string): Promise<FormData> {
+	const bytes = readFileSync(file);
+	const boundary = bytes.subarray(0, bytes.indexOf("\r\n")).toString().replace(/^--/u, "");
+	return new Response(bytes, {
+		headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+	}).formData();
+}
+
+/** Wrangler's hash of a static file: what its assets upload asks for (deploy-helpers' hash.ts). */
+function assetHash(contents: Buffer, path: string): string {
+	const wrangler = createRequire(join(ROOT, "apps/site/package.json")).resolve(
+		"wrangler/package.json",
+	);
+	const blake3 = createRequire(wrangler)("blake3-wasm") as {
+		hash(input: string): Buffer;
+	};
+	return blake3
+		.hash(contents.toString("base64") + extname(path).slice(1))
+		.toString("hex")
+		.slice(0, 32);
+}
+
+const walk = (dir: string): string[] =>
+	readdirSync(dir).flatMap((entry) => {
+		const path = join(dir, entry);
+		return statSync(path).isDirectory() ? walk(path) : [path];
+	});
+
+/** One Worker's dry-run upload, its made-up values made placeholders, its files written under `out`. */
+async function bundle(
+	app: "edge-self" | "auth",
+	config: string,
+	out: string,
+	swaps: [string, string][],
+): Promise<WorkerBundle> {
+	const dir = join(ROOT, "apps", app);
+	const temp = join(out, ".build", app);
+	mkdirSync(temp, { recursive: true });
+	const configFile = join(dir, "wrangler.release.jsonc");
+	writeFileSync(configFile, config);
+	try {
+		execFileSync(
+			"pnpm",
+			[
+				"exec",
+				"wrangler",
+				"deploy",
+				"--dry-run",
+				"--config",
+				configFile,
+				"--outdir",
+				join(temp, "out"),
+				"--outfile",
+				join(temp, "form.bin"),
+			],
+			{ cwd: dir, stdio: "inherit" },
+		);
+	} finally {
+		rmSync(configFile, { force: true });
+	}
+	const form = await partsOf(join(temp, "form.bin"));
+	const part = form.get("metadata");
+	let text = typeof part === "string" ? part : ((await part?.text()) ?? "{}");
+	for (const [made, placeholder] of swaps) text = text.replaceAll(made, placeholder);
+	const metadata = JSON.parse(text) as Record<string, unknown>;
+	const key = app === "edge-self" ? "edge" : "auth";
+	const modules: ReleaseFile[] = [];
+	for (const [name, value] of form) {
+		if (name === "metadata" || typeof value === "string") continue;
+		// A key any static host serves as written: wrangler names a wasm module `./<hash>-….wasm`.
+		const file = `${key}/modules/${name.replace(/^[./]+/u, "").replaceAll(/[^\w.-]/gu, "_")}`;
+		mkdirSync(dirname(join(out, file)), { recursive: true });
+		writeFileSync(join(out, file), Buffer.from(await value.arrayBuffer()));
+		modules.push({ name, key: file, type: value.type });
+	}
+	const result: WorkerBundle = { metadata, modules };
+	const assets = metadata.assets as { config?: Record<string, unknown> } | undefined;
+	if (app === "auth") {
+		// The dry run says neither which files nor how they are served: both are read here,
+		// as wrangler reads them. `_headers` and `_redirects` are rules, sent as the config.
+		const root = join(dir, "dist/public");
+		const RULES = ["_headers", "_redirects"];
+		const config = Object.fromEntries(
+			RULES.filter((rule) => existsSync(join(root, rule))).map((rule) => [
+				rule,
+				readFileSync(join(root, rule), "utf8"),
+			]),
+		);
+		const served = walk(root).filter(
+			(path) => ![...RULES, ".assetsignore"].includes(relative(root, path)),
+		);
+		const files: ReleaseAsset[] = served.map((path) => {
+			const contents = readFileSync(path);
+			const name = `/${relative(root, path).split("\\").join("/")}`;
+			const file = `${key}/assets${name}`;
+			mkdirSync(dirname(join(out, file)), { recursive: true });
+			writeFileSync(join(out, file), contents);
+			return { name, key: file, hash: assetHash(contents, path), size: contents.length };
+		});
+		delete metadata.assets;
+		result.assets = { files, config: { ...assets?.config, ...config } };
+	}
+	const left = /\{\{[^}]*\}\}|zzrelease|zzsubdomain/u.exec(
+		JSON.stringify(metadata).replaceAll(/\{\{[a-zA-Z_:]+\}\}/gu, ""),
+	);
+	if (left) throw new Error(`${app}'s metadata still names ${left[0]}`);
+	return result;
+}
+
+async function main() {
+	const image = option("image");
+	if (!image?.startsWith("docker.io/"))
+		throw new Error("--image: the daily job's image on Docker Hub, docker.io/…@sha256:…");
+	const version =
+		option("version") ??
+		execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: ROOT }).toString().trim();
+	const out = option("out") ?? join(ROOT, "dist/release", version);
+	rmSync(out, { recursive: true, force: true });
+	mkdirSync(out, { recursive: true });
+
+	const tables = tablesFor(productsOf(""));
+	const streams = new Map(tables.map((table, i) => [table.binding, streamId(i + 1)]));
+	const deployment: Deployment = {
+		name: NAME,
+		bucket: `${NAME}-events`,
+		url: `https://${NAME}.${SUBDOMAIN}.workers.dev`,
+		authUrl: `https://${NAME}-auth.${SUBDOMAIN}.workers.dev`,
+		accountId: ACCOUNT,
+		projectToken: PROJECT_TOKEN,
+		image,
+		d1Id: DATABASE,
+		streams,
+	};
+	const configs = configsFor(
+		deployment,
+		{
+			edge: readFileSync(join(ROOT, CONFIGS.edge.example), "utf8"),
+			auth: readFileSync(join(ROOT, CONFIGS.auth.example), "utf8"),
+		},
+		null,
+	);
+	const swaps = placeholders(streams);
+	const edge = await bundle("edge-self", configs.edge, out, swaps);
+	const auth = await bundle("auth", configs.auth, out, swaps);
+	rmSync(join(out, ".build"), { recursive: true, force: true });
+
+	const migrations = join(ROOT, "apps/auth/migrations");
+	const release: Release = {
+		version,
+		image,
+		daily: { className: "DailyJob", instanceType: "standard-2" },
+		edge,
+		auth,
+		migrations: readdirSync(migrations)
+			.filter((file) => file.endsWith(".sql"))
+			.sort()
+			.map((name) => ({ name, sql: readFileSync(join(migrations, name), "utf8") })),
+		tables: tables.map((table) => ({
+			binding: table.binding,
+			table: table.table,
+			namespace: EVENTS_NAMESPACE,
+			fields: (
+				JSON.parse(readFileSync(join(ROOT, "infra", table.schemaFile), "utf8")) as {
+					fields: Release["tables"][number]["fields"];
+				}
+			).fields,
+		})),
+		expiry: Object.entries(RETENTION_DAYS).map(([period, days]) => ({
+			id: `recordings-${period}`,
+			prefix: `recordings/${period}/`,
+			days,
+		})),
+	};
+	writeFileSync(join(out, "release.json"), `${JSON.stringify(release, null, "\t")}\n`);
+	console.log(`release ${version} written to ${relative(ROOT, out)}`);
+}
+
+await main();

@@ -3,7 +3,7 @@
   // The website: the landing page and, later, the docs. Server-rendered on a
   // Worker so every response can carry its own CSP nonce (src/start.ts).
   "name": "plovent-site",
-  "main": "@tanstack/react-start/server-entry",
+  "main": "src/server.ts",
   "compatibility_date": "2026-08-15",
   "compatibility_flags": ["nodejs_compat"],
   // Plovent's deployment, reached on Cloudflare's network: both Workers are on
@@ -13,6 +13,9 @@
   // development, with no deployment running beside the site, Plovent asks it
   // over the internet. vite.config.ts names it.
   "services": [{ "binding": "PLOVENT", "service": "plovent-test", "entrypoint": "Site" }],
+  // Each install from /start runs in one of these, a step at a time on its alarm.
+  "durable_objects": { "bindings": [{ "name": "INSTALLS", "class_name": "Installs" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Installs"] }],
   // The feedback form (features/landing/feedback/server.ts). It can send only to
   // feedback@plovent.com, and only from noreply@mail.plovent.com (onboarded to
   // Email Sending); Email Routing forwards feedback@ to a person. Turnstile's

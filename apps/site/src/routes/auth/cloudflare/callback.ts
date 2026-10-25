@@ -53,18 +53,14 @@ export const Route = createFileRoute("/auth/cloudflare/callback")({
 					const canInstall = mayInstall(grant.scopes);
 					const canMakeTokens = mayMakeTokens(grant.scopes);
 					await startSession(
-						{ person, token: grant.token, canInstall, canMakeTokens },
+						{ person, token: grant.token, canMakeTokens },
 						grant.expiresAt,
 						set.secret,
 					);
 					if (tokens) {
 						// Cloudflare shows the token scope switched off; left so, nothing is made.
 						if (!canMakeTokens || !canInstall) return back("tokens-off");
-						const id = await set.cloudflare.makeTokens(
-							grant.token,
-							tokens.accountId,
-							tokens.installId,
-						);
+						const id = await set.cloudflare.makeTokens(grant, tokens.accountId, tokens.installId);
 						return to(`/start/${tokens.accountId}/install/${encodeURIComponent(id)}`);
 					}
 					if (!install) return to("/start");
@@ -79,7 +75,7 @@ export const Route = createFileRoute("/auth/cloudflare/callback")({
 						nameProblem(install.name, account)
 					)
 						return back("unavailable-install");
-					const id = await set.cloudflare.install(grant.token, account, install);
+					const id = await set.cloudflare.install(grant, account, install);
 					return to(`/start/${account.id}/install/${encodeURIComponent(id)}`);
 				} catch (error) {
 					// Found at the install's first step, before anything was made: the upgrade screen.

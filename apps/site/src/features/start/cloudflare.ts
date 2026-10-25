@@ -39,23 +39,36 @@ export const INSTALL_SCOPES = [
  * deployment's own, R2's and the narrow one for its updates. Cloudflare
  * lists it under "Sensitive scopes", switched off until the person switches
  * it on, so it is its own consent with its own words, never a line in
- * Install's (found 2026-10-22).
+ * Install's (found 2026-10-22). With it, the reads those tokens carry, Basin
+ * SQL's and account analytics': Cloudflare caps a token an OAuth grant makes
+ * at the scopes granted (its changelog, 2026-10-01). Only the first decides
+ * whether tokens can be made; the analytics token is one the install goes on
+ * without.
  */
-export const TOKEN_SCOPES = ["account-api-tokens.write"] as const;
+export const TOKEN_SCOPES = [
+	"account-api-tokens.write",
+	"r2-catalog-sql.read",
+	"account-analytics.read",
+] as const;
 
 /** Whether a grant may make the deployment's tokens. */
-export const mayMakeTokens = (scopes: readonly string[]) =>
-	TOKEN_SCOPES.every((scope) => scopes.includes(scope));
+export const mayMakeTokens = (scopes: readonly string[]) => scopes.includes(TOKEN_SCOPES[0]);
 
 /** Whether a grant's scopes include all an install needs. */
 export const mayInstall = (scopes: readonly string[]) =>
 	INSTALL_SCOPES.every((scope) => scopes.includes(scope));
 
-/** What signing in leaves the site holding, sealed in a cookie: never stored. */
+/**
+ * What a consent hands the site. Its token goes in the session cookie,
+ * sealed; an install's refresh token goes only to the install, which holds
+ * it while it runs (installer/grant.ts).
+ */
 export interface Grant {
 	token: string;
 	/** Ms since the epoch; the session ends with it. */
 	expiresAt: number;
+	/** Where an install's consent asked to renew (RENEW_SCOPE). */
+	refreshToken?: string;
 	/** What Cloudflare granted, which the person may have narrowed on its consent screen. */
 	scopes: string[];
 }
@@ -74,14 +87,16 @@ export interface Cloudflare {
 	accounts(token: string): Promise<Account[]>;
 	/** Starts installing Plovent in an account; the install's id. */
 	install(
-		token: string,
+		grant: Grant,
 		account: Account,
 		options: { name: string; location: Location },
 	): Promise<string>;
 	/** An install's progress, or null where there is no such install. */
 	progress(token: string, accountId: string, installId: string): Promise<Install | null>;
 	/** Carries an install waiting on its tokens on, once the person has let them be made; its id. */
-	makeTokens(token: string, accountId: string, installId: string): Promise<string>;
+	makeTokens(grant: Grant, accountId: string, installId: string): Promise<string>;
+	/** A done install's admin token, once; null where it was shown already, or its day is up. */
+	revealAdminToken(token: string, accountId: string, installId: string): Promise<string | null>;
 }
 
 /** Thrown where Cloudflare said no, with words for the person. */
@@ -130,10 +145,12 @@ const FAKE_ACCOUNTS: Account[] = [
 const FAKE_MS: Record<(typeof STEP_IDS)[number], number> = {
 	bucket: 2400,
 	queue: 1200,
-	image: 3000,
 	tokens: 900,
+	tables: 2400,
 	secrets: 800,
 	workers: 2600,
+	daily: 3000,
+	updates: 700,
 	checks: 1600,
 };
 
@@ -170,13 +187,13 @@ export function fakeCloudflare(now: () => number = Date.now): Cloudflare {
 		}),
 		person: async () => ({ id: "fake-person", email: "you@example.com" }),
 		accounts: async () => structuredClone(FAKE_ACCOUNTS),
-		install: async (_token, account, { name, location }) => {
+		install: async (_grant, account, { name, location }) => {
 			if (account.id === "acc-unknown-free") throw new NeedsWorkersPaid();
 			return btoa(
 				JSON.stringify({ a: account.id, n: name, l: location, t: now() } satisfies FakeInstallId),
 			);
 		},
-		makeTokens: async (_token, accountId, installId) => {
+		makeTokens: async (_grant, accountId, installId) => {
 			const id = decodeFake(installId);
 			if (!id || id.a !== accountId) throw new CloudflareError("There is no such install");
 			return btoa(JSON.stringify({ ...id, k: now() } satisfies FakeInstallId));
@@ -197,7 +214,7 @@ export function fakeCloudflare(now: () => number = Date.now): Cloudflare {
 					elapsed = now() - id.k;
 				}
 				const takes = FAKE_MS[step.id];
-				if (id.n === FAKE_FAILING_NAME && step.id === "image" && elapsed >= takes) {
+				if (id.n === FAKE_FAILING_NAME && step.id === "daily" && elapsed >= takes) {
 					stopped = true;
 					return {
 						...step,
@@ -221,7 +238,11 @@ export function fakeCloudflare(now: () => number = Date.now): Cloudflare {
 				location: id.l,
 				url: `https://${id.n}.${subdomain}.workers.dev`,
 				steps,
+				// The stand-in keeps nothing, so its token can be shown again and again.
+				adminTokenHeld: steps.every((step) => step.state === "done"),
 			};
 		},
+		revealAdminToken: async (_token, accountId, installId) =>
+			decodeFake(installId)?.a === accountId ? "f".repeat(64) : null,
 	};
 }

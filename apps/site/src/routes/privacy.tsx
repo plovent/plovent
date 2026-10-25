@@ -29,7 +29,7 @@ export const Route = createFileRoute("/privacy")({
 			{
 				name: "description",
 				content:
-					"How this site measures its use: what is collected, the cookie, when you are asked, how long it is kept, and erasure; and what happens to what you send through its feedback form.",
+					"How this site measures its use: what is collected, the cookie, when you are asked, how long it is kept, and erasure; what happens to what you send through its feedback form; and what signing in with Cloudflare leaves with us.",
 			},
 		],
 	}),

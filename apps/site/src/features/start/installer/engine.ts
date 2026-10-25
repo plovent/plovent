@@ -1,0 +1,173 @@
+/**
+ * The install's engine: one step at a time, each run until it is done,
+ * waiting on the person, or failed. Cloudflare busy or rate limiting is
+ * tried again, a little later each time; a Worker not answering yet is asked
+ * again until it does or the wait runs out; a refusal stops the install with
+ * words to act on. Pure apart from the context it is handed, so every turn
+ * of it is tested against a stand-in Cloudflare.
+ */
+
+import { type Install, STEP_IDS, type StepId, type StepState, stepsOf } from "../install.ts";
+import type { Location } from "../journey.ts";
+import { ApiError } from "./rest.ts";
+import { FixFirst, type Made, NeedsYou, NotYet, STEPS, type StepContext } from "./steps.ts";
+
+/** An install as it is kept between its turns. */
+export interface InstallState {
+	id: string;
+	accountId: string;
+	name: string;
+	location: Location;
+	/** Where its release is read from, fixed when it began. */
+	release: string;
+	steps: Record<StepId, { state: StepState; error?: string }>;
+	/** Tries of the current step that Cloudflare was busy for. */
+	attempts: number;
+	/** When the current step began, for how long a check may wait. */
+	since: number;
+	made: Made;
+}
+
+export function newInstall(input: {
+	id: string;
+	accountId: string;
+	name: string;
+	location: Location;
+	release: string;
+	made: Made;
+	now: number;
+}): InstallState {
+	const { now, ...rest } = input;
+	return {
+		...rest,
+		steps: Object.fromEntries(
+			STEP_IDS.map((id) => [id, { state: "waiting" }]),
+		) as InstallState["steps"],
+		attempts: 0,
+		since: now,
+	};
+}
+
+/** The step the install is on: the first not done, or none once all are. */
+export const currentStep = (state: InstallState) =>
+	STEP_IDS.find((id) => state.steps[id].state !== "done");
+
+/** Tries of a step Cloudflare is busy for before it fails. */
+const TRIES = 6;
+/** The longest wait between those tries. */
+const MOST_MS = 60_000;
+/** How often a Worker not answering yet is asked again, and for how long. */
+const ASK_EVERY_MS = 15_000;
+const ASK_FOR_MS = 5 * 60_000;
+
+/** Words for a refusal that say what to do. */
+function explain(error: ApiError) {
+	if (error.codes.includes(10042))
+		return "R2 isn't turned on in this account: turn it on in the dashboard (R2), then try again";
+	if (error.status === 403)
+		return `Cloudflare refused it (${error.message}): your role in this account may not allow it`;
+	return `Cloudflare refused it: ${error.message}`;
+}
+
+/**
+ * Runs the current step once. Returns when to run again, in ms since the
+ * epoch, or null where the install waits on the person, failed or is done.
+ */
+export async function advance(
+	state: InstallState,
+	context: Omit<StepContext, "made">,
+	now: () => number,
+): Promise<number | null> {
+	const id = currentStep(state);
+	if (!id) return null;
+	const step = state.steps[id];
+	if (step.state === "failed" || step.state === "needs-you") return null;
+	if (step.state === "waiting") {
+		state.steps[id] = { state: "running" };
+		state.attempts = 0;
+		state.since = now();
+	}
+	try {
+		await STEPS[id]({ ...context, made: state.made });
+	} catch (error) {
+		if (error instanceof NeedsYou) {
+			state.steps[id] = { state: "needs-you", error: error.message };
+			return null;
+		}
+		if (error instanceof NotYet) {
+			if (now() - state.since < ASK_FOR_MS) return now() + ASK_EVERY_MS;
+			state.steps[id] = { state: "failed", error: `${error.message}, after five minutes` };
+			return null;
+		}
+		if (error instanceof ApiError && error.status === 401) {
+			state.steps[id] = {
+				state: "needs-you",
+				error: "Cloudflare's sign-in has lapsed: sign in again to carry on",
+			};
+			return null;
+		}
+		if (error instanceof ApiError && error.passing && state.attempts < TRIES) {
+			state.attempts += 1;
+			return now() + Math.min(MOST_MS, 1000 * 2 ** state.attempts);
+		}
+		state.steps[id] = {
+			state: "failed",
+			error:
+				error instanceof ApiError
+					? explain(error)
+					: error instanceof FixFirst
+						? error.message
+						: `Something went wrong: ${error instanceof Error ? error.message : String(error)}`,
+		};
+		return null;
+	}
+	state.steps[id] = { state: "done" };
+	state.attempts = 0;
+	state.since = now();
+	return currentStep(state) ? now() : null;
+}
+
+/**
+ * Carries on an install that stopped: waiting on the person, who has now
+ * given what it asked, or failed, now put right. Whether there was one to.
+ */
+export function carryOn(state: InstallState, now: number): boolean {
+	const id = currentStep(state);
+	if (!id) return false;
+	const step = state.steps[id];
+	if (step.state !== "needs-you" && step.state !== "failed") return false;
+	state.steps[id] = { state: "running" };
+	state.attempts = 0;
+	state.since = now;
+	return true;
+}
+
+/** The install as its screen shows it. */
+export function installOf(state: InstallState): Install {
+	const subdomain = state.made.subdomain;
+	return {
+		id: state.id,
+		accountId: state.accountId,
+		name: state.name,
+		location: state.location,
+		url: subdomain
+			? `https://${state.name}.${subdomain}.workers.dev`
+			: `https://dash.cloudflare.com/${state.accountId}/workers/services/view/${state.name}`,
+		steps: stepsOf(state.name).map((step) => {
+			const kept = state.steps[step.id];
+			const note =
+				step.id === "updates"
+					? state.made.updatesNote
+					: step.id === "tokens"
+						? state.made.analyticsNote
+						: undefined;
+			return {
+				...step,
+				state: kept.state,
+				...(kept.error ? { error: kept.error } : {}),
+				// Done without the one thing it could go on without: said, not hidden.
+				...(kept.state === "done" && note ? { detail: `${step.detail}. Not made: ${note}` } : {}),
+			};
+		}),
+	};
+}

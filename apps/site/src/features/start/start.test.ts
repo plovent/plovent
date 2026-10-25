@@ -10,8 +10,8 @@ import {
 	SIGN_IN_SCOPES,
 	TOKEN_SCOPES,
 } from "./cloudflare.ts";
-import { cloudflareApi, DEPLOYMENT_TAG } from "./cloudflare-api.ts";
-import { failure, finished, partsOf, stepsOf, waitingOnYou } from "./install.ts";
+import { cloudflareApi } from "./cloudflare-api.ts";
+import { DEPLOYMENT_TAG, failure, finished, partsOf, stepsOf, waitingOnYou } from "./install.ts";
 import { type Account, branchOf, locationNear, nameProblem, statusOf } from "./journey.ts";
 import { challengeOf, seal, unseal } from "./seal.ts";
 
@@ -74,7 +74,12 @@ describe("what each consent asks of Cloudflare", () => {
 		expect(INSTALL_SCOPES.filter((scope) => !writes.test(scope))).toEqual([]);
 		// Making tokens is asked for apart: Cloudflare lists it as sensitive, switched off.
 		expect(INSTALL_SCOPES).not.toContain("account-api-tokens.write");
-		expect(TOKEN_SCOPES).toEqual(["account-api-tokens.write"]);
+		// With the reads the tokens it makes carry: Cloudflare caps a made token at what was granted.
+		expect(TOKEN_SCOPES).toEqual([
+			"account-api-tokens.write",
+			"r2-catalog-sql.read",
+			"account-analytics.read",
+		]);
 		expect(mayMakeTokens([...SIGN_IN_SCOPES, ...INSTALL_SCOPES])).toBe(false);
 		expect(mayMakeTokens([...TOKEN_SCOPES])).toBe(true);
 	});
@@ -119,6 +124,9 @@ describe("what an install makes", () => {
 			bucket: "acme-analytics-events",
 			queue: "acme-analytics-destinations",
 			daily: "acme-analytics-daily",
+			application: "acme-analytics-dailyjob",
+			tablesToken: "acme-analytics-tables",
+			analyticsToken: "acme-analytics-analytics",
 			token: "acme-analytics-updates",
 		});
 		for (const name of Object.values(parts))
@@ -129,7 +137,9 @@ describe("what an install makes", () => {
 		const said = stepsOf("acme")
 			.map((step) => step.detail)
 			.join(" ");
-		for (const name of Object.values(partsOf("acme"))) expect(said).toContain(name);
+		// The container application is the daily job's, said as the daily job.
+		for (const [part, name] of Object.entries(partsOf("acme")))
+			if (part !== "application") expect(said).toContain(name);
 	});
 });
 
@@ -152,6 +162,9 @@ describe("sealed cookies", () => {
 	});
 });
 
+/** A consent's grant, as the stand-in takes it. */
+const GRANT = { token: "t", expiresAt: 3_600_000, scopes: [] };
+
 describe("the stand-in's installs", () => {
 	it("meet Workers Paid's absence at install, as Cloudflare's will, before making anything", async () => {
 		const cloudflare = fakeCloudflare(() => 0);
@@ -159,14 +172,14 @@ describe("the stand-in's installs", () => {
 		expect(weekend?.plan).toBe("unknown");
 		expect(branchOf(weekend as Account).kind).toBe("install");
 		await expect(
-			cloudflare.install("t", weekend as Account, { name: "p", location: "auto" }),
+			cloudflare.install(GRANT, weekend as Account, { name: "p", location: "auto" }),
 		).rejects.toBeInstanceOf(NeedsWorkersPaid);
 	});
 
 	it("go step by step, wait on the person at their tokens, and go on to done", async () => {
 		let clock = 0;
 		const cloudflare = fakeCloudflare(() => clock);
-		const id = await cloudflare.install("t", account({ id: "acc-new" }), {
+		const id = await cloudflare.install(GRANT, account({ id: "acc-new" }), {
 			name: "p",
 			location: "eu",
 		});
@@ -178,6 +191,8 @@ describe("the stand-in's installs", () => {
 		};
 		expect((await at(0)).steps.map((step) => step.state)).toEqual([
 			"running",
+			"waiting",
+			"waiting",
 			"waiting",
 			"waiting",
 			"waiting",
@@ -196,13 +211,13 @@ describe("the stand-in's installs", () => {
 			waiting.steps
 				.slice(waiting.steps.findIndex((step) => step.id === "tokens") + 1)
 				.map((step) => step.state),
-		).toEqual(["waiting", "waiting", "waiting"]);
+		).toEqual(["waiting", "waiting", "waiting", "waiting", "waiting", "waiting"]);
 		expect(finished(waiting)).toBe(false);
 		// Let them be made, and it goes on from there.
-		const resumed = await cloudflare.makeTokens("t", "acc-new", id);
+		const resumed = await cloudflare.makeTokens(GRANT, "acc-new", id);
 		expect(waitingOnYou(await at(60_000, resumed))).toBeUndefined();
 		expect(finished(await at(120_000, resumed))).toBe(true);
-		await expect(cloudflare.makeTokens("t", "elsewhere", id)).rejects.toThrow();
+		await expect(cloudflare.makeTokens(GRANT, "elsewhere", id)).rejects.toThrow();
 		expect(await cloudflare.progress("t", "elsewhere", id)).toBeNull();
 		expect(await cloudflare.progress("t", "acc-new", "not an id")).toBeNull();
 	});
@@ -210,13 +225,15 @@ describe("the stand-in's installs", () => {
 	it("fail at the daily job for one name, and stop there", async () => {
 		let clock = 0;
 		const cloudflare = fakeCloudflare(() => clock);
-		const id = await cloudflare.install("t", account(), {
+		const id = await cloudflare.install(GRANT, account(), {
 			name: FAKE_FAILING_NAME,
 			location: "auto",
 		});
 		clock = 60_000;
-		const install = await cloudflare.progress("t", "a", id);
-		expect(failure(install as NonNullable<typeof install>)?.id).toBe("image");
+		const resumed = await cloudflare.makeTokens(GRANT, "a", id);
+		clock = 120_000;
+		const install = await cloudflare.progress("t", "a", resumed);
+		expect(failure(install as NonNullable<typeof install>)?.id).toBe("daily");
 		expect(install?.steps.at(-1)?.state).toBe("waiting");
 	});
 });
@@ -271,7 +288,7 @@ describe("Cloudflare's API", () => {
 			"/oauth2/token": {
 				access_token: "tok",
 				expires_in: 86_400,
-				refresh_token: "never kept",
+				refresh_token: "ref",
 				scope: "user-details.read account-settings.read",
 			},
 		});
@@ -280,6 +297,7 @@ describe("Cloudflare's API", () => {
 		).toEqual({
 			token: "tok",
 			expiresAt: 3_600_000,
+			refreshToken: "ref",
 			scopes: ["user-details.read", "account-settings.read"],
 		});
 		const [request] = asked;

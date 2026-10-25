@@ -12,6 +12,11 @@ interface CopyCommandProps {
 	command: string;
 	/** A link to send rather than a command to run: no prompt, and said so. */
 	link?: boolean;
+	/**
+	 * A token to keep, not a command: no prompt, said so, never read out in
+	 * its label, and left out of the page's recordings and autocapture.
+	 */
+	secret?: boolean;
 	/** Inside another box that draws the frame (InstallCommand): no border or glass of its own. */
 	inset?: boolean;
 	/** Arrives on first view after this many ms (the `enter` utility). */
@@ -27,10 +32,12 @@ interface CopyCommandProps {
 export function CopyCommand({
 	command,
 	link = false,
+	secret = false,
 	inset = false,
 	enter,
 	onCopy,
 }: CopyCommandProps) {
+	const noun = link ? "link" : secret ? "token" : "command";
 	const [state, setState] = useState<"copied" | "selected" | undefined>();
 	const [status, setStatus] = useState("");
 	const text = useRef<HTMLSpanElement>(null);
@@ -41,7 +48,7 @@ export function CopyCommand({
 		try {
 			await navigator.clipboard.writeText(command);
 			setState("copied");
-			setStatus(link ? "Copied the link" : "Copied the command");
+			setStatus(`Copied the ${noun}`);
 		} catch {
 			const selection = getSelection();
 			if (text.current && selection) {
@@ -51,7 +58,7 @@ export function CopyCommand({
 				selection.addRange(range);
 			}
 			setState("selected");
-			setStatus(`Selected the ${link ? "link" : "command"}; press Command or Control C to copy it`);
+			setStatus(`Selected the ${noun}; press Command or Control C to copy it`);
 		}
 		clearTimeout(reset.current);
 		reset.current = setTimeout(() => setState(undefined), 1800);
@@ -61,22 +68,24 @@ export function CopyCommand({
 		<>
 			<button
 				className={cx(
-					"group tap-none inline-flex min-h-11 max-w-full cursor-pointer items-center gap-3.5 whitespace-nowrap rounded-corner ps-3.5 pe-1.5 text-start font-mono text-small leading-none text-ink transition-transform duration-160 ease-out active:scale-98 motion-reduce:transition-none motion-reduce:active:scale-100 max-xs:gap-2.5 max-xs:text-label",
+					"group tap-none inline-flex min-h-11 max-w-full cursor-pointer items-center gap-3.5 rounded-corner ps-3.5 pe-1.5 text-start font-mono text-small leading-none text-ink transition-transform duration-160 ease-out active:scale-98 motion-reduce:transition-none motion-reduce:active:scale-100 max-xs:gap-2.5 max-xs:text-label",
 					!inset && "border border-dashed border-line-strong bg-glass backdrop-blur-sm",
 					inset && "min-w-0 flex-1",
 					enter !== undefined && "enter",
+					// A token is read whole, so it wraps where a command ends in an ellipsis.
+					secret ? "plovent-no-capture min-w-0 py-1.5" : "whitespace-nowrap",
 				)}
 				style={enter === undefined ? undefined : ({ "--d": enter } as CSSProperties)}
 				type="button"
-				data-plovent-no-autocapture={onCopy !== undefined || undefined}
+				data-plovent-no-autocapture={onCopy !== undefined || secret || undefined}
 				data-copied={state === "copied" || undefined}
 				data-selected={state === "selected" || undefined}
-				aria-label={`Copy the ${link ? "link" : "command"}, ${command}`}
+				aria-label={secret ? "Copy the token" : `Copy the ${noun}, ${command}`}
 				onClick={(event) => void copy(event.currentTarget)}
 			>
 				{/* Where there's too little room, the command ends in an ellipsis: the copy is still whole. */}
-				<span ref={text} className="min-w-0 truncate">
-					{!link && <span className="text-accent">$ </span>}
+				<span ref={text} className={cx("min-w-0", secret ? "break-all leading-snug" : "truncate")}>
+					{!link && !secret && <span className="text-accent">$ </span>}
 					{command}
 				</span>
 				<span

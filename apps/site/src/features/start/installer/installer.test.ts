@@ -1,0 +1,848 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { cloudflareApi, type Installer } from "../cloudflare-api.ts";
+import { failure, finished, type Install, waitingOnYou } from "../install.ts";
+import {
+	advance,
+	carryOn,
+	currentStep,
+	type InstallState,
+	installOf,
+	newInstall,
+} from "./engine.ts";
+import { held, HOLD_MS, ready } from "./grant.ts";
+import { Installs } from "./installs.ts";
+import { revoke, TokenError } from "./oauth.ts";
+import { filled, type Release, type ReleaseStore } from "./release.ts";
+import { rest } from "./rest.ts";
+import { type Kept, nothingMade } from "./steps.ts";
+
+const ACCOUNT = "a".repeat(32);
+
+/** A release of two tables, its metadata naming what the install makes. */
+const RELEASE: Release = {
+	version: "test",
+	image: "docker.io/plovent/daily@sha256:abc",
+	daily: { className: "DailyJob", instanceType: "standard-2" },
+	edge: {
+		metadata: {
+			main_module: "index.js",
+			bindings: [
+				{ type: "plain_text", name: "PUBLIC_URL", text: "{{url}}" },
+				{ type: "json", name: "PROJECTS", json: [{ id: "default", token: "{{projectToken}}" }] },
+				{ type: "pipelines", name: "STREAM", stream: "{{stream:STREAM}}" },
+				{ type: "pipelines", name: "PERSONS", stream: "{{stream:PERSONS}}" },
+				{ type: "queue", name: "DESTINATIONS_QUEUE", queue_name: "{{queue}}" },
+				{ type: "r2_bucket", name: "TABLES", bucket_name: "{{bucket}}" },
+				{ type: "service", name: "AUTH", service: "{{authName}}" },
+				{
+					type: "workflow",
+					name: "BATCH_EXPORT_RUNS",
+					workflow_name: "{{name}}-batch-exports",
+					class_name: "BatchExportRunWorkflow",
+				},
+			],
+			containers: [{ name: "{{name}}-dailyjob", class_name: "DailyJob" }],
+		},
+		modules: [{ name: "index.js", key: "edge/index.js" }],
+	},
+	auth: {
+		metadata: {
+			main_module: "index.js",
+			bindings: [
+				{ type: "d1", name: "AUTH_DB", id: "{{database}}" },
+				{ type: "service", name: "API", service: "{{name}}", entrypoint: "AuthPages" },
+			],
+		},
+		modules: [{ name: "index.js", key: "auth/index.js" }],
+		assets: {
+			files: [
+				{ name: "/sign-in.html", key: "auth/sign-in.html", hash: "h1", size: 5 },
+				{ name: "/app.css", key: "auth/app.css", hash: "h2", size: 3 },
+			],
+		},
+	},
+	migrations: [
+		{ name: "0001_first.sql", sql: "CREATE TABLE a (id TEXT);" },
+		{ name: "0002_second.sql", sql: "CREATE TABLE b (id TEXT);" },
+	],
+	tables: [
+		{
+			binding: "STREAM",
+			table: "events",
+			namespace: "plovent",
+			fields: [{ name: "uuid", type: "string", required: true }],
+		},
+		{
+			binding: "PERSONS",
+			table: "persons",
+			namespace: "plovent",
+			fields: [{ name: "id", type: "string", required: true }],
+		},
+	],
+	expiry: [{ id: "recordings-30d", prefix: "recordings/30d/", days: 30 }],
+};
+
+const store: ReleaseStore = {
+	release: async () => RELEASE,
+	file: async (key) => new Blob([`content of ${key}`]),
+};
+
+const urlOf = (input: RequestInfo | URL) =>
+	input instanceof Request ? input.url : input.toString();
+
+interface Call {
+	method: string;
+	path: string;
+	body: unknown;
+}
+
+/**
+ * Cloudflare, as far as an install asks it: what each call made, kept, so a
+ * second run finds it. `refuse` answers a call with an error once, or always.
+ */
+function fakeCloudflare() {
+	const calls: Call[] = [];
+	const made = {
+		buckets: new Set<string>(),
+		lifecycle: new Map<string, { id: string }[]>([["*", [{ id: "default-multipart-abort" }]]]),
+		catalogs: new Set<string>(),
+		queues: [] as { queue_id: string; queue_name: string }[],
+		consumers: [] as { consumer_id: string; script: string }[],
+		databases: [] as { uuid: string; name: string }[],
+		migrations: [] as string[],
+		tokens: [] as { id: string; name: string; policies: unknown }[],
+		streams: [] as { id: string; name: string }[],
+		sinks: [] as { id: string; name: string; config: Record<string, unknown> }[],
+		pipelines: [] as { id: string; name: string; sql: string }[],
+		scripts: new Map<string, Record<string, unknown>[]>(),
+		workflows: new Set<string>(),
+		routes: new Set<string>(),
+		applications: [] as { id: string; name: string; durable_objects: unknown }[],
+		secrets: new Map<string, string[]>(),
+	};
+	let subdomain: string | null = "acme";
+	let next = 0;
+	const id = () => `id${++next}`;
+	const refusals: {
+		path: RegExp;
+		method?: string;
+		status: number;
+		code?: number;
+		times: number;
+	}[] = [];
+	let healthy = true;
+
+	const ok = (result: unknown) => Response.json({ success: true, result, errors: [] });
+	const no = (status: number, message: string, code = 1000) =>
+		Response.json({ success: false, result: null, errors: [{ code, message }] }, { status });
+
+	const fetcher = async (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> => {
+		const url = new URL(urlOf(input));
+		const method = init.method ?? "GET";
+		if (url.hostname.endsWith(".workers.dev")) {
+			if (!healthy) return new Response("", { status: 404 });
+			if (url.pathname === "/v0/openapi.json") return Response.json({ openapi: "3.1.0" });
+			if (url.pathname === "/v0") return new Response("", { status: 401 });
+			if (url.pathname === "/api/auth/jwks") return Response.json({ keys: [] });
+			return new Response("", { status: 404 });
+		}
+		const path = url.pathname.replace(`/client/v4/accounts/${ACCOUNT}`, "");
+		const body =
+			typeof init.body === "string"
+				? (JSON.parse(init.body) as Record<string, unknown>)
+				: init.body instanceof FormData
+					? init.body
+					: undefined;
+		calls.push({ method, path: path + url.search, body });
+		const refusal = refusals.find(
+			(one) => one.times > 0 && one.path.test(path) && (!one.method || one.method === method),
+		);
+		if (refusal) {
+			refusal.times -= 1;
+			return no(refusal.status, "refused", refusal.code);
+		}
+		const json = body as Record<string, unknown>;
+		let match: RegExpMatchArray | null;
+
+		if ((match = path.match(/^\/r2\/buckets\/([^/]+)$/u)))
+			return made.buckets.has(match[1] ?? "")
+				? ok({ name: match[1] })
+				: no(404, "no bucket", 10006);
+		if (path === "/r2/buckets" && method === "POST") {
+			made.buckets.add(String(json.name));
+			return ok({ name: json.name });
+		}
+		if ((match = path.match(/^\/r2\/buckets\/([^/]+)\/lifecycle$/u))) {
+			if (method === "GET")
+				return ok({ rules: made.lifecycle.get(match[1] ?? "") ?? made.lifecycle.get("*") });
+			made.lifecycle.set(match[1] ?? "", json.rules as { id: string }[]);
+			return ok({});
+		}
+		if ((match = path.match(/^\/basin-catalog\/([^/]+)$/u)))
+			return made.catalogs.has(match[1] ?? "") ? ok({ status: "active" }) : no(404, "no catalog");
+		if ((match = path.match(/^\/basin-catalog\/([^/]+)\/enable$/u))) {
+			made.catalogs.add(match[1] ?? "");
+			return ok({ name: "warehouse" });
+		}
+		if (/^\/basin-catalog\/[^/]+\/(credential|maintenance-configs)$/u.test(path)) return ok({});
+		if (path === "/queues")
+			if (method === "GET")
+				return ok(made.queues.filter((one) => one.queue_name === url.searchParams.get("name")));
+			else {
+				const queue = { queue_id: id(), queue_name: String(json.queue_name) };
+				made.queues.push(queue);
+				return ok(queue);
+			}
+		if ((match = path.match(/^\/queues\/([^/]+)\/consumers$/u)))
+			if (method === "GET") return ok(made.consumers);
+			else {
+				made.consumers.push({ consumer_id: id(), script: String(json.script_name) });
+				return ok({});
+			}
+		if (path === "/d1/database")
+			if (method === "GET")
+				return ok(made.databases.filter((one) => one.name === url.searchParams.get("name")));
+			else {
+				const database = { uuid: id(), name: String(json.name) };
+				made.databases.push(database);
+				return ok(database);
+			}
+		if (/^\/d1\/database\/[^/]+\/query$/u.test(path)) {
+			const sql = String(json.sql);
+			if (sql.startsWith("SELECT"))
+				return ok([{ results: made.migrations.map((name) => ({ name })) }]);
+			const applied = sql.match(/values \('([^']+)'\)/u)?.[1];
+			if (applied) made.migrations.push(applied);
+			return ok([{ results: [] }]);
+		}
+		if (path === "/tokens/permission_groups")
+			return ok(
+				[
+					"Workers R2 Data Catalog Write",
+					"Workers R2 Storage Write",
+					"Workers R2 SQL Read",
+					"Account Analytics Read",
+					"Individual Workers Editor",
+				].map((name, i) => ({ id: `group${i}`, name })),
+			);
+		if (path === "/tokens" && method === "GET") return ok(made.tokens);
+		if (path === "/tokens" && method === "POST") {
+			const token = { id: id(), name: String(json.name), policies: json.policies };
+			made.tokens.push(token);
+			return ok({ id: token.id, value: `value-of-${token.name}` });
+		}
+		if ((match = path.match(/^\/tokens\/([^/]+)$/u)) && method === "DELETE") {
+			made.tokens = made.tokens.filter((one) => one.id !== match?.[1]);
+			return ok({});
+		}
+		if ((match = path.match(/^\/pipelines\/v1\/(streams|sinks|pipelines)$/u))) {
+			const kind = match[1] as "streams" | "sinks" | "pipelines";
+			const list = made[kind] as { id: string; name: string }[];
+			if (method === "GET") {
+				const name = url.searchParams.get("name");
+				return ok(name ? list.filter((one) => one.name === name) : list);
+			}
+			const thing = { ...json, id: id(), name: String(json.name) };
+			list.push(thing as never);
+			return ok(thing);
+		}
+		if (path === "/workers/subdomain")
+			return subdomain ? ok({ subdomain }) : no(404, "no subdomain", 10007);
+		if ((match = path.match(/^\/workers\/scripts\/([^/]+)$/u)) && method === "PUT") {
+			const form = body as FormData;
+			const metadata = JSON.parse(await (form.get("metadata") as Blob).text()) as Record<
+				string,
+				unknown
+			>;
+			const name = match[1] ?? "";
+			made.scripts.set(name, [...(made.scripts.get(name) ?? []), metadata]);
+			return ok({ id: name });
+		}
+		if (/^\/workers\/scripts\/[^/]+\/assets-upload-session$/u.test(path))
+			return ok({ jwt: "session-jwt", buckets: [["h1"], ["h2"]] });
+		if (path === "/workers/assets/upload") return ok({ jwt: "done-jwt" });
+		if ((match = path.match(/^\/workers\/scripts\/([^/]+)\/subdomain$/u))) {
+			made.routes.add(match[1] ?? "");
+			return ok({});
+		}
+		if ((match = path.match(/^\/workers\/scripts\/([^/]+)\/secrets-bulk$/u))) {
+			made.secrets.set(match[1] ?? "", Object.keys((json.secrets ?? {}) as object));
+			return ok({});
+		}
+		if ((match = path.match(/^\/workflows\/([^/]+)$/u))) {
+			made.workflows.add(match[1] ?? "");
+			return ok({});
+		}
+		if (path === "/workers/durable_objects/namespaces")
+			return ok(
+				made.scripts.has("acme")
+					? [
+							{ id: "ns-person", script: "acme", class: "PersonDO" },
+							{ id: "ns-daily", script: "acme", class: "DailyJob" },
+						]
+					: [],
+			);
+		if (path === "/containers/applications")
+			if (method === "GET") return ok(made.applications);
+			else {
+				const application = {
+					id: id(),
+					name: String(json.name),
+					durable_objects: json.durable_objects,
+				};
+				made.applications.push(application);
+				return ok(application);
+			}
+		return no(404, `the stand-in has no ${method} ${path}`);
+	};
+
+	return {
+		fetch: fetcher as typeof fetch,
+		calls,
+		made,
+		refuse: (
+			path: RegExp,
+			status: number,
+			options: { times?: number; method?: string; code?: number } = {},
+		) => refusals.push({ path, status, times: options.times ?? Infinity, ...options }),
+		setHealthy: (value: boolean) => {
+			healthy = value;
+		},
+		setSubdomain: (value: string | null) => {
+			subdomain = value;
+		},
+	};
+}
+
+/** Runs an install's turns as its alarm would, the clock jumping to each, until it stops. */
+async function run(
+	state: InstallState,
+	cloudflare: ReturnType<typeof fakeCloudflare>,
+	options: { kept?: Kept; mayMakeTokens?: boolean; clock?: { now: number } } = {},
+) {
+	const kept = options.kept ?? {};
+	const clock = options.clock ?? { now: 0 };
+	let turns = 0;
+	for (;;) {
+		const next = await advance(
+			state,
+			{
+				api: rest("token", ACCOUNT, cloudflare.fetch),
+				install: { name: state.name, location: state.location },
+				release: RELEASE,
+				store,
+				kept,
+				mayMakeTokens: options.mayMakeTokens ?? true,
+				save: async () => {},
+				fetch: cloudflare.fetch,
+			},
+			() => clock.now,
+		);
+		turns += 1;
+		if (next === null || turns > 500) return { kept, turns };
+		clock.now = Math.max(clock.now, next);
+	}
+}
+
+const begin = () =>
+	newInstall({
+		id: "install-1",
+		accountId: ACCOUNT,
+		name: "acme",
+		location: "eu",
+		release: "https://releases.example/test/",
+		made: nothingMade(),
+		now: 0,
+	});
+
+describe("an install, against a stand-in Cloudflare", () => {
+	it("waits for the person to let it make tokens, then makes all of it", async () => {
+		const cloudflare = fakeCloudflare();
+		const state = begin();
+		const kept: Kept = {};
+		await run(state, cloudflare, { kept, mayMakeTokens: false });
+		expect(waitingOnYou(installOf(state))?.id).toBe("tokens");
+		expect(currentStep(state)).toBe("tokens");
+		// Made before the tokens: the bucket with its catalog, the queue, the database.
+		expect([...cloudflare.made.buckets]).toEqual(["acme-events"]);
+		expect([...cloudflare.made.catalogs]).toEqual(["acme-events"]);
+		expect(cloudflare.made.migrations).toEqual(["0001_first.sql", "0002_second.sql"]);
+		expect(cloudflare.made.tokens).toEqual([]);
+
+		expect(carryOn(state, 0)).toBe(true);
+		await run(state, cloudflare, { kept });
+		const install = installOf(state);
+		expect(finished(install)).toBe(true);
+		expect(install.url).toBe("https://acme.acme.workers.dev");
+
+		// The bucket's expiry rules join Cloudflare's own.
+		expect(cloudflare.made.lifecycle.get("acme-events")?.map((rule) => rule.id)).toEqual([
+			"default-multipart-abort",
+			"recordings-30d",
+		]);
+		expect(cloudflare.made.tokens.map((token) => token.name)).toEqual([
+			"acme-tables",
+			"acme-analytics",
+			"acme-updates",
+		]);
+		expect(cloudflare.made.streams.map((one) => one.name)).toEqual(["acme_events", "acme_persons"]);
+		expect(cloudflare.made.sinks[0]?.config).toMatchObject({
+			bucket: "acme-events",
+			table_name: "events",
+			token: "value-of-acme-tables",
+			rolling_policy: { interval_seconds: 300 },
+		});
+		expect(cloudflare.made.pipelines[1]?.sql).toBe(
+			"INSERT INTO acme_persons_sink SELECT id FROM acme_persons;",
+		);
+
+		// The edge Worker without its auth binding, auth, then the edge again with it.
+		const edge = cloudflare.made.scripts.get("acme") ?? [];
+		const auth = cloudflare.made.scripts.get("acme-auth") ?? [];
+		expect(edge).toHaveLength(2);
+		const names = (metadata: Record<string, unknown> | undefined) =>
+			((metadata?.bindings ?? []) as { name: string }[]).map((binding) => binding.name);
+		expect(names(edge[0])).not.toContain("AUTH");
+		expect(names(edge[1])).toContain("AUTH");
+		expect(names(edge[1])).toEqual(
+			expect.arrayContaining(["ADMIN_TOKEN", "R2_SQL_TOKEN", "ACCOUNT_ANALYTICS_TOKEN"]),
+		);
+		expect(edge[1]?.tags).toEqual(["plovent:deployment"]);
+		// Installed in the EU: its objects kept there, and the privacy notice saying so.
+		const vars = Object.fromEntries(
+			((edge[1]?.bindings ?? []) as { type: string; name: string; text?: string }[])
+				.filter((binding) => binding.type === "plain_text")
+				.map((binding) => [binding.name, binding.text]),
+		);
+		expect(vars.JURISDICTION).toBe("eu");
+		expect(vars.DATA_LOCATION).toBe(
+			"Western Europe for the tables (R2 location hint weur, best effort), and the EU for everything else (Cloudflare's eu jurisdiction for Durable Objects)",
+		);
+		// Filled with what this install made, and nothing of the account the release came from.
+		const bindings = edge[1]?.bindings as Record<string, unknown>[];
+		expect(bindings.find((binding) => binding.name === "STREAM")?.stream).toBe(
+			cloudflare.made.streams[0]?.id,
+		);
+		expect(bindings.find((binding) => binding.name === "PUBLIC_URL")?.text).toBe(
+			"https://acme.acme.workers.dev",
+		);
+		expect(JSON.stringify(edge[1])).not.toContain("{{");
+		expect(auth[0]?.assets).toEqual({ jwt: "done-jwt" });
+		expect(((auth[0]?.bindings ?? []) as Record<string, unknown>[])[0]?.id).toBe(
+			cloudflare.made.databases[0]?.uuid,
+		);
+
+		expect([...cloudflare.made.workflows]).toEqual(["acme-batch-exports"]);
+		expect(cloudflare.made.consumers.map((one) => one.script)).toEqual(["acme"]);
+		expect([...cloudflare.made.routes]).toEqual(["acme", "acme-auth"]);
+		expect(cloudflare.made.applications).toEqual([
+			expect.objectContaining({
+				name: "acme-dailyjob",
+				durable_objects: { namespace_id: "ns-daily" },
+			}),
+		]);
+		expect(cloudflare.made.secrets.get("acme")).toEqual(["UPDATE_TOKEN"]);
+		expect(kept.secrets?.ADMIN_TOKEN).toMatch(/^[0-9a-f]{64}$/u);
+		expect(kept.projectToken).toMatch(/^phc_[A-Za-z0-9]{32}$/u);
+	});
+
+	it("run again from nothing noted, makes nothing twice", async () => {
+		const cloudflare = fakeCloudflare();
+		await run(begin(), cloudflare);
+		const before = structuredClone({
+			queues: cloudflare.made.queues,
+			databases: cloudflare.made.databases,
+			streams: cloudflare.made.streams,
+			sinks: cloudflare.made.sinks,
+			pipelines: cloudflare.made.pipelines,
+			applications: cloudflare.made.applications,
+			consumers: cloudflare.made.consumers,
+		});
+		const again = begin();
+		await run(again, cloudflare);
+		expect(finished(installOf(again))).toBe(true);
+		expect({
+			queues: cloudflare.made.queues,
+			databases: cloudflare.made.databases,
+			streams: cloudflare.made.streams,
+			sinks: cloudflare.made.sinks,
+			pipelines: cloudflare.made.pipelines,
+			applications: cloudflare.made.applications,
+			consumers: cloudflare.made.consumers,
+		}).toEqual(before);
+		// Tokens whose values were never kept are made again, the old ones gone.
+		expect(cloudflare.made.tokens.map((token) => token.name).sort()).toEqual([
+			"acme-analytics",
+			"acme-tables",
+			"acme-updates",
+		]);
+	});
+
+	it("tries again while Cloudflare is busy, waiting longer each time", async () => {
+		const cloudflare = fakeCloudflare();
+		cloudflare.refuse(/^\/r2\/buckets$/u, 503, { times: 2 });
+		const clock = { now: 0 };
+		await run(begin(), cloudflare, { clock });
+		expect(cloudflare.calls.filter((call) => call.path === "/r2/buckets")).toHaveLength(3);
+		expect(clock.now).toBeGreaterThanOrEqual(2000 + 4000);
+	});
+
+	it("stops with words to act on where Cloudflare refuses, and carries on once put right", async () => {
+		const cloudflare = fakeCloudflare();
+		cloudflare.refuse(/^\/d1\/database$/u, 403, { method: "POST", times: 1 });
+		const state = begin();
+		await run(state, cloudflare);
+		expect(failure(installOf(state))).toMatchObject({
+			id: "queue",
+			error: expect.stringMatching(/refused.*role/u),
+		});
+		expect(carryOn(state, 0)).toBe(true);
+		await run(state, cloudflare);
+		expect(finished(installOf(state))).toBe(true);
+	});
+
+	it("says to turn R2 on where the account hasn't", async () => {
+		const cloudflare = fakeCloudflare();
+		cloudflare.refuse(/^\/r2\/buckets$/u, 403, { code: 10042 });
+		const state = begin();
+		await run(state, cloudflare);
+		expect(failure(installOf(state))?.error).toMatch(/turn it on in the dashboard/u);
+	});
+
+	it("asks the person to sign in again where their token lapsed", async () => {
+		const cloudflare = fakeCloudflare();
+		cloudflare.refuse(/^\/pipelines\/v1\/streams$/u, 401, { times: 1 });
+		const state = begin();
+		await run(state, cloudflare);
+		expect(waitingOnYou(installOf(state))).toMatchObject({
+			id: "tables",
+			error: expect.stringMatching(/sign in again/u),
+		});
+	});
+
+	it("asks a Worker that doesn't answer yet again, and gives up after five minutes", async () => {
+		const cloudflare = fakeCloudflare();
+		cloudflare.setHealthy(false);
+		const state = begin();
+		const clock = { now: 0 };
+		await run(state, cloudflare, { clock });
+		expect(failure(installOf(state))).toMatchObject({
+			id: "checks",
+			error: "It doesn't answer yet, after five minutes",
+		});
+		cloudflare.setHealthy(true);
+		carryOn(state, clock.now);
+		await run(state, cloudflare, { clock });
+		expect(finished(installOf(state))).toBe(true);
+	});
+
+	it("goes on without the update token where Cloudflare won't make it, and says so", async () => {
+		const cloudflare = fakeCloudflare();
+		const tokens = /^\/tokens$/u;
+		const state = begin();
+		// The tables' and analytics' tokens made, the third refused.
+		let made = 0;
+		const fetcher = cloudflare.fetch;
+		cloudflare.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const path = new URL(urlOf(input)).pathname.replace(`/client/v4/accounts/${ACCOUNT}`, "");
+			if (tokens.test(path) && init?.method === "POST" && ++made === 3)
+				return Response.json(
+					{ success: false, result: null, errors: [{ code: 1001, message: "Invalid resource" }] },
+					{ status: 400 },
+				);
+			return fetcher(input, init);
+		}) as typeof fetch;
+		await run(state, cloudflare);
+		const install = installOf(state);
+		expect(finished(install)).toBe(true);
+		expect(install.steps.find((step) => step.id === "updates")?.detail).toMatch(
+			/Not made: Invalid resource/u,
+		);
+	});
+});
+
+describe("a release's placeholders", () => {
+	it("are filled as JSON writes strings, and one left unfilled is refused", () => {
+		expect(filled({ a: "say {{x}}", b: ["{{x}}"] }, { x: 'a "quoted" value' })).toEqual({
+			a: 'say a "quoted" value',
+			b: ['a "quoted" value'],
+		});
+		expect(() => filled({ a: "{{missing}}" }, {})).toThrow(/\{\{missing\}\}/u);
+	});
+});
+
+describe("starting an install", () => {
+	// What the person granted beyond the sign-in itself stays behind.
+	const GRANT = {
+		token: "token",
+		expiresAt: 3_600_000,
+		refreshToken: "refresh",
+		scopes: ["d1.write"],
+	};
+	const installer = (started: unknown[]): Installer => ({
+		namespace: {
+			idFromName: (name) => name,
+			get: () => ({
+				start: async (input) => {
+					started.push(input);
+				},
+				progress: async () => null,
+				carryOn: async () => true,
+				revealAdminToken: async () => null,
+			}),
+		},
+		release: "https://releases.example/test/",
+	});
+	const account = {
+		id: ACCOUNT,
+		name: "Acme",
+		plan: "unknown" as const,
+		canDeploy: true,
+		deployments: [],
+	};
+	const withRelease = (cloudflare: ReturnType<typeof fakeCloudflare>) =>
+		(async (input: RequestInfo | URL, init?: RequestInit) =>
+			urlOf(input).startsWith("https://releases.example/")
+				? Response.json(RELEASE)
+				: cloudflare.fetch(input, init)) as typeof fetch;
+
+	it("checks the account first, then starts it in its own object", async () => {
+		const cloudflare = fakeCloudflare();
+		const started: unknown[] = [];
+		const api = cloudflareApi(
+			{ clientId: "c", clientSecret: "s", installer: installer(started) },
+			withRelease(cloudflare),
+		);
+		const id = await api.install(GRANT, account, { name: "acme", location: "eu" });
+		expect(started).toEqual([
+			{
+				id,
+				accountId: ACCOUNT,
+				name: "acme",
+				location: "eu",
+				release: "https://releases.example/test/",
+				signIn: { token: "token", expiresAt: 3_600_000, refreshToken: "refresh" },
+			},
+		]);
+	});
+
+	it("refuses an account with no workers.dev subdomain, or no room for the tables", async () => {
+		const cloudflare = fakeCloudflare();
+		const api = cloudflareApi(
+			{ clientId: "c", clientSecret: "s", installer: installer([]) },
+			withRelease(cloudflare),
+		);
+		cloudflare.setSubdomain(null);
+		await expect(api.install(GRANT, account, { name: "acme", location: "eu" })).rejects.toThrow(
+			/workers\.dev subdomain/u,
+		);
+		cloudflare.setSubdomain("acme");
+		for (let i = 0; i < 19; i++) cloudflare.made.streams.push({ id: `s${i}`, name: `s${i}` });
+		await expect(api.install(GRANT, account, { name: "acme", location: "eu" })).rejects.toThrow(
+			/no room/u,
+		);
+	});
+
+	it("says it isn't set up where the site has no installer", async () => {
+		const api = cloudflareApi({ clientId: "c", clientSecret: "s" });
+		await expect(api.install(GRANT, account, { name: "acme", location: "eu" })).rejects.toThrow(
+			/isn't set up yet/u,
+		);
+	});
+});
+
+describe("holding the person's sign-in", () => {
+	const CLIENT = { clientId: "cid", clientSecret: "sec" };
+	const HOUR = 3_600_000;
+	/** The token endpoint, answering each request with the next of `answers`. */
+	const endpoint = (...answers: Response[]) => {
+		const asked: { url: string; body: URLSearchParams; auth: string | null }[] = [];
+		const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			asked.push({
+				url: urlOf(input),
+				body: new URLSearchParams(init?.body as URLSearchParams),
+				auth: new Headers(init?.headers).get("authorization"),
+			});
+			return answers.shift() ?? new Response(null, { status: 500 });
+		}) as typeof fetch;
+		return { asked, fetcher };
+	};
+	const sign = held({ token: "t1", expiresAt: HOUR, refreshToken: "r1" }, true, 0);
+
+	it("holds a renewable sign-in a day, and one that isn't only as long as its token", () => {
+		expect(sign.until).toBe(HOLD_MS);
+		expect(held({ token: "t", expiresAt: HOUR }, false, 0).until).toBe(HOUR);
+	});
+
+	it("renews near the hour's end, the refresh token that came back replacing the spent one", async () => {
+		const { asked, fetcher } = endpoint(
+			Response.json({ access_token: "t2", expires_in: 3600, refresh_token: "r2" }),
+		);
+		expect(await ready(sign, CLIENT, fetcher, HOUR - 10 * 60_000)).toBe(sign);
+		expect(asked).toEqual([]);
+		const now = HOUR - 60_000;
+		expect(await ready(sign, CLIENT, fetcher, now)).toEqual({
+			...sign,
+			token: "t2",
+			expiresAt: now + HOUR,
+			refreshToken: "r2",
+		});
+		expect(asked[0]?.url).toBe("https://dash.cloudflare.com/oauth2/token");
+		expect(asked[0]?.auth).toBe(`Basic ${btoa("cid:sec")}`);
+		expect(Object.fromEntries(asked[0]?.body ?? [])).toEqual({
+			grant_type: "refresh_token",
+			refresh_token: "r1",
+		});
+	});
+
+	it("lapses where Cloudflare refuses the refresh token or the day is up, and tries again where it's busy", async () => {
+		const refused = endpoint(Response.json({ error: "invalid_grant" }, { status: 400 }));
+		expect(await ready(sign, CLIENT, refused.fetcher, HOUR - 60_000)).toBeNull();
+		const busy = endpoint(new Response(null, { status: 503 }));
+		await expect(ready(sign, CLIENT, busy.fetcher, HOUR - 60_000)).rejects.toBeInstanceOf(
+			TokenError,
+		);
+		expect(await ready(sign, CLIENT, endpoint().fetcher, HOLD_MS)).toBeNull();
+		// Without a refresh token, or a client to renew with, the hour is all there is.
+		expect(await ready(sign, undefined, endpoint().fetcher, HOUR + 1)).toBeNull();
+	});
+
+	it("revokes the refresh token, which takes its tokens with it", async () => {
+		const { asked, fetcher } = endpoint(new Response(null, { status: 200 }));
+		expect(await revoke(CLIENT, "r1", fetcher)).toBe(true);
+		expect(asked[0]?.url).toBe("https://dash.cloudflare.com/oauth2/revoke");
+		expect(Object.fromEntries(asked[0]?.body ?? [])).toEqual({
+			token: "r1",
+			token_type_hint: "refresh_token",
+		});
+	});
+});
+
+describe("an install's own object", () => {
+	const HOUR = 3_600_000;
+	const DAY = 24 * HOUR;
+
+	/** The object with storage in memory, its alarm noted, and Cloudflare, the release and OAuth stood in. */
+	function object(cloudflare: ReturnType<typeof fakeCloudflare>) {
+		const storage = new Map<string, unknown>();
+		const alarm = { at: null as number | null };
+		const ctx = {
+			storage: {
+				get: async (key: string) => structuredClone(storage.get(key)),
+				put: async (entries: Record<string, unknown>) => {
+					for (const [key, value] of Object.entries(entries))
+						storage.set(key, structuredClone(value));
+				},
+				delete: async (keys: string[]) => keys.filter((key) => storage.delete(key)).length,
+				deleteAll: async () => storage.clear(),
+				setAlarm: async (at: number) => {
+					alarm.at = at;
+				},
+			},
+			blockConcurrencyWhile: async <T>(callback: () => Promise<T>) => callback(),
+		};
+		const installs = new Installs(ctx as never, {
+			SESSION_SECRET: "secret",
+			CF_OAUTH_CLIENT_ID: "cid",
+			CF_OAUTH_CLIENT_SECRET: "sec",
+		});
+		const revoked: string[] = [];
+		vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = urlOf(input);
+			if (url.endsWith("/release.json")) return Response.json(RELEASE);
+			if (url.startsWith("https://releases.example/")) return new Response(`content of ${url}`);
+			if (url === "https://dash.cloudflare.com/oauth2/revoke") {
+				revoked.push(new URLSearchParams(init?.body as URLSearchParams).get("token") ?? "");
+				return new Response(null);
+			}
+			return cloudflare.fetch(input, init);
+		});
+		/** Its alarms, the clock jumping to each, until the next is past `until`. */
+		const drive = async (until: number) => {
+			while (alarm.at !== null && alarm.at <= until) {
+				vi.setSystemTime(Math.max(Date.now(), alarm.at));
+				alarm.at = null;
+				await installs.alarm();
+			}
+		};
+		return { installs, storage, alarm, revoked, drive };
+	}
+
+	const start = (installs: Installs) =>
+		installs.start({
+			id: "install-1",
+			accountId: ACCOUNT,
+			name: "acme",
+			location: "eu",
+			release: "https://releases.example/test/",
+			signIn: { token: "t1", expiresAt: HOUR, refreshToken: "r1" },
+		});
+
+	beforeEach(() => {
+		vi.useFakeTimers({ toFake: ["Date"], now: 0 });
+	});
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
+	});
+
+	it("keeps none of what Cloudflare showed once when done, but the admin token, shown once", async () => {
+		const { installs, storage, alarm, revoked, drive } = object(fakeCloudflare());
+		await start(installs);
+		await drive(10 * 60_000);
+		expect(waitingOnYou((await installs.progress(ACCOUNT)) as Install)?.id).toBe("tokens");
+		// Stopped at the tokens, the sign-in it held went at once.
+		expect(revoked).toEqual(["r1"]);
+		expect(storage.has("grant")).toBe(false);
+		await installs.carryOn(ACCOUNT, {
+			token: "t2",
+			expiresAt: Date.now() + HOUR,
+			refreshToken: "r2",
+			mayMakeTokens: true,
+		});
+		expect(revoked).toEqual(["r1"]);
+		await drive(Date.now() + 10 * 60_000);
+		const done = (await installs.progress(ACCOUNT)) as Install;
+		expect(finished(done)).toBe(true);
+		expect(revoked).toEqual(["r1", "r2"]);
+		expect([...storage.keys()].sort()).toEqual(["admin", "state"]);
+		expect(done.adminTokenHeld).toBe(true);
+		expect(await installs.revealAdminToken("elsewhere")).toBeNull();
+		expect(await installs.revealAdminToken(ACCOUNT)).toMatch(/^[0-9a-f]{64}$/u);
+		expect(await installs.revealAdminToken(ACCOUNT)).toBeNull();
+		expect((await installs.progress(ACCOUNT))?.adminTokenHeld).toBe(false);
+		expect(alarm.at).toBe(Date.now() + DAY);
+	});
+
+	it("forgets an unshown admin token after a day", async () => {
+		const { installs, storage, drive } = object(fakeCloudflare());
+		await start(installs);
+		await drive(10 * 60_000);
+		await installs.carryOn(ACCOUNT, {
+			token: "t2",
+			expiresAt: Date.now() + HOUR,
+			refreshToken: "r2",
+			mayMakeTokens: true,
+		});
+		await drive(Date.now() + 10 * 60_000);
+		expect(storage.has("admin")).toBe(true);
+		await drive(Date.now() + DAY);
+		expect([...storage.keys()]).toEqual(["state"]);
+	});
+
+	it("lets go of a stopped install's sign-in at once, and of the install a week on", async () => {
+		const cloudflare = fakeCloudflare();
+		cloudflare.refuse(/^\/r2\/buckets$/u, 403);
+		const { installs, storage, revoked, drive } = object(cloudflare);
+		await start(installs);
+		await drive(10 * 60_000);
+		expect(failure((await installs.progress(ACCOUNT)) as Install)?.id).toBe("bucket");
+		expect(storage.has("grant")).toBe(false);
+		expect(revoked).toEqual(["r1"]);
+		await drive(DAY);
+		expect(storage.has("state")).toBe(true);
+		await drive(8 * DAY);
+		expect(storage.size).toBe(0);
+	});
+});

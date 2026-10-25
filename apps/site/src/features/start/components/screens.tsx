@@ -41,7 +41,7 @@ import {
 	type Person,
 	statusOf,
 } from "../journey.ts";
-import { beginInstall, joinWaitlist } from "../server.ts";
+import { beginInstall, joinWaitlist, revealAdminToken } from "../server.ts";
 import { AccountSwitcher } from "./account-switcher.tsx";
 import { StartLayout } from "./start-layout.tsx";
 
@@ -83,7 +83,8 @@ export function SignInScreen({ available, error }: { available: boolean; error?:
 					</Text>
 					<Text as="p" variant="small" tone="muted" wrap="pretty">
 						Your token never leaves this browser&apos;s session: it is sealed in a cookie, and gone
-						when you sign out or in an hour.
+						when you sign out or in an hour. An install holds its own while it runs, then revokes
+						it.
 					</Text>
 				</Stack>
 			</Panel>
@@ -252,7 +253,6 @@ function InstallForm({
 	left?: { name?: string | undefined; location?: string | undefined } | undefined;
 	near?: Location | undefined;
 }) {
-	const navigate = useNavigate();
 	const begin = useServerFn(beginInstall);
 	const [name, setName] = useState(left?.name ?? "plovent");
 	// What the diagram names things after: the name as typed, or a placeholder while it is empty.
@@ -271,18 +271,7 @@ function InstallForm({
 			const result = await begin({ data: { accountId: account.id, name, location } });
 			// A full page load: off to Cloudflare's consent, and back to the install's progress.
 			if ("authorize" in result && result.authorize) return location_.assign(result.authorize);
-			if ("needsWorkersPaid" in result)
-				return await navigate({
-					to: "/start/$account",
-					params: { account: account.id },
-					search: { needs: "workers-paid" },
-				});
-			if ("installId" in result && result.installId)
-				await navigate({
-					to: "/start/$account/install/$install",
-					params: { account: account.id, install: result.installId },
-				});
-			else setProblem(result.problem);
+			setProblem(result.problem);
 		} catch {
 			setProblem("That didn't go through. Try again.");
 		}
@@ -555,6 +544,7 @@ export function InstallScreen({
 					/>
 				</Panel>
 			)}
+			{done && <AdminToken install={install} />}
 			{failed && (
 				<ButtonList
 					actions={[
@@ -563,5 +553,61 @@ export function InstallScreen({
 				/>
 			)}
 		</StartLayout>
+	);
+}
+
+/**
+ * A done install's admin token: shown once, when the person asks, and
+ * forgotten by Plovent as it is. Gone, how to set a new one.
+ */
+function AdminToken({ install }: { install: Install }) {
+	const reveal = useServerFn(revealAdminToken);
+	// Not asked for yet; shown; or asked for and gone.
+	const [token, setToken] = useState<string | null | undefined>();
+	const [pending, setPending] = useState(false);
+	const [problem, setProblem] = useState<string | undefined>();
+	const show = async () => {
+		setPending(true);
+		setProblem(undefined);
+		try {
+			const result = await reveal({
+				data: { accountId: install.accountId, installId: install.id },
+			});
+			setToken(result.token);
+		} catch {
+			setProblem("That didn't go through. Try again.");
+		}
+		setPending(false);
+	};
+	const held = token === undefined && install.adminTokenHeld === true;
+	return (
+		<Panel enter={0}>
+			<Stack gap="s">
+				<Text as="p" weight="medium">
+					Its admin token
+				</Text>
+				<Text as="p" variant="small" tone="muted" wrap="pretty">
+					{typeof token === "string"
+						? "Keep it somewhere safe, as a password manager: it won't be shown again, and Plovent no longer has it."
+						: held
+							? `The one token with full access to ${install.name}: for issuing narrower tokens, and for emergencies. Plovent shows it once and forgets it, or forgets it unseen after a day.`
+							: "Plovent no longer has it: it was shown, or a day passed. To set a new one, run this with a long random value."}
+				</Text>
+				{problem && (
+					<Text as="p" variant="small" tone="accent-ink" wrap="pretty">
+						{problem}
+					</Text>
+				)}
+			</Stack>
+			{typeof token === "string" ? (
+				<CopyCommand secret command={token} />
+			) : held ? (
+				<Form onSubmit={() => void show()}>
+					<SubmitButton pending={pending ? "Showing…" : undefined}>Show admin token</SubmitButton>
+				</Form>
+			) : (
+				<CopyCommand command={`pnpm dlx wrangler secret put ADMIN_TOKEN --name ${install.name}`} />
+			)}
+		</Panel>
 	);
 }

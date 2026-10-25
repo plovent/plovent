@@ -53,8 +53,9 @@ export function Notice({ notice }: { notice: ComponentProps<typeof PrivacyNotice
 }
 
 /**
- * The site's own addition to the notice: the feedback form, which the
- * deployment's notice can't know about, since it describes the analytics.
+ * The site's own additions to the notice: the feedback form and signing in
+ * with Cloudflare, which the deployment's notice can't know about, since it
+ * describes the analytics.
  */
 export function ContactNotice() {
 	return (
@@ -83,6 +84,36 @@ export function ContactNotice() {
 				</ul>
 				<p>
 					To see, correct or delete what you sent, write to{" "}
+					<a className={TEXT_LINK} href="mailto:amir@principlestash.com">
+						amir@principlestash.com
+					</a>
+					.
+				</p>
+			</section>
+			<section id="cloudflare" aria-labelledby="cloudflare-title">
+				<h2 id="cloudflare-title">If you sign in with Cloudflare</h2>
+				<p>
+					Signing in shows us your Cloudflare user&apos;s id and email address, your accounts and
+					your role in each, and whether Plovent is already in them. Your id, address and sign-in
+					stay only in a sealed cookie in your browser, which lapses within the hour; your accounts
+					are read when shown and not kept.
+				</p>
+				<ul>
+					<li>
+						When you install Plovent, Cloudflare lets us renew your sign-in while the install runs,
+						so it can finish after you close the tab. We hold it encrypted, and revoke it at
+						Cloudflare the moment the install is done or stops; to carry on a stopped install, you
+						sign in again.
+					</li>
+					<li>
+						The keys Cloudflare shows only once, such as the deployment&apos;s admin token, we hold
+						encrypted only while the install runs, and delete when it is done. The admin token waits
+						until you have seen it once, or a day at most. An install that stopped is forgotten a
+						week later. Everything else lives in your own Cloudflare account.
+					</li>
+				</ul>
+				<p>
+					To have any of it deleted sooner, write to{" "}
 					<a className={TEXT_LINK} href="mailto:amir@principlestash.com">
 						amir@principlestash.com
 					</a>
