@@ -11,7 +11,7 @@ import { WeatherHero } from "../../../components/weather-hero.tsx";
 import { live } from "../../../lib/live/live.ts";
 import { MiniRack } from "../rack/mini-rack.tsx";
 
-const HEADLINE = ["The", "missing", "context", "layer", "for", "your", "Cloudflare", "website."];
+const HEADLINE = ["The", "missing", "context", "layer", "for", "your", "Cloudflare", "website"];
 
 /** The hero: local weather, the pitch on the left, and the mini rack on the glass. */
 export function Hero() {
@@ -53,8 +53,8 @@ export function Hero() {
 						{(variant) => (
 							<Text as="p" variant="lede" tone="hero-copy" maxWidth="lede" enter={380}>
 								{variant === 0
-									? "Analytics, errors, replays, flags and experiments: who visits, what they do, what broke and whether the last change worked, kept in your own account where you and your agent can act on it. Today, a site you understand; next, one that improves itself."
-									: "Analytics, errors, replays, flags and experiments, kept in your own Cloudflare account, where your agent can act on them. As it just did here."}
+									? "One-click deploy analytics, errors, replays, flags and experiments: who visits, what they do, what broke and whether the last change worked, kept in your own account where you and your agent can act on it. Today, a site you understand; next, one that improves itself."
+									: "One-click deploy analytics, errors, replays, flags and experiments, kept in your own Cloudflare account, where your agent can act on them. As it just did here."}
 							</Text>
 						)}
 					</Tweak>
@@ -68,6 +68,7 @@ export function Hero() {
 										icon: <CloudflareLogo height={18} />,
 										variant: "cloudflare",
 										href: "/auth/cloudflare",
+										ownEvent: true,
 										onClick: (event) =>
 											live.capture("cta_clicked", { cta: "hero_sign_in" }, event.currentTarget),
 									},
@@ -76,6 +77,7 @@ export function Hero() {
 												label: "Read the docs",
 												variant: "glass",
 												href: "/docs",
+												ownEvent: true,
 												onClick: (event) =>
 													live.capture("cta_clicked", { cta: "hero_docs" }, event.currentTarget),
 											}
@@ -83,6 +85,7 @@ export function Hero() {
 												label: "See it live",
 												variant: "glass",
 												href: "#dashboard",
+												ownEvent: true,
 												onClick: (event) =>
 													live.capture("cta_clicked", { cta: "hero_live" }, event.currentTarget),
 											},

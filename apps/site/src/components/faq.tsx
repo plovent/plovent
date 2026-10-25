@@ -26,7 +26,10 @@ export function FaqList({
 						if (details.open && summary) onOpen?.(index, summary);
 					}}
 				>
-					<summary className="faq-summary flex cursor-pointer list-none items-start justify-between gap-6 py-5 font-display text-cta font-medium leading-note tracking-head text-strong">
+					<summary
+						data-plovent-no-autocapture={onOpen !== undefined || undefined}
+						className="faq-summary flex cursor-pointer list-none items-start justify-between gap-6 py-5 font-display text-cta font-medium leading-note tracking-head text-strong"
+					>
 						{q}
 						<span className="faq-mark" aria-hidden="true" />
 					</summary>

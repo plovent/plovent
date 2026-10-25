@@ -60,6 +60,8 @@ const DISPLAY = {
 	"inline-flex": "inline-flex",
 	grid: "grid",
 	"inline-block": "inline-block",
+	/** No box of its own: its children lay out as the parent's. */
+	contents: "contents",
 } as const;
 const DIRECTION = { row: "flex-row", column: "flex-col" } as const;
 const ALIGN_ITEMS = {

@@ -68,6 +68,7 @@ export function CopyCommand({
 				)}
 				style={enter === undefined ? undefined : ({ "--d": enter } as CSSProperties)}
 				type="button"
+				data-plovent-no-autocapture={onCopy !== undefined || undefined}
 				data-copied={state === "copied" || undefined}
 				data-selected={state === "selected" || undefined}
 				aria-label={`Copy the ${link ? "link" : "command"}, ${command}`}

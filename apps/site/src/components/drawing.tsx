@@ -33,7 +33,13 @@ export function Drawing({
 	onLeave: () => void;
 }) {
 	return (
-		<button type="button" className="drawing-stage" aria-label={action} onClick={onSend}>
+		<button
+			type="button"
+			className="drawing-stage"
+			aria-label={action}
+			data-plovent-no-autocapture
+			onClick={onSend}
+		>
 			<svg
 				ref={ref}
 				className="drawing"

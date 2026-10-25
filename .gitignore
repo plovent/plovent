@@ -52,3 +52,6 @@ packages/*/NOTICE
 # locally, not part of the product.
 research/
 query-lab/
+
+# Written by Hyper Hivemind for agents working here: local, not part of the repo.
+/CLAUDE.md

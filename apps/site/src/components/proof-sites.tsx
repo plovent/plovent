@@ -24,6 +24,7 @@ export function ProofSites({
 					className={link}
 					href="https://principlestash.com"
 					aria-label="Principle Stash"
+					data-plovent-no-autocapture={onVisit !== undefined || undefined}
 					onClick={(event) => onVisit?.("principlestash.com", event.currentTarget)}
 				>
 					<PrincipleStash />
@@ -33,6 +34,7 @@ export function ProofSites({
 				<a
 					className={link}
 					href="https://cashx.id"
+					data-plovent-no-autocapture={onVisit !== undefined || undefined}
 					onClick={(event) => onVisit?.("cashx.id", event.currentTarget)}
 				>
 					<img className="size-6" src="/cashx-mark.webp" alt="" width={24} height={24} />
@@ -43,6 +45,7 @@ export function ProofSites({
 				<a
 					className={link}
 					href="https://obrigado.dev"
+					data-plovent-no-autocapture={onVisit !== undefined || undefined}
 					onClick={(event) => onVisit?.("obrigado.dev", event.currentTarget)}
 				>
 					<img className="size-6" src="/obrigado-mark.svg" alt="" width={24} height={24} />

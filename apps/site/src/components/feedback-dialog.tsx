@@ -151,7 +151,11 @@ export function FeedbackDialog({
 				if (event.target === event.currentTarget) event.currentTarget.close();
 			}}
 		>
-			<form className="grid gap-space-m p-space-xl" onSubmit={(event) => void submit(event)}>
+			<form
+				className="grid gap-space-m p-space-xl"
+				data-plovent-no-autocapture
+				onSubmit={(event) => void submit(event)}
+			>
 				<div className="flex items-start justify-between gap-space-m">
 					<h2
 						id="feedback-title"
@@ -203,7 +207,7 @@ export function FeedbackDialog({
 						className={field}
 						placeholder={
 							kind === "competitor"
-								? "What do you pay them, and for what? We're probably cheaper; if we're not, we want to know."
+								? "What do you pay them, and for what? We're probably more cost effective; if we're not, we want to know."
 								: "As much or as little as you like"
 						}
 					/>

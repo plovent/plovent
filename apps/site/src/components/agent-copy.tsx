@@ -151,6 +151,7 @@ export function AgentCopy({
 				)}
 				style={enter === undefined ? undefined : ({ "--d": enter } as CSSProperties)}
 				type="button"
+				data-plovent-no-autocapture={onCopy !== undefined || undefined}
 				data-copied={state === "copied" || undefined}
 				data-failed={state === "failed" || undefined}
 				onPointerEnter={preload}

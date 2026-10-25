@@ -34,6 +34,7 @@ export function Closing() {
 							icon: <CloudflareLogo height={18} />,
 							variant: "cloudflare",
 							href: "/auth/cloudflare",
+							ownEvent: true,
 							onClick: (event) =>
 								live.capture("cta_clicked", { cta: "closing_sign_in" }, event.currentTarget),
 						},
@@ -41,6 +42,7 @@ export function Closing() {
 							label: "Read the docs",
 							variant: "primary",
 							href: "/docs",
+							ownEvent: true,
 							onClick: (event) =>
 								live.capture("cta_clicked", { cta: "closing_docs" }, event.currentTarget),
 						},

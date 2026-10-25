@@ -364,6 +364,7 @@ function UpgradeScreen({
 							href: `https://dash.cloudflare.com/${account.id}/workers/plans`,
 							target: "_blank",
 							rel: "noreferrer",
+							ownEvent: true,
 							onClick: (event) =>
 								live.capture("cta_clicked", { cta: "upgrade_workers_paid" }, event.currentTarget),
 						},
@@ -519,6 +520,7 @@ export function InstallScreen({
 								label: "Continue on Cloudflare",
 								variant: "primary",
 								href: `/auth/cloudflare?${new URLSearchParams({ account: install.accountId, tokens: install.id })}`,
+								ownEvent: true,
 								onClick: (event) =>
 									live.capture("cta_clicked", { cta: "install_tokens" }, event.currentTarget),
 							},

@@ -126,6 +126,7 @@ export function DashboardNav({
 					className={NAV_ITEM}
 					aria-current={item === current ? "page" : undefined}
 					data-current={item === current || undefined}
+					data-plovent-no-autocapture={onSelect !== undefined || undefined}
 					onClick={(event) => onSelect?.(item, event)}
 				>
 					{item}

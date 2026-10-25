@@ -40,6 +40,7 @@ export function SignInButton({ onClick }: { onClick?: (link: HTMLAnchorElement) 
 		<Button
 			variant="cloudflare"
 			href="/auth/cloudflare"
+			ownEvent={onClick !== undefined}
 			onClick={(event) => onClick?.(event.currentTarget)}
 		>
 			<CloudflareLogo height={18} />

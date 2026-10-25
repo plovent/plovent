@@ -17,7 +17,7 @@ export function SeeOneMissing({ onOpen }: { onOpen: () => void }) {
 				Tell us
 			</button>
 			<span className="text-muted">
-				. We&apos;re probably cheaper, and if we&apos;re not, we want to know.
+				. We&apos;re probably more cost effective, and if we&apos;re not, we want to know.
 			</span>
 		</p>
 	);

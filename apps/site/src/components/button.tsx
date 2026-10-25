@@ -27,15 +27,18 @@ const GLASS = {
 type ButtonProps = Omit<ComponentProps<"a">, "className" | "style"> & {
 	variant: keyof typeof VARIANTS;
 	size?: keyof typeof SIZES;
+	/** Its click sends an event of its own, so autocapture leaves the click to it. */
+	ownEvent?: boolean;
 };
 
 /**
  * A link that looks like a button: the orange pill, or a pill of liquid glass.
  * Press feedback and eased colours come with it; hover is for real pointers only.
  */
-export function Button({ variant, size = "regular", children, ...props }: ButtonProps) {
+export function Button({ variant, size = "regular", ownEvent, children, ...props }: ButtonProps) {
 	return (
 		<a
+			data-plovent-no-autocapture={ownEvent || undefined}
 			className={cx(
 				"press inline-flex cursor-pointer items-center gap-2 font-sans font-medium leading-none no-underline",
 				SIZES[size],

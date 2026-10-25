@@ -358,7 +358,8 @@ export function CostCalculator() {
 			</Box>
 			<Frame>
 				<Grid gap="2xl">
-					<Grid gap="m">
+					{/* The sliders and billing send events of their own: autocapture leaves them be. */}
+					<Grid gap="m" data-plovent-no-autocapture>
 						<Range
 							label="Events a month"
 							unit="events a month"

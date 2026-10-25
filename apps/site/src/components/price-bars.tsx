@@ -102,6 +102,7 @@ export function PriceBars({
 											href={row.href}
 											target="_blank"
 											rel="noopener"
+											data-plovent-no-autocapture={row.onVisit !== undefined || undefined}
 											onClick={(event) => row.onVisit?.(event.currentTarget)}
 										>
 											{row.wordmark ?? row.name}

@@ -30,6 +30,7 @@ import {
 	KpiRow,
 	RollStatus,
 } from "../../../components/dashboard/shell.tsx";
+import { Box } from "../../../components/ui/box.tsx";
 import { cx } from "../../../lib/cx.ts";
 import { live, ROLL_MS, type LiveEntry } from "../../../lib/live/live.ts";
 import { FUNNEL, FUNNEL_BASE, SAMPLE_EVENTS, sampleWeek, type Day } from "../sample-data.ts";
@@ -187,16 +188,19 @@ export default function Demo() {
 					name="Example project"
 					badge={<Badge variant="info">Sample data</Badge>}
 				/>
-				<Tabs
-					variant="segmented"
-					size="sm"
-					value={range}
-					onValueChange={(value) => {
-						setRange(value);
-						live.capture("dashboard_range_changed", { range: value });
-					}}
-					tabs={RANGES}
-				/>
+				{/* Its own event names the range, so autocapture leaves it be: Kumo's Tabs drops the mark. */}
+				<Box as="span" display="contents" data-plovent-no-autocapture>
+					<Tabs
+						variant="segmented"
+						size="sm"
+						value={range}
+						onValueChange={(value) => {
+							setRange(value);
+							live.capture("dashboard_range_changed", { range: value });
+						}}
+						tabs={RANGES}
+					/>
+				</Box>
 				<RollIndicator entries={entries} />
 			</DashboardBar>
 			<DashboardBody

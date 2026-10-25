@@ -52,6 +52,7 @@ export function SiteNav({
 										<a
 											className={LINK_ALWAYS}
 											href="#cost"
+											data-plovent-no-autocapture
 											onClick={(event) => onPricing(event.currentTarget)}
 										>
 											Pricing
@@ -73,6 +74,7 @@ export function SiteNav({
 							variant="glass"
 							size="small"
 							href="/start"
+							ownEvent={onDeploy !== undefined}
 							onClick={(event) => onDeploy?.(event.currentTarget)}
 						>
 							Sign in
