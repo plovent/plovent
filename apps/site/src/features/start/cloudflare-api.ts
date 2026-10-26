@@ -205,7 +205,7 @@ export function cloudflareApi(
  * Basin answers; and it has room for this deployment's streams, sinks and
  * pipelines, which only one deployment an account does.
  */
-async function preflight(api: ReturnType<typeof rest>, tables: number) {
+export async function preflight(api: ReturnType<typeof rest>, tables: number) {
 	if (!(await api.find("/workers/subdomain")))
 		throw new CloudflareError(
 			"This account has no workers.dev subdomain yet: choose one in the dashboard (Workers & Pages), then install",

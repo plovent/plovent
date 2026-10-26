@@ -15,6 +15,7 @@ import {
 	type Release,
 	type ReleaseAsset,
 	type ReleaseStore,
+	type ReleaseTable,
 	type WorkerBundle,
 } from "./release.ts";
 import { API, ApiError, type Rest } from "./rest.ts";
@@ -181,12 +182,18 @@ async function queue({ api, install, release, made, save }: StepContext) {
 	await save();
 }
 
-/** A permission group's id, by its name: Cloudflare says names may change, ids don't, so it looks. */
-async function groupsNamed(api: Rest, names: readonly string[]) {
+/**
+ * A permission group's id, by its name: Cloudflare says names may change,
+ * ids don't, so it looks. A group renamed is given as its names, newest
+ * first: R2's catalog and SQL groups became Basin's (2026-10).
+ */
+async function groupsNamed(api: Rest, names: readonly (string | readonly string[])[]) {
 	const groups = await api.get<{ id: string; name: string }[]>("/tokens/permission_groups");
 	return names.map((name) => {
-		const group = groups.find((one) => one.name === name);
-		if (!group) throw new FixFirst(`Cloudflare offers no "${name}" permission in this account`);
+		const either = typeof name === "string" ? [name] : name;
+		const group = either.map((one) => groups.find((it) => it.name === one)).find(Boolean);
+		if (!group)
+			throw new FixFirst(`Cloudflare offers no "${either[0]}" permission in this account`);
 		return { id: group.id };
 	});
 }
@@ -215,9 +222,9 @@ async function tokens({ api, install, made, kept, mayMakeTokens, save }: StepCon
 				effect: "allow",
 				resources: account,
 				permission_groups: await groupsNamed(api, [
-					"Workers R2 Data Catalog Write",
+					["Basin Catalog Write", "Workers R2 Data Catalog Write"],
 					"Workers R2 Storage Write",
-					"Workers R2 SQL Read",
+					["Basin SQL Read", "Workers R2 SQL Read"],
 				]),
 			},
 		]);
@@ -249,12 +256,51 @@ const ROLL_SECONDS = 300;
 const ROW_GROUP_BYTES = 256 * 1024 * 1024;
 
 /** The id of what a Pipelines list holds by this name, or null. */
-async function idNamed(api: Rest, kind: "streams" | "sinks" | "pipelines", name: string) {
+export async function idNamed(api: Rest, kind: "streams" | "sinks" | "pipelines", name: string) {
 	const found = await api.get<{ id: string; name: string }[]>(
 		`/pipelines/v1/${kind}?name=${encodeURIComponent(name)}&per_page=100`,
 	);
 	return found.find((one) => one.name === name)?.id ?? null;
 }
+
+/**
+ * A table's sink, which makes the table in the catalog. Cloudflare won't write
+ * to a table that is there already: a deployment of this name uninstalled with
+ * its data kept left it, and nothing but deleting that data lets it be made again.
+ */
+async function makeSink(
+	api: Rest,
+	table: ReleaseTable,
+	name: string,
+	bucket: string,
+	token: string,
+) {
+	try {
+		const sink = await api.post<{ id: string }>("/pipelines/v1/sinks", {
+			name,
+			type: "r2_data_catalog",
+			format: { type: "parquet", compression: "zstd", row_group_bytes: ROW_GROUP_BYTES },
+			config: {
+				account_id: api.accountId,
+				bucket,
+				namespace: table.namespace,
+				table_name: table.table,
+				token,
+				rolling_policy: { interval_seconds: ROLL_SECONDS },
+			},
+		});
+		return sink.id;
+	} catch (error) {
+		if (error instanceof ApiError && error.codes.includes(EXISTING_TABLE))
+			throw new FixFirst(
+				`The bucket ${bucket} still holds the tables of a deployment named as this one, and Cloudflare can't add to tables already there: install under another name, or delete that deployment's data first`,
+			);
+		throw error;
+	}
+}
+
+/** Pipelines' code for a sink to a catalog table that is there already. */
+const EXISTING_TABLE = 1012;
 
 async function tables({ api, install, release, made, kept, save }: StepContext) {
 	const parts = partsOf(install.name);
@@ -291,21 +337,7 @@ async function tables({ api, install, release, made, kept, save }: StepContext) 
 		if (!made.sinks[table.binding]) {
 			made.sinks[table.binding] =
 				(await idNamed(api, "sinks", names.sink)) ??
-				(
-					await api.post<{ id: string }>("/pipelines/v1/sinks", {
-						name: names.sink,
-						type: "r2_data_catalog",
-						format: { type: "parquet", compression: "zstd", row_group_bytes: ROW_GROUP_BYTES },
-						config: {
-							account_id: api.accountId,
-							bucket: parts.bucket,
-							namespace: table.namespace,
-							table_name: table.table,
-							token,
-							rolling_policy: { interval_seconds: ROLL_SECONDS },
-						},
-					})
-				).id;
+				(await makeSink(api, table, names.sink, parts.bucket, token));
 			await save();
 		}
 		if (!made.pipelines[table.binding]) {
@@ -528,11 +560,18 @@ async function upload(
 				type: module.type ?? "application/javascript+module",
 			}),
 		);
-	await context.api.form(
-		"PUT",
-		`/workers/scripts/${script}?excludeScript=true&bindings_inherit=strict`,
-		form,
-	);
+	try {
+		await context.api.form(
+			"PUT",
+			`/workers/scripts/${script}?excludeScript=true&bindings_inherit=strict`,
+			form,
+		);
+	} catch (error) {
+		// Streams made a minute ago can't be bound yet: Cloudflare says so, then takes them.
+		if (error instanceof ApiError && /pipeline binding error/iu.test(error.message))
+			throw new NotYet("Cloudflare is still setting up the tables' streams");
+		throw error;
+	}
 	return metadata;
 }
 
@@ -667,11 +706,16 @@ async function updates({ api, install, made, kept, save }: StepContext) {
 	if (made.updateTokenId || made.updatesNote) return;
 	const parts = partsOf(install.name);
 	try {
-		const script = (name: string) => `com.cloudflare.edge.worker.script.${api.accountId}_${name}`;
+		// A Worker is named in a policy by its tag, under the account: flat, or by
+		// name, Cloudflare answers with a server error or a token that opens nothing.
+		const scripts = await api.get<{ id: string; tag: string }[]>("/workers/scripts");
+		const tags = scripts
+			.filter((one) => one.id === parts.worker || one.id === parts.auth)
+			.map((one) => [`com.cloudflare.edge.worker.script.${one.tag}`, "*"]);
 		const token = await freshToken(api, parts.token, [
 			{
 				effect: "allow",
-				resources: { [script(parts.worker)]: "*", [script(parts.auth)]: "*" },
+				resources: { [`com.cloudflare.api.account.${api.accountId}`]: Object.fromEntries(tags) },
 				permission_groups: await groupsNamed(api, ["Individual Workers Editor"]),
 			},
 		]);

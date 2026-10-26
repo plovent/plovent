@@ -1,0 +1,142 @@
+/**
+ * Runs the installer behind "Sign in with Cloudflare" from here, against a
+ * real account, with an API token in place of the person's sign-in: the
+ * same steps, in the same order, as an install's Durable Object runs them
+ * (apps/site/src/features/start/installer), reading a release built by
+ * `pnpm release` from disk. For trying the installer before its OAuth
+ * client exists; `--uninstall` removes what it made.
+ *
+ *   node --experimental-strip-types scripts/trial-install.ts \
+ *     --token-file <file> --release dist/release/<version> [--name plovent-trial] [--location auto]
+ *   node --experimental-strip-types scripts/trial-install.ts \
+ *     --token-file <file> --release dist/release/<version> --uninstall [--delete-data]
+ *
+ * `--carry-on` goes on from a trial that stopped, as the site's Try again
+ * does: without the check for room, which the trial's own tables now fill.
+ *
+ * The token file holds the token alone; it needs what an install's consent
+ * asks for, Account API Tokens Write among it. The account is .env's
+ * CLOUDFLARE_ACCOUNT_ID. Nothing secret is printed or written: what
+ * Cloudflare shows once is held in memory and gone when it ends.
+ */
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { preflight } from "../apps/site/src/features/start/cloudflare-api.ts";
+import {
+	advance,
+	currentStep,
+	installOf,
+	newInstall,
+} from "../apps/site/src/features/start/installer/engine.ts";
+import type { Release, ReleaseStore } from "../apps/site/src/features/start/installer/release.ts";
+import { rest } from "../apps/site/src/features/start/installer/rest.ts";
+import { type Kept, nothingMade } from "../apps/site/src/features/start/installer/steps.ts";
+import { uninstall } from "../apps/site/src/features/start/installer/uninstall.ts";
+import { LOCATIONS, type Location } from "../apps/site/src/features/start/journey.ts";
+
+const option = (name: string) => {
+	const at = process.argv.indexOf(`--${name}`);
+	return at >= 0 ? process.argv[at + 1] : undefined;
+};
+const flag = (name: string) => process.argv.includes(`--${name}`);
+const began = Date.now();
+const elapsed = () => `${Math.round((Date.now() - began) / 1000)}s`;
+
+function accountId() {
+	const line = readFileSync(".env", "utf8")
+		.split("\n")
+		.find((one) => one.startsWith("CLOUDFLARE_ACCOUNT_ID="));
+	const id = line?.slice("CLOUDFLARE_ACCOUNT_ID=".length).replaceAll(/^"|"$/gu, "").trim();
+	if (!id) throw new Error(".env has no CLOUDFLARE_ACCOUNT_ID");
+	return id;
+}
+
+async function main() {
+	const tokenFile = option("token-file");
+	const releaseDir = option("release");
+	if (!tokenFile || !releaseDir) throw new Error("--token-file and --release are needed");
+	const token = readFileSync(tokenFile, "utf8").trim();
+	const name = option("name") ?? "plovent-trial";
+	const location = (LOCATIONS.find((one) => one.id === option("location"))?.id ??
+		"auto") as Location;
+	const store: ReleaseStore = {
+		release: async () =>
+			JSON.parse(readFileSync(join(releaseDir, "release.json"), "utf8")) as Release,
+		file: async (key) => new Blob([readFileSync(join(releaseDir, key))]),
+	};
+	const release = await store.release();
+	// Each refusal said, as Cloudflare put it: what to make the installer expect.
+	const said: typeof fetch = async (input, init) => {
+		const response = await fetch(input, init);
+		if (!response.ok) {
+			const body = (await response
+				.clone()
+				.json()
+				.catch(() => null)) as { errors?: { code: number; message: string }[] } | null;
+			const path = new URL(String(input instanceof Request ? input.url : input)).pathname;
+			console.log(
+				`  ${elapsed()} ${init?.method ?? "GET"} ${path.replace(/^.*\/accounts\/[^/]+/u, "")}: ${response.status} ${JSON.stringify(body?.errors ?? [])}`,
+			);
+		}
+		return response;
+	};
+	const api = rest(token, accountId(), said);
+
+	if (flag("uninstall")) {
+		const removed = await uninstall(api, {
+			name,
+			tables: release.tables,
+			data: flag("delete-data"),
+		});
+		for (const what of removed) console.log(`removed ${what}`);
+		console.log(removed.length ? `uninstalled ${name}` : `nothing of ${name} left to remove`);
+		return;
+	}
+
+	if (!flag("carry-on")) await preflight(api, release.tables.length);
+	const state = newInstall({
+		id: "trial",
+		accountId: api.accountId,
+		name,
+		location,
+		release: releaseDir,
+		made: nothingMade(),
+		now: Date.now(),
+	});
+	const kept: Kept = {};
+	let shown = "";
+	for (;;) {
+		const next = await advance(
+			state,
+			{
+				api,
+				install: { name, location },
+				release,
+				store,
+				kept,
+				mayMakeTokens: true,
+				save: async () => {},
+				fetch,
+			},
+			Date.now,
+		);
+		const now = installOf(state)
+			.steps.map((step) => `${step.id}:${step.state}${step.error ? ` (${step.error})` : ""}`)
+			.join("  ");
+		if (now !== shown) console.log(`${elapsed()} ${now}`);
+		shown = now;
+		if (next === null) break;
+		await new Promise((resolve) => setTimeout(resolve, Math.max(0, next - Date.now())));
+	}
+	const stopped = currentStep(state);
+	console.log(
+		stopped
+			? `stopped at ${stopped}: ${state.steps[stopped].error ?? state.steps[stopped].state}`
+			: `installed ${name}: ${installOf(state).url}`,
+	);
+	if (stopped) process.exitCode = 1;
+}
+
+await main();

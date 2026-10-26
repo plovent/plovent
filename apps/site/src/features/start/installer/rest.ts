@@ -8,6 +8,7 @@
 import { CloudflareError } from "../cloudflare.ts";
 
 export const API = "https://api.cloudflare.com/client/v4";
+export const CATALOG = "https://catalog.cloudflarestorage.com";
 
 /** Cloudflare said no: its status, its error codes and its first message. */
 export class ApiError extends CloudflareError {
@@ -56,6 +57,11 @@ export interface Rest {
 		form: FormData,
 		headers?: Record<string, string>,
 	): Promise<T>;
+	/**
+	 * Basin's catalog, over Iceberg REST rather than the v4 API: `path` under
+	 * the account's catalog endpoint, e.g. `/<bucket>/v1/config`.
+	 */
+	catalog<T>(method: "GET" | "DELETE", path: string): Promise<T>;
 	/** A call outside the account, as the assets upload is, with a token of its own. */
 	raw<T>(url: string, init: RequestInit): Promise<T>;
 }
@@ -74,6 +80,8 @@ export function rest(token: string, accountId: string, fetcher: typeof fetch = f
 				path,
 			);
 		}
+		// Some calls, as disabling a catalog, say yes with nothing at all.
+		if (response.status === 204) return undefined as T;
 		const body = (await response.json().catch(() => null)) as Envelope<T> | null;
 		if (!response.ok || !body?.success) {
 			const first = body?.errors?.[0];
@@ -125,6 +133,34 @@ export function rest(token: string, accountId: string, fetcher: typeof fetch = f
 				},
 				path,
 			),
+		catalog: async <T>(method: string, path: string) => {
+			let response: Response;
+			try {
+				response = await fetcher(`${CATALOG}/${accountId}${path}`, {
+					method,
+					headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+				});
+			} catch (error) {
+				throw new ApiError(
+					503,
+					[],
+					`The catalog didn't answer: ${error instanceof Error ? error.message : String(error)}`,
+					path,
+				);
+			}
+			if (response.status === 204) return undefined as T;
+			const body = (await response.json().catch(() => null)) as
+				| (T & { error?: { message?: string } })
+				| null;
+			if (!response.ok)
+				throw new ApiError(
+					response.status,
+					[],
+					body?.error?.message ?? `The catalog answered ${response.status}`,
+					path,
+				);
+			return body as T;
+		},
 		raw: (url, init) => send(url, init, new URL(url).pathname),
 	};
 }

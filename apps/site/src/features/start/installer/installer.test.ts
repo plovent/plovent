@@ -16,6 +16,7 @@ import { revoke, TokenError } from "./oauth.ts";
 import { filled, type Release, type ReleaseStore } from "./release.ts";
 import { rest } from "./rest.ts";
 import { type Kept, nothingMade } from "./steps.ts";
+import { uninstall } from "./uninstall.ts";
 
 const ACCOUNT = "a".repeat(32);
 
@@ -107,6 +108,8 @@ function fakeCloudflare() {
 		buckets: new Set<string>(),
 		lifecycle: new Map<string, { id: string }[]>([["*", [{ id: "default-multipart-abort" }]]]),
 		catalogs: new Set<string>(),
+		/** Each catalog's tables, `bucket/namespace.table`: kept, as Cloudflare keeps them, when it's disabled. */
+		tables: new Set<string>(),
 		queues: [] as { queue_id: string; queue_name: string }[],
 		consumers: [] as { consumer_id: string; script: string }[],
 		databases: [] as { uuid: string; name: string }[],
@@ -116,7 +119,8 @@ function fakeCloudflare() {
 		sinks: [] as { id: string; name: string; config: Record<string, unknown> }[],
 		pipelines: [] as { id: string; name: string; sql: string }[],
 		scripts: new Map<string, Record<string, unknown>[]>(),
-		workflows: new Set<string>(),
+		/** Each Workflow's script, by its name. */
+		workflows: new Map<string, string>(),
 		routes: new Set<string>(),
 		applications: [] as { id: string; name: string; durable_objects: unknown }[],
 		secrets: new Map<string, string[]>(),
@@ -147,6 +151,32 @@ function fakeCloudflare() {
 			if (url.pathname === "/api/auth/jwks") return Response.json({ keys: [] });
 			return new Response("", { status: 404 });
 		}
+		if (url.hostname === "catalog.cloudflarestorage.com") {
+			const [, , bucket = "", ...rest] = url.pathname.split("/");
+			const at = rest.join("/");
+			if (at === "v1/config")
+				return made.catalogs.has(bucket)
+					? Response.json({ overrides: { prefix: `warehouse-${bucket}` } })
+					: Response.json({ error: { message: "no catalog" } }, { status: 404 });
+			let match: RegExpMatchArray | null;
+			if ((match = at.match(/^v1\/warehouse-[^/]+\/namespaces\/([^/]+)\/tables\/([^/]+)$/u))) {
+				const key = `${bucket}/${decodeURIComponent(match[1] ?? "")}.${decodeURIComponent(match[2] ?? "")}`;
+				return made.tables.delete(key)
+					? new Response(null, { status: 204 })
+					: Response.json({ error: { message: "no table" } }, { status: 404 });
+			}
+			if ((match = at.match(/^v1\/warehouse-[^/]+\/namespaces\/([^/]+)\/tables$/u))) {
+				const prefix = `${bucket}/${decodeURIComponent(match[1] ?? "")}.`;
+				return Response.json({
+					identifiers: [...made.tables]
+						.filter((one) => one.startsWith(prefix))
+						.map((one) => ({ name: one.slice(prefix.length) })),
+				});
+			}
+			if (/^v1\/warehouse-[^/]+\/namespaces\/[^/]+$/u.test(at))
+				return new Response(null, { status: 204 });
+			return Response.json({ error: { message: `the stand-in has no ${at}` } }, { status: 404 });
+		}
 		const path = url.pathname.replace(`/client/v4/accounts/${ACCOUNT}`, "");
 		const body =
 			typeof init.body === "string"
@@ -165,6 +195,55 @@ function fakeCloudflare() {
 		const json = body as Record<string, unknown>;
 		let match: RegExpMatchArray | null;
 
+		// What uninstalling removes.
+		if (method === "DELETE") {
+			const gone = (removed: boolean) => (removed ? ok({}) : no(404, "not found"));
+			const without = <T>(list: T[], keep: (one: T) => boolean) => {
+				const before = list.length;
+				const left = list.filter(keep);
+				list.splice(0, list.length, ...left);
+				return before !== left.length;
+			};
+			if ((match = path.match(/^\/r2\/buckets\/([^/]+)$/u)))
+				return gone(made.buckets.delete(match[1] ?? ""));
+			if ((match = path.match(/^\/workers\/scripts\/([^/]+)$/u))) {
+				// As Cloudflare does, even forced: a queue's consumer goes with its queue first.
+				if (made.consumers.some((one) => one.script === match?.[1]))
+					return no(403, "Cannot delete this Worker as it is a consumer for a Queue.", 10064);
+				return gone(made.scripts.delete(match[1] ?? ""));
+			}
+			if ((match = path.match(/^\/containers\/applications\/([^/]+)$/u)))
+				return gone(without(made.applications, (one) => one.id !== match?.[1]));
+			if ((match = path.match(/^\/queues\/[^/]+\/consumers\/([^/]+)$/u)))
+				return gone(without(made.consumers, (one) => one.consumer_id !== match?.[1]));
+			if ((match = path.match(/^\/queues\/([^/]+)$/u))) {
+				const queue = made.queues.find((one) => one.queue_id === match?.[1]);
+				const binds = [...made.scripts.values()].some((uploads) =>
+					((uploads.at(-1)?.bindings ?? []) as { type: string; queue_name?: string }[]).some(
+						(binding) => binding.type === "queue" && binding.queue_name === queue?.queue_name,
+					),
+				);
+				if (binds)
+					return no(
+						400,
+						"Cannot delete queue that is still referenced by a binding in a Worker.",
+						11005,
+					);
+				return gone(without(made.queues, (one) => one.queue_id !== match?.[1]));
+			}
+			if ((match = path.match(/^\/d1\/database\/([^/]+)$/u)))
+				return gone(without(made.databases, (one) => one.uuid !== match?.[1]));
+			if ((match = path.match(/^\/pipelines\/v1\/(streams|sinks|pipelines)\/([^/]+)$/u))) {
+				const list = made[match[1] as "streams" | "sinks" | "pipelines"] as { id: string }[];
+				return gone(without(list, (one) => one.id !== match?.[2]));
+			}
+		}
+		if ((match = path.match(/^\/basin-catalog\/([^/]+)\/disable$/u)))
+			// As Cloudflare answers it: yes with no body at all.
+			return made.catalogs.delete(match[1] ?? "")
+				? new Response(null, { status: 204 })
+				: no(404, "no catalog");
+		if (/^\/r2\/buckets\/[^/]+\/objects$/u.test(path)) return ok([]);
 		if ((match = path.match(/^\/r2\/buckets\/([^/]+)$/u)))
 			return made.buckets.has(match[1] ?? "")
 				? ok({ name: match[1] })
@@ -219,9 +298,10 @@ function fakeCloudflare() {
 		if (path === "/tokens/permission_groups")
 			return ok(
 				[
-					"Workers R2 Data Catalog Write",
+					// As Cloudflare names them since Basin; the old names are asked for after.
+					"Basin Catalog Write",
 					"Workers R2 Storage Write",
-					"Workers R2 SQL Read",
+					"Basin SQL Read",
 					"Account Analytics Read",
 					"Individual Workers Editor",
 				].map((name, i) => ({ id: `group${i}`, name })),
@@ -243,6 +323,14 @@ function fakeCloudflare() {
 				const name = url.searchParams.get("name");
 				return ok(name ? list.filter((one) => one.name === name) : list);
 			}
+			if (kind === "sinks") {
+				// A sink makes its table, and won't write to one there already.
+				const config = json.config as { bucket: string; namespace: string; table_name: string };
+				const table = `${config.bucket}/${config.namespace}.${config.table_name}`;
+				if (made.tables.has(table))
+					return no(422, "writing to existing Catalog tables is not yet supported", 1012);
+				made.tables.add(table);
+			}
 			const thing = { ...json, id: id(), name: String(json.name) };
 			list.push(thing as never);
 			return ok(thing);
@@ -259,6 +347,8 @@ function fakeCloudflare() {
 			made.scripts.set(name, [...(made.scripts.get(name) ?? []), metadata]);
 			return ok({ id: name });
 		}
+		if (path === "/workers/scripts" && method === "GET")
+			return ok([...made.scripts.keys()].map((name) => ({ id: name, tag: `tag-of-${name}` })));
 		if (/^\/workers\/scripts\/[^/]+\/assets-upload-session$/u.test(path))
 			return ok({ jwt: "session-jwt", buckets: [["h1"], ["h2"]] });
 		if (path === "/workers/assets/upload") return ok({ jwt: "done-jwt" });
@@ -270,8 +360,11 @@ function fakeCloudflare() {
 			made.secrets.set(match[1] ?? "", Object.keys((json.secrets ?? {}) as object));
 			return ok({});
 		}
+		if (path === "/workflows")
+			return ok([...made.workflows].map(([name, script]) => ({ name, script_name: script })));
 		if ((match = path.match(/^\/workflows\/([^/]+)$/u))) {
-			made.workflows.add(match[1] ?? "");
+			if (method === "DELETE") made.workflows.delete(match[1] ?? "");
+			else made.workflows.set(match[1] ?? "", String(json.script_name));
 			return ok({});
 		}
 		if (path === "/workers/durable_objects/namespaces")
@@ -433,7 +526,7 @@ describe("an install, against a stand-in Cloudflare", () => {
 			cloudflare.made.databases[0]?.uuid,
 		);
 
-		expect([...cloudflare.made.workflows]).toEqual(["acme-batch-exports"]);
+		expect([...cloudflare.made.workflows.keys()]).toEqual(["acme-batch-exports"]);
 		expect(cloudflare.made.consumers.map((one) => one.script)).toEqual(["acme"]);
 		expect([...cloudflare.made.routes]).toEqual(["acme", "acme-auth"]);
 		expect(cloudflare.made.applications).toEqual([
@@ -443,6 +536,19 @@ describe("an install, against a stand-in Cloudflare", () => {
 			}),
 		]);
 		expect(cloudflare.made.secrets.get("acme")).toEqual(["UPDATE_TOKEN"]);
+		// The update token opens the two Workers alone, each named by its tag under the account.
+		expect(cloudflare.made.tokens.find((token) => token.name === "acme-updates")?.policies).toEqual(
+			[
+				expect.objectContaining({
+					resources: {
+						[`com.cloudflare.api.account.${ACCOUNT}`]: {
+							"com.cloudflare.edge.worker.script.tag-of-acme": "*",
+							"com.cloudflare.edge.worker.script.tag-of-acme-auth": "*",
+						},
+					},
+				}),
+			],
+		);
 		expect(kept.secrets?.ADMIN_TOKEN).toMatch(/^[0-9a-f]{64}$/u);
 		expect(kept.projectToken).toMatch(/^phc_[A-Za-z0-9]{32}$/u);
 	});
@@ -534,6 +640,34 @@ describe("an install, against a stand-in Cloudflare", () => {
 		cloudflare.setHealthy(true);
 		carryOn(state, clock.now);
 		await run(state, cloudflare, { clock });
+		expect(finished(installOf(state))).toBe(true);
+	});
+
+	it("waits for streams Cloudflare can't bind to a Worker yet", async () => {
+		const cloudflare = fakeCloudflare();
+		const state = begin();
+		let refused = 0;
+		const fetcher = cloudflare.fetch;
+		cloudflare.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const path = new URL(urlOf(input)).pathname.replace(`/client/v4/accounts/${ACCOUNT}`, "");
+			if (path === "/workers/scripts/acme" && init?.method === "PUT" && refused++ < 2)
+				return Response.json(
+					{
+						success: false,
+						result: null,
+						errors: [
+							{
+								code: 10021,
+								message: "Pipeline binding error. Please try again later or contact support.",
+							},
+						],
+					},
+					{ status: 400 },
+				);
+			return fetcher(input, init);
+		}) as typeof fetch;
+		await run(state, cloudflare);
+		expect(refused).toBeGreaterThan(2);
 		expect(finished(installOf(state))).toBe(true);
 	});
 
@@ -863,5 +997,88 @@ describe("an install's own object", () => {
 		expect(storage.has("state")).toBe(true);
 		await drive(8 * DAY);
 		expect(storage.size).toBe(0);
+	});
+});
+
+describe("uninstalling", () => {
+	/** A finished install of acme, beside another deployment whose names start alike. */
+	async function installed() {
+		const cloudflare = fakeCloudflare();
+		const { made } = cloudflare;
+		made.buckets.add("acme-analytics-events");
+		made.streams.push({ id: "other-stream", name: "acme_analytics_events" });
+		made.tokens.push({ id: "other-token", name: "acme-analytics-tables", policies: [] });
+		made.workflows.set("acme-analytics-batch-exports", "acme-analytics");
+		made.scripts.set("acme-analytics", []);
+		const state = begin();
+		await run(state, cloudflare);
+		expect(finished(installOf(state))).toBe(true);
+		return cloudflare;
+	}
+	const api = (cloudflare: ReturnType<typeof fakeCloudflare>) =>
+		rest("token", ACCOUNT, cloudflare.fetch);
+
+	it("removes what the install made, keeping the data unless asked, and nothing of another deployment", async () => {
+		const cloudflare = await installed();
+		const { made } = cloudflare;
+		const removed = await uninstall(api(cloudflare), {
+			name: "acme",
+			tables: RELEASE.tables,
+			data: false,
+		});
+		expect(removed).toEqual(
+			expect.arrayContaining([
+				"container application acme-dailyjob",
+				"workflow acme-batch-exports",
+				"Worker acme-auth",
+				"Worker acme",
+				"pipeline acme_events_pipeline",
+				"sink acme_events_sink",
+				"stream acme_events",
+				"queue acme-destinations",
+				"token acme-tables",
+				"token acme-updates",
+			]),
+		);
+		expect(made.applications).toEqual([]);
+		expect(made.queues).toEqual([]);
+		expect([...made.scripts.keys()]).toEqual(["acme-analytics"]);
+		expect([...made.workflows.keys()]).toEqual(["acme-analytics-batch-exports"]);
+		expect(made.streams.map((one) => one.name)).toEqual(["acme_analytics_events"]);
+		expect(made.tokens.map((one) => one.name)).toEqual(["acme-analytics-tables"]);
+		// The data stays.
+		expect([...made.buckets].sort()).toEqual(["acme-analytics-events", "acme-events"]);
+		expect(made.databases.map((one) => one.name)).toEqual(["acme-auth"]);
+
+		// Installed again by the same name, it can't make sinks for the tables kept, and says so.
+		const again = begin();
+		await run(again, cloudflare);
+		expect(failure(installOf(again))).toMatchObject({
+			id: "tables",
+			error: expect.stringMatching(/^The bucket acme-events still holds the tables/u),
+		});
+	});
+
+	it("removes the data when asked, and finds nothing more to remove the second time", async () => {
+		const cloudflare = await installed();
+		const input = { name: "acme", tables: RELEASE.tables, data: true };
+		const removed = await uninstall(api(cloudflare), input);
+		expect(removed).toEqual(
+			expect.arrayContaining([
+				"database acme-auth",
+				"catalog of acme-events",
+				"bucket acme-events",
+			]),
+		);
+		expect([...cloudflare.made.buckets]).toEqual(["acme-analytics-events"]);
+		expect(cloudflare.made.databases).toEqual([]);
+		// Its tables dropped, which disabling the catalog alone would have left.
+		expect(cloudflare.made.tables).toEqual(new Set());
+		expect(await uninstall(api(cloudflare), input)).toEqual([]);
+
+		// So the same name installs again from nothing.
+		const again = begin();
+		await run(again, cloudflare);
+		expect(finished(installOf(again))).toBe(true);
 	});
 });
