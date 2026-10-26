@@ -14,8 +14,9 @@ import { cloudflareOf, type PendingInstall, startTrip } from "../../../features/
  * Off to Cloudflare's consent, with state and a PKCE verifier kept sealed.
  * Signing in asks to read; `?account=&name=&location=`, sent by Install,
  * asks for what installing takes as well, and the callback starts it;
- * `?account=&tokens=<install>`, from an install waiting on its tokens, asks
- * for those too, and the callback carries the install on.
+ * `?account=&tokens=<install>`, from an install waiting on its tokens, or
+ * `?account=&retry=<install>`, from one that failed, asks for those too, and
+ * the callback carries the install on.
  */
 export const Route = createFileRoute("/auth/cloudflare/")({
 	server: {
@@ -25,11 +26,11 @@ export const Route = createFileRoute("/auth/cloudflare/")({
 				const set = cloudflareOf();
 				if (!set) return Response.redirect(`${url.origin}/start?error=unavailable`, 302);
 				const install = pendingOf(url.searchParams);
-				const tokens = tokensOf(url.searchParams);
+				const carry = carryOf(url.searchParams);
 				const state = randomToken();
 				const verifier = randomToken();
 				await startTrip(
-					{ state, verifier, ...(install ? { install } : {}), ...(tokens ? { tokens } : {}) },
+					{ state, verifier, ...(install ? { install } : {}), ...(carry ? { carry } : {}) },
 					set.secret,
 				);
 				const location = set.cloudflare.authorizeUrl({
@@ -38,7 +39,7 @@ export const Route = createFileRoute("/auth/cloudflare/")({
 					redirectUri: `${url.origin}/auth/cloudflare/callback`,
 					// The tokens' consent asks again for the install's too: a grant holds what it asked for.
 					// An install's may renew, so it never stops to ask again; signing in's may not.
-					scopes: tokens
+					scopes: carry
 						? [...SIGN_IN_SCOPES, ...INSTALL_SCOPES, ...TOKEN_SCOPES, RENEW_SCOPE]
 						: install
 							? [...SIGN_IN_SCOPES, ...INSTALL_SCOPES, RENEW_SCOPE]
@@ -59,9 +60,10 @@ function pendingOf(params: URLSearchParams): PendingInstall | undefined {
 	return { accountId, name, location };
 }
 
-/** The install waiting on its tokens, or none. */
-function tokensOf(params: URLSearchParams): { accountId: string; installId: string } | undefined {
+/** The stopped install to carry on, or none. */
+function carryOf(params: URLSearchParams) {
 	const accountId = params.get("account");
-	const installId = params.get("tokens");
-	return accountId && installId ? { accountId, installId } : undefined;
+	const tokens = params.get("tokens");
+	const installId = tokens ?? params.get("retry");
+	return accountId && installId ? { accountId, installId, tokens: tokens !== null } : undefined;
 }

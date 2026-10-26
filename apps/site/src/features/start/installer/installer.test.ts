@@ -831,6 +831,25 @@ describe("an install's own object", () => {
 		expect([...storage.keys()]).toEqual(["state"]);
 	});
 
+	it("tries a failed install again with a fresh sign-in, from the step that stopped", async () => {
+		const cloudflare = fakeCloudflare();
+		cloudflare.refuse(/^\/r2\/buckets$/u, 403, { times: 1 });
+		const { installs, revoked, drive } = object(cloudflare);
+		await start(installs);
+		await drive(10 * 60_000);
+		expect(failure((await installs.progress(ACCOUNT)) as Install)?.id).toBe("bucket");
+		await installs.carryOn(ACCOUNT, {
+			token: "t2",
+			expiresAt: Date.now() + HOUR,
+			refreshToken: "r2",
+			mayMakeTokens: true,
+		});
+		await drive(Date.now() + 10 * 60_000);
+		expect(finished((await installs.progress(ACCOUNT)) as Install)).toBe(true);
+		expect(cloudflare.made.buckets.size).toBe(1);
+		expect(revoked).toEqual(["r1", "r2"]);
+	});
+
 	it("lets go of a stopped install's sign-in at once, and of the install a week on", async () => {
 		const cloudflare = fakeCloudflare();
 		cloudflare.refuse(/^\/r2\/buckets$/u, 403);

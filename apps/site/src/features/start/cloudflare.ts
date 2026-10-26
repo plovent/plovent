@@ -93,8 +93,12 @@ export interface Cloudflare {
 	): Promise<string>;
 	/** An install's progress, or null where there is no such install. */
 	progress(token: string, accountId: string, installId: string): Promise<Install | null>;
-	/** Carries an install waiting on its tokens on, once the person has let them be made; its id. */
-	makeTokens(grant: Grant, accountId: string, installId: string): Promise<string>;
+	/**
+	 * Carries a stopped install on with a fresh consent: one waiting on its
+	 * tokens, once the person has let them be made, or one that failed and has
+	 * been put right. Its id.
+	 */
+	carryOn(grant: Grant, accountId: string, installId: string): Promise<string>;
 	/** A done install's admin token, once; null where it was shown already, or its day is up. */
 	revealAdminToken(token: string, accountId: string, installId: string): Promise<string | null>;
 }
@@ -193,7 +197,7 @@ export function fakeCloudflare(now: () => number = Date.now): Cloudflare {
 				JSON.stringify({ a: account.id, n: name, l: location, t: now() } satisfies FakeInstallId),
 			);
 		},
-		makeTokens: async (_grant, accountId, installId) => {
+		carryOn: async (_grant, accountId, installId) => {
 			const id = decodeFake(installId);
 			if (!id || id.a !== accountId) throw new CloudflareError("There is no such install");
 			return btoa(JSON.stringify({ ...id, k: now() } satisfies FakeInstallId));

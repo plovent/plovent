@@ -214,10 +214,10 @@ describe("the stand-in's installs", () => {
 		).toEqual(["waiting", "waiting", "waiting", "waiting", "waiting", "waiting"]);
 		expect(finished(waiting)).toBe(false);
 		// Let them be made, and it goes on from there.
-		const resumed = await cloudflare.makeTokens(GRANT, "acc-new", id);
+		const resumed = await cloudflare.carryOn(GRANT, "acc-new", id);
 		expect(waitingOnYou(await at(60_000, resumed))).toBeUndefined();
 		expect(finished(await at(120_000, resumed))).toBe(true);
-		await expect(cloudflare.makeTokens(GRANT, "elsewhere", id)).rejects.toThrow();
+		await expect(cloudflare.carryOn(GRANT, "elsewhere", id)).rejects.toThrow();
 		expect(await cloudflare.progress("t", "elsewhere", id)).toBeNull();
 		expect(await cloudflare.progress("t", "acc-new", "not an id")).toBeNull();
 	});
@@ -230,7 +230,7 @@ describe("the stand-in's installs", () => {
 			location: "auto",
 		});
 		clock = 60_000;
-		const resumed = await cloudflare.makeTokens(GRANT, "a", id);
+		const resumed = await cloudflare.carryOn(GRANT, "a", id);
 		clock = 120_000;
 		const install = await cloudflare.progress("t", "a", resumed);
 		expect(failure(install as NonNullable<typeof install>)?.id).toBe("daily");

@@ -13,7 +13,8 @@ import { cloudflareOf, endTrip, startSession } from "../../../features/start/ses
  * Back from Cloudflare: the state checked against the sealed trip, the code
  * traded for a token, and the session started. Back from Install's consent,
  * the install starts here and the browser goes to its progress; back from
- * the tokens' consent, the waiting install carries on. Every failure lands
+ * carrying one on, at its tokens or after a failure, the stopped install
+ * carries on with the fresh sign-in. Every failure lands
  * on a page with a reason it can say, an install's form as it was left.
  */
 export const Route = createFileRoute("/auth/cloudflare/callback")({
@@ -27,12 +28,12 @@ export const Route = createFileRoute("/auth/cloudflare/callback")({
 				if (!set) return to("/start?error=unavailable");
 				const trip = await endTrip(set.secret);
 				const install = trip?.install;
-				const tokens = trip?.tokens;
+				const carry = trip?.carry;
 				// Back where the person came from, with why, and an install's form as they left it.
 				const back = (error: string) => {
-					if (tokens)
+					if (carry)
 						return to(
-							`/start/${tokens.accountId}/install/${encodeURIComponent(tokens.installId)}?error=${error}`,
+							`/start/${carry.accountId}/install/${encodeURIComponent(carry.installId)}?error=${error}`,
 						);
 					if (install)
 						return to(
@@ -57,11 +58,12 @@ export const Route = createFileRoute("/auth/cloudflare/callback")({
 						grant.expiresAt,
 						set.secret,
 					);
-					if (tokens) {
+					if (carry) {
 						// Cloudflare shows the token scope switched off; left so, nothing is made.
-						if (!canMakeTokens || !canInstall) return back("tokens-off");
-						const id = await set.cloudflare.makeTokens(grant, tokens.accountId, tokens.installId);
-						return to(`/start/${tokens.accountId}/install/${encodeURIComponent(id)}`);
+						if (carry.tokens && !canMakeTokens) return back("tokens-off");
+						if (!canInstall) return back("narrowed");
+						const id = await set.cloudflare.carryOn(grant, carry.accountId, carry.installId);
+						return to(`/start/${carry.accountId}/install/${encodeURIComponent(id)}`);
 					}
 					if (!install) return to("/start");
 					// Switched off on Cloudflare's screen, the install's permissions weren't granted.

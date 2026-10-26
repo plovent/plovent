@@ -9,7 +9,13 @@
  * once a preflight here has found the account can hold a deployment.
  */
 
-import { type Cloudflare, CloudflareError, type Grant, NeedsWorkersPaid } from "./cloudflare.ts";
+import {
+	type Cloudflare,
+	CloudflareError,
+	type Grant,
+	mayMakeTokens,
+	NeedsWorkersPaid,
+} from "./cloudflare.ts";
 import { DEPLOYMENT_TAG, type Install } from "./install.ts";
 import type { SignIn } from "./installer/grant.ts";
 import { DASH, TokenError, tokensFrom } from "./installer/oauth.ts";
@@ -182,8 +188,8 @@ export function cloudflareApi(
 			return id;
 		},
 		progress: async (_token, accountId, installId) => installs(installId).progress(accountId),
-		makeTokens: async (grant, accountId, installId) => {
-			const signIn = { ...signInOf(grant), mayMakeTokens: true };
+		carryOn: async (grant, accountId, installId) => {
+			const signIn = { ...signInOf(grant), mayMakeTokens: mayMakeTokens(grant.scopes) };
 			if (!(await installs(installId).carryOn(accountId, signIn)))
 				throw new CloudflareError("There is no such install");
 			return installId;

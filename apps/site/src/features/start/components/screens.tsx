@@ -424,13 +424,15 @@ function Waitlist({ reason }: { reason: string }) {
 }
 
 /** An install, from its first step to running: it asks again every second until it ends. */
-/** What the install page says, back from the tokens' consent. */
-const TOKEN_ERRORS: Record<string, string> = {
+/** What the install page says, back from Cloudflare's consent to carry it on. */
+const CARRY_ERRORS: Record<string, string> = {
 	"tokens-off":
 		"Cloudflare left “Account API Tokens Write” switched off, so no token was made. It sits under Sensitive scopes, off until you switch it on.",
-	declined: "Cloudflare said you declined, so no token was made.",
+	narrowed:
+		"Cloudflare didn't grant every permission installing needs: one was switched off on its screen. Try again and leave them on.",
+	declined: "Cloudflare said you declined, so nothing went on.",
 	expired: "That took too long, or came from another tab. Try again.",
-	refused: "Cloudflare refused to make the tokens.",
+	refused: "Cloudflare refused to carry it on.",
 	failed: "Cloudflare didn't let it finish. Try again.",
 };
 
@@ -447,6 +449,11 @@ export function InstallScreen({
 	const done = finished(install);
 	const failed = failure(install);
 	const waiting = waitingOnYou(install);
+	// Waiting on its tokens, or on a sign-in that lapsed.
+	const atTokens = waiting?.id === "tokens";
+	const carry = (why: "tokens" | "retry") =>
+		`/auth/cloudflare?${new URLSearchParams({ account: install.accountId, [why]: install.id })}`;
+	const carryError = error ? CARRY_ERRORS[error] : undefined;
 	useEffect(() => {
 		// Nothing moves while it waits on the person, so nothing to ask for.
 		if (done || failed || waiting) return;
@@ -475,17 +482,19 @@ export function InstallScreen({
 				done
 					? "Next, add it to a site: your coding agent can, or one command and two lines of config."
 					: failed
-						? "Nothing half-made is left running. Fix what it says, then start again."
-						: waiting
+						? "Fix what it says, then try again: it carries on from the step that stopped, and makes nothing twice."
+						: atTokens
 							? "It has stopped at its tokens, and goes on once they're made. Nothing past them has been made yet."
-							: "This takes a couple of minutes. You can leave this page: it carries on in your account."
+							: waiting
+								? "It stopped because Cloudflare's sign-in lapsed. Sign in again and it carries on where it stopped."
+								: "This takes a couple of minutes. You can leave this page: it carries on in your account."
 			}
 			person={person}
 		>
 			<Panel enter={220}>
 				<StepList steps={install.steps} />
 			</Panel>
-			{waiting && (
+			{atTokens && (
 				<Panel enter={0}>
 					<Stack gap="s">
 						<Text as="p" weight="medium">
@@ -497,9 +506,9 @@ export function InstallScreen({
 							“Account API Tokens Write”, which it lists under Sensitive scopes, switched off:
 							switch it on, make them, and nothing else is done with it.
 						</Text>
-						{error && TOKEN_ERRORS[error] && (
+						{carryError && (
 							<Text as="p" variant="small" tone="accent-ink" wrap="pretty">
-								{TOKEN_ERRORS[error]}
+								{carryError}
 							</Text>
 						)}
 					</Stack>
@@ -508,7 +517,7 @@ export function InstallScreen({
 							{
 								label: "Continue on Cloudflare",
 								variant: "primary",
-								href: `/auth/cloudflare?${new URLSearchParams({ account: install.accountId, tokens: install.id })}`,
+								href: carry("tokens"),
 								ownEvent: true,
 								onClick: (event) =>
 									live.capture("cta_clicked", { cta: "install_tokens" }, event.currentTarget),
@@ -545,12 +554,39 @@ export function InstallScreen({
 				</Panel>
 			)}
 			{done && <AdminToken install={install} />}
-			{failed && (
-				<ButtonList
-					actions={[
-						{ label: "Start again", variant: "primary", href: `/start/${install.accountId}` },
-					]}
-				/>
+			{(failed || (waiting && !atTokens)) && (
+				<Stack gap="m">
+					{carryError && (
+						<Text as="p" variant="small" tone="accent-ink" wrap="pretty">
+							{carryError}
+						</Text>
+					)}
+					<ButtonList
+						actions={[
+							{
+								label: failed ? "Try again" : "Sign in again",
+								variant: "primary",
+								href: carry("retry"),
+								ownEvent: true,
+								onClick: (event) =>
+									live.capture(
+										"cta_clicked",
+										{ cta: failed ? "install_retry" : "install_sign_in_again" },
+										event.currentTarget,
+									),
+							},
+							...(failed
+								? [
+										{
+											label: "Start again",
+											variant: "glass" as const,
+											href: `/start/${install.accountId}`,
+										},
+									]
+								: []),
+						]}
+					/>
+				</Stack>
 			)}
 		</StartLayout>
 	);

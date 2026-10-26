@@ -41,8 +41,11 @@ export interface Trip {
 	state: string;
 	verifier: string;
 	install?: PendingInstall;
-	/** An install waiting on its tokens, carried to their consent and back. */
-	tokens?: { accountId: string; installId: string };
+	/**
+	 * A stopped install, carried to Cloudflare's consent and back: waiting on
+	 * its tokens, or failed and tried again.
+	 */
+	carry?: { accountId: string; installId: string; tokens: boolean };
 }
 
 const text = (name: string) => {
