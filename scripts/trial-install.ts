@@ -13,6 +13,8 @@
  *
  * `--carry-on` goes on from a trial that stopped, as the site's Try again
  * does: without the check for room, which the trial's own tables now fill.
+ * `--send <n>` sends n events once installed; `--wait-rows <n>` then waits
+ * until the events table holds at least n rows.
  *
  * The token file holds the token alone; it needs what an install's consent
  * asks for, Account API Tokens Write among it. The account is .env's
@@ -34,6 +36,7 @@ import type { Release, ReleaseStore } from "../apps/site/src/features/start/inst
 import { rest } from "../apps/site/src/features/start/installer/rest.ts";
 import { type Kept, nothingMade } from "../apps/site/src/features/start/installer/steps.ts";
 import { uninstall } from "../apps/site/src/features/start/installer/uninstall.ts";
+import { partsOf } from "../apps/site/src/features/start/install.ts";
 import { LOCATIONS, type Location } from "../apps/site/src/features/start/journey.ts";
 
 const option = (name: string) => {
@@ -131,12 +134,61 @@ async function main() {
 		await new Promise((resolve) => setTimeout(resolve, Math.max(0, next - Date.now())));
 	}
 	const stopped = currentStep(state);
+	const install = installOf(state);
 	console.log(
 		stopped
 			? `stopped at ${stopped}: ${state.steps[stopped].error ?? state.steps[stopped].state}`
-			: `installed ${name}: ${installOf(state).url}`,
+			: `installed ${name}: ${install.url}\n  tables: ${install.steps.find((step) => step.id === "tables")?.detail}`,
 	);
-	if (stopped) process.exitCode = 1;
+	if (stopped) {
+		process.exitCode = 1;
+		return;
+	}
+	const sending = Number(option("send") ?? 0);
+	if (sending > 0) {
+		const response = await fetch(`${install.url}/posthog/batch/`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				api_key: kept.projectToken,
+				batch: Array.from({ length: sending }, (_, i) => ({
+					event: "trial",
+					distinct_id: `trial-${i}`,
+					properties: { at: Date.now() },
+				})),
+			}),
+		});
+		console.log(`${elapsed()} sent ${sending} events: ${response.status}`);
+	}
+	const rows = Number(option("wait-rows") ?? 0);
+	if (rows > 0) {
+		const events = release.tables.find((table) => table.table === "events");
+		if (!events || !kept.tablesToken) return;
+		// Counted by R2 SQL: after a reinstall carries a table on, its sink's snapshot
+		// summaries count only the rows it wrote.
+		const sql = `https://api.sql.cloudflarestorage.com/api/v1/accounts/${api.accountId}/r2-sql/query/${partsOf(name).bucket}`;
+		for (let shown = ""; ;) {
+			const answer = (await (
+				await fetch(sql, {
+					method: "POST",
+					headers: {
+						authorization: `Bearer ${kept.tablesToken}`,
+						"content-type": "application/json",
+					},
+					body: JSON.stringify({
+						query: `SELECT COUNT(*) AS n FROM ${events.namespace}.${events.table}`,
+					}),
+				})
+			).json()) as { success?: boolean; result?: { rows?: { n: number }[] } };
+			const total = Number(answer.result?.rows?.[0]?.n ?? 0);
+			const said = answer.success ? `events holds ${total} rows` : "no events table yet";
+			if (said !== shown) console.log(`${elapsed()} ${said}`);
+			shown = said;
+			if (total >= rows) break;
+			if (Date.now() - began > 15 * 60_000) throw new Error(`${said} after fifteen minutes`);
+			await new Promise((resolve) => setTimeout(resolve, 15_000));
+		}
+	}
 }
 
 await main();

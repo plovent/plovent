@@ -18,7 +18,8 @@ import {
 	type ReleaseTable,
 	type WorkerBundle,
 } from "./release.ts";
-import { API, ApiError, type Rest } from "./rest.ts";
+import { asideOf, catalogOf, notOurs } from "./history.ts";
+import { API, ApiError, type Rest, rest } from "./rest.ts";
 
 /** What an install has made, noted as it goes. */
 export interface Made {
@@ -34,6 +35,10 @@ export interface Made {
 	/** Why the analytics token wasn't made, where it wasn't: the install goes on without it. */
 	analyticsNote?: string;
 	maintained?: boolean;
+	/** Bindings whose kept table is aside while their sink is made (history.ts). */
+	keeping?: string[];
+	/** Tables kept from a deployment of this name before, carried on. */
+	adopted?: string[];
 	/** Each table's stream, sink and pipeline ids, by the stream's binding. */
 	streams: Record<string, string>;
 	sinks: Record<string, string>;
@@ -187,7 +192,7 @@ async function queue({ api, install, release, made, save }: StepContext) {
  * ids don't, so it looks. A group renamed is given as its names, newest
  * first: R2's catalog and SQL groups became Basin's (2026-10).
  */
-async function groupsNamed(api: Rest, names: readonly (string | readonly string[])[]) {
+export async function groupsNamed(api: Rest, names: readonly (string | readonly string[])[]) {
 	const groups = await api.get<{ id: string; name: string }[]>("/tokens/permission_groups");
 	return names.map((name) => {
 		const either = typeof name === "string" ? [name] : name;
@@ -263,11 +268,7 @@ export async function idNamed(api: Rest, kind: "streams" | "sinks" | "pipelines"
 	return found.find((one) => one.name === name)?.id ?? null;
 }
 
-/**
- * A table's sink, which makes the table in the catalog. Cloudflare won't write
- * to a table that is there already: a deployment of this name uninstalled with
- * its data kept left it, and nothing but deleting that data lets it be made again.
- */
+/** A table's sink, which makes its table at its first write. */
 async function makeSink(
 	api: Rest,
 	table: ReleaseTable,
@@ -291,10 +292,9 @@ async function makeSink(
 		});
 		return sink.id;
 	} catch (error) {
+		// A table made since it looked: looked at again on the next try.
 		if (error instanceof ApiError && error.codes.includes(EXISTING_TABLE))
-			throw new FixFirst(
-				`The bucket ${bucket} still holds the tables of a deployment named as this one, and Cloudflare can't add to tables already there: install under another name, or delete that deployment's data first`,
-			);
+			throw new NotYet(`${bucket} has just been given a table ${table.table}`);
 		throw error;
 	}
 }
@@ -302,7 +302,7 @@ async function makeSink(
 /** Pipelines' code for a sink to a catalog table that is there already. */
 const EXISTING_TABLE = 1012;
 
-async function tables({ api, install, release, made, kept, save }: StepContext) {
+async function tables({ api, install, release, made, kept, save, fetch }: StepContext) {
 	const parts = partsOf(install.name);
 	const token = kept.tablesToken;
 	if (!token) throw new NeedsYou("The tables' token isn't made yet");
@@ -317,6 +317,7 @@ async function tables({ api, install, release, made, kept, save }: StepContext) 
 		made.maintained = true;
 		await save();
 	}
+	let catalog: Awaited<ReturnType<typeof catalogOf>> | undefined;
 	for (const table of release.tables) {
 		const names = tablePartsOf(install.name, table.table);
 		if (!made.streams[table.binding]) {
@@ -335,9 +336,39 @@ async function tables({ api, install, release, made, kept, save }: StepContext) 
 			await save();
 		}
 		if (!made.sinks[table.binding]) {
-			made.sinks[table.binding] =
-				(await idNamed(api, "sinks", names.sink)) ??
-				(await makeSink(api, table, names.sink, parts.bucket, token));
+			let sink = await idNamed(api, "sinks", names.sink);
+			if (!sink) {
+				catalog ??= await catalogOf(rest(token, api.accountId, fetch), parts.bucket);
+				const found = await catalog.find(table.namespace, table.table);
+				if (found) {
+					const why = notOurs(table, found);
+					if (why)
+						throw new FixFirst(
+							`${parts.bucket} already holds a table ${table.namespace}.${table.table} Plovent can't take over (${why}): move or delete it, then try again`,
+						);
+					await catalog.widen(table, found);
+					if (!made.keeping?.includes(table.binding))
+						made.keeping = [...(made.keeping ?? []), table.binding];
+					await save();
+					await catalog.rename(table.namespace, table.table, asideOf(table.table));
+				}
+				sink = await makeSink(api, table, names.sink, parts.bucket, token);
+			}
+			made.sinks[table.binding] = sink;
+			await save();
+		}
+		// Back before the sink's first write, which waits on its pipeline and the Workers.
+		if (made.keeping?.includes(table.binding)) {
+			catalog ??= await catalogOf(rest(token, api.accountId, fetch), parts.bucket);
+			if (await catalog.find(table.namespace, asideOf(table.table))) {
+				if (await catalog.find(table.namespace, table.table))
+					throw new FixFirst(
+						`${parts.bucket} holds both ${table.table} and ${asideOf(table.table)}: delete the one you don't want, then try again`,
+					);
+				await catalog.rename(table.namespace, asideOf(table.table), table.table);
+			}
+			made.keeping = made.keeping.filter((one) => one !== table.binding);
+			made.adopted = [...(made.adopted ?? []), table.table];
 			await save();
 		}
 		if (!made.pipelines[table.binding]) {

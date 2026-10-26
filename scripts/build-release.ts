@@ -242,8 +242,37 @@ async function main() {
 			days,
 		})),
 	};
+	firstRequired(release.tables);
 	writeFileSync(join(out, "release.json"), `${JSON.stringify(release, null, "\t")}\n`);
 	console.log(`release ${version} written to ${relative(ROOT, out)}`);
 }
 
 await main();
+
+/**
+ * A column added to a table after its first release is optional: a reinstall
+ * that kept its data carries the old table on, which Iceberg widens only with
+ * optional columns (apps/site/src/features/start/installer/history.ts).
+ * `infra/released-columns.json` keeps each table's required columns as first
+ * released; a table new to it is added there, to commit with the release.
+ */
+function firstRequired(tables: Release["tables"]) {
+	const file = join(ROOT, "infra/released-columns.json");
+	const released = JSON.parse(readFileSync(file, "utf8")) as Record<string, string[]>;
+	let added = false;
+	for (const table of tables) {
+		const required = table.fields.filter((field) => field.required).map((field) => field.name);
+		const first = released[table.table];
+		if (!first) {
+			released[table.table] = required;
+			added = true;
+			continue;
+		}
+		const late = required.filter((name) => !first.includes(name));
+		if (late.length > 0)
+			throw new Error(
+				`${table.table}: ${late.join(", ")} came after its first release, so must be optional`,
+			);
+	}
+	if (added) writeFileSync(file, `${JSON.stringify(released, null, "\t")}\n`);
+}

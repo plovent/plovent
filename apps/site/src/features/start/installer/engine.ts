@@ -167,6 +167,9 @@ export function installOf(state: InstallState): Install {
 				...(kept.error ? { error: kept.error } : {}),
 				// Done without the one thing it could go on without: said, not hidden.
 				...(kept.state === "done" && note ? { detail: `${step.detail}. Not made: ${note}` } : {}),
+				...(kept.state === "done" && step.id === "tables" && state.made.adopted?.length
+					? { detail: `${step.detail}. Its history, kept from before, carries on` }
+					: {}),
 			};
 		}),
 	};

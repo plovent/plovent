@@ -23,7 +23,7 @@ export function StartLayout({
 	wide,
 	children,
 }: {
-	/** The eyebrow over the title, unless `above` takes its place. */
+	/** The eyebrow over the title, unless `above` takes its place; none where neither is given. */
 	label?: string;
 	/** In place of the label: the account switcher, on an account's screens. */
 	above?: ReactNode;
@@ -54,13 +54,15 @@ export function StartLayout({
 				>
 					<WeatherHero titled={false} />
 					<Stack gap="2xl" passThrough>
-						<Stack marginX="auto" maxWidth="lede" gap="l">
+						<Stack marginX="auto" maxWidth="lede" width="full" gap="l">
 							{above ? (
 								<Stack enter={0}>{above}</Stack>
 							) : (
-								<Label tone="accent" dot enter={0}>
-									{label}
-								</Label>
+								label && (
+									<Label tone="accent" dot enter={0}>
+										{label}
+									</Label>
+								)
 							)}
 							<Text as="h1" variant="h2" tone="hero-ink" enter={60}>
 								{title}
@@ -79,7 +81,7 @@ export function StartLayout({
 								</Box>
 							</Box>
 						)}
-						<Stack marginX="auto" maxWidth="lede" gap="2xl" passThrough>
+						<Stack marginX="auto" maxWidth="lede" width="full" gap="2xl" passThrough>
 							{children}
 						</Stack>
 					</Stack>

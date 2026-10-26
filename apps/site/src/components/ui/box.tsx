@@ -142,6 +142,8 @@ export interface BoxProps
 	/** Pushes a box to the end of its row. */
 	marginStart?: "auto";
 	maxWidth?: keyof typeof MAX_WIDTH;
+	/** Takes its parent's whole width, up to `maxWidth`: a centred flex child otherwise shrinks to its content. */
+	width?: "full";
 	/** Lets a flex or grid child shrink below its content's width. */
 	minWidth?: "0";
 	/** A flex child that takes a row of its own. */
@@ -181,6 +183,7 @@ export function Box({
 	marginX,
 	marginStart,
 	maxWidth,
+	width,
 	minWidth,
 	basis,
 	position,
@@ -224,6 +227,7 @@ export function Box({
 					marginX && "mx-auto",
 					marginStart && "ms-auto",
 					maxWidth && MAX_WIDTH[maxWidth],
+					width && "w-full",
 					minWidth && "min-w-0",
 					basis && "basis-full",
 					position,

@@ -108,8 +108,13 @@ function fakeCloudflare() {
 		buckets: new Set<string>(),
 		lifecycle: new Map<string, { id: string }[]>([["*", [{ id: "default-multipart-abort" }]]]),
 		catalogs: new Set<string>(),
-		/** Each catalog's tables, `bucket/namespace.table`: kept, as Cloudflare keeps them, when it's disabled. */
-		tables: new Set<string>(),
+		/**
+		 * Each catalog's tables and their columns, by `bucket/namespace.table`: kept, as
+		 * Cloudflare keeps them, when it's disabled.
+		 */
+		/** Uploads a sink left half done. */
+		uploads: [] as { bucket: string; key: string; uploadId: string }[],
+		tables: new Map<string, { id: number; name: string; required: boolean; type: string }[]>(),
 		queues: [] as { queue_id: string; queue_name: string }[],
 		consumers: [] as { consumer_id: string; script: string }[],
 		databases: [] as { uuid: string; name: string }[],
@@ -151,6 +156,20 @@ function fakeCloudflare() {
 			if (url.pathname === "/api/auth/jwks") return Response.json({ keys: [] });
 			return new Response("", { status: 404 });
 		}
+		if (url.hostname === `${ACCOUNT}.r2.cloudflarestorage.com`) {
+			// R2 over S3: only aborting an upload, signed by a token this bucket's alone.
+			const uploadId = url.searchParams.get("uploadId");
+			const [, bucket = ""] = url.pathname.split("/");
+			const signed = new Headers(init.headers).get("authorization") ?? "";
+			const token = made.tokens.find((one) => signed.includes(`Credential=${one.id}/`));
+			const scope = JSON.stringify(token?.policies ?? []);
+			if (!token || !scope.includes(`_default_${bucket}"`))
+				return new Response("", { status: 403 });
+			if (init.method !== "DELETE" || !uploadId) return new Response("", { status: 400 });
+			const before = made.uploads.length;
+			made.uploads = made.uploads.filter((one) => one.uploadId !== uploadId);
+			return new Response(null, { status: made.uploads.length < before ? 204 : 404 });
+		}
 		if (url.hostname === "catalog.cloudflarestorage.com") {
 			const [, , bucket = "", ...rest] = url.pathname.split("/");
 			const at = rest.join("/");
@@ -159,16 +178,49 @@ function fakeCloudflare() {
 					? Response.json({ overrides: { prefix: `warehouse-${bucket}` } })
 					: Response.json({ error: { message: "no catalog" } }, { status: 404 });
 			let match: RegExpMatchArray | null;
+			const method = init.method ?? "GET";
+			type Name = { namespace: string[]; name: string };
+			type Column = { id: number; name: string; required: boolean; type: string };
+			const payload = (typeof init.body === "string" ? JSON.parse(init.body) : {}) as {
+				source: Name;
+				destination: Name;
+				updates: { schema: { fields: Column[] } }[];
+			};
+			if (at.match(/^v1\/warehouse-[^/]+\/tables\/rename$/u)) {
+				const from = `${bucket}/${payload.source.namespace[0]}.${payload.source.name}`;
+				const to = `${bucket}/${payload.destination.namespace[0]}.${payload.destination.name}`;
+				const fields = made.tables.get(from);
+				if (!fields || made.tables.has(to))
+					return Response.json({ error: { message: "can't rename" } }, { status: 409 });
+				made.tables.delete(from);
+				made.tables.set(to, fields);
+				return new Response(null, { status: 204 });
+			}
 			if ((match = at.match(/^v1\/warehouse-[^/]+\/namespaces\/([^/]+)\/tables\/([^/]+)$/u))) {
 				const key = `${bucket}/${decodeURIComponent(match[1] ?? "")}.${decodeURIComponent(match[2] ?? "")}`;
-				return made.tables.delete(key)
-					? new Response(null, { status: 204 })
-					: Response.json({ error: { message: "no table" } }, { status: 404 });
+				const fields = made.tables.get(key);
+				if (!fields) return Response.json({ error: { message: "no table" } }, { status: 404 });
+				if (method === "DELETE") {
+					made.tables.delete(key);
+					return new Response(null, { status: 204 });
+				}
+				if (method === "POST") {
+					// A commit: the stand-in takes the new schema's columns.
+					made.tables.set(key, payload.updates[0].schema.fields);
+					return Response.json({});
+				}
+				return Response.json({
+					metadata: {
+						"current-schema-id": 0,
+						"last-column-id": Math.max(...fields.map((field) => field.id)),
+						schemas: [{ "schema-id": 0, fields }],
+					},
+				});
 			}
 			if ((match = at.match(/^v1\/warehouse-[^/]+\/namespaces\/([^/]+)\/tables$/u))) {
 				const prefix = `${bucket}/${decodeURIComponent(match[1] ?? "")}.`;
 				return Response.json({
-					identifiers: [...made.tables]
+					identifiers: [...made.tables.keys()]
 						.filter((one) => one.startsWith(prefix))
 						.map((one) => ({ name: one.slice(prefix.length) })),
 				});
@@ -204,8 +256,12 @@ function fakeCloudflare() {
 				list.splice(0, list.length, ...left);
 				return before !== left.length;
 			};
-			if ((match = path.match(/^\/r2\/buckets\/([^/]+)$/u)))
+			if ((match = path.match(/^\/r2\/buckets\/([^/]+)$/u))) {
+				// An upload left half done keeps a bucket, though no listing of objects shows it.
+				if (made.uploads.some((one) => one.bucket === match?.[1]))
+					return no(409, "The bucket you tried to delete is not empty", 10008);
 				return gone(made.buckets.delete(match[1] ?? ""));
+			}
 			if ((match = path.match(/^\/workers\/scripts\/([^/]+)$/u))) {
 				// As Cloudflare does, even forced: a queue's consumer goes with its queue first.
 				if (made.consumers.some((one) => one.script === match?.[1]))
@@ -244,6 +300,8 @@ function fakeCloudflare() {
 				? new Response(null, { status: 204 })
 				: no(404, "no catalog");
 		if (/^\/r2\/buckets\/[^/]+\/objects$/u.test(path)) return ok([]);
+		if ((match = path.match(/^\/r2\/buckets\/([^/]+)\/uploads$/u)))
+			return ok(made.uploads.filter((one) => one.bucket === match?.[1]));
 		if ((match = path.match(/^\/r2\/buckets\/([^/]+)$/u)))
 			return made.buckets.has(match[1] ?? "")
 				? ok({ name: match[1] })
@@ -304,6 +362,7 @@ function fakeCloudflare() {
 					"Basin SQL Read",
 					"Account Analytics Read",
 					"Individual Workers Editor",
+					"Workers R2 Storage Bucket Item Write",
 				].map((name, i) => ({ id: `group${i}`, name })),
 			);
 		if (path === "/tokens" && method === "GET") return ok(made.tokens);
@@ -324,12 +383,10 @@ function fakeCloudflare() {
 				return ok(name ? list.filter((one) => one.name === name) : list);
 			}
 			if (kind === "sinks") {
-				// A sink makes its table, and won't write to one there already.
+				// No sink for a table there already; its own it makes at its first write (`write`).
 				const config = json.config as { bucket: string; namespace: string; table_name: string };
-				const table = `${config.bucket}/${config.namespace}.${config.table_name}`;
-				if (made.tables.has(table))
+				if (made.tables.has(`${config.bucket}/${config.namespace}.${config.table_name}`))
 					return no(422, "writing to existing Catalog tables is not yet supported", 1012);
-				made.tables.add(table);
 			}
 			const thing = { ...json, id: id(), name: String(json.name) };
 			list.push(thing as never);
@@ -399,6 +456,36 @@ function fakeCloudflare() {
 			status: number,
 			options: { times?: number; method?: string; code?: number } = {},
 		) => refusals.push({ path, status, times: options.times ?? Infinity, ...options }),
+		/** Each sink's first write: its table made where there is none, as its stream's columns. */
+		write: () => {
+			const types: Record<string, string> = {
+				string: "string",
+				int64: "long",
+				timestamp: "timestamp",
+			};
+			for (const sink of made.sinks as unknown as {
+				name: string;
+				config: { bucket: string; namespace: string; table_name: string };
+			}[]) {
+				const key = `${sink.config.bucket}/${sink.config.namespace}.${sink.config.table_name}`;
+				if (made.tables.has(key)) continue;
+				const stream = (
+					made.streams as {
+						name: string;
+						schema?: { fields: { name: string; type: string; required?: boolean }[] };
+					}[]
+				).find((one) => `${one.name}_sink` === sink.name);
+				made.tables.set(key, [
+					{ id: 1, name: "__ingest_ts", required: true, type: "timestamp" },
+					...(stream?.schema?.fields ?? []).map((field, i) => ({
+						id: i + 2,
+						name: field.name,
+						required: field.required ?? false,
+						type: types[field.type] ?? field.type,
+					})),
+				]);
+			}
+		},
 		setHealthy: (value: boolean) => {
 			healthy = value;
 		},
@@ -412,7 +499,12 @@ function fakeCloudflare() {
 async function run(
 	state: InstallState,
 	cloudflare: ReturnType<typeof fakeCloudflare>,
-	options: { kept?: Kept; mayMakeTokens?: boolean; clock?: { now: number } } = {},
+	options: {
+		kept?: Kept;
+		mayMakeTokens?: boolean;
+		clock?: { now: number };
+		release?: Release;
+	} = {},
 ) {
 	const kept = options.kept ?? {};
 	const clock = options.clock ?? { now: 0 };
@@ -423,7 +515,7 @@ async function run(
 			{
 				api: rest("token", ACCOUNT, cloudflare.fetch),
 				install: { name: state.name, location: state.location },
-				release: RELEASE,
+				release: options.release ?? RELEASE,
 				store,
 				kept,
 				mayMakeTokens: options.mayMakeTokens ?? true,
@@ -1013,6 +1105,7 @@ describe("uninstalling", () => {
 		const state = begin();
 		await run(state, cloudflare);
 		expect(finished(installOf(state))).toBe(true);
+		cloudflare.write();
 		return cloudflare;
 	}
 	const api = (cloudflare: ReturnType<typeof fakeCloudflare>) =>
@@ -1050,18 +1143,61 @@ describe("uninstalling", () => {
 		expect([...made.buckets].sort()).toEqual(["acme-analytics-events", "acme-events"]);
 		expect(made.databases.map((one) => one.name)).toEqual(["acme-auth"]);
 
-		// Installed again by the same name, it can't make sinks for the tables kept, and says so.
+		// Installed again by the same name, by a release whose events have a column more: the
+		// kept tables carry on, widened, and its new sinks write to them.
+		const newer: Release = {
+			...RELEASE,
+			tables: RELEASE.tables.map((table) =>
+				table.table === "events"
+					? {
+							...table,
+							fields: [...table.fields, { name: "plan", type: "string", required: true }],
+						}
+					: table,
+			),
+		};
 		const again = begin();
-		await run(again, cloudflare);
-		expect(failure(installOf(again))).toMatchObject({
+		await run(again, cloudflare, { release: newer });
+		const install = installOf(again);
+		expect(finished(install)).toBe(true);
+		expect(install.steps.find((step) => step.id === "tables")?.detail).toMatch(
+			/Its history, kept from before, carries on$/u,
+		);
+		expect([...made.tables.keys()].filter((key) => key.startsWith("acme-events/")).sort()).toEqual([
+			"acme-events/plovent.events",
+			"acme-events/plovent.persons",
+		]);
+		// Optional, as Iceberg adds a column to a table with rows.
+		expect(made.tables.get("acme-events/plovent.events")?.at(-1)).toMatchObject({
+			name: "plan",
+			required: false,
+			type: "string",
+		});
+		expect(again.made.keeping).toEqual([]);
+	});
+
+	it("stops where the bucket holds a table of that name Pipelines didn't make", async () => {
+		const cloudflare = fakeCloudflare();
+		cloudflare.made.tables.set("acme-events/plovent.persons", [
+			{ id: 1, name: "id", required: true, type: "string" },
+		]);
+		const state = begin();
+		await run(state, cloudflare);
+		expect(failure(installOf(state))).toMatchObject({
 			id: "tables",
-			error: expect.stringMatching(/^The bucket acme-events still holds the tables/u),
+			error:
+				"acme-events already holds a table plovent.persons Plovent can't take over (Pipelines didn't make it): move or delete it, then try again",
 		});
 	});
 
 	it("removes the data when asked, and finds nothing more to remove the second time", async () => {
 		const cloudflare = await installed();
-		const input = { name: "acme", tables: RELEASE.tables, data: true };
+		cloudflare.made.uploads.push({
+			bucket: "acme-events",
+			key: "__r2_data_catalog/t/data/half.parquet",
+			uploadId: "u1",
+		});
+		const input = { name: "acme", tables: RELEASE.tables, data: true, fetch: cloudflare.fetch };
 		const removed = await uninstall(api(cloudflare), input);
 		expect(removed).toEqual(
 			expect.arrayContaining([
@@ -1071,9 +1207,12 @@ describe("uninstalling", () => {
 			]),
 		);
 		expect([...cloudflare.made.buckets]).toEqual(["acme-analytics-events"]);
+		// Its half-done upload aborted by a token for that bucket alone, gone after.
+		expect(cloudflare.made.uploads).toEqual([]);
+		expect(cloudflare.made.tokens.map((one) => one.name)).toEqual(["acme-analytics-tables"]);
 		expect(cloudflare.made.databases).toEqual([]);
 		// Its tables dropped, which disabling the catalog alone would have left.
-		expect(cloudflare.made.tables).toEqual(new Set());
+		expect(cloudflare.made.tables).toEqual(new Map());
 		expect(await uninstall(api(cloudflare), input)).toEqual([]);
 
 		// So the same name installs again from nothing.

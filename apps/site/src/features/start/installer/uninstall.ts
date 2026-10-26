@@ -9,7 +9,8 @@
 
 import { partsOf, tablePartsOf } from "../install.ts";
 import { ApiError, type Rest } from "./rest.ts";
-import { idNamed } from "./steps.ts";
+import { s3Call, s3Of } from "./s3.ts";
+import { groupsNamed, idNamed } from "./steps.ts";
 
 export interface Uninstall {
 	name: string;
@@ -17,10 +18,14 @@ export interface Uninstall {
 	tables: readonly { namespace: string; table: string }[];
 	/** Whether the bucket and the database go too. */
 	data: boolean;
+	fetch?: typeof fetch;
 }
 
 /** Removes a deployment; what it removed, in words. */
-export async function uninstall(api: Rest, { name, tables, data }: Uninstall): Promise<string[]> {
+export async function uninstall(
+	api: Rest,
+	{ name, tables, data, fetch: fetcher = fetch }: Uninstall,
+): Promise<string[]> {
 	const parts = partsOf(name);
 	const removed: string[] = [];
 	const remove = async (what: string, path: string, method: "DELETE" | "POST" = "DELETE") => {
@@ -110,8 +115,56 @@ export async function uninstall(api: Rest, { name, tables, data }: Uninstall): P
 				`/r2/buckets/${parts.bucket}/objects/${key.split("/").map(encodeURIComponent).join("/")}`,
 			);
 	}
-	await remove(`bucket ${parts.bucket}`, `/r2/buckets/${parts.bucket}`);
+	if (await api.find(`/r2/buckets/${parts.bucket}`)) {
+		await abortUploads(api, parts.bucket, fetcher);
+		await remove(`bucket ${parts.bucket}`, `/r2/buckets/${parts.bucket}`);
+	}
 	return removed.filter((what) => !what.startsWith("object "));
+}
+
+/**
+ * Aborts the uploads a sink left half done: no listing of objects shows them,
+ * but the bucket can't be deleted while they wait, and only R2's S3 API ends
+ * them. Done with a token of its own, for this bucket alone, gone after.
+ */
+async function abortUploads(api: Rest, bucket: string, fetcher: typeof fetch) {
+	const uploads = await api.get<{ key: string; uploadId: string }[]>(
+		`/r2/buckets/${bucket}/uploads`,
+	);
+	if (uploads.length === 0) return;
+	const token = await api.post<{ id: string; value: string }>("/tokens", {
+		name: `${bucket}-uninstall`,
+		expires_on: new Date(Date.now() + 15 * 60_000).toISOString().replace(/\.\d{3}/u, ""),
+		policies: [
+			{
+				effect: "allow",
+				resources: { [`com.cloudflare.edge.r2.bucket.${api.accountId}_default_${bucket}`]: "*" },
+				permission_groups: await groupsNamed(api, ["Workers R2 Storage Bucket Item Write"]),
+			},
+		],
+	});
+	try {
+		const s3 = await s3Of(token);
+		for (const { key, uploadId } of uploads)
+			// A token just made takes a few seconds to be taken.
+			for (let tries = 0; ; tries++) {
+				const response = await s3Call(
+					s3,
+					api.accountId,
+					"DELETE",
+					bucket,
+					key,
+					{ uploadId },
+					fetcher,
+				);
+				if (response.ok || response.status === 404) break;
+				if (response.status !== 401 || tries >= 10)
+					throw new Error(`Aborting an upload in ${bucket} answered ${response.status}`);
+				await new Promise((resolve) => setTimeout(resolve, 3000));
+			}
+	} finally {
+		await api.delete(`/tokens/${token.id}`);
+	}
 }
 
 /** Drops the release's tables from a bucket's catalog, and each namespace they leave empty. */

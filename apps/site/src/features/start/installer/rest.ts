@@ -61,7 +61,7 @@ export interface Rest {
 	 * Basin's catalog, over Iceberg REST rather than the v4 API: `path` under
 	 * the account's catalog endpoint, e.g. `/<bucket>/v1/config`.
 	 */
-	catalog<T>(method: "GET" | "DELETE", path: string): Promise<T>;
+	catalog<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<T>;
 	/** A call outside the account, as the assets upload is, with a token of its own. */
 	raw<T>(url: string, init: RequestInit): Promise<T>;
 }
@@ -133,12 +133,17 @@ export function rest(token: string, accountId: string, fetcher: typeof fetch = f
 				},
 				path,
 			),
-		catalog: async <T>(method: string, path: string) => {
+		catalog: async <T>(method: string, path: string, payload?: unknown) => {
 			let response: Response;
 			try {
 				response = await fetcher(`${CATALOG}/${accountId}${path}`, {
 					method,
-					headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+					headers: {
+						Authorization: `Bearer ${token}`,
+						Accept: "application/json",
+						...(payload === undefined ? {} : { "Content-Type": "application/json" }),
+					},
+					...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
 				});
 			} catch (error) {
 				throw new ApiError(

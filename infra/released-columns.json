@@ -1,0 +1,121 @@
+{
+	"events": [
+		"event_id",
+		"project_id",
+		"event",
+		"timestamp",
+		"ingested_at",
+		"distinct_id",
+		"person_id",
+		"person_key",
+		"properties",
+		"person_properties",
+		"person_mode",
+		"groups"
+	],
+	"person_overrides": [
+		"project_id",
+		"distinct_id",
+		"from_person_id",
+		"person_id",
+		"from_person_key",
+		"person_key",
+		"version",
+		"created_at"
+	],
+	"persons": [
+		"project_id",
+		"id",
+		"key",
+		"created_at",
+		"properties",
+		"is_identified",
+		"is_deleted",
+		"version"
+	],
+	"groups": [
+		"project_id",
+		"group_type",
+		"group_key",
+		"properties",
+		"created_at",
+		"version"
+	],
+	"person_event_daily": [
+		"project_id",
+		"day",
+		"person_key",
+		"event",
+		"events",
+		"first_ts",
+		"last_ts",
+		"slice"
+	],
+	"event_counts_15m": [
+		"project_id",
+		"bucket",
+		"event",
+		"events",
+		"slice"
+	],
+	"person_event_first": [
+		"event_id",
+		"project_id",
+		"event",
+		"timestamp",
+		"ingested_at",
+		"distinct_id",
+		"person_id",
+		"person_key",
+		"properties",
+		"person_properties",
+		"person_mode",
+		"groups"
+	],
+	"session_replay_events": [
+		"session_id",
+		"project_id",
+		"distinct_id",
+		"person_id",
+		"first_timestamp",
+		"last_timestamp",
+		"urls",
+		"click_count",
+		"keypress_count",
+		"mouse_activity_count",
+		"active_milliseconds",
+		"console_log_count",
+		"console_warn_count",
+		"console_error_count",
+		"size",
+		"event_count",
+		"message_count",
+		"retention_period_days",
+		"is_deleted"
+	],
+	"console_logs": [
+		"project_id",
+		"session_id",
+		"distinct_id",
+		"person_id",
+		"timestamp",
+		"level",
+		"message",
+		"block_key",
+		"retention_period_days"
+	],
+	"heatmaps": [
+		"project_id",
+		"session_id",
+		"distinct_id",
+		"timestamp",
+		"x",
+		"y",
+		"scale_factor",
+		"viewport_width",
+		"viewport_height",
+		"pointer_target_fixed",
+		"current_url",
+		"type"
+	]
+}

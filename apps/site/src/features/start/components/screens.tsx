@@ -59,8 +59,7 @@ export function SignInScreen({ available, error }: { available: boolean; error?:
 	const message = error ? ERRORS[error] : undefined;
 	return (
 		<StartLayout
-			label="Get started"
-			title="Sign in with Cloudflare"
+			title="Get Started"
 			lede="Plovent runs in your own Cloudflare account. Sign in, choose the account, and it sets itself up there."
 		>
 			<Panel enter={220}>
@@ -77,25 +76,16 @@ export function SignInScreen({ available, error }: { available: boolean; error?:
 					</Row>
 				)}
 				<Stack gap="s">
-					<Text as="p" variant="small" tone="muted" wrap="pretty">
-						Cloudflare asks you what Plovent may do: create Workers, a bucket and its tables, a
-						queue and a database in the account you choose.
+					<Text as="p" variant="small" tone="muted">
+						Rather set it up from your editor? Let your agent handle setup.
 					</Text>
-					<Text as="p" variant="small" tone="muted" wrap="pretty">
-						Your token never leaves this browser&apos;s session: it is sealed in a cookie, and gone
-						when you sign out or in an hour. An install holds its own while it runs, then revokes
-						it.
-					</Text>
+					<Row flexWrap gap="m">
+						<AgentCopy
+							onCopy={(button) => live.capture("agent_copied", { from: "start" }, button)}
+						/>
+					</Row>
 				</Stack>
 			</Panel>
-			<Stack gap="m" enter={300}>
-				<Text as="p" variant="small" tone="hero-copy">
-					Rather set it up from your editor? Let your agent handle setup.
-				</Text>
-				<Row flexWrap gap="m">
-					<AgentCopy onCopy={(button) => live.capture("agent_copied", { from: "start" }, button)} />
-				</Row>
-			</Stack>
 		</StartLayout>
 	);
 }
