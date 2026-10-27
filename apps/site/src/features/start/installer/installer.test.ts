@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { cloudflareApi, type Installer } from "../cloudflare-api.ts";
-import { failure, finished, type Install, waitingOnYou } from "../install.ts";
+import { cloudflareApi, type Installer, type ListedInstall, preflight } from "../cloudflare-api.ts";
+import { failure, finished, type Install, tablePartsOf, waitingOnYou } from "../install.ts";
 import {
 	advance,
 	carryOn,
@@ -13,7 +13,7 @@ import {
 import { held, HOLD_MS, ready } from "./grant.ts";
 import { Installs } from "./installs.ts";
 import { revoke, TokenError } from "./oauth.ts";
-import { filled, type Release, type ReleaseStore } from "./release.ts";
+import { filled, type Release, releaseAt, type ReleaseStore } from "./release.ts";
 import { rest } from "./rest.ts";
 import { type Kept, nothingMade } from "./steps.ts";
 import { uninstall } from "./uninstall.ts";
@@ -84,6 +84,10 @@ const RELEASE: Release = {
 	expiry: [{ id: "recordings-30d", prefix: "recordings/30d/", days: 30 }],
 };
 
+/** The release's two tables' streams, sinks and pipelines, as an install of `acme` names them. */
+const EVENTS = tablePartsOf("acme", RELEASE.tables[0] as Release["tables"][number]);
+const PERSONS = tablePartsOf("acme", RELEASE.tables[1] as Release["tables"][number]);
+
 const store: ReleaseStore = {
 	release: async () => RELEASE,
 	file: async (key) => new Blob([`content of ${key}`]),
@@ -114,6 +118,14 @@ function fakeCloudflare() {
 		 */
 		/** Uploads a sink left half done. */
 		uploads: [] as { bucket: string; key: string; uploadId: string }[],
+		/**
+		 * Resource tags, by `type:id`, kept past their piece as Cloudflare keeps
+		 * them; `tagged` says when, where a test didn't set them itself.
+		 */
+		tags: new Map<string, Record<string, string>>(),
+		tagged: new Map<string, string>(),
+		/** When each bucket or Worker was made, where it was made in the run. */
+		born: new Map<string, string>(),
 		tables: new Map<string, { id: number; name: string; required: boolean; type: string }[]>(),
 		queues: [] as { queue_id: string; queue_name: string }[],
 		consumers: [] as { consumer_id: string; script: string }[],
@@ -131,8 +143,20 @@ function fakeCloudflare() {
 		secrets: new Map<string, string[]>(),
 	};
 	let subdomain: string | null = "acme";
+	/** The sign-in without the tag scopes. */
+	let tagsRefused = false;
 	let next = 0;
 	const id = () => `id${++next}`;
+	let clock = Date.UTC(2026, 9, 1);
+	const now = () => new Date((clock += 1000)).toISOString();
+	const exists = (type: string, key: string) =>
+		type === "worker"
+			? made.scripts.has(key)
+			: type === "r2_bucket"
+				? made.buckets.has(key)
+				: type === "queue"
+					? made.queues.some((one) => one.queue_id === key)
+					: made.databases.some((one) => one.uuid === key);
 	const refusals: {
 		path: RegExp;
 		method?: string;
@@ -206,7 +230,7 @@ function fakeCloudflare() {
 				}
 				if (method === "POST") {
 					// A commit: the stand-in takes the new schema's columns.
-					made.tables.set(key, payload.updates[0].schema.fields);
+					made.tables.set(key, payload.updates[0]?.schema.fields ?? []);
 					return Response.json({});
 				}
 				return Response.json({
@@ -304,10 +328,14 @@ function fakeCloudflare() {
 			return ok(made.uploads.filter((one) => one.bucket === match?.[1]));
 		if ((match = path.match(/^\/r2\/buckets\/([^/]+)$/u)))
 			return made.buckets.has(match[1] ?? "")
-				? ok({ name: match[1] })
+				? ok({
+						name: match[1],
+						creation_date: made.born.get(`r2_bucket:${match[1]}`) ?? "2026-01-01T00:00:00Z",
+					})
 				: no(404, "no bucket", 10006);
 		if (path === "/r2/buckets" && method === "POST") {
 			made.buckets.add(String(json.name));
+			made.born.set(`r2_bucket:${String(json.name)}`, now());
 			return ok({ name: json.name });
 		}
 		if ((match = path.match(/^\/r2\/buckets\/([^/]+)\/lifecycle$/u))) {
@@ -392,6 +420,24 @@ function fakeCloudflare() {
 			list.push(thing as never);
 			return ok(thing);
 		}
+		if (path === "/tags") {
+			if (tagsRefused) return no(403, "Authentication error", 10000);
+			if (method === "GET") {
+				const key = `${url.searchParams.get("resource_type")}:${url.searchParams.get("resource_id")}`;
+				const tags = made.tags.get(key);
+				// Anything, there or not, tagged or not, answers: never tagged, with none.
+				return ok(tags ? { tags, tags_updated_at: made.tagged.get(key) ?? now() } : { tags: {} });
+			}
+			const { resource_type, resource_id, tags } = json as {
+				resource_type: string;
+				resource_id: string;
+				tags: Record<string, string>;
+			};
+			if (!exists(resource_type, resource_id)) return no(404, "Resource not found", 1008);
+			made.tags.set(`${resource_type}:${resource_id}`, tags);
+			made.tagged.set(`${resource_type}:${resource_id}`, now());
+			return ok({ tags });
+		}
 		if (path === "/workers/subdomain")
 			return subdomain ? ok({ subdomain }) : no(404, "no subdomain", 10007);
 		if ((match = path.match(/^\/workers\/scripts\/([^/]+)$/u)) && method === "PUT") {
@@ -401,9 +447,21 @@ function fakeCloudflare() {
 				unknown
 			>;
 			const name = match[1] ?? "";
+			if (!made.scripts.has(name)) made.born.set(`worker:${name}`, now());
 			made.scripts.set(name, [...(made.scripts.get(name) ?? []), metadata]);
 			return ok({ id: name });
 		}
+		if ((match = path.match(/^\/workers\/workers\/([^/]+)$/u)) && method === "GET")
+			return made.scripts.has(match[1] ?? "")
+				? ok({
+						name: match[1],
+						created_on: made.born.get(`worker:${match[1]}`) ?? "2026-01-01T00:00:00Z",
+					})
+				: no(404, "This Worker does not exist on your account.", 10007);
+		if ((match = path.match(/^\/workers\/scripts\/([^/]+)\/settings$/u)) && method === "GET")
+			return made.scripts.has(match[1] ?? "")
+				? ok({})
+				: no(404, "This Worker does not exist on your account.", 10007);
 		if (path === "/workers/scripts" && method === "GET")
 			return ok([...made.scripts.keys()].map((name) => ({ id: name, tag: `tag-of-${name}` })));
 		if (/^\/workers\/scripts\/[^/]+\/assets-upload-session$/u.test(path))
@@ -447,8 +505,13 @@ function fakeCloudflare() {
 		return no(404, `the stand-in has no ${method} ${path}`);
 	};
 
-	return {
-		fetch: fetcher as typeof fetch,
+	const stand = {
+		/** As Workers' own: called as another object's method, as a step's context's, it refuses. */
+		fetch: function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
+			if (this !== undefined && this !== globalThis && this !== stand)
+				throw new TypeError("Illegal invocation: function called with incorrect `this` reference.");
+			return fetcher(input, init);
+		} as typeof fetch,
 		calls,
 		made,
 		refuse: (
@@ -492,7 +555,11 @@ function fakeCloudflare() {
 		setSubdomain: (value: string | null) => {
 			subdomain = value;
 		},
+		refuseTags: () => {
+			tagsRefused = true;
+		},
 	};
+	return stand;
 }
 
 /** Runs an install's turns as its alarm would, the clock jumping to each, until it stops. */
@@ -504,6 +571,7 @@ async function run(
 		mayMakeTokens?: boolean;
 		clock?: { now: number };
 		release?: Release;
+		store?: ReleaseStore;
 	} = {},
 ) {
 	const kept = options.kept ?? {};
@@ -514,9 +582,9 @@ async function run(
 			state,
 			{
 				api: rest("token", ACCOUNT, cloudflare.fetch),
-				install: { name: state.name, location: state.location },
+				install: { id: state.id, name: state.name, location: state.location },
 				release: options.release ?? RELEASE,
-				store,
+				store: options.store ?? store,
 				kept,
 				mayMakeTokens: options.mayMakeTokens ?? true,
 				save: async () => {},
@@ -571,7 +639,7 @@ describe("an install, against a stand-in Cloudflare", () => {
 			"acme-analytics",
 			"acme-updates",
 		]);
-		expect(cloudflare.made.streams.map((one) => one.name)).toEqual(["acme_events", "acme_persons"]);
+		expect(cloudflare.made.streams.map((one) => one.name)).toEqual([EVENTS.stream, PERSONS.stream]);
 		expect(cloudflare.made.sinks[0]?.config).toMatchObject({
 			bucket: "acme-events",
 			table_name: "events",
@@ -579,7 +647,7 @@ describe("an install, against a stand-in Cloudflare", () => {
 			rolling_policy: { interval_seconds: 300 },
 		});
 		expect(cloudflare.made.pipelines[1]?.sql).toBe(
-			"INSERT INTO acme_persons_sink SELECT id FROM acme_persons;",
+			`INSERT INTO ${PERSONS.sink} SELECT id FROM ${PERSONS.stream};`,
 		);
 
 		// The edge Worker without its auth binding, auth, then the edge again with it.
@@ -647,7 +715,8 @@ describe("an install, against a stand-in Cloudflare", () => {
 
 	it("run again from nothing noted, makes nothing twice", async () => {
 		const cloudflare = fakeCloudflare();
-		await run(begin(), cloudflare);
+		const first = begin();
+		await run(first, cloudflare);
 		const before = structuredClone({
 			queues: cloudflare.made.queues,
 			databases: cloudflare.made.databases,
@@ -658,6 +727,8 @@ describe("an install, against a stand-in Cloudflare", () => {
 			consumers: cloudflare.made.consumers,
 		});
 		const again = begin();
+		// But the tokens it began: noted before each is made, so a try that stopped finds them its own.
+		again.made.tokensBegun = first.made.tokensBegun;
 		await run(again, cloudflare);
 		expect(finished(installOf(again))).toBe(true);
 		expect({
@@ -686,6 +757,19 @@ describe("an install, against a stand-in Cloudflare", () => {
 		expect(clock.now).toBeGreaterThanOrEqual(2000 + 4000);
 	});
 
+	it("tries again where the release's files didn't answer", async () => {
+		const cloudflare = fakeCloudflare();
+		let dropped = 0;
+		const flaky = releaseAt("https://releases.example/test/", async (input) => {
+			if (dropped++ < 2) throw new Error("Network connection lost.");
+			return new Response(`content of ${urlOf(input)}`);
+		});
+		const state = begin();
+		await run(state, cloudflare, { store: { release: store.release, file: flaky.file } });
+		expect(finished(installOf(state))).toBe(true);
+		expect(dropped).toBeGreaterThan(2);
+	});
+
 	it("stops with words to act on where Cloudflare refuses, and carries on once put right", async () => {
 		const cloudflare = fakeCloudflare();
 		cloudflare.refuse(/^\/d1\/database$/u, 403, { method: "POST", times: 1 });
@@ -698,6 +782,26 @@ describe("an install, against a stand-in Cloudflare", () => {
 		expect(carryOn(state, 0)).toBe(true);
 		await run(state, cloudflare);
 		expect(finished(installOf(state))).toBe(true);
+	});
+
+	it("counts how long it ran, leaving out the time it stood stopped", async () => {
+		const cloudflare = fakeCloudflare();
+		cloudflare.refuse(/^\/d1\/database$/u, 403, { method: "POST", times: 1 });
+		const state = begin();
+		const clock = { now: 0 };
+		await run(state, cloudflare, { clock });
+		const stopped = installOf(state);
+		expect(stopped.runningSince).toBeUndefined();
+		expect(stopped.ranMs).toBe(clock.now);
+		// Carried on an hour later: the hour isn't counted.
+		clock.now += 60 * 60_000;
+		carryOn(state, clock.now);
+		expect(installOf(state).runningSince).toBe(clock.now);
+		const from = clock.now;
+		await run(state, cloudflare, { clock });
+		expect(finished(installOf(state))).toBe(true);
+		expect(installOf(state).ranMs).toBe((stopped.ranMs ?? 0) + (clock.now - from));
+		expect(installOf(state).runningSince).toBeUndefined();
 	});
 
 	it("says to turn R2 on where the account hasn't", async () => {
@@ -806,17 +910,44 @@ describe("starting an install", () => {
 		refreshToken: "refresh",
 		scopes: ["d1.write"],
 	};
-	const installer = (started: unknown[]): Installer => ({
+	/** Installs as their objects say where they stand, by id, and each person's list. */
+	const installer = (
+		started: unknown[],
+		standing = new Map<string, Install | null>(),
+		lists = new Map<string, ListedInstall[]>(),
+	): Installer => ({
 		namespace: {
 			idFromName: (name) => name,
-			get: () => ({
+			get: (id) => ({
 				start: async (input) => {
 					started.push(input);
 				},
-				progress: async () => null,
+				progress: async () => standing.get(id as string) ?? null,
 				carryOn: async () => true,
 				revealAdminToken: async () => null,
+				remove: async () => true,
 			}),
+		},
+		lists: {
+			idFromName: (name) => name,
+			get: (id) => {
+				const entries = () => lists.get(id as string) ?? [];
+				return {
+					entries: async () => entries(),
+					claim: async (entry) => {
+						const holder = entries().find((one) => one.name === entry.name);
+						if (holder) return holder;
+						lists.set(id as string, [...entries(), entry]);
+						return null;
+					},
+					drop: async (gone) => {
+						lists.set(
+							id as string,
+							entries().filter((one) => !gone.includes(one.id)),
+						);
+					},
+				};
+			},
 		},
 		release: "https://releases.example/test/",
 	});
@@ -840,7 +971,7 @@ describe("starting an install", () => {
 			{ clientId: "c", clientSecret: "s", installer: installer(started) },
 			withRelease(cloudflare),
 		);
-		const id = await api.install(GRANT, account, { name: "acme", location: "eu" });
+		const id = await api.install(GRANT, account, { name: "acme", location: "eu", by: "person-1" });
 		expect(started).toEqual([
 			{
 				id,
@@ -848,6 +979,8 @@ describe("starting an install", () => {
 				name: "acme",
 				location: "eu",
 				release: "https://releases.example/test/",
+				by: "person-1",
+				kept: { bucket: false, database: false },
 				signIn: { token: "token", expiresAt: 3_600_000, refreshToken: "refresh" },
 			},
 		]);
@@ -860,21 +993,136 @@ describe("starting an install", () => {
 			withRelease(cloudflare),
 		);
 		cloudflare.setSubdomain(null);
-		await expect(api.install(GRANT, account, { name: "acme", location: "eu" })).rejects.toThrow(
-			/workers\.dev subdomain/u,
-		);
+		await expect(
+			api.install(GRANT, account, { name: "acme", location: "eu", by: "person-1" }),
+		).rejects.toThrow(/workers\.dev subdomain/u);
 		cloudflare.setSubdomain("acme");
 		for (let i = 0; i < 19; i++) cloudflare.made.streams.push({ id: `s${i}`, name: `s${i}` });
-		await expect(api.install(GRANT, account, { name: "acme", location: "eu" })).rejects.toThrow(
-			/no room/u,
+		await expect(
+			api.install(GRANT, account, { name: "acme", location: "eu", by: "person-1" }),
+		).rejects.toThrow(/no room/u);
+	});
+
+	it("lists the person's unfinished installs, letting go of those that ended", async () => {
+		const cloudflare = fakeCloudflare();
+		const standing = new Map<string, Install | null>();
+		const lists = new Map<string, ListedInstall[]>();
+		const api = cloudflareApi(
+			{ clientId: "c", clientSecret: "s", installer: installer([], standing, lists) },
+			withRelease(cloudflare),
 		);
+		const begun = async (name: string, by = "person-1") =>
+			api.install(GRANT, account, { name, location: "eu", by });
+		const steps = (state: "done" | "failed") =>
+			installOf(begin()).steps.map((step) => ({ ...step, state }));
+		const stopped = await begun("acme");
+		const done = await begun("two");
+		const forgotten = await begun("three");
+		const theirs = await begun("four", "person-2");
+		standing.set(stopped, { ...installOf(begin()), id: stopped, steps: steps("failed") });
+		standing.set(done, { ...installOf(begin()), id: done, steps: steps("done") });
+		standing.set(forgotten, null);
+		standing.set(theirs, { ...installOf(begin()), id: theirs, steps: steps("failed") });
+		expect((await api.unfinished("person-1", ACCOUNT)).map((one) => one.id)).toEqual([stopped]);
+		expect(lists.get(ACCOUNT)?.map((one) => one.id)).toEqual([stopped, theirs]);
+	});
+
+	it("lets no two unfinished installs here share a name, whoever began them", async () => {
+		const cloudflare = fakeCloudflare();
+		const standing = new Map<string, Install | null>();
+		const api = cloudflareApi(
+			{ clientId: "c", clientSecret: "s", installer: installer([], standing) },
+			withRelease(cloudflare),
+		);
+		const first = await api.install(GRANT, account, { name: "acme", location: "eu", by: "p1" });
+		standing.set(first, { ...installOf(begin()), id: first });
+		await expect(
+			api.install(GRANT, account, { name: "acme", location: "eu", by: "p1" }),
+		).rejects.toMatchObject({ code: "unfinished" });
+		await expect(
+			api.install(GRANT, account, { name: "acme", location: "eu", by: "p2" }),
+		).rejects.toMatchObject({ code: "unfinished-other" });
+		// Once it's gone, the name is free again.
+		standing.set(first, null);
+		await expect(
+			api.install(GRANT, account, { name: "acme", location: "eu", by: "p2" }),
+		).resolves.toBeTruthy();
+	});
+
+	it("takes over nothing of another's: every name it would give must be free", async () => {
+		const taken = async (setUp: (cloudflare: ReturnType<typeof fakeCloudflare>) => void) => {
+			const cloudflare = fakeCloudflare();
+			setUp(cloudflare);
+			try {
+				await preflight(rest("t", ACCOUNT, cloudflare.fetch), "acme", RELEASE);
+				return [];
+			} catch (error) {
+				return (error as { taken?: string[] }).taken;
+			}
+		};
+		expect(await taken(() => {})).toEqual([]);
+		// A deployment the site didn't install, untagged: its Worker.
+		expect(await taken((cf) => cf.made.scripts.set("acme-auth", []))).toEqual(["worker"]);
+		// Streams another deployment named as this one would.
+		expect(
+			await taken((cf) => cf.made.sinks.push({ id: "x", name: EVENTS.sink, config: {} })),
+		).toEqual(["pipelines"]);
+		expect(
+			await taken((cf) => cf.made.queues.push({ queue_id: "q", queue_name: "acme-destinations" })),
+		).toEqual(["queue"]);
+		// A bucket that isn't kept data, and a database that isn't auth's.
+		expect(await taken((cf) => cf.made.buckets.add("acme-events"))).toEqual(["bucket"]);
+		expect(await taken((cf) => cf.made.databases.push({ uuid: "d", name: "acme-auth" }))).toEqual([
+			"database",
+		]);
+	});
+
+	it("knows kept data by its tags: this deployment's carried on, another's left", async () => {
+		const kept = async (deployment: string) => {
+			const cloudflare = fakeCloudflare();
+			cloudflare.made.buckets.add("acme-events");
+			cloudflare.made.catalogs.add("acme-events");
+			cloudflare.made.tags.set("r2_bucket:acme-events", { "plovent-deployment": deployment });
+			try {
+				return await preflight(rest("t", ACCOUNT, cloudflare.fetch), "acme", RELEASE);
+			} catch (error) {
+				return (error as { taken?: string[] }).taken;
+			}
+		};
+		expect(await kept("acme")).toEqual({ bucket: true, database: false });
+		expect(await kept("other")).toEqual(["bucket"]);
+	});
+
+	it("reads a bucket's tags from before it was made again as none", async () => {
+		const cloudflare = fakeCloudflare();
+		cloudflare.made.buckets.add("acme-events");
+		cloudflare.made.catalogs.add("acme-events");
+		// Another deployment's bucket of this name, deleted: its tags stayed with the name.
+		cloudflare.made.tags.set("r2_bucket:acme-events", { "plovent-deployment": "other" });
+		cloudflare.made.tagged.set("r2_bucket:acme-events", "2025-06-01T00:00:00Z");
+		expect(await preflight(rest("t", ACCOUNT, cloudflare.fetch), "acme", RELEASE)).toEqual({
+			bucket: true,
+			database: false,
+		});
+	});
+
+	it("carries on kept data: a bucket with its catalog on, and auth's database", async () => {
+		const cloudflare = fakeCloudflare();
+		cloudflare.made.buckets.add("acme-events");
+		cloudflare.made.catalogs.add("acme-events");
+		cloudflare.made.databases.push({ uuid: "d", name: "acme-auth" });
+		cloudflare.made.migrations.push(RELEASE.migrations[0]?.name ?? "");
+		expect(await preflight(rest("t", ACCOUNT, cloudflare.fetch), "acme", RELEASE)).toEqual({
+			bucket: true,
+			database: true,
+		});
 	});
 
 	it("says it isn't set up where the site has no installer", async () => {
 		const api = cloudflareApi({ clientId: "c", clientSecret: "s" });
-		await expect(api.install(GRANT, account, { name: "acme", location: "eu" })).rejects.toThrow(
-			/isn't set up yet/u,
-		);
+		await expect(
+			api.install(GRANT, account, { name: "acme", location: "eu", by: "person-1" }),
+		).rejects.toThrow(/isn't set up yet/u);
 	});
 });
 
@@ -995,13 +1243,15 @@ describe("an install's own object", () => {
 		return { installs, storage, alarm, revoked, drive };
 	}
 
-	const start = (installs: Installs) =>
+	const start = (installs: Installs, kept = { bucket: false, database: false }) =>
 		installs.start({
 			id: "install-1",
 			accountId: ACCOUNT,
 			name: "acme",
 			location: "eu",
 			release: "https://releases.example/test/",
+			by: "person-1",
+			kept,
 			signIn: { token: "t1", expiresAt: HOUR, refreshToken: "r1" },
 		});
 
@@ -1017,11 +1267,13 @@ describe("an install's own object", () => {
 		const { installs, storage, alarm, revoked, drive } = object(fakeCloudflare());
 		await start(installs);
 		await drive(10 * 60_000);
-		expect(waitingOnYou((await installs.progress(ACCOUNT)) as Install)?.id).toBe("tokens");
+		expect(waitingOnYou((await installs.progress(ACCOUNT, "person-1")) as Install)?.id).toBe(
+			"tokens",
+		);
 		// Stopped at the tokens, the sign-in it held went at once.
 		expect(revoked).toEqual(["r1"]);
 		expect(storage.has("grant")).toBe(false);
-		await installs.carryOn(ACCOUNT, {
+		await installs.carryOn(ACCOUNT, "person-1", {
 			token: "t2",
 			expiresAt: Date.now() + HOUR,
 			refreshToken: "r2",
@@ -1029,15 +1281,18 @@ describe("an install's own object", () => {
 		});
 		expect(revoked).toEqual(["r1"]);
 		await drive(Date.now() + 10 * 60_000);
-		const done = (await installs.progress(ACCOUNT)) as Install;
+		const done = (await installs.progress(ACCOUNT, "person-1")) as Install;
 		expect(finished(done)).toBe(true);
 		expect(revoked).toEqual(["r1", "r2"]);
-		expect([...storage.keys()].sort()).toEqual(["admin", "state"]);
+		expect([...storage.keys()].sort()).toEqual(["admin", "by", "state"]);
 		expect(done.adminTokenHeld).toBe(true);
-		expect(await installs.revealAdminToken("elsewhere")).toBeNull();
-		expect(await installs.revealAdminToken(ACCOUNT)).toMatch(/^[0-9a-f]{64}$/u);
-		expect(await installs.revealAdminToken(ACCOUNT)).toBeNull();
-		expect((await installs.progress(ACCOUNT))?.adminTokenHeld).toBe(false);
+		expect(await installs.revealAdminToken("elsewhere", "person-1")).toBeNull();
+		// Only to the person who began it: not to someone else in the account.
+		expect(await installs.progress(ACCOUNT, "person-2")).toBeNull();
+		expect(await installs.revealAdminToken(ACCOUNT, "person-2")).toBeNull();
+		expect(await installs.revealAdminToken(ACCOUNT, "person-1")).toMatch(/^[0-9a-f]{64}$/u);
+		expect(await installs.revealAdminToken(ACCOUNT, "person-1")).toBeNull();
+		expect((await installs.progress(ACCOUNT, "person-1"))?.adminTokenHeld).toBe(false);
 		expect(alarm.at).toBe(Date.now() + DAY);
 	});
 
@@ -1045,7 +1300,7 @@ describe("an install's own object", () => {
 		const { installs, storage, drive } = object(fakeCloudflare());
 		await start(installs);
 		await drive(10 * 60_000);
-		await installs.carryOn(ACCOUNT, {
+		await installs.carryOn(ACCOUNT, "person-1", {
 			token: "t2",
 			expiresAt: Date.now() + HOUR,
 			refreshToken: "r2",
@@ -1054,7 +1309,7 @@ describe("an install's own object", () => {
 		await drive(Date.now() + 10 * 60_000);
 		expect(storage.has("admin")).toBe(true);
 		await drive(Date.now() + DAY);
-		expect([...storage.keys()]).toEqual(["state"]);
+		expect([...storage.keys()].sort()).toEqual(["by", "state"]);
 	});
 
 	it("tries a failed install again with a fresh sign-in, from the step that stopped", async () => {
@@ -1063,17 +1318,157 @@ describe("an install's own object", () => {
 		const { installs, revoked, drive } = object(cloudflare);
 		await start(installs);
 		await drive(10 * 60_000);
-		expect(failure((await installs.progress(ACCOUNT)) as Install)?.id).toBe("bucket");
-		await installs.carryOn(ACCOUNT, {
+		expect(failure((await installs.progress(ACCOUNT, "person-1")) as Install)?.id).toBe("bucket");
+		await installs.carryOn(ACCOUNT, "person-1", {
 			token: "t2",
 			expiresAt: Date.now() + HOUR,
 			refreshToken: "r2",
 			mayMakeTokens: true,
 		});
 		await drive(Date.now() + 10 * 60_000);
-		expect(finished((await installs.progress(ACCOUNT)) as Install)).toBe(true);
+		expect(finished((await installs.progress(ACCOUNT, "person-1")) as Install)).toBe(true);
 		expect(cloudflare.made.buckets.size).toBe(1);
 		expect(revoked).toEqual(["r1", "r2"]);
+	});
+
+	it("removes what a stopped install made, for the person who began it, then itself", async () => {
+		const cloudflare = fakeCloudflare();
+		const { installs, storage, revoked, drive } = object(cloudflare);
+		await start(installs);
+		await drive(10 * 60_000);
+		expect(waitingOnYou((await installs.progress(ACCOUNT, "person-1")) as Install)?.id).toBe(
+			"tokens",
+		);
+		const signIn = {
+			token: "t2",
+			expiresAt: Date.now() + HOUR,
+			refreshToken: "r2",
+			mayMakeTokens: true,
+		};
+		expect(await installs.remove(ACCOUNT, "person-2", signIn)).toBe(false);
+		expect(await installs.remove(ACCOUNT, "person-1", signIn)).toBe(true);
+		expect((await installs.progress(ACCOUNT, "person-1"))?.removing).toBe(true);
+		await drive(Date.now() + 10 * 60_000);
+		expect(storage.size).toBe(0);
+		expect(revoked).toEqual(["r1", "r2"]);
+		expect([...cloudflare.made.buckets]).toEqual([]);
+		expect(cloudflare.made.queues).toEqual([]);
+		expect(cloudflare.made.databases).toEqual([]);
+	});
+
+	it("leaves data that was there before it, removing what it made", async () => {
+		const cloudflare = fakeCloudflare();
+		// Kept from a deployment of the same name, uninstalled with its data.
+		cloudflare.made.buckets.add("acme-events");
+		cloudflare.made.catalogs.add("acme-events");
+		const { installs, storage, drive } = object(cloudflare);
+		await start(installs, { bucket: true, database: false });
+		await drive(10 * 60_000);
+		await installs.remove(ACCOUNT, "person-1", {
+			token: "t2",
+			expiresAt: Date.now() + HOUR,
+			refreshToken: "r2",
+			mayMakeTokens: true,
+		});
+		await drive(Date.now() + 10 * 60_000);
+		expect(storage.size).toBe(0);
+		expect([...cloudflare.made.buckets]).toEqual(["acme-events"]);
+		expect([...cloudflare.made.catalogs]).toEqual(["acme-events"]);
+		expect(cloudflare.made.queues).toEqual([]);
+		expect(cloudflare.made.databases).toEqual([]);
+	});
+
+	it("leaves a piece it tagged that says it's another's now", async () => {
+		const cloudflare = fakeCloudflare();
+		const { installs, storage, drive } = object(cloudflare);
+		await start(installs);
+		await drive(10 * 60_000);
+		// Its bucket, since deleted and made again by someone else, who tagged it theirs.
+		cloudflare.made.tags.set("r2_bucket:acme-events", { "plovent-install": "someone-else" });
+		await installs.remove(ACCOUNT, "person-1", {
+			token: "t2",
+			expiresAt: Date.now() + HOUR,
+			refreshToken: "r2",
+			mayMakeTokens: true,
+		});
+		await drive(Date.now() + 10 * 60_000);
+		expect(storage.size).toBe(0);
+		expect([...cloudflare.made.buckets]).toEqual(["acme-events"]);
+		expect(cloudflare.made.queues).toEqual([]);
+	});
+
+	it("clears the tags of what it removes, keeping what it found its own past a refusal", async () => {
+		const cloudflare = fakeCloudflare();
+		const { installs, storage, drive } = object(cloudflare);
+		await start(installs);
+		await drive(10 * 60_000);
+		const [queue] = cloudflare.made.queues;
+		expect(cloudflare.made.tags.get(`queue:${queue?.queue_id}`)).toHaveProperty("plovent-install");
+		// Its tags cleared, then Cloudflare busy deleting it: tried again, still its own.
+		cloudflare.refuse(/^\/queues\/[^/]+$/u, 503, { method: "DELETE", times: 1 });
+		await installs.remove(ACCOUNT, "person-1", {
+			token: "t2",
+			expiresAt: Date.now() + HOUR,
+			refreshToken: "r2",
+			mayMakeTokens: true,
+		});
+		await drive(Date.now() + 10 * 60_000);
+		expect(storage.size).toBe(0);
+		expect(cloudflare.made.queues).toEqual([]);
+		expect([...cloudflare.made.buckets]).toEqual([]);
+		for (const [key, tags] of cloudflare.made.tags) expect([key, tags]).toEqual([key, {}]);
+	});
+
+	it("removes only what it got to: another's things of its names it never reached stay", async () => {
+		const cloudflare = fakeCloudflare();
+		const { installs, storage, drive } = object(cloudflare);
+		await start(installs);
+		await drive(10 * 60_000);
+		// Made after it stopped, before its tables, Workers and tokens: not its own.
+		cloudflare.made.scripts.set("acme", []);
+		cloudflare.made.streams.push({ id: "s", name: EVENTS.stream });
+		cloudflare.made.tokens.push({ id: "t", name: "acme-tables", policies: [] });
+		await installs.remove(ACCOUNT, "person-1", {
+			token: "t2",
+			expiresAt: Date.now() + HOUR,
+			refreshToken: "r2",
+			mayMakeTokens: true,
+		});
+		await drive(Date.now() + 10 * 60_000);
+		expect(storage.size).toBe(0);
+		expect([...cloudflare.made.scripts.keys()]).toEqual(["acme"]);
+		expect(cloudflare.made.streams.map((one) => one.id)).toEqual(["s"]);
+		expect(cloudflare.made.tokens.map((one) => one.id)).toEqual(["t"]);
+		expect(cloudflare.made.buckets.size).toBe(0);
+	});
+
+	it("says why removing stopped, and can carry on installing after all", async () => {
+		const cloudflare = fakeCloudflare();
+		const { installs, storage, revoked, drive } = object(cloudflare);
+		await start(installs);
+		await drive(10 * 60_000);
+		cloudflare.refuse(/^\/queues\/[^/]+$/u, 403);
+		await installs.remove(ACCOUNT, "person-1", {
+			token: "t2",
+			expiresAt: Date.now() + HOUR,
+			refreshToken: "r2",
+			mayMakeTokens: true,
+		});
+		await drive(Date.now() + 10 * 60_000);
+		const stopped = (await installs.progress(ACCOUNT, "person-1")) as Install;
+		expect(stopped.removing).toBeUndefined();
+		expect(stopped.removeError).toBeTruthy();
+		expect(storage.has("grant")).toBe(false);
+		expect(revoked).toEqual(["r1", "r2"]);
+		expect(
+			await installs.carryOn(ACCOUNT, "person-1", {
+				token: "t3",
+				expiresAt: Date.now() + HOUR,
+				refreshToken: "r3",
+				mayMakeTokens: true,
+			}),
+		).toBe(true);
+		expect((await installs.progress(ACCOUNT, "person-1"))?.removeError).toBeUndefined();
 	});
 
 	it("lets go of a stopped install's sign-in at once, and of the install a week on", async () => {
@@ -1082,7 +1477,7 @@ describe("an install's own object", () => {
 		const { installs, storage, revoked, drive } = object(cloudflare);
 		await start(installs);
 		await drive(10 * 60_000);
-		expect(failure((await installs.progress(ACCOUNT)) as Install)?.id).toBe("bucket");
+		expect(failure((await installs.progress(ACCOUNT, "person-1")) as Install)?.id).toBe("bucket");
 		expect(storage.has("grant")).toBe(false);
 		expect(revoked).toEqual(["r1"]);
 		await drive(DAY);
@@ -1125,9 +1520,9 @@ describe("uninstalling", () => {
 				"workflow acme-batch-exports",
 				"Worker acme-auth",
 				"Worker acme",
-				"pipeline acme_events_pipeline",
-				"sink acme_events_sink",
-				"stream acme_events",
+				`pipeline ${EVENTS.pipeline}`,
+				`sink ${EVENTS.sink}`,
+				`stream ${EVENTS.stream}`,
 				"queue acme-destinations",
 				"token acme-tables",
 				"token acme-updates",
@@ -1174,6 +1569,45 @@ describe("uninstalling", () => {
 			type: "string",
 		});
 		expect(again.made.keeping).toEqual([]);
+	});
+
+	it("tags what it makes as its own, keeping tags a piece had", async () => {
+		const cloudflare = fakeCloudflare();
+		const state = begin();
+		await run(state, cloudflare);
+		expect(finished(installOf(state))).toBe(true);
+		expect(state.made.tagged?.sort()).toEqual(["auth", "bucket", "database", "queue", "worker"]);
+		const ours = {
+			"plovent-install": "install-1",
+			"plovent-deployment": "acme",
+			"plovent-release": "test",
+		};
+		expect(cloudflare.made.tags.get("worker:acme")).toEqual(ours);
+		expect(cloudflare.made.tags.get("r2_bucket:acme-events")).toEqual(ours);
+		expect(cloudflare.made.tags.get(`queue:${state.made.queueId}`)).toEqual(ours);
+		expect(cloudflare.made.tags.get(`d1_database:${state.made.databaseId}`)).toEqual(ours);
+	});
+
+	it("goes on untagged where the person left the tag scopes off", async () => {
+		const cloudflare = fakeCloudflare();
+		cloudflare.refuseTags();
+		const state = begin();
+		await run(state, cloudflare);
+		expect(finished(installOf(state))).toBe(true);
+		expect(state.made.tagged).toBeUndefined();
+		expect(state.made.tagsNote).toMatch(/Authentication error/u);
+	});
+
+	it("leaves a token of its names it didn't make, and stops", async () => {
+		const cloudflare = fakeCloudflare();
+		cloudflare.made.tokens.push({ id: "theirs", name: "acme-tables", policies: [] });
+		const state = begin();
+		await run(state, cloudflare);
+		expect(failure(installOf(state))).toMatchObject({
+			id: "tokens",
+			error: expect.stringMatching(/^This account already has a token named acme-tables/u),
+		});
+		expect(cloudflare.made.tokens.map((one) => one.id)).toEqual(["theirs"]);
 	});
 
 	it("stops where the bucket holds a table of that name Pipelines didn't make", async () => {

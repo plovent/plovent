@@ -9,6 +9,7 @@
 
 import { type Install, STEP_IDS, type StepId, type StepState, stepsOf } from "../install.ts";
 import type { Location } from "../journey.ts";
+import { ReleaseUnanswered } from "./release.ts";
 import { ApiError } from "./rest.ts";
 import { FixFirst, type Made, NeedsYou, NotYet, STEPS, type StepContext } from "./steps.ts";
 
@@ -25,6 +26,10 @@ export interface InstallState {
 	attempts: number;
 	/** When the current step began, for how long a check may wait. */
 	since: number;
+	/** How long it has run, stops left out, before `runningSince`. */
+	ranMs?: number;
+	/** When it last began running, while it runs. */
+	runningSince?: number;
 	made: Made;
 }
 
@@ -45,6 +50,8 @@ export function newInstall(input: {
 		) as InstallState["steps"],
 		attempts: 0,
 		since: now,
+		ranMs: 0,
+		runningSince: now,
 	};
 }
 
@@ -78,6 +85,20 @@ export async function advance(
 	context: Omit<StepContext, "made">,
 	now: () => number,
 ): Promise<number | null> {
+	const next = await turn(state, context, now);
+	// Stopped or done, its clock stops too.
+	if (next === null && state.runningSince !== undefined) {
+		state.ranMs = (state.ranMs ?? 0) + (now() - state.runningSince);
+		delete state.runningSince;
+	}
+	return next;
+}
+
+async function turn(
+	state: InstallState,
+	context: Omit<StepContext, "made">,
+	now: () => number,
+): Promise<number | null> {
 	const id = currentStep(state);
 	if (!id) return null;
 	const step = state.steps[id];
@@ -106,7 +127,9 @@ export async function advance(
 			};
 			return null;
 		}
-		if (error instanceof ApiError && error.passing && state.attempts < TRIES) {
+		const passing =
+			(error instanceof ApiError && error.passing) || error instanceof ReleaseUnanswered;
+		if (passing && state.attempts < TRIES) {
 			state.attempts += 1;
 			return now() + Math.min(MOST_MS, 1000 * 2 ** state.attempts);
 		}
@@ -139,6 +162,7 @@ export function carryOn(state: InstallState, now: number): boolean {
 	state.steps[id] = { state: "running" };
 	state.attempts = 0;
 	state.since = now;
+	if (state.ranMs !== undefined) state.runningSince = now;
 	return true;
 }
 
@@ -150,6 +174,8 @@ export function installOf(state: InstallState): Install {
 		accountId: state.accountId,
 		name: state.name,
 		location: state.location,
+		...(state.ranMs !== undefined ? { ranMs: state.ranMs } : {}),
+		...(state.runningSince !== undefined ? { runningSince: state.runningSince } : {}),
 		url: subdomain
 			? `https://${state.name}.${subdomain}.workers.dev`
 			: `https://dash.cloudflare.com/${state.accountId}/workers/services/view/${state.name}`,

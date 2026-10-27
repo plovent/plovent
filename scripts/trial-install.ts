@@ -115,7 +115,7 @@ async function main() {
 			state,
 			{
 				api,
-				install: { name, location },
+				install: { id: state.id, name, location },
 				release,
 				store,
 				kept,

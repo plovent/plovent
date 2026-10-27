@@ -4,16 +4,36 @@
  * their data and render these.
  */
 
+import {
+	ArchiveIcon,
+	ArrowRightIcon,
+	ArrowsClockwiseIcon,
+	CubeIcon,
+	KeyIcon,
+	LightningIcon,
+	ListChecksIcon,
+	LockKeyIcon,
+	PaperPlaneTiltIcon,
+	TableIcon,
+	TimerIcon,
+	TrashIcon,
+} from "@phosphor-icons/react/ssr";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useState } from "react";
 
 import { AgentCopy } from "../../../components/agent-copy.tsx";
-import { ButtonList } from "../../../components/button.tsx";
+import { type ButtonAction, ButtonList } from "../../../components/button.tsx";
 import { CopyCommand } from "../../../components/copy-command.tsx";
+import { Linked } from "../../../components/dashboard-link.tsx";
+import { SensitiveSwitch } from "../../../components/sensitive-switch.tsx";
 import { InstallCommand } from "../../../components/install-command.tsx";
 import { InstallDiagram } from "../../../components/install-diagram.tsx";
-import { InstallScene } from "../../../components/install-scene/install-scene.tsx";
+import {
+	InstallScene,
+	type Piece,
+	type PieceState,
+} from "../../../components/install-scene/install-scene.tsx";
 import { LocationMark } from "../../../components/location-mark.tsx";
 import { Morph } from "../../../components/morph.tsx";
 import {
@@ -31,7 +51,16 @@ import {
 import { Row, Stack } from "../../../components/ui/box.tsx";
 import { Text } from "../../../components/ui/text.tsx";
 import { live } from "../../../lib/live/live.ts";
-import { failure, finished, type Install, partsOf, waitingOnYou } from "../install.ts";
+import {
+	failure,
+	finished,
+	type Install,
+	partsOf,
+	type Step,
+	type StepId,
+	waitingOnYou,
+} from "../install.ts";
+import type { Taken } from "../cloudflare.ts";
 import {
 	type Account,
 	type Branch,
@@ -49,6 +78,7 @@ import { StartLayout } from "./start-layout.tsx";
 const ERRORS: Record<string, string> = {
 	declined: "Cloudflare said you declined, so nothing was set up. Sign in again whenever you like.",
 	expired: "That sign-in took too long or came from another tab. Sign in again.",
+	lapsed: "Your sign-in with Cloudflare has ended. Sign in again.",
 	failed:
 		"Cloudflare didn't let the sign-in finish. Sign in again; if it keeps happening, the docs have the manual steps.",
 	unavailable:
@@ -101,7 +131,6 @@ const toneOf = (account: Account) => {
 export function AccountsScreen({ person, accounts }: { person: Person; accounts: Account[] }) {
 	return (
 		<StartLayout
-			label="Signed in"
 			title="Choose an account"
 			lede="Where Plovent runs, and where every event it takes is kept."
 			person={person}
@@ -131,6 +160,8 @@ export function AccountsScreen({ person, accounts }: { person: Person; accounts:
 	);
 }
 
+const NONE: Install[] = [];
+
 /** The screen an account leads to. */
 export function AccountScreen({
 	person,
@@ -141,6 +172,7 @@ export function AccountScreen({
 	needsWorkersPaid = false,
 	left,
 	near,
+	unfinished = NONE,
 }: {
 	person: Person;
 	account: Account;
@@ -152,20 +184,47 @@ export function AccountScreen({
 	/** An install's first step found the account without Workers Paid. */
 	needsWorkersPaid?: boolean;
 	/** The install form as it was left, back from Cloudflare's consent. */
-	left?: { name?: string | undefined; location?: string | undefined };
+	left?: {
+		name?: string | undefined;
+		location?: string | undefined;
+		taken?: string | undefined;
+	};
 	/** Where the install form's location starts: near the person installing. */
 	near?: Location | undefined;
+	/** Their installs here that haven't finished. */
+	unfinished?: Install[];
 }) {
 	if (needsWorkersPaid && branch.kind === "install")
 		return <UpgradeScreen person={person} account={account} found />;
 	switch (branch.kind) {
 		case "open":
-			return <OpenScreen person={person} account={account} deployments={[branch.deployment]} />;
+			return (
+				<OpenScreen
+					person={person}
+					account={account}
+					deployments={[branch.deployment]}
+					unfinished={unfinished}
+				/>
+			);
 		case "choose":
-			return <OpenScreen person={person} account={account} deployments={branch.deployments} />;
+			return (
+				<OpenScreen
+					person={person}
+					account={account}
+					deployments={branch.deployments}
+					unfinished={unfinished}
+				/>
+			);
 		case "install":
 			return (
-				<InstallForm person={person} account={account} error={error} left={left} near={near} />
+				<InstallForm
+					person={person}
+					account={account}
+					error={error}
+					left={left}
+					near={near}
+					unfinished={unfinished}
+				/>
 			);
 		case "upgrade":
 			return <UpgradeScreen person={person} account={account} />;
@@ -178,10 +237,12 @@ function OpenScreen({
 	person,
 	account,
 	deployments,
+	unfinished,
 }: {
 	person: Person;
 	account: Account;
 	deployments: Deployment[];
+	unfinished: Install[];
 }) {
 	const one = deployments.length === 1;
 	return (
@@ -195,6 +256,7 @@ function OpenScreen({
 			}
 			person={person}
 		>
+			<Unfinished installs={unfinished} />
 			<Panel enter={220}>
 				<ChoiceList label="Deployments">
 					{deployments.map((deployment) => (
@@ -214,18 +276,50 @@ function OpenScreen({
 	);
 }
 
+/** The things whose names an install needs free, as the form says them. */
+const TAKEN: Record<Taken, string> = {
+	worker: "a Worker",
+	queue: "a queue",
+	pipelines: "Pipelines streams",
+	container: "a Container",
+	workflow: "Workflows",
+	bucket: "a bucket that isn't Plovent's",
+	database: "a D1 database that isn't Plovent's",
+};
+
+/** Why an install was refused because names it would give are taken: which, from `taken`. */
+function takenProblem(name: string, taken: string | undefined) {
+	const kinds = (taken ?? "")
+		.split(",")
+		.flatMap((kind) => (kind in TAKEN ? [TAKEN[kind as Taken]] : []));
+	const what = kinds.length > 0 ? listed(kinds) : "something";
+	return `This account already has ${what} with the names ${name} would use, so Plovent won't install over them. Pick another name.`;
+}
+
+const listed = (items: readonly string[]) =>
+	items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+
 /** The window's location, apart from the form's own `location`, which is where data is kept. */
 const location_ = { assign: (url: string) => window.location.assign(url) };
 
 /** What /start/<account>?error= says, back from Install's consent. */
 const INSTALL_ERRORS: Record<string, string> = {
 	declined: "Cloudflare said you declined, so nothing was installed.",
+	"tokens-off":
+		"Cloudflare left “Account API Tokens Write” switched off, so nothing was installed.",
 	narrowed:
 		"Cloudflare didn't grant every permission installing needs: one was switched off on its screen. Install again and leave them on.",
 	expired: "That took too long, or came from another tab. Install again.",
 	refused: "Cloudflare refused part of the install. Nothing half-made is left running.",
 	"unavailable-install":
 		"This account can't take that install any more: the name may have been taken meanwhile.",
+	subdomain:
+		"This account has no workers.dev subdomain yet: choose one in the dashboard (Workers & Pages), then install.",
+	room: "This account has no room for another deployment's tables. One deployment serves several sites: add this one as a project of the deployment you have.",
+	unfinished:
+		"You have an unfinished install of that name here: carry it on or remove what it made, above, or pick another name.",
+	"unfinished-other":
+		"Someone else in this account has an unfinished install of that name. Pick another name.",
 	failed:
 		"Cloudflare didn't let it finish. Install again; if it keeps happening, the docs have the manual steps.",
 };
@@ -236,12 +330,20 @@ function InstallForm({
 	error,
 	left,
 	near,
+	unfinished,
 }: {
 	person: Person;
 	account: Account;
 	error?: string | undefined;
-	left?: { name?: string | undefined; location?: string | undefined } | undefined;
+	left?:
+		| {
+				name?: string | undefined;
+				location?: string | undefined;
+				taken?: string | undefined;
+		  }
+		| undefined;
 	near?: Location | undefined;
+	unfinished: Install[];
 }) {
 	const begin = useServerFn(beginInstall);
 	const [name, setName] = useState(left?.name ?? "plovent");
@@ -250,8 +352,14 @@ function InstallForm({
 	const [location, setLocation] = useState<Location>(
 		LOCATIONS.find((one) => one.id === left?.location)?.id ?? near ?? "auto",
 	);
+	// Left off on Cloudflare's screen, the token switch is said beside its drawing, not the name.
+	const tokensOff = error === "tokens-off";
 	const [problem, setProblem] = useState<string | undefined>(
-		error ? INSTALL_ERRORS[error] : undefined,
+		error === "taken"
+			? takenProblem(left?.name ?? "", left?.taken)
+			: error && !tokensOff
+				? INSTALL_ERRORS[error]
+				: undefined,
 	);
 	const [pending, setPending] = useState(false);
 	const submit = async () => {
@@ -275,6 +383,7 @@ function InstallForm({
 			person={person}
 			wide={<InstallScene prefix={shown} parts={partsOf(shown)} />}
 		>
+			<Unfinished installs={unfinished} />
 			<Panel enter={220}>
 				<Form onSubmit={() => void submit()}>
 					<TextField
@@ -286,7 +395,7 @@ function InstallForm({
 							setProblem(undefined);
 						}}
 						hint="The start of every name below"
-						problem={problem}
+						problem={problem && <Linked text={problem} accountId={account.id} />}
 					/>
 					<InstallDiagram prefix={shown} parts={partsOf(shown)} />
 					<CardChoice
@@ -299,6 +408,12 @@ function InstallForm({
 						mark={markOf}
 						warning="Set once. Cloudflare places storage when it's made, so moving it later means a new deployment, starting empty."
 					/>
+					{tokensOff && (
+						<Text as="p" variant="small" tone="accent-ink" wrap="pretty">
+							{INSTALL_ERRORS["tokens-off"]}
+						</Text>
+					)}
+					<SensitiveSwitch />
 					<SubmitButton pending={pending ? "Starting…" : undefined}>Install</SubmitButton>
 				</Form>
 			</Panel>
@@ -307,6 +422,71 @@ function InstallForm({
 }
 
 const markOf = (location: Location) => <LocationMark location={location} />;
+
+/** Where an unfinished install stands, in a few words. */
+function standing(install: Install) {
+	if (install.removing) return "Removing what it made";
+	if (install.removeError) return install.removeError;
+	const step = install.steps.find((one) => one.state !== "done");
+	if (!step) return "Installed";
+	const at = step.label;
+	if (step.state === "needs-you") return `Waiting on you at ${at}`;
+	if (step.state === "failed") return `Stopped at ${at}`;
+	return `Installing ${at}`;
+}
+
+/** Installs of theirs here that haven't finished: each to carry on, or, stopped, to remove. */
+function Unfinished({ installs }: { installs: Install[] }) {
+	if (installs.length === 0) return null;
+	return (
+		<Panel enter={180}>
+			<Text as="h2" weight="medium">
+				Unfinished installs
+			</Text>
+			<Stack gap="l">
+				{installs.map((install) => {
+					const stopped = (failure(install) || waitingOnYou(install)) && !install.removing;
+					const actions: ButtonAction[] = [
+						{
+							label: install.removing ? "Open" : "Carry on",
+							icon: <ArrowRightIcon size={16} weight="bold" aria-hidden="true" />,
+							variant: "glass",
+							href: `/start/${install.accountId}/install/${encodeURIComponent(install.id)}`,
+						},
+					];
+					if (stopped)
+						actions.push({
+							label: "Remove what it made",
+							icon: <TrashIcon size={16} weight="bold" aria-hidden="true" />,
+							variant: "glass",
+							href: `/auth/cloudflare?${new URLSearchParams({ account: install.accountId, remove: install.id })}`,
+							ownEvent: true,
+							onClick: (event) =>
+								live.capture("cta_clicked", { cta: "install_remove" }, event.currentTarget),
+						});
+					return (
+						<Row key={install.id} flexWrap gap="m" alignItems="center" justifyContent="between">
+							<Stack gap="2xs">
+								<Text as="p" weight="medium">
+									{install.name}
+								</Text>
+								<Text
+									as="p"
+									variant="small"
+									tone={install.removeError ? "accent-ink" : "muted"}
+									wrap="pretty"
+								>
+									{standing(install)}
+								</Text>
+							</Stack>
+							<ButtonList size="small" actions={actions} />
+						</Row>
+					);
+				})}
+			</Stack>
+		</Panel>
+	);
+}
 
 function UpgradeScreen({
 	person,
@@ -416,8 +596,7 @@ function Waitlist({ reason }: { reason: string }) {
 /** An install, from its first step to running: it asks again every second until it ends. */
 /** What the install page says, back from Cloudflare's consent to carry it on. */
 const CARRY_ERRORS: Record<string, string> = {
-	"tokens-off":
-		"Cloudflare left “Account API Tokens Write” switched off, so no token was made. It sits under Sensitive scopes, off until you switch it on.",
+	"tokens-off": "Cloudflare left “Account API Tokens Write” switched off, so nothing went on.",
 	narrowed:
 		"Cloudflare didn't grant every permission installing needs: one was switched off on its screen. Try again and leave them on.",
 	declined: "Cloudflare said you declined, so nothing went on.",
@@ -425,6 +604,81 @@ const CARRY_ERRORS: Record<string, string> = {
 	refused: "Cloudflare refused to carry it on.",
 	failed: "Cloudflare didn't let it finish. Try again.",
 };
+
+/** How long a clean install takes, as the trial run took it (129 s, 2026-10-26). */
+const USUALLY = "usually about 2 minutes";
+
+const clock = (ms: number) => {
+	const seconds = Math.max(0, Math.round(ms / 1000));
+	return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+};
+
+/** How long the install has run, ticking while it runs, its stops left out. */
+function Elapsed({ install }: { install: Install }) {
+	const { ranMs, runningSince } = install;
+	const [now, setNow] = useState(() => Date.now());
+	useEffect(() => {
+		if (runningSince === undefined) return;
+		const tick = setInterval(() => setNow(Date.now()), 1000);
+		return () => clearInterval(tick);
+	}, [runningSince]);
+	if (ranMs === undefined) return null;
+	const ran = ranMs + (runningSince === undefined ? 0 : now - runningSince);
+	return (
+		<Row gap="xs" alignItems="center">
+			<Text as="span" tone="muted">
+				<TimerIcon size={16} aria-hidden="true" />
+			</Text>
+			<Text as="p" variant="small" tone="muted">
+				<Text as="span" variant="small" tone="ink" tabular>
+					{clock(ran)}
+				</Text>
+				{finished(install)
+					? " to install"
+					: runningSince === undefined
+						? " so far"
+						: ` · ${USUALLY}`}
+			</Text>
+		</Row>
+	);
+}
+
+/** Each step's icon. */
+const STEP_ICONS: Record<StepId, typeof KeyIcon> = {
+	bucket: ArchiveIcon,
+	queue: PaperPlaneTiltIcon,
+	tokens: KeyIcon,
+	tables: TableIcon,
+	secrets: LockKeyIcon,
+	workers: LightningIcon,
+	daily: CubeIcon,
+	updates: ArrowsClockwiseIcon,
+	checks: ListChecksIcon,
+};
+
+function iconOf(step: Step) {
+	const Icon = STEP_ICONS[step.id];
+	return <Icon size={16} weight="duotone" />;
+}
+
+/** The scene's pieces each step makes. */
+const MAKES: Partial<Record<StepId, Piece[]>> = {
+	bucket: ["bucket"],
+	queue: ["queue", "database"],
+	tables: ["streams"],
+	workers: ["worker", "auth"],
+	daily: ["daily"],
+	updates: ["token"],
+};
+
+/** Where the install has got to with each piece, by the step that makes it. */
+function onlineOf(install: Install) {
+	const online = {} as Record<Piece, PieceState>;
+	for (const step of install.steps)
+		for (const piece of MAKES[step.id] ?? [])
+			online[piece] = step.state === "done" ? "on" : step.state === "running" ? "making" : "off";
+	return online;
+}
 
 export function InstallScreen({
 	person,
@@ -444,79 +698,154 @@ export function InstallScreen({
 	const carry = (why: "tokens" | "retry") =>
 		`/auth/cloudflare?${new URLSearchParams({ account: install.accountId, [why]: install.id })}`;
 	const carryError = error ? CARRY_ERRORS[error] : undefined;
+	const removing = install.removing === true;
+	const removeLink = `/auth/cloudflare?${new URLSearchParams({ account: install.accountId, remove: install.id })}`;
 	useEffect(() => {
-		// Nothing moves while it waits on the person, so nothing to ask for.
-		if (done || failed || waiting) return;
+		// Nothing moves while it waits on the person, so nothing to ask for; removing, it's gone
+		// once done, and the page goes on to the account.
+		if (!removing && (done || failed || waiting)) return;
 		const timer = setInterval(() => void router.invalidate(), 1000);
 		return () => clearInterval(timer);
-	}, [done, failed, waiting, router]);
+	}, [done, failed, waiting, removing, router]);
 	useEffect(() => {
 		if (done) live.capture("install_finished", { location: install.location });
 		if (failed) live.capture("install_failed", { step: failed.id });
 	}, [done, failed, install.location]);
+	// What to do under the step that waits on you or stopped.
+	const action = (step: Step) => {
+		if (removing) return null;
+		if (step.state !== "needs-you" && step.state !== "failed") return null;
+		// Removing what it made stopped: try that again, or carry on installing after all.
+		if (install.removeError)
+			return (
+				<Stack gap="s" paddingTop="xs">
+					{carryError && (
+						<Text as="p" variant="small" tone="accent-ink" wrap="pretty">
+							{carryError}
+						</Text>
+					)}
+					<SensitiveSwitch />
+					<ButtonList
+						size="small"
+						actions={[
+							{
+								label: "Remove it again",
+								icon: <TrashIcon size={16} weight="bold" aria-hidden="true" />,
+								variant: "primary",
+								href: removeLink,
+							},
+							{
+								label: "Carry on installing",
+								icon: <ArrowRightIcon size={16} weight="bold" aria-hidden="true" />,
+								variant: "glass",
+								href: carry(step.id === "tokens" ? "tokens" : "retry"),
+							},
+						]}
+					/>
+				</Stack>
+			);
+		const tokens = step.state === "needs-you" && step.id === "tokens";
+		return (
+			<Stack gap="s" paddingTop="xs">
+				{carryError && (
+					<Text as="p" variant="small" tone="accent-ink" wrap="pretty">
+						{carryError}
+					</Text>
+				)}
+				<SensitiveSwitch />
+				<ButtonList
+					size="small"
+					actions={
+						tokens
+							? [
+									{
+										label: "Continue on Cloudflare",
+										variant: "primary",
+										href: carry("tokens"),
+										ownEvent: true,
+										onClick: (event) =>
+											live.capture("cta_clicked", { cta: "install_tokens" }, event.currentTarget),
+									},
+									{ label: "Or make them yourself", variant: "glass", href: "/docs/deploy" },
+								]
+							: [
+									{
+										label: failed ? "Try again" : "Sign in again",
+										variant: "primary",
+										href: carry("retry"),
+										ownEvent: true,
+										onClick: (event) =>
+											live.capture(
+												"cta_clicked",
+												{ cta: failed ? "install_retry" : "install_sign_in_again" },
+												event.currentTarget,
+											),
+									},
+									...(failed
+										? [
+												{
+													label: "Start again",
+													variant: "glass" as const,
+													href: `/start/${install.accountId}`,
+												},
+											]
+										: []),
+								]
+					}
+				/>
+			</Stack>
+		);
+	};
 	return (
 		<StartLayout
-			label={done ? "Installed" : failed ? "Stopped" : waiting ? "Waiting on you" : "Installing"}
 			title={
 				<Morph
 					value={
-						done
-							? `${install.name} is running`
-							: failed
-								? "The install stopped"
-								: `Installing ${install.name}`
+						removing
+							? `Removing ${install.name}`
+							: install.removeError
+								? "Removing it stopped"
+								: done
+									? `${install.name} is running`
+									: failed
+										? "The install stopped"
+										: `Installing ${install.name}`
 					}
 				/>
 			}
 			lede={
-				done
-					? "Next, add it to a site: your coding agent can, or one command and two lines of config."
-					: failed
-						? "Fix what it says, then try again: it carries on from the step that stopped, and makes nothing twice."
-						: atTokens
-							? "It has stopped at its tokens, and goes on once they're made. Nothing past them has been made yet."
-							: waiting
-								? "It stopped because Cloudflare's sign-in lapsed. Sign in again and it carries on where it stopped."
-								: "This takes a couple of minutes. You can leave this page: it carries on in your account."
+				removing
+					? "Deleting what it made from your account. Data that was there before it stays."
+					: install.removeError
+						? install.removeError
+						: done
+							? "Next, add it to a site: your coding agent can, or one command and two lines of config."
+							: failed
+								? "Fix what it says, then try again: it carries on from the step that stopped, and makes nothing twice."
+								: atTokens
+									? "It has stopped at its tokens, and goes on once they're made. Nothing past them has been made yet."
+									: waiting
+										? "It stopped because Cloudflare's sign-in lapsed. Sign in again and it carries on where it stopped."
+										: "This takes a couple of minutes. You can leave this page: it carries on in your account."
 			}
 			person={person}
+			wide={
+				<InstallScene
+					prefix={install.name}
+					parts={partsOf(install.name)}
+					online={onlineOf(install)}
+				/>
+			}
 		>
 			<Panel enter={220}>
-				<StepList steps={install.steps} />
+				<Elapsed install={install} />
+				<StepList
+					steps={install.steps}
+					icon={iconOf}
+					action={action}
+					accountId={install.accountId}
+				/>
 			</Panel>
-			{atTokens && (
-				<Panel enter={0}>
-					<Stack gap="s">
-						<Text as="p" weight="medium">
-							Let Plovent make its tokens
-						</Text>
-						<Text as="p" variant="small" tone="muted" wrap="pretty">
-							{install.name} needs three tokens of its own: two to read and write its tables, and
-							one that can only redeploy its two Workers. Making them takes Cloudflare&apos;s
-							“Account API Tokens Write”, which it lists under Sensitive scopes, switched off:
-							switch it on, make them, and nothing else is done with it.
-						</Text>
-						{carryError && (
-							<Text as="p" variant="small" tone="accent-ink" wrap="pretty">
-								{carryError}
-							</Text>
-						)}
-					</Stack>
-					<ButtonList
-						actions={[
-							{
-								label: "Continue on Cloudflare",
-								variant: "primary",
-								href: carry("tokens"),
-								ownEvent: true,
-								onClick: (event) =>
-									live.capture("cta_clicked", { cta: "install_tokens" }, event.currentTarget),
-							},
-							{ label: "Or make them yourself", variant: "glass", href: "/docs/deploy" },
-						]}
-					/>
-				</Panel>
-			)}
 			{done && (
 				<Panel enter={0}>
 					<Stack gap="m">
@@ -544,40 +873,6 @@ export function InstallScreen({
 				</Panel>
 			)}
 			{done && <AdminToken install={install} />}
-			{(failed || (waiting && !atTokens)) && (
-				<Stack gap="m">
-					{carryError && (
-						<Text as="p" variant="small" tone="accent-ink" wrap="pretty">
-							{carryError}
-						</Text>
-					)}
-					<ButtonList
-						actions={[
-							{
-								label: failed ? "Try again" : "Sign in again",
-								variant: "primary",
-								href: carry("retry"),
-								ownEvent: true,
-								onClick: (event) =>
-									live.capture(
-										"cta_clicked",
-										{ cta: failed ? "install_retry" : "install_sign_in_again" },
-										event.currentTarget,
-									),
-							},
-							...(failed
-								? [
-										{
-											label: "Start again",
-											variant: "glass" as const,
-											href: `/start/${install.accountId}`,
-										},
-									]
-								: []),
-						]}
-					/>
-				</Stack>
-			)}
 		</StartLayout>
 	);
 }
@@ -610,14 +905,14 @@ function AdminToken({ install }: { install: Install }) {
 		<Panel enter={0}>
 			<Stack gap="s">
 				<Text as="p" weight="medium">
-					Its admin token
+					Admin token
 				</Text>
 				<Text as="p" variant="small" tone="muted" wrap="pretty">
 					{typeof token === "string"
-						? "Keep it somewhere safe, as a password manager: it won't be shown again, and Plovent no longer has it."
+						? "Save it now. It won't be shown again."
 						: held
-							? `The one token with full access to ${install.name}: for issuing narrower tokens, and for emergencies. Plovent shows it once and forgets it, or forgets it unseen after a day.`
-							: "Plovent no longer has it: it was shown, or a day passed. To set a new one, run this with a long random value."}
+							? `Full access to ${install.name}. Shown once.`
+							: "Already shown, or expired. To set a new one:"}
 				</Text>
 				{problem && (
 					<Text as="p" variant="small" tone="accent-ink" wrap="pretty">

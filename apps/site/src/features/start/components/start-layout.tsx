@@ -1,6 +1,5 @@
 import { type ReactNode, useEffect } from "react";
 
-import { Label } from "../../../components/label.tsx";
 import { SiteNav } from "../../../components/site-nav.tsx";
 import { SignOut } from "../../../components/start.tsx";
 import { Box, Stack } from "../../../components/ui/box.tsx";
@@ -15,7 +14,6 @@ import type { Person } from "../journey.ts";
  * and the screen's panel under it. Signed in, the nav says who, and signs out.
  */
 export function StartLayout({
-	label,
 	above,
 	title,
 	lede,
@@ -23,9 +21,7 @@ export function StartLayout({
 	wide,
 	children,
 }: {
-	/** The eyebrow over the title, unless `above` takes its place; none where neither is given. */
-	label?: string;
-	/** In place of the label: the account switcher, on an account's screens. */
+	/** Over the title: the account switcher, on an account's screens. */
 	above?: ReactNode;
 	title: ReactNode;
 	lede?: ReactNode;
@@ -55,15 +51,7 @@ export function StartLayout({
 					<WeatherHero titled={false} />
 					<Stack gap="2xl" passThrough>
 						<Stack marginX="auto" maxWidth="lede" width="full" gap="l">
-							{above ? (
-								<Stack enter={0}>{above}</Stack>
-							) : (
-								label && (
-									<Label tone="accent" dot enter={0}>
-										{label}
-									</Label>
-								)
-							)}
+							{above && <Stack enter={0}>{above}</Stack>}
 							<Text as="h1" variant="h2" tone="hero-ink" enter={60}>
 								{title}
 							</Text>

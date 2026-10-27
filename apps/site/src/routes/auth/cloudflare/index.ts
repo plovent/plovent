@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import {
 	INSTALL_SCOPES,
 	SIGN_IN_SCOPES,
+	TAG_SCOPES,
 	TOKEN_SCOPES,
 } from "../../../features/start/cloudflare.ts";
 import { RENEW_SCOPE } from "../../../features/start/installer/oauth.ts";
@@ -13,10 +14,11 @@ import { cloudflareOf, type PendingInstall, startTrip } from "../../../features/
 /**
  * Off to Cloudflare's consent, with state and a PKCE verifier kept sealed.
  * Signing in asks to read; `?account=&name=&location=`, sent by Install,
- * asks for what installing takes as well, and the callback starts it;
- * `?account=&tokens=<install>`, from an install waiting on its tokens, or
- * `?account=&retry=<install>`, from one that failed, asks for those too, and
- * the callback carries the install on.
+ * asks for all installing takes, its tokens' included, and the callback
+ * starts it; `?account=&tokens=<install>`, from an install waiting on its
+ * tokens, or `?account=&retry=<install>`, from one that failed, asks for the
+ * same, and the callback carries the install on; `?account=&remove=<install>`
+ * asks for the same, to remove what a stopped install made.
  */
 export const Route = createFileRoute("/auth/cloudflare/")({
 	server: {
@@ -37,12 +39,11 @@ export const Route = createFileRoute("/auth/cloudflare/")({
 					state,
 					challenge: await challengeOf(verifier),
 					redirectUri: `${url.origin}/auth/cloudflare/callback`,
-					// The tokens' consent asks again for the install's too: a grant holds what it asked for.
-					// An install's may renew, so it never stops to ask again; signing in's may not.
-					scopes: carry
-						? [...SIGN_IN_SCOPES, ...INSTALL_SCOPES, ...TOKEN_SCOPES, RENEW_SCOPE]
-						: install
-							? [...SIGN_IN_SCOPES, ...INSTALL_SCOPES, RENEW_SCOPE]
+					// All an install takes, at once, so it never stops halfway to ask. An install's may
+					// renew, so it never stops to ask again either; signing in's may not.
+					scopes:
+						carry || install
+							? [...SIGN_IN_SCOPES, ...INSTALL_SCOPES, ...TAG_SCOPES, ...TOKEN_SCOPES, RENEW_SCOPE]
 							: SIGN_IN_SCOPES,
 				});
 				return new Response(null, { status: 302, headers: { Location: location } });
@@ -60,10 +61,18 @@ function pendingOf(params: URLSearchParams): PendingInstall | undefined {
 	return { accountId, name, location };
 }
 
-/** The stopped install to carry on, or none. */
+/** The stopped install to carry on, or to remove, or none. */
 function carryOf(params: URLSearchParams) {
 	const accountId = params.get("account");
 	const tokens = params.get("tokens");
-	const installId = tokens ?? params.get("retry");
-	return accountId && installId ? { accountId, installId, tokens: tokens !== null } : undefined;
+	const remove = params.get("remove");
+	const installId = tokens ?? remove ?? params.get("retry");
+	if (!accountId || !installId) return undefined;
+	// Removing deletes the tokens it made, so asks for what tokens take, as they did.
+	return {
+		accountId,
+		installId,
+		tokens: tokens !== null || remove !== null,
+		remove: remove !== null,
+	};
 }

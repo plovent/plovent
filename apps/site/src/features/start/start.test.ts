@@ -11,7 +11,15 @@ import {
 	TOKEN_SCOPES,
 } from "./cloudflare.ts";
 import { cloudflareApi } from "./cloudflare-api.ts";
-import { DEPLOYMENT_TAG, failure, finished, partsOf, stepsOf, waitingOnYou } from "./install.ts";
+import {
+	DEPLOYMENT_TAG,
+	failure,
+	finished,
+	partsOf,
+	stepsOf,
+	tablePartsOf,
+	waitingOnYou,
+} from "./install.ts";
 import { type Account, branchOf, locationNear, nameProblem, statusOf } from "./journey.ts";
 import { challengeOf, seal, unseal } from "./seal.ts";
 
@@ -69,10 +77,12 @@ describe("where an account leads", () => {
 
 describe("what each consent asks of Cloudflare", () => {
 	it("signing in reads only, and installing asks for the writes besides", () => {
-		const writes = /\.(write|edit)$/u;
+		const writes = /\.(write|edit|admin)$/u;
 		expect(SIGN_IN_SCOPES.filter((scope) => writes.test(scope))).toEqual([]);
 		expect(INSTALL_SCOPES.filter((scope) => !writes.test(scope))).toEqual([]);
-		// Making tokens is asked for apart: Cloudflare lists it as sensitive, switched off.
+		// Workers Editor can't create a Worker.
+		expect(INSTALL_SCOPES).toContain("workers-scripts.admin");
+		// Making tokens is its own list: Cloudflare lists it as sensitive, switched off.
 		expect(INSTALL_SCOPES).not.toContain("account-api-tokens.write");
 		// With the reads the tokens it makes carry: Cloudflare caps a made token at what was granted.
 		expect(TOKEN_SCOPES).toEqual([
@@ -120,7 +130,18 @@ describe("what an install makes", () => {
 			worker: "acme-analytics",
 			auth: "acme-analytics-auth",
 			database: "acme-analytics-auth",
-			streams: "acme_analytics_events",
+			streams: [
+				"acme_analytics_events",
+				"acme_analytics_person_overrides",
+				"acme_analytics_persons",
+				"acme_analytics_groups",
+				"acme_analytics_person_event_daily",
+				"acme_analytics_event_counts_15m",
+				"acme_analytics_person_event_first",
+				"acme_analytics_session_replay_events",
+				"acme_analytics_console_logs",
+				"acme_analytics_heatmaps",
+			],
 			bucket: "acme-analytics-events",
 			queue: "acme-analytics-destinations",
 			daily: "acme-analytics-daily",
@@ -129,17 +150,34 @@ describe("what an install makes", () => {
 			analyticsToken: "acme-analytics-analytics",
 			token: "acme-analytics-updates",
 		});
-		for (const name of Object.values(parts))
+		for (const name of Object.values(parts).flat())
 			expect(name.replaceAll("_", "-")).toMatch(/^acme-analytics/u);
+	});
+
+	it("names a table's stream by its columns, so other columns are another stream", () => {
+		const fields = [{ name: "id", type: "string", required: true }];
+		const named = tablePartsOf("acme", { table: "events", fields });
+		expect(named.stream).toMatch(/^acme_events_[0-9a-f]{6}$/u);
+		expect(named.sink).toBe(`${named.stream}_sink`);
+		expect(tablePartsOf("acme", { table: "events", fields: [...fields] })).toEqual(named);
+		for (const other of [
+			[...fields, { name: "plan", type: "string" }],
+			[{ name: "id", type: "string" }],
+			[{ name: "id", type: "int64", required: true }],
+		])
+			expect(tablePartsOf("acme", { table: "events", fields: other }).stream).not.toBe(
+				named.stream,
+			);
 	});
 
 	it("says those same names in the install's steps", () => {
 		const said = stepsOf("acme")
 			.map((step) => step.detail)
 			.join(" ");
-		// The container application is the daily job's, said as the daily job.
+		// The container application is the daily job's, said as the daily job; the streams, named by
+		// their columns too, are said as one for each table.
 		for (const [part, name] of Object.entries(partsOf("acme")))
-			if (part !== "application") expect(said).toContain(name);
+			if (part !== "application" && part !== "streams") expect(said).toContain(name);
 	});
 });
 
@@ -172,7 +210,7 @@ describe("the stand-in's installs", () => {
 		expect(weekend?.plan).toBe("unknown");
 		expect(branchOf(weekend as Account).kind).toBe("install");
 		await expect(
-			cloudflare.install(GRANT, weekend as Account, { name: "p", location: "auto" }),
+			cloudflare.install(GRANT, weekend as Account, { name: "p", location: "auto", by: "me" }),
 		).rejects.toBeInstanceOf(NeedsWorkersPaid);
 	});
 
@@ -182,10 +220,11 @@ describe("the stand-in's installs", () => {
 		const id = await cloudflare.install(GRANT, account({ id: "acc-new" }), {
 			name: "p",
 			location: "eu",
+			by: "me",
 		});
 		const at = async (ms: number, installId = id) => {
 			clock = ms;
-			return (await cloudflare.progress("t", "acc-new", installId)) as NonNullable<
+			return (await cloudflare.progress("me", "acc-new", installId)) as NonNullable<
 				Awaited<ReturnType<typeof cloudflare.progress>>
 			>;
 		};
@@ -214,12 +253,12 @@ describe("the stand-in's installs", () => {
 		).toEqual(["waiting", "waiting", "waiting", "waiting", "waiting", "waiting"]);
 		expect(finished(waiting)).toBe(false);
 		// Let them be made, and it goes on from there.
-		const resumed = await cloudflare.carryOn(GRANT, "acc-new", id);
+		const resumed = await cloudflare.carryOn(GRANT, "acc-new", id, "me");
 		expect(waitingOnYou(await at(60_000, resumed))).toBeUndefined();
 		expect(finished(await at(120_000, resumed))).toBe(true);
-		await expect(cloudflare.carryOn(GRANT, "elsewhere", id)).rejects.toThrow();
-		expect(await cloudflare.progress("t", "elsewhere", id)).toBeNull();
-		expect(await cloudflare.progress("t", "acc-new", "not an id")).toBeNull();
+		await expect(cloudflare.carryOn(GRANT, "elsewhere", id, "me")).rejects.toThrow();
+		expect(await cloudflare.progress("me", "elsewhere", id)).toBeNull();
+		expect(await cloudflare.progress("me", "acc-new", "not an id")).toBeNull();
 	});
 
 	it("fail at the daily job for one name, and stop there", async () => {
@@ -228,11 +267,12 @@ describe("the stand-in's installs", () => {
 		const id = await cloudflare.install(GRANT, account(), {
 			name: FAKE_FAILING_NAME,
 			location: "auto",
+			by: "me",
 		});
 		clock = 60_000;
-		const resumed = await cloudflare.carryOn(GRANT, "a", id);
+		const resumed = await cloudflare.carryOn(GRANT, "a", id, "me");
 		clock = 120_000;
-		const install = await cloudflare.progress("t", "a", resumed);
+		const install = await cloudflare.progress("me", "a", resumed);
 		expect(failure(install as NonNullable<typeof install>)?.id).toBe("daily");
 		expect(install?.steps.at(-1)?.state).toBe("waiting");
 	});

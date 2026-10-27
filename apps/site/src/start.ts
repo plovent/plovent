@@ -10,6 +10,7 @@
  */
 
 import { ploventRequest } from "@plovent/vite/tanstack-start";
+import { isRedirect } from "@tanstack/react-router";
 import { createMiddleware, createStart } from "@tanstack/react-start";
 
 const policy = (nonce: string) =>
@@ -37,7 +38,10 @@ const policy = (nonce: string) =>
 const securityHeaders = createMiddleware().server(async ({ next }) => {
 	const nonce = crypto.randomUUID();
 	const result = await next({ context: { nonce } });
-	const headers = new Headers(result.response.headers);
+	// A redirect is set on in place: a copy would lose what TanStack Start reads
+	// from it to tell a server function's caller where to go.
+	const redirecting = isRedirect(result.response);
+	const headers = redirecting ? result.response.headers : new Headers(result.response.headers);
 	headers.set(
 		import.meta.env.DEV ? "Content-Security-Policy-Report-Only" : "Content-Security-Policy",
 		policy(nonce),
@@ -52,6 +56,7 @@ const securityHeaders = createMiddleware().server(async ({ next }) => {
 	// Legacy cover beside frame-ancestors; left off in development, where the
 	// policy only reports, so the page can be framed to check it at phone widths.
 	if (!import.meta.env.DEV) headers.set("X-Frame-Options", "DENY");
+	if (redirecting) return result;
 	return {
 		...result,
 		response: new Response(result.response.body, {

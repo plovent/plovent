@@ -12,15 +12,26 @@
 import {
 	type Cloudflare,
 	CloudflareError,
+	InstallRefused,
 	type Grant,
 	mayMakeTokens,
 	NeedsWorkersPaid,
+	SignInLapsed,
+	type Taken,
 } from "./cloudflare.ts";
-import { DEPLOYMENT_TAG, type Install } from "./install.ts";
+import { DEPLOYMENT_TAG, finished, type Install, partsOf, tablePartsOf } from "./install.ts";
 import type { SignIn } from "./installer/grant.ts";
 import { DASH, TokenError, tokensFrom } from "./installer/oauth.ts";
-import { releaseAt } from "./installer/release.ts";
+import { type Release, releaseAt } from "./installer/release.ts";
 import { ApiError, rest } from "./installer/rest.ts";
+import {
+	bucketTagged,
+	databaseTagged,
+	TAG,
+	type Tagged,
+	tagsOf,
+	untaggable,
+} from "./installer/tags.ts";
 import type { Account, Deployment, Location, Person } from "./journey.ts";
 import { randomToken } from "./seal.ts";
 
@@ -43,16 +54,42 @@ interface InstallStub {
 		name: string;
 		location: Location;
 		release: string;
+		by: string;
+		kept: { bucket: boolean; database: boolean };
 		signIn: SignIn;
 	}): Promise<void>;
-	progress(accountId: string): Promise<Install | null>;
-	carryOn(accountId: string, signIn: SignIn & { mayMakeTokens: boolean }): Promise<boolean>;
-	revealAdminToken(accountId: string): Promise<string | null>;
+	progress(accountId: string, by: string): Promise<Install | null>;
+	carryOn(
+		accountId: string,
+		by: string,
+		signIn: SignIn & { mayMakeTokens: boolean },
+	): Promise<boolean>;
+	revealAdminToken(accountId: string, by: string): Promise<string | null>;
+	remove(
+		accountId: string,
+		by: string,
+		signIn: SignIn & { mayMakeTokens: boolean },
+	): Promise<boolean>;
 }
 
-/** The installs' namespace, and where the release they install is published. */
+/** The installs begun in one account, each with its name (installer/install-list.ts). */
+interface InstallListStub {
+	entries(): Promise<ListedInstall[]>;
+	claim(entry: ListedInstall): Promise<ListedInstall | null>;
+	drop(gone: readonly string[]): Promise<void>;
+}
+
+export interface ListedInstall {
+	id: string;
+	/** The person who began it. */
+	by: string;
+	name: string;
+}
+
+/** The installs' namespace, their lists', and where the release they install is published. */
 export interface Installer {
 	namespace: { idFromName(name: string): unknown; get(id: unknown): InstallStub };
+	lists: { idFromName(name: string): unknown; get(id: unknown): InstallListStub };
 	release: string;
 }
 
@@ -71,23 +108,34 @@ export function cloudflareApi(
 	fetcher: Fetch = fetch,
 	now: () => number = Date.now,
 ): Cloudflare {
-	const installs = (installId: string) => {
-		const { installer } = options;
-		if (!installer)
+	const installer = () => {
+		if (!options.installer)
 			throw new CloudflareError(
 				"Installing from here isn't set up yet. Until it is, your coding agent or the docs can set Plovent up.",
 			);
-		return installer.namespace.get(installer.namespace.idFromName(installId));
+		return options.installer;
+	};
+	const installs = (installId: string) => {
+		const { namespace } = installer();
+		return namespace.get(namespace.idFromName(installId));
+	};
+	const listOf = (accountId: string) => {
+		const { lists } = installer();
+		return lists.get(lists.idFromName(accountId));
 	};
 	const call = async <T>(token: string, path: string): Promise<T> => {
 		const response = await fetcher(`${API}${path}`, {
 			headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
 		});
 		const body = (await response.json().catch(() => null)) as Envelope<T> | null;
-		if (!response.ok || !body?.success)
-			throw new CloudflareError(
-				body?.errors?.[0]?.message ?? `Cloudflare answered ${response.status} for ${path}`,
-			);
+		if (!response.ok || !body?.success) {
+			const message =
+				body?.errors?.[0]?.message ?? `Cloudflare answered ${response.status} for ${path}`;
+			// 9109: "Invalid access token", as Cloudflare answers a revoked or lapsed one.
+			if (response.status === 401 || body?.errors?.[0]?.code === 9109)
+				throw new SignInLapsed(message);
+			throw new CloudflareError(message);
+		}
 		return body.result;
 	};
 	/** A call whose failure means "Cloudflare won't say", not an error to show. */
@@ -171,59 +219,188 @@ export function cloudflareApi(
 			);
 		},
 
-		install: async (grant, account, { name, location }) => {
+		install: async (grant, account, { name, location, by }) => {
 			const id = randomToken();
-			const stub = installs(id);
-			const release = options.installer?.release ?? "";
-			const { tables } = await releaseAt(release, fetcher).release();
-			await preflight(rest(grant.token, account.id, fetcher), tables.length);
-			await stub.start({
-				id,
-				accountId: account.id,
-				name,
-				location,
-				release,
-				signIn: signInOf(grant),
-			});
+			const release = installer().release;
+			const list = listOf(account.id);
+			// The name is the install's while it is unfinished: no other install here may take it,
+			// and find what it made as its own. One that ended lets go of it.
+			for (;;) {
+				const holder = await list.claim({ id, by, name });
+				if (!holder) break;
+				const held = await installs(holder.id).progress(account.id, holder.by);
+				if (held && !finished(held))
+					throw new InstallRefused(
+						holder.by === by ? "unfinished" : "unfinished-other",
+						`An unfinished install here is named ${name}`,
+					);
+				await list.drop([holder.id]);
+			}
+			try {
+				const kept = await preflight(
+					rest(grant.token, account.id, fetcher),
+					name,
+					await releaseAt(release, fetcher).release(),
+				);
+				await installs(id).start({
+					id,
+					accountId: account.id,
+					name,
+					location,
+					release,
+					by,
+					kept,
+					signIn: signInOf(grant),
+				});
+			} catch (error) {
+				await list.drop([id]);
+				throw error;
+			}
 			return id;
 		},
-		progress: async (_token, accountId, installId) => installs(installId).progress(accountId),
-		carryOn: async (grant, accountId, installId) => {
+		unfinished: async (by, accountId) => {
+			// Where installing isn't set up, nothing was installed from here.
+			if (!options.installer) return [];
+			const list = listOf(accountId);
+			const found = await Promise.all(
+				(await list.entries())
+					.filter((entry) => entry.by === by)
+					.map(async ({ id }) => ({ id, install: await installs(id).progress(accountId, by) })),
+			);
+			// Done, it's a deployment; gone, it was removed or forgotten.
+			const ended = found.filter(({ install }) => !install || finished(install));
+			if (ended.length > 0) await list.drop(ended.map(({ id }) => id));
+			return found.flatMap(({ install }) => (install && !finished(install) ? [install] : []));
+		},
+		remove: async (grant, accountId, installId, by) => {
 			const signIn = { ...signInOf(grant), mayMakeTokens: mayMakeTokens(grant.scopes) };
-			if (!(await installs(installId).carryOn(accountId, signIn)))
+			if (!(await installs(installId).remove(accountId, by, signIn)))
+				throw new CloudflareError("That install isn't stopped, so there's nothing to remove");
+		},
+		progress: async (by, accountId, installId) => installs(installId).progress(accountId, by),
+		carryOn: async (grant, accountId, installId, by) => {
+			const signIn = { ...signInOf(grant), mayMakeTokens: mayMakeTokens(grant.scopes) };
+			if (!(await installs(installId).carryOn(accountId, by, signIn)))
 				throw new CloudflareError("There is no such install");
 			return installId;
 		},
-		revealAdminToken: async (_token, accountId, installId) =>
-			installs(installId).revealAdminToken(accountId),
+		revealAdminToken: async (by, accountId, installId) =>
+			installs(installId).revealAdminToken(accountId, by),
 	};
 }
 
 /**
  * Before anything is made: the account has a workers.dev subdomain, which
  * Workflows need; it has Workers Paid, which Basin needs, found from whether
- * Basin answers; and it has room for this deployment's streams, sinks and
- * pipelines, which only one deployment an account does.
+ * Basin answers; it has room for this deployment's streams, sinks and
+ * pipelines, which only one deployment an account does; and every name the
+ * install would give is free, so it never takes over what isn't its own.
+ * A bucket and database of its names may be there only as Plovent's, data
+ * kept from a deployment of this name, which the install carries on: which
+ * of them were, it says.
  */
-export async function preflight(api: ReturnType<typeof rest>, tables: number) {
+export async function preflight(
+	api: ReturnType<typeof rest>,
+	name: string,
+	release: Pick<Release, "tables" | "migrations" | "edge">,
+): Promise<{ bucket: boolean; database: boolean }> {
 	if (!(await api.find("/workers/subdomain")))
-		throw new CloudflareError(
+		throw new InstallRefused(
+			"subdomain",
 			"This account has no workers.dev subdomain yet: choose one in the dashboard (Workers & Pages), then install",
 		);
-	for (const kind of ["streams", "sinks", "pipelines"]) {
-		let held: unknown[];
+	const parts = partsOf(name);
+	const taken = new Set<Taken>();
+	for (const kind of ["streams", "sinks", "pipelines"] as const) {
+		let held: { name: string }[];
 		try {
-			held = await api.get<unknown[]>(`/pipelines/v1/${kind}?per_page=100`);
+			held = await api.get<{ name: string }[]>(`/pipelines/v1/${kind}?per_page=100`);
 		} catch (error) {
 			if (error instanceof ApiError && /paid|subscri|entitle|plan/iu.test(error.message))
 				throw new NeedsWorkersPaid();
 			throw error;
 		}
-		if (held.length + tables > PIPELINES_LIMIT)
-			throw new CloudflareError(
+		if (held.length + release.tables.length > PIPELINES_LIMIT)
+			throw new InstallRefused(
+				"room",
 				"This account has no room for another deployment's tables. One deployment serves several sites: add this one as a project of the deployment you have.",
 			);
+		const ours = new Set(
+			release.tables.map((table) => {
+				const named = tablePartsOf(name, table);
+				return kind === "streams" ? named.stream : kind === "sinks" ? named.sink : named.pipeline;
+			}),
+		);
+		if (held.some((one) => ours.has(one.name))) taken.add("pipelines");
 	}
+	for (const script of [parts.worker, parts.auth])
+		if (await api.find(`/workers/scripts/${script}/settings`)) taken.add("worker");
+	const queues = await api.get<{ queue_name: string }[]>(
+		`/queues?name=${encodeURIComponent(parts.queue)}`,
+	);
+	if (queues.some((one) => one.queue_name === parts.queue)) taken.add("queue");
+	const applications = await api.get<{ name: string }[]>("/containers/applications");
+	if (applications.some((one) => one.name === parts.application)) taken.add("container");
+	const workflowNames = new Set(
+		(
+			(release.edge.metadata.bindings ?? []) as { type?: string; workflow_name?: unknown }[]
+		).flatMap((binding) =>
+			binding.type === "workflow" && typeof binding.workflow_name === "string"
+				? [binding.workflow_name.replaceAll("{{name}}", name)]
+				: [],
+		),
+	);
+	const workflows = await api.get<{ name: string }[]>("/workflows?per_page=100");
+	if (workflows.some((one) => workflowNames.has(one.name))) taken.add("workflow");
+
+	// Kept data: tagged as this deployment's, or, untagged, a bucket whose catalog is on and a
+	// database with auth's first migration. Tagged as another's, it's theirs.
+	const deploymentOf = async (piece: Tagged) => {
+		try {
+			return (await tagsOf(api, piece))[TAG.deployment];
+		} catch (error) {
+			if (untaggable(error)) return undefined;
+			throw error;
+		}
+	};
+	let bucket = false;
+	if (await api.find(`/r2/buckets/${parts.bucket}`)) {
+		const owner = await deploymentOf(bucketTagged(parts.bucket));
+		const catalog = await api.find<{ status?: string }>(`/basin-catalog/${parts.bucket}`);
+		if ((owner === undefined || owner === name) && catalog?.status === "active") bucket = true;
+		else taken.add("bucket");
+	}
+	let database = false;
+	const found = (
+		await api.get<{ uuid: string; name: string }[]>(
+			`/d1/database?name=${encodeURIComponent(parts.database)}`,
+		)
+	).find((one) => one.name === parts.database);
+	if (found) {
+		const first = release.migrations[0]?.name;
+		let applied: string[] = [];
+		try {
+			const [result] = await api.post<{ results?: { name?: string }[] }[]>(
+				`/d1/database/${found.uuid}/query`,
+				{ sql: 'SELECT name FROM "d1_migrations"' },
+			);
+			applied = (result?.results ?? []).flatMap((row) => (row.name ? [row.name] : []));
+		} catch (error) {
+			// No d1_migrations table: not auth's.
+			if (!(error instanceof ApiError) || error.passing) throw error;
+		}
+		const owner = await deploymentOf(databaseTagged(found.uuid));
+		if (owner === name || (owner === undefined && first && applied.includes(first)))
+			database = true;
+		else taken.add("database");
+	}
+	if (taken.size > 0)
+		throw new InstallRefused(
+			"taken",
+			`This account already has a ${[...taken].join(", ")} of the names ${name} would give its own`,
+			[...taken],
+		);
+	return { bucket, database };
 }
 
 /** Roles that may create Workers and buckets: the administrators, and Workers' own admin. */

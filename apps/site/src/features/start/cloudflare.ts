@@ -16,7 +16,8 @@ import type { Account, Location, Person } from "./journey.ts";
  * deployment takes, and only then; the OAuth client lists the first as
  * required and the second as optional (task-based consent). Cloudflare
  * offers third-party clients no billing scope, so the plan is unknown until
- * the installer meets it.
+ * the installer meets it. Workers Admin, not Workers Editor: Editor can't
+ * create or delete a Worker (found by a real install, 2026-10-27).
  */
 export const SIGN_IN_SCOPES = [
 	"user-details.read",
@@ -25,7 +26,7 @@ export const SIGN_IN_SCOPES = [
 	"workers-scripts.metadata_read",
 ] as const;
 export const INSTALL_SCOPES = [
-	"workers-scripts.edit",
+	"workers-scripts.admin",
 	"workers-r2.write",
 	"r2-catalog.write",
 	"d1.write",
@@ -35,15 +36,14 @@ export const INSTALL_SCOPES = [
 ] as const;
 
 /**
- * Asked for apart, when the install reaches its tokens: making the
- * deployment's own, R2's and the narrow one for its updates. Cloudflare
- * lists it under "Sensitive scopes", switched off until the person switches
- * it on, so it is its own consent with its own words, never a line in
- * Install's (found 2026-10-22). With it, the reads those tokens carry, Basin
- * SQL's and account analytics': Cloudflare caps a token an OAuth grant makes
- * at the scopes granted (its changelog, 2026-10-01). Only the first decides
- * whether tokens can be made; the analytics token is one the install goes on
- * without.
+ * Making the deployment's tokens: its own, R2's and the narrow one for its
+ * updates. Asked for with installing, so an install never stops halfway to
+ * ask. Cloudflare lists it under "Sensitive scopes", switched off until the
+ * person switches it on (found 2026-10-22); left off, nothing is installed.
+ * With it, the reads those tokens carry, Basin SQL's and account
+ * analytics': Cloudflare caps a token an OAuth grant makes at the scopes
+ * granted (its changelog, 2026-10-01). Only the first decides whether tokens
+ * can be made; the analytics token is one the install goes on without.
  */
 export const TOKEN_SCOPES = [
 	"account-api-tokens.write",
@@ -53,6 +53,12 @@ export const TOKEN_SCOPES = [
 
 /** Whether a grant may make the deployment's tokens. */
 export const mayMakeTokens = (scopes: readonly string[]) => scopes.includes(TOKEN_SCOPES[0]);
+
+/**
+ * Tagging what an install makes as its own (installer/tags.ts): asked for
+ * with installing, optional, as an install goes on untagged without them.
+ */
+export const TAG_SCOPES = ["tag.read", "tag.write"] as const;
 
 /** Whether a grant's scopes include all an install needs. */
 export const mayInstall = (scopes: readonly string[]) =>
@@ -85,32 +91,70 @@ export interface Cloudflare {
 	exchange(args: { code: string; verifier: string; redirectUri: string }): Promise<Grant>;
 	person(token: string): Promise<Person>;
 	accounts(token: string): Promise<Account[]>;
-	/** Starts installing Plovent in an account; the install's id. */
+	/** Starts installing Plovent in an account, for the person `by`; the install's id. */
 	install(
 		grant: Grant,
 		account: Account,
-		options: { name: string; location: Location },
+		options: { name: string; location: Location; by: string },
 	): Promise<string>;
-	/** An install's progress, or null where there is no such install. */
-	progress(token: string, accountId: string, installId: string): Promise<Install | null>;
+	/**
+	 * An install's progress, to the person who began it: null where there is
+	 * no such install of theirs. Not Cloudflare's to say, since an install lets
+	 * go of their sign-in when it stops.
+	 */
+	progress(by: string, accountId: string, installId: string): Promise<Install | null>;
 	/**
 	 * Carries a stopped install on with a fresh consent: one waiting on its
 	 * tokens, once the person has let them be made, or one that failed and has
 	 * been put right. Its id.
 	 */
-	carryOn(grant: Grant, accountId: string, installId: string): Promise<string>;
-	/** A done install's admin token, once; null where it was shown already, or its day is up. */
-	revealAdminToken(token: string, accountId: string, installId: string): Promise<string | null>;
+	carryOn(grant: Grant, accountId: string, installId: string, by: string): Promise<string>;
+	/**
+	 * A done install's admin token, once, to the person who began it; null
+	 * where it was shown already, or its day is up.
+	 */
+	revealAdminToken(by: string, accountId: string, installId: string): Promise<string | null>;
+	/** The installs `by` began in an account that haven't finished: stopped, or still going. */
+	unfinished(by: string, accountId: string): Promise<Install[]>;
+	/** Removes what a stopped install made, with a fresh consent; it goes as it does. */
+	remove(grant: Grant, accountId: string, installId: string, by: string): Promise<void>;
 }
 
 /** Thrown where Cloudflare said no, with words for the person. */
 export class CloudflareError extends Error {}
+
+/** Cloudflare no longer takes the session's token: revoked, as an install does, or lapsed. */
+export class SignInLapsed extends CloudflareError {}
 
 /**
  * Thrown by an install's first step, before anything is made, where the
  * account lacks Workers Paid: Cloudflare tells third-party clients no plan
  * at sign-in, so this is where an account on the free plan is found.
  */
+/**
+ * An install refused before anything was made, said on the install form by
+ * its code; where names were taken, which kinds of thing hold them.
+ */
+export class InstallRefused extends CloudflareError {
+	readonly code: "subdomain" | "room" | "taken" | "unfinished" | "unfinished-other";
+	readonly taken: readonly Taken[];
+	constructor(code: InstallRefused["code"], message: string, taken: readonly Taken[] = []) {
+		super(message);
+		this.code = code;
+		this.taken = taken;
+	}
+}
+
+/** The kinds of thing whose names an install needs free, as the form names them. */
+export type Taken =
+	| "worker"
+	| "queue"
+	| "pipelines"
+	| "container"
+	| "workflow"
+	| "bucket"
+	| "database";
+
 export class NeedsWorkersPaid extends CloudflareError {
 	constructor() {
 		super("This account needs Workers Paid");
@@ -197,12 +241,12 @@ export function fakeCloudflare(now: () => number = Date.now): Cloudflare {
 				JSON.stringify({ a: account.id, n: name, l: location, t: now() } satisfies FakeInstallId),
 			);
 		},
-		carryOn: async (_grant, accountId, installId) => {
+		carryOn: async (_grant, accountId, installId, _by) => {
 			const id = decodeFake(installId);
 			if (!id || id.a !== accountId) throw new CloudflareError("There is no such install");
 			return btoa(JSON.stringify({ ...id, k: now() } satisfies FakeInstallId));
 		},
-		progress: async (_token, accountId, installId) => {
+		progress: async (_by, accountId, installId) => {
 			const id = decodeFake(installId);
 			if (!id || id.a !== accountId) return null;
 			let elapsed = now() - id.t;
@@ -224,7 +268,7 @@ export function fakeCloudflare(now: () => number = Date.now): Cloudflare {
 						...step,
 						state: "failed" as const,
 						error:
-							"Cloudflare refused the image: this account has no Containers yet. Turn them on in the dashboard, then try again.",
+							"Cloudflare refused the image: this account has no Containers yet. Turn them on in the dashboard (Containers), then try again.",
 					};
 				}
 				if (elapsed >= takes) {
@@ -246,7 +290,10 @@ export function fakeCloudflare(now: () => number = Date.now): Cloudflare {
 				adminTokenHeld: steps.every((step) => step.state === "done"),
 			};
 		},
-		revealAdminToken: async (_token, accountId, installId) =>
+		// The stand-in keeps no installs, so has none to list or remove.
+		unfinished: async () => [],
+		remove: async () => {},
+		revealAdminToken: async (_by, accountId, installId) =>
 			decodeFake(installId)?.a === accountId ? "f".repeat(64) : null,
 	};
 }

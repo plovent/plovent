@@ -11,6 +11,7 @@ import { type CSSProperties, type ReactNode, useState } from "react";
 import { cx } from "../lib/cx.ts";
 import { Button } from "./button.tsx";
 import { CloudflareLogo } from "./cloudflare-logo.tsx";
+import { Linked } from "./dashboard-link.tsx";
 import { GlassLayer } from "./glass-layer.tsx";
 import { Morph } from "./morph.tsx";
 
@@ -129,11 +130,23 @@ const STEP_SPOKEN = {
 };
 
 /**
- * An install's steps, each with a mark for where it stands. A mark is keyed
- * by its state, so each new one arrives (CSS @starting-style) rather than
- * swapping in.
+ * An install's steps, each with a mark for where it stands, its icon, and
+ * what to do under the one that waits on you or stopped (`action`). A mark is
+ * keyed by its state, so each new one arrives (CSS @starting-style) rather
+ * than swapping in.
  */
-export function StepList({ steps }: { steps: readonly StepView[] }) {
+export function StepList<S extends StepView>({
+	steps,
+	icon,
+	action,
+	accountId,
+}: {
+	steps: readonly S[];
+	icon?: (step: S) => ReactNode;
+	action?: (step: S) => ReactNode;
+	/** The account installed in, whose dashboard a step's error may link to. */
+	accountId?: string;
+}) {
 	return (
 		<ol className="m-0 grid list-none gap-space-l p-0">
 			{steps.map((step) => (
@@ -146,14 +159,24 @@ export function StepList({ steps }: { steps: readonly StepView[] }) {
 					<span className="grid gap-space-2xs">
 						<span
 							className={cx(
-								"font-medium transition-colors duration-200 ease-gentle",
+								"flex items-center gap-space-xs font-medium transition-colors duration-200 ease-gentle",
 								step.state === "waiting" ? "text-muted" : "text-ink",
 							)}
 						>
+							{icon && (
+								<span className="flex text-muted" aria-hidden="true">
+									{icon(step)}
+								</span>
+							)}
 							{step.label}
 						</span>
 						<span className="text-small text-muted">{step.detail}</span>
-						{step.error && <span className="text-small text-warn">{step.error}</span>}
+						{step.error && (
+							<span className="text-small text-warn">
+								{accountId ? <Linked text={step.error} accountId={accountId} /> : step.error}
+							</span>
+						)}
+						{action?.(step)}
 					</span>
 				</li>
 			))}
@@ -202,7 +225,7 @@ export function TextField({
 	value: string;
 	onChange: (value: string) => void;
 	hint?: string;
-	problem?: string;
+	problem?: ReactNode;
 }) {
 	const id = `field-${name}`;
 	return (

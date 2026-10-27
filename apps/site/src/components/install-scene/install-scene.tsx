@@ -6,7 +6,8 @@
  * the events' lights going round the loop from them and back. The labels
  * are the page's, laid over the drawing, so the names follow what is typed,
  * the deployment's own part of each in the accent; hovering a piece says
- * what it does.
+ * what it does. While an install runs, each piece it makes is dim until
+ * its step makes it (`online`), and the lights wait until all are up.
  */
 
 import { Tooltip } from "@base-ui/react/tooltip";
@@ -64,7 +65,7 @@ function Explain({ id, kind }: { id: keyof typeof HITS; kind: string }) {
 export interface SceneParts {
 	worker: string;
 	auth: string;
-	streams: string;
+	streams: readonly string[];
 	bucket: string;
 	queue: string;
 	daily: string;
@@ -88,19 +89,39 @@ function Named({ name, prefix }: { name: string; prefix: string }) {
 	);
 }
 
+/** Names, one a line. */
+function NamedList({ names, prefix }: { names: readonly string[]; prefix: string }) {
+	return (
+		<span className="scene-names">
+			{names.map((name) => (
+				<Named key={name} name={name} prefix={prefix} />
+			))}
+		</span>
+	);
+}
+
+/** Where an install has got to with a piece: not made, being made, or up. */
+export type PieceState = "off" | "making" | "on";
+
+/** The pieces an install makes: D1 is drawn apart from its Worker, and made with the queue. */
+export type Piece = Exclude<keyof typeof HITS, "sites"> | "database";
+
 function Label({
 	id,
 	kind,
+	state,
 	children,
 }: {
 	id: keyof typeof LABELS;
 	kind: string;
+	state?: PieceState | undefined;
 	children?: ReactNode;
 }) {
 	const { x, y, side } = LABELS[id];
 	return (
 		<span
 			className={cx("scene-label", side === "above" ? "scene-label-above" : "scene-label-below")}
+			data-state={state}
 			style={{ "--x": across(x), "--y": down(y) } as CSSProperties}
 		>
 			<span className="font-mono text-micro font-medium uppercase tracking-label text-muted">
@@ -123,16 +144,35 @@ const KINDS: ReadonlyArray<readonly [keyof typeof HITS, string]> = [
 	["token", "API token"],
 ];
 
-export function InstallScene({ prefix, parts }: { prefix: string; parts: SceneParts }) {
+export function InstallScene({
+	prefix,
+	parts,
+	online,
+}: {
+	prefix: string;
+	parts: SceneParts;
+	/** Where an install has got to with each piece; all drawn up where not given. */
+	online?: Record<Piece, PieceState>;
+}) {
 	const drawing = useRef<SVGSVGElement>(null);
 	// The drawing is static markup a script wrote: set once, after the page, as the hero's rack is.
 	useEffect(() => {
 		if (drawing.current) drawing.current.innerHTML = SVG;
 	}, []);
+	// Its pieces are the drawing's groups, so their states are set on them, not rendered.
+	useEffect(() => {
+		for (const group of drawing.current?.querySelectorAll<SVGGElement>("g[data-group]") ?? []) {
+			const state = online?.[group.dataset.group as Piece];
+			if (state) group.dataset.state = state;
+			else delete group.dataset.state;
+		}
+	}, [online]);
+	const all = online && Object.values(online).every((state) => state === "on");
 	const streamsPrefix = prefix.replaceAll("-", "_");
 	return (
 		<figure
 			className="install-scene m-0 max-split:hidden"
+			data-quiet={online && !all ? "" : undefined}
 			aria-label={`What installing ${prefix} makes`}
 		>
 			<div className="relative">
@@ -159,25 +199,25 @@ export function InstallScene({ prefix, parts }: { prefix: string; parts: ScenePa
 					focusable="false"
 				/>
 				<Label id="sites" kind="Your sites" />
-				<Label id="worker" kind="Worker">
+				<Label id="worker" kind="Worker" state={online?.worker}>
 					<Named name={parts.worker} prefix={prefix} />
 				</Label>
-				<Label id="streams" kind="Pipelines">
-					<Named name={`${parts.streams}, …`} prefix={streamsPrefix} />
+				<Label id="streams" kind="Pipelines" state={online?.streams}>
+					<NamedList names={parts.streams} prefix={streamsPrefix} />
 				</Label>
-				<Label id="bucket" kind="R2 bucket">
+				<Label id="bucket" kind="R2 bucket" state={online?.bucket}>
 					<Named name={parts.bucket} prefix={prefix} />
 				</Label>
-				<Label id="auth" kind="Worker and D1">
+				<Label id="auth" kind="Worker and D1" state={online?.auth}>
 					<Named name={parts.auth} prefix={prefix} />
 				</Label>
-				<Label id="queue" kind="Queue">
+				<Label id="queue" kind="Queue" state={online?.queue}>
 					<Named name={parts.queue} prefix={prefix} />
 				</Label>
-				<Label id="daily" kind="Container">
+				<Label id="daily" kind="Container" state={online?.daily}>
 					<Named name={parts.daily} prefix={prefix} />
 				</Label>
-				<Label id="token" kind="API token">
+				<Label id="token" kind="API token" state={online?.token}>
 					<Named name={parts.token} prefix={prefix} />
 				</Label>
 				<Tooltip.Provider delay={250}>

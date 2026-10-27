@@ -13,9 +13,18 @@
   // development, with no deployment running beside the site, Plovent asks it
   // over the internet. vite.config.ts names it.
   "services": [{ "binding": "PLOVENT", "service": "plovent-test", "entrypoint": "Site" }],
-  // Each install from /start runs in one of these, a step at a time on its alarm.
-  "durable_objects": { "bindings": [{ "name": "INSTALLS", "class_name": "Installs" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Installs"] }],
+  // Each install from /start runs in one of these, a step at a time on its alarm;
+  // the installs each person began in an account are listed in the other.
+  "durable_objects": {
+    "bindings": [
+      { "name": "INSTALLS", "class_name": "Installs" },
+      { "name": "INSTALL_LISTS", "class_name": "InstallList" },
+    ],
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Installs"] },
+    { "tag": "v2", "new_sqlite_classes": ["InstallList"] },
+  ],
   // The feedback form (features/landing/feedback/server.ts). It can send only to
   // feedback@plovent.com, and only from noreply@mail.plovent.com (onboarded to
   // Email Sending); Email Routing forwards feedback@ to a person. Turnstile's

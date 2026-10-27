@@ -62,11 +62,23 @@ export interface ReleaseStore {
 	file(key: string): Promise<Blob>;
 }
 
+/** The release didn't answer, or answered busy: worth another try. */
+export class ReleaseUnanswered extends Error {}
+
 /** A release published at a URL: `release.json`, and each file at its key beside it. */
 export function releaseAt(base: string, fetcher: typeof fetch = fetch): ReleaseStore {
 	const at = (key: string) => new URL(key, base.endsWith("/") ? base : `${base}/`).toString();
 	const read = async (key: string) => {
-		const response = await fetcher(at(key));
+		let response: Response;
+		try {
+			response = await fetcher(at(key));
+		} catch (error) {
+			throw new ReleaseUnanswered(
+				`The release didn't answer: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+		if (response.status >= 500 || response.status === 429)
+			throw new ReleaseUnanswered(`The release's ${key} answered ${response.status}`);
 		if (!response.ok) throw new Error(`The release's ${key} answered ${response.status}`);
 		return response;
 	};

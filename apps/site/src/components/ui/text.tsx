@@ -48,6 +48,8 @@ interface TextProps {
 	display?: keyof typeof DISPLAY;
 	/** Upright, for an <i> that marks a word rather than slanting it. */
 	upright?: boolean;
+	/** Figures of one width, for a number that changes in place. */
+	tabular?: boolean;
 	/** Read out, never shown: a heading that what follows it already says. */
 	visuallyHidden?: boolean;
 	/** Arrives on first view after this many ms (the `enter` utility). */
@@ -66,6 +68,7 @@ export function Text({
 	wrap,
 	display,
 	upright,
+	tabular,
 	visuallyHidden,
 	enter,
 }: TextProps) {
@@ -81,6 +84,7 @@ export function Text({
 					wrap && WRAP[wrap],
 					display && DISPLAY[display],
 					upright && "not-italic",
+					tabular && "tabular-nums",
 					visuallyHidden && "sr-only",
 					enter !== undefined && "enter",
 				) || undefined

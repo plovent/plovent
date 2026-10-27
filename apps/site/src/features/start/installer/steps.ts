@@ -19,17 +19,42 @@ import {
 	type WorkerBundle,
 } from "./release.ts";
 import { asideOf, catalogOf, notOurs } from "./history.ts";
+import {
+	addTags,
+	bucketTagged,
+	databaseTagged,
+	queueTagged,
+	TAG,
+	type Tagged,
+	workerTagged,
+} from "./tags.ts";
 import { API, ApiError, type Rest, rest } from "./rest.ts";
 
 /** What an install has made, noted as it goes. */
 export interface Made {
 	bucket?: boolean;
+	/**
+	 * Its bucket or database, there before it as data kept from a deployment
+	 * of this name, found so before anything was made (cloudflare-api.ts's
+	 * preflight): removing the install leaves them.
+	 */
+	kept?: { bucket: boolean; database: boolean };
 	expiry?: boolean;
 	catalog?: boolean;
 	queueId?: string;
 	databaseId?: string;
 	/** auth's migrations applied, by name. */
 	migrated?: string[];
+	/**
+	 * The tokens it has begun making, by name: one of these found is its own,
+	 * made by a try that stopped before keeping its value. Any other of the
+	 * name it leaves, and stops.
+	 */
+	tokensBegun?: string[];
+	/** The pieces it has tagged as its own (tags.ts): its Workers, bucket, queue and database. */
+	tagged?: ("worker" | "auth" | "bucket" | "queue" | "database")[];
+	/** Why it couldn't tag them, where it couldn't: it goes on without. */
+	tagsNote?: string;
 	tablesTokenId?: string;
 	analyticsTokenId?: string;
 	/** Why the analytics token wasn't made, where it wasn't: the install goes on without it. */
@@ -78,7 +103,8 @@ export interface Kept {
 
 export interface StepContext {
 	api: Rest;
-	install: { name: string; location: Location };
+	/** Its id tags what it makes as its own (tags.ts). */
+	install: { id: string; name: string; location: Location };
 	release: Release;
 	store: ReleaseStore;
 	made: Made;
@@ -88,6 +114,31 @@ export interface StepContext {
 	/** Keeps what was made so far: called after each thing made. */
 	save: () => Promise<void>;
 	fetch: typeof fetch;
+}
+
+/**
+ * Tags a piece it made as its own, once (tags.ts). Tags are optional: where
+ * they're out of reach, it says why, once, and goes on without them.
+ */
+async function tag(
+	{ api, install, release, made, save }: StepContext,
+	piece: NonNullable<Made["tagged"]>[number],
+	tagged: Tagged,
+) {
+	if (made.tagged?.includes(piece) || made.tagsNote !== undefined) return;
+	try {
+		await addTags(api, tagged, {
+			[TAG.install]: install.id,
+			[TAG.deployment]: install.name,
+			[TAG.release]: release.version,
+		});
+		made.tagged = [...(made.tagged ?? []), piece];
+	} catch (error) {
+		// Rate limited: tried again. Anything else, the beta's errors among them, it goes on without.
+		if (error instanceof ApiError && error.status === 429) throw error;
+		made.tagsNote = error instanceof Error ? error.message : String(error);
+	}
+	await save();
 }
 
 /** The install stops for the person: a consent to give, or a sign-in that lapsed. */
@@ -103,7 +154,8 @@ const placing = (location: Location) => LOCATIONS.find((one) => one.id === locat
 
 // The steps.
 
-async function bucket({ api, install, release, made, save }: StepContext) {
+async function bucket(context: StepContext) {
+	const { api, install, release, made, save } = context;
 	const { bucket: name } = partsOf(install.name);
 	if (!made.bucket) {
 		if (!(await api.find(`/r2/buckets/${name}`))) {
@@ -137,9 +189,12 @@ async function bucket({ api, install, release, made, save }: StepContext) {
 		made.catalog = true;
 		await save();
 	}
+	// Kept data keeps the tags of the deployment it came from.
+	if (!made.kept?.bucket) await tag(context, "bucket", bucketTagged(name));
 }
 
-async function queue({ api, install, release, made, save }: StepContext) {
+async function queue(context: StepContext) {
+	const { api, install, release, made, save } = context;
 	const parts = partsOf(install.name);
 	if (!made.queueId) {
 		const found = await api.get<{ queue_id: string; queue_name: string }[]>(
@@ -185,6 +240,9 @@ async function queue({ api, install, release, made, save }: StepContext) {
 	}
 	made.migrated = release.migrations.map((migration) => migration.name);
 	await save();
+	if (made.queueId) await tag(context, "queue", queueTagged(made.queueId));
+	if (made.databaseId && !made.kept?.database)
+		await tag(context, "database", databaseTagged(made.databaseId));
 }
 
 /**
@@ -205,12 +263,25 @@ export async function groupsNamed(api: Rest, names: readonly (string | readonly 
 
 /**
  * A token of this name, made anew: one an earlier try made, whose value was
- * never kept, goes first, so no token is left that nothing holds.
+ * never kept, goes first, so no token is left that nothing holds. One it
+ * didn't make, it leaves, and stops: it may be another deployment's.
  */
-async function freshToken(api: Rest, name: string, policies: unknown[]) {
+async function freshToken(
+	{ api, made, save }: Pick<StepContext, "api" | "made" | "save">,
+	name: string,
+	policies: unknown[],
+) {
 	const tokens = await api.get<{ id: string; name: string }[]>("/tokens?per_page=50");
-	for (const token of tokens.filter((one) => one.name === name))
-		await api.delete(`/tokens/${token.id}`);
+	const found = tokens.filter((one) => one.name === name);
+	if (found.length > 0 && !made.tokensBegun?.includes(name))
+		throw new FixFirst(
+			`This account already has a token named ${name}, which Plovent didn't make here: delete or rename it, then try again`,
+		);
+	for (const token of found) await api.delete(`/tokens/${token.id}`);
+	if (!made.tokensBegun?.includes(name)) {
+		made.tokensBegun = [...(made.tokensBegun ?? []), name];
+		await save();
+	}
 	return api.post<{ id: string; value: string }>("/tokens", { name, policies });
 }
 
@@ -222,7 +293,7 @@ async function tokens({ api, install, made, kept, mayMakeTokens, save }: StepCon
 	if (!kept.tablesToken) {
 		// Writes the tables (the sinks, compaction) and reads them (Basin SQL), as the
 		// dashboard's R2 Admin Read & Write does.
-		const token = await freshToken(api, parts.tablesToken, [
+		const token = await freshToken({ api, made, save }, parts.tablesToken, [
 			{
 				effect: "allow",
 				resources: account,
@@ -240,7 +311,7 @@ async function tokens({ api, install, made, kept, mayMakeTokens, save }: StepCon
 	if (!kept.analyticsToken && !made.analyticsNote) {
 		// Only the health check's count of rows Pipelines dropped: without it, it goes on.
 		try {
-			const token = await freshToken(api, parts.analyticsToken, [
+			const token = await freshToken({ api, made, save }, parts.analyticsToken, [
 				{
 					effect: "allow",
 					resources: account,
@@ -319,7 +390,7 @@ async function tables({ api, install, release, made, kept, save, fetch }: StepCo
 	}
 	let catalog: Awaited<ReturnType<typeof catalogOf>> | undefined;
 	for (const table of release.tables) {
-		const names = tablePartsOf(install.name, table.table);
+		const names = tablePartsOf(install.name, table);
 		if (!made.streams[table.binding]) {
 			made.streams[table.binding] =
 				(await idNamed(api, "streams", names.stream)) ??
@@ -691,6 +762,8 @@ async function workers(context: StepContext) {
 		made.routes = true;
 		await save();
 	}
+	await tag(context, "worker", workerTagged(parts.worker));
+	await tag(context, "auth", workerTagged(parts.auth));
 }
 
 async function daily({ api, install, release, made, save }: StepContext) {
@@ -743,7 +816,7 @@ async function updates({ api, install, made, kept, save }: StepContext) {
 		const tags = scripts
 			.filter((one) => one.id === parts.worker || one.id === parts.auth)
 			.map((one) => [`com.cloudflare.edge.worker.script.${one.tag}`, "*"]);
-		const token = await freshToken(api, parts.token, [
+		const token = await freshToken({ api, made, save }, parts.token, [
 			{
 				effect: "allow",
 				resources: { [`com.cloudflare.api.account.${api.accountId}`]: Object.fromEntries(tags) },
@@ -766,9 +839,11 @@ async function updates({ api, install, made, kept, save }: StepContext) {
 /** The quick checks of scripts/smoke.ts, those a new deployment can pass. */
 async function checks(context: StepContext) {
 	const fill = fillOf(context);
+	// Called on its own: Workers' fetch refuses to be called as another object's method.
+	const { fetch } = context;
 	const ask = async (url: string) => {
 		try {
-			return await context.fetch(url, { redirect: "manual" });
+			return await fetch(url, { redirect: "manual" });
 		} catch {
 			return null;
 		}

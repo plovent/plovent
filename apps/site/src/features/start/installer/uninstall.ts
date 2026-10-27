@@ -4,29 +4,57 @@
  * are matched, never a prefix, so nothing else in the account is touched.
  * The data, the bucket with its tables and recordings and auth's database
  * with its accounts, goes only when asked. Each removal can be run again:
- * what is already gone is passed over.
+ * what is already gone is passed over. A piece's tags are cleared just
+ * before it goes, as they'd outlive it (tags.ts).
  */
 
 import { partsOf, tablePartsOf } from "../install.ts";
 import { ApiError, type Rest } from "./rest.ts";
 import { s3Call, s3Of } from "./s3.ts";
 import { groupsNamed, idNamed } from "./steps.ts";
+import { bucketTagged, clearTags, databaseTagged, queueTagged, workerTagged } from "./tags.ts";
 
 export interface Uninstall {
 	name: string;
-	/** The release's tables, whose streams, sinks and pipelines bear the deployment's name. */
-	tables: readonly { namespace: string; table: string }[];
+	/**
+	 * The release's tables, whose streams, sinks and pipelines bear the
+	 * deployment's name and their columns' mark (install.ts).
+	 */
+	tables: readonly {
+		namespace: string;
+		table: string;
+		fields: readonly { name: string; type: string; required?: boolean }[];
+	}[];
 	/** Whether the bucket and the database go too. */
 	data: boolean;
+	/** Where not all of a deployment goes: only these parts of it (an install's, `Scope`). */
+	only?: Scope;
 	fetch?: typeof fetch;
+}
+
+/**
+ * The parts of a deployment an install got to, which removing it takes:
+ * each found by its name, as the install found the names free when it began,
+ * but tokens only by the names it began making, as it couldn't look for
+ * tokens then. The bucket and database go only where it made them.
+ */
+export interface Scope {
+	bucket: boolean;
+	queue: boolean;
+	database: boolean;
+	tokens: readonly string[];
+	tables: boolean;
+	workers: boolean;
+	daily: boolean;
 }
 
 /** Removes a deployment; what it removed, in words. */
 export async function uninstall(
 	api: Rest,
-	{ name, tables, data, fetch: fetcher = fetch }: Uninstall,
+	{ name, tables, data, only, fetch: fetcher = fetch }: Uninstall,
 ): Promise<string[]> {
 	const parts = partsOf(name);
+	const takes = (part: Exclude<keyof Scope, "tokens">) => !only || only[part];
 	const removed: string[] = [];
 	const remove = async (what: string, path: string, method: "DELETE" | "POST" = "DELETE") => {
 		try {
@@ -40,21 +68,27 @@ export async function uninstall(
 	// What runs first: the daily job, the Workflows, the queue's consumer, then
 	// the Workers, whose Durable Objects and routes go with them. Cloudflare
 	// won't delete a consuming Worker, even forced, nor a queue a Worker binds.
-	const applications = await api.get<{ id: string; name: string }[]>("/containers/applications");
-	for (const application of applications.filter((one) => one.name === parts.application))
-		await remove(
-			`container application ${application.name}`,
-			`/containers/applications/${application.id}`,
-		);
-	const workflows =
-		await api.get<{ name: string; script_name?: string }[]>("/workflows?per_page=100");
-	for (const workflow of workflows.filter((one) => one.script_name === parts.worker))
-		await remove(`workflow ${workflow.name}`, `/workflows/${workflow.name}`);
-	const queues = await api.get<{ queue_id: string; queue_name: string }[]>(
-		`/queues?name=${encodeURIComponent(parts.queue)}`,
-	);
+	if (takes("daily")) {
+		const applications = await api.get<{ id: string; name: string }[]>("/containers/applications");
+		for (const application of applications.filter((one) => one.name === parts.application))
+			await remove(
+				`container application ${application.name}`,
+				`/containers/applications/${application.id}`,
+			);
+	}
+	if (takes("workers")) {
+		const workflows =
+			await api.get<{ name: string; script_name?: string }[]>("/workflows?per_page=100");
+		for (const workflow of workflows.filter((one) => one.script_name === parts.worker))
+			await remove(`workflow ${workflow.name}`, `/workflows/${workflow.name}`);
+	}
+	const queues = takes("queue")
+		? await api.get<{ queue_id: string; queue_name: string }[]>(
+				`/queues?name=${encodeURIComponent(parts.queue)}`,
+			)
+		: [];
 	const queue = queues.find((one) => one.queue_name === parts.queue);
-	if (queue) {
+	if (queue && takes("workers")) {
 		const consumers = await api.get<{ consumer_id: string; script?: string }[]>(
 			`/queues/${queue.queue_id}/consumers`,
 		);
@@ -64,13 +98,19 @@ export async function uninstall(
 				`/queues/${queue.queue_id}/consumers/${consumer.consumer_id}`,
 			);
 	}
-	for (const script of [parts.auth, parts.worker])
-		await remove(`Worker ${script}`, `/workers/scripts/${script}?force=true`);
-	if (queue) await remove(`queue ${queue.queue_name}`, `/queues/${queue.queue_id}`);
+	if (takes("workers"))
+		for (const script of [parts.auth, parts.worker]) {
+			await clearTags(api, workerTagged(script));
+			await remove(`Worker ${script}`, `/workers/scripts/${script}?force=true`);
+		}
+	if (queue) {
+		await clearTags(api, queueTagged(queue.queue_id));
+		await remove(`queue ${queue.queue_name}`, `/queues/${queue.queue_id}`);
+	}
 
 	// The tables' pipelines, then what they read and write.
-	for (const kind of ["pipelines", "sinks", "streams"] as const)
-		for (const { table } of tables) {
+	for (const kind of takes("tables") ? (["pipelines", "sinks", "streams"] as const) : [])
+		for (const table of tables) {
 			const named = tablePartsOf(name, table);
 			const thing =
 				kind === "pipelines" ? named.pipeline : kind === "sinks" ? named.sink : named.stream;
@@ -78,18 +118,25 @@ export async function uninstall(
 			if (id) await remove(`${kind.slice(0, -1)} ${thing}`, `/pipelines/v1/${kind}/${id}`);
 		}
 
-	const named = new Set([parts.tablesToken, parts.analyticsToken, parts.token]);
-	const tokens = await api.get<{ id: string; name: string }[]>("/tokens?per_page=50");
-	for (const token of tokens.filter((one) => named.has(one.name)))
-		await remove(`token ${token.name}`, `/tokens/${token.id}`);
+	const named = new Set(only?.tokens ?? [parts.tablesToken, parts.analyticsToken, parts.token]);
+	if (named.size > 0) {
+		const tokens = await api.get<{ id: string; name: string }[]>("/tokens?per_page=50");
+		for (const token of tokens.filter((one) => named.has(one.name)))
+			await remove(`token ${token.name}`, `/tokens/${token.id}`);
+	}
 
 	if (!data) return removed;
 
-	const databases = await api.get<{ uuid: string; name: string }[]>(
-		`/d1/database?name=${encodeURIComponent(parts.database)}`,
-	);
-	for (const database of databases.filter((one) => one.name === parts.database))
-		await remove(`database ${database.name}`, `/d1/database/${database.uuid}`);
+	if (takes("database")) {
+		const databases = await api.get<{ uuid: string; name: string }[]>(
+			`/d1/database?name=${encodeURIComponent(parts.database)}`,
+		);
+		for (const database of databases.filter((one) => one.name === parts.database)) {
+			await clearTags(api, databaseTagged(database.uuid));
+			await remove(`database ${database.name}`, `/d1/database/${database.uuid}`);
+		}
+	}
+	if (!takes("bucket")) return removed;
 
 	// A bucket goes only empty, and its catalog before it: its tables first, as a
 	// disabled catalog keeps them, and a bucket of the same name made later would
@@ -117,6 +164,7 @@ export async function uninstall(
 	}
 	if (await api.find(`/r2/buckets/${parts.bucket}`)) {
 		await abortUploads(api, parts.bucket, fetcher);
+		await clearTags(api, bucketTagged(parts.bucket));
 		await remove(`bucket ${parts.bucket}`, `/r2/buckets/${parts.bucket}`);
 	}
 	return removed.filter((what) => !what.startsWith("object "));
@@ -186,20 +234,24 @@ async function dropTables(api: Rest, bucket: string, tables: Uninstall["tables"]
 			if (!(error instanceof ApiError && error.missing)) throw error;
 		}
 	};
-	const namespaces = new Set(tables.map((one) => one.namespace));
-	for (const { namespace, table } of tables)
-		// The catalog leaves the files whatever purgeRequested says; emptying the bucket takes them.
-		await drop(
-			`${root}/${encodeURIComponent(namespace)}/tables/${encodeURIComponent(table)}?purgeRequested=true`,
-		);
-	for (const namespace of namespaces) {
+	// Only tables it lists: dropping one that isn't there, the catalog refuses (403), not "not found".
+	const listed = async (path: string) => {
+		try {
+			const left = await api.catalog<{ identifiers?: { name: string }[] }>("GET", `${path}/tables`);
+			return new Set((left.identifiers ?? []).map((one) => one.name));
+		} catch (error) {
+			if (error instanceof ApiError && error.missing) return null;
+			throw error;
+		}
+	};
+	for (const namespace of new Set(tables.map((one) => one.namespace))) {
 		const path = `${root}/${encodeURIComponent(namespace)}`;
-		const left = await api
-			.catalog<{ identifiers?: unknown[] }>("GET", `${path}/tables`)
-			.catch((error: unknown) => {
-				if (error instanceof ApiError && error.missing) return null;
-				throw error;
-			});
-		if (left && !left.identifiers?.length) await drop(path);
+		const present = await listed(path);
+		if (!present) continue;
+		for (const { table } of tables.filter((one) => one.namespace === namespace))
+			if (present.has(table))
+				// The catalog leaves the files whatever purgeRequested says; emptying the bucket takes them.
+				await drop(`${path}/tables/${encodeURIComponent(table)}?purgeRequested=true`);
+		if ((await listed(path))?.size === 0) await drop(path);
 	}
 }

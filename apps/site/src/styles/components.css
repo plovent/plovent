@@ -758,7 +758,46 @@
    labels over the drawing, each at its point (--x, --y), above a piece's top
    or below its front. Plovent's ground, dotted in the accent, holds all the
    install makes; the events' lights cross into it from the sites. */
+/* Cloudflare's consent switch, as SensitiveSwitch draws it: off, then on
+   once seen (data-on), in the blue Cloudflare's own switches take, with
+   the site's one corner. */
+@utility sensitive-switch {
+	--switch-on: #2d6bf6;
+	& .sensitive-switch-track {
+		position: relative;
+		inline-size: 2.25rem;
+		block-size: 1.25rem;
+		flex-shrink: 0;
+		border-radius: var(--radius-corner);
+		background: var(--line-strong);
+		transition: background-color 240ms var(--ease-out);
+	}
+	& .sensitive-switch-thumb {
+		position: absolute;
+		inset-block-start: 2px;
+		inset-inline-start: 2px;
+		inline-size: calc(1.25rem - 4px);
+		block-size: calc(1.25rem - 4px);
+		border-radius: var(--radius-corner);
+		background: #fff;
+		box-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
+		transition: translate 240ms var(--ease-out);
+	}
+	&[data-on] .sensitive-switch-track {
+		background: var(--switch-on);
+	}
+	&[data-on] .sensitive-switch-thumb {
+		translate: 1rem 0;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		& :is(.sensitive-switch-track, .sensitive-switch-thumb) {
+			transition: none;
+		}
+	}
+}
 @utility install-scene {
+	/* Room above the ground for the pipelines' names, a line each. */
+	padding-block-start: 5.5rem;
 	/* Each light runs the loop in turn (--n), and takes the stage it has
 	   reached: its timing and colours are pulse.gen.css's. */
 	& .scene-pulse {
@@ -782,6 +821,33 @@
 	& .scene-icon :is(path, circle) {
 		vector-effect: none;
 	}
+	/* While installing: a piece not made yet is faint, one being made breathes,
+	   and the lights wait until every piece is up. */
+	& :is([data-group], .scene-label) {
+		transition: opacity 400ms var(--ease-out);
+	}
+	& [data-state="off"] {
+		opacity: 0.25;
+	}
+	& [data-state="making"] {
+		animation: scene-making 1.4s ease-in-out infinite;
+		@media (prefers-reduced-motion: reduce) {
+			animation: none;
+			opacity: 0.6;
+		}
+	}
+	&[data-quiet] .scene-pulses {
+		display: none;
+	}
+}
+@keyframes scene-making {
+	0%,
+	100% {
+		opacity: 0.35;
+	}
+	50% {
+		opacity: 1;
+	}
 }
 @utility scene-label {
 	position: absolute;
@@ -798,6 +864,12 @@
 	white-space: nowrap;
 	text-align: center;
 	pointer-events: none;
+}
+/* A label naming many, one a line. */
+@utility scene-names {
+	display: grid;
+	justify-items: center;
+	line-height: 1.3;
 }
 @utility scene-label-above {
 	translate: -50% -100%;

@@ -13,7 +13,7 @@ const hex = (bytes: ArrayBuffer) =>
 const sha256 = async (text: string) =>
 	hex(await crypto.subtle.digest("SHA-256", encoder.encode(text)));
 
-const hmac = async (key: ArrayBuffer | Uint8Array, text: string) =>
+const hmac = async (key: ArrayBuffer | Uint8Array<ArrayBuffer>, text: string) =>
 	crypto.subtle.sign(
 		"HMAC",
 		await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]),

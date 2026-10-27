@@ -6,6 +6,7 @@
 import { redirect } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
 
+import type { Cloudflare } from "./cloudflare.ts";
 import type { Install } from "./install.ts";
 import {
 	type Account,
@@ -30,26 +31,48 @@ export const loadStart = createServerFn({ method: "GET" }).handler(async (): Pro
 	return {
 		signedIn: true,
 		person: session.person,
-		accounts: await set.cloudflare.accounts(session.token),
+		accounts: await accountsOf(set.cloudflare, session.token),
 	};
 });
 
-/** The session and one of its accounts, or off to /start. */
-async function accountFor(accountId: string) {
+/**
+ * The session's accounts. Where Cloudflare no longer takes its token, as
+ * once an install has let go of it, the session ends and sign-in says why.
+ */
+async function accountsOf(cloudflare: Cloudflare, token: string) {
+	try {
+		return await cloudflare.accounts(token);
+	} catch (error) {
+		const { SignInLapsed } = await import("./cloudflare.ts");
+		if (!(error instanceof SignInLapsed)) throw error;
+		const { endSession } = await import("./session.ts");
+		endSession();
+		throw redirect({ to: "/start", search: { error: "lapsed" } });
+	}
+}
+
+/** The session, or off to /start. */
+async function sessionFor() {
 	const { cloudflareOf, sessionOf } = await import("./session.ts");
 	const set = cloudflareOf();
 	const session = set && (await sessionOf(set.secret));
 	if (!set || !session) throw redirect({ to: "/start", search: {} });
-	const accounts = await set.cloudflare.accounts(session.token);
+	return { ...set, session };
+}
+
+/** The session and one of its accounts, or off to /start. */
+async function accountFor(accountId: string) {
+	const set = await sessionFor();
+	const accounts = await accountsOf(set.cloudflare, set.session.token);
 	const account = accounts.find((one) => one.id === accountId);
 	if (!account) throw redirect({ to: "/start", search: {} });
-	return { ...set, session, account, accounts };
+	return { ...set, account, accounts };
 }
 
 export const loadAccount = createServerFn({ method: "GET" })
 	.validator((accountId: string) => accountId)
 	.handler(async ({ data: accountId }) => {
-		const { session, account, accounts } = await accountFor(accountId);
+		const { cloudflare, session, account, accounts } = await accountFor(accountId);
 		const { getRequest, getRequestUrl } = await import("@tanstack/react-start/server");
 		// Cloudflare's edge says where the request came from; absent off Cloudflare.
 		const cf = (
@@ -60,6 +83,8 @@ export const loadAccount = createServerFn({ method: "GET" })
 		return {
 			person: session.person,
 			account,
+			// Installs of theirs here that stopped, or are still going.
+			unfinished: await cloudflare.unfinished(session.person.id, account.id),
 			// The rest, for the switcher at the top of the account's screens.
 			accounts,
 			branch: branchOf(account),
@@ -92,22 +117,21 @@ export const beginInstall = createServerFn({ method: "POST" })
 
 export const loadInstall = createServerFn({ method: "GET" })
 	.validator((input: { accountId: string; installId: string }) => input)
-	.handler(async ({ data }): Promise<Install> => {
-		const { cloudflare, session } = await accountFor(data.accountId);
-		const install = await cloudflare.progress(session.token, data.accountId, data.installId);
+	.handler(async ({ data }): Promise<{ install: Install; person: Person }> => {
+		const { cloudflare, session } = await sessionFor();
+		const install = await cloudflare.progress(session.person.id, data.accountId, data.installId);
 		if (!install) throw redirect({ to: "/start/$account", params: { account: data.accountId } });
-		return install;
+		return { install, person: session.person };
 	});
 
 /** A done install's admin token, shown once: Plovent forgets it as it hands it over. */
 export const revealAdminToken = createServerFn({ method: "POST" })
 	.validator((input: { accountId: string; installId: string }) => input)
 	.handler(async ({ data }) => {
-		const { cloudflare, session, account } = await accountFor(data.accountId);
-		// Full access to the deployment: only to someone who could have deployed it.
-		if (!account.canDeploy) return { token: null };
+		const { cloudflare, session } = await sessionFor();
+		// Full access to the deployment: only to the person who deployed it.
 		return {
-			token: await cloudflare.revealAdminToken(session.token, data.accountId, data.installId),
+			token: await cloudflare.revealAdminToken(session.person.id, data.accountId, data.installId),
 		};
 	});
 

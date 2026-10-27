@@ -6,6 +6,7 @@
  * Workers already there. Then the checks.
  */
 
+import released from "../../../../../infra/released-columns.json";
 import type { Location } from "./journey.ts";
 
 export const STEP_IDS = [
@@ -47,14 +48,22 @@ export interface Install {
 	steps: Step[];
 	/** Done, whether its admin token waits to be shown, once. */
 	adminTokenHeld?: boolean;
+	/** Stopped, and what it made being removed, as the person asked. */
+	removing?: boolean;
+	/** Why removing what it made stopped, where it did. */
+	removeError?: string;
+	/** How long it has run, stops left out, before `runningSince`. */
+	ranMs?: number;
+	/** When it last began running (ms since the epoch), while it runs. */
+	runningSince?: number;
 }
 
 /**
  * What an install makes, each named after the deployment: the name is a
  * prefix, so one account can hold more than one, and each piece says whose
- * it is. Streams take underscores, as Pipelines names them. (The install
- * scripts of today name streams `plovent_*` whatever the name; the
- * installer follows this.)
+ * it is. Streams take underscores, as Pipelines names them; `streams` are
+ * the tables' (infra/released-columns.json), as the install diagrams show
+ * them, before the mark of their columns that `tablePartsOf` adds.
  */
 export function partsOf(name: string) {
 	const id = name.replaceAll("-", "_");
@@ -62,7 +71,7 @@ export function partsOf(name: string) {
 		worker: name,
 		auth: `${name}-auth`,
 		database: `${name}-auth`,
-		streams: `${id}_events`,
+		streams: Object.keys(released).map((table) => `${id}_${table}`),
 		bucket: `${name}-events`,
 		queue: `${name}-destinations`,
 		daily: `${name}-daily`,
@@ -74,14 +83,35 @@ export function partsOf(name: string) {
 	};
 }
 
-/** A table's stream, sink and pipeline, named as `partsOf` names the events'. */
-export function tablePartsOf(name: string, table: string) {
-	const id = name.replaceAll("-", "_");
-	return {
-		stream: `${id}_${table}`,
-		sink: `${id}_${table}_sink`,
-		pipeline: `${id}_${table}_pipeline`,
-	};
+/** A table as a release lists it: its name, and its stream's columns. */
+interface TableColumns {
+	table: string;
+	fields: readonly { name: string; type: string; required?: boolean }[];
+}
+
+/**
+ * A table's columns as six hex digits: FNV-1a over each column's name, type
+ * and whether it's required. A stream's columns are fixed when it's made,
+ * so its name carries them: a release that changes a table's columns names
+ * a new stream, sink and pipeline, and one stream's name never stands for
+ * two sets of columns.
+ */
+export function columnsMark(fields: TableColumns["fields"]) {
+	const text = fields
+		.map(({ name, type, required }) => `${name}:${type}${required ? "!" : ""}`)
+		.join(",");
+	let hash = 0x811c9dc5;
+	for (let at = 0; at < text.length; at++) {
+		hash ^= text.charCodeAt(at);
+		hash = Math.imul(hash, 0x01000193) >>> 0;
+	}
+	return hash.toString(16).padStart(8, "0").slice(0, 6);
+}
+
+/** A table's stream, sink and pipeline, named as `partsOf` names the events', and by its columns. */
+export function tablePartsOf(name: string, { table, fields }: TableColumns) {
+	const stream = `${name.replaceAll("-", "_")}_${table}_${columnsMark(fields)}`;
+	return { stream, sink: `${stream}_sink`, pipeline: `${stream}_pipeline` };
 }
 
 /** Each step's label and what it says it leaves, for a deployment of this name. */
@@ -90,42 +120,42 @@ export function stepsOf(name: string): Omit<Step, "state">[] {
 	return [
 		{
 			id: "bucket",
-			label: "A bucket and its catalog",
+			label: "R2 bucket and catalog",
 			detail: `${parts.bucket} in R2, its tables kept as Iceberg`,
 		},
 		{
 			id: "queue",
-			label: "A queue and a database",
+			label: "Queue and D1 database",
 			detail: `${parts.queue} for alerts, ${parts.database} for signing in`,
 		},
 		{
 			id: "tokens",
-			label: "Its tokens",
+			label: "API tokens",
 			detail: `${parts.tablesToken}, which writes and reads its tables, and ${parts.analyticsToken}`,
 		},
 		{
 			id: "tables",
-			label: "Its tables",
-			detail: `${parts.streams} and the other streams, each written to its table every five minutes`,
+			label: "Tables",
+			detail: "A stream for each, written to its table every five minutes",
 		},
 		{
 			id: "secrets",
-			label: "Its secrets",
+			label: "Secrets",
 			detail: "Made and sealed in the Workers; nobody handles them",
 		},
 		{
 			id: "workers",
-			label: "Two Workers",
+			label: "Workers",
 			detail: `${parts.worker} and ${parts.auth}, on your workers.dev`,
 		},
 		{
 			id: "daily",
-			label: "The daily job",
+			label: "Daily job",
 			detail: `${parts.daily}: compacts the tables, carries out erasures`,
 		},
 		{
 			id: "updates",
-			label: "A token for its updates",
+			label: "Update token",
 			detail: `${parts.token}, which can only redeploy ${parts.worker} and ${parts.auth}`,
 		},
 		{ id: "checks", label: "Checks", detail: "It answers, and asks for a token" },

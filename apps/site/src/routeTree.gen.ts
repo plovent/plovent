@@ -21,7 +21,7 @@ import { Route as StartIndexRouteImport } from './routes/start/index'
 import { Route as StartAccountRouteImport } from './routes/start/$account'
 import { Route as AuthCloudflareIndexRouteImport } from './routes/auth/cloudflare/index'
 import { Route as AuthCloudflareCallbackRouteImport } from './routes/auth/cloudflare/callback'
-import { Route as StartAccountInstallInstallRouteImport } from './routes/start/$account/install/$install'
+import { Route as StartAccountInstallInstallRouteImport } from './routes/start/$account_/install/$install'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -85,9 +85,9 @@ const AuthCloudflareCallbackRoute = AuthCloudflareCallbackRouteImport.update({
 } as any)
 const StartAccountInstallInstallRoute =
   StartAccountInstallInstallRouteImport.update({
-    id: '/install/$install',
-    path: '/install/$install',
-    getParentRoute: () => StartAccountRoute,
+    id: '/start/$account_/install/$install',
+    path: '/start/$account/install/$install',
+    getParentRoute: () => rootRouteImport,
   } as any)
 
 export interface FileRoutesByFullPath {
@@ -99,7 +99,7 @@ export interface FileRoutesByFullPath {
   '/auth/sign-out': typeof AuthSignOutRoute
   '/docs/$': typeof DocsSplatRoute
   '/skills/$': typeof SkillsSplatRoute
-  '/start/$account': typeof StartAccountRouteWithChildren
+  '/start/$account': typeof StartAccountRoute
   '/start/': typeof StartIndexRoute
   '/auth/cloudflare/callback': typeof AuthCloudflareCallbackRoute
   '/auth/cloudflare/': typeof AuthCloudflareIndexRoute
@@ -114,7 +114,7 @@ export interface FileRoutesByTo {
   '/auth/sign-out': typeof AuthSignOutRoute
   '/docs/$': typeof DocsSplatRoute
   '/skills/$': typeof SkillsSplatRoute
-  '/start/$account': typeof StartAccountRouteWithChildren
+  '/start/$account': typeof StartAccountRoute
   '/start': typeof StartIndexRoute
   '/auth/cloudflare/callback': typeof AuthCloudflareCallbackRoute
   '/auth/cloudflare': typeof AuthCloudflareIndexRoute
@@ -130,11 +130,11 @@ export interface FileRoutesById {
   '/auth/sign-out': typeof AuthSignOutRoute
   '/docs/$': typeof DocsSplatRoute
   '/skills/$': typeof SkillsSplatRoute
-  '/start/$account': typeof StartAccountRouteWithChildren
+  '/start/$account': typeof StartAccountRoute
   '/start/': typeof StartIndexRoute
   '/auth/cloudflare/callback': typeof AuthCloudflareCallbackRoute
   '/auth/cloudflare/': typeof AuthCloudflareIndexRoute
-  '/start/$account/install/$install': typeof StartAccountInstallInstallRoute
+  '/start/$account_/install/$install': typeof StartAccountInstallInstallRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -181,7 +181,7 @@ export interface FileRouteTypes {
     | '/start/'
     | '/auth/cloudflare/callback'
     | '/auth/cloudflare/'
-    | '/start/$account/install/$install'
+    | '/start/$account_/install/$install'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -193,10 +193,11 @@ export interface RootRouteChildren {
   AuthSignOutRoute: typeof AuthSignOutRoute
   DocsSplatRoute: typeof DocsSplatRoute
   SkillsSplatRoute: typeof SkillsSplatRoute
-  StartAccountRoute: typeof StartAccountRouteWithChildren
+  StartAccountRoute: typeof StartAccountRoute
   StartIndexRoute: typeof StartIndexRoute
   AuthCloudflareCallbackRoute: typeof AuthCloudflareCallbackRoute
   AuthCloudflareIndexRoute: typeof AuthCloudflareIndexRoute
+  StartAccountInstallInstallRoute: typeof StartAccountInstallInstallRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -285,27 +286,15 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthCloudflareCallbackRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/start/$account/install/$install': {
-      id: '/start/$account/install/$install'
-      path: '/install/$install'
+    '/start/$account_/install/$install': {
+      id: '/start/$account_/install/$install'
+      path: '/start/$account/install/$install'
       fullPath: '/start/$account/install/$install'
       preLoaderRoute: typeof StartAccountInstallInstallRouteImport
-      parentRoute: typeof StartAccountRoute
+      parentRoute: typeof rootRouteImport
     }
   }
 }
-
-interface StartAccountRouteChildren {
-  StartAccountInstallInstallRoute: typeof StartAccountInstallInstallRoute
-}
-
-const StartAccountRouteChildren: StartAccountRouteChildren = {
-  StartAccountInstallInstallRoute: StartAccountInstallInstallRoute,
-}
-
-const StartAccountRouteWithChildren = StartAccountRoute._addFileChildren(
-  StartAccountRouteChildren,
-)
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
@@ -316,10 +305,11 @@ const rootRouteChildren: RootRouteChildren = {
   AuthSignOutRoute: AuthSignOutRoute,
   DocsSplatRoute: DocsSplatRoute,
   SkillsSplatRoute: SkillsSplatRoute,
-  StartAccountRoute: StartAccountRouteWithChildren,
+  StartAccountRoute: StartAccountRoute,
   StartIndexRoute: StartIndexRoute,
   AuthCloudflareCallbackRoute: AuthCloudflareCallbackRoute,
   AuthCloudflareIndexRoute: AuthCloudflareIndexRoute,
+  StartAccountInstallInstallRoute: StartAccountInstallInstallRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

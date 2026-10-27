@@ -22,7 +22,7 @@ export interface InstallParts {
 	worker: string;
 	auth: string;
 	database: string;
-	streams: string;
+	streams: readonly string[];
 	bucket: string;
 	queue: string;
 	daily: string;
@@ -56,7 +56,8 @@ function Node({
 }: {
 	icon: ReactNode;
 	kind: string;
-	name?: string;
+	/** Its name, or its names, one a line. */
+	name?: string | readonly string[];
 	prefix: string;
 	/** What it does, in a line. */
 	does: string;
@@ -78,7 +79,13 @@ function Node({
 				<span className="font-mono text-micro font-medium uppercase tracking-label text-muted">
 					{kind}
 				</span>
-				{name && <Named name={name} prefix={prefix} />}
+				{name !== undefined && (
+					<span className="grid">
+						{[name].flat().map((one) => (
+							<Named key={one} name={one} prefix={prefix} />
+						))}
+					</span>
+				)}
 				<span className="text-small text-muted">{does}</span>
 			</span>
 		</div>
@@ -126,7 +133,7 @@ export function InstallDiagram({ prefix, parts }: { prefix: string; parts: Insta
 				<Node
 					icon={icon(PipeIcon)}
 					kind="Pipelines streams"
-					name={`${parts.streams}, …`}
+					name={parts.streams}
 					prefix={prefix.replaceAll("-", "_")}
 					does="One per table"
 				/>

@@ -43,9 +43,9 @@ export interface Trip {
 	install?: PendingInstall;
 	/**
 	 * A stopped install, carried to Cloudflare's consent and back: waiting on
-	 * its tokens, or failed and tried again.
+	 * its tokens, failed and tried again, or to have what it made removed.
 	 */
-	carry?: { accountId: string; installId: string; tokens: boolean };
+	carry?: { accountId: string; installId: string; tokens: boolean; remove?: boolean };
 }
 
 const text = (name: string) => {
@@ -73,11 +73,13 @@ export function cloudflareOf(): { cloudflare: Cloudflare; secret: string } | nul
 	return null;
 }
 
-/** The installs' Durable Objects and the release they install, where both are set up. */
+/** The installs' Durable Objects, their lists', and the release they install, where set up. */
 function installerOf(): Installer | undefined {
-	const namespace = (env as Record<string, unknown>).INSTALLS as Installer["namespace"] | undefined;
+	const bound = env as Record<string, unknown>;
+	const namespace = bound.INSTALLS as Installer["namespace"] | undefined;
+	const lists = bound.INSTALL_LISTS as Installer["lists"] | undefined;
 	const release = text("RELEASES_URL");
-	return namespace && release ? { namespace, release } : undefined;
+	return namespace && lists && release ? { namespace, lists, release } : undefined;
 }
 
 const cookie = (maxAgeMs: number) => ({
