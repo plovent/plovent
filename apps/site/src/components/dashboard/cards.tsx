@@ -4,7 +4,7 @@ import { Meter } from "@cloudflare/kumo/components/meter";
 import { Text } from "@cloudflare/kumo/components/text";
 import { type ComponentProps, Fragment, type ReactNode } from "react";
 
-import { cx } from "../../lib/cx.ts";
+import { cx } from "@plovent/ui";
 import type { Stage } from "../../lib/stage.ts";
 import { Droplet } from "../droplet.tsx";
 import { Morph } from "../morph.tsx";

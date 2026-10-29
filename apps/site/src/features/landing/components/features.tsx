@@ -16,7 +16,7 @@ import {
 import { Cell, CellGrid } from "../../../components/cells.tsx";
 import { Section } from "../../../components/section.tsx";
 import { Tweak } from "../../../components/tweak.tsx";
-import { Text } from "../../../components/ui/text.tsx";
+import { Text } from "@plovent/ui";
 
 /** What Plovent does, by the job each part does in the loop. */
 export function Features() {

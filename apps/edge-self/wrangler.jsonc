@@ -16,7 +16,7 @@
 
   "vars": {
     // OAuth at /v0/mcp: the auth Worker's issuer, and this endpoint's canonical URL.
-    "AUTH_ISSUER": "https://plovent-test-auth.example.workers.dev/api/auth",
+    "AUTH_ISSUER": "https://plovent-test.example.workers.dev/api/auth",
     "MCP_RESOURCE": "https://plovent-test.example.workers.dev/v0/mcp",
     // The token your SDK sends as `api_key`. It ships in your page's
     // JavaScript and is not a secret — it identifies a project, and grants
@@ -356,7 +356,7 @@
   "containers": [
     {
       "class_name": "DailyJob",
-      "image": "registry.cloudflare.com/00000000000000000000000000000000/plovent-daily:1563749",
+      "image": "registry.cloudflare.com/00000000000000000000000000000000/plovent-daily:0e4e1a3",
       // Spark's driver wants a few GiB; this is the smallest type with room.
       "instance_type": "standard-2",
       "max_instances": 1,

@@ -40,10 +40,13 @@ __pycache__/
 
 # The site-facing packages packed for sites outside the repository
 # (scripts/pack-site-packages.sh), and the LICENSE and NOTICE copies each
-# package holds only while it is packed (scripts/package-notices.mjs).
+# package holds only while it is packed (scripts/package-notices.mjs), and
+# the skills (scripts/package-skills.ts; packages/skills/skills/ is their source).
 .tarballs/
 packages/*/LICENSE
 packages/*/NOTICE
+packages/vite/skills/
+packages/astro/skills/
 
 # TanStack Router's generator scratch files.
 .tanstack/

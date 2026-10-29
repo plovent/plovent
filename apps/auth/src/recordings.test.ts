@@ -153,6 +153,9 @@ describe("signing in to watch", () => {
 			"/recordings?project=shop",
 			"/recordings",
 			"/approve?request=7&project=default",
+			// The app's routes: any of this site's paths.
+			"/",
+			"/install?project=shop&range=30d",
 		]) {
 			expect(next.test(page), page).toBe(true);
 		}
@@ -161,7 +164,8 @@ describe("signing in to watch", () => {
 			"https://evil.example/recordings",
 			"/recordings/../account",
 			`/recordings/${KNOWN}?project=shop&next=//evil.example`,
-			"/account",
+			"/_app/index.js",
+			"/\\evil.example",
 		]) {
 			expect(next.test(elsewhere), elsewhere).toBe(false);
 		}

@@ -10,7 +10,7 @@ import { Select } from "@base-ui/react/select";
 import { CaretDownIcon } from "@phosphor-icons/react/ssr";
 import { type CSSProperties, useSyncExternalStore } from "react";
 
-import { cx } from "../lib/cx.ts";
+import { cx } from "@plovent/ui";
 import {
 	addDevCommand,
 	chooseManager,

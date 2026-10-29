@@ -6,7 +6,7 @@
  * Workers already there. Then the checks.
  */
 
-import released from "../../../../../infra/released-columns.json";
+import released from "../../../../../infra/released-columns.json" with { type: "json" };
 import type { Location } from "./journey.ts";
 
 export const STEP_IDS = [
@@ -45,6 +45,8 @@ export interface Install {
 	location: Location;
 	/** Where the deployment answers once its Workers are up. */
 	url: string;
+	/** Its dashboard: the deployment's root, once the install knows its subdomain. */
+	dashboard?: string;
 	steps: Step[];
 	/** Done, whether its admin token waits to be shown, once. */
 	adminTokenHeld?: boolean;

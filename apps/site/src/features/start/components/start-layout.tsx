@@ -2,8 +2,7 @@ import { type ReactNode, useEffect } from "react";
 
 import { SiteNav } from "../../../components/site-nav.tsx";
 import { SignOut } from "../../../components/start.tsx";
-import { Box, Stack } from "../../../components/ui/box.tsx";
-import { Text } from "../../../components/ui/text.tsx";
+import { Box, Stack, Text } from "@plovent/ui";
 import { WeatherHero } from "../../../components/weather-hero.tsx";
 import { live } from "../../../lib/live/live.ts";
 import { Footer } from "../../../components/footer.tsx";

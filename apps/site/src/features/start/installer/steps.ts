@@ -508,7 +508,8 @@ export function fillOf(context: StepContext): Fill {
 		account: api.accountId,
 		subdomain,
 		url: `https://${parts.worker}.${subdomain}.workers.dev`,
-		authUrl: `https://${parts.auth}.${subdomain}.workers.dev`,
+		// The auth Worker answers at the deployment's own address, through its binding.
+		authUrl: `https://${parts.worker}.${subdomain}.workers.dev`,
 		bucket: parts.bucket,
 		queue: parts.queue,
 		database: made.databaseId ?? "",

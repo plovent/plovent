@@ -1,6 +1,6 @@
 import { Cell, CellGrid } from "../../../components/cells.tsx";
 import { Section } from "../../../components/section.tsx";
-import { Text } from "../../../components/ui/text.tsx";
+import { Text } from "@plovent/ui";
 
 /** Where the data lives, and what visitors are asked before any of it is kept. */
 export function YourData() {

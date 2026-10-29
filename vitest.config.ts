@@ -19,7 +19,7 @@ export default defineConfig({
 					// took one past the default 5 s (6.3 s): slow, not wrong.
 					testTimeout: 60_000,
 					include: [
-						"packages/{schema,wire-posthog,ingest,adapters,query,ai-costs,rollup,iceberg,sql,mcp,flags,replay,error-tracking,hog,destinations,batch-exports,warehouse,library,alerts,modeling,openfeature,evaluations,skills,logs,vite,astro,worker}/src/**/*.test.ts",
+						"packages/{schema,wire-posthog,ingest,adapters,query,ai-costs,rollup,iceberg,sql,mcp,flags,replay,error-tracking,hog,destinations,batch-exports,warehouse,library,alerts,modeling,openfeature,evaluations,skills,logs,vite,astro,worker,ui}/src/**/*.test.ts",
 						// The API's own tests run in workerd; these need DuckDB, which runs in Node.
 						"packages/api/src/**/*.node.test.ts",
 						"conformance/**/*.test.ts",
@@ -49,6 +49,8 @@ export default defineConfig({
 			"packages/browser/vitest.config.ts",
 			"packages/worker/vitest.config.ts",
 			"apps/auth/vitest.config.ts",
+			// The product UI's components, in jsdom.
+			"apps/app/vitest.config.ts",
 		],
 	},
 });

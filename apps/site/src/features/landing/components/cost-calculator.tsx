@@ -10,8 +10,7 @@ import { Range } from "../../../components/range.tsx";
 import { Segmented } from "../../../components/segmented.tsx";
 import { Section } from "../../../components/section.tsx";
 import { Tweak } from "../../../components/tweak.tsx";
-import { Box, Grid, Row, Stack } from "../../../components/ui/box.tsx";
-import { Text } from "../../../components/ui/text.tsx";
+import { Box, Grid, Row, Stack, Text } from "@plovent/ui";
 import { openFeedback } from "../../../lib/feedback.ts";
 import { live } from "../../../lib/live/live.ts";
 import {

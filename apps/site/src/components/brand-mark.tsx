@@ -1,4 +1,4 @@
-import { cx } from "../lib/cx.ts";
+import { cx } from "@plovent/ui";
 
 /**
  * A product's mark beside its name, as a comparison names it: Plovent's, and the

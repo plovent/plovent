@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    // The API's schema is read for its types (src/lib/api.ts), and they reach
+    // into the packages its Worker runs, so their Workers and Node globals are
+    // declared too; the app's own code is held to the DOM by review and lint.
+    // Unused names are oxlint's, as the check would also run over those packages.
+    "types": ["vite/client", "@cloudflare/workers-types", "node"]
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx", "vite.config.ts"]
+}

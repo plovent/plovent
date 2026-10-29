@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 
-import { Box } from "./ui/box.tsx";
-import { Text } from "./ui/text.tsx";
+import { Box, Text } from "@plovent/ui";
 
 /**
  * One of the landing page's sections, at the page's width. What it shows says

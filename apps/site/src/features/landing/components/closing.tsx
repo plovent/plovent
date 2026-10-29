@@ -1,8 +1,7 @@
 import { ButtonList } from "../../../components/button.tsx";
 import { CloudflareLogo } from "../../../components/cloudflare-logo.tsx";
 import { Tweak } from "../../../components/tweak.tsx";
-import { Box, Stack } from "../../../components/ui/box.tsx";
-import { Text } from "../../../components/ui/text.tsx";
+import { Box, Stack, Text } from "@plovent/ui";
 import { live } from "../../../lib/live/live.ts";
 
 /** The page's last word: the same two ways in as the hero. */

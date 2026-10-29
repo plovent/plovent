@@ -8,18 +8,25 @@
     "error-tracking",
     "plovent",
     "source-maps",
+    "tanstack-intent",
     "tanstack-start",
     "vite-plugin"
   ],
   "homepage": "https://plovent-site.example.workers.dev/docs",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/plovent/plovent.git",
+    "directory": "packages/vite"
+  },
   "files": [
     "dist",
     "client.d.ts",
     "README.md",
     "CHANGELOG.md",
     "LICENSE",
-    "NOTICE"
+    "NOTICE",
+    "skills"
   ],
   "type": "module",
   "sideEffects": false,
@@ -68,8 +75,8 @@
   },
   "scripts": {
     "build": "node ../../scripts/build-package.mjs",
-    "prepack": "node ../../scripts/build-package.mjs && node ../../scripts/package-notices.mjs copy",
-    "postpack": "node ../../scripts/package-notices.mjs remove",
+    "prepack": "node ../../scripts/build-package.mjs && node ../../scripts/package-notices.mjs copy && node --experimental-strip-types --no-warnings ../../scripts/package-skills.ts copy",
+    "postpack": "node ../../scripts/package-notices.mjs remove && node --experimental-strip-types --no-warnings ../../scripts/package-skills.ts remove",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

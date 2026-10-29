@@ -48,8 +48,7 @@ import {
 	TextField,
 	WaitlistForm,
 } from "../../../components/start.tsx";
-import { Row, Stack } from "../../../components/ui/box.tsx";
-import { Text } from "../../../components/ui/text.tsx";
+import { Row, Stack, Text } from "@plovent/ui";
 import { live } from "../../../lib/live/live.ts";
 import {
 	failure,
@@ -70,7 +69,7 @@ import {
 	type Person,
 	statusOf,
 } from "../journey.ts";
-import { beginInstall, joinWaitlist, revealAdminToken } from "../server.ts";
+import { beginInstall, joinWaitlist, openDashboard, revealAdminToken } from "../server.ts";
 import { AccountSwitcher } from "./account-switcher.tsx";
 import { StartLayout } from "./start-layout.tsx";
 
@@ -859,21 +858,70 @@ export function InstallScreen({
 						</Row>
 						<InstallCommand pkg="@plovent/vite" />
 					</Stack>
-					<ButtonList
-						actions={[
-							{
-								label: `Open ${install.name}`,
-								variant: "glass",
-								href: install.url,
-								target: "_blank",
-								rel: "noreferrer",
-							},
-						]}
-					/>
+					<OpenDashboard install={install} />
 				</Panel>
 			)}
 			{done && <AdminToken install={install} />}
 		</StartLayout>
+	);
+}
+
+/**
+ * The dashboard: while the install holds the admin token, a link made as the
+ * person asks that signs them in once as its owner; after, its sign-in page.
+ */
+function OpenDashboard({ install }: { install: Install }) {
+	const open = useServerFn(openDashboard);
+	const [pending, setPending] = useState(false);
+	const [problem, setProblem] = useState<string | undefined>();
+	const dashboard = install.dashboard ?? install.url;
+	// In a tab of its own, opened as the person clicks so it isn't taken for a pop-up, and
+	// cut from this one before it goes anywhere: this screen keeps the admin token to show.
+	const signIn = async () => {
+		const tab = window.open("about:blank", "_blank");
+		if (tab) tab.opener = null;
+		setPending(true);
+		setProblem(undefined);
+		try {
+			const link = await open({ data: { accountId: install.accountId, installId: install.id } });
+			if ("url" in link) {
+				if (tab) tab.location.href = link.url;
+				else location.assign(link.url);
+			} else {
+				tab?.close();
+				setProblem(link.error);
+			}
+		} catch {
+			tab?.close();
+			setProblem("That didn't go through. Try again.");
+		}
+		setPending(false);
+	};
+	return (
+		<Stack gap="s">
+			{problem && (
+				<Text as="p" variant="small" tone="accent-ink" wrap="pretty">
+					{problem}
+				</Text>
+			)}
+			<ButtonList
+				actions={[
+					{
+						label: pending ? "Opening…" : "Open dashboard",
+						variant: "glass",
+						href: dashboard,
+						...(install.adminTokenHeld
+							? {
+									onClick: (event) => {
+										event.preventDefault();
+										if (!pending) void signIn();
+									},
+								}
+							: { target: "_blank", rel: "noreferrer" }),
+					},
+				]}
+			/>
+		</Stack>
 	);
 }
 

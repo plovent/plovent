@@ -291,6 +291,7 @@ import {
 } from "./health.ts";
 import { placed, placedEnv } from "./jurisdiction.ts";
 import { offeredEnv, productsFor, publishedDefinitions } from "./products.ts";
+import { appViewerOf, forApp, forAuthWorker } from "./app-page.ts";
 import { forRecordingsPage, recordingsViewerOf } from "./recordings-page.ts";
 import { stateSecretOf } from "./secrets.ts";
 import { tokenCheck } from "./tokens.ts";
@@ -2373,6 +2374,8 @@ const worker = {
 		// itself, here, as the caller (API.md §9).
 		const pathname = new URL(request.url).pathname;
 		const oauth = oauthOf(env);
+		// A person's side of the deployment: the app, signing in, their account, the auth Worker's.
+		if (env.AUTH && forAuthWorker(request, pathname)) return env.AUTH.fetch(request);
 		if (
 			oauth &&
 			(pathname === metadataPath(oauth.resource) ||
@@ -2420,6 +2423,16 @@ const worker = {
 		// The recordings pages' calls: a person the auth Worker signed in, reading recordings (§9).
 		if (oauth && forRecordingsPage(pathname)) {
 			const person = await recordingsViewerOf(request, oauth);
+			if (person) {
+				return (
+					(await handleApi(request, apiEnv, { ...apiOptions, caller: person })) ??
+					new Response(null, { status: 404 })
+				);
+			}
+		}
+		// The app's calls: a person the auth Worker signed in, reading.
+		if (oauth && forApp(request.method, pathname)) {
+			const person = await appViewerOf(request, oauth);
 			if (person) {
 				return (
 					(await handleApi(request, apiEnv, { ...apiOptions, caller: person })) ??

@@ -31,7 +31,8 @@ export default {
 			comment:
 				"This import resolves to nothing: a typo, a missing file, or a package that isn't installed.",
 			from: {},
-			to: { couldNotResolve: true },
+			// Vite's virtual modules exist only in a build: a plugin makes them.
+			to: { couldNotResolve: true, pathNot: "^virtual:" },
 		},
 		{
 			name: "no-undeclared-dependency",

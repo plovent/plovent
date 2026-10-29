@@ -1,8 +1,5 @@
 /* The faces, self-hosted variable woff2, and their measured fallbacks. */
-@import "@fontsource-variable/inter/wght.css";
-@import "@fontsource-variable/inter-tight/wght.css";
-@import "@fontsource-variable/jetbrains-mono/wght.css";
-@import "./fonts.css";
+@import "@plovent/ui/fonts.css";
 
 /*
  * Tailwind, in parts, so the order is ours: its default theme, then our theme,
@@ -11,7 +8,7 @@
  * features/dashboard-demo/kumo.css.
  */
 @import "tailwindcss/theme.css" layer(theme);
-@import "./theme.css";
+@import "@plovent/ui/theme.css";
 @import "../../node_modules/@cloudflare/kumo/dist/styles/kumo-binding.css";
 @import "tailwindcss/preflight.css" layer(base);
 @import "tailwindcss/utilities.css" layer(utilities);
@@ -20,7 +17,7 @@
 @import "@liquidglassjs/core/css";
 
 @import "./base.css";
-@import "./primitives.css";
+@import "@plovent/ui/primitives.css";
 @import "./components.css";
 @import "../features/dashboard-demo/dashboard-demo.css";
 @import "./privacy.css";

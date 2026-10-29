@@ -13,6 +13,10 @@
  *
  * `--carry-on` goes on from a trial that stopped, as the site's Try again
  * does: without the check for room, which the trial's own tables now fill.
+ * `--owner-link <email>` asks the new deployment, with its ADMIN_TOKEN, for
+ * its first owner's account and one-time sign-in link, as the site's "Open
+ * dashboard" does, and writes the link to `--owner-link-file` (mode 600),
+ * never to the terminal: it signs in, once, within fifteen minutes.
  * `--send <n>` sends n events once installed; `--wait-rows <n>` then waits
  * until the events table holds at least n rows.
  *
@@ -22,7 +26,7 @@
  * Cloudflare shows once is held in memory and gone when it ends.
  */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { preflight } from "../apps/site/src/features/start/cloudflare-api.ts";
@@ -98,7 +102,7 @@ async function main() {
 		return;
 	}
 
-	if (!flag("carry-on")) await preflight(api, release.tables.length);
+	if (!flag("carry-on")) await preflight(api, name, release);
 	const state = newInstall({
 		id: "trial",
 		accountId: api.accountId,
@@ -143,6 +147,28 @@ async function main() {
 	if (stopped) {
 		process.exitCode = 1;
 		return;
+	}
+	const owner = option("owner-link");
+	if (owner) {
+		const file = option("owner-link-file");
+		const admin = kept.secrets?.ADMIN_TOKEN;
+		if (!file) throw new Error("--owner-link needs --owner-link-file");
+		if (!admin) throw new Error("the install kept no ADMIN_TOKEN to ask with");
+		const origin = new URL(install.dashboard ?? install.url).origin;
+		const response = await fetch(`${origin}/api/auth/owner-link`, {
+			method: "POST",
+			headers: { "content-type": "application/json", origin },
+			body: JSON.stringify({ token: admin, email: owner, name: owner }),
+		});
+		const body = (await response.json().catch(() => null)) as {
+			url?: string;
+			message?: string;
+		} | null;
+		if (!response.ok || !body?.url) {
+			throw new Error(`no owner link: ${response.status} ${body?.message ?? ""}`);
+		}
+		writeFileSync(file, `${body.url}\n`, { mode: 0o600 });
+		console.log(`${elapsed()} the owner's link is in ${file}, good for fifteen minutes`);
 	}
 	const sending = Number(option("send") ?? 0);
 	if (sending > 0) {

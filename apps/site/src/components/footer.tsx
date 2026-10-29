@@ -2,8 +2,7 @@ import { BuiltBy } from "./built-by.tsx";
 import { Logo, WeatherCredit } from "./logo.tsx";
 import { FeedbackLink } from "./feedback-prompt.tsx";
 import { PrivacyLinks } from "./privacy.tsx";
-import { Box, Row } from "./ui/box.tsx";
-import { Text } from "./ui/text.tsx";
+import { Box, Row, Text } from "@plovent/ui";
 
 /**
  * The install diagram's product icons are Cloudflare's, from its docs

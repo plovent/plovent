@@ -13,7 +13,7 @@
 import { Tooltip } from "@base-ui/react/tooltip";
 import { type CSSProperties, type ReactNode, useEffect, useRef } from "react";
 
-import { cx } from "../../lib/cx.ts";
+import { cx } from "@plovent/ui";
 import { SVG } from "./art.gen.ts";
 import { GROUND, HEIGHT, HITS, LABELS, WIDTH } from "./data.gen.ts";
 import "./pulse.gen.css";

@@ -1,0 +1,108 @@
+/**
+ * The person's side of the deployment, at this Worker's own address: the app
+ * (`apps/app`), signing in, the account, approvals and recordings, each the
+ * auth Worker's, through its binding (`forAuthWorker`), so a person and their
+ * assistant see one address, its cookies and passkeys its own.
+ *
+ * The app's own calls: the auth Worker signs a person in and, for each call the app makes, a token for
+ * these routes alone, five minutes long, `purpose: "app"`, its audience
+ * `/v0`, carrying the person's reads. It opens discovery (`GET /v0`) and the
+ * questions (`POST /v0/query`), and nothing else, whatever else it claims.
+ * No access token opens these as the person's, as with the recordings pages'
+ * (`recordings-page.ts`).
+ */
+
+import type { Caller } from "@plovent/api";
+import { READ_SCOPES } from "@plovent/api/scopes";
+import { looksLikeJwt, type OAuthResource, verifyAccessToken } from "@plovent/mcp";
+
+/** The routes the app calls: discovery, and the questions. */
+export const forApp = (method: string, pathname: string): boolean =>
+	(method === "GET" && pathname === "/v0") || (method === "POST" && pathname === "/v0/query");
+
+/** The auth Worker's own pages and routes. */
+const AUTH_PAGES = new Set([
+	"/sign-in",
+	"/consent",
+	"/account",
+	"/setup",
+	"/approve",
+	"/welcome",
+	"/recordings",
+	"/api/auth",
+	"/mark.png",
+]);
+const AUTH_PREFIXES = [
+	"/api/auth/",
+	"/recordings/",
+	"/.well-known/oauth-authorization-server",
+	// The app's files, and the player's.
+	"/_app/",
+	"/assets/",
+];
+
+/** A route of the app's: a path of plain names, as `apps/auth/src/app.ts` takes one. */
+const APP_PATH = /^\/([A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*\/?)?$/;
+
+/** A browser opening a page, as against a script, an SDK or `curl` asking. */
+const opensPage = (headers: Headers) =>
+	headers.get("sec-fetch-dest") === "document" ||
+	(!headers.has("sec-fetch-dest") && (headers.get("accept") ?? "").includes("text/html"));
+
+/**
+ * Whether a request is the auth Worker's to answer: its pages and routes; the
+ * app's calls, from its page, with the person's session and no token; and a
+ * browser opening any of the app's routes, `/` among them. Anything else
+ * asking `/` is told the deployment's health, as before, and an SDK, an
+ * assistant or a token asks this Worker as ever.
+ */
+export function forAuthWorker(request: Request, pathname: string): boolean {
+	if (AUTH_PAGES.has(pathname) || AUTH_PREFIXES.some((prefix) => pathname.startsWith(prefix)))
+		return true;
+	const { headers } = request;
+	if (forApp(request.method, pathname)) {
+		return (
+			!headers.has("authorization") &&
+			(headers.get("sec-fetch-site") === "same-origin" ||
+				/better-auth\.session_token=/.test(headers.get("cookie") ?? ""))
+		);
+	}
+	return (
+		request.method === "GET" &&
+		APP_PATH.test(pathname) &&
+		pathname !== "/v0" &&
+		!pathname.startsWith("/v0/") &&
+		opensPage(headers)
+	);
+}
+
+/** The audience the app's token is for: the API, beside the MCP endpoint. */
+export const appAudience = (oauth: Pick<OAuthResource, "resource">): string =>
+	new URL("/v0", oauth.resource).toString();
+
+/**
+ * The person the app asks as, where its token verifies: limited, and reading
+ * alone. Null for any other token, which is then taken as the route takes any.
+ */
+export async function appViewerOf(request: Request, oauth: OAuthResource): Promise<Caller | null> {
+	const bearer = /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
+	if (!bearer || !looksLikeJwt(bearer)) return null;
+	const claims = await verifyAccessToken(bearer, { ...oauth, resource: appAudience(oauth) });
+	if (!claims?.sub || claims.purpose !== "app") return null;
+	const granted = (typeof claims.scope === "string" ? claims.scope : "").split(" ");
+	return {
+		id: `oauth:${claims.sub}`,
+		label: typeof claims.name === "string" && claims.name !== "" ? claims.name : "a person",
+		scopes: READ_SCOPES.filter((scope) => granted.includes(scope)),
+		// It reads; it changes nothing, and so is held to every limit a change would be.
+		template: "custom",
+		limited: true,
+		...(Array.isArray(claims.projects)
+			? {
+					projects: claims.projects.filter(
+						(project): project is string => typeof project === "string",
+					),
+				}
+			: {}),
+	};
+}

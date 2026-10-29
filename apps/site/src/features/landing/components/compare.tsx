@@ -1,7 +1,6 @@
 import { CompareKey, CompareTable } from "../../../components/compare-table.tsx";
 import { Section } from "../../../components/section.tsx";
-import { Row } from "../../../components/ui/box.tsx";
-import { Text } from "../../../components/ui/text.tsx";
+import { Row, Text } from "@plovent/ui";
 import { READ as PRICES_READ } from "../pricing/prices.gen.ts";
 import { READ, RIVALS, ROWS } from "../compare/compare.data.ts";
 

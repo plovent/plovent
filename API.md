@@ -12828,7 +12828,9 @@ be skewed by forged events; and human-facing notices in Discord and Teams
 render breakdown values as Markdown (`research/follow-ups.md`).
 
 **OAuth, beside API tokens [built]**, 2026-09-28. An MCP client can sign a
-person in instead of holding a token: `apps/auth`, an optional second Worker,
+person in instead of holding a token: `apps/auth`, a second Worker (optional
+then; every deployment's since 2026-10-27, as it serves the app, and at the
+deployment's own address since 2026-10-28, through its binding),
 Better Auth 1.7 and its MCP plugin on D1. It is a Worker of its own because
 Better Auth is 640 KB gzipped, which ingest's cold starts should not carry.
 It builds Better Auth once per isolate, not per request. Measured on the

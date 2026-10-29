@@ -1,0 +1,145 @@
+/*
+ * The app's stylesheet: Plovent's design system (@plovent/ui), and Kumo,
+ * the library Cloudflare's own dashboard is built with, whole.
+ *
+ * Tailwind in parts, so the order is ours: its default theme, then ours,
+ * which drops its palette, then Kumo's tokens and component styles.
+ */
+@import "@plovent/ui/fonts.css";
+@import "tailwindcss/theme.css" layer(theme);
+@import "@plovent/ui/theme.css";
+@import "@cloudflare/kumo/styles/tailwind";
+@import "tailwindcss/preflight.css" layer(base);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "@plovent/ui/primitives.css";
+
+/*
+ * The sidebar's own pieces folding with it, as Kumo folds its group labels: on
+ * its duration and curve, a block's height to nothing and its text faded, so
+ * nothing below jumps.
+ */
+@utility sidebar-fold {
+	display: grid;
+	grid-template-rows: 1fr;
+	transition:
+		grid-template-rows var(--sidebar-animation-duration) var(--sidebar-easing),
+		opacity var(--sidebar-animation-duration) var(--sidebar-easing);
+	& > * {
+		min-height: 0;
+		overflow: hidden;
+	}
+	:where([data-sidebar="sidebar"][data-state="collapsed"]) & {
+		grid-template-rows: 0fr;
+		opacity: 0;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		transition: none;
+	}
+}
+@utility sidebar-fade {
+	transition: opacity var(--sidebar-animation-duration) var(--sidebar-easing);
+	:where([data-sidebar="sidebar"][data-state="collapsed"]) & {
+		opacity: 0;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		transition: none;
+	}
+}
+
+/* Kumo's components carry their classes in its compiled code. */
+@source "../../node_modules/@cloudflare/kumo/dist";
+
+@layer base {
+	html,
+	body {
+		background: var(--color-kumo-canvas);
+		color: var(--text-color-kumo-default);
+		font-family: var(--font-sans);
+		-webkit-font-smoothing: antialiased;
+	}
+	/*
+	 * Type as Cloudflare's dashboard sets it on its root, which Kumo leaves to
+	 * the app: Inter a touch tighter (-0.01em of 16px, inherited as 0.16px at
+	 * every size) and its open 4, 6 and 9 (cv02-cv04).
+	 */
+	html {
+		letter-spacing: -0.01em;
+		font-feature-settings: "calt", "cv02", "cv03", "cv04";
+	}
+}
+
+/* The KPIs: as many a row as fit at 128px or more, so five sit in one on a laptop. */
+@utility grid-cols-kpis {
+	grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+}
+
+/*
+ * A card whose newer answer is on its way: dimmed, not blanked, so the
+ * screen never empties while a range or a project changes.
+ */
+@utility stale-fade {
+	transition: opacity 200ms var(--ease-gentle);
+	&.is-stale {
+		opacity: 0.55;
+		transition-delay: 150ms;
+	}
+}
+
+/* A ranked row: its share drawn behind it, growing from its start edge. */
+@utility breakdown-row {
+	&::before {
+		content: "";
+		position: absolute;
+		inset: 0;
+		border-radius: var(--radius-corner);
+		background: var(--color-kumo-tint);
+		transform: scaleX(var(--fill, 0));
+		transform-origin: left;
+		transition: transform 240ms var(--ease-out);
+	}
+	&:dir(rtl)::before {
+		transform-origin: right;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		&::before {
+			transition: none;
+		}
+	}
+}
+
+/* The page's column: as wide as Cloudflare's dashboard lets a page's. */
+@theme {
+	--container-page: 1400px;
+}
+
+/*
+ * Charts in the colours of Kumo's ChartPalette (--chart-1, --chart-before and
+ * --chart-axis, from virtual:kumo-chart.css), with the grid the axis text at
+ * 20%, as Kumo's TimeseriesChart draws them.
+ */
+@theme inline {
+	--color-chart-1: var(--chart-1);
+	--color-chart-before: var(--chart-before);
+}
+@utility chart {
+	--chart-grid: color-mix(in srgb, var(--chart-axis) 20%, transparent);
+	color: var(--chart-axis);
+	font-family: var(--font-sans);
+	/* ECharts' entrance, which Kumo keeps: the lines drawn in from the left, easing out. */
+	& .ts-chart__marks {
+		animation: chart-draw 1s cubic-bezier(0.215, 0.61, 0.355, 1);
+	}
+	@media (prefers-reduced-motion: reduce) {
+		& .ts-chart__marks {
+			animation: none;
+		}
+	}
+}
+@keyframes chart-draw {
+	from {
+		clip-path: inset(-4px 100% -4px -4px);
+	}
+	to {
+		clip-path: inset(-4px -4px -4px -4px);
+	}
+}

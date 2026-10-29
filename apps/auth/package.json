@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node scripts/build-player.mjs",
+    "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit && tsc --noEmit -p player",
     "deploy": "node --experimental-strip-types --no-warnings ../../scripts/deploy.ts auth",
     "deploy:direct": "wrangler deploy"

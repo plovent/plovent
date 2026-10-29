@@ -765,7 +765,9 @@ describe("an install, against a stand-in Cloudflare", () => {
 			return new Response(`content of ${urlOf(input)}`);
 		});
 		const state = begin();
-		await run(state, cloudflare, { store: { release: store.release, file: flaky.file } });
+		await run(state, cloudflare, {
+			store: { release: () => store.release(), file: (key) => flaky.file(key) },
+		});
 		expect(finished(installOf(state))).toBe(true);
 		expect(dropped).toBeGreaterThan(2);
 	});
@@ -925,6 +927,7 @@ describe("starting an install", () => {
 				progress: async () => standing.get(id as string) ?? null,
 				carryOn: async () => true,
 				revealAdminToken: async () => null,
+				ownerLink: async () => null,
 				remove: async () => true,
 			}),
 		},

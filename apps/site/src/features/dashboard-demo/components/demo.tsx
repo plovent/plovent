@@ -30,8 +30,7 @@ import {
 	KpiRow,
 	RollStatus,
 } from "../../../components/dashboard/shell.tsx";
-import { Box } from "../../../components/ui/box.tsx";
-import { cx } from "../../../lib/cx.ts";
+import { Box, cx } from "@plovent/ui";
 import { live, ROLL_MS, type LiveEntry } from "../../../lib/live/live.ts";
 import { FUNNEL, FUNNEL_BASE, SAMPLE_EVENTS, sampleWeek, type Day } from "../sample-data.ts";
 

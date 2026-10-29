@@ -1,6 +1,6 @@
 import { type CSSProperties, useRef, useState } from "react";
 
-import { cx } from "../lib/cx.ts";
+import { cx } from "@plovent/ui";
 
 /** The labels in the copy cell trade places: the idle one rises out as another rises in. */
 const LABEL =

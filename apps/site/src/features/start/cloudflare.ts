@@ -114,6 +114,16 @@ export interface Cloudflare {
 	 * where it was shown already, or its day is up.
 	 */
 	revealAdminToken(by: string, accountId: string, installId: string): Promise<string | null>;
+	/**
+	 * A link signing the person who began a done install in to its dashboard
+	 * once, while its admin token is held; null where it isn't, or the
+	 * install isn't theirs; the deployment's refusal, as it said it.
+	 */
+	ownerLink(
+		person: Person,
+		accountId: string,
+		installId: string,
+	): Promise<{ url: string } | { error: string } | null>;
 	/** The installs `by` began in an account that haven't finished: stopped, or still going. */
 	unfinished(by: string, accountId: string): Promise<Install[]>;
 	/** Removes what a stopped install made, with a fresh consent; it goes as it does. */
@@ -285,6 +295,7 @@ export function fakeCloudflare(now: () => number = Date.now): Cloudflare {
 				name: id.n,
 				location: id.l,
 				url: `https://${id.n}.${subdomain}.workers.dev`,
+				dashboard: `https://${id.n}.${subdomain}.workers.dev/`,
 				steps,
 				// The stand-in keeps nothing, so its token can be shown again and again.
 				adminTokenHeld: steps.every((step) => step.state === "done"),
@@ -295,5 +306,11 @@ export function fakeCloudflare(now: () => number = Date.now): Cloudflare {
 		remove: async () => {},
 		revealAdminToken: async (_by, accountId, installId) =>
 			decodeFake(installId)?.a === accountId ? "f".repeat(64) : null,
+		// The stand-in's deployment is none: its link goes where its dashboard would be.
+		ownerLink: async (_person, accountId, installId) => {
+			const id = decodeFake(installId);
+			if (id?.a !== accountId) return null;
+			return { url: `https://${id.n}.${id.a.replace(/^acc-/u, "")}.workers.dev/welcome` };
+		},
 	};
 }

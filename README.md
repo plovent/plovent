@@ -51,7 +51,8 @@ Five minutes is a design setting, not a guaranteed end-to-end upper bound. [ROAD
 | `packages/query`         | The dashboard questions as SQL: funnels, retention, cohorts and trends, with what each one reads and costs, and the authenticated route that answers them                                                                                                                                                                                                                                           |
 | `packages/flags`         | Feature flags (FLAGS.md): PostHog's Rules v2, evaluated and checked as PostHog does, held to its own corpus; each project's flags in a Durable Object; what `/flags` reads from a request |
 | `packages/api`           | The v1 HTTP API (API.md): questions, lists, people, erasure, SQL and exports, tokens and scopes, and its OpenAPI document. Routed by one table of operations and the scope each needs (`operations.ts`), which the document is built from too |
-| `apps/auth`              | Optional authorization server for MCP clients (API.md §9): Better Auth on D1; sign in with an account, a passkey, Cloudflare Access or an API token; tokens bound to `/v0/mcp`. And the pages people use: approving an agent's change requests, and watching session recordings in rrweb's player (apps/auth/README.md) |
+| `apps/auth`              | Where people sign in and use the app (`apps/app`), at the deployment's own address through its binding, and the authorization server for MCP clients (API.md §9): Better Auth on D1; sign in with an account, a passkey, Cloudflare Access or an API token; tokens bound to `/v0/mcp`. And the pages people use: approving an agent's change requests, and watching session recordings in rrweb's player (apps/auth/README.md) |
+| `apps/app`               | The app people use: Vite, TanStack Router and Query, Kumo. One static build, served at the root of each deployment's address by its auth Worker, its calls asked of the API as the person signed in (apps/auth/README.md, "The app") |
 | `packages/mcp`           | The MCP server at `/v0/mcp`: MCP 2026-07-28 and the 2025 era's `initialize`, one tool per question kind or endpoint, each built from the OpenAPI document and answered by the API itself |
 | `packages/sql`           | SQL over virtual tables of events, persons and groups: DataFusion's own parser as WebAssembly, the checks that keep a query to them, the rewrite, and what it costs |
 | `packages/rollup`        | The pre-aggregated table's backfill job and watermark, and the reconciliation that checks it against the events table before it may answer                                                                                                                                                                                                                                              |
@@ -147,8 +148,11 @@ A deployment is two Workers on your Cloudflare account, which must be on
 Workers Paid: Pipelines and Containers need it.
 - **`apps/edge-self`**, the deployment: it takes events, answers the API
   and MCP, runs the hourly cron, and starts the daily job, a Container.
-- **`apps/auth`**, the auth Worker: it signs people in for MCP clients, on
-  D1. Optional, but the steps below make both.
+- **`apps/auth`**, the auth Worker: it signs people in, on D1, serves the
+  app, and is the authorization server for MCP clients. Every deployment
+  has one, answering at the deployment's own address: the deployment hands
+  it a person's pages through its binding, and its own workers.dev address
+  sends people there.
 
 Each one's config is `wrangler.jsonc` in its directory. This repository's
 are the test deployment's. `wrangler.example.jsonc` beside each is the

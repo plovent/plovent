@@ -1,0 +1,151 @@
+import { LayerCard } from "@cloudflare/kumo/components/layer-card";
+import { Tabs } from "@cloudflare/kumo/components/tabs";
+import { ArrowDownRightIcon, ArrowUpRightIcon } from "@phosphor-icons/react";
+import { cx } from "@plovent/ui";
+import type { CSSProperties, ReactNode } from "react";
+
+/** A card on the page's grid, its title row above what it shows. Wide takes both columns. */
+export function Card({
+	title,
+	aside,
+	wide,
+	stale,
+	children,
+}: {
+	title: ReactNode;
+	aside?: ReactNode;
+	wide?: boolean;
+	/** A newer answer is on its way: what's shown dims until it lands. */
+	stale?: boolean;
+	children: ReactNode;
+}) {
+	return (
+		<LayerCard className={cx("min-w-0", wide && "col-span-full")}>
+			<LayerCard.Secondary className="flex min-h-9 flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+				<span>{title}</span>
+				{aside}
+			</LayerCard.Secondary>
+			<LayerCard.Primary>
+				<div className={cx("stale-fade", stale && "is-stale")}>{children}</div>
+			</LayerCard.Primary>
+		</LayerCard>
+	);
+}
+
+/** The KPIs, side by side, wrapping to two a row and then one. */
+export function KpiRow({ stale, children }: { stale?: boolean; children: ReactNode }) {
+	return (
+		<div className={cx("stale-fade col-span-full grid grid-cols-kpis gap-4", stale && "is-stale")}>
+			{children}
+		</div>
+	);
+}
+
+/**
+ * A headline figure: what it counts, the figure, and how it moved from the
+ * period before, green where the move is good and red where it's bad.
+ */
+export function Kpi({
+	label,
+	value,
+	change,
+	increaseIsBad,
+	against,
+}: {
+	label: string;
+	value: ReactNode;
+	/** Percent change from the period before; null where there's nothing to compare. */
+	change: number | null;
+	increaseIsBad: boolean;
+	/** What the change is against, for a screen reader and a tooltip. */
+	against: string;
+}) {
+	const good = change !== null && change !== 0 && change > 0 !== increaseIsBad;
+	const Arrow = change !== null && change < 0 ? ArrowDownRightIcon : ArrowUpRightIcon;
+	return (
+		<LayerCard>
+			<LayerCard.Primary className="flex flex-col gap-1.5">
+				<span className="text-sm text-kumo-subtle">{label}</span>
+				<span className="text-2xl font-semibold tabular-nums text-kumo-strong">{value}</span>
+				<span
+					className={cx(
+						"inline-flex items-center gap-1 text-sm tabular-nums",
+						change === null || change === 0
+							? "text-kumo-subtle"
+							: good
+								? "text-kumo-success"
+								: "text-kumo-danger",
+					)}
+					title={`Against ${against}`}
+				>
+					{change === null ? (
+						"–"
+					) : (
+						<>
+							{change !== 0 && <Arrow size={14} weight="bold" aria-hidden />}
+							{Math.abs(change)}%<span className="sr-only"> against {against}</span>
+						</>
+					)}
+				</span>
+			</LayerCard.Primary>
+		</LayerCard>
+	);
+}
+
+/** Tabs that pick what a card breaks down by. */
+export function CardTabs<T extends string>({
+	tabs,
+	value,
+	onChange,
+}: {
+	tabs: ReadonlyArray<{ value: T; label: string }>;
+	value: T;
+	onChange: (value: T) => void;
+}) {
+	return (
+		<Tabs
+			variant="underline"
+			size="sm"
+			value={value}
+			onValueChange={(next) => onChange(next as T)}
+			tabs={tabs.map((tab) => ({ value: tab.value, label: tab.label }))}
+		/>
+	);
+}
+
+export interface BreakdownRow {
+	key: string;
+	label: ReactNode;
+	/** Its share of the card's first figure, 0 to 1, drawn behind it. */
+	fill: number;
+	value: string;
+}
+
+/** A ranked list: each row's label over a bar of its share, its figure at the end. */
+export function BreakdownList({ head, rows }: { head: [string, string]; rows: BreakdownRow[] }) {
+	return (
+		<div className="flex flex-col gap-0.5 text-sm">
+			<div className="flex justify-between px-2 pb-1 text-xs text-kumo-subtle">
+				<span>{head[0]}</span>
+				<span>{head[1]}</span>
+			</div>
+			<ol className="flex flex-col gap-0.5">
+				{rows.map((row) => (
+					<li
+						key={row.key}
+						className="breakdown-row relative flex min-w-0 items-center justify-between gap-3 px-2 py-1.5"
+						style={{ "--fill": row.fill } as CSSProperties}
+					>
+						<span className="relative min-w-0 truncate text-kumo-default">{row.label}</span>
+						<span className="relative tabular-nums text-kumo-strong">{row.value}</span>
+					</li>
+				))}
+			</ol>
+		</div>
+	);
+}
+
+/** A value set in the monospace face: a path, an id. */
+export function Mono({ children }: { children: ReactNode }) {
+	return <span className="font-mono text-xs">{children}</span>;
+}

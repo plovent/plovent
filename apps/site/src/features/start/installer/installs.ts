@@ -221,6 +221,44 @@ export class Installs extends DurableObject<Env> {
 	}
 
 	/**
+	 * A link that signs the person who began a done install in to its
+	 * dashboard once, as the owner of the deployment's first account
+	 * (apps/auth's owner link), asked with the admin token while it is held,
+	 * which it leaves held. Null where the install isn't theirs or done, or
+	 * the token is gone; the auth Worker's refusal, as it put it.
+	 */
+	async ownerLink(
+		accountId: string,
+		by: string,
+		email: string,
+	): Promise<{ url: string } | { error: string } | null> {
+		const state = await this.theirs(accountId, by);
+		const dashboard = state ? installOf(state).dashboard : undefined;
+		const admin = await unseal<string>(await this.ctx.storage.get<string>("admin"), this.secret);
+		if (!state || currentStep(state) !== undefined || !dashboard || !admin) return null;
+		const origin = new URL(dashboard).origin;
+		const response = await fetch(`${origin}/api/auth/owner-link`, {
+			method: "POST",
+			// Better Auth asks where a request comes from: this is the install, for the person.
+			headers: { "content-type": "application/json", origin },
+			body: JSON.stringify({ token: admin, email, name: email }),
+		}).catch(() => null);
+		const body = (await response?.json().catch(() => null)) as {
+			url?: unknown;
+			message?: unknown;
+		} | null;
+		if (response?.ok && typeof body?.url === "string" && body.url.startsWith(`${origin}/`)) {
+			return { url: body.url };
+		}
+		return {
+			error:
+				typeof body?.message === "string"
+					? body.message
+					: `The dashboard didn't answer${response ? ` (${response.status})` : ""}. Try again.`,
+		};
+	}
+
+	/**
 	 * Carries on an install waiting on the person, with the sign-in their
 	 * consent gave, or one that failed and has been put right. Whether it did.
 	 */

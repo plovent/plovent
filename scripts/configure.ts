@@ -34,7 +34,7 @@
  * object of a deployment that has run would start empty.
  *
  *   node --experimental-strip-types scripts/configure.ts --name <worker> --bucket <bucket> \
- *     (--subdomain <workers.dev subdomain> | --url <https://…> --auth-url <https://…>) \
+ *     (--subdomain <workers.dev subdomain> | --url <https://…>) [--auth-url <https://…>] \
  *     [--project-token phc_…] [--jurisdiction eu|us|fedramp] [--location <hint>] [--dry-run] [--force]
  *
  * `--dry-run` prints both configs and writes nothing.
@@ -328,16 +328,14 @@ function option(name: string): string | undefined {
 
 function main(): number {
 	const usage =
-		"usage: node --experimental-strip-types scripts/configure.ts --name <worker> --bucket <bucket> (--subdomain <workers.dev subdomain> | --url <https://…> --auth-url <https://…>) [--project-token phc_…] [--jurisdiction eu|us|fedramp] [--location <hint>] [--dry-run] [--force]";
+		"usage: node --experimental-strip-types scripts/configure.ts --name <worker> --bucket <bucket> (--subdomain <workers.dev subdomain> | --url <https://…>) [--auth-url <https://…>] [--project-token phc_…] [--jurisdiction eu|us|fedramp] [--location <hint>] [--dry-run] [--force]";
 	const name = option("name");
 	const bucket = option("bucket");
 	const subdomain = option("subdomain");
 	const url = (
 		option("url") ?? (subdomain ? `https://${name}.${subdomain}.workers.dev` : "")
 	).replace(/\/+$/, "");
-	const authUrl = (
-		option("auth-url") ?? (subdomain ? `https://${name}-auth.${subdomain}.workers.dev` : "")
-	).replace(/\/+$/, "");
+	const authUrl = (option("auth-url") ?? url).replace(/\/+$/, "");
 	if (!name || !bucket || !url || !authUrl) {
 		console.error(usage);
 		return 2;
@@ -475,7 +473,7 @@ function main(): number {
 		[
 			`Wrote ${CONFIGS.edge.config} and ${CONFIGS.auth.config}:`,
 			`  the deployment      ${name}, at ${url}`,
-			`  the auth Worker     ${name}-auth, at ${authUrl}, on D1 ${database}`,
+			`  the auth Worker     ${name}-auth, at ${authUrl === url ? "the same address" : authUrl}, on D1 ${database}`,
 			`  the bucket          ${bucket}, and the loop's ${streams.size} streams`,
 			`  the project token   ${projectToken} (public: it ships in every page)`,
 			`  the daily job       ${image}${existing.image ? "" : ", not pushed yet: sh scripts/push-daily-image.sh"}`,

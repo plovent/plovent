@@ -1,10 +1,17 @@
 # @plovent/auth
 
-The deployment's authorization server, for MCP clients that sign a person in
-rather than hold an API token (API.md §9): Better Auth and its MCP plugin, on
-D1, in a Worker of its own beside the deployment's (`apps/edge-self`), since
-Better Auth is 640 KB gzipped and ingest's cold starts should not carry it.
-Optional: without it, `/v0/mcp` takes API tokens alone.
+Where people sign in and use Plovent: the app (`apps/app`), the
+recordings and approval pages, and the deployment's authorization server, for
+MCP clients that sign a person in rather than hold an API token (API.md §9).
+Better Auth and its MCP plugin, on D1, in a Worker of its own beside the
+deployment's (`apps/edge-self`), since Better Auth is 640 KB gzipped and
+ingest's cold starts should not carry it. Every deployment has one, at the
+deployment's own address (`AUTH_URL`): the deployment's Worker hands it the
+routes below through its binding, a browser opening any of the app's routes
+and the app's calls made with a session rather than a token
+(`apps/edge-self/src/app-page.ts`), so a person, their passkeys and their
+assistant see one address. This Worker's own workers.dev address sends
+people there.
 
 A client finds it from the MCP endpoint's 401, registers (by Client ID
 Metadata Document, or Dynamic Client Registration where
@@ -17,11 +24,14 @@ page, `/approve`, is here too (API.md §5.45).
 | --- | --- |
 | `/sign-in` | Sign in by account, passkey, Cloudflare Access or an API token |
 | `/consent` | What an MCP client may do as the person (API.md §9) |
-| `/account`, `/setup` | The person's account; making accounts, with a token that may manage tokens |
+| `/account`, `/setup` | The person's account, offering a password or passkey to anyone without a way back in; making accounts, with a token that may manage tokens |
 | `/approve?request=…&project=…` | A change request an agent made, for the person to approve or deny (API.md §5.45) |
 | `/recordings/{session_id}?project=…` | The player: a session recording, and what happened in it (API.md §9) |
 | `/recordings?project=…` | The project's recordings, newest first |
-| `/api/auth/*` | Better Auth, its OAuth provider and JWKS |
+| `/`, and any other path none of these | The app (`apps/app`), for a person signed in; signing in lands here |
+| `/v0`, `/v0/query` | The app's calls: discovery and questions, asked of the API as the person |
+| `/welcome#<code>` | Where the owner's link lands: signed in once, then a passkey or a password |
+| `/api/auth/*` | Better Auth, its OAuth provider and JWKS; `/api/auth/ways-in` says whether the person signed in can sign in again, and `/api/auth/agents` how many agents they've connected, for the app's first steps |
 
 ## Ways in
 
@@ -31,13 +41,23 @@ page, `/approve`, is here too (API.md §5.45).
 - **Cloudflare Access**, as an OIDC provider, where it is set up
   (`scripts/setup-access.ts`): who passes is Access's to say, and their scopes
   and projects follow their IdP groups, asked again at every refresh.
+- **The owner's link**: the install's done screen asks `POST
+  /api/auth/owner-link` with `ADMIN_TOKEN` as the person opens their
+  dashboard, making the deployment's first account, holding everything, for
+  the email they signed in to Cloudflare with, and a link to `/welcome` that
+  signs in once, within fifteen minutes. Its code rides in the fragment and
+  is kept only as its hash. There they add a passkey or a password
+  (`POST /api/auth/password`). `ADMIN_TOKEN` makes it only while no one can
+  sign in by a password, a passkey or Access; a token with full access may
+  make one at any time, for an account no one has a way into yet
+  (`src/owner-link.ts`).
 - **An API token**: the person is signed in as the token, granting no more
   than it holds, for an hour at a time, with no refresh. The token is checked
   by the API and never stored.
 
 **Not `ADMIN_TOKEN`.** It is the deployment's break-glass credential (API.md
 §3.2): it never expires and reaches everything. Here it signs no one in and
-makes no account; issue yourself a token with it (`POST /v0/tokens`, the
+makes no account but the first owner's; issue yourself a token with it (`POST /v0/tokens`, the
 `admin` template for everything) and use that.
 
 **A token sign-in lasts only while the token does.** Nothing of the token is
@@ -116,6 +136,32 @@ To undo a deploy: `pnpm --filter @plovent/auth exec wrangler rollback
 <version> --message "<why>"`, the version the deploy printed. D1 is not rolled
 back with it: a migration only adds, so an earlier version reads it as before.
 D1 Time Travel restores the database itself (`docs/recovery.md`).
+
+## The app
+
+`src/app.ts` serves the app (`apps/app`), built by Vite and copied into
+`dist/public/` by `scripts/build.mjs`, which wrangler runs before `dev` and
+`deploy`. Every request is the Worker's first (`run_worker_first`), as the
+app's page needs a person signed in, but its hashed scripts, styles and
+fonts under `/_app/`, kept a year, and the player's under `/assets/`.
+
+- **The page** is the app's one `index.html` at `/` and every path that is
+  none of the Worker's own pages, letters, digits, `-` and `_` (the app's
+  install page is `/install`, as `/setup` is the Worker's), its meta tags
+  filled: the deployment's origin, and `/sign-in` to sign in again. It asks
+  the API at this origin's `/v0`, and warns a person with no way to sign in
+  again (`/api/auth/ways-in`), linking their account (`/account`). Its CSP
+  lets in this origin alone, and inline styles, which its charts set custom
+  properties with.
+- **Its calls** pass to the API as the person, as the recordings pages' do:
+  a token of their own for each, five minutes long, its audience `/v0`,
+  `purpose: "app"`, carrying the person's reads and projects. The API takes
+  it on `GET /v0` and `POST /v0/query` alone (`apps/edge-self/src/app-page.ts`).
+  A call from another site, by `Sec-Fetch-Site`, or a question that is not
+  JSON is refused; a lapsed session answers 401, and the page sends the
+  person to sign in and back.
+- The deployment's own Worker sends a browser opening its `/` here; anything
+  else asking it `/` is told its health, as before.
 
 ## The recordings pages
 

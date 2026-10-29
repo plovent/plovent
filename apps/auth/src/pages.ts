@@ -11,7 +11,8 @@ import type { Env } from "./env.ts";
 import { describeProjects, parseProjects } from "./projects.ts";
 import { DESCRIPTIONS, PRESETS } from "@plovent/api/scopes";
 import { API_SCOPES, FULL, OFFLINE, oauthScopes, parseScopes, WRITES } from "./scopes.ts";
-import { recheckSignedIn } from "./token-sign-in.ts";
+import { waysIn } from "./owner-link.ts";
+import { recheckSignedIn, signedInTokenOf } from "./token-sign-in.ts";
 
 const DESCRIBED: Record<string, string> = {
 	...Object.fromEntries(API_SCOPES.map((scope) => [scope, DESCRIPTIONS[scope]])),
@@ -80,6 +81,13 @@ export interface PageOptions {
 	directives?: Record<string, string>;
 }
 
+/**
+ * The shell every page shares, dressed as the app (`apps/app`): its colours
+ * and type are Kumo's, from the app's stylesheet (`index.ts`). Kumo turns
+ * dark by the app's `data-mode`, set by script, and some of these pages run
+ * none, so the dark colours are Kumo's own, copied under the system's
+ * preference.
+ */
 export function page(
 	title: string,
 	body: string,
@@ -90,7 +98,8 @@ export function page(
 	const directives: Record<string, string> = {
 		"default-src": "'self'",
 		"script-src": `'nonce-${nonce}'`,
-		"style-src": "'unsafe-inline'",
+		// The app's stylesheet, for its colours and type (`index.ts`), and each page's own.
+		"style-src": "'self' 'unsafe-inline'",
 		"img-src": "'self' https: data:",
 		"form-action": "'self'",
 		"frame-ancestors": "'none'",
@@ -99,21 +108,42 @@ export function page(
 	};
 	return new Response(
 		`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${escape(title)} · Plovent</title>
+<title>${escape(title)} · Plovent</title><meta name="plovent-page">
 <style>
-:root{color-scheme:light dark;--fg:#1b1f24;--muted:#5b6470;--line:#d5dae0;--bg:#fff;--accent:#2457d6;--danger:#b42318}
-@media (prefers-color-scheme:dark){:root{--fg:#e6e9ee;--muted:#9aa4b0;--line:#343a42;--bg:#12151a;--accent:#7aa2ff;--danger:#ff8a80}}
-body{font:16px/1.5 system-ui,sans-serif;color:var(--fg);background:var(--bg);margin:0;padding:24px 16px}
-main{max-width:28rem;margin:0 auto}h1{font-size:1.4rem;margin:0 0 .25rem}p.lead{color:var(--muted);margin:0 0 1.5rem}
-form,section{border:1px solid var(--line);border-radius:10px;padding:16px;margin:0 0 16px}
-label{display:block;font-size:.9rem;margin:.5rem 0 .25rem}input[type=email],input[type=password],input[type=text]{width:100%;box-sizing:border-box;padding:.55rem .6rem;border:1px solid var(--line);border-radius:6px;background:transparent;color:inherit;font:inherit}
-button{font:inherit;padding:.55rem .9rem;border-radius:6px;border:1px solid var(--accent);background:var(--accent);color:#fff;cursor:pointer;margin-top:.75rem}
-button.secondary{background:transparent;color:var(--accent)}button.danger{border-color:var(--danger);background:transparent;color:var(--danger)}
+:root{color-scheme:light dark;--bg:var(--color-kumo-canvas,#f7f7f8);--card:var(--color-kumo-base,#fff);--line:var(--color-kumo-line,#d9d9de);--hair:var(--color-kumo-hairline,#e7e7ea);--fg:var(--text-color-kumo-default,#262626);--strong:var(--text-color-kumo-strong,#111);--muted:var(--text-color-kumo-subtle,#6b6b70);--brand:var(--color-kumo-brand,#0051c3);--brand-hover:var(--color-kumo-brand-hover,#003d93);--focus:var(--color-kumo-focus,#0051c3);--danger:var(--text-color-kumo-danger,#c5221f);--control:var(--color-kumo-control,#fff);--fill:var(--color-kumo-fill-hover,#f0f0f2);--link:var(--text-color-kumo-link,var(--brand));--warn-bg:var(--color-kumo-warning-tint,#fff4e5);--warn:var(--text-color-kumo-warning,#8a4b00);--ease:cubic-bezier(.23,1,.32,1)}
+@media (prefers-color-scheme:dark){:root{--bg:oklch(10% 0 0);--card:oklch(17% 0 0);--line:oklch(32% 0 0);--hair:oklch(26.9% 0 0);--fg:oklch(97% 0 0);--strong:oklch(98.5% 0 0);--muted:oklch(70.8% 0 0);--brand:oklch(51.948% .2324 260);--brand-hover:oklch(48.8% .243 264.376);--focus:oklch(93.5% 0 0);--danger:oklch(70.4% .191 22.216);--control:oklch(21% .006 285.885);--fill:oklch(37.1% 0 0);--link:oklch(70.7% .165 254.624);--warn-bg:oklch(35.3% .079 65/.37);--warn:oklch(75% .183 55.934)}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100svh;background:var(--bg);color:var(--fg);font:14px/1.5 var(--font-sans,ui-sans-serif,system-ui,sans-serif);-webkit-font-smoothing:antialiased;padding:max(48px,12svh) 16px 48px}
+main{max-width:380px;margin:0 auto}main.wide{max-width:720px}
+.brand{display:flex;align-items:center;gap:10px;margin:0 0 28px;color:var(--strong);font-weight:600;font-size:15px;text-decoration:none;width:max-content}.brand img{width:28px;height:28px}
+h1{font-size:20px;line-height:1.3;font-weight:600;letter-spacing:-.01em;color:var(--strong);margin:0 0 4px}
+p.lead{color:var(--muted);margin:0 0 20px}
+form,section,.card{background:var(--card);border:1px solid var(--hair);border-radius:12px;padding:20px;margin:0 0 12px;box-shadow:0 1px 2px rgb(0 0 0/.04)}
+.card form{background:none;border:0;border-radius:0;padding:0;margin:0;box-shadow:none}
+strong{color:var(--strong);font-weight:600}
+label{display:block;font-size:13px;font-weight:500;color:var(--strong);margin:14px 0 6px}label:first-of-type{margin-top:0}
+input[type=email],input[type=password],input[type=text]{display:block;width:100%;height:36px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--control);color:inherit;font:inherit;transition:border-color .15s,box-shadow .15s}
+input:focus-visible{outline:none;border-color:var(--focus);box-shadow:0 0 0 3px color-mix(in oklab,var(--focus) 22%,transparent)}
+button{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:0 14px;margin-top:16px;font:inherit;font-weight:500;border-radius:8px;border:1px solid transparent;background:var(--brand);color:#fff;cursor:pointer;transition:background-color .15s,border-color .15s,transform .16s var(--ease)}
+button:active{transform:scale(.97)}button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+button.secondary{background:var(--card);color:var(--strong);border-color:var(--line)}
+button.danger{background:transparent;color:var(--danger);border-color:color-mix(in oklab,var(--danger) 40%,transparent)}
+@media (hover:hover){button:hover{background:var(--brand-hover)}button.secondary:hover{background:var(--fill)}button.danger:hover{background:color-mix(in oklab,var(--danger) 8%,transparent)}}
+.full,.card form button{width:100%}
+.or{display:flex;align-items:center;gap:12px;margin:16px 0 0;color:var(--muted);font-size:12px}.or::before,.or::after{content:"";flex:1;height:1px;background:var(--hair)}
+details{margin:16px 0 0}summary{cursor:pointer;color:var(--muted);font-size:13px;width:max-content;list-style:none}summary::-webkit-details-marker{display:none}details[open] summary,summary:hover{color:var(--strong)}details form{margin-top:12px}
+a{color:var(--link)}
 .scope{display:flex;gap:.6rem;align-items:flex-start;margin:.5rem 0}.scope small{display:block;color:var(--muted)}
-pre{white-space:pre-wrap;word-break:break-word;font-size:.8rem;margin:.25rem 0}blockquote{margin:.25rem 0;padding-left:.75rem;border-left:3px solid var(--line)}
-table.changes{width:100%;border-collapse:collapse;font-size:.85rem}table.changes td,table.changes th{border-top:1px solid var(--line);padding:.3rem;vertical-align:top;text-align:left}
-.error{color:var(--danger);min-height:1.5em}.muted{color:var(--muted);font-size:.9rem}code{font-size:.85em}
-</style>${options.head?.(nonce) ?? ""}</head><body><main${options.wide ? ` class="wide"` : ""}>${body}<p class="error" id="error" role="alert"></p></main>
+pre{white-space:pre-wrap;word-break:break-word;font-size:12px;margin:.25rem 0}blockquote{margin:.25rem 0;padding-left:.75rem;border-left:3px solid var(--line)}
+table.changes{width:100%;border-collapse:collapse;font-size:13px}table.changes td,table.changes th{border-top:1px solid var(--hair);padding:.3rem;vertical-align:top;text-align:left}
+.notice{background:var(--warn-bg);color:var(--warn);border-radius:10px;padding:10px 12px;margin:0 0 12px;font-size:13px}
+.sep{height:1px;background:var(--hair);margin:20px -20px}
+.row{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-top:16px}.row form{background:none;border:0;padding:0;margin:0;box-shadow:none}.row button{margin:0}
+a.button{display:inline-flex;align-items:center;height:36px;padding:0 14px;border-radius:8px;background:var(--brand);color:#fff;text-decoration:none;font-weight:500;transition:background-color .15s,transform .16s var(--ease)}a.button:active{transform:scale(.97)}a.button.secondary{background:var(--card);color:var(--strong);border:1px solid var(--line)}
+@media (hover:hover){a.button:hover{background:var(--brand-hover)}a.button.secondary:hover{background:var(--fill)}}
+.scopes{line-height:1.9;margin:8px 0 0}
+.error{color:var(--danger);min-height:1.5em;font-size:13px;margin:8px 0 0}.muted{color:var(--muted);font-size:13px;margin:4px 0 0}code{font-family:var(--font-mono,ui-monospace,monospace);font-size:.85em}
+</style>${options.head?.(nonce) ?? ""}</head><body><main${options.wide ? ` class="wide"` : ""}><a class="brand" href="/"><img src="/mark.png" alt="">Plovent</a>${body}<p class="error" id="error" role="alert"></p></main>
 ${script ? `<script nonce="${nonce}">${SHARED}${script}</script>` : ""}</body></html>`,
 		{
 			status: options.status ?? 200,
@@ -150,23 +180,23 @@ async function call(path, body, method = "POST") {
   if (!r.ok) throw new Error(data.message || data.error_description || data.error || "That did not work (" + r.status + ")");
   return data;
 }
-const go = (data, fallback = "/account") => { location.href = data.url || data.redirect_uri || data.redirectTo || fallback; };
+const go = (data, fallback = "/") => { location.href = data.url || data.redirect_uri || data.redirectTo || fallback; };
 const b64u = { buf: (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), (c) => c.charCodeAt(0)),
   str: (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "") };
 `;
 
 /**
  * The sign-in page's script. A sign-in that one of this Worker's own pages
- * sent here goes back to it after (`next`): an approval page, or the
- * recordings' (`recordings.ts`), and nothing else, so the parameter sends no
- * one off the site.
+ * sent here goes back to it after (`next`): an approval page, the
+ * recordings' (`recordings.ts`) or one of the app's (`app.ts`), and nothing
+ * else, so the parameter sends no one off the site. Otherwise, the app.
  */
 const signInScript = `
-const next = (() => { const n = new URLSearchParams(location.search).get("next"); return n && /^\\/(approve\\?request=[0-9]+&project=[A-Za-z0-9_.%-]+|recordings(\\/[A-Za-z0-9-]{1,70})?(\\?project=[A-Za-z0-9_.%-]+)?)$/.test(n) ? n : null; })();
+const next = (() => { const n = new URLSearchParams(location.search).get("next"); return n && /^\\/(approve\\?request=[0-9]+&project=[A-Za-z0-9_.%-]+|recordings(\\/[A-Za-z0-9-]{1,70})?(\\?project=[A-Za-z0-9_.%-]+)?|([A-Za-z0-9_-]+(\\/[A-Za-z0-9_-]+)*)?(\\?[A-Za-z0-9_.%=&-]*)?)$/.test(n) ? n : null; })();
 const on = (id, fn) => document.getElementById(id)?.addEventListener("submit", async (e) => { e.preventDefault(); try { await fn(new FormData(e.target)); } catch (err) { fail(err); } });
 on("password", async (f) => go(await call("/sign-in/email", { email: f.get("email"), password: f.get("password") }), next || undefined));
 on("token", async (f) => go(await call("/sign-in/api-token", { token: f.get("token") }), next || undefined));
-on("access", async () => go(await call("/sign-in/social", { provider: "${ACCESS_PROVIDER}", callbackURL: next || "/account" })));
+on("access", async () => go(await call("/sign-in/social", { provider: "${ACCESS_PROVIDER}", callbackURL: next || "/" })));
 on("passkey", async () => {
   const o = await call("/passkey/generate-authenticate-options", null, "GET");
   const c = await navigator.credentials.get({ publicKey: { ...o, challenge: b64u.buf(o.challenge),
@@ -179,17 +209,18 @@ on("passkey", async () => {
 
 export function signIn(env: Env): Response {
 	const access = accessConfigured(env)
-		? `<form id="access"><strong>Cloudflare Access</strong><p class="muted">Sign in with your organization's identity provider.</p><button>Continue with Cloudflare Access</button></form>`
+		? `<form id="access"><button class="secondary">Continue with Cloudflare Access</button></form>`
 		: "";
 	return page(
 		"Sign in",
-		`<h1>Sign in</h1><p class="lead">to give an assistant access to this project's analytics.</p>
-<form id="password"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="username webauthn" required>
+		`<h1>Sign in</h1><p class="lead">${escape(new URL(env.AUTH_URL).host)}</p>
+<div class="card"><form id="password"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="username webauthn" required>
 <label for="pw">Password</label><input id="pw" name="password" type="password" autocomplete="current-password" required><button>Sign in</button></form>
-<form id="passkey"><strong>Passkey</strong><p class="muted">If you have added one to your account.</p><button class="secondary">Sign in with a passkey</button></form>
-${access}
-<form id="token"><strong>API token</strong><p class="muted">Sign in as a Plovent API token: you can grant no more than it holds, for an hour at a time, and only while it lasts. It is checked, never stored. Not <code>ADMIN_TOKEN</code>: issue yourself a token with it.</p>
-<label for="t">Token</label><input id="t" name="token" type="password" autocomplete="off" required><button class="secondary">Sign in with a token</button></form>`,
+<div class="or">or</div>
+<form id="passkey"><button class="secondary">Sign in with a passkey</button></form>
+${access}</div>
+<details><summary>Sign in with an API token</summary>
+<form id="token"><label for="t">API token</label><input id="t" name="token" type="password" autocomplete="off" required><p class="muted">Checked, never stored. You can grant only what it holds, while it lasts. Not <code>ADMIN_TOKEN</code>.</p><button class="secondary full">Sign in with the token</button></form></details>`,
 		signInScript,
 	);
 }
@@ -298,21 +329,8 @@ document.getElementById("deny").addEventListener("click", async () => { try { go
 	);
 }
 
-export async function account(request: Request, auth: Auth): Promise<Response> {
-	const session = await auth.api.getSession({ headers: request.headers });
-	if (!session) return Response.redirect(new URL("/sign-in", request.url).toString(), 302);
-	const scopes = parseScopes((session.user as { scopes?: string }).scopes).filter(
-		(s) => s !== OFFLINE,
-	);
-	const projects = parseProjects((session.user as { projects?: unknown }).projects);
-	return page(
-		"Account",
-		`<h1>${escape(session.user.name)}</h1><p class="lead">${escape(session.user.email)}</p>
-<section><strong>May grant</strong><p class="muted">${scopes.map((s) => `<code>${escape(s)}</code>`).join(", ") || "nothing"}</p></section>
-<section><strong>Acts on</strong><p class="muted">${escape(describeProjects(projects))}</p></section>
-<form id="add-passkey"><strong>Passkeys</strong><p class="muted">Sign in with your device instead of a password.</p><button class="secondary">Add a passkey</button></form>
-<form id="sign-out"><button class="danger">Sign out</button></form>`,
-		`
+/** Adding a passkey, from a form `#add-passkey`: the account page's, and the welcome page's. */
+const ADD_PASSKEY = `
 document.getElementById("add-passkey").addEventListener("submit", async (e) => { e.preventDefault(); try {
   const o = await call("/passkey/generate-register-options", null, "GET");
   const c = await navigator.credentials.create({ publicKey: { ...o, challenge: b64u.buf(o.challenge), user: { ...o.user, id: b64u.buf(o.user.id) },
@@ -321,7 +339,76 @@ document.getElementById("add-passkey").addEventListener("submit", async (e) => {
   await call("/passkey/verify-registration", { response: { id: c.id, rawId: b64u.str(c.rawId), type: c.type,
     authenticatorAttachment: c.authenticatorAttachment || undefined, response: { clientDataJSON: b64u.str(r.clientDataJSON),
     attestationObject: b64u.str(r.attestationObject), transports: r.getTransports ? r.getTransports() : [] } } });
-  document.getElementById("error").textContent = "Passkey added."; } catch (err) { fail(err); } });
+  document.querySelector("#add-passkey .muted").textContent = "Passkey added.";
+  document.getElementById("no-way-in")?.remove(); } catch (err) { fail(err); } });`;
+
+/** A password, for a person without one, from a form `#set-password`: the welcome page's, and the account page's. */
+const SET_PASSWORD_FORM = `<form id="set-password"><strong>Password</strong><label for="pw">New password, 12 characters or more</label><input id="pw" name="password" type="password" autocomplete="new-password" minlength="12" required><button class="secondary">Set password</button></form>`;
+const SET_PASSWORD = `
+document.getElementById("set-password").addEventListener("submit", async (e) => { e.preventDefault(); try {
+  await call("/password", { password: new FormData(e.target).get("password") });
+  e.target.replaceChildren(Object.assign(document.createElement("p"), { textContent: "Password set." }));
+  document.getElementById("no-way-in")?.remove();
+} catch (err) { fail(err); } });`;
+
+/**
+ * Where the owner's link lands (`owner-link.ts`): its code, from the
+ * fragment, spent at once and wiped from the address, signing them in; then
+ * a passkey or a password, as the link signs in once, and on to the app.
+ */
+export function welcome(): Response {
+	return page(
+		"Welcome",
+		`<div id="signing-in"><h1>Signing you in</h1></div>
+<div id="spent" hidden><h1>This link has been used</h1><p class="lead">Each link signs in once, within fifteen minutes. <a href="/sign-in">Sign in</a>, or open the dashboard again from the install.</p></div>
+<div id="welcome" hidden><h1>Welcome, <span id="name"></span></h1><p class="lead">This link worked once. Add a way to sign in again.</p>
+<div class="card"><form id="add-passkey"><strong>Passkey</strong><p class="muted">Sign in with your device.</p><button>Add a passkey</button></form>
+<div class="sep"></div>${SET_PASSWORD_FORM}</div>
+<div class="row"><span></span><a class="button secondary" href="/">Open Plovent</a></div></div>`,
+		`
+const code = location.hash.slice(1);
+history.replaceState(null, "", location.pathname);
+const show = (id) => { for (const part of ["signing-in", "spent", "welcome"]) document.getElementById(part).hidden = part !== id; };
+(async () => { try {
+  if (!code) throw new Error("no code");
+  const { user } = await call("/sign-in/owner-link", { code });
+  document.getElementById("name").textContent = user.name;
+  show("welcome");
+} catch { show("spent"); } })();
+${ADD_PASSKEY}
+${SET_PASSWORD}`,
+	);
+}
+
+export async function account(request: Request, auth: Auth): Promise<Response> {
+	const session = await auth.api.getSession({ headers: request.headers });
+	if (!session) return Response.redirect(new URL("/sign-in", request.url).toString(), 302);
+	const scopes = parseScopes((session.user as { scopes?: string }).scopes).filter(
+		(s) => s !== OFFLINE,
+	);
+	const projects = parseProjects((session.user as { projects?: unknown }).projects);
+	// People signed in as a token sign in again with it; anyone else, by their own ways in.
+	const asToken = signedInTokenOf(session.user.email) !== null;
+	const ways = asToken ? null : await waysIn(await auth.$context, session.user.id);
+	const noWayIn = ways !== null && !ways.password && !ways.access && ways.passkeys === 0;
+	const { name, email } = session.user;
+	const passkeys = ways?.passkeys ?? 0;
+	return page(
+		"Account",
+		`<h1>${escape(name)}</h1><p class="lead">${name === email ? "Your account" : escape(email)}</p>
+${noWayIn ? `<p id="no-way-in" class="notice" role="status">You can't sign in again yet. Add a passkey or a password before you sign out.</p>` : ""}
+${
+	ways
+		? `<div class="card"><form id="add-passkey"><strong>Passkey</strong><p class="muted">${passkeys === 0 ? "Sign in with your device." : passkeys === 1 ? "One added." : `${passkeys} added.`}</p><button class="secondary">Add a passkey</button></form>
+<div class="sep"></div>${ways.password ? `<strong>Password</strong><p class="muted">Set.</p>` : SET_PASSWORD_FORM}</div>`
+		: `<form id="add-passkey"><strong>Passkey</strong><p class="muted">Sign in with your device.</p><button class="secondary">Add a passkey</button></form>`
+}
+<div class="card"><strong>Acts on</strong><p class="muted">${escape(describeProjects(projects))}</p>
+<details><summary>May grant ${scopes.length === 1 ? "one scope" : `${scopes.length} scopes`}</summary><p class="muted scopes">${scopes.map((s) => `<code>${escape(s)}</code>`).join(" ") || "nothing"}</p></details></div>
+<div class="row"><a class="button secondary" href="/">Open Plovent</a><form id="sign-out"><button class="danger">Sign out</button></form></div>`,
+		`
+${ADD_PASSKEY}
+${ways && !ways.password ? SET_PASSWORD : ""}
 document.getElementById("sign-out").addEventListener("submit", async (e) => { e.preventDefault(); try { await call("/sign-out", {}); location.href = "/sign-in"; } catch (err) { fail(err); } });`,
 	);
 }

@@ -1,3 +1,8 @@
+/* The faces, self-hosted variable woff2. */
+@import "@fontsource-variable/inter/wght.css";
+@import "@fontsource-variable/inter-tight/wght.css";
+@import "@fontsource-variable/jetbrains-mono/wght.css";
+
 /*
  * Metric-matched fallbacks: local faces scaled so text takes the same space
  * before the webfonts arrive as after, and lines break in the same places.

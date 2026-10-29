@@ -7,7 +7,7 @@
 
 import type { CSSProperties, ReactNode } from "react";
 
-import { cx } from "../lib/cx.ts";
+import { cx } from "@plovent/ui";
 import { Morph } from "./morph.tsx";
 
 export interface PriceRow {

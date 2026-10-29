@@ -12,6 +12,11 @@
   ],
   "homepage": "https://plovent-site.example.workers.dev/docs",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/plovent/plovent.git",
+    "directory": "packages/worker"
+  },
   "files": [
     "dist",
     "README.md",

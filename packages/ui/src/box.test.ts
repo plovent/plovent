@@ -13,7 +13,7 @@ const expand = (pattern: string): string[] => {
 		.flatMap((option) => expand(pattern.replace(braces[0], option)));
 };
 
-const css = readFileSync(new URL("../../styles/primitives.css", import.meta.url), "utf8");
+const css = readFileSync(new URL("../styles/primitives.css", import.meta.url), "utf8");
 const generated = [...css.matchAll(/@source inline\("([^"]+)"\)/g)].flatMap(([, pattern]) =>
 	expand(pattern ?? ""),
 );

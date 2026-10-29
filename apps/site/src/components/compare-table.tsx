@@ -1,6 +1,6 @@
 import { Fragment } from "react";
 
-import { cx } from "../lib/cx.ts";
+import { cx } from "@plovent/ui";
 
 export type Mark = "yes" | "partial" | "no" | "paid" | "soon";
 

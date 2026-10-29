@@ -2,7 +2,7 @@ import { FaqList } from "../../../components/faq.tsx";
 import { AskYourOwn } from "../../../components/feedback-prompt.tsx";
 import { Section } from "../../../components/section.tsx";
 import { Tweak } from "../../../components/tweak.tsx";
-import { Box } from "../../../components/ui/box.tsx";
+import { Box } from "@plovent/ui";
 import { live } from "../../../lib/live/live.ts";
 import { FAQ } from "../compare/compare.data.ts";
 

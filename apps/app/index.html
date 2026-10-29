@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="color-scheme" content="light dark" />
+		<!--
+			Where the deployment's API is, the deployment itself, where a person
+			signs in again and their account, for the host to fill as it serves
+			this page: plovent.com the path it forwards to a deployment's API.
+			Empty, this page's own origin's /v0 (a deployment's auth Worker asks
+			its API there), and no sign-in or account.
+		-->
+		<meta name="plovent-api" content="" />
+		<meta name="plovent-deployment" content="" />
+		<meta name="plovent-sign-in" content="" />
+		<meta name="plovent-account" content="" />
+		<link rel="icon" href="/mark.png" />
+		<title>Plovent</title>
+	</head>
+	<body>
+		<div id="app"></div>
+		<script type="module" src="/src/main.tsx"></script>
+	</body>
+</html>

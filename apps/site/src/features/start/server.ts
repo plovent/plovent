@@ -135,6 +135,20 @@ export const revealAdminToken = createServerFn({ method: "POST" })
 		};
 	});
 
+/**
+ * A link that signs the person in to a done install's dashboard once, as its
+ * owner: made as they ask, good for fifteen minutes.
+ */
+export const openDashboard = createServerFn({ method: "POST" })
+	.validator((input: { accountId: string; installId: string }) => input)
+	.handler(async ({ data }) => {
+		const { cloudflare, session } = await sessionFor();
+		const link = await cloudflare.ownerLink(session.person, data.accountId, data.installId);
+		return (
+			link ?? { error: "The install no longer holds what signs you in. Sign in on the dashboard." }
+		);
+	});
+
 /** Where the stand-in keeps the hosted waitlist, in `vite dev`. */
 const devWaitlist = new Map<string, string>();
 

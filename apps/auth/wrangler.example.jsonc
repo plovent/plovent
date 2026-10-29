@@ -3,9 +3,9 @@
   // `pnpm configure` writes wrangler.jsonc from it (scripts/configure.ts), or
   // copy it there and fill them in by hand. README.md, "Deploy your own".
   "$schema": "../../node_modules/wrangler/config-schema.json",
-  // The authorization server MCP clients send people to (API.md §9):
-  // optional, beside the deployment's own Worker. Without it, /v0/mcp takes API
-  // tokens alone.
+  // The auth Worker, beside the deployment's own: where people sign in and use
+  // the app, at its root, and the authorization server MCP clients send them
+  // to (API.md §9). Every deployment has one.
   "name": "{{name}}-auth",
   "main": "src/index.ts",
   // Node compat is default-on for dates >= 2026-08-04, which Better Auth needs.
@@ -64,8 +64,14 @@
   ],
 
   // The recordings pages' script and styles (`player/`: rrweb's Replayer and
-  // the player), served from this Worker's own origin, never a CDN. Built
-  // before every `wrangler dev` and `wrangler deploy`; anything else is the Worker's.
-  "build": { "command": "node scripts/build-player.mjs", "watch_dir": "player" },
-  "assets": { "directory": "./dist/public" },
+  // the player) under /assets/, and the app (`apps/app`) at the root, its
+  // files under /_app/, served from this Worker's own origin, never a CDN.
+  // Built before every `wrangler dev` and `wrangler deploy`. Everything but
+  // those files is the Worker's first: the app's page needs a person signed in.
+  "build": { "command": "node scripts/build.mjs", "watch_dir": ["player", "../app/src"] },
+  "assets": {
+    "directory": "./dist/public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/*", "!/assets/*", "!/_app/*", "!/mark.png"],
+  },
 }

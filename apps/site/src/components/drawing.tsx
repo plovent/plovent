@@ -1,6 +1,6 @@
 import type { CSSProperties, PointerEvent, ReactNode, Ref } from "react";
 
-import { cx } from "../lib/cx.ts";
+import { cx } from "@plovent/ui";
 
 /**
  * An Anatomy drawing (scripts/anatomy): an isometric machine a build script

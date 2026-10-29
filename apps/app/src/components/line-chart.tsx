@@ -1,0 +1,236 @@
+/**
+ * The line chart, drawn by TanStack Charts in the look of Kumo's
+ * TimeseriesChart (Cloudflare's dashboard charts): its palette and axis
+ * greys, dashed grid, tick stubs, a 2px line over a fading fill, a rule and
+ * dots where the pointer rests, and Kumo's tooltip beside the pointer.
+ *
+ * Its colours come from Kumo itself (vite.config.ts reads them as the app is
+ * built), so a Kumo update recolours it. The rest
+ * is copied from Kumo's chart code; kumo-chart.test.tsx records what Kumo asks
+ * of ECharts and fails when an update changes it, to be copied across here.
+ */
+
+import { areaY, defineChart, dot, lineY, whenFocused } from "@tanstack/charts";
+import { crosshair } from "@tanstack/charts/crosshair";
+import { decorative } from "@tanstack/charts/mark/decorative";
+import { Chart } from "@tanstack/charts/react/tooltip";
+import { scaleLinear } from "@tanstack/charts/scales/linear";
+import { tooltip } from "@tanstack/charts/tooltip";
+
+import "virtual:kumo-chart.css";
+
+import { formatPeriod, formatPeriodTitle, startsDay } from "../lib/format.ts";
+
+interface Row {
+	i: number;
+	value: number;
+	series: string;
+}
+
+/** Kumo's `gradient`: the series colour at 40% at the top, gone at the bottom. */
+const FILL = "chart-fill";
+
+/** Kumo's x axis asks ECharts for five splits; this lands on as many labels. */
+const X_TICKS = 5;
+
+/** The steps a time axis takes between labels, in periods, as ECharts rounds them. */
+const STEPS = { hour: [1, 2, 3, 4, 6, 12, 24], day: [1, 2, 3, 7, 14, 30], week: [1, 2, 4, 8, 13] };
+
+/** Below this many, a count's axis marks each whole number, as Kumo's minimum interval of 1 does. */
+const FEW = 5;
+
+const HEIGHT = 240;
+
+/**
+ * This period's line over a fill, and the period before's dashed, with both
+ * figures where the pointer rests.
+ */
+export function LineChart({
+	periods,
+	interval,
+	timeZone,
+	current,
+	previous,
+	format,
+	label,
+	currentName,
+	previousName,
+}: {
+	/** Each period's start. */
+	periods: readonly string[];
+	interval: "hour" | "day" | "week";
+	/** The zone the periods were counted in. */
+	timeZone: string;
+	current: readonly number[];
+	previous?: readonly number[] | undefined;
+	format: (n: number) => string;
+	/** What the chart shows, for a screen reader. */
+	label: string;
+	currentName: string;
+	previousName: string;
+}) {
+	const titles = periods.map((period) => formatPeriodTitle(period, interval, timeZone));
+	// A new definition redraws the chart; the React Compiler keeps this one while its inputs hold.
+	const definition = (() => {
+		const n = current.length;
+		// Among hours, a day's start is named by its date, in bold, as Kumo's time axis does.
+		const bold =
+			interval === "hour"
+				? [...periods.keys()].filter((i) => startsDay(periods[i] ?? "", timeZone))
+				: [];
+		const labels = periods.map((period, i) =>
+			bold.includes(i)
+				? formatPeriodTitle(period, "day", timeZone)
+				: formatPeriod(period, interval, timeZone),
+		);
+		const now = current.map((value, i) => ({ i, value, series: currentName }));
+		const before =
+			previous?.length === n
+				? previous.map((value, i) => ({ i, value, series: previousName }))
+				: [];
+		const steps = STEPS[interval];
+		const step = steps.find((each) => each >= (n - 1) / X_TICKS) ?? steps.at(-1) ?? 1;
+		// Labels fall on whole steps from the first day's start, so none crowds it.
+		const from = (bold[0] ?? 0) % step;
+		const ticks = [...labels.keys()].filter((i) => i >= from && (i - from) % step === 0);
+		const all = [...current, ...(previous ?? [])];
+		const top = Math.max(0, ...all);
+		const whole =
+			all.every(Number.isInteger) && top < FEW
+				? Array.from({ length: Math.max(1, Math.ceil(top)) + 1 }, (_, i) => i)
+				: undefined;
+		const y = (row: Row) => row.value;
+		return defineChart({
+			marks: [
+				// The fill isn't something to point at: the pointer finds the lines.
+				decorative(areaY(now, { x: "i", y1: 0, y2: y, fill: `url(#${FILL})` })),
+				decorative(
+					lineY(before, {
+						x: "i",
+						y,
+						stroke: "var(--chart-before)",
+						strokeWidth: 2,
+						strokeDasharray: "8 4",
+						lineCap: "butt",
+						lineJoin: "miter",
+					}),
+				),
+				decorative(
+					lineY(now, {
+						x: "i",
+						y,
+						stroke: "var(--chart-1)",
+						strokeWidth: 2,
+						lineCap: "butt",
+						lineJoin: "miter",
+					}),
+				),
+				// What the pointer finds: both series in one mark, so a period gathers both figures.
+				dot([...before, ...now], { id: "periods", x: "i", y, z: "series", r: 0 }),
+				crosshair({ x: { stroke: "var(--chart-axis)", strokeOpacity: 0.3 }, y: false }),
+				whenFocused(dot(before, { x: "i", y, r: 3, fill: "var(--chart-before)" }), { match: "x" }),
+				whenFocused(dot(now, { x: "i", y, r: 3, fill: "var(--chart-1)" }), { match: "x" }),
+			],
+			scales: {
+				x: {
+					scale: scaleLinear,
+					axis: {
+						line: false,
+						ticks: {
+							values: ticks,
+							size: 5,
+							padding: 8,
+							line: { stroke: "var(--chart-axis)", strokeOpacity: 1 },
+							format: (i) => labels[i] ?? "",
+						},
+						tickLabels: {
+							fontSize: 12,
+							fontWeight: ({ value }) => (bold.includes(value) ? 700 : 400),
+							thin: { minGap: 12, keep: bold },
+						},
+					},
+				},
+				y: {
+					scale: scaleLinear,
+					nice: true,
+					grid: { stroke: "var(--chart-grid)", strokeOpacity: 1, strokeDasharray: "4 2" },
+					axis: {
+						line: false,
+						ticks: {
+							size: 5,
+							padding: 15,
+							line: { stroke: "var(--chart-axis)", strokeOpacity: 1 },
+							...(whole && { values: whole }),
+							format,
+						},
+						tickLabels: { fontSize: 12 },
+					},
+				},
+			},
+			margin: { top: 12, right: 24 },
+			gradients: [
+				{
+					id: FILL,
+					x1: 0,
+					y1: 0,
+					x2: 0,
+					y2: 1,
+					stops: [
+						{ offset: 0, color: "var(--chart-1)", opacity: 0.4 },
+						{ offset: 1, color: "var(--chart-1)", opacity: 0 },
+					],
+				},
+			],
+			theme: { foreground: "var(--chart-axis)", muted: "var(--chart-axis)" },
+			focus: "group-x",
+			maxFocusDistance: Number.POSITIVE_INFINITY,
+			focusRing: false,
+			tooltip: {
+				use: tooltip,
+				className: "chart-tooltip",
+				anchor: "pointer",
+				placement: ["bottom-right", "bottom-left", "top-right", "top-left"],
+				offset: 12,
+				sticky: false,
+			},
+		});
+	})();
+
+	return (
+		<Chart
+			className="chart"
+			definition={definition}
+			height={HEIGHT}
+			ariaLabel={label}
+			renderTooltipBody={({ points }) => {
+				const at = points[0]?.datum.i;
+				const rows = [...points].sort((a, b) => b.datum.value - a.datum.value);
+				return (
+					<div className="max-w-xs min-w-37.5 rounded-lg bg-kumo-base p-2 shadow-md outline-1 outline-kumo-line">
+						<div className="mb-1 text-xs font-semibold text-kumo-default">
+							{at === undefined ? "" : titles[at]}
+						</div>
+						{rows.map((point) => (
+							<div
+								key={point.datum.series}
+								className="flex items-center justify-between gap-4 py-0.5"
+							>
+								<div className="flex min-w-0 items-center gap-2">
+									<span
+										className={`size-3 shrink-0 rounded-full ${point.datum.series === currentName ? "bg-chart-1" : "bg-chart-before"}`}
+									/>
+									<span className="truncate text-xs font-medium text-kumo-default">
+										{point.datum.series}
+									</span>
+								</div>
+								<span className="shrink-0 text-xs font-semibold text-kumo-default">
+									{format(point.datum.value)}
+								</span>
+							</div>
+						))}
+					</div>
+				);
+			}}
+		/>
+	);
+}

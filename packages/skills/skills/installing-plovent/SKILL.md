@@ -145,7 +145,7 @@ The client starts in every page of a production build without an import: the
 plugin adds it to the client's entry. `vite dev` starts nothing on its own;
 to work with the client there, import it in `src/routes/__root.tsx`:
 
-```ts
+```ts no-check
 import "virtual:plovent/client";
 ```
 
@@ -362,47 +362,7 @@ connect-src 'self' https://plovent.example.com
 
 ## 8. The Worker's errors in Plovent: connecting Workers Issues
 
-Cloudflare groups the Worker's errors into issues itself. Connected, each
-occurrence also lands in Plovent as an event under the visitor and session
-the middleware set on its span, beside the session's recording and the
-browser's own exceptions. Plovent makes no issues of its own from them.
-
-1. In the Cloudflare dashboard, make an API token on the account with
-   **Workers Observability: Read**, and nothing else.
-2. Connect the project with it, using a Plovent token that holds
-   `project:write`:
-
-   ```json PUT /v0/error_tracking/cloudflare
-   { "account_id": "<the account's id: 32 hex characters>", "api_token": "<the Cloudflare token>" }
-   ```
-
-   Plovent first asks Cloudflare whether the token reads the account's
-   issues, and refuses one that cannot. It keeps the token sealed. The
-   answer gives `webhook_url` and, this once, `webhook_secret`. Neither
-   secret is answered again: keep them out of tracked files.
-3. Under Cloudflare's Notifications, add a webhook destination with that URL
-   and that secret, which Cloudflare sends as `cf-webhook-auth`. Its test
-   message is answered `200` and recorded nowhere.
-4. In Workers Issues, add an automation that notifies that destination. An
-   occurrence threshold of 1 sends each new issue.
-
-Each delivery is then recorded once as a `$cloudflare_issue` event. Its
-occurrences are read back with the token, and each new one becomes a
-`$cloudflare_issue_occurrence` event. Its person is the one the span's
-`user.id`, an anonymous id, was merged into, and its session the span's
-`session.id`, and it carries the error, the Worker's
-version, the Ray ID, the trace id, the status and the URL. They show in an
-exception's issue (`cloudflare.server_occurrences`, the same session or
-person), in a recording's Cloudflare view, and under
-`GET /v0/error_tracking/cloudflare/occurrences?session_id=…`. Guardrails
-count them with `$exception`.
-
-`GET /v0/error_tracking/cloudflare` says when Cloudflare last delivered
-(`last_delivery_at`) and why a read last failed (`last_error`), such as a
-revoked token. Setting it again replaces the token and keeps the secret,
-unless a new `webhook_secret` is given. `DELETE` disconnects it, and what it
-recorded stays. Cloudflare has not documented these deliveries
-yet: Plovent reads them as they were observed on 2026-10-09.
+For a site on Workers: connecting Cloudflare's Workers Issues brings the Worker's own errors into Plovent, in [references/workers-issues.md](references/workers-issues.md).
 
 ## 9. Consent: handled by default
 
@@ -440,71 +400,7 @@ common reading of the EU's rules, and are not legal advice.
 
 ## 10. Using it from code
 
-```ts
-import { plovent, release } from "virtual:plovent/client";
-
-const client = await plovent; // undefined on a server, and where capture is off
-client?.capture("signed_up", { plan: "pro" });
-await client?.identify(user.id, { email: user.email });
-```
-
-`release` (`{ name, version, commit, branch }`, or null) and
-`import.meta.env.PLOVENT_RELEASE` (the version) work on the server too.
-
-Flags, an experiment's variant and errors caught by hand are the client's
-extensions, which the plugin installs; `getExtension` finds each by a name
-`@plovent/browser` exports, so the site needs it as its own dependency:
-`pnpm add @plovent/browser`.
-
-```ts
-import { ErrorsExtension } from "@plovent/browser/errors";
-import { FeatureFlagsExtension } from "@plovent/browser/flags";
-
-const flags = client?.getExtension(FeatureFlagsExtension);
-// At once where flags are loaded (the middleware writes a returning visitor's into the page), and on each change.
-flags?.onFeatureFlags(() => {
-	flags.isFeatureEnabled("new-pricing"); // true, false, or undefined for no such flag
-	flags.getFeatureFlag("signup-cta-test")?.variantKey; // the experiment's variant: "control", "test"
-});
-client?.getExtension(ErrorsExtension)?.captureException(error, { step: "import" });
-```
-
-A read reports the visitor's exposure, `$feature_flag_called`, which an
-experiment counts: read a flag where what it decides is shown, not ahead.
-Uncaught errors and rejections are captured with no code. A page rendered
-on the server has no client there, so React reads flags after hydration,
-in an effect:
-
-```ts
-import { type FeatureFlagResult, FeatureFlagsExtension } from "@plovent/browser/flags";
-import { useEffect, useState } from "react";
-import { plovent } from "virtual:plovent/client";
-
-export function useFlag(key: string): FeatureFlagResult | undefined {
-	const [flag, setFlag] = useState<FeatureFlagResult>();
-	useEffect(() => {
-		let live = true;
-		let subscription: { dispose(): void } | undefined;
-		void plovent?.then((client) => {
-			const flags = client.getExtension(FeatureFlagsExtension);
-			if (live) subscription = flags?.onFeatureFlags(() => setFlag(flags.getFeatureFlag(key)));
-		});
-		return () => {
-			live = false;
-			subscription?.dispose();
-		};
-	}, [key]);
-	return flag;
-}
-```
-
-In Astro, a page's `<script>` imports `virtual:plovent/client` the same way.
-
-Options, all optional: `capture: false` to start the client yourself;
-`capture.options` for `createPostHog`'s own options (`personProfiles`,
-`capturePageview`, `debug`); `sourcemaps: false` to leave maps alone;
-`sourcemaps.failOnError` to fail a build whose upload fails; `release` to
-name the release.
+Flags, events and errors from the site's own code, in [references/from-code.md](references/from-code.md).
 
 ## 11. Confirm it worked
 
@@ -557,117 +453,8 @@ GET /v0/error_tracking/symbol_sets?ref=0e9b3c7a-5d1f-52a8-b6c4-e2d0f8a17593
 
 ## 12. Leave context for the next agent
 
-Installed, the project knows its events' names, not what they mean. Before
-you finish, draft what a later agent could not work out from the events
-alone, and have the person review it. Ask them; never guess what they can
-say:
-
-1. **The site**: what it is or sells, for whom, and what a good week looks
-   like.
-2. **Its conversions**: the few events that matter, a sign-up, a purchase,
-   an upgrade, by the exact names the code captures, and the property that
-   tells them apart (`plan`, `amount`). Name new ones as the code's own are
-   named; never rename one already captured.
-3. **Test accounts**: what marks the team's own traffic beyond local hosts,
-   which are left out by default: an email domain, a person property, a
-   staging host.
-4. **What to trust**: which events and properties the team vouches for, and
-   which are noise to hide.
-
-Show the draft as one short message: each event and property with a line
-of description, an event's owner, whether to verify or hide it, the
-test-account filter, and the project skill below. Once they say so, make
-the writes yourself, with the `describe_event` and `describe_property`
-tools (the `PATCH` routes below). Verify only what they vouched for:
-`verified` is the team's word, and the MCP tools list verified names first.
-
-```json PATCH /v0/events/signed_up
-{ "description": "A person made an account: the sign-up funnel's goal", "owner": "Growth", "primary_property": "plan", "verified": true }
-```
-
-```json PATCH /v0/properties/event/plan
-{ "description": "The plan chosen at sign-up: free, pro or team", "property_type": "String", "verified": true }
-```
-
-The test-account filter is the project's setting, and the person's to
-write: it needs `project:write`, which the `agent` template leaves out
-because it reaches the project's other settings, where consent is asked
-and what the privacy notice says among them. Give them the write to make
-themselves, and never ask for a token holding that scope. A write replaces
-every filter, the default local hosts' among them: read them first (the
-`project_settings` tool) and give them back with the new one.
-
-```json PATCH /v0/project/settings
-{
-  "test_account_filters": [
-    { "type": "event", "key": "$host", "operator": "not_regex", "value": "^((.+\\.)?localhost|.+\\.test|127\\.0\\.0\\.1|\\[::1\\]|::1)(:\\d+)?$" },
-    { "type": "person", "key": "email", "operator": "not_icontains", "value": "@shop.example" }
-  ]
-}
-```
-
-Then a project skill, which every later agent finds beside Plovent's own,
-short, and in the person's words where they gave them, with the
-`create_skill` tool (`publish_skill` for a later version):
-
-```json POST /v0/skills
-{
-  "name": "shop-context",
-  "description": "What shop.example is, its conversion events and its test accounts. Read before asking about its data or changing its site.",
-  "body": "# shop.example\n\nA store for hand-made ceramics; most buyers come from Instagram.\n\n## Conversions\n\n- `signed_up` (`plan`): an account made.\n- `purchase` (`amount`, `currency`): an order paid.\n\n## Test accounts\n\nEmails at `@shop.example`, and local hosts, are left out of every question.\n"
-}
-```
-
-**The skill waits for the person's approval.** A skill is guidance every
-later agent reads, so one a limited credential writes, the `agent`
-template's or a sign-in's without full access, is not made until a person
-with full access approves it: the call answers with a change request and
-the page to approve it on, which your client may open for them. Show them
-that page, say nothing of the skill is read until they approve it, and read
-it back after (`change_request` says what came of it). A skill whose text
-holds characters a reader cannot see is refused: write it plainly. The
-descriptions take effect at once.
-
-Read it back once written: `event_names` and `property_names` answer what
-was written, and `skills` lists the project's skill. When a later change
-adds a conversion event, add it here too.
-
-Then offer to watch a conversion: "Want me to tell you on Discord, or by
-email, when sign-ups drop?" Agreed, set it up yourself with the
-`create_alert` tool: a `question` (the conversion's `trend`), a threshold
-(`lower` for a drop), and `destinations`, the webhook or addresses they give
-you. The alert is made at once; where it sends waits for a person with full
-access to approve it on the page its answer names, so show them that link.
-Nothing is sent until they approve, and the alert's next firing reaches it.
+Once it works, draft what later agents need to know (conversions, test accounts, a project skill), as [references/context-for-agents.md](references/context-for-agents.md) says.
 
 ## 13. When frames stay minified
 
-Treat it as one pipeline: build, the files it wrote, the symbol set the
-deployment holds, and the frame the page sent. Check them in that order.
-
-To compare files, keep the maps: `plovent({ sourcemaps: { deleteAfterUpload:
-false } })`. Delete them again before deploying, or they are served.
-
-From an affected exception, take one minified frame: its `filename`,
-`lineno`, `colno`, `function`, `chunk_id`, and any `resolve_failure`.
-
-| Evidence | Likely cause | Next check |
-| --- | --- | --- |
-| No `chunk_id` on the frame | The page's script came from another build, or Astro inlined it | Compare the served file with the build's; inlined scripts never get one |
-| No symbol set with that `ref` | The upload went to another host or project, or the build had no `PLOVENT_API_TOKEN` | The build's log line, `PLOVENT_HOST`, `PLOVENT_PROJECT` |
-| `has_uploaded_file: false` | The upload did not finish | The build's warning; the sets left so, below; run it again |
-| A `failure_reason` | The deployment could not read the set | Download it (`GET …/symbol_sets/{id}/download`) and compare |
-| Resolved, but to the wrong place, or `Token not found` | The served file differs from the uploaded one: something changed it after the build | Compare the served bytes with the build's output |
-
-Sets whose upload never finished:
-
-```http
-GET /v0/error_tracking/symbol_sets?status=invalid
-```
-
-The fixes, in the order they usually apply:
-
-- Upload from the build that is deployed, not a later rebuild.
-- Remove any step that rewrites the built JavaScript after the build.
-- Keep `build.sourcemap` unset, or `"hidden"`: `false` and `"inline"` leave
-  nothing to upload, and the build says so.
+When an error's frames stay minified, what to check, in [references/minified-frames.md](references/minified-frames.md).

@@ -169,30 +169,13 @@
 	padding-block-start: env(safe-area-inset-top, 0px);
 }
 
-/* First view only: a short stagger, time-based so nothing waits on an observer.
-   Each element's delay, in ms, is its --d. */
-@keyframes rise {
-	from {
-		opacity: 0;
-		transform: translateY(10px);
-		filter: blur(6px);
-	}
-}
+/* First view only, as @plovent/ui's enter, which this one's fade is: a short
+   stagger, time-based so nothing waits on an observer. Each element's delay,
+   in ms, is its --d. */
 @keyframes materialize {
 	from {
 		opacity: 0;
 		transform: translateY(16px) scale(0.98);
-	}
-}
-@keyframes fade {
-	from {
-		opacity: 0;
-	}
-}
-@utility enter {
-	animation: rise 640ms var(--ease-out) calc(var(--d, 0) * 1ms) backwards;
-	@media (prefers-reduced-motion: reduce) {
-		animation: fade 200ms ease backwards;
 	}
 }
 @utility enter-materialize {

@@ -1,4 +1,4 @@
-import { cx } from "../lib/cx.ts";
+import { cx } from "@plovent/ui";
 import { openFeedback } from "../lib/feedback.ts";
 
 /**

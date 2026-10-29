@@ -4,7 +4,7 @@ import { Drawing, DrawingPlate } from "../../../components/drawing.tsx";
 import { Droplet } from "../../../components/droplet.tsx";
 import { Morph } from "../../../components/morph.tsx";
 import { AgentRing } from "../../../components/tweak.tsx";
-import { Text } from "../../../components/ui/text.tsx";
+import { Text } from "@plovent/ui";
 import { live } from "../../../lib/live/live.ts";
 import { reportError } from "../../../lib/report.ts";
 import { HEIGHT, WIDTH } from "./data.gen.ts";

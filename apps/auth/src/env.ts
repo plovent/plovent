@@ -8,6 +8,8 @@ export interface Env {
 	MCP_RESOURCE: string;
 	/** Signs sessions and the queries handed between pages. `wrangler secret put BETTER_AUTH_SECRET`. */
 	BETTER_AUTH_SECRET: string;
+	/** This Worker's static files: the recordings player's, and the app's (`apps/app`). */
+	ASSETS: Fetcher;
 	/** The deployment's Worker, which knows its API tokens. */
 	API: Fetcher;
 	/**

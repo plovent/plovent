@@ -1,6 +1,6 @@
 import type { AriaAttributes, CSSProperties, ElementType, ReactNode, Ref } from "react";
 
-import { cx } from "../../lib/cx.ts";
+import { cx } from "./cx.ts";
 
 /**
  * Spacing by intent, and the class suffix each name writes: the scale is the

@@ -39,6 +39,7 @@ import type {
 	WorkerBundle,
 } from "../apps/site/src/features/start/installer/release.ts";
 import { CONFIGS, configsFor, type Deployment } from "./configure.ts";
+import { parseJsonc } from "./setup-access.ts";
 import { tablesFor } from "./provision.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -100,7 +101,7 @@ const walk = (dir: string): string[] =>
 /** One Worker's dry-run upload, its made-up values made placeholders, its files written under `out`. */
 async function bundle(
 	app: "edge-self" | "auth",
-	config: string,
+	configText: string,
 	out: string,
 	swaps: [string, string][],
 ): Promise<WorkerBundle> {
@@ -108,7 +109,7 @@ async function bundle(
 	const temp = join(out, ".build", app);
 	mkdirSync(temp, { recursive: true });
 	const configFile = join(dir, "wrangler.release.jsonc");
-	writeFileSync(configFile, config);
+	writeFileSync(configFile, configText);
 	try {
 		execFileSync(
 			"pnpm",
@@ -168,8 +169,16 @@ async function bundle(
 			writeFileSync(join(out, file), contents);
 			return { name, key: file, hash: assetHash(contents, path), size: contents.length };
 		});
+		// How they are served, as the config says: the dry run's metadata leaves it out, and
+		// without `run_worker_first` the app's page would be served before its sign-in.
+		const said = (parseJsonc(configText) as { assets?: Record<string, unknown> }).assets ?? {};
+		const serving = Object.fromEntries(
+			["html_handling", "not_found_handling", "run_worker_first"]
+				.filter((name) => said[name] !== undefined)
+				.map((name) => [name, said[name]]),
+		);
 		delete metadata.assets;
-		result.assets = { files, config: { ...assets?.config, ...config } };
+		result.assets = { files, config: { ...assets?.config, ...serving, ...config } };
 	}
 	const left = /\{\{[^}]*\}\}|zzrelease|zzsubdomain/u.exec(
 		JSON.stringify(metadata).replaceAll(/\{\{[a-zA-Z_:]+\}\}/gu, ""),
@@ -195,7 +204,7 @@ async function main() {
 		name: NAME,
 		bucket: `${NAME}-events`,
 		url: `https://${NAME}.${SUBDOMAIN}.workers.dev`,
-		authUrl: `https://${NAME}-auth.${SUBDOMAIN}.workers.dev`,
+		authUrl: `https://${NAME}.${SUBDOMAIN}.workers.dev`,
 		accountId: ACCOUNT,
 		projectToken: PROJECT_TOKEN,
 		image,

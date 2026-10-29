@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { EventTip, EventToast, type EventView, type Size } from "../../../components/event.tsx";
-import { Box } from "../../../components/ui/box.tsx";
+import { Box } from "@plovent/ui";
 import { live, type LiveEntry } from "../../../lib/live/live.ts";
 
 const LINGER = 2600;

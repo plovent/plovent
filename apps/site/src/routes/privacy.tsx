@@ -5,8 +5,7 @@ import { privacyNotice } from "virtual:plovent/privacy";
 import { Label } from "../components/label.tsx";
 import { ChoicesLink, ContactNotice, Notice } from "../components/privacy.tsx";
 import { SiteNav } from "../components/site-nav.tsx";
-import { Box, Stack } from "../components/ui/box.tsx";
-import { Text } from "../components/ui/text.tsx";
+import { Box, Stack, Text } from "@plovent/ui";
 import { Footer } from "../components/footer.tsx";
 
 /**

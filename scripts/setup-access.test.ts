@@ -441,7 +441,7 @@ describe("the script's reading", () => {
 		);
 		expect(workerOf(config)).toEqual({
 			worker: "plovent-test-auth",
-			authUrl: "https://plovent-test-auth.example.workers.dev",
+			authUrl: "https://plovent-test.example.workers.dev",
 		});
 		expect(
 			parseJsonc(`{

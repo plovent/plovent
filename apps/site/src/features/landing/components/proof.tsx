@@ -1,7 +1,6 @@
 import { ProofSites } from "../../../components/proof-sites.tsx";
 import { Tweak } from "../../../components/tweak.tsx";
-import { Box, Row } from "../../../components/ui/box.tsx";
-import { Text } from "../../../components/ui/text.tsx";
+import { Box, Row, Text } from "@plovent/ui";
 import { live } from "../../../lib/live/live.ts";
 
 /** Right under the hero: the sites Plovent runs on today. */

@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 
-import { cx } from "../../lib/cx.ts";
+import { cx } from "./cx.ts";
 import { TONE } from "./box.tsx";
 
 /** The type roles: each a bundle of family, size, weight, leading and tracking. */

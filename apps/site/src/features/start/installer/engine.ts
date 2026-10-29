@@ -7,7 +7,14 @@
  * of it is tested against a stand-in Cloudflare.
  */
 
-import { type Install, STEP_IDS, type StepId, type StepState, stepsOf } from "../install.ts";
+import {
+	type Install,
+	partsOf,
+	STEP_IDS,
+	type StepId,
+	type StepState,
+	stepsOf,
+} from "../install.ts";
 import type { Location } from "../journey.ts";
 import { ReleaseUnanswered } from "./release.ts";
 import { ApiError } from "./rest.ts";
@@ -179,6 +186,9 @@ export function installOf(state: InstallState): Install {
 		url: subdomain
 			? `https://${state.name}.${subdomain}.workers.dev`
 			: `https://dash.cloudflare.com/${state.accountId}/workers/services/view/${state.name}`,
+		...(subdomain
+			? { dashboard: `https://${partsOf(state.name).worker}.${subdomain}.workers.dev/` }
+			: {}),
 		steps: stepsOf(state.name).map((step) => {
 			const kept = state.steps[step.id];
 			const note =

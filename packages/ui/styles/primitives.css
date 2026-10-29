@@ -1,10 +1,12 @@
 /*
- * What the layout primitives (src/components/ui) need from Tailwind.
+ * What the layout primitives (src/box.tsx, src/text.tsx) need from Tailwind.
  *
- * Box writes its spacing classes from its props, so Tailwind cannot find them
- * in the source: they are generated here instead, every spacing prop at every
- * spacing token. components/ui/box.test.ts checks this list against Box's.
+ * An app's own sources are scanned for classes, but not a workspace package's,
+ * so the primitives' are named here. Box writes its spacing classes from its
+ * props, which no scan finds: they are generated instead, every spacing prop
+ * at every spacing token. src/box.test.ts checks this list against Box's.
  */
+@source "../src";
 @source inline("{gap,gap-x,gap-y,p,px,py,pt,pb,ps,pe,mt,mb}-{space-none,px,space-2xs,space-xs,space-s,space-m,space-l,space-xl,space-2xl,space-3xl,space-4xl,space-5xl,gutter,nav,hero,hero-top,hero-bottom}");
 
 /* Grid presets, each knowing where it stacks to one column. */
@@ -62,5 +64,28 @@
 				var(--veil-side) 100%
 			);
 		}
+	}
+}
+
+/*
+ * Box's and Text's `enter`: arrives on first view, after its --d in ms, rising
+ * out of a blur; only fading where motion is reduced.
+ */
+@keyframes rise {
+	from {
+		opacity: 0;
+		transform: translateY(10px);
+		filter: blur(6px);
+	}
+}
+@utility enter {
+	animation: rise 640ms var(--ease-out) calc(var(--d, 0) * 1ms) backwards;
+	@media (prefers-reduced-motion: reduce) {
+		animation: fade 200ms ease backwards;
+	}
+}
+@keyframes fade {
+	from {
+		opacity: 0;
 	}
 }

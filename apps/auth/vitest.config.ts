@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-pool-workers";
 import { defineConfig } from "vitest/config";
@@ -38,6 +39,15 @@ const TOKENS: Record<
 		projects: ["*"],
 		template: "admin",
 		limited: false,
+	},
+	// A token whose person consents once, for the count of agents they let act.
+	"agent-count-token": {
+		id: "tok_a01",
+		label: "agent count",
+		scopes: ["query:read"],
+		projects: ["*"],
+		template: "custom",
+		limited: true,
 	},
 	// Tokens the tests revoke, one each, and one the API cannot answer for.
 	"doomed-consent-token": {
@@ -382,6 +392,35 @@ async function approvalsStandIn(request: Request, path: string): Promise<Respons
 	});
 }
 
+/**
+ * The API, as the app asks it (`src/app.ts`): its own token alone, and what
+ * the call carried, echoed for the tests; a question of kind `busy`, the API
+ * busy, as it says so.
+ */
+async function appStandIn(request: Request, url: URL): Promise<Response> {
+	const claims = claimsOf(request);
+	if (claims?.purpose !== "app" || claims.aud !== "https://mcp.test/v0") {
+		return Response.json({ detail: "not the app's token" }, { status: 401 });
+	}
+	const body = request.method === "POST" ? await request.text() : null;
+	if (body?.includes('"busy"')) {
+		return Response.json({ detail: "busy" }, { status: 503, headers: { "retry-after": "2" } });
+	}
+	return Response.json(
+		{
+			received: {
+				token: request.headers.get("authorization")?.replace(/^Bearer /, ""),
+				project: request.headers.get("x-plovent-project"),
+				type: request.headers.get("content-type"),
+				method: request.method,
+				path: `${url.pathname}${url.search}`,
+				body,
+			},
+		},
+		{ headers: { "set-cookie": "api=1" } },
+	);
+}
+
 /** What the recordings stand-in was asked, for the tests to read back (`/__recordings_received`). */
 const RECORDINGS_RECEIVED: Array<Record<string, unknown>> = [];
 
@@ -547,8 +586,14 @@ async function recordingsStandIn(request: Request, url: URL): Promise<Response> 
 	});
 }
 
-// The player's script and styles, built before workerd serves them as the Worker's assets.
-await buildPlayer();
+// The player's script and styles, built before workerd serves them as the Worker's assets; and
+// the app's page, as Vite builds it, its meta tags for the Worker to fill (the app itself is
+// built by `scripts/build.mjs`, for wrangler, not for the tests).
+const PUBLIC = await buildPlayer();
+writeFileSync(
+	`${PUBLIC}/index.html`,
+	`<!doctype html><html><head><meta name="plovent-api" content="" /><meta name="plovent-deployment" content="" /><meta name="plovent-sign-in" content="" /><meta name="plovent-account" content="" /><script type="module" src="/_app/index.js"></script></head><body><div id="app"></div></body></html>`,
+);
 
 export default defineConfig(async () => ({
 	plugins: [
@@ -571,6 +616,9 @@ export default defineConfig(async () => ({
 						// change request, once the token reads as the page's own; what it was
 						// sent, echoed, for the tests to check the token itself.
 						const path = new URL(request.url).pathname;
+						// The app's calls (`src/app.ts`), by their token.
+						if (claimsOf(request)?.purpose === "app")
+							return appStandIn(request, new URL(request.url));
 						if (path.startsWith("/v0/approvals/")) return approvalsStandIn(request, path);
 						// The recordings pages' calls (API.md §9), and what they sent, read back.
 						if (path === "/__recordings_received") {

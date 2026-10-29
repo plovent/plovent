@@ -16,7 +16,7 @@ import { type ReactNode, Suspense, use } from "react";
 
 import { WeatherCredit } from "../../components/logo.tsx";
 import { PrivacyLinks } from "../../components/privacy.tsx";
-import { Stack } from "../../components/ui/box.tsx";
+import { Stack } from "@plovent/ui";
 import docsCss from "../../features/docs/docs.css?url";
 import { docs } from "../../features/docs/docs.ts";
 import { baseOptions, mdxComponents } from "../../features/docs/layout.tsx";

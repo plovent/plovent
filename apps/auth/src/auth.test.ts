@@ -733,6 +733,16 @@ describe("a person signed in as an API token", () => {
 		).toBe(401);
 	});
 
+	it("counts the agents a person consented to, for the app's first steps", async () => {
+		const { go, consent } = await upToConsent("agent-count-token");
+		const agents = async () =>
+			((await (await go("/api/auth/agents")).json()) as { connected: number }).connected;
+		expect(await agents()).toBe(0);
+		expect((await consent()).status).toBe(200);
+		expect(await agents()).toBe(1);
+		expect((await browser()("/api/auth/agents")).status).toBe(401);
+	});
+
 	it("is issued no token once the token is revoked, though it consented before", async () => {
 		const { consent, redeem } = await upToConsent("doomed-issue-token");
 		const consented = await consent();

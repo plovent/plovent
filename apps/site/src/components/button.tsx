@@ -1,8 +1,7 @@
 import type { ComponentProps, ReactNode } from "react";
 
-import { cx } from "../lib/cx.ts";
+import { cx, Row } from "@plovent/ui";
 import { GlassLayer } from "./glass-layer.tsx";
-import { Row } from "./ui/box.tsx";
 
 const SIZES = {
 	regular: "min-h-12 px-6 text-cta",

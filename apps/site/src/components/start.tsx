@@ -8,7 +8,7 @@
 import { CaretRightIcon, CheckIcon, WarningIcon } from "@phosphor-icons/react/ssr";
 import { type CSSProperties, type ReactNode, useState } from "react";
 
-import { cx } from "../lib/cx.ts";
+import { cx } from "@plovent/ui";
 import { Button } from "./button.tsx";
 import { CloudflareLogo } from "./cloudflare-logo.tsx";
 import { Linked } from "./dashboard-link.tsx";

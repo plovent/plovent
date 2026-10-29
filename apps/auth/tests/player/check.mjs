@@ -76,7 +76,7 @@ function configs() {
 			},
 		],
 		services: [{ binding: "API", service: "plovent-player-check-api" }],
-		assets: { directory: path.join(AUTH, "dist/public") },
+		assets: { directory: path.join(AUTH, "dist/public"), binding: "ASSETS" },
 	};
 	const api = {
 		name: "plovent-player-check-api",

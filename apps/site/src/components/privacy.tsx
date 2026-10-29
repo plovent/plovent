@@ -2,8 +2,7 @@ import { PrivacyChoices, PrivacyNotice } from "@plovent/vite/react";
 import type { ComponentProps, ReactNode } from "react";
 import { privacyUrl } from "virtual:plovent/privacy";
 
-import { Row } from "./ui/box.tsx";
-import { Text } from "./ui/text.tsx";
+import { Row, Text } from "@plovent/ui";
 
 const FOOT_LINK =
 	"cursor-pointer text-small text-muted transition-colors duration-150 ease-gentle hover:text-ink";

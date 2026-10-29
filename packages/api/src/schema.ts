@@ -7223,7 +7223,7 @@ export const ExportAnswer = v.object({
 	meta: Meta,
 });
 
-const pairOf = (x: v.GenericSchema) =>
+const pairOf = <T extends v.GenericSchema>(x: T) =>
 	v.pipe(
 		v.tuple([x, v.nullable(x)]),
 		v.description("The window's, and the period before's, or null without a comparison."),

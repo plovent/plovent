@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { cx } from "../lib/cx.ts";
+import { cx } from "@plovent/ui";
 import { tweaks, useLatestTweak, useTweak } from "../lib/tweaks.ts";
 import { riseIn } from "./morph.tsx";
 

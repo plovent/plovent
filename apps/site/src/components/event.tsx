@@ -1,7 +1,7 @@
 import { type CSSProperties, type RefObject, useLayoutEffect, useRef, useState } from "react";
 
 import type { Stage } from "../lib/stage.ts";
-import { cx } from "../lib/cx.ts";
+import { cx } from "@plovent/ui";
 import { Droplet } from "./droplet.tsx";
 import { GlassLayer } from "./glass-layer.tsx";
 import { Morph } from "./morph.tsx";

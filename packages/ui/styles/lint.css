@@ -1,0 +1,5 @@
+/* The design system on its own, for @shadcn/lint to read the package's classes against (components.json). */
+@import "tailwindcss/theme.css" layer(theme);
+@import "./theme.css";
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "./primitives.css";

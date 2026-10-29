@@ -65,6 +65,11 @@ interface InstallStub {
 		signIn: SignIn & { mayMakeTokens: boolean },
 	): Promise<boolean>;
 	revealAdminToken(accountId: string, by: string): Promise<string | null>;
+	ownerLink(
+		accountId: string,
+		by: string,
+		email: string,
+	): Promise<{ url: string } | { error: string } | null>;
 	remove(
 		accountId: string,
 		by: string,
@@ -286,6 +291,8 @@ export function cloudflareApi(
 		},
 		revealAdminToken: async (by, accountId, installId) =>
 			installs(installId).revealAdminToken(accountId, by),
+		ownerLink: async (person, accountId, installId) =>
+			installs(installId).ownerLink(accountId, person.id, person.email),
 	};
 }
 
