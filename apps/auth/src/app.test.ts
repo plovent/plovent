@@ -213,6 +213,18 @@ describe("the app's calls", () => {
 		});
 		expect(form.status).toBe(415);
 		expect((await go("/v0/tokens")).status).toBe(404);
+		// Flags and experiments read, never written.
+		expect((await go("/v0/flags/new-checkout/enable", post({}))).status).toBe(404);
+		expect((await go("/v0/experiments/12/launch", post({}))).status).toBe(404);
+		expect((await go("/v0/flags", post({}))).status).toBe(405);
+		expect((await go("/v0/flags/local")).status).toBe(404);
+		const flags = await go("/v0/flags/new-checkout/activity", {
+			headers: { "sec-fetch-site": "same-origin" },
+		});
+		expect(((await flags.json()) as Echo).received).toMatchObject({
+			method: "GET",
+			path: "/v0/flags/new-checkout/activity",
+		});
 		expect((await go("/v0/query")).status).toBe(405);
 		expect((await go("/v0", post({}))).status).toBe(405);
 		const long = await go("/v0/query", post({ kind: "trend", pad: "x".repeat(70_000) }));

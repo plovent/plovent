@@ -6,8 +6,9 @@
  *
  * The app's own calls: the auth Worker signs a person in and, for each call the app makes, a token for
  * these routes alone, five minutes long, `purpose: "app"`, its audience
- * `/v0`, carrying the person's reads. It opens discovery (`GET /v0`) and the
- * questions (`POST /v0/query`), and nothing else, whatever else it claims.
+ * `/v0`, carrying the person's reads. It opens discovery (`GET /v0`), the
+ * questions (`POST /v0/query`), and reading flags and experiments (`APP_READS`),
+ * and nothing else, whatever else it claims.
  * No access token opens these as the person's, as with the recordings pages'
  * (`recordings-page.ts`).
  */
@@ -16,9 +17,19 @@ import type { Caller } from "@plovent/api";
 import { READ_SCOPES } from "@plovent/api/scopes";
 import { looksLikeJwt, type OAuthResource, verifyAccessToken } from "@plovent/mcp";
 
-/** The routes the app calls: discovery, and the questions. */
+/**
+ * What the app reads besides: flags and experiments, each, and a flag's
+ * changes. Never `/v0/flags/local`, a site's server's feed, its carry key in it.
+ */
+export const APP_READS: readonly RegExp[] = [
+	/^\/v0\/flags(\/(?!local(\/|$))[A-Za-z0-9_-]+(\/activity)?)?$/,
+	/^\/v0\/experiments(\/[A-Za-z0-9_-]+(\/results)?)?$/,
+];
+
+/** The routes the app calls: discovery, the questions, and its reads. */
 export const forApp = (method: string, pathname: string): boolean =>
-	(method === "GET" && pathname === "/v0") || (method === "POST" && pathname === "/v0/query");
+	(method === "GET" && (pathname === "/v0" || APP_READS.some((read) => read.test(pathname)))) ||
+	(method === "POST" && pathname === "/v0/query");
 
 /** The auth Worker's own pages and routes. */
 const AUTH_PAGES = new Set([

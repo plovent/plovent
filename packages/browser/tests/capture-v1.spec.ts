@@ -6,7 +6,9 @@
 
 import {
 	buildCaptureV1Event,
+	CAPTURE_V1_TEARDOWN_BUDGET_BYTES,
 	type CaptureV1Message,
+	KeepaliveLedger,
 	sendCaptureV1Batch,
 	sendCaptureV1Batches,
 } from "../src/capture-v1.ts";
@@ -1314,5 +1316,81 @@ describe("Capture Analytics V1", () => {
 			sendCaptureV1Batch(runtime(fetch), [message({ properties: { invalid: 1n } })], "1.2.3"),
 		).resolves.toMatchObject({ statusCode: 0, retry: ["event-uuid"], error: expect.anything() });
 		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	describe("keepalive", () => {
+		const big = (uuid: string): CaptureV1Message =>
+			message({ uuid, properties: { value: "x".repeat(30_000) } });
+
+		it("sends keepalive only while the shared budget has room", async () => {
+			const ledger = new KeepaliveLedger();
+			const answers: Array<() => void> = [];
+			const sent: Array<boolean | undefined> = [];
+			let most = 0;
+			const fetch = vi.fn<BrowserFetch>().mockImplementation(async (_input, init = {}) => {
+				sent.push(init.keepalive);
+				most = Math.max(most, ledger.bytes);
+				return new Promise<Response>((resolve) =>
+					answers.push(() => resolve(new Response("{}", { status: 200 }))),
+				);
+			});
+			const one = big("first");
+			const two = big("second");
+			const first = sendCaptureV1Batch(runtime(fetch), [one], "1.2.3", { keepalive: ledger });
+			const second = sendCaptureV1Batch(runtime(fetch), [two], "1.2.3", { keepalive: ledger });
+			await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+
+			expect(sent).toEqual([true, undefined]);
+			expect(most).toBeLessThanOrEqual(CAPTURE_V1_TEARDOWN_BUDGET_BYTES);
+			expect([ledger.carries(one), ledger.carries(two)]).toEqual([true, false]);
+			for (const answer of answers) answer();
+			await Promise.all([first, second]);
+			expect(ledger.bytes).toBe(0);
+		});
+
+		it("gives the bytes back however the request ends", async () => {
+			vi.useFakeTimers();
+			try {
+				const ends: Array<[string, BrowserFetch, AbortController | undefined]> = [
+					["success", async () => new Response("{}", { status: 200 }), undefined],
+					["failure", async () => new Response("{}", { status: 500 }), undefined],
+					["transport error", async () => Promise.reject(new TypeError("offline")), undefined],
+					[
+						"abort",
+						async (_input, init = {}) =>
+							new Promise<Response>((_resolve, reject) => {
+								init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+							}),
+						new AbortController(),
+					],
+					["timeout", async () => new Promise<Response>(() => {}), undefined],
+				];
+				for (const [name, fetch, controller] of ends) {
+					const ledger = new KeepaliveLedger();
+					const sent = message({ uuid: name });
+					let held: [boolean, number] | undefined;
+					const watched: BrowserFetch = (input, init) => {
+						held = [ledger.carries(sent), ledger.bytes];
+						return fetch(input, init);
+					};
+					const delivery = sendCaptureV1Batch(runtime(watched), [sent], "1.2.3", {
+						keepalive: ledger,
+						maxAttempts: 1,
+						requestTimeoutMs: 1_000,
+						...(controller ? { signal: controller.signal } : {}),
+					});
+					await vi.advanceTimersByTimeAsync(0);
+					expect(held?.[0], name).toBe(true);
+					expect(held?.[1], name).toBeGreaterThan(0);
+					controller?.abort();
+					await vi.advanceTimersByTimeAsync(1_000);
+					await delivery;
+					expect(ledger.carries(sent), name).toBe(false);
+					expect(ledger.bytes, name).toBe(0);
+				}
+			} finally {
+				vi.useRealTimers();
+			}
+		});
 	});
 });

@@ -140,7 +140,13 @@ export function authOptions(env: Env) {
 				"/**": (request, current) => (request.headers.has("cf-connecting-ip") ? current : false),
 			},
 		},
-		advanced: { ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] } },
+		advanced: {
+			ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
+			// The migrations own the schema. Better Auth's own check is one promise an isolate shares,
+			// its D1 reads begun by whichever request came first: one that ended before it settled
+			// left it pending for good, and every later request in the isolate waiting on it.
+			database: { validateSchema: false },
+		},
 		user: {
 			additionalFields: {
 				// The most this person may grant, space-separated: never set by the person.
@@ -259,12 +265,22 @@ const instances = new WeakMap<Env, Auth>();
  * runs every plugin's setup, and with Access set up that fetches Access's
  * discovery document, which is then once, not on every request. A build
  * whose discovery failed has left Access out, so it is not kept.
+ *
+ * The request that builds it waits for the build (`ctx`), even where it
+ * answers without it: I/O left pending when its request ends never settles,
+ * and every request after would wait on it.
  */
-export function authFor(env: Env): Auth {
+export function authFor(env: Env, ctx?: Pick<ExecutionContext, "waitUntil">): Auth {
 	const kept = instances.get(env);
 	if (kept) return kept;
 	const auth = createAuth(env);
 	instances.set(env, auth);
+	ctx?.waitUntil(
+		auth.$context.then(
+			() => undefined,
+			() => undefined,
+		),
+	);
 	if (accessConfigured(env)) {
 		const drop = () => {
 			if (instances.get(env) === auth) instances.delete(env);

@@ -1,5 +1,12 @@
 import { Banner } from "@cloudflare/kumo/components/banner";
-import { ChartLineUpIcon, PlugIcon, WarningIcon } from "@phosphor-icons/react";
+import {
+	BugIcon,
+	ChartLineUpIcon,
+	FlaskIcon,
+	PlugIcon,
+	ToggleRightIcon,
+	WarningIcon,
+} from "@phosphor-icons/react";
 import type { QueryClient } from "@tanstack/react-query";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import {
@@ -31,6 +38,7 @@ function Root() {
 	const { pathname } = useLocation();
 	const { data: noWayIn } = useQuery(waysIn());
 	const projects = data.projects ?? [{ id: project.id, name: project.name ?? project.id }];
+	const under = (path: string) => pathname === path || pathname.startsWith(`${path}/`);
 	return (
 		<AppFrame
 			deployment={new URL(DEPLOYMENT).host}
@@ -41,6 +49,14 @@ function Root() {
 			}}
 			nav={[
 				{ href: "/", label: "Overview", icon: ChartLineUpIcon, active: pathname === "/" },
+				{ href: "/errors", label: "Errors", icon: BugIcon, active: under("/errors") },
+				{ href: "/flags", label: "Flags", icon: ToggleRightIcon, active: under("/flags") },
+				{
+					href: "/experiments",
+					label: "Experiments",
+					icon: FlaskIcon,
+					active: under("/experiments"),
+				},
 				{ href: "/install", label: "Install", icon: PlugIcon, active: pathname === "/install" },
 			]}
 			account={ACCOUNT}

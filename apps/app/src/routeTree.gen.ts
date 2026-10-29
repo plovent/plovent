@@ -11,6 +11,12 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as InstallRouteImport } from './routes/install'
+import { Route as ErrorsIndexRouteImport } from './routes/errors/index'
+import { Route as ErrorsIdRouteImport } from './routes/errors/$id'
+import { Route as ExperimentsIndexRouteImport } from './routes/experiments/index'
+import { Route as ExperimentsIdRouteImport } from './routes/experiments/$id'
+import { Route as FlagsIndexRouteImport } from './routes/flags/index'
+import { Route as FlagsKeyRouteImport } from './routes/flags/$key'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -22,31 +28,110 @@ const InstallRoute = InstallRouteImport.update({
   path: '/install',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ErrorsIndexRoute = ErrorsIndexRouteImport.update({
+  id: '/errors/',
+  path: '/errors/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ErrorsIdRoute = ErrorsIdRouteImport.update({
+  id: '/errors/$id',
+  path: '/errors/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ExperimentsIndexRoute = ExperimentsIndexRouteImport.update({
+  id: '/experiments/',
+  path: '/experiments/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ExperimentsIdRoute = ExperimentsIdRouteImport.update({
+  id: '/experiments/$id',
+  path: '/experiments/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FlagsIndexRoute = FlagsIndexRouteImport.update({
+  id: '/flags/',
+  path: '/flags/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FlagsKeyRoute = FlagsKeyRouteImport.update({
+  id: '/flags/$key',
+  path: '/flags/$key',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/install': typeof InstallRoute
+  '/errors/$id': typeof ErrorsIdRoute
+  '/experiments/$id': typeof ExperimentsIdRoute
+  '/flags/$key': typeof FlagsKeyRoute
+  '/errors/': typeof ErrorsIndexRoute
+  '/experiments/': typeof ExperimentsIndexRoute
+  '/flags/': typeof FlagsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/install': typeof InstallRoute
+  '/errors/$id': typeof ErrorsIdRoute
+  '/experiments/$id': typeof ExperimentsIdRoute
+  '/flags/$key': typeof FlagsKeyRoute
+  '/errors': typeof ErrorsIndexRoute
+  '/experiments': typeof ExperimentsIndexRoute
+  '/flags': typeof FlagsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/install': typeof InstallRoute
+  '/errors/$id': typeof ErrorsIdRoute
+  '/experiments/$id': typeof ExperimentsIdRoute
+  '/flags/$key': typeof FlagsKeyRoute
+  '/errors/': typeof ErrorsIndexRoute
+  '/experiments/': typeof ExperimentsIndexRoute
+  '/flags/': typeof FlagsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/install'
+  fullPaths:
+    | '/'
+    | '/install'
+    | '/errors/$id'
+    | '/experiments/$id'
+    | '/flags/$key'
+    | '/errors/'
+    | '/experiments/'
+    | '/flags/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/install'
-  id: '__root__' | '/' | '/install'
+  to:
+    | '/'
+    | '/install'
+    | '/errors/$id'
+    | '/experiments/$id'
+    | '/flags/$key'
+    | '/errors'
+    | '/experiments'
+    | '/flags'
+  id:
+    | '__root__'
+    | '/'
+    | '/install'
+    | '/errors/$id'
+    | '/experiments/$id'
+    | '/flags/$key'
+    | '/errors/'
+    | '/experiments/'
+    | '/flags/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   InstallRoute: typeof InstallRoute
+  ErrorsIdRoute: typeof ErrorsIdRoute
+  ExperimentsIdRoute: typeof ExperimentsIdRoute
+  FlagsKeyRoute: typeof FlagsKeyRoute
+  ErrorsIndexRoute: typeof ErrorsIndexRoute
+  ExperimentsIndexRoute: typeof ExperimentsIndexRoute
+  FlagsIndexRoute: typeof FlagsIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -65,12 +150,60 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof InstallRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/errors/': {
+      id: '/errors/'
+      path: '/errors'
+      fullPath: '/errors/'
+      preLoaderRoute: typeof ErrorsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/errors/$id': {
+      id: '/errors/$id'
+      path: '/errors/$id'
+      fullPath: '/errors/$id'
+      preLoaderRoute: typeof ErrorsIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/experiments/': {
+      id: '/experiments/'
+      path: '/experiments'
+      fullPath: '/experiments/'
+      preLoaderRoute: typeof ExperimentsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/experiments/$id': {
+      id: '/experiments/$id'
+      path: '/experiments/$id'
+      fullPath: '/experiments/$id'
+      preLoaderRoute: typeof ExperimentsIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/flags/': {
+      id: '/flags/'
+      path: '/flags'
+      fullPath: '/flags/'
+      preLoaderRoute: typeof FlagsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/flags/$key': {
+      id: '/flags/$key'
+      path: '/flags/$key'
+      fullPath: '/flags/$key'
+      preLoaderRoute: typeof FlagsKeyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   InstallRoute: InstallRoute,
+  ErrorsIdRoute: ErrorsIdRoute,
+  ExperimentsIdRoute: ExperimentsIdRoute,
+  FlagsKeyRoute: FlagsKeyRoute,
+  ErrorsIndexRoute: ErrorsIndexRoute,
+  ExperimentsIndexRoute: ExperimentsIndexRoute,
+  FlagsIndexRoute: FlagsIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

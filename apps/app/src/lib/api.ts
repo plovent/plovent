@@ -11,7 +11,21 @@
  */
 
 import type {
+	SavedExperiment,
+	SavedExperimentList,
+	SavedExperimentResults,
+} from "@plovent/api/experiments";
+import type {
+	ActivityList,
 	ErrorBody,
+	ErrorIssueBreakdowns,
+	ErrorIssueBreakdownsAnswer,
+	ErrorIssueReleases,
+	ErrorIssueReleasesAnswer,
+	ErrorIssues,
+	ErrorIssuesAnswer,
+	Flag,
+	FlagList,
 	Root,
 	Trend,
 	TrendAnswer,
@@ -38,6 +52,15 @@ export type Discovery = v.InferOutput<typeof Root>;
 
 /** Each question the app asks, and what it answers. */
 interface Questions {
+	error_issues: [v.InferInput<typeof ErrorIssues>, v.InferOutput<typeof ErrorIssuesAnswer>];
+	error_issue_breakdowns: [
+		v.InferInput<typeof ErrorIssueBreakdowns>,
+		v.InferOutput<typeof ErrorIssueBreakdownsAnswer>,
+	];
+	error_issue_releases: [
+		v.InferInput<typeof ErrorIssueReleases>,
+		v.InferOutput<typeof ErrorIssueReleasesAnswer>,
+	];
 	trend: [v.InferInput<typeof Trend>, v.InferOutput<typeof TrendAnswer>];
 	web_overview: [v.InferInput<typeof WebOverview>, v.InferOutput<typeof WebOverviewAnswer>];
 	web_stats: [v.InferInput<typeof WebStats>, v.InferOutput<typeof WebStatsAnswer>];
@@ -99,6 +122,36 @@ export const discover = (signal?: AbortSignal) => call<Discovery>("", { signal }
 /** A question about one project (API.md §5). */
 export const ask = <Q extends Question>(project: string, question: Q, signal?: AbortSignal) =>
 	call<AnswerTo<Q>>("/query", { project, body: question, signal });
+
+export type FlagObject = v.InferOutput<typeof Flag>;
+export type Activity = v.InferOutput<typeof ActivityList>;
+export type Experiment = v.InferOutput<typeof SavedExperiment>;
+export type ExperimentResults = v.InferOutput<typeof SavedExperimentResults>;
+
+/** The project's flags (FLAGS.md), newest first. */
+export const listFlags = async (project: string, signal?: AbortSignal) =>
+	(await call<v.InferOutput<typeof FlagList>>("/flags", { project, signal })).flags;
+
+/** One flag, by its key. */
+export const getFlag = (project: string, key: string, signal?: AbortSignal) =>
+	call<FlagObject>(`/flags/${encodeURIComponent(key)}`, { project, signal });
+
+/** Every change to a flag, newest first: who, how and why (API.md §5.45). */
+export const flagActivity = (project: string, key: string, signal?: AbortSignal) =>
+	call<Activity>(`/flags/${encodeURIComponent(key)}/activity`, { project, signal });
+
+/** The project's experiments (API.md §5.39). Their objects are as the API keeps them. */
+export const listExperiments = async (project: string, signal?: AbortSignal) =>
+	(await call<v.InferOutput<typeof SavedExperimentList>>("/experiments", { project, signal }))
+		.experiments as Experiment[];
+
+/** One experiment, by its id. */
+export const getExperiment = (project: string, id: number, signal?: AbortSignal) =>
+	call<Experiment>(`/experiments/${id}`, { project, signal });
+
+/** An experiment's metrics' results now, and what they say to do. */
+export const experimentResults = (project: string, id: number, signal?: AbortSignal) =>
+	call<ExperimentResults>(`/experiments/${id}/results`, { project, signal });
 
 /**
  * Whether the person signed in has no way to sign in again, a passkey, a

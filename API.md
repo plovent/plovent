@@ -2697,9 +2697,22 @@ for any question (§5.1). The default window, the last 24 hours, is PostHog's
   the one it was sent with.
 - A person property is as it was at the event, or as it is now with
   `"person_properties": "current"`.
+- The same event sent again — a page closing with its batch in flight, an
+  SDK retrying an answer that came too late, a mobile SDK sending its saved
+  queue after an app restarts — is dropped at ingest, before anything is
+  made of it, where the deployment binds `DEDUPE` (`@plovent/dedupe`): known
+  by its uuid, or, sent without one, by its name, distinct id and timestamp
+  as sent. The client is told it was taken. Remembered for 10 minutes, a
+  mobile SDK's for 3 days; where the deduplicator does not answer, the event
+  is stored, so a copy can still land.
 - An event stored twice, as Pipelines may deliver it, has two copies with
   the same time, uuid and arrival. Both are listed, unless a page ends
-  between them: the next page starts after both.
+  between them: the next page starts after both. Once its day has settled
+  and the day's copies are more than `DEDUPE_THRESHOLD` of its rows (0.001
+  unless set), the daily job keeps the copy that arrived first
+  (`scripts/dedupe_events.py`), looking `DEDUPE_LOOKBACK_DAYS` back (7 unless
+  set) for it. What ingest made of a copy before it was stored — the
+  rollup, counts, destinations' deliveries — stays as it was.
 
 Measured live **[M]**, 2026-09-26:
 - Five minutes of test events, 5,000 a page: nine pages, 40,453 events,
@@ -4789,7 +4802,9 @@ window, counted from the events.
 **One issue's panels**, PostHog's issue page's (`error_tracking:read`):
 each counts the issue's occurrences in a window, the 7 days before `to`
 unless said, filtered by `filters` and `filter_test_accounts`, its merged
-and split fingerprints as they are now. `issue` is its id, a UUID.
+and split fingerprints as they are now. `issue` is its id, a UUID. Both
+count an event stored twice once, as the issue list does, where PostHog's
+count each copy.
 
 - **`error_issue_breakdowns`**, PostHog's `ErrorTrackingBreakdownsQuery`:
   for each of `breakdown_properties` (event properties, up to 50), its

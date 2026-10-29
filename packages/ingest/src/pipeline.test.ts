@@ -4,7 +4,14 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { personIdFor } from "./identity.ts";
 import { applyPersonSteps } from "./person-ops.ts";
 import { IngestError, ingest } from "./pipeline.ts";
-import type { IngestDeps, PersonOutcome, PersonRef, Tenant, UsageRecord } from "./ports.ts";
+import type {
+	Deduplicator,
+	IngestDeps,
+	PersonOutcome,
+	PersonRef,
+	Tenant,
+	UsageRecord,
+} from "./ports.ts";
 
 const NOW = Date.parse("2026-09-17T12:00:00.000Z");
 const TOKEN = "phc_test";
@@ -1736,5 +1743,124 @@ describe("error tracking: `$exception` events", () => {
 				events: ["$error_tracking_issue_created", "$error_tracking_issue_spiking"],
 			},
 		]);
+	});
+});
+
+describe("the deduplicator", () => {
+	const withUuid = (uuid: string, event: ReturnType<typeof plain>) => ({ ...event, uuid });
+
+	/** Takes what it is told is taken; records each settle's released uuids. */
+	function fakeDedupe(taken: Set<string>) {
+		const released: string[][] = [];
+		const dedupe: Deduplicator = {
+			claim: async (_tenant, events) => {
+				const copies = new Set<number>();
+				for (const [index, wire] of events.entries()) {
+					if (taken.has(wire.uuid ?? "")) copies.add(index);
+				}
+				return {
+					copies,
+					settle: async (indexes) => {
+						released.push([...indexes].map((index) => events[index]?.uuid ?? ""));
+						for (const [index, wire] of events.entries()) {
+							if (!copies.has(index) && !indexes.has(index)) taken.add(wire.uuid ?? "");
+						}
+					},
+				};
+			},
+		};
+		return { dedupe, released };
+	}
+
+	it("drops an event already taken before anything is made of it, telling the client it was taken", async () => {
+		const { deps: d, emitted, people } = deps();
+		d.dedupe = fakeDedupe(new Set(["first"])).dedupe;
+		const dispatched: string[] = [];
+		d.destinations = {
+			dispatch: (_p, events) => void dispatched.push(...events.map((e) => e.event)),
+		};
+		const result = await ingest(
+			payload([
+				withUuid("first", plain("a", "x", { $set: { plan: "pro" } })),
+				withUuid("second", plain("b", "x")),
+			]),
+			d,
+		);
+		expect(result).toMatchObject({ accepted: 1, duplicates: 1 });
+		expect(Object.fromEntries(result.outcomes)).toEqual({
+			first: "dropped_in_ingestion",
+			second: "stored",
+		});
+		expect(emitted.map((event) => event.event)).toEqual(["b"]);
+		expect(dispatched).toEqual(["b"]);
+		// The copy's person update is never applied again.
+		expect(people.calls.flatMap((call) => call.steps)).toHaveLength(1);
+	});
+
+	it("lets go of what the sink did not take, so its send again is stored", async () => {
+		const failing = deps();
+		failing.deps.sink = {
+			emit: async () => {
+				throw Object.assign(new Error("stream down after one chunk"), { delivered: 1 });
+			},
+		};
+		const taken = new Set<string>();
+		const fake = fakeDedupe(taken);
+		failing.deps.dedupe = fake.dedupe;
+		const batch = payload([
+			withUuid("first", plain("a", "x")),
+			withUuid("second", plain("b", "y")),
+		]);
+		await ingest(batch, failing.deps);
+		expect(fake.released).toEqual([["second"]]);
+		failing.deps.sink = { emit: async (events) => void failing.emitted.push(...events) };
+		const again = await ingest(batch, failing.deps);
+		expect(Object.fromEntries(again.outcomes)).toEqual({
+			first: "dropped_in_ingestion",
+			second: "stored",
+		});
+	});
+
+	it("sends on what was stored though some went unsent, where it answered", async () => {
+		const failing = deps();
+		failing.deps.sink = {
+			emit: async () => {
+				throw Object.assign(new Error("stream down after one chunk"), { delivered: 1 });
+			},
+		};
+		failing.deps.dedupe = fakeDedupe(new Set()).dedupe;
+		const dispatched: string[] = [];
+		failing.deps.destinations = {
+			dispatch: (_p, events) => void dispatched.push(...events.map((e) => e.event)),
+		};
+		await ingest(
+			payload([withUuid("first", plain("a", "x")), withUuid("second", plain("b", "y"))]),
+			failing.deps,
+		);
+		expect(dispatched).toEqual(["a"]);
+	});
+
+	it("takes every event as new where it fails, holding the batch back as before", async () => {
+		const failing = deps();
+		failing.deps.sink = {
+			emit: async () => {
+				throw Object.assign(new Error("stream down after one chunk"), { delivered: 1 });
+			},
+		};
+		failing.deps.dedupe = {
+			claim: async () => {
+				throw new Error("overloaded");
+			},
+		};
+		const dispatched: string[] = [];
+		failing.deps.destinations = {
+			dispatch: (_p, events) => void dispatched.push(...events.map((e) => e.event)),
+		};
+		const result = await ingest(
+			payload([withUuid("first", plain("a", "x")), withUuid("second", plain("b", "y"))]),
+			failing.deps,
+		);
+		expect(result).toMatchObject({ accepted: 1, unsent: 1, duplicates: 0 });
+		expect(dispatched).toEqual([]);
 	});
 });

@@ -2,9 +2,15 @@
  * The daily job, as a Cloudflare Container: the Iceberg writes a Worker cannot
  * do, because they need a JVM.
  *
- * Four of them, in order (`containers/daily/run.sh`). Erasures owed to the
+ * Five of them, in order (`containers/daily/run.sh`). Erasures owed to the
  * tables: `scripts/erase.py --queue` claims everything queued, erases it in one
- * pass and reports back through the erasure route. Then the rollup:
+ * pass and reports back through the erasure route. Then events stored twice:
+ * `scripts/dedupe_events.py` counts each settled day's copies over
+ * `DEDUPE_LOOKBACK_DAYS` (7 unless set) and keeps each event once where a day's
+ * copies are more than `DEDUPE_THRESHOLD` of its rows (0.001 unless set) — the
+ * events alone, not what ingest made of a copy before it was stored, nor the
+ * rollup, whose reconciliation checked those hours before the copies went. A
+ * day over the threshold it could not rewrite fails the run. Then the rollup:
  * `scripts/compact_rollup.py` regroups each settled day into a row per person,
  * day, event and arrival hour, which is what makes it worth reading for
  * browser traffic (`bench/ROLLUP-INGEST.md`). Then the first-seen table:
@@ -89,6 +95,10 @@ export interface DailyJobEnv {
 	TRACES_RETENTION_DAYS?: string | number;
 	/** How many days heatmaps' points are kept from the day they arrived: 90 unless set, PostHog's. */
 	HEATMAPS_RETENTION_DAYS?: string | number;
+	/** How many settled days the daily job looks over for events stored twice: 7 unless set. */
+	DEDUPE_LOOKBACK_DAYS?: string | number;
+	/** The share of a day's rows its copies must pass for the daily job to rewrite it: 0.001 unless set. */
+	DEDUPE_THRESHOLD?: string | number;
 	/**
 	 * How many days each project's events are kept from the day they arrived,
 	 * where its entry in `PROJECTS` says nothing (API.md §3.10): unset, until
@@ -296,7 +306,8 @@ export class DailyJob extends DurableObject<DailyJobEnv> {
 	/**
 	 * The days a whole run expires by, beyond the signals': heatmaps' points'
 	 * where set, and each project's events where any keeps them for a time
-	 * (`run.sh` expires none without). Recordings' rows carry their own.
+	 * (`run.sh` expires none without). Recordings' rows carry their own. And how
+	 * far back, and past what share, it drops events stored twice, where set.
 	 */
 	private expiring(): Record<string, string> {
 		const events = eventsRetentionOf(this.env);
@@ -304,6 +315,12 @@ export class DailyJob extends DurableObject<DailyJobEnv> {
 			...(this.env.HEATMAPS_RETENTION_DAYS === undefined
 				? {}
 				: { HEATMAPS_RETENTION_DAYS: String(this.env.HEATMAPS_RETENTION_DAYS) }),
+			...(this.env.DEDUPE_LOOKBACK_DAYS === undefined
+				? {}
+				: { DEDUPE_LOOKBACK_DAYS: String(this.env.DEDUPE_LOOKBACK_DAYS) }),
+			...(this.env.DEDUPE_THRESHOLD === undefined
+				? {}
+				: { DEDUPE_THRESHOLD: String(this.env.DEDUPE_THRESHOLD) }),
 			...(events === undefined ? {} : { EVENTS_RETENTION: events }),
 		};
 	}

@@ -630,6 +630,9 @@ importers:
       '@plovent/cookieless':
         specifier: workspace:*
         version: link:../../packages/cookieless
+      '@plovent/dedupe':
+        specifier: workspace:*
+        version: link:../../packages/dedupe
       '@plovent/destinations':
         specifier: workspace:*
         version: link:../../packages/destinations
@@ -1114,6 +1117,18 @@ importers:
       tldts:
         specifier: 'catalog:'
         version: 7.4.13
+
+  packages/dedupe:
+    dependencies:
+      '@plovent/ingest':
+        specifier: workspace:*
+        version: link:../ingest
+      '@plovent/schema':
+        specifier: workspace:*
+        version: link:../schema
+      '@plovent/wire-posthog':
+        specifier: workspace:*
+        version: link:../wire-posthog
 
   packages/destinations:
     dependencies:

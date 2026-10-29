@@ -2,6 +2,13 @@
  * Ported from PostHog (MIT, (c) PostHog Inc.), commit
  * dea3a53a4094c7bef72ab60f0e365a68000dfd75:
  * posthog-js packages/browser-next/src/lane.ts.
+ *
+ * It departs in one place: `teardown` still hands over the batch in flight
+ * with the queue, but delivery (analytics-delivery.ts) leaves out the events
+ * a keepalive request still carries, which the browser finishes sending after
+ * the page is gone. Sent again, as browser-next sends them, a drill of short
+ * visits on 2026-10-15 stored one event in six twice, on a server that keeps
+ * every copy.
  */
 
 import type { EventBuffer, QueueEntry } from "./event-buffer.ts";

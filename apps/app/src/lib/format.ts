@@ -56,3 +56,31 @@ export function startsDay(iso: string, timeZone: string) {
 	}).format(new Date(iso));
 	return Number(hour) === 0;
 }
+
+const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto", style: "narrow" });
+
+/** How long ago, as a list says it: 5 min. ago, 3 hr. ago, yesterday; a date past a month. */
+export function formatAgo(iso: string, now = Date.now()) {
+	const seconds = (new Date(iso).getTime() - now) / 1000;
+	const ago = Math.abs(seconds);
+	if (ago < 60) return "just now";
+	if (ago < 3600) return relative.format(Math.round(seconds / 60), "minute");
+	if (ago < 86_400) return relative.format(Math.round(seconds / 3600), "hour");
+	if (ago < 30 * 86_400) return relative.format(Math.round(seconds / 86_400), "day");
+	return formatDate(iso);
+}
+
+/** A day: Oct 15, and its year where it isn't this one. */
+export function formatDate(iso: string, now = Date.now()) {
+	const date = new Date(iso);
+	const thisYear = date.getFullYear() === new Date(now).getFullYear();
+	return new Intl.DateTimeFormat("en", {
+		month: "short",
+		day: "numeric",
+		...(thisYear ? {} : { year: "numeric" }),
+	}).format(date);
+}
+
+/** A moment in full, for a title: Oct 15, 2026, 11:26 AM. */
+export const formatMoment = (iso: string) =>
+	new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));

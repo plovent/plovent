@@ -91,7 +91,10 @@ describe("browser-next analytics lifecycle", () => {
 		);
 	});
 
-	it("includes active and queued source identities in teardown handoff", async () => {
+	it("leaves the batch a keepalive request still carries out of teardown", async () => {
+		// The drill of 2026-10-15: a page closed while its first batch was in
+		// flight, and teardown sent that batch again, so the server kept two of
+		// each. Sent keepalive, the browser finishes it after the page is gone.
 		const requests: RequestInit[] = [];
 		const fetch: BrowserFetch = async (_input, init = {}) => {
 			requests.push(init);
@@ -108,17 +111,60 @@ describe("browser-next analytics lifecycle", () => {
 			fetch,
 			extensions: [analytics({ flushAt: 1, flushInterval: 0 })],
 		});
-		await posthog.capture("active", undefined, { uuid: "active-uuid" });
+		await posthog.capture("$pageview", undefined, { uuid: "pageview-uuid" });
 		await Promise.resolve();
-		await posthog.capture("queued", undefined, { uuid: "queued-uuid" });
+		await posthog.capture("$pageleave", undefined, { uuid: "pageleave-uuid" });
 
 		events.dispatchEvent(new Event("pagehide"));
 
 		expect(requests).toHaveLength(2);
-		expect(requests[0]?.keepalive).toBeUndefined();
+		expect(requests[0]?.keepalive).toBe(true);
 		expect(requests[1]?.keepalive).toBe(true);
 		const teardown = JSON.parse(String(requests[1]?.body)) as { batch: Array<{ uuid: string }> };
-		expect(teardown.batch.map(({ uuid }) => uuid)).toEqual(["active-uuid", "queued-uuid"]);
+		expect(teardown.batch.map(({ uuid }) => uuid)).toEqual(["pageleave-uuid"]);
+		posthog.optOut();
+		await posthog.dispose();
+	});
+
+	it("sends again at teardown a batch in flight without keepalive", async () => {
+		// The immediate capture takes most of the budget, so the queued batch
+		// goes without keepalive; once it settles, teardown has room to resend.
+		const requests: RequestInit[] = [];
+		const answers: Array<(response: Response) => void> = [];
+		const fetch: BrowserFetch = async (_input, init = {}) => {
+			requests.push(init);
+			if (init.keepalive && requests.length > 2) {
+				return new Response("{}", { status: 200 });
+			}
+			return new Promise((resolve) => answers.push(resolve));
+		};
+		const posthog = await createPostHog({
+			projectToken: "ph_test",
+			capturePageview: false,
+			storage: false,
+			navigator: { onLine: true },
+			fetch,
+			extensions: [analytics({ flushAt: 1, flushInterval: 0 })],
+		});
+		const immediate = posthog.captureImmediate(
+			"immediate",
+			{ value: "x".repeat(30_000) },
+			{ uuid: "immediate-uuid" },
+		);
+		await Promise.resolve();
+		await posthog.capture("big", { value: "x".repeat(30_000) }, { uuid: "big-uuid" });
+		await vi.waitFor(() => expect(requests).toHaveLength(2));
+		expect(requests[0]?.keepalive).toBe(true);
+		expect(requests[1]?.keepalive).toBeUndefined();
+
+		answers[0]?.(new Response("{}", { status: 200 }));
+		await immediate;
+		events.dispatchEvent(new Event("pagehide"));
+
+		expect(requests).toHaveLength(3);
+		expect(requests[2]?.keepalive).toBe(true);
+		const teardown = JSON.parse(String(requests[2]?.body)) as { batch: Array<{ uuid: string }> };
+		expect(teardown.batch.map(({ uuid }) => uuid)).toEqual(["big-uuid"]);
 		posthog.optOut();
 		await posthog.dispose();
 	});

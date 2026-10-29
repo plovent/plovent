@@ -87,13 +87,30 @@ describe("the app's token", () => {
 		expect(await appViewerOf(new Request(API), oauth)).toBeNull();
 	});
 
-	it("is taken on discovery and the questions, and nowhere else", () => {
-		expect(forApp("GET", "/v0")).toBe(true);
-		expect(forApp("POST", "/v0/query")).toBe(true);
+	it("is taken on discovery, the questions and reading flags and experiments, and nowhere else", () => {
+		for (const [method, path] of [
+			["GET", "/v0"],
+			["POST", "/v0/query"],
+			["GET", "/v0/flags"],
+			["GET", "/v0/flags/new-checkout"],
+			["GET", "/v0/flags/new-checkout/activity"],
+			["GET", "/v0/experiments"],
+			["GET", "/v0/experiments/12"],
+			["GET", "/v0/experiments/12/results"],
+		] as const) {
+			expect(forApp(method, path), `${method} ${path}`).toBe(true);
+		}
 		for (const [method, path] of [
 			["POST", "/v0"],
 			["GET", "/v0/query"],
-			["GET", "/v0/flags"],
+			["POST", "/v0/flags"],
+			["PATCH", "/v0/flags/new-checkout"],
+			["POST", "/v0/flags/new-checkout/enable"],
+			["GET", "/v0/flags/new-checkout/blast_radius"],
+			["GET", "/v0/flags/local"],
+			["GET", "/v0/flags/local/activity"],
+			["POST", "/v0/experiments/12/launch"],
+			["GET", "/v0/experiments/12/timeseries"],
 			["POST", "/v0/tokens"],
 			["POST", "/v0/sql"],
 			["POST", "/v0/mcp"],

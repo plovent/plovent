@@ -16,6 +16,7 @@ import {
 	type ErrorIssuesScope,
 	errorIssuesQuery,
 	errorIssueVolumeQuery,
+	type OneIssueScope,
 } from "./issues.ts";
 import { type Made, madeEngine, madeFusionTables } from "./made.fixture.ts";
 import type { BuildOptions, QueryPlan } from "./types.ts";
@@ -75,11 +76,15 @@ const EVENTS: Made[] = [
 		$app_build: "1502",
 		$browser: null,
 	}),
-	raised("u2", "2020-01-10 13:31:00", THREE, "fp-three", {
-		$app_namespace: "com.example.android",
-		$app_version: "2.9.0",
-		$browser: "Chrome",
-	}),
+	// Stored twice, as a retried batch stores an event: counted once everywhere.
+	...[1, 2].map((): Made => ({
+		...raised("u2", "2020-01-10 13:31:00", THREE, "fp-three", {
+			$app_namespace: "com.example.android",
+			$app_version: "2.9.0",
+			$browser: "Chrome",
+		}),
+		id: "e-twice",
+	})),
 	{
 		person: "u1",
 		event: "$pageview",
@@ -171,6 +176,27 @@ function inBothEngines(events: Made[]): void {
 		});
 	}
 }
+
+describe.skipIf(!hasDuckDb())("an event stored twice", () => {
+	const { engine, done } = madeEngine(EVENTS);
+	afterAll(done);
+	const given = { project: "test", catalog: LOCAL_CATALOG, dialect: "duckdb" } as const;
+	const scope: OneIssueScope = { window: WINDOW, moved: [], issue: THREE };
+	const total = (rows: Array<Record<string, unknown>>, column: string) =>
+		rows.reduce((sum, row) => sum + Number(row[column]), 0);
+
+	it("counts once in the list, each property's values and each release", async () => {
+		const listed = (await engine.run(errorIssuesQuery(scope, given))).rows;
+		expect(listed.map((row) => Number(row.occurrences))).toEqual([5]);
+		const broken = (await engine.run(errorIssueBreakdownsQuery(scope, ["$browser"], 10, given)))
+			.rows;
+		expect(total(broken, "occurrences")).toBe(5);
+		expect(broken.find((row) => row.value === "Chrome")?.occurrences).toBe(1);
+		const released = (await engine.run(errorIssueReleasesQuery(scope, { seconds: 3600 }, given)))
+			.rows;
+		expect(total(released, "occurrences")).toBe(5);
+	});
+});
 
 describe.skipIf(!hasDuckDb() || !hasUv())("the issue list's SQL, in both engines", () => {
 	inBothEngines(EVENTS);

@@ -353,28 +353,41 @@ document.getElementById("set-password").addEventListener("submit", async (e) => 
 
 /**
  * Where the owner's link lands (`owner-link.ts`): its code, from the
- * fragment, spent at once and wiped from the address, signing them in; then
- * a passkey or a password, as the link signs in once, and on to the app.
+ * fragment, spent at once and wiped from the address once the Worker has
+ * answered, signing them in; then a passkey or a password, as the link signs
+ * in once, and on to the app. A link opened without its fragment, as some
+ * apps open links, says so rather than that it was used; one the Worker
+ * never answered keeps its code, to try again.
  */
 export function welcome(): Response {
 	return page(
 		"Welcome",
 		`<div id="signing-in"><h1>Signing you in</h1></div>
-<div id="spent" hidden><h1>This link has been used</h1><p class="lead">Each link signs in once, within fifteen minutes. <a href="/sign-in">Sign in</a>, or open the dashboard again from the install.</p></div>
+<div id="spent" hidden><h1>This link has been used or has expired</h1><p class="lead">Each link signs in once, within fifteen minutes. <a href="/sign-in">Sign in</a>, or open the dashboard again from the install.</p></div>
+<div id="no-code" hidden><h1>This link arrived without its code</h1><p class="lead">Whatever opened it dropped the part after the #. Paste the whole link into your browser's address bar.</p></div>
+<div id="unanswered" hidden><h1>Couldn't sign you in</h1><p class="lead">The link wasn't used, so it still works.</p><div class="row"><span></span><button id="again">Try again</button></div></div>
 <div id="welcome" hidden><h1>Welcome, <span id="name"></span></h1><p class="lead">This link worked once. Add a way to sign in again.</p>
 <div class="card"><form id="add-passkey"><strong>Passkey</strong><p class="muted">Sign in with your device.</p><button>Add a passkey</button></form>
 <div class="sep"></div>${SET_PASSWORD_FORM}</div>
 <div class="row"><span></span><a class="button secondary" href="/">Open Plovent</a></div></div>`,
 		`
 const code = location.hash.slice(1);
-history.replaceState(null, "", location.pathname);
-const show = (id) => { for (const part of ["signing-in", "spent", "welcome"]) document.getElementById(part).hidden = part !== id; };
-(async () => { try {
-  if (!code) throw new Error("no code");
-  const { user } = await call("/sign-in/owner-link", { code });
+const show = (id) => { for (const part of ["signing-in", "spent", "no-code", "unanswered", "welcome"]) document.getElementById(part).hidden = part !== id; };
+document.getElementById("again").addEventListener("click", () => location.reload());
+(async () => {
+  if (!code) return show("no-code");
+  let r;
+  try {
+    r = await fetch("${BASE_PATH}/sign-in/owner-link", { method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ code }) });
+  } catch { return show("unanswered"); }
+  if (r.status >= 500) return show("unanswered");
+  history.replaceState(null, "", location.pathname);
+  if (!r.ok) return show("spent");
+  const { user } = await r.json();
   document.getElementById("name").textContent = user.name;
   show("welcome");
-} catch { show("spent"); } })();
+})();
 ${ADD_PASSKEY}
 ${SET_PASSWORD}`,
 	);

@@ -158,6 +158,7 @@ describe("DailyJob", () => {
 			PROJECT_TOKEN: undefined,
 			PROJECT_ID: undefined,
 			HEATMAPS_RETENTION_DAYS: 60,
+			DEDUPE_LOOKBACK_DAYS: 3,
 			EVENTS_RETENTION_DAYS: "365",
 			PROJECTS: [
 				{ id: "shop", token: "phc_shop" },
@@ -167,7 +168,11 @@ describe("DailyJob", () => {
 		};
 		const whole = standIn();
 		await object(whole, env).job.run();
-		expect(whole.started?.env).toMatchObject({ HEATMAPS_RETENTION_DAYS: "60" });
+		expect(whole.started?.env).toMatchObject({
+			HEATMAPS_RETENTION_DAYS: "60",
+			DEDUPE_LOOKBACK_DAYS: "3",
+		});
+		expect(whole.started?.env).not.toHaveProperty("DEDUPE_THRESHOLD");
 		expect(JSON.parse(String(whole.started?.env?.EVENTS_RETENTION))).toEqual({
 			shop: 365,
 			blog: 30,
@@ -177,6 +182,7 @@ describe("DailyJob", () => {
 		await object(erasing, env).job.run({ erasures: { projects: ["shop"] } });
 		expect(erasing.started?.env).not.toHaveProperty("EVENTS_RETENTION");
 		expect(erasing.started?.env).not.toHaveProperty("HEATMAPS_RETENTION_DAYS");
+		expect(erasing.started?.env).not.toHaveProperty("DEDUPE_LOOKBACK_DAYS");
 	});
 
 	it("expires no events where every project keeps them, or the projects cannot be read", async () => {

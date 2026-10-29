@@ -54,39 +54,41 @@ export function Kpi({
 }: {
 	label: string;
 	value: ReactNode;
-	/** Percent change from the period before; null where there's nothing to compare. */
-	change: number | null;
-	increaseIsBad: boolean;
+	/** Percent change from the period before; null where there's nothing to compare; left out, unsaid. */
+	change?: number | null;
+	increaseIsBad?: boolean;
 	/** What the change is against, for a screen reader and a tooltip. */
-	against: string;
+	against?: string;
 }) {
-	const good = change !== null && change !== 0 && change > 0 !== increaseIsBad;
-	const Arrow = change !== null && change < 0 ? ArrowDownRightIcon : ArrowUpRightIcon;
+	const good = change != null && change !== 0 && change > 0 !== Boolean(increaseIsBad);
+	const Arrow = change != null && change < 0 ? ArrowDownRightIcon : ArrowUpRightIcon;
 	return (
 		<LayerCard>
 			<LayerCard.Primary className="flex flex-col gap-1.5">
 				<span className="text-sm text-kumo-subtle">{label}</span>
 				<span className="text-2xl font-semibold tabular-nums text-kumo-strong">{value}</span>
-				<span
-					className={cx(
-						"inline-flex items-center gap-1 text-sm tabular-nums",
-						change === null || change === 0
-							? "text-kumo-subtle"
-							: good
-								? "text-kumo-success"
-								: "text-kumo-danger",
-					)}
-					title={`Against ${against}`}
-				>
-					{change === null ? (
-						"–"
-					) : (
-						<>
-							{change !== 0 && <Arrow size={14} weight="bold" aria-hidden />}
-							{Math.abs(change)}%<span className="sr-only"> against {against}</span>
-						</>
-					)}
-				</span>
+				{change !== undefined && (
+					<span
+						className={cx(
+							"inline-flex items-center gap-1 text-sm tabular-nums",
+							change === null || change === 0
+								? "text-kumo-subtle"
+								: good
+									? "text-kumo-success"
+									: "text-kumo-danger",
+						)}
+						title={`Against ${against}`}
+					>
+						{change === null ? (
+							"–"
+						) : (
+							<>
+								{change !== 0 && <Arrow size={14} weight="bold" aria-hidden />}
+								{Math.abs(change)}%<span className="sr-only"> against {against}</span>
+							</>
+						)}
+					</span>
+				)}
 			</LayerCard.Primary>
 		</LayerCard>
 	);
@@ -142,6 +144,20 @@ export function BreakdownList({ head, rows }: { head: [string, string]; rows: Br
 				))}
 			</ol>
 		</div>
+	);
+}
+
+/** Facts about one thing, two a row: each its label over its value. */
+export function Facts({ facts }: { facts: ReadonlyArray<{ label: string; value: ReactNode }> }) {
+	return (
+		<dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+			{facts.map((fact) => (
+				<div key={fact.label} className="flex min-w-0 flex-col gap-0.5">
+					<dt className="text-kumo-subtle">{fact.label}</dt>
+					<dd className="min-w-0 break-words text-kumo-default">{fact.value}</dd>
+				</div>
+			))}
+		</dl>
 	);
 }
 

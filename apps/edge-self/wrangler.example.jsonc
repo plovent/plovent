@@ -139,6 +139,13 @@
     // and count tables' rows — never its people. The privacy notice says it.
     // "EVENTS_RETENTION_DAYS": 365,
     //
+    // Events stored twice: the daily job keeps each event once, the copy that
+    // arrived first, over the settled days of DEDUPE_LOOKBACK_DAYS, 7 unless
+    // set, rewriting a day only where its copies are more than DEDUPE_THRESHOLD
+    // of its rows, 0.001 unless set (scripts/dedupe_events.py).
+    // "DEDUPE_LOOKBACK_DAYS": 7,
+    // "DEDUPE_THRESHOLD": 0.001,
+    //
     // Dead clicks: a `$dead_click` event for a click nothing answered, where
     // a site has not said, as PostHog's capture_dead_clicks. The web stats
     // table's frustration metrics count them (API.md §5.13). Part of the
@@ -318,6 +325,12 @@
       // visitors' sessions and identifies, an object a day and shard, deleted
       // with their day's salt. Without it, cookieless events are dropped.
       { "name": "COOKIELESS", "class_name": "CookielessDO" },
+      // One object per visitor (a server SDK's spread over 16): the events it
+      // sent lately, by id, so the same event sent again is dropped before
+      // ingest makes anything of it. Remembered in memory, and written down
+      // only for mobile SDKs, which send their saved queue again after an app
+      // restarts. Without it, a copy is stored, sent on and counted.
+      { "name": "DEDUPE", "class_name": "DedupeDO" },
       // One object per project: its days' stored events, which its daily quota
       // is held to, and its hours' source map fetches (API.md §3.10, §5.22).
       // Without it, no quota is held and fetches have no budget.
@@ -392,6 +405,8 @@
     // that brings it is a `wrangler deploy` (scripts/deploy.ts says so), and no
     // rollback goes back past it.
     "HealthDO": { "type": "durable-object", "storage": "sqlite" },
+    // Added 2026-10-29, a lifecycle change as HealthDO's was.
+    "DedupeDO": { "type": "durable-object", "storage": "sqlite" },
     // What a site's own Worker binds to, `"entrypoint": "Site"` in its service
     // binding: the deployment as over the internet, and its project's local
     // flags feed with no token (API.md §5.46).

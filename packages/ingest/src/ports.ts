@@ -389,6 +389,35 @@ export interface CookielessProcessor {
 	): Promise<CookielessOutcome[]>;
 }
 
+/**
+ * What the deduplicator says of a batch's events (`Deduplicator`): which
+ * were already taken by an earlier request, and how to tell it the fate of
+ * the rest once the sink has answered.
+ */
+export interface DedupeClaim {
+	/** The events already taken, each by its index in the events claimed. */
+	copies: ReadonlySet<number>;
+	/**
+	 * After the sink: the claimed events it did not take, each by its index,
+	 * are let go, so a send of them again is stored; the rest are taken.
+	 * Never throws.
+	 */
+	settle(released: ReadonlySet<number>): Promise<void>;
+}
+
+/**
+ * Drops an event an earlier request already took: the same event sent again,
+ * as a browser does when a page closes with its batch in flight, as any SDK
+ * does retrying an answer that came too late, and as a mobile SDK does
+ * sending its saved queue again. Before anything is made of the event, so
+ * nothing downstream sees it twice. Where it cannot answer it throws, having
+ * let go of what it claimed, and ingest takes every event as new: it fails
+ * open, as PostHog's deduplicator does.
+ */
+export interface Deduplicator {
+	claim(tenant: Tenant, events: readonly WireEvent[]): Promise<DedupeClaim>;
+}
+
 export interface IngestDeps {
 	tenants: TenantResolver;
 	people: PersonResolver;
@@ -417,6 +446,8 @@ export interface IngestDeps {
 	exceptions?: ExceptionProcessor;
 	/** PostHog's cookieless mode, if the deployment keeps its salts (API.md §5.46). */
 	cookieless?: CookielessProcessor;
+	/** Drops events an earlier request already took, if the deployment has one. */
+	dedupe?: Deduplicator;
 	/** Where error tracking's internal events go, if the deployment runs destinations. */
 	issueEvents?: IssueLifecycleDispatcher;
 	meter: Meter;

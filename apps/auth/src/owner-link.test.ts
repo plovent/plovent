@@ -143,6 +143,10 @@ describe("the owner's link", () => {
 		const html = await page.text();
 		expect(html).toContain("location.hash.slice(1)");
 		expect(html).toContain("history.replaceState");
+		// A link without its fragment, one spent, and one never answered each say which.
+		for (const state of ['id="no-code"', 'id="spent"', 'id="unanswered"']) {
+			expect(html).toContain(state);
+		}
 		expect(page.headers.get("content-security-policy")).toMatch(/script-src 'nonce-/);
 	});
 });

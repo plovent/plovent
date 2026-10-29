@@ -8,11 +8,11 @@
  *   in again). Its script, styles and fonts are assets under `/static/`,
  *   served without the Worker. Anyone not signed in is sent to sign in and
  *   back.
- * - `GET /v0` and `POST /v0/query` are its calls: discovery and
- *   questions, passed to the API as the person, as the recordings pages'
+ * - `GET /v0`, `POST /v0/query` and reading flags and experiments are its
+ *   calls (`CALLS`), passed to the API as the person, as the recordings pages'
  *   are (`recordings.ts`): a token of its own for each call, five minutes
  *   long, its audience `/v0`, `purpose: "app"`, carrying the person's reads
- *   and projects. The API takes it on those two routes and nowhere else. The
+ *   and projects. The API takes it on those routes and nowhere else. The
  *   page never holds a token: its session cookie, same-site, is its sign-in.
  */
 
@@ -138,13 +138,19 @@ export async function app(request: Request, env: Env, auth: Auth): Promise<Respo
 	});
 }
 
-/** The routes the app asks, and how. */
-const CALLS: Readonly<Record<string, string>> = { "": "GET", "/query": "POST" };
+/** The routes the app asks, and how: discovery, the questions, and reading flags and experiments. */
+const CALLS: ReadonlyArray<[RegExp, string]> = [
+	[/^$/, "GET"],
+	[/^\/query$/, "POST"],
+	// Never `/flags/local`, a site's server's feed, its carry key in it.
+	[/^\/flags(\/(?!local(\/|$))[A-Za-z0-9_-]+(\/activity)?)?$/, "GET"],
+	[/^\/experiments(\/[A-Za-z0-9_-]+(\/results)?)?$/, "GET"],
+];
 
 /** One of the page's calls, asked of the API as the person. */
 async function call(request: Request, env: Env, auth: Auth, url: URL): Promise<Response> {
 	const route = url.pathname.slice(APP_API.length);
-	const method = CALLS[route];
+	const method = CALLS.find(([path]) => path.test(route))?.[1];
 	if (method === undefined) return refusal("The app asks nothing here", 404);
 	if (request.method !== method) {
 		return new Response(null, { status: 405, headers: { allow: method } });

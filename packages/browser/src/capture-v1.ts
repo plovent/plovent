@@ -93,6 +93,61 @@ interface CaptureV1SenderOptions {
 	/** Prepared input shared by the byte partitioner so transformed events serialize only once. */
 	prepared?: PreparedCaptureV1Event[];
 	createdAt?: string;
+	/** Where it fits, each request is sent keepalive against this ledger's budget. */
+	keepalive?: KeepaliveLedger;
+}
+
+/**
+ * The keepalive requests one delivery has in flight: their bytes, counted
+ * against the share of the browser's 64 KiB keepalive quota that teardown
+ * also draws on, and the messages they carry, which the browser finishes
+ * sending after the page is gone, so teardown need not send them again.
+ */
+export class KeepaliveLedger {
+	private _bytes = 0;
+	private readonly _carried = new Map<CaptureV1Message, number>();
+
+	constructor(readonly budget: number = CAPTURE_V1_TEARDOWN_BUDGET_BYTES) {}
+
+	/** Bytes of keepalive requests still in flight. */
+	get bytes(): number {
+		return this._bytes;
+	}
+
+	/** Whether a keepalive request still in flight carries this message. */
+	carries(message: CaptureV1Message): boolean {
+		return this._carried.has(message);
+	}
+
+	/**
+	 * Takes `bytes` of the budget for a request carrying `messages`, returning
+	 * its release, or nothing where the request doesn't fit what is left.
+	 */
+	reserve(bytes: number, messages: readonly CaptureV1Message[]): (() => void) | undefined {
+		if (!(bytes > 0) || this._bytes + bytes > this.budget) {
+			return undefined;
+		}
+		this._bytes += bytes;
+		for (const message of messages) {
+			this._carried.set(message, (this._carried.get(message) ?? 0) + 1);
+		}
+		let released = false;
+		return () => {
+			if (released) {
+				return;
+			}
+			released = true;
+			this._bytes -= bytes;
+			for (const message of messages) {
+				const count = (this._carried.get(message) ?? 1) - 1;
+				if (count > 0) {
+					this._carried.set(message, count);
+				} else {
+					this._carried.delete(message);
+				}
+			}
+		};
+	}
 }
 
 interface CaptureV1BatchesOptions extends CaptureV1SenderOptions {
@@ -537,6 +592,7 @@ const attemptOnce = async (
 	compress: (payload: string) => Promise<Blob | undefined>,
 	signal: AbortSignal | undefined,
 	continuationCheck: (() => boolean) | undefined,
+	keepalive: KeepaliveLedger | undefined,
 ): Promise<AttemptResult> => {
 	if (signal?.aborted || !canContinue(continuationCheck)) {
 		return [failedResult(events, cancellationError()), events, undefined];
@@ -641,6 +697,16 @@ const attemptOnce = async (
 		}
 	});
 
+	// Sent keepalive where it fits, the browser finishes this request should
+	// the page close while it is in flight, and teardown leaves its events out.
+	const release = keepalive?.reserve(
+		typeof requestBody === "string" ? utf8Bytes(requestBody) : (requestBody as Blob).size,
+		events.map(({ source }) => source),
+	);
+	if (release) {
+		requestInit.keepalive = true;
+	}
+
 	let text: string;
 	try {
 		const fetchPromise = runtime[2]!(`${runtime[0].api}/i/v1/analytics/events`, requestInit);
@@ -663,6 +729,7 @@ const attemptOnce = async (
 				: [];
 		return [failedResult(retryEvents, error, status), retryEvents, response];
 	} finally {
+		release?.();
 		if (timer !== undefined) {
 			globalThis.clearTimeout(timer);
 		}
@@ -834,6 +901,7 @@ export const sendCaptureV1Batch = async (
 				options.compress ?? nativeGzip,
 				options.signal,
 				options.canRetry,
+				options.keepalive,
 			);
 		} catch (error) {
 			latest = failedResult(pending, error);

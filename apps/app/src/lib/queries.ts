@@ -1,6 +1,19 @@
 import { queryOptions } from "@tanstack/react-query";
 
-import { agentsConnected, ask, discover, eventsToday, noWayIn, type Question } from "./api.ts";
+import {
+	agentsConnected,
+	ask,
+	discover,
+	eventsToday,
+	experimentResults,
+	flagActivity,
+	getExperiment,
+	getFlag,
+	listExperiments,
+	listFlags,
+	noWayIn,
+	type Question,
+} from "./api.ts";
 
 /** What the deployment has: read once a session, as it changes with a deploy. */
 export const discovery = () =>
@@ -55,4 +68,50 @@ export const today = (project: string) =>
 		queryKey: ["events-today", project],
 		queryFn: ({ signal }) => eventsToday(project, signal),
 		staleTime: 0,
+	});
+
+/** Flags and experiments change by hand, an agent's or a person's: read afresh after a minute. */
+const OBJECTS_STALE_MS = 60_000;
+
+export const flags = (project: string) =>
+	queryOptions({
+		queryKey: ["flags", project],
+		queryFn: ({ signal }) => listFlags(project, signal),
+		staleTime: OBJECTS_STALE_MS,
+	});
+
+export const flag = (project: string, key: string) =>
+	queryOptions({
+		queryKey: ["flags", project, key],
+		queryFn: ({ signal }) => getFlag(project, key, signal),
+		staleTime: OBJECTS_STALE_MS,
+	});
+
+export const flagChanges = (project: string, key: string) =>
+	queryOptions({
+		queryKey: ["flags", project, key, "activity"],
+		queryFn: ({ signal }) => flagActivity(project, key, signal),
+		staleTime: OBJECTS_STALE_MS,
+	});
+
+export const experiments = (project: string) =>
+	queryOptions({
+		queryKey: ["experiments", project],
+		queryFn: ({ signal }) => listExperiments(project, signal),
+		staleTime: OBJECTS_STALE_MS,
+	});
+
+export const experiment = (project: string, id: number) =>
+	queryOptions({
+		queryKey: ["experiments", project, id],
+		queryFn: ({ signal }) => getExperiment(project, id, signal),
+		staleTime: OBJECTS_STALE_MS,
+	});
+
+/** An experiment's results: asked of the events, so cached as answers are. */
+export const results = (project: string, id: number) =>
+	queryOptions({
+		queryKey: ["experiments", project, id, "results"],
+		queryFn: ({ signal }) => experimentResults(project, id, signal),
+		staleTime: 5 * 60_000,
 	});

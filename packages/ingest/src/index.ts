@@ -25,6 +25,8 @@ export type {
 	Clock,
 	CookielessOutcome,
 	CookielessProcessor,
+	DedupeClaim,
+	Deduplicator,
 	EmitReport,
 	EventSink,
 	ExceptionEvent,

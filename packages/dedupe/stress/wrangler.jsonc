@@ -1,0 +1,13 @@
+{
+  "$schema": "../../../node_modules/wrangler/config-schema.json",
+  // Deployed only for a stress run, then deleted: `pnpm stress:dedupe`.
+  "name": "plovent-dedupe-stress",
+  "main": "worker.ts",
+  "compatibility_date": "2026-08-15",
+  "workers_dev": true,
+  "durable_objects": {
+    "bindings": [{ "name": "DEDUPE", "class_name": "DedupeDO" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DedupeDO"] }],
+  "observability": { "enabled": false },
+}

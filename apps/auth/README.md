@@ -156,7 +156,9 @@ fonts under `/_app/`, kept a year, and the player's under `/assets/`.
 - **Its calls** pass to the API as the person, as the recordings pages' do:
   a token of their own for each, five minutes long, its audience `/v0`,
   `purpose: "app"`, carrying the person's reads and projects. The API takes
-  it on `GET /v0` and `POST /v0/query` alone (`apps/edge-self/src/app-page.ts`).
+  it on `GET /v0`, `POST /v0/query`, and reading flags (`GET /v0/flags`, one
+  by its key, and its `activity`) and experiments (`GET /v0/experiments`, one
+  by its id, and its `results`), alone (`apps/edge-self/src/app-page.ts`).
   A call from another site, by `Sec-Fetch-Site`, or a question that is not
   JSON is refused; a lapsed session answers 401, and the page sends the
   person to sign in and back.

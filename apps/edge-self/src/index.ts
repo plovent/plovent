@@ -85,6 +85,7 @@ import {
 	verifyAccessToken,
 } from "@plovent/mcp";
 import { CookielessDO, DEFAULT_COOKIELESS_MODE, objectCookielessStore } from "@plovent/cookieless";
+import { DedupeDO, dedupeObjectsOf, objectDeduplicator } from "@plovent/dedupe";
 import {
 	type CookielessOptions,
 	DEFAULT_CLIENT_RATE_LIMIT,
@@ -300,6 +301,7 @@ import { tokenCheck } from "./tokens.ts";
 // bindings scoped to the deployment's JURISDICTION (jurisdiction.ts).
 const PlacedCookielessDO = placed(CookielessDO);
 const PlacedDailyJob = placed(DailyJob);
+const PlacedDedupeDO = placed(DedupeDO);
 const PlacedDestinationsDO = placed(DestinationsDO);
 const PlacedErasureDO = placed(ErasureDO);
 const PlacedGroupDO = placed(GroupDO);
@@ -312,6 +314,7 @@ const PlacedUsageDO = placed(UsageDO);
 export {
 	PlacedCookielessDO as CookielessDO,
 	PlacedDailyJob as DailyJob,
+	PlacedDedupeDO as DedupeDO,
 	PlacedDestinationsDO as DestinationsDO,
 	PlacedErasureDO as ErasureDO,
 	PlacedGroupDO as GroupDO,
@@ -1549,6 +1552,14 @@ interface Env {
 	 */
 	COOKIELESS?: DurableObjectNamespace<CookielessDO>;
 	/**
+	 * Ingest's deduplicator (`@plovent/dedupe`): an event an earlier request
+	 * already took is dropped before anything is made of it. Without it, a
+	 * copy is stored, sent on and counted.
+	 */
+	DEDUPE?: DurableObjectNamespace<DedupeDO>;
+	/** Which object an event's id is kept in: `visitor` (unset), or `id:<n>`, for measuring. */
+	DEDUPE_OBJECTS?: string;
+	/**
 	 * Where the deployment's data is kept, in words, for the privacy notice
 	 * (API.md §5.46): its bucket's location and its objects' jurisdiction,
 	 * such as `the EU (R2 location hint eeur)`. Unset, the notice says it is
@@ -2022,6 +2033,13 @@ function ingestDepsOf(
 			// keeps most events off the Durable Object entirely.
 			cache: caches.default,
 		}),
+		...(env.DEDUPE
+			? {
+					dedupe: objectDeduplicator(env.DEDUPE, {
+						objects: dedupeObjectsOf(env.DEDUPE_OBJECTS),
+					}),
+				}
+			: {}),
 		// One object per group, and no cache: a group is written by
 		// `$groupidentify` and never read on the hot path.
 		groups: new GroupLayer({ objects: (name) => env.GROUP.getByName(name) }),

@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 #
 # The daily job, as a Cloudflare Container: scripts/erase.py,
-# scripts/seed_distinct_ids.py, scripts/compact_rollup.py,
+# scripts/seed_distinct_ids.py, scripts/dedupe_events.py, scripts/compact_rollup.py,
 # scripts/compact_firsts.py and scripts/expire_signals.py with a JVM, Spark and
 # the Iceberg jars — the Iceberg writes a Worker cannot do, run on the
 # deployment's own Cloudflare account and started by its cron.
@@ -83,7 +83,7 @@ COPY --from=build /opt/jars /opt/jars
 ENV ICEBERG_JARS=/opt/jars/iceberg-spark-runtime-4.1_2.13-1.11.0.jar,/opt/jars/iceberg-aws-bundle-1.11.0.jar \
     HOME=/tmp
 
-COPY scripts/r2_spark.py scripts/erase.py scripts/seed_distinct_ids.py scripts/compact_rollup.py scripts/compact_firsts.py scripts/expire_signals.py /opt/
+COPY scripts/r2_spark.py scripts/erase.py scripts/seed_distinct_ids.py scripts/dedupe_events.py scripts/compact_rollup.py scripts/compact_firsts.py scripts/expire_signals.py /opt/
 COPY containers/daily/run.sh /opt/run.sh
 USER job
 ENTRYPOINT ["/bin/bash", "/opt/run.sh"]

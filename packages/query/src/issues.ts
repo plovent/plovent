@@ -23,7 +23,9 @@
  * counts them: by the values of event properties (`ErrorTrackingBreakdownsQuery`,
  * `error_tracking_breakdowns_query_runner.py`), and by app release over time
  * (`ErrorTrackingReleasesQuery`, `error_tracking_releases_query_runner.py`).
- * Both count events as PostHog's `count()` does, a stored copy each.
+ * Both count each event once, as the list does, where PostHog's `count()`
+ * counts a copy stored twice by a retried batch twice: one issue's page
+ * agrees with itself.
  */
 
 import {
@@ -326,7 +328,7 @@ export function errorIssueBreakdownsQuery(
 	const cte = exceptionsCte(
 		scope,
 		b,
-		[],
+		["event_id"],
 		properties.map((key, i) => [aliases[i] as string, key] as const),
 	);
 	const labelled = aliases.map(
@@ -341,9 +343,9 @@ FROM (
     FROM (
         SELECT CASE ${which} END AS property, coalesce(${aliases.join(", ")}) AS value, occurrences
         FROM (
-            SELECT ${aliases.join(", ")}, count(*) AS occurrences
+            SELECT ${aliases.join(", ")}, count(DISTINCT event_id) AS occurrences
             FROM (
-                SELECT ${labelled.join(", ")}
+                SELECT event_id, ${labelled.join(", ")}
                 FROM exceptions
                 ${issueWhere(scope)}
             ) labelled
@@ -401,7 +403,7 @@ export function errorIssueReleasesQuery(
 	const cte = exceptionsCte(
 		scope,
 		b,
-		["timestamp"],
+		["timestamp", "event_id"],
 		[
 			["namespace", "$app_namespace"],
 			["version", "$app_version"],
@@ -420,9 +422,9 @@ FROM (
         SELECT ${release}, bucket, occurrences,
             sum(occurrences) OVER (PARTITION BY ${release}) AS total
         FROM (
-            SELECT ${release}, bucket, count(*) AS occurrences
+            SELECT ${release}, bucket, count(DISTINCT event_id) AS occurrences
             FROM (
-                SELECT ${release}, ${bucket} AS bucket
+                SELECT ${release}, ${bucket} AS bucket, event_id
                 FROM exceptions
                 ${issueWhere(scope)}
             ) binned

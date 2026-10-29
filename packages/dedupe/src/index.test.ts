@@ -1,0 +1,119 @@
+import { env } from "cloudflare:test";
+import type { Tenant } from "@plovent/ingest";
+import type { WireEvent } from "@plovent/wire-posthog";
+import { describe, expect, it } from "vitest";
+import {
+	type DedupeDO,
+	dedupeKey,
+	dedupeObjectName,
+	dedupeObjectsOf,
+	objectDeduplicator,
+} from "./index.ts";
+
+let n = 0;
+const tenant = () => ({ project_id: `project-${n++}` }) as Tenant;
+const uuid = (i: number) => `0193a1b2-c3d4-7e5f-8a9b-${String(i).padStart(12, "0")}`;
+const event = (i: number, distinct = "visitor", lib = "web"): WireEvent => ({
+	event: "$pageview",
+	uuid: uuid(i),
+	distinct_id: distinct,
+	timestamp: "2026-10-29T10:00:00.000Z",
+	properties: { $lib: lib },
+});
+
+describe("objectDeduplicator", () => {
+	it("drops a page's batch sent again at teardown while the first send is stored", async () => {
+		const dedupe = objectDeduplicator(env.DEDUPE);
+		const project = tenant();
+		const first = await dedupe.claim(project, [event(1), event(2)]);
+		expect([...first.copies]).toEqual([]);
+		// The page closes: the batch in flight again, with $pageleave.
+		const again = dedupe.claim(project, [event(1), event(2), event(3)]);
+		await first.settle(new Set());
+		expect([...(await again).copies]).toEqual([0, 1]);
+	});
+
+	it("stores again what the sink did not take, and only that", async () => {
+		const dedupe = objectDeduplicator(env.DEDUPE);
+		const project = tenant();
+		const first = await dedupe.claim(project, [event(1), event(2)]);
+		await first.settle(new Set([1]));
+		const retried = await dedupe.claim(project, [event(1), event(2)]);
+		expect([...retried.copies]).toEqual([0]);
+	});
+
+	it("knows an event sent without a uuid by its name, distinct id and timestamp", async () => {
+		const dedupe = objectDeduplicator(env.DEDUPE);
+		const project = tenant();
+		const bare: WireEvent = { event: "signed_up", distinct_id: "v", timestamp: 1_700_000_000_000 };
+		const first = await dedupe.claim(project, [bare]);
+		await first.settle(new Set());
+		expect([...(await dedupe.claim(project, [bare, { ...bare, timestamp: 1 }])).copies]).toEqual([
+			0,
+		]);
+	});
+
+	it("never takes an event with no uuid and no timestamp for a copy", async () => {
+		const dedupe = objectDeduplicator(env.DEDUPE);
+		const project = tenant();
+		const bare: WireEvent = { event: "signed_up", distinct_id: "v" };
+		await (await dedupe.claim(project, [bare])).settle(new Set());
+		expect([...(await dedupe.claim(project, [bare])).copies]).toEqual([]);
+	});
+
+	it("keeps projects apart", async () => {
+		const dedupe = objectDeduplicator(env.DEDUPE);
+		await (await dedupe.claim(tenant(), [event(1)])).settle(new Set());
+		expect([...(await dedupe.claim(tenant(), [event(1)])).copies]).toEqual([]);
+	});
+
+	it("keeps a visitor's events in one object, whatever their library", () => {
+		const names = new Set(
+			[1, 2, 3].flatMap((i) =>
+				["web", "posthog-node"].map(() => dedupeObjectName({ by: "visitor" }, "p", "v", uuid(i))),
+			),
+		);
+		expect(names.size).toBe(1);
+	});
+
+	it("fails open, letting go of what it claimed, where an object does not answer", async () => {
+		const settled: string[][] = [];
+		let calls = 0;
+		const namespace = {
+			getByName: () => ({
+				claim: async () => {
+					if (calls++ === 0) return ["new"];
+					throw new Error("overloaded");
+				},
+				settle: async (_taken: string[], released: string[]) => {
+					settled.push(released);
+				},
+			}),
+		} as unknown as DurableObjectNamespace<DedupeDO>;
+		const dedupe = objectDeduplicator(namespace);
+		await expect(dedupe.claim(tenant(), [event(1, "a"), event(2, "b")])).rejects.toThrow(
+			"deduplicator did not answer",
+		);
+		expect(settled).toEqual([[uuid(1)]]);
+	});
+
+	it("fails open where an object answers too late", async () => {
+		const namespace = {
+			getByName: () => ({ claim: () => new Promise(() => {}), settle: async () => {} }),
+		} as unknown as DurableObjectNamespace<DedupeDO>;
+		const dedupe = objectDeduplicator(namespace, { answerMs: 20 });
+		await expect(dedupe.claim(tenant(), [event(1)])).rejects.toThrow();
+	});
+});
+
+describe("dedupeKey and DEDUPE_OBJECTS", () => {
+	it("takes an event's uuid in lowercase", () => {
+		expect(dedupeKey({ uuid: uuid(1).toUpperCase() }, "v")).toBe(uuid(1));
+	});
+
+	it("reads DEDUPE_OBJECTS, refusing what it is not", () => {
+		expect(dedupeObjectsOf(undefined)).toEqual({ by: "visitor" });
+		expect(dedupeObjectsOf("id:64")).toEqual({ by: "id", objects: 64 });
+		expect(() => dedupeObjectsOf("shards")).toThrow("DEDUPE_OBJECTS");
+	});
+});

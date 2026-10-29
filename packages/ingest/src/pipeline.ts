@@ -71,6 +71,8 @@ export interface IngestResult {
 	do_touches: number;
 	/** Visitors answered from cache, touching no Durable Object. */
 	cache_hits: number;
+	/** Events an earlier request already took (`Deduplicator`): not stored again. */
+	duplicates: number;
 	/**
 	 * Visitors none of whose events write a person: they went without one, or,
 	 * as AI events, only read it. Nothing is created or written for them; their
@@ -203,6 +205,7 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 			dropped: 0,
 			do_touches: 0,
 			cache_hits: 0,
+			duplicates: 0,
 			personless: 0,
 			over_limit: true,
 			unsent: 0,
@@ -248,6 +251,19 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 		if (typeof wire.uuid === "string" && wire.uuid !== "") outcomes.set(wire.uuid, "unsent");
 	}
 
+	// An event an earlier request already took is the same event sent again
+	// (`Deduplicator`): dropped before anything is made of it, and the client
+	// told it was taken, as it was. After cookieless mode, whose daily hash is
+	// the distinct id the deduplicator keys a visitor by.
+	const claim = await claimOf(cookieless.kept, deps, tenant);
+	const fresh: WireEvent[] = [];
+	for (const [index, wire] of cookieless.kept.entries()) {
+		if (!claim.copies.has(index)) fresh.push(wire);
+		else if (typeof wire.uuid === "string" && wire.uuid !== "") {
+			outcomes.set(wire.uuid, "dropped_in_ingestion");
+		}
+	}
+
 	// Heatmaps (`heatmaps.ts`): a `$$heatmap` is points, never an event, and
 	// any other event is stored without the points it carries, as PostHog's
 	// capture splits them off. The points, and page views' scroll depths, are
@@ -255,7 +271,7 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 	const keepsHeatmaps = tenant.heatmaps_opt_in === true && deps.heatmaps !== undefined;
 	const points: HeatmapRow[] = [];
 	const wireEvents: WireEvent[] = [];
-	for (const wire of cookieless.kept) {
+	for (const wire of fresh) {
 		const properties = asRecord(wire.properties);
 		const isPoints = wire.event === HEATMAP_EVENT;
 		let kept = false;
@@ -490,6 +506,26 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 		if (outcome === "stored") stored.push(event);
 	}
 
+	// The deduplicator told which of its events the sink did not take, so a
+	// send of them again is stored; an event without an id of its own, every
+	// one where any went unsent.
+	const released = new Set<number>();
+	for (const [index, wire] of cookieless.kept.entries()) {
+		if (claim.copies.has(index)) continue;
+		const outcome =
+			typeof wire.uuid === "string" && wire.uuid !== "" ? outcomes.get(wire.uuid) : undefined;
+		if (outcome === "unsent" || (outcome === undefined && counts.unsent > 0)) released.add(index);
+	}
+	const settling = claim.settle(released);
+	if (deps.waitUntil) deps.waitUntil(settling);
+	else await settling;
+
+	// Where the deduplicator answered, what was stored goes on now, though some
+	// of the batch went unsent: the client sends that part again, and the
+	// deduplicator drops what of it was taken. Without it, the batch must
+	// settle whole first, as below, or its stored part goes on twice.
+	const settled = counts.unsent === 0 || claim.holds;
+
 	// The aggregate goes **off** the response path, and is built from what was
 	// **stored** — after the send, not beside it.
 	//
@@ -522,7 +558,7 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 
 	// Heatmap points, off the response path, as the rollup's are: once the
 	// batch is settled, so a batch the client sends again sends them once.
-	if (points.length > 0 && counts.unsent === 0 && deps.heatmaps) {
+	if (points.length > 0 && settled && deps.heatmaps) {
 		const sending = deps.heatmaps.emit(points).catch((error: unknown) => {
 			console.error("heatmap rows not delivered", error);
 		});
@@ -537,13 +573,13 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 	// What was stored is what destinations are sent, once the whole batch is
 	// settled, as heatmap points are: a batch the client sends again, because
 	// the sink did not take some of it, is sent once, when it all lands.
-	if (deps.destinations && stored.length > 0 && counts.unsent === 0) {
+	if (deps.destinations && stored.length > 0 && settled) {
 		deps.destinations.dispatch(tenant.project_id, stored);
 	}
 
 	// And sampled for the project's AI evaluations, as PostHog's scheduler samples
 	// generations, once the batch is settled for the same reason (API.md §5.43).
-	if (deps.evaluations && stored.length > 0 && counts.unsent === 0) {
+	if (deps.evaluations && stored.length > 0 && settled) {
 		deps.evaluations.dispatch(tenant.project_id, stored);
 	}
 
@@ -566,12 +602,38 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 		dropped,
 		do_touches: doTouches,
 		cache_hits: cacheHits,
+		duplicates: claim.copies.size,
 		personless,
 		over_limit: false,
 		unsent: counts.unsent + cookieless.unsent.length,
 		too_big: counts.too_big,
 		outcomes,
 	};
+}
+
+/** What the deduplicator said, or, without one or where it failed, that every event is new. */
+interface Claimed {
+	copies: ReadonlySet<number>;
+	settle(released: ReadonlySet<number>): Promise<void>;
+	/** Whether it answered, so a send of the batch again is dropped where it was taken. */
+	holds: boolean;
+}
+
+const NOTHING_CLAIMED: Claimed = { copies: new Set(), settle: async () => {}, holds: false };
+
+async function claimOf(
+	wires: readonly WireEvent[],
+	deps: IngestDeps,
+	tenant: Tenant,
+): Promise<Claimed> {
+	if (!deps.dedupe || wires.length === 0) return NOTHING_CLAIMED;
+	try {
+		const claim = await deps.dedupe.claim(tenant, wires);
+		return { copies: claim.copies, settle: (released) => claim.settle(released), holds: true };
+	} catch (error) {
+		console.error("deduplicator failed: every event taken as new", error);
+		return NOTHING_CLAIMED;
+	}
 }
 
 /**

@@ -171,20 +171,36 @@ export interface TableFilesOptions extends ReadTableFilesOptions {
 }
 
 /**
+ * How long an ask waits on another request's read before reading itself: a
+ * read whose request ended unfinished never finishes, and the catalog's
+ * slowest answer measured was 7 s.
+ */
+const SHARED_READ_MS = 15_000;
+
+/**
  * A table's files, by the table's name, kept for `ttl_ms`. Concurrent asks
- * for one table share a read, and a reload that finds the same snapshot
- * reuses the files read for it.
+ * for one table share a read, for `SHARED_READ_MS` at most, and a reload
+ * that finds the same snapshot reuses the files read for it.
  */
 export function tableFiles(options: TableFilesOptions): (table: string) => Promise<TableFiles> {
 	const memory = options.memory ?? ISOLATE;
 	const ttl = options.ttl_ms ?? 60_000;
 	const now = options.now ?? Date.now;
-	return async (table) => {
+	const ask = async (table: string): Promise<TableFiles> => {
 		const key = `${options.namespace}.${table}`;
 		const known = memory.tables.get(key);
 		if (known && now() - known.at < ttl) return known.files;
 		const loading = memory.loading.get(key);
-		if (loading) return loading;
+		if (loading) {
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			const abandoned = new Promise<"abandoned">((resolve) => {
+				timer = setTimeout(() => resolve("abandoned"), SHARED_READ_MS);
+			});
+			const shared = await Promise.race([loading, abandoned]).finally(() => clearTimeout(timer));
+			if (shared !== "abandoned") return shared;
+			if (memory.loading.get(key) === loading) memory.loading.delete(key);
+			return ask(table);
+		}
 		const load = (async () => {
 			// Another isolate in this location may have read them this minute:
 			// the catalog took 0.4 s to 7 s to answer, measured 2026-09-25, and
@@ -219,9 +235,10 @@ export function tableFiles(options: TableFilesOptions): (table: string) => Promi
 		try {
 			return await load;
 		} finally {
-			memory.loading.delete(key);
+			if (memory.loading.get(key) === load) memory.loading.delete(key);
 		}
 	};
+	return ask;
 }
 
 async function filesOf(

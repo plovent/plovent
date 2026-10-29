@@ -1,11 +1,16 @@
 #!/bin/bash
 # The daily job: erasures owed to the tables, then `person_distinct_ids`
-# seeded once where the deployment kept people before it existed, then the
-# rollup's settled days compacted, then the first-seen table's, then logs and
+# seeded once where the deployment kept people before it existed, then events
+# stored twice dropped from settled days, then the rollup's settled days
+# compacted, then the first-seen table's, then logs and
 # metrics past their retention expired, then recordings' rows, heatmaps'
 # points and, where a project keeps them for a time, events. Erasures first,
 # so compaction never rewrites rows about to go, and no erased person is
-# seeded. Each runs whatever the others did; the exit says whether any failed.
+# seeded. Copies right after, so they never rewrite a day an erasure is about
+# to, and nothing after them reads a day they are about to change; they come
+# before the compactions only for that, as nothing the job compacts is made
+# from the events table. Each runs whatever the others did; the exit says
+# whether any failed.
 #
 # A parked product's part runs only where PRODUCTS offers it (API.md §3.12):
 # the Worker passes the products offered by name, comma-separated, `all`
@@ -45,6 +50,12 @@ if offered batch_exports; then
   /opt/venv/bin/python -u /opt/seed_distinct_ids.py \
     --account "$ACCOUNT_ID" --bucket "$BUCKET" --token-file <(printf '%s' "$CATALOG_TOKEN") || status=1
 fi
+
+# Each event once, over the settled days of DEDUPE_LOOKBACK_DAYS (7 unless
+# set), rewriting a day only where its copies are more than DEDUPE_THRESHOLD of
+# its rows (0.001 unless set). The script reads both from the environment.
+/opt/venv/bin/python -u /opt/dedupe_events.py \
+  --account "$ACCOUNT_ID" --bucket "$BUCKET" --token-file <(printf '%s' "$CATALOG_TOKEN") || status=1
 
 /opt/venv/bin/python -u /opt/compact_rollup.py \
   --account "$ACCOUNT_ID" --bucket "$BUCKET" --token-file <(printf '%s' "$CATALOG_TOKEN") || status=1

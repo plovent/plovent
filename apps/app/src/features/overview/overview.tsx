@@ -6,20 +6,18 @@
 
 import { Link } from "@cloudflare/kumo/components/link";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { getRouteApi } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 
 import { BreakdownList, Card, CardTabs, Kpi, KpiRow, Mono } from "../../components/cards.tsx";
 import { LineChart } from "../../components/line-chart.tsx";
-import { PageBody, PageHeader, Segmented } from "../../components/shell.tsx";
+import { RangeChoice } from "../../components/range.tsx";
+import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
 import { formatCount, formatFigure } from "../../lib/format.ts";
 import { answer } from "../../lib/queries.ts";
-import { DEFAULT_RANGE, RANGES, type Range, useProject, useRange } from "../../lib/search.ts";
+import { useProject, useRange } from "../../lib/search.ts";
 import { FirstSteps, useFirstEvent } from "./first-steps.tsx";
 import { label, type WebBreakdown } from "./values.ts";
-
-const root = getRouteApi("__root__");
 
 const FIGURES: Record<string, { label: string; increaseIsBad?: boolean }> = {
 	visitors: { label: "Visitors" },
@@ -30,32 +28,11 @@ const FIGURES: Record<string, { label: string; increaseIsBad?: boolean }> = {
 };
 
 export function Overview() {
-	const navigate = root.useNavigate();
-	const asked = root.useSearch().range ?? DEFAULT_RANGE;
 	// Before a project's first event the first steps are all there is to show.
 	const fresh = useFirstEvent(useProject().id) === false;
 	return (
 		<>
-			<PageHeader title="Overview">
-				{!fresh && (
-					<Segmented
-						label="Range"
-						value={asked}
-						options={Object.entries(RANGES).map(([value, range]) => ({
-							value,
-							label: range.label,
-						}))}
-						onChange={(range) => {
-							void navigate({
-								search: (previous) => ({
-									...previous,
-									range: range === DEFAULT_RANGE ? undefined : (range as Range),
-								}),
-							});
-						}}
-					/>
-				)}
-			</PageHeader>
+			<PageHeader title="Overview">{!fresh && <RangeChoice />}</PageHeader>
 			<PageBody>
 				<FirstSteps />
 				{!fresh && <Overviewed />}

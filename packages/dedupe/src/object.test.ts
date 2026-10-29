@@ -1,0 +1,93 @@
+import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { MEMORY_MS } from "./object.ts";
+
+const SAVED = 3 * 24 * 3_600_000;
+let n = 0;
+const fresh = () => env.DEDUPE.getByName(`object-test-${n++}`);
+const one = (key: string, keepMs = MEMORY_MS) => ({ key, keepMs });
+
+describe("DedupeDO", () => {
+	it("takes an event once, and calls the same one again a copy", async () => {
+		const object = fresh();
+		expect(await object.claim([one("a"), one("b")])).toEqual(["new", "new"]);
+		await object.settle(["a", "b"], []);
+		expect(await object.claim([one("a"), one("c")])).toEqual(["copy", "new"]);
+	});
+
+	it("holds a copy while its first is being stored, then calls it a copy", async () => {
+		const object = fresh();
+		await object.claim([one("a")]);
+		const second = object.claim([one("a"), one("b")]);
+		await object.settle(["a"], []);
+		expect(await second).toEqual(["copy", "new"]);
+	});
+
+	it("takes a held copy as new where its first was let go, so nothing is lost", async () => {
+		const object = fresh();
+		await object.claim([one("a")]);
+		const second = object.claim([one("a")]);
+		await object.settle([], ["a"]);
+		expect(await second).toEqual(["new"]);
+		// And this request now holds it.
+		const third = object.claim([one("a")]);
+		await object.settle(["a"], []);
+		expect(await third).toEqual(["copy"]);
+	});
+
+	it("takes a copy held past the wait as new: a slow sink costs at worst a copy", async () => {
+		const object = fresh();
+		await object.claim([one("a")]);
+		expect(await object.claim([one("a")], Date.now(), 50)).toEqual(["new"]);
+	});
+
+	it("calls the same id twice in one batch a copy, without waiting on itself", async () => {
+		const object = fresh();
+		expect(await object.claim([one("a"), one("a")])).toEqual(["new", "copy"]);
+	});
+
+	it("lets go of a claim never answered, after its time", async () => {
+		const object = fresh();
+		await object.claim([one("a")], Date.now() - 60_000);
+		expect(await object.claim([one("a")])).toEqual(["new"]);
+	});
+
+	it("stores nothing for events remembered only in memory", async () => {
+		const object = fresh();
+		await object.claim([one("a")]);
+		await object.settle(["a"], []);
+		await runInDurableObject(object, (_, state) => {
+			expect(
+				state.storage.sql
+					.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'taken'")
+					.toArray(),
+			).toEqual([]);
+		});
+	});
+
+	it("writes down a saved queue's events, remembered past an eviction", async () => {
+		const object = fresh();
+		await object.claim([one("a", SAVED), one("b", SAVED)]);
+		await object.settle(["a", "b"], []);
+		await runInDurableObject(object, (instance) => {
+			// As Cloudflare evicting it would leave it: memory gone, storage kept.
+			const forgetting = instance as unknown as { seen: Map<string, unknown>; loaded: boolean };
+			forgetting.seen.clear();
+			forgetting.loaded = false;
+		});
+		expect(await object.claim([one("a"), one("c")])).toEqual(["copy", "new"]);
+	});
+
+	it("deletes what it wrote down once it has lapsed, and then everything", async () => {
+		const object = fresh();
+		const long = Date.now() - 2 * SAVED;
+		await object.claim([one("a", SAVED)], long);
+		await object.settle(["a"], [], long);
+		// Set in the past, the alarm may already have run; else it runs now.
+		await runDurableObjectAlarm(object);
+		await runInDurableObject(object, async (_, state) => {
+			expect(state.storage.sql.exec("SELECT name FROM sqlite_master").toArray()).toEqual([]);
+			expect(await state.storage.getAlarm()).toBeNull();
+		});
+	});
+});

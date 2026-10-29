@@ -25,20 +25,22 @@ const json = (body: unknown, status = 200) =>
 		headers: { "content-type": "application/json", "cache-control": "public, max-age=300" },
 	});
 
-/** The app's stylesheet, as its page names it: read once an isolate. */
-let stylesheet: Promise<string | null> | undefined;
+/**
+ * The app's stylesheet, as its page names it: read once an isolate, and kept
+ * once read, never while reading, as a read its request left unfinished would
+ * never finish for the requests after.
+ */
+let stylesheet: string | null | undefined;
 
-function stylesheetOf(env: Env, url: URL): Promise<string | null> {
-	stylesheet ??= env.ASSETS.fetch(new URL("/", url))
-		.then(async (response) => {
-			const html = await response.text();
-			return /<link rel="stylesheet"[^>]*href="(\/_app\/[^"]+\.css)"/.exec(html)?.[1] ?? null;
-		})
-		.catch(() => {
-			stylesheet = undefined;
-			return null;
-		});
-	return stylesheet;
+async function stylesheetOf(env: Env, url: URL): Promise<string | null> {
+	if (stylesheet !== undefined) return stylesheet;
+	try {
+		const html = await (await env.ASSETS.fetch(new URL("/", url))).text();
+		stylesheet = /<link rel="stylesheet"[^>]*href="(\/_app\/[^"]+\.css)"/.exec(html)?.[1] ?? null;
+		return stylesheet;
+	} catch {
+		return null;
+	}
 }
 
 /**
@@ -60,13 +62,18 @@ async function dressed(response: Response, env: Env, url: URL): Promise<Response
 }
 
 export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
+	async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
 		const url = new URL(request.url);
-		return dressed(await route(request, env, url), env, url);
+		return dressed(await route(request, env, url, ctx), env, url);
 	},
 } satisfies ExportedHandler<Env>;
 
-async function route(request: Request, env: Env, url: URL): Promise<Response> {
+async function route(
+	request: Request,
+	env: Env,
+	url: URL,
+	ctx: ExecutionContext,
+): Promise<Response> {
 	const home = new URL(env.AUTH_URL);
 	// Asked at this Worker's own address: the deployment's, the one people use.
 	if (url.origin !== home.origin) {
@@ -77,7 +84,7 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
 	if (path.startsWith("/_app/") || path.startsWith("/assets/") || path === "/mark.png") {
 		return env.ASSETS.fetch(request);
 	}
-	const auth = authFor(env);
+	const auth = authFor(env, ctx);
 	if (
 		path === "/.well-known/oauth-authorization-server" ||
 		path === `/.well-known/oauth-authorization-server${BASE_PATH}`

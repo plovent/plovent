@@ -3,7 +3,7 @@
  * Iceberg's own format-version 2 schema — the one R2 Data Catalog's are in.
  */
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { writeContainer } from "./avro.ts";
 import { RestCatalog } from "./catalog.ts";
 import { FilesMemory, readTableFiles, tableFiles } from "./files.ts";
@@ -461,6 +461,25 @@ describe("kept for a while", () => {
 		expect(a.snapshot_id).toBe("8");
 		expect(a.files).toHaveLength(2);
 		expect(fetches - loads).toBe(1);
+	});
+
+	it("reads itself where another request's read never finishes", async () => {
+		const metadata = fake.tables.get("events") as TableMetadata;
+		snapshot(fake, 7n, { [`${LOCATION}/metadata/m1.avro`]: manifest(metadata, [DATA]) });
+		const memory = new FilesMemory();
+		// A read whose request ended: it never settles.
+		const stranded = new Promise<never>(() => {});
+		memory.loading.set("ns.events", stranded);
+		const files = tableFiles({ catalog, store, namespace: "ns", memory });
+		vi.useFakeTimers();
+		try {
+			const asked = files("events");
+			await vi.advanceTimersByTimeAsync(15_000);
+			expect((await asked).snapshot_id).toBe("7");
+			expect(memory.loading.has("ns.events")).toBe(false);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("answers with the last files read when the catalog fails, and asks again next time", async () => {

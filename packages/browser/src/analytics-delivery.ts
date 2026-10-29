@@ -2,6 +2,10 @@
  * Ported from PostHog (MIT, (c) PostHog Inc.), commit
  * dea3a53a4094c7bef72ab60f0e365a68000dfd75:
  * posthog-js packages/browser-next/src/analytics-delivery.ts.
+ *
+ * It departs in one place: requests are sent keepalive where they fit a
+ * shared budget, and teardown leaves out the events those still carry,
+ * rather than send them a second time (lane.ts says why).
  */
 
 import type {
@@ -14,6 +18,7 @@ import { captureFailure } from "./capture-summary.ts";
 import {
 	CAPTURE_V1_MAX_BATCH_EVENTS,
 	CAPTURE_V1_TEARDOWN_BUDGET_BYTES,
+	KeepaliveLedger,
 	sendCaptureV1Batches,
 	sendCaptureV1TeardownBatches,
 } from "./capture-v1.ts";
@@ -145,6 +150,7 @@ export const createAnalyticsDelivery: AnalyticsDeliveryFactory = (
 	let compressionEnabled = false;
 	let online = true;
 	const immediateControllers = new Set<AbortController>();
+	const keepalive = new KeepaliveLedger();
 	const dispose = (): Promise<void> => {
 		const disposal = lane.dispose();
 		compressionEnabled = false;
@@ -195,6 +201,7 @@ export const createAnalyticsDelivery: AnalyticsDeliveryFactory = (
 				{
 					canRetry,
 					compressionEnabled,
+					keepalive,
 					...(delivery.signal ? { signal: delivery.signal } : {}),
 				},
 			);
@@ -225,6 +232,7 @@ export const createAnalyticsDelivery: AnalyticsDeliveryFactory = (
 					{
 						canRetry,
 						compressionEnabled,
+						keepalive,
 						...(controller ? { signal: controller.signal } : {}),
 					},
 				);
@@ -240,12 +248,15 @@ export const createAnalyticsDelivery: AnalyticsDeliveryFactory = (
 			}
 		},
 		teardown(events, maxBytes) {
+			// The events a keepalive request still carries are left out: the
+			// browser finishes that request after the page is gone, and sending
+			// them again stored them twice. That request's bytes stay taken.
 			const result = sendCaptureV1TeardownBatches(
 				context.runtime,
-				[...events],
+				events.filter((event) => !keepalive.carries(event)),
 				context.libraryVersion,
 				{
-					maxBytes,
+					maxBytes: Math.max(0, maxBytes - keepalive.bytes),
 					canContinue: context.canRetry,
 					onError: context.reportFailure,
 				},

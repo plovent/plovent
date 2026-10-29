@@ -3,6 +3,7 @@
  * with: a sidebar of the deployment's projects and screens beside the page.
  */
 
+import { Link } from "@cloudflare/kumo/components/link";
 import { Select } from "@cloudflare/kumo/components/select";
 import { Sidebar } from "@cloudflare/kumo/components/sidebar";
 import { Tabs } from "@cloudflare/kumo/components/tabs";
@@ -172,15 +173,37 @@ export function AppFrame({
 	);
 }
 
-/** A screen's head: its title, and its controls opposite. */
-export function PageHeader({ title, children }: { title: string; children?: ReactNode }) {
+/**
+ * A screen's head: its title, and its controls opposite. A screen of one
+ * thing names the list it's from above its title, and says what it is under.
+ */
+export function PageHeader({
+	title,
+	up,
+	description,
+	children,
+}: {
+	title: string;
+	/** The list this screen is one of. */
+	up?: { href: string; label: string };
+	description?: ReactNode;
+	children?: ReactNode;
+}) {
 	return (
 		<header className="flex flex-wrap items-center gap-x-4 gap-y-3 pb-4 lg:pb-6">
 			{/* On a phone the sidebar is a drawer, closed, so its own toggle is out of reach. */}
 			<span className="md:hidden">
 				<Sidebar.Trigger />
 			</span>
-			<h1 className="me-auto text-xl font-semibold text-kumo-default">{title}</h1>
+			<div className="me-auto flex min-w-0 flex-col gap-1">
+				{up && (
+					<span className="w-fit text-sm">
+						<Link href={up.href}>{up.label}</Link>
+					</span>
+				)}
+				<h1 className="break-words text-xl font-semibold text-kumo-default">{title}</h1>
+				{description && <div className="text-sm text-kumo-subtle">{description}</div>}
+			</div>
 			{children}
 		</header>
 	);

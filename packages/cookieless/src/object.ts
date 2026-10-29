@@ -270,11 +270,13 @@ class SqlStateStorage implements StateStorage {
 	}
 }
 
-/** Salts kept in this isolate, a day each, and the asks for them in flight. */
+/**
+ * Salts kept in this isolate, a day each, and the carry key: kept once
+ * answered, never while asked, as an ask its request left unfinished would
+ * never finish for the requests waiting on it.
+ */
 const kept = new Map<string, Uint8Array>();
-const asking = new Map<string, Promise<Uint8Array | null>>();
-/** The carry key, asked of its object once an isolate. */
-let carrying: Promise<Uint8Array> | undefined;
+let carried: Uint8Array | undefined;
 
 /**
  * The store over the deployment's `COOKIELESS` objects: each day's salt
@@ -293,21 +295,11 @@ export function objectCookielessStore(
 			if (!isCalendarDateValid(day, now)) return null;
 			const salt = kept.get(day);
 			if (salt) return salt;
-			let pending = asking.get(day);
-			if (!pending) {
-				pending = namespace
-					.getByName(SALTS_OBJECT)
-					.salt(day, now)
-					.then((answer) => {
-						if (!answer) return null;
-						const salt = new Uint8Array(answer);
-						kept.set(day, salt);
-						return salt;
-					})
-					.finally(() => asking.delete(day));
-				asking.set(day, pending);
-			}
-			return pending;
+			const answer = await namespace.getByName(SALTS_OBJECT).salt(day, now);
+			if (!answer) return null;
+			const asked = new Uint8Array(answer);
+			kept.set(day, asked);
+			return asked;
 		},
 		async track(project, day, events) {
 			const shards = new Map<number, number[]>();
@@ -332,16 +324,9 @@ export function objectCookielessStore(
 		async identifies(project, day, base) {
 			return namespace.getByName(stateObjectName(project, day, shardOf(base))).count(base);
 		},
-		carryKey() {
-			carrying ??= namespace
-				.getByName(CARRY_OBJECT)
-				.carryKey()
-				.then((key) => new Uint8Array(key))
-				.catch((error: unknown) => {
-					carrying = undefined;
-					throw error;
-				});
-			return carrying;
+		async carryKey() {
+			carried ??= new Uint8Array(await namespace.getByName(CARRY_OBJECT).carryKey());
+			return carried;
 		},
 	};
 }
@@ -349,6 +334,5 @@ export function objectCookielessStore(
 /** Forgets this isolate's salts and carry key: for tests. */
 export function forgetKeptSalts(): void {
 	kept.clear();
-	asking.clear();
-	carrying = undefined;
+	carried = undefined;
 }

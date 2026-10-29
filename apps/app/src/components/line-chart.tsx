@@ -67,7 +67,8 @@ export function LineChart({
 	/** What the chart shows, for a screen reader. */
 	label: string;
 	currentName: string;
-	previousName: string;
+	/** The earlier series' name, where there is one. */
+	previousName?: string;
 }) {
 	const titles = periods.map((period) => formatPeriodTitle(period, interval, timeZone));
 	// A new definition redraws the chart; the React Compiler keeps this one while its inputs hold.
@@ -86,7 +87,7 @@ export function LineChart({
 		const now = current.map((value, i) => ({ i, value, series: currentName }));
 		const before =
 			previous?.length === n
-				? previous.map((value, i) => ({ i, value, series: previousName }))
+				? previous.map((value, i) => ({ i, value, series: previousName ?? "Before" }))
 				: [];
 		const steps = STEPS[interval];
 		const step = steps.find((each) => each >= (n - 1) / X_TICKS) ?? steps.at(-1) ?? 1;
