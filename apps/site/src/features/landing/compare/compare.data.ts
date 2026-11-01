@@ -214,7 +214,7 @@ export const ROWS: ReadonlyArray<Row> = [
 			Mixpanel: { mark: "no", text: "per event" },
 			Heap: { mark: "no", text: "per session" },
 		},
-		note: "Plovent's cost model, from what Cloudflare billed its load tests: about $200 to $245 a month at 100M events with anonymous visitors, by how far back questions look, and about $1,190 to $1,240 with every visitor identified, each a person kept (DESIGN.md §5). The others' prices include hosting, operations and support.",
+		note: "Plovent's cost model, from what Cloudflare billed its load tests: about $200 to $245 a month at 100M events with anonymous visitors, by how far back questions look, and about $255 to $300 with every visitor identified, each a person kept (DESIGN.md §5). The others' prices include hosting, operations and support.",
 	},
 	{
 		group: "Operations",
@@ -503,7 +503,7 @@ export const SOURCES: Record<string, string[]> = {
 export const FAQ: ReadonlyArray<{ q: string; a: string; source: string }> = [
 	{
 		q: "What does it cost?",
-		a: "A self-deployed Plovent is billed on your own Cloudflare account, which needs Workers Paid, $5 a month, because Pipelines and Containers require it. At a million or two events a month that is most of the bill. The project's cost model, from what Cloudflare billed its load tests, puts 100 million events a month, with a team asking questions all day, at about $200 to $245 a month with anonymous visitors and about $1,190 to $1,240 with every visitor identified, as each is then a person kept a year.",
+		a: "A self-deployed Plovent is billed on your own Cloudflare account, which needs Workers Paid, $5 a month, because Pipelines and Containers require it. At a million or two events a month that is most of the bill. The project's cost model, from what Cloudflare billed its load tests, puts 100 million events a month, with a team asking questions all day, at about $200 to $245 a month with anonymous visitors and about $255 to $300 with every visitor identified, as each is then a person kept a year.",
 		source:
 			"apps/site/content/docs/deploy.mdx#what-it-is; DESIGN.md#sixth-result-what-cloudflare-billed-and-the-model-redone",
 	},

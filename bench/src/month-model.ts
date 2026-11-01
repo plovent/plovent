@@ -340,14 +340,23 @@ export const MEASURED = {
 	/** A new person: calls, time, rows written (indexes count) and read. */
 	personCallsPerNew: 3.45,
 	personGbSecondsPerNew: 0.165,
-	personRowsWrittenPerNew: 9.8,
+	/**
+	 * Rows written as a cell in a pool, as packages/person's cell-size test
+	 * counts them: 7.0. The lab billed 9.8 when every person had an object of
+	 * its own, which the same count made 12.0 locally, so this is the higher
+	 * of the two ways to carry it over.
+	 */
+	personRowsWrittenPerNew: 7.0,
 	personRowsReadPerNew: 59,
 	/**
-	 * A person's SQLite database, kept: the lab's PersonDO namespace held
-	 * 122,029,260,000 bytes after its ~3.0M visitors (durableObjectsSqlStorageGroups,
-	 * 2026-10-31), every table and index at least a page of its own.
+	 * A person's rows kept, as a cell in a pool: 974 bytes, from 10,000 in one
+	 * pool's SQLite (packages/person's cell-size test). The lab's PersonDO
+	 * namespace held 122,029,260,000 bytes after its ~3.0M visitors when every
+	 * person had a database of its own (durableObjectsSqlStorageGroups,
+	 * 2026-10-31), 40.5 KB each, which the same test measured as 40,960 bytes:
+	 * the local figure stands for Cloudflare's.
 	 */
-	personStoredBytes: 40_500,
+	personStoredBytes: 974,
 	/** What Cloudflare billed Pipelines and R2 an event, every stream together. */
 	transformBytesPerEvent: 2_040,
 	sinkBytesPerEvent: 650,

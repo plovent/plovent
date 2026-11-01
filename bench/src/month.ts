@@ -62,8 +62,8 @@ Ingest as the lab was billed for it on Cloudflare, behind a queue: ${MEASURED.ev
 request, ${perEvent.requests.toFixed(3)} Worker requests and ${perEvent.cpuMs.toFixed(2)} CPU-ms an event, ${MEASURED.queueOperationsPerRequest} queue operations
 and ${MEASURED.dedupeCallsPerRequest} deduplicator calls a request, a new visitor every ${EVENTS_PER_NEW_VISITOR} events, and
 ${perEvent.overrides.toFixed(4)} overrides (simulated), kept ${MONTHS_KEPT} months. Anonymous visitors, plovent-browser's
-default, make no person; identified ones each make one, ${MEASURED.personRowsWrittenPerNew} rows written and
-${(MEASURED.personStoredBytes / 1000).toFixed(1)} KB kept. ${QUESTIONS.toLocaleString("en-US")} questions a month, five shapes asked equally often, every
+default, make no person; identified ones each make one, ${MEASURED.personRowsWrittenPerNew.toFixed(1)} rows written and
+${MEASURED.personStoredBytes.toLocaleString("en-US")} bytes kept, a cell in a pool. ${QUESTIONS.toLocaleString("en-US")} questions a month, five shapes asked equally often, every
 one read: no answer from the cache.
 `);
 

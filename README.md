@@ -400,9 +400,11 @@ negligible. **What Cloudflare billed says otherwise.** The ingest lab's load tes
 events before the queue in front of ingest, $1.86 with it, where the model had
 $0.23. Requests were the small part. What the simulation never priced:
 
-- **A new person** writes ~9.8 SQLite rows (indexes count) and keeps its own
+- **A new person** wrote ~9.8 SQLite rows (indexes count) and kept its own
   database of about **40.5 KB**, every table and index a page of its own:
-  122 GB for the lab's ~3.0M visitors.
+  122 GB for the lab's ~3.0M visitors. Persons are now kept many to an
+  object, 1,024 objects a project, and measured locally a new one writes
+  7.0 rows and keeps 974 bytes.
 - **The deduplicator** answers about two calls a capture request.
 - **The queue** bills each message written, read and deleted.
 - **Workers CPU** is 2.7 ms an event, not 0.03.
@@ -411,11 +413,10 @@ $0.23. Requests were the small part. What the simulation never priced:
   December's volume pricing.
 
 Under plovent-browser's default (`identified_only`), an anonymous visitor makes
-no person, so its cost is the request's. Every visitor identified, the person's
-storage is most of the bill.
+no person, so its cost is the request's. Every visitor identified, persons add
+about a quarter at 100M events, kept a year.
 
-So ingest is cheap for anonymous traffic and dear for identified traffic kept a
-year, and the read side was the other question. If query costs land where the research feared —
+So ingest is cheap, and the read side was the other question. If query costs land where the research feared —
 30–150 GB scanned per 90-day dashboard window, $550–$2,750/month in Basin SQL scans —
 then "runs entirely on Cloudflare" fails and the query layer needs a different
 engine. That is v1's job.
@@ -427,7 +428,7 @@ through PostHog-style overrides, as they must. Priced whole again on 2026-11-01 
 billed (`pnpm bench:month`): at 100M events/month, with a new visitor every ten
 events and every request logged, ingest, storage and 22k questions come to
 **$199–$242/month** on Cloudflare with anonymous visitors, by window length (7
-to 90 days), and **$1,193–$1,237** with every visitor identified, logs priced as
+to 90 days), and **$256–$300** with every visitor identified, logs priced as
 Cloudflare bills them from 2026-12-01. PostHog charges $2,618
 anonymous and $5,713 identified for the same volume. The research feared $550–$2,750 in
 scans alone and called it fatal, so **the kill criterion does not fire**. See

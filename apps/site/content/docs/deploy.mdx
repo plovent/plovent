@@ -16,7 +16,7 @@ A deployment is yours: it runs on your Cloudflare account, and every event lands
 - **The auth Worker** signs people in for MCP clients, on D1.
 - **A bucket and its tables**, written through Pipelines on a five-minute roll and read through Basin SQL.
 
-Your account needs **Workers Paid**, $5 a month, as Pipelines and Containers do not run without it. At a million or two events a month that is most of the bill. At 100 million, with a team asking questions all day, ingest, storage and questions come to about $200 to $245 a month with anonymous visitors, by how far back the questions look, and about $1,190 to $1,240 with every visitor identified, as each is then a person kept a year. These figures are from what Cloudflare billed load tests of a deployment, assuming a new visitor every ten events and every request logged. About $45 of the anonymous figure is Workers Logs at Cloudflare's volume pricing from December 2026, which a lower sampling rate in `observability` cuts.
+Your account needs **Workers Paid**, $5 a month, as Pipelines and Containers do not run without it. At a million or two events a month that is most of the bill. At 100 million, with a team asking questions all day, ingest, storage and questions come to about $200 to $245 a month with anonymous visitors, by how far back the questions look, and about $255 to $300 with every visitor identified, as each is then a person kept a year. These figures are from what Cloudflare billed load tests of a deployment, assuming a new visitor every ten events and every request logged. About $45 of the anonymous figure is Workers Logs at Cloudflare's volume pricing from December 2026, which a lower sampling rate in `observability` cuts.
 
 ## Steps
 
