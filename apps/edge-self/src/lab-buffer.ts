@@ -54,7 +54,8 @@ import { dedupeObjectName } from "@plovent/dedupe";
 import { type CapturedBatch, type EdgeOptions, ingestCaptured, type LabArm } from "@plovent/edge";
 import type { GeoContext, IngestResult } from "@plovent/ingest";
 import { objectSql } from "@plovent/schema";
-import { extractDistinctId, type WireEvent, type WirePayload } from "@plovent/wire-posthog";
+import { extractDistinctId, type WireEvent } from "@plovent/wire-posthog";
+import { captured, type Stored, stored } from "./ingest-queue.ts";
 
 /** How long a taken event is remembered, to drop its copies. */
 export const MEMORY_MS = 10 * 60_000;
@@ -101,33 +102,6 @@ const SCHEMA = `
 
 /** Who ingests a stored row: the object's alarm, or the Worker that stored it (arm i). */
 export type Owner = "object" | "worker";
-
-/** A batch as a row holds it, and K2 a record (lab-k2.ts): `force_personless` is a Set, which JSON drops. */
-export interface Stored extends Omit<CapturedBatch, "payload"> {
-	payload: Omit<WirePayload, "force_personless"> & { force_personless?: string[] };
-}
-
-export function stored(batch: CapturedBatch): Stored {
-	const { force_personless, ...payload } = batch.payload;
-	return {
-		...batch,
-		payload: {
-			...payload,
-			...(force_personless ? { force_personless: [...force_personless] } : {}),
-		},
-	};
-}
-
-export function captured(row: Stored): CapturedBatch {
-	const { force_personless, ...payload } = row.payload;
-	return {
-		...row,
-		payload: {
-			...payload,
-			...(force_personless ? { force_personless: new Set(force_personless) } : {}),
-		},
-	};
-}
 
 /** The object a project's visitor's batches go to. */
 export function bufferObjectName(token: string, distinctId: string, arm = "f"): string {

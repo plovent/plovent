@@ -75,6 +75,9 @@ export function partsOf(name: string) {
 		database: `${name}-auth`,
 		streams: Object.keys(released).map((table) => `${id}_${table}`),
 		bucket: `${name}-events`,
+		/** Capture's batches, on their way to ingest, and those ingest gave up on. */
+		ingestQueue: `${name}-ingest`,
+		ingestDeadLetters: `${name}-ingest-dlq`,
 		queue: `${name}-destinations`,
 		daily: `${name}-daily`,
 		/** The daily job's container application, named as wrangler names it. */
@@ -127,8 +130,8 @@ export function stepsOf(name: string): Omit<Step, "state">[] {
 		},
 		{
 			id: "queue",
-			label: "Queue and D1 database",
-			detail: `${parts.queue} for alerts, ${parts.database} for signing in`,
+			label: "Queues and D1 database",
+			detail: `${parts.ingestQueue} and ${parts.ingestDeadLetters} for capture, ${parts.queue} for alerts, ${parts.database} for signing in`,
 		},
 		{
 			id: "tokens",

@@ -35,7 +35,7 @@ import { DurableObject } from "cloudflare:workers";
 import { type CapturedBatch, type EdgeOptions, ingestCaptured, type LabArm } from "@plovent/edge";
 import { IngestError } from "@plovent/ingest";
 import { extractDistinctId } from "@plovent/wire-posthog";
-import { captured, type Stored, stored } from "./lab-buffer.ts";
+import { captured, type Stored, stored } from "./ingest-queue.ts";
 
 /** K2's largest record, content and headers together, less room to spare. */
 export const K2_RECORD_BYTES = 900_000;

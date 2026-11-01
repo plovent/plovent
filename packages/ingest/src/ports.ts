@@ -177,8 +177,22 @@ export interface MetricSink {
 	emit(rows: MetricRow[]): Promise<void>;
 }
 
+/** One distinct id's person steps in a batch, as `PersonResolver.processAll` is given them. */
+export interface PersonWork {
+	distinctId: string;
+	steps: PersonStep[];
+}
+
 export interface PersonResolver {
 	process(projectId: string, distinctId: string, steps: PersonStep[]): Promise<PersonOutcome>;
+	/**
+	 * Every distinct id's steps of one batch at once, each outcome in its
+	 * place. Optional: without it, ingest calls `process` for each, one after
+	 * another, in the batch's order. With it, the resolver decides how they
+	 * run, as `PersonGathering` does to write a queue consumer's batch of
+	 * messages a person once.
+	 */
+	processAll?(projectId: string, work: readonly PersonWork[]): Promise<PersonOutcome[]>;
 	/**
 	 * The person a distinct id already belongs to, if any — PostHog's
 	 * `fetchForChecking`, for personless events. Creates nothing, and caches

@@ -65,9 +65,11 @@ export async function uninstall(
 		}
 	};
 
-	// What runs first: the daily job, the Workflows, the queue's consumer, then
+	// What runs first: the daily job, the Workflows, the queues' consumers, then
 	// the Workers, whose Durable Objects and routes go with them. Cloudflare
-	// won't delete a consuming Worker, even forced, nor a queue a Worker binds.
+	// won't delete a consuming Worker, even forced, nor a queue a Worker binds,
+	// nor a dead-letter queue a consumer names: the queues go last, the ingest
+	// queue before its dead letters.
 	if (takes("daily")) {
 		const applications = await api.get<{ id: string; name: string }[]>("/containers/applications");
 		for (const application of applications.filter((one) => one.name === parts.application))
@@ -82,19 +84,22 @@ export async function uninstall(
 		for (const workflow of workflows.filter((one) => one.script_name === parts.worker))
 			await remove(`workflow ${workflow.name}`, `/workflows/${workflow.name}`);
 	}
-	const queues = takes("queue")
-		? await api.get<{ queue_id: string; queue_name: string }[]>(
-				`/queues?name=${encodeURIComponent(parts.queue)}`,
-			)
-		: [];
-	const queue = queues.find((one) => one.queue_name === parts.queue);
-	if (queue && takes("workers")) {
+	// A consumer is its Worker's, and goes with it even from a queue that stays.
+	const queues: { queue_id: string; queue_name: string }[] = [];
+	const queueNames = [parts.ingestQueue, parts.ingestDeadLetters, parts.queue];
+	for (const named of takes("queue") || takes("workers") ? queueNames : []) {
+		const found = await api.get<{ queue_id: string; queue_name: string }[]>(
+			`/queues?name=${encodeURIComponent(named)}`,
+		);
+		queues.push(...found.filter((one) => one.queue_name === named));
+	}
+	for (const queue of takes("workers") ? queues : []) {
 		const consumers = await api.get<{ consumer_id: string; script?: string }[]>(
 			`/queues/${queue.queue_id}/consumers`,
 		);
 		for (const consumer of consumers.filter((one) => one.script === parts.worker))
 			await remove(
-				`queue consumer ${consumer.script}`,
+				`queue consumer ${consumer.script} of ${queue.queue_name}`,
 				`/queues/${queue.queue_id}/consumers/${consumer.consumer_id}`,
 			);
 	}
@@ -103,7 +108,7 @@ export async function uninstall(
 			await clearTags(api, workerTagged(script));
 			await remove(`Worker ${script}`, `/workers/scripts/${script}?force=true`);
 		}
-	if (queue) {
+	for (const queue of takes("queue") ? queues : []) {
 		await clearTags(api, queueTagged(queue.queue_id));
 		await remove(`queue ${queue.queue_name}`, `/queues/${queue.queue_id}`);
 	}

@@ -311,9 +311,10 @@
       // visitors' sessions and identifies, an object a day and shard, deleted
       // with their day's salt. Without it, cookieless events are dropped.
       { "name": "COOKIELESS", "class_name": "CookielessDO" },
-      // One object per visitor (a server SDK's spread over 16): the events it
-      // sent lately, by id, so the same event sent again is dropped before
-      // ingest makes anything of it. Remembered in memory, and written down
+      // A pool of objects a project, 64 unless DEDUPE_OBJECTS says `pool:<n>`
+      // (each visitor hashed to one), or `visitor` for an object each: the
+      // events a visitor sent lately, by id, so the same event sent again is
+      // dropped before ingest makes anything of it. Remembered in memory, and written down
       // only for mobile SDKs, which send their saved queue again after an app
       // restarts. Without it, a copy is stored, sent on and counted.
       { "name": "DEDUPE", "class_name": "DedupeDO" },
@@ -450,6 +451,11 @@
   // Hourly at a quarter past. The late index walks itself every five minutes
   // on the rollup object's alarm, which this sets should it have stopped: a
   // trigger changed to every five minutes never fired here (2026-10-01).
+  // Capture (ARCHITECTURE.md §2): each capture request's batch is sent to
+  // INGEST_QUEUE and answered once the queue has it; this Worker consumes the
+  // queue and ingests it, as wrangler.example.jsonc says. Made once:
+  //   wrangler queues create plovent-test-ingest
+  //   wrangler queues create plovent-test-ingest-dlq --message-retention-period-secs 1209600
   // Destinations (API.md §5.25): ingest queues each event a function's
   // filters match; this Worker consumes the queue and runs them. Made once:
   //   wrangler queues create plovent-test-destinations
@@ -461,10 +467,18 @@
   //   wrangler queues create plovent-test-evaluations
   "queues": {
     "producers": [
+      { "binding": "INGEST_QUEUE", "queue": "plovent-test-ingest" },
       { "binding": "DESTINATIONS_QUEUE", "queue": "plovent-test-destinations" },
       // { "binding": "EVALUATIONS_QUEUE", "queue": "plovent-test-evaluations" },
     ],
     "consumers": [
+      {
+        "queue": "plovent-test-ingest",
+        "max_batch_size": 100,
+        "max_batch_timeout": 1,
+        "max_retries": 20,
+        "dead_letter_queue": "plovent-test-ingest-dlq",
+      },
       {
         "queue": "plovent-test-destinations",
         "max_batch_size": 100,

@@ -5,8 +5,9 @@
  * filled in, so that a first deploy edits none of them by hand:
  *
  * - **The names**, from `--name`: the deployment's Worker; `<name>-auth`, the
- *   auth Worker and its D1 database; `<name>-destinations`, the queue; and
- *   each Workflow, `<name>-…`.
+ *   auth Worker and its D1 database; the queues, `<name>-ingest`, its
+ *   dead letters `<name>-ingest-dlq` and `<name>-destinations`; and each
+ *   Workflow, `<name>-…`.
  * - **Where each is reached**: `--subdomain`, the account's workers.dev
  *   subdomain, for `https://<name>.<subdomain>.workers.dev` and its `-auth`
  *   twin; or `--url` and `--auth-url`, for custom domains.
@@ -479,7 +480,7 @@ function main(): number {
 			`  the daily job       ${image}${existing.image ? "" : ", not pushed yet: sh scripts/push-daily-image.sh"}`,
 			`  where it is kept    ${(parseJsonc(written.edge) as Config).vars?.DATA_LOCATION ?? "not said: --jurisdiction and --location say it"}`,
 			"",
-			'Next, README.md\'s "Deploy your own": the queue, the image, the secrets, then the first deploy.',
+			'Next, README.md\'s "Deploy your own": the queues, the image, the secrets, then the first deploy.',
 		].join("\n"),
 	);
 	return 0;

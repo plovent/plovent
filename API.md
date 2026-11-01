@@ -920,7 +920,9 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
 - **The daily quota** is the account: each project's stored events, counted
   in its usage object (`USAGE`), which each isolate adds to at most every
   ten seconds, off the response path, hearing the day's total back. So it
-  holds to within seconds of traffic, not exactly. Its default is generous
+  holds to within seconds of traffic, not exactly: a request is held to it
+  when it is answered, its events counted when the ingest queue's consumer
+  stores them, a few seconds later (ARCHITECTURE.md §2). Its default is generous
   rather than off: without one, a stranger can make a deployment store as
   much as they like, where a million events a UTC day is far above a small
   or medium site and holds a flood to some thirty million events a month,

@@ -146,6 +146,8 @@ describe("what an install makes", () => {
 				"acme_analytics_heatmaps",
 			],
 			bucket: "acme-analytics-events",
+			ingestQueue: "acme-analytics-ingest",
+			ingestDeadLetters: "acme-analytics-ingest-dlq",
 			queue: "acme-analytics-destinations",
 			daily: "acme-analytics-daily",
 			application: "acme-analytics-dailyjob",

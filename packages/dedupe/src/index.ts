@@ -99,10 +99,20 @@ export function dedupePoolFor(requestsPerSecond: number): number {
 	return objects;
 }
 
-/** `DEDUPE_OBJECTS`: `visitor` (unset) or `pool:<n>`. Anything else is refused. */
+/**
+ * A deployment's pool where `DEDUPE_OBJECTS` is unset: 64 objects a project,
+ * about 11,000 capture requests a second (`dedupePoolFor`). The pool, not an
+ * object a visitor, is what the ingest queue's consumer was measured with
+ * (research/ingest-lab.md): a claim's p50 25 ms against 496 ms for a
+ * visitor's own object, created cold.
+ */
+export const DEFAULT_POOL = 64;
+
+/** `DEDUPE_OBJECTS`: `pool:<n>`, `DEFAULT_POOL` unset, or `visitor`. Anything else is refused. */
 export function dedupeObjectsOf(value: string | undefined): DedupeObjects {
 	const given = value?.trim() ?? "";
-	if (given === "" || given === "visitor") return { by: "visitor" };
+	if (given === "") return { by: "pool", objects: DEFAULT_POOL };
+	if (given === "visitor") return { by: "visitor" };
 	const match = /^pool:(\d{1,5})$/.exec(given);
 	const objects = match ? Number(match[1]) : 0;
 	if (objects < 1) {

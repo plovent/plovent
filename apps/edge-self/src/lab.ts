@@ -7,7 +7,9 @@
  * - **a**: inline, without the deduplicator.
  * - **b**: inline, the deduplicator's one object per visitor.
  * - **c**: inline, its pool of objects, each visitor hashed to one.
- * - **d**: Queues in front; **h**: answered at once, ingested after
+ * - **d**: Queues in front, now how every deployment captures
+ *   (ingest-queue.ts): a request naming it is captured as any other.
+ * - **h**: answered at once, ingested after, spilling to the ingest queue
  *   (lab-queue.ts).
  * - **f**: handed to a pool of objects as ingest's buffer (lab-buffer.ts),
  *   which also take arm g's WebSockets on `/lab/ws`; **i**: stored there,
@@ -22,10 +24,11 @@ import { type DedupeDO, dedupePoolFor, type Late, objectDeduplicator } from "@pl
 import type { IngestDeps } from "@plovent/ingest";
 import { bufferArm, type LabBufferObject, savedArm } from "./lab-buffer.ts";
 import { k2Arm, type K2Producer } from "./lab-k2.ts";
-import { backgroundArm, type LabQueueEnv, labQueuesOf, queueArm } from "./lab-queue.ts";
+import { type IngestQueueEnv, ingestQueuesOf } from "./ingest-queue.ts";
+import { backgroundArm } from "./lab-queue.ts";
 
 /** What the arms need of the deployment. */
-export interface LabEnv extends LabQueueEnv {
+export interface LabEnv extends IngestQueueEnv {
 	LAB_ARMS?: string;
 	DEDUPE?: DurableObjectNamespace<DedupeDO>;
 	LAB_BUFFER?: DurableObjectNamespace<LabBufferObject>;
@@ -51,9 +54,10 @@ export function labOf(env: LabEnv, context: LabContext): { lab?: Record<string, 
 }
 
 /**
- * Ingest's options for a batch ingested away from its request: the pool
- * deduplicator, as arm c's. A queue's consumer passes `late: "held"`, so a
- * copy whose first is still being stored is tried again, not stored twice.
+ * Ingest's options for a batch ingested away from its request, by arms h, i
+ * and e: the pool deduplicator, as arm c's. A consumer that can try a batch
+ * again passes `late: "held"`, so a copy whose first is still being stored
+ * is tried again, not stored twice.
  */
 export function labIngestOptions(base: EdgeOptions, env: LabEnv, late?: Late): EdgeOptions {
 	if (!env.DEDUPE) return base;
@@ -77,12 +81,9 @@ export function labArmsOf(env: LabEnv, context: LabContext): Record<string, LabA
 		arms.b = { inline: (deps) => ({ ...deps, dedupe: visitor }) };
 		arms.c = { inline: (deps) => ({ ...deps, dedupe: pool }) };
 	}
-	if (env.LAB_QUEUE) {
-		arms.d = queueArm(labQueuesOf(env));
-		arms.h = backgroundArm(env.LAB_QUEUE, context.waitUntil, () =>
-			labIngestOptions(context.ingestOptions(), env),
-		);
-	}
+	arms.h = backgroundArm(ingestQueuesOf(env), context.waitUntil, () =>
+		labIngestOptions(context.ingestOptions(), env),
+	);
 	if (env.LAB_BUFFER) {
 		arms.f = bufferArm(env.LAB_BUFFER);
 		arms.i = savedArm(env.LAB_BUFFER, context.waitUntil, () =>

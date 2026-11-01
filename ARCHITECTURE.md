@@ -25,9 +25,11 @@ it yourself alongside this page.
 
 A visitor's browser runs **posthog-js, unmodified**. The only change on the
 customer's site is where it sends data. A **Cloudflare Worker** receives each
-batch, works out which **person** the visitor is (with help from **Durable
-Objects**, following PostHog's own person rules), reshapes the events into one
-canonical row format, and hands them to **Basin Pipelines**. Pipelines writes
+batch, puts it on a **Cloudflare Queue** and answers, as PostHog's capture puts
+a batch on Kafka. The same Worker consumes the queue: it works out which
+**person** the visitor is (with help from **Durable Objects**, following
+PostHog's own person rules), reshapes the events into one canonical row
+format, and hands them to **Basin Pipelines**. Pipelines writes
 them as **Parquet files into an R2 bucket** and registers them as **Iceberg
 tables**: `events`; a small `person_overrides` table that records which person
 each merged distinct id belongs to; `persons`, each person as they are now; and
@@ -43,6 +45,7 @@ flowchart LR
 
     subgraph account["Your Cloudflare account"]
         worker["Ingest Worker"]
+        queue[["Ingest queue"]]
         cache[("Cache<br/>isolate and colo")]
         person[("PersonDO<br/>1,024 pools a project")]
         pipes["Pipelines<br/>stream, then sink"]
@@ -54,6 +57,8 @@ flowchart LR
     dash["API and MCP server: built<br/>dashboards: API built, UI not yet"]
 
     sdk -->|"POST /e/, gzip"| worker
+    worker -->|"the batch, then 200"| queue
+    queue -->|"100 messages a batch"| worker
     worker -->|"who is this?"| cache
     cache -.->|"on a miss"| person
     worker -->|"canonical events"| pipes
@@ -72,7 +77,8 @@ flowchart LR
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------- | ----------------------------------------- |
 | posthog-js             | Captures events in the browser. Unmodified.                                                                                                      | —                                     | —                                         |
 | @plovent/browser | Plovent's own browser client, speaking Capture V1. Optional.                                                                               | —                                     | `packages/browser`                        |
-| Ingest Worker          | Decodes, identifies, normalizes and forwards every batch                                                                                         | Workers                               | `packages/edge`, `packages/ingest`        |
+| Ingest Worker          | Decodes every batch and queues it; consuming the queue, identifies, normalizes and forwards it                                                   | Workers                               | `packages/edge`, `packages/ingest`        |
+| Ingest queue           | Holds each batch from the answer until it is stored: what makes an answer mean the batch is durable                                             | Queues                                | `apps/edge-self/src/ingest-queue.ts`      |
 | Cache                  | Remembers which person a visitor is, so most events never reach a Durable Object                                                                 | Cache API, plus memory in the isolate | `packages/person/src/resolver.ts`         |
 | PersonDO               | The durable record of identity: which person a distinct id belongs to, and that person's properties. The only stateful part of ingest            | Durable Objects (SQLite)              | `packages/person/src/`                    |
 | Pipelines              | Accepts rows and writes them out as Parquet: one stream for events, from the Worker; one for person overrides and one for persons, from PersonDO | Basin Pipelines                       | `packages/adapters/src/sink-pipelines.ts` |
@@ -105,17 +111,22 @@ sequenceDiagram
     autonumber
     participant B as posthog-js
     participant W as Ingest Worker
+    participant Q as Ingest queue
     participant P as Pipelines
     participant R as R2 and Catalog
 
     B->>W: POST /e/, gzip body, Content-Type text/plain
     Note over W: decode — sniff 0x1f 0x8b, gunzip, parse
+    W->>Q: send(batch)
+    Q-->>W: durable
+    W-->>B: 200, status 1
+    Q->>W: a consumer batch, up to 100 messages
     Note over W: tenant — token becomes project "acme"
     Note over W: person — personless, so derive the id<br/>no cache read, no Durable Object
     Note over W: normalize — promote hot fields, fix clock skew
-    W->>P: send([record])
+    W->>P: send([record]), once for the consumer batch
     P-->>W: accepted
-    W-->>B: 200, status 1
+    Note over W,Q: acknowledged
     Note over P,R: within the 300 second roll interval
     P->>R: write a Parquet file, commit an Iceberg snapshot
 ```
@@ -211,6 +222,40 @@ takes it: lz64 compression (replaced by gzip in 2020), `?data=` GET requests,
 per-event `offset` timestamps, and the Mixpanel-era `/engage/`, `/track/` and
 `/capture/` paths, nor `/decide/`, the old name for `/flags/`. Each was checked
 against the source of every current PostHog SDK before it went.
+
+#### Then it queues the batch, and answers
+
+The decoded batch is checked against its project — known, enabled, under its
+day's quota, as step 3 would — and sent to the ingest queue with what ingest
+reads of the request: where it came from, the address and user agent that
+cookieless mode hashes, and when the edge took it
+([apps/edge-self/src/ingest-queue.ts](apps/edge-self/src/ingest-queue.ts)).
+The SDK is answered 200 once the queue has all of it, so an answer means the
+batch is durable, as PostHog's capture answers once Kafka has it; a send that
+fails is a 503, which the SDK sends again. A batch over a message's 128 KB
+goes as several, split by its events, and an event too big for a message on
+its own is written to the bucket and its message names it. Past one queue's
+5,000 messages a second, the queue is sharded, `INGEST_QUEUE_1`… each batch to
+one at random.
+
+Steps 3 to 6 then run in the queue's consumer, the same Worker, a batch of up
+to 100 messages at once, each ingested as its request would have been, on its
+clock: an event's time is corrected against when the edge took it, not when
+the queue let it go. What a consumer batch's messages share they share: the
+deduplicator's objects, its exceptions' links to their issues, one send to
+the stream, and each distinct id's person, written once for every message
+that names it, its steps in their order (`PersonGathering`), so a server SDK
+sending one id's events a request each costs its person's pool one write a
+batch, not a hundred. A message is acknowledged once ingest has taken all of
+it, and tried again, backing off from 2 seconds to 5 minutes, where the stream
+left any unsent: what landed the first time is a copy the second, which the
+deduplicator drops. After 20 tries, about 70 minutes, it goes to the
+dead-letter queue, kept 14 days. This is the ingest lab's arm d, chosen for
+what it lost: nothing, where ingesting before the answer timed out and lost
+events under an error storm (DESIGN.md, sixth result).
+
+Inline ingest — steps 3 to 6 before the answer — is what the router does
+without a queue, as the conformance harness and hosted ingest run it.
 
 #### The second protocol
 
@@ -638,15 +683,16 @@ Pipelines accepts at most 5 MB per call, so a large batch is split into chunks
 and sent in order ([sink-pipelines.ts:123](packages/adapters/src/sink-pipelines.ts#L123)).
 An event bigger than that on its own — a long LLM prompt, or a person with
 large properties, whose snapshot every event carries — can never be sent, so it
-is not tried. It is dropped, as PostHog drops an event its Kafka broker refuses:
-a v1 client is told `drop`, `event_too_big`; a first-protocol client gets 413
-once the rest of its batch is stored. posthog-node answers that by splitting the
-batch until the event is alone and then dropping it; posthog-python and
-posthog-js drop the batch, which is stored already.
+is not tried. It is dropped, as PostHog drops an event its Kafka broker refuses: the SDK was
+answered when the queue took it, and the consumer stores the rest of its
+batch. Ingested inline, without a queue, a v1 client is told `drop`,
+`event_too_big`, and a first-protocol client gets 413 once the rest of its
+batch is stored.
 
-Delivery is **at-least-once**. If the second of two chunks fails, a first-
-protocol client is answered 503 and retries the whole batch, so the first
-chunk's events are written twice. That is accepted deliberately — preventing it
+Delivery is **at-least-once**. If the second of two chunks fails, the queue's
+consumer tries the whole message again, so the first chunk's events are
+written twice unless the deduplicator still remembers them (ten minutes);
+inline, a first-protocol client is answered 503 and retries the whole batch. That is accepted deliberately — preventing it
 at ingest would need per-event state and would cost more than the rare duplicate
 — and `event_id` is the key the query layer deduplicates on. A v1 client is
 told which events did not land and resends only those.
@@ -669,11 +715,12 @@ chosen carefully:
 | Project disabled                              | `403`                      | **Discards the events for good**                                                                                                                              |
 | Malformed payload                             | `400`                      | **Discards the events for good**                                                                                                                              |
 | Payload too large                             | `413`                      | posthog-node halves its batch and retries; posthog-python drops it, so the ceilings sit above its largest batches — 8 MiB decoded, 14 MiB on the AI endpoints |
-| Pipelines unavailable, or anything unexpected | `503`                      | Retries with backoff                                                                                                                                          |
+| The queue refuses it, or anything unexpected  | `503`                      | Retries with backoff                                                                                                                                          |
 
 A 4xx is permanent data loss — posthog-js has no dead-letter queue — so the
 Worker only returns one for something that will never become acceptable.
-Anything that might be transient is a 503.
+Anything that might be transient is a 503. Pipelines being down is no longer
+the SDK's to retry: the batch is on the queue, and the consumer retries it.
 
 The CORS origin is echoed rather than `*`, because the SDK sends credentials,
 and a wildcard is invalid alongside them.

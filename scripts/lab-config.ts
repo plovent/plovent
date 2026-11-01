@@ -94,7 +94,6 @@ for (const binding of live.bindings) {
 Object.assign(vars, {
 	LAB_ARMS: "1",
 	SERVER_TIMING: "1",
-	LAB_QUEUE_NAME: `${NAME}-ingest`,
 	// The load generator is one client at many times a real one's rate.
 	INGEST_RATE_LIMIT: false,
 	INGEST_CLIENT_RATE_LIMIT: false,
@@ -129,24 +128,30 @@ for (const bucket of config.r2_buckets ?? []) {
 	if (made) bucket.bucket_name = made;
 }
 
-const destinations = byName.get("DESTINATIONS_QUEUE")?.queue_name ?? `${NAME}-destinations`;
+// Each queue as the install named it: those it binds by their bindings, and the
+// rest, the ingest queue's dead letters, which nothing binds, by its name. The
+// lab's arms spill to INGEST_QUEUE, as capture does, consumed as the template says.
+const ofLab = (queue: string) =>
+	queue.startsWith(`${template.name}-`) ? `${NAME}${queue.slice(template.name.length)}` : queue;
+const queueNames = new Map<string, string>(
+	template.queues.producers.map((one: { binding: string; queue: string }) => [
+		one.queue,
+		byName.get(one.binding)?.queue_name ?? ofLab(one.queue),
+	]),
+);
+const queueOf = (queue: string) => queueNames.get(queue) ?? ofLab(queue);
 config.queues = {
-	producers: [
-		{ binding: "DESTINATIONS_QUEUE", queue: destinations },
-		{ binding: "LAB_QUEUE", queue: `${NAME}-ingest` },
-	],
-	consumers: [
-		{ ...template.queues.consumers[0], queue: destinations },
-		// Arm d's (lab-queue.ts): 100 a batch, the most Queues gives; a second's
-		// wait, which fills batches under load without holding a lone one long.
-		{
-			queue: `${NAME}-ingest`,
-			max_batch_size: 100,
-			max_batch_timeout: 1,
-			max_retries: 10,
-			dead_letter_queue: `${NAME}-ingest-dlq`,
-		},
-	],
+	producers: template.queues.producers.map((one: { queue: string }) => ({
+		...one,
+		queue: queueOf(one.queue),
+	})),
+	consumers: template.queues.consumers.map(
+		(one: { queue: string; dead_letter_queue?: string }) => ({
+			...one,
+			queue: queueOf(one.queue),
+			...(one.dead_letter_queue ? { dead_letter_queue: queueOf(one.dead_letter_queue) } : {}),
+		}),
+	),
 };
 
 config.workflows = config.workflows.map((one: { class_name: string }) => {

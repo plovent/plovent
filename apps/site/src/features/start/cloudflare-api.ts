@@ -422,10 +422,12 @@ export async function preflight(
 	}
 	for (const script of [parts.worker, parts.auth])
 		if (await api.find(`/workers/scripts/${script}/settings`)) taken.add("worker");
-	const queues = await api.get<{ queue_name: string }[]>(
-		`/queues?name=${encodeURIComponent(parts.queue)}`,
-	);
-	if (queues.some((one) => one.queue_name === parts.queue)) taken.add("queue");
+	for (const queue of [parts.ingestQueue, parts.ingestDeadLetters, parts.queue]) {
+		const queues = await api.get<{ queue_name: string }[]>(
+			`/queues?name=${encodeURIComponent(queue)}`,
+		);
+		if (queues.some((one) => one.queue_name === queue)) taken.add("queue");
+	}
 	const applications = await api.get<{ name: string }[]>("/containers/applications");
 	if (applications.some((one) => one.name === parts.application)) taken.add("container");
 	const workflowNames = new Set(

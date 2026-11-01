@@ -299,8 +299,14 @@ import { offeredEnv, productsFor, publishedDefinitions } from "./products.ts";
 import { appViewerOf, forApp, forAuthWorker } from "./app-page.ts";
 import { forRecordingsPage, recordingsViewerOf } from "./recordings-page.ts";
 import { labIngestOptions, labOf } from "./lab.ts";
-import { consumeLabQueue, isLabQueue } from "./lab-queue.ts";
-import { LabBufferObject, labSocket, type Owner, type Stored } from "./lab-buffer.ts";
+import {
+	type CaptureMessage,
+	consumeIngest,
+	handoffOf,
+	isCaptureBatch,
+	spillsOf,
+} from "./ingest-queue.ts";
+import { LabBufferObject, labSocket, type Owner } from "./lab-buffer.ts";
 import { handleLabK2, type K2Producer, LabK2Consumer } from "./lab-k2.ts";
 import { stateSecretOf } from "./secrets.ts";
 import { tokenCheck } from "./tokens.ts";
@@ -1601,17 +1607,25 @@ interface Env {
 	 * copy is stored, sent on and counted.
 	 */
 	DEDUPE?: DurableObjectNamespace<DedupeDO>;
-	/** Which object a visitor's events are claimed in: one each (`visitor`, unset), or a pool of `pool:<n>` a project. */
+	/** Which object a visitor's events are claimed in: a pool of `pool:<n>` a project (64 unset), or one each (`visitor`). */
 	DEDUPE_OBJECTS?: string;
 	/** `1`: each capture answer says where its time went, in `Server-Timing`. For measuring. */
 	SERVER_TIMING?: string;
 	/** `1`: a capture request sent with `X-Plovent-Dedupe: off` skips the deduplicator. For measuring only. */
 	DEDUPE_BYPASS?: string;
+	/**
+	 * Capture's queue (ingest-queue.ts, ARCHITECTURE.md §2): each capture
+	 * request's batch is sent here and answered once it is; this Worker
+	 * consumes it and ingests them. Its shards, past 5,000 messages a second,
+	 * are `INGEST_QUEUE_1`, `INGEST_QUEUE_2`…, each consumed as it is:
+	 *
+	 *   wrangler queues create <name>-ingest [--jurisdiction <JURISDICTION>]
+	 *   wrangler queues create <name>-ingest-dlq [--jurisdiction <JURISDICTION>] \
+	 *     --message-retention-period-secs 1209600
+	 */
+	INGEST_QUEUE: Queue<CaptureMessage>;
 	/** `1`: the ingest lab's arms, named by `X-Plovent-Lab-Arm` (lab.ts). Never on a real deployment. */
 	LAB_ARMS?: string;
-	/** The ingest lab's queue, for arms d and h (lab-queue.ts), and its name. */
-	LAB_QUEUE?: Queue<Stored>;
-	LAB_QUEUE_NAME?: string;
 	/** The ingest lab's buffer, for arms f and g (lab-buffer.ts). */
 	LAB_BUFFER?: DurableObjectNamespace<LabBufferDO>;
 	/** The ingest lab's K2 stream, for arm e (lab-k2.ts); its consumers; their subscription. */
@@ -2069,7 +2083,7 @@ function capturedPayload(token: string, events: readonly CapturedEvent[]) {
 type Definitions = (project: string, now: number) => ReturnType<typeof definitionsOf>;
 
 /**
- * What ingest needs outside a request: a handed-off batch's consumer, an
+ * What ingest needs outside a request: the ingest queue's consumer, an
  * object's alarm (lab.ts). As a request has it, less what only a request
  * says: its location (a handed-off batch brings its own) and its limits.
  */
@@ -2094,6 +2108,21 @@ export function ingestOptionsOf(env: Env, ctx: ExecutionContext): EdgeOptions {
 		deps: ingestDepsOf(env, ctx, definitions, exceptionsOf(env), undefined),
 		...cookielessOf(env, ctx, definitions),
 	};
+}
+
+/**
+ * What the ingest queue's consumer ingests with: ingest's outside a request,
+ * its deduplicator answering `held` for an event another message is still
+ * storing, so this one is tried again rather than stored twice.
+ */
+function consumerOptionsOf(env: Env, ctx: ExecutionContext): EdgeOptions {
+	const options = ingestOptionsOf(env, ctx);
+	if (!env.DEDUPE) return options;
+	const dedupe = objectDeduplicator(env.DEDUPE, {
+		objects: dedupeObjectsOf(env.DEDUPE_OBJECTS),
+		late: "held",
+	});
+	return { ...options, deps: { ...options.deps, dedupe } };
 }
 
 /**
@@ -2629,6 +2658,8 @@ const worker = {
 					}
 				: {}),
 			deps: ingestDepsOf(env, ctx, definitions, errorTracking, cf),
+			// Each batch to the ingest queue, the request answered once it is there.
+			handoff: handoffOf(env),
 			// Both for measuring only, and off unless set (API.md §3.2).
 			serverTiming: env.SERVER_TIMING === "1",
 			dedupeBypass: env.DEDUPE_BYPASS === "1",
@@ -2648,11 +2679,12 @@ const worker = {
 	 */
 	async queue(batch: MessageBatch, deployed: Env, ctx: ExecutionContext): Promise<void> {
 		const env = offeredEnv(placedEnv(deployed));
-		// The ingest lab's queue (lab-queue.ts): its arms' batches, ingested.
-		if (env.LAB_ARMS === "1" && isLabQueue(batch, env)) {
-			await consumeLabQueue(
-				batch as MessageBatch<Stored>,
-				labIngestOptions(ingestOptionsOf(env, ctx), env, "held"),
+		// Capture's queue (ingest-queue.ts): each request's batch, ingested.
+		if (isCaptureBatch(batch)) {
+			await consumeIngest(
+				batch as MessageBatch<CaptureMessage>,
+				consumerOptionsOf(env, ctx),
+				env.TABLES ? spillsOf(env.TABLES) : undefined,
 			);
 			return;
 		}

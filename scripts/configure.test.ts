@@ -34,7 +34,10 @@ interface Config {
 	containers: Array<{ image: string }>;
 	pipelines: Array<{ binding: string; stream: string }>;
 	d1_databases: Array<{ database_id: string }>;
-	queues: { producers: Array<{ queue: string }> };
+	queues: {
+		producers: Array<{ binding: string; queue: string }>;
+		consumers: Array<{ queue: string; dead_letter_queue?: string }>;
+	};
 	services: unknown;
 }
 const edge = parseJsonc(live.edge) as Config;
@@ -93,7 +96,14 @@ describe("the examples", () => {
 		expect(shop.name).toBe("shop");
 		expect(shop.vars.PROJECT_TOKEN).toBe(token);
 		expect(shop.vars.PROJECTS).toEqual([{ id: "default", token }]);
-		expect(shop.queues.producers[0]?.queue).toBe("shop-destinations");
+		expect(shop.queues.producers).toEqual([
+			{ binding: "INGEST_QUEUE", queue: "shop-ingest" },
+			{ binding: "DESTINATIONS_QUEUE", queue: "shop-destinations" },
+		]);
+		expect(shop.queues.consumers.map((one) => [one.queue, one.dead_letter_queue])).toEqual([
+			["shop-ingest", "shop-ingest-dlq"],
+			["shop-destinations", undefined],
+		]);
 		expect(shop.services).toEqual([{ binding: "AUTH", service: "shop-auth" }]);
 	});
 

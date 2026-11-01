@@ -1,0 +1,400 @@
+import { type CapturedBatch, type EdgeOptions, handleRequest } from "@plovent/edge";
+import type { Event, PersonStep } from "@plovent/schema";
+import type { IngestDeps, PersonResolver } from "@plovent/ingest";
+import { describe, expect, it, vi } from "vitest";
+import {
+	backoffOf,
+	type CaptureMessage,
+	consumeIngest,
+	enqueue,
+	handoffOf,
+	ingestQueuesOf,
+	isCaptureBatch,
+	type IngestQueueEnv,
+	messagesOf,
+	SPILL_PREFIX,
+	type Spills,
+	stored,
+} from "./ingest-queue.ts";
+
+const TOKEN = "phc_ingest";
+const RECEIVED = Date.parse("2026-11-01T10:00:00.000Z");
+
+/** A person layer recording each call, every person new. */
+function layer(): PersonResolver & { calls: { distinctId: string; steps: PersonStep[] }[] } {
+	const calls: { distinctId: string; steps: PersonStep[] }[] = [];
+	return {
+		calls,
+		touches: 0,
+		process: async (_project, distinctId, steps) => {
+			calls.push({ distinctId, steps });
+			return {
+				results: steps.map(() => ({ person_id: `p_${distinctId}`, properties: {}, created_at: 0 })),
+				cached: false,
+			};
+		},
+		lookup: async () => null,
+	};
+}
+
+/** Deps whose sink stores the first `delivered` events of each send, or all, and records them. */
+function options(
+	sink: { delivered?: number; throws?: boolean; tenant?: "gone" } = {},
+	people = layer(),
+): { options: EdgeOptions; stored: Event[]; sends: number; people: typeof people } {
+	const kept: Event[] = [];
+	const counted = { sends: 0 };
+	const deps: IngestDeps = {
+		tenants: {
+			byToken: async (token) => {
+				if (sink.throws) throw new Error("tenants down");
+				if (sink.tenant === "gone") return null;
+				return token === TOKEN ? { project_id: "p", enabled: true, quota: null } : null;
+			},
+		},
+		people,
+		sink: {
+			emit: async (events) => {
+				counted.sends++;
+				const delivered = sink.delivered ?? events.length;
+				kept.push(...events.slice(0, delivered));
+				if (delivered < events.length) {
+					throw Object.assign(new Error("stream down"), { delivered });
+				}
+				return { too_big: new Set<string>() };
+			},
+		},
+		meter: { record: () => {} },
+		// The consumer's own clock, an hour on: what ingest must not use.
+		clock: { now: () => RECEIVED + 3_600_000 },
+	};
+	return {
+		options: { deps },
+		stored: kept,
+		get sends() {
+			return counted.sends;
+		},
+		people,
+	};
+}
+
+const uuid = (i: number) => `0199a1b2-0000-7000-8000-${String(i).padStart(12, "0")}`;
+
+function captured(events: number, extra = 0, distinctId = "visitor", from = 0): CapturedBatch {
+	return {
+		payload: {
+			token: TOKEN,
+			sent_at: null,
+			bytes: 0,
+			events: Array.from({ length: events }, (_, i) => ({
+				event: "$pageview",
+				uuid: uuid(from + i),
+				distinct_id: distinctId,
+				properties: { pad: "x".repeat(extra) },
+			})),
+		},
+		origin: "https://site.test",
+		client: { ip: "192.0.2.1", userAgent: "test" },
+		geo: null,
+		received: RECEIVED,
+	};
+}
+
+/** A queue that records what it is sent, as JSON, as Queues keep it. */
+function fakeQueue() {
+	const sent: CaptureMessage[] = [];
+	const queue = {
+		send: async (body: CaptureMessage) => {
+			if (JSON.stringify(body).length > 128_000) throw new Error("message too large");
+			sent.push(JSON.parse(JSON.stringify(body)) as CaptureMessage);
+		},
+		sendBatch: async () => {},
+	} as unknown as Queue<CaptureMessage>;
+	return { queue, sent };
+}
+
+function fakeSpills(): Spills & { kept: Map<string, string> } {
+	const kept = new Map<string, string>();
+	return {
+		kept,
+		put: async (key, body) => void kept.set(key, body),
+		get: async (key) => kept.get(key) ?? null,
+		delete: async (key) => void kept.delete(key),
+	};
+}
+
+/** A consumer batch of `bodies`, recording each message's fate. */
+function fakeBatch(bodies: (CapturedBatch | CaptureMessage)[], attempts = 1) {
+	const fates: string[] = [];
+	const messages = bodies.map((body, i) => ({
+		id: String(i),
+		timestamp: new Date(),
+		// As Queues deliver it: JSON, which drops a Set unless the batch is stored first.
+		body: JSON.parse(
+			JSON.stringify("kind" in body ? body : { kind: "capture", ...stored(body) }),
+		) as CaptureMessage,
+		attempts,
+		ack: () => void fates.push("ack"),
+		retry: (options?: { delaySeconds?: number }) =>
+			void fates.push(`retry ${options?.delaySeconds ?? 0}`),
+	}));
+	const batch = {
+		queue: "plovent-test-ingest",
+		messages,
+		ackAll: () => {},
+		retryAll: () => {},
+	} as unknown as MessageBatch<CaptureMessage>;
+	return { batch, fates };
+}
+
+describe("capture behind a queue: sending", () => {
+	it("sends a batch over a message's limit as several, by its events, each keeping the rest", async () => {
+		const batch = captured(40, 5_000);
+		const parts = messagesOf(batch, 60_000);
+		expect(parts.length).toBeGreaterThan(1);
+		for (const part of parts) {
+			expect(JSON.stringify(stored(part)).length).toBeLessThanOrEqual(60_000);
+			expect(part.origin).toBe(batch.origin);
+			expect(part.payload.token).toBe(TOKEN);
+		}
+		expect(parts.flatMap((part) => part.payload.events.map((event) => event.uuid))).toEqual(
+			batch.payload.events.map((event) => event.uuid),
+		);
+		const { queue, sent } = fakeQueue();
+		await enqueue([queue], captured(200, 1_000));
+		expect(sent.length).toBeGreaterThan(1);
+		expect(sent.every((message) => message.kind === "capture")).toBe(true);
+	});
+
+	it("sends a batch within the limit as one message", () => {
+		expect(messagesOf(captured(3))).toHaveLength(1);
+	});
+
+	it("spreads batches over the queue's shards, a batch's messages all in one", async () => {
+		const shards = [fakeQueue(), fakeQueue(), fakeQueue()];
+		let roll = 0;
+		const random = () => [0.1, 0.5, 0.9, 0.5][roll++ % 4] as number;
+		const queues = shards.map((shard) => shard.queue);
+		for (let i = 0; i < 4; i++) await enqueue(queues, captured(3), undefined, random);
+		await enqueue(queues, captured(200, 1_000), undefined, random);
+		expect(shards.map((shard) => shard.sent.length)).toEqual([
+			1 + messagesOf(captured(200, 1_000)).length,
+			2,
+			1,
+		]);
+		expect(
+			ingestQueuesOf({
+				INGEST_QUEUE: shards[0]?.queue,
+				INGEST_QUEUE_1: shards[1]?.queue,
+				INGEST_QUEUE_3: shards[2]?.queue,
+			} as IngestQueueEnv),
+		).toEqual([shards[0]?.queue, shards[1]?.queue]);
+	});
+
+	it("keeps an event too big for a message in the bucket, its message naming it", async () => {
+		const { queue, sent } = fakeQueue();
+		const spills = fakeSpills();
+		const big = captured(1, 200_000);
+		const batch = {
+			...big,
+			payload: {
+				...big.payload,
+				events: [...captured(2, 0, "visitor", 1).payload.events, ...big.payload.events],
+			},
+		};
+		await enqueue([queue], batch, spills);
+		const spilled = sent.filter((message) => "spilled" in message);
+		expect(spilled).toHaveLength(1);
+		const key = (spilled[0] as { spilled: string }).spilled;
+		expect(key.startsWith(SPILL_PREFIX)).toBe(true);
+		expect(spills.kept.has(key)).toBe(true);
+
+		// Consumed: read back, ingested whole, then deleted.
+		const ingest = options();
+		const { batch: delivered, fates } = fakeBatch(sent);
+		await consumeIngest(delivered, ingest.options, spills);
+		expect(fates).toEqual(["ack", "ack"]);
+		expect(ingest.stored.map((event) => event.event_id).sort()).toEqual([
+			uuid(0),
+			uuid(1),
+			uuid(2),
+		]);
+		expect(spills.kept.size).toBe(0);
+	});
+
+	it("is refused, for the SDK to send again, where the queue refuses a message", async () => {
+		const queue = {
+			send: async () => {
+				throw new Error("Queue send failed: 503");
+			},
+		} as unknown as Queue<CaptureMessage>;
+		await expect(enqueue([queue], captured(2))).rejects.toThrow("503");
+	});
+});
+
+describe("capture behind a queue: the edge", () => {
+	const tenants = {
+		byToken: async (token: string) =>
+			token === TOKEN ? { project_id: "p", enabled: true, quota: null } : null,
+	};
+	const capture = (body: unknown) =>
+		new Request("https://edge.test/posthog/batch/", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(body),
+		});
+	const events = [{ event: "$pageview", distinct_id: "v", uuid: uuid(1), properties: {} }];
+
+	it("answers once the queue has the batch, ingesting nothing itself", async () => {
+		const { queue, sent } = fakeQueue();
+		const { options: base, stored: kept } = options();
+		const response = await handleRequest(capture({ api_key: TOKEN, batch: events }), {
+			...base,
+			deps: { ...base.deps, tenants },
+			handoff: handoffOf({ INGEST_QUEUE: queue }),
+		});
+		expect(response.status).toBe(200);
+		expect(sent).toHaveLength(1);
+		expect(kept).toEqual([]);
+	});
+
+	it("answers 503 where the queue refuses it, and 401 for a project it does not know", async () => {
+		const failing = {
+			send: async () => {
+				throw new Error("down");
+			},
+		} as unknown as Queue<CaptureMessage>;
+		const { options: base } = options();
+		const refused = await handleRequest(capture({ api_key: TOKEN, batch: events }), {
+			...base,
+			deps: { ...base.deps, tenants },
+			handoff: handoffOf({ INGEST_QUEUE: failing }),
+		});
+		expect(refused.status).toBe(503);
+		const { queue, sent } = fakeQueue();
+		const unknown = await handleRequest(capture({ api_key: "phc_nobody", batch: events }), {
+			...base,
+			deps: { ...base.deps, tenants },
+			handoff: handoffOf({ INGEST_QUEUE: queue }),
+		});
+		expect(unknown.status).toBe(401);
+		expect(sent).toEqual([]);
+	});
+});
+
+describe("capture behind a queue: consuming", () => {
+	it("acknowledges what ingest took whole, retries, backing off, what the sink left unsent", async () => {
+		const whole = options();
+		const taken = fakeBatch([captured(3)]);
+		await consumeIngest(taken.batch, whole.options);
+		expect(taken.fates).toEqual(["ack"]);
+		expect(whole.stored).toHaveLength(3);
+
+		const partial = options({ delivered: 1 });
+		const unsent = fakeBatch([captured(3)], 4);
+		await consumeIngest(unsent.batch, partial.options);
+		expect(unsent.fates).toEqual([`retry ${backoffOf(4)}`]);
+	});
+
+	it("ingests on the request's clock, not the consumer's", async () => {
+		const ingest = options();
+		const batch = captured(1);
+		const sentAt = new Date(RECEIVED + 60_000).toISOString();
+		const skewed = {
+			...batch,
+			payload: {
+				...batch.payload,
+				sent_at: sentAt,
+				events: batch.payload.events.map((event) => ({ ...event, timestamp: sentAt })),
+			},
+		};
+		await consumeIngest(fakeBatch([skewed]).batch, ingest.options);
+		// The device's clock a minute fast against the edge's: corrected to when the edge took it.
+		expect(ingest.stored[0]?.timestamp).toBe(RECEIVED);
+		expect(ingest.stored[0]?.ingested_at).toBe(RECEIVED);
+	});
+
+	it("sends a batch's messages to the stream together", async () => {
+		const ingest = options();
+		const { batch } = fakeBatch([
+			captured(2, 0, "a", 0),
+			captured(2, 0, "b", 2),
+			captured(2, 0, "c", 4),
+		]);
+		await consumeIngest(batch, ingest.options);
+		expect(ingest.sends).toBe(1);
+		expect(ingest.stored).toHaveLength(6);
+	});
+
+	it("writes one distinct id once for all its messages, its steps in their order", async () => {
+		const ingest = options();
+		const setting = (set: Record<string, unknown>, i: number, distinctId = "server") =>
+			({
+				...captured(1, 0, distinctId, i),
+				payload: {
+					token: TOKEN,
+					sent_at: null,
+					bytes: 0,
+					events: [
+						{ event: "job_ran", uuid: uuid(i), distinct_id: distinctId, properties: { $set: set } },
+					],
+				},
+			}) satisfies CapturedBatch;
+		const { batch, fates } = fakeBatch([
+			setting({ run: 1 }, 1),
+			setting({ run: 2 }, 2),
+			setting({ seen: true }, 3, "visitor"),
+			setting({ run: 3 }, 4),
+		]);
+		await consumeIngest(batch, ingest.options);
+		expect(fates).toEqual(["ack", "ack", "ack", "ack"]);
+		expect(ingest.people.calls.map((call) => call.distinctId).sort()).toEqual([
+			"server",
+			"visitor",
+		]);
+		const server = ingest.people.calls.find((call) => call.distinctId === "server");
+		expect(server?.steps.map((step) => step.ops.set)).toEqual([{ run: 1 }, { run: 2 }, { run: 3 }]);
+	});
+
+	it("keeps a batch's personless distinct ids through Queues' JSON", async () => {
+		const whole = options();
+		const batch = captured(2);
+		const personless = {
+			...batch,
+			payload: { ...batch.payload, force_personless: new Set(["visitor"]) },
+		};
+		const { batch: delivered, fates } = fakeBatch([personless]);
+		await consumeIngest(delivered, whole.options);
+		expect(fates).toEqual(["ack"]);
+		expect(whole.stored).toHaveLength(2);
+		expect(whole.people.calls).toEqual([]);
+	});
+
+	it("retries a message whose ingest threw, and drops one whose project is gone", async () => {
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const threw = fakeBatch([captured(2)]);
+		await consumeIngest(threw.batch, options({ throws: true }).options);
+		expect(threw.fates).toEqual([`retry ${backoffOf(1)}`]);
+		const gone = fakeBatch([captured(2)]);
+		await consumeIngest(gone.batch, options({ tenant: "gone" }).options);
+		expect(gone.fates).toEqual(["ack"]);
+		error.mockRestore();
+		warn.mockRestore();
+	});
+
+	it("knows its batches by their messages' kind", () => {
+		expect(isCaptureBatch(fakeBatch([captured(1)]).batch)).toBe(true);
+		const destinations = {
+			queue: "destinations",
+			messages: [{ body: { kind: "invocation" } }],
+		} as unknown as MessageBatch;
+		expect(isCaptureBatch(destinations)).toBe(false);
+	});
+
+	it("backs off doubling, to five minutes at most, about 70 minutes over 20 retries", () => {
+		expect([1, 2, 3, 8, 9, 20].map(backoffOf)).toEqual([2, 4, 8, 256, 300, 300]);
+		const total = Array.from({ length: 20 }, (_, i) => backoffOf(i + 1)).reduce((a, b) => a + b);
+		expect(Math.round(total / 60)).toBe(69);
+	});
+});

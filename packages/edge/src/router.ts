@@ -148,9 +148,18 @@ export interface EdgeOptions {
 	 */
 	dedupeBypass?: boolean;
 	/**
+	 * Where a capture request's batch goes to be ingested, where the
+	 * deployment ingests behind a queue (ARCHITECTURE.md §2): the request is
+	 * answered once `handoff` has taken it, its project checked first as
+	 * ingest would, and the queue's consumer ingests it (`ingestCaptured`).
+	 * Unset, each batch is ingested inline, before the answer, as the
+	 * conformance harness and hosted ingest do.
+	 */
+	handoff?: (batch: CapturedBatch) => Promise<void>;
+	/**
 	 * The ingest lab only (research/ingest-lab.md): a capture request's
-	 * `X-Plovent-Lab-Arm` names how its batch is ingested. Unset, or an arm
-	 * not named here, ingests inline as always.
+	 * `X-Plovent-Lab-Arm` names how its batch is ingested, in place of
+	 * `handoff`. Unset, or an arm not named here, as the deployment does.
 	 */
 	lab?: Record<string, LabArm>;
 	/**
@@ -354,10 +363,9 @@ interface RequestSource {
 }
 
 /**
- * A capture request's batch, handed off by a lab arm to be ingested
- * elsewhere (a queue's consumer, an object's alarm): with it travels what
- * ingest reads of the request, so `ingestCaptured` ingests it as the request
- * would have.
+ * A capture request's batch, handed off to be ingested elsewhere (the ingest
+ * queue's consumer; a lab arm's object): with it travels what ingest reads of
+ * the request, so `ingestCaptured` ingests it as the request would have.
  */
 export interface CapturedBatch extends RequestSource {
 	payload: WirePayload;
@@ -383,9 +391,25 @@ function labArmOf(request: Request, options: EdgeOptions): LabArm | undefined {
 	return name ? options.lab[name] : undefined;
 }
 
-/** A handed-off batch, ingested as its request would have been. */
+/** Where a request's batch is handed off: its lab arm's, the deployment's queue, or nowhere (inline). */
+function handoffOf(request: Request, options: EdgeOptions): EdgeOptions["handoff"] {
+	const arm = labArmOf(request, options);
+	if (arm) return "handoff" in arm ? arm.handoff : undefined;
+	return options.handoff;
+}
+
+/**
+ * A handed-off batch, ingested as its request would have been: where the
+ * request came from, and on its clock, so an event's time is corrected for
+ * its device's skew against when the edge took it, not when a queue let it
+ * go, and its `ingested_at` is that time, as a request's is.
+ */
 export function ingestCaptured(batch: CapturedBatch, options: EdgeOptions): Promise<IngestResult> {
-	const deps = batch.geo ? { ...options.deps, geo: batch.geo } : options.deps;
+	const deps: IngestDeps = {
+		...options.deps,
+		...(batch.geo ? { geo: batch.geo } : {}),
+		clock: { now: () => batch.received },
+	};
 	return ingest(batch.payload, depsFrom(batch, deps, options));
 }
 
@@ -444,15 +468,18 @@ async function handleCapture(
 		const payload = await decodeRequest(request, decodeLimits);
 		const limited = await overRate(request, options, payloadToken(payload), payload.events.length);
 		if (limited) return rateLimited(request, limited.retryAfter);
-		const arm = labArmOf(request, options);
-		if (arm && "handoff" in arm) {
+		const handoff = handoffOf(request, options);
+		if (handoff) {
 			// Its project is checked now, as ingest would: handed off, an
 			// unknown or over-quota project would be answered taken and dropped.
 			const refused = await refusedBeforeHandoff(payloadToken(payload), options);
 			if (refused === "over_limit") return billingLimited(request);
 			if (refused) throw refused;
+			// Taken once the queue has all of it: a send that fails is a 503,
+			// which the SDK sends again, and what of it did go is then a copy,
+			// which the deduplicator drops.
 			const started = performance.now();
-			await arm.handoff(capturedOf(request, options, payload));
+			await handoff(capturedOf(request, options, payload));
 			return handedOff(captureOk(request), performance.now() - started, options);
 		}
 		const result = await ingest(payload, depsFor(request, options));
@@ -483,8 +510,8 @@ async function handleCapture(
 }
 
 /**
- * Why ingest would refuse a batch before reading it, asked before a lab arm
- * hands it off: its project unknown or disabled (thrown as ingest throws
+ * Why ingest would refuse a batch before reading it, asked before it is
+ * handed off: its project unknown or disabled (thrown as ingest throws
  * it), or over its day's quota. Null where it would be taken.
  */
 async function refusedBeforeHandoff(
@@ -508,8 +535,7 @@ function capturedOf(request: Request, options: EdgeOptions, payload: WirePayload
 	};
 }
 
-/** `response`, saying where the batch's time went where the deployment measures it. */
-/** `response`, saying how long a lab arm took to take its batch, where the deployment measures it. */
+/** `response`, saying how long the batch took to hand off, where the deployment measures it. */
 function handedOff(response: Response, ms: number | undefined, options: EdgeOptions): Response {
 	if (!options.serverTiming || ms === undefined) return response;
 	response.headers.append("server-timing", `handoff;dur=${ms.toFixed(1)}`);
@@ -560,8 +586,8 @@ async function handleV1Capture(
 		let outcomes = new Map<string, EventOutcome>();
 		let ingested: IngestResult | undefined;
 		let handoffMs: number | undefined;
-		const arm = labArmOf(request, options);
-		if (kept.length > 0 && arm && "handoff" in arm) {
+		const handoff = handoffOf(request, options);
+		if (kept.length > 0 && handoff) {
 			const refused = await refusedBeforeHandoff(context.token, options);
 			if (refused === "over_limit") {
 				throw new V1Error(
@@ -573,7 +599,7 @@ async function handleV1Capture(
 			}
 			if (refused) throw refused;
 			const started = performance.now();
-			await arm.handoff(
+			await handoff(
 				capturedOf(request, options, {
 					token: context.token,
 					events: kept,

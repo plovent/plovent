@@ -112,7 +112,12 @@ async function ownScope(api: Rest, state: InstallState): Promise<Scope> {
 	return {
 		...scope,
 		bucket: scope.bucket && (await ours("bucket", bucketTagged(parts.bucket))),
-		queue: scope.queue && (!made.queueId || (await ours("queue", queueTagged(made.queueId)))),
+		// The queues go together, or not at all: only while each it tagged still says it's this install's.
+		queue:
+			scope.queue &&
+			(!made.ingestQueueId || (await ours("ingest-queue", queueTagged(made.ingestQueueId)))) &&
+			(!made.deadLettersId || (await ours("dead-letters", queueTagged(made.deadLettersId)))) &&
+			(!made.queueId || (await ours("queue", queueTagged(made.queueId)))),
 		database:
 			scope.database &&
 			(!made.databaseId || (await ours("database", databaseTagged(made.databaseId)))),

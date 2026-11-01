@@ -19,6 +19,7 @@ import {
 	IDENTITY_EVENTS,
 	isGroupSet,
 	personKeyFor,
+	type PersonStep,
 	rollupAheadOf,
 	type RollupRow,
 	storedJson,
@@ -39,7 +40,15 @@ import {
 } from "@plovent/wire-posthog";
 import { carriesHeatmapData, heatmapRows, withoutHeatmapData } from "./heatmaps.ts";
 import { personIdFor } from "./identity.ts";
-import type { IngestDeps, IssueLifecycleEvent, PersonRef, Tenant } from "./ports.ts";
+import type {
+	IngestDeps,
+	IssueLifecycleEvent,
+	PersonOutcome,
+	PersonRef,
+	PersonResolver,
+	PersonWork,
+	Tenant,
+} from "./ports.ts";
 
 /** PostHog's exception event, which error tracking processes. */
 const EXCEPTION_EVENT = "$exception";
@@ -357,9 +366,9 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 		cacheHits += reads.length - (deps.people.touches - before);
 	}
 
-	// One visitor at a time, their events in order: the person layer's
-	// semantics depend on the order, and one batch from one visitor costs at
-	// most one resolution unless it merges.
+	// Each visitor's events made ready, and the person steps they write, before
+	// any person is written: nothing here asks anything.
+	const planned: PlannedGroup[] = [];
 	for (const group of prepared) {
 		const { distinctId, wires, kept, withoutPerson, readsOnly, forced, candidates } = group;
 		if (distinctId === "") {
@@ -375,7 +384,7 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 
 		// The read this group needed, already done — concurrently, with every
 		// other group's, above. `undefined` means it needed none.
-		let known: PersonRef | null | undefined = forced
+		const known: PersonRef | null | undefined = forced
 			? null
 			: group.needsLookup
 				? (prefetched.get(distinctId) ?? null)
@@ -404,6 +413,30 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 		const personful = kept.flatMap((_, index) =>
 			withoutPerson[index] || readsOnly[index] ? [] : [index],
 		);
+		const steps = personful.map((index) =>
+			personStep(kept[index] as WireEvent, events[index] as Event, stepOptions),
+		);
+		planned.push({ group, known, events, personful, steps });
+	}
+
+	// Each visitor's person written, their events' steps in order: the person
+	// layer's semantics depend on the order, and one batch from one visitor
+	// costs at most one resolution unless it merges. One visitor after another,
+	// unless the resolver takes them all at once (`processAll`), as a queue
+	// consumer's does to write a visitor once for all of its batch's messages.
+	const writing = planned.filter((one) => one.steps.length > 0);
+	const written = await processAllOf(
+		deps.people,
+		tenant.project_id,
+		writing.map((one) => ({ distinctId: one.group.distinctId, steps: one.steps })),
+	);
+	const personOutcomes = new Map(
+		writing.map((one, index) => [one, written[index] as PersonOutcome]),
+	);
+
+	for (const one of planned) {
+		const { group, known, events, personful } = one;
+		const { distinctId, kept, withoutPerson, readsOnly } = group;
 		let person: PersonRef | null;
 
 		if (personful.length === 0) {
@@ -424,10 +457,7 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 			}
 			personless++;
 		} else {
-			const steps = personful.map((index) =>
-				personStep(kept[index] as WireEvent, events[index] as Event, stepOptions),
-			);
-			const outcome = await deps.people.process(tenant.project_id, distinctId, steps);
+			const outcome = personOutcomes.get(one) as PersonOutcome;
 			if (outcome.cached) cacheHits++;
 			for (const [k, index] of personful.entries()) {
 				const event = events[index] as Event;
@@ -862,6 +892,39 @@ interface PreparedGroup {
 	candidates: number[];
 	/** Whether this group needs its person read before it can be processed. */
 	needsLookup: boolean;
+}
+
+/** A group made ready: its events normalized, and the person steps the personful ones write. */
+interface PlannedGroup {
+	group: PreparedGroup;
+	/** Its person as read before, null for none; `undefined` where it needed no read. */
+	known: PersonRef | null | undefined;
+	events: Event[];
+	/** The indexes of the events that write a person, each with its step in `steps`. */
+	personful: number[];
+	steps: PersonStep[];
+}
+
+/**
+ * Each group's steps written: all at once where the resolver takes them so
+ * (`processAll`), else one group after another, in the batch's order.
+ */
+async function processAllOf(
+	people: PersonResolver,
+	projectId: string,
+	work: PersonWork[],
+): Promise<PersonOutcome[]> {
+	if (work.length === 0) return [];
+	if (people.processAll) {
+		const outcomes = await people.processAll(projectId, work);
+		if (outcomes.length !== work.length) {
+			throw new Error("Person layer returned fewer outcomes than distinct ids");
+		}
+		return outcomes;
+	}
+	const outcomes: PersonOutcome[] = [];
+	for (const one of work) outcomes.push(await people.process(projectId, one.distinctId, one.steps));
+	return outcomes;
 }
 
 /**

@@ -33,6 +33,7 @@ const RELEASE: Release = {
 				{ type: "json", name: "PROJECTS", json: [{ id: "default", token: "{{projectToken}}" }] },
 				{ type: "pipelines", name: "STREAM", stream: "{{stream:STREAM}}" },
 				{ type: "pipelines", name: "PERSONS", stream: "{{stream:PERSONS}}" },
+				{ type: "queue", name: "INGEST_QUEUE", queue_name: "{{name}}-ingest" },
 				{ type: "queue", name: "DESTINATIONS_QUEUE", queue_name: "{{queue}}" },
 				{ type: "r2_bucket", name: "TABLES", bucket_name: "{{bucket}}" },
 				{ type: "service", name: "AUTH", service: "{{authName}}" },
@@ -127,8 +128,20 @@ function fakeCloudflare() {
 		/** When each bucket or Worker was made, where it was made in the run. */
 		born: new Map<string, string>(),
 		tables: new Map<string, { id: number; name: string; required: boolean; type: string }[]>(),
-		queues: [] as { queue_id: string; queue_name: string; jurisdiction?: string }[],
-		consumers: [] as { consumer_id: string; script: string }[],
+		queues: [] as {
+			queue_id: string;
+			queue_name: string;
+			jurisdiction?: string;
+			settings?: { message_retention_period?: number };
+		}[],
+		/** Each queue's consumers, by its id. */
+		consumers: [] as {
+			consumer_id: string;
+			queue_id: string;
+			script: string;
+			dead_letter_queue?: string | null;
+			settings?: Record<string, number>;
+		}[],
 		databases: [] as { uuid: string; name: string }[],
 		migrations: [] as string[],
 		tokens: [] as { id: string; name: string; policies: unknown }[],
@@ -309,6 +322,9 @@ function fakeCloudflare() {
 						"Cannot delete queue that is still referenced by a binding in a Worker.",
 						11005,
 					);
+				// A dead-letter queue goes after the consumer that names it.
+				if (made.consumers.some((one) => one.dead_letter_queue === queue?.queue_name))
+					return no(400, "Cannot delete a queue that a consumer uses as its dead letter queue.");
 				return gone(without(made.queues, (one) => one.queue_id !== match?.[1]));
 			}
 			if ((match = path.match(/^\/d1\/database\/([^/]+)$/u)))
@@ -359,14 +375,23 @@ function fakeCloudflare() {
 					queue_id: id(),
 					queue_name: String(json.queue_name),
 					...(json.jurisdiction ? { jurisdiction: String(json.jurisdiction) } : {}),
+					...(json.settings
+						? { settings: json.settings as { message_retention_period?: number } }
+						: {}),
 				};
 				made.queues.push(queue);
 				return ok(queue);
 			}
 		if ((match = path.match(/^\/queues\/([^/]+)\/consumers$/u)))
-			if (method === "GET") return ok(made.consumers);
+			if (method === "GET") return ok(made.consumers.filter((one) => one.queue_id === match?.[1]));
 			else {
-				made.consumers.push({ consumer_id: id(), script: String(json.script_name) });
+				made.consumers.push({
+					consumer_id: id(),
+					queue_id: match[1] ?? "",
+					script: String(json.script_name),
+					dead_letter_queue: json.dead_letter_queue as string | null,
+					settings: json.settings as Record<string, number>,
+				});
 				return ok({});
 			}
 		if (path === "/d1/database")
@@ -673,7 +698,20 @@ describe("an install, against a stand-in Cloudflare", () => {
 				.map((binding) => [binding.name, binding.text]),
 		);
 		expect(vars.JURISDICTION).toBe("eu");
-		expect(cloudflare.made.queues[0]?.jurisdiction).toBe("eu");
+		// Every queue made in it, as a queue is given a jurisdiction only when it is made.
+		expect(
+			cloudflare.made.queues.map(({ queue_name, jurisdiction }) => [queue_name, jurisdiction]),
+		).toEqual([
+			["acme-ingest", "eu"],
+			["acme-ingest-dlq", "eu"],
+			["acme-destinations", "eu"],
+		]);
+		// Dead letters kept 14 days, the longest Queues keeps a message; the others as Queues keeps them.
+		expect(cloudflare.made.queues.map((one) => one.settings)).toEqual([
+			undefined,
+			{ message_retention_period: 1_209_600 },
+			undefined,
+		]);
 		expect(vars.DATA_LOCATION).toBe(
 			"Western Europe for the tables (R2 location hint weur, best effort), and the EU for everything else (Cloudflare's eu jurisdiction for Durable Objects)",
 		);
@@ -692,7 +730,34 @@ describe("an install, against a stand-in Cloudflare", () => {
 		);
 
 		expect([...cloudflare.made.workflows.keys()]).toEqual(["acme-batch-exports"]);
-		expect(cloudflare.made.consumers.map((one) => one.script)).toEqual(["acme"]);
+		// The edge Worker consumes both queues: ingest's sending what it gave up on to its dead letters.
+		const queueNamed = (queueId: string) =>
+			cloudflare.made.queues.find((one) => one.queue_id === queueId)?.queue_name;
+		expect(
+			cloudflare.made.consumers.map(({ queue_id, script, dead_letter_queue, settings }) => ({
+				queue: queueNamed(queue_id),
+				script,
+				dead_letter_queue,
+				settings,
+			})),
+		).toEqual([
+			{
+				queue: "acme-ingest",
+				script: "acme",
+				dead_letter_queue: "acme-ingest-dlq",
+				settings: { batch_size: 100, max_retries: 20, max_wait_time_ms: 1000 },
+			},
+			{
+				queue: "acme-destinations",
+				script: "acme",
+				dead_letter_queue: null,
+				settings: { batch_size: 100, max_retries: 3, max_wait_time_ms: 2000 },
+			},
+		]);
+		// The queue its capture sends to, bound by the name the install gave it.
+		expect(bindings.find((binding) => binding.name === "INGEST_QUEUE")?.queue_name).toBe(
+			"acme-ingest",
+		);
 		expect([...cloudflare.made.routes]).toEqual(["acme", "acme-auth"]);
 		expect(cloudflare.made.applications).toEqual([
 			expect.objectContaining({
@@ -760,6 +825,21 @@ describe("an install, against a stand-in Cloudflare", () => {
 		await run(begin(), cloudflare, { clock });
 		expect(cloudflare.calls.filter((call) => call.path === "/r2/buckets")).toHaveLength(3);
 		expect(clock.now).toBeGreaterThanOrEqual(2000 + 4000);
+	});
+
+	it("makes each queue and consumer once, though Cloudflare was busy making them", async () => {
+		const cloudflare = fakeCloudflare();
+		cloudflare.refuse(/^\/queues$/u, 503, { method: "POST", times: 1 });
+		cloudflare.refuse(/^\/queues\/[^/]+\/consumers$/u, 503, { method: "POST", times: 1 });
+		const state = begin();
+		await run(state, cloudflare);
+		expect(finished(installOf(state))).toBe(true);
+		expect(cloudflare.made.queues.map((one) => one.queue_name)).toEqual([
+			"acme-ingest",
+			"acme-ingest-dlq",
+			"acme-destinations",
+		]);
+		expect(cloudflare.made.consumers).toHaveLength(2);
 	});
 
 	it("tries again where the release's files didn't answer", async () => {
@@ -1078,6 +1158,10 @@ describe("starting an install", () => {
 		expect(
 			await taken((cf) => cf.made.queues.push({ queue_id: "q", queue_name: "acme-destinations" })),
 		).toEqual(["queue"]);
+		for (const queue of ["acme-ingest", "acme-ingest-dlq"])
+			expect(
+				await taken((cf) => cf.made.queues.push({ queue_id: "q", queue_name: queue })),
+			).toEqual(["queue"]);
 		// A bucket that isn't kept data, and a database that isn't auth's.
 		expect(await taken((cf) => cf.made.buckets.add("acme-events"))).toEqual(["bucket"]);
 		expect(await taken((cf) => cf.made.databases.push({ uuid: "d", name: "acme-auth" }))).toEqual([
@@ -1405,6 +1489,29 @@ describe("an install's own object", () => {
 		expect(cloudflare.made.queues).toEqual([]);
 	});
 
+	it("leaves its queues together where one it tagged says it's another's now", async () => {
+		const cloudflare = fakeCloudflare();
+		const { installs, storage, drive } = object(cloudflare);
+		await start(installs);
+		await drive(10 * 60_000);
+		const ingest = cloudflare.made.queues.find((one) => one.queue_name === "acme-ingest");
+		cloudflare.made.tags.set(`queue:${ingest?.queue_id}`, { "plovent-install": "someone-else" });
+		await installs.remove(ACCOUNT, "person-1", {
+			token: "t2",
+			expiresAt: Date.now() + HOUR,
+			refreshToken: "r2",
+			mayMakeTokens: true,
+		});
+		await drive(Date.now() + 10 * 60_000);
+		expect(storage.size).toBe(0);
+		expect(cloudflare.made.queues.map((one) => one.queue_name)).toEqual([
+			"acme-ingest",
+			"acme-ingest-dlq",
+			"acme-destinations",
+		]);
+		expect([...cloudflare.made.buckets]).toEqual([]);
+	});
+
 	it("clears the tags of what it removes, keeping what it found its own past a refusal", async () => {
 		const cloudflare = fakeCloudflare();
 		const { installs, storage, drive } = object(cloudflare);
@@ -1531,12 +1638,17 @@ describe("uninstalling", () => {
 				`pipeline ${EVENTS.pipeline}`,
 				`sink ${EVENTS.sink}`,
 				`stream ${EVENTS.stream}`,
+				"queue consumer acme of acme-ingest",
+				"queue consumer acme of acme-destinations",
+				"queue acme-ingest",
+				"queue acme-ingest-dlq",
 				"queue acme-destinations",
 				"token acme-tables",
 				"token acme-updates",
 			]),
 		);
 		expect(made.applications).toEqual([]);
+		expect(made.consumers).toEqual([]);
 		expect(made.queues).toEqual([]);
 		expect([...made.scripts.keys()]).toEqual(["acme-analytics"]);
 		expect([...made.workflows.keys()]).toEqual(["acme-analytics-batch-exports"]);
@@ -1584,7 +1696,15 @@ describe("uninstalling", () => {
 		const state = begin();
 		await run(state, cloudflare);
 		expect(finished(installOf(state))).toBe(true);
-		expect(state.made.tagged?.sort()).toEqual(["auth", "bucket", "database", "queue", "worker"]);
+		expect(state.made.tagged?.sort()).toEqual([
+			"auth",
+			"bucket",
+			"database",
+			"dead-letters",
+			"ingest-queue",
+			"queue",
+			"worker",
+		]);
 		const ours = {
 			"plovent-install": "install-1",
 			"plovent-deployment": "acme",
@@ -1593,6 +1713,8 @@ describe("uninstalling", () => {
 		expect(cloudflare.made.tags.get("worker:acme")).toEqual(ours);
 		expect(cloudflare.made.tags.get("r2_bucket:acme-events")).toEqual(ours);
 		expect(cloudflare.made.tags.get(`queue:${state.made.queueId}`)).toEqual(ours);
+		expect(cloudflare.made.tags.get(`queue:${state.made.ingestQueueId}`)).toEqual(ours);
+		expect(cloudflare.made.tags.get(`queue:${state.made.deadLettersId}`)).toEqual(ours);
 		expect(cloudflare.made.tags.get(`d1_database:${state.made.databaseId}`)).toEqual(ours);
 	});
 

@@ -104,7 +104,8 @@ describe("dedupeKey and DEDUPE_OBJECTS", () => {
 	});
 
 	it("reads DEDUPE_OBJECTS, refusing what it is not", () => {
-		expect(dedupeObjectsOf(undefined)).toEqual({ by: "visitor" });
+		expect(dedupeObjectsOf(undefined)).toEqual({ by: "pool", objects: 64 });
+		expect(dedupeObjectsOf("visitor")).toEqual({ by: "visitor" });
 		expect(dedupeObjectsOf("pool:64")).toEqual({ by: "pool", objects: 64 });
 		expect(() => dedupeObjectsOf("id:64")).toThrow("DEDUPE_OBJECTS");
 		expect(() => dedupeObjectsOf("shards")).toThrow("DEDUPE_OBJECTS");

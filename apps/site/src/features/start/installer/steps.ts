@@ -41,6 +41,10 @@ export interface Made {
 	kept?: { bucket: boolean; database: boolean };
 	expiry?: boolean;
 	catalog?: boolean;
+	/** The ingest queue, capture's batches on their way to ingest, and its dead-letter queue. */
+	ingestQueueId?: string;
+	deadLettersId?: string;
+	/** The destinations queue. */
 	queueId?: string;
 	databaseId?: string;
 	/** auth's migrations applied, by name. */
@@ -51,8 +55,16 @@ export interface Made {
 	 * name it leaves, and stops.
 	 */
 	tokensBegun?: string[];
-	/** The pieces it has tagged as its own (tags.ts): its Workers, bucket, queue and database. */
-	tagged?: ("worker" | "auth" | "bucket" | "queue" | "database")[];
+	/** The pieces it has tagged as its own (tags.ts): its Workers, bucket, queues and database. */
+	tagged?: (
+		| "worker"
+		| "auth"
+		| "bucket"
+		| "ingest-queue"
+		| "dead-letters"
+		| "queue"
+		| "database"
+	)[];
 	/** Why it couldn't tag them, where it couldn't: it goes on without. */
 	tagsNote?: string;
 	tablesTokenId?: string;
@@ -74,6 +86,8 @@ export interface Made {
 	auth?: boolean;
 	linked?: boolean;
 	workflows: string[];
+	/** The edge Worker registered as the ingest queue's consumer, and the destinations queue's. */
+	ingestConsumer?: boolean;
 	consumer?: boolean;
 	routes?: boolean;
 	namespaceId?: string;
@@ -193,23 +207,52 @@ async function bucket(context: StepContext) {
 	if (!made.kept?.bucket) await tag(context, "bucket", bucketTagged(name));
 }
 
+/** Fourteen days, the longest Queues keeps a message: how long ingest's dead letters wait. */
+const DEAD_LETTERS_KEPT_S = 1_209_600;
+
+/**
+ * A queue's id, by its name, made where there is none. Its messages are
+ * kept where the objects are, which a queue is given only when it is made;
+ * a dead-letter queue must share its queue's, so every queue is made so.
+ */
+async function queueNamed(
+	api: Rest,
+	name: string,
+	location: Location,
+	settings?: { message_retention_period: number },
+) {
+	const found = await api.get<{ queue_id: string; queue_name: string }[]>(
+		`/queues?name=${encodeURIComponent(name)}`,
+	);
+	const where = placing(location);
+	return (
+		found.find((one) => one.queue_name === name)?.queue_id ??
+		(
+			await api.post<{ queue_id: string }>("/queues", {
+				queue_name: name,
+				...(where?.jurisdiction ? { jurisdiction: where.jurisdiction } : {}),
+				...(settings ? { settings } : {}),
+			})
+		).queue_id
+	);
+}
+
 async function queue(context: StepContext) {
 	const { api, install, release, made, save } = context;
 	const parts = partsOf(install.name);
+	// Capture's: each request's batch, sent on to ingest, and what ingest gave up on, kept for its 14 days.
+	if (!made.ingestQueueId) {
+		made.ingestQueueId = await queueNamed(api, parts.ingestQueue, install.location);
+		await save();
+	}
+	if (!made.deadLettersId) {
+		made.deadLettersId = await queueNamed(api, parts.ingestDeadLetters, install.location, {
+			message_retention_period: DEAD_LETTERS_KEPT_S,
+		});
+		await save();
+	}
 	if (!made.queueId) {
-		const found = await api.get<{ queue_id: string; queue_name: string }[]>(
-			`/queues?name=${encodeURIComponent(parts.queue)}`,
-		);
-		// Its messages kept where the objects are; set only when it is made.
-		const where = placing(install.location);
-		made.queueId =
-			found.find((one) => one.queue_name === parts.queue)?.queue_id ??
-			(
-				await api.post<{ queue_id: string }>("/queues", {
-					queue_name: parts.queue,
-					...(where?.jurisdiction ? { jurisdiction: where.jurisdiction } : {}),
-				})
-			).queue_id;
+		made.queueId = await queueNamed(api, parts.queue, install.location);
 		await save();
 	}
 	if (!made.databaseId) {
@@ -247,6 +290,8 @@ async function queue(context: StepContext) {
 	}
 	made.migrated = release.migrations.map((migration) => migration.name);
 	await save();
+	if (made.ingestQueueId) await tag(context, "ingest-queue", queueTagged(made.ingestQueueId));
+	if (made.deadLettersId) await tag(context, "dead-letters", queueTagged(made.deadLettersId));
 	if (made.queueId) await tag(context, "queue", queueTagged(made.queueId));
 	if (made.databaseId && !made.kept?.database)
 		await tag(context, "database", databaseTagged(made.databaseId));
@@ -685,6 +730,28 @@ async function upload(
 	return metadata;
 }
 
+/** Registers a Worker as a queue's consumer, where it isn't already. */
+async function consume(
+	api: Rest,
+	queueId: string | undefined,
+	script: string,
+	options: {
+		dead_letter_queue: string | null;
+		settings: { batch_size: number; max_retries: number; max_wait_time_ms: number };
+	},
+) {
+	if (!queueId) throw new Error("Its queues aren't made yet");
+	const consumers = await api.get<{ consumer_id: string; script?: string; script_name?: string }[]>(
+		`/queues/${queueId}/consumers`,
+	);
+	if (!consumers.some((one) => (one.script ?? one.script_name) === script))
+		await api.post(`/queues/${queueId}/consumers`, {
+			type: "worker",
+			script_name: script,
+			...options,
+		});
+}
+
 async function workers(context: StepContext) {
 	const { api, install, release, made, kept, save } = context;
 	const parts = partsOf(install.name);
@@ -747,17 +814,21 @@ async function workers(context: StepContext) {
 		made.workflows.push(binding.workflow_name);
 		await save();
 	}
+	// The edge Worker consumes both queues, as its wrangler config says: ingest's
+	// waiting a second to fill a batch, retried 20 times, then kept as a dead letter.
+	if (!made.ingestConsumer) {
+		await consume(api, made.ingestQueueId, parts.worker, {
+			dead_letter_queue: parts.ingestDeadLetters,
+			settings: { batch_size: 100, max_retries: 20, max_wait_time_ms: 1000 },
+		});
+		made.ingestConsumer = true;
+		await save();
+	}
 	if (!made.consumer) {
-		const consumers = await api.get<
-			{ consumer_id: string; script?: string; script_name?: string }[]
-		>(`/queues/${made.queueId}/consumers`);
-		if (!consumers.some((one) => (one.script ?? one.script_name) === parts.worker))
-			await api.post(`/queues/${made.queueId}/consumers`, {
-				type: "worker",
-				script_name: parts.worker,
-				dead_letter_queue: null,
-				settings: { batch_size: 100, max_retries: 3, max_wait_time_ms: 2000 },
-			});
+		await consume(api, made.queueId, parts.worker, {
+			dead_letter_queue: null,
+			settings: { batch_size: 100, max_retries: 3, max_wait_time_ms: 2000 },
+		});
 		made.consumer = true;
 		await save();
 	}
