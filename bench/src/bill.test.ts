@@ -27,9 +27,38 @@ describe("bill", () => {
 		expect(total({ objectRequests: 1_000_000 })).toBe(0);
 	});
 
+	// The same examples' duration, each rounded up to a whole million GB-s past the 400,000.
+	it("bills Durable Object duration as its pricing page's examples do", () => {
+		expect(total({ objectGbSeconds: 128_000 })).toBe(0);
+		expect(total({ objectGbSeconds: 11_059_200 })).toBeCloseTo(137.5, 6);
+		expect(total({ objectGbSeconds: 33_177_600 })).toBeCloseTo(412.5, 6);
+		expect(total({ objectGbSeconds: 552_960 })).toBeCloseTo(12.5, 6);
+	});
+
+	it("bills Durable Objects' SQLite rows and storage past their allowances", () => {
+		expect(total({ objectRowsWritten: 50_000_000, objectRowsRead: 25e9 })).toBe(0);
+		expect(total({ objectRowsWritten: 52_500_000 })).toBeCloseTo(3, 6);
+		expect(total({ objectStoredGbMonths: 105 })).toBeCloseTo(20, 6);
+	});
+
+	// Cloudflare's invoice IN-86595395, October 2026: each line's use past its
+	// allowance, rounded up to a whole million, its amount before tax.
+	it("bills as Cloudflare's invoice did", () => {
+		expect(total({ workerRequests: 30_391_735 })).toBeCloseTo(6.3, 6);
+		expect(total({ workerCpuMs: 108_901_365 })).toBeCloseTo(1.58, 6);
+		expect(total({ queueOperations: 31_350_779 })).toBeCloseTo(12.4, 6);
+		expect(total({ objectRequests: 58_063_494 })).toBeCloseTo(8.7, 6);
+		expect(total({ objectGbSeconds: 3_095_509 })).toBeCloseTo(37.5, 6);
+		expect(total({ objectRowsWritten: 55_377_546 })).toBeCloseTo(6, 6);
+	});
+
+	// The notice of Observability's volume pricing, from 2026-12-01.
+	it("bills logs by GB ingested and kept past their allowances", () => {
+		expect(total({ logIngestedGb: 50, logStoredGbMonths: 10 })).toBe(0);
+		expect(total({ logIngestedGb: 212, logStoredGbMonths: 49.5 })).toBeCloseTo(40.5 + 3.95, 6);
+	});
+
 	it("bills the rest as used", () => {
-		expect(total({ workerRequests: 10_500_000 })).toBeCloseTo(0.15, 6);
-		expect(total({ queueOperations: 1_500_000 })).toBeCloseTo(0.2, 6);
 		expect(total({ catalogOperations: 1_500_000 })).toBeCloseTo(4.5, 6);
 		expect(total({ workflowSteps: 550_000 })).toBeCloseTo(0.4, 6);
 	});

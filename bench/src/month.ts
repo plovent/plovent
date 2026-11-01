@@ -1,8 +1,9 @@
 /**
  * What a month costs at scale, beside PostHog's list price.
  *
- * Ingest and storage come from the simulation's measured rates — requests,
- * Durable Object calls, and the bytes each stream is sent, per event — billed
+ * Ingest and storage come from what the ingest lab was billed on Cloudflare —
+ * requests, CPU, the queue, Durable Objects' calls, time, rows and storage,
+ * Pipelines and R2, by event, request and new person (`MEASURED`) — billed
  * as Cloudflare bills them (`bill.ts`): its allowances once, R2 and Durable
  * Objects rounded up to a whole unit. Questions come from the product's own builders and
  * estimate (`estimateScans`, within 5% of what R2 SQL read: API.md §3.9), over
@@ -24,8 +25,10 @@ import {
 	asking,
 	billed,
 	core,
-	CPU_MS_PER_EVENT,
-	EVENTS,
+	EVENTS_PER_NEW_VISITOR,
+	ingesting,
+	logged,
+	MEASURED,
 	EVENTS_LAYOUT,
 	MONTHS_KEPT,
 	parquetPerEvent,
@@ -55,11 +58,13 @@ const label = (line: string) =>
 
 console.log(`# A month at scale, beside PostHog
 
-${EVENTS.toLocaleString("en-US")} events simulated on the mixed profile, through the real ingest
-pipeline. Per event: ${perEvent.requests.toFixed(3)} requests, ${perEvent.objects.toFixed(3)} Durable Object calls
-(touches and alarms), ${perEvent.streamed.toFixed(0)} bytes to Pipelines across its streams, and
-${perEvent.overrides.toFixed(4)} overrides, kept ${MONTHS_KEPT} months. ${QUESTIONS.toLocaleString("en-US")} questions a month, five
-shapes asked equally often, every one read: no answer from the cache.
+Ingest as the lab was billed for it on Cloudflare, behind a queue: ${MEASURED.eventsPerRequest} events a
+request, ${perEvent.requests.toFixed(3)} Worker requests and ${perEvent.cpuMs.toFixed(2)} CPU-ms an event, ${MEASURED.queueOperationsPerRequest} queue operations
+and ${MEASURED.dedupeCallsPerRequest} deduplicator calls a request, a new visitor every ${EVENTS_PER_NEW_VISITOR} events, and
+${perEvent.overrides.toFixed(4)} overrides (simulated), kept ${MONTHS_KEPT} months. Anonymous visitors, plovent-browser's
+default, make no person; identified ones each make one, ${MEASURED.personRowsWrittenPerNew} rows written and
+${(MEASURED.personStoredBytes / 1000).toFixed(1)} KB kept. ${QUESTIONS.toLocaleString("en-US")} questions a month, five shapes asked equally often, every
+one read: no answer from the cache.
 `);
 
 for (const volume of VOLUMES) {
@@ -67,12 +72,19 @@ for (const volume of VOLUMES) {
 	const posthog = POSTHOG_LIST_USD.find((p) => p.events === volume);
 	const tables = tablesAt(volume, perEvent.overrides);
 	const core = running(volume);
-	const base = bill(core);
+	const base = bill(logged(core));
 	const fixed = sum(base.values());
 	console.log(`## ${millions}M events a month\n`);
 	console.log(
 		`Ingest and storage: **${usd(fixed)}** — ${[...base]
 			.map(([line, cost]) => `${label(line)} ${usd(cost)}`)
+			.join(", ")}.\n`,
+	);
+	const identified = bill(logged(running(volume, "identified")));
+	console.log(
+		`Every visitor identified: **${usd(sum(identified.values()))}** — ${[...identified]
+			.filter(([line]) => line.startsWith("Durable Object"))
+			.map(([line, cost]) => `${line} ${usd(cost)}`)
 			.join(", ")}.\n`,
 	);
 	console.log("| Window | What each question reads | Questions | Total |");
@@ -155,11 +167,28 @@ for (const volume of RIVAL_VOLUMES) {
 
 /** Each allowance the core draws on: its meter, its name, its unit, and what an event uses of it. */
 const ALLOWANCES: Array<[keyof typeof METERS, string, string, number]> = [
-	["workerRequests", "Workers requests", "requests", perEvent.requests],
-	["workerCpuMs", "Workers CPU", "CPU-ms", CPU_MS_PER_EVENT],
-	["objectRequests", "Durable Object requests", "requests", perEvent.objects],
-	["pipelineTransformGb", "Pipelines, transform", "GB", perEvent.streamed / 1e9],
-	["pipelineSinkGb", "Pipelines, sink", "GB", perEvent.streamed / 1e9],
+	...(
+		[
+			["workerRequests", "Workers requests", "requests"],
+			["workerCpuMs", "Workers CPU", "CPU-ms"],
+			["queueOperations", "Queues", "operations"],
+			["logIngestedGb", "Workers Logs, ingested", "GB"],
+			["objectRequests", "Durable Object requests", "requests"],
+			["objectGbSeconds", "Durable Object duration", "GB-s"],
+			["objectRowsWritten", "Durable Object rows written", "rows"],
+			["pipelineTransformGb", "Pipelines, transform", "GB"],
+			["pipelineSinkGb", "Pipelines, sink", "GB"],
+			["classA", "R2 writes", "operations"],
+		] as const
+	).map(
+		([meter, name, unit]) =>
+			[meter, name, unit, (logged(ingesting(1e6, "anonymous"))[meter] ?? 0) / 1e6] as [
+				keyof typeof METERS,
+				string,
+				string,
+				number,
+			],
+	),
 	[
 		"storedGbMonths",
 		`R2 storage, ${MONTHS_KEPT} months kept`,
@@ -203,10 +232,10 @@ console.log(`Billed as Cloudflare bills: each meter's free allowance taken once 
 month's whole use, and R2's storage and operations and Durable Objects' requests
 rounded up past it to a whole unit — a GB-month, a million operations — as their
 pricing pages say they bill; the rest as used. Left out, each small or
-unmeasured: Durable Object duration, storage and rows written; the core's Class A
-and catalog operations, inside their free allowances at a five-minute roll, which
-the bill with the features takes as the whole of them; and Workers CPU on Workers
-rather than Node. Also left out, as they depend on what a team sets up: AI
+unmeasured: the core's catalog operations, inside their free allowance at a
+five-minute roll, which the bill with the features takes as the whole of it; the
+deduplicator's, cookieless and issues objects' storage, under a GB on the lab;
+and replay's recordings, which the lab didn't send, still priced from the model. Also left out, as they depend on what a team sets up: AI
 evaluations, a judged run on Workers AI's default model about $0.36 a thousand,
 at most EVALUATION_DAILY_RUNS a day; prompts, fetched from each location's cache
 for 60 s, a miss one library object call; and subscriptions, experiments' daily

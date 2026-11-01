@@ -6,12 +6,14 @@
  * never imports the bench; it reads what this writes.
  *
  * The deployment's figure is the month's whole bill at each volume of events
- * and of session recordings: ingest, storage kept a year and a dashboard's
+ * and of session recordings, with anonymous visitors and with every one
+ * identified: ingest as the lab was billed for it, storage kept a year and a dashboard's
  * questions (`month-model.ts`'s core, over 7-day windows at the low end and
  * 90-day ones at the high), with the recordings, the scenario's exceptions (one
  * in a thousand events) and its ten alerts, every allowance taken once, billed
  * as Cloudflare bills them (`bill.ts`). PostHog's is its product analytics,
- * session replay and error tracking at the same volumes.
+ * session replay and error tracking at the same volumes. Plovent Hosted's
+ * card is derived from the same model (`hosted.ts`).
  *
  * Usage: pnpm bench:prices
  */
@@ -24,12 +26,16 @@ import { fileURLToPath } from "node:url";
 import { METERS, together } from "./bill.ts";
 import { POSTHOG_PRODUCTS, posthogAnalyticsUsd, tiered } from "./cost.ts";
 import { featureLines, SCENARIO_EXCEPTIONS_PER_EVENT } from "./features.ts";
+import { deriveCard } from "./hosted.ts";
 import {
 	ask,
 	asking,
 	billed,
 	EVENTS_LAYOUT,
+	EVENTS_PER_NEW_VISITOR,
+	MEASURED,
 	MONTHS_KEPT,
+	type People,
 	perEvent,
 	QUESTIONS,
 	running,
@@ -81,13 +87,13 @@ const plan = (events: number, plans: readonly Plan[]) => {
 
 const bytesPerEvent = sum(Object.values(EVENTS_LAYOUT));
 /** The deployment's whole month at `events` and `recordings`, its questions over `days` windows. */
-const month = (events: number, recordings: number, days: number) => {
+const month = (events: number, recordings: number, days: number, people: People) => {
 	const loop = featureLines(events, bytesPerEvent, recordings).filter((line) =>
 		LOOP.has(line.feature),
 	);
 	return billed(
 		together(
-			running(events),
+			running(events, people),
 			asking(ask(tablesAt(events, perEvent.overrides), days, "$browser")),
 			UNMODELLED,
 			...loop.map((line) => line.use),
@@ -99,8 +105,13 @@ const stops = STOPS.map((events) => ({
 	events,
 	/** By recordings, in RECORDINGS' order. */
 	plovent: RECORDINGS.map((recordings) => ({
-		low: cents(month(events, recordings, WINDOWS[0])),
-		high: cents(month(events, recordings, WINDOWS[1])),
+		low: cents(month(events, recordings, WINDOWS[0], "anonymous")),
+		high: cents(month(events, recordings, WINDOWS[1], "anonymous")),
+	})),
+	/** Every visitor identified, each a person kept. */
+	identified: RECORDINGS.map((recordings) => ({
+		low: cents(month(events, recordings, WINDOWS[0], "identified")),
+		high: cents(month(events, recordings, WINDOWS[1], "identified")),
 	})),
 	posthog: {
 		anonymous: cents(posthogAnalyticsUsd(events, false)),
@@ -112,6 +123,9 @@ const stops = STOPS.map((events) => ({
 	amplitude: plan(events, AMPLITUDE_PLUS),
 	mixpanel: plan(events, MIXPANEL_GROWTH),
 }));
+/** Plovent Hosted's beta card, its price list. */
+const hosted = deriveCard(STOPS, RECORDINGS);
+
 /** PostHog's session replay, by recordings, in RECORDINGS' order. */
 const posthogReplay = RECORDINGS.map((recordings) =>
 	cents(tiered(recordings, POSTHOG_PRODUCTS.sessionReplay.tiers)),
@@ -135,8 +149,11 @@ export interface Stop {
 	 * The deployment's month on Cloudflare at each of RECORDINGS: ingest, storage, questions
 	 * over ${WINDOWS[0]}-day windows at the low end and ${WINDOWS[1]}-day ones at the high, the
 	 * recordings, one exception in ${1 / SCENARIO_EXCEPTIONS_PER_EVENT} events, and ten alerts.
+	 * Anonymous visitors, plovent-browser's default, which make no person.
 	 */
 	plovent: ReadonlyArray<{ low: number; high: number }>;
+	/** The same with every visitor identified, each a person kept ${MONTHS_KEPT} months. */
+	identified: ReadonlyArray<{ low: number; high: number }>;
 	/** PostHog's list prices: product analytics, every event anonymous or every one identified, and error tracking. */
 	posthog: { anonymous: number; identified: number; errors: number };
 	/** Amplitude Plus; null past its largest plan, sold by quote. */
@@ -160,8 +177,18 @@ export const MORE_COUNT = ${MORE.products.length};
 /** PostHog's session replay list price at each of RECORDINGS. */
 export const POSTHOG_REPLAY = ${JSON.stringify(posthogReplay)} as const;
 
+/**
+ * Plovent Hosted's beta card, set at
+ * every stop: a base a month with events and recordings included, events past them by the
+ * million, identified events again by the million, recordings past them by the thousand.
+ */
+export const HOSTED = ${JSON.stringify(hosted)} as const;
+
 /** What the deployment's figure assumes. */
 export const MODEL = ${JSON.stringify({
+	eventsPerNewVisitor: EVENTS_PER_NEW_VISITOR,
+	eventsPerRequest: MEASURED.eventsPerRequest,
+	personBytes: MEASURED.personStoredBytes,
 	exceptionsPerEvent: SCENARIO_EXCEPTIONS_PER_EVENT,
 	questions: QUESTIONS,
 	windows: WINDOWS,
@@ -234,8 +261,9 @@ const format = spawnSync(join(ROOT, "node_modules/.bin/oxfmt"), [OUT, MORE_OUT],
 });
 if (format.status !== 0) process.exit(format.status ?? 1);
 console.log(`Wrote ${OUT.slice(ROOT.length + 1)} and ${MORE_OUT.slice(ROOT.length + 1)}`);
+console.log(`Hosted: ${JSON.stringify(hosted)}`);
 for (const stop of stops) {
 	console.log(
-		`${(stop.events / 1e6).toString().padStart(5)}M  Plovent $${stop.plovent[0]?.low}–$${stop.plovent.at(-1)?.high}  PostHog $${stop.posthog.anonymous} ($${stop.posthog.identified} identified)  Amplitude ${stop.amplitude ? `$${stop.amplitude.annual}/$${stop.amplitude.monthly}` : "quote"}  Mixpanel ${stop.mixpanel ? `$${stop.mixpanel.annual}/$${stop.mixpanel.monthly}` : "quote"}`,
+		`${(stop.events / 1e6).toString().padStart(5)}M  Plovent $${stop.plovent[0]?.low}–$${stop.plovent.at(-1)?.high} (identified $${stop.identified[0]?.low}–$${stop.identified.at(-1)?.high})  PostHog $${stop.posthog.anonymous} ($${stop.posthog.identified} identified)  Amplitude ${stop.amplitude ? `$${stop.amplitude.annual}/$${stop.amplitude.monthly}` : "quote"}  Mixpanel ${stop.mixpanel ? `$${stop.mixpanel.annual}/$${stop.mixpanel.monthly}` : "quote"}`,
 	);
 }

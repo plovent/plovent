@@ -55,6 +55,13 @@ const LOGS_RETENTION_DAYS = 14;
 const EXCEPTIONS_PER_EVENT = 1 / 1_000;
 /** Worker CPU an exception's processing takes: grouping, rules and a cached source map's frames. Not measured. */
 const CPU_MS_PER_EXCEPTION = 5;
+/**
+ * The issues object's rows written and time an exception: the ingest lab's
+ * error storm (lab-20261030182214), 71,275 rows and 25.8 GB-s for 97,639
+ * events, nearly all exceptions, taken as one row each.
+ */
+const ROWS_WRITTEN_PER_EXCEPTION = 1;
+const GB_SECONDS_PER_EXCEPTION = 0.0003;
 
 /** Events a destination hears: one in twenty, to one webhook. */
 const TRIGGERS_PER_EVENT = 1 / 20;
@@ -183,7 +190,12 @@ export function featureLines(
 		{
 			feature: "Error tracking",
 			usage: `${count(exceptions)} exceptions`,
-			use: { objectRequests: exceptions, workerCpuMs: exceptions * CPU_MS_PER_EXCEPTION },
+			use: {
+				objectRequests: exceptions,
+				objectRowsWritten: exceptions * ROWS_WRITTEN_PER_EXCEPTION,
+				objectGbSeconds: exceptions * GB_SECONDS_PER_EXCEPTION,
+				workerCpuMs: exceptions * CPU_MS_PER_EXCEPTION,
+			},
 			posthog: tiered(exceptions, POSTHOG_PRODUCTS.errorTracking.tiers),
 		},
 		{

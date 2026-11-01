@@ -1,11 +1,12 @@
 /**
  * The month's model behind `pnpm bench:month` (`month.ts`): the deployment's
- * use at a volume of events, measured on the simulation and billed as
- * Cloudflare bills it (`bill.ts`), and a dashboard's questions over tables
+ * use at a volume of events, as the ingest lab measured it on Cloudflare
+ * (`MEASURED`) and billed as Cloudflare bills it (`bill.ts`), and a dashboard's questions over tables
  * built to the test deployment's measured layout. `month.ts` prints it; the
  * site's price comparison is written from it (`site-prices.ts`).
  *
- * Importing it runs the simulation, `--events` of it (100,000 by default).
+ * Importing it runs the simulation, `--events` of it (100,000 by default), for
+ * the person overrides it makes.
  */
 
 import {
@@ -18,7 +19,8 @@ import {
 	type TableFiles,
 	trendQuery,
 } from "@plovent/query";
-import { bill, METERS, type Use } from "./bill.ts";
+import { PRICING } from "@plovent/schema";
+import { bill, METERS, together, type Use } from "./bill.ts";
 import { DEFAULT_PROFILE } from "./generate.ts";
 import { simulate } from "./simulate.ts";
 
@@ -114,8 +116,6 @@ const ROWS_PER_GROUP = 103_000;
 const EVENTS_PER_ROLLUP_ROW = 2.4;
 /** The count table's rows a day: one per quarter hour and event name, of fifty names. */
 const COUNT_ROWS_PER_DAY = 96 * 50;
-/** Worker CPU an event costs, decode to serialize (`pnpm bench:cpu`, research/performance.md §2). */
-export const CPU_MS_PER_EVENT = 0.0295;
 /** How long the tables are kept: storage, and the overrides every person question reads whole. */
 export const MONTHS_KEPT = 12;
 /**
@@ -307,29 +307,121 @@ export function ask(tables: ReturnType<typeof tablesAt>, days: number, breakdown
 }
 
 // ---------------------------------------------------------------------------
-// The month's use, measured on the simulation.
+// The month's use, measured on Cloudflare.
+
+/**
+ * Ingest's use as Cloudflare billed it on the ingest lab, arm d (a queue in
+ * front of ingest, the design chosen on 2026-10-30), from its billing
+ * analytics (research/lab-runs, `scripts/lab/cost.ts`): lab-20261030192102,
+ * 6,535,173 events from 206,250 visitors browsing as plovent-browser batches
+ * (browser-mix), and lab-20261030214710, 3,122,383 events each its own
+ * request and visitor (browser-arrivals), which splits what a request costs
+ * from what a new person does. Every lab visitor was new and made a person.
+ */
+export const MEASURED = {
+	/** Events a capture request carries, as plovent-browser batched browser-mix's visits. */
+	eventsPerRequest: 1.72,
+	/** Worker invocations a capture request makes: itself, its share of the queue's consumer runs, the rest. */
+	workerRequestsPerRequest: 1.085,
+	/** Worker CPU, split by the two runs: 2.72 ms an event at 1.72 a request, 4.15 at one. */
+	cpuMsPerEvent: 0.73,
+	cpuMsPerRequest: 3.42,
+	/** The deduplicator's claim and settle, and its objects' time, a request. */
+	dedupeCallsPerRequest: 1.95,
+	dedupeGbSecondsPerRequest: 0.0037,
+	/** The queue in front: each message (a request, under 64 KB) written, read and deleted. */
+	queueOperationsPerRequest: 3,
+	/** Flags, usage and cookieless objects, an event: calls, rows written and time. */
+	otherCallsPerEvent: 0.077,
+	otherRowsWrittenPerEvent: 0.041,
+	otherGbSecondsPerEvent: 0.00011,
+	/** A person's object after its first request: its calls a later request. */
+	personCallsPerLaterRequest: 0.11,
+	/** A new person: calls, time, rows written (indexes count) and read. */
+	personCallsPerNew: 3.45,
+	personGbSecondsPerNew: 0.165,
+	personRowsWrittenPerNew: 9.8,
+	personRowsReadPerNew: 59,
+	/**
+	 * A person's SQLite database, kept: the lab's PersonDO namespace held
+	 * 122,029,260,000 bytes after its ~3.0M visitors (durableObjectsSqlStorageGroups,
+	 * 2026-10-31), every table and index at least a page of its own.
+	 */
+	personStoredBytes: 40_500,
+	/** What Cloudflare billed Pipelines and R2 an event, every stream together. */
+	transformBytesPerEvent: 2_040,
+	sinkBytesPerEvent: 650,
+	classAPerEvent: 0.01,
+	classBPerEvent: 0.0024,
+} as const;
+
+/**
+ * Events a new visitor sends: 10, where the lab's browsing visitors sent 32.
+ * A cautious figure, as new visitors are what cost.
+ */
+export const EVENTS_PER_NEW_VISITOR = 10;
+
+/**
+ * Who a visitor is to ingest. `anonymous`: plovent-browser's default
+ * (`identified_only`), an anonymous visitor's events personless, their
+ * person only looked up, which writes nothing. `identified`: every visitor a
+ * person, its database kept as long as the tables.
+ */
+export type People = "anonymous" | "identified";
 
 const sim = await simulate({ ...DEFAULT_PROFILE, events: EVENTS });
 export const perEvent = {
-	requests: sim.requests / sim.events,
-	objects: (sim.do_touches + sim.person_writes) / sim.events,
-	streamed: sum(Object.values(sim.stream_bytes)) / sim.events,
+	requests: MEASURED.workerRequestsPerRequest / MEASURED.eventsPerRequest,
+	cpuMs: MEASURED.cpuMsPerEvent + MEASURED.cpuMsPerRequest / MEASURED.eventsPerRequest,
+	/** Persons made a month, each an event in EVENTS_PER_NEW_VISITOR. */
+	newVisitors: 1 / EVENTS_PER_NEW_VISITOR,
 	overrides: sim.overrides / sim.events,
 };
 export const parquetPerEvent =
 	sum(Object.values(EVENTS_LAYOUT)) + sum(Object.values(ROLLUP_LAYOUT)) / EVENTS_PER_ROLLUP_ROW;
 
+/** Ingest's use at `volume` events a month, its visitors `people`. */
+export function ingesting(volume: number, people: People): Use {
+	const requests = volume / MEASURED.eventsPerRequest;
+	const visitors = volume * perEvent.newVisitors;
+	const identified = people === "identified";
+	const personCalls =
+		(identified ? MEASURED.personCallsPerNew : 1) * visitors +
+		MEASURED.personCallsPerLaterRequest * Math.max(0, requests - visitors);
+	return {
+		workerRequests: requests * MEASURED.workerRequestsPerRequest,
+		workerCpuMs: volume * perEvent.cpuMs,
+		queueOperations: requests * MEASURED.queueOperationsPerRequest,
+		objectRequests:
+			requests * MEASURED.dedupeCallsPerRequest +
+			volume * MEASURED.otherCallsPerEvent +
+			personCalls,
+		objectGbSeconds:
+			requests * MEASURED.dedupeGbSecondsPerRequest +
+			volume * MEASURED.otherGbSecondsPerEvent +
+			// An anonymous visitor's lookup wakes its object as a new person's first write does.
+			visitors * MEASURED.personGbSecondsPerNew,
+		objectRowsWritten:
+			volume * MEASURED.otherRowsWrittenPerEvent +
+			(identified ? visitors * MEASURED.personRowsWrittenPerNew : 0),
+		objectRowsRead: identified ? visitors * MEASURED.personRowsReadPerNew : 0,
+		// The persons of the months kept, on average half of the newest month's.
+		objectStoredGbMonths: identified
+			? (visitors * (MONTHS_KEPT - 0.5) * MEASURED.personStoredBytes) / 1e9
+			: 0,
+		pipelineTransformGb: (volume * MEASURED.transformBytesPerEvent) / 1e9,
+		pipelineSinkGb: (volume * MEASURED.sinkBytesPerEvent) / 1e9,
+		classA: volume * MEASURED.classAPerEvent,
+		classB: volume * MEASURED.classBPerEvent,
+	};
+}
+
 /** Everything but the questions: the same whatever a dashboard asks. */
-export function running(volume: number): Use {
-	const streamed = (volume * perEvent.streamed) / 1e9;
+export function running(volume: number, people: People = "anonymous"): Use {
 	const jobSeconds = DAILY_JOB.minutes * 60 * 30;
 	return {
 		plan: 1,
-		workerRequests: volume * perEvent.requests,
-		workerCpuMs: volume * CPU_MS_PER_EVENT,
-		objectRequests: volume * perEvent.objects,
-		pipelineTransformGb: streamed,
-		pipelineSinkGb: streamed,
+		...ingesting(volume, people),
 		storedGbMonths: (volume * MONTHS_KEPT * parquetPerEvent) / 1e9,
 		compactedGb: (volume * parquetPerEvent) / 1e9,
 		containerGibSeconds: jobSeconds * DAILY_JOB.gib,
@@ -346,19 +438,41 @@ export function asking(asked: Asked): Use {
 }
 
 /**
- * The core's Class A and catalog operations, not modelled: inside their free
- * allowances at a five-minute roll, so taken as the whole of them, and the
- * features' billed from their first.
+ * The core's catalog operations, not modelled: inside their free allowance
+ * at a five-minute roll, so taken as the whole of it, and the features'
+ * billed from their first.
  */
 export const UNMODELLED: Use = {
-	classA: METERS.classA.included,
 	catalogOperations: METERS.catalogOperations.included,
 };
 
-export const billed = (use: Use) => sum(bill(use).values());
+/**
+ * Workers Logs for `use`: a deployment logs every invocation, its Durable
+ * Objects' too (`observability.enabled`, every request sampled). October
+ * 2026's invoice billed 93M log events for 91.2M invocations, 1.02 each; 165
+ * of plovent-test's, read back from its telemetry on 2026-11-01, averaged
+ * 1,058 bytes. Each is kept the paid plan's seven days.
+ */
+export const LOG_EVENTS_PER_INVOCATION = 1.02;
+export const LOG_EVENT_BYTES = 1_058;
+export const logged = (use: Use): Use => {
+	const ingested =
+		(LOG_EVENTS_PER_INVOCATION *
+			((use.workerRequests ?? 0) + (use.objectRequests ?? 0)) *
+			LOG_EVENT_BYTES) /
+		1e9;
+	return {
+		...use,
+		logIngestedGb: (use.logIngestedGb ?? 0) + ingested,
+		logStoredGbMonths:
+			(use.logStoredGbMonths ?? 0) + (ingested * PRICING.observability.retentionDays.value) / 30,
+	};
+};
+
+export const billed = (use: Use) => sum(bill(logged(use)).values());
 
 /** The core's month at `volume`, its questions over `days` windows: the tables' Total. */
-export function core(volume: number, days: number): number {
+export function core(volume: number, days: number, people: People = "anonymous"): number {
 	const asked = ask(tablesAt(volume, perEvent.overrides), days, "$browser");
-	return sum(bill(running(volume)).values()) + billed(asking(asked));
+	return billed(together(running(volume, people), asking(asked)));
 }

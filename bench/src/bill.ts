@@ -3,8 +3,10 @@
  * works one out: each meter's use past its free allowance at its list price,
  * rounded up to a whole billing unit first where the product's pricing page
  * says it bills so — R2's storage and operations, and Durable Objects'
- * requests (`roundsUp` in `PRICING`). The others say nothing of rounding, and
- * bill what was used.
+ * requests (`roundsUp` in `PRICING`) — or where Cloudflare's invoice does:
+ * Workers requests and CPU, and Queues' operations, each a whole million past
+ * the allowance on invoice IN-86595395 (October 2026). The others bill what
+ * was used.
  *
  * The allowances are the account's, each taken once from the whole month, and
  * each meter rounds once: a bill is worked out from everything used together,
@@ -25,7 +27,17 @@ export interface Meter {
 	roundsUp: boolean;
 }
 
-const { workers, durableObjects, pipelines, r2, r2Sql, queues, workflows, containers } = PRICING;
+const {
+	workers,
+	durableObjects,
+	pipelines,
+	r2,
+	r2Sql,
+	queues,
+	workflows,
+	containers,
+	observability,
+} = PRICING;
 
 /** Every meter a month here uses, each in the measure it is metered in. */
 export const METERS = {
@@ -41,13 +53,28 @@ export const METERS = {
 		included: workers.includedRequests.value,
 		unit: 1e6,
 		price: workers.perMillionRequests.value,
-		roundsUp: false,
+		roundsUp: true,
 	},
 	workerCpuMs: {
 		line: "Workers",
 		included: workers.includedCpuMs.value,
 		unit: 1e6,
 		price: workers.perMillionCpuMs.value,
+		roundsUp: true,
+	},
+	// Observability's volume pricing from 2026-12-01: what the logs ingest, and keep.
+	logIngestedGb: {
+		line: "Workers Logs",
+		included: observability.includedIngestedGb.value,
+		unit: 1,
+		price: observability.perGbIngested.value,
+		roundsUp: false,
+	},
+	logStoredGbMonths: {
+		line: "Workers Logs",
+		included: observability.includedStoredGbMonths.value,
+		unit: 1,
+		price: observability.perGbMonthStored.value,
 		roundsUp: false,
 	},
 	objectRequests: {
@@ -55,6 +82,37 @@ export const METERS = {
 		included: 1e6,
 		unit: 1e6,
 		price: durableObjects.perMillionRequests.value,
+		roundsUp: durableObjects.roundsUp.value,
+	},
+	// Wall-clock time an object is in memory, at 128 MB each, concurrent
+	// requests sharing it: 0.128 GB-s a second.
+	objectGbSeconds: {
+		line: "Durable Object duration",
+		included: 400_000,
+		unit: 1e6,
+		price: durableObjects.perMillionGbSeconds.value,
+		roundsUp: durableObjects.roundsUp.value,
+	},
+	objectRowsRead: {
+		line: "Durable Object rows",
+		included: 25e9,
+		unit: 1e6,
+		price: durableObjects.sqliteRowsReadPerMillion.value,
+		roundsUp: durableObjects.roundsUp.value,
+	},
+	// Indexes count: a row written to a table with two indexes is three.
+	objectRowsWritten: {
+		line: "Durable Object rows",
+		included: 50e6,
+		unit: 1e6,
+		price: durableObjects.sqliteRowsWrittenPerMillion.value,
+		roundsUp: durableObjects.roundsUp.value,
+	},
+	objectStoredGbMonths: {
+		line: "Durable Object storage",
+		included: 5,
+		unit: 1,
+		price: durableObjects.sqliteStorageGbMonth.value,
 		roundsUp: durableObjects.roundsUp.value,
 	},
 	// Metered on the JSON each stream is sent. Every pipeline runs a SQL
@@ -120,7 +178,7 @@ export const METERS = {
 		included: queues.includedOperations.value,
 		unit: 1e6,
 		price: queues.perMillionOperations.value,
-		roundsUp: false,
+		roundsUp: true,
 	},
 	workflowSteps: {
 		line: "Workflows",

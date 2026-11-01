@@ -15,6 +15,7 @@ import { openFeedback } from "../../../lib/feedback.ts";
 import { live } from "../../../lib/live/live.ts";
 import {
 	FREE,
+	HOSTED,
 	LARGEST,
 	MORE_COUNT,
 	type Plan,
@@ -26,40 +27,18 @@ import {
 } from "../pricing/prices.gen.ts";
 
 /**
- * Plovent Hosted's estimated pricing, while it is in beta: a base a month with
- * events and recordings included, then events by the million in falling tiers
- * and recordings by the thousand. Modelled on 2026-10-23 from the bench's
- * Cloudflare bill with replay, errors, alerts and destinations, an account a
- * tenant, Stripe's fees and metering, from 10M
- * events a month. Not a price yet: shown as "est." and labelled beta.
+ * Plovent Hosted's estimated month at `events`, `identified` of them
+ * identified, and `recordings`: the beta card
+ * from the deployment's model. Not a price yet: shown as
+ * "est." and labelled beta.
  */
-const HOSTED = {
-	base: 49,
-	includedEvents: 1e6,
-	includedRecordings: 5_000,
-	/** USD a million events past the included, by tier: up to `upTo` events a month. */
-	events: [
-		{ upTo: 25e6, usd: 5 },
-		{ upTo: 100e6, usd: 4 },
-		{ upTo: Number.POSITIVE_INFINITY, usd: 3 },
-	],
-	/** USD a thousand recordings past the included. */
-	recordingsPerThousand: 1.5,
-} as const;
-
-/** Plovent Hosted's estimated month at `events` and `recordings` a month. */
-const hostedAt = (events: number, recordings: number) => {
-	let usd = HOSTED.base;
-	let from: number = HOSTED.includedEvents;
-	for (const tier of HOSTED.events) {
-		if (events <= from) break;
-		usd += ((Math.min(events, tier.upTo) - from) / 1e6) * tier.usd;
-		from = tier.upTo;
-	}
-	usd +=
-		(Math.max(0, recordings - HOSTED.includedRecordings) / 1000) * HOSTED.recordingsPerThousand;
-	return Math.round(usd);
-};
+const hostedAt = (events: number, recordings: number, identified = 0) =>
+	Math.round(
+		HOSTED.base +
+			(Math.max(0, events - HOSTED.includedEvents) / 1e6) * HOSTED.eventsPerMillion +
+			(identified / 1e6) * HOSTED.identifiedPerMillion +
+			(Math.max(0, recordings - HOSTED.includedRecordings) / 1000) * HOSTED.recordingsPerThousand,
+	);
 
 /** Where each product's own prices are: its calculator where it has one. Read 2026-10-23. */
 const LINKS = {
@@ -130,11 +109,24 @@ const gap = (stop: Stop, r: number) => {
 	return null;
 };
 
+/** The deployment's month with every visitor identified, each a person kept: said where it differs. */
+const identifiedPlovent = (stop: Stop, r: number) => {
+	const anonymous = stop.plovent[r];
+	const identified = stop.identified[r];
+	if (!anonymous || !identified || identified.high <= anonymous.high) return [];
+	const range =
+		identified.low === identified.high
+			? formatUsd(identified.high)
+			: `${formatUsd(identified.low)}–${formatUsd(identified.high)}`;
+	return [`${range} if visitors are identified`];
+};
+
 const rowsAt = (stop: Stop, r: number, billing: Billing): PriceRow[] => [
 	{
 		name: "Plovent",
 		note: "Your own Cloudflare bill: analytics, replay, errors and alerts",
 		usd: stop.plovent[r] ?? null,
+		lacks: identifiedPlovent(stop, r),
 		hero: true,
 		logo: <Mark src="/mark.png" />,
 		href: LINKS.Cloudflare,
@@ -144,6 +136,9 @@ const rowsAt = (stop: Stop, r: number, billing: Billing): PriceRow[] => [
 		name: "Plovent Hosted · Beta",
 		note: `Estimated beta pricing: from $${HOSTED.base}/mo, 1M events and 5k recordings included`,
 		usd: hostedAt(stop.events, RECORDINGS[r] ?? 0),
+		lacks: [
+			`est. ${formatUsd(hostedAt(stop.events, RECORDINGS[r] ?? 0, stop.events))} if events are identified`,
+		],
 		estimate: true,
 		logo: <Mark src="/mark.png" />,
 	},

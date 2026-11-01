@@ -23,6 +23,8 @@ function p(value: number, unit: string, source: string): Price {
 }
 
 const WORKERS = "https://developers.cloudflare.com/workers/platform/pricing/";
+/** Cloudflare's notice of Observability's volume pricing, emailed November 2026, from December 1. */
+const OBSERVABILITY = "https://developers.cloudflare.com/workers/observability/";
 const R2 = "https://developers.cloudflare.com/r2/pricing/";
 const R2_SQL = "https://developers.cloudflare.com/r2-sql/platform/pricing/";
 const PIPELINES = "https://developers.cloudflare.com/pipelines/platform/pricing/";
@@ -61,6 +63,20 @@ export const PRICING = {
 		/** Duration is not billed; CPU time is. Decoding and normalizing lands here. */
 		includedCpuMs: p(30_000_000, "CPU-ms/month", WORKERS),
 		perMillionCpuMs: p(0.02, "USD/million CPU-ms", WORKERS),
+	},
+
+	/**
+	 * Observability from 2026-12-01: Workers Logs and Traces, Containers logs,
+	 * Issues and the rest by GB ingested and GB-month stored, allowances shared
+	 * across them. Before, Workers Logs were $0.60 a million events past 20M.
+	 */
+	observability: {
+		includedIngestedGb: p(50, "GB/month", OBSERVABILITY),
+		perGbIngested: p(0.25, "USD/GB ingested", OBSERVABILITY),
+		includedStoredGbMonths: p(10, "GB-month", OBSERVABILITY),
+		perGbMonthStored: p(0.1, "USD/GB-month stored", OBSERVABILITY),
+		/** Workers Logs are kept seven days on a paid plan. */
+		retentionDays: p(7, "days", OBSERVABILITY),
 	},
 
 	/**
