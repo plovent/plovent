@@ -24,6 +24,7 @@ import {
 } from "@plovent/schema";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PersonDO } from "./do.ts";
+import { personCell, poolName } from "./pool.ts";
 import {
 	erasureStatus,
 	FORGET_INLINE,
@@ -48,7 +49,11 @@ beforeEach(() => {
 
 async function objectFor(distinctId: string) {
 	const id = await personIdFor(project, distinctId);
-	return { id, stub: env.PERSON.getByName(id) };
+	return {
+		id,
+		stub: personCell(env.PERSON, project, id),
+		pool: env.PERSON.getByName(poolName(project, id)),
+	};
 }
 
 function step(set: Record<string, unknown>): PersonStep {
@@ -215,14 +220,15 @@ describe("an erasure past what one row holds", () => {
 	 */
 	async function deployment() {
 		const user = "user";
-		const { id: survivor, stub } = await objectFor(user);
+		const { id: survivor, stub, pool } = await objectFor(user);
 		await stub.ensure(project, user, setting({ plan: "pro" }), true, "[]");
 		const visitors = Array.from({ length: IDS - 1 }, (_, i) => `visitor-${i}`);
-		await runInDurableObject(stub, (_object, state) => {
+		await runInDurableObject(pool, (_object, state) => {
 			for (const part of inParts(visitors))
 				state.storage.sql.exec(
-					`INSERT INTO person_distinct_id (distinct_id) VALUES ${part.map(() => "(?)").join(", ")}`,
-					...part,
+					`INSERT INTO person_distinct_id (cell, distinct_id) SELECT ?, value FROM json_each(?)`,
+					survivor,
+					JSON.stringify(part),
 				);
 		});
 
@@ -240,13 +246,13 @@ describe("an erasure past what one row holds", () => {
 					};
 				},
 			});
-		// Each visitor's own object would hold a home pointing to the survivor;
-		// stood in for, as made for real they would be 60,000 objects' databases.
+		// Each visitor's own cell would hold a home pointing to the survivor;
+		// stood in for, as made for real they would be 60,000 cells' rows.
 		const PERSON = {
 			getByName: (name: string) =>
 				counted(
 					"person",
-					name === survivor
+					name === poolName(project, survivor)
 						? env.PERSON.getByName(name)
 						: { erase: async () => ({ home: null, person: null, pending_overrides: [] }) },
 				),
@@ -507,12 +513,9 @@ describe("the suite's SQL", () => {
 
 	it("is held to Cloudflare's limits in each object, where a local workerd is not", async () => {
 		expect(env.SQL_LIMITS_STRICT).toBe("true");
-		const { stub } = await objectFor("visitor");
-		await runInDurableObject(stub, (object, state) =>
-			heldBoth(
-				state.storage.sql,
-				(object as unknown as { storage: { sql: SqlStorage } }).storage.sql,
-			),
+		const { pool } = await objectFor("visitor");
+		await runInDurableObject(pool, (object, state) =>
+			heldBoth(state.storage.sql, (object as unknown as { sql: SqlStorage }).sql),
 		);
 		await runInDurableObject(env.ERASURE_QUEUE.getByName(project), (object, state) =>
 			heldBoth(state.storage.sql, (object as unknown as { sql: SqlStorage }).sql),

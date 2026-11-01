@@ -10,12 +10,17 @@ import { groupNameFor } from "@plovent/group";
 import { personIdFor } from "@plovent/ingest";
 import { beforeEach, describe, expect, it } from "vitest";
 import { logSink, metricSink, sink, TEST_TOKEN } from "./worker.ts";
+import { personCell } from "@plovent/person";
 
 /** The overrides waiting in these distinct ids' PersonDO outboxes: no stream is bound here. */
 async function overridesFor(...distinctIds: string[]) {
 	const all = [];
 	for (const id of distinctIds) {
-		const description = await env.PERSON.getByName(await personIdFor("proj_test", id)).describe();
+		const description = await personCell(
+			env.PERSON,
+			"proj_test",
+			await personIdFor("proj_test", id),
+		).describe();
 		all.push(...description.pending_overrides);
 	}
 	return all;
@@ -878,7 +883,11 @@ describe("a v1 SDK pointed at Plovent", () => {
 			{},
 			"/i/v1/ai/events",
 		);
-		const unseen = await env.PERSON.getByName(await personIdFor("proj_test", stranger)).describe();
+		const unseen = await personCell(
+			env.PERSON,
+			"proj_test",
+			await personIdFor("proj_test", stranger),
+		).describe();
 		expect(unseen.person).toBeNull();
 		expect(sink.events[0]).toMatchObject({
 			person_id: await personIdFor("proj_test", stranger),
@@ -891,7 +900,11 @@ describe("a v1 SDK pointed at Plovent", () => {
 		await postAsV1([
 			v1Event(known, { event: "$ai_generation", properties: { $set: { plan: "enterprise" } } }),
 		]);
-		const described = await env.PERSON.getByName(await personIdFor("proj_test", known)).describe();
+		const described = await personCell(
+			env.PERSON,
+			"proj_test",
+			await personIdFor("proj_test", known),
+		).describe();
 		expect(JSON.parse(described.person?.properties_json ?? "{}")).toMatchObject({ plan: "pro" });
 		const ai = sink.events.find((e) => e.event === "$ai_generation" && e.distinct_id === known);
 		expect(JSON.parse(ai?.person_properties ?? "{}")).toMatchObject({ plan: "pro" });

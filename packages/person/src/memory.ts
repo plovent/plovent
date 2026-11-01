@@ -127,7 +127,7 @@ export class MemoryPersonObjects {
 		this.dropped = options.dropped;
 	}
 
-	readonly get: PersonObjects = (personId) => {
+	readonly get: PersonObjects = (_projectId, personId) => {
 		const record = this.record(personId);
 		const call =
 			<A extends unknown[], R>(fn: (...args: A) => R) =>

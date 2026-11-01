@@ -91,16 +91,16 @@ async function deployment(answered: unknown[] = FIXTURES.occurrences_result) {
 		return Response.json({ success: true, errors: [], result });
 	};
 	/**
-	 * The person objects as an erasure reaches them, Durable Objects in a
-	 * deployment, and the API's people erased by `requestErasure`, error
+	 * The person cells as an erasure reaches them, in Durable Object pools in
+	 * a deployment, and the API's people erased by `requestErasure`, error
 	 * tracking forgotten with them, as the deployment wires it.
 	 */
 	const PERSON = {
-		getByName: (id: string) => ({
-			lookup: (distinctId: string) => objects.get(id).lookup(distinctId),
-			read: () => objects.get(id).read(),
-			describe: async () => objects.describe(id),
-			erase: async () => objects.erase(id),
+		getByName: () => ({
+			lookup: (cell: string, distinctId: string) => objects.get(PROJECT, cell).lookup(distinctId),
+			read: (cell: string) => objects.get(PROJECT, cell).read(),
+			describe: async (cell: string) => objects.describe(cell),
+			erase: async (cell: string) => objects.erase(cell),
 		}),
 	} as unknown as DurableObjectNamespace<PersonDO>;
 	const people: People = {

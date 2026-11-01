@@ -14,6 +14,7 @@ import { type IngestDeps, ingest, personIdFor } from "@plovent/ingest";
 import { personKeyFor } from "@plovent/schema";
 import type { WireEvent } from "@plovent/wire-posthog";
 import { beforeEach, describe, expect, it } from "vitest";
+import { personCell } from "./pool.ts";
 import { erasePerson, erasureStatus, handleErasure, requestErasure } from "./erase.ts";
 import { IN_FLIGHT_MS } from "./queue.ts";
 import { __clearLocalCache, DOPersonResolver } from "./resolver.ts";
@@ -66,7 +67,7 @@ async function identified(): Promise<{ anon: string; user: string }> {
 }
 
 const described = async (distinctId: string) =>
-	env.PERSON.getByName(await personIdFor(project, distinctId)).describe();
+	personCell(env.PERSON, project, await personIdFor(project, distinctId)).describe();
 
 describe("erasePerson", () => {
 	it("erases the person and every object that points at them, from any of their ids", async () => {

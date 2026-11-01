@@ -46,7 +46,9 @@ import {
 } from "@plovent/schema";
 import type { WireEvent } from "@plovent/wire-posthog";
 import { beforeEach, describe, expect, it } from "vitest";
-import { type PersonDO, SqlPersonStorage } from "./do.ts";
+import { CellStorage, PoolTables } from "./cell.ts";
+import type { PersonDO } from "./do.ts";
+import { personCell, poolName } from "./pool.ts";
 import { __clearLocalCache, DOPersonResolver } from "./resolver.ts";
 
 const TOKEN = "phc_person_state";
@@ -104,7 +106,9 @@ interface Captured {
 async function outbox(...distinctIds: string[]): Promise<PersonOverride[]> {
 	const all: PersonOverride[] = [];
 	for (const id of distinctIds) {
-		all.push(...(await env.PERSON.getByName(await uuidFor(id)).describe()).pending_overrides);
+		all.push(
+			...(await personCell(env.PERSON, project, await uuidFor(id)).describe()).pending_overrides,
+		);
 	}
 	return all;
 }
@@ -154,28 +158,42 @@ async function createPerson(options: {
 }): Promise<string> {
 	const personId = await uuidFor(options.distinctId);
 	const extra = options.extraDistinctIds ?? [];
-	await runInDurableObject(env.PERSON.getByName(personId), (_instance, state) => {
-		const store = new SqlPersonStorage(state.storage.sql);
-		store.writePerson({
-			project_id: project,
-			properties_json: JSON.stringify(options.properties),
-			is_identified: options.isIdentified,
-			created_at: options.createdAt,
-			last_seen_at: options.lastSeenAt ?? null,
-			version: 0,
-			merged_into: null,
-		});
-		store.writeHome({
-			project_id: project,
-			distinct_id: options.distinctId,
-			person_id: personId,
-			version: 0,
-		});
-		store.addDistinctIds([options.distinctId, ...extra]);
-	});
+	await runInDurableObject(
+		env.PERSON.getByName(poolName(project, personId)),
+		(_instance, state) => {
+			const store = new CellStorage(
+				state.storage.sql,
+				personId,
+				project,
+				new PoolTables(state.storage.sql),
+			);
+			store.writePerson({
+				project_id: project,
+				properties_json: JSON.stringify(options.properties),
+				is_identified: options.isIdentified,
+				created_at: options.createdAt,
+				last_seen_at: options.lastSeenAt ?? null,
+				version: 0,
+				merged_into: null,
+			});
+			store.writeHome({
+				project_id: project,
+				distinct_id: options.distinctId,
+				person_id: personId,
+				version: 0,
+			});
+			store.addDistinctIds([options.distinctId, ...extra]);
+		},
+	);
 	for (const id of extra) {
-		await runInDurableObject(env.PERSON.getByName(await uuidFor(id)), (_instance, state) => {
-			new SqlPersonStorage(state.storage.sql).writeHome({
+		const cell = await uuidFor(id);
+		await runInDurableObject(env.PERSON.getByName(poolName(project, cell)), (_instance, state) => {
+			new CellStorage(
+				state.storage.sql,
+				cell,
+				project,
+				new PoolTables(state.storage.sql),
+			).writeHome({
 				project_id: project,
 				distinct_id: id,
 				person_id: personId,
@@ -197,11 +215,11 @@ interface PersonView {
 
 /** The live person a distinct id belongs to, or null if it has none. */
 async function personOf(distinctId: string): Promise<PersonView | null> {
-	const home = (await env.PERSON.getByName(await uuidFor(distinctId)).describe()).home;
+	const home = (await personCell(env.PERSON, project, await uuidFor(distinctId)).describe()).home;
 	if (!home) return null;
 	let personId = home.person_id;
 	for (let hop = 0; hop < 8; hop++) {
-		const { person } = await env.PERSON.getByName(personId).describe();
+		const { person } = await personCell(env.PERSON, project, personId).describe();
 		if (!person) throw new Error(`${distinctId} points at ${personId}, which holds no person`);
 		if (person.merged_into) {
 			personId = person.merged_into;
@@ -226,11 +244,11 @@ async function personOf(distinctId: string): Promise<PersonView | null> {
 async function lastSeenOf(distinctId: string): Promise<number | null | undefined> {
 	const person = await personOf(distinctId);
 	if (!person) return undefined;
-	return (await env.PERSON.getByName(person.uuid).describe()).person?.last_seen_at;
+	return (await personCell(env.PERSON, project, person.uuid).describe()).person?.last_seen_at;
 }
 
 async function mergedInto(personId: string): Promise<string | null> {
-	return (await env.PERSON.getByName(personId).describe()).person?.merged_into ?? null;
+	return (await personCell(env.PERSON, project, personId).describe()).person?.merged_into ?? null;
 }
 
 /**
@@ -238,7 +256,7 @@ async function mergedInto(personId: string): Promise<string | null> {
  * bound in this test worker, so it waits in the object — and can be read.
  */
 async function pendingVersion(personId: string): Promise<PersonVersion | null> {
-	return (await env.PERSON.getByName(personId).describe()).pending_person;
+	return (await personCell(env.PERSON, project, personId).describe()).pending_person;
 }
 
 function stored(captured: Captured, name: string): Event {
@@ -1237,7 +1255,7 @@ describe("the persons table", () => {
 		await capture(event("signed_up", newUserDistinctId, { $set: { plan: "free" } }));
 		const id = await uuidFor(newUserDistinctId);
 		const sent: PersonVersion[] = [];
-		await runInDurableObject(env.PERSON.getByName(id), async (object, state) => {
+		await runInDurableObject(env.PERSON.getByName(poolName(project, id)), async (object, state) => {
 			await (object as unknown as PersonDO).deliver({
 				persons: { send: async (records) => void sent.push(...(records as never[])) },
 			});

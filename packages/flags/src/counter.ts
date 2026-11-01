@@ -25,12 +25,12 @@ const FOLDING = 16;
 
 /**
  * A counter for one request: `definitions` reads a project's copy,
- * `observe` folds one person's counts into their object, and `waitUntil`
- * keeps the work alive after the response.
+ * `observe` folds one of the project's persons' counts into their cell, and
+ * `waitUntil` keeps the work alive after the response.
  */
 export function tallyCounter(
 	definitions: (projectId: string, now: number) => Promise<Definitions>,
-	observe: (personId: string, deltas: readonly TallyDelta[]) => Promise<unknown>,
+	observe: (projectId: string, personId: string, deltas: readonly TallyDelta[]) => Promise<unknown>,
 	waitUntil: (promise: Promise<unknown>) => void,
 	now: () => number = Date.now,
 ): TallyCounter {
@@ -45,7 +45,9 @@ export function tallyCounter(
 					const workers = Array.from({ length: Math.min(FOLDING, people.length) }, async () => {
 						for (let entry = people[next++]; entry; entry = people[next++]) {
 							const [person, deltas] = entry;
-							await observe(person, deltas).catch(() => observe(person, deltas));
+							await observe(projectId, person, deltas).catch(() =>
+								observe(projectId, person, deltas),
+							);
 						}
 					});
 					await Promise.all(workers);

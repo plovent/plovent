@@ -40,7 +40,8 @@
  * ## Across objects, without transactions
  *
  * PostHog runs each merge in one Postgres transaction. Here the persons involved
- * live in different Durable Objects, so a merge is a short protocol instead:
+ * live in different cells, most often of different Durable Objects (do.ts),
+ * so a merge is a short protocol instead:
  * each step is atomic in its object, the source object's `mergeAway` is the
  * commit point, and every other step is idempotent and can be re-run. When a
  * step finds the world changed under it — an id got a person meanwhile, a
@@ -116,8 +117,8 @@ export interface PersonObject {
 	move(distinctId: string, fromPersonId: string, toPersonId: string): Promise<MoveResult>;
 }
 
-/** The object named by a person id. */
-export type PersonObjects = (personId: string) => PersonObject;
+/** The cell named by a person id, in its project's pools. */
+export type PersonObjects = (projectId: string, personId: string) => PersonObject;
 
 /** A cached answer: the person, or the knowledge that there is none. */
 export interface CacheEntry {
@@ -305,7 +306,7 @@ export class PersonLayer implements PersonResolver {
 		const addIdsJson = JSON.stringify(addIds);
 
 		if (hint) {
-			const applied = await this.applyAt(hint, stepsJson, markIdentified, addIdsJson);
+			const applied = await this.applyAt(projectId, hint, stepsJson, markIdentified, addIdsJson);
 			if (applied) {
 				// Followed through a merge: if the id's home still names the old
 				// person, point it at the one the writes landed on.
@@ -319,7 +320,7 @@ export class PersonLayer implements PersonResolver {
 		}
 
 		const homeId = await personIdFor(projectId, distinctId);
-		const home = await this.object(homeId).ensure(
+		const home = await this.object(projectId, homeId).ensure(
 			projectId,
 			distinctId,
 			stepsJson,
@@ -329,7 +330,13 @@ export class PersonLayer implements PersonResolver {
 		if (home.kind === "person")
 			return { person: home.person, results: refs(home.person, home.snapshots_json) };
 
-		const applied = await this.applyAt(home.person_id, stepsJson, markIdentified, addIdsJson);
+		const applied = await this.applyAt(
+			projectId,
+			home.person_id,
+			stepsJson,
+			markIdentified,
+			addIdsJson,
+		);
 		if (!applied)
 			throw new Error(
 				`Distinct id ${distinctId} points at person ${home.person_id}, which does not exist`,
@@ -344,6 +351,7 @@ export class PersonLayer implements PersonResolver {
 
 	/** Applies at a person, following merges. Null if no person lives there. */
 	private async applyAt(
+		projectId: string,
 		personId: string,
 		stepsJson: string,
 		markIdentified: boolean,
@@ -351,7 +359,11 @@ export class PersonLayer implements PersonResolver {
 	): Promise<Applied | null> {
 		let target = personId;
 		for (let hop = 0; hop < MAX_HOPS; hop++) {
-			const result = await this.object(target).apply(stepsJson, markIdentified, addIdsJson);
+			const result = await this.object(projectId, target).apply(
+				stepsJson,
+				markIdentified,
+				addIdsJson,
+			);
 			if (result.kind === "person")
 				return { person: result.person, results: refs(result.person, result.snapshots_json) };
 			if (result.kind === "missing") return null;
@@ -379,7 +391,7 @@ export class PersonLayer implements PersonResolver {
 			]);
 
 			if (!source && !into) {
-				const created = await this.object(targetHome).createForMerge(
+				const created = await this.object(projectId, targetHome).createForMerge(
 					projectId,
 					target,
 					other,
@@ -387,7 +399,7 @@ export class PersonLayer implements PersonResolver {
 				);
 				if (created.kind === "exists") continue;
 				const personId = created.person.person_id;
-				const attached = await this.object(otherHome).attach(projectId, other, personId);
+				const attached = await this.object(projectId, otherHome).attach(projectId, other, personId);
 				// The other id got a person of its own meanwhile; the next attempt
 				// sees two persons and merges them.
 				if (!attached.attached) continue;
@@ -405,7 +417,11 @@ export class PersonLayer implements PersonResolver {
 
 			if (source && !into) {
 				const personId = source.person.person_id;
-				const attached = await this.object(targetHome).attach(projectId, target, personId);
+				const attached = await this.object(projectId, targetHome).attach(
+					projectId,
+					target,
+					personId,
+				);
 				if (!attached.attached) continue;
 				return {
 					personId,
@@ -418,7 +434,7 @@ export class PersonLayer implements PersonResolver {
 
 			if (!source && into) {
 				const personId = into.person.person_id;
-				const attached = await this.object(otherHome).attach(projectId, other, personId);
+				const attached = await this.object(projectId, otherHome).attach(projectId, other, personId);
 				if (!attached.attached) continue;
 				return {
 					personId,
@@ -447,7 +463,10 @@ export class PersonLayer implements PersonResolver {
 			// PostHog's rule against fusing two real users who shared a browser.
 			if (source.person.is_identified && !request.allowIdentified) return unmerged;
 
-			const away = await this.object(sourceId).mergeAway(intoId, request.allowIdentified);
+			const away = await this.object(projectId, sourceId).mergeAway(
+				intoId,
+				request.allowIdentified,
+			);
 			if (away.kind === "refused") return unmerged;
 			if (away.kind !== "merged") continue;
 
@@ -458,7 +477,7 @@ export class PersonLayer implements PersonResolver {
 			for (let hop = 0; !absorbed; hop++) {
 				if (hop >= MAX_HOPS)
 					throw new Error(`Merge chain from person ${intoId} is longer than ${MAX_HOPS}`);
-				const result = await this.object(survivor).absorb(sourceJson, stepJson);
+				const result = await this.object(projectId, survivor).absorb(sourceJson, stepJson);
 				if (result.kind === "missing") throw new Error(`Merge target ${survivor} does not exist`);
 				if (result.kind === "merged") survivor = result.merged_into;
 				else
@@ -482,7 +501,7 @@ export class PersonLayer implements PersonResolver {
 			for (let hop = 0; ; hop++) {
 				if (hop >= MAX_HOPS)
 					throw new Error(`Merge chain from person ${survivor} is longer than ${MAX_HOPS}`);
-				const read = await this.object(survivor).read();
+				const read = await this.object(projectId, survivor).read();
 				if (read.kind === "person") break;
 				if (read.kind === "missing") throw new Error(`Merge target ${survivor} does not exist`);
 				for (const id of ids) await this.repairHome(projectId, id, survivor, read.merged_into);
@@ -506,13 +525,13 @@ export class PersonLayer implements PersonResolver {
 	/** The person a distinct id belongs to, following merges. Null if none. Reads only, unless repairing. */
 	private async find(projectId: string, distinctId: string): Promise<Found | null> {
 		const homeId = await personIdFor(projectId, distinctId);
-		const home = await this.object(homeId).lookup(distinctId);
+		const home = await this.object(projectId, homeId).lookup(distinctId);
 		if (home.kind === "none") return null;
 		if (home.kind === "person") return { person: home.person, homeVersion: home.home_version };
 
 		let personId = home.person_id;
 		for (let hop = 0; hop < MAX_HOPS; hop++) {
-			const read = await this.object(personId).read();
+			const read = await this.object(projectId, personId).read();
 			if (read.kind === "person") {
 				if (personId === home.person_id)
 					return { person: read.person, homeVersion: home.home_version };
@@ -544,13 +563,13 @@ export class PersonLayer implements PersonResolver {
 		to: string,
 	): Promise<MoveResult> {
 		const homeId = await personIdFor(projectId, distinctId);
-		return this.object(homeId).move(distinctId, from, to);
+		return this.object(projectId, homeId).move(distinctId, from, to);
 	}
 
 	/** Every object call is a billed Durable Object request, so every one is counted. */
-	private object(personId: string): PersonObject {
+	private object(projectId: string, personId: string): PersonObject {
 		this.touches++;
-		return this.objects(personId);
+		return this.objects(projectId, personId);
 	}
 }
 

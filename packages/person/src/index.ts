@@ -29,6 +29,7 @@ export type {
 	PersonVersionRecord,
 } from "./do.ts";
 export { PersonDO, toOverrideRecord, toPersonVersionRecord } from "./do.ts";
+export { __usePoolSlots, type PersonCell, POOL_SLOTS, personCell, poolName } from "./pool.ts";
 export type {
 	CacheEntry,
 	PersonCache,

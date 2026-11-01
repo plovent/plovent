@@ -44,7 +44,7 @@ export class CountedErasureDO extends ErasureDO {
 		this.alarms.push(this.calls);
 	}
 
-	protected override objectOf(personId: string): Wipeable {
+	protected override objectOf(_projectId: string, personId: string): Wipeable {
 		return {
 			erase: async () => {
 				this.calls++;

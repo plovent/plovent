@@ -20,7 +20,8 @@
 
 import type { PersonRef } from "@plovent/ingest";
 import type { PersonDO } from "./do.ts";
-import { type CacheEntry, type PersonCache, PersonLayer, type PersonObject } from "./layer.ts";
+import { personCell } from "./pool.ts";
+import { type CacheEntry, type PersonCache, PersonLayer } from "./layer.ts";
 
 const CACHE_TTL_SECONDS = 300;
 const CACHE_ORIGIN = "https://person.plovent.internal";
@@ -41,8 +42,7 @@ export class DOPersonResolver extends PersonLayer {
 	constructor(options: DOPersonResolverOptions) {
 		const now = options.now ?? (() => Date.now());
 		super({
-			// A stub's methods are the object's methods, over RPC.
-			objects: (personId) => options.namespace.getByName(personId) as unknown as PersonObject,
+			objects: (projectId, personId) => personCell(options.namespace, projectId, personId),
 			cache: new TieredCache(options.waitUntil, options.cache, now),
 		});
 	}

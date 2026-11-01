@@ -1,20 +1,32 @@
-// The object on its own: what each call does to one PersonDO's state. How
-// objects combine into PostHog's semantics is posthog-person-state.test.ts.
+// A cell on its own: what each call does to one person id's state in its
+// pool, and what a pool does for many. How cells combine into PostHog's
+// semantics is posthog-person-state.test.ts.
 
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { personIdFor } from "@plovent/ingest";
 import { type PersonOps, type PersonStep, personKeyFor } from "@plovent/schema";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { CellStorage, PoolTables } from "./cell.ts";
+import type { Description } from "./core.ts";
 import {
 	type DistinctIdRecord,
 	type OverrideRecord,
 	type PersonDO,
 	type PersonStream,
 	type PersonVersionRecord,
-	SqlPersonStorage,
 } from "./do.ts";
-import { observeTallies, personById, seedTally, setCohortMembership } from "./people.ts";
+import { PersonLayer } from "./layer.ts";
+import { MemoryPersonObjects } from "./memory.ts";
+import { __usePoolSlots, personCell, poolName, poolSlots, slotOf } from "./pool.ts";
+import {
+	observeTallies,
+	personByDistinctId,
+	personById,
+	seedTally,
+	setCohortMembership,
+} from "./people.ts";
+import { DOPersonResolver } from "./resolver.ts";
 
 let project = "";
 let runs = 0;
@@ -24,9 +36,14 @@ beforeEach(() => {
 	project = `do${runs}x${Math.floor(Math.random() * 1e9)}`;
 });
 
+/** A distinct id's cell, and the pool it is in, for what only the pool shows. */
 async function objectFor(distinctId: string) {
 	const id = await personIdFor(project, distinctId);
-	return { id, stub: env.PERSON.getByName(id) };
+	return {
+		id,
+		stub: personCell(env.PERSON, project, id),
+		pool: env.PERSON.getByName(poolName(project, id)),
+	};
 }
 
 function ops(partial: Partial<PersonOps> = {}): PersonOps {
@@ -41,7 +58,7 @@ const steps = (...list: PersonStep[]) => JSON.stringify(list);
 
 type Stub = ReturnType<typeof env.PERSON.getByName>;
 
-/** Binds a persons stream for this one object, as `PERSONS` would be in production. */
+/** Binds a persons stream for this one pool, as `PERSONS` would be in production. */
 async function withPersonsStream(stub: Stub): Promise<PersonVersionRecord[]> {
 	const sent: PersonVersionRecord[] = [];
 	const stream: PersonStream = { send: async (records) => void sent.push(...records) };
@@ -124,11 +141,11 @@ describe("PersonDO", () => {
 	});
 
 	it("keeps no storage for a visitor it was only asked about", async () => {
-		const { stub } = await objectFor("stranger");
+		const { stub, pool } = await objectFor("stranger");
 		expect(await stub.lookup("stranger")).toEqual({ kind: "none" });
 		expect(await stub.read()).toEqual({ kind: "missing" });
 
-		const tables = await runInDurableObject(stub, (_instance, state) =>
+		const tables = await runInDurableObject(pool, (_instance, state) =>
 			state.storage.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table'").toArray(),
 		);
 		expect(tables).toEqual([]);
@@ -237,17 +254,17 @@ describe("PersonDO", () => {
 			merged_into: targetId,
 		});
 		// Asked by the merged-away id, the survivor is changed.
-		expect(await setCohortMembership(env.PERSON, sourceId, 9, true)).toBe(targetId);
-		expect((await personById(env.PERSON, sourceId))?.static_cohorts).toEqual([3, 4, 9]);
-		expect(await setCohortMembership(env.PERSON, sourceId, 3, false)).toBe(targetId);
-		expect((await personById(env.PERSON, targetId))?.static_cohorts).toEqual([4, 9]);
-		expect(await setCohortMembership(env.PERSON, "not-a-person-id", 3, true)).toBeNull();
+		expect(await setCohortMembership(env.PERSON, sourceId, 9, true, project)).toBe(targetId);
+		expect((await personById(env.PERSON, sourceId, project))?.static_cohorts).toEqual([3, 4, 9]);
+		expect(await setCohortMembership(env.PERSON, sourceId, 3, false, project)).toBe(targetId);
+		expect((await personById(env.PERSON, targetId, project))?.static_cohorts).toEqual([4, 9]);
+		expect(await setCohortMembership(env.PERSON, "not-a-person-id", 3, true, project)).toBeNull();
 		// Asked as their project, they are found; as another, there is no such person.
 		expect((await personById(env.PERSON, sourceId, project))?.id).toBe(targetId);
 		expect(await personById(env.PERSON, sourceId, "another-project")).toBeNull();
 		expect(await setCohortMembership(env.PERSON, sourceId, 5, true, "another-project")).toBeNull();
 		expect(await setCohortMembership(env.PERSON, sourceId, 5, true, project)).toBe(targetId);
-		expect((await personById(env.PERSON, targetId))?.static_cohorts).toEqual([4, 5, 9]);
+		expect((await personById(env.PERSON, targetId, project))?.static_cohorts).toEqual([4, 5, 9]);
 	});
 
 	it("forgets a person's static cohorts when it is erased", async () => {
@@ -337,11 +354,14 @@ describe("PersonDO", () => {
 
 		// Later counts, and a seed worked out for the source before the merge, land on the survivor, once.
 		expect(
-			await observeTallies(env.PERSON, sourceId, [{ key: "b", since: 1, counts: { n: 2 } }]),
+			await observeTallies(env.PERSON, project, sourceId, [
+				{ key: "b", since: 1, counts: { n: 2 } },
+			]),
 		).toBe(true);
-		expect(await seedTally(env.PERSON, sourceId, "a", 1, { days: { [today - 1]: 1 } })).toBe(true);
-		expect(await seedTally(env.PERSON, sourceId, "a", 1, { days: { [today - 1]: 1 } })).toBe(true);
-		expect((await personById(env.PERSON, sourceId))?.tallies).toEqual({
+		const seed = { days: { [today - 1]: 1 } };
+		expect(await seedTally(env.PERSON, project, sourceId, "a", 1, seed)).toBe(true);
+		expect(await seedTally(env.PERSON, project, sourceId, "a", 1, seed)).toBe(true);
+		expect((await personById(env.PERSON, sourceId, project))?.tallies).toEqual({
 			a: [
 				{
 					since: 1,
@@ -353,7 +373,7 @@ describe("PersonDO", () => {
 			],
 			b: [{ since: 1, n: 3 }],
 		});
-		expect(await seedTally(env.PERSON, "not-a-person-id", "a", 1, {})).toBe(false);
+		expect(await seedTally(env.PERSON, project, "not-a-person-id", "a", 1, {})).toBe(false);
 	});
 
 	it("forgets a person's tallies when it is erased", async () => {
@@ -393,10 +413,10 @@ describe("PersonDO", () => {
 	});
 
 	it("delivers its outbox, and keeps it when the stream refuses", async () => {
-		const { stub } = await objectFor("anon");
+		const { id, stub, pool } = await objectFor("anon");
 		await stub.attach(project, "anon", "first-person");
 
-		const refused = await runInDurableObject(stub, async (object, state) => {
+		const refused = await runInDurableObject(pool, async (object, state) => {
 			const instance = object as unknown as PersonDO;
 			await instance.deliver({
 				overrides: {
@@ -406,7 +426,7 @@ describe("PersonDO", () => {
 				},
 			});
 			return {
-				pending: instance.describe().pending_overrides.length,
+				pending: instance.describe(id).pending_overrides.length,
 				alarm: await state.storage.getAlarm(),
 			};
 		});
@@ -415,7 +435,7 @@ describe("PersonDO", () => {
 		expect(refused.alarm).not.toBeNull();
 
 		const sent: OverrideRecord[] = [];
-		await runInDurableObject(stub, async (object, state) => {
+		await runInDurableObject(pool, async (object, state) => {
 			const instance = object as unknown as PersonDO;
 			await instance.deliver({
 				overrides: { send: async (records) => void sent.push(...records) },
@@ -482,8 +502,8 @@ describe("PersonDO", () => {
 	});
 
 	it("gathers a burst of writes into one alarm, and sends the person once, as it ended up", async () => {
-		const { stub } = await objectFor("visitor");
-		const sent = await withPersonsStream(stub);
+		const { stub, pool } = await objectFor("visitor");
+		const sent = await withPersonsStream(pool);
 
 		await stub.ensure(
 			project,
@@ -492,7 +512,7 @@ describe("PersonDO", () => {
 			false,
 			"[]",
 		);
-		const alarm = await alarmOf(stub);
+		const alarm = await alarmOf(pool);
 		expect(alarm).not.toBeNull();
 
 		await stub.ensure(
@@ -504,19 +524,19 @@ describe("PersonDO", () => {
 		);
 		// A second write leaves the alarm where it was, rather than pushing
 		// delivery back.
-		expect(await alarmOf(stub)).toBe(alarm);
+		expect(await alarmOf(pool)).toBe(alarm);
 
-		expect(await runDurableObjectAlarm(stub)).toBe(true);
+		expect(await runDurableObjectAlarm(pool)).toBe(true);
 		expect(sent.map((r) => [r.version, JSON.parse(r.properties).plan])).toEqual([[1, "pro"]]);
 		expect(typeof sent[0]?.created_at).toBe("string");
 		// Nothing left, so nothing scheduled.
 		expect((await stub.describe()).pending_person).toBeNull();
-		expect(await alarmOf(stub)).toBeNull();
+		expect(await alarmOf(pool)).toBeNull();
 	});
 
 	it("sets no alarm for a call that leaves nothing to deliver", async () => {
-		const { stub } = await objectFor("visitor");
-		const sent = await withPersonsStream(stub);
+		const { stub, pool } = await objectFor("visitor");
+		const sent = await withPersonsStream(pool);
 		await stub.ensure(
 			project,
 			"visitor",
@@ -524,7 +544,7 @@ describe("PersonDO", () => {
 			false,
 			"[]",
 		);
-		await runDurableObjectAlarm(stub);
+		await runDurableObjectAlarm(pool);
 		expect(sent).toHaveLength(1);
 
 		// The same value again: not a write, so nothing is pending.
@@ -535,11 +555,11 @@ describe("PersonDO", () => {
 			false,
 			"[]",
 		);
-		expect(await alarmOf(stub)).toBeNull();
+		expect(await alarmOf(pool)).toBeNull();
 	});
 
-	it("sends a write that lands while it is sending on the next alarm", async () => {
-		const { stub } = await objectFor("visitor");
+	it("sends a write that lands while it is sending in the send after", async () => {
+		const { id, stub, pool } = await objectFor("visitor");
 		await stub.ensure(
 			project,
 			"visitor",
@@ -548,7 +568,7 @@ describe("PersonDO", () => {
 			"[]",
 		);
 
-		const after = await runInDurableObject(stub, async (object, state) => {
+		const after = await runInDurableObject(pool, async (object) => {
 			const instance = object as unknown as PersonDO;
 			const sent: number[] = [];
 			await instance.deliver({
@@ -556,22 +576,27 @@ describe("PersonDO", () => {
 					send: async (records) => {
 						sent.push(...records.map((r) => r.version));
 						// Another request's write, while this one waits on the stream.
-						await instance.apply(steps(step({ ops: ops({ set: { plan: "pro" } }) })), false, "[]");
+						await instance.apply(
+							id,
+							steps(step({ ops: ops({ set: { plan: "pro" } }) })),
+							false,
+							"[]",
+						);
 					},
 				},
 			});
-			return { sent, alarm: await state.storage.getAlarm() };
+			return { sent };
 		});
-		expect(after.sent).toEqual([0]);
-		expect((await stub.describe()).pending_person?.version).toBe(1);
-		expect(after.alarm).not.toBeNull();
+		// Too late for the send it landed during, it goes in the next.
+		expect(after.sent).toEqual([0, 1]);
+		expect((await stub.describe()).pending_person).toBeNull();
 	});
 
 	it("keeps the person's version when the stream refuses, and tries again later", async () => {
-		const { stub } = await objectFor("visitor");
+		const { stub, pool } = await objectFor("visitor");
 		await stub.ensure(project, "visitor", steps(step()), false, "[]");
 
-		const refused = await runInDurableObject(stub, async (object, state) => {
+		const refused = await runInDurableObject(pool, async (object, state) => {
 			await (object as unknown as PersonDO).deliver({
 				persons: {
 					send: async () => {
@@ -586,10 +611,15 @@ describe("PersonDO", () => {
 	});
 
 	it("never lowers the version it has delivered", async () => {
-		const { stub } = await objectFor("visitor");
+		const { id, stub, pool } = await objectFor("visitor");
 		await stub.ensure(project, "visitor", steps(step()), false, "[]");
-		const delivered = await runInDurableObject(stub, (_object, state) => {
-			const storage = new SqlPersonStorage(state.storage.sql);
+		const delivered = await runInDurableObject(pool, (_object, state) => {
+			const storage = new CellStorage(
+				state.storage.sql,
+				id,
+				project,
+				new PoolTables(state.storage.sql),
+			);
 			storage.markPersonDelivered(3);
 			storage.markPersonDelivered(1);
 			storage.markHomeDelivered(2);
@@ -600,7 +630,7 @@ describe("PersonDO", () => {
 	});
 
 	it("keeps the distinct id's home pending for the person_distinct_ids table, its latest version", async () => {
-		const { id, stub } = await objectFor("visitor");
+		const { id, stub, pool } = await objectFor("visitor");
 		await stub.ensure(project, "visitor", steps(step()), false, "[]");
 		expect((await stub.describe()).pending_home).toEqual({
 			project_id: project,
@@ -612,7 +642,7 @@ describe("PersonDO", () => {
 
 		const sent: DistinctIdRecord[] = [];
 		const deliver = () =>
-			runInDurableObject(stub, async (object, state) => {
+			runInDurableObject(pool, async (object, state) => {
 				await (object as unknown as PersonDO).deliver({
 					distinctIds: { send: async (records) => void sent.push(...records) },
 				});
@@ -634,9 +664,9 @@ describe("PersonDO", () => {
 	});
 
 	it("keeps an attached distinct id's home pending, and keeps it when the stream refuses", async () => {
-		const { stub } = await objectFor("anon");
+		const { stub, pool } = await objectFor("anon");
 		await stub.attach(project, "anon", "first-person");
-		const refused = await runInDurableObject(stub, async (object, state) => {
+		const refused = await runInDurableObject(pool, async (object, state) => {
 			await (object as unknown as PersonDO).deliver({
 				distinctIds: {
 					send: async () => {
@@ -667,17 +697,215 @@ describe("PersonDO", () => {
 		expect(String(error)).toContain("belongs to another distinct id");
 	});
 
-	it("refuses to run under anything but a person id", async () => {
+	it("refuses to run under anything but a pool's name", async () => {
 		const unnamed = env.PERSON.get(env.PERSON.newUniqueId());
 		// A plain await, deliberately not `expect(...).rejects`. An RPC promise
 		// treats property access as a pipelined call, so anything that inspects it
 		// before awaiting spawns a second call that rejects with no one listening.
 		let error: unknown;
 		try {
-			await unnamed.read();
+			await unnamed.read(await personIdFor(project, "visitor"));
 		} catch (caught) {
 			error = caught;
 		}
-		expect(String(error)).toContain("must be addressed by a person id");
+		expect(String(error)).toContain("must be addressed as a pool");
 	});
+});
+
+describe("a pool", () => {
+	const configured = poolSlots();
+	afterEach(() => __usePoolSlots(configured));
+
+	/** Distinct ids whose cells share one pool of 1,024, found by trying. */
+	async function neighbours(count: number): Promise<Array<{ distinctId: string; id: string }>> {
+		const bySlot = new Map<number, Array<{ distinctId: string; id: string }>>();
+		for (let n = 0; ; n++) {
+			const distinctId = `neighbour-${n}`;
+			const id = await personIdFor(project, distinctId);
+			const slot = bySlot.get(slotOf(id)) ?? [];
+			slot.push({ distinctId, id });
+			bySlot.set(slotOf(id), slot);
+			if (slot.length === count) return slot;
+		}
+	}
+
+	it("keeps its cells apart, and refuses one that is another pool's", async () => {
+		const [a, b] = (await neighbours(2)) as [
+			{ distinctId: string; id: string },
+			{ distinctId: string; id: string },
+		];
+		const cellA = personCell(env.PERSON, project, a.id);
+		const cellB = personCell(env.PERSON, project, b.id);
+		await cellA.ensure(
+			project,
+			a.distinctId,
+			steps(step({ ops: ops({ set: { who: "a" } }) })),
+			false,
+			"[]",
+		);
+		await cellB.ensure(
+			project,
+			b.distinctId,
+			steps(step({ ops: ops({ set: { who: "b" } }) })),
+			false,
+			"[]",
+		);
+		expect(JSON.parse((await cellA.describe()).person?.properties_json ?? "{}")).toEqual({
+			who: "a",
+		});
+		expect(JSON.parse((await cellB.describe()).person?.properties_json ?? "{}")).toEqual({
+			who: "b",
+		});
+		expect(await cellA.lookup(a.distinctId)).toMatchObject({ kind: "person" });
+
+		// A cell asked of a pool it is not in would be written where nothing finds it.
+		const other = await personIdFor(project, "elsewhere");
+		const wrong =
+			slotOf(other) === slotOf(a.id) ? null : env.PERSON.getByName(poolName(project, a.id));
+		if (wrong) {
+			let error: unknown;
+			try {
+				await wrong.read(other);
+			} catch (caught) {
+				error = caught;
+			}
+			expect(String(error)).toContain("holds no cell");
+		}
+		// Nor is it another project's pool.
+		let error: unknown;
+		try {
+			await env.PERSON.getByName(poolName(project, a.id)).ensure(
+				a.id,
+				"another-project",
+				a.distinctId,
+				steps(step()),
+				false,
+				"[]",
+			);
+		} catch (caught) {
+			error = caught;
+		}
+		expect(String(error)).toContain("not another-project's");
+	});
+
+	it("erases a cell, and leaves its neighbours and their outbox", async () => {
+		const [a, b] = (await neighbours(2)) as [
+			{ distinctId: string; id: string },
+			{ distinctId: string; id: string },
+		];
+		const cellA = personCell(env.PERSON, project, a.id);
+		const cellB = personCell(env.PERSON, project, b.id);
+		await cellA.ensure(project, a.distinctId, steps(step()), false, "[]");
+		await cellB.ensure(project, b.distinctId, steps(step()), false, "[]");
+		await cellB.mergeAway("someone", false);
+
+		const held = await cellA.erase();
+		expect(held.person).not.toBeNull();
+		expect(await cellA.describe()).toMatchObject({
+			home: null,
+			person: null,
+			pending_person: null,
+		});
+		expect((await cellB.describe()).pending_person).toMatchObject({ id: b.id, is_deleted: true });
+		expect((await cellB.describe()).home).toMatchObject({ distinct_id: b.distinctId });
+	});
+
+	it("delivers many cells in one send, and each cell's latest version once", async () => {
+		__usePoolSlots(1);
+		const cells = await Promise.all(
+			Array.from({ length: 30 }, async (_, n) => {
+				const distinctId = `many-${n}`;
+				return {
+					distinctId,
+					cell: personCell(env.PERSON, project, await personIdFor(project, distinctId)),
+				};
+			}),
+		);
+		for (const { distinctId, cell } of cells) {
+			await cell.ensure(
+				project,
+				distinctId,
+				steps(step({ ops: ops({ set: { n: 1 } }) })),
+				false,
+				"[]",
+			);
+			await cell.ensure(
+				project,
+				distinctId,
+				steps(step({ ops: ops({ set: { n: 2 } }) })),
+				false,
+				"[]",
+			);
+		}
+		const pool = env.PERSON.getByName(poolName(project, await personIdFor(project, "many-0")));
+		const sends: PersonVersionRecord[][] = [];
+		const homes: DistinctIdRecord[][] = [];
+		await runInDurableObject(pool, async (object, state) => {
+			await (object as unknown as PersonDO).deliver({
+				persons: { send: async (records) => void sends.push(records) },
+				distinctIds: { send: async (records) => void homes.push(records) },
+			});
+			await state.storage.deleteAlarm();
+		});
+		expect(sends).toHaveLength(1);
+		expect(sends[0]?.map((r) => [r.version, JSON.parse(r.properties).n])).toEqual(
+			Array.from({ length: 30 }, () => [1, 2]),
+		);
+		expect(homes).toHaveLength(1);
+		expect(homes[0]).toHaveLength(30);
+		for (const { cell } of cells) expect((await cell.describe()).pending_person).toBeNull();
+	});
+
+	it("takes fifty merges at once in one object, and ends as one at a time would", async () => {
+		__usePoolSlots(1);
+		const N = 50;
+		const pageview = (anon: string) => step({ ops: ops({ set: { seen: anon } }) });
+		const identify = (anon: string, user: string) =>
+			step({
+				ops: ops({ set: { email: `${user}@example.com` } }),
+				merge: { kind: "identify", other_distinct_id: anon },
+			});
+
+		const pooled = new DOPersonResolver({ namespace: env.PERSON, waitUntil: () => {} });
+		const memory = new MemoryPersonObjects();
+		const alone = new PersonLayer({ objects: memory.get });
+		for (let i = 0; i < N; i++) {
+			await pooled.process(project, `anon-${i}`, [pageview(`anon-${i}`)]);
+			await alone.process(project, `anon-${i}`, [pageview(`anon-${i}`)]);
+		}
+		// Every merge at once, each its own request, half of them crossing into a
+		// neighbour's anonymous id, which another merge is taking at the same time.
+		const merges = Array.from({ length: N }, (_, i) => ({
+			user: `user-${i}`,
+			anon: i % 2 === 0 ? `anon-${i}` : `anon-${i - 1}`,
+		}));
+		await Promise.all(
+			merges.map(({ user, anon }) => pooled.process(project, user, [identify(anon, user)])),
+		);
+		for (const { user, anon } of merges) await alone.process(project, user, [identify(anon, user)]);
+
+		const seen = async (distinctId: string, at: (id: string) => Promise<Description>) => {
+			const homeId = await personIdFor(project, distinctId);
+			const home = (await at(homeId)).home;
+			if (!home) return null;
+			const { person } = await at(home.person_id);
+			return person ? { ids: person.distinct_ids.length, identified: person.is_identified } : null;
+		};
+		for (let i = 0; i < N; i++) {
+			for (const distinctId of [`anon-${i}`, `user-${i}`]) {
+				const there = await seen(distinctId, (id) =>
+					personCell(env.PERSON, project, id).describe(),
+				);
+				const here = await seen(distinctId, async (id) => memory.describe(id));
+				expect([distinctId, there]).toEqual([distinctId, here]);
+			}
+		}
+		// Each id belongs to someone, and a person's ids all point back at them.
+		for (let i = 0; i < N; i++) {
+			const user = await personByDistinctId(env.PERSON, project, `user-${i}`);
+			expect(user).not.toBeNull();
+			for (const id of user?.distinct_ids ?? [])
+				expect((await personByDistinctId(env.PERSON, project, id))?.id).toBe(user?.id);
+		}
+	}, 60_000);
 });

@@ -1,12 +1,14 @@
 /**
- * One identity object's state and the operations on it, with no storage or
- * runtime attached. `PersonDO` runs it over Durable Object SQLite;
- * `MemoryPersonObjects` runs it over maps, for Node.
+ * One identity cell's state and the operations on it, with no storage or
+ * runtime attached. `PersonDO` runs it over a pool's Durable Object SQLite,
+ * many cells to a pool (`cell.ts`); `MemoryPersonObjects` runs it over maps,
+ * for Node. A cell was once an object of its own, which much here still
+ * calls it.
  *
- * ## One object per person id
+ * ## One cell per person id
  *
- * Every object is named by a person id: UUIDv5 of `<project>:<distinct_id>`.
- * Object `X` is where three things live, any of which may be absent:
+ * Every cell is named by a person id: UUIDv5 of `<project>:<distinct_id>`.
+ * Cell `X` is where three things live, any of which may be absent:
  *
  *   - **home**: which person the distinct id whose derived id is `X` belongs
  *     to. `version` 0 when that person was born on it, higher once the id was
@@ -25,14 +27,14 @@
  *     version goes the same way, to the `person_distinct_ids` table. The
  *     Durable Object delivers them from an alarm.
  *
- * So a visitor seen only under one id costs one object, and resolving them is
+ * So a visitor seen only under one id costs one cell, and resolving them is
  * one touch. A person with several ids keeps its state in one place — the
- * object of the id it was born on — and every id's home points there.
+ * cell of the id it was born on — and every id's home points there.
  *
  * ## Every method is synchronous
  *
  * On a Durable Object, a method with no `await` runs start to finish with no
- * other call interleaved. Each read-then-write below is therefore atomic,
+ * other call interleaved, its pool's other cells' included. Each read-then-write below is therefore atomic,
  * which is what the merge protocol in `layer.ts` relies on. Arguments and
  * results that carry properties do so as JSON strings, because Workers RPC
  * cannot type `Record<string, unknown>`.

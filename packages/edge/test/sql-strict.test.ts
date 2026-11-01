@@ -10,6 +10,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { groupNameFor } from "@plovent/group";
 import { personIdFor } from "@plovent/ingest";
+import { poolName } from "@plovent/person";
 import { describe, expect, it } from "vitest";
 
 const call = (n: number) =>
@@ -33,12 +34,11 @@ function heldBoth(workerd: SqlStorage, held: SqlStorage) {
 describe("the suite's SQL", () => {
 	it("is held to Cloudflare's limits in each object, where a local workerd is not", async () => {
 		expect(env.SQL_LIMITS_STRICT).toBe("true");
-		const person = env.PERSON.getByName(await personIdFor("proj_strict", "visitor"));
+		const person = env.PERSON.getByName(
+			poolName("proj_strict", await personIdFor("proj_strict", "visitor")),
+		);
 		await runInDurableObject(person, (object, state) =>
-			heldBoth(
-				state.storage.sql,
-				(object as unknown as { storage: { sql: SqlStorage } }).storage.sql,
-			),
+			heldBoth(state.storage.sql, (object as unknown as { sql: SqlStorage }).sql),
 		);
 		const group = env.GROUP.getByName(groupNameFor("proj_strict", "company", "acme"));
 		await runInDurableObject(group, (object, state) =>

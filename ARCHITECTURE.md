@@ -44,7 +44,7 @@ flowchart LR
     subgraph account["Your Cloudflare account"]
         worker["Ingest Worker"]
         cache[("Cache<br/>isolate and colo")]
-        person[("PersonDO<br/>one per person id")]
+        person[("PersonDO<br/>1,024 pools a project")]
         pipes["Pipelines<br/>stream, then sink"]
         parquet[("R2 bucket<br/>Parquet files,<br/>one partition per day")]
         catalog["Basin Catalog<br/>Iceberg metadata"]
@@ -350,8 +350,8 @@ flowchart TD
 
 This is `ingest` ([packages/ingest/src/pipeline.ts:101](packages/ingest/src/pipeline.ts#L101))
 using the person layer ([packages/person/src/layer.ts](packages/person/src/layer.ts)).
-A **PersonDO** is one Durable Object per person id — the id derived from a
-distinct id — and holds three things
+Identity is kept in **cells**, one per person id — the id derived from a
+distinct id — each holding three things
 ([packages/person/src/core.ts](packages/person/src/core.ts)):
 
 - **which person that distinct id belongs to**;
@@ -361,10 +361,21 @@ distinct id — and holds three things
 - **an outbox**: overrides not yet delivered, and the version of the person
   the `persons` table has not had yet — see step 6.
 
-So a visitor seen under one id is one object and one touch. A person with
-several ids keeps its state in one place, and each id's object points there.
+So a visitor seen under one id is one cell and one touch. A person with
+several ids keeps its state in one place, and each id's cell points there.
 
-Like every Durable Object here, it keeps that state in its own SQLite, which
+A **PersonDO** is a pool of cells: each project's are spread over 1,024 of
+them by the person id's leading bits, the pool named for its project and slot
+([packages/person/src/do.ts](packages/person/src/do.ts)). A cell was once a
+Durable Object of its own, and SQLite gives every table and index a page, so a
+person kept about 40.5 KB however little it held; in a pool it keeps about
+its rows, ~1 KB ([packages/person/src/cell.ts](packages/person/src/cell.ts)).
+Each call is one cell's and atomic, as an object's was; cells sharing a pool
+queue behind each other for the milliseconds a call takes, and the pool's
+alarm delivers every cell's outbox together. The number of pools never
+changes: objects cost nothing to exist, and changing it would move every cell.
+
+Like every Durable Object here, a pool keeps its cells in its own SQLite, which
 Cloudflare holds to [limits](https://developers.cloudflare.com/durable-objects/platform/limits/)
 of its own: 100 values bound to a statement, 32 arguments to a function, 100 KB
 a statement, 2 MB a row, 50 bytes a LIKE pattern. A long list is bound in parts
@@ -386,8 +397,8 @@ deployment, where Cloudflare keeps the limits itself, leaves it unset.
 visitor under its default `person_profiles: 'identified_only'` — and PostHog's
 protocol says a server must create no person for such an event. PostHog still
 asks whether the distinct id already has one, so this does too: the cache
-first, then the visitor's PersonDO, read-only. The object creates no tables
-until something is written, so a lookup for a stranger stores nothing at all.
+first, then the visitor's cell, read-only. A pool creates no tables until
+something is written, so a lookup for a stranger stores nothing at all.
 The answer — here, "no person" — is cached, so the visitor's next batch in this
 colo costs nothing. The trace prints:
 
@@ -400,7 +411,7 @@ Person resolution for distinct_id 01a0b4d3-1f48-7263-a4db-e41488fb8721:
     = UUIDv5(932979b4-65c3-4424-8467-0b66ec27bc22, "acme:01a0b4d3-1f48-7263-a4db-e41488fb8721")
     = 7ba06681-f3b4-528b-a662-b0feaba43ac3
   PostHog's own derivation, byte for byte (packages/ingest/src/identity.ts).
-  Durable Object: anonymous id's object    lookup → none
+  Durable Object: anonymous id's cell      lookup → none
   Durable Object touches this request: 1
 ```
 

@@ -40,8 +40,8 @@ function world() {
 	let trap: { method: keyof PersonObject; personId: string; before: () => Promise<void> } | null =
 		null;
 
-	const objects = (personId: string): PersonObject => {
-		const object = memory.get(personId);
+	const objects = (projectId: string, personId: string): PersonObject => {
+		const object = memory.get(projectId, personId);
 		return new Proxy(object, {
 			get(target, method: keyof PersonObject) {
 				const fn = target[method] as (...args: unknown[]) => Promise<unknown>;

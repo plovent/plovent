@@ -92,23 +92,27 @@ async function nameObject(distinctId: string, label: string) {
 	names.set(await personIdFor(PROJECT, distinctId), label);
 }
 
-function logged(personId: string): PersonObject {
-	const object = memory.get(personId);
-	const label = `${names.get(personId) ?? personId.slice(0, 8)}'s object`;
-	return new Proxy(object, {
-		get(target, method: string) {
-			const fn = target[method as keyof PersonObject] as (
-				...args: unknown[]
-			) => Promise<{ kind?: string }>;
-			return async (...args: unknown[]) => {
-				const result = await fn(...args);
-				const what =
-					result && typeof result === "object" && "kind" in result ? ` → ${result.kind}` : "";
-				doLog.push(`${label.padEnd(24)} ${method}${what}`);
-				return result;
-			};
+/** A pool as the resolver reaches it: each call names the cell it is for first. */
+function logged(_pool: string): unknown {
+	return new Proxy(
+		{},
+		{
+			get(_target, method: string) {
+				return async (cell: string, ...args: unknown[]) => {
+					const object = memory.get(PROJECT, cell);
+					const fn = object[method as keyof PersonObject] as (
+						...args: unknown[]
+					) => Promise<{ kind?: string }>;
+					const result = await fn(...args);
+					const what =
+						result && typeof result === "object" && "kind" in result ? ` → ${result.kind}` : "";
+					const label = `${names.get(cell) ?? cell.slice(0, 8)}'s cell`;
+					doLog.push(`${label.padEnd(24)} ${method}${what}`);
+					return result;
+				};
+			},
 		},
-	});
+	);
 }
 
 // The Durable Object namespace, as far as the resolver can tell.

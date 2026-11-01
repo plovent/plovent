@@ -8,6 +8,7 @@ import { personIdFor } from "@plovent/ingest";
 import type { TallyCounts, TallyState } from "@plovent/schema";
 import type { TallyDeltaInput, TallyResult } from "./core.ts";
 import type { PersonDO } from "./do.ts";
+import { personCell } from "./pool.ts";
 import { resolvePerson } from "./erase.ts";
 
 export interface PersonView {
@@ -33,7 +34,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** A merge chain longer than this is not a merge chain. */
 const MAX_HOPS = 16;
 
-/** Whether an id could be a person's: an object can be asked only by one. */
+/** Whether an id could be a person's: a cell can be asked only by one. */
 export function isPersonId(id: string): boolean {
 	return UUID.test(id);
 }
@@ -45,33 +46,32 @@ export async function personByDistinctId(
 	distinctId: string,
 ): Promise<PersonView | null> {
 	const home = await personIdFor(projectId, distinctId);
-	const personId = await resolvePerson(namespace, home, distinctId);
-	return personId ? personById(namespace, personId) : null;
+	const personId = await resolvePerson(namespace, projectId, home, distinctId);
+	return personId ? personById(namespace, personId, projectId) : null;
 }
 
 /**
- * A person by id. One merged away answers the person it was merged into;
- * null for none, and, where a project is given, for another project's
- * (API.md §3.2).
+ * A project's person by id. One merged away answers the person it was
+ * merged into; null for none, and so for another project's, whose cells are
+ * in its own pools (API.md §3.2).
  */
 export async function personById(
 	namespace: DurableObjectNamespace<PersonDO>,
 	personId: string,
-	projectId?: string,
+	projectId: string,
 ): Promise<PersonView | null> {
 	if (!isPersonId(personId)) return null;
 	let id = personId;
 	for (let hop = 0; hop < MAX_HOPS; hop++) {
-		const object = namespace.getByName(id);
-		const read = await object.read();
+		const cell = personCell(namespace, projectId, id);
+		const read = await cell.read();
 		if (read.kind === "missing") return null;
 		if (read.kind === "merged") {
 			id = read.merged_into;
 			continue;
 		}
-		const person = (await object.describe()).person;
+		const person = (await cell.describe()).person;
 		if (!person) return null;
-		if (projectId !== undefined && person.project_id !== projectId) return null;
 		return {
 			id,
 			distinct_ids: person.distinct_ids,
@@ -87,21 +87,21 @@ export async function personById(
 }
 
 /**
- * Adds a person to a static cohort, or takes them out, on whoever they are
- * now: a person merged away is changed on their survivor. The id changed, or
- * null for no such person, nor, where a project is given, another project's.
+ * Adds a project's person to a static cohort, or takes them out, on whoever
+ * they are now: a person merged away is changed on their survivor. The id
+ * changed, or null for no such person, another project's included.
  */
 export async function setCohortMembership(
 	namespace: DurableObjectNamespace<PersonDO>,
 	personId: string,
 	cohortId: number,
 	member: boolean,
-	projectId?: string,
+	projectId: string,
 ): Promise<string | null> {
 	if (!isPersonId(personId)) return null;
 	let id = personId;
 	for (let hop = 0; hop < MAX_HOPS; hop++) {
-		const result = await namespace.getByName(id).cohortMembership(cohortId, member, projectId);
+		const result = await personCell(namespace, projectId, id).cohortMembership(cohortId, member);
 		if (result.kind === "missing") return null;
 		if (result.kind === "merged") {
 			id = result.merged_into;
@@ -119,11 +119,12 @@ export async function setCohortMembership(
  */
 export async function observeTallies(
 	namespace: DurableObjectNamespace<PersonDO>,
+	projectId: string,
 	personId: string,
 	deltas: readonly TallyDeltaInput[],
 ): Promise<boolean> {
 	const json = JSON.stringify(deltas);
-	return following(personId, (id) => namespace.getByName(id).observeTallies(json));
+	return following(personId, (id) => personCell(namespace, projectId, id).observeTallies(json));
 }
 
 /**
@@ -133,16 +134,19 @@ export async function observeTallies(
  */
 export async function seedTally(
 	namespace: DurableObjectNamespace<PersonDO>,
+	projectId: string,
 	personId: string,
 	key: string,
 	since: number,
 	counts: TallyCounts,
 ): Promise<boolean> {
 	const json = JSON.stringify(counts);
-	return following(personId, (id) => namespace.getByName(id).seedTally(key, since, json, personId));
+	return following(personId, (id) =>
+		personCell(namespace, projectId, id).seedTally(key, since, json, personId),
+	);
 }
 
-/** A call on a person's object, following their merges; false when there is nobody. */
+/** A call on a person's cell, following their merges; false when there is nobody. */
 async function following(
 	personId: string,
 	call: (id: string) => Promise<TallyResult>,

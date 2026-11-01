@@ -20,6 +20,8 @@ import {
 import { beforeEach, describe, expect, it } from "vitest";
 import type { WarnedPersonDO } from "../test/worker.ts";
 import type { Dropped } from "./core.ts";
+import type { PersonDO } from "./do.ts";
+import { personCell, poolName } from "./pool.ts";
 import { MemoryPersonObjects } from "./memory.ts";
 
 let project = "";
@@ -73,7 +75,9 @@ describe("a person's write dropped for size", () => {
 	it("says so for a new person made without their first event's properties", async () => {
 		const { memory, dropped } = objects();
 		const id = await personIdFor(project, "visitor");
-		const made = await memory.get(id).ensure(project, "visitor", setting(TOO_BIG), false, "[]");
+		const made = await memory
+			.get(project, id)
+			.ensure(project, "visitor", setting(TOO_BIG), false, "[]");
 		expect(made).toMatchObject({ kind: "person", created: true });
 		expect(dropped).toEqual([properties(id, "visitor")]);
 	});
@@ -81,7 +85,7 @@ describe("a person's write dropped for size", () => {
 	it("says so for an update past the row, by the distinct id that sent it, or by none", async () => {
 		const { memory, dropped } = objects();
 		const id = await personIdFor(project, "visitor");
-		const object = memory.get(id);
+		const object = memory.get(project, id);
 		await object.ensure(project, "visitor", setting({ plan: "pro" }), false, "[]");
 		expect(dropped).toEqual([]);
 		await object.ensure(project, "visitor", setting(TOO_BIG), false, "[]");
@@ -97,7 +101,7 @@ describe("a person's write dropped for size", () => {
 		const { memory, dropped } = objects();
 		const target = await personIdFor(project, "user");
 		const created = await memory
-			.get(target)
+			.get(project, target)
 			.createForMerge(project, "user", "anon", JSON.stringify(step(TOO_BIG)));
 		expect(created.kind).toBe("created");
 		expect(dropped).toEqual([properties(target, "user")]);
@@ -105,7 +109,7 @@ describe("a person's write dropped for size", () => {
 		dropped.length = 0;
 		const survivor = await personIdFor(project, "survivor");
 		await memory
-			.get(survivor)
+			.get(project, survivor)
 			.ensure(project, "survivor", setting({ a: "x".repeat(1_200_000) }), false, "[]");
 		const source = {
 			person_id: await personIdFor(project, "merged"),
@@ -118,7 +122,7 @@ describe("a person's write dropped for size", () => {
 			tallies: { k: [{ since: 1, ...counts(BIG) }] },
 		};
 		const absorbed = await memory
-			.get(survivor)
+			.get(project, survivor)
 			.absorb(JSON.stringify(source), JSON.stringify(step({})));
 		expect(absorbed.kind).toBe("person");
 		// The merged properties, and the tally the merge would have joined.
@@ -130,7 +134,7 @@ describe("a person's tally dropped for size", () => {
 	it("says so for a count, and for a seed, by the tally's key", async () => {
 		const { memory, dropped } = objects();
 		const id = await personIdFor(project, "visitor");
-		await memory.get(id).ensure(project, "visitor", setting({ plan: "pro" }), false, "[]");
+		await memory.get(project, id).ensure(project, "visitor", setting({ plan: "pro" }), false, "[]");
 		expect(memory.observeTallies(id, delta("small", 1))).toEqual({ kind: "person" });
 		expect(dropped).toEqual([]);
 		memory.observeTallies(id, delta("live", BIG));
@@ -142,14 +146,19 @@ describe("a person's tally dropped for size", () => {
 });
 
 describe("the object's warnings", () => {
-	const received = (stub: DurableObjectStub<WarnedPersonDO>) =>
-		runInDurableObject(stub, (object) => (object as WarnedPersonDO).received);
+	const received = (pool: DurableObjectStub<WarnedPersonDO>) =>
+		runInDurableObject(pool, (object) => (object as WarnedPersonDO).received);
+	/** A cell in a pool whose warnings stay on it. */
+	const warned = (id: string) => ({
+		stub: personCell(env.WARNED_PERSON as unknown as DurableObjectNamespace<PersonDO>, project, id),
+		pool: env.WARNED_PERSON.getByName(poolName(project, id)),
+	});
 
 	it("go to the deployment's store as PostHog's warnings, once an hour a project and type", async () => {
 		const id = await personIdFor(project, "visitor");
-		const stub = env.WARNED_PERSON.getByName(id);
+		const { stub, pool } = warned(id);
 		await stub.ensure(project, "visitor", setting(TOO_BIG), false, "[]");
-		const [first] = await received(stub);
+		const [first] = await received(pool);
 		expect(first?.project).toBe(project);
 		expect(first?.warnings).toHaveLength(1);
 		const warning = first?.warnings[0];
@@ -167,9 +176,9 @@ describe("the object's warnings", () => {
 
 		// The same again within the hour is not sent; another type is.
 		await stub.ensure(project, "visitor", setting(TOO_BIG), false, "[]");
-		expect(await received(stub)).toHaveLength(1);
+		expect(await received(pool)).toHaveLength(1);
 		await stub.observeTallies(delta("live", BIG));
-		const sent = await received(stub);
+		const sent = await received(pool);
 		expect(sent.map((s) => s.warnings[0]?.type)).toEqual([
 			"person_properties_size_violation",
 			"person_tally_size_violation",
@@ -179,15 +188,15 @@ describe("the object's warnings", () => {
 	it("never fail the call that dropped the write, when their store is down", async () => {
 		project = `failing${project}`;
 		const id = await personIdFor(project, "visitor");
-		const stub = env.WARNED_PERSON.getByName(id);
+		const { stub, pool } = warned(id);
 		const made = await stub.ensure(project, "visitor", setting(TOO_BIG), false, "[]");
 		expect(made).toMatchObject({ kind: "person", created: true });
-		expect(await received(stub)).toEqual([]);
+		expect(await received(pool)).toEqual([]);
 	});
 
 	it("go nowhere from an object no deployment gave a store", async () => {
 		const id = await personIdFor(project, "visitor");
-		const made = await env.PERSON.getByName(id).ensure(
+		const made = await personCell(env.PERSON, project, id).ensure(
 			project,
 			"visitor",
 			setting(TOO_BIG),

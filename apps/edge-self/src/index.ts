@@ -1286,7 +1286,7 @@ export class FlagsDO extends placed(FlagStoreDO)<Env> {
 				lag: RAW_LAG_MS,
 			},
 			fold: async (personId, key, since, counts) => {
-				await seedTally(PERSON, personId, key, since, counts);
+				await seedTally(PERSON, this.project(), personId, key, since, counts);
 			},
 		};
 	}
@@ -2143,7 +2143,7 @@ function ingestDepsOf(
 					),
 					tallies: tallyCounter(
 						definitions,
-						(personId, deltas) => observeTallies(env.PERSON, personId, deltas),
+						(project, personId, deltas) => observeTallies(env.PERSON, project, personId, deltas),
 						(promise) => ctx.waitUntil(promise),
 					),
 				}

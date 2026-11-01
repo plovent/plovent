@@ -366,7 +366,7 @@ describe("the wipes", () => {
 	});
 
 	it("wipes the rest a page an alarm, each within its subrequests, and says how far it has got", async () => {
-		const id = await counted.enqueue(people(2_501), NOW);
+		const id = await counted.enqueue(people(2_501), NOW, [], "project");
 		// The route wiped the first thousand, its own first.
 		expect(await counted.wiped(id, people(WIPE_PAGE))).toBe(1_501);
 		expect(await wiping(counted)).toEqual([
@@ -389,7 +389,7 @@ describe("the wipes", () => {
 	});
 
 	it("tries a page's failed wipes again, and a page done twice wipes nothing new", async () => {
-		const id = await counted.enqueue(people(5), NOW);
+		const id = await counted.enqueue(people(5), NOW, [], "project");
 		const [down] = people(1, 2);
 		await inside((object) => object.failing.add(down as string));
 		await drain(counted);

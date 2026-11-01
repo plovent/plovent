@@ -1,20 +1,41 @@
 /**
- * PersonDO — one identity object, on Durable Object SQLite.
+ * PersonDO — a pool of identity cells, on Durable Object SQLite.
  *
- * Named by a person id, never created with `newUniqueId()`. What it holds and
- * why is in `core.ts`; how objects work together to merge persons is in
- * `layer.ts`. This file binds the two to SQLite and to RPC, and delivers the
- * outbox: overrides to the `person_overrides` stream, the person's latest
- * version to the `persons` stream, and the home's to `person_distinct_ids`.
+ * A cell is what an object of its own once was: named by a person id, the
+ * home of the distinct id that names it, the person born there, and their
+ * outbox (`core.ts`). Each project's cells are spread over `POOL_SLOTS`
+ * objects by the person id's leading bits, so a person costs about its rows
+ * rather than a SQLite database of its own: ~1 KB where an object of its own
+ * kept ~40.5 KB (`cell.ts`). How cells work together to merge persons is in
+ * `layer.ts`, which reaches a cell through `personCell`. This file binds the
+ * two to SQLite and to RPC, and delivers the pool's outbox: overrides to the
+ * `person_overrides` stream, persons' latest versions to `persons`, and
+ * homes' to `person_distinct_ids`.
+ *
+ * ## A fixed number of pools
+ *
+ * Objects cost nothing to exist, so there are always 1,024 a project, never
+ * resharded: a project with few persons has small pools, and one with a
+ * hundred million has pools of ~100 MB, a hundredth of an object's 10 GB.
+ * Changing the number would move every cell, so it never changes.
+ *
+ * ## Every call is one cell's
+ *
+ * Each method takes the cell it is for and runs `PersonRecord` over it, with
+ * no await before its SQL, so it is atomic as an object's call was. Cells
+ * sharing a pool queue behind each other for the milliseconds a call takes;
+ * none holds anything between calls, so none waits on another. A cell that
+ * is not this pool's is refused: written here, it would never be found.
  *
  * ## Delivery
  *
  * A call that leaves something undelivered sets an alarm a minute out, unless
- * one is already set, and the alarm sends whatever is pending then. So a burst
- * of writes — an identify, its merge, the properties that follow — costs one
- * alarm and sends the person once, as it ended up. Each alarm is a billed
- * request, which is what the minute is for; downstream it barely shows,
- * because a sink only rolls a file every five minutes.
+ * one is already set, and the alarm sends whatever any cell has pending then,
+ * many cells to a send. So a burst of writes — an identify, its merge, the
+ * properties that follow, other persons' — costs one alarm, and sends each
+ * person once, as it ended up. Each alarm is a billed request, which is what
+ * the minute is for; downstream it barely shows, because a sink only rolls a
+ * file every five minutes.
  *
  * ## What it drops, it says
  *
@@ -25,9 +46,9 @@
  *
  * ## A lookup leaves no trace
  *
- * PostHog looks up the person behind every personless event, so an object is
+ * PostHog looks up the person behind every personless event, so a pool is
  * asked about every anonymous visitor. Tables are therefore created on the
- * first write, not in the constructor: an object only ever read keeps no
+ * first write, not in the constructor: a pool only ever read keeps no
  * storage at all.
  */
 
@@ -40,9 +61,8 @@ import {
 	type PersonDistinctId,
 	type PersonOverride,
 	type PersonVersion,
-	personKeyFor,
-	type TallyState,
 } from "@plovent/schema";
+import { CellStorage, PoolOutbox, PoolTables } from "./cell.ts";
 import {
 	type AbsorbResult,
 	type ApplyResult,
@@ -52,16 +72,14 @@ import {
 	type Description,
 	type Dropped,
 	type EnsureResult,
-	type HomeRow,
 	type LookupResult,
 	type MergeAwayResult,
 	type MoveResult,
 	PersonRecord,
-	type PersonRow,
-	type PersonStorage,
 	type ReadResult,
 	type TallyResult,
 } from "./core.ts";
+import { type Pool, poolOf, slotOf } from "./pool.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -121,8 +139,17 @@ export interface DeliveryStreams {
 	distinctIds?: DistinctIdStream;
 }
 
-/** Overrides per delivery. A merge writes a handful; this is only a bound. */
+/** Rows per send to a stream, of overrides, persons or homes. */
 const DELIVERY_BATCH = 500;
+
+/**
+ * Bytes per send, under Pipelines' 5 MB a request: a person's properties can
+ * be most of a megabyte, so a full batch of large ones goes in several.
+ */
+const DELIVERY_BYTES = 4_000_000;
+
+/** Sends per stream one alarm makes; past them, the next alarm goes on at once. */
+const DELIVERY_SENDS = 20;
 
 /** How long writes gather before they are delivered, together. */
 const DELIVERY_DELAY_MS = 60_000;
@@ -145,24 +172,21 @@ export interface IngestionWarningSink {
 const LIMITER = new IngestionWarningLimiter();
 
 export class PersonDO<Env extends PersonEnv = PersonEnv> extends DurableObject<Env> {
-	private readonly record: PersonRecord | null;
-	private readonly storage: SqlPersonStorage;
+	private readonly pool: Pool | null;
+	private readonly sql: SqlStorage;
+	private readonly tables: PoolTables;
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
-		// The name *is* the person id this object creates. An object reached any
-		// other way would create persons under an id nothing else can derive,
-		// splitting a visitor from their personless events.
-		const name = ctx.id.name;
-		this.storage = new SqlPersonStorage(objectSql(ctx.storage.sql, env));
-		this.record =
-			name && UUID.test(name)
-				? new PersonRecord(name, this.storage, undefined, (dropped) => this.warn(dropped))
-				: null;
+		// The name says whose pool this is and which: a pool reached any other
+		// way would keep cells nothing else can find.
+		this.pool = poolOf(ctx.id.name);
+		this.sql = objectSql(ctx.storage.sql, env);
+		this.tables = new PoolTables(this.sql);
 	}
 
 	/**
-	 * Where this object's ingestion warnings go: nowhere unless a deployment
+	 * Where this pool's ingestion warnings go: nowhere unless a deployment
 	 * says. `apps/edge-self` sends them to the project's flags object.
 	 */
 	protected warnings(): IngestionWarningSink | null {
@@ -189,18 +213,19 @@ export class PersonDO<Env extends PersonEnv = PersonEnv> extends DurableObject<E
 		);
 	}
 
-	lookup(distinctId: string): LookupResult {
-		return this.core().lookup(distinctId);
+	lookup(cell: string, distinctId: string): LookupResult {
+		return this.cell(cell).lookup(distinctId);
 	}
 
-	read(): ReadResult {
-		return this.core().read();
+	read(cell: string): ReadResult {
+		return this.cell(cell).read();
 	}
 
 	// Each writing method runs its core call first, with no await before it, so
 	// the call is atomic; only then does it wait on scheduling the delivery.
 
 	async ensure(
+		cell: string,
 		projectId: string,
 		distinctId: string,
 		stepsJson: string,
@@ -208,133 +233,211 @@ export class PersonDO<Env extends PersonEnv = PersonEnv> extends DurableObject<E
 		addIdsJson: string,
 	): Promise<EnsureResult> {
 		return this.deliverLater(
-			this.core().ensure(projectId, distinctId, stepsJson, markIdentified, addIdsJson),
+			this.cell(cell, projectId).ensure(
+				projectId,
+				distinctId,
+				stepsJson,
+				markIdentified,
+				addIdsJson,
+			),
 		);
 	}
 
 	async apply(
+		cell: string,
 		stepsJson: string,
 		markIdentified: boolean,
 		addIdsJson: string,
 	): Promise<ApplyResult> {
-		return this.deliverLater(this.core().apply(stepsJson, markIdentified, addIdsJson));
+		return this.deliverLater(this.cell(cell).apply(stepsJson, markIdentified, addIdsJson));
 	}
 
 	async createForMerge(
+		cell: string,
 		projectId: string,
 		targetDistinctId: string,
 		otherDistinctId: string,
 		stepJson: string,
 	): Promise<CreateResult> {
 		return this.deliverLater(
-			this.core().createForMerge(projectId, targetDistinctId, otherDistinctId, stepJson),
+			this.cell(cell, projectId).createForMerge(
+				projectId,
+				targetDistinctId,
+				otherDistinctId,
+				stepJson,
+			),
 		);
 	}
 
-	async attach(projectId: string, distinctId: string, personId: string): Promise<AttachResult> {
-		return this.deliverLater(this.core().attach(projectId, distinctId, personId));
+	async attach(
+		cell: string,
+		projectId: string,
+		distinctId: string,
+		personId: string,
+	): Promise<AttachResult> {
+		return this.deliverLater(this.cell(cell, projectId).attach(projectId, distinctId, personId));
 	}
 
-	async mergeAway(targetPersonId: string, allowIdentified: boolean): Promise<MergeAwayResult> {
-		return this.deliverLater(this.core().mergeAway(targetPersonId, allowIdentified));
+	async mergeAway(
+		cell: string,
+		targetPersonId: string,
+		allowIdentified: boolean,
+	): Promise<MergeAwayResult> {
+		return this.deliverLater(this.cell(cell).mergeAway(targetPersonId, allowIdentified));
 	}
 
-	async absorb(sourceJson: string, stepJson: string): Promise<AbsorbResult> {
-		return this.deliverLater(this.core().absorb(sourceJson, stepJson));
+	async absorb(cell: string, sourceJson: string, stepJson: string): Promise<AbsorbResult> {
+		return this.deliverLater(this.cell(cell).absorb(sourceJson, stepJson));
 	}
 
-	async move(distinctId: string, fromPersonId: string, toPersonId: string): Promise<MoveResult> {
-		return this.deliverLater(this.core().move(distinctId, fromPersonId, toPersonId));
+	async move(
+		cell: string,
+		distinctId: string,
+		fromPersonId: string,
+		toPersonId: string,
+	): Promise<MoveResult> {
+		return this.deliverLater(this.cell(cell).move(distinctId, fromPersonId, toPersonId));
 	}
 
-	cohortMembership(cohortId: number, member: boolean, projectId?: string): CohortResult {
-		return this.core().cohortMembership(cohortId, member, projectId);
+	/** A pool is one project's, so another project's person is never found here (API.md §3.2). */
+	cohortMembership(cell: string, cohortId: number, member: boolean): CohortResult {
+		return this.cell(cell).cohortMembership(cohortId, member);
 	}
 
 	/** Live counts of the person's events, for their realtime cohorts. */
-	observeTallies(deltasJson: string): TallyResult {
-		return this.core().observeTallies(deltasJson);
+	observeTallies(cell: string, deltasJson: string): TallyResult {
+		return this.cell(cell).observeTallies(deltasJson);
 	}
 
 	/** A tally's seed from the events table, for the events it put on `person`. */
-	seedTally(key: string, since: number, countsJson: string, person: string): TallyResult {
-		return this.core().seedTally(key, since, countsJson, person);
+	seedTally(
+		cell: string,
+		key: string,
+		since: number,
+		countsJson: string,
+		person: string,
+	): TallyResult {
+		return this.cell(cell).seedTally(key, since, countsJson, person);
 	}
 
-	describe(): Description {
-		return this.core().describe();
+	describe(cell: string): Description {
+		return this.cell(cell).describe();
 	}
 
 	/**
-	 * Forgets everything this object holds, for erasure: its home, the person
-	 * born here with every distinct id they had, and the outbox, alarm and all.
-	 * Returns what it held, so the caller can find the other objects that point
-	 * here — `erase.ts` walks them.
+	 * Forgets everything a cell holds, for erasure: its home, the person born
+	 * there with every distinct id they had, and its outbox. Its neighbours,
+	 * and the alarm that delivers theirs, are left as they were. Returns what
+	 * it held, so the caller can find the other cells that point here —
+	 * `erase.ts` walks them.
 	 *
-	 * The object works as new afterwards. An event for one of the ids later is
+	 * The cell works as new afterwards. An event for one of the ids later is
 	 * a new person, which is what PostHog does with a deleted person's ids too.
 	 */
-	async erase(): Promise<Description> {
-		const held = this.core().describe();
-		await this.ctx.storage.deleteAlarm();
-		await this.ctx.storage.deleteAll();
-		this.storage.forget();
+	erase(cell: string): Description {
+		const held = this.cell(cell).describe();
+		this.outbox().erase(cell);
 		return held;
 	}
 
 	/**
-	 * Delivers the outbox. Runs from `alarm()`; public so tests can hand it
-	 * streams. What a stream refuses stays, and is tried again later — never
-	 * given up on, as the alarm's own retries would after six. Whatever calls
-	 * wrote while this was sending goes out on the next alarm.
+	 * Delivers the pool's outbox, every cell's. Runs from `alarm()`; public so
+	 * tests can hand it streams. What a stream refuses stays, and is tried
+	 * again later — never given up on, as the alarm's own retries would after
+	 * six. Whatever calls wrote while this was sending goes out on the next
+	 * alarm.
 	 */
 	async deliver(streams: DeliveryStreams): Promise<void> {
-		const record = this.core();
+		const outbox = this.outbox();
 		let refused = false;
+		let more = false;
 
 		if (streams.overrides) {
-			for (;;) {
-				const pending = record.pendingOverrides(DELIVERY_BATCH);
+			for (let send = 0; ; send++) {
+				const pending = outbox.overrides(DELIVERY_BATCH);
 				if (pending.length === 0) break;
+				if (send === DELIVERY_SENDS) {
+					more = true;
+					break;
+				}
 				try {
-					await streams.overrides.send(pending.map(toOverrideRecord));
+					await streams.overrides.send(pending.map(({ override }) => toOverrideRecord(override)));
 				} catch (error) {
 					console.error("person overrides not delivered, retrying later", error);
 					refused = true;
 					break;
 				}
-				record.delivered(pending);
+				outbox.overridesDelivered((pending.at(-1) as { seq: number }).seq);
 			}
 		}
 
-		const person = streams.persons ? record.pendingPerson() : null;
-		if (streams.persons && person) {
-			try {
-				await streams.persons.send([toPersonVersionRecord(person)]);
-				record.personDelivered(person.version);
-			} catch (error) {
-				console.error("person version not delivered, retrying later", error);
-				refused = true;
-			}
+		if (streams.persons) {
+			const sent = await this.sendEach(
+				outbox.persons.bind(outbox),
+				(record) => record.pendingPerson(),
+				(rows) => (streams.persons as PersonStream).send(rows.map(toPersonVersionRecord)),
+				(record, row) => record.personDelivered(row.version),
+				"person versions",
+			);
+			refused ||= sent.refused;
+			more ||= sent.more;
 		}
 
-		const home = streams.distinctIds ? record.pendingHome() : null;
-		if (streams.distinctIds && home) {
-			try {
-				await streams.distinctIds.send([{ ...home }]);
-				record.homeDelivered(home.version);
-			} catch (error) {
-				console.error("distinct id not delivered, retrying later", error);
-				refused = true;
-			}
+		if (streams.distinctIds) {
+			const sent = await this.sendEach(
+				outbox.homes.bind(outbox),
+				(record) => record.pendingHome(),
+				(rows) => (streams.distinctIds as DistinctIdStream).send(rows.map((home) => ({ ...home }))),
+				(record, row) => record.homeDelivered(row.version),
+				"distinct ids",
+			);
+			refused ||= sent.refused;
+			more ||= sent.more;
 		}
 
 		if (refused) await this.ctx.storage.setAlarm(Date.now() + RETRY_AFTER_MS);
+		else if (more) await this.ctx.storage.setAlarm(Date.now());
 		else if (this.pending(streams)) await this.ctx.storage.setAlarm(Date.now() + DELIVERY_DELAY_MS);
 	}
 
 	override async alarm(): Promise<void> {
 		await this.deliver(this.streams());
+	}
+
+	/**
+	 * Sends the latest version of each pending cell's row, many cells to a
+	 * send, bounded in rows and bytes, then marks each sent version
+	 * delivered: a cell written while the send was out has a newer one, which
+	 * stays pending.
+	 */
+	private async sendEach<Row extends { version: number }>(
+		cells: (limit: number) => string[],
+		pendingOf: (record: PersonRecord) => Row | null,
+		send: (rows: Row[]) => Promise<void>,
+		delivered: (record: PersonRecord, row: Row) => void,
+		what: string,
+	): Promise<{ refused: boolean; more: boolean }> {
+		for (let sends = 0; ; sends++) {
+			const batch: Array<{ cell: string; row: Row }> = [];
+			let bytes = 0;
+			for (const cell of cells(DELIVERY_BATCH)) {
+				const row = pendingOf(this.cell(cell));
+				if (!row) continue;
+				const size = JSON.stringify(row).length;
+				if (batch.length > 0 && bytes + size > DELIVERY_BYTES) break;
+				batch.push({ cell, row });
+				bytes += size;
+			}
+			if (batch.length === 0) return { refused: false, more: false };
+			if (sends === DELIVERY_SENDS) return { refused: false, more: true };
+			try {
+				await send(batch.map(({ row }) => row));
+			} catch (error) {
+				console.error(`${what} not delivered, retrying later`, error);
+				return { refused: true, more: false };
+			}
+			for (const { cell, row } of batch) delivered(this.cell(cell), row);
+		}
 	}
 
 	private streams(): DeliveryStreams {
@@ -348,7 +451,7 @@ export class PersonDO<Env extends PersonEnv = PersonEnv> extends DurableObject<E
 	/**
 	 * The call has committed what it changed to the outbox in the same write;
 	 * have it delivered, together with anything else written before the alarm
-	 * fires. Only where there is a stream to deliver to, so an object with none
+	 * fires. Only where there is a stream to deliver to, so a pool with none
 	 * never holds an alarm.
 	 */
 	private async deliverLater<T>(result: T): Promise<T> {
@@ -361,21 +464,43 @@ export class PersonDO<Env extends PersonEnv = PersonEnv> extends DurableObject<E
 
 	/** Whether anything waits that one of these streams would take. */
 	private pending(streams: DeliveryStreams): boolean {
-		const record = this.core();
+		const outbox = this.outbox();
 		return (
-			(streams.overrides !== undefined && record.pendingOverrides(1).length > 0) ||
-			(streams.persons !== undefined && record.pendingPerson() !== null) ||
-			(streams.distinctIds !== undefined && record.pendingHome() !== null)
+			(streams.overrides !== undefined && outbox.overrides(1).length > 0) ||
+			(streams.persons !== undefined && outbox.persons(1).length > 0) ||
+			(streams.distinctIds !== undefined && outbox.homes(1).length > 0)
 		);
 	}
 
-	private core(): PersonRecord {
+	private outbox(): PoolOutbox {
+		return new PoolOutbox(this.sql, this.home().project, this.tables);
+	}
+
+	/**
+	 * A cell of this pool, checked to be one: a person id, in this pool's
+	 * slot, and, where the call names a project, of this pool's project.
+	 */
+	private cell(cell: string, projectId?: string): PersonRecord {
+		const pool = this.home();
+		if (!UUID.test(cell) || slotOf(cell, pool.slots) !== pool.slot)
+			throw new Error(`PersonDO ${pool.slot} of ${pool.slots} holds no cell ${cell}`);
+		if (projectId !== undefined && projectId !== pool.project)
+			throw new Error(`PersonDO is project ${pool.project}'s, not ${projectId}'s`);
+		return new PersonRecord(
+			cell,
+			new CellStorage(this.sql, cell, pool.project, this.tables),
+			undefined,
+			(dropped) => this.warn(dropped),
+		);
+	}
+
+	private home(): Pool {
 		// Thrown per call rather than from the constructor, so that it reaches the
 		// caller as an ordinary failed call instead of an uncaught exception.
-		if (!this.record) {
-			throw new Error("PersonDO must be addressed by a person id (getByName(personIdFor(...)))");
+		if (!this.pool) {
+			throw new Error("PersonDO must be addressed as a pool (personCell(namespace, project, id))");
 		}
-		return this.record;
+		return this.pool;
 	}
 }
 
@@ -389,376 +514,4 @@ export function toPersonVersionRecord(person: PersonVersion): PersonVersionRecor
 		created_at: new Date(person.created_at).toISOString(),
 		last_seen_at: person.last_seen_at === null ? null : new Date(person.last_seen_at).toISOString(),
 	};
-}
-
-interface HomeSqlRow extends Record<string, SqlStorageValue> {
-	project_id: string;
-	distinct_id: string;
-	person_id: string;
-	version: number;
-}
-
-interface PersonSqlRow extends Record<string, SqlStorageValue> {
-	project_id: string;
-	properties: string;
-	is_identified: number;
-	created_at: number;
-	last_seen_at: number | null;
-	version: number;
-	merged_into: string | null;
-}
-
-interface OverrideSqlRow extends Record<string, SqlStorageValue> {
-	project_id: string;
-	distinct_id: string;
-	from_person_id: string;
-	person_id: string;
-	version: number;
-	created_at: number;
-}
-
-const SCHEMA = `
-	CREATE TABLE IF NOT EXISTS home (
-		id          INTEGER PRIMARY KEY CHECK (id = 1),
-		project_id  TEXT    NOT NULL,
-		distinct_id TEXT    NOT NULL,
-		person_id   TEXT    NOT NULL,
-		version     INTEGER NOT NULL
-	);
-	CREATE TABLE IF NOT EXISTS person (
-		id                INTEGER PRIMARY KEY CHECK (id = 1),
-		project_id        TEXT    NOT NULL,
-		properties        TEXT    NOT NULL,
-		is_identified     INTEGER NOT NULL,
-		created_at        INTEGER NOT NULL,
-		last_seen_at      INTEGER,
-		version           INTEGER NOT NULL,
-		merged_into       TEXT,
-		-- The highest version the persons table has had. Not part of the row a
-		-- write replaces: only delivery moves it.
-		delivered_version INTEGER
-	);
-	CREATE TABLE IF NOT EXISTS person_distinct_id (distinct_id TEXT PRIMARY KEY);
-	CREATE TABLE IF NOT EXISTS absorbed (source_person_id TEXT PRIMARY KEY);
-	CREATE TABLE IF NOT EXISTS override_outbox (
-		seq            INTEGER PRIMARY KEY AUTOINCREMENT,
-		project_id     TEXT    NOT NULL,
-		distinct_id    TEXT    NOT NULL,
-		from_person_id TEXT    NOT NULL,
-		person_id      TEXT    NOT NULL,
-		version     INTEGER NOT NULL,
-		created_at  INTEGER NOT NULL
-	);
-`;
-
-/** The static cohorts a person was added to (FLAGS.md §5). */
-const COHORT_SCHEMA = "CREATE TABLE IF NOT EXISTS static_cohort (cohort_id INTEGER PRIMARY KEY)";
-
-/**
- * The tallies of a person's events, for their realtime cohorts (FLAGS.md §5):
- * by key, its incarnations as a JSON list, newest first.
- */
-const TALLY_SCHEMA =
-	"CREATE TABLE IF NOT EXISTS tallies (key TEXT PRIMARY KEY, states TEXT NOT NULL)";
-
-/** The highest version of the home the `person_distinct_ids` table has had. */
-const HOME_DELIVERED_SCHEMA =
-	"CREATE TABLE IF NOT EXISTS home_delivered (id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL)";
-
-/** Exported for tests, which seed persons directly as PostHog's do. */
-export class SqlPersonStorage implements PersonStorage {
-	private readonly sql: SqlStorage;
-	private schema: boolean | null = null;
-	private cohorts: boolean | null = null;
-	private tallyTable: boolean | null = null;
-	private homeDeliveredTable: boolean | null = null;
-
-	constructor(sql: SqlStorage) {
-		this.sql = sql;
-	}
-
-	readHome(): HomeRow | null {
-		if (!this.hasSchema()) return null;
-		const row = this.sql
-			.exec<HomeSqlRow>("SELECT project_id, distinct_id, person_id, version FROM home WHERE id = 1")
-			.toArray()[0];
-		return row
-			? {
-					project_id: row.project_id,
-					distinct_id: row.distinct_id,
-					person_id: row.person_id,
-					version: row.version,
-				}
-			: null;
-	}
-
-	writeHome(row: HomeRow): void {
-		this.ensureSchema();
-		this.sql.exec(
-			`INSERT INTO home (id, project_id, distinct_id, person_id, version) VALUES (1, ?, ?, ?, ?)
-			 ON CONFLICT (id) DO UPDATE SET project_id = excluded.project_id,
-			   distinct_id = excluded.distinct_id, person_id = excluded.person_id, version = excluded.version`,
-			row.project_id,
-			row.distinct_id,
-			row.person_id,
-			row.version,
-		);
-	}
-
-	readPerson(): PersonRow | null {
-		if (!this.hasSchema()) return null;
-		const row = this.sql
-			.exec<PersonSqlRow>(
-				`SELECT project_id, properties, is_identified, created_at, last_seen_at, version, merged_into
-				 FROM person WHERE id = 1`,
-			)
-			.toArray()[0];
-		if (!row) return null;
-		return {
-			project_id: row.project_id,
-			properties_json: row.properties,
-			is_identified: row.is_identified === 1,
-			created_at: row.created_at,
-			last_seen_at: row.last_seen_at,
-			version: row.version,
-			merged_into: row.merged_into,
-		};
-	}
-
-	writePerson(row: PersonRow): void {
-		this.ensureSchema();
-		this.sql.exec(
-			`INSERT INTO person
-			   (id, project_id, properties, is_identified, created_at, last_seen_at, version, merged_into)
-			 VALUES (1, ?, ?, ?, ?, ?, ?, ?)
-			 ON CONFLICT (id) DO UPDATE SET project_id = excluded.project_id,
-			   properties = excluded.properties, is_identified = excluded.is_identified,
-			   created_at = excluded.created_at, last_seen_at = excluded.last_seen_at,
-			   version = excluded.version, merged_into = excluded.merged_into`,
-			row.project_id,
-			row.properties_json,
-			row.is_identified ? 1 : 0,
-			row.created_at,
-			row.last_seen_at,
-			row.version,
-			row.merged_into,
-		);
-	}
-
-	staticCohorts(): number[] {
-		if (!this.hasCohorts()) return [];
-		return this.sql
-			.exec<{ cohort_id: number }>("SELECT cohort_id FROM static_cohort ORDER BY cohort_id")
-			.toArray()
-			.map((row) => row.cohort_id);
-	}
-
-	joinCohorts(ids: number[]): void {
-		if (ids.length === 0) return;
-		this.ensureSchema();
-		if (!this.hasCohorts()) {
-			this.sql.exec(COHORT_SCHEMA);
-			this.cohorts = true;
-		}
-		for (const id of ids) {
-			this.sql.exec("INSERT OR IGNORE INTO static_cohort (cohort_id) VALUES (?)", id);
-		}
-	}
-
-	leaveCohort(id: number): void {
-		if (!this.hasCohorts()) return;
-		this.sql.exec("DELETE FROM static_cohort WHERE cohort_id = ?", id);
-	}
-
-	tallies(): Record<string, TallyState[]> {
-		if (!this.hasTallies()) return {};
-		const out: Record<string, TallyState[]> = {};
-		for (const row of this.sql.exec<{ key: string; states: string }>(
-			"SELECT key, states FROM tallies ORDER BY key",
-		)) {
-			out[row.key] = JSON.parse(row.states) as TallyState[];
-		}
-		return out;
-	}
-
-	writeTally(key: string, states: TallyState[]): void {
-		this.ensureSchema();
-		if (!this.hasTallies()) {
-			this.sql.exec(TALLY_SCHEMA);
-			this.tallyTable = true;
-		}
-		this.sql.exec(
-			`INSERT INTO tallies (key, states) VALUES (?, ?)
-			 ON CONFLICT (key) DO UPDATE SET states = excluded.states`,
-			key,
-			JSON.stringify(states),
-		);
-	}
-
-	personDelivered(): number | null {
-		if (!this.hasSchema()) return null;
-		const row = this.sql
-			.exec<{ delivered_version: number | null }>(
-				"SELECT delivered_version FROM person WHERE id = 1",
-			)
-			.toArray()[0];
-		return row?.delivered_version ?? null;
-	}
-
-	markPersonDelivered(version: number): void {
-		if (!this.hasSchema()) return;
-		this.sql.exec(
-			"UPDATE person SET delivered_version = MAX(COALESCE(delivered_version, -1), ?) WHERE id = 1",
-			version,
-		);
-	}
-
-	homeDelivered(): number | null {
-		if (!this.hasHomeDelivered()) return null;
-		const row = this.sql
-			.exec<{ version: number }>("SELECT version FROM home_delivered WHERE id = 1")
-			.toArray()[0];
-		return row?.version ?? null;
-	}
-
-	markHomeDelivered(version: number): void {
-		if (!this.hasSchema()) return;
-		if (!this.hasHomeDelivered()) {
-			this.sql.exec(HOME_DELIVERED_SCHEMA);
-			this.homeDeliveredTable = true;
-		}
-		this.sql.exec(
-			`INSERT INTO home_delivered (id, version) VALUES (1, ?)
-			 ON CONFLICT (id) DO UPDATE SET version = MAX(version, excluded.version)`,
-			version,
-		);
-	}
-
-	distinctIds(): string[] {
-		if (!this.hasSchema()) return [];
-		return this.sql
-			.exec<{ distinct_id: string }>(
-				"SELECT distinct_id FROM person_distinct_id ORDER BY distinct_id",
-			)
-			.toArray()
-			.map((row) => row.distinct_id);
-	}
-
-	addDistinctIds(ids: string[]): void {
-		this.ensureSchema();
-		for (const id of ids) {
-			this.sql.exec("INSERT OR IGNORE INTO person_distinct_id (distinct_id) VALUES (?)", id);
-		}
-	}
-
-	hasAbsorbed(sourcePersonId: string): boolean {
-		if (!this.hasSchema()) return false;
-		return (
-			this.sql.exec("SELECT 1 FROM absorbed WHERE source_person_id = ?", sourcePersonId).toArray()
-				.length > 0
-		);
-	}
-
-	markAbsorbed(sourcePersonId: string): void {
-		this.ensureSchema();
-		this.sql.exec("INSERT OR IGNORE INTO absorbed (source_person_id) VALUES (?)", sourcePersonId);
-	}
-
-	addOverride(override: PersonOverride): void {
-		this.ensureSchema();
-		this.sql.exec(
-			`INSERT INTO override_outbox (project_id, distinct_id, from_person_id, person_id, version, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?)`,
-			override.project_id,
-			override.distinct_id,
-			override.from_person_id,
-			override.person_id,
-			override.version,
-			override.created_at,
-		);
-	}
-
-	pendingOverrides(limit: number): PersonOverride[] {
-		if (!this.hasSchema()) return [];
-		return this.sql
-			.exec<OverrideSqlRow>(
-				`SELECT project_id, distinct_id, from_person_id, person_id, version, created_at
-				 FROM override_outbox ORDER BY seq LIMIT ?`,
-				limit,
-			)
-			.toArray()
-			.map((row) => ({
-				project_id: row.project_id,
-				distinct_id: row.distinct_id,
-				from_person_id: row.from_person_id,
-				person_id: row.person_id,
-				// Derived on the way out rather than stored in the outbox: the keys
-				// are a pure function of the ids, and a stored copy is one more
-				// thing that can disagree with them.
-				from_person_key: personKeyFor(row.from_person_id),
-				person_key: personKeyFor(row.person_id),
-				version: row.version,
-				created_at: row.created_at,
-			}));
-	}
-
-	removeOverrides(overrides: PersonOverride[]): void {
-		if (!this.hasSchema()) return;
-		for (const o of overrides) {
-			this.sql.exec(
-				"DELETE FROM override_outbox WHERE distinct_id = ? AND version = ? AND person_id = ?",
-				o.distinct_id,
-				o.version,
-				o.person_id,
-			);
-		}
-	}
-
-	/** After the storage was wiped: the tables are gone, so look again. */
-	forget(): void {
-		this.schema = null;
-		this.cohorts = null;
-		this.tallyTable = null;
-		this.homeDeliveredTable = null;
-	}
-
-	/** Its own table, made on the first delivery: objects written before it existed have none. */
-	private hasHomeDelivered(): boolean {
-		this.homeDeliveredTable ??=
-			this.sql
-				.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'home_delivered'")
-				.toArray().length > 0;
-		return this.homeDeliveredTable;
-	}
-
-	/** Its own table, made on the first tally: objects written before it existed have none. */
-	private hasTallies(): boolean {
-		this.tallyTable ??=
-			this.sql
-				.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tallies'")
-				.toArray().length > 0;
-		return this.tallyTable;
-	}
-
-	/** Its own table, made on the first join: objects written before it existed have none. */
-	private hasCohorts(): boolean {
-		this.cohorts ??=
-			this.sql
-				.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'static_cohort'")
-				.toArray().length > 0;
-		return this.cohorts;
-	}
-
-	private hasSchema(): boolean {
-		this.schema ??=
-			this.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'home'").toArray()
-				.length > 0;
-		return this.schema;
-	}
-
-	private ensureSchema(): void {
-		if (this.hasSchema()) return;
-		this.sql.exec(SCHEMA);
-		this.schema = true;
-	}
 }

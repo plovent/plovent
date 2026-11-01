@@ -55,7 +55,7 @@ function counter(
 	return {
 		counter: tallyCounter(
 			definitions,
-			observe,
+			(_project, person, deltas) => observe(person, deltas),
 			(promise) => waiting.push(promise),
 			() => since,
 		),

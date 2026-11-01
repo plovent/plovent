@@ -57,6 +57,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { inParts, objectSql } from "@plovent/schema";
 import type { PersonDO } from "./do.ts";
+import { personCell } from "./pool.ts";
 
 /** How long a claimed request waits for its batch before another may take it. */
 const LEASE_MS = 6 * 60 * 60_000;
@@ -101,12 +102,14 @@ const WIPE_RETRY_MS = 60_000;
 /** Requests one hourly pass hides again; the rest wait for the next. */
 export const REHIDES_PER_TICK = 25;
 
-/** What the queue's own work reaches: the person objects it wipes. */
+/** What the queue's own work reaches: the person cells it wipes. */
 export interface ErasureQueueEnv {
 	PERSON?: DurableObjectNamespace<PersonDO>;
+	/** Whose a request recorded before requests said is: the deployment's own project. */
+	PROJECT_ID?: string;
 }
 
-/** What wiping a person's object takes: a call that forgets all it holds (`PersonDO.erase`). */
+/** What wiping a person's cell takes: a call that forgets all it holds (`PersonDO.erase`). */
 export interface Wipeable {
 	erase(): Promise<unknown>;
 }
@@ -425,13 +428,19 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 	override async alarm(): Promise<void> {
 		this.ensureSchema();
 		const sql = this.sql;
-		const request = sql
-			.exec<{ id: string }>(
-				`SELECT r.id FROM requests AS r WHERE r.completed_at IS NULL AND ${UNWIPED}
+		const oldest = sql
+			.exec<{ id: string; project: string | null }>(
+				`SELECT r.id, r.project FROM requests AS r WHERE r.completed_at IS NULL AND ${UNWIPED}
 				 ORDER BY r.requested_at, r.id LIMIT 1`,
 			)
-			.toArray()[0]?.id;
-		if (request === undefined) return;
+			.toArray()[0];
+		if (oldest === undefined) return;
+		const request = oldest.id;
+		const project = oldest.project ?? this.env.PROJECT_ID;
+		if (project === undefined)
+			throw new Error(
+				"a request that says no project is the deployment's: PROJECT_ID, not set here",
+			);
 		const ids = sql
 			.exec<{ person_id: string }>(
 				"SELECT person_id FROM erasure_ids WHERE request = ? AND wiped = 0 ORDER BY person_id LIMIT ?",
@@ -440,7 +449,7 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 			)
 			.toArray()
 			.map((row) => row.person_id);
-		const done = await inPool(ids, WIPE_CONCURRENCY, (id) => this.objectOf(id).erase());
+		const done = await inPool(ids, WIPE_CONCURRENCY, (id) => this.objectOf(project, id).erase());
 		const wiped = ids.filter((_, at) => done[at]);
 		this.markWiped(request, wiped);
 		const more =
@@ -452,11 +461,11 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 		if (more) await this.ctx.storage.setAlarm(Date.now() + (wiped.length > 0 ? 0 : WIPE_RETRY_MS));
 	}
 
-	/** The object a person id names, wiped by a call to it. */
-	protected objectOf(personId: string): Wipeable {
+	/** The cell a project's person id names, wiped by a call to it. */
+	protected objectOf(projectId: string, personId: string): Wipeable {
 		const { PERSON } = this.env;
-		if (!PERSON) throw new Error("the queue wipes people's objects through PERSON, not bound here");
-		return PERSON.getByName(personId);
+		if (!PERSON) throw new Error("the queue wipes people's cells through PERSON, not bound here");
+		return personCell(PERSON, projectId, personId);
 	}
 
 	/**

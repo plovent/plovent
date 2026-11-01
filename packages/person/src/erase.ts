@@ -67,6 +67,7 @@ import { arrivalHours, authorized } from "@plovent/query";
 import { personKeyFor } from "@plovent/schema";
 import type { Description } from "./core.ts";
 import type { PersonDO } from "./do.ts";
+import { personCell } from "./pool.ts";
 import { type ErasedRecordings, type Hidden, HIDING_SUBREQUESTS, statementRuns } from "./hide.ts";
 import {
 	ERASURE_PAGE,
@@ -186,12 +187,12 @@ export async function findPerson(
 	distinctId: string,
 ): Promise<FoundPerson> {
 	const homeId = await personIdFor(projectId, distinctId);
-	const personId = await resolvePerson(namespace, homeId, distinctId);
+	const personId = await resolvePerson(namespace, projectId, homeId, distinctId);
 
 	// Whose ids: everything the person holds, and the one asked about, which a
 	// personless visitor has without anything holding it.
 	let held: Description | null = null;
-	if (personId) held = await namespace.getByName(personId).describe();
+	if (personId) held = await personCell(namespace, projectId, personId).describe();
 	const distinctIds = [...new Set([distinctId, ...(held?.person?.distinct_ids ?? [])])].sort();
 
 	// Every object those ids are named by, and the person's own.
@@ -212,11 +213,12 @@ export async function findPerson(
  */
 async function wipeObjects(
 	namespace: DurableObjectNamespace<PersonDO>,
+	projectId: string,
 	ids: readonly string[],
 ): Promise<{ wiped: string[]; erased: number }> {
 	let erased = 0;
 	const done = await inPool(ids, WIPE_CONCURRENCY, async (id) => {
-		const was = await namespace.getByName(id).erase();
+		const was = await personCell(namespace, projectId, id).erase();
 		if (was.home || was.person || was.pending_overrides.length > 0) erased++;
 	});
 	return { wiped: ids.filter((_, at) => done[at]), erased };
@@ -234,7 +236,7 @@ export async function erasePerson(
 	options: ErasureOptions = {},
 ): Promise<Erasure> {
 	const person = await findPerson(namespace, projectId, distinctId);
-	const { wiped, erased } = await wipeObjects(namespace, person.person_ids);
+	const { wiped, erased } = await wipeObjects(namespace, projectId, person.person_ids);
 	if (wiped.length < person.person_ids.length)
 		throw new Error(`${person.person_ids.length - wiped.length} of the person's objects not wiped`);
 	await forgetCached(options.cache, projectId, person.distinct_ids);
@@ -244,14 +246,15 @@ export async function erasePerson(
 /** The person a distinct id belongs to now, following merges; null if none. */
 export async function resolvePerson(
 	namespace: DurableObjectNamespace<PersonDO>,
+	projectId: string,
 	homeId: string,
 	distinctId: string,
 ): Promise<string | null> {
-	const found = await namespace.getByName(homeId).lookup(distinctId);
+	const found = await personCell(namespace, projectId, homeId).lookup(distinctId);
 	if (found.kind === "none") return null;
 	let personId = found.kind === "person" ? homeId : found.person_id;
 	for (let hop = 0; hop < MAX_HOPS; hop++) {
-		const read = await namespace.getByName(personId).read();
+		const read = await personCell(namespace, projectId, personId).read();
 		if (read.kind !== "merged") return personId;
 		personId = read.merged_into;
 	}
@@ -295,7 +298,7 @@ export async function requestErasure(
 	// Their own object first, then as many as one request wipes; the queue's alarm wipes the rest.
 	const own = person.person_id;
 	const order = own ? [own, ...person.person_ids.filter((id) => id !== own)] : person.person_ids;
-	const { wiped, erased } = await wipeObjects(PERSON, order.slice(0, inline));
+	const { wiped, erased } = await wipeObjects(PERSON, PROJECT_ID, order.slice(0, inline));
 	if (!queue && wiped.length < person.person_ids.length)
 		throw new Error(`${person.person_ids.length - wiped.length} of the person's objects not wiped`);
 	const left = queue && queued ? await markWiped(queue, queued, wiped) : 0;
