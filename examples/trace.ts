@@ -22,12 +22,10 @@ import { createHash } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
-import {
-	MemorySink,
-	NoopMeter,
-	StaticTenantResolver,
-	toRecord,
-} from "../packages/adapters/src/index.ts";
+// From their own files: the package's index also exports UsageDO, which needs the Workers runtime.
+import { NoopMeter } from "../packages/adapters/src/meter.ts";
+import { MemorySink, toRecord } from "../packages/adapters/src/sink-pipelines.ts";
+import { StaticTenantResolver } from "../packages/adapters/src/tenants.ts";
 import { handleRequest } from "../packages/edge/src/index.ts";
 import { type IngestDeps, PERSON_ID_NAMESPACE, personIdFor } from "../packages/ingest/src/index.ts";
 import { MemoryPersonObjects, type PersonObject } from "../packages/person/src/portable.ts";

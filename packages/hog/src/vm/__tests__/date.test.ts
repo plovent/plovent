@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { dateStringToSeconds, toDate, toDateTime, toUnixTimestamp } from '../stl/date.ts'
 
 /**
@@ -117,4 +117,20 @@ describe('date-like string grammar', () => {
         // luxon take the first (-04:00). Pinned because pytz's `localize` defaults to the second.
         expect(toUnixTimestamp('2024-11-03 01:30:00', 'America/New_York')).toBe(1730611800)
     })
+
+    test.each([['2026-07-01T12:00:00Z'], ['2026-12-01T12:00:00Z']])(
+        'takes the first of the fold whatever the season it runs in (%s)',
+        (now) => {
+            // Luxon guesses a wall time's offset from the zone's offset now, so this once passed in
+            // summer and failed in winter.
+            vi.useFakeTimers({ now: new Date(now) })
+            try {
+                expect(toUnixTimestamp('2024-11-03 01:30:00', 'America/New_York')).toBe(1730611800)
+                expect(toUnixTimestamp('2024-11-03 03:30:00', 'America/New_York')).toBe(1730622600)
+                expect(toUnixTimestamp('2024-03-10 03:30:00', 'America/New_York')).toBe(1710055800)
+            } finally {
+                vi.useRealTimers()
+            }
+        }
+    )
 })

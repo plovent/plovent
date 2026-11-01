@@ -70,7 +70,10 @@ await Promise.all(
 			for (let attempt = 0; attempt < 4; attempt++) {
 				const response = await fetch(`${API}/objects/${encodeURIComponent(key)}`, { headers });
 				if (response.ok) {
-					partials.push([key.slice(prefix.length).replace(/\.json$/, ""), (await response.json()) as Partial]);
+					partials.push([
+						key.slice(prefix.length).replace(/\.json$/, ""),
+						(await response.json()) as Partial,
+					]);
 					break;
 				}
 				await new Promise((done) => setTimeout(done, 500 * 2 ** attempt));
@@ -92,7 +95,9 @@ const config = runConfigOf({
 	run: values.run,
 	target: values.target,
 	token: values.token,
-	...(values.suite ? { arms: ALL_ARMS, scenarios: SCENARIOS.map((one) => one.id), regions: DEFAULT_REGIONS } : {}),
+	...(values.suite
+		? { arms: ALL_ARMS, scenarios: SCENARIOS.map((one) => one.id), regions: DEFAULT_REGIONS }
+		: {}),
 	eventsPerCell: Number(values.events),
 });
 const queueP95Ms = quantile(queue, 0.95);
@@ -103,7 +108,12 @@ const summary: Summary = {
 	// A run is named for its start, in UTC: lab-YYYYMMDDHHMMSS.
 	startedAt: startOf(values.run),
 	finishedAt: values["stopped-at"] ?? new Date().toISOString(),
-	stages: config.stages.map((stage) => ({ name: stage.name, startedAt: null, endedAt: null, eventsSent: 0 })),
+	stages: config.stages.map((stage) => ({
+		name: stage.name,
+		startedAt: null,
+		endedAt: null,
+		eventsSent: 0,
+	})),
 	cells,
 	generator: { queueP95Ms, saturated: queueP95Ms !== null && queueP95Ms > 50 },
 	warnings: [

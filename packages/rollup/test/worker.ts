@@ -5,8 +5,12 @@ import { RollupDO } from "../src/do.ts";
 
 export { RollupDO };
 
-/** When the walking object's events began: its walk starts here. */
-export const WALK_START = Date.parse("2026-09-01T00:00:00Z");
+/**
+ * When the walking object's events began: its walk starts here, a week
+ * before the run, on the hour. Inside one alarm's walk (60 days), so the
+ * walk reaches now; a fixed date fell outside it once the calendar passed.
+ */
+export const WALK_START = Math.floor((Date.now() - 7 * 24 * 3_600_000) / 3_600_000) * 3_600_000;
 
 /**
  * RollupDO with an engine to walk the late index over, where the test pool

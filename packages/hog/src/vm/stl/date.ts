@@ -12,6 +12,27 @@ export function toHogDate(year: number, month: number, day: number): HogDate {
     }
 }
 
+/**
+ * The first of the two instants a wall time names where the clock is turned back, as Rust's
+ * `LocalResult::Ambiguous(dt, _)` takes it. Luxon resolves a wall time by the zone's offset at the
+ * moment it runs, so left to it the answer changes with the season the code runs in.
+ */
+function firstOfFold(dt: DateTime): DateTime {
+    if (!dt.isValid) {
+        return dt
+    }
+    const ts = dt.toMillis()
+    // A larger offset a few hours before means the clock went back since: the same wall time came
+    // first under that offset, if it names the same wall time there.
+    const shift = (dt.zone.offset(ts - 3 * 3_600_000) - dt.offset) * 60_000
+    if (shift <= 0) {
+        return dt
+    }
+    const first = DateTime.fromMillis(ts - shift, { zone: dt.zone })
+    const wall = 'yyyy-MM-dd HH:mm:ss.SSS'
+    return first.toFormat(wall) === dt.toFormat(wall) ? first : dt
+}
+
 export function toHogDateTime(timestamp: number | HogDate, zone?: string): HogDateTime {
     if (isHogDate(timestamp)) {
         const dateTime = DateTime.fromObject(
@@ -24,7 +45,7 @@ export function toHogDateTime(timestamp: number | HogDate, zone?: string): HogDa
         )
         return {
             __hogDateTime__: true,
-            dt: dateTime.toSeconds(),
+            dt: firstOfFold(dateTime).toSeconds(),
             zone: dateTime.zoneName || 'UTC',
         }
     }
@@ -118,7 +139,9 @@ export function parseDateLike(input: string, zone?: string): DateTime | null {
     const millis = fraction ? `.${fraction.slice(0, 3).padEnd(3, '0')}` : ''
     // Normalize to strict ISO so luxon's parser accepts it: `T` separator, uppercase `Z`.
     const time = hourMinute ? `T${hourMinute}${second ? `:${second}${millis}` : ''}${offset?.toUpperCase() ?? ''}` : ''
-    const dt = DateTime.fromISO(`${year}${monthDay}${time}`, { zone: zone || 'UTC' })
+    const parsed = DateTime.fromISO(`${year}${monthDay}${time}`, { zone: zone || 'UTC' })
+    // An explicit offset names one instant; only a wall time can name two.
+    const dt = offset ? parsed : firstOfFold(parsed)
     return dt.isValid ? dt : null
 }
 

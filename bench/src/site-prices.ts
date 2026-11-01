@@ -240,7 +240,11 @@ export const MORE = ${JSON.stringify(
 					: {
 							// A free plan is free billed either way.
 							monthly:
-								cell.billed === "monthly" || cell.usd === 0 ? cell.usd : (cell.monthly ?? null),
+								cell.billed === "monthly" || cell.usd === 0
+									? cell.usd
+									: "monthly" in cell
+										? (cell.monthly ?? null)
+										: null,
 							yearly: cell.billed === "yearly" ? cell.usd : null,
 							from: cell.prefix === "from",
 						},

@@ -56,5 +56,8 @@ packages/astro/skills/
 research/
 query-lab/
 
+# Written by scripts/lab-config.ts for a lab deployment, from the test deployment's config.
+apps/edge-self/wrangler.lab.jsonc
+
 # Written by Hyper Hivemind for agents working here: local, not part of the repo.
 /CLAUDE.md

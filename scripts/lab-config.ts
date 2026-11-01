@@ -28,7 +28,8 @@ const { values } = parseArgs({
 const NAME = values.name as string;
 const ACCOUNT = process.env.CLOUDFLARE_ACCOUNT_ID;
 const TOKEN = process.env.CLOUDFLARE_API_TOKEN;
-if (!ACCOUNT || !TOKEN) throw new Error("CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN: from .env");
+if (!ACCOUNT || !TOKEN)
+	throw new Error("CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN: from .env");
 
 interface Binding {
 	name: string;
@@ -53,9 +54,10 @@ async function api<T>(path: string): Promise<T> {
 
 const live = await api<{ bindings: Binding[] }>(`/workers/scripts/${NAME}/settings`);
 const byName = new Map(live.bindings.map((binding) => [binding.name, binding]));
-const workflows = await api<Array<{ name: string; class_name: string; script_name: string }>>(
-	"/workflows?per_page=100",
-);
+const workflows =
+	await api<Array<{ name: string; class_name: string; script_name: string }>>(
+		"/workflows?per_page=100",
+	);
 
 /** JSONC as wrangler reads it: comments and trailing commas outside strings dropped. */
 function parseJsonc(text: string): unknown {
@@ -78,8 +80,9 @@ function parseJsonc(text: string): unknown {
 }
 
 // oxlint-disable-next-line typescript/no-explicit-any -- wrangler's config, as a template
-const template = parseJsonc(readFileSync("apps/edge-self/wrangler.jsonc", "utf8")) as Record<string, any>;
-const config: Record<string, any> = structuredClone(template);
+type Config = Record<string, any>;
+const template = parseJsonc(readFileSync("apps/edge-self/wrangler.jsonc", "utf8")) as Config;
+const config: Config = structuredClone(template);
 config.name = NAME;
 
 // Vars: the install's own, then the lab's.
@@ -153,10 +156,12 @@ config.workflows = config.workflows.map((one: { class_name: string }) => {
 });
 
 config.services = [{ binding: "AUTH", service: byName.get("AUTH")?.service ?? `${NAME}-auth` }];
-config.ratelimits = (config.ratelimits ?? []).map((one: { name: string; namespace_id: string }) => ({
-	...one,
-	namespace_id: byName.get(one.name)?.namespace_id ?? one.namespace_id,
-}));
+config.ratelimits = (config.ratelimits ?? []).map(
+	(one: { name: string; namespace_id: string }) => ({
+		...one,
+		namespace_id: byName.get(one.name)?.namespace_id ?? one.namespace_id,
+	}),
+);
 // The lab sends no mail.
 delete config.send_email;
 if (values["k2-stream"]) config.k2 = [{ binding: "LAB_K2", stream: values["k2-stream"] }];
