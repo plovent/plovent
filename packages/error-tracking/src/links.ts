@@ -1,9 +1,9 @@
 /**
  * A batch's links gathered into one call to its project's issue store, as
  * PostHog's cymbal resolves each fingerprint once a Kafka batch of up to
- * 1,000 events (`stages/linking`). The issue store is one object a project,
- * which takes one call at a time, so a call a batch, not a call a request,
- * is what an error storm's load on it comes to.
+ * 1,000 events (`stages/linking`). The issue store's shards each take one
+ * call at a time, and one issue is one shard's, so a call a batch, not a
+ * call a request, is what an error storm of one exception comes to.
  *
  * Gathered only within one invocation: a queue consumer's batch, named by
  * the object ingest is given for it (`ExceptionContext.batch`). Never across

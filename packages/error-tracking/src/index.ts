@@ -168,7 +168,7 @@ export {
 	linkWithLifecycle,
 	type MergeResult,
 	memoryIssueStore,
-	objectIssueStore,
+	type ProjectCalls,
 	type ReleaseFields,
 	type RuleChange,
 	type RuleFields,
@@ -178,12 +178,26 @@ export {
 	type SplitFingerprint,
 	type StoredFingerprint,
 	type StoredIssue,
+	type ShardCalls,
 	type SymbolStore,
 	SERVER_JOIN_LIMIT,
 	SERVER_JOIN_MS,
 	serverOccurrencesFor,
 	tableStore,
 } from "./store.ts";
+export {
+	ISSUE_SHARDS,
+	projectObjectName,
+	shardName,
+	slotOfFingerprint,
+	slotOfIssue,
+} from "./shards.ts";
+export {
+	memoryShardedIssueStore,
+	objectIssueStore,
+	shardedIssueStore,
+	ShardMemory,
+} from "./sharded.ts";
 export { LINK_MAX_ITEMS, LINK_WINDOW_MS, LinkGathering } from "./links.ts";
 export {
 	type BatchContext,

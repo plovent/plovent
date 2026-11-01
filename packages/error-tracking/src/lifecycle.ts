@@ -8,11 +8,14 @@
  * `products/error_tracking/backend/temporal/lifecycle/side_effects.py`,
  * `produce_issue_lifecycle_internal_event`).
  *
- * Here the issues object finds them in the same call that links a batch's
+ * Here the issue's shard finds them in the same call that links a batch's
  * fingerprints, so nothing waits for the batched tables and no request is
  * made unless one fires: an issue's exceptions are counted in five-minute
  * buckets beside its fingerprints, as cymbal counts them in Redis, and a
- * spike is judged against the hour before.
+ * spike is judged against the hour before. The project's part, its
+ * baseline and its issue-created budget, is asked of the project's
+ * object and the other shards only where it decides something
+ * (`sharded.ts`).
  *
  * And Plovent's own, for alerts an agent may act on (API.md §5.22): an issue
  * that reached a number of occurrences from a number of visitors within a
@@ -418,6 +421,35 @@ const SPIKE_CONFIG = "spike_detection_config";
 const THRESHOLD_CONFIG = "threshold_config";
 const CREATED_BUDGET = "issue_created_budget";
 
+/**
+ * Issue-created notices charged to the project's budget together, in order,
+ * a token each (`charge`): how many of the first `count` it admits, and,
+ * where it refused one, when it earns the next token, epoch ms. Every one
+ * is admitted where `perHour` is 0 or less.
+ */
+export function admitCreated(
+	tables: LifecycleTables,
+	count: number,
+	perHour: number,
+	now: number,
+): { admitted: number; next_at: number | null } {
+	if (perHour <= 0 || count <= 0) return { admitted: Math.max(0, count), next_at: null };
+	let budget = tables.setting<Budget>(CREATED_BUDGET);
+	let admitted = 0;
+	while (admitted < count) {
+		const paid = charge(budget, perHour, now);
+		budget = paid.budget;
+		if (!paid.admitted) break;
+		admitted++;
+	}
+	if (budget) tables.putSetting(CREATED_BUDGET, budget);
+	const next_at =
+		admitted < count && budget
+			? budget.at + Math.ceil(((1 - budget.tokens) * 3_600_000) / perHour)
+			: null;
+	return { admitted, next_at };
+}
+
 export function spikeConfigOf(tables: LifecycleTables): SpikeDetectionConfig {
 	return {
 		...DEFAULT_SPIKE_DETECTION_CONFIG,
@@ -464,15 +496,30 @@ export interface Linked {
 	occurredAt: number;
 }
 
+/** The project's buckets by their start: its exceptions in each, and how many issues had any. */
+export type ProjectRows = Map<number, { exceptions: number; issues: number }>;
+
 export interface LifecycleOptions {
 	/** Issue-created notices a project may send an hour; none counted at 0 or less. */
 	createdPerHour?: number;
 	/** A new notice's id. */
 	uuid: (now: number) => string;
+	/**
+	 * The project's buckets, where the tables hold only part of it (a shard,
+	 * `shards.ts`): null where they are not to hand. Unset, the tables' own
+	 * are the project's, as one object holding the project has them.
+	 */
+	project?: ProjectRows | null;
+	/**
+	 * Told of each issue whose spike waits on the project's buckets, with
+	 * its first item's place, where `project` is null: an issue that may
+	 * spike with no hour of its own, judged by the project's baseline.
+	 */
+	deferred?: (issueId: string, index: number) => void;
 }
 
 /** Where an item's exception came from, for its notices: only where it said. */
-const withOccurrence = (item: Linked) =>
+const withOccurrence = (item: Pick<Linked, "occurrence">) =>
 	item.occurrence && Object.keys(item.occurrence).length > 0
 		? { occurrence: { ...item.occurrence } }
 		: {};
@@ -573,30 +620,91 @@ export function lifecycleOf(
 		});
 	}
 
-	// The spikes: each counted issue's hour against its baseline, then its cooldown.
+	// The spikes: each counted issue's hour against its baseline, then its cooldown, said of its first item.
+	const firstItems = [...counts.keys()].map(
+		(issueId) => linked[firsts.get(issueId) as number] as Linked,
+	);
+	let project = options.project === undefined ? tables.projectBuckets(oldest) : options.project;
+	let judging = firstItems;
+	if (project === null) {
+		// Without the project's buckets, an issue that may spike on its baseline waits for them.
+		const waiting = new Set(waitingOnProject(tables, firstItems, spikeConfigOf(tables), now));
+		for (const issueId of waiting) options.deferred?.(issueId, firsts.get(issueId) as number);
+		judging = firstItems.filter((item) => !waiting.has(item.issue.id));
+		// None judged now reads them: each has an hour of its own, or is under the threshold.
+		project = new Map();
+	}
+	for (const [k, notice] of spikesOf(tables, judging, project, now, options.uuid).entries()) {
+		const item = judging[k] as Linked;
+		if (notice) notices[firsts.get(item.issue.id) as number]?.push(notice);
+	}
+
+	if (threshold.enabled) thresholdsOf(tables, linked, notices, threshold, now, options.uuid);
+	return notices;
+}
+
+/** What an issue's spike is judged of: the issue, and the item said of. */
+export type SpikeCandidate = Pick<Linked, "issue" | "fingerprint" | "occurrence">;
+
+/** The candidates that may spike with no hour of their own: those judged by the project's baseline. */
+function waitingOnProject(
+	tables: LifecycleTables,
+	candidates: readonly SpikeCandidate[],
+	config: SpikeDetectionConfig,
+	now: number,
+): string[] {
+	const starts = bucketStarts(now);
+	const rows = tables.issueBuckets(
+		candidates.map((one) => one.issue.id),
+		starts[starts.length - 1] as number,
+	);
+	return candidates.flatMap(({ issue }) => {
+		const values = starts.map((start) => rows.get(issue.id)?.get(start));
+		const quiet = values.slice(1).every((value) => value === undefined);
+		return quiet && (values[0] ?? 0) >= config.threshold ? [issue.id] : [];
+	});
+}
+
+/**
+ * Each candidate's spike, or null: its hour against its baseline, its own
+ * or the project's from `project`, then its cooldown; a spike seen kept.
+ */
+function spikesOf(
+	tables: LifecycleTables,
+	candidates: readonly SpikeCandidate[],
+	project: ProjectRows,
+	now: number,
+	uuid: (now: number) => string,
+): Array<LifecycleNotice | null> {
+	if (candidates.length === 0) return [];
+	const starts = bucketStarts(now);
 	const config = spikeConfigOf(tables);
-	const issueRows = tables.issueBuckets([...counts.keys()], oldest);
-	const projectRows = tables.projectBuckets(oldest);
-	const spikes = spikingIssues(
-		[...counts.keys()].map((issueId) => ({
-			issueId,
-			values: starts.map((start) => issueRows.get(issueId)?.get(start) ?? null),
-		})),
-		{
-			exceptions: starts.map((start) => projectRows.get(start)?.exceptions ?? null),
-			issues: starts.map((start) => projectRows.get(start)?.issues ?? 0),
-		},
-		config,
+	const issueRows = tables.issueBuckets(
+		candidates.map((one) => one.issue.id),
+		starts[starts.length - 1] as number,
+	);
+	const spikes = new Map(
+		spikingIssues(
+			candidates.map(({ issue }) => ({
+				issueId: issue.id,
+				values: starts.map((start) => issueRows.get(issue.id)?.get(start) ?? null),
+			})),
+			{
+				exceptions: starts.map((start) => project.get(start)?.exceptions ?? null),
+				issues: starts.map((start) => project.get(start)?.issues ?? 0),
+			},
+			config,
+		).map((spike) => [spike.issueId, spike]),
 	);
 	const snooze = config.snooze_duration_minutes * 60_000;
 	let saved = false;
-	for (const spike of spikes) {
+	const out = candidates.map((item): LifecycleNotice | null => {
+		const spike = spikes.get(item.issue.id);
+		if (!spike) return null;
 		const until = tables.cooldownUntil(spike.issueId);
-		if (until !== null && until > now) continue;
+		if (until !== null && until > now) return null;
 		tables.setCooldown(spike.issueId, now + snooze);
-		const index = firsts.get(spike.issueId) as number;
-		const item = linked[index] as Linked;
-		const id = options.uuid(now);
+		const id = uuid(now);
 		tables.putSpikeEvent({
 			id,
 			issue_id: spike.issueId,
@@ -605,7 +713,7 @@ export function lifecycleOf(
 			current_bucket_value: spike.current_bucket_value,
 		});
 		saved = true;
-		notices[index]?.push({
+		return {
 			event: ISSUE_SPIKING,
 			id,
 			issue: item.issue,
@@ -615,12 +723,25 @@ export function lifecycleOf(
 			detected_at: now,
 			...withOccurrence(item),
 			at: now,
-		});
-	}
+		};
+	});
 	if (saved) tables.pruneSpikeEvents(now - SPIKE_EVENT_DAYS * 86_400_000);
+	return out;
+}
 
-	if (threshold.enabled) thresholdsOf(tables, linked, notices, threshold, now, options.uuid);
-	return notices;
+/**
+ * The spikes `lifecycleOf` left waiting on the project's buckets, judged
+ * once they are to hand: each candidate's notice, or null. Its counts are
+ * as they are now, which a call between may have added to.
+ */
+export function judgeSpikes(
+	tables: LifecycleTables,
+	candidates: readonly SpikeCandidate[],
+	project: ProjectRows,
+	now: number,
+	uuid: (now: number) => string,
+): Array<LifecycleNotice | null> {
+	return spikesOf(tables, candidates, project, now, uuid);
 }
 
 /**

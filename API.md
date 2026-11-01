@@ -4358,8 +4358,24 @@ processor, cymbal, at `6e7cc9f`), held to PostHog's tests and test data in
 `@plovent/error-tracking` and to its API's in `errortracking.node.test.ts`
 and `errorissues.node.test.ts`. Each exception is grouped into an issue by
 its fingerprint as it is ingested; the issues, their fingerprints and the
-rules live in the project's issues object (`ISSUES`). A deployment without
-it stores exceptions as sent.
+rules live in the project's issues objects (`ISSUES`). A deployment without
+them stores exceptions as sent.
+
+**Where issues are kept**: a project's issues are spread over 32 shards,
+`issue-shard:32:<slot>:<project>`, so an error storm across many issues
+is spread too. A fingerprint is first linked in its own shard, by its
+hash, which makes the issue there; an issue's id names its shard; and an
+issue, its fingerprints and everything counted of it live in one shard,
+so every judgment of it is made on all of its numbers. A merge moves the
+sources' fingerprints into the target's shard, and their own shards say
+where they went. The project's object, `issues:<project>`, keeps its
+rules, spike and threshold settings (copied to every shard), symbol
+sets, releases, frames, Cloudflare connection and issue-created budget.
+Ingest calls each shard a batch touches once, and the project's object
+only for a batch that set a notice off. One issue is still one shard's:
+a storm of a single exception calls it once a batch, which a queue
+consumer's batching bounds. The number never changes, as every issue
+would move.
 
 **At ingest**, every `$exception` event is processed as cymbal processes
 it, before it is stored:
@@ -4401,14 +4417,18 @@ it, before it is stored:
   `$exception_fingerprint_record`, `$exception_issue_id` and
   `$exception_release`. Its `$set` and `$set_once` go, as PostHog's
   pipeline takes them off.
-- Should the issues object fail, the batch's exceptions are stored as sent:
-  their issues are lost, never the events.
+- Should a shard fail, the batch's exceptions are stored as sent: their
+  issues are lost, never the events. Should only the project's object fail
+  after, the issues stand, issue-created notices are not sent and the rest
+  go without the Worker's occurrences.
 
 **As it happens**, what PostHog's error tracking alerts ride on (cymbal's
 spike detection and notifications, and `lifecycle_events.py`, at PostHog
-`5593f28637`): the issues object judges each batch's issues in the same
+`5593f28637`): each issue's shard judges a batch's issues in the same
 call that links them, so ingest makes no request of its own until one
-fires.
+fires. An issue with no exceptions in the hour before is judged on the
+project's baseline, summed across shards, once a five-minute bucket a
+shard, and only when it reaches the threshold.
 - **Made**: an issue's first exception sends
   `$error_tracking_issue_created`, at most 1,000 a project an hour, PostHog's
   token bucket refilling as the hour goes (`ERROR_TRACKING_NOTIFICATIONS_PER_HOUR`

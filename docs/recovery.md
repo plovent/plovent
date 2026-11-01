@@ -81,7 +81,7 @@ the record, and never touch erasures.
 | --- | --- | --- |
 | `FLAGS` | `flags:<project>` | Flags, cohorts, experiments, surveys, the project's settings, the activity record, evaluations |
 | `LIBRARY` | `library:<project>` | Insights, dashboards, alerts, subscriptions, annotations, notebooks, playlists, endpoints, skills, prompts |
-| `ISSUES` | `issues:<project>` | Error tracking's issues and rules, symbol sets, the Cloudflare connection |
+| `ISSUES` | `issues:<project>`; `issue-shard:32:<slot>:<project>`, 32 a project | The project's error tracking rules and settings, symbol sets, the Cloudflare connection; each shard, the issues that live in it |
 | `DESTINATIONS` | `destinations:<project>` | Destinations' health, logs and metrics |
 | `WAREHOUSE`, `BATCH_EXPORTS` | `warehouse:<project>`, `batch-exports:<project>` | Imports and views; batch exports |
 | `ROLLUP_CURSOR`, `HEALTH` | `cursor`, `health` | Rebuilt by the cron as it runs: never worth restoring |

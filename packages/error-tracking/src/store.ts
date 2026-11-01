@@ -1,19 +1,24 @@
 /**
- * A project's issues, where they are kept: one Durable Object per project,
- * its SQLite holding each issue, the fingerprints that are in it, and the
- * project's error tracking rules (PostHog's `posthog_errortrackingissue`,
+ * A project's issues, where they are kept: each issue, the fingerprints
+ * that are in it and what is counted of it in one of the project's shards,
+ * Durable Objects with SQLite (`shards.ts`), and the project's error
+ * tracking rules in its own object (PostHog's `posthog_errortrackingissue`,
  * `…issuefingerprintv2` and `…rule` tables at `6e7cc9f`).
  *
  * - **Ingest links** each new exception's fingerprint to its issue in one
- *   call per batch: a new fingerprint makes an issue, a resolved issue is
- *   reopened, and a suppressed one drops the event. One object per project
- *   is one writer, so two events of a new fingerprint make one issue.
+ *   call per batch and shard: a new fingerprint makes an issue, a resolved
+ *   issue is reopened, and a suppressed one drops the event. A fingerprint
+ *   is linked in one shard, one writer, so two events of a new fingerprint
+ *   make one issue.
  * - **A merge or a split moves fingerprints**, each move counted in the
  *   fingerprint's `version`. An event keeps the issue it was linked to;
  *   questions read the moved fingerprints' issues from here (`overrides`).
  *
  * The operations are written once, over the tables (`IssueTables`), which
- * SQLite keeps in the object and maps keep in memory for tests.
+ * SQLite keeps in the objects and maps keep in memory for tests: one set
+ * of tables a project (`tableStore`, `memoryIssueStore`), or a shard's
+ * (`shardStore`) and the project's object's (`projectStore`), which
+ * `sharded.ts` makes one store of.
  */
 
 import { DurableObject } from "cloudflare:workers";
@@ -31,7 +36,10 @@ import {
 } from "./cloudflare.ts";
 import { type Severity, SEVERITIES, uuidV7 } from "./exceptions.ts";
 import {
+	admitCreated,
+	type ForgottenVisitors,
 	type IssueActivity,
+	judgeSpikes,
 	LIFECYCLE_SCHEMA,
 	type LifecycleNotice,
 	type LifecycleTables,
@@ -41,7 +49,10 @@ import {
 	liveCounts,
 	MapLifecycleTables,
 	type Occurrence,
+	type ProjectRows,
 	type ServerOccurrence,
+	bucketStart,
+	CREATED_NOTICES_PER_HOUR,
 	type SpikeDetectionConfig,
 	spikeConfigOf,
 	type SpikeEvent,
@@ -53,6 +64,7 @@ import {
 } from "./lifecycle.ts";
 import type { LinkItem, LinkOutcome } from "./process.ts";
 import { type RuleKind, ruleOrder, type StoredRule } from "./rules.ts";
+import { issueIdIn, type ShardPlace, shardOf, slotOfFingerprint } from "./shards.ts";
 import {
 	checkUploads,
 	createRelease,
@@ -143,6 +155,12 @@ export interface IssueTables {
 	putFingerprint(row: StoredFingerprint): void;
 	fingerprintsOf(issueId: string): StoredFingerprint[];
 	fingerprints(): StoredFingerprint[];
+	/** A fingerprint let go of, where it is still in that issue. */
+	deleteFingerprint(value: string, issueId: string): void;
+	/** The shard a fingerprint that is not here now lives in, kept by its own shard; null for none. */
+	route(value: string): number | null;
+	putRoute(value: string, slot: number): void;
+	deleteRoute(value: string): void;
 	rule(id: string): StoredRule | null;
 	putRule(rule: StoredRule): void;
 	deleteRule(id: string): void;
@@ -164,50 +182,72 @@ export function linkFingerprints(
 	return linkTracked(tables, items, now).map(({ outcome }) => outcome);
 }
 
-/** Each item's outcome, with the issue as its link left it: `linkFingerprints`'s work. */
+/**
+ * Each item's outcome, with the issue as its link left it: `linkFingerprints`'s
+ * work. A fingerprint's first item in the call reads its issue; the rest take
+ * it as that left it, active or suppressed, so a storm of one exception costs
+ * its issue's tables a read a call, not one an event.
+ */
 function linkTracked(
 	tables: IssueTables,
 	items: readonly LinkItem[],
 	now: number,
 ): Array<{ outcome: LinkOutcome; issue: StoredIssue }> {
+	const settled = new Map<string, StoredIssue>();
 	return items.map((item) => {
-		const known = tables.fingerprint(item.fingerprint);
-		if (known) {
-			const issue = tables.issue(known.issue_id);
-			if (issue) {
-				if (issue.status === "suppressed") {
-					return { outcome: { issueId: issue.id, suppressed: true }, issue };
-				}
-				// `maybe_reopen`: any status but active and suppressed is made active.
-				if (issue.status !== "active") {
-					const reopened: StoredIssue = { ...issue, status: "active" };
-					tables.putIssue(reopened);
-					return {
-						outcome: { issueId: issue.id, suppressed: false, reopened: true },
-						issue: reopened,
-					};
-				}
-				return { outcome: { issueId: issue.id, suppressed: false }, issue };
-			}
-		}
-		const issue: StoredIssue = {
-			id: item.newIssueId,
-			status: "active",
-			severity: item.severity ?? null,
-			name: item.name,
-			description: item.description,
-			created_at: now,
-		};
-		tables.putIssue(issue);
-		tables.putFingerprint({
-			fingerprint: item.fingerprint,
-			issue_id: issue.id,
-			version: 0,
-			first_seen: item.firstSeen,
-			created_at: now,
-		});
-		return { outcome: { issueId: issue.id, suppressed: false, created: true }, issue };
+		const kept = settled.get(item.fingerprint);
+		if (kept)
+			return {
+				outcome: { issueId: kept.id, suppressed: kept.status === "suppressed" },
+				issue: kept,
+			};
+		const linked = linkOne(tables, item, now);
+		settled.set(item.fingerprint, linked.issue);
+		return linked;
 	});
+}
+
+function linkOne(
+	tables: IssueTables,
+	item: LinkItem,
+	now: number,
+): { outcome: LinkOutcome; issue: StoredIssue } {
+	const known = tables.fingerprint(item.fingerprint);
+	if (known) {
+		const issue = tables.issue(known.issue_id);
+		if (issue) {
+			if (issue.status === "suppressed") {
+				return { outcome: { issueId: issue.id, suppressed: true }, issue };
+			}
+			// `maybe_reopen`: any status but active and suppressed is made active.
+			if (issue.status !== "active") {
+				const reopened: StoredIssue = { ...issue, status: "active" };
+				tables.putIssue(reopened);
+				return {
+					outcome: { issueId: issue.id, suppressed: false, reopened: true },
+					issue: reopened,
+				};
+			}
+			return { outcome: { issueId: issue.id, suppressed: false }, issue };
+		}
+	}
+	const issue: StoredIssue = {
+		id: item.newIssueId,
+		status: "active",
+		severity: item.severity ?? null,
+		name: item.name,
+		description: item.description,
+		created_at: now,
+	};
+	tables.putIssue(issue);
+	tables.putFingerprint({
+		fingerprint: item.fingerprint,
+		issue_id: issue.id,
+		version: 0,
+		first_seen: item.firstSeen,
+		created_at: now,
+	});
+	return { outcome: { issueId: issue.id, suppressed: false, created: true }, issue };
 }
 
 /** How the store makes notices: the issue-created budget, and new notices' ids. */
@@ -289,19 +329,7 @@ export function linkWithLifecycle(
 	joinServer?: (occurrence: Occurrence | undefined, now: number) => ServerOccurrence[],
 ): LinkOutcome[] {
 	const tracked = linkTracked(tables, items, now);
-	const linked: Linked[] = tracked.map(({ outcome, issue }, index) => {
-		const item = items[index] as LinkItem;
-		return {
-			issue,
-			fingerprint: item.fingerprint,
-			created: outcome.created === true,
-			reopened: outcome.reopened === true,
-			suppressed: outcome.suppressed,
-			occurredAt: item.firstSeen,
-			...(item.occurrence ? { occurrence: item.occurrence } : {}),
-		};
-	});
-	const notices = lifecycleOf(lifecycle, linked, now, {
+	const notices = lifecycleOf(lifecycle, linkedOf(tracked, items), now, {
 		...(options.createdPerHour === undefined ? {} : { createdPerHour: options.createdPerHour }),
 		uuid: (at) => uuidV7(at),
 	});
@@ -314,6 +342,211 @@ export function linkWithLifecycle(
 			joined.length > 0 ? said.map((notice) => ({ ...notice, server_occurrences: joined })) : said;
 		return { ...outcome, notices: withServer };
 	});
+}
+
+/** What the lifecycle needs of each item's link. */
+function linkedOf(
+	tracked: ReadonlyArray<{ outcome: LinkOutcome; issue: StoredIssue }>,
+	items: readonly LinkItem[],
+): Linked[] {
+	return tracked.map(({ outcome, issue }, index) => {
+		const item = items[index] as LinkItem;
+		return {
+			issue,
+			fingerprint: item.fingerprint,
+			created: outcome.created === true,
+			reopened: outcome.reopened === true,
+			suppressed: outcome.suppressed,
+			occurredAt: item.firstSeen,
+			...(item.occurrence ? { occurrence: item.occurrence } : {}),
+		};
+	});
+}
+
+// ---------------------------------------------------------------------------
+// A shard's operations (`shards.ts`), over its tables.
+
+/** What a shard answers an item: its outcome, or the shard its fingerprint lives in now. */
+export type ShardOutcome = LinkOutcome | { moved: number };
+
+/** A shard's link of the items it was given. */
+export interface ShardLinked {
+	outcomes: ShardOutcome[];
+	/** Issues whose spike waits on the project's buckets, with their first item's place in the call. */
+	deferred: Array<{ issueId: string; index: number }>;
+}
+
+/** One of the project's buckets, as a shard counted it or the shards together. */
+export interface ProjectRow {
+	bucket: number;
+	exceptions: number;
+	issues: number;
+}
+
+/**
+ * Where a fingerprint is linked, asked of one shard: here, where it is in
+ * one of this shard's issues; where its own shard says a merge moved it;
+ * else its own shard, which makes its issue when it is new.
+ */
+function linkedIn(tables: IssueTables, fingerprint: string, place: Slot): number {
+	if (tables.fingerprint(fingerprint)) return place.slot;
+	return tables.route(fingerprint) ?? slotOfFingerprint(fingerprint, place.shards);
+}
+
+/** Which shard this is, of how many. */
+export type Slot = Pick<ShardPlace, "slot" | "shards">;
+
+/**
+ * A batch's items linked in one shard, as `linkWithLifecycle` links them in
+ * one object, but for what is the project's: no issue-created notice is
+ * charged to its budget and no Worker's occurrence joined here, as both are
+ * kept in the project's object (`settleNotices`); and an issue that may spike
+ * on the project's baseline waits for its buckets (`deferred`) where
+ * `project` is null. An item whose fingerprint lives in another shard is
+ * answered with that shard. An issue made here takes an id that names it.
+ */
+export function linkInShard(
+	tables: IssueTables,
+	lifecycle: LifecycleTables,
+	items: readonly LinkItem[],
+	now: number,
+	place: Slot,
+	project: ProjectRows | null,
+): ShardLinked {
+	const outcomes: ShardOutcome[] = Array.from({ length: items.length });
+	const where = new Map<string, number>();
+	const here: number[] = [];
+	for (const [index, item] of items.entries()) {
+		let slot = where.get(item.fingerprint);
+		if (slot === undefined) {
+			slot = linkedIn(tables, item.fingerprint, place);
+			where.set(item.fingerprint, slot);
+		}
+		if (slot === place.slot) here.push(index);
+		else outcomes[index] = { moved: slot };
+	}
+	const local = here.map((index) => {
+		const item = items[index] as LinkItem;
+		return {
+			...item,
+			newIssueId: issueIdIn(item.newIssueId, place.slot, place.shards, () => uuidV7(now)),
+		};
+	});
+	const tracked = linkTracked(tables, local, now);
+	const deferred: ShardLinked["deferred"] = [];
+	const notices = lifecycleOf(lifecycle, linkedOf(tracked, local), now, {
+		createdPerHour: 0,
+		uuid: (at) => uuidV7(at),
+		project,
+		deferred: (issueId, k) => deferred.push({ issueId, index: here[k] as number }),
+	});
+	for (const [k, { outcome }] of tracked.entries()) {
+		const said = notices[k] ?? [];
+		outcomes[here[k] as number] = said.length > 0 ? { ...outcome, notices: said } : outcome;
+	}
+	return { outcomes, deferred };
+}
+
+/**
+ * A merge's fingerprints taken into its target, in the target's shard:
+ * each in it now, its move counted on the version it had; false, and
+ * nothing taken, where the target is not here.
+ */
+export function adoptFingerprints(
+	tables: IssueTables,
+	targetId: string,
+	rows: readonly StoredFingerprint[],
+): boolean {
+	if (!tables.issue(targetId)) return false;
+	for (const row of rows) {
+		tables.putFingerprint({ ...row, issue_id: targetId, version: row.version + 1 });
+		tables.deleteRoute(row.fingerprint);
+	}
+	return true;
+}
+
+/** A merged issue let go of in its shard: it, and those of its fingerprints still in it. */
+export function dropIssue(
+	tables: IssueTables,
+	issueId: string,
+	fingerprints: readonly string[],
+): void {
+	for (const fingerprint of fingerprints) tables.deleteFingerprint(fingerprint, issueId);
+	tables.deleteIssue(issueId);
+}
+
+/** Where fingerprints went, kept by their own shard: none kept for those that came home. */
+export function routeFingerprints(
+	tables: IssueTables,
+	fingerprints: readonly string[],
+	slot: number,
+	place: Slot,
+): void {
+	for (const fingerprint of fingerprints) {
+		if (slot === place.slot) tables.deleteRoute(fingerprint);
+		else tables.putRoute(fingerprint, slot);
+	}
+}
+
+/** Where a fingerprint's issue is, asked of a shard: here, its id; elsewhere, that shard; null for none. */
+export function fingerprintIn(
+	tables: IssueTables,
+	fingerprint: string,
+	place: Slot,
+): string | { moved: number } | null {
+	const known = tables.fingerprint(fingerprint);
+	if (known) return known.issue_id;
+	const slot = linkedIn(tables, fingerprint, place);
+	return slot === place.slot ? null : { moved: slot };
+}
+
+// ---------------------------------------------------------------------------
+// The project's object's own: what the shards leave to it.
+
+/** What a batch's notices ask of the project's object, an item a time. */
+export interface NoticeAsk {
+	/** Whether it said its issue was made, which the budget is charged for. */
+	created: boolean;
+	/** Whether it said anything else: a reopening, a spike, a threshold. */
+	others: boolean;
+	occurrence?: Occurrence;
+}
+
+/** What the project's object answers a batch's notices. */
+export interface NoticesSettled {
+	/** How many of the asks that said an issue was made may say so: the first ones. */
+	created: number;
+	/** The Worker's occurrences joined to each ask that still says something. */
+	server: ServerOccurrence[][];
+	/** Where the budget refused one, when it earns its next token, epoch ms. */
+	next_at: number | null;
+}
+
+/**
+ * A batch's notices settled in the project's object: its issue-created
+ * notices charged to the budget in order, and the Worker's occurrences
+ * joined to each item that still says something, as `linkWithLifecycle`
+ * does in one object.
+ */
+export function settleNotices(
+	lifecycle: LifecycleTables,
+	cloudflare: CloudflareTables,
+	asks: readonly NoticeAsk[],
+	now: number,
+	perHour: number,
+): NoticesSettled {
+	const { admitted, next_at } = admitCreated(
+		lifecycle,
+		asks.filter((ask) => ask.created).length,
+		perHour,
+		now,
+	);
+	let left = admitted;
+	const server = asks.map((ask) => {
+		const made = ask.created && left-- > 0;
+		return made || ask.others ? serverOccurrencesFor(cloudflare, ask.occurrence, now) : [];
+	});
+	return { created: admitted, server, next_at };
 }
 
 export function issueView(tables: IssueTables, issue: StoredIssue): IssueView {
@@ -392,6 +625,7 @@ export function splitIssue(
 	id: string,
 	fingerprints: readonly SplitFingerprint[],
 	now: number,
+	newId: (now: number) => string = uuidV7,
 ): string[] | null {
 	const issue = tables.issue(id);
 	if (!issue) return null;
@@ -402,7 +636,7 @@ export function splitIssue(
 		if (!row) continue;
 		owned.delete(requested.fingerprint);
 		const split: StoredIssue = {
-			id: uuidV7(now),
+			id: newId(now),
 			status: "active",
 			severity: null,
 			name: requested.name ?? "Untitled issue",
@@ -784,10 +1018,10 @@ function symbolStore(
 }
 
 /** PostHog's `list_spike_events`: filtered by issue and time, ordered, then a page. */
-export function spikeEventsOf(
-	all: readonly SpikeEvent[],
+export function spikeEventsOf<T extends SpikeEvent>(
+	all: readonly T[],
 	query: SpikeEventsQuery,
-): { results: SpikeEvent[]; count: number } {
+): { results: T[]; count: number } {
 	const issues = query.issueIds && query.issueIds.length > 0 ? new Set(query.issueIds) : null;
 	const kept = all.filter(
 		(event) =>
@@ -905,7 +1139,177 @@ export function tableStore(
 }
 
 // ---------------------------------------------------------------------------
-// In SQLite, in the project's object.
+// The calls the store across shards makes (`sharded.ts`): a shard's, and the
+// project's object's own.
+
+/** A spike `link` left waiting: the issue, and its first item in the call. */
+export interface SpikeAsk {
+	issueId: string;
+	fingerprint: string;
+	occurrence?: Occurrence;
+}
+
+/** The project's settings a shard judges by, the project's object's copied to it. */
+export interface ShardSettings {
+	spike?: SpikeDetectionConfig;
+	threshold?: ThresholdConfig;
+}
+
+/** What a shard is asked: the issues it keeps, and its part of a move or an erasure. */
+export interface ShardCalls {
+	link(items: LinkItem[], now: number): Promise<ShardLinked>;
+	/** The spikes its link left waiting, judged with the project's buckets before the current one. */
+	judgeSpikes(
+		asks: SpikeAsk[],
+		project: ProjectRow[],
+		now: number,
+	): Promise<Array<LifecycleNotice | null>>;
+	/** Its own part of the project's buckets from `from` on. */
+	projectBuckets(from: number): Promise<ProjectRow[]>;
+	issueOfFingerprint(fingerprint: string): Promise<string | { moved: number } | null>;
+	getIssue(id: string): Promise<IssueView | null>;
+	updateIssue(id: string, change: IssueChange): Promise<IssueView | null>;
+	setStatus(ids: string[], status: IssueStatus): Promise<string[]>;
+	listIssues(): Promise<IssueView[]>;
+	fingerprints(issueId?: string): Promise<StoredFingerprint[]>;
+	overrides(): Promise<Array<{ fingerprint: string; issue_id: string }>>;
+	live(issueIds: string[], now: number): Promise<Record<string, IssueLive>>;
+	spikeEvents(query: SpikeEventsQuery): Promise<{ results: NamedSpikeEvent[]; count: number }>;
+	splitIssue(id: string, fingerprints: SplitFingerprint[], now: number): Promise<string[] | null>;
+	adoptFingerprints(targetId: string, rows: StoredFingerprint[]): Promise<boolean>;
+	dropIssue(issueId: string, fingerprints: string[]): Promise<void>;
+	routeFingerprints(fingerprints: string[], slot: number): Promise<void>;
+	useSettings(settings: ShardSettings): Promise<void>;
+	activitySessions(distinctIds: string[]): Promise<string[]>;
+	forgetActivity(distinctIds: string[], sessions: string[]): Promise<ForgottenVisitors>;
+}
+
+/** What the project's object is asked beside its rules, settings, symbols and Cloudflare connection. */
+export interface ProjectCalls {
+	settleNotices(asks: NoticeAsk[], now: number): Promise<NoticesSettled>;
+	/** The project's merges and splits held for this caller, one at a time: a token, or null while another holds them. */
+	holdMoves(): Promise<string | null>;
+	endMoves(token: string): Promise<void>;
+	/** The sessions of the Worker's occurrences kept under these ids. */
+	occurrenceSessions(distinctIds: string[]): Promise<string[]>;
+	/** The Worker's occurrences under these ids or in these sessions deleted: how many. */
+	eraseOccurrences(distinctIds: string[], sessions: string[]): Promise<number>;
+}
+
+/**
+ * A shard's calls over its tables. The project's buckets it was last given
+ * are kept for the bucket they were given in: closed buckets do not change,
+ * so a shard asks for them at most once a bucket, and only when an issue may
+ * spike with no hour of its own.
+ */
+export function shardStore(
+	tables: () => IssueTables,
+	lifecycle: () => LifecycleTables,
+	atomically: <T>(write: () => T) => T,
+	place: Slot,
+): ShardCalls {
+	const base = tableStore(tables, atomically, undefined, lifecycle);
+	let project: { bucket: number; rows: ProjectRows } | null = null;
+	const projectAt = (now: number) => (project?.bucket === bucketStart(now) ? project.rows : null);
+	return {
+		link: async (items, now) =>
+			atomically(() => linkInShard(tables(), lifecycle(), items, now, place, projectAt(now))),
+		judgeSpikes: async (asks, rows, now) => {
+			const kept: ProjectRows = new Map(
+				rows.map((row) => [row.bucket, { exceptions: row.exceptions, issues: row.issues }]),
+			);
+			project = { bucket: bucketStart(now), rows: kept };
+			return atomically(() => {
+				const issues = tables();
+				const found = asks.map((ask) => {
+					const issue = issues.issue(ask.issueId);
+					return issue
+						? {
+								issue,
+								fingerprint: ask.fingerprint,
+								...(ask.occurrence ? { occurrence: ask.occurrence } : {}),
+							}
+						: null;
+				});
+				const candidates = found.filter((one) => one !== null);
+				const judged = judgeSpikes(lifecycle(), candidates, kept, now, (at) => uuidV7(at));
+				let next = 0;
+				return found.map((one) => (one === null ? null : (judged[next++] ?? null)));
+			});
+		},
+		projectBuckets: async (from) =>
+			[...lifecycle().projectBuckets(from)].map(([bucket, row]) => ({ bucket, ...row })),
+		issueOfFingerprint: async (fingerprint) => fingerprintIn(tables(), fingerprint, place),
+		getIssue: base.getIssue,
+		updateIssue: base.updateIssue,
+		setStatus: base.setStatus,
+		listIssues: base.listIssues,
+		fingerprints: base.fingerprints,
+		overrides: base.overrides,
+		live: base.live,
+		spikeEvents: base.spikeEvents,
+		splitIssue: async (id, fingerprints, now) =>
+			atomically(() =>
+				splitIssue(tables(), id, fingerprints, now, (at) =>
+					issueIdIn(uuidV7(at), place.slot, place.shards, () => uuidV7(at)),
+				),
+			),
+		adoptFingerprints: async (targetId, rows) =>
+			atomically(() => adoptFingerprints(tables(), targetId, rows)),
+		dropIssue: async (issueId, fingerprints) =>
+			atomically(() => dropIssue(tables(), issueId, fingerprints)),
+		routeFingerprints: async (fingerprints, slot) =>
+			atomically(() => routeFingerprints(tables(), fingerprints, slot, place)),
+		useSettings: async (settings) =>
+			atomically(() => {
+				if (settings.spike) updateSpikeConfig(lifecycle(), settings.spike);
+				if (settings.threshold) updateThresholdConfig(lifecycle(), settings.threshold);
+			}),
+		activitySessions: async (distinctIds) => lifecycle().activitySessions(distinctIds),
+		forgetActivity: async (distinctIds, sessions) =>
+			atomically(() => lifecycle().forgetVisitors(distinctIds, sessions)),
+	};
+}
+
+/** How long a caller holds the project's merges and splits before another may: past any move's calls. */
+export const MOVES_HELD_MS = 30_000;
+
+/** The project's object's own calls, over its tables. */
+export function projectStore(
+	lifecycle: () => LifecycleTables,
+	cloudflare: () => CloudflareTables,
+	atomically: <T>(write: () => T) => T,
+	options: LifecycleStoreOptions = {},
+): ProjectCalls {
+	let held: { token: string; until: number } | null = null;
+	return {
+		settleNotices: async (asks, now) =>
+			atomically(() =>
+				settleNotices(
+					lifecycle(),
+					cloudflare(),
+					asks,
+					now,
+					options.createdPerHour ?? CREATED_NOTICES_PER_HOUR,
+				),
+			),
+		holdMoves: async () => {
+			const at = Date.now();
+			if (held && held.until > at) return null;
+			held = { token: crypto.randomUUID(), until: at + MOVES_HELD_MS };
+			return held.token;
+		},
+		endMoves: async (token) => {
+			if (held?.token === token) held = null;
+		},
+		occurrenceSessions: async (distinctIds) => cloudflare().occurrenceSessions(distinctIds),
+		eraseOccurrences: async (distinctIds, sessions) =>
+			atomically(() => cloudflare().eraseOccurrences(distinctIds, sessions)),
+	};
+}
+
+// ---------------------------------------------------------------------------
+// In SQLite, in the project's object and its shards.
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS issues (
@@ -924,6 +1328,13 @@ CREATE TABLE IF NOT EXISTS fingerprints (
 	created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS fingerprints_issue ON fingerprints (issue_id);
+CREATE TABLE IF NOT EXISTS fingerprint_routes (
+	fingerprint TEXT PRIMARY KEY,
+	slot INTEGER NOT NULL
+);
+`;
+
+const RULES_SCHEMA = `
 CREATE TABLE IF NOT EXISTS rules (
 	id TEXT PRIMARY KEY,
 	kind TEXT NOT NULL,
@@ -1017,6 +1428,30 @@ class SqlTables implements IssueTables {
 			.exec<FingerprintRow>("SELECT * FROM fingerprints ORDER BY first_seen, fingerprint")
 			.toArray();
 	}
+	deleteFingerprint(value: string, issueId: string) {
+		this.sql.exec(
+			"DELETE FROM fingerprints WHERE fingerprint = ? AND issue_id = ?",
+			value,
+			issueId,
+		);
+	}
+	route(value: string) {
+		const row = this.sql
+			.exec<{ slot: number }>("SELECT slot FROM fingerprint_routes WHERE fingerprint = ?", value)
+			.toArray()[0];
+		return row ? row.slot : null;
+	}
+	putRoute(value: string, slot: number) {
+		this.sql.exec(
+			`INSERT INTO fingerprint_routes (fingerprint, slot) VALUES (?, ?)
+			 ON CONFLICT (fingerprint) DO UPDATE SET slot = excluded.slot`,
+			value,
+			slot,
+		);
+	}
+	deleteRoute(value: string) {
+		this.sql.exec("DELETE FROM fingerprint_routes WHERE fingerprint = ?", value);
+	}
 	rule(id: string) {
 		const row = this.sql
 			.exec<{ doc: string }>("SELECT doc FROM rules WHERE id = ?", id)
@@ -1055,10 +1490,23 @@ function lifecycleOptionsOf(env: unknown): LifecycleStoreOptions {
 	return Number.isFinite(perHour) ? { createdPerHour: perHour } : {};
 }
 
-/** A project's issues object. */
-export class IssuesDO<Env = Cloudflare.Env> extends DurableObject<Env> {
+/**
+ * A project's issues object, or one of its shards (`shards.ts`), as its name
+ * says: `issues:<project>` keeps the project's rules, settings, symbol sets,
+ * releases, frames, Cloudflare connection and issue-created budget;
+ * `issue-shard:<shards>:<slot>:<project>` keeps the issues that live in it,
+ * their fingerprints and what is counted of them. One class, so a shard
+ * needed no class of its own. Each is asked only its own calls: one asked
+ * another's refuses, as what it wrote would never be read.
+ */
+export class IssuesDO<Env = Cloudflare.Env>
+	extends DurableObject<Env>
+	implements ShardCalls, ProjectCalls
+{
 	private ready = false;
 	private held: SqlStorage | null = null;
+	/** Which shard this is, by its name; null for the project's object. */
+	private readonly place: ShardPlace | null = shardOf(this.ctx.id.name);
 	private readonly store = tableStore(
 		() => new SqlTables(this.sql()),
 		(write) => this.ctx.storage.transactionSync(write),
@@ -1067,6 +1515,8 @@ export class IssuesDO<Env = Cloudflare.Env> extends DurableObject<Env> {
 		this.lifecycleOptions(),
 		() => new SqlCloudflareTables(this.sql()),
 	);
+	private shardCalls: ShardCalls | null = null;
+	private projectCalls: (IssueStore & ProjectCalls) | null = null;
 
 	/** Its budget of issue-created notices: the deployment's (`lifecycleOptionsOf`). */
 	protected lifecycleOptions(): LifecycleStoreOptions {
@@ -1077,101 +1527,173 @@ export class IssuesDO<Env = Cloudflare.Env> extends DurableObject<Env> {
 	private sql(): SqlStorage {
 		const sql = (this.held ??= objectSql(this.ctx.storage.sql, this.env));
 		if (!this.ready) {
-			sql.exec(SCHEMA);
-			sql.exec(SYMBOL_SCHEMA);
-			sql.exec(LIFECYCLE_SCHEMA);
-			sql.exec(CLOUDFLARE_SCHEMA);
+			if (this.place) {
+				sql.exec(SCHEMA);
+				sql.exec(LIFECYCLE_SCHEMA);
+			} else {
+				sql.exec(RULES_SCHEMA);
+				sql.exec(SYMBOL_SCHEMA);
+				sql.exec(LIFECYCLE_SCHEMA);
+				sql.exec(CLOUDFLARE_SCHEMA);
+			}
 			this.ready = true;
 		}
 		return sql;
 	}
 
+	/** A shard's calls; refused in the project's object. */
+	private shard(): ShardCalls {
+		const place = this.place;
+		if (!place) throw new Error("an issue is kept in a shard, not in the project's object");
+		return (this.shardCalls ??= shardStore(
+			() => new SqlTables(this.sql()),
+			() => new SqlLifecycleTables(this.sql()),
+			(write) => this.ctx.storage.transactionSync(write),
+			place,
+		));
+	}
+
+	/** The project's object's calls; refused in a shard. */
+	private project(): IssueStore & ProjectCalls {
+		if (this.place) throw new Error("a shard keeps issues, not the project's own");
+		return (this.projectCalls ??= {
+			...this.store,
+			...projectStore(
+				() => new SqlLifecycleTables(this.sql()),
+				() => new SqlCloudflareTables(this.sql()),
+				(write) => this.ctx.storage.transactionSync(write),
+				this.lifecycleOptions(),
+			),
+		});
+	}
+
+	// A shard's.
+
 	link(items: LinkItem[], now: number) {
-		return this.store.link(items, now);
+		return this.shard().link(items, now);
 	}
-	spikeConfig() {
-		return this.store.spikeConfig();
+	judgeSpikes(asks: SpikeAsk[], project: ProjectRow[], now: number) {
+		return this.shard().judgeSpikes(asks, project, now);
 	}
-	updateSpikeConfig(change: Partial<SpikeDetectionConfig>) {
-		return this.store.updateSpikeConfig(change);
-	}
-	thresholdConfig() {
-		return this.store.thresholdConfig();
-	}
-	updateThresholdConfig(change: Partial<ThresholdConfig>) {
-		return this.store.updateThresholdConfig(change);
-	}
-	spikeEvents(query: SpikeEventsQuery) {
-		return this.store.spikeEvents(query);
-	}
-	live(issueIds: string[], now: number) {
-		return this.store.live(issueIds, now);
-	}
-	listIssues() {
-		return this.store.listIssues();
-	}
-	getIssue(id: string) {
-		return this.store.getIssue(id);
+	projectBuckets(from: number) {
+		return this.shard().projectBuckets(from);
 	}
 	issueOfFingerprint(fingerprint: string) {
-		return this.store.issueOfFingerprint(fingerprint);
+		return this.shard().issueOfFingerprint(fingerprint);
+	}
+	getIssue(id: string) {
+		return this.shard().getIssue(id);
 	}
 	updateIssue(id: string, change: IssueChange) {
-		return this.store.updateIssue(id, change);
-	}
-	mergeIssues(targetId: string, sourceIds: string[]) {
-		return this.store.mergeIssues(targetId, sourceIds);
-	}
-	splitIssue(id: string, fingerprints: SplitFingerprint[], now: number) {
-		return this.store.splitIssue(id, fingerprints, now);
+		return this.shard().updateIssue(id, change);
 	}
 	setStatus(ids: string[], status: IssueStatus) {
-		return this.store.setStatus(ids, status);
+		return this.shard().setStatus(ids, status);
+	}
+	listIssues() {
+		return this.shard().listIssues();
 	}
 	fingerprints(issueId?: string) {
-		return this.store.fingerprints(issueId);
+		return this.shard().fingerprints(issueId);
 	}
 	overrides() {
-		return this.store.overrides();
+		return this.shard().overrides();
+	}
+	live(issueIds: string[], now: number) {
+		return this.shard().live(issueIds, now);
+	}
+	spikeEvents(query: SpikeEventsQuery) {
+		return this.shard().spikeEvents(query);
+	}
+	splitIssue(id: string, fingerprints: SplitFingerprint[], now: number) {
+		return this.shard().splitIssue(id, fingerprints, now);
+	}
+	adoptFingerprints(targetId: string, rows: StoredFingerprint[]) {
+		return this.shard().adoptFingerprints(targetId, rows);
+	}
+	dropIssue(issueId: string, fingerprints: string[]) {
+		return this.shard().dropIssue(issueId, fingerprints);
+	}
+	routeFingerprints(fingerprints: string[], slot: number) {
+		return this.shard().routeFingerprints(fingerprints, slot);
+	}
+	useSettings(settings: ShardSettings) {
+		return this.shard().useSettings(settings);
+	}
+	activitySessions(distinctIds: string[]) {
+		return this.shard().activitySessions(distinctIds);
+	}
+	forgetActivity(distinctIds: string[], sessions: string[]) {
+		return this.shard().forgetActivity(distinctIds, sessions);
+	}
+
+	// The project's object's.
+
+	settleNotices(asks: NoticeAsk[], now: number) {
+		return this.project().settleNotices(asks, now);
+	}
+	holdMoves() {
+		return this.project().holdMoves();
+	}
+	endMoves(token: string) {
+		return this.project().endMoves(token);
+	}
+	occurrenceSessions(distinctIds: string[]) {
+		return this.project().occurrenceSessions(distinctIds);
+	}
+	eraseOccurrences(distinctIds: string[], sessions: string[]) {
+		return this.project().eraseOccurrences(distinctIds, sessions);
+	}
+	spikeConfig() {
+		return this.project().spikeConfig();
+	}
+	updateSpikeConfig(change: Partial<SpikeDetectionConfig>) {
+		return this.project().updateSpikeConfig(change);
+	}
+	thresholdConfig() {
+		return this.project().thresholdConfig();
+	}
+	updateThresholdConfig(change: Partial<ThresholdConfig>) {
+		return this.project().updateThresholdConfig(change);
 	}
 	rules() {
-		return this.store.rules();
+		return this.project().rules();
 	}
 	createRule(kind: RuleKind, fields: RuleFields, now: number) {
-		return this.store.createRule(kind, fields, now);
+		return this.project().createRule(kind, fields, now);
 	}
 	updateRule(kind: RuleKind, id: string, change: RuleChange, now: number) {
-		return this.store.updateRule(kind, id, change, now);
+		return this.project().updateRule(kind, id, change, now);
 	}
 	deleteRule(kind: RuleKind, id: string) {
-		return this.store.deleteRule(kind, id);
+		return this.project().deleteRule(kind, id);
 	}
 	reorderRules(kind: RuleKind, orders: Record<string, number>, now: number) {
-		return this.store.reorderRules(kind, orders, now);
+		return this.project().reorderRules(kind, orders, now);
 	}
 	lookupSymbolSets(refs: string[], now: number) {
-		return this.store.lookupSymbolSets(refs, now);
+		return this.project().lookupSymbolSets(refs, now);
 	}
 	saveFetchedSymbolSet(ref: string, storageKey: string, contentHash: string, now: number) {
-		return this.store.saveFetchedSymbolSet(ref, storageKey, contentHash, now);
+		return this.project().saveFetchedSymbolSet(ref, storageKey, contentHash, now);
 	}
 	saveSymbolSetFailure(ref: string, reason: string, now: number) {
-		return this.store.saveSymbolSetFailure(ref, reason, now);
+		return this.project().saveSymbolSetFailure(ref, reason, now);
 	}
 	deleteSymbolSet(id: string) {
-		return this.store.deleteSymbolSet(id);
+		return this.project().deleteSymbolSet(id);
 	}
 	framesFor(rawIds: string[]) {
-		return this.store.framesFor(rawIds);
+		return this.project().framesFor(rawIds);
 	}
 	prefetch(rawIds: string[], releases: ReleaseLookup) {
-		return this.store.prefetch(rawIds, releases);
+		return this.project().prefetch(rawIds, releases);
 	}
 	saveFrames(rows: StoredFrame[]) {
-		return this.store.saveFrames(rows);
+		return this.project().saveFrames(rows);
 	}
 	checkUploads(uploads: SymbolSetUpload[], force: boolean, skip: boolean, now: number) {
-		return this.store.checkUploads(uploads, force, skip, now);
+		return this.project().checkUploads(uploads, force, skip, now);
 	}
 	startUploads(
 		uploads: SymbolSetUpload[],
@@ -1180,203 +1702,86 @@ export class IssuesDO<Env = Cloudflare.Env> extends DurableObject<Env> {
 		now: number,
 		minted: Array<{ storageKey: string; tokenHash: string }>,
 	) {
-		return this.store.startUploads(uploads, force, skip, now, minted);
+		return this.project().startUploads(uploads, force, skip, now, minted);
 	}
 	uploadTarget(id: string, tokenHash: string, now: number) {
-		return this.store.uploadTarget(id, tokenHash, now);
+		return this.project().uploadTarget(id, tokenHash, now);
 	}
 	finishUploads(hashes: Record<string, string>, sizes: Record<string, number | null>) {
-		return this.store.finishUploads(hashes, sizes);
+		return this.project().finishUploads(hashes, sizes);
 	}
 	symbolSets() {
-		return this.store.symbolSets();
+		return this.project().symbolSets();
 	}
 	symbolSet(id: string) {
-		return this.store.symbolSet(id);
+		return this.project().symbolSet(id);
 	}
 	mintDownload(id: string, tokenHash: string, now: number) {
-		return this.store.mintDownload(id, tokenHash, now);
+		return this.project().mintDownload(id, tokenHash, now);
 	}
 	downloadTarget(id: string, tokenHash: string, now: number) {
-		return this.store.downloadTarget(id, tokenHash, now);
+		return this.project().downloadTarget(id, tokenHash, now);
 	}
 	releases() {
-		return this.store.releases();
+		return this.project().releases();
 	}
 	release(id: string) {
-		return this.store.release(id);
+		return this.project().release(id);
 	}
 	releaseByHash(hashId: string) {
-		return this.store.releaseByHash(hashId);
+		return this.project().releaseByHash(hashId);
 	}
 	createRelease(fields: ReleaseFields, now: number) {
-		return this.store.createRelease(fields, now);
+		return this.project().createRelease(fields, now);
 	}
 	updateRelease(id: string, fields: ReleaseFields) {
-		return this.store.updateRelease(id, fields);
+		return this.project().updateRelease(id, fields);
 	}
 	deleteRelease(id: string) {
-		return this.store.deleteRelease(id);
+		return this.project().deleteRelease(id);
 	}
 	batchGetFrames(rawIds: string[] | undefined, symbolSetId: string | undefined, limit: number) {
-		return this.store.batchGetFrames(rawIds, symbolSetId, limit);
+		return this.project().batchGetFrames(rawIds, symbolSetId, limit);
 	}
 	sweepSymbolSets(now: number, limit: number) {
-		return this.store.sweepSymbolSets(now, limit);
+		return this.project().sweepSymbolSets(now, limit);
 	}
 	cloudflareConnection() {
-		return this.store.cloudflareConnection();
+		return this.project().cloudflareConnection();
 	}
 	putCloudflareConnection(connection: CloudflareConnection) {
-		return this.store.putCloudflareConnection(connection);
+		return this.project().putCloudflareConnection(connection);
 	}
 	deleteCloudflareConnection() {
-		return this.store.deleteCloudflareConnection();
+		return this.project().deleteCloudflareConnection();
 	}
 	claimCloudflareDelivery(id: string, now: number) {
-		return this.store.claimCloudflareDelivery(id, now);
+		return this.project().claimCloudflareDelivery(id, now);
 	}
 	releaseCloudflareDelivery(id: string) {
-		return this.store.releaseCloudflareDelivery(id);
+		return this.project().releaseCloudflareDelivery(id);
 	}
 	noteCloudflareRead(error: string | null, now: number) {
-		return this.store.noteCloudflareRead(error, now);
+		return this.project().noteCloudflareRead(error, now);
 	}
 	unseenCloudflareOccurrences(ids: string[]) {
-		return this.store.unseenCloudflareOccurrences(ids);
+		return this.project().unseenCloudflareOccurrences(ids);
 	}
 	keepCloudflareOccurrences(rows: CloudflareOccurrenceRow[], now: number) {
-		return this.store.keepCloudflareOccurrences(rows, now);
-	}
-	eraseVisitors(distinctIds: string[]) {
-		return this.store.eraseVisitors(distinctIds);
+		return this.project().keepCloudflareOccurrences(rows, now);
 	}
 	cloudflareOccurrences(query: CloudflareOccurrenceQuery) {
-		return this.store.cloudflareOccurrences(query);
+		return this.project().cloudflareOccurrences(query);
 	}
-}
-
-/** A project's issues object, as an `IssueStore`. */
-export function objectIssueStore(
-	namespace: DurableObjectNamespace<IssuesDO>,
-	project: string,
-): IssueStore {
-	const stub = () => namespace.getByName(`issues:${project}`);
-	return {
-		link: async (items, now) =>
-			(await stub().link(structuredClone([...items]), now)) as LinkOutcome[],
-		eraseVisitors: async (distinctIds) =>
-			(await stub().eraseVisitors([...distinctIds])) as ErasedVisitors,
-		spikeConfig: async () => (await stub().spikeConfig()) as SpikeDetectionConfig,
-		updateSpikeConfig: async (change) =>
-			(await stub().updateSpikeConfig({ ...change })) as SpikeDetectionConfig,
-		thresholdConfig: async () => (await stub().thresholdConfig()) as ThresholdConfig,
-		updateThresholdConfig: async (change) =>
-			(await stub().updateThresholdConfig({ ...change })) as ThresholdConfig,
-		spikeEvents: async (query) =>
-			(await stub().spikeEvents(structuredClone(query))) as {
-				results: NamedSpikeEvent[];
-				count: number;
-			},
-		live: async (issueIds, now) =>
-			(await stub().live([...issueIds], now)) as Record<string, IssueLive>,
-		listIssues: async () => (await stub().listIssues()) as IssueView[],
-		getIssue: async (id) => (await stub().getIssue(id)) as IssueView | null,
-		issueOfFingerprint: async (fingerprint) =>
-			(await stub().issueOfFingerprint(fingerprint)) as string | null,
-		updateIssue: async (id, change) =>
-			(await stub().updateIssue(id, { ...change })) as IssueView | null,
-		mergeIssues: async (targetId, sourceIds) =>
-			(await stub().mergeIssues(targetId, [...sourceIds])) as MergeResult | null,
-		splitIssue: async (id, fingerprints, now) =>
-			(await stub().splitIssue(id, structuredClone([...fingerprints]), now)) as string[] | null,
-		setStatus: async (ids, status) => (await stub().setStatus([...ids], status)) as string[],
-		fingerprints: async (issueId) => (await stub().fingerprints(issueId)) as StoredFingerprint[],
-		overrides: async () =>
-			(await stub().overrides()) as Array<{ fingerprint: string; issue_id: string }>,
-		rules: async () => (await stub().rules()) as StoredRule[],
-		createRule: async (kind, fields, now) =>
-			(await stub().createRule(kind, structuredClone(fields), now)) as StoredRule,
-		updateRule: async (kind, id, change, now) =>
-			(await stub().updateRule(kind, id, structuredClone(change), now)) as StoredRule | null,
-		deleteRule: async (kind, id) => await stub().deleteRule(kind, id),
-		reorderRules: async (kind, orders, now) => await stub().reorderRules(kind, { ...orders }, now),
-		lookupSymbolSets: async (refs, now) =>
-			(await stub().lookupSymbolSets([...refs], now)) as Record<string, StoredSymbolSet>,
-		saveFetchedSymbolSet: async (ref, storageKey, contentHash, now) =>
-			(await stub().saveFetchedSymbolSet(ref, storageKey, contentHash, now)) as {
-				saved: boolean;
-				id?: string;
-			},
-		saveSymbolSetFailure: async (ref, reason, now) =>
-			await stub().saveSymbolSetFailure(ref, reason, now),
-		deleteSymbolSet: async (id) => (await stub().deleteSymbolSet(id)) as string | null | undefined,
-		framesFor: async (rawIds) =>
-			(await stub().framesFor([...rawIds])) as Record<string, StoredFrame[]>,
-		prefetch: async (rawIds, releases) =>
-			(await stub().prefetch([...rawIds], structuredClone(releases))) as Prefetched,
-		saveFrames: async (rows) => await stub().saveFrames(structuredClone([...rows])),
-		checkUploads: async (uploads, force, skip, now) =>
-			(await stub().checkUploads(structuredClone([...uploads]), force, skip, now)) as
-				| { chunk_ids_to_upload: string[] }
-				| UploadRefusal,
-		startUploads: async (uploads, force, skip, now, minted) =>
-			(await stub().startUploads(structuredClone([...uploads]), force, skip, now, [...minted])) as
-				| Record<string, StartedUpload>
-				| UploadRefusal,
-		uploadTarget: async (id, tokenHash, now) =>
-			(await stub().uploadTarget(id, tokenHash, now)) as {
-				storage_key: string;
-				content_length: number | null;
-			} | null,
-		finishUploads: async (hashes, sizes) =>
-			(await stub().finishUploads({ ...hashes }, { ...sizes })) as
-				| { deleted?: string | null }
-				| (UploadRefusal & { deleted?: string | null }),
-		symbolSets: async () => (await stub().symbolSets()) as StoredSymbolSet[],
-		symbolSet: async (id) => (await stub().symbolSet(id)) as StoredSymbolSet | null,
-		mintDownload: async (id, tokenHash, now) =>
-			(await stub().mintDownload(id, tokenHash, now)) as string | null | undefined,
-		downloadTarget: async (id, tokenHash, now) =>
-			(await stub().downloadTarget(id, tokenHash, now)) as string | null,
-		releases: async () => (await stub().releases()) as StoredRelease[],
-		release: async (id) => (await stub().release(id)) as StoredRelease | null,
-		releaseByHash: async (hashId) => (await stub().releaseByHash(hashId)) as StoredRelease | null,
-		createRelease: async (fields, now) =>
-			(await stub().createRelease(structuredClone(fields), now)) as StoredRelease | HashInUse,
-		updateRelease: async (id, fields) =>
-			(await stub().updateRelease(id, structuredClone(fields))) as StoredRelease | null | HashInUse,
-		deleteRelease: async (id) => (await stub().deleteRelease(id)) as string[] | null,
-		sweepSymbolSets: async (now, limit) => (await stub().sweepSymbolSets(now, limit)) as string[],
-		batchGetFrames: async (rawIds, symbolSetId, limit) =>
-			(await stub().batchGetFrames(
-				rawIds ? [...rawIds] : undefined,
-				symbolSetId,
-				limit,
-			)) as StoredFrame[],
-		cloudflareConnection: async () =>
-			(await stub().cloudflareConnection()) as CloudflareConnection | null,
-		putCloudflareConnection: async (connection) =>
-			await stub().putCloudflareConnection(structuredClone(connection)),
-		deleteCloudflareConnection: async () => await stub().deleteCloudflareConnection(),
-		claimCloudflareDelivery: async (id, now) => await stub().claimCloudflareDelivery(id, now),
-		releaseCloudflareDelivery: async (id) => await stub().releaseCloudflareDelivery(id),
-		noteCloudflareRead: async (error, now) => await stub().noteCloudflareRead(error, now),
-		unseenCloudflareOccurrences: async (ids) =>
-			(await stub().unseenCloudflareOccurrences([...ids])) as string[],
-		keepCloudflareOccurrences: async (rows, now) =>
-			(await stub().keepCloudflareOccurrences(structuredClone([...rows]), now)) as string[],
-		cloudflareOccurrences: async (query) =>
-			(await stub().cloudflareOccurrences(structuredClone(query))) as CloudflareOccurrenceRow[],
-	};
 }
 
 // ---------------------------------------------------------------------------
 // In memory, for tests that do not need workerd.
 
-class MapTables implements IssueTables {
+export class MapIssueTables implements IssueTables {
 	readonly issueRows = new Map<string, StoredIssue>();
 	readonly fingerprintRows = new Map<string, StoredFingerprint>();
+	readonly routeRows = new Map<string, number>();
 	readonly ruleRows = new Map<string, StoredRule>();
 
 	issue(id: string) {
@@ -1416,6 +1821,18 @@ class MapTables implements IssueTables {
 					(a.fingerprint < b.fingerprint ? -1 : a.fingerprint > b.fingerprint ? 1 : 0),
 			);
 	}
+	deleteFingerprint(value: string, issueId: string) {
+		if (this.fingerprintRows.get(value)?.issue_id === issueId) this.fingerprintRows.delete(value);
+	}
+	route(value: string) {
+		return this.routeRows.get(value) ?? null;
+	}
+	putRoute(value: string, slot: number) {
+		this.routeRows.set(value, slot);
+	}
+	deleteRoute(value: string) {
+		this.routeRows.delete(value);
+	}
 	rule(id: string) {
 		const found = this.ruleRows.get(id);
 		return found ? structuredClone(found) : null;
@@ -1438,7 +1855,7 @@ export function memoryIssueStore(options: LifecycleStoreOptions = {}): IssueStor
 	lifecycle: MapLifecycleTables;
 	cloudflare: MapCloudflareTables;
 } {
-	const tables = new MapTables();
+	const tables = new MapIssueTables();
 	const symbols = new MapSymbolTables();
 	const lifecycle = new MapLifecycleTables();
 	const cloudflare = new MapCloudflareTables();
