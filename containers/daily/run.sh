@@ -52,10 +52,13 @@ if offered batch_exports; then
 fi
 
 # Each event once, over the settled days of DEDUPE_LOOKBACK_DAYS (7 unless
-# set), rewriting a day only where its copies are more than DEDUPE_THRESHOLD of
-# its rows (0.001 unless set). The script reads both from the environment.
+# set), rewriting a day where its copies are more than DEDUPE_THRESHOLD of its
+# rows (any copy unless set). The script reads both from the environment, and
+# reports the hours it took copies from to COPIES_URL, for the rollup and the
+# 15-minute counts to be checked again.
 /opt/venv/bin/python -u /opt/dedupe_events.py \
-  --account "$ACCOUNT_ID" --bucket "$BUCKET" --token-file <(printf '%s' "$CATALOG_TOKEN") || status=1
+  --account "$ACCOUNT_ID" --bucket "$BUCKET" --token-file <(printf '%s' "$CATALOG_TOKEN") \
+  --report "$COPIES_URL" --report-token-file <(printf '%s' "$ERASURE_TOKEN") || status=1
 
 /opt/venv/bin/python -u /opt/compact_rollup.py \
   --account "$ACCOUNT_ID" --bucket "$BUCKET" --token-file <(printf '%s' "$CATALOG_TOKEN") || status=1

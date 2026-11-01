@@ -109,6 +109,7 @@ describe("DailyJob", () => {
 				CATALOG_TOKEN: "catalog-token",
 				ERASURE_TOKEN: "erasure-token",
 				QUEUE_URL: "https://ingest.example.test/_plovent/erase",
+				COPIES_URL: "https://ingest.example.test/_plovent/copies",
 				SPARK_DRIVER_MEMORY: "2g",
 				// No parked product offered: run.sh runs the loop's parts alone.
 				PRODUCTS: "",

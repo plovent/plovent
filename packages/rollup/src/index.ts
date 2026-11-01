@@ -1,4 +1,5 @@
 export { handleRollupAdmin, ROLLUP_ADMIN_PATHS, type RollupAdminEnv } from "./admin.ts";
+export { COPIES_PATHS, type CopiesOptions, handleCopies } from "./copies.ts";
 export { type Claim, DOCursor, ROLLUP_CURSOR_NAME, RollupDO } from "./do.ts";
 export type {
 	RollupCursor,

@@ -16,7 +16,8 @@ import { checkDialect } from "./dialect.ts";
 import { DuckDbEngine } from "./duckdb.ts";
 import { actionsApart, type FilterNode, type Property } from "./filters.ts";
 import { type LateCell, lateHoursOf, rangesOf } from "./late.ts";
-import { type Made, type MadeGroup, madeEngine } from "./made.fixture.ts";
+import { comparable, datafusionWith, hasUv } from "./engines.fixture.ts";
+import { type Made, type MadeGroup, madeEngine, madeFusionTables } from "./made.fixture.ts";
 import { aggregateSlice, lateCells } from "./rollup.ts";
 import type { BuildOptions, LateArrivals, TimeWindow } from "./types.ts";
 import type { CohortPlan } from "./cohorts.ts";
@@ -2444,5 +2445,74 @@ describe.skipIf(!hasDuckDb())("groups, as PostHog's trends test them", () => {
 		);
 		expect(got.lines[0]?.total).toBe(1);
 		expect(got.lines[0]?.values).toEqual([0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+	});
+});
+
+describe.skipIf(!hasDuckDb() || !hasUv())("an event stored twice, in both engines", () => {
+	const paid = (person: string, at: string, price: number, id?: string): Made => ({
+		person,
+		event: "paid",
+		at,
+		properties: { price },
+		...(id ? { id } : {}),
+	});
+	// Two events stored twice: seven rows of five events, the median moved by them.
+	const copied = [
+		paid("p1", "2026-06-01T10:00:00Z", 40, "a"),
+		paid("p2", "2026-06-01T10:30:00Z", 50, "b"),
+	];
+	const events = [
+		...copied,
+		...copied,
+		paid("p1", "2026-06-01T11:00:00Z", 10),
+		paid("p2", "2026-06-01T12:00:00Z", 20),
+		paid("p2", "2026-06-01T13:00:00Z", 30),
+	];
+	const { engine, done } = madeEngine(events, []);
+	afterAll(done);
+	const tables = madeFusionTables(events, []);
+	const options = (dialect: "duckdb" | "r2sql"): BuildOptions => ({
+		project: "test",
+		catalog: LOCAL_CATALOG,
+		dialect,
+		source: "raw",
+	});
+	const query = (math: TrendMath, dedupe: boolean): TrendQuery => ({
+		window: { from: new Date("2026-06-01T00:00:00Z"), to: new Date("2026-06-02T00:00:00Z") },
+		interval: "total",
+		zone: "UTC",
+		week_start: "sunday",
+		series: [{ event: "paid", math, property: { type: "event", key: "price" } }],
+		...(dedupe ? { dedupe: true } : {}),
+	});
+	const total = async (math: TrendMath, dedupe: boolean) => {
+		const plan = trendQuery(query(math, dedupe), options("duckdb"));
+		const rows = (await engine.run(plan)).rows;
+		const fusion = datafusionWith(trendQuery(query(math, dedupe), options("r2sql")).sql, tables);
+		expect(comparable(fusion)).toEqual(comparable(rows));
+		return readTrend(query(math, dedupe), rows).lines[0]?.total;
+	};
+
+	it.each([
+		["total", 7, 5],
+		["sum", 240, 150],
+		["avg", 240 / 7, 30],
+		["median", 40, 30],
+		["max_count_per_actor", 4, 3],
+		["min", 10, 10],
+		["dau", 2, 2],
+	] as Array<[TrendMath, number, number]>)(
+		"takes `%s` of each copy, or of each event once when asked to",
+		async (math, copies, once) => {
+			expect(await total(math, false)).toBeCloseTo(copies, 6);
+			expect(await total(math, true)).toBeCloseTo(once, 6);
+		},
+	);
+
+	it("reads `event_id` only for a math a copy changes", () => {
+		const reads = (math: TrendMath) => trendQuery(query(math, true), options("r2sql")).reads;
+		expect(reads("sum")).toContain("event_id");
+		expect(reads("min")).not.toContain("event_id");
+		expect(reads("dau")).not.toContain("event_id");
 	});
 });

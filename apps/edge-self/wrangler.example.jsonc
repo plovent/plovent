@@ -141,10 +141,10 @@
     //
     // Events stored twice: the daily job keeps each event once, the copy that
     // arrived first, over the settled days of DEDUPE_LOOKBACK_DAYS, 7 unless
-    // set, rewriting a day only where its copies are more than DEDUPE_THRESHOLD
-    // of its rows, 0.001 unless set (scripts/dedupe_events.py).
+    // set, rewriting a day where its copies are more than DEDUPE_THRESHOLD of
+    // its rows, any copy unless set (scripts/dedupe_events.py).
     // "DEDUPE_LOOKBACK_DAYS": 7,
-    // "DEDUPE_THRESHOLD": 0.001,
+    // "DEDUPE_THRESHOLD": 0,
     //
     // Dead clicks: a `$dead_click` event for a click nothing answered, where
     // a site has not said, as PostHog's capture_dead_clicks. The web stats

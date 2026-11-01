@@ -16,8 +16,11 @@
  *   two, and a funnel breaks at the step it exists to measure.
  * - **Duplicates are harmless where persons are counted.** A batch retried
  *   after a partial failure can store an event twice; both copies carry the
- *   same person, so a count of persons is unchanged. Only a count of events
- *   has to choose (`dedupe`).
+ *   same person, so a count of persons is unchanged. The daily job keeps
+ *   each event once in every settled day (`scripts/dedupe_events.py`), so
+ *   only today's copies are left to count. A count or sum of events chooses
+ *   (`dedupe`, `ONCE`): alerts, experiments and revenue read each event
+ *   once, and pay for `event_id`.
  *
  * And one thing is true of every read of every table: **it keeps to one
  * project's rows** (`projectWhere`). A deployment's projects share the
@@ -299,6 +302,14 @@ export function personsNowCte(t: Tables): string {
     WHERE is_deleted = false
 )`;
 }
+
+/**
+ * Each event of a read's rows `e` once: the first stored of an event stored
+ * twice, as the daily job keeps it. After the read's `WHERE`; the read
+ * reads `event_id` for it, the table's largest column.
+ */
+export const ONCE =
+	"QUALIFY row_number() OVER (PARTITION BY e.event_id ORDER BY e.__ingest_ts) = 1";
 
 /** The person an events row belongs to, through `overrides`. */
 export const PERSON = "coalesce(ov.person_key, e.person_key)";

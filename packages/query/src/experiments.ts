@@ -79,6 +79,7 @@
 import {
 	type Built,
 	built,
+	ONCE,
 	overridesCte,
 	overridesSince,
 	PERSON,
@@ -859,6 +860,18 @@ function eventValueSql(source: ExperimentSource, b: Built, reading: Reading): st
 	}
 }
 
+/**
+ * Whether a source's value is changed by an event stored twice: a count, a
+ * sum, a mean or an expression over its events, which read each event once
+ * (`ONCE`). A least or greatest value, and a count of distinct ones, are
+ * not, and read no `event_id`.
+ */
+function readOnce(source: ExperimentSource, reading: Reading): string {
+	if (!["total", "sum", "avg", "sql"].includes(source.math)) return "";
+	reading.columns.add("event_id");
+	return `\n    ${ONCE}`;
+}
+
 /** A source's value per exposed one, over `m.<column>`, its events' values. */
 function entityValueSql(source: ExperimentSource, column: string): string {
 	switch (source.math) {
@@ -925,7 +938,7 @@ function sourceCtes(
     WHERE ${projectArrivalWhere(window, b, "e.").join("\n      AND ")}
       AND e.timestamp >= ${timestamp(window.from)}
       AND e.timestamp < ${timestamp(window.to)}
-      AND ${condition}
+      AND ${condition}${readOnce(source, reading)}
 )`,
 		aggregated(name, attachSql("m.ts", window_s)),
 	];
@@ -1105,7 +1118,7 @@ function meanPlan(
     WHERE ${projectArrivalWhere(window, b, "e.").join("\n      AND ")}
       AND e.timestamp >= ${timestamp(window.from)}
       AND e.timestamp < ${timestamp(window.to)}
-      AND ${condition}
+      AND ${condition}${readOnce(source, reading)}
 )`);
 		scans.push(...reading.scans(window, namesOf([source]), [source.filters]));
 		const post = attachSql("m.ts", metric.window_s);

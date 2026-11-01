@@ -24,6 +24,7 @@ import type { CurrencyCode } from "@plovent/schema";
 import {
 	overridesScan,
 	overridesSinceWindow,
+	ONCE,
 	overridesWhere,
 	projectWhere,
 	unique,
@@ -272,7 +273,9 @@ function itemFields(
  * An event's revenue rows, each with its amount in the base currency
  * (PostHog's `revenue_item`, events', which `charge` takes its columns of):
  * over `from` — events as `e` and their people as `ov` — those of the event
- * passing the test account filters, where an amount is a number.
+ * passing the test account filters, where an amount is a number. `once`:
+ * each event once, where `from` is the events table, which holds today's
+ * copies of an event stored twice (`ONCE`).
  */
 export function eventItemsSql(
 	event: RevenueEvent,
@@ -281,6 +284,7 @@ export function eventItemsSql(
 	from: string,
 	where: readonly string[],
 	label: string,
+	once = false,
 ): string {
 	const row = eventRow(read);
 	const converted = conversionSql(read.dialect, {
@@ -296,7 +300,7 @@ export function eventItemsSql(
     FROM (
         SELECT ${itemFields(event, options, row, label)}
         FROM ${from}
-        WHERE ${[...where, `e.event = ${literal(event.event)}`, ...testWhere(options, row)].join("\n          AND ")}
+        WHERE ${[...where, `e.event = ${literal(event.event)}`, ...testWhere(options, row)].join("\n          AND ")}${once ? `\n        ${ONCE}` : ""}
     ) i
     ${converted.joins}
     WHERE i.currency_aware_amount IS NOT NULL`;
@@ -403,7 +407,7 @@ export function eventMrrSql(
     FROM (
         SELECT r.source_label, r.customer_id, r.subscription_id, max(r.person_key) AS person_key,
             ${month} AS ts, 0 AS kind, sum(r.amount) AS amount
-        FROM (${eventItemsSql(event, options, read, items.from, items.where, label)}) r
+        FROM (${eventItemsSql(event, options, read, items.from, items.where, label, true)}) r
         WHERE r.is_recurring AND r.subscription_id IS NOT NULL AND ${within(month)}
         GROUP BY r.source_label, r.customer_id, r.subscription_id, ${month}
         UNION ALL
@@ -483,7 +487,7 @@ export function eventRevenueViews(event: RevenueEvent, options: EventRevenueOpti
 			const { from, where } = windowFrom(read, window);
 			return {
 				sql: `SELECT ${ITEM_COLUMNS.map((column) => `r.${column}`).join(", ")}
-    FROM (${eventItemsSql(event, options, read, from, where, label)}) r`,
+    FROM (${eventItemsSql(event, options, read, from, where, label, true)}) r`,
 				scans: [
 					...windowScans(read, window, itemColumns(event, options)),
 					...testScans(options, read),
@@ -498,7 +502,7 @@ export function eventRevenueViews(event: RevenueEvent, options: EventRevenueOpti
 				column === "customer_id" ? "r.distinct_id AS customer_id" : `r.${column}`;
 			return {
 				sql: `SELECT ${CHARGE_COLUMNS.map(pick).join(", ")}
-    FROM (${eventItemsSql(event, options, read, from, where, label)}) r`,
+    FROM (${eventItemsSql(event, options, read, from, where, label, true)}) r`,
 				scans: [
 					...windowScans(read, window, itemColumns(event, options)),
 					...testScans(options, read),

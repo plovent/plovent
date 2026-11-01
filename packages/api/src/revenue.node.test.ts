@@ -804,6 +804,28 @@ describe.skipIf(!hasIceberg)("an event's revenue views", () => {
 		expect(rowsOf(customers.body)).toEqual([{ id: "p-p1", cohort: "2020-01" }]);
 	});
 
+	it("read an event stored twice once", async () => {
+		const paid = { ...(BOUGHT[1] as Made), id: "paid-twice" };
+		const d = await deployment({
+			revenue: CENTS,
+			events: [paid, paid, BOUGHT[2] as Made],
+			persons: [{ key: "p1", id: "p-p1" }],
+		});
+		const items = await sql(
+			d,
+			"SELECT CAST(sum(amount) AS VARCHAR) AS revenue, count(*) AS n FROM revenue_analytics.events.purchase.revenue_item_events_revenue_view",
+			MAY,
+		);
+		expect(items.status, JSON.stringify(items.body)).toBe(200);
+		expect(rowsOf(items.body).map((row) => [plain(row.revenue), row.n])).toEqual([["350.42", 2]]);
+		const charges = await sql(
+			d,
+			"SELECT count(*) AS n FROM revenue_analytics.events.purchase.charge_events_revenue_view",
+			MAY,
+		);
+		expect(rowsOf(charges.body)).toEqual([{ n: 2 }]);
+	});
+
 	it("need a window, as `events` does", async () => {
 		const d = await deployment({ revenue: CENTS, events: BOUGHT });
 		const answer = await sql(

@@ -75,6 +75,7 @@ import { sessionsCtes } from "./sessions.ts";
 import {
 	type Built,
 	built,
+	ONCE,
 	overridesCte,
 	overridesSince,
 	PERSON,
@@ -217,7 +218,12 @@ export interface TrendQuery {
 	breakdown?: TrendBreakdown;
 	/** Person properties as the event saw them, or as they are now. */
 	person_properties?: "at_event" | "current";
-	/** With `total`, count an event stored twice once. */
+	/**
+	 * Read an event stored twice once: with `total`, counted once; with a
+	 * math over its events' values or their count a person, read once
+	 * (`ONCE`). A count of people or sessions, and a least or greatest
+	 * value, are the same either way, and read no `event_id` for it.
+	 */
 	dedupe?: boolean;
 	/**
 	 * What a series' amounts are converted with (`TrendSeriesSpec.currency`):
@@ -340,6 +346,21 @@ function indexSql(ctx: Context, unit: PeriodUnit, column: string, zone: string):
 	const start = dialect.periodStart(unit, column, zone, query.week_start);
 	return `CAST(round((date_part('epoch', ${start}) - ${base / 1000}) / ${UNIT_SECONDS[unit]}) AS BIGINT)`;
 }
+
+/** The maths an event stored twice leaves as they are: counts of people or sessions, and least or greatest values. */
+const SAME_WITH_COPIES: ReadonlySet<TrendMath> = new Set([
+	"dau",
+	"weekly_active",
+	"monthly_active",
+	"unique_session",
+	"first_time_for_user",
+	"first_matching_event_for_user",
+	"min",
+	"max",
+]);
+
+/** Whether an event stored twice changes a math's answer. */
+const changedByCopies = (math: TrendMath): boolean => !SAME_WITH_COPIES.has(math);
 
 /** The aggregate a math takes over a series' rows, for a period or a window. */
 function aggregateOf(ctx: Context, math: TrendMath, index?: number): string {
@@ -603,11 +624,14 @@ function eventsBranch(
 	const sessioned = Boolean(session) || read.some((property) => property.type === "session");
 	if (sessioned) columns.add("session_id");
 	const sessions = sessioned ? "\n    LEFT JOIN sessions s ON s.sid = lower(e.session_id)" : "";
+	// Each event once, for a math a copy changes, but a count of events, which counts its ids.
+	const once = query.dedupe === true && math !== "total" && !session && changedByCopies(math);
+	if (once) columns.add("event_id");
 	const grouped = groupTypesOf(read);
 	const rows = `${name} AS (
     SELECT ${select.join(", ")}
     FROM ${catalog.events} e${joins}${groupJoins(ctx, grouped, row.groups ?? new Map(), "e.")}${sessions}${converting?.joins ?? ""}
-    WHERE ${where.join("\n      AND ")}
+    WHERE ${where.join("\n      AND ")}${once ? `\n    ${ONCE}` : ""}
 )`;
 	const scan: Scan = {
 		table: "events",

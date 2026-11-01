@@ -107,12 +107,16 @@ export function thresholdWindow(
  * The question a check asks: the saved one, its `window` replaced where a
  * window is given, and never compared with the period before — a check
  * reads the window's own lines, as PostHog's funnel alerts keep only the
- * current period's rows.
+ * current period's rows. A trend reads each event once (`dedupe`): a check
+ * reads the last periods, today's among them, whose copies of an event
+ * stored twice the daily job has yet to drop, and a copy must not breach a
+ * threshold. It pays for reading `event_id` over those periods.
  */
 export function checkQuestion(
 	question: Record<string, unknown>,
 	window: { from: string } | null,
 ): Record<string, unknown> {
 	const { compare: _compare, compare_to: _compareTo, ...asked } = question;
-	return window ? { ...asked, window } : asked;
+	const once = question.kind === "trend" ? { ...asked, dedupe: true } : asked;
+	return window ? { ...once, window } : once;
 }

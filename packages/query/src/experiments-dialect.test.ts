@@ -867,3 +867,59 @@ for (const order of ["nested first", "stored"] as const) {
 		},
 	);
 }
+
+describe.skipIf(!hasDuckDb() || !hasUv())("an event stored twice, in both engines", () => {
+	const twice: Made = { ...buy("c1", "2020-01-11T10:00:00Z", 5), id: "bought" };
+	const events = [
+		expo("c1", "control", "2020-01-10T10:00:00Z"),
+		expo("t1", "test", "2020-01-10T10:00:00Z"),
+		twice,
+		twice,
+		buy("c1", "2020-01-12T10:00:00Z", 1),
+		buy("t1", "2020-01-11T10:00:00Z", 7),
+		buy("t1", "2020-01-12T10:00:00Z", 3),
+	];
+	const { engine, done } = madeEngine(events, []);
+	afterAll(done);
+	const tables = madeFusionTables(events, []);
+	const local = { project: "test", catalog: LOCAL_CATALOG } as const;
+	const sums = (rows: Array<Record<string, unknown>>) =>
+		Object.fromEntries(rows.map((row) => [String(row.variant), Number(row.total_sum)]));
+
+	it.each([
+		["counted", "total", { control: 2, test: 2 }],
+		["summed", "sum", { control: 6, test: 10 }],
+		["averaged", "avg", { control: 3, test: 5 }],
+	] as const)("is %s once", async (_, math, expected) => {
+		const metric: ExperimentMetric = { kind: "mean", source: { ...AMOUNT, math }, window_s: 0 };
+		const duck = await engine.run(experimentQuery(SCOPE, metric, { ...local, dialect: "duckdb" }));
+		expect(sums(duck.rows as Array<Record<string, unknown>>)).toEqual(expected);
+		const fusion = datafusionWith(
+			experimentQuery(SCOPE, metric, { ...local, dialect: "r2sql" }).sql,
+			tables,
+		);
+		expect(comparable(fusion)).toEqual(comparable(duck.rows));
+	});
+
+	it("is read once by a ratio's both sides", async () => {
+		const metric: ExperimentMetric = {
+			kind: "ratio",
+			numerator: AMOUNT,
+			denominator: { event: "purchase", math: "total" },
+			window_s: 0,
+		};
+		const rows = (await engine.run(experimentQuery(SCOPE, metric, { ...local, dialect: "duckdb" })))
+			.rows as Array<Record<string, unknown>>;
+		const control = rows.find((row) => row.variant === "control");
+		expect([Number(control?.total_sum), Number(control?.denominator_sum)]).toEqual([6, 2]);
+	});
+
+	it("reads no event once where a copy changes nothing: the least, the most, people", () => {
+		for (const math of ["min", "max", "dau"] as const) {
+			const metric: ExperimentMetric = { kind: "mean", source: { ...AMOUNT, math }, window_s: 0 };
+			expect(experimentQuery(SCOPE, metric, { ...local, dialect: "r2sql" }).sql).not.toContain(
+				"QUALIFY",
+			);
+		}
+	});
+});

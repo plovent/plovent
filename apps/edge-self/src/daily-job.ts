@@ -7,10 +7,10 @@
  * pass and reports back through the erasure route. Then events stored twice:
  * `scripts/dedupe_events.py` counts each settled day's copies over
  * `DEDUPE_LOOKBACK_DAYS` (7 unless set) and keeps each event once where a day's
- * copies are more than `DEDUPE_THRESHOLD` of its rows (0.001 unless set) — the
- * events alone, not what ingest made of a copy before it was stored, nor the
- * rollup, whose reconciliation checked those hours before the copies went. A
- * day over the threshold it could not rewrite fails the run. Then the rollup:
+ * copies are more than `DEDUPE_THRESHOLD` of its rows (any copy unless set),
+ * then reports the hours it took them from to `/_plovent/copies`, where the
+ * rollup and the 15-minute counts are checked again for them. A day over the
+ * threshold it could not rewrite, or a report not taken, fails the run. Then the rollup:
  * `scripts/compact_rollup.py` regroups each settled day into a row per person,
  * day, event and arrival hour, which is what makes it worth reading for
  * browser traffic (`bench/ROLLUP-INGEST.md`). Then the first-seen table:
@@ -97,7 +97,7 @@ export interface DailyJobEnv {
 	HEATMAPS_RETENTION_DAYS?: string | number;
 	/** How many settled days the daily job looks over for events stored twice: 7 unless set. */
 	DEDUPE_LOOKBACK_DAYS?: string | number;
-	/** The share of a day's rows its copies must pass for the daily job to rewrite it: 0.001 unless set. */
+	/** The share of a day's rows its copies must pass for the daily job to rewrite it: 0 unless set, any copy. */
 	DEDUPE_THRESHOLD?: string | number;
 	/**
 	 * How many days each project's events are kept from the day they arrived,
@@ -259,6 +259,8 @@ export class DailyJob extends DurableObject<DailyJobEnv> {
 				CATALOG_TOKEN: R2_CATALOG_TOKEN,
 				ERASURE_TOKEN,
 				QUEUE_URL: `${PUBLIC_URL.replace(/\/+$/, "")}/_plovent/erase`,
+				// Where the copy repair says which hours it rewrote, under ERASURE_TOKEN too.
+				COPIES_URL: `${PUBLIC_URL.replace(/\/+$/, "")}/_plovent/copies`,
 				// Erasures alone, a token's projects' or every one's: `run.sh` runs nothing else.
 				...(options.erasures
 					? {

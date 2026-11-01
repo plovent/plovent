@@ -160,6 +160,7 @@ describe("checkQuestion", () => {
 			...TREND,
 			window: { from: "-2d" },
 			filter_test_accounts: true,
+			dedupe: true,
 		});
 	});
 
@@ -167,6 +168,12 @@ describe("checkQuestion", () => {
 		expect(checkQuestion({ ...TREND, window: { from: "-30d" }, compare: true }, null)).toEqual({
 			...TREND,
 			window: { from: "-30d" },
+			dedupe: true,
 		});
+	});
+
+	it("reads a trend's events once each, and asks a funnel as saved", () => {
+		expect(checkQuestion({ ...TREND, dedupe: false }, null)).toMatchObject({ dedupe: true });
+		expect(checkQuestion(FUNNEL, null)).toEqual(FUNNEL);
 	});
 });

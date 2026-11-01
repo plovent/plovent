@@ -1992,7 +1992,7 @@ paths and columns read as a query's are, over the events a question reads
 | `smoothing_intervals` | PostHog's `smoothingIntervals`: each period's value the average of it and the ones before it in the window, that many in all, rounded down. Not with `days_of_week`, which PostHog refuses (`days_of_week_unsupported_with_smoothing`), nor with `cumulative` or a `"total"` interval. `total` stays the math over the window **[built]** | 1 |
 | `cumulative` | PostHog's cumulative display: each period the running total to it (below) **[built]** | `false` |
 | `compare`, `compare_to` | The period before too (§5.1) **[built]** | none |
-| `dedupe` | With `math: "total"`, count each event once even if a retried batch stored it twice. It reads `event_id`, the table's largest column, so it is a choice **[built]** | `false` |
+| `dedupe` | Read each event once even if it was stored twice: with `math: "total"`, counted once; with a property's sum, mean or percentile, a count per person or `sql`, read once. A count of people or sessions, and a least or greatest value, are the same either way. Settled days hold each event once already (§5.6); this is for today's copies. It reads `event_id`, about 17 bytes an event, more than any other column a count reads, so it is a choice **[built]** | `false` |
 | `display` | `box_plot`, `calendar_heatmap` or `slope`: PostHog's displays that answer otherwise than the lines (below). Its others draw the lines, or their `total` **[built]** | the lines |
 | `by_session_start` | With `calendar_heatmap` and `dau`: each session's person once, at its first event, PostHog's `bucketBySessionStart` **[built]** | `false` |
 
@@ -2708,11 +2708,21 @@ for any question (§5.1). The default window, the last 24 hours, is PostHog's
 - An event stored twice, as Pipelines may deliver it, has two copies with
   the same time, uuid and arrival. Both are listed, unless a page ends
   between them: the next page starts after both. Once its day has settled
-  and the day's copies are more than `DEDUPE_THRESHOLD` of its rows (0.001
-  unless set), the daily job keeps the copy that arrived first
+  and the day's copies are more than `DEDUPE_THRESHOLD` of its rows (any
+  copy unless set), the daily job keeps the copy that arrived first
   (`scripts/dedupe_events.py`), looking `DEDUPE_LOOKBACK_DAYS` back (7 unless
-  set) for it. What ingest made of a copy before it was stored — the
-  rollup, counts, destinations' deliveries — stays as it was.
+  set) for it, and has the rollup and the 15-minute counts checked again for
+  the hours it took copies from (`POST /_plovent/copies`, under
+  `ERASURE_TOKEN`), which mends them. What was sent from a copy —
+  destinations' deliveries, guardrails' tallies, the meter — stays as it
+  was.
+- Until then today's copies are counted, but where a number decides
+  something: an alert's trend (§5.29), an experiment's metrics and so its
+  guardrails (§5.18, §5.45), and an event's revenue views (§5.35) read each
+  event once, by its uuid, the first stored kept, paying for reading
+  `event_id`. Measured on the lab's 2026-10-30, 31M events of which 0.002%
+  were copies: 17 bytes an event, 121 MB for a day's count, 664 MB for it
+  counted once.
 
 Measured live **[M]**, 2026-09-26:
 - Five minutes of test events, 5,000 a page: nine pages, 40,453 events,
@@ -6613,7 +6623,9 @@ flight until then, 19 minutes at most (10 in real time). A check:
   change from the interval before, more with a delay or a detector's
   history), no `to`, so the ongoing interval is in the answer; a total trend
   and a steps funnel ask their own window. Never with `compare`: the window's
-  own lines are read.
+  own lines are read. A trend with `dedupe` (§5.3): a check's window is
+  today's, whose copies of an event stored twice the night has yet to drop,
+  and a copy must not breach a threshold.
 - reads the answer as PostHog's extractors read theirs: a trend's line at
   `series_index` (its formulas' where it has any), or with a breakdown every
   line, labelled `series - value` (`None (i.e. no value)`, `Other (i.e. all

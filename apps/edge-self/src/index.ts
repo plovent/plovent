@@ -236,6 +236,7 @@ import {
 	countsTick,
 	type FirstsStream,
 	firstsTick,
+	handleCopies,
 	handleRollupAdmin,
 	type RevenueStream,
 	revenueTick,
@@ -2335,6 +2336,12 @@ const worker = {
 		const erasure = await handleErasure(request, env, erasing);
 		if (erasure) return erasure;
 		const { ROLLUP_CURSOR } = env;
+		// And the hours its copy repair took copies from, for the rollup and counts to check again.
+		const copies = await handleCopies(request, {
+			...(env.ERASURE_TOKEN ? { token: env.ERASURE_TOKEN } : {}),
+			...(ROLLUP_CURSOR ? { store: reconcileStore({ ROLLUP_CURSOR }) } : {}),
+		});
+		if (copies) return copies;
 		// The rollup answers only what reconciliation checked and found to agree
 		// with the events table. Without the object, it never answers.
 		const rollup_covers = ROLLUP_CURSOR

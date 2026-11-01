@@ -210,7 +210,7 @@ describe("evaluateAlert (Plovent's own)", () => {
 			},
 			insight({ ...DAY_TREND, window: { from: "-30d" }, compare: true, compare_to: "-1w" }),
 		);
-		expect(asked).toEqual([{ ...DAY_TREND, window: { from: "-2d" } }]);
+		expect(asked).toEqual([{ ...DAY_TREND, window: { from: "-2d" }, dedupe: true }]);
 	});
 
 	it("asks three intervals for a change, and records a change from nothing as no value", async () => {

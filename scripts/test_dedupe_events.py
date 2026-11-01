@@ -16,8 +16,10 @@ as production's is (`spark_testing.py`). Part of `pnpm verify`.
 Each event is one way a copy is stored, and the answer is what must be left:
 a copy in the same day, one across midnight, one that arrived first though
 its time says later, two exactly alike, a day with too few copies to
-rewrite, today's copies still arriving, and two projects sharing an id. Then
-the write it must refuse: a day changed after the snapshot it read.
+rewrite, today's copies still arriving, and two projects sharing an id; and
+the hours of arrival it reports, for the rollup and counts to be checked
+again. Then the write it must refuse: a day changed after the snapshot it
+read.
 """
 
 from __future__ import annotations
@@ -129,6 +131,11 @@ def left(spark) -> list[tuple[str, str, str, str]]:
     )
 
 
+def hour(ms: int) -> str:
+    """An hour reported, as its day and hour, UTC."""
+    return f"{dt.datetime.fromtimestamp(ms / 1000, dt.UTC):%d %H}"
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="dedupe-events-") as warehouse:
         spark = session(warehouse, "test-dedupe-events")
@@ -141,33 +148,59 @@ def main() -> int:
         days = dedupe_events.copies_by_day(spark, source, repeats, start, end)
         check(
             "each settled day's rows and copies, today's left out",
-            [(f"{d}", n, c) for d, n, c in days],
+            [(f"{d}", n, c) for d, n, c, _ in days],
             [("2026-09-20", 10, 3), ("2026-09-21", 2, 1), ("2026-09-22", 9, 1)],
         )
+        check(
+            "and the hours its copies arrived in",
+            [(f"{d}", [hour(h) for h in hours]) for d, _, _, hours in days],
+            [
+                ("2026-09-20", ["20 10", "20 12", "20 13"]),
+                ("2026-09-21", ["21 00"]),
+                ("2026-09-22", ["22 09"]),
+            ],
+        )
 
-        check("a run drops them", dedupe_events.dedupe(spark, TABLE, NOW, threshold=0.2), 0)
+        reported: list[list[int]] = []
+        check(
+            "a run drops them",
+            dedupe_events.dedupe(spark, TABLE, NOW, threshold=0.2, report=reported.append),
+            0,
+        )
+        check(
+            "and reports the hours of the days it rewrote, the one under the threshold left out",
+            [[hour(h) for h in hours] for hours in reported],
+            [["20 10", "20 12", "20 13", "21 00"]],
+        )
         check(
             "and leaves each event once, the copy that arrived first, where there were enough",
             left(spark),
             sorted(LEFT),
         )
         check(
-            "a second run rewrites nothing",
-            dedupe_events.dedupe(spark, TABLE, NOW, threshold=0.2),
-            0,
+            "a second run rewrites nothing, and reports nothing",
+            (
+                dedupe_events.dedupe(spark, TABLE, NOW, threshold=0.2, report=reported.append),
+                len(reported),
+            ),
+            (0, 1),
         )
         check(
             "the day under the threshold still has its copy",
             sum(1 for r in left(spark) if r[1] == "f0"),
             2,
         )
+
+        def refuse(hours: list[int]) -> None:
+            raise OSError("the Worker is unreachable")
+
         check(
-            "and a lower threshold drops it",
+            "and the default threshold drops it, though the report fails the run",
             (
-                dedupe_events.dedupe(spark, TABLE, NOW, threshold=0.001),
+                dedupe_events.dedupe(spark, TABLE, NOW, report=refuse),
                 sum(1 for r in left(spark) if r[1] == "f0"),
             ),
-            (0, 1),
+            (1, 1),
         )
         check(
             "today's copies, still arriving, are untouched",
@@ -204,6 +237,39 @@ def main() -> int:
             "and keeps the row written since",
             ("p", "e9", "2026-09-20 20:00:01", "2026-09-20") in left(spark),
             True,
+        )
+
+        # A day rows were hidden from by a delete file, and no copies: rewritten,
+        # so its readers stop applying the delete.
+        create_table(spark, "ns", "events", "merge-on-read")
+        # A row beside it, so the delete is a file of its own, not the data file dropped.
+        insert(
+            spark,
+            [
+                *(r for r in ROWS if r[1] in ("e5", "e6")),
+                ("p", "e10", "2026-09-20 16:00:00", "2026-09-20 16:00:01", "2026-09-20 16:00:01"),
+            ],
+        )
+        spark.sql(f"DELETE FROM {TABLE} WHERE event_id = 'e5'")
+        check(
+            "a day with a delete that applies is found",
+            dedupe_events.deleted_days(spark, TABLE, start, end),
+            {dt.date(2026, 9, 20)},
+        )
+        reported.clear()
+        check(
+            "and rewritten, its hidden row gone, nothing reported",
+            (
+                dedupe_events.dedupe(spark, TABLE, NOW, report=reported.append),
+                [r[1] for r in left(spark)],
+                reported,
+            ),
+            (0, ["e10", "e6"], []),
+        )
+        check(
+            "after which no delete applies to it",
+            dedupe_events.deleted_days(spark, TABLE, start, end),
+            set(),
         )
         spark.stop()
     return 0
