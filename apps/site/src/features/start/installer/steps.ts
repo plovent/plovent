@@ -200,9 +200,16 @@ async function queue(context: StepContext) {
 		const found = await api.get<{ queue_id: string; queue_name: string }[]>(
 			`/queues?name=${encodeURIComponent(parts.queue)}`,
 		);
+		// Its messages kept where the objects are; set only when it is made.
+		const where = placing(install.location);
 		made.queueId =
 			found.find((one) => one.queue_name === parts.queue)?.queue_id ??
-			(await api.post<{ queue_id: string }>("/queues", { queue_name: parts.queue })).queue_id;
+			(
+				await api.post<{ queue_id: string }>("/queues", {
+					queue_name: parts.queue,
+					...(where?.jurisdiction ? { jurisdiction: where.jurisdiction } : {}),
+				})
+			).queue_id;
 		await save();
 	}
 	if (!made.databaseId) {

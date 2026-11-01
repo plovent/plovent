@@ -186,7 +186,9 @@ deliberate and both are immutable: file count, not byte count, drives R2's
 Class B charge, and an uncompacted table costs ~$1,023/month against ~$2.58
 for identical data. See [query-lab/R2-LAYER.md](query-lab/R2-LAYER.md).
 
-**2. The queue and the database** the Workers bind, made once:
+**2. The queue and the database** the Workers bind, made once, each with
+`--jurisdiction eu` (or `us`, `fedramp`) where the deployment will have one,
+as neither can be given one later:
 
 ```sh
 pnpm exec wrangler queues create my-plovent-destinations
@@ -321,7 +323,8 @@ and the backup of a bucket one binds.
   `pnpm configure … --jurisdiction eu --location weur` sets `JURISDICTION`,
   which keeps every Durable Object (people, flags, tokens, saved things) in
   `eu`, `us` or `fedramp`, and `DATA_LOCATION`, which the privacy notice
-  says. The tables can only be hinted: Basin Catalog refuses a bucket with
+  says; the queue and the database take the same `--jurisdiction` when
+  step 2 makes them. The tables can only be hinted: Basin Catalog refuses a bucket with
   a jurisdiction ([research/data-residency.md](research/data-residency.md)
   §1). A deployment that changes its jurisdiction starts every object
   empty, so `configure` changes it only with `--force`. `wrangler dev` has

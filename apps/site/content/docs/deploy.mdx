@@ -29,7 +29,8 @@ pnpm provision --bucket my-events
 ./infra/provision.sh
 ./infra/verify.sh
 
-# 2. The queue and the database the Workers bind.
+# 2. The queue and the database the Workers bind. To keep data in the EU, US or FedRAMP,
+#    add --jurisdiction eu (us, fedramp) to both: neither can be given one later.
 pnpm exec wrangler queues create my-plovent-destinations
 pnpm exec wrangler d1 create my-plovent-auth
 

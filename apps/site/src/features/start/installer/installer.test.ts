@@ -127,7 +127,7 @@ function fakeCloudflare() {
 		/** When each bucket or Worker was made, where it was made in the run. */
 		born: new Map<string, string>(),
 		tables: new Map<string, { id: number; name: string; required: boolean; type: string }[]>(),
-		queues: [] as { queue_id: string; queue_name: string }[],
+		queues: [] as { queue_id: string; queue_name: string; jurisdiction?: string }[],
 		consumers: [] as { consumer_id: string; script: string }[],
 		databases: [] as { uuid: string; name: string }[],
 		migrations: [] as string[],
@@ -355,7 +355,11 @@ function fakeCloudflare() {
 			if (method === "GET")
 				return ok(made.queues.filter((one) => one.queue_name === url.searchParams.get("name")));
 			else {
-				const queue = { queue_id: id(), queue_name: String(json.queue_name) };
+				const queue = {
+					queue_id: id(),
+					queue_name: String(json.queue_name),
+					...(json.jurisdiction ? { jurisdiction: String(json.jurisdiction) } : {}),
+				};
 				made.queues.push(queue);
 				return ok(queue);
 			}
@@ -669,6 +673,7 @@ describe("an install, against a stand-in Cloudflare", () => {
 				.map((binding) => [binding.name, binding.text]),
 		);
 		expect(vars.JURISDICTION).toBe("eu");
+		expect(cloudflare.made.queues[0]?.jurisdiction).toBe("eu");
 		expect(vars.DATA_LOCATION).toBe(
 			"Western Europe for the tables (R2 location hint weur, best effort), and the EU for everything else (Cloudflare's eu jurisdiction for Durable Objects)",
 		);
