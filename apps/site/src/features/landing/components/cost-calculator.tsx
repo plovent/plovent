@@ -24,7 +24,7 @@ import {
 	REPLAY,
 	type Stop,
 	STOPS,
-} from "../pricing/prices.gen.ts";
+} from "../../../lib/prices.gen.ts";
 
 /**
  * Plovent Hosted's estimated month at `events`, `identified` of them
@@ -304,7 +304,7 @@ const mixpanelRow = (stop: Stop, recordings: number, billing: Billing): PriceRow
 /**
  * What a month of product analytics costs at a volume of events: the
  * deployment's Cloudflare bill as the bench works it out, beside the hosted
- * products' list prices (pricing/prices.gen.ts, written by `pnpm bench:prices`).
+ * products' list prices (src/lib/prices.gen.ts, written by `pnpm bench:prices`).
  */
 export function CostCalculator() {
 	const [index, setIndex] = useState(START);

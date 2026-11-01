@@ -9,6 +9,7 @@ import {
 	NeedsWorkersPaid,
 	SIGN_IN_SCOPES,
 	TOKEN_SCOPES,
+	TRAFFIC_SCOPES,
 } from "./cloudflare.ts";
 import { cloudflareApi } from "./cloudflare-api.ts";
 import {
@@ -79,6 +80,8 @@ describe("what each consent asks of Cloudflare", () => {
 	it("signing in reads only, and installing asks for the writes besides", () => {
 		const writes = /\.(write|edit|admin)$/u;
 		expect(SIGN_IN_SCOPES.filter((scope) => writes.test(scope))).toEqual([]);
+		// Reading the sites' traffic, for what installing would cost, writes nothing either.
+		expect(TRAFFIC_SCOPES.filter((scope) => writes.test(scope))).toEqual([]);
 		expect(INSTALL_SCOPES.filter((scope) => !writes.test(scope))).toEqual([]);
 		// Workers Editor can't create a Worker.
 		expect(INSTALL_SCOPES).toContain("workers-scripts.admin");
@@ -301,6 +304,44 @@ describe("Cloudflare's API", () => {
 		};
 	}
 	const ok = (result: unknown) => ({ success: true, result });
+
+	it("reads the account's sites' page views last week in one query, each zone by its name", async () => {
+		const { asked, cloudflare } = api({
+			"/graphql": {
+				data: {
+					viewer: {
+						accounts: [
+							{
+								httpRequestsOverviewAdaptiveGroups: [
+									{ sum: { pageViews: 700, visits: 300 }, dimensions: { zoneTag: "z1" } },
+									{ sum: { pageViews: 70, visits: 50 }, dimensions: { zoneTag: "z2" } },
+									{ sum: { pageViews: 0, visits: 0 }, dimensions: { zoneTag: "z3" } },
+								],
+							},
+						],
+					},
+				},
+			},
+			"/zones?account.id=acc&per_page=50": ok([{ id: "z1", name: "shop.example.com" }]),
+		});
+		expect(await cloudflare.traffic("tok", "acc")).toEqual({
+			days: 7,
+			sites: [
+				{ zone: "z1", name: "shop.example.com", pageViews: 700, visits: 300 },
+				// A zone Cloudflare didn't name, as without zone.read: its tag.
+				{ zone: "z2", name: "z2", pageViews: 70, visits: 50 },
+			],
+		});
+		const query = (await asked[0]?.json()) as { variables: Record<string, string> };
+		expect(query.variables).toEqual({ account: "acc", since: "1969-12-25", until: "1970-01-01" });
+		expect(asked[0]?.headers.get("authorization")).toBe("Bearer tok");
+	});
+
+	it("says nothing of the traffic where Cloudflare won't", async () => {
+		const refused = api({ "/graphql": { data: null, errors: [{ message: "not authorized" }] } });
+		expect(await refused.cloudflare.traffic("tok", "acc")).toBeNull();
+		expect(await api({}).cloudflare.traffic("tok", "acc")).toBeNull();
+	});
 
 	it("sends the browser to Cloudflare's consent with PKCE and the scopes", () => {
 		const url = new URL(

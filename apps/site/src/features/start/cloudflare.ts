@@ -5,6 +5,7 @@
  * with no OAuth client, whose accounts lead to every screen.
  */
 
+import type { Traffic } from "./estimate.ts";
 import { type Install, STEP_IDS, stepsOf } from "./install.ts";
 import type { Account, Location, Person } from "./journey.ts";
 
@@ -55,6 +56,14 @@ export const TOKEN_SCOPES = [
 export const mayMakeTokens = (scopes: readonly string[]) => scopes.includes(TOKEN_SCOPES[0]);
 
 /**
+ * Reading what the account's sites drew last week, for what a deployment
+ * would cost (estimate.ts): its zones' names and Cloudflare's count of their
+ * page views. Asked for at signing in, both reads and both optional, as the
+ * account screen goes on without the estimate where either is left off.
+ */
+export const TRAFFIC_SCOPES = ["account-analytics.read", "zone.read"] as const;
+
+/**
  * Tagging what an install makes as its own (installer/tags.ts): asked for
  * with installing, optional, as an install goes on untagged without them.
  */
@@ -91,6 +100,11 @@ export interface Cloudflare {
 	exchange(args: { code: string; verifier: string; redirectUri: string }): Promise<Grant>;
 	person(token: string): Promise<Person>;
 	accounts(token: string): Promise<Account[]>;
+	/**
+	 * What the account's sites drew over the last days Cloudflare counted:
+	 * null where it won't say, as without TRAFFIC_SCOPES.
+	 */
+	traffic(token: string, accountId: string): Promise<Traffic | null>;
 	/** Starts installing Plovent in an account, for the person `by`; the install's id. */
 	install(
 		grant: Grant,
@@ -245,6 +259,13 @@ export function fakeCloudflare(now: () => number = Date.now): Cloudflare {
 		}),
 		person: async () => ({ id: "fake-person", email: "you@example.com" }),
 		accounts: async () => structuredClone(FAKE_ACCOUNTS),
+		traffic: async () => ({
+			days: 7,
+			sites: [
+				{ zone: "fake-zone-shop", name: "shop.example.com", pageViews: 412_000, visits: 151_000 },
+				{ zone: "fake-zone-blog", name: "example.com", pageViews: 96_500, visits: 70_200 },
+			],
+		}),
 		install: async (_grant, account, { name, location }) => {
 			if (account.id === "acc-unknown-free") throw new NeedsWorkersPaid();
 			return btoa(

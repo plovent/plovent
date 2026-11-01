@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import {
 	INSTALL_SCOPES,
 	SIGN_IN_SCOPES,
+	TRAFFIC_SCOPES,
 	TAG_SCOPES,
 	TOKEN_SCOPES,
 } from "../../../features/start/cloudflare.ts";
@@ -43,8 +44,17 @@ export const Route = createFileRoute("/auth/cloudflare/")({
 					// renew, so it never stops to ask again either; signing in's may not.
 					scopes:
 						carry || install
-							? [...SIGN_IN_SCOPES, ...INSTALL_SCOPES, ...TAG_SCOPES, ...TOKEN_SCOPES, RENEW_SCOPE]
-							: SIGN_IN_SCOPES,
+							? [
+									...new Set([
+										...SIGN_IN_SCOPES,
+										...TRAFFIC_SCOPES,
+										...INSTALL_SCOPES,
+										...TAG_SCOPES,
+										...TOKEN_SCOPES,
+										RENEW_SCOPE,
+									]),
+								]
+							: [...SIGN_IN_SCOPES, ...TRAFFIC_SCOPES],
 				});
 				return new Response(null, { status: 302, headers: { Location: location } });
 			},

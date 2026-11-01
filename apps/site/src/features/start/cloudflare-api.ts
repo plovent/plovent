@@ -19,6 +19,7 @@ import {
 	SignInLapsed,
 	type Taken,
 } from "./cloudflare.ts";
+import type { Traffic } from "./estimate.ts";
 import { DEPLOYMENT_TAG, finished, type Install, partsOf, tablePartsOf } from "./install.ts";
 import type { SignIn } from "./installer/grant.ts";
 import { DASH, TokenError, tokensFrom } from "./installer/oauth.ts";
@@ -104,6 +105,47 @@ const signInOf = ({ token, expiresAt, refreshToken }: Grant): SignIn => ({
 	expiresAt,
 	...(refreshToken ? { refreshToken } : {}),
 });
+
+/**
+ * The days of traffic an estimate reads: a week, which every plan's
+ * analytics keeps, and whose weekdays and weekend average out.
+ */
+const TRAFFIC_DAYS = 7;
+
+/**
+ * Each zone's page views and visits over the days, busiest first, one query
+ * for the account: account analytics' `httpRequestsOverviewAdaptiveGroups`,
+ * by `zoneTag` (its fields, filters and order read from Cloudflare's schema,
+ * 2026-11-01).
+ */
+const TRAFFIC_QUERY = `query Traffic($account: String!, $since: Date!, $until: Date!) {
+  viewer {
+    accounts(filter: { accountTag: $account }) {
+      httpRequestsOverviewAdaptiveGroups(
+        limit: 50
+        filter: { date_geq: $since, date_lt: $until }
+        orderBy: [sum_pageViews_DESC]
+      ) {
+        sum { pageViews visits }
+        dimensions { zoneTag }
+      }
+    }
+  }
+}`;
+
+interface TrafficAnswer {
+	data?: {
+		viewer?: {
+			accounts?: Array<{
+				httpRequestsOverviewAdaptiveGroups?: Array<{
+					sum: { pageViews: number; visits?: number };
+					dimensions: { zoneTag: string };
+				}>;
+			}>;
+		};
+	};
+	errors?: unknown[];
+}
 
 /** Streams, sinks and pipelines an account may hold, each (Basin's limits). */
 const PIPELINES_LIMIT = 20;
@@ -222,6 +264,44 @@ export function cloudflareApi(
 					};
 				}),
 			);
+		},
+
+		traffic: async (token, accountId): Promise<Traffic | null> => {
+			const until = new Date(now());
+			const since = new Date(until.getTime() - TRAFFIC_DAYS * 86_400_000);
+			const day = (date: Date) => date.toISOString().slice(0, 10);
+			const counted = await fetcher(`${API}/graphql`, {
+				method: "POST",
+				headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+				body: JSON.stringify({
+					query: TRAFFIC_QUERY,
+					variables: { account: accountId, since: day(since), until: day(until) },
+				}),
+			})
+				.then((response) => (response.ok ? response.json() : null))
+				.catch(() => null);
+			const groups = (counted as TrafficAnswer | null)?.data?.viewer?.accounts?.[0]
+				?.httpRequestsOverviewAdaptiveGroups;
+			// Refused (no analytics scope, or the plan keeps fewer days), or no answer: no estimate.
+			if (!groups || (counted as TrafficAnswer).errors?.length) return null;
+			const zones = await maybe<{ id: string; name: string }[]>(
+				token,
+				`/zones?account.id=${encodeURIComponent(accountId)}&per_page=50`,
+			);
+			return {
+				days: TRAFFIC_DAYS,
+				sites: groups
+					.filter((group) => group.dimensions?.zoneTag && (group.sum?.pageViews ?? 0) > 0)
+					.map((group) => {
+						const zone = group.dimensions.zoneTag;
+						return {
+							zone,
+							name: zones?.find((one) => one.id === zone)?.name ?? zone,
+							pageViews: group.sum.pageViews,
+							visits: group.sum.visits ?? 0,
+						};
+					}),
+			};
 		},
 
 		install: async (grant, account, { name, location, by }) => {

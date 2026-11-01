@@ -88,6 +88,11 @@ export const loadAccount = createServerFn({ method: "GET" })
 			// The rest, for the switcher at the top of the account's screens.
 			accounts,
 			branch: branchOf(account),
+			// What its sites drew last week, for what installing would cost: asked only before one.
+			traffic:
+				branchOf(account).kind === "install"
+					? await cloudflare.traffic(session.token, account.id)
+					: null,
 			origin: getRequestUrl().origin,
 			// Where the install form starts: near the person installing.
 			near: locationNear({

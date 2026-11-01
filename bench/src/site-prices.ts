@@ -2,7 +2,7 @@
  * The site's cost calculator, written from the month's model: what a
  * deployment costs on its owner's Cloudflare account at each of the
  * calculator's volumes, beside PostHog's, Amplitude's and Mixpanel's list
- * prices, into apps/site/src/features/landing/pricing/prices.gen.ts. The site
+ * prices, into apps/site/src/lib/prices.gen.ts. The site
  * never imports the bench; it reads what this writes.
  *
  * The deployment's figure is the month's whole bill at each volume of events
@@ -74,7 +74,7 @@ const READ = {
 };
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const OUT = join(ROOT, "apps/site/src/features/landing/pricing/prices.gen.ts");
+const OUT = join(ROOT, "apps/site/src/lib/prices.gen.ts");
 const MORE_OUT = join(ROOT, "apps/site/src/features/landing/pricing/more.gen.ts");
 
 const cents = (usd: number) => Math.round(usd * 100) / 100;

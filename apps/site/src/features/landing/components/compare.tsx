@@ -1,7 +1,7 @@
 import { CompareKey, CompareTable } from "../../../components/compare-table.tsx";
 import { Section } from "../../../components/section.tsx";
 import { Row, Text } from "@plovent/ui";
-import { READ as PRICES_READ } from "../pricing/prices.gen.ts";
+import { READ as PRICES_READ } from "../../../lib/prices.gen.ts";
 import { READ, RIVALS, ROWS } from "../compare/compare.data.ts";
 
 /** The latest day anything here was read from the rivals' own sites: the table's, and the calculator's prices. */

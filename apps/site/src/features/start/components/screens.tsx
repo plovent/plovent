@@ -36,6 +36,7 @@ import {
 } from "../../../components/install-scene/install-scene.tsx";
 import { LocationMark } from "../../../components/location-mark.tsx";
 import { Morph } from "../../../components/morph.tsx";
+import { formatUsd } from "../../../components/price-bars.tsx";
 import {
 	CardChoice,
 	Choice,
@@ -60,6 +61,7 @@ import {
 	waitingOnYou,
 } from "../install.ts";
 import type { Taken } from "../cloudflare.ts";
+import { EVENTS_PER_PAGE_VIEW, estimateOf, type Traffic } from "../estimate.ts";
 import {
 	type Account,
 	type Branch,
@@ -172,6 +174,7 @@ export function AccountScreen({
 	left,
 	near,
 	unfinished = NONE,
+	traffic = null,
 }: {
 	person: Person;
 	account: Account;
@@ -192,6 +195,8 @@ export function AccountScreen({
 	near?: Location | undefined;
 	/** Their installs here that haven't finished. */
 	unfinished?: Install[];
+	/** What the account's sites drew last week, where Cloudflare said. */
+	traffic?: Traffic | null;
 }) {
 	if (needsWorkersPaid && branch.kind === "install")
 		return <UpgradeScreen person={person} account={account} found />;
@@ -223,6 +228,7 @@ export function AccountScreen({
 					left={left}
 					near={near}
 					unfinished={unfinished}
+					traffic={traffic}
 				/>
 			);
 		case "upgrade":
@@ -330,6 +336,7 @@ function InstallForm({
 	left,
 	near,
 	unfinished,
+	traffic,
 }: {
 	person: Person;
 	account: Account;
@@ -343,6 +350,7 @@ function InstallForm({
 		| undefined;
 	near?: Location | undefined;
 	unfinished: Install[];
+	traffic: Traffic | null;
 }) {
 	const begin = useServerFn(beginInstall);
 	const [name, setName] = useState(left?.name ?? "plovent");
@@ -383,6 +391,7 @@ function InstallForm({
 			wide={<InstallScene prefix={shown} parts={partsOf(shown)} />}
 		>
 			<Unfinished installs={unfinished} />
+			{traffic && <Costs traffic={traffic} />}
 			<Panel enter={220}>
 				<Form onSubmit={() => void submit()}>
 					<TextField
@@ -421,6 +430,53 @@ function InstallForm({
 }
 
 const markOf = (location: Location) => <LocationMark location={location} />;
+
+/** A count a month, in the fewest digits that say it. */
+const monthly = (n: number) =>
+	n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : `${Math.round(n / 1e3)}k`;
+
+const usdRange = ({ low, high }: { low: number; high: number }) =>
+	formatUsd(low) === formatUsd(high) ? formatUsd(high) : `${formatUsd(low)}–${formatUsd(high)}`;
+
+/**
+ * What the deployment would add to the account's Cloudflare bill, from what
+ * its sites drew last week (estimate.ts): said before installing, so the
+ * bill is no surprise. Nothing where Cloudflare counted no page views.
+ */
+function Costs({ traffic }: { traffic: Traffic }) {
+	const estimate = estimateOf(traffic);
+	if (!estimate) return null;
+	const busiest = traffic.sites.slice(0, 3);
+	return (
+		<Panel enter={160}>
+			<Stack gap="s">
+				<Text as="h2" weight="medium">
+					What it would cost
+				</Text>
+				<Text as="p" wrap="pretty">
+					Over the last {traffic.days} days, your sites (
+					{busiest.map((site) => site.name).join(", ")}
+					{traffic.sites.length > busiest.length
+						? ` and ${traffic.sites.length - busiest.length} more`
+						: ""}
+					) had page views that come to {monthly(estimate.pageViews)} a month. Measured on all of
+					them, that&apos;s {monthly(estimate.events.low)} to {monthly(estimate.events.high)} events
+					a month:{" "}
+					<Text as="span" weight="medium">
+						about {usdRange(estimate.usd)} a month
+					</Text>{" "}
+					on your Cloudflare bill, including Workers Paid&apos;s $5, or{" "}
+					{usdRange(estimate.identifiedUsd)} if every visitor signs in.
+				</Text>
+				<Text as="p" variant="small" tone="muted" wrap="pretty">
+					{EVENTS_PER_PAGE_VIEW.low} events a page view with only page views on,{" "}
+					{EVENTS_PER_PAGE_VIEW.high} with autocapture, heatmaps and web vitals, priced as the
+					calculator on plovent.com prices them. An estimate, not a quote.
+				</Text>
+			</Stack>
+		</Panel>
+	);
+}
 
 /** Where an unfinished install stands, in a few words. */
 function standing(install: Install) {

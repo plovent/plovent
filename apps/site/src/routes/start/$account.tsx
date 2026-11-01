@@ -31,7 +31,7 @@ export const Route = createFileRoute("/start/$account")({
 });
 
 function Account() {
-	const { person, account, branch, origin, near, unfinished } = Route.useLoaderData();
+	const { person, account, branch, origin, near, unfinished, traffic } = Route.useLoaderData();
 	const { error, needs, name, location, taken } = Route.useSearch();
 	return (
 		<AccountScreen
@@ -44,6 +44,7 @@ function Account() {
 			left={{ name, location, taken }}
 			near={near}
 			unfinished={unfinished}
+			traffic={traffic}
 		/>
 	);
 }
