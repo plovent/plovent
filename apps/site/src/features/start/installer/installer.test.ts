@@ -730,7 +730,8 @@ describe("an install, against a stand-in Cloudflare", () => {
 		);
 
 		expect([...cloudflare.made.workflows.keys()]).toEqual(["acme-batch-exports"]);
-		// The edge Worker consumes both queues: ingest's sending what it gave up on to its dead letters.
+		// The edge Worker consumes the queues: ingest's sending what it gave up on to its dead letters,
+		// which it keeps in the bucket (dead-letters.ts).
 		const queueNamed = (queueId: string) =>
 			cloudflare.made.queues.find((one) => one.queue_id === queueId)?.queue_name;
 		expect(
@@ -746,6 +747,12 @@ describe("an install, against a stand-in Cloudflare", () => {
 				script: "acme",
 				dead_letter_queue: "acme-ingest-dlq",
 				settings: { batch_size: 100, max_retries: 20, max_wait_time_ms: 1000 },
+			},
+			{
+				queue: "acme-ingest-dlq",
+				script: "acme",
+				dead_letter_queue: null,
+				settings: { batch_size: 100, max_retries: 100, max_wait_time_ms: 5000 },
 			},
 			{
 				queue: "acme-destinations",
@@ -839,7 +846,7 @@ describe("an install, against a stand-in Cloudflare", () => {
 			"acme-ingest-dlq",
 			"acme-destinations",
 		]);
-		expect(cloudflare.made.consumers).toHaveLength(2);
+		expect(cloudflare.made.consumers).toHaveLength(3);
 	});
 
 	it("tries again where the release's files didn't answer", async () => {

@@ -174,7 +174,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET`, `POST /v0/llm_provider_keys`; `GET`, `PATCH`, `DELETE …/{id}`; `POST …/{id}/validate`; `GET …/{id}/dependent_configs`; `POST /v0/llm_provider_key_validations` | `llm_provider_key:read`; `llm_provider_key:write` to change or check | Judges' provider keys, checked with the provider, kept sealed, answered masked **[built]** |
 | | `GET`, `POST /v0/score_definitions`; `GET`, `PATCH …/{id}`; `POST …/{id}/new_version`; `GET …/{id}/versions`, `…/versions/{version}` | `llm_analytics:read`; `llm_analytics:write` to change | PostHog's scorers: score definitions with numbered versions of their config **[built]** |
 | Tokens | `POST`, `GET /v0/tokens`; `DELETE /v0/tokens/{id}` | `token:write` | Issue, list, revoke, with what each issued (§8) **[built]** |
-| Health | `GET /v0/health` | `project:read`, on every project | The deployment's own: its cron's and alarms' heartbeats, its daily job and its daily backup, erasures waiting, and the rows Pipelines dropped (§4.8) **[built]** |
+| Health | `GET /v0/health` | `project:read`, on every project | The deployment's own: its cron's and alarms' heartbeats, its daily job and its daily backup, erasures waiting, the rows Pipelines dropped, and batches the ingest queue gave up on (§4.8) **[built]** |
 | Contract | `GET /v0/openapi.json` | none | This API as OpenAPI 3.1 **[built]** |
 
 The daily job's own endpoints and the rollup's admin paths stay under
@@ -1535,6 +1535,12 @@ its newer list asks, as this one asks none an API key can hold.
   day whose salt is gone; and `cookieless_missing_user_agent`,
   `cookieless_missing_ip` and `cookieless_missing_host`, with the
   `missingProperty` the hash needed.
+- **And `batch_dead_lettered`**, Plovent's, category `event`, severity
+  `warning`: a batch the ingest queue gave up on, kept and sent again by the
+  hourly cron (§4.8), with its `messageId`, `events`, the error's name as
+  `reason`, `attempts`, `replays` and the bucket `key` it is kept under, its
+  step `ingest`, `spill` or `queue`. PostHog's ingestion stalls rather than
+  give up, so has none.
 - **`q`** keeps the warnings whose type or details hold it, case and all, as
   PostHog's search does: a distinct id, say. Blank is none.
 - **Sent once an hour**, a project and type, from each isolate, as PostHog's
@@ -1576,7 +1582,8 @@ it.
   ],
   "daily_job": { "started_at": "2026-10-16T03:15:01Z", "ended_at": "2026-10-16T03:18:40Z", "exit_code": 0, "reason": null },
   "erasures": { "pending": 0, "oldest_pending_at": null },
-  "dropped_rows": { "from": "2026-10-15T10:00:00Z", "to": "2026-10-16T10:00:00Z", "rows": [] }
+  "dropped_rows": { "from": "2026-10-15T10:00:00Z", "to": "2026-10-16T10:00:00Z", "rows": [] },
+  "dead_letters": { "days": 28, "batches": 0, "events": 0, "oldest_at": null, "to_replay": 0, "by_reason": {}, "truncated": false }
 }
 ```
 
@@ -1622,6 +1629,23 @@ it.
   names, with `ACCOUNT_ANALYTICS_TOKEN`, a Cloudflare API token holding
   Account Analytics Read. Null without it; read at most once an hour an
   isolate. `wrangler pipelines list` names a pipeline by its id.
+- **Dead batches**, which the ingest queue gave up on after its 20 tries,
+  kept in the bucket under `ingest/dead/` (`apps/edge-self/src/dead-letters.ts`):
+  how many, their events, the oldest, how many by the error's name, and
+  how many the hourly cron still sends again. It sends each back onto the
+  ingest queue, up to 3 times on one version of the Worker and 3 again on
+  each new one, so a batch failed by a bug is sent once its fix is
+  deployed; one that can never be read (its spilled events) is never sent.
+  Each is deleted `DEAD_LETTER_DAYS` after it died, sent again or not, by
+  the hourly cron: 28 unless set, as PostHog's dead-letter table keeps 4
+  weeks, and a whole number from 1 to 90, anything else refused (the cron's
+  `cron:dead_letters` heartbeat failing, its log saying why); the answer's
+  `days` says what is in effect. The bucket's `ingest-dead` lifecycle rule
+  deletes any left at 90, should the cron stop. Erasing a person (§7) takes
+  their events out of every one kept.
+  Each is also an ingestion warning in its project (§4.7). A problem while
+  any are kept. Null without the ingest queue and bucket.
+  **[built]**
 - **`version`**, the Worker version that answered, from its version
   metadata binding: what `scripts/deploy.ts` checks a version by before it
   takes traffic.
@@ -1638,8 +1662,8 @@ it.
   beat. The daily job's failure is an error in the log as it ends, too.
 - **Problems' codes:** `late`, `daily_job_failed`, `erasure_waiting`,
   `rows_dropped` (its subject the pipeline), `dropped_rows_unread` (the
-  analytics API refused or did not answer), and `unreadable` (an object did
-  not answer).
+  analytics API refused or did not answer), `dead_letters` (its subject
+  `ingest`), and `unreadable` (an object did not answer).
 
 ---
 

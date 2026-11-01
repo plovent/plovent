@@ -3418,7 +3418,7 @@ export const HealthAnswer = v.object({
 	problems: v.pipe(
 		v.array(v.object({ code: v.string(), subject: v.string(), detail: v.string() })),
 		v.description(
-			"Each one logged as an error by the hourly check, so a Workers Issue: `late`, `daily_job_failed`, `erasure_waiting`, `rows_dropped`, `dropped_rows_unread`",
+			"Each one logged as an error by the hourly check, so a Workers Issue: `late`, `daily_job_failed`, `erasure_waiting`, `rows_dropped`, `dropped_rows_unread`, `dead_letters`",
 		),
 	),
 	heartbeats: v.pipe(
@@ -3455,6 +3455,30 @@ export const HealthAnswer = v.object({
 		}),
 	),
 	erasures: v.nullable(v.object({ pending: v.number(), oldest_pending_at: HealthTime })),
+	dead_letters: v.pipe(
+		v.nullable(
+			v.object({
+				days: v.pipe(
+					v.number(),
+					v.description("How long each is kept, `DEAD_LETTER_DAYS`: 28 unless set, 1 to 90"),
+				),
+				batches: v.number(),
+				events: v.number(),
+				oldest_at: HealthTime,
+				to_replay: v.pipe(
+					v.number(),
+					v.description(
+						"Those the hourly cron still sends again on this version of the Worker; the rest wait for a new version, or can't be read",
+					),
+				),
+				by_reason: v.pipe(v.record(v.string(), v.number()), v.description("By the error's name")),
+				truncated: v.pipe(v.boolean(), v.description("Where there were too many to look through")),
+			}),
+		),
+		v.description(
+			"Batches the ingest queue gave up on, kept in the bucket under `ingest/dead/` until they are stored. Null without the ingest queue and bucket",
+		),
+	),
 	dropped_rows: v.pipe(
 		v.nullable(
 			v.object({
@@ -5611,7 +5635,7 @@ export const IngestionWarnings = v.object({
 				type: v.pipe(
 					v.string(),
 					v.description(
-						"PostHog's type: `person_properties_size_violation`, or `person_tally_size_violation`, its counterpart for a realtime cohort's count",
+						"PostHog's type: `person_properties_size_violation`, its cookieless mode's `cookieless_*`; or Plovent's `person_tally_size_violation`, its counterpart for a realtime cohort's count, and `batch_dead_lettered`, a batch the ingest queue gave up on, kept and sent again by the hourly cron",
 					),
 				),
 				lastSeen: v.pipe(v.string(), v.description("Its newest warning's time")),

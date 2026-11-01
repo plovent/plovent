@@ -86,8 +86,9 @@ export interface Made {
 	auth?: boolean;
 	linked?: boolean;
 	workflows: string[];
-	/** The edge Worker registered as the ingest queue's consumer, and the destinations queue's. */
+	/** The edge Worker registered as the ingest queue's consumer, its dead letters', and the destinations queue's. */
 	ingestConsumer?: boolean;
+	deadLettersConsumer?: boolean;
 	consumer?: boolean;
 	routes?: boolean;
 	namespaceId?: string;
@@ -814,7 +815,7 @@ async function workers(context: StepContext) {
 		made.workflows.push(binding.workflow_name);
 		await save();
 	}
-	// The edge Worker consumes both queues, as its wrangler config says: ingest's
+	// The edge Worker consumes the queues, as its wrangler config says: ingest's
 	// waiting a second to fill a batch, retried 20 times, then kept as a dead letter.
 	if (!made.ingestConsumer) {
 		await consume(api, made.ingestQueueId, parts.worker, {
@@ -822,6 +823,15 @@ async function workers(context: StepContext) {
 			settings: { batch_size: 100, max_retries: 20, max_wait_time_ms: 1000 },
 		});
 		made.ingestConsumer = true;
+		await save();
+	}
+	// Its dead letters kept in the bucket and sent again by the hourly cron (dead-letters.ts).
+	if (!made.deadLettersConsumer) {
+		await consume(api, made.deadLettersId, parts.worker, {
+			dead_letter_queue: null,
+			settings: { batch_size: 100, max_retries: 100, max_wait_time_ms: 5000 },
+		});
+		made.deadLettersConsumer = true;
 		await save();
 	}
 	if (!made.consumer) {

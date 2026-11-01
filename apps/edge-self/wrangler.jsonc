@@ -221,6 +221,10 @@
     // How many days the daily backup's copies last (BACKUP, below), as its
     // bucket's lifecycle rule says: 21 unless set, and at most 21.
     // "BACKUP_RETENTION_DAYS": 21,
+    // How many days a batch the ingest queue gave up on is kept in the bucket
+    // to be sent again, sent or not (dead-letters.ts): 28 unless set, 1 to 90.
+    // It holds visitors' events, IP addresses and user agents.
+    // "DEAD_LETTER_DAYS": 28,
     // How often, in hours, each tally that flags' behavioural cohorts read is
     // made again from the events table, counting what the one before missed
     // (FLAGS.md §4). Each time reads its events again and writes to each
@@ -478,6 +482,15 @@
         "max_batch_timeout": 1,
         "max_retries": 20,
         "dead_letter_queue": "plovent-test-ingest-dlq",
+      },
+      // Its dead letters, kept in the bucket and sent again by the hourly
+      // cron (dead-letters.ts); retried, backing off to an hour, where the
+      // bucket won't take one.
+      {
+        "queue": "plovent-test-ingest-dlq",
+        "max_batch_size": 100,
+        "max_batch_timeout": 5,
+        "max_retries": 100,
       },
       {
         "queue": "plovent-test-destinations",

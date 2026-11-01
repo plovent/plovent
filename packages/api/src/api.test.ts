@@ -544,6 +544,15 @@ describe("the deployment's health (§4.8)", () => {
 		daily_job: { started_at: NOW - 3_600_000, ended_at: null, exit_code: null, reason: null },
 		erasures: { pending: 0, oldest_pending_at: null },
 		dropped_rows: null,
+		dead_letters: {
+			days: 28,
+			batches: 2,
+			events: 140,
+			oldest_at: NOW - 7_200_000,
+			to_replay: 1,
+			by_reason: { Unsent: 2 },
+			truncated: false,
+		},
 	};
 
 	it("answers a token on every project with what the deployment found, its times as ISO 8601", async () => {
@@ -567,6 +576,7 @@ describe("the deployment's health (§4.8)", () => {
 			],
 			daily_job: { started_at: iso(NOW - 3_600_000), ended_at: null },
 			dropped_rows: null,
+			dead_letters: { batches: 2, oldest_at: iso(NOW - 7_200_000), to_replay: 1 },
 		});
 		// A heartbeat that keeps no report says none.
 		expect((body as { heartbeats: object[] }).heartbeats[0]).not.toHaveProperty("report");

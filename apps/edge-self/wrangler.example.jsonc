@@ -235,6 +235,10 @@
     // How many days the daily backup's copies last (BACKUP, below), as its
     // bucket's lifecycle rule says: 21 unless set, and at most 21.
     // "BACKUP_RETENTION_DAYS": 21,
+    // How many days a batch the ingest queue gave up on is kept in the bucket
+    // to be sent again, sent or not (dead-letters.ts): 28 unless set, 1 to 90.
+    // It holds visitors' events, IP addresses and user agents.
+    // "DEAD_LETTER_DAYS": 28,
     // How often, in hours, each tally that flags' behavioural cohorts read is
     // made again from the events table, counting what the one before missed
     // (FLAGS.md §4). Each time reads its events again and writes to each
@@ -470,8 +474,10 @@
   // queue and ingests it, up to 100 messages a batch, each person written
   // once a batch and the events sent to their stream together. A message
   // ingest could not take all of is tried again, backing off from 2 s to
-  // 5 min, 20 times (about 70 minutes), then kept in the dead-letter queue
-  // for its 14 days. Past one queue's 5,000 messages a second, bind
+  // 5 min, 20 times (about 70 minutes), then kept in the bucket under
+  // ingest/dead/ and sent again by the hourly cron (dead-letters.ts); the
+  // dead-letter queue, which this Worker consumes too, catches any the
+  // consumer could not keep itself. Past one queue's 5,000 messages a second, bind
   // INGEST_QUEUE_1, INGEST_QUEUE_2… beside it, each consumed as this one is,
   // into the same dead-letter queue. Made once, both with the --jurisdiction
   // the Durable Objects have, if any: a queue takes one only when it is made,
@@ -502,6 +508,15 @@
         "max_batch_timeout": 1,
         "max_retries": 20,
         "dead_letter_queue": "{{name}}-ingest-dlq",
+      },
+      // Its dead letters, kept in the bucket and sent again by the hourly
+      // cron (dead-letters.ts); retried, backing off to an hour, where the
+      // bucket won't take one.
+      {
+        "queue": "{{name}}-ingest-dlq",
+        "max_batch_size": 100,
+        "max_batch_timeout": 5,
+        "max_retries": 100,
       },
       {
         "queue": "{{name}}-destinations",

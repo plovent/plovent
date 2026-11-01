@@ -30,7 +30,7 @@ pnpm provision --bucket my-events
 ./infra/verify.sh
 
 # 2. The queues and the database the Workers bind: capture's ingest queue, its dead letters
-#    (kept 14 days), and the destinations'. To keep data in the EU, US or FedRAMP, add
+#    (kept in the bucket and sent again hourly), and the destinations'. To keep data in the EU, US or FedRAMP, add
 #    --jurisdiction eu (us, fedramp) to all four: none can be given one later.
 pnpm exec wrangler queues create my-plovent-ingest
 pnpm exec wrangler queues create my-plovent-ingest-dlq --message-retention-period-secs 1209600

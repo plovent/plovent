@@ -102,6 +102,7 @@ describe("the examples", () => {
 		]);
 		expect(shop.queues.consumers.map((one) => [one.queue, one.dead_letter_queue])).toEqual([
 			["shop-ingest", "shop-ingest-dlq"],
+			["shop-ingest-dlq", undefined],
 			["shop-destinations", undefined],
 		]);
 		expect(shop.services).toEqual([{ binding: "AUTH", service: "shop-auth" }]);

@@ -249,8 +249,18 @@ sending one id's events a request each costs its person's pool one write a
 batch, not a hundred. A message is acknowledged once ingest has taken all of
 it, and tried again, backing off from 2 seconds to 5 minutes, where the stream
 left any unsent: what landed the first time is a copy the second, which the
-deduplicator drops. After 20 tries, about 70 minutes, it goes to the
-dead-letter queue, kept 14 days. This is the ingest lab's arm d, chosen for
+deduplicator drops. On its 21st try, about 70 minutes on, it is kept in the
+bucket under `ingest/dead/`, with why, its project warned, and the hourly cron
+sends it back onto the queue: 3 times on one version of the Worker, 3 again on
+the next, so one failed by a bug is stored once its fix is deployed, and
+deleted `DEAD_LETTER_DAYS` after it died, 28 unless set (1 to 90), as PostHog's
+dead-letter table keeps 4 weeks;
+erasing a person takes their events out of any kept (`dead-letters.ts`; API.md
+§4.8). The dead-letter queue, which the Worker
+consumes too, keeps what the consumer couldn't, a crash or a timeout, the same
+way. PostHog's ingestion stalls instead, Kafka handing a batch over until it
+goes, and dead-letters only what can never be read; a queue that gives up after
+its retries has to be able to send again. This is the ingest lab's arm d, chosen for
 what it lost: nothing, where ingesting before the answer timed out and lost
 events under an error storm (DESIGN.md, sixth result).
 

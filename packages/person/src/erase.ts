@@ -140,6 +140,13 @@ export interface ErasureOptions {
 	 * occurrence was (`IssueStore.eraseVisitors`). What it removed, counted.
 	 */
 	issues?: (projectId: string, distinctIds: string[]) => Promise<Record<string, number>>;
+	/**
+	 * Takes the person's events out of the batches the ingest queue gave up on
+	 * and keeps to send again, by every distinct id of theirs, so none comes
+	 * back as a new person (`apps/edge-self/src/dead-letters.ts`). What it
+	 * changed, counted.
+	 */
+	deadLetters?: (projectId: string, distinctIds: string[]) => Promise<Record<string, number>>;
 	/** Objects the route wipes itself: `WIPE_INLINE` unless set, as tests set fewer. */
 	wipe?: number;
 }
@@ -307,6 +314,7 @@ export async function requestErasure(
 	// What error tracking keeps of them: the links between their ids and sessions and the
 	// Worker's errors at Cloudflare, which keeps those ids where nothing can delete them.
 	const issues = await issuesSafely(options, PROJECT_ID, erasure.distinct_ids);
+	const deadLetters = await deadLettersSafely(options, PROJECT_ID, erasure.distinct_ids);
 	// Recordings and the tables share what this request spends on hiding them.
 	const allowance = new Allowance(HIDING_SUBREQUESTS);
 	const recordings = await recordingsSafely(options, erasure.person_ids, allowance);
@@ -319,7 +327,7 @@ export async function requestErasure(
 	// Irreversible, so worth a line in the log whatever else happens — without
 	// the ids themselves, which are what was just erased.
 	console.log(
-		`person erased ${JSON.stringify({ objects: erasure.objects_erased, left, ids: erasure.distinct_ids.length, queued, recordings, issues, hidden })}`,
+		`person erased ${JSON.stringify({ objects: erasure.objects_erased, left, ids: erasure.distinct_ids.length, queued, recordings, issues, dead_letters: deadLetters, hidden })}`,
 	);
 	const command =
 		"uv run scripts/erase.py --account <id> --bucket <bucket> --token-file <catalog token> " +
@@ -328,6 +336,7 @@ export async function requestErasure(
 		...erasure,
 		...(recordings === null ? {} : { recordings }),
 		...(issues === null ? {} : { issues }),
+		...(deadLetters === null ? {} : { dead_letters: deadLetters }),
 		...(hidden ? { hidden } : {}),
 		...(queued
 			? {
@@ -610,6 +619,34 @@ async function issuesSafely(
 				return {
 					error:
 						"not forgotten in error tracking: the Worker's occurrences kept for joins expire within 30 days",
+				};
+			}
+		}
+	}
+}
+
+/**
+ * The kept dead batches cleared of the person, tried twice; never failing the
+ * erasure, its failure said in the answer: what is left expires with them.
+ */
+async function deadLettersSafely(
+	options: Pick<ErasureOptions, "deadLetters">,
+	projectId: string,
+	distinctIds: string[],
+): Promise<Record<string, number> | { error: string } | null> {
+	if (!options.deadLetters || distinctIds.length === 0) return null;
+	for (let attempt = 1; ; attempt++) {
+		try {
+			return await options.deadLetters(projectId, distinctIds);
+		} catch (error) {
+			console.error(
+				"erased person not taken out of dead batches",
+				error instanceof Error ? error.name : "error",
+			);
+			if (attempt >= 2) {
+				return {
+					error:
+						"not taken out of the batches the ingest queue gave up on, which are deleted after DEAD_LETTER_DAYS (28 unless set): erase this person again",
 				};
 			}
 		}

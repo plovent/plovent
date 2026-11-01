@@ -36,9 +36,9 @@
  * backing off (`backoffOf`), where the sink left any unsent or ingest threw:
  * what was stored the first time is a copy the second, which the
  * deduplicator drops. A project gone or disabled since its request is
- * acknowledged and dropped, as ingest would have refused it then. After the
- * consumer's `max_retries` a message goes to the dead-letter queue, kept
- * there for an operator to send again.
+ * acknowledged and dropped, as ingest would have refused it then. On the try
+ * after which Queues would move it to the dead-letter queue, it is kept
+ * dead instead, with why (dead-letters.ts), and sent again from there.
  */
 
 import { type CapturedBatch, type EdgeOptions, ingestCaptured } from "@plovent/edge";
@@ -77,8 +77,33 @@ export function captured(row: Stored): CapturedBatch {
 	};
 }
 
+/** Why a message was given up on: where it failed, and with what. */
+export interface Failure {
+	/** `ingest`, `spill` (its spilled events unreadable), or `queue` (the consumer never said). */
+	step: "ingest" | "spill" | "queue";
+	error: unknown;
+	/** What was spilled, as it is, where it can't be read. */
+	raw?: string;
+}
+
+/** Where a message given up on is kept, with why (dead-letters.ts, `keeperOf`). */
+export interface DeadKeeper {
+	/** The consumer's `max_retries`: on the try past them, a message is kept rather than moved on. */
+	retries: number;
+	keep(message: Message<CaptureMessage>, batch: Stored | null, failure: Failure): Promise<void>;
+}
+
+/** How often a dead batch was sent again (dead-letters.ts), on which version of the Worker. */
+export interface Replayed {
+	count: number;
+	version?: string;
+}
+
 /** A message on the ingest queue: a batch, or where one too big for a message was put. */
-export type CaptureMessage = ({ kind: "capture" } & Stored) | { kind: "capture"; spilled: string };
+export type CaptureMessage = (
+	| ({ kind: "capture" } & Stored)
+	| { kind: "capture"; spilled: string }
+) & { replayed?: Replayed };
 
 /** Where a batch too big for a message is kept until it is ingested: the deployment's bucket. */
 export interface Spills {
@@ -155,7 +180,8 @@ export function messagesOf(batch: CapturedBatch, limit = MESSAGE_BYTES): Capture
  * on it, rejected where any send failed (the request is answered 503, and
  * what did go is a copy when the SDK sends it again). A part too big for a
  * message is spilled first, where there is somewhere to spill it; without,
- * the queue refuses it, as it must.
+ * the queue refuses it, as it must. A dead batch sent again says so, in
+ * `replayed`.
  */
 export async function enqueue(
 	queues: readonly Queue<CaptureMessage>[],
@@ -163,15 +189,17 @@ export async function enqueue(
 	spills?: Spills,
 	random = Math.random,
 	limit = MESSAGE_BYTES,
+	replayed?: Replayed,
 ): Promise<void> {
 	const queue = queues[Math.floor(random() * queues.length)] as Queue<CaptureMessage>;
+	const again = replayed ? { replayed } : {};
 	await Promise.all(
 		messagesOf(batch, limit).map(async (part) => {
-			const body: CaptureMessage = { kind: "capture", ...stored(part) };
+			const body: CaptureMessage = { kind: "capture", ...stored(part), ...again };
 			if (!spills || bytesOf(body) <= limit) return queue.send(body);
 			const key = `${SPILL_PREFIX}${crypto.randomUUID()}.json`;
 			await spills.put(key, JSON.stringify(stored(part)));
-			return queue.send({ kind: "capture", spilled: key });
+			return queue.send({ kind: "capture", spilled: key, ...again });
 		}),
 	);
 }
@@ -198,10 +226,16 @@ export function backoffOf(attempts: number): number {
 	return Math.min(300, 2 ** Math.max(1, attempts));
 }
 
-/** A message's batch, read back from the bucket where it was spilled; null where it is gone. */
-async function batchOf(body: CaptureMessage, spills: Spills | undefined): Promise<Stored | null> {
+/**
+ * A message's batch, read back from the bucket where it was spilled; null
+ * where it is gone. A SyntaxError where what was spilled can't be read.
+ */
+export async function batchOf(
+	body: CaptureMessage,
+	spills: Spills | undefined,
+): Promise<Stored | null> {
 	if (!("spilled" in body)) {
-		const { kind: _kind, ...batch } = body;
+		const { kind: _kind, replayed: _replayed, ...batch } = body;
 		return batch;
 	}
 	if (!spills) throw new Error(`a spilled batch (${body.spilled}) with no bucket to read it from`);
@@ -215,12 +249,15 @@ async function batchOf(body: CaptureMessage, spills: Spills | undefined): Promis
  * issue links, stream sends and person writes; each acknowledged once all
  * of it is taken, retried, backing off, where any went unsent or ingest
  * threw. `options` is ingest's outside a request (`ingestOptionsOf`), with
- * the deduplicator answering `held` for a copy still being stored.
+ * the deduplicator answering `held` for a copy still being stored. With
+ * `dead`, a message on its last try, or whose spilled events can't be
+ * read, is kept dead, with why, rather than moved on unexplained.
  */
 export async function consumeIngest(
 	batch: MessageBatch<CaptureMessage>,
 	options: EdgeOptions,
 	spills?: Spills,
+	dead?: DeadKeeper,
 ): Promise<void> {
 	const messages = [...batch.messages];
 	const people = new PersonGathering(options.deps.people, messages.length);
@@ -231,10 +268,39 @@ export async function consumeIngest(
 	};
 	const retry = (message: Message<CaptureMessage>) =>
 		message.retry({ delaySeconds: backoffOf(message.attempts) });
+	// Kept dead, then its spill deleted; where it can't be kept, moved on to the dead-letter queue.
+	const buryOrRetry = async (
+		message: Message<CaptureMessage>,
+		body: Stored | null,
+		failure: Failure,
+	) => {
+		if (!dead) return retry(message);
+		try {
+			await dead.keep(message, body, failure);
+		} catch (error) {
+			console.error("ingest queue: a dead batch was not kept", message.id, error);
+			return retry(message);
+		}
+		message.ack();
+		const spilled = "spilled" in message.body ? message.body.spilled : null;
+		if (spilled && spills) await spills.delete(spilled).catch(() => {});
+	};
+	const lastTry = (message: Message<CaptureMessage>) =>
+		dead !== undefined && message.attempts > dead.retries;
 	await Promise.all(
 		messages.map(async (message, index) => {
+			let body: Stored | null = null;
 			try {
-				const body = await batchOf(message.body, spills);
+				try {
+					body = await batchOf(message.body, spills);
+				} catch (error) {
+					if (!(error instanceof SyntaxError)) throw error;
+					// Never readable, however often tried.
+					const key = "spilled" in message.body ? message.body.spilled : null;
+					const raw = key && spills ? ((await spills.get(key)) ?? undefined) : undefined;
+					await buryOrRetry(message, null, { step: "spill", error, raw });
+					return;
+				}
 				if (!body) {
 					// Read, ingested and deleted by an earlier delivery, whose acknowledgement was lost.
 					console.warn("ingest queue: a spilled batch is gone", message.id);
@@ -246,7 +312,10 @@ export async function consumeIngest(
 					deps: { ...shared.deps, people: people.of(index) },
 				});
 				if (result.unsent > 0) {
-					retry(message);
+					if (!lastTry(message)) return retry(message);
+					const error = new Error(`${result.unsent} events unsent to the stream`);
+					error.name = "Unsent";
+					await buryOrRetry(message, body, { step: "ingest", error });
 					return;
 				}
 				message.ack();
@@ -264,7 +333,8 @@ export async function consumeIngest(
 					return;
 				}
 				console.error("ingest queue: ingest failed", error);
-				retry(message);
+				if (lastTry(message) && body) await buryOrRetry(message, body, { step: "ingest", error });
+				else retry(message);
 			} finally {
 				people.done(index);
 			}

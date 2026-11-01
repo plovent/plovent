@@ -303,9 +303,20 @@ import {
 	type CaptureMessage,
 	consumeIngest,
 	handoffOf,
+	ingestQueuesOf,
 	isCaptureBatch,
 	spillsOf,
 } from "./ingest-queue.ts";
+import {
+	type Burial,
+	consumeDeadLetters,
+	DEAD_LETTER_SUFFIX,
+	deadStoreOf,
+	deadLetterDays,
+	keeperOf,
+	replayDeadLetters,
+	scrubDeadLetters,
+} from "./dead-letters.ts";
 import { LabBufferObject, labSocket, type Owner } from "./lab-buffer.ts";
 import { handleLabK2, type K2Producer, LabK2Consumer } from "./lab-k2.ts";
 import { stateSecretOf } from "./secrets.ts";
@@ -1869,6 +1880,12 @@ interface Env {
 	/** How many days a copy lasts, as the backup bucket's lifecycle rule says: 21 unless set, and at most 21. */
 	BACKUP_RETENTION_DAYS?: string | number;
 	/**
+	 * How many days a batch the ingest queue gave up on is kept in `TABLES`
+	 * to be sent again (dead-letters.ts): 28 unless set, a whole number from
+	 * 1 to 90. It holds visitors' events, IP addresses and user agents.
+	 */
+	DEAD_LETTER_DAYS?: string | number;
+	/**
 	 * Where `POST /v0/exports` writes each query's rows, under `exports/`, a
 	 * day each: the hourly cron deletes them after. Without it, 404.
 	 */
@@ -2126,6 +2143,27 @@ function consumerOptionsOf(env: Env, ctx: ExecutionContext): EdgeOptions {
 }
 
 /**
+ * Where a dead batch is kept and said (dead-letters.ts): the bucket, its
+ * project by its token, the project's flags object for the warning. Null
+ * without the bucket.
+ */
+function burialOf(env: Env, options: EdgeOptions): Burial | null {
+	if (!env.TABLES) return null;
+	const { FLAGS } = env;
+	return {
+		store: deadStoreOf(env.TABLES),
+		projectOf: async (token) => (await options.deps.tenants.byToken(token))?.project_id ?? null,
+		...(FLAGS
+			? {
+					warn: async (project, warnings) => {
+						await objectFlagStore(FLAGS, project).recordIngestionWarnings(warnings, Date.now());
+					},
+				}
+			: {}),
+	};
+}
+
+/**
  * What ingesting a batch takes: the tenant from vars, people's and groups'
  * objects, flags' group types and realtime cohorts, destinations, and the
  * streams events and what is derived from them go to.
@@ -2356,6 +2394,18 @@ const worker = {
 				? {
 						issues: async (projectId: string, distinctIds: string[]) => ({
 							...(await objectIssueStore(ISSUES, projectId).eraseVisitors(distinctIds)),
+						}),
+					}
+				: {}),
+			// And the batches the ingest queue gave up on, kept to be sent again (dead-letters.ts).
+			...(env.TABLES && env.INGEST_QUEUE
+				? {
+						deadLetters: async (projectId: string, distinctIds: string[]) => ({
+							...(await scrubDeadLetters(
+								deadStoreOf(env.TABLES as R2Bucket),
+								projectId,
+								distinctIds,
+							)),
 						}),
 					}
 				: {}),
@@ -2679,12 +2729,32 @@ const worker = {
 	 */
 	async queue(batch: MessageBatch, deployed: Env, ctx: ExecutionContext): Promise<void> {
 		const env = offeredEnv(placedEnv(deployed));
+		// Its dead-letter queue (dead-letters.ts): each batch it gave up on, kept to be sent again.
+		if (batch.queue.endsWith(DEAD_LETTER_SUFFIX)) {
+			const options = consumerOptionsOf(env, ctx);
+			const burial = burialOf(env, options);
+			if (!burial) {
+				// No bucket to keep them in: left in the queue, which keeps them 14 days.
+				console.error("dead letters not kept: no TABLES bucket", batch.messages.length);
+				batch.retryAll({ delaySeconds: 3_600 });
+				return;
+			}
+			await consumeDeadLetters(
+				batch as MessageBatch<CaptureMessage>,
+				burial,
+				env.TABLES ? spillsOf(env.TABLES) : undefined,
+			);
+			return;
+		}
 		// Capture's queue (ingest-queue.ts): each request's batch, ingested.
 		if (isCaptureBatch(batch)) {
+			const options = consumerOptionsOf(env, ctx);
+			const burial = burialOf(env, options);
 			await consumeIngest(
 				batch as MessageBatch<CaptureMessage>,
-				consumerOptionsOf(env, ctx),
+				options,
 				env.TABLES ? spillsOf(env.TABLES) : undefined,
+				burial ? keeperOf(burial) : undefined,
 			);
 			return;
 		}
@@ -2880,6 +2950,42 @@ const worker = {
 							console.error(
 								"exchange rates not refreshed",
 								error instanceof Error ? error.name : "error",
+							);
+						},
+					),
+			);
+		}
+
+		// Batches the ingest queue gave up on, sent back onto it (dead-letters.ts).
+		if (env.TABLES && env.INGEST_QUEUE) {
+			const spills = spillsOf(env.TABLES);
+			ctx.waitUntil(
+				run
+					.part(
+						"dead_letters",
+						(async () =>
+							replayDeadLetters(
+								deadStoreOf(env.TABLES as R2Bucket),
+								ingestQueuesOf(env),
+								spills,
+								env.CF_VERSION_METADATA?.id ?? null,
+								deadLetterDays(env.DEAD_LETTER_DAYS),
+							))(),
+					)
+					.then(
+						(sent) => {
+							if (sent.replayed + sent.failed + sent.deleted > 0)
+								console.log("dead letters", JSON.stringify(sent));
+						},
+						(error: unknown) => {
+							// A setting refused says how to put it right; nothing else's message is logged.
+							console.error(
+								"dead letters not sent again",
+								error instanceof RangeError
+									? error.message
+									: error instanceof Error
+										? error.name
+										: "error",
 							);
 						},
 					),

@@ -38,8 +38,8 @@ export interface Heartbeat {
 export interface HealthProblem {
 	/**
 	 * `late` (a heartbeat), `daily_job_failed`, `erasure_waiting`,
-	 * `rows_dropped`, or `dropped_rows_unread` (Cloudflare's analytics did not
-	 * answer).
+	 * `rows_dropped`, `dropped_rows_unread` (Cloudflare's analytics did not
+	 * answer), or `dead_letters`.
 	 */
 	code: string;
 	/** What it is about: a heartbeat's name, a pipeline's id, `daily_job`, `erasures`. */
@@ -75,6 +75,22 @@ export interface Health {
 	erasures: { pending: number; oldest_pending_at: number | null } | null;
 	/** Null without `ACCOUNT_ANALYTICS_TOKEN`. */
 	dropped_rows: DroppedRows | null;
+	/** Batches the ingest queue gave up on, kept to be sent again; null without the queue and bucket. */
+	dead_letters: DeadLetters | null;
+}
+
+/** Batches the ingest queue gave up on, as kept in the bucket (`apps/edge-self/src/dead-letters.ts`). */
+export interface DeadLetters {
+	/** How long each is kept, `DEAD_LETTER_DAYS`. */
+	days: number;
+	batches: number;
+	events: number;
+	oldest_at: number | null;
+	/** Those still sent again on this version of the Worker. */
+	to_replay: number;
+	/** By the error's name. */
+	by_reason: Record<string, number>;
+	truncated: boolean;
 }
 
 const at = (ms: number | null) => (ms === null ? null : iso(ms));
@@ -111,6 +127,10 @@ export function healthJson(health: Health) {
 			to: iso(health.dropped_rows.to),
 			rows: health.dropped_rows.rows,
 			...(health.dropped_rows.error ? { error: health.dropped_rows.error } : {}),
+		},
+		dead_letters: health.dead_letters && {
+			...health.dead_letters,
+			oldest_at: at(health.dead_letters.oldest_at),
 		},
 	};
 }

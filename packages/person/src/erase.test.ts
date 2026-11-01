@@ -183,6 +183,36 @@ describe("requesting an erasure", () => {
 		expect(JSON.stringify(body)).not.toContain("a@example.com");
 		expect((await described(user)).person).toBeNull();
 	});
+
+	it("takes them out of the batches the ingest queue gave up on, by every distinct id", async () => {
+		const { user } = await identified();
+		const asked: Array<[string, string[]]> = [];
+		const body = await requestErasure(routeEnv(), user, {
+			deadLetters: async (projectId, distinctIds) => {
+				asked.push([projectId, distinctIds]);
+				return { batches_changed: 1, batches_deleted: 0, events_removed: 3 };
+			},
+		});
+		expect(asked).toEqual([[project, ["anon-1", "user-1"]]]);
+		expect(body.dead_letters).toEqual({
+			batches_changed: 1,
+			batches_deleted: 0,
+			events_removed: 3,
+		});
+	});
+
+	it("still erases where the dead batches can't be changed, saying to erase again", async () => {
+		const { user } = await identified();
+		const body = await requestErasure(routeEnv(), user, {
+			deadLetters: async () => {
+				throw new Error("R2 down");
+			},
+		});
+		expect(body.dead_letters).toEqual({
+			error: expect.stringContaining("erase this person again"),
+		});
+		expect((await described(user)).person).toBeNull();
+	});
 });
 
 describe("the batch's report-back paths", () => {

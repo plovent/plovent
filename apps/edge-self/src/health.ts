@@ -18,6 +18,8 @@
  * - **The rows Pipelines dropped** for not fitting their stream's schema,
  *   which ingest never hears of: Cloudflare's GraphQL Analytics API, its
  *   `pipelinesUserErrorsAdaptiveGroups`, read with `ACCOUNT_ANALYTICS_TOKEN`.
+ * - **Dead batches**, which the ingest queue gave up on, kept in the bucket
+ *   until the hourly cron has them stored (`dead-letters.ts`).
  *
  * The hourly cron checks all of it and logs each problem, every hour it
  * lasts. A cron that has stopped firing cannot say so itself, so the health
@@ -28,9 +30,10 @@
  */
 
 import { DurableObject } from "cloudflare:workers";
-import type { DroppedRows, Health, HealthProblem, Heartbeat } from "@plovent/api";
+import type { DeadLetters, DroppedRows, Health, HealthProblem, Heartbeat } from "@plovent/api";
 import { type ErasureDO, erasureStatus } from "@plovent/person";
 import { DAILY_JOB_NAME, type DailyJob, type DailyRun } from "./daily-job.ts";
+import { DEAD_PREFIX, deadLetterDays, deadLettersOf, deadStoreOf } from "./dead-letters.ts";
 import {
 	errorName,
 	HEALTH_OBJECT,
@@ -429,6 +432,7 @@ export interface HealthSources {
 	dailyJob?: () => Promise<DailyRun | null>;
 	erasures?: () => Promise<{ pending: number; oldest_pending_at: number | null } | null>;
 	dropped?: (from: number, to: number) => Promise<DroppedRows>;
+	deadLetters?: () => Promise<DeadLetters>;
 	version?: { id: string; tag?: string | null; timestamp?: string | null };
 }
 
@@ -453,8 +457,9 @@ async function read<T>(
 
 /**
  * The deployment's health at `now`, each problem named: late heartbeats, the
- * daily job's last run where it failed, an erasure waiting over 48 hours, and
- * rows Pipelines dropped over `window`, or the reason they could not be read.
+ * daily job's last run where it failed, an erasure waiting over 48 hours,
+ * rows Pipelines dropped over `window`, or the reason they could not be read,
+ * and any dead batch kept.
  */
 export async function healthOf(
 	sources: HealthSources,
@@ -463,11 +468,12 @@ export async function healthOf(
 ): Promise<Health> {
 	const problems: HealthProblem[] = [];
 	const { dropped: drops } = sources;
-	const [beats, daily, erasures, dropped] = await Promise.all([
+	const [beats, daily, erasures, dropped, dead] = await Promise.all([
 		read("heartbeats", sources.heartbeats, problems),
 		read("daily_job", sources.dailyJob, problems),
 		read("erasures", sources.erasures, problems),
 		read("pipelines", drops && (() => drops(window.from, window.to)), problems),
+		read("dead_letters", sources.deadLetters, problems),
 	]);
 	if (beats) problems.push(...lateProblems(beats, now));
 	if (daily && daily.ended_at !== null && daily.exit_code !== 0) {
@@ -506,6 +512,22 @@ export async function healthOf(
 				.join(", ")}`,
 		});
 	}
+	if (dead && dead.batches > 0) {
+		const left = dead.batches - dead.to_replay;
+		problems.push({
+			code: "dead_letters",
+			subject: "ingest",
+			detail: `${dead.batches}${dead.truncated ? "+" : ""} batch${dead.batches === 1 ? "" : "es"} (${dead.events} events) the ingest queue gave up on, the oldest at ${
+				dead.oldest_at === null ? "an unknown time" : iso(dead.oldest_at)
+			}, kept under ${DEAD_PREFIX} (${Object.entries(dead.by_reason)
+				.map(([reason, count]) => `${count} ${reason}`)
+				.join(", ")}): ${dead.to_replay} to be sent again by the hourly cron${
+				left > 0
+					? `, ${left} sent again as often as this version sends one, or unreadable, waiting for a new version`
+					: ""
+			}; each deleted ${dead.days} days after it died`,
+		});
+	}
 	return {
 		status: problems.length === 0 ? "ok" : "unhealthy",
 		checked_at: now,
@@ -524,6 +546,7 @@ export async function healthOf(
 		daily_job: daily,
 		erasures,
 		dropped_rows: dropped,
+		dead_letters: dead,
 	};
 }
 
@@ -539,6 +562,11 @@ export interface HealthBindings {
 	/** The account, as the rest of the deployment names it. */
 	R2_SQL_ACCOUNT_ID?: string;
 	CF_VERSION_METADATA?: WorkerVersionMetadata;
+	/** The ingest queue and the bucket its dead batches are kept in: both, or none are looked for. */
+	INGEST_QUEUE?: unknown;
+	TABLES?: R2Bucket;
+	/** How many days a dead batch is kept: 28 unless set, at most 90 (`deadLetterDays`). */
+	DEAD_LETTER_DAYS?: string | number;
 }
 
 /** What the check reads, each where the deployment binds it. */
@@ -547,6 +575,16 @@ export function healthSources(env: HealthBindings): HealthSources {
 		env;
 	return {
 		...(HEALTH ? { heartbeats: () => HEALTH.getByName(HEALTH_OBJECT).heartbeats() } : {}),
+		...(env.INGEST_QUEUE && env.TABLES
+			? {
+					deadLetters: async () =>
+						deadLettersOf(
+							deadStoreOf(env.TABLES as R2Bucket),
+							CF_VERSION_METADATA?.id ?? null,
+							deadLetterDays(env.DEAD_LETTER_DAYS),
+						),
+				}
+			: {}),
 		...(DAILY_JOB ? { dailyJob: () => DAILY_JOB.getByName(DAILY_JOB_NAME).lastRun() } : {}),
 		...(env.ERASURE_QUEUE
 			? {

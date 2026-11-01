@@ -245,11 +245,19 @@ async function main() {
 				}
 			).fields,
 		})),
-		expiry: Object.entries(RETENTION_DAYS).map(([period, days]) => ({
-			id: `recordings-${period}`,
-			prefix: `recordings/${period}/`,
-			days,
-		})),
+		expiry: [
+			...Object.entries(RETENTION_DAYS).map(([period, days]) => ({
+				id: `recordings-${period}`,
+				prefix: `recordings/${period}/`,
+				days,
+			})),
+			// An event too big for a queue message, kept until it is ingested: a day past the
+			// dead-letter queue's 14, by when it is stored, or kept whole as a dead batch.
+			{ id: "ingest-spill", prefix: "ingest/spill/", days: 15 }, // SPILL_PREFIX, ingest-queue.ts
+			// A batch the ingest queue gave up on: the hourly cron deletes it after DEAD_LETTER_DAYS,
+			// 28 unless set; this, the most that may be, should the cron stop.
+			{ id: "ingest-dead", prefix: "ingest/dead/", days: 90 }, // DEAD_PREFIX, MAX_DEAD_LETTER_DAYS
+		],
 	};
 	firstRequired(release.tables);
 	writeFileSync(join(out, "release.json"), `${JSON.stringify(release, null, "\t")}\n`);

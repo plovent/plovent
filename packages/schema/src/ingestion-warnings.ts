@@ -19,7 +19,9 @@
  * drop, so no type for: `person_tally_size_violation`, named after it. And
  * PostHog's cookieless mode's (API.md §5.46): an event sent cookieless that
  * cannot be counted, its project's mode off or what it is hashed from
- * missing, under PostHog's own types.
+ * missing, under PostHog's own types. And a batch the ingest queue gave up
+ * on, kept to be sent again (`batch_dead_lettered`), which PostHog's
+ * ingestion, stalling rather than giving up, never has.
  */
 
 export type IngestionWarningCategory =
@@ -45,6 +47,8 @@ export const INGESTION_WARNING_TYPES = {
 	cookieless_missing_user_agent: { category: "event", severity: "error" },
 	cookieless_missing_ip: { category: "event", severity: "error" },
 	cookieless_missing_host: { category: "event", severity: "error" },
+	// Plovent's own: kept, and sent again, so "warning" until it can't be.
+	batch_dead_lettered: { category: "event", severity: "warning" },
 } as const satisfies Record<
 	string,
 	{ category: IngestionWarningCategory; severity: IngestionWarningSeverity }
