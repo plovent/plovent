@@ -1,9 +1,9 @@
 /**
- * The group objects in memory, for Node: tests, the benchmark, the trace.
+ * The group cells in memory, for Node: tests, the benchmark, the trace.
  *
- * The same `GroupRecord` a GroupDO runs, over a map instead of SQLite. Each
- * object's waiting version is delivered as soon as the call that wrote it
- * returns — what the Durable Object's alarm does a minute later.
+ * The same `GroupRecord` a GroupDO runs over each cell, over a map instead
+ * of SQLite. Each cell's waiting version is delivered as soon as the call
+ * that wrote it returns — what the pool's alarm does a minute later.
  */
 
 import type { GroupVersion } from "@plovent/schema";
@@ -28,6 +28,7 @@ export interface MemoryGroupObjectsOptions {
 }
 
 export class MemoryGroupObjects {
+	/** Each cell's record, by `<project>:<group id>`. */
 	readonly records = new Map<string, GroupRecord>();
 	private readonly onVersion: ((group: GroupVersion) => void) | undefined;
 
@@ -35,8 +36,9 @@ export class MemoryGroupObjects {
 		this.onVersion = options.onVersion;
 	}
 
-	/** The object for a name, as `GroupLayer` asks for it. */
-	readonly get = (name: string): GroupObject => {
+	/** A project's cell, as `GroupLayer` asks for it. */
+	readonly get = (projectId: string, groupId: string): GroupObject => {
+		const name = `${projectId}:${groupId}`;
 		const record = this.records.get(name) ?? new GroupRecord(new MemoryGroupStorage());
 		this.records.set(name, record);
 		return {
@@ -52,8 +54,10 @@ export class MemoryGroupObjects {
 		};
 	};
 
-	/** A group as it stands, by the name the layer gives it. */
-	describe(name: string) {
-		return this.records.get(name)?.describe() ?? { group: null, pending: null };
+	/** A group as it stands, by its project and id (`groupIdFor`). */
+	describe(projectId: string, groupId: string) {
+		return (
+			this.records.get(`${projectId}:${groupId}`)?.describe() ?? { group: null, pending: null }
+		);
 	}
 }

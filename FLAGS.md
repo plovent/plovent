@@ -332,7 +332,7 @@ evaluator does.
 property reads the group of the type its `group_type_index` names, or of a
 group flag's own type when it names none (`group_filter_index`).
 - **The group** is the one the request's `groups` names for that type. Its
-  properties are the stored group's, from its object, with those the
+  properties are the stored group's, from its cell, with those the
   request sends in `group_properties` over them, key by key. The stored
   group is read only when a group property reads a key the request did not
   send, once per group a request; a group never identified has none, and a
@@ -847,7 +847,7 @@ a carried visit (`conformance/plovent-browser-cookieless-experiment.test.ts`).
    `/v0/group_types` and the feed (§4, §5).
    - Tested against the contract's group configs, and PostHog's rules for
      the key, the properties and the indexes (`groups.test.ts`); the
-     project's object in workerd; the group object's read; the ingest
+     project's object in workerd; the group cell's read; the ingest
      pipeline's report of each batch's types; and `/flags` in v3, under the
      contract's producer schemas, and in `v=2`.
    - Mutation-checked: 16 mutations, each caught.

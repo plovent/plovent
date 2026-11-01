@@ -8,7 +8,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
-import { groupNameFor } from "./do.ts";
+import { groupCell, groupIdFor, poolName } from "./pool.ts";
 
 let project = "";
 let runs = 0;
@@ -20,16 +20,19 @@ beforeEach(() => {
 
 const NOW = Date.parse("2026-10-07T12:00:00.000Z");
 
-const group = () => env.GROUP.getByName(groupNameFor(project, "organization", "org::5"));
-const identify = (stub: ReturnType<typeof group>, set: Record<string, unknown>) =>
+const group = async () => groupCell(env.GROUP, project, await groupIdFor("organization", "org::5"));
+const pool = async () =>
+	env.GROUP.getByName(poolName(project, await groupIdFor("organization", "org::5")));
+type Cell = Awaited<ReturnType<typeof group>>;
+const identify = (stub: Cell, set: Record<string, unknown>) =>
 	stub.identify(project, "organization", "org::5", JSON.stringify(set), NOW);
-const propertiesOf = async (stub: ReturnType<typeof group>) =>
+const propertiesOf = async (stub: Cell) =>
 	JSON.parse((await stub.describe()).group?.properties ?? "null") as Record<string, string> | null;
-const versionOf = async (stub: ReturnType<typeof group>) => (await stub.describe()).group?.version;
+const versionOf = async (stub: Cell) => (await stub.describe()).group?.version;
 
 describe("a group's row", () => {
 	it("keeps a group as it was where an identify would pass 2 MB, and takes the next that fits", async () => {
-		const stub = group();
+		const stub = await group();
 		expect(await identify(stub, { a: "x".repeat(1_200_000) })).toBe(true);
 		// 2.1 MB together: within a local workerd's row, past Cloudflare's 2 MB.
 		expect(await identify(stub, { b: "y".repeat(900_000) })).toBe(false);
@@ -43,7 +46,7 @@ describe("a group's row", () => {
 	});
 
 	it("makes a group whose first properties cannot fit without them", async () => {
-		const stub = group();
+		const stub = await group();
 		expect(await identify(stub, { a: "x".repeat(2_500_000) })).toBe(true);
 		expect(await propertiesOf(stub)).toEqual({});
 		expect(await versionOf(stub)).toBe(1);
@@ -56,9 +59,8 @@ describe("the suite's SQL", () => {
 
 	it("is held to Cloudflare's limits in the object, where a local workerd is not", async () => {
 		expect(env.SQL_LIMITS_STRICT).toBe("true");
-		await runInDurableObject(group(), (object, state) => {
-			const held = (object as unknown as { record: { storage: { sql: SqlStorage } } }).record
-				.storage.sql;
+		await runInDurableObject(await pool(), (object, state) => {
+			const held = (object as unknown as { sql: SqlStorage }).sql;
 			// A local workerd calls a function with 127 arguments and binds 2,200,000 bytes.
 			expect(state.storage.sql.exec(call(33)).toArray()).toHaveLength(1);
 			expect(

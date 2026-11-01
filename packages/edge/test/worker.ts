@@ -14,7 +14,7 @@ import {
 	StaticTenantResolver,
 } from "@plovent/adapters";
 import { CookielessDO } from "@plovent/cookieless";
-import { GroupDO, GroupLayer } from "@plovent/group";
+import { GroupDO, GroupLayer, groupCell } from "@plovent/group";
 import { systemClock } from "@plovent/ingest";
 import { DOPersonResolver, PersonDO } from "@plovent/person";
 import { handleRequest } from "../src/index.ts";
@@ -44,7 +44,7 @@ export default {
 					// No Cache API here: the test asserts on Durable Object behaviour,
 					// and a colo cache would mask it.
 				}),
-				groups: new GroupLayer({ objects: (name) => env.GROUP.getByName(name) }),
+				groups: new GroupLayer({ objects: (project, id) => groupCell(env.GROUP, project, id) }),
 				sink,
 				logs: logSink,
 				metrics: metricSink,

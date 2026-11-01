@@ -8,7 +8,7 @@
 
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { groupNameFor } from "@plovent/group";
+import { groupIdFor, poolName as groupPoolName } from "@plovent/group";
 import { personIdFor } from "@plovent/ingest";
 import { poolName } from "@plovent/person";
 import { describe, expect, it } from "vitest";
@@ -40,12 +40,11 @@ describe("the suite's SQL", () => {
 		await runInDurableObject(person, (object, state) =>
 			heldBoth(state.storage.sql, (object as unknown as { sql: SqlStorage }).sql),
 		);
-		const group = env.GROUP.getByName(groupNameFor("proj_strict", "company", "acme"));
+		const group = env.GROUP.getByName(
+			groupPoolName("proj_strict", await groupIdFor("company", "acme")),
+		);
 		await runInDurableObject(group, (object, state) =>
-			heldBoth(
-				state.storage.sql,
-				(object as unknown as { record: { storage: { sql: SqlStorage } } }).record.storage.sql,
-			),
+			heldBoth(state.storage.sql, (object as unknown as { sql: SqlStorage }).sql),
 		);
 	});
 });

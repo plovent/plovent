@@ -1,18 +1,19 @@
 /**
  * The group layer: where a `$groupidentify` goes.
  *
- * One object per group, reached by name, and no cache in front of it. A person
- * is looked up for every event, which is why that layer has three tiers of
- * cache; a group is only ever *written*, and only by `$groupidentify`, which
- * is rare — a company is identified when something about it changes, not when
- * someone from it clicks.
+ * One cell per group, in its project's pools (do.ts), reached by the group's
+ * id, and no cache in front of it. A person is looked up for every event,
+ * which is why that layer has three tiers of cache; a group is only ever
+ * *written* here, and only by `$groupidentify`, which is rare — a company is
+ * identified when something about it changes, not when someone from it
+ * clicks.
  */
 
 import type { GroupResolver } from "@plovent/ingest";
 import type { Properties } from "@plovent/schema";
-import { groupNameFor } from "./do.ts";
+import { groupIdFor } from "./pool.ts";
 
-/** One group's object, as the layer calls it. */
+/** One group's cell, as the layer calls it. */
 export interface GroupObject {
 	identify(
 		projectId: string,
@@ -23,14 +24,17 @@ export interface GroupObject {
 	): Promise<boolean>;
 }
 
+/** The cell named by a group id, in its project's pools: `groupCell` over a namespace. */
+export type GroupObjects = (projectId: string, groupId: string) => GroupObject;
+
 export interface GroupLayerOptions {
-	objects: (name: string) => GroupObject;
+	objects: GroupObjects;
 }
 
 export class GroupLayer implements GroupResolver {
-	/** Objects reached, as `PersonResolver.touches` counts them. */
+	/** Cells reached, as `PersonResolver.touches` counts them. */
 	touches = 0;
-	private readonly objects: (name: string) => GroupObject;
+	private readonly objects: GroupObjects;
 
 	constructor(options: GroupLayerOptions) {
 		this.objects = options.objects;
@@ -44,7 +48,7 @@ export class GroupLayer implements GroupResolver {
 		timestamp: number,
 	): Promise<void> {
 		this.touches++;
-		const object = this.objects(groupNameFor(projectId, groupType, groupKey));
-		await object.identify(projectId, groupType, groupKey, JSON.stringify(set), timestamp);
+		const cell = this.objects(projectId, await groupIdFor(groupType, groupKey));
+		await cell.identify(projectId, groupType, groupKey, JSON.stringify(set), timestamp);
 	}
 }

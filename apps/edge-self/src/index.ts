@@ -109,7 +109,7 @@ import {
 	logsDocumentOf,
 	objectLogsLimiter,
 } from "@plovent/logs";
-import { GroupDO, GroupLayer, type GroupStream, groupProperties } from "@plovent/group";
+import { GroupDO, GroupLayer, type GroupStream, groupCell, groupProperties } from "@plovent/group";
 import { r2ObjectStore, RestCatalog, tableFiles } from "@plovent/iceberg";
 import { type IngestDeps, type IngestResult, ingest, systemClock } from "@plovent/ingest";
 import {
@@ -1507,7 +1507,7 @@ function oauthOf(env: Env): OAuthResource | null {
 
 interface Env {
 	PERSON: DurableObjectNamespace<PersonDO>;
-	/** One object per group, written by `$groupidentify`. */
+	/** Groups, many to an object in each project's pools, written by `$groupidentify`. */
 	GROUP: DurableObjectNamespace<GroupDO>;
 	STREAM: { send(records: EventRecord[]): Promise<void> };
 	/**
@@ -2130,9 +2130,9 @@ function ingestDepsOf(
 					}),
 				}
 			: {}),
-		// One object per group, and no cache: a group is written by
-		// `$groupidentify` and never read on the hot path.
-		groups: new GroupLayer({ objects: (name) => env.GROUP.getByName(name) }),
+		// A cell per group in its project's pools, and no cache: a group is
+		// written by `$groupidentify` and never read on the hot path.
+		groups: new GroupLayer({ objects: (project, id) => groupCell(env.GROUP, project, id) }),
 		// Each group type events name gets its index there, for group flags; and
 		// what is stored is counted for the realtime cohorts flags name.
 		...(FLAGS && definitions

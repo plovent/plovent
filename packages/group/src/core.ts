@@ -8,7 +8,8 @@
  *
  * Every method here is synchronous. A Durable Object runs one call at a time
  * and commits what it wrote when the call returns without awaiting, so a merge
- * and the version it produced land together or not at all.
+ * and the version it produced land together or not at all, whichever of its
+ * pool's cells the call is for.
  *
  * PostHog's rules, ported (MIT, (c) PostHog Inc.), commit
  * 5a40956369fb2eac8ff4c1569416c9c94715322f: `calculateUpdate` in
@@ -24,7 +25,7 @@ import {
 	storedJson,
 } from "@plovent/schema";
 
-/** The group, as its object holds it. */
+/** The group, as its cell holds it (`cell.ts`). */
 export interface GroupRow {
 	project_id: string;
 	group_type: string;

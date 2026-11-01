@@ -6,7 +6,7 @@
 
 import { runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
-import { groupNameFor } from "@plovent/group";
+import { groupCell, groupIdFor } from "@plovent/group";
 import { personIdFor } from "@plovent/ingest";
 import { beforeEach, describe, expect, it } from "vitest";
 import { logSink, metricSink, sink, TEST_TOKEN } from "./worker.ts";
@@ -933,7 +933,7 @@ describe("a v1 SDK pointed at Plovent", () => {
 	});
 });
 
-// Groups: PostHog's `$groupidentify` writes the group, and a GroupDO holds it.
+// Groups: PostHog's `$groupidentify` writes the group, and its cell in a GroupDO holds it.
 describe("a group", () => {
 	it("is written by $groupidentify, and merged by the next one", async () => {
 		const key = `acme_${uid}`;
@@ -957,8 +957,10 @@ describe("a group", () => {
 		expect((await send({ $group_set: { plan: "pro" } })).status).toBe(200);
 		expect((await send({ $group_set: { seats: 12 } })).status).toBe(200);
 
-		const described = await env.GROUP.getByName(
-			groupNameFor("proj_test", "company", key),
+		const described = await groupCell(
+			env.GROUP,
+			"proj_test",
+			await groupIdFor("company", key),
 		).describe();
 		expect(described.group).toMatchObject({
 			project_id: "proj_test",
@@ -988,8 +990,10 @@ describe("a group", () => {
 		});
 		expect(response.status).toBe(200);
 		expect(JSON.parse(sink.events[0]?.groups ?? "{}")).toEqual({ company: key });
-		const described = await env.GROUP.getByName(
-			groupNameFor("proj_test", "company", key),
+		const described = await groupCell(
+			env.GROUP,
+			"proj_test",
+			await groupIdFor("company", key),
 		).describe();
 		expect(described.group).toBeNull();
 	});

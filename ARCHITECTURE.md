@@ -428,10 +428,15 @@ the distinct id would get when not, but never creates or changes a person and
 is never a `force_upgrade`; the `$set` and `$set_once` it carries are dropped
 rather than stored as writes that never happened.
 
-A `$groupidentify` writes a group rather than a person: one Durable Object per
-group — a company, a workspace — whose properties its `$group_set` merges into,
-key by key, and whose versions go to the `groups` table, the highest per type
-and key being the group as it is now. A value that has not changed writes
+A `$groupidentify` writes a group rather than a person: a cell per group — a
+company, a workspace — whose properties its `$group_set` merges into, key by
+key, and whose versions go to the `groups` table, the highest per type and key
+being the group as it is now. A **GroupDO** is a pool of them, 1,024 a project
+as for persons, a group's cell named and placed by 128 bits of SHA-256 of its
+type and key ([packages/group/src/pool.ts](packages/group/src/pool.ts)): a
+group on an object of its own kept 8,192 bytes however little it held, and in
+a pool keeps about its row, ~265 bytes for a company
+([packages/group/src/cell.ts](packages/group/src/cell.ts)). A value that has not changed writes
 nothing, as in PostHog, because a company is named far more often than it
 changes. An event that only names a group in `$groups` writes none of it; a
 personless event carries no groups at all, as PostHog drops their columns.
@@ -1051,7 +1056,7 @@ This is v0: the ingest spine. What exists ends at step 9 above.
 | **Batch exports**                                          | Built ([API.md](API.md) §5.26), not yet deployed: PostHog's batch exports of the `events` and `persons` models to S3 or an S3-compatible store such as R2 (`packages/batch-exports`); the persons model reads `persons` and `person_distinct_ids`, which PersonDO delivers each distinct id's home to. Each project's exports, runs, backfills, logs and integrations live in its `BatchExportsDO`, whose alarm is the schedule; each run is a Cloudflare Workflow (`BatchExportRunWorkflow`) that reads the interval's events from Basin SQL a slice at a time, stages them as lines in `TABLES`, and streams them to the destination in multipart uploads signed with the integration's key pair, opened with `ENCRYPTION_KEY`, as JSON lines or as Parquet from Plovent's own streaming writer (`packages/iceberg`); its steps retried as PostHog's activities are. A persons backfill from the beginning of time, PostHog's earliest, goes a page of distinct ids a step, a file a page, after the daily job has seeded `person_distinct_ids` once on a deployment older than the table. |
 | **Destinations**                                           | Built ([API.md](API.md) §5.25), not yet deployed: PostHog's hog functions, `destination`s, kept in the project's flags object beside the actions and settings their filters compile with (`packages/destinations`, with PostHog's Hog compiler and VM in `packages/hog`). Once a batch is stored, ingest matches each event to them through the `DestinationDispatcher` port, from the same copy of the definitions flags read, and queues each match, without its inputs; a Cloudflare Queue's consumer in the same Worker admits each project's batch (health and masking, in its `DestinationsDO`), renders the inputs, opening the secrets sealed with `ENCRYPTION_KEY`, runs the code and its `fetch`es as PostHog's CDP does, and keeps its logs and counts there for 90 days. |
 | **Data warehouse imports**                                 | Built ([API.md](API.md) §5.27), not yet deployed: PostHog's data warehouse sources, Stripe for now (`packages/warehouse`). Each project's sources, their tables, syncs and logs live in its `WarehouseDO`, whose alarm is the tables' schedules; each sync is a Cloudflare Workflow (`WarehouseSyncWorkflow`) that reads Stripe with the source's key, opened with `ENCRYPTION_KEY`, about 2,000 rows a step, and writes them as Parquet into an Iceberg table of the `TABLES` catalog's `warehouse` namespace, committing to the catalog itself with `R2_CATALOG_TOKEN` (`packages/iceberg`): each batch appended, or merged on its key with equality deletes, or the table replaced at the end; its steps retried as PostHog's import activity is. SQL reads each synced table through a CTE of its columns. |
-| **Group analytics**                                        | Kept: a `$groupidentify` writes its group — one Durable Object per group, its properties merged as PostHog merges them — and the `groups` table holds each version, of which the highest per type and key is current. Events carry the groups they name, and each group type gets its index on first sight, which group flags name and read a group's object for (FLAGS.md). What is not built is querying by them: no dashboard reads the table yet.                                                                  |
+| **Group analytics**                                        | Kept: a `$groupidentify` writes its group — a cell per group, many to a Durable Object, its properties merged as PostHog merges them — and the `groups` table holds each version, of which the highest per type and key is current. Events carry the groups they name, and each group type gets its index on first sight, which group flags name and read a group's cell for (FLAGS.md). What is not built is querying by them: no dashboard reads the table yet.                                                                  |
 
 Known gaps in what _is_ built:
 

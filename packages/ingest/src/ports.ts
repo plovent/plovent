@@ -235,7 +235,7 @@ export interface Clock {
 export const systemClock: Clock = { now: () => Date.now() };
 
 /**
- * Where a `$groupidentify` goes: one object per group, which merges what the
+ * Where a `$groupidentify` goes: one cell per group, which merges what the
  * event set into the group's properties. Absent in a deployment that keeps no
  * group state, and then those events are stored like any other and nothing is
  * written about the group itself.
