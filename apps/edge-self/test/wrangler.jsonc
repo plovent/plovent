@@ -13,6 +13,8 @@
       // BACKUP_RETENTION_DAYS outlasts the month erasure allows.
       { "name": "UNBACKED_DAILY_JOB", "class_name": "UnbackedDailyJob" },
       { "name": "OVERKEPT_DAILY_JOB", "class_name": "OverkeptDailyJob" },
+      // The ingest lab's buffer, its ingest a stand-in (lab-buffer.ts).
+      { "name": "LAB_BUFFER", "class_name": "TestLabBufferDO" },
     ],
   },
   "exports": {
@@ -20,6 +22,7 @@
     "HealthDO": { "type": "durable-object", "storage": "sqlite" },
     "UnbackedDailyJob": { "type": "durable-object", "storage": "sqlite" },
     "OverkeptDailyJob": { "type": "durable-object", "storage": "sqlite" },
+    "TestLabBufferDO": { "type": "durable-object", "storage": "sqlite" },
   },
   // Email destinations' sender: miniflare's Email Service, which keeps what it is sent.
   "send_email": [

@@ -1840,6 +1840,27 @@ describe("the deduplicator", () => {
 		expect(dispatched).toEqual(["a"]);
 	});
 
+	it("leaves unsent an event another request is still storing, so it is asked about again", async () => {
+		const { deps: d, emitted } = deps();
+		const released: number[][] = [];
+		d.dedupe = {
+			claim: async () => ({
+				copies: new Set(),
+				held: new Set([0]),
+				settle: async (indexes) => void released.push([...indexes]),
+			}),
+		};
+		const result = await ingest(
+			payload([withUuid("first", plain("a", "x")), withUuid("second", plain("b", "y"))]),
+			d,
+		);
+		expect(result).toMatchObject({ accepted: 1, unsent: 1, duplicates: 0 });
+		expect(Object.fromEntries(result.outcomes)).toEqual({ first: "unsent", second: "stored" });
+		expect(emitted.map((event) => event.event)).toEqual(["b"]);
+		// Not this request's claim, so never let go by it.
+		expect(released).toEqual([[]]);
+	});
+
 	it("takes every event as new where it fails, holding the batch back as before", async () => {
 		const failing = deps();
 		failing.deps.sink = {

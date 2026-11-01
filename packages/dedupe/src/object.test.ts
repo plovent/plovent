@@ -41,6 +41,25 @@ describe("DedupeDO", () => {
 		expect(await object.claim([one("a")], Date.now(), 50)).toEqual(["new"]);
 	});
 
+	it("holds a copy past the wait, for a caller that will ask again, then calls it a copy", async () => {
+		const object = fresh();
+		await object.claim([one("a")]);
+		expect(await object.claim([one("a"), one("b")], Date.now(), 50, "held")).toEqual([
+			"held",
+			"new",
+		]);
+		await object.settle(["a"], []);
+		expect(await object.claim([one("a")], Date.now(), 50, "held")).toEqual(["copy"]);
+	});
+
+	it("takes a held copy as new once its first's claim has lapsed unanswered", async () => {
+		const object = fresh();
+		await object.claim([one("a")], Date.now() - 60_000);
+		// Its claim lapsed, the first's Worker gone: new, and claimed by this request.
+		expect(await object.claim([one("a")], Date.now(), 50, "held")).toEqual(["new"]);
+		expect(await object.claim([one("a")], Date.now(), 50, "held")).toEqual(["held"]);
+	});
+
 	it("calls the same id twice in one batch a copy, without waiting on itself", async () => {
 		const object = fresh();
 		expect(await object.claim([one("a"), one("a")])).toEqual(["new", "copy"]);

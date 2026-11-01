@@ -26,7 +26,7 @@ import { sha512Hex } from "./hash.ts";
 import type { ReleaseFound } from "./release.ts";
 import { buildSourceMapCache, type SourceMapCache } from "./smcache.ts";
 import { SourceMapError } from "./sourcemap.ts";
-import type { SymbolStore } from "./store.ts";
+import type { ReleaseLookup, SymbolStore } from "./store.ts";
 import {
 	MAX_SYMBOL_SET_BYTES,
 	readSourceAndMap,
@@ -34,7 +34,12 @@ import {
 	writeSourceAndMap,
 } from "./symboldata.ts";
 import { locate } from "./symbols.ts";
-import { FAILURE_RETRY_MS, type StoredFrame, type StoredSymbolSet } from "./symbolstore.ts";
+import {
+	FAILURE_RETRY_MS,
+	type StoredFrame,
+	type StoredRelease,
+	type StoredSymbolSet,
+} from "./symbolstore.ts";
 import { MAX_VALUE_BYTES, truncateWithEllipsis, uuidV7 } from "./exceptions.ts";
 
 /** Where symbol sets' bytes are: R2, as the resolver uses it. */
@@ -64,6 +69,12 @@ export function r2Symbols(bucket: R2Bucket): SymbolBucket {
 
 /** cymbal's `symbol_set_negative_cache_ttl_seconds`. */
 export const NEGATIVE_TTL_MS = 300_000;
+
+/**
+ * How long an isolate keeps a release as the project's object found it, or
+ * found none: a release made or uploaded shows on exceptions within it.
+ */
+export const RELEASE_TTL_MS = 60_000;
 /** cymbal's `frame_resolved_ttl_seconds` and `frame_unresolved_ttl_seconds`. */
 export const RESOLVED_FRAME_TTL_MS = 1_800_000;
 export const UNRESOLVED_FRAME_TTL_MS = 300_000;
@@ -74,6 +85,7 @@ export class SymbolCaches {
 	private setBytes = 0;
 	private readonly failures = new Map<string, { error: JsResolveError; until: number }>();
 	private readonly frames = new Map<string, { frames: ResolvedFrame[]; until: number }>();
+	private readonly releases = new Map<string, { release: StoredRelease | null; until: number }>();
 	private readonly maxSetBytes: number;
 	private readonly maxFrames: number;
 
@@ -124,6 +136,19 @@ export class SymbolCaches {
 		if (found && found.until > now) return found.frames;
 		if (found) this.frames.delete(hash);
 		return undefined;
+	}
+
+	/** A release as last found by `key` (`id:`, `hash:` or `ref:`), null for none; undefined unknown. */
+	release(key: string, now: number): StoredRelease | null | undefined {
+		const found = this.releases.get(key);
+		if (found && found.until > now) return found.release;
+		if (found) this.releases.delete(key);
+		return undefined;
+	}
+
+	keepRelease(key: string, release: StoredRelease | null, now: number) {
+		if (this.releases.size >= this.maxFrames) this.releases.clear();
+		this.releases.set(key, { release, until: now + RELEASE_TTL_MS });
 	}
 
 	keepFrame(hash: string, frames: ResolvedFrame[], until: number) {
@@ -297,10 +322,10 @@ export function symbolResolver(options: ResolverOptions): SourceMapResolver & {
 	async function load(ref: SymbolRef): Promise<SourceMapCache | JsResolveError> {
 		const t = now();
 		const lookupRefs = [ref.chunkId, ref.url].filter((one): one is string => one !== undefined);
-		const rows: Record<string, StoredSymbolSet> = await options.store.lookupSymbolSets(
-			lookupRefs.filter((one) => !caches.failure(one, t)),
-			t,
-		);
+		const asked = lookupRefs.filter((one) => !caches.failure(one, t));
+		// Every ref failed lately in this isolate: nothing to ask the project's object.
+		const rows: Record<string, StoredSymbolSet> =
+			asked.length > 0 ? await options.store.lookupSymbolSets(asked, t) : {};
 		for (const one of lookupRefs) {
 			const negative = caches.failure(one, t);
 			if (negative) return negative;
@@ -385,14 +410,35 @@ export function frameCache(
 				if (kept) found.set(hash, kept);
 				else misses.push(hash);
 			}
-			const askReleases =
+			// Releases this isolate found lately are not asked again.
+			const known: ReleaseFound = { byId: {}, byHash: {}, byRef: {} };
+			const ask: ReleaseLookup = { ids: [], hashes: [], refs: [] };
+			const kinds = [
+				["id", "ids", "byId"],
+				["hash", "hashes", "byHash"],
+				["ref", "refs", "byRef"],
+			] as const;
+			for (const [prefix, list, by] of kinds) {
+				for (const value of new Set(asks?.[list] ?? [])) {
+					const kept = caches.release(`${prefix}:${value}`, t);
+					if (kept === undefined) ask[list].push(value);
+					else if (kept) known[by][value] = kept;
+				}
+			}
+			const asked =
 				asks !== undefined && asks.ids.length + asks.hashes.length + asks.refs.length > 0;
+			const askReleases = ask.ids.length + ask.hashes.length + ask.refs.length > 0;
+			if (asked) releases = known;
 			if (misses.length === 0 && !askReleases) return;
-			const fetched = await store.prefetch(
-				misses,
-				askReleases ? asks : { ids: [], hashes: [], refs: [] },
-			);
-			releases = fetched.releases;
+			const fetched = await store.prefetch(misses, ask);
+			for (const [prefix, list, by] of kinds) {
+				for (const value of ask[list]) {
+					const release = fetched.releases[by][value] ?? null;
+					caches.keepRelease(`${prefix}:${value}`, release, t);
+					if (release) known[by][value] = release;
+				}
+			}
+			if (asked) releases = known;
 			const stored = fetched.frames;
 			for (const [hash, rows] of Object.entries(stored)) {
 				const frames: ResolvedFrame[] = rows.map((row) => ({

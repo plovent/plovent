@@ -1,0 +1,25 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  // The ingest lab's load generator (research/ingest-lab.md). Deployed for
+  // lab runs only, beside the lab deployment it loads; set LAB_KEY with
+  // `wrangler secret put LAB_KEY`. `pnpm lab:run` drives it.
+  "name": "plovent-lab-loadgen",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-08-15",
+  // A Worker can't fetch another Worker's workers.dev address on the same
+  // account except over the public internet.
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "workers_dev": true,
+  "limits": { "cpu_ms": 300000 },
+  "durable_objects": {
+    "bindings": [
+      { "name": "RUNS", "class_name": "RunDO" },
+      { "name": "LOAD", "class_name": "LoadDO" },
+    ],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RunDO", "LoadDO"] }],
+  // Created with `wrangler r2 bucket create plovent-lab-results`.
+  "r2_buckets": [{ "binding": "LAB_RESULTS", "bucket_name": "plovent-lab-results" }],
+  "vars": { "LOAD_SUBREQUESTS": "900" },
+  "observability": { "enabled": true },
+}

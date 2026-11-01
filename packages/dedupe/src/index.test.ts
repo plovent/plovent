@@ -7,6 +7,7 @@ import {
 	dedupeKey,
 	dedupeObjectName,
 	dedupeObjectsOf,
+	dedupePoolFor,
 	objectDeduplicator,
 } from "./index.ts";
 
@@ -67,15 +68,6 @@ describe("objectDeduplicator", () => {
 		expect([...(await dedupe.claim(tenant(), [event(1)])).copies]).toEqual([]);
 	});
 
-	it("keeps a visitor's events in one object, whatever their library", () => {
-		const names = new Set(
-			[1, 2, 3].flatMap((i) =>
-				["web", "posthog-node"].map(() => dedupeObjectName({ by: "visitor" }, "p", "v", uuid(i))),
-			),
-		);
-		expect(names.size).toBe(1);
-	});
-
 	it("fails open, letting go of what it claimed, where an object does not answer", async () => {
 		const settled: string[][] = [];
 		let calls = 0;
@@ -113,7 +105,37 @@ describe("dedupeKey and DEDUPE_OBJECTS", () => {
 
 	it("reads DEDUPE_OBJECTS, refusing what it is not", () => {
 		expect(dedupeObjectsOf(undefined)).toEqual({ by: "visitor" });
-		expect(dedupeObjectsOf("id:64")).toEqual({ by: "id", objects: 64 });
+		expect(dedupeObjectsOf("pool:64")).toEqual({ by: "pool", objects: 64 });
+		expect(() => dedupeObjectsOf("id:64")).toThrow("DEDUPE_OBJECTS");
 		expect(() => dedupeObjectsOf("shards")).toThrow("DEDUPE_OBJECTS");
+	});
+});
+
+describe("a pool of objects", () => {
+	it("is sized from peak capture requests, each object half busy", () => {
+		expect(dedupePoolFor(0)).toBe(8);
+		expect(dedupePoolFor(11_200)).toBe(64);
+		expect(dedupePoolFor(11_201)).toBe(128);
+		expect(dedupePoolFor(55_000)).toBe(512);
+		expect(dedupePoolFor(10_000_000)).toBe(4_096);
+	});
+
+	it("spreads visitors over the pool, a visitor's events named by the visitor alone", () => {
+		const pool = { by: "pool", objects: 8 } as const;
+		const all = new Set(
+			Array.from({ length: 200 }, (_, i) => dedupeObjectName(pool, "p", `v${i}`)),
+		);
+		expect(all.size).toBe(8);
+	});
+
+	it("catches a copy whose batch reaches the pool before its first, with no wait on each other", async () => {
+		const dedupe = objectDeduplicator(env.DEDUPE, { objects: { by: "pool", objects: 4 } });
+		const project = tenant();
+		const batch = Array.from({ length: 20 }, (_, i) => event(i, "visitor"));
+		// The copy first, then its first: each claims the whole batch in one object.
+		const copy = await dedupe.claim(project, [...batch, event(99, "visitor")]);
+		const first = dedupe.claim(project, batch);
+		await copy.settle(new Set());
+		expect((await first).copies.size).toBe(20);
 	});
 });

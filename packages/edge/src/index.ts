@@ -15,5 +15,11 @@ export {
 export { RECORDING_LIMITS, type RecordingsPort } from "./recordings.ts";
 /** The most events one request may carry (API.md §3.10). */
 export { MAX_BATCH_EVENTS } from "@plovent/wire-posthog";
-export type { CookielessOptions, EdgeOptions, LogsRulesPort } from "./router.ts";
-export { handleRequest, POSTHOG_PREFIX } from "./router.ts";
+export type {
+	CapturedBatch,
+	CookielessOptions,
+	EdgeOptions,
+	LabArm,
+	LogsRulesPort,
+} from "./router.ts";
+export { handleRequest, ingestCaptured, POSTHOG_PREFIX } from "./router.ts";

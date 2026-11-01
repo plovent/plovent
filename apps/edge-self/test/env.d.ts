@@ -1,5 +1,6 @@
 import type { DailyJob } from "../src/daily-job.ts";
 import type { HealthDO } from "../src/health.ts";
+import type { TestLabBufferDO } from "./worker.ts";
 
 declare global {
 	namespace Cloudflare {
@@ -13,6 +14,7 @@ declare global {
 			TABLES_AGAIN: R2Bucket;
 			EMAIL: SendEmail;
 			EMAIL_TO_ONCALL: SendEmail;
+			LAB_BUFFER: DurableObjectNamespace<TestLabBufferDO>;
 		}
 	}
 }

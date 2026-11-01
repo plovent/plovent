@@ -48,7 +48,11 @@ export interface Claim {
 	keepMs: number;
 }
 
-export type Verdict = "new" | "copy";
+/** `held`: still being stored by another request past the wait, asked with `late: "held"`. */
+export type Verdict = "new" | "copy" | "held";
+
+/** What a claim held past the wait becomes: new, or held, for a caller that will ask again. */
+export type Late = "new" | "held";
 
 interface Answered {
 	promise: Promise<boolean>;
@@ -80,7 +84,12 @@ export class DedupeDO extends DurableObject<Cloudflare.Env> {
 	private loaded = false;
 
 	/** Each event new or a copy, in the order claimed. A new one is claimed until `settle`. */
-	async claim(claims: readonly Claim[], now = Date.now(), holdMs = HOLD_MS): Promise<Verdict[]> {
+	async claim(
+		claims: readonly Claim[],
+		now = Date.now(),
+		holdMs = HOLD_MS,
+		late: Late = "new",
+	): Promise<Verdict[]> {
 		this.load(now);
 		this.forget(now);
 		// The same id twice in one batch: the second is a copy of the first,
@@ -90,7 +99,7 @@ export class DedupeDO extends DurableObject<Cloudflare.Env> {
 			claims.map((claim) => {
 				if (asked.has(claim.key)) return "copy";
 				asked.add(claim.key);
-				return this.claimOne(claim, now, holdMs);
+				return this.claimOne(claim, now, holdMs, late);
 			}),
 		);
 	}
@@ -134,7 +143,7 @@ export class DedupeDO extends DurableObject<Cloudflare.Env> {
 		await this.ctx.storage.setAlarm(next.until);
 	}
 
-	private async claimOne(claim: Claim, now: number, holdMs: number): Promise<Verdict> {
+	private async claimOne(claim: Claim, now: number, holdMs: number, late: Late): Promise<Verdict> {
 		const entry = this.seen.get(claim.key);
 		if (entry?.state === "taken") return "copy";
 		if (entry?.state === "pending") {
@@ -147,9 +156,16 @@ export class DedupeDO extends DurableObject<Cloudflare.Env> {
 			]);
 			clearTimeout(timer);
 			if (waited === true) return "copy";
-			if (waited === "late") return "new";
+			if (waited === "late") {
+				if (Date.now() < entry.until) return late;
+				// Never answered in its time (its Worker ended first): let go, so a held copy isn't held for good.
+				if (this.seen.get(claim.key) === entry) {
+					this.seen.delete(claim.key);
+					entry.answered.resolve(false);
+				}
+			}
 			// Let go: this request takes it on, unless another got there while it waited.
-			return this.claimOne(claim, Date.now(), holdMs);
+			return this.claimOne(claim, Date.now(), holdMs, late);
 		}
 		this.seen.set(claim.key, {
 			state: "pending",

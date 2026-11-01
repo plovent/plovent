@@ -87,10 +87,13 @@ import {
 import { CookielessDO, DEFAULT_COOKIELESS_MODE, objectCookielessStore } from "@plovent/cookieless";
 import { DedupeDO, dedupeObjectsOf, objectDeduplicator } from "@plovent/dedupe";
 import {
+	type CapturedBatch,
 	type CookielessOptions,
 	DEFAULT_CLIENT_RATE_LIMIT,
 	DEFAULT_RATE_LIMIT,
+	type EdgeOptions,
 	handleRequest,
+	ingestCaptured,
 	type IngestLimits,
 	type LogsRulesPort,
 	MAX_BATCH_EVENTS,
@@ -108,7 +111,7 @@ import {
 } from "@plovent/logs";
 import { GroupDO, GroupLayer, type GroupStream, groupProperties } from "@plovent/group";
 import { r2ObjectStore, RestCatalog, tableFiles } from "@plovent/iceberg";
-import { type IngestDeps, ingest, systemClock } from "@plovent/ingest";
+import { type IngestDeps, type IngestResult, ingest, systemClock } from "@plovent/ingest";
 import {
 	BatchExportRunWorkflow as BatchExportRunWorkflowBase,
 	BatchExportsDO as BatchExportsObject,
@@ -294,6 +297,10 @@ import { placed, placedEnv } from "./jurisdiction.ts";
 import { offeredEnv, productsFor, publishedDefinitions } from "./products.ts";
 import { appViewerOf, forApp, forAuthWorker } from "./app-page.ts";
 import { forRecordingsPage, recordingsViewerOf } from "./recordings-page.ts";
+import { labIngestOptions, labOf } from "./lab.ts";
+import { consumeLabQueue, isLabQueue } from "./lab-queue.ts";
+import { LabBufferObject, labSocket, type Owner, type Stored } from "./lab-buffer.ts";
+import { handleLabK2, type K2Producer, LabK2Consumer } from "./lab-k2.ts";
 import { stateSecretOf } from "./secrets.ts";
 import { tokenCheck } from "./tokens.ts";
 
@@ -334,6 +341,42 @@ export class RollupDO extends placed(RollupObject) {
 		await watchedAlarm(healthBinding(this.env), this.ctx.storage, "alarm:late_index", () =>
 			super.alarm(),
 		);
+	}
+}
+
+/**
+ * The ingest lab's buffer (lab-buffer.ts, arms f, g and i): a visitor's
+ * batches ingested by the real pipeline, f's and g's without a
+ * deduplicator, the object being one, i's through arm c's pool.
+ */
+export class LabBufferDO extends placed(LabBufferObject) {
+	protected override ingest(batch: CapturedBatch, owner: Owner): Promise<IngestResult> {
+		const env = this.env as unknown as Env;
+		const ctx = {
+			waitUntil: (promise: Promise<unknown>) => this.ctx.waitUntil(promise),
+			passThroughOnException: () => undefined,
+			props: {},
+		} as unknown as ExecutionContext;
+		const options = ingestOptionsOf(env, ctx);
+		if (owner === "worker") return ingestCaptured(batch, labIngestOptions(options, env));
+		const { dedupe: _object, ...deps } = options.deps;
+		return ingestCaptured(batch, { ...options, deps });
+	}
+}
+
+/**
+ * The ingest lab's K2 consumers (lab-k2.ts, arm e): batches pulled from the
+ * lab's stream, ingested with arm c's pool deduplicator.
+ */
+export class LabK2ConsumerDO extends placed(LabK2Consumer) {
+	protected override ingestOptions(): EdgeOptions {
+		const env = this.env as unknown as Env;
+		const ctx = {
+			waitUntil: (promise: Promise<unknown>) => this.ctx.waitUntil(promise),
+			passThroughOnException: () => undefined,
+			props: {},
+		} as unknown as ExecutionContext;
+		return labIngestOptions(ingestOptionsOf(env, ctx), env);
 	}
 }
 
@@ -1557,8 +1600,25 @@ interface Env {
 	 * copy is stored, sent on and counted.
 	 */
 	DEDUPE?: DurableObjectNamespace<DedupeDO>;
-	/** Which object an event's id is kept in: `visitor` (unset), or `id:<n>`, for measuring. */
+	/** Which object a visitor's events are claimed in: one each (`visitor`, unset), or a pool of `pool:<n>` a project. */
 	DEDUPE_OBJECTS?: string;
+	/** `1`: each capture answer says where its time went, in `Server-Timing`. For measuring. */
+	SERVER_TIMING?: string;
+	/** `1`: a capture request sent with `X-Plovent-Dedupe: off` skips the deduplicator. For measuring only. */
+	DEDUPE_BYPASS?: string;
+	/** `1`: the ingest lab's arms, named by `X-Plovent-Lab-Arm` (lab.ts). Never on a real deployment. */
+	LAB_ARMS?: string;
+	/** The ingest lab's queue, for arms d and h (lab-queue.ts), and its name. */
+	LAB_QUEUE?: Queue<Stored>;
+	LAB_QUEUE_NAME?: string;
+	/** The ingest lab's buffer, for arms f and g (lab-buffer.ts). */
+	LAB_BUFFER?: DurableObjectNamespace<LabBufferDO>;
+	/** The ingest lab's K2 stream, for arm e (lab-k2.ts); its consumers; their subscription. */
+	LAB_K2?: K2Producer;
+	LAB_K2_CONSUMERS?: DurableObjectNamespace<LabK2ConsumerDO>;
+	LAB_K2_ENDPOINT?: string;
+	LAB_K2_SUBSCRIPTION?: string;
+	LAB_K2_TOKEN?: string;
 	/**
 	 * Where the deployment's data is kept, in words, for the privacy notice
 	 * (API.md §5.46): its bucket's location and its objects' jurisdiction,
@@ -1750,7 +1810,8 @@ interface Env {
 	WEEK_START?: string;
 	/**
 	 * The daily job's secret, for taking erasures and reporting them back on
-	 * `/_plovent/erase/claim`, `/ids` and `/done`. Erasing is the API's, with
+	 * `/_plovent/erase/claim`, `/ids` and `/done`, and for reporting the hours
+	 * its copy repair rewrote on `/_plovent/copies`. Erasing is the API's, with
 	 * `person:write` (API.md §7.4). Unset, those paths are 404.
 	 *
 	 *   wrangler secret put ERASURE_TOKEN
@@ -2007,6 +2068,34 @@ function capturedPayload(token: string, events: readonly CapturedEvent[]) {
 type Definitions = (project: string, now: number) => ReturnType<typeof definitionsOf>;
 
 /**
+ * What ingest needs outside a request: a handed-off batch's consumer, an
+ * object's alarm (lab.ts). As a request has it, less what only a request
+ * says: its location (a handed-off batch brings its own) and its limits.
+ */
+export function ingestOptionsOf(env: Env, ctx: ExecutionContext): EdgeOptions {
+	const { FLAGS } = env;
+	// Read once a project for the whole invocation: a consumer batch's
+	// messages, ingested at once, each read them twice (cookieless mode,
+	// source map hosts), which overloaded the project's object at scale.
+	const read = new Map<string, ReturnType<typeof definitionsOf>>();
+	const definitions = FLAGS
+		? (project: string, now: number) => {
+				let one = read.get(project);
+				if (!one) {
+					one = definitionsOf(objectFlagStore(FLAGS, project), project, now, caches.default);
+					read.set(project, one);
+					one.catch(() => read.delete(project));
+				}
+				return one;
+			}
+		: undefined;
+	return {
+		deps: ingestDepsOf(env, ctx, definitions, exceptionsOf(env), undefined),
+		...cookielessOf(env, ctx, definitions),
+	};
+}
+
+/**
  * What ingesting a batch takes: the tenant from vars, people's and groups'
  * objects, flags' group types and realtime cohorts, destinations, and the
  * streams events and what is derived from them go to.
@@ -2210,6 +2299,15 @@ const worker = {
 		// A parked product's own bindings out, whatever is bound (API.md §3.12).
 		const env = offeredEnv(placedEnv(deployed));
 		const products = productsFor(env);
+		// The ingest lab's arm g: a visitor's WebSocket (lab-buffer.ts).
+		const socket = env.LAB_ARMS === "1" ? labSocket(request, env.LAB_BUFFER) : null;
+		if (socket) return socket;
+		// The ingest lab's arm e: its K2 consumers started and stopped (lab-k2.ts).
+		const { LAB_K2_CONSUMERS } = env;
+		const k2 = LAB_K2_CONSUMERS
+			? await handleLabK2(request, env, (name) => LAB_K2_CONSUMERS.getByName(name))
+			: null;
+		if (k2) return k2;
 		// Before the SDK surface: an operator's control, with its own token, and
 		// no business sharing the router's CORS or its project token.
 		const admin = await handleRollupAdmin(request, env);
@@ -2524,6 +2622,13 @@ const worker = {
 					}
 				: {}),
 			deps: ingestDepsOf(env, ctx, definitions, errorTracking, cf),
+			// Both for measuring only, and off unless set (API.md §3.2).
+			serverTiming: env.SERVER_TIMING === "1",
+			dedupeBypass: env.DEDUPE_BYPASS === "1",
+			...labOf(env, {
+				waitUntil: (promise) => ctx.waitUntil(promise),
+				ingestOptions: () => ingestOptionsOf(env, ctx),
+			}),
 			...cookielessOf(env, ctx, definitions),
 			...limitsOf(env, request),
 		});
@@ -2536,6 +2641,14 @@ const worker = {
 	 */
 	async queue(batch: MessageBatch, deployed: Env, ctx: ExecutionContext): Promise<void> {
 		const env = offeredEnv(placedEnv(deployed));
+		// The ingest lab's queue (lab-queue.ts): its arms' batches, ingested.
+		if (env.LAB_ARMS === "1" && isLabQueue(batch, env)) {
+			await consumeLabQueue(
+				batch as MessageBatch<Stored>,
+				labIngestOptions(ingestOptionsOf(env, ctx), env, "held"),
+			);
+			return;
+		}
 		// AI evaluations' queue (§5.43): every message of a batch is one queue's.
 		if (
 			batch.messages.some(

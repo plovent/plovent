@@ -184,6 +184,7 @@ export {
 	serverOccurrencesFor,
 	tableStore,
 } from "./store.ts";
+export { LINK_MAX_ITEMS, LINK_WINDOW_MS, LinkGathering } from "./links.ts";
 export {
 	type BatchContext,
 	exceptionProcessor,

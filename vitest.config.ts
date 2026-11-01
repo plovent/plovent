@@ -45,6 +45,8 @@ export default defineConfig({
 			"packages/group/vitest.config.ts",
 			"packages/cookieless/vitest.config.ts",
 			"packages/dedupe/vitest.config.ts",
+			"packages/lab/vitest.config.ts",
+			"packages/lab/vitest.workers.config.ts",
 			"packages/rollup/vitest.config.ts",
 			"packages/edge/vitest.config.ts",
 			"packages/browser/vitest.config.ts",

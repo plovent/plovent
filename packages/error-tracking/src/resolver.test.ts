@@ -423,3 +423,87 @@ describe("retention (PostHog's symbol set cleanup)", () => {
 		).toEqual([["resolved", null]]);
 	});
 });
+
+describe("what an isolate keeps from the project's object", () => {
+	const raised = (colno: number) => ({
+		$exception_list: [
+			{
+				type: "Error",
+				value: "wat",
+				stacktrace: {
+					type: "raw",
+					frames: [
+						{
+							platform: "web:javascript",
+							filename: URL_,
+							function: "t",
+							lineno: 1,
+							colno,
+							in_app: true,
+						},
+					],
+				},
+			},
+		],
+	});
+
+	it("asks no symbol set of a script whose map failed lately", async () => {
+		const memory = memoryIssueStore();
+		let lookups = 0;
+		const store = {
+			...memory,
+			lookupSymbolSets: (refs: string[], now: number) => {
+				lookups++;
+				return memory.lookupSymbolSets(refs, now);
+			},
+		};
+		const web = server({});
+		const caches = new SymbolCaches();
+		const run = (colno: number) => {
+			const resolver = symbolResolver({ store, fetch: web.fetch, caches, now: () => NOW });
+			return processExceptions(
+				[{ uuid: crypto.randomUUID(), timestamp: NOW, properties: raised(colno) }],
+				{
+					rules: [],
+					resolver,
+					link: (items) => store.link(items, NOW),
+					now: NOW,
+					frames: frameCache(store, caches, () => NOW),
+					symbolSetIdOf: resolver.symbolSetIdOf,
+				},
+			);
+		};
+		await run(11);
+		expect(lookups).toBe(1);
+		// Another frame of the same script, in a later batch of the same isolate.
+		await run(12);
+		expect(lookups).toBe(1);
+		expect(web.hits).toHaveLength(1);
+	});
+
+	it("asks a release once a minute, found or not", async () => {
+		const memory = memoryIssueStore();
+		const asked: string[][] = [];
+		const store = {
+			...memory,
+			prefetch: (
+				hashes: string[],
+				releases: { ids: string[]; hashes: string[]; refs: string[] },
+			) => {
+				asked.push(releases.refs);
+				return memory.prefetch(hashes, releases);
+			},
+		};
+		const caches = new SymbolCaches();
+		let t = NOW;
+		const asks = { ids: [], hashes: [], refs: ["chunk-1"] };
+		await frameCache(store, caches, () => t).prefetch([], asks);
+		const again = frameCache(store, caches, () => t);
+		await again.prefetch([], asks);
+		expect(asked).toEqual([["chunk-1"]]);
+		expect(again.releases()).toEqual({ byId: {}, byHash: {}, byRef: {} });
+		t += 61_000;
+		await frameCache(store, caches, () => t).prefetch([], asks);
+		expect(asked).toEqual([["chunk-1"], ["chunk-1"]]);
+	});
+});

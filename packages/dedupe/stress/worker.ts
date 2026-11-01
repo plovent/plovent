@@ -25,7 +25,7 @@ interface Env {
 
 interface Run {
 	project: string;
-	/** `visitor` or `id:<n>`. */
+	/** `visitor` or `pool:<n>`. */
 	objects?: string;
 	events: WireEvent[];
 	/** How long the sink takes. */

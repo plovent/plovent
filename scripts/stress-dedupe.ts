@@ -246,17 +246,17 @@ const scenarios: Record<string, () => Promise<void>> = {
 		}
 	},
 
-	/** For comparison: a fixed 64 objects by id, whatever the visitor. */
-	async byId() {
+	/** For comparison: a pool of 64 objects a project, each visitor hashed to one. */
+	async pool() {
 		const started = performance.now();
 		const answers = await pool(
 			Array.from(
 				{ length: 500 * SCALE },
-				(_, i) => () => send(batch(`byid-${RUN}-${i}`, 5), { objects: "id:64" }),
+				(_, i) => () => send(batch(`pool-${RUN}-${i}`, 5), { objects: "pool:64" }),
 			),
 			50,
 		);
-		record("64 objects by id", answers, 0, copiesIn(answers), performance.now() - started);
+		record("pool of 64, by visitor", answers, 0, copiesIn(answers), performance.now() - started);
 	},
 };
 

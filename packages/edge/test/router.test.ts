@@ -6,7 +6,7 @@
 import { brotliCompressSync, zstdCompressSync } from "node:zlib";
 import type { IngestDeps, PersonOutcome, PersonRef, Tenant } from "@plovent/ingest";
 import { describe, expect, it } from "vitest";
-import { handleRequest } from "../src/index.ts";
+import { type CapturedBatch, handleRequest, ingestCaptured } from "../src/index.ts";
 
 /** A v1 answer's per-event results. */
 async function resultsOf(response: Response): Promise<Record<string, unknown>> {
@@ -469,5 +469,173 @@ describe("an AI-sized batch", () => {
 		expect(ai.status).toBe(200);
 		const analytics = await handleRequest(v1Request(batch), { deps: deps() });
 		expect(analytics.status).toBe(413);
+	});
+});
+
+describe("measuring capture", () => {
+	/** A deduplicator that says every event is a copy, so whether it was asked shows. */
+	const everyCopy: IngestDeps["dedupe"] = {
+		claim: async (_tenant, events) => ({
+			copies: new Set(events.map((_, index) => index)),
+			settle: async () => {},
+		}),
+	};
+
+	it("says where a batch's time went, where the deployment measures it", async () => {
+		const response = await handleRequest(v0Request(), { deps: deps(), serverTiming: true });
+		expect(response.headers.get("server-timing")).toMatch(
+			/^dedupe;dur=[\d.]+, sink;dur=[\d.]+, ingest;dur=[\d.]+$/,
+		);
+		const plain = await handleRequest(v0Request(), { deps: deps() });
+		expect(plain.headers.get("server-timing")).toBeNull();
+	});
+
+	it("skips the deduplicator for a request that asks, only where the deployment allows it", async () => {
+		const asking = () => {
+			const request = v0Request();
+			request.headers.set("x-plovent-dedupe", "off");
+			return request;
+		};
+		const allowed: string[] = [];
+		await handleRequest(asking(), {
+			deps: { ...deps({ emitted: allowed }), dedupe: everyCopy },
+			dedupeBypass: true,
+		});
+		expect(allowed.length).toBeGreaterThan(0);
+		const refused: string[] = [];
+		await handleRequest(asking(), { deps: { ...deps({ emitted: refused }), dedupe: everyCopy } });
+		expect(refused).toEqual([]);
+	});
+});
+
+describe("the ingest lab's arms", () => {
+	const armed = (name: string) => {
+		const request = v0Request();
+		request.headers.set("x-plovent-lab-arm", name);
+		request.headers.set("origin", "https://site.test");
+		return request;
+	};
+
+	it("ingests inline with an arm's own deps", async () => {
+		const swapped: string[] = [];
+		const response = await handleRequest(armed("b"), {
+			deps: deps(),
+			lab: { b: { inline: () => deps({ emitted: swapped }) } },
+		});
+		expect(response.status).toBe(200);
+		expect(swapped.length).toBeGreaterThan(0);
+	});
+
+	it("hands a batch off with what ingest reads of its request, and answers once taken", async () => {
+		const emitted: string[] = [];
+		const taken: CapturedBatch[] = [];
+		const options = {
+			deps: deps({ emitted }),
+			lab: { d: { handoff: async (batch: CapturedBatch) => void taken.push(batch) } },
+		};
+		const response = await handleRequest(armed("d"), options);
+		expect(response.status).toBe(200);
+		expect(emitted).toEqual([]);
+		expect(taken[0]?.origin).toBe("https://site.test");
+		// Ingested later, elsewhere, as the request would have been.
+		const result = await ingestCaptured(taken[0] as CapturedBatch, options);
+		expect(result.accepted).toBeGreaterThan(0);
+		expect(emitted.length).toBe(result.accepted);
+	});
+
+	it("gives exception processing a consumer's batch, so its issues are linked together", async () => {
+		const contexts: Array<{ origin: string | null; batch?: object }> = [];
+		const batch = {};
+		const captured: CapturedBatch = {
+			payload: {
+				token: TOKEN,
+				events: [
+					{
+						event: "$exception",
+						uuid: "0199a1b2-0000-7000-8000-00000000000e",
+						distinct_id: "x",
+						properties: { $exception_list: [{ type: "TypeError", value: "x" }] },
+					},
+				],
+				sent_at: null,
+				bytes: 100,
+			} as unknown as CapturedBatch["payload"],
+			origin: "https://site.test",
+			client: { ip: null, userAgent: null },
+			received: Date.now(),
+		} as CapturedBatch;
+		const exceptions = {
+			process: async (_project: string, events: readonly unknown[], context?: never) => {
+				contexts.push(context ?? { origin: null });
+				return events.map(() => ({ kind: "failed" as const, properties: {} }));
+			},
+		};
+		await ingestCaptured(captured, { deps: { ...deps(), exceptions }, batch });
+		expect(contexts).toHaveLength(1);
+		expect(contexts[0]?.batch).toBe(batch);
+		expect(contexts[0]?.origin).toBe("https://site.test");
+	});
+
+	it("answers 5xx where the handoff fails, so the SDK sends it again", async () => {
+		const response = await handleRequest(armed("d"), {
+			deps: deps(),
+			lab: {
+				d: {
+					handoff: async () => {
+						throw new Error("queue down");
+					},
+				},
+			},
+		});
+		expect(response.status).toBeGreaterThanOrEqual(500);
+	});
+
+	it("says how long a handoff took, v0 and v1, where the deployment measures it", async () => {
+		const lab = { d: { handoff: async () => {} } };
+		const v0 = await handleRequest(armed("d"), { deps: deps(), lab, serverTiming: true });
+		expect(v0.headers.get("server-timing")).toMatch(/^handoff;dur=[\d.]+$/);
+		const request = v1Request([{ uuid: "0199a1b2-0000-7000-8000-0000000000aa", distinct_id: "v" }]);
+		request.headers.set("x-plovent-lab-arm", "d");
+		const v1 = await handleRequest(request, { deps: deps(), lab, serverTiming: true });
+		expect(v1.status).toBe(200);
+		expect(v1.headers.get("server-timing")).toMatch(/^handoff;dur=[\d.]+$/);
+		const quiet = await handleRequest(armed("d"), { deps: deps(), lab });
+		expect(quiet.headers.get("server-timing")).toBeNull();
+	});
+
+	it("tells an over-quota project so at capture, and hands nothing off", async () => {
+		const taken: CapturedBatch[] = [];
+		const over = { quota: { events_remaining: 0, over_limit: true } };
+		const handoff = { d: { handoff: async (batch: CapturedBatch) => void taken.push(batch) } };
+		const v0 = await handleRequest(armed("d"), { deps: deps({ tenant: over }), lab: handoff });
+		const request = v1Request([{ uuid: "0199a1b2-0000-7000-8000-000000000001", distinct_id: "v" }]);
+		request.headers.set("x-plovent-lab-arm", "d");
+		const v1 = await handleRequest(request, { deps: deps({ tenant: over }), lab: handoff });
+		expect(taken).toEqual([]);
+		expect(v1.status).toBe(402);
+		// v0 answers as PostHog's capture answers a billing limit: Ok, dropped, not retried.
+		expect(v0.status).toBe(200);
+	});
+
+	it("refuses an unknown project at capture, before handing it off", async () => {
+		const taken: CapturedBatch[] = [];
+		const request = armed("d");
+		const body = JSON.parse(await request.clone().text()) as Record<string, unknown>;
+		const unknown = new Request(request, {
+			method: "POST",
+			body: JSON.stringify({ ...body, api_key: "phc_nobody" }),
+		});
+		const response = await handleRequest(unknown, {
+			deps: deps(),
+			lab: { d: { handoff: async (batch: CapturedBatch) => void taken.push(batch) } },
+		});
+		expect(response.status).toBe(401);
+		expect(taken).toEqual([]);
+	});
+
+	it("ingests inline where the deployment runs no lab, whatever the request names", async () => {
+		const emitted: string[] = [];
+		await handleRequest(armed("d"), { deps: deps({ emitted }) });
+		expect(emitted.length).toBeGreaterThan(0);
 	});
 });

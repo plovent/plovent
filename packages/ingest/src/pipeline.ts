@@ -95,6 +95,15 @@ export interface IngestResult {
 	too_big: number;
 	/** Each event's fate, by its uuid: for protocols that answer per event. */
 	outcomes: Map<string, EventOutcome>;
+	/** Where the batch's time went, for a `Server-Timing` header (EdgeOptions.serverTiming). */
+	timings?: IngestTimings;
+}
+
+/** Milliseconds spent: asking the deduplicator, sending to the sink, and in all. */
+export interface IngestTimings {
+	dedupe: number;
+	sink: number;
+	total: number;
 }
 
 /**
@@ -188,6 +197,7 @@ export function payloadToken(payload: Pick<WirePayload, "token" | "events">): st
 }
 
 export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<IngestResult> {
+	const started = performance.now();
 	const token = payloadToken(payload);
 	if (!token) throw new IngestError("No project token in request", 401);
 
@@ -255,13 +265,19 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 	// (`Deduplicator`): dropped before anything is made of it, and the client
 	// told it was taken, as it was. After cookieless mode, whose daily hash is
 	// the distinct id the deduplicator keys a visitor by.
+	const claiming = performance.now();
 	const claim = await claimOf(cookieless.kept, deps, tenant);
+	const dedupeMs = performance.now() - claiming;
 	const fresh: WireEvent[] = [];
+	// Held: another request is still storing it, so it goes unsent, to be asked about again.
+	let held = 0;
 	for (const [index, wire] of cookieless.kept.entries()) {
-		if (!claim.copies.has(index)) fresh.push(wire);
-		else if (typeof wire.uuid === "string" && wire.uuid !== "") {
-			outcomes.set(wire.uuid, "dropped_in_ingestion");
-		}
+		const uuid = typeof wire.uuid === "string" && wire.uuid !== "" ? wire.uuid : null;
+		if (claim.held.has(index)) {
+			held++;
+			if (uuid) outcomes.set(uuid, "unsent");
+		} else if (!claim.copies.has(index)) fresh.push(wire);
+		else if (uuid) outcomes.set(uuid, "dropped_in_ingestion");
 	}
 
 	// Heatmaps (`heatmaps.ts`): a `$$heatmap` is points, never an event, and
@@ -492,7 +508,9 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 
 	const doTouches = deps.people.touches - touchesBefore;
 
+	const sending = performance.now();
 	const { delivered, tooBig } = out.length > 0 ? await emit(deps.sink, out) : NOTHING_SENT;
+	const sinkMs = performance.now() - sending;
 	const counts = { stored: 0, unsent: 0, too_big: 0 };
 	const stored: Event[] = [];
 	for (const [index, event] of out.entries()) {
@@ -511,7 +529,7 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 	// one where any went unsent.
 	const released = new Set<number>();
 	for (const [index, wire] of cookieless.kept.entries()) {
-		if (claim.copies.has(index)) continue;
+		if (claim.copies.has(index) || claim.held.has(index)) continue;
 		const outcome =
 			typeof wire.uuid === "string" && wire.uuid !== "" ? outcomes.get(wire.uuid) : undefined;
 		if (outcome === "unsent" || (outcome === undefined && counts.unsent > 0)) released.add(index);
@@ -605,21 +623,28 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 		duplicates: claim.copies.size,
 		personless,
 		over_limit: false,
-		unsent: counts.unsent + cookieless.unsent.length,
+		unsent: counts.unsent + held + cookieless.unsent.length,
 		too_big: counts.too_big,
 		outcomes,
+		timings: { dedupe: dedupeMs, sink: sinkMs, total: performance.now() - started },
 	};
 }
 
 /** What the deduplicator said, or, without one or where it failed, that every event is new. */
 interface Claimed {
 	copies: ReadonlySet<number>;
+	held: ReadonlySet<number>;
 	settle(released: ReadonlySet<number>): Promise<void>;
 	/** Whether it answered, so a send of the batch again is dropped where it was taken. */
 	holds: boolean;
 }
 
-const NOTHING_CLAIMED: Claimed = { copies: new Set(), settle: async () => {}, holds: false };
+const NOTHING_CLAIMED: Claimed = {
+	copies: new Set(),
+	held: new Set(),
+	settle: async () => {},
+	holds: false,
+};
 
 async function claimOf(
 	wires: readonly WireEvent[],
@@ -629,7 +654,12 @@ async function claimOf(
 	if (!deps.dedupe || wires.length === 0) return NOTHING_CLAIMED;
 	try {
 		const claim = await deps.dedupe.claim(tenant, wires);
-		return { copies: claim.copies, settle: (released) => claim.settle(released), holds: true };
+		return {
+			copies: claim.copies,
+			held: claim.held ?? new Set(),
+			settle: (released) => claim.settle(released),
+			holds: true,
+		};
 	} catch (error) {
 		console.error("deduplicator failed: every event taken as new", error);
 		return NOTHING_CLAIMED;
@@ -735,6 +765,13 @@ export function rollupRows(events: Event[], slice: number): RollupRow[] {
 }
 
 const DAY_MS = 86_400_000;
+
+/** An error's name and message, and its cause's, on one line: a log that shows only the stack shows neither. */
+function describeError(error: unknown): string {
+	if (!(error instanceof Error)) return String(error);
+	const own = `${error.name}: ${error.message}`;
+	return error.cause === undefined ? own : `${own}; cause: ${describeError(error.cause)}`;
+}
 const NOTHING_SENT = { delivered: 0, tooBig: new Set<string>() } as const;
 
 /**
@@ -751,7 +788,7 @@ async function emit(
 		return { delivered: events.length, tooBig: report?.too_big ?? NOTHING_SENT.tooBig };
 	} catch (error) {
 		const { delivered, too_big } = (error ?? {}) as { delivered?: unknown; too_big?: unknown };
-		console.error("sink refused events", error);
+		console.error(`sink refused events: ${describeError(error)}`);
 		return {
 			delivered:
 				typeof delivered === "number" && delivered >= 0 && delivered <= events.length

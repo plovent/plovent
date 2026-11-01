@@ -1,6 +1,9 @@
 // Test-only entrypoint: the Workers pool needs a Worker to host, and R2 and
 // Durable Objects only exist inside workerd. The real entrypoint is src/index.ts.
 import { DailyJob, type DailyJobEnv } from "../src/daily-job.ts";
+import type { CapturedBatch } from "@plovent/edge";
+import type { EventOutcome, IngestResult } from "@plovent/ingest";
+import { LabBufferObject } from "../src/lab-buffer.ts";
 
 export { DailyJob } from "../src/daily-job.ts";
 export { HealthDO } from "../src/health.ts";
@@ -16,6 +19,46 @@ export class UnbackedDailyJob extends DailyJob {
 export class OverkeptDailyJob extends DailyJob {
 	constructor(ctx: DurableObjectState, env: DailyJobEnv) {
 		super(ctx, { ...env, BACKUP_RETENTION_DAYS: "30" });
+	}
+}
+
+/**
+ * The ingest lab's buffer with a stand-in for ingest: it records each batch,
+ * and leaves unsent the events a test names, or fails outright.
+ */
+export class TestLabBufferDO extends LabBufferObject {
+	readonly ingested: CapturedBatch[] = [];
+	unsent = new Set<string>();
+	failing = false;
+
+	/** Arm i's recovery threshold, which tests shorten or lengthen. */
+	setRecoverAfter(ms: number): void {
+		this.recoverAfterMs = ms;
+	}
+
+	protected override async ingest(batch: CapturedBatch): Promise<IngestResult> {
+		if (this.failing) throw new Error("stream down");
+		this.ingested.push(batch);
+		const outcomes = new Map<string, EventOutcome>();
+		let unsent = 0;
+		for (const event of batch.payload.events) {
+			const left = this.unsent.has(event.uuid ?? "");
+			if (left) unsent++;
+			outcomes.set(event.uuid ?? "", left ? "unsent" : "stored");
+		}
+		return {
+			accepted: batch.payload.events.length - unsent,
+			rejected: 0,
+			dropped: 0,
+			do_touches: 0,
+			cache_hits: 0,
+			duplicates: 0,
+			personless: 0,
+			over_limit: false,
+			unsent,
+			too_big: 0,
+			outcomes,
+		};
 	}
 }
 

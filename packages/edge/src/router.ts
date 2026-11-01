@@ -34,8 +34,10 @@ import {
 } from "@plovent/flags/portable";
 import {
 	type EventOutcome,
+	type GeoContext,
 	type IngestDeps,
 	IngestError,
+	type IngestResult,
 	ingest,
 	payloadToken,
 	type TenantQuota,
@@ -103,6 +105,7 @@ import {
 	v1Preflight,
 	v1Response,
 	WireDecodeError,
+	type WirePayload,
 } from "@plovent/wire-posthog";
 import type { IngestLimits, RateLimited } from "./limits.ts";
 import { handleRecordings, type RecordingsPort } from "./recordings.ts";
@@ -136,6 +139,26 @@ const SNAPSHOT_PATHS = new Set(["/s", "/s/"]);
 
 export interface EdgeOptions {
 	deps: IngestDeps;
+	/** Each capture answer says where its time went, in a `Server-Timing` header: for measuring. */
+	serverTiming?: boolean;
+	/**
+	 * For measuring the deduplicator against none on one deployment: a capture
+	 * request sent with `X-Plovent-Dedupe: off` skips it. Only while measuring:
+	 * such a request's copies are stored.
+	 */
+	dedupeBypass?: boolean;
+	/**
+	 * The ingest lab only (research/ingest-lab.md): a capture request's
+	 * `X-Plovent-Lab-Arm` names how its batch is ingested. Unset, or an arm
+	 * not named here, ingests inline as always.
+	 */
+	lab?: Record<string, LabArm>;
+	/**
+	 * A queue consumer's batch, the same object for each of its messages:
+	 * their exceptions' issues are linked in one call a project
+	 * (`@plovent/error-tracking`'s `links.ts`). Never shared across requests.
+	 */
+	batch?: object;
 	/** For non-blocking work; `ctx.waitUntil` in a Worker. */
 	waitUntil?: (promise: Promise<unknown>) => void;
 	/** Feature flags, for a project, where the deployment has them (FLAGS.md). */
@@ -310,17 +333,77 @@ function pageOrigin(request: Request): string | null {
  * salts and the deps name none.
  */
 function depsFor(request: Request, options: EdgeOptions): IngestDeps {
+	const bypassed =
+		options.dedupeBypass === true && request.headers.get("x-plovent-dedupe") === "off";
+	const { dedupe: _skipped, ...undeduped } = options.deps;
+	const arm = labArmOf(request, options);
+	const given = bypassed ? undeduped : options.deps;
+	return depsFrom(
+		{ origin: pageOrigin(request), client: clientOf(request) },
+		arm && "inline" in arm ? arm.inline(given) : given,
+		options,
+	);
+}
+
+/** What ingest reads of a request, besides its batch. */
+interface RequestSource {
+	/** The page it came from, for error tracking's in-app frames. */
+	origin: string | null;
+	/** What cookieless mode hashes. */
+	client: { ip: string | null; userAgent: string | null };
+}
+
+/**
+ * A capture request's batch, handed off by a lab arm to be ingested
+ * elsewhere (a queue's consumer, an object's alarm): with it travels what
+ * ingest reads of the request, so `ingestCaptured` ingests it as the request
+ * would have.
+ */
+export interface CapturedBatch extends RequestSource {
+	payload: WirePayload;
+	/** Where the request came from, as Cloudflare placed it. */
+	geo: GeoContext | null;
+	/** When the edge took it, epoch milliseconds. */
+	received: number;
+}
+
+/**
+ * How a lab arm ingests: inline, with its own deps (no deduplicator, one
+ * kind or another); or handed off, the request answered once `handoff` has
+ * taken the batch.
+ */
+export type LabArm =
+	| { inline: (deps: IngestDeps) => IngestDeps }
+	| { handoff: (batch: CapturedBatch) => Promise<void> };
+
+/** The lab arm a request names, where the deployment runs the lab. */
+function labArmOf(request: Request, options: EdgeOptions): LabArm | undefined {
+	if (!options.lab) return undefined;
+	const name = request.headers.get("x-plovent-lab-arm");
+	return name ? options.lab[name] : undefined;
+}
+
+/** A handed-off batch, ingested as its request would have been. */
+export function ingestCaptured(batch: CapturedBatch, options: EdgeOptions): Promise<IngestResult> {
+	const deps = batch.geo ? { ...options.deps, geo: batch.geo } : options.deps;
+	return ingest(batch.payload, depsFrom(batch, deps, options));
+}
+
+function depsFrom(source: RequestSource, given: IngestDeps, options: EdgeOptions): IngestDeps {
 	const cookieless = options.cookieless;
-	const exceptions = options.deps.exceptions;
+	const exceptions = given.exceptions;
 	const deps: IngestDeps = exceptions
 		? {
-				...options.deps,
+				...given,
 				exceptions: {
 					process: (project, events) =>
-						exceptions.process(project, events, { origin: pageOrigin(request) }),
+						exceptions.process(project, events, {
+							origin: source.origin,
+							...(options.batch ? { batch: options.batch } : {}),
+						}),
 				},
 			}
-		: options.deps;
+		: given;
 	if (!cookieless || deps.cookieless) return deps;
 	return {
 		...deps,
@@ -328,7 +411,7 @@ function depsFor(request: Request, options: EdgeOptions): IngestDeps {
 			store: cookieless.store,
 			mode: (project) => cookieless.mode(project),
 			timezone: (project) => cookieless.timezone(project),
-			request: clientOf(request),
+			request: source.client,
 			...(cookieless.warn ? { warn: cookieless.warn } : {}),
 		}),
 	};
@@ -361,6 +444,17 @@ async function handleCapture(
 		const payload = await decodeRequest(request, decodeLimits);
 		const limited = await overRate(request, options, payloadToken(payload), payload.events.length);
 		if (limited) return rateLimited(request, limited.retryAfter);
+		const arm = labArmOf(request, options);
+		if (arm && "handoff" in arm) {
+			// Its project is checked now, as ingest would: handed off, an
+			// unknown or over-quota project would be answered taken and dropped.
+			const refused = await refusedBeforeHandoff(payloadToken(payload), options);
+			if (refused === "over_limit") return billingLimited(request);
+			if (refused) throw refused;
+			const started = performance.now();
+			await arm.handoff(capturedOf(request, options, payload));
+			return handedOff(captureOk(request), performance.now() - started, options);
+		}
 		const result = await ingest(payload, depsFor(request, options));
 
 		// Over its daily quota (API.md §3.10): taken and dropped, as PostHog's
@@ -382,10 +476,58 @@ async function handleCapture(
 			return errorResponse(request, 413, "maximum event size exceeded");
 		}
 
-		return captureOk(request);
+		return timed(captureOk(request), result, options);
 	} catch (error) {
 		return toResponse(request, error);
 	}
+}
+
+/**
+ * Why ingest would refuse a batch before reading it, asked before a lab arm
+ * hands it off: its project unknown or disabled (thrown as ingest throws
+ * it), or over its day's quota. Null where it would be taken.
+ */
+async function refusedBeforeHandoff(
+	token: string | null,
+	options: EdgeOptions,
+): Promise<IngestError | "over_limit" | null> {
+	if (!token) return new IngestError("No project token in request", 401);
+	const tenant = await options.deps.tenants.byToken(token);
+	if (!tenant) return new IngestError("Unknown project token", 401);
+	if (!tenant.enabled) return new IngestError("Project disabled", 403);
+	return tenant.quota?.over_limit ? "over_limit" : null;
+}
+
+function capturedOf(request: Request, options: EdgeOptions, payload: WirePayload): CapturedBatch {
+	return {
+		payload,
+		origin: pageOrigin(request),
+		client: clientOf(request),
+		geo: options.deps.geo ?? null,
+		received: Date.now(),
+	};
+}
+
+/** `response`, saying where the batch's time went where the deployment measures it. */
+/** `response`, saying how long a lab arm took to take its batch, where the deployment measures it. */
+function handedOff(response: Response, ms: number | undefined, options: EdgeOptions): Response {
+	if (!options.serverTiming || ms === undefined) return response;
+	response.headers.append("server-timing", `handoff;dur=${ms.toFixed(1)}`);
+	return response;
+}
+
+function timed(
+	response: Response,
+	result: IngestResult | undefined,
+	options: EdgeOptions,
+): Response {
+	const timings = result?.timings;
+	if (!options.serverTiming || !timings) return response;
+	response.headers.append(
+		"server-timing",
+		`dedupe;dur=${timings.dedupe.toFixed(1)}, sink;dur=${timings.sink.toFixed(1)}, ingest;dur=${timings.total.toFixed(1)}`,
+	);
+	return response;
 }
 
 /**
@@ -416,7 +558,32 @@ async function handleV1Capture(
 		}
 
 		let outcomes = new Map<string, EventOutcome>();
-		if (kept.length > 0) {
+		let ingested: IngestResult | undefined;
+		let handoffMs: number | undefined;
+		const arm = labArmOf(request, options);
+		if (kept.length > 0 && arm && "handoff" in arm) {
+			const refused = await refusedBeforeHandoff(context.token, options);
+			if (refused === "over_limit") {
+				throw new V1Error(
+					"billing_limit_exceeded",
+					402,
+					"billing limit exceeded",
+					"Billing quota exceeded. Events are being dropped.",
+				);
+			}
+			if (refused) throw refused;
+			const started = performance.now();
+			await arm.handoff(
+				capturedOf(request, options, {
+					token: context.token,
+					events: kept,
+					sent_at: context.sentAt,
+					bytes: batch.bytes,
+					force_personless: batch.personless,
+				}),
+			);
+			handoffMs = performance.now() - started;
+		} else if (kept.length > 0) {
 			const result = await ingest(
 				{
 					token: context.token,
@@ -436,14 +603,25 @@ async function handleV1Capture(
 				);
 			}
 			outcomes = result.outcomes;
+			ingested = result;
 		}
 
-		return v1Response(
-			request,
-			events.map((event) => ({
-				uuid: event.uuid,
-				outcome: event.wire ? afterIngest(event.outcome, outcomes.get(event.uuid)) : event.outcome,
-			})),
+		return handedOff(
+			timed(
+				v1Response(
+					request,
+					events.map((event) => ({
+						uuid: event.uuid,
+						outcome: event.wire
+							? afterIngest(event.outcome, outcomes.get(event.uuid))
+							: event.outcome,
+					})),
+				),
+				ingested,
+				options,
+			),
+			handoffMs,
+			options,
 		);
 	} catch (error) {
 		return v1ErrorResponse(request, asV1Error(error));

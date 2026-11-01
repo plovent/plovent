@@ -8,6 +8,7 @@
 import type { FetchContext, FetchGuard } from "./fetcher.ts";
 import { NO_SOURCE_MAPS, type SourceMapResolver } from "./frames.ts";
 import type { LifecycleInternalEvent } from "./lifecycle.ts";
+import { LinkGathering } from "./links.ts";
 import { type ExceptionInput, type Processed, processExceptions } from "./process.ts";
 import { frameCache, SymbolCaches, type SymbolBucket, symbolResolver } from "./resolver.ts";
 import { clientSuppressionRules, type StoredRule } from "./rules.ts";
@@ -40,6 +41,12 @@ export interface ExceptionProcessorOptions {
  */
 export interface BatchContext {
 	origin: string | null;
+	/**
+	 * The invocation's batch (a queue consumer's), where it has one: the
+	 * links of every request given the same object go to the issue store
+	 * together (`links.ts`).
+	 */
+	batch?: object;
 }
 
 /**
@@ -56,15 +63,38 @@ export type IngestOutcome =
 
 export function exceptionProcessor(options: ExceptionProcessorOptions) {
 	const kept = new Map<string, { rules: StoredRule[]; read_at: number }>();
+	// Each batch's gathered links, gone with the batch.
+	const gatherings = new WeakMap<object, LinkGathering>();
+	const gatheringOf = (batch: object) => {
+		let gathering = gatherings.get(batch);
+		if (!gathering) {
+			gathering = new LinkGathering();
+			gatherings.set(batch, gathering);
+		}
+		return gathering;
+	};
 	const now = options.now ?? (() => Date.now());
 	// The isolate's parsed sets, failures and frames, across batches.
 	const caches = new SymbolCaches();
-	async function rulesOf(project: string, at: number): Promise<StoredRule[]> {
+	// A batch's reads of a project's rules, one in flight: its messages start together.
+	const reading = new WeakMap<object, Map<string, Promise<StoredRule[]>>>();
+	async function rulesOf(project: string, at: number, batch?: object): Promise<StoredRule[]> {
 		const cached = kept.get(project);
 		if (cached && at - cached.read_at < RULES_TTL_MS) return cached.rules;
-		const rules = await options.issues(project).rules();
-		kept.set(project, { rules, read_at: at });
-		return rules;
+		// Shared only within one batch: never a promise one request settles for another.
+		const shared = batch ? (reading.get(batch) ?? new Map<string, Promise<StoredRule[]>>()) : null;
+		if (batch && shared && !reading.has(batch)) reading.set(batch, shared);
+		const inFlight = shared?.get(project);
+		if (inFlight) return inFlight;
+		const read = options.issues(project).rules();
+		shared?.set(project, read);
+		try {
+			const rules = await read;
+			kept.set(project, { rules, read_at: at });
+			return rules;
+		} finally {
+			shared?.delete(project);
+		}
 	}
 	return {
 		/** The suppression rules posthog-js applies itself, for remote config. */
@@ -92,9 +122,11 @@ export function exceptionProcessor(options: ExceptionProcessorOptions) {
 					})
 				: undefined;
 			const processed: Processed[] = await processExceptions(events, {
-				rules: await rulesOf(project, at),
+				rules: await rulesOf(project, at, context.batch),
 				resolver: resolver ?? options.resolver?.(project) ?? NO_SOURCE_MAPS,
-				link: (items) => store.link(items, at),
+				link: context.batch
+					? (items) => gatheringOf(context.batch as object).link(project, store, items, at)
+					: (items) => store.link(items, at),
 				now: at,
 				...(resolver
 					? { frames: frameCache(store, caches, now), symbolSetIdOf: resolver.symbolSetIdOf }

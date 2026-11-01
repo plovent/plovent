@@ -341,6 +341,8 @@ export interface IssueLifecycleDispatcher {
  */
 export interface ExceptionContext {
 	origin: string | null;
+	/** A queue consumer's batch: ingests given the same object may have their issues linked together. */
+	batch?: object;
 }
 
 /**
@@ -397,6 +399,12 @@ export interface CookielessProcessor {
 export interface DedupeClaim {
 	/** The events already taken, each by its index in the events claimed. */
 	copies: ReadonlySet<number>;
+	/**
+	 * The events another request is still storing, past the wait: neither
+	 * stored nor claimed by this one, and unsent, so sent again they are
+	 * asked about again. Only where the deduplicator was asked to hold them.
+	 */
+	held?: ReadonlySet<number>;
 	/**
 	 * After the sink: the claimed events it did not take, each by its index,
 	 * are let go, so a send of them again is stored; the rest are taken.

@@ -28,10 +28,10 @@
 
 import type { DedupeClaim, Deduplicator, Tenant } from "@plovent/ingest";
 import { extractDistinctId, type WireEvent } from "@plovent/wire-posthog";
-import { type Claim, type DedupeDO, MEMORY_MS } from "./object.ts";
+import { type Claim, type DedupeDO, type Late, MEMORY_MS } from "./object.ts";
 
 export { DedupeDO, HOLD_MS, MEMORY_MS } from "./object.ts";
-export type { Claim, Verdict } from "./object.ts";
+export type { Claim, Late, Verdict } from "./object.ts";
 
 /** How long an SDK that saves its queue is remembered: its queue is sent again when its app next opens. */
 export const SAVED_QUEUE_MS = 3 * 24 * 3_600_000;
@@ -51,26 +51,64 @@ const SAVED_QUEUES = new Set([
 	"posthog-unity",
 ]);
 
-/** How an object is chosen: by visitor, or, for measuring, over a fixed number by id. */
-export type DedupeObjects = { by: "visitor" } | { by: "id"; objects: number };
+/**
+ * How an object is chosen: one per visitor, or a pool of `objects` per
+ * project, each visitor hashed to one. Either way a visitor's batch is
+ * claimed in one object, at once: spread over objects by event id, a batch
+ * and its copy reaching two objects in opposite orders each waited on the
+ * other until `HOLD_MS`, and were both stored (1,113 copies in 24,161 events,
+ * measured 2026-10-29).
+ */
+export type DedupeObjects = { by: "visitor" } | { by: "pool"; objects: number };
 
 export interface DedupeOptions {
 	/** Unset, by visitor. */
 	objects?: DedupeObjects;
+	/**
+	 * What a copy held past `HOLD_MS`, its first still being stored, becomes:
+	 * new (unset), stored again at worst; or held, for a queue's consumer,
+	 * which tries its message again later rather than store it twice.
+	 */
+	late?: Late;
 	/** For tests. */
 	answerMs?: number;
 }
 
-/** `DEDUPE_OBJECTS`: `visitor` (unset) or `id:<n>`. Anything else is refused. */
+/**
+ * The calls a second one object takes, measured on Cloudflare (2026-10-29):
+ * 650–750, slowing past it but never refusing.
+ */
+export const OBJECT_CALLS_PER_SECOND = 700;
+
+/**
+ * How many objects a pool needs for `requestsPerSecond` capture requests at
+ * peak: each request is two calls to its visitor's object (claim, then
+ * settle), and each object is kept half busy, so a burst or an unlucky hash
+ * has room. At least 8; a power of two at most 4,096. Wikipedia-scale
+ * capture (55,000 requests a second) comes to 512; 64 is 11,200 a second.
+ *
+ * Changing a deployment's pool moves most visitors to another object, which
+ * knows none of their events: a copy within `MEMORY_MS` of the change is
+ * stored, as the daily copy count would show. So a pool is sized for the
+ * peak ahead, not the traffic of the day.
+ */
+export function dedupePoolFor(requestsPerSecond: number): number {
+	const needed = Math.ceil((2 * Math.max(0, requestsPerSecond)) / (OBJECT_CALLS_PER_SECOND / 2));
+	let objects = 8;
+	while (objects < needed && objects < 4_096) objects *= 2;
+	return objects;
+}
+
+/** `DEDUPE_OBJECTS`: `visitor` (unset) or `pool:<n>`. Anything else is refused. */
 export function dedupeObjectsOf(value: string | undefined): DedupeObjects {
 	const given = value?.trim() ?? "";
 	if (given === "" || given === "visitor") return { by: "visitor" };
-	const match = /^id:(\d{1,5})$/.exec(given);
+	const match = /^pool:(\d{1,5})$/.exec(given);
 	const objects = match ? Number(match[1]) : 0;
 	if (objects < 1) {
-		throw new Error(`DEDUPE_OBJECTS ${JSON.stringify(value)}: \`visitor\`, or \`id:<n>\``);
+		throw new Error(`DEDUPE_OBJECTS ${JSON.stringify(value)}: \`visitor\`, or \`pool:<n>\``);
 	}
-	return { by: "id", objects };
+	return { by: "pool", objects };
 }
 
 /** A lowercase uuid, or null. */
@@ -105,17 +143,17 @@ function libOf(wire: WireEvent): string {
 	return typeof lib === "string" ? lib : "";
 }
 
-/** The object an event's id is kept in. */
+/** The object a visitor's events are kept in. */
 export function dedupeObjectName(
 	objects: DedupeObjects,
 	project: string,
 	distinctId: string,
-	key: string,
 ): string {
-	if (objects.by === "id") {
-		return `id:${project}:${Number.parseInt(fnv(key).slice(-8), 16) % objects.objects}`;
+	const visitor = fnv(`${project}\0${distinctId}`);
+	if (objects.by === "pool") {
+		return `p:${project}:${Number.parseInt(visitor.slice(-8), 16) % objects.objects}`;
 	}
-	return `v:${project}:${fnv(`${project}\0${distinctId}`)}`;
+	return `v:${project}:${visitor}`;
 }
 
 interface Asked {
@@ -141,6 +179,7 @@ export function objectDeduplicator(
 ): Deduplicator {
 	const objects = options.objects ?? { by: "visitor" };
 	const answerMs = options.answerMs ?? ANSWER_MS;
+	const late = options.late ?? "new";
 	return {
 		async claim(tenant: Tenant, events: readonly WireEvent[]): Promise<DedupeClaim> {
 			const asked = new Map<string, Asked>();
@@ -150,7 +189,7 @@ export function objectDeduplicator(
 				const key = dedupeKey(wire, distinctId);
 				if (key === null) continue;
 				const lib = libOf(wire);
-				const name = dedupeObjectName(objects, tenant.project_id, distinctId, key);
+				const name = dedupeObjectName(objects, tenant.project_id, distinctId);
 				const keepMs = SAVED_QUEUES.has(lib) ? SAVED_QUEUE_MS : MEMORY_MS;
 				const one = asked.get(name) ?? { name, indexes: [], claims: [] };
 				one.indexes.push(index);
@@ -159,9 +198,15 @@ export function objectDeduplicator(
 			}
 			const all = [...asked.values()];
 			const answers = await Promise.allSettled(
-				all.map((one) => withinTime(namespace.getByName(one.name).claim(one.claims), answerMs)),
+				all.map((one) =>
+					withinTime(
+						namespace.getByName(one.name).claim(one.claims, undefined, undefined, late),
+						answerMs,
+					),
+				),
 			);
 			const copies = new Set<number>();
+			const held = new Set<number>();
 			/** Per object, the keys this request claimed as new. */
 			const claimed: { name: string; keys: string[]; indexes: number[] }[] = [];
 			const failures: unknown[] = [];
@@ -175,6 +220,7 @@ export function objectDeduplicator(
 				for (const [k, verdict] of answer.value.entries()) {
 					const index = one.indexes[k] as number;
 					if (verdict === "copy") copies.add(index);
+					else if (verdict === "held") held.add(index);
 					else {
 						mine.keys.push((one.claims[k] as Claim).key);
 						mine.indexes.push(index);
@@ -205,7 +251,7 @@ export function objectDeduplicator(
 				await settle(() => true);
 				throw new AggregateError(failures, "deduplicator did not answer");
 			}
-			return { copies, settle: (released) => settle((index) => released.has(index)) };
+			return { copies, held, settle: (released) => settle((index) => released.has(index)) };
 		},
 	};
 }

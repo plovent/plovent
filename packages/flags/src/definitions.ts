@@ -8,7 +8,8 @@
  *   `*.workers.dev` host that cache keeps nothing.
  *
  * A change made through the API drops both copies where it was made. Other
- * locations see it within the 30 seconds.
+ * locations see it within the 30 seconds and a read, or, while the object
+ * can't be read, `DEFINITIONS_STALE_MS` more.
  */
 
 import { exceptionAutocaptureOf } from "./capture.ts";
@@ -23,6 +24,18 @@ import type { CookielessTreatmentOf } from "./types.ts";
 import { sdkWebExperiments } from "./webexperiments.ts";
 
 export const DEFINITIONS_TTL_MS = 30_000;
+
+/**
+ * How long past `DEFINITIONS_TTL_MS` the isolate's copy is still answered
+ * while another caller in it reads the object anew, or where reading it
+ * fails: so a copy lapsing never sends every caller in the isolate to the
+ * project's one object at once, nor fails them while it is overloaded (the
+ * 2026-10-30 scale run, research/ingest-lab.md).
+ */
+export const DEFINITIONS_STALE_MS = 5 * 60_000;
+
+/** A read under way longer than this is taken as abandoned, its request ended, and made again. */
+const READING_MS = 10_000;
 
 /**
  * The project's settings remote config's `sessionRecording` block reads,
@@ -165,10 +178,40 @@ export async function definitionsOf(
 	now: number,
 	cache?: Cache,
 ): Promise<Definitions> {
+	const inIsolate = kept.get(project);
+	if (inIsolate !== undefined && now - inIsolate.read_at < DEFINITIONS_TTL_MS) return inIsolate;
+	const stale =
+		inIsolate !== undefined && now - inIsolate.read_at < DEFINITIONS_TTL_MS + DEFINITIONS_STALE_MS
+			? inIsolate
+			: undefined;
+	// One caller in the isolate reads; the others answer the copy meanwhile.
+	// Marked, not shared as a promise: a request may not settle another's.
+	const under = reading.get(project);
+	if (stale && under !== undefined && now - under.at < READING_MS) return stale;
+	const mine = { at: now };
+	reading.set(project, mine);
+	try {
+		return await readDefinitions(store, project, now, cache);
+	} catch (error) {
+		if (stale) return stale;
+		throw error;
+	} finally {
+		if (reading.get(project) === mine) reading.delete(project);
+	}
+}
+
+/** Reads under way in the isolate, by project: when each began. */
+const reading = new Map<string, { at: number }>();
+
+/** The location's copy where fresh, else the project's object's, kept in both. */
+async function readDefinitions(
+	store: FlagStore,
+	project: string,
+	now: number,
+	cache?: Cache,
+): Promise<Definitions> {
 	const fresh = (d: Definitions | undefined) =>
 		d !== undefined && now - d.read_at < DEFINITIONS_TTL_MS;
-	const inIsolate = kept.get(project);
-	if (fresh(inIsolate)) return inIsolate as Definitions;
 	if (cache) {
 		const hit = await cache.match(cacheKey(project)).catch(() => undefined);
 		const cached = hit

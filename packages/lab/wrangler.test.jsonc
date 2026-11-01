@@ -1,0 +1,18 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  // The load generator's objects under the Workers test pool (vitest.workers.config.ts),
+  // a tick held to 2 requests so a test steps through a run.
+  "name": "plovent-lab-loadgen-test",
+  "main": "test/worker.ts",
+  "compatibility_date": "2026-08-15",
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "durable_objects": {
+    "bindings": [
+      { "name": "RUNS", "class_name": "RunDO" },
+      { "name": "LOAD", "class_name": "LoadDO" },
+    ],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RunDO", "LoadDO"] }],
+  "r2_buckets": [{ "binding": "LAB_RESULTS", "bucket_name": "plovent-lab-results-test" }],
+  "vars": { "LOAD_SUBREQUESTS": "2", "LAB_KEY": "test-key" },
+}

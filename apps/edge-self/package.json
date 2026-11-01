@@ -32,6 +32,7 @@
     "@plovent/schema": "workspace:*",
     "@plovent/sql": "workspace:*",
     "@plovent/warehouse": "workspace:*",
+    "@plovent/wire-posthog": "workspace:*",
     "jose": "catalog:"
   }
 }

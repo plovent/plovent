@@ -684,6 +684,9 @@ importers:
       '@plovent/warehouse':
         specifier: workspace:*
         version: link:../../packages/warehouse
+      '@plovent/wire-posthog':
+        specifier: workspace:*
+        version: link:../../packages/wire-posthog
       jose:
         specifier: 'catalog:'
         version: 6.2.12
@@ -1269,6 +1272,12 @@ importers:
       '@plovent/schema':
         specifier: workspace:*
         version: link:../schema
+      '@plovent/wire-posthog':
+        specifier: workspace:*
+        version: link:../wire-posthog
+
+  packages/lab:
+    dependencies:
       '@plovent/wire-posthog':
         specifier: workspace:*
         version: link:../wire-posthog
