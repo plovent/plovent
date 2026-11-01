@@ -133,6 +133,29 @@ const TRAFFIC_QUERY = `query Traffic($account: String!, $since: Date!, $until: D
   }
 }`;
 
+/**
+ * Each zone's successful HTML responses over the days, by the verified bot
+ * that asked for them, if one did: AI and search crawlers, monitors, link
+ * previews (`verifiedBotCategory`, on every plan; bot scores need Bot
+ * Management, which most accounts lack). Its own query, so a plan that
+ * refuses it costs only the split. On plovent-test's account, 2026-11-01,
+ * 46% of a week's HTML responses were verified bots', most of them AI
+ * crawlers; Cloudflare's page views count them.
+ */
+const BOT_QUERY = `query Bots($account: String!, $since: Date!, $until: Date!) {
+  viewer {
+    accounts(filter: { accountTag: $account }) {
+      httpRequestsAdaptiveGroups(
+        limit: 10000
+        filter: { date_geq: $since, date_lt: $until, edgeResponseContentTypeName: "html", edgeResponseStatus: 200 }
+      ) {
+        count
+        dimensions { zoneTag verifiedBotCategory }
+      }
+    }
+  }
+}`;
+
 interface TrafficAnswer {
 	data?: {
 		viewer?: {
@@ -140,6 +163,10 @@ interface TrafficAnswer {
 				httpRequestsOverviewAdaptiveGroups?: Array<{
 					sum: { pageViews: number; visits?: number };
 					dimensions: { zoneTag: string };
+				}>;
+				httpRequestsAdaptiveGroups?: Array<{
+					count: number;
+					dimensions: { zoneTag: string; verifiedBotCategory?: string | null };
 				}>;
 			}>;
 		};
@@ -270,35 +297,55 @@ export function cloudflareApi(
 			const until = new Date(now());
 			const since = new Date(until.getTime() - TRAFFIC_DAYS * 86_400_000);
 			const day = (date: Date) => date.toISOString().slice(0, 10);
-			const counted = await fetcher(`${API}/graphql`, {
-				method: "POST",
-				headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-				body: JSON.stringify({
-					query: TRAFFIC_QUERY,
-					variables: { account: accountId, since: day(since), until: day(until) },
-				}),
-			})
-				.then((response) => (response.ok ? response.json() : null))
-				.catch(() => null);
-			const groups = (counted as TrafficAnswer | null)?.data?.viewer?.accounts?.[0]
-				?.httpRequestsOverviewAdaptiveGroups;
+			const ask = (query: string) =>
+				fetcher(`${API}/graphql`, {
+					method: "POST",
+					headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+					body: JSON.stringify({
+						query,
+						variables: { account: accountId, since: day(since), until: day(until) },
+					}),
+				})
+					.then((response) => (response.ok ? (response.json() as Promise<TrafficAnswer>) : null))
+					.then((answer) => (answer?.errors?.length ? null : answer?.data?.viewer?.accounts?.[0]))
+					.catch(() => undefined);
+			const [counted, bots, zones] = await Promise.all([
+				ask(TRAFFIC_QUERY),
+				ask(BOT_QUERY),
+				maybe<{ id: string; name: string }[]>(
+					token,
+					`/zones?account.id=${encodeURIComponent(accountId)}&per_page=50`,
+				),
+			]);
+			const groups = counted?.httpRequestsOverviewAdaptiveGroups;
 			// Refused (no analytics scope, or the plan keeps fewer days), or no answer: no estimate.
-			if (!groups || (counted as TrafficAnswer).errors?.length) return null;
-			const zones = await maybe<{ id: string; name: string }[]>(
-				token,
-				`/zones?account.id=${encodeURIComponent(accountId)}&per_page=50`,
-			);
+			if (!groups) return null;
+			// Each zone's share of HTML responses verified bots asked for; none where Cloudflare won't say.
+			const html = new Map<string, { all: number; bots: number }>();
+			for (const group of bots?.httpRequestsAdaptiveGroups ?? []) {
+				const zone = html.get(group.dimensions.zoneTag) ?? { all: 0, bots: 0 };
+				zone.all += group.count;
+				if (group.dimensions.verifiedBotCategory) zone.bots += group.count;
+				html.set(group.dimensions.zoneTag, zone);
+			}
 			return {
 				days: TRAFFIC_DAYS,
 				sites: groups
 					.filter((group) => group.dimensions?.zoneTag && (group.sum?.pageViews ?? 0) > 0)
 					.map((group) => {
 						const zone = group.dimensions.zoneTag;
+						const split = html.get(zone);
 						return {
 							zone,
 							name: zones?.find((one) => one.id === zone)?.name ?? zone,
 							pageViews: group.sum.pageViews,
 							visits: group.sum.visits ?? 0,
+							botPageViews:
+								bots?.httpRequestsAdaptiveGroups === undefined
+									? null
+									: split && split.all > 0
+										? Math.round((group.sum.pageViews * split.bots) / split.all)
+										: 0,
 						};
 					}),
 			};

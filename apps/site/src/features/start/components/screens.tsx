@@ -446,7 +446,11 @@ const usdRange = ({ low, high }: { low: number; high: number }) =>
 function Costs({ traffic }: { traffic: Traffic }) {
 	const estimate = estimateOf(traffic);
 	if (!estimate) return null;
+	const { all, people } = estimate;
+	// Bots don't run the snippet, so without them is the likelier month, where Cloudflare said.
+	const month = people ?? all;
 	const busiest = traffic.sites.slice(0, 3);
+	const botShare = people ? 1 - people.pageViews / all.pageViews : 0;
 	return (
 		<Panel enter={160}>
 			<Stack gap="s">
@@ -459,19 +463,26 @@ function Costs({ traffic }: { traffic: Traffic }) {
 					{traffic.sites.length > busiest.length
 						? ` and ${traffic.sites.length - busiest.length} more`
 						: ""}
-					) had page views that come to {monthly(estimate.pageViews)} a month. Measured on all of
-					them, that&apos;s {monthly(estimate.events.low)} to {monthly(estimate.events.high)} events
-					a month:{" "}
+					) had page views that come to {monthly(all.pageViews)} a month
+					{people && botShare >= 0.005
+						? `, ${Math.round(botShare * 100)}% of them from known bots such as AI and search crawlers, which don't run the snippet`
+						: ""}
+					. Measured on {people ? "the rest" : "all of them"}, that&apos;s{" "}
+					{monthly(month.events.low)} to {monthly(month.events.high)} events a month:{" "}
 					<Text as="span" weight="medium">
-						about {usdRange(estimate.usd)} a month
+						about {usdRange(month.usd)} a month
 					</Text>{" "}
 					on your Cloudflare bill, including Workers Paid&apos;s $5, or{" "}
-					{usdRange(estimate.identifiedUsd)} if every visitor signs in.
+					{usdRange(month.identifiedUsd)} if every visitor signs in.
+					{people && botShare >= 0.005
+						? ` Counting the bots too: ${usdRange(all.usd)}, or ${usdRange(all.identifiedUsd)} signed in.`
+						: ""}
 				</Text>
 				<Text as="p" variant="small" tone="muted" wrap="pretty">
 					{EVENTS_PER_PAGE_VIEW.low} events a page view with only page views on,{" "}
 					{EVENTS_PER_PAGE_VIEW.high} with autocapture, heatmaps and web vitals, priced as the
-					calculator on plovent.com prices them. An estimate, not a quote.
+					calculator on plovent.com prices them. Bots Cloudflare doesn&apos;t know are still
+					counted. An estimate, not a quote.
 				</Text>
 			</Stack>
 		</Panel>

@@ -15,6 +15,12 @@ export interface SiteTraffic {
 	name: string;
 	pageViews: number;
 	visits: number;
+	/**
+	 * Of `pageViews`, about how many verified bots asked for: AI and search
+	 * crawlers and the like, which don't run the snippet and so send no
+	 * events. Null where Cloudflare didn't say.
+	 */
+	botPageViews: number | null;
 }
 
 /** An account's sites, busiest first, over the days counted. */
@@ -34,7 +40,8 @@ export const EVENTS_PER_PAGE_VIEW = { low: 2, high: 7 } as const;
 
 const DAYS_A_MONTH = 30;
 
-export interface Estimate {
+/** A month at some count of page views, priced. */
+export interface Month {
 	/** Page views a month, from the days counted. */
 	pageViews: number;
 	/** Events a month, at each end of `EVENTS_PER_PAGE_VIEW`. */
@@ -49,11 +56,30 @@ export interface Estimate {
 	identifiedUsd: { low: number; high: number };
 }
 
+export interface Estimate {
+	/** Every page view Cloudflare counted, bots' included. */
+	all: Month;
+	/** Without verified bots' page views; null where Cloudflare didn't say which they were. */
+	people: Month | null;
+}
+
 /** The account's month, or null where Cloudflare counted no page views. */
 export function estimateOf(traffic: Traffic): Estimate | null {
+	if (traffic.days <= 0) return null;
 	const weekly = traffic.sites.reduce((sum, site) => sum + site.pageViews, 0);
-	if (weekly <= 0 || traffic.days <= 0) return null;
-	const pageViews = (weekly / traffic.days) * DAYS_A_MONTH;
+	const all = monthOf((weekly / traffic.days) * DAYS_A_MONTH);
+	if (!all) return null;
+	const split = traffic.sites.every((site) => site.botPageViews !== null);
+	const bots = traffic.sites.reduce((sum, site) => sum + (site.botPageViews ?? 0), 0);
+	return {
+		all,
+		people: split ? monthOf(((weekly - bots) / traffic.days) * DAYS_A_MONTH) : null,
+	};
+}
+
+/** A month of `pageViews`, priced; null for none. */
+function monthOf(pageViews: number): Month | null {
+	if (pageViews <= 0) return null;
 	const events = {
 		low: pageViews * EVENTS_PER_PAGE_VIEW.low,
 		high: pageViews * EVENTS_PER_PAGE_VIEW.high,

@@ -262,8 +262,20 @@ export function fakeCloudflare(now: () => number = Date.now): Cloudflare {
 		traffic: async () => ({
 			days: 7,
 			sites: [
-				{ zone: "fake-zone-shop", name: "shop.example.com", pageViews: 412_000, visits: 151_000 },
-				{ zone: "fake-zone-blog", name: "example.com", pageViews: 96_500, visits: 70_200 },
+				{
+					zone: "fake-zone-shop",
+					name: "shop.example.com",
+					pageViews: 412_000,
+					visits: 151_000,
+					botPageViews: 98_000,
+				},
+				{
+					zone: "fake-zone-blog",
+					name: "example.com",
+					pageViews: 96_500,
+					visits: 70_200,
+					botPageViews: 51_000,
+				},
 			],
 		}),
 		install: async (_grant, account, { name, location }) => {

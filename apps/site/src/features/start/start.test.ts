@@ -307,7 +307,7 @@ describe("Cloudflare's API", () => {
 	}
 	const ok = (result: unknown) => ({ success: true, result });
 
-	it("reads the account's sites' page views last week in one query, each zone by its name", async () => {
+	it("reads the account's sites' page views last week, the verified bots' share of each, and their names", async () => {
 		const { asked, cloudflare } = api({
 			"/graphql": {
 				data: {
@@ -319,6 +319,15 @@ describe("Cloudflare's API", () => {
 									{ sum: { pageViews: 70, visits: 50 }, dimensions: { zoneTag: "z2" } },
 									{ sum: { pageViews: 0, visits: 0 }, dimensions: { zoneTag: "z3" } },
 								],
+								// The bots' query: z1's HTML responses, 40 of 100 a verified bot's.
+								httpRequestsAdaptiveGroups: [
+									{ count: 60, dimensions: { zoneTag: "z1", verifiedBotCategory: "" } },
+									{ count: 30, dimensions: { zoneTag: "z1", verifiedBotCategory: "AI Crawler" } },
+									{
+										count: 10,
+										dimensions: { zoneTag: "z1", verifiedBotCategory: "Search Engine Crawler" },
+									},
+								],
 							},
 						],
 					},
@@ -329,9 +338,9 @@ describe("Cloudflare's API", () => {
 		expect(await cloudflare.traffic("tok", "acc")).toEqual({
 			days: 7,
 			sites: [
-				{ zone: "z1", name: "shop.example.com", pageViews: 700, visits: 300 },
-				// A zone Cloudflare didn't name, as without zone.read: its tag.
-				{ zone: "z2", name: "z2", pageViews: 70, visits: 50 },
+				{ zone: "z1", name: "shop.example.com", pageViews: 700, visits: 300, botPageViews: 280 },
+				// A zone Cloudflare didn't name, as without zone.read, nor had bots' answers for: its tag, none.
+				{ zone: "z2", name: "z2", pageViews: 70, visits: 50, botPageViews: 0 },
 			],
 		});
 		const query = (await asked[0]?.json()) as { variables: Record<string, string> };
