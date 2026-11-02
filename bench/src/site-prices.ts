@@ -15,6 +15,11 @@
  * session replay and error tracking at the same volumes. Plovent Hosted's
  * card is derived from the same model (`hosted.ts`).
  *
+ * And what a stored event, and a recording's block, cost past every
+ * allowance, which a project's monthly budget counts them at, into
+ * @plovent/schema's `event-cost.gen.ts`, which a Worker reads where it can't
+ * read the bench.
+ *
  * Usage: pnpm bench:prices
  */
 
@@ -23,13 +28,19 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { METERS, together } from "./bill.ts";
+import { atListPrice, METERS, together } from "./bill.ts";
 import { POSTHOG_PRODUCTS, posthogAnalyticsUsd, tiered } from "./cost.ts";
-import { featureLines, SCENARIO_EXCEPTIONS_PER_EVENT } from "./features.ts";
+import {
+	featureLines,
+	piped,
+	REPLAY_ROW_BYTES,
+	SCENARIO_EXCEPTIONS_PER_EVENT,
+} from "./features.ts";
 import { deriveCard } from "./hosted.ts";
 import {
 	ask,
 	asking,
+	logged,
 	billed,
 	EVENTS_LAYOUT,
 	EVENTS_PER_NEW_VISITOR,
@@ -42,6 +53,7 @@ import {
 	sum,
 	tablesAt,
 	UNMODELLED,
+	USD_PER_MILLION_EVENTS,
 } from "./month-model.ts";
 import { AMPLITUDE_PLUS, MIXPANEL_GROWTH, type Plan, planFor, REPLAY } from "./rivals.ts";
 /**
@@ -76,6 +88,7 @@ const READ = {
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const OUT = join(ROOT, "apps/site/src/lib/prices.gen.ts");
 const MORE_OUT = join(ROOT, "apps/site/src/features/landing/pricing/more.gen.ts");
+const COST_OUT = join(ROOT, "packages/schema/src/event-cost.gen.ts");
 
 const cents = (usd: number) => Math.round(usd * 100) / 100;
 const plan = (events: number, plans: readonly Plan[]) => {
@@ -260,7 +273,32 @@ export const MORE_READ = ${JSON.stringify(MORE.read)};
 mkdirSync(dirname(OUT), { recursive: true });
 writeFileSync(OUT, source);
 writeFileSync(MORE_OUT, more);
-const format = spawnSync(join(ROOT, "node_modules/.bin/oxfmt"), [OUT, MORE_OUT], {
+writeFileSync(
+	COST_OUT,
+	`// Written by \`pnpm bench:prices\` from bench/src/month-model.ts. Do not edit.
+
+/**
+ * Ingest and a year's storage of a million events past every allowance of the
+ * Workers Paid plan, at Cloudflare's list price: what a project's monthly
+ * budget counts each stored event at (API.md §3.10).
+ */
+export const USD_PER_MILLION_EVENTS = ${Math.round(USD_PER_MILLION_EVENTS * 1e4) / 1e4};
+
+/**
+ * A million of a recording's blocks taken and written past every allowance,
+ * at list price: the request, its R2 write, its summary row piped and its
+ * log lines, not what R2 keeps, which is counted by the bytes (API.md §3.10).
+ * Modelled, not measured: the ingest lab sent no recordings.
+ */
+export const USD_PER_MILLION_RECORDING_BLOCKS = ${
+		Math.round(
+			atListPrice(logged({ workerRequests: 1e6, classA: 1e6, ...piped(1e6 * REPLAY_ROW_BYTES) })) *
+				1e4,
+		) / 1e4
+	};
+`,
+);
+const format = spawnSync(join(ROOT, "node_modules/.bin/oxfmt"), [OUT, MORE_OUT, COST_OUT], {
 	stdio: "inherit",
 });
 if (format.status !== 0) process.exit(format.status ?? 1);

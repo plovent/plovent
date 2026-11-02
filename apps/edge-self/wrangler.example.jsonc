@@ -38,7 +38,8 @@
     // reach them in its privacy notice (API.md §5.46), as PRIVACY_CONTROLLER
     // and PRIVACY_CONTACT do for every project, and a project's own settings
     // over both. Its public ingest's limits (API.md §3.10): `daily_event_quota`
-    // over DAILY_EVENT_QUOTA, and `rate_limit` and `client_rate_limit`, requests
+    // over DAILY_EVENT_QUOTA, `monthly_budget` over MONTHLY_BUDGET, and
+    // `rate_limit` and `client_rate_limit`, requests
     // a minute, over INGEST_RATE_LIMIT and INGEST_CLIENT_RATE_LIMIT; each a
     // positive whole number, or false for none.
     "PROJECTS": [{ "id": "default", "token": "{{project_token}}" }],
@@ -163,6 +164,10 @@
     // client address, 1,200 unless set; a request over either is answered
     // 429. A request of more than 1,000 events is refused 413.
     // "DAILY_EVENT_QUOTA": 1000000,
+    // What each project's stored events may cost a calendar month, in whole
+    // US dollars, $100 unless set (false for none): the hourly check says when
+    // a month passes 50, 80 and 100% of it, or is on pace to, and stores on.
+    // "MONTHLY_BUDGET": 100,
     // "INGEST_RATE_LIMIT": 12000,
     // "INGEST_CLIENT_RATE_LIMIT": 1200,
     // Share links (API.md §5.47), counted on INGEST_RATE too: SHARE_RATE_LIMIT

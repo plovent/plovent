@@ -75,6 +75,13 @@ export interface Tenant {
 	 */
 	daily_event_quota?: number | null;
 	/**
+	 * What the project's stored events may cost a calendar month (UTC), in US
+	 * dollars, before its owner is told (API.md §3.10): null for none; absent
+	 * for the deployment's default. Told, not refused: past it they are still
+	 * stored.
+	 */
+	monthly_budget?: number | null;
+	/**
 	 * The requests a minute the project's capture, flags and replay take in
 	 * each Cloudflare location (API.md §3.10), and from each client address:
 	 * false for no limit; absent for the deployment's.
@@ -240,6 +247,12 @@ export interface UsageRecord {
 	events: number;
 	bytes_in: number;
 	do_touches: number;
+	/** A recording's blocks written (API.md §3.10). */
+	recording_blocks?: number;
+	/** Their bytes as written times the months they are kept: what R2 bills them for. */
+	recording_byte_months?: number;
+	/** What AI evaluations' model calls cost the deployment, in US dollars: none on a project's own key. */
+	ai_usd?: number;
 }
 
 export interface Clock {

@@ -6,10 +6,15 @@
  */
 
 import type { Tenant, TenantResolver } from "@plovent/ingest";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { PRICING, USD_PER_MILLION_EVENTS, USD_PER_MILLION_RECORDING_BLOCKS } from "@plovent/schema";
 import {
+	budgetMarks,
+	budgetOf,
+	budgetUse,
 	DailyQuotas,
 	DEFAULT_DAILY_EVENT_QUOTA,
+	DEFAULT_MONTHLY_BUDGET,
 	FLUSH_MS,
 	hourOf,
 	MemoryUsageStore,
@@ -203,5 +208,114 @@ describe("sourceMapBudget", () => {
 		expect(store.calls).toHaveLength(asked);
 		now = HOUR + 3_600_000;
 		expect(await budget.take()).toBe(100);
+	});
+});
+
+describe("a project's month against its budget", () => {
+	const million = (usd: number) => (usd / USD_PER_MILLION_EVENTS) * 1e6;
+
+	it("is its own, the deployment's, or the default's, null for none", () => {
+		expect(budgetOf({})).toBe(DEFAULT_MONTHLY_BUDGET);
+		expect(budgetOf({}, 20)).toBe(20);
+		expect(budgetOf({}, null)).toBeNull();
+		expect(budgetOf({ monthly_budget: 200 }, 20)).toBe(200);
+		expect(budgetOf({ monthly_budget: null })).toBeNull();
+	});
+
+	it("costs its events at the model's price, and projects the month at its last whole days' pace", async () => {
+		const store = new MemoryUsageStore();
+		// The 10th of a 30-day month at noon: nine whole days, a million events each.
+		for (let day = 1; day <= 9; day++) store.days.set(`2026-11-0${day}`, 1e6);
+		store.days.set("2026-11-10", 500_000);
+		const now = Date.UTC(2026, 10, 10, 12);
+		const use = await budgetUse(store, "p", 50, now);
+		expect(use).toMatchObject({ project: "p", budget: 50, month: "2026-11", events: 9_500_000 });
+		expect(use.spent).toBeCloseTo(9.5 * USD_PER_MILLION_EVENTS, 6);
+		// 20.5 days left at a million a day.
+		expect(use.projected).toBeCloseTo(30 * USD_PER_MILLION_EVENTS, 6);
+		expect(store.calls).toEqual(["spending 2026-11 2026-11-03"]);
+	});
+
+	it("takes the pace from the days kept, the month so far without any, and has none on its first day", async () => {
+		const fresh = new MemoryUsageStore();
+		fresh.days.set("2026-11-01", 2e6);
+		expect((await budgetUse(fresh, "p", 50, Date.UTC(2026, 10, 1, 12))).projected).toBeNull();
+		// A day kept from yesterday only: its pace.
+		fresh.days.set("2026-11-02", 1e6);
+		const second = await budgetUse(fresh, "p", 50, Date.UTC(2026, 10, 2, 12));
+		expect(second.projected).toBeCloseTo((3e6 + 28.5 * 2e6) * (USD_PER_MILLION_EVENTS / 1e6), 6);
+	});
+
+	it("reaches 50, 80 and 100%, and says when the month is on pace to pass it before", () => {
+		const use = (spent: number, projected: number | null) => ({
+			project: "p",
+			budget: 50,
+			month: "2026-11",
+			events: million(spent),
+			spent,
+			projected,
+		});
+		expect(budgetMarks(use(10, 20))).toEqual({ reached: null, projected: false });
+		expect(budgetMarks(use(10, 60))).toEqual({ reached: null, projected: true });
+		expect(budgetMarks(use(25, 49))).toEqual({ reached: 50, projected: false });
+		expect(budgetMarks(use(41, 70))).toEqual({ reached: 80, projected: true });
+		expect(budgetMarks(use(50, 70))).toEqual({ reached: 100, projected: false });
+		expect(budgetMarks(use(10, null))).toEqual({ reached: null, projected: false });
+	});
+
+	it("counts recordings' blocks and bytes kept, and AI evaluations, beside events", async () => {
+		const store = new MemoryUsageStore();
+		for (let day = 1; day <= 9; day++) store.days.set(`2026-11-0${day}`, 1e6);
+		// A million blocks, 10 GB kept a month, $3 of Workers AI, by the 10th's noon.
+		await store.addEvents("2026-11-10", 0, { blocks: 1e6, byte_months: 10e9, ai_usd: 3 });
+		const now = Date.UTC(2026, 10, 10, 12);
+		const use = await budgetUse(store, "p", 100, now);
+		const recordings = USD_PER_MILLION_RECORDING_BLOCKS + 10 * PRICING.r2.storageGbMonth.value;
+		expect(use.costs.events).toBeCloseTo(9 * USD_PER_MILLION_EVENTS, 6);
+		expect(use.costs.recordings).toBeCloseTo(recordings, 6);
+		expect(use.costs.evaluations).toBe(3);
+		expect(use.spent).toBeCloseTo(9 * USD_PER_MILLION_EVENTS + recordings + 3, 6);
+		// Events at their last days' pace, 20.5 days of a million more; the rest at the month's: 9.5 days so far, 30 in all.
+		expect(use.projected).toBeCloseTo(
+			29.5 * USD_PER_MILLION_EVENTS + ((recordings + 3) * 30) / 9.5,
+			6,
+		);
+	});
+});
+
+describe("the meter's spend besides events", () => {
+	it("is added to the project's object with its events, and kept to send again where adding fails", async () => {
+		const { store, meter, settle, advance } = setup();
+		meter.record("p", {
+			events: 0,
+			bytes_in: 0,
+			do_touches: 0,
+			recording_blocks: 2,
+			recording_byte_months: 500,
+		});
+		await settle();
+		expect(store.calls).toEqual([
+			`addEvents ${utcDay(DAY)} 0 {"blocks":2,"byte_months":500,"ai_usd":0}`,
+		]);
+		const failing = store.addEvents.bind(store);
+		store.addEvents = async () => {
+			throw new Error("the object is down");
+		};
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		advance(FLUSH_MS);
+		meter.record("p", { events: 3, bytes_in: 0, do_touches: 0, ai_usd: 0.25 });
+		await settle();
+		store.addEvents = failing;
+		advance(FLUSH_MS);
+		meter.record("p", { events: 1, bytes_in: 0, do_touches: 0, recording_blocks: 1 });
+		await settle();
+		expect(store.calls.at(-1)).toBe(
+			`addEvents ${utcDay(DAY)} 4 {"blocks":1,"byte_months":0,"ai_usd":0.25}`,
+		);
+		// Nothing to count, nothing sent.
+		advance(FLUSH_MS);
+		meter.record("p", { events: 0, bytes_in: 10, do_touches: 1 });
+		await settle();
+		expect(store.calls).toHaveLength(2);
 	});
 });

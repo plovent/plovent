@@ -14,7 +14,7 @@ import {
 	MemoryRecordingStore,
 } from "@plovent/adapters";
 import { definitionsOf, type FlagsPort, MemoryFlagStore } from "@plovent/flags";
-import { type IngestDeps, personIdFor, type Tenant } from "@plovent/ingest";
+import { type IngestDeps, personIdFor, type Tenant, type UsageRecord } from "@plovent/ingest";
 import { decompressBlock } from "@plovent/replay";
 import { describe, expect, it } from "vitest";
 import recorded from "../../../conformance/session-replay/posthog-js@1.435.6.json";
@@ -26,8 +26,13 @@ const SESSION = "01983d9b-8639-78fa-ac26-b9e7bf716521";
 /** Near the fixture's events, which PostHog recorded on 2025-07-24. */
 const NOW = 1753379300000;
 
+/** What `/s/` counted toward each project's budget (API.md §3.10). */
+let metered: Array<[string, UsageRecord]> = [];
+
 function deps(tenant: Partial<Tenant> = {}): IngestDeps {
+	metered = [];
 	return {
+		meter: { record: (project: string, usage: UsageRecord) => void metered.push([project, usage]) },
 		tenants: {
 			byToken: async (token: string) =>
 				token === TOKEN
@@ -88,6 +93,21 @@ describe("/s/, when the project records", () => {
 		expect(lines[0]).toEqual([
 			"01983d90-31f6-78cf-86c8-b26d0bdaaff0",
 			fixture.properties.$snapshot_data[0],
+		]);
+
+		// Its block counted toward the project's budget, its bytes for the 30 days they are kept.
+		const block = (await store.get(keys[0] as string)) as Uint8Array;
+		expect(metered).toEqual([
+			[
+				"p1",
+				{
+					events: 0,
+					bytes_in: 0,
+					do_touches: 0,
+					recording_blocks: 1,
+					recording_byte_months: block.byteLength,
+				},
+			],
 		]);
 
 		expect(rows.rows).toHaveLength(1);
@@ -231,7 +251,7 @@ describe("/s/, console lines", () => {
 				body: Uint8Array.from(atob(request.body), (c) => c.charCodeAt(0)),
 			}),
 			{
-				deps: { tenants, clock: at } as unknown as IngestDeps,
+				deps: { tenants, clock: at, meter: { record: () => {} } } as unknown as IngestDeps,
 				recordings: { store, rows, console: lines },
 			},
 		);

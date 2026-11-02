@@ -423,6 +423,8 @@ const COMPONENTS = {
 	ChannelRule: schema.ChannelRule,
 	ProjectSettings: schema.ProjectSettings,
 	ProjectSettingsRequest: schema.ProjectSettingsRequest,
+	BudgetRequest: schema.BudgetRequest,
+	BudgetAnswer: schema.BudgetAnswer,
 	PrivacyNotice: schema.PrivacyNotice,
 	GroupType: schema.GroupType,
 	GroupTypeList: schema.GroupTypeList,
@@ -3476,6 +3478,16 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 		responses: {
 			"200": answer("The settings", "ProjectSettings"),
 			...failures(400, 401, 403, 404, 413),
+		},
+	},
+	updateBudget: {
+		summary:
+			"Set the project's monthly budget, or null for the deployment's: what its stored events, recordings and AI evaluations may cost a month before its owner is told. A limited credential lowers it at once; a raise becomes a change request a person approves, where the project has approvals on",
+		requestBody: { required: true, ...body("BudgetRequest") },
+		responses: {
+			"200": answer("The budget", "BudgetAnswer"),
+			"202": { description: "A limited credential's raise, asked of a person as a change request" },
+			...failures(400, 401, 403, 404, 501),
 		},
 	},
 	groupTypes: {

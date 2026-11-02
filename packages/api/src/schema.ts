@@ -3421,6 +3421,12 @@ export const HealthAnswer = v.object({
 			"Each one logged as an error by the hourly check, so a Workers Issue: `late`, `daily_job_failed`, `erasure_waiting`, `rows_dropped`, `dropped_rows_unread`, `dead_letters`",
 		),
 	),
+	notices: v.pipe(
+		v.array(v.object({ code: v.string(), subject: v.string(), detail: v.string() })),
+		v.description(
+			"What it tells of that is not broken, which leaves `status` `ok`: `budget` (a project's month past 50, 80 or 100% of its budget, its subject `<project> <share>%`) and `budget_projected` (on pace to pass it), each logged once a month by the hourly check, so its Workers Issue emails once",
+		),
+	),
 	heartbeats: v.pipe(
 		v.nullable(
 			v.array(
@@ -3477,6 +3483,39 @@ export const HealthAnswer = v.object({
 		),
 		v.description(
 			"Batches the ingest queue gave up on, kept in the bucket under `ingest/dead/` until they are stored. Null without the ingest queue and bucket",
+		),
+	),
+	budgets: v.pipe(
+		v.nullable(
+			v.array(
+				v.object({
+					project: v.string(),
+					budget: v.pipe(v.number(), v.description("US dollars a month")),
+					month: v.pipe(v.string(), v.description("`YYYY-MM`, UTC")),
+					events: v.number(),
+					spent: v.pipe(
+						v.number(),
+						v.description(
+							"What the month's events, recordings and AI evaluations cost past the plan's allowances, in US dollars",
+						),
+					),
+					costs: v.pipe(
+						v.object({ events: v.number(), recordings: v.number(), evaluations: v.number() }),
+						v.description(
+							"`spent` by what it was spent on: events ingested and kept a year; recordings' blocks written and their bytes kept; AI evaluations' model calls on Workers AI, none on the project's own key",
+						),
+					),
+					projected: v.pipe(
+						v.nullable(v.number()),
+						v.description(
+							"By the month's end at the pace of its last whole days, up to 7; null in its first day",
+						),
+					),
+				}),
+			),
+		),
+		v.description(
+			"Each project's month against its budget (§3.10), those with one. Null without the usage objects",
 		),
 	),
 	dropped_rows: v.pipe(
@@ -5635,7 +5674,7 @@ export const IngestionWarnings = v.object({
 				type: v.pipe(
 					v.string(),
 					v.description(
-						"PostHog's type: `person_properties_size_violation`, its cookieless mode's `cookieless_*`; or Plovent's `person_tally_size_violation`, its counterpart for a realtime cohort's count, and `batch_dead_lettered`, a batch the ingest queue gave up on, kept and sent again by the hourly cron",
+						"PostHog's type: `person_properties_size_violation`, its cookieless mode's `cookieless_*`; or Plovent's `person_tally_size_violation`, its counterpart for a realtime cohort's count, `batch_dead_lettered`, a batch the ingest queue gave up on, kept and sent again by the hourly cron, and `budget_reached` and `budget_projected`, a project's month past a share of its budget or on pace to pass it",
 					),
 				),
 				lastSeen: v.pipe(v.string(), v.description("Its newest warning's time")),
@@ -6388,6 +6427,53 @@ export const ProjectSettings = v.object({
 			"PostHog's `logs_settings.retention_last_updated`: when `logs_retention_days` last changed, which a change must be a day after. Set by a change, not sent",
 		),
 	),
+	monthly_budget: v.pipe(
+		v.nullable(v.number()),
+		v.description(
+			"The project's monthly budget in US dollars where it was set by `PATCH /v0/project/budget` (§3.10), over the deployment's; null for the deployment's",
+		),
+	),
+});
+
+/** `PATCH /v0/project/budget`'s body (§3.10). */
+export const BudgetRequest = v.strictObject({
+	monthly_budget: v.pipe(
+		v.nullable(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(10_000_000))),
+		v.description(
+			"What the project's stored events, recordings and AI evaluations may cost a calendar month (UTC) before its owner is told, in whole US dollars; null for the deployment's (`MONTHLY_BUDGET` or the project's entry in `PROJECTS`)",
+		),
+	),
+	dry_run: v.optional(
+		v.pipe(
+			v.boolean(),
+			v.description(
+				"Answer what the change would be, and whether the policy allows it, and change nothing",
+			),
+		),
+	),
+	reason: v.optional(
+		v.pipe(
+			v.string(),
+			v.maxLength(500),
+			v.description("Why, in the caller's own words: kept in the activity record as its claim"),
+		),
+	),
+});
+
+export const BudgetAnswer = v.object({
+	monthly_budget: v.pipe(
+		v.nullable(v.number()),
+		v.description("The budget the project is held to now, in US dollars; null for none"),
+	),
+	set: v.pipe(
+		v.nullable(v.number()),
+		v.description("The project's own, set by this route; null where it takes the deployment's"),
+	),
+	deployment: v.pipe(
+		v.nullable(v.number()),
+		v.description("The deployment's for this project, from its configuration; null for none"),
+	),
+	dry_run: v.optional(v.boolean()),
 });
 
 export const PrivacyNotice = v.pipe(
@@ -8984,6 +9070,34 @@ export const Root = v.object({
 					daily_event_quota: v.nullable(v.number()),
 					events_today: v.nullable(v.number()),
 					over_quota: v.boolean(),
+					monthly_budget: v.optional(
+						v.pipe(
+							v.nullable(v.number()),
+							v.description(
+								"What its events may cost a calendar month (UTC) before its owner is told, in US dollars: told, not refused. Null for none",
+							),
+						),
+					),
+					month: v.optional(
+						v.pipe(
+							v.nullable(
+								v.object({
+									month: v.string(),
+									events: v.number(),
+									spent: v.number(),
+									costs: v.object({
+										events: v.number(),
+										recordings: v.number(),
+										evaluations: v.number(),
+									}),
+									projected: v.nullable(v.number()),
+								}),
+							),
+							v.description(
+								"Its month so far against the budget: its events; what its events, recordings and AI evaluations cost past the plan's allowances, together and each; and what the month will have cost at its pace. Null where nothing counts",
+							),
+						),
+					),
 					rate_limit: v.nullable(v.number()),
 					client_rate_limit: v.nullable(v.number()),
 					max_batch_events: v.number(),

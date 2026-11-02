@@ -93,6 +93,7 @@ function deployment() {
 					: null,
 		},
 		clock: { now: () => Date.now() },
+		meter: { record: () => {} },
 	} as unknown as IngestDeps;
 	const answered: Array<{ path: string; status: number; body: string; sent: unknown }> = [];
 	const fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {

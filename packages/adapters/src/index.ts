@@ -46,9 +46,15 @@ export {
 export type { PipelinesRollupSinkOptions, RollupRecord } from "./sink-rollup.ts";
 export { MemoryRollupSink, PipelinesRollupSink, toRollupRecord } from "./sink-rollup.ts";
 export {
+	BUDGET_MARKS,
+	type BudgetUse,
+	budgetMarks,
+	budgetOf,
+	budgetUse,
 	DailyQuotas,
 	type DailyQuotasOptions,
 	DEFAULT_DAILY_EVENT_QUOTA,
+	DEFAULT_MONTHLY_BUDGET,
 	DEFAULT_SOURCE_MAP_BYTES,
 	DEFAULT_SOURCE_MAP_FETCHES,
 	FLUSH_MS,
@@ -57,9 +63,11 @@ export {
 	objectUsage,
 	sourceMapBudget,
 	type SourceMapBudgetOptions,
+	type Spending,
 	UsageDO,
 	type UsageStore,
 	utcDay,
+	utcMonth,
 } from "./usage.ts";
 export type { TenantRecord, TenantSettings } from "./tenants.ts";
 export {

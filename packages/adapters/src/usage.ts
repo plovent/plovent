@@ -23,18 +23,50 @@
  * a deployment store as much as it likes. `DEFAULT_DAILY_EVENT_QUOTA`, a
  * million events a UTC day, is far above a small or medium site — the test
  * deployment's three sites store a few thousand — and holds a flood to some
- * thirty million events a month, whose ingest and storage cost about $9
- * (`pnpm bench:month`), and whose rows every later question would read. A
+ * thirty million events a month, whose ingest and a year's storage cost
+ * about $64 past the plan's allowances (`pnpm bench:month`), and whose rows
+ * every later question would read. A
  * project sets its own, or false for none, in `PROJECTS`; `DAILY_EVENT_QUOTA`
  * sets every project's.
+ *
+ * ## The month's budget
+ *
+ * The object also keeps each calendar month's events (UTC), recordings'
+ * blocks and bytes, and AI evaluations' model calls, which a project's
+ * `monthly_budget` is held to: events at what they cost to ingest and keep a
+ * year past every allowance, `USD_PER_MILLION_EVENTS` a million, as
+ * `pnpm bench:month` bills them; a recording's blocks at
+ * `USD_PER_MILLION_RECORDING_BLOCKS`, and its bytes at R2's storage for as
+ * long as they are kept; an evaluation at what its model's tokens cost on
+ * Workers AI, none on the project's own key. It's told, not refused, as Cloudflare's
+ * budget alerts are: the hourly check says when the month passes 50, 80 and
+ * 100% of it, or is on pace to (`budgetUse`), and stores on.
+ * `DEFAULT_MONTHLY_BUDGET` where it says nothing; `MONTHLY_BUDGET` sets every
+ * project's.
  */
 
 import type { Meter, Tenant, TenantResolver, UsageRecord } from "@plovent/ingest";
-import { objectSql } from "@plovent/schema";
+import {
+	objectSql,
+	PRICING,
+	USD_PER_MILLION_EVENTS,
+	USD_PER_MILLION_RECORDING_BLOCKS,
+} from "@plovent/schema";
 import { DurableObject } from "cloudflare:workers";
 
 /** Events a project stores a UTC day unless it, or `DAILY_EVENT_QUOTA`, says. */
 export const DEFAULT_DAILY_EVENT_QUOTA = 1_000_000;
+
+/**
+ * What a project's events may cost a month, in US dollars, unless it, or
+ * `MONTHLY_BUDGET`, says: some 47 million events at `USD_PER_MILLION_EVENTS`,
+ * past what the daily quota lets through a month, with room for what else it
+ * keeps.
+ */
+export const DEFAULT_MONTHLY_BUDGET = 100;
+
+/** The shares of a budget the hourly check tells of, in percent. */
+export const BUDGET_MARKS = [50, 80, 100] as const;
 
 /** How often, at most, an isolate adds what it counted to a project's object. */
 export const FLUSH_MS = 10_000;
@@ -42,15 +74,28 @@ export const FLUSH_MS = 10_000;
 /** Days a project's object keeps its days' totals, and hours its fetches. */
 const DAYS_KEPT = 8;
 const HOURS_KEPT = 48;
+/** Months the object keeps its months' totals, and what it told of each. */
+const MONTHS_KEPT = 13;
+
+const DAY_MS = 86_400_000;
+/** The whole days before today a month's pace is taken from. */
+const PACE_DAYS = 7;
 
 const HOUR_MS = 3_600_000;
 
 /** A project's usage, as its object keeps it. */
 export interface UsageStore {
-	/** Adds stored events to a UTC day, `YYYY-MM-DD`: the day's total after. */
-	addEvents(day: string, events: number): Promise<number>;
+	/**
+	 * Adds stored events to a UTC day, `YYYY-MM-DD`, and what else it kept to
+	 * its month: the day's events after.
+	 */
+	addEvents(day: string, events: number, spend?: Spend): Promise<number>;
 	/** A UTC day's stored events. */
 	events(day: string): Promise<number>;
+	/** A UTC month's stored events, `YYYY-MM`, and each day's kept from `from` on. */
+	spending(month: string, from: string): Promise<Spending>;
+	/** Keeps that a month's mark was told of: true the first time, false after. */
+	told(month: string, mark: string): Promise<boolean>;
 	/**
 	 * One source map fetch taken from an hour, epoch ms of its start, unless
 	 * the hour's fetches or bytes are spent: the bytes it has left, or null.
@@ -60,10 +105,40 @@ export interface UsageStore {
 	addFetchBytes(hour: number, bytes: number): Promise<void>;
 }
 
+/** What a project kept besides events, which its budget counts (API.md §3.10). */
+export interface Spend {
+	/** A recording's blocks written. */
+	blocks: number;
+	/** Their bytes times the months they are kept. */
+	byte_months: number;
+	/** AI evaluations' model calls on Workers AI, in US dollars. */
+	ai_usd: number;
+}
+
+const NO_SPEND: Spend = { blocks: 0, byte_months: 0, ai_usd: 0 };
+
+/** A month's events and spend as its object keeps them, and its last days' events. */
+export interface Spending extends Spend {
+	events: number;
+	days: Array<{ day: string; events: number }>;
+}
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS days (
 	day TEXT PRIMARY KEY,
 	events INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS months (
+	month TEXT PRIMARY KEY,
+	events INTEGER NOT NULL,
+	blocks INTEGER NOT NULL DEFAULT 0,
+	byte_months REAL NOT NULL DEFAULT 0,
+	ai_usd REAL NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS told (
+	month TEXT NOT NULL,
+	mark TEXT NOT NULL,
+	PRIMARY KEY (month, mark)
 );
 CREATE TABLE IF NOT EXISTS fetch_hours (
 	hour INTEGER PRIMARY KEY,
@@ -75,6 +150,18 @@ CREATE TABLE IF NOT EXISTS fetch_hours (
 /** A UTC day, as `days` keys it. */
 export function utcDay(ms: number): string {
 	return new Date(ms).toISOString().slice(0, 10);
+}
+
+/** A UTC month, as `months` keys it. */
+export function utcMonth(ms: number): string {
+	return new Date(ms).toISOString().slice(0, 7);
+}
+
+/** The month a kept `count` months before `month` is: the oldest kept. */
+function monthsBefore(month: string, count: number): string {
+	const [year, index] = month.split("-").map(Number) as [number, number];
+	const at = new Date(Date.UTC(year, index - 1 - count, 1));
+	return utcMonth(at.getTime());
 }
 
 /** The start of the hour `ms` is in. */
@@ -91,26 +178,94 @@ export class UsageDO<Env = unknown> extends DurableObject<Env> {
 	private get sql(): SqlStorage {
 		this.held ??= objectSql(this.ctx.storage.sql, this.env);
 		if (!this.ready) {
+			const counted =
+				this.held
+					.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'months'")
+					.toArray().length > 0;
 			this.held.exec(SCHEMA);
+			// An object that counted days before it counted months: its month
+			// begun from the days it kept, at most DAYS_KEPT of them.
+			if (!counted) {
+				this.held.exec(
+					"INSERT INTO months (month, events) SELECT substr(day, 1, 7), sum(events) FROM days GROUP BY 1",
+				);
+			}
 			this.ready = true;
 		}
 		return this.held;
 	}
 
-	async addEvents(day: string, events: number): Promise<number> {
+	async addEvents(day: string, events: number, spend: Spend = NO_SPEND): Promise<number> {
 		const sql = this.sql;
-		const total = sql
-			.exec<{ events: number }>(
-				`INSERT INTO days (day, events) VALUES (?, ?)
-				 ON CONFLICT (day) DO UPDATE SET events = events + excluded.events
-				 RETURNING events`,
-				day,
-				Math.max(0, Math.round(events)),
+		const added = Math.max(0, Math.round(events));
+		const kept = (value: number) => (Number.isFinite(value) && value > 0 ? value : 0);
+		const month = day.slice(0, 7);
+		return this.ctx.storage.transactionSync(() => {
+			const total = sql
+				.exec<{ events: number }>(
+					`INSERT INTO days (day, events) VALUES (?, ?)
+					 ON CONFLICT (day) DO UPDATE SET events = events + excluded.events
+					 RETURNING events`,
+					day,
+					added,
+				)
+				.one().events;
+			sql.exec(
+				`INSERT INTO months (month, events, blocks, byte_months, ai_usd) VALUES (?, ?, ?, ?, ?)
+				 ON CONFLICT (month) DO UPDATE SET
+					events = events + excluded.events,
+					blocks = blocks + excluded.blocks,
+					byte_months = byte_months + excluded.byte_months,
+					ai_usd = ai_usd + excluded.ai_usd`,
+				month,
+				added,
+				Math.round(kept(spend.blocks)),
+				kept(spend.byte_months),
+				kept(spend.ai_usd),
+			);
+			const oldest = utcDay(Date.parse(`${day}T00:00:00Z`) - DAYS_KEPT * DAY_MS);
+			sql.exec("DELETE FROM days WHERE day < ?", oldest);
+			const oldestMonth = monthsBefore(month, MONTHS_KEPT);
+			sql.exec("DELETE FROM months WHERE month < ?", oldestMonth);
+			sql.exec("DELETE FROM told WHERE month < ?", oldestMonth);
+			return total;
+		});
+	}
+
+	async spending(month: string, from: string): Promise<Spending> {
+		const sql = this.sql;
+		const row = sql
+			.exec<{ events: number; blocks: number; byte_months: number; ai_usd: number }>(
+				"SELECT events, blocks, byte_months, ai_usd FROM months WHERE month = ?",
+				month,
 			)
-			.one().events;
-		const oldest = utcDay(Date.parse(`${day}T00:00:00Z`) - DAYS_KEPT * 86_400_000);
-		sql.exec("DELETE FROM days WHERE day < ?", oldest);
-		return total;
+			.toArray()[0];
+		const days = sql
+			.exec<{ day: string; events: number }>(
+				"SELECT day, events FROM days WHERE day >= ? ORDER BY day",
+				from,
+			)
+			.toArray()
+			.map((day) => ({ day: day.day, events: day.events }));
+		return {
+			events: row?.events ?? 0,
+			blocks: row?.blocks ?? 0,
+			byte_months: row?.byte_months ?? 0,
+			ai_usd: row?.ai_usd ?? 0,
+			days,
+		};
+	}
+
+	async told(month: string, mark: string): Promise<boolean> {
+		return (
+			this.sql
+				.exec(
+					"INSERT INTO told (month, mark) VALUES (?, ?) ON CONFLICT DO NOTHING RETURNING mark",
+					month,
+					mark,
+				)
+				.toArray().length > 0
+		);
 	}
 
 	async events(day: string): Promise<number> {
@@ -157,8 +312,10 @@ export function objectUsage(
 ): UsageStore {
 	const stub = () => namespace.getByName(`usage:${project}`);
 	return {
-		addEvents: (day, events) => stub().addEvents(day, events),
+		addEvents: (day, events, spend) => stub().addEvents(day, events, spend),
 		events: (day) => stub().events(day),
+		spending: (month, from) => stub().spending(month, from),
+		told: (month, mark) => stub().told(month, mark),
 		takeFetch: (hour, fetches, bytes) => stub().takeFetch(hour, fetches, bytes),
 		addFetchBytes: async (hour, bytes) => {
 			await stub().addFetchBytes(hour, bytes);
@@ -173,16 +330,50 @@ export class MemoryUsageStore implements UsageStore {
 	/** Calls made, in order: what a test counts round trips by. */
 	readonly calls: string[] = [];
 
-	async addEvents(day: string, events: number): Promise<number> {
-		this.calls.push(`addEvents ${day} ${events}`);
+	/** Each month's spend besides events. */
+	readonly spends = new Map<string, Spend>();
+
+	async addEvents(day: string, events: number, spend?: Spend): Promise<number> {
+		this.calls.push(`addEvents ${day} ${events}${spend ? ` ${JSON.stringify(spend)}` : ""}`);
 		const total = (this.days.get(day) ?? 0) + events;
 		this.days.set(day, total);
+		if (spend) {
+			const month = day.slice(0, 7);
+			const kept = this.spends.get(month) ?? NO_SPEND;
+			this.spends.set(month, {
+				blocks: kept.blocks + spend.blocks,
+				byte_months: kept.byte_months + spend.byte_months,
+				ai_usd: kept.ai_usd + spend.ai_usd,
+			});
+		}
 		return total;
 	}
 
 	async events(day: string): Promise<number> {
 		this.calls.push(`events ${day}`);
 		return this.days.get(day) ?? 0;
+	}
+
+	async spending(month: string, from: string): Promise<Spending> {
+		this.calls.push(`spending ${month} ${from}`);
+		const days = [...this.days]
+			.filter(([day]) => day >= from)
+			.sort(([a], [b]) => a.localeCompare(b))
+			.map(([day, events]) => ({ day, events }));
+		const events = [...this.days]
+			.filter(([day]) => day.startsWith(month))
+			.reduce((sum, [, count]) => sum + count, 0);
+		return { events, ...(this.spends.get(month) ?? NO_SPEND), days };
+	}
+
+	readonly marks = new Set<string>();
+
+	async told(month: string, mark: string): Promise<boolean> {
+		this.calls.push(`told ${month} ${mark}`);
+		const key = `${month} ${mark}`;
+		if (this.marks.has(key)) return false;
+		this.marks.add(key);
+		return true;
 	}
 
 	async takeFetch(hour: number, fetches: number, bytes: number): Promise<number | null> {
@@ -200,6 +391,110 @@ export class MemoryUsageStore implements UsageStore {
 	}
 }
 
+/** A project's month against its budget, as the hourly check and `GET /v0` say it. */
+export interface BudgetUse {
+	project: string;
+	/** In US dollars. */
+	budget: number;
+	/** `YYYY-MM`, UTC. */
+	month: string;
+	events: number;
+	/** What the month's events, recordings and AI evaluations cost so far, in US dollars. */
+	spent: number;
+	/** `spent`, by what it was spent on. */
+	costs: { events: number; recordings: number; evaluations: number };
+	/**
+	 * What the month will have cost by its end at the pace of its last whole
+	 * days, up to `PACE_DAYS`, or of the month so far where none is kept; null
+	 * in its first day, with no pace to go on.
+	 */
+	projected: number | null;
+}
+
+/** A project's budget: its own, the deployment's, or none. */
+export function budgetOf(
+	tenant: Pick<Tenant, "monthly_budget">,
+	deployment: number | null = DEFAULT_MONTHLY_BUDGET,
+): number | null {
+	return tenant.monthly_budget !== undefined ? tenant.monthly_budget : deployment;
+}
+
+const usdOf = (events: number) => (events * USD_PER_MILLION_EVENTS) / 1e6;
+
+/** What a month's recordings cost: their blocks written, and their bytes kept. */
+const recordingsUsd = (spend: Spend) =>
+	(spend.blocks * USD_PER_MILLION_RECORDING_BLOCKS) / 1e6 +
+	(spend.byte_months / 1e9) * PRICING.r2.storageGbMonth.value;
+
+/** A project's month against its budget at `now`, read from its object. */
+export async function budgetUse(
+	store: UsageStore,
+	project: string,
+	budget: number,
+	now: number,
+): Promise<BudgetUse> {
+	const month = utcMonth(now);
+	const today = utcDay(now);
+	const spending = await store.spending(month, utcDay(now - PACE_DAYS * DAY_MS));
+	const { events, days } = spending;
+	const whole = days.filter((day) => day.day < today);
+	const start = Date.parse(`${month}-01T00:00:00Z`);
+	const end = Date.UTC(new Date(start).getUTCFullYear(), new Date(start).getUTCMonth() + 1, 1);
+	// A day kept with no row stored nothing: the pace is over every whole day
+	// since the object first kept one, at most PACE_DAYS.
+	const first = whole[0]?.day;
+	const paced = first
+		? Math.min(
+				PACE_DAYS,
+				Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${first}T00:00:00Z`)) / DAY_MS),
+			)
+		: 0;
+	const perMs =
+		paced > 0
+			? whole.reduce((sum, day) => sum + day.events, 0) / (paced * DAY_MS)
+			: now - start >= DAY_MS
+				? events / (now - start)
+				: null;
+	const costs = {
+		events: usdOf(events),
+		recordings: recordingsUsd(spending),
+		evaluations: spending.ai_usd,
+	};
+	const spent = costs.events + costs.recordings + costs.evaluations;
+	// Events at their last days' pace; the rest, which no day keeps, at the month's so far.
+	const rest = costs.recordings + costs.evaluations;
+	return {
+		project,
+		budget,
+		month,
+		events,
+		spent,
+		costs,
+		projected:
+			perMs === null
+				? null
+				: spent + usdOf(perMs * (end - now)) + (rest * (end - now)) / Math.max(now - start, DAY_MS),
+	};
+}
+
+/**
+ * What the hourly check tells of a month: the highest share of its budget
+ * spent among `BUDGET_MARKS`, and whether it is on pace to pass it before
+ * that. Each said in the log every hour it lasts, and recorded as an
+ * ingestion warning once a month.
+ */
+export function budgetMarks(use: Pick<BudgetUse, "budget" | "spent" | "projected">): {
+	reached: number | null;
+	projected: boolean;
+} {
+	const share = use.budget > 0 ? (use.spent / use.budget) * 100 : 0;
+	const reached = [...BUDGET_MARKS].reverse().find((mark) => share >= mark) ?? null;
+	return {
+		reached,
+		projected: reached !== 100 && use.projected !== null && use.projected >= use.budget,
+	};
+}
+
 /** What an isolate knows of a project's day. */
 interface Day {
 	day: string;
@@ -207,6 +502,8 @@ interface Day {
 	total: number | null;
 	/** Counted here and not yet added to the object. */
 	pending: number;
+	/** And what else was kept, the same. */
+	spend: Spend;
 	/** When this isolate last began adding to the object, epoch ms. */
 	flushedAt: number;
 	/** A call to the object in flight: an add, or a read. */
@@ -244,7 +541,14 @@ export class DailyQuotas {
 		const today = utcDay(this.now());
 		const known = this.days.get(project);
 		if (known?.day === today) return known;
-		const fresh: Day = { day: today, total: null, pending: 0, flushedAt: 0, busy: false };
+		const fresh: Day = {
+			day: today,
+			total: null,
+			pending: 0,
+			spend: { ...NO_SPEND },
+			flushedAt: 0,
+			busy: false,
+		};
 		this.days.set(project, fresh);
 		return fresh;
 	}
@@ -262,9 +566,15 @@ export class DailyQuotas {
 	meter(waitUntil: (promise: Promise<unknown>) => void): Meter {
 		return {
 			record: (project: string, usage: UsageRecord) => {
-				if (usage.events <= 0) return;
+				const blocks = usage.recording_blocks ?? 0;
+				const byteMonths = usage.recording_byte_months ?? 0;
+				const ai = usage.ai_usd ?? 0;
+				if (usage.events <= 0 && blocks <= 0 && byteMonths <= 0 && ai <= 0) return;
 				const day = this.dayOf(project);
-				day.pending += usage.events;
+				day.pending += Math.max(0, usage.events);
+				day.spend.blocks += Math.max(0, blocks);
+				day.spend.byte_months += Math.max(0, byteMonths);
+				day.spend.ai_usd += Math.max(0, ai);
 				const flushMs = this.options.flushMs ?? FLUSH_MS;
 				if (!day.busy && this.now() - day.flushedAt >= flushMs) waitUntil(this.flush(project, day));
 			},
@@ -274,14 +584,22 @@ export class DailyQuotas {
 	/** What this isolate counted of a project's day, added to its object. */
 	private async flush(project: string, day: Day): Promise<void> {
 		const taken = day.pending;
+		const spent = day.spend;
 		day.pending = 0;
+		day.spend = { ...NO_SPEND };
 		day.busy = true;
 		day.flushedAt = this.now();
 		try {
-			day.total = await this.options.store(project).addEvents(day.day, taken);
+			const spends = spent.blocks > 0 || spent.byte_months > 0 || spent.ai_usd > 0;
+			day.total = await this.options
+				.store(project)
+				.addEvents(day.day, taken, ...(spends ? [spent] : []));
 		} catch (error) {
 			// Counted again with the next: a call that failed added nothing.
 			day.pending += taken;
+			day.spend.blocks += spent.blocks;
+			day.spend.byte_months += spent.byte_months;
+			day.spend.ai_usd += spent.ai_usd;
 			console.error("usage not counted", error instanceof Error ? error.message : "error");
 		} finally {
 			day.busy = false;

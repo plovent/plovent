@@ -20,6 +20,12 @@
  *   `pipelinesUserErrorsAdaptiveGroups`, read with `ACCOUNT_ANALYTICS_TOKEN`.
  * - **Dead batches**, which the ingest queue gave up on, kept in the bucket
  *   until the hourly cron has them stored (`dead-letters.ts`).
+ * - **Each project's month against its budget** (API.md §3.10), from its
+ *   usage object: past 50, 80 or 100% of it, or on pace to pass it, a notice
+ *   rather than a problem, as nothing is broken: the deployment stays `ok`.
+ *   The cron logs each mark once a month, so its Workers Issue emails once,
+ *   and records it as the project's ingestion warning, where its owner
+ *   looks rather than the account's.
  *
  * The hourly cron checks all of it and logs each problem, every hour it
  * lasts. A cron that has stopped firing cannot say so itself, so the health
@@ -30,7 +36,15 @@
  */
 
 import { DurableObject } from "cloudflare:workers";
-import type { DeadLetters, DroppedRows, Health, HealthProblem, Heartbeat } from "@plovent/api";
+import { budgetMarks } from "@plovent/adapters";
+import type {
+	Budget,
+	DeadLetters,
+	DroppedRows,
+	Health,
+	HealthProblem,
+	Heartbeat,
+} from "@plovent/api";
 import { type ErasureDO, erasureStatus } from "@plovent/person";
 import { DAILY_JOB_NAME, type DailyJob, type DailyRun } from "./daily-job.ts";
 import { DEAD_PREFIX, deadLetterDays, deadLettersOf, deadStoreOf } from "./dead-letters.ts";
@@ -433,7 +447,48 @@ export interface HealthSources {
 	erasures?: () => Promise<{ pending: number; oldest_pending_at: number | null } | null>;
 	dropped?: (from: number, to: number) => Promise<DroppedRows>;
 	deadLetters?: () => Promise<DeadLetters>;
+	budgets?: () => Promise<Budget[]>;
 	version?: { id: string; tag?: string | null; timestamp?: string | null };
+}
+
+/** Where the projects' budgets are read, and what they reached told (API.md §3.10). */
+export interface BudgetSource {
+	/** Each project's month against its budget at `now`, those with one. */
+	uses(now: number): Promise<Budget[]>;
+	/**
+	 * Records a mark a month reached, `80` or `projected`, as its project's
+	 * ingestion warning: once a month, however many hours it lasts. True the
+	 * first time, when it is logged too.
+	 */
+	tell(use: Budget, mark: string): Promise<boolean>;
+}
+
+const usd = (value: number) => `$${value.toFixed(2)}`;
+
+/** A project's month, as a notice for each mark it reached, `80` or `projected`. */
+export function budgetNotices(use: Budget): Array<{ mark: string; notice: HealthProblem }> {
+	const { reached, projected } = budgetMarks(use);
+	const month = `${use.month} has cost ${usd(use.spent)} of its ${usd(use.budget)} budget: ${use.events} events ${usd(use.costs.events)}, recordings ${usd(use.costs.recordings)}, AI evaluations ${usd(use.costs.evaluations)}`;
+	const pace =
+		use.projected === null ? "" : `; on pace for ${usd(use.projected)} by the month's end`;
+	const notices: Array<{ mark: string; notice: HealthProblem }> = [];
+	if (reached !== null) {
+		notices.push({
+			mark: String(reached),
+			notice: {
+				code: "budget",
+				subject: `${use.project} ${reached}%`,
+				detail: `${month}${pace}${reached === 100 ? "; still stored" : ""}`,
+			},
+		});
+	}
+	if (projected) {
+		notices.push({
+			mark: "projected",
+			notice: { code: "budget_projected", subject: use.project, detail: `${month}${pace}` },
+		});
+	}
+	return notices;
 }
 
 /** A source's answer, or what it failed with as a problem. */
@@ -468,12 +523,13 @@ export async function healthOf(
 ): Promise<Health> {
 	const problems: HealthProblem[] = [];
 	const { dropped: drops } = sources;
-	const [beats, daily, erasures, dropped, dead] = await Promise.all([
+	const [beats, daily, erasures, dropped, dead, budgets] = await Promise.all([
 		read("heartbeats", sources.heartbeats, problems),
 		read("daily_job", sources.dailyJob, problems),
 		read("erasures", sources.erasures, problems),
 		read("pipelines", drops && (() => drops(window.from, window.to)), problems),
 		read("dead_letters", sources.deadLetters, problems),
+		read("budgets", sources.budgets, problems),
 	]);
 	if (beats) problems.push(...lateProblems(beats, now));
 	if (daily && daily.ended_at !== null && daily.exit_code !== 0) {
@@ -528,6 +584,8 @@ export async function healthOf(
 			}; each deleted ${dead.days} days after it died`,
 		});
 	}
+	// Told, not failing: a budget passed leaves the deployment `ok`.
+	const notices = (budgets ?? []).flatMap((use) => budgetNotices(use).map(({ notice }) => notice));
 	return {
 		status: problems.length === 0 ? "ok" : "unhealthy",
 		checked_at: now,
@@ -539,6 +597,7 @@ export async function healthOf(
 				}
 			: null,
 		problems,
+		notices,
 		heartbeats:
 			beats
 				?.map((beat) => ({ ...beat, state: stateOf(beat, now) }))
@@ -547,6 +606,7 @@ export async function healthOf(
 		erasures,
 		dropped_rows: dropped,
 		dead_letters: dead,
+		budgets,
 	};
 }
 
@@ -569,8 +629,12 @@ export interface HealthBindings {
 	DEAD_LETTER_DAYS?: string | number;
 }
 
-/** What the check reads, each where the deployment binds it. */
-export function healthSources(env: HealthBindings): HealthSources {
+/** What the check reads, each where the deployment binds it; the budgets where it says how. */
+export function healthSources(
+	env: HealthBindings,
+	budgets?: BudgetSource,
+	now: () => number = Date.now,
+): HealthSources {
 	const { HEALTH, DAILY_JOB, ACCOUNT_ANALYTICS_TOKEN, R2_SQL_ACCOUNT_ID, CF_VERSION_METADATA } =
 		env;
 	return {
@@ -606,6 +670,7 @@ export function healthSources(env: HealthBindings): HealthSources {
 						),
 				}
 			: {}),
+		...(budgets ? { budgets: () => budgets.uses(now()) } : {}),
 		...(CF_VERSION_METADATA ? { version: CF_VERSION_METADATA } : {}),
 	};
 }
@@ -615,9 +680,30 @@ export function healthSources(env: HealthBindings): HealthSources {
  * whole hour, each problem an error in the log, and the watch on the cron set
  * again should it have stopped.
  */
-export async function checkHealth(env: HealthBindings, scheduledTime: number): Promise<void> {
-	const health = await healthOf(healthSources(env), Date.now(), checkedHour(scheduledTime));
+export async function checkHealth(
+	env: HealthBindings,
+	scheduledTime: number,
+	budgets?: BudgetSource,
+): Promise<void> {
+	const health = await healthOf(
+		healthSources(env, budgets),
+		Date.now(),
+		checkedHour(scheduledTime),
+	);
 	for (const problem of health.problems) logProblem(problem);
+	// Each mark a month reached, told once: logged, so its Workers Issue emails once.
+	if (budgets) {
+		const told = (health.budgets ?? []).flatMap((use) =>
+			budgetNotices(use).map(async ({ mark, notice }) => {
+				if (await budgets.tell(use, mark)) logProblem(notice);
+			}),
+		);
+		for (const result of await Promise.allSettled(told)) {
+			if (result.status === "rejected") {
+				console.error("budget not told", errorName(result.reason));
+			}
+		}
+	}
 	console.log(
 		"health",
 		JSON.stringify({ status: health.status, problems: health.problems.length }),
@@ -633,10 +719,14 @@ export async function checkHealth(env: HealthBindings, scheduledTime: number): P
 let lastDay: { key: string; dropped: Promise<DroppedRows> } | null = null;
 
 /** `GET /v0/health`'s answer: the health now, with the rows dropped over the last 24 whole hours. */
-export async function healthNow(env: HealthBindings, now = Date.now()): Promise<Health> {
+export async function healthNow(
+	env: HealthBindings,
+	now = Date.now(),
+	budgets?: BudgetSource,
+): Promise<Health> {
 	const to = Math.floor(now / HOUR) * HOUR;
 	const window = { from: to - 24 * HOUR, to };
-	const sources = healthSources(env);
+	const sources = healthSources(env, budgets, () => now);
 	const { dropped } = sources;
 	if (dropped) {
 		const key = `${env.R2_SQL_ACCOUNT_ID}:${to}`;

@@ -329,6 +329,14 @@ describe("tokens", () => {
 				ingest: async () => ({
 					daily_event_quota: 1_000,
 					events_today: 1_000,
+					monthly_budget: 50,
+					month: {
+						month: "2026-11",
+						events: 30_000,
+						spent: 0.06,
+						costs: { events: 0.06, recordings: 0, evaluations: 0 },
+						projected: 0.9,
+					},
 					rate_limit: 12_000,
 					client_rate_limit: null,
 					max_batch_events: 1_000,
@@ -340,6 +348,14 @@ describe("tokens", () => {
 		expect(at(body, "ingest")).toEqual({
 			daily_event_quota: 1_000,
 			events_today: 1_000,
+			monthly_budget: 50,
+			month: {
+				month: "2026-11",
+				events: 30_000,
+				spent: 0.06,
+				costs: { events: 0.06, recordings: 0, evaluations: 0 },
+				projected: 0.9,
+			},
 			over_quota: true,
 			rate_limit: 12_000,
 			client_rate_limit: null,
@@ -522,6 +538,7 @@ describe("the deployment's health (§4.8)", () => {
 		checked_at: NOW,
 		version: { id: "v-1", tag: null, timestamp: null },
 		problems: [{ code: "late", subject: "cron", detail: "the hourly cron last ran at …" }],
+		notices: [{ code: "budget", subject: "test 80%", detail: "2026-11 has cost $40.61 of …" }],
 		heartbeats: [
 			{
 				name: "cron",
@@ -553,6 +570,17 @@ describe("the deployment's health (§4.8)", () => {
 			by_reason: { Unsent: 2 },
 			truncated: false,
 		},
+		budgets: [
+			{
+				project: "test",
+				budget: 50,
+				month: "2026-11",
+				events: 19_000_000,
+				spent: 40.6106,
+				costs: { events: 40.6106, recordings: 0, evaluations: 0 },
+				projected: 61.239,
+			},
+		],
 	};
 
 	it("answers a token on every project with what the deployment found, its times as ISO 8601", async () => {
@@ -565,6 +593,7 @@ describe("the deployment's health (§4.8)", () => {
 			status: "unhealthy",
 			checked_at: iso(NOW),
 			problems: [{ code: "late", subject: "cron" }],
+			notices: [{ code: "budget", subject: "test 80%" }],
 			heartbeats: [
 				{ name: "cron", state: "late", ok_at: iso(NOW - 3 * 3_600_000) },
 				{
@@ -577,6 +606,7 @@ describe("the deployment's health (§4.8)", () => {
 			daily_job: { started_at: iso(NOW - 3_600_000), ended_at: null },
 			dropped_rows: null,
 			dead_letters: { batches: 2, oldest_at: iso(NOW - 7_200_000), to_replay: 1 },
+			budgets: [{ project: "test", budget: 50, spent: 40.61, projected: 61.24 }],
 		});
 		// A heartbeat that keeps no report says none.
 		expect((body as { heartbeats: object[] }).heartbeats[0]).not.toHaveProperty("report");

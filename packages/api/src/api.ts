@@ -149,6 +149,7 @@ import { problemOf } from "./issues.ts";
 import {
 	agentAlertCaps,
 	agentWritesOf,
+	budgetRaise,
 	DESTINATION_REVIEW,
 	notMadeByAgents,
 	quoted,
@@ -406,6 +407,7 @@ import {
 	GroupTypesRequest,
 	PAGE,
 	ProjectSettingsRequest,
+	BudgetRequest,
 	ArchivedResponseRequest,
 	FeatureChange,
 	FeatureRequest,
@@ -457,6 +459,7 @@ import {
 	checkSettings,
 	defaultsTestAccounts,
 	filtersTestAccounts,
+	budgetSetOf,
 	type ProjectSettings,
 	readsSettings,
 	refuseRevenueSettings,
@@ -625,6 +628,16 @@ export interface IngestLimitsFacts {
 	daily_event_quota: number | null;
 	/** What it has stored today, as the deployment has counted it; null where nothing counts. */
 	events_today: number | null;
+	/** What its events may cost a month before its owner is told, in US dollars; null for none. */
+	monthly_budget: number | null;
+	/** Its month so far against it, as the deployment has counted it; null where nothing counts. */
+	month: {
+		month: string;
+		events: number;
+		spent: number;
+		costs: { events: number; recordings: number; evaluations: number };
+		projected: number | null;
+	} | null;
 	/** Requests a minute it takes in each location, and from each client address; null for none. */
 	rate_limit: number | null;
 	client_rate_limit: number | null;
@@ -657,6 +670,12 @@ export interface ApiOptions {
 	 * `GET /v0` reports, where the deployment holds them.
 	 */
 	ingest?: () => Promise<IngestLimitsFacts>;
+	/**
+	 * The project's monthly budget as the deployment's configuration sets
+	 * it, in US dollars, null for none: what `PATCH /v0/project/budget`'s
+	 * own replaces (§3.10). Absent where the deployment keeps no budgets.
+	 */
+	monthlyBudget?: number | null;
 	/** In place of R2 SQL's catalog and dialect, for lists, for tests. */
 	build?: Pick<BuildOptions, "catalog" | "dialect">;
 	/**
@@ -3013,6 +3032,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	archiveSurveyResponse: (a) => archiveResponse(a, true),
 	unarchiveSurveyResponse: (a) => archiveResponse(a, false),
 	projectSettings: async (a) => json(settingsOf(await flagsOf(a).projectSettings())),
+	updateBudget: (a) => updateBudget(a),
 	privacyNotice: (a) => answerPrivacyNotice(a),
 	updateProjectSettings: async (a) => {
 		const body = await readBody(a.request);
@@ -5603,6 +5623,56 @@ async function replayRequest(a: Asked, request: ChangeRequest, dryRun: boolean):
 		if (error instanceof ApiError) return error.response();
 		throw error;
 	}
+}
+
+/**
+ * `PATCH /v0/project/budget` (§3.10): the project's own monthly budget, or
+ * null for the deployment's. A limited credential lowers it at once and
+ * raises it only once a person approves, its refusal asked of one as a
+ * change request (§5.45). Every change is recorded.
+ */
+async function updateBudget(a: Asked): Promise<Response> {
+	if (a.options.monthlyBudget === undefined) {
+		throw notConfigured("budgets need the usage objects: bind `USAGE`");
+	}
+	const parsed = v.safeParse(BudgetRequest, await readBody(a.request));
+	if (!parsed.success) throw problemOf(parsed.issues, "budget");
+	const { monthly_budget: asked, dry_run: dry } = parsed.output;
+	const store = flagsOf(a);
+	const deployment = a.options.monthlyBudget;
+	const before = budgetSetOf(await store.projectSettings());
+	const from = before ?? deployment;
+	const to = asked ?? deployment;
+	const w = writesAsked(a);
+	if (isLimited(a.caller)) {
+		await agentWrites.admitted(w);
+		// None is no budget at all: past any, so setting one lowers it.
+		const raises = to === null ? from !== null : from !== null && to > from;
+		if (raises) throw agentWrites.refusal(budgetRaise(from, to), a.now());
+	}
+	const answer = (set: number | null) => ({
+		monthly_budget: set ?? deployment,
+		set,
+		deployment,
+		...(dry ? { dry_run: true } : {}),
+	});
+	if (dry || asked === before) return json(answer(dry ? asked : before));
+	const changed = await store.changeProjectSettings({ monthly_budget: asked }, a.now());
+	if ("refused" in changed) throw refused(changed.refused);
+	await store.recordActivity?.({
+		at: a.now(),
+		scope: "Project",
+		item_id: projectOf(a.env),
+		item_key: "monthly_budget",
+		activity: "updated",
+		note: agentWrites.noteOf(w, parsed.output.reason ? { reason: parsed.output.reason } : {}),
+		before: { monthly_budget: before, effective: from },
+		after: { monthly_budget: asked, effective: to },
+		before_version: null,
+		after_version: null,
+		experiment_id: null,
+	});
+	return json(answer(asked));
 }
 
 /** What an agent write's handler is given: the project's flags, the caller, and how it came (§5.45). */

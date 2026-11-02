@@ -13,6 +13,8 @@
 
 import { WorkerEntrypoint } from "cloudflare:workers";
 import {
+	budgetOf,
+	budgetUse,
 	CacheApiQueryCache,
 	type ConsoleLogRecord,
 	countOrOff,
@@ -55,6 +57,7 @@ import {
 	askSaved,
 	askSavedSql,
 	askSubscribed,
+	budgetSetOf,
 	cacheApiEndpointCache,
 	handleApi,
 	modelPlanner,
@@ -232,6 +235,7 @@ import {
 	RECORDINGS_TABLE,
 	ROLLUP_TABLE,
 	SPANS_TABLE,
+	ingestionWarning,
 } from "@plovent/schema";
 import {
 	type CountsStream,
@@ -288,6 +292,7 @@ import { agentCallsOf, restCallsOf, throughBinding } from "./agentcalls.ts";
 import { DAILY_JOB_NAME, DailyJob } from "./daily-job.ts";
 import { type EmailEnv, emailSenderOf } from "./email.ts";
 import {
+	type BudgetSource,
 	checkHealth,
 	CronRun,
 	DAILY_ALLOWANCE_MS,
@@ -904,6 +909,17 @@ function evaluationCapture(env: Env, ctx: ExecutionContext) {
 		);
 		if (ingested.unsent > 0)
 			throw new Error(`${ingested.unsent} $ai_evaluation events did not land`);
+		// What their model calls cost the deployment, toward the project's monthly budget
+		// (API.md §3.10): none on the project's own key, which its provider bills.
+		const usd = events.reduce((sum, event) => {
+			const { $ai_evaluation_key_type: key, $ai_total_cost_usd: cost } = event.properties;
+			return key !== "byok" && typeof cost === "number" && cost > 0 ? sum + cost : sum;
+		}, 0);
+		if (usd > 0) {
+			quotasOf(env)
+				?.meter((promise) => ctx.waitUntil(promise))
+				.record(project, { events: 0, bytes_in: 0, do_touches: 0, ai_usd: usd });
+		}
 	};
 }
 
@@ -1392,6 +1408,87 @@ function quotasOf(env: Env): DailyQuotas | undefined {
 	return quotas;
 }
 
+const cents = (usd: number) => Math.round(usd * 100) / 100;
+
+/** A project's monthly budget as configured: its entry's, `MONTHLY_BUDGET`, or the default. */
+function configuredBudget(env: Env, project: string): number | null {
+	const settings = projectsOf(env).byId(project)?.settings;
+	return settings ? budgetOf(settings) : null;
+}
+
+/**
+ * The budget a project is held to: its own, set by `PATCH /v0/project/budget`
+ * and kept in its flags object, over what is configured (API.md §3.10).
+ */
+async function budgetHeld(env: Env, project: string): Promise<number | null> {
+	const configured = configuredBudget(env, project);
+	if (!env.FLAGS) return configured;
+	return budgetSetOf(await objectFlagStore(env.FLAGS, project).projectSettings()) ?? configured;
+}
+
+/**
+ * Each project's month against its budget (API.md §3.10), where `USAGE`
+ * keeps their months: `MONTHLY_BUDGET` for a project whose entry in
+ * `PROJECTS` says nothing, `DEFAULT_MONTHLY_BUDGET` where neither does. A
+ * mark a month reached is told as the project's ingestion warning, where
+ * `FLAGS` keeps them, once a month.
+ */
+function budgetsOf(env: Env): BudgetSource | undefined {
+	const { USAGE, FLAGS } = env;
+	if (!USAGE) return undefined;
+	return {
+		uses: async (now) => {
+			const held = await Promise.all(
+				projectsOf(env)
+					.list()
+					.map(async (project) => ({ id: project.id, budget: await budgetHeld(env, project.id) })),
+			);
+			return Promise.all(
+				held.flatMap(({ id, budget }) =>
+					budget === null ? [] : [budgetUse(objectUsage(USAGE, id), id, budget, now)],
+				),
+			);
+		},
+		tell: async (use, mark) => {
+			if (!(await objectUsage(USAGE, use.project).told(use.month, mark))) return false;
+			if (!FLAGS) return true;
+			const now = Date.now();
+			const fields = {
+				month: use.month,
+				budget: use.budget,
+				spent: cents(use.spent),
+				projected: use.projected === null ? null : cents(use.projected),
+				events: use.events,
+				costs: {
+					events: cents(use.costs.events),
+					recordings: cents(use.costs.recordings),
+					evaluations: cents(use.costs.evaluations),
+				},
+			};
+			// Told even where the warning is not kept: the log still emails it.
+			await objectFlagStore(FLAGS, use.project)
+				.recordIngestionWarnings(
+					[
+						mark === "projected"
+							? ingestionWarning("budget_projected", fields, "usage", "budget", now)
+							: ingestionWarning(
+									"budget_reached",
+									{ percent: Number(mark), ...fields },
+									"usage",
+									"budget",
+									now,
+								),
+					],
+					now,
+				)
+				.catch((error: unknown) => {
+					console.error("budget warning not kept", error instanceof Error ? error.name : "error");
+				});
+			return true;
+		},
+	};
+}
+
 /**
  * The rate limits capture, flags and replay are held to (API.md §3.10),
  * where `INGEST_RATE` is bound: `INGEST_RATE_LIMIT` and
@@ -1424,9 +1521,26 @@ async function ingestFactsOf(env: Env, project: ApiProject): Promise<IngestLimit
 		const held = own ?? deployment;
 		return held === false ? null : held;
 	};
+	const budget = env.USAGE && tenant ? await budgetHeld(env, project.id) : null;
+	const month =
+		env.USAGE && budget !== null
+			? await budgetUse(objectUsage(env.USAGE, project.id), project.id, budget, Date.now())
+			: null;
 	return {
 		daily_event_quota: quota,
 		events_today: quotas && quota !== null ? await quotas.today(project.id) : null,
+		monthly_budget: budget,
+		month: month && {
+			month: month.month,
+			events: month.events,
+			spent: cents(month.spent),
+			costs: {
+				events: cents(month.costs.events),
+				recordings: cents(month.costs.recordings),
+				evaluations: cents(month.costs.evaluations),
+			},
+			projected: month.projected === null ? null : cents(month.projected),
+		},
 		rate_limit: limit(tenant?.rate_limit, countOf(env.INGEST_RATE_LIMIT, DEFAULT_RATE_LIMIT)),
 		client_rate_limit: limit(
 			tenant?.client_rate_limit,
@@ -1797,6 +1911,8 @@ interface Env {
 	USAGE?: DurableObjectNamespace<UsageDO>;
 	/** Events a project stores a UTC day, where its entry says nothing: 1,000,000 unless set; false for none. */
 	DAILY_EVENT_QUOTA?: string | number | boolean;
+	/** What a project's events may cost a month in US dollars, where its entry says nothing: 100 unless set; false for none. */
+	MONTHLY_BUDGET?: string | number | boolean;
 	/** Source map fetches a project may make an hour: 100 unless set; false for no budget. */
 	SOURCE_MAP_FETCHES_PER_HOUR?: string | number | boolean;
 	/** Bytes they may read an hour: 250 MB unless set; false for no budget. */
@@ -2481,6 +2597,8 @@ const worker = {
 				privacy: privacyFactsOf(env, project.id, replay !== null && replay !== undefined),
 				// Its public ingest's limits, and its day so far, for `GET /v0` (§3.10).
 				ingest: () => ingestFactsOf(env, project),
+				// Its monthly budget as configured, which `PATCH /v0/project/budget`'s replaces (§3.10).
+				...(env.USAGE && env.FLAGS ? { monthlyBudget: configuredBudget(env, project.id) } : {}),
 				...(env.FLAGS
 					? { flags: objectFlagStore(env.FLAGS, project.id), flagsCache: caches.default }
 					: {}),
@@ -2588,7 +2706,7 @@ const worker = {
 					}
 				: {}),
 			// The deployment's health, asked now (§4.8).
-			health: () => healthNow(env),
+			health: () => healthNow(env, Date.now(), budgetsOf(env)),
 			// Where a person watches a recording: the auth Worker's player, each recording's `player_url` (§5.8).
 			...(recordingPage ? { recordingPage } : {}),
 			...projectOptions(projects.defaultProject),
@@ -2899,7 +3017,7 @@ const worker = {
 		ctx.waitUntil(run.kept());
 		// And the deployment's health checked, each problem an error in the log.
 		ctx.waitUntil(
-			checkHealth(env, controller.scheduledTime).catch((error: unknown) => {
+			checkHealth(env, controller.scheduledTime, budgetsOf(env)).catch((error: unknown) => {
 				console.error("health not checked", error instanceof Error ? error.name : "error");
 			}),
 		);

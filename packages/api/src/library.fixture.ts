@@ -49,6 +49,8 @@ export interface ProjectOptions {
 	internalEvents?: ApiOptions["internalEvents"];
 	/** Where REST requests by limited credentials are recorded (§5.48), and what keeps their records alive. */
 	agentCalls?: ApiOptions["agentCalls"];
+	/** The project's monthly budget as configured (§3.10). */
+	monthlyBudget?: number | null;
 	waitUntil?: ApiOptions["waitUntil"];
 }
 
@@ -79,6 +81,7 @@ export function libraryProject(sql: Sql, options: ProjectOptions = {}) {
 		...(options.internalEvents ? { internalEvents: options.internalEvents } : {}),
 		...(options.agentCalls ? { agentCalls: options.agentCalls } : {}),
 		...(options.waitUntil ? { waitUntil: options.waitUntil } : {}),
+		...(options.monthlyBudget !== undefined ? { monthlyBudget: options.monthlyBudget } : {}),
 	};
 	const call = async (
 		method: string,

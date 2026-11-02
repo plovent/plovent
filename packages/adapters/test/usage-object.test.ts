@@ -33,6 +33,54 @@ describe("UsageDO", () => {
 		expect(await usage.events("2026-10-01")).toBe(0);
 	});
 
+	it("adds each batch to its month too, and keeps it past the days it forgets", async () => {
+		const usage = objectUsage(env.USAGE, project());
+		await usage.addEvents("2026-10-01", 9);
+		await usage.addEvents("2026-10-28", 1);
+		await usage.addEvents("2026-11-01", 4);
+		// The 1st forgotten as a day, kept in its month.
+		expect(await usage.spending("2026-10", "2026-09-01")).toEqual({
+			events: 10,
+			blocks: 0,
+			byte_months: 0,
+			ai_usd: 0,
+			days: [
+				{ day: "2026-10-28", events: 1 },
+				{ day: "2026-11-01", events: 4 },
+			],
+		});
+		expect(await usage.spending("2026-11", "2026-11-01")).toEqual({
+			events: 4,
+			blocks: 0,
+			byte_months: 0,
+			ai_usd: 0,
+			days: [{ day: "2026-11-01", events: 4 }],
+		});
+		expect((await usage.spending("2026-09", "2026-11-02")).events).toBe(0);
+	});
+
+	it("adds what else was kept to its month: recordings' blocks and bytes, AI evaluations' cost", async () => {
+		const usage = objectUsage(env.USAGE, project());
+		await usage.addEvents("2026-11-01", 4, { blocks: 2, byte_months: 1_500.5, ai_usd: 0.125 });
+		await usage.addEvents("2026-11-02", 1, { blocks: 1, byte_months: 0.5, ai_usd: 0.125 });
+		await usage.addEvents("2026-11-02", 1);
+		expect(await usage.spending("2026-11", "2026-11-02")).toEqual({
+			events: 6,
+			blocks: 3,
+			byte_months: 1_501,
+			ai_usd: 0.25,
+			days: [{ day: "2026-11-02", events: 2 }],
+		});
+	});
+
+	it("tells of a month's mark once", async () => {
+		const usage = objectUsage(env.USAGE, project());
+		expect(await usage.told("2026-11", "80")).toBe(true);
+		expect(await usage.told("2026-11", "80")).toBe(false);
+		expect(await usage.told("2026-11", "100")).toBe(true);
+		expect(await usage.told("2026-12", "80")).toBe(true);
+	});
+
 	it("takes fetches from an hour while its fetches and bytes last", async () => {
 		const usage = objectUsage(env.USAGE, project());
 		expect(await usage.takeFetch(HOUR, 2, 1_000)).toBe(1_000);

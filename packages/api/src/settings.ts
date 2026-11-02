@@ -60,6 +60,8 @@ export interface ProjectSettings {
 	revenue_analytics: RevenueAnalytics;
 	/** The share of sessions recorded, a decimal string in hundredths; null for all. */
 	session_recording_sample_rate: string | null;
+	/** The monthly budget set by `PATCH /v0/project/budget` (§3.10), in US dollars; null for the deployment's. */
+	monthly_budget: number | null;
 	session_recording_minimum_duration_milliseconds: number | null;
 	session_recording_linked_flag: { id: number; key: string; variant?: string | null } | null;
 	session_recording_network_payload_capture_config: {
@@ -220,6 +222,12 @@ export function defaultsTestAccounts(question: { kind: string }): boolean {
 }
 
 /** The settings the flags object keeps, each as set, or none yet. */
+/** The monthly budget a project's settings keep (§3.10): whole dollars, or null for the deployment's. */
+export function budgetSetOf(stored: Readonly<Record<string, unknown>>): number | null {
+	const kept = stored.monthly_budget;
+	return typeof kept === "number" && Number.isSafeInteger(kept) && kept > 0 ? kept : null;
+}
+
 export function settingsOf(stored: Readonly<Record<string, unknown>>): ProjectSettings {
 	const listed = <T>(value: unknown) => (Array.isArray(value) ? (value as T[]) : []);
 	return {
@@ -255,6 +263,7 @@ export function settingsOf(stored: Readonly<Record<string, unknown>>): ProjectSe
 			typeof stored.session_recording_sample_rate === "string"
 				? stored.session_recording_sample_rate
 				: null,
+		monthly_budget: budgetSetOf(stored),
 		session_recording_minimum_duration_milliseconds:
 			typeof stored.session_recording_minimum_duration_milliseconds === "number"
 				? stored.session_recording_minimum_duration_milliseconds
@@ -364,6 +373,8 @@ export function checkSettings(change: Change, clock: Clock): void {
 export function changedSettings(kept: ProjectSettings, change: Change): ProjectSettings {
 	return {
 		test_account_filters: change.test_account_filters ?? kept.test_account_filters,
+		// Changed only by `PATCH /v0/project/budget`, where agents are held to the policy.
+		monthly_budget: kept.monthly_budget,
 		test_account_filters_default_checked:
 			change.test_account_filters_default_checked ?? kept.test_account_filters_default_checked,
 		path_cleaning_filters: change.path_cleaning_filters ?? kept.path_cleaning_filters,

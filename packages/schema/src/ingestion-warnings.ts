@@ -21,7 +21,10 @@
  * cannot be counted, its project's mode off or what it is hashed from
  * missing, under PostHog's own types. And a batch the ingest queue gave up
  * on, kept to be sent again (`batch_dead_lettered`), which PostHog's
- * ingestion, stalling rather than giving up, never has.
+ * ingestion, stalling rather than giving up, never has. And a project's month
+ * past a share of its budget (`budget_reached`), or on pace to pass it
+ * (`budget_projected`), under PostHog's unused `quota` category: its events
+ * still stored, so "warning".
  */
 
 export type IngestionWarningCategory =
@@ -49,6 +52,8 @@ export const INGESTION_WARNING_TYPES = {
 	cookieless_missing_host: { category: "event", severity: "error" },
 	// Plovent's own: kept, and sent again, so "warning" until it can't be.
 	batch_dead_lettered: { category: "event", severity: "warning" },
+	budget_reached: { category: "quota", severity: "warning" },
+	budget_projected: { category: "quota", severity: "warning" },
 } as const satisfies Record<
 	string,
 	{ category: IngestionWarningCategory; severity: IngestionWarningSeverity }

@@ -39,10 +39,15 @@ export interface HealthProblem {
 	/**
 	 * `late` (a heartbeat), `daily_job_failed`, `erasure_waiting`,
 	 * `rows_dropped`, `dropped_rows_unread` (Cloudflare's analytics did not
-	 * answer), or `dead_letters`.
+	 * answer) or `dead_letters`; as a notice, which leaves the deployment
+	 * `ok`, `budget` (a project's month past 50, 80 or 100% of its budget) or
+	 * `budget_projected` (on pace to pass it).
 	 */
 	code: string;
-	/** What it is about: a heartbeat's name, a pipeline's id, `daily_job`, `erasures`. */
+	/**
+	 * What it is about: a heartbeat's name, a pipeline's id, `daily_job`,
+	 * `erasures`; a project and the share of its budget, `<project> 80%`.
+	 */
 	subject: string;
 	detail: string;
 }
@@ -62,6 +67,8 @@ export interface Health {
 	/** The Worker version that answered, where it knows (its version metadata binding). */
 	version: { id: string; tag: string | null; timestamp: string | null } | null;
 	problems: HealthProblem[];
+	/** What it tells of that is not broken, which leaves it `ok`: projects' budgets passed. */
+	notices: HealthProblem[];
 	/** Null without the `HEALTH` object, which keeps them. */
 	heartbeats: Heartbeat[] | null;
 	/** The daily job's last run; null without the job. */
@@ -77,6 +84,22 @@ export interface Health {
 	dropped_rows: DroppedRows | null;
 	/** Batches the ingest queue gave up on, kept to be sent again; null without the queue and bucket. */
 	dead_letters: DeadLetters | null;
+	/** Each project's month against its budget, those with one; null without the usage objects. */
+	budgets: Budget[] | null;
+}
+
+/** A project's month against its budget (§3.10), in US dollars. */
+export interface Budget {
+	project: string;
+	budget: number;
+	/** `YYYY-MM`, UTC. */
+	month: string;
+	events: number;
+	spent: number;
+	/** `spent`, by what it was spent on. */
+	costs: { events: number; recordings: number; evaluations: number };
+	/** At the pace of its last whole days, by the month's end; null on its first day. */
+	projected: number | null;
 }
 
 /** Batches the ingest queue gave up on, as kept in the bucket (`apps/edge-self/src/dead-letters.ts`). */
@@ -94,6 +117,7 @@ export interface DeadLetters {
 }
 
 const at = (ms: number | null) => (ms === null ? null : iso(ms));
+const cents = (usd: number) => Math.round(usd * 100) / 100;
 
 /** The answer, its times as ISO 8601. */
 export function healthJson(health: Health) {
@@ -102,6 +126,7 @@ export function healthJson(health: Health) {
 		checked_at: iso(health.checked_at),
 		version: health.version,
 		problems: health.problems,
+		notices: health.notices,
 		heartbeats:
 			health.heartbeats?.map((beat) => ({
 				name: beat.name,
@@ -132,5 +157,16 @@ export function healthJson(health: Health) {
 			...health.dead_letters,
 			oldest_at: at(health.dead_letters.oldest_at),
 		},
+		budgets:
+			health.budgets?.map((use) => ({
+				...use,
+				spent: cents(use.spent),
+				costs: {
+					events: cents(use.costs.events),
+					recordings: cents(use.costs.recordings),
+					evaluations: cents(use.costs.evaluations),
+				},
+				projected: use.projected === null ? null : cents(use.projected),
+			})) ?? null,
 	};
 }

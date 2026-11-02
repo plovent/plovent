@@ -35,6 +35,7 @@ export const ACTIVITY_SCOPES = [
 	"Alert",
 	"EventDefinition",
 	"PropertyDefinition",
+	"Project",
 ] as const;
 /**
  * PostHog's scope names: what the record is of. A flag, whoever changes it:
@@ -51,7 +52,9 @@ export const ACTIVITY_SCOPES = [
  * credential's change to one a person made, as an insight's share link's
  * turning on, and what came of them. And an event's or a property's
  * definition (API.md §4.6), which the library object keeps and records here
- * after, as share links are, whoever writes it.
+ * after, as share links are, whoever writes it. And the project's monthly
+ * budget (§3.10), whoever changes it, and a limited credential's raise asked
+ * of a person.
  */
 export type ActivityScope = (typeof ACTIVITY_SCOPES)[number];
 

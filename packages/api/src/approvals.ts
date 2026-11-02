@@ -391,6 +391,13 @@ const BINDINGS: Record<string, (e: Escalation, body: Body) => Promise<Bound | nu
 	refreshInsightSharing: insightAsked,
 	createInsightSharePassword: insightAsked,
 	deleteInsightSharePassword: insightAsked,
+	// A limited credential's raise of the monthly budget (§3.10): what its owner is told past.
+	updateBudget: async (e) => ({
+		scope: "Project",
+		item_id: e.project,
+		item_key: "monthly budget",
+		version: null,
+	}),
 	updateAlert: alertAsked,
 	deleteAlert: alertAsked,
 	deleteAlertDestinations: alertAsked,
@@ -450,7 +457,8 @@ export type RequestScope =
 	| "hog_function:write"
 	| "insight:write"
 	| "dashboard:write"
-	| "alert:write";
+	| "alert:write"
+	| "budget:write";
 
 /** What each operation a request makes again needs, where it is not its object's scope's. */
 const OPERATION_SCOPES: Readonly<Record<string, RequestScope>> = {
@@ -461,6 +469,8 @@ const OPERATION_SCOPES: Readonly<Record<string, RequestScope>> = {
 	updateFeature: "early_access_feature:write",
 	// An alert's destination is made again through its alert's route, which needs `hog_function:write` too.
 	createAlertDestination: "alert:write",
+	// A raise of the monthly budget (§3.10).
+	updateBudget: "budget:write",
 };
 
 /**
@@ -765,11 +775,12 @@ export async function listRequests(a: ApprovalsAsked): Promise<Response> {
 		scope !== "Destination" &&
 		scope !== "Insight" &&
 		scope !== "Dashboard" &&
-		scope !== "Alert"
+		scope !== "Alert" &&
+		scope !== "Project"
 	) {
 		throw invalid(
 			"invalid_choice",
-			"`scope` is FeatureFlag, Experiment, Cohort, Skill, Destination, Insight, Dashboard or Alert",
+			"`scope` is FeatureFlag, Experiment, Cohort, Skill, Destination, Insight, Dashboard, Alert or Project",
 			"scope",
 		);
 	}
@@ -860,12 +871,14 @@ async function decisionOf(a: ApprovalsAsked): Promise<string | null> {
 async function drift(store: FlagStore, request: ChangeRequest): Promise<string | null> {
 	// A skill's is its route's: a publish names the version it edits from, and a newer one is 409.
 	// An insight, a dashboard or an alert keeps no version: its call, made again, finds it or answers 404.
+	// The project's budget is always there: its call sets what was asked, whatever it is now.
 	if (
 		request.item_id === null ||
 		request.scope === "Skill" ||
 		request.scope === "Insight" ||
 		request.scope === "Dashboard" ||
-		request.scope === "Alert"
+		request.scope === "Alert" ||
+		request.scope === "Project"
 	)
 		return null;
 	const now =

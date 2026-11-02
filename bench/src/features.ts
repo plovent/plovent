@@ -40,7 +40,7 @@ const BLOCKS_PER_RECORDING = 50;
 /** A recording's blocks, gzipped. Not measured: a guess on the heavy side, as replay's full snapshots are large. */
 const RECORDING_BYTES = 1 * MB;
 /** A block's summary row, as `session_replay_events` is sent it, uncompressed JSON. */
-const REPLAY_ROW_BYTES = 400;
+export const REPLAY_ROW_BYTES = 400;
 /** How long recordings are kept: PostHog's default. */
 const REPLAY_RETENTION_DAYS = 30;
 
@@ -115,7 +115,7 @@ const STEPS_PER_CHECK = 4;
 // What each uses.
 
 /** Through a pipeline's SQL into its Parquet sink, both metered on the JSON sent. */
-const piped = (bytes: number): Use => ({
+export const piped = (bytes: number): Use => ({
 	pipelineTransformGb: bytes / GB,
 	pipelineSinkGb: bytes / GB,
 });

@@ -109,6 +109,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET`, `POST /v0/cohorts/{id}/persons`; `POST /v0/cohorts/{id}/persons/remove` | `cohort:read`; `cohort:write` to change | A static cohort's people: listed by person id, added and taken out by person id or distinct id; by a limited credential, only where no running flag reads it (§5.45) **[built]** |
 | | `GET`, `PUT /v0/group_types` | `group:read`; `group:write` to set | The project's group types, by the index a group flag names them by; set by hand for a project moved from PostHog (FLAGS.md §5) **[built]** |
 | Settings | `GET`, `PATCH /v0/project/settings` | `project:read`; `project:write` to change | The project's test account filters, path cleaning filters and own channel types, which questions read when they ask (§5.16) **[built]** |
+| | `PATCH /v0/project/budget` | `budget:write` | The project's monthly budget, over the deployment's: a limited credential lowers it at once and asks a person to raise it (§3.10, §5.45) **[built]** |
 | Actions | `GET`, `POST /v0/actions`; `GET`, `PATCH`, `DELETE /v0/actions/{id}` | `action:read`; `action:write` to change | PostHog's actions, which a question names in place of an event (§5.14) **[built]** |
 | | `GET /v0/actions/{id}/references` | `action:read` | The insights, cohorts and destinations that name an action (§5.28) **[built]** |
 | Insights | `GET`, `POST /v0/insights`; `GET`, `PATCH /v0/insights/{id}` | `insight:read`; `insight:write` to change | PostHog's saved insights: questions kept with a name, on dashboards (§5.28) **[built]** |
@@ -244,6 +245,7 @@ Scopes are written the way PostHog writes them:
 | `session_recording:write` | Deleting recordings. PostHog's scope | Irreversible |
 | `project:read` | The project's settings: its test account filters, path cleaning filters and own channel types (§5.16); and its Cloudflare connection, never its secrets (§5.22). PostHog's scope | Test account filters can name people's emails |
 | `project:write` | Changing them. PostHog's scope | — |
+| `budget:write` | Changing the project's monthly budget (§3.10): lowering it, and, for a limited credential, asking a person to raise it. Plovent's; the `agent` and `editor` templates' | A budget raised far past what the project spends no longer tells its owner of a flood |
 | `ingestion_warning:read` | Ingestion warnings: what ingest dropped for size (§4.7). PostHog's scope, which its v2 list of them asks | A warning names the person, and the distinct id their event carried |
 | `heatmap:read` | Heatmaps: `heatmap`, `scroll_depth` and `heatmap_events` (§5.17). PostHog's scope. `heatmap_events` needs `event:read` too, as an events list does: Plovent's own, stricter than PostHog | `heatmap_events` lists sessions and distinct ids |
 | `survey:read` | Surveys, their stats, responses and question labels (§5.19). PostHog's scope, which for responses also asks `query:read` | Responses are what people wrote, with their distinct ids |
@@ -901,6 +903,7 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
 | Events a request | 1,000 (`MAX_BATCH_EVENTS`), and `/s/`'s snapshots too. PostHog's capture counts only bytes; its one count is OpenTelemetry's 1,000 spans a request, and every SDK sends at most a few hundred a batch, posthog-js, posthog-node and `@plovent/browser` 100 | 413, which posthog-node answers by halving its batch; over Capture V1, `payload_too_large` |
 | Requests a minute a project, in each Cloudflare location | `INGEST_RATE_LIMIT`, 12,000 unless set; a project's own `rate_limit` in `PROJECTS` (§3.2), false for none | 429 with `Retry-After: 60`: capture's `rate limited`, as PostHog's capture answers its own limits; Capture V1's error `rate_limited`; `/flags`' PostHog's flags service's body, `{"type": "validation_error", "code": "rate_limit_exceeded", …}` |
 | Requests a minute from one client address to a project, in each location | `INGEST_CLIENT_RATE_LIMIT`, 1,200 unless set: twenty a second, a score of busy tabs behind one address (a tab sends about one a second at most); its own `client_rate_limit`. An IPv6 address counts by its /64 | The same |
+| What a project's events, recordings and AI evaluations may cost a calendar month (UTC) | `MONTHLY_BUDGET`, $100 unless set, in whole US dollars; its own `monthly_budget` in `PROJECTS`, false for none; over both, what `PATCH /v0/project/budget` sets | Told, not refused, as Cloudflare's budget alerts are: the hourly check says when the month passes 50, 80 and 100% of it, or is on pace to (§4.8), and all of it is still stored |
 | Events a project stores a UTC day | `DAILY_EVENT_QUOTA`, 1,000,000 unless set; its own `daily_event_quota`, false for none | As PostHog answers a project over its quota: capture takes and drops its events, `{"status": "Ok"}` over the first protocol, as PostHog's capture answers its billing limit so that no SDK sends them again; Capture V1 402 `billing_limit_exceeded`; OpenTelemetry 400; `/s/` 200 with `quota_limited: ["recordings"]`; remote config, and `/flags` asked for config, `quotaLimited: ["recordings"]` with `sessionRecording: false`, as PostHog's config says a project over its recordings quota |
 
 - **Rate limits** are Workers Rate Limiting, the `INGEST_RATE` binding, its
@@ -926,11 +929,55 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
   rather than off: without one, a stranger can make a deployment store as
   much as they like, where a million events a UTC day is far above a small
   or medium site and holds a flood to some thirty million events a month,
-  whose ingest and storage cost about $9 (`pnpm bench:month`), and whose rows
-  every later question would read. Flags are still evaluated over it: a
+  whose ingest and a year's storage cost about $64 past the plan's
+  allowances (`pnpm bench:month`), and whose rows every later question
+  would read. Flags are still evaluated over it: a
   stranger who spends a project's day should not be able to switch off what
   its flags show. `GET /v0` says each project's quota and its day so far
   (§4.1). Without `USAGE`, no quota is held.
+- **The month's budget** counts what the project kept past every allowance
+  of the Workers Paid plan, at Cloudflare's list price, from `bench:month`'s
+  model, written by `pnpm bench:prices`:
+  - **Events**, ingested and kept a year: $2.14 a million, so $100 is some
+    47 million, past what the daily quota lets through a month, with room
+    for the rest.
+  - **Recordings**: each block `/s/` writes, its request, R2 write, summary
+    row and log lines, $5.14 a million; and its gzipped bytes at R2's
+    storage, $0.015 a GB-month, for as long as the project keeps them
+    (`SESSION_RECORDING`'s 30 days to 5 years). Modelled, not measured: the
+    ingest lab sent no recordings, and a recording's size is a guess.
+  - **AI evaluations**: what each judged run's model call cost on Workers AI,
+    its tokens at the model's price, as its `$ai_evaluation` event says
+    (`$ai_total_cost_usd`). None on the project's own provider key, which
+    its provider bills, nor through AI Gateway, which has no price here.
+  - Not counted: questions, logs, traces and metrics, destinations, batch
+    exports and imports, and the Workers Paid plan's own $5.
+
+  Its usage object keeps each month's events beside the days', and the
+  rest by month. The hourly check reads each project's month and
+  says, as a notice (§4.8), when it passes 50, 80 or 100% (`budget`, its
+  subject the project and the share), or is on pace to pass it before it
+  does (`budget_projected`): the month so far, and its last whole days'
+  pace, up to seven, carried to its end. A notice is not a problem: nothing
+  is broken, so the deployment stays `ok`. Each mark is logged as an error
+  once a month, so its Workers Issue, which the account's notification
+  policy emails, is raised once, and is recorded as the project's ingestion
+  warning (§4.7), where its owner looks. Past
+  100% the events are still stored: a budget is told, not a cap, as
+  Cloudflare's are; the daily quota is the cap until there is a monthly one.
+  `GET /v0` says the project's budget and its month, what it cost by each
+  (§4.1), `GET /v0/health` every project's. Without `USAGE`, no budget is
+  held.
+- **Changing it.** `PATCH /v0/project/budget` (`budget:write`) sets the
+  project's own, `{"monthly_budget": 250}` in whole dollars, or `null` for
+  the deployment's; it answers the budget held to, the project's own and the
+  deployment's. A limited credential, an agent's, lowers it at once, and
+  asks a person to raise it, `null` back to a higher deployment's among
+  that: refused `agent_budget_raise`, made a change request where the
+  project has approvals on (§5.45), which a person with `budget:write`
+  approves. `dry_run` answers without changing it. Every change is recorded
+  in the activity record as the `Project`'s `monthly_budget`, with who made
+  it and its `reason`. The MCP server's `set_budget` calls it (§9).
 - **What a browser does with them.** posthog-js and `@plovent/browser`
   throw nothing at the page: each drops a capture or a recording refused
   429, as posthog-js's retry queue drops a 4xx, rather than send it again
@@ -1055,7 +1102,7 @@ what exists and what it is called.
   "parked": ["ai_observability", "batch_exports", "data_modeling", "early_access_features", "endpoints", "evaluations", "logs", "metrics", "notebooks", "prompts", "revenue_analytics", "subscriptions", "surveys", "tracing", "warehouse"],
   "data": { "first_event_at": "2026-09-21T19:04:26Z", "last_event_at": "2026-09-23T15:56:59Z" },
   "limits": { "max_body_bytes": 65536, "max_notebook_body_bytes": 1179648, "max_cells": 100000, "max_page_rows": 50000, "max_bytes": 10000000000, "token_hourly_bytes": 20000000000 },
-  "ingest": { "daily_event_quota": 1000000, "events_today": 48210, "over_quota": false, "rate_limit": 12000, "client_rate_limit": 1200, "max_batch_events": 1000 },
+  "ingest": { "daily_event_quota": 1000000, "events_today": 48210, "over_quota": false, "monthly_budget": 100, "month": { "month": "2026-10", "events": 1402336, "spent": 3.12, "costs": { "events": 3, "recordings": 0.12, "evaluations": 0 }, "projected": 6.05 }, "rate_limit": 12000, "client_rate_limit": 1200, "max_batch_events": 1000 },
   "token": { "label": "grafana", "scopes": ["query:read"], "projects": ["app"], "template": "custom", "limited": true }
 }
 ```
@@ -1063,7 +1110,10 @@ what exists and what it is called.
 `ingest` **[built]** is the project's public ingest's limits (§3.10): the
 events it stores a UTC day and what it has stored today, as the deployment
 has counted them, and whether it is over, which is why its events stop
-being stored; the requests a minute it takes in each location and from each
+being stored; its `monthly_budget`, in US dollars, and its `month` against
+it, the month's `events`, what it cost (`spent`), by `costs` (`events`,
+`recordings`, `evaluations`), and what the month will have cost at its pace
+(`projected`, null on its first day); the requests a minute it takes in each location and from each
 client address; and the most events one request may carry. Each is null
 where none is held: no quota without `USAGE`, no rate limit without
 `INGEST_RATE`. Null as a whole where they could not be read.
@@ -1541,6 +1591,12 @@ its newer list asks, as this one asks none an API key can hold.
   `reason`, `attempts`, `replays` and the bucket `key` it is kept under, its
   step `ingest`, `spill` or `queue`. PostHog's ingestion stalls rather than
   give up, so has none.
+- **And `budget_reached` and `budget_projected`**, Plovent's, category
+  `quota`, PostHog's, which it has no type in; severity `warning`, as the
+  events are still stored: a project's month past 50, 80 or 100% of its
+  budget (§3.10), with its `percent`, or on pace to pass it, each with the
+  `month`, `budget`, `spent`, `costs`, `projected` and `events`, its step `budget`,
+  recorded by the hourly check once a month.
 - **`q`** keeps the warnings whose type or details hold it, case and all, as
   PostHog's search does: a distinct id, say. Blank is none.
 - **Sent once an hour**, a project and type, from each isolate, as PostHog's
@@ -1572,6 +1628,7 @@ it.
   "status": "unhealthy",
   "checked_at": "2026-10-16T10:20:00Z",
   "version": { "id": "3f7a…", "tag": null, "timestamp": "2026-10-16T09:58:01Z" },
+  "notices": [],
   "problems": [
     { "code": "late", "subject": "cron:reconcile", "detail": "last went well at 2026-10-16T07:15:02Z; it was due again by 2026-10-16T09:25:02Z" }
   ],
@@ -1583,7 +1640,11 @@ it.
   "daily_job": { "started_at": "2026-10-16T03:15:01Z", "ended_at": "2026-10-16T03:18:40Z", "exit_code": 0, "reason": null },
   "erasures": { "pending": 0, "oldest_pending_at": null },
   "dropped_rows": { "from": "2026-10-15T10:00:00Z", "to": "2026-10-16T10:00:00Z", "rows": [] },
-  "dead_letters": { "days": 28, "batches": 0, "events": 0, "oldest_at": null, "to_replay": 0, "by_reason": {}, "truncated": false }
+  "dead_letters": { "days": 28, "batches": 0, "events": 0, "oldest_at": null, "to_replay": 0, "by_reason": {}, "truncated": false },
+  "budgets": [
+    { "project": "default", "budget": 100, "month": "2026-10", "events": 1402336, "spent": 3.12,
+      "costs": { "events": 3, "recordings": 0.12, "evaluations": 0 }, "projected": 6.05 }
+  ]
 }
 ```
 
@@ -1663,7 +1724,14 @@ it.
 - **Problems' codes:** `late`, `daily_job_failed`, `erasure_waiting`,
   `rows_dropped` (its subject the pipeline), `dropped_rows_unread` (the
   analytics API refused or did not answer), `dead_letters` (its subject
-  `ingest`), and `unreadable` (an object did not answer).
+  `ingest`), and `unreadable` (an object did not answer). Any makes the
+  deployment `unhealthy`.
+- **Notices** say what is not broken, and leave it `ok`: `budget` (its
+  subject a project and the share of its budget its month passed,
+  `default 80%`) and `budget_projected` (its subject a project on pace to
+  pass its budget), each logged once a month rather than every hour.
+- **Budgets**, each project's month against its budget (§3.10), from its
+  usage object: those with one; null without `USAGE`.
 
 ---
 
@@ -11048,6 +11116,13 @@ person the same way.
   approval page by a person whose cap holds it, as the page's token
   carries it, or with a person's own token.
 
+**The monthly budget** (§3.10), `PATCH /v0/project/budget` and the MCP
+server's `set_budget`, with `budget:write`, which the `agent` template
+holds: a limited credential lowers it at once, as the user asks, and its
+raise is refused `agent_budget_raise` and asked of a person, the request's
+scope `Project`, decided with `budget:write`. What the owner is told past
+is theirs to move up; telling them less is never held up.
+
 **The activity record.** Every write to a flag, an experiment or a cohort,
 by any route and any caller, is kept in the project's flags object in the same
 write as the change: refused writes record nothing. Each entry keeps the
@@ -13290,6 +13365,7 @@ the extension.
 | `launch_experiment`, `pause_experiment`, `resume_experiment`, `end_experiment`, `ship_variant`, `set_experiment_rollout` | `POST /v0/experiments/{id}/launch`, `/pause`, `/resume`, `/end`, `/ship_variant`, `/rollout` | `experiment:write` |
 | `guardrails` | `GET /v0/flags/{key}/guardrails`, `/v0/experiments/{id}/guardrails` | `feature_flag:read` or `experiment:read` |
 | `set_guardrails` | `POST /v0/flags/{key}/guardrails`, `/v0/experiments/{id}/guardrails` | `feature_flag:write` or `experiment:write` |
+| `set_budget` | `PATCH /v0/project/budget`: lowered at once; a limited credential's raise a change request | `budget:write` |
 | `revert_change` | `POST /v0/activity/{id}/revert` | `feature_flag:write` or `experiment:write`, as what it changes needs; `cohort:write`, `event_definition:write` or `property_definition:write` for a cohort's or a definition's |
 | `notebooks`, `notebook` | `GET /v0/notebooks`, `/{short_id}` | `notebook:read` |
 | `recording_playlists`, `recording_playlist` | `GET /v0/session_recording_playlists`, `/{short_id}` | `session_recording_playlist:read` |

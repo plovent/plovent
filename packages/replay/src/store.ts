@@ -66,6 +66,8 @@ export interface StoredRecordings {
 	/** Blocks written, one a session. */
 	blocks: number;
 	events: number;
+	/** Their bytes as written, gzipped, times the months they are kept: what R2 bills them for. */
+	byteMonths: number;
 	/** Why the rest were not kept, as PostHog's consumer names it, with how many. */
 	dropped: Partial<Record<Extract<BlockOutcome, { kind: "dropped" }>["reason"], number>>;
 }
@@ -89,7 +91,7 @@ export async function storeRecordings(
 	ports: { store: RecordingStore; rows: RecordingRowSink; console?: ConsoleLogSink },
 ): Promise<StoredRecordings> {
 	const { projectId, settings } = input;
-	const result: StoredRecordings = { blocks: 0, events: 0, dropped: {} };
+	const result: StoredRecordings = { blocks: 0, events: 0, byteMonths: 0, dropped: {} };
 	const rows: RecordingRow[] = [];
 	const lines: ConsoleLogRow[] = [];
 
@@ -114,9 +116,11 @@ export async function storeRecordings(
 				summary.last_timestamp,
 				suffix,
 			);
-			await ports.store.put(key, await compressBlock(outcome.lines));
+			const block = await compressBlock(outcome.lines);
+			await ports.store.put(key, block);
 			const personId = await input.personIdOf(session.distinctId);
 			const retentionDays = RETENTION_DAYS[settings.retention];
+			result.byteMonths += (block.byteLength * retentionDays) / 30;
 			for (const line of outcome.console) {
 				lines.push({
 					project_id: projectId,

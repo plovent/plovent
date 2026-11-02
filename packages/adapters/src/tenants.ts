@@ -23,6 +23,7 @@ export type TenantSettings = Pick<
 	| "heatmaps_opt_in"
 	| "capture_dead_clicks"
 	| "daily_event_quota"
+	| "monthly_budget"
 	| "rate_limit"
 	| "client_rate_limit"
 >;
@@ -67,6 +68,9 @@ export function tenantSettingsFromVars(vars: object): TenantSettings {
 	// The day's events, where set: false for none; unset, the default holds where it is counted.
 	const quota = countOrOff("DAILY_EVENT_QUOTA", read("DAILY_EVENT_QUOTA"));
 	if (quota !== undefined) settings.daily_event_quota = quota === false ? null : quota;
+	// The month's budget in whole dollars, where set: false for none; unset, the default.
+	const budget = countOrOff("MONTHLY_BUDGET", read("MONTHLY_BUDGET"));
+	if (budget !== undefined) settings.monthly_budget = budget === false ? null : budget;
 	const recording = read("SESSION_RECORDING");
 	if (recording !== undefined && recording !== false && recording !== "false") {
 		const retention = recording === true || recording === "true" ? "30d" : recording;

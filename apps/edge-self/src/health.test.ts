@@ -9,7 +9,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	ALARM_GRACE_MS,
 	type Beat,
+	budgetNotices,
 	checkedHour,
+	checkHealth,
 	CRON,
 	CRON_ALLOWANCE_MS,
 	CronRun,
@@ -521,5 +523,104 @@ describe("the check", () => {
 			erasures: null,
 			version: null,
 		});
+	});
+});
+
+describe("a project's budget", () => {
+	const window = checkedHour(NOW);
+	const use = (spent: number, projected: number | null) => ({
+		project: "shop",
+		budget: 50,
+		month: "2026-10",
+		events: 1_000,
+		spent,
+		costs: { events: spent - 1, recordings: 1, evaluations: 0 },
+		projected,
+	});
+	const notices = (spent: number, projected: number | null) =>
+		budgetNotices(use(spent, projected)).map(({ notice }) => notice);
+
+	it("is a notice past 50, 80 and 100%, its share in the subject so each is its own issue", () => {
+		expect(notices(10, 20)).toEqual([]);
+		expect(budgetNotices(use(26, 45))).toEqual([
+			{
+				mark: "50",
+				notice: {
+					code: "budget",
+					subject: "shop 50%",
+					detail:
+						"2026-10 has cost $26.00 of its $50.00 budget: 1000 events $25.00, recordings $1.00, AI evaluations $0.00; on pace for $45.00 by the month's end",
+				},
+			},
+		]);
+		expect(notices(51, null)).toEqual([
+			{
+				code: "budget",
+				subject: "shop 100%",
+				detail:
+					"2026-10 has cost $51.00 of its $50.00 budget: 1000 events $50.00, recordings $1.00, AI evaluations $0.00; still stored",
+			},
+		]);
+	});
+
+	it("is a notice on pace to pass it, before it does", () => {
+		expect(budgetNotices(use(41, 75)).map(({ mark }) => mark)).toEqual(["80", "projected"]);
+		expect(notices(5, 75)).toEqual([
+			{
+				code: "budget_projected",
+				subject: "shop",
+				detail:
+					"2026-10 has cost $5.00 of its $50.00 budget: 1000 events $4.00, recordings $1.00, AI evaluations $0.00; on pace for $75.00 by the month's end",
+			},
+		]);
+	});
+
+	it("leaves the deployment ok: a notice beside the problems, not one of them", async () => {
+		const health = await healthOf(
+			{ budgets: async () => [use(10, 20), { ...use(45, 60), project: "blog" }] },
+			NOW,
+			window,
+		);
+		expect(health.status).toBe("ok");
+		expect(health.problems).toEqual([]);
+		expect(health.notices.map((notice) => [notice.code, notice.subject])).toEqual([
+			["budget", "blog 80%"],
+			["budget_projected", "blog"],
+		]);
+		expect(health.budgets).toHaveLength(2);
+		const unread = await healthOf(
+			{
+				budgets: async () => {
+					throw new Error("the object is down");
+				},
+			},
+			NOW,
+			window,
+		);
+		expect(unread.problems).toEqual([
+			{ code: "unreadable", subject: "budgets", detail: "could not be read (Error)" },
+		]);
+	});
+
+	it("is logged once a month a mark, from the cron, and a failure to tell fails nothing else", async () => {
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		vi.spyOn(console, "log").mockImplementation(() => {});
+		const told = new Set<string>();
+		const budgets = {
+			uses: async () => [use(10, 20), { ...use(45, 60), project: "blog" }],
+			tell: async (month: ReturnType<typeof use>, mark: string) => {
+				if (mark === "projected") throw new Error("the usage object is down");
+				const key = `${month.project} ${mark}`;
+				if (told.has(key)) return false;
+				told.add(key);
+				return true;
+			},
+		};
+		await checkHealth({}, NOW, budgets);
+		await checkHealth({}, NOW + HOUR, budgets);
+		const logged = errors.mock.calls.map((call) => call[0]);
+		expect(logged.filter((line) => line === "health: budget blog 80%")).toHaveLength(1);
+		expect(logged).not.toContain("health: budget_projected blog");
+		expect(logged.filter((line) => line === "budget not told")).toHaveLength(2);
 	});
 });

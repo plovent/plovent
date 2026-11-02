@@ -51,6 +51,7 @@ export { storedJson } from "./stored-json.ts";
 
 export type { Price } from "./pricing.ts";
 export { PRICING } from "./pricing.ts";
+export { USD_PER_MILLION_EVENTS, USD_PER_MILLION_RECORDING_BLOCKS } from "./event-cost.gen.ts";
 
 export type { HeatmapRow } from "./heatmap.ts";
 export { HEATMAP_SCALE_FACTOR, HEATMAPS_SCHEMA, HEATMAPS_TABLE } from "./heatmap.ts";

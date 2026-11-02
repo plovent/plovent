@@ -20,7 +20,7 @@ import {
 	trendQuery,
 } from "@plovent/query";
 import { PRICING } from "@plovent/schema";
-import { bill, METERS, together, type Use } from "./bill.ts";
+import { atListPrice, bill, METERS, together, type Use } from "./bill.ts";
 import { DEFAULT_PROFILE } from "./generate.ts";
 import { simulate } from "./simulate.ts";
 
@@ -479,6 +479,47 @@ export const logged = (use: Use): Use => {
 };
 
 export const billed = (use: Use) => sum(bill(logged(use)).values());
+
+/** Each allowance the core draws on: its meter, its name, its unit, and what an event uses of it. */
+export const ALLOWANCES: Array<[keyof typeof METERS, string, string, number]> = [
+	...(
+		[
+			["workerRequests", "Workers requests", "requests"],
+			["workerCpuMs", "Workers CPU", "CPU-ms"],
+			["queueOperations", "Queues", "operations"],
+			["logIngestedGb", "Workers Logs, ingested", "GB"],
+			["objectRequests", "Durable Object requests", "requests"],
+			["objectGbSeconds", "Durable Object duration", "GB-s"],
+			["objectRowsWritten", "Durable Object rows written", "rows"],
+			["pipelineTransformGb", "Pipelines, transform", "GB"],
+			["pipelineSinkGb", "Pipelines, sink", "GB"],
+			["classA", "R2 writes", "operations"],
+		] as const
+	).map(
+		([meter, name, unit]) =>
+			[meter, name, unit, (logged(ingesting(1e6, "anonymous"))[meter] ?? 0) / 1e6] as [
+				keyof typeof METERS,
+				string,
+				string,
+				number,
+			],
+	),
+	[
+		"storedGbMonths",
+		`R2 storage, ${MONTHS_KEPT} months kept`,
+		"GB-months",
+		(MONTHS_KEPT * parquetPerEvent) / 1e9,
+	],
+	["compactedGb", "Compaction", "GB", parquetPerEvent / 1e9],
+];
+/**
+ * Ingest and a year's storage of a million events past every allowance, at
+ * list price: what a deployment's budget counts each stored event at
+ * (`pnpm bench:prices` writes it into @plovent/schema's `event-cost.gen.ts`).
+ */
+export const USD_PER_MILLION_EVENTS = atListPrice(
+	Object.fromEntries(ALLOWANCES.map(([meter, , , use]) => [meter, use * 1e6])),
+);
 
 /** The core's month at `volume`, its questions over `days` windows: the tables' Total. */
 export function core(volume: number, days: number, people: People = "anonymous"): number {

@@ -177,6 +177,7 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 	"/v0/endpoint_usage": "endpoints' runs' counts, kept in the library object",
 	"/v0/group_types": "group type indexes, which read no event, and setting them",
 	"/v0/ingestion_warnings": "what ingest dropped, kept by the person objects: reads no event",
+	"/v0/project/budget": "the project's monthly budget, kept in its settings: reads no event",
 	"/v0/project/settings":
 		"the project's settings, which read no event; the questions reading them are held to PostHog's tests in `settings.node.test.ts`",
 	"/v0/privacy/notice":

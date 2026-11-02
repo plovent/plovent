@@ -158,7 +158,8 @@ export interface Refused {
 		| "agent_destination_review"
 		| "agent_share_review"
 		| "agent_alert_creates"
-		| "agent_real_time_alerts";
+		| "agent_real_time_alerts"
+		| "agent_budget_raise";
 	detail: string;
 	/** 429 where waiting is the answer, else 403. */
 	status: 403 | 429;
@@ -214,6 +215,7 @@ const RANK: Record<Refused["code"], number> = {
 	agent_cohort_read: 6,
 	agent_skill_review: 9,
 	agent_destination_review: 9,
+	agent_budget_raise: 9,
 	agent_share_review: 9,
 	agent_no_ship: 7,
 	agent_no_stop: 7,
@@ -406,6 +408,19 @@ export const DESTINATION_REVIEW: Refused = {
 	detail:
 		"A destination sends the project's data out, so a limited credential's write that makes one, or changes where or what it sends, or turns it back on, is made only once a person with full access approves it, as a change request where the project has approvals on. Turning one off and deleting it are made at once.",
 };
+
+/**
+ * A limited credential's raise of the project's monthly budget (API.md
+ * §3.10): what its owner is told past is theirs to move up, so it is made
+ * once a person with full access approves it, as a change request where the
+ * project has approvals on. Lowering it is made at once.
+ */
+export const budgetRaise = (from: number | null, to: number | null): Refused => ({
+	code: "agent_budget_raise",
+	status: 403,
+	detail: `The project's monthly budget is ${from === null ? "none" : `$${from}`}: a limited credential lowers it at once, but raises it${to === null ? " to none" : ` to $${to}`} only once a person with full access approves, as a change request where the project has approvals on.`,
+	extra: { monthly_budget: from, asked: to },
+});
 
 /**
  * An insight, a dashboard or an alert a person made (API.md §5.45): a

@@ -116,6 +116,7 @@ const CONSENT_DEFAULTS = {
 
 const REPLAY_UNSET = {
 	session_recording_sample_rate: null,
+	monthly_budget: null,
 	session_recording_minimum_duration_milliseconds: null,
 	session_recording_linked_flag: null,
 	session_recording_network_payload_capture_config: null,

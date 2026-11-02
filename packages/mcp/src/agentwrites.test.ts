@@ -366,6 +366,8 @@ describe("the tools' list", () => {
 			"create_alert",
 			"update_alert",
 			"delete_alert",
+			// The budget is told past, never refused at: lowered at once, raised by a person.
+			"set_budget",
 		]);
 		for (const tool of TOOLS.filter((one) => one.writes && !outside.has(one.name))) {
 			expect(tool.feature, tool.name).toEqual(["flags", "agent_writes"]);

@@ -3726,6 +3726,42 @@ const FLAG_TOOLS: readonly Tool[] = [
 		},
 	},
 	{
+		name: "set_budget",
+		title: "Set the monthly budget",
+		description:
+			"Set the project's monthly budget in whole US dollars, or null for the deployment's: what its stored events, recordings and AI evaluations may cost a calendar month before its owner is told (at 50, 80 and 100%, and when on pace to pass it). Past it nothing is refused. `project`'s `ingest.month` says the month so far. Lowering it is made at once; where your credential is limited, raising it becomes a change request a person decides (`change_request`), and only when the user asked for it. Every change is recorded.",
+		scopes: ["budget:write"],
+		feature: ["flags", "agent_writes"],
+		writes: true,
+		idempotent: true,
+		inputSchema: {
+			type: "object",
+			properties: {
+				monthly_budget: {
+					type: ["integer", "null"],
+					minimum: 1,
+					description: "Whole US dollars a month; null for the deployment's",
+				},
+				...DRY_RUN,
+				...NOTE,
+			},
+			required: ["monthly_budget"],
+			additionalProperties: false,
+		},
+		outputSchema: answer("BudgetAnswer"),
+		request: (args) => {
+			const noted = noteHeaders(args);
+			return "refused" in noted
+				? noted
+				: {
+						method: "PATCH",
+						path: "/v0/project/budget",
+						body: withoutNote(args),
+						headers: noted.headers,
+					};
+		},
+	},
+	{
 		name: "set_flag_rollout",
 		title: "Set a flag's rollout",
 		description: `Set the share of people one of a flag's rules reaches, and nothing else of the flag: \`rule_id\` names the rule where it has more than one with a rollout. Setting the share it already has writes nothing. ${POLICY}`,

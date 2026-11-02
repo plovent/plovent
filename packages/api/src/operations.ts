@@ -326,6 +326,7 @@ export const OPERATIONS = [
 			"insight:write",
 			"dashboard:write",
 			"alert:write",
+			"budget:write",
 		],
 	},
 	{
@@ -343,6 +344,7 @@ export const OPERATIONS = [
 			"insight:write",
 			"dashboard:write",
 			"alert:write",
+			"budget:write",
 		],
 	},
 	{ id: "listCohorts", method: "GET", path: "/v0/cohorts", needs: "cohort:read" },
@@ -1474,6 +1476,8 @@ export const OPERATIONS = [
 		path: "/v0/project/settings",
 		needs: "project:write",
 	},
+	// The monthly budget (§3.10): lowered by anyone who may, raised by a limited credential only once a person approves.
+	{ id: "updateBudget", method: "PATCH", path: "/v0/project/budget", needs: "budget:write" },
 	{ id: "groupTypes", method: "GET", path: "/v0/group_types", needs: "group:read" },
 	{
 		id: "ingestionWarnings",

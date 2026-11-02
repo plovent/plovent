@@ -84,6 +84,7 @@ function deployment(token: string) {
 					: null,
 		},
 		clock: { now: () => now },
+		meter: { record: () => {} },
 	} as unknown as IngestDeps;
 	const send = (at: number, request: Request) => {
 		now = at;

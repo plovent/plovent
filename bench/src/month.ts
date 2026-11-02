@@ -17,27 +17,27 @@
  * Usage: pnpm bench:month [--events 100000]
  */
 
-import { atListPrice, bill, METERS, together } from "./bill.ts";
+import { bill, METERS, together } from "./bill.ts";
 import { POSTHOG_LIST_USD, posthogAnalyticsUsd } from "./cost.ts";
 import { featureLines, SCENARIO } from "./features.ts";
 import {
+	ALLOWANCES,
 	ask,
 	asking,
 	billed,
 	core,
 	EVENTS_PER_NEW_VISITOR,
-	ingesting,
 	logged,
 	MEASURED,
 	EVENTS_LAYOUT,
 	MONTHS_KEPT,
-	parquetPerEvent,
 	perEvent,
 	QUESTIONS,
 	running,
 	sum,
 	tablesAt,
 	UNMODELLED,
+	USD_PER_MILLION_EVENTS,
 } from "./month-model.ts";
 import { AMPLITUDE_PLUS, MIXPANEL_GROWTH, type Plan, planFor } from "./rivals.ts";
 
@@ -165,47 +165,12 @@ for (const volume of RIVAL_VOLUMES) {
 	);
 }
 
-/** Each allowance the core draws on: its meter, its name, its unit, and what an event uses of it. */
-const ALLOWANCES: Array<[keyof typeof METERS, string, string, number]> = [
-	...(
-		[
-			["workerRequests", "Workers requests", "requests"],
-			["workerCpuMs", "Workers CPU", "CPU-ms"],
-			["queueOperations", "Queues", "operations"],
-			["logIngestedGb", "Workers Logs, ingested", "GB"],
-			["objectRequests", "Durable Object requests", "requests"],
-			["objectGbSeconds", "Durable Object duration", "GB-s"],
-			["objectRowsWritten", "Durable Object rows written", "rows"],
-			["pipelineTransformGb", "Pipelines, transform", "GB"],
-			["pipelineSinkGb", "Pipelines, sink", "GB"],
-			["classA", "R2 writes", "operations"],
-		] as const
-	).map(
-		([meter, name, unit]) =>
-			[meter, name, unit, (logged(ingesting(1e6, "anonymous"))[meter] ?? 0) / 1e6] as [
-				keyof typeof METERS,
-				string,
-				string,
-				number,
-			],
-	),
-	[
-		"storedGbMonths",
-		`R2 storage, ${MONTHS_KEPT} months kept`,
-		"GB-months",
-		(MONTHS_KEPT * parquetPerEvent) / 1e9,
-	],
-	["compactedGb", "Compaction", "GB", parquetPerEvent / 1e9],
-];
 const covered = ALLOWANCES.map(([meter, name, unit, use]) => ({
 	meter,
 	name,
 	unit,
 	events: METERS[meter].included / use,
 }));
-const pastAll = atListPrice(
-	Object.fromEntries(ALLOWANCES.map(([meter, , , use]) => [meter, use * 1e6])),
-);
 
 console.log(`\n## What the plan's allowances cover
 
@@ -222,7 +187,7 @@ for (const allowance of covered) {
 }
 console.log(`
 So ingest and storage cost the plan alone to about ${events(Math.min(...covered.map((allowance) => allowance.events)))} events a
-month, and ${usd(pastAll)} a million events past every allowance. Questions draw on
+month, and ${usd(USD_PER_MILLION_EVENTS)} a million events past every allowance. Questions draw on
 R2 SQL's own ${METERS.scannedBytes.included / 1e9} GB of scans a month.
 `);
 

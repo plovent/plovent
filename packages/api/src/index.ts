@@ -41,7 +41,14 @@ export {
 	type EvaluationsDeps,
 } from "./evaluationroutes.ts";
 export { EXPORT_TTL_MS, sweepExports } from "./exports.ts";
-export type { DeadLetters, DroppedRows, Health, HealthProblem, Heartbeat } from "./health.ts";
+export type {
+	Budget,
+	DeadLetters,
+	DroppedRows,
+	Health,
+	HealthProblem,
+	Heartbeat,
+} from "./health.ts";
 export { openApi } from "./openapi.ts";
 // The products a deployment parks (API.md §3.12), as `GET /v0` names them.
 export type { Product } from "@plovent/schema";
@@ -82,3 +89,4 @@ export {
 	type TokenRecord,
 	type TokenStore,
 } from "./tokens.ts";
+export { budgetSetOf } from "./settings.ts";

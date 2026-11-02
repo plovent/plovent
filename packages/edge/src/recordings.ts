@@ -75,8 +75,9 @@ export async function handleRecordings(
 		}
 
 		const sessions = readRecordings(events, request.headers.get("user-agent"));
+		let stored: Awaited<ReturnType<typeof storeRecordings>>;
 		try {
-			await storeRecordings(
+			stored = await storeRecordings(
 				{
 					projectId: tenant.project_id,
 					personIdOf: (distinctId) => personIdFor(tenant.project_id, distinctId),
@@ -92,6 +93,16 @@ export async function handleRecordings(
 			// the SDK's retry is safe: posthog-js retries any 5xx.
 			console.error("recordings not stored", error);
 			return errorResponse(request, 503, "transient error, please retry");
+		}
+		// Counted toward the project's monthly budget (API.md §3.10).
+		if (stored.blocks > 0) {
+			deps.meter.record(tenant.project_id, {
+				events: 0,
+				bytes_in: 0,
+				do_touches: 0,
+				recording_blocks: stored.blocks,
+				recording_byte_months: stored.byteMonths,
+			});
 		}
 		return captureOk(request);
 	} catch (error) {

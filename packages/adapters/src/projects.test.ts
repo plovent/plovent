@@ -110,6 +110,7 @@ describe("StaticProjectRegistry", () => {
 	it("takes each project's ingest limits and events' retention, over the deployment's", async () => {
 		const registry = StaticProjectRegistry.fromVars({
 			DAILY_EVENT_QUOTA: "500000",
+			MONTHLY_BUDGET: "20",
 			EVENTS_RETENTION_DAYS: 365,
 			PROJECTS: [
 				{ id: "shop", token: "phc_shop" },
@@ -117,6 +118,7 @@ describe("StaticProjectRegistry", () => {
 					id: "blog",
 					token: "phc_blog",
 					daily_event_quota: false,
+					monthly_budget: false,
 					rate_limit: 24_000,
 					client_rate_limit: false,
 					events_retention_days: 30,
@@ -129,12 +131,14 @@ describe("StaticProjectRegistry", () => {
 			enabled: true,
 			quota: null,
 			daily_event_quota: 500_000,
+			monthly_budget: 20,
 		});
 		expect(await registry.byToken("phc_blog")).toEqual({
 			project_id: "blog",
 			enabled: true,
 			quota: null,
 			daily_event_quota: null,
+			monthly_budget: null,
 			rate_limit: 24_000,
 			client_rate_limit: false,
 		});
@@ -167,6 +171,7 @@ describe("StaticProjectRegistry", () => {
 		expect(refused({ rate_limit: 0 })).toThrow("PROJECTS[0].rate_limit must be a positive whole");
 		expect(refused({ client_rate_limit: "lots" })).toThrow("PROJECTS[0].client_rate_limit");
 		expect(refused({ daily_event_quota: 1.5 })).toThrow("DAILY_EVENT_QUOTA must be a positive");
+		expect(refused({ monthly_budget: "lots" })).toThrow("MONTHLY_BUDGET must be a positive");
 		expect(refused({ events_retention_days: -1 })).toThrow("PROJECTS[0].events_retention_days");
 		expect(refused({}, { DAILY_EVENT_QUOTA: "unlimited" })).toThrow(
 			/^DAILY_EVENT_QUOTA must be a positive whole number/,

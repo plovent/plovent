@@ -83,7 +83,11 @@ describe("storeRecordings", () => {
 	it("writes a block a session, under its retention, project and session, by its start", async () => {
 		const uuid = "0192e72a-1dd2-7714-8000-8b3e4c123456";
 		const { result, blocks, rows } = await store(request([{ id: "s1", uuid }, { id: "s2" }]));
-		expect(result).toEqual({ blocks: 2, events: 4, dropped: {} });
+		expect(result).toMatchObject({ blocks: 2, events: 4, dropped: {} });
+		// Each block's gzipped bytes, kept 30 days: a month each.
+		expect(result.byteMonths).toBe(
+			[...blocks.values()].reduce((sum, block) => sum + block.byteLength, 0),
+		);
 		const keys = [...blocks.keys()].sort();
 		expect(keys[0]).toBe(
 			`recordings/30d/p1/s1/${NOW}-${NOW + 1000}-0192e72a1dd2771480008b3e4c123456`,

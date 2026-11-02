@@ -23,6 +23,7 @@ export const SCOPES = [
 	"session_recording:write",
 	"project:read",
 	"project:write",
+	"budget:write",
 	"ingestion_warning:read",
 	"heatmap:read",
 	"survey:read",
@@ -92,7 +93,8 @@ export const READ_SCOPES = SCOPES.filter((scope): scope is ReadScope => scope.en
  * grants full access; what is written about events and properties; and the
  * project's skills and destinations, which a limited credential's write asks
  * of a person wherever it would send anew; and insights and alerts, which an
- * alert is made of: each of those the `agent` template ticks. Surveys, early access features
+ * alert is made of; and the monthly budget, which a limited credential may
+ * lower and asks a person to raise: each of those the `agent` template ticks. Surveys, early access features
  * and cohorts, held to the same policy wherever they widen whom flags reach,
  * are offered unticked; and dashboards, whose limited credentials' changes
  * to a person's, and share links opened, are asked of a person (§5.45), so
@@ -114,6 +116,7 @@ export const OAUTH_WRITES = [
 	"early_access_feature:write",
 	"cohort:write",
 	"dashboard:write",
+	"budget:write",
 ] as const satisfies readonly Scope[];
 
 /** What OAuth may grant: every read, and the writes it offers. */
@@ -144,6 +147,8 @@ export const DESCRIPTIONS: Record<Scope, string> = {
 	"session_recording:write": "Deleting session recordings",
 	"project:read": "The project's settings: test account filters, path cleaning and channel types",
 	"project:write": "Changing the project's settings",
+	"budget:write":
+		"Changing the project's monthly budget: lowering it, and asking a person to raise it",
 	"ingestion_warning:read":
 		"Ingestion warnings: what ingest dropped for size, naming the people it happened to",
 	"heatmap:read": "Heatmaps and scroll depth",
@@ -282,6 +287,7 @@ const BUILT: readonly Scope[] = [
 	"evaluation:write",
 	"event_definition:write",
 	"property_definition:write",
+	"budget:write",
 ];
 
 /**
@@ -309,7 +315,8 @@ export const PRESETS = {
 	 * waiting for a person's approval (§5.25); and insights and alerts, to
 	 * watch the project's numbers and say when they move (§5.28, §5.29),
 	 * only where an alert sends waiting for a person.
-	 * Not the project's settings, which reach consent and privacy: a person's.
+	 * Not the project's settings, which reach consent and privacy: a person's;
+	 * but its monthly budget, lowered on its own, raised by a person (§3.10).
 	 * Rows of people's data (events, persons, heatmaps' points, SQL) only
 	 * where the maker adds their scopes.
 	 */
@@ -332,6 +339,8 @@ export const PRESETS = {
 		"hog_function:write",
 		"insight:write",
 		"alert:write",
+		// Its budget: lower on its own, higher only where a person approves (§3.10).
+		"budget:write",
 	],
 	/** An analyst who builds too: insights, dashboards, flags, experiments, surveys and the rest. */
 	editor: [...READS, ...BUILT],

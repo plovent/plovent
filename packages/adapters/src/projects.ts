@@ -66,6 +66,7 @@ const ENTRY_KEYS = {
 	session_recording: "SESSION_RECORDING",
 	session_recording_console_logs: "SESSION_RECORDING_CONSOLE_LOGS",
 	daily_event_quota: "DAILY_EVENT_QUOTA",
+	monthly_budget: "MONTHLY_BUDGET",
 } as const;
 
 /** Safe in a Durable Object's name, an R2 key, a URL and a header. */
