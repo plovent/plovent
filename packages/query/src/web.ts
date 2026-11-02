@@ -22,6 +22,16 @@
  * their own time, with no session to credit (its split path). With one,
  * goal events are among each session's, and a session that has only those
  * still counts its visitor (its join path).
+ *
+ * ## Weights
+ *
+ * Every figure is of the visitors a sampled project's stand for (`weight`):
+ * each session carries its events' least weight, its visitor's, and counts
+ * as many; its views and conversions are its own, counted as many times; a
+ * visitor, or a converter, counts their weight once (`firstWeight`); a
+ * duration, a bounce rate or a time on page is the mean or the percentile
+ * of the copies. A page, a channel or any other value is shared by the
+ * copies, and a row once.
  */
 
 import { quantizeWindow } from "./catalog.ts";
@@ -35,6 +45,7 @@ import {
 	personsNowCte,
 	sideScans,
 	unique,
+	weight,
 	windowScanOf,
 	windowSql,
 } from "./common.ts";
@@ -53,6 +64,39 @@ import { groupAliases, groupJoins, groupScans, groupTypesOf } from "./groups.ts"
 import { pythonRound } from "./rounding.ts";
 import { BOUNCE_SECONDS, domainSql, pathSql, sessionIdSql, sessionsCtes } from "./sessions.ts";
 import type { BuildOptions, QueryPlan, Scan, TimeWindow } from "./types.ts";
+
+/**
+ * A row as many times as `weight` says, as an item of a select list: each
+ * copy one more row, so a quantile of the rows is the one of the events or
+ * sessions they stand for, exactly, with each engine's own percentile and
+ * its own interpolation (`weights.fixture.ts`). `unnest` in the select list,
+ * which Basin SQL's engine takes as DuckDB does; as a table it refuses it.
+ * The rows a quantile reads are as many as there were before sampling.
+ */
+export function copiesOf(weight: string): string {
+	return `unnest(range(0, ${weight}))`;
+}
+
+/**
+ * The weight of a distinct value's first row, else 0, as a column of a
+ * select over rows weighted `w`: so the column's sum is the weights' of the
+ * distinct values of `value`, each once — a count distinct of the people or
+ * sessions the rows stand for, as each of those is one weight. Within
+ * `partition`, where the sum is taken by it. A null is no value. The
+ * greatest of a value's rows: a visitor's own rows are all their weight,
+ * and a row of the events in no session, which is one visitor's of many,
+ * weighs 1 (`webStatsQuery`), so a visitor in it and in sessions of their
+ * own counts as their copies do.
+ */
+export function firstWeight(value: string, partition: readonly string[] = [], w = "w"): string {
+	const by = [...partition, `(${value})`].join(", ");
+	return `CASE WHEN (${value}) IS NOT NULL AND row_number() OVER (PARTITION BY ${by} ORDER BY ${w} DESC) = 1 THEN ${w} ELSE 0 END`;
+}
+
+/** The mean of `value` over rows weighted `w`, its nulls left out, as `avg` is of the copies. */
+function weightedMean(value: string, w = "w"): string {
+	return `CAST(sum((${value}) * ${w}) AS DOUBLE) / sum(CASE WHEN (${value}) IS NOT NULL THEN ${w} END)`;
+}
 
 /**
  * A conversion goal: an event, as PostHog's `customEventName`, or an action,
@@ -138,6 +182,7 @@ export function webOverviewQuery(input: WebOverviewQuery, given: BuildOptions): 
 		"event",
 		"session_id",
 		"__ingest_ts",
+		"sample_interval",
 	]);
 	for (const node of [query.filters, goal?.filters])
 		for (const column of filterColumns(node, row)) columns.add(column);
@@ -170,14 +215,14 @@ export function webOverviewQuery(input: WebOverviewQuery, given: BuildOptions): 
 	// The views, and where goal events join sessions, the goal's.
 	const counted = goalSql && joined ? `(${views} OR ${goalSql})` : views;
 	ctes.push(`wev AS (
-    SELECT ${PERSON} AS person, s.sid AS sid, e.event AS event, s.start_ts AS start_ts,
+    SELECT ${PERSON} AS person, s.sid AS sid, e.event AS event, s.start_ts AS start_ts, ${weight("e")} AS w,
         s.duration AS duration, s.is_bounce AS is_bounce${goalSql && joined ? `, CASE WHEN ${goalSql} THEN 1 ELSE 0 END AS goal` : ""}
     FROM ${catalog.events} e${personJoins(catalog, current)}${joins.sql()}${groupJoins(b, grouped, row.groups ?? new Map(), "e.")}
     JOIN sessions s ON s.sid = lower(e.session_id)
     WHERE ${[...where, counted].join("\n      AND ")}
 )`);
 	ctes.push(`per AS (
-    SELECT sid, min(person) AS person, min(start_ts) AS start_ts, min(duration) AS duration,
+    SELECT sid, min(person) AS person, min(start_ts) AS start_ts, min(duration) AS duration, min(w) AS w,
         min(is_bounce) AS is_bounce, sum(CASE WHEN event IN ('$pageview', '$screen') THEN 1 ELSE 0 END) AS views${
 					goalSql && joined
 						? ", sum(goal) AS conversions, min(CASE WHEN goal = 1 THEN person END) AS converter"
@@ -193,30 +238,48 @@ export function webOverviewQuery(input: WebOverviewQuery, given: BuildOptions): 
 		...metric(name, cur, sql),
 		...metric(`previous_${name}`, prev, sql),
 	];
+	// Each visitor and converter of each period once, at their weight.
+	const firsts = [
+		`${firstWeight(`CASE WHEN ${cur("start_ts")} THEN person END`)} AS visitor_w`,
+		`${firstWeight(`CASE WHEN ${prev("start_ts")} THEN person END`)} AS previous_visitor_w`,
+	];
 	const select = [
-		...both("visitors", (when) => `count(DISTINCT CASE WHEN ${when} THEN person END)`),
-		...both("views", (when) => `sum(CASE WHEN ${when} THEN views ELSE 0 END)`),
-		...both("sessions", (when) => `sum(CASE WHEN ${when} THEN 1 ELSE 0 END)`),
-		...both("duration", (when) => `avg(CASE WHEN ${when} THEN duration END)`),
-		...both("bounce_rate", (when) => `avg(CASE WHEN ${when} THEN is_bounce END)`),
+		"coalesce(sum(visitor_w), 0) AS visitors",
+		"coalesce(sum(previous_visitor_w), 0) AS previous_visitors",
+		...both("views", (when) => `sum(CASE WHEN ${when} THEN views * w ELSE 0 END)`),
+		...both("sessions", (when) => `sum(CASE WHEN ${when} THEN w ELSE 0 END)`),
+		...both("duration", (when) => weightedMean(`CASE WHEN ${when} THEN duration END`)),
+		...both("bounce_rate", (when) => weightedMean(`CASE WHEN ${when} THEN is_bounce END`)),
 	];
 	if (goalSql && joined) {
+		firsts.push(
+			`${firstWeight(`CASE WHEN ${cur("start_ts")} THEN converter END`)} AS converter_w`,
+			`${firstWeight(`CASE WHEN ${prev("start_ts")} THEN converter END`)} AS previous_converter_w`,
+		);
 		select.push(
-			...both("conversions", (when) => `sum(CASE WHEN ${when} THEN conversions ELSE 0 END)`),
-			...both("converters", (when) => `count(DISTINCT CASE WHEN ${when} THEN converter END)`),
+			...both("conversions", (when) => `sum(CASE WHEN ${when} THEN conversions * w ELSE 0 END)`),
+			"coalesce(sum(converter_w), 0) AS converters",
+			"coalesce(sum(previous_converter_w), 0) AS previous_converters",
 		);
 	}
-	let sql = `SELECT ${select.join(",\n    ")}\nFROM per`;
+	ctes.push(`ranked AS (SELECT *, ${firsts.join(",\n        ")} FROM per)`);
+	let sql = `SELECT ${select.join(",\n    ")}\nFROM ranked`;
 	let reads = 2;
 	if (goalSql && !joined) {
 		// PostHog's split path: the goal's events by their own time, in any session.
-		ctes.push(`goals AS (
-    SELECT count(CASE WHEN ${cur("e.timestamp")} THEN 1 END) AS conversions,
-        count(CASE WHEN ${prev("e.timestamp")} THEN 1 END) AS previous_conversions,
-        count(DISTINCT CASE WHEN ${cur("e.timestamp")} THEN ${PERSON} END) AS converters,
-        count(DISTINCT CASE WHEN ${prev("e.timestamp")} THEN ${PERSON} END) AS previous_converters
+		ctes.push(`goal_events AS (
+    SELECT ${PERSON} AS person, e.timestamp AS ts, ${weight("e")} AS w
     FROM ${catalog.events} e${personJoins(catalog, current)}${joins.sql()}${groupJoins(b, grouped, row.groups ?? new Map(), "e.")}
     WHERE ${[...where, goalSql].join("\n      AND ")}
+)`);
+		ctes.push(`goals AS (
+    SELECT coalesce(sum(CASE WHEN ${cur("ts")} THEN w END), 0) AS conversions,
+        coalesce(sum(CASE WHEN ${prev("ts")} THEN w END), 0) AS previous_conversions,
+        coalesce(sum(converter_w), 0) AS converters,
+        coalesce(sum(previous_converter_w), 0) AS previous_converters
+    FROM (SELECT *, ${firstWeight(`CASE WHEN ${cur("ts")} THEN person END`)} AS converter_w,
+        ${firstWeight(`CASE WHEN ${prev("ts")} THEN person END`)} AS previous_converter_w
+        FROM goal_events) g
 )`);
 		sql = `SELECT o.*, g.* FROM (${sql}) o CROSS JOIN goals g`;
 		reads = 3;
@@ -453,6 +516,7 @@ function frustrationQuery(query: WebStatsQuery, b: Built): QueryPlan {
 		"session_id",
 		"__ingest_ts",
 	]);
+	columns.add("sample_interval");
 	const pathname = { type: "event" as const, key: "$pathname" };
 	for (const column of propertyColumns(pathname, row)) columns.add(column);
 	const page = (query.path_cleaning ?? []).reduce(
@@ -477,9 +541,9 @@ function frustrationQuery(query: WebStatsQuery, b: Built): QueryPlan {
 		const is = `event = ${literal(event)}`;
 		const now = compare ? `${is} AND ${cur("start_ts")}` : `${is} AND ${cur("ts")}`;
 		return [
-			`sum(CASE WHEN ${now} THEN 1 ELSE 0 END) AS ${name}`,
+			`sum(CASE WHEN ${now} THEN w ELSE 0 END) AS ${name}`,
 			compare
-				? `sum(CASE WHEN ${is} AND ${prev("start_ts")} THEN 1 ELSE 0 END) AS previous_${name}`
+				? `sum(CASE WHEN ${is} AND ${prev("start_ts")} THEN w ELSE 0 END) AS previous_${name}`
 				: `CAST(NULL AS BIGINT) AS previous_${name}`,
 		];
 	});
@@ -505,7 +569,7 @@ function frustrationQuery(query: WebStatsQuery, b: Built): QueryPlan {
 	].join(", ");
 	const ctes = [
 		`frustrations AS (
-    SELECT ${page} AS b1, e.event AS event, e.timestamp AS ts${sessions ? ", s.start_ts AS start_ts" : ""}
+    SELECT ${page} AS b1, e.event AS event, e.timestamp AS ts, ${weight("e")} AS w${sessions ? ", s.start_ts AS start_ts" : ""}
     FROM ${catalog.events} e${personJoins(catalog, current)}${joins.sql()}${groupJoins(b, grouped, row.groups ?? new Map(), "e.")}${sessions ? "\n    LEFT JOIN sessions s ON s.sid = lower(e.session_id)" : ""}
     WHERE ${where.join("\n      AND ")}
 )`,
@@ -595,6 +659,7 @@ export function webStatsQuery(input: WebStatsQuery, given: BuildOptions): QueryP
 		"event",
 		"session_id",
 		"__ingest_ts",
+		"sample_interval",
 	]);
 	const text = (key: string) => {
 		const property = { type: "event" as const, key };
@@ -731,7 +796,7 @@ export function webStatsQuery(input: WebStatsQuery, given: BuildOptions): QueryP
 			where.push(filterSql(filters, row));
 		}
 		return `SELECT ${PERSON} AS person, s.sid AS sid, s.start_ts AS start_ts, s.is_bounce AS is_bounce,
-        e.event AS event, e.timestamp AS ts, ${values.map((v, i) => `${v} AS b${i + 1}`).join(", ")}${extra}
+        e.event AS event, e.timestamp AS ts, ${weight("e")} AS w, ${values.map((v, i) => `${v} AS b${i + 1}`).join(", ")}${extra}
     FROM ${catalog.events} e${personJoins(catalog, current)}${joins.sql()}${groupJoins(b, grouped, row.groups ?? new Map(), "e.")}
     LEFT JOIN sessions s ON s.sid = lower(e.session_id)
     WHERE ${where.join("\n      AND ")}`;
@@ -746,12 +811,17 @@ export function webStatsQuery(input: WebStatsQuery, given: BuildOptions): QueryP
 	const counted = goalSql ? `(${views} OR ${goalSql})` : views;
 	ctes.push(`inner_events AS (${base(query.filters, counted, values, goalFlag)})`);
 	const traffic = Boolean(query.include_traffic_metrics);
+	// A session's weight, its visitor's; and its events, views and conversions, each its own.
+	// The events in no session are one row, one visitor's, the least, as their copies' are:
+	// so that visitor is one, its events each their own weight.
 	ctes.push(`groups AS (
-    SELECT sid, ${by}, min(person) AS person, count(*) AS events,
+    SELECT sid, ${by}, min(person) AS person, CASE WHEN sid IS NULL THEN 1 ELSE min(w) END AS w,
+        count(*) AS events, sum(w) AS weighted_events,
         sum(CASE WHEN event IN ('$pageview', '$screen') THEN 1 ELSE 0 END) AS views,
+        sum(CASE WHEN event IN ('$pageview', '$screen') THEN w ELSE 0 END) AS weighted_views,
         min(is_bounce) AS is_bounce, min(start_ts) AS start_ts${
 					goalSql
-						? ", sum(goal) AS conversions, min(CASE WHEN goal = 1 THEN person END) AS converter"
+						? ", sum(goal * w) AS conversions, min(CASE WHEN goal = 1 THEN person END) AS converter"
 						: ""
 				}
     FROM inner_events
@@ -779,13 +849,22 @@ export function webStatsQuery(input: WebStatsQuery, given: BuildOptions): QueryP
 			`${zero === null || (!byStart && !compare) ? then : `coalesce(${then}, ${zero})`} AS previous_${name}`,
 		);
 	};
-	const distinct = (value: string) => `count(DISTINCT ${value})`;
+	// A language's rows are its regions' together, the commonest region beside them.
+	const language = query.breakdown === "language";
+	const keyed = language ? "b1" : by;
+	// Each distinct visitor, session or converter of a row once, at its weight: a column each.
+	const firsts: string[] = [];
+	const distinct = (value: string) => {
+		const column = `first_${firsts.length}`;
+		firsts.push(`${firstWeight(value, keyed.split(", "))} AS ${column}`);
+		return `sum(${column})`;
+	};
 	const sum = (value: string) => `sum(${value})`;
-	const avg = (value: string) => `avg(${value})`;
+	const avg = (value: string) => weightedMean(value);
 	const trafficWhere = (value: string) =>
 		traffic ? `CASE WHEN views > 0 THEN ${value} END` : value;
 	pair("visitors", distinct, trafficWhere("person"), "0");
-	if (!goalSql || traffic) pair("views", sum, goalSql ? "views" : "events", "0");
+	if (!goalSql || traffic) pair("views", sum, goalSql ? "weighted_views" : "weighted_events", "0");
 	if (traffic) pair("sessions", distinct, trafficWhere("sid"), "0");
 	if (goalSql) {
 		pair("total_conversions", sum, "conversions", "0");
@@ -794,17 +873,19 @@ export function webStatsQuery(input: WebStatsQuery, given: BuildOptions): QueryP
 	if (strategy === "simple" && !goalSql && query.include_bounce_rate)
 		pair("bounce_rate", avg, "is_bounce", null);
 	const keepRow = keep(query.breakdown, bvs(n));
-	// A language's rows are its regions' together, the commonest region beside them.
-	const language = query.breakdown === "language";
 	if (language) {
 		// By its events, so a region ties less often than ClickHouse's `topK` lets one.
-		ctes.push(`regions AS (SELECT *, sum(events) OVER (PARTITION BY b1, b2) AS rk FROM groups)`);
+		ctes.push(
+			`regions AS (SELECT *, sum(weighted_events) OVER (PARTITION BY b1, b2) AS rk FROM groups)`,
+		);
 	}
-	const keyed = language ? "b1" : by;
+	ctes.push(
+		`ranked AS (SELECT *${firsts.map((first) => `,\n        ${first}`).join("")}\n    FROM ${language ? "regions" : "groups"})`,
+	);
 	const extraBy = language ? `, ${dialect.first("b2", "rk DESC, b2")} AS b2` : "";
 	ctes.push(`counts AS (
     SELECT ${keyed}${extraBy}, ${select.join(",\n        ")}
-    FROM ${language ? "regions" : "groups"}
+    FROM ranked
     GROUP BY ${keyed}${keepRow ? `\n    HAVING ${keepRow}` : ""}
 )`);
 	let rows = "counts";
@@ -815,11 +896,11 @@ export function webStatsQuery(input: WebStatsQuery, given: BuildOptions): QueryP
 		const entry = hosted(clean("s.entry_pathname"), "s.entry_hostname");
 		ctes.push(`bounce_events AS (${base(without(query.filters, "$pathname"), views, [entry])})`);
 		ctes.push(
-			`bounce_groups AS (SELECT sid, b1, min(is_bounce) AS is_bounce, min(start_ts) AS start_ts FROM bounce_events GROUP BY sid, b1)`,
+			`bounce_groups AS (SELECT sid, b1, min(is_bounce) AS is_bounce, min(start_ts) AS start_ts, min(w) AS w FROM bounce_events GROUP BY sid, b1)`,
 		);
 		ctes.push(`bounces AS (
-    SELECT b1, avg(CASE WHEN ${cur("start_ts")} THEN is_bounce END) AS bounce_rate,
-        avg(CASE WHEN ${prev("start_ts")} THEN is_bounce END) AS previous_bounce_rate
+    SELECT b1, ${weightedMean(`CASE WHEN ${cur("start_ts")} THEN is_bounce END`)} AS bounce_rate,
+        ${weightedMean(`CASE WHEN ${prev("start_ts")} THEN is_bounce END`)} AS previous_bounce_rate
     FROM bounce_groups
     GROUP BY b1
 )`);
@@ -840,14 +921,19 @@ export function webStatsQuery(input: WebStatsQuery, given: BuildOptions): QueryP
 				`${number("$prev_pageview_duration")} IS NOT NULL`,
 			];
 			if (filters) where.push(filterSql(filters, row));
-			ctes.push(`times AS (
-    SELECT ${previous} AS b1,
-        ${dialect.percentile(`CASE WHEN ${cur("e.timestamp")} THEN ${duration} END`, 0.9)} AS avg_time_on_page,
-        ${dialect.percentile(`CASE WHEN ${prev("e.timestamp")} THEN ${duration} END`, 0.9)} AS previous_avg_time_on_page
+			// Each time as many times as its event is weighted: the copies' percentile.
+			ctes.push(`time_copies AS (
+    SELECT ${previous} AS b1, CASE WHEN ${cur("e.timestamp")} THEN ${duration} END AS now,
+        CASE WHEN ${prev("e.timestamp")} THEN ${duration} END AS before, ${copiesOf(weight("e"))} AS copy
     FROM ${catalog.events} e${personJoins(catalog, current)}${joins.sql()}${groupJoins(b, grouped, row.groups ?? new Map(), "e.")}
     LEFT JOIN sessions s ON s.sid = lower(e.session_id)
     WHERE ${where.join("\n      AND ")}
-    GROUP BY ${previous}
+)`);
+			ctes.push(`times AS (
+    SELECT b1, ${dialect.percentile("now", 0.9)} AS avg_time_on_page,
+        ${dialect.percentile("before", 0.9)} AS previous_avg_time_on_page
+    FROM time_copies
+    GROUP BY b1
 )`);
 			joined = `SELECT c.*, coalesce(t.avg_time_on_page, 0) AS avg_time_on_page, coalesce(t.previous_avg_time_on_page, 0) AS previous_avg_time_on_page,
         ${bounce("x.bounce_rate")} AS bounce_rate, ${bounce("x.previous_bounce_rate")} AS previous_bounce_rate

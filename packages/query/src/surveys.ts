@@ -17,11 +17,16 @@
  *   being none: PostHog's `getSurveyResponse`.
  * - **People** are each event's `person_id` as it was written, as PostHog
  *   counts them without merges.
+ * - **Weighted** (`weight`): a submission, its latest event, counts as many
+ *   as that event stands for, and a person as their least weight, so a
+ *   sampled project's counts are those of everyone it kept one of. An
+ *   answer's value is the same to every one of them, so it is not; nor is
+ *   the responses list, whose rows are the submissions kept.
  *
  * Windows are instants, both ends included; with no end, everything since.
  */
 
-import { type Built, built, projectArrivalWhere, windowScanOf } from "./common.ts";
+import { type Built, built, projectArrivalWhere, weight, windowScanOf } from "./common.ts";
 import { literal, timestamp } from "./dialect.ts";
 import { propertyColumns, propertyText, type RowContext } from "./filters.ts";
 import type { BuildOptions, QueryPlan, Scan, TimeWindow } from "./types.ts";
@@ -97,7 +102,15 @@ function scanOf(
 	return {
 		table: "events",
 		columns: [
-			...new Set(["project_id", "__ingest_ts", "timestamp", "event", "event_id", ...columns]),
+			...new Set([
+				"project_id",
+				"__ingest_ts",
+				"timestamp",
+				"event",
+				"event_id",
+				"sample_interval",
+				...columns,
+			]),
 		],
 		...windowScanOf({ from: window.from, to: new Date(to.getTime() + 1) }, b.lag, b.late),
 		...(names ? { names } : {}),
@@ -149,25 +162,30 @@ export function surveyStatsQuery(query: SurveyStatsQuery, given: BuildOptions): 
 	];
 	const sql = `WITH ev AS (
   SELECT e.event AS event, e.event_id AS uuid, e.person_id AS person_id, e.timestamp AS ts,
-    ${response} AS response,
+    ${response} AS response, ${weight("e")} AS w,
     row_number() OVER (PARTITION BY ${surveyId}, ${submissionSql(b)}, ${response} ORDER BY e.timestamp DESC, e.event_id DESC) AS rn
   FROM ${catalog.events} e
   WHERE ${where.join("\n    AND ")}
 ),
 kept AS (
   SELECT * FROM ev${query.excluded.length > 0 ? `\n  WHERE ${notIn("uuid", query.excluded).join(" AND ")}` : ""}
+),
+counted AS (
+  SELECT CASE WHEN response THEN ${literal(SURVEY_SENT)} ELSE event END AS event_name, person_id, ts, w,
+    row_number() OVER (PARTITION BY CASE WHEN response THEN ${literal(SURVEY_SENT)} ELSE event END, person_id ORDER BY w) AS person_rank
+  FROM kept
+  WHERE NOT response OR rn = 1
 )
-SELECT CASE WHEN response THEN ${literal(SURVEY_SENT)} ELSE event END AS event_name,
-  count(*) AS total_count, count(DISTINCT person_id) AS unique_persons,
+SELECT event_name, CAST(sum(w) AS BIGINT) AS total_count,
+  coalesce(CAST(sum(CASE WHEN person_rank = 1 AND person_id IS NOT NULL THEN w END) AS BIGINT), 0) AS unique_persons,
   ${micros("min(ts)")} AS first_seen, ${micros("max(ts)")} AS last_seen
-FROM kept
-WHERE NOT response OR rn = 1
-GROUP BY CASE WHEN response THEN ${literal(SURVEY_SENT)} ELSE event END
+FROM counted
+GROUP BY event_name
 UNION ALL
-SELECT 'dismissed_and_sent' AS event_name, count(*) AS total_count, 0 AS unique_persons,
+SELECT 'dismissed_and_sent' AS event_name, coalesce(CAST(sum(w) AS BIGINT), 0) AS total_count, 0 AS unique_persons,
   CAST(NULL AS BIGINT) AS first_seen, CAST(NULL AS BIGINT) AS last_seen
 FROM (
-  SELECT person_id FROM kept
+  SELECT person_id, min(w) AS w FROM kept
   WHERE event = ${literal(SURVEY_DISMISSED_EVENT)} OR response
   GROUP BY person_id
   HAVING sum(CASE WHEN event = ${literal(SURVEY_DISMISSED_EVENT)} AND NOT response THEN 1 ELSE 0 END) > 0
@@ -301,12 +319,12 @@ export function responsesCountQuery(query: ResponsesCountQuery, given: BuildOpti
 		...(query.surveys ? [`${surveyId} IN (${query.surveys.map(literal).join(", ")})`] : []),
 	];
 	const sql = `WITH ev AS (
-  SELECT ${surveyId} AS survey_id, e.event_id AS uuid,
+  SELECT ${surveyId} AS survey_id, e.event_id AS uuid, ${weight("e")} AS w,
     row_number() OVER (PARTITION BY ${surveyId}, ${submissionSql(b)} ORDER BY e.timestamp DESC, e.event_id DESC) AS rn
   FROM ${b.catalog.events} e
   WHERE ${where.join("\n    AND ")}
 )
-SELECT survey_id, count(*) AS responses
+SELECT survey_id, CAST(sum(w) AS BIGINT) AS responses
 FROM ev
 WHERE ${["rn = 1", ...notIn("uuid", query.excluded)].join(" AND ")}
 GROUP BY survey_id`;
@@ -377,7 +395,7 @@ function mergedCtes(
 			`${b.dialect.lastNonNull(`a${i}`, `OVER (PARTITION BY sub ORDER BY ts, uuid ${whole})`)} AS m${i}`,
 	);
 	const sql = `ev AS (
-  SELECT e.event_id AS uuid, e.distinct_id AS distinct_id, e.timestamp AS ts,${metadata.map((m) => `\n    ${m},`).join("")}${answers.map((a) => `\n    ${a},`).join("")}
+  SELECT e.event_id AS uuid, e.distinct_id AS distinct_id, e.timestamp AS ts, ${weight("e")} AS w,${metadata.map((m) => `\n    ${m},`).join("")}${answers.map((a) => `\n    ${a},`).join("")}
     ${submissionSql(b)} AS sub
   FROM ${b.catalog.events} e
   WHERE ${where.join("\n    AND ")}
@@ -462,8 +480,8 @@ export function perQuestionQuery(query: PerQuestionQuery, given: BuildOptions): 
 	);
 	const branches = query.questions.map((question, i) =>
 		question.type === "open"
-			? `SELECT ${i} AS q, CAST(NULL AS VARCHAR) AS answer, count(*) AS n FROM merged WHERE rn = 1 AND ${answered(b, `m${i}`)}`
-			: `SELECT * FROM (SELECT ${i} AS q, m${i} AS answer, count(*) AS n FROM merged WHERE rn = 1 AND ${answered(b, `m${i}`)} GROUP BY m${i} ORDER BY n DESC, m${i} LIMIT ${PER_QUESTION_ANSWERS}) top${i}`,
+			? `SELECT ${i} AS q, CAST(NULL AS VARCHAR) AS answer, coalesce(CAST(sum(w) AS BIGINT), 0) AS n FROM merged WHERE rn = 1 AND ${answered(b, `m${i}`)}`
+			: `SELECT * FROM (SELECT ${i} AS q, m${i} AS answer, CAST(sum(w) AS BIGINT) AS n FROM merged WHERE rn = 1 AND ${answered(b, `m${i}`)} GROUP BY m${i} ORDER BY n DESC, m${i} LIMIT ${PER_QUESTION_ANSWERS}) top${i}`,
 	);
 	const sql = `WITH ${ctes}
 ${branches.join("\nUNION ALL\n")}`;
@@ -499,10 +517,14 @@ export function surveySentQuery(query: SurveySentQuery, given: BuildOptions): Qu
 		`e.event = ${literal(SURVEY_SENT)}`,
 		`${surveyId} IN (${query.surveys.map(literal).join(", ")})`,
 	];
-	const counted = query.submissions ? `count(DISTINCT ${submissionSql(b)})` : "count(*)";
-	const sql = `SELECT ${surveyId} AS survey_id, ${counted} AS sent
-FROM ${b.catalog.events} e
-WHERE ${where.join("\n  AND ")}
-GROUP BY ${surveyId}`;
+	// Each submission its least weight, or each event its own: as many as were sent.
+	const once = query.submissions ? `\n  GROUP BY ${surveyId}, ${submissionSql(b)}` : "";
+	const sql = `SELECT survey_id, CAST(sum(w) AS BIGINT) AS sent
+FROM (
+  SELECT ${surveyId} AS survey_id, ${query.submissions ? `min(${weight("e")})` : weight("e")} AS w
+  FROM ${b.catalog.events} e
+  WHERE ${where.join("\n    AND ")}${once}
+) sent
+GROUP BY survey_id`;
 	return plan(sql, [scanOf(b, window, query.now, ["properties"], [SURVEY_SENT])]);
 }

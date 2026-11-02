@@ -26,17 +26,25 @@
  * Both count each event once, as the list does, where PostHog's `count()`
  * counts a copy stored twice by a retried batch twice: one issue's page
  * agrees with itself.
+ *
+ * Every count is weighted (`weight`): an occurrence counts as many as its
+ * event stands for, and a session or a user as their least weight, so a
+ * project sampling its visitors counts what it would have of all of them.
+ * An issue, a release and a property's value are what copies of a person
+ * share, and are not.
  */
 
 import {
 	type Built,
 	built,
+	ONCE,
 	overridesCte,
 	overridesSince,
 	PERSON,
 	personJoins,
 	projectArrivalWhere,
 	unique,
+	weight,
 	windowScanOf,
 } from "./common.ts";
 import { literal, MAX_LIMIT, timestamp } from "./dialect.ts";
@@ -118,6 +126,7 @@ class Reading {
 		"properties",
 		"event_id",
 		"person_key",
+		"sample_interval",
 	]);
 	private readonly b: Built;
 	private readonly joins: CohortJoins;
@@ -198,10 +207,12 @@ function exceptionsCte(
 		);
 	}
 	for (const column of carried) reading.columns.add(column);
+	// Each event once, so an occurrence is a sum of weights; and its weight, `w`.
 	const cte = `exceptions AS (
-    SELECT ${issue} AS issue_id${carried.map((column) => `, e.${column}`).join("")}${read.join("")}
+    SELECT ${issue} AS issue_id, ${weight("e")} AS w${carried.map((column) => `, e.${column}`).join("")}${read.join("")}
     FROM ${reading.from()}
     WHERE ${where.join("\n      AND ")}
+    ${ONCE}
 )`;
 	return { cte, scans: reading.scans(scope.window, [scope.filters, scope.tests]) };
 }
@@ -224,6 +235,9 @@ function planOf(
 		scans,
 	};
 }
+
+/** A count as a sum of weights, as an integer: DuckDB's sum of integers is a wider one, written as text. */
+const COUNT = (weights: string) => `CAST(sum(${weights}) AS BIGINT)`;
 
 const issueWhere = (scope: ErrorIssuesScope) =>
 	`WHERE issue_id IS NOT NULL${scope.issue === undefined ? "" : ` AND issue_id = ${literal(scope.issue)}`}`;
@@ -260,16 +274,25 @@ export function errorIssuesQuery(scope: ErrorIssuesScope, given: BuildOptions): 
 				]
 			: []),
 	];
+	// A session and a user once each, at their least weight: the first of theirs by it. Not by
+	// the issue where one is asked: DataFusion's plan check refuses a window partitioned by a
+	// column the filter fixes (DataFusion 54, measured 2026-11-02).
+	const by = scope.issue === undefined ? "issue_id, " : "";
 	const select = `SELECT issue_id,
-    count(DISTINCT event_id) AS occurrences,
-    count(DISTINCT CASE WHEN session_id <> '' THEN session_id END) AS sessions,
-    count(DISTINCT person_id) AS users,
+    ${COUNT("w")} AS occurrences,
+    coalesce(${COUNT("CASE WHEN session_rank = 1 AND session_id <> '' THEN w END")}, 0) AS sessions,
+    coalesce(${COUNT("CASE WHEN user_rank = 1 AND person_id IS NOT NULL THEN w END")}, 0) AS users,
     max(timestamp) AS last_seen,
     ${b.dialect.last(text("$exception_functions"), order)} AS functions,
     ${b.dialect.last(text("$exception_sources"), order)} AS sources,
     ${b.dialect.last("lib", order)} AS library${ends.map((one) => `,\n    ${one}`).join("")}
-FROM exceptions
-${issueWhere(scope)}
+FROM (
+    SELECT *,
+        row_number() OVER (PARTITION BY ${by}session_id ORDER BY w) AS session_rank,
+        row_number() OVER (PARTITION BY ${by}person_id ORDER BY w) AS user_rank
+    FROM exceptions
+    ${issueWhere(scope)}
+) ranked
 GROUP BY issue_id
 LIMIT 100000`;
 	return planOf(cte, select, b);
@@ -294,9 +317,9 @@ export function errorIssueVolumeQuery(
 	const seconds = `CAST(floor(date_part('epoch', timestamp)) AS BIGINT) - ${from}`;
 	const raw = `CAST(floor((${seconds}) / ${step}.0) AS BIGINT)`;
 	const bin = `CASE WHEN ${raw} > ${buckets - 1} THEN ${buckets - 1} ELSE ${raw} END`;
-	const select = `SELECT issue_id, bin, count(DISTINCT event_id) AS occurrences
+	const select = `SELECT issue_id, bin, ${COUNT("w")} AS occurrences
 FROM (
-    SELECT issue_id, event_id, ${bin} AS bin
+    SELECT issue_id, w, ${bin} AS bin
     FROM exceptions
     ${issueWhere(scope)}
 ) binned
@@ -343,9 +366,9 @@ FROM (
     FROM (
         SELECT CASE ${which} END AS property, coalesce(${aliases.join(", ")}) AS value, occurrences
         FROM (
-            SELECT ${aliases.join(", ")}, count(DISTINCT event_id) AS occurrences
+            SELECT ${aliases.join(", ")}, ${COUNT("w")} AS occurrences
             FROM (
-                SELECT event_id, ${labelled.join(", ")}
+                SELECT w, ${labelled.join(", ")}
                 FROM exceptions
                 ${issueWhere(scope)}
             ) labelled
@@ -422,9 +445,9 @@ FROM (
         SELECT ${release}, bucket, occurrences,
             sum(occurrences) OVER (PARTITION BY ${release}) AS total
         FROM (
-            SELECT ${release}, bucket, count(DISTINCT event_id) AS occurrences
+            SELECT ${release}, bucket, ${COUNT("w")} AS occurrences
             FROM (
-                SELECT ${release}, ${bucket} AS bucket, event_id
+                SELECT ${release}, ${bucket} AS bucket, w
                 FROM exceptions
                 ${issueWhere(scope)}
             ) binned
@@ -496,7 +519,7 @@ export function errorIssueCorrelationQuery(
 		`min(CASE WHEN s.event = ${literal(events[k] as string)} THEN s.timestamp END) AS s${k}`;
 	const select = `,
 sessions AS (
-    SELECT s.session_id${ks.map((k) => `, ${firstOf(k)}`).join("")}
+    SELECT s.session_id, min(${weight("s")}) AS w${ks.map((k) => `, ${firstOf(k)}`).join("")}
     FROM ${b.catalog.events} s
     WHERE ${where.join("\n      AND ")}
     GROUP BY s.session_id
@@ -509,17 +532,17 @@ firsts AS (
     GROUP BY session_id, issue_id
 ),
 totals AS (
-    SELECT count(*) AS n${ks.map((k) => `, count(s${k}) AS b${k}`).join("")}
+    SELECT ${COUNT("w")} AS n${ks.map((k) => `, ${COUNT(`CASE WHEN s${k} IS NOT NULL THEN w ELSE 0 END`)} AS b${k}`).join("")}
     FROM sessions
 )
 SELECT f.issue_id, max(f.last_at) AS last_seen,
     ${b.dialect.last("f.library", "f.last_at, f.session_id")} AS library,
-    count(*) AS a,
+    ${COUNT("s.w")} AS a,
     max(t.n) AS n${ks
 			.map(
 				(k) => `,
-    count(s.s${k}) AS w${k},
-    sum(CASE WHEN f.first_at < s.s${k} THEN 1 ELSE 0 END) AS f${k},
+    ${COUNT(`CASE WHEN s.s${k} IS NOT NULL THEN s.w ELSE 0 END`)} AS w${k},
+    ${COUNT(`CASE WHEN f.first_at < s.s${k} THEN s.w ELSE 0 END`)} AS f${k},
     max(t.b${k}) AS b${k}`,
 			)
 			.join("")}
@@ -530,7 +553,7 @@ GROUP BY f.issue_id
 LIMIT ${MAX_LIMIT}`;
 	const sessions: Scan = {
 		table: "events",
-		columns: ["project_id", "event", "timestamp", "__ingest_ts", "session_id"],
+		columns: ["project_id", "event", "timestamp", "__ingest_ts", "session_id", "sample_interval"],
 		...windowScanOf(scope.window, b.lag, b.late),
 	};
 	return planOf(cte, select, b, [sessions]);

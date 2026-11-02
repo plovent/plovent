@@ -30,6 +30,12 @@
  * gives a customer's MRR to every group it appears in. Stripe customers are
  * no group's: PostHog's needs a join the project defines, which there is
  * not here.
+ *
+ * Where a project samples its visitors (`weight`), a person's revenue and
+ * MRR are their own, as stored; a group's are summed across people, so each
+ * event's amount counts as many times as it is weighted, and each person's
+ * MRR as many as they stand for, their least weight: what the group would
+ * have of everyone sampling kept one of.
  */
 
 import { EVENTS_SCHEMA } from "@plovent/schema";
@@ -112,6 +118,7 @@ const ROW_COLUMNS = [
 	"distinct_id",
 	"session_id",
 	"ingested_at",
+	"sample_interval",
 ];
 
 /** The project's revenue events' names, each once. */
@@ -323,7 +330,7 @@ export function groupRevenueSql(reads: RevenueReads, read: EventsRead, type: str
 		return `(${eventItemsSql(event, reads.options, read, ROWS_FROM, [], label)})`;
 	});
 	for (const item of items) {
-		parts.push(`SELECT i.${key} AS key, i.amount AS revenue, ${zero} AS mrr
+		parts.push(`SELECT i.${key} AS key, CAST(i.amount * i.sample_weight AS ${DECIMAL}) AS revenue, ${zero} AS mrr
         FROM ${item} i
         WHERE i.${key} IS NOT NULL`);
 	}
@@ -334,9 +341,10 @@ export function groupRevenueSql(reads: RevenueReads, read: EventsRead, type: str
 		return [`SELECT m.person_key, m.mrr FROM (${mrr.sql}) m`];
 	});
 	if (mrrs.length > 0) {
-		// Each person's MRR, whole, to each group they have a revenue event in.
-		parts.push(`SELECT g.key, ${zero} AS revenue, p.mrr
-        FROM (${items.map((item) => `SELECT DISTINCT i.person_key, i.${key} AS key FROM ${item} i WHERE i.${key} IS NOT NULL`).join(" UNION ")}) g
+		// Each person's MRR, whole, to each group they have a revenue event in, as many times as
+		// they stand for.
+		parts.push(`SELECT g.key, ${zero} AS revenue, CAST(p.mrr * g.w AS ${DECIMAL}) AS mrr
+        FROM (SELECT person_key, key, min(w) AS w FROM (${items.map((item) => `SELECT i.person_key, i.${key} AS key, i.sample_weight AS w FROM ${item} i WHERE i.${key} IS NOT NULL`).join(" UNION ALL ")}) d GROUP BY person_key, key) g
         JOIN (SELECT person_key, sum(mrr) AS mrr FROM (${mrrs.join(" UNION ALL ")}) a GROUP BY person_key) p ON p.person_key = g.person_key`);
 	}
 	return {

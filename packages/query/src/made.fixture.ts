@@ -189,6 +189,7 @@ export function madeFusionTables(
 				properties: "string",
 				person_properties: "string",
 				groups: "string",
+				sample_interval: "int",
 			},
 			rows: owned.map(({ project, event }) => {
 				const at = instant(event.at);
@@ -209,6 +210,8 @@ export function madeFusionTables(
 					properties: JSON.stringify(event.properties ?? {}),
 					person_properties: JSON.stringify(event.person_properties ?? {}),
 					groups: JSON.stringify(event.groups ?? {}),
+					// No one sampled: every event 1, as `madeEngine` writes them.
+					sample_interval: null,
 				};
 			}),
 		},

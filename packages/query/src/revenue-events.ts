@@ -18,6 +18,11 @@
  * amounts are in a currency's smallest unit, but for Stripe's zero-decimal
  * currencies; and converted on its day, its currency upper-cased, as
  * PostHog's views have it. An event naming no currency is in the base one.
+ *
+ * The views are rows, PostHog's columns and no more, so a project sampling
+ * its visitors (`weight`) has a row for each event it kept, as stored. What
+ * sums them across people here — a group's revenue — reads each row's
+ * weight beside it, `sample_weight`, which no view selects.
  */
 
 import type { CurrencyCode } from "@plovent/schema";
@@ -28,6 +33,7 @@ import {
 	overridesWhere,
 	projectWhere,
 	unique,
+	weight,
 	windowScanOf,
 	windowSql,
 } from "./common.ts";
@@ -201,6 +207,7 @@ export function itemColumns(event: RevenueEvent, options: EventRevenueOptions): 
 		"distinct_id",
 		"person_id",
 		"session_id",
+		"sample_interval",
 		...(options.groupTypes.some((name) => name !== null) ? ["groups"] : []),
 		...propColumns([
 			event.revenue_property,
@@ -266,6 +273,7 @@ function itemFields(
 		`${rateDay(dialect, "e.timestamp", options.zone, options.rates)} AS rate_day`,
 		`${EVENT_OWNER} AS person_key`,
 		"e.distinct_id AS distinct_id",
+		`${weight("e")} AS sample_weight`,
 	].join(",\n            ");
 }
 
