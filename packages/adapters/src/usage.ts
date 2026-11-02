@@ -43,7 +43,10 @@
  * 100% of it, or is on pace to (`budgetUse`). Past it, the check has the
  * project keep one visitor in `sampleFor` (`samples`, which only rises
  * through a day), each kept visitor's events weighted as many, which
- * ingest and `/s/` read with the project's day (`DailyQuotas`).
+ * ingest and `/s/` read with the project's day (`DailyQuotas`). The daily
+ * quota holds the events taken, a visitor's sampled out among them: each
+ * cost the queue and the Worker, so the quota still bounds what a stranger
+ * with the token can make a deployment pay for, however few are kept.
  * `DEFAULT_MONTHLY_BUDGET` where it says nothing; `MONTHLY_BUDGET` sets every
  * project's.
  */
@@ -95,13 +98,18 @@ const HOUR_MS = 3_600_000;
 /** A project's usage, as its object keeps it. */
 export interface UsageStore {
 	/**
-	 * Adds stored events to a UTC day, `YYYY-MM-DD`, and what else it kept to
-	 * its month: the day's events after.
+	 * Adds stored events to a UTC day, `YYYY-MM-DD`, what else it kept to its
+	 * month, and the events it took and dropped, their visitors sampled out:
+	 * the day's taken after.
 	 */
-	addEvents(day: string, events: number, spend?: Spend): Promise<DayTotal>;
-	/** A UTC day's stored events. */
+	addEvents(day: string, events: number, spend?: Spend, sampledOut?: number): Promise<DayTotal>;
+	/**
+	 * A UTC day's events taken: those stored, and those dropped as their
+	 * visitors were sampled out, which cost the queue and the Worker all the
+	 * same. What the daily quota holds.
+	 */
 	events(day: string): Promise<number>;
-	/** A UTC day's stored events, and the one visitor in how many it keeps. */
+	/** A UTC day's events taken, and the one visitor in how many it keeps. */
 	day(day: string): Promise<DayTotal>;
 	/**
 	 * Keeps one visitor in at least `n` for the rest of a UTC day: never fewer
@@ -122,8 +130,9 @@ export interface UsageStore {
 	addFetchBytes(hour: number, bytes: number): Promise<void>;
 }
 
-/** A day's events, and the one visitor in how many its project keeps (`sample`); 1 for all. */
+/** A day's events taken, and the one visitor in how many its project keeps (`sample`); 1 for all. */
 export interface DayTotal {
+	/** Stored, and dropped as their visitors were sampled out: what the daily quota holds. */
 	events: number;
 	sample: number;
 }
@@ -160,7 +169,8 @@ CREATE TABLE IF NOT EXISTS months (
 );
 CREATE TABLE IF NOT EXISTS samples (
 	day TEXT PRIMARY KEY,
-	n INTEGER NOT NULL
+	n INTEGER NOT NULL DEFAULT 1,
+	dropped INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS told (
 	month TEXT NOT NULL,
@@ -222,9 +232,15 @@ export class UsageDO<Env = unknown> extends DurableObject<Env> {
 		return this.held;
 	}
 
-	async addEvents(day: string, events: number, spend: Spend = NO_SPEND): Promise<DayTotal> {
+	async addEvents(
+		day: string,
+		events: number,
+		spend: Spend = NO_SPEND,
+		sampledOut = 0,
+	): Promise<DayTotal> {
 		const sql = this.sql;
 		const added = Math.max(0, Math.round(events));
+		const dropped = Math.max(0, Math.round(sampledOut));
 		const kept = (value: number) => (Number.isFinite(value) && value > 0 ? value : 0);
 		const month = day.slice(0, 7);
 		return this.ctx.storage.transactionSync(() => {
@@ -250,25 +266,39 @@ export class UsageDO<Env = unknown> extends DurableObject<Env> {
 				kept(spend.byte_months),
 				kept(spend.ai_usd),
 			);
+			if (dropped > 0) {
+				sql.exec(
+					`INSERT INTO samples (day, dropped) VALUES (?, ?)
+					 ON CONFLICT (day) DO UPDATE SET dropped = dropped + excluded.dropped`,
+					day,
+					dropped,
+				);
+			}
 			const oldest = utcDay(Date.parse(`${day}T00:00:00Z`) - DAYS_KEPT * DAY_MS);
 			sql.exec("DELETE FROM days WHERE day < ?", oldest);
 			sql.exec("DELETE FROM samples WHERE day < ?", oldest);
 			const oldestMonth = monthsBefore(month, MONTHS_KEPT);
 			sql.exec("DELETE FROM months WHERE month < ?", oldestMonth);
 			sql.exec("DELETE FROM told WHERE month < ?", oldestMonth);
-			return { events: total, sample: this.sampleOf(day) };
+			const sampled = this.sampledOf(day);
+			return { events: total + sampled.dropped, sample: sampled.n };
 		});
 	}
 
-	/** One visitor in how many a day keeps: 1 for all, unless the hourly check said. */
-	private sampleOf(day: string): number {
+	/**
+	 * One visitor in how many a day keeps, 1 for all unless the hourly check
+	 * said; and the events it dropped of those it left out.
+	 */
+	private sampledOf(day: string): { n: number; dropped: number } {
 		return (
-			this.sql.exec<{ n: number }>("SELECT n FROM samples WHERE day = ?", day).toArray()[0]?.n ?? 1
+			this.sql
+				.exec<{ n: number; dropped: number }>("SELECT n, dropped FROM samples WHERE day = ?", day)
+				.toArray()[0] ?? { n: 1, dropped: 0 }
 		);
 	}
 
 	async day(day: string): Promise<DayTotal> {
-		return { events: await this.events(day), sample: this.sampleOf(day) };
+		return { events: await this.events(day), sample: this.sampledOf(day).n };
 	}
 
 	async sample(day: string, n: number): Promise<number> {
@@ -321,10 +351,10 @@ export class UsageDO<Env = unknown> extends DurableObject<Env> {
 	}
 
 	async events(day: string): Promise<number> {
-		return (
+		const stored =
 			this.sql.exec<{ events: number }>("SELECT events FROM days WHERE day = ?", day).toArray()[0]
-				?.events ?? 0
-		);
+				?.events ?? 0;
+		return stored + this.sampledOf(day).dropped;
 	}
 
 	async takeFetch(hour: number, fetches: number, bytes: number): Promise<number | null> {
@@ -364,7 +394,7 @@ export function objectUsage(
 ): UsageStore {
 	const stub = () => namespace.getByName(`usage:${project}`);
 	return {
-		addEvents: (day, events, spend) => stub().addEvents(day, events, spend),
+		addEvents: (day, events, spend, sampledOut) => stub().addEvents(day, events, spend, sampledOut),
 		day: (day) => stub().day(day),
 		sample: (day, n) => stub().sample(day, n),
 		events: (day) => stub().events(day),
@@ -389,10 +419,16 @@ export class MemoryUsageStore implements UsageStore {
 
 	/** Each day's one visitor in how many. */
 	readonly samples = new Map<string, number>();
+	/** Each day's events dropped, their visitors sampled out. */
+	readonly dropped = new Map<string, number>();
+
+	private taken(day: string): number {
+		return (this.days.get(day) ?? 0) + (this.dropped.get(day) ?? 0);
+	}
 
 	async day(day: string): Promise<DayTotal> {
 		this.calls.push(`day ${day}`);
-		return { events: this.days.get(day) ?? 0, sample: this.samples.get(day) ?? 1 };
+		return { events: this.taken(day), sample: this.samples.get(day) ?? 1 };
 	}
 
 	async sample(day: string, n: number): Promise<number> {
@@ -402,10 +438,12 @@ export class MemoryUsageStore implements UsageStore {
 		return kept;
 	}
 
-	async addEvents(day: string, events: number, spend?: Spend): Promise<DayTotal> {
-		this.calls.push(`addEvents ${day} ${events}${spend ? ` ${JSON.stringify(spend)}` : ""}`);
-		const total = (this.days.get(day) ?? 0) + events;
-		this.days.set(day, total);
+	async addEvents(day: string, events: number, spend?: Spend, sampledOut = 0): Promise<DayTotal> {
+		this.calls.push(
+			`addEvents ${day} ${events}${spend ? ` ${JSON.stringify(spend)}` : ""}${sampledOut > 0 ? ` dropped ${sampledOut}` : ""}`,
+		);
+		this.days.set(day, (this.days.get(day) ?? 0) + events);
+		if (sampledOut > 0) this.dropped.set(day, (this.dropped.get(day) ?? 0) + sampledOut);
 		if (spend) {
 			const month = day.slice(0, 7);
 			const kept = this.spends.get(month) ?? NO_SPEND;
@@ -415,12 +453,12 @@ export class MemoryUsageStore implements UsageStore {
 				ai_usd: kept.ai_usd + spend.ai_usd,
 			});
 		}
-		return { events: total, sample: this.samples.get(day) ?? 1 };
+		return { events: this.taken(day), sample: this.samples.get(day) ?? 1 };
 	}
 
 	async events(day: string): Promise<number> {
 		this.calls.push(`events ${day}`);
-		return this.days.get(day) ?? 0;
+		return this.taken(day);
 	}
 
 	async spending(month: string, from: string): Promise<Spending> {
@@ -584,6 +622,8 @@ interface Day {
 	total: number | null;
 	/** Counted here and not yet added to the object. */
 	pending: number;
+	/** Taken and dropped here, their visitors sampled out, and not yet added: the quota's too. */
+	dropped: number;
 	/** And what else was kept, the same. */
 	spend: Spend;
 	/** One visitor in how many the project keeps today, as the object last said: 1 for all. */
@@ -629,6 +669,7 @@ export class DailyQuotas {
 			day: today,
 			total: null,
 			pending: 0,
+			dropped: 0,
 			spend: { ...NO_SPEND },
 			sample: 1,
 			flushedAt: 0,
@@ -654,9 +695,11 @@ export class DailyQuotas {
 				const blocks = usage.recording_blocks ?? 0;
 				const byteMonths = usage.recording_byte_months ?? 0;
 				const ai = usage.ai_usd ?? 0;
-				if (usage.events <= 0 && blocks <= 0 && byteMonths <= 0 && ai <= 0) return;
+				const dropped = usage.sampled_out ?? 0;
+				if (usage.events <= 0 && blocks <= 0 && byteMonths <= 0 && ai <= 0 && dropped <= 0) return;
 				const day = this.dayOf(project);
 				day.pending += Math.max(0, usage.events);
+				day.dropped += Math.max(0, dropped);
 				day.spend.blocks += Math.max(0, blocks);
 				day.spend.byte_months += Math.max(0, byteMonths);
 				day.spend.ai_usd += Math.max(0, ai);
@@ -669,21 +712,26 @@ export class DailyQuotas {
 	/** What this isolate counted of a project's day, added to its object. */
 	private async flush(project: string, day: Day): Promise<void> {
 		const taken = day.pending;
+		const dropped = day.dropped;
 		const spent = day.spend;
 		day.pending = 0;
+		day.dropped = 0;
 		day.spend = { ...NO_SPEND };
 		day.busy = true;
 		day.flushedAt = this.now();
 		try {
 			const spends = spent.blocks > 0 || spent.byte_months > 0 || spent.ai_usd > 0;
-			const total = await this.options
-				.store(project)
-				.addEvents(day.day, taken, ...(spends ? [spent] : []));
+			const store = this.options.store(project);
+			const total =
+				dropped > 0
+					? await store.addEvents(day.day, taken, spent, dropped)
+					: await store.addEvents(day.day, taken, ...(spends ? [spent] : []));
 			day.total = total.events;
 			day.sample = total.sample;
 		} catch (error) {
 			// Counted again with the next: a call that failed added nothing.
 			day.pending += taken;
+			day.dropped += dropped;
 			day.spend.blocks += spent.blocks;
 			day.spend.byte_months += spent.byte_months;
 			day.spend.ai_usd += spent.ai_usd;
@@ -726,7 +774,8 @@ export class DailyQuotas {
 				const sampled = day.sample > 1 ? { sample: day.sample } : {};
 				const quota = this.quotaOf(tenant);
 				if (quota === null) return { ...tenant, ...sampled, quota: null };
-				const used = (day.total ?? 0) + day.pending;
+				// Taken, not only stored: a visitor sampled out cost the queue and the Worker too.
+				const used = (day.total ?? 0) + day.pending + day.dropped;
 				return {
 					...tenant,
 					...sampled,
@@ -740,7 +789,7 @@ export class DailyQuotas {
 	async today(project: string): Promise<number> {
 		const day = this.dayOf(project);
 		const total = await this.options.store(project).events(day.day);
-		return total + day.pending;
+		return total + day.pending + day.dropped;
 	}
 }
 

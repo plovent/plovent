@@ -680,6 +680,7 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 		events: counts.stored,
 		bytes_in: payload.bytes,
 		do_touches: doTouches,
+		...(sampledOut > 0 ? { sampled_out: sampledOut } : {}),
 	});
 
 	return {

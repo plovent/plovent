@@ -348,3 +348,30 @@ describe("a month past its budget", () => {
 		expect((await tenants.byToken("phc_p"))?.sample).toBeUndefined();
 	});
 });
+
+describe("a day's quota, its visitors sampled", () => {
+	it("holds the events taken, those dropped as their visitors were sampled out among them", async () => {
+		const { store, tenants, meter, settle } = setup({ daily_event_quota: 100 });
+		meter.record("p", { ...stored(10), sampled_out: 90 });
+		await settle();
+		expect(store.calls).toEqual([
+			`addEvents ${utcDay(DAY)} 10 {"blocks":0,"byte_months":0,"ai_usd":0} dropped 90`,
+		]);
+		expect(await tenants.byToken("phc_p")).toMatchObject({
+			quota: { events_remaining: 0, over_limit: true },
+		});
+		// The budget spends what was stored, not what was dropped.
+		const month = await store.spending(utcDay(DAY).slice(0, 7), utcDay(DAY));
+		expect(month.events).toBe(10);
+		expect(month.days).toEqual([{ day: utcDay(DAY), events: 10 }]);
+	});
+
+	it("counts what an isolate dropped and has not added yet", async () => {
+		const { tenants, meter, settle, advance } = setup({ daily_event_quota: 100 });
+		meter.record("p", stored(1));
+		await settle();
+		advance(1);
+		meter.record("p", { ...stored(0), sampled_out: 99 });
+		expect((await tenants.byToken("phc_p"))?.quota?.over_limit).toBe(true);
+	});
+});

@@ -9112,7 +9112,7 @@ export const Root = v.object({
 				}),
 			),
 			v.description(
-				"The project's public ingest's limits (§3.10): the events it stores a UTC day and what it has stored today, as the deployment has counted them, and whether it is over; the requests a minute it takes in each location and from each client address; and the most events one request may carry. Each null where none is held. Null where they could not be read; absent where the deployment holds none",
+				"The project's public ingest's limits (§3.10): the events it takes a UTC day and what it has taken today, sampled-out visitors' events among them, as the deployment has counted them, and whether it is over; the requests a minute it takes in each location and from each client address; and the most events one request may carry. Each null where none is held. Null where they could not be read; absent where the deployment holds none",
 			),
 		),
 	),

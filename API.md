@@ -920,7 +920,9 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
   or false, where many of its visitors share one, as an office's or a
   server's SDK does. A site's own Worker through the `Site` entrypoint is
   not limited. Without the binding, nothing is.
-- **The daily quota** is the account: each project's stored events, counted
+- **The daily quota** is the account: each project's events taken, those
+  stored and those dropped as their visitors were sampled out past the
+  budget, each of which cost the queue and the Worker all the same, counted
   in its usage object (`USAGE`), which each isolate adds to at most every
   ten seconds, off the response path, hearing the day's total back. So it
   holds to within seconds of traffic, not exactly: a request is held to it
@@ -1006,7 +1008,10 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
     Worker that reads them, but no person, no storage, no Pipelines and no
     recording; the budget counts stored events, so its spend slows as the
     share kept falls.
-  - The daily quota stays the hard cap until there is a monthly one.
+  - The daily quota stays the hard cap until there is a monthly one, and
+    holds the events taken, a sampled-out visitor's among them: the rate
+    makes what is stored fewer, never what the quota lets in, so a flood
+    is still refused past it, as before there was sampling.
 
   `GET /v0` says the project's budget, its month, what it cost by each, and
   the visitors it keeps today (`sample`) (§4.1); `GET /v0/health` every
@@ -1151,7 +1156,8 @@ what exists and what it is called.
 ```
 
 `ingest` **[built]** is the project's public ingest's limits (§3.10): the
-events it stores a UTC day and what it has stored today, as the deployment
+events it takes a UTC day and what it has taken today, sampled-out visitors'
+events among them, as the deployment
 has counted them, and whether it is over, which is why its events stop
 being stored; its `monthly_budget`, in US dollars, the one visitor in how many it keeps
 today (`sample`, 1 for all), and its `month` against

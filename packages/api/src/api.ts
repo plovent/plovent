@@ -626,7 +626,7 @@ export interface ApiEnv {
 export interface IngestLimitsFacts {
 	/** Events it stores a UTC day; null for no quota. */
 	daily_event_quota: number | null;
-	/** What it has stored today, as the deployment has counted it; null where nothing counts. */
+	/** What it has taken today, sampled-out visitors' events among them, as the deployment has counted it; null where nothing counts. */
 	events_today: number | null;
 	/** What its events may cost a month before its owner is told, in US dollars; null for none. */
 	monthly_budget: number | null;

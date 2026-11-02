@@ -259,6 +259,12 @@ export interface UsageRecord {
 	recording_byte_months?: number;
 	/** What AI evaluations' model calls cost the deployment, in US dollars: none on a project's own key. */
 	ai_usd?: number;
+	/**
+	 * Events taken and dropped, their visitors sampled out past the budget:
+	 * never stored, so never what the budget spends, but held to the day's
+	 * quota with what was, as each cost the queue and the Worker.
+	 */
+	sampled_out?: number;
 }
 
 export interface Clock {

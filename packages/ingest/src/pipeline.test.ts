@@ -1955,7 +1955,7 @@ describe("a project sampling its visitors past its budget", () => {
 	const kept = ids.filter((id) => keepsVisitor("proj_1", id, 4));
 
 	it("keeps one visitor in n whole, each event weighted n, and tells the client all were taken", async () => {
-		const { deps: d, emitted, people } = deps({ tenant: sampled });
+		const { deps: d, emitted, people, usage } = deps({ tenant: sampled });
 		const result = await ingest(payload(ids.flatMap((id) => [plain("a", id), plain("b", id)])), d);
 		expect(kept.length).toBeGreaterThan(0);
 		expect(kept.length).toBeLessThan(ids.length);
@@ -1966,6 +1966,13 @@ describe("a project sampling its visitors past its budget", () => {
 			accepted: kept.length * 2,
 			dropped: (ids.length - kept.length) * 2,
 		});
+		// Taken all the same: the day's quota holds what was dropped too.
+		expect(usage).toEqual([
+			expect.objectContaining({
+				events: kept.length * 2,
+				sampled_out: (ids.length - kept.length) * 2,
+			}),
+		]);
 		// Nothing made of the visitors left out: no person looked up.
 		expect(new Set(people.calls.map((call) => call.distinctId))).toEqual(new Set(kept));
 	});

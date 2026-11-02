@@ -82,6 +82,20 @@ describe("UsageDO", () => {
 		expect(await usage.day("2026-11-03")).toEqual({ events: 0, sample: 1 });
 	});
 
+	it("holds a day's events dropped as their visitors were sampled out to its quota, not its month", async () => {
+		const usage = objectUsage(env.USAGE, project());
+		expect(await usage.addEvents("2026-11-02", 10, undefined, 90)).toEqual({
+			events: 100,
+			sample: 1,
+		});
+		expect(await usage.addEvents("2026-11-02", 5)).toEqual({ events: 105, sample: 1 });
+		expect(await usage.events("2026-11-02")).toBe(105);
+		expect(await usage.spending("2026-11", "2026-11-01")).toMatchObject({
+			events: 15,
+			days: [{ day: "2026-11-02", events: 15 }],
+		});
+	});
+
 	it("tells of a month's mark once", async () => {
 		const usage = objectUsage(env.USAGE, project());
 		expect(await usage.told("2026-11", "80")).toBe(true);
