@@ -17,7 +17,8 @@
  *   time there, the window before it, read backward from it.
  * - **The grid**: each journey's first `max_steps` items; at each step, how
  *   many people had an item there, the commonest `max_rows_per_step` named
- *   and the rest one "other" row, each person once; the edges between
+ *   and the rest one "other" row, each person once, as many as they stand
+ *   for in a weighted project (`common.ts`'s `weight`); the edges between
  *   adjacent steps, their ends "other" where those are; and how many people's
  *   journeys end there. Open, each named edge also has its count at any step
  *   of a whole journey; anchored, each displayed chain from the anchor its
@@ -41,6 +42,7 @@ import {
 	personsNowCte,
 	sideScans,
 	unique,
+	weight,
 	windowScanOf,
 	windowSql,
 } from "./common.ts";
@@ -176,6 +178,7 @@ function journeyed(input: JourneysQuery, given: BuildOptions): Journeyed {
 		"person_key",
 		"event",
 		"event_id",
+		"sample_interval",
 	]);
 
 	// The label: the naming property's text, cleaned in order; '' where there is none.
@@ -204,7 +207,10 @@ function journeyed(input: JourneysQuery, given: BuildOptions): Journeyed {
 	const now = current && filterProperties(query.filters).some((p) => p.type === "person");
 	const excluded = query.excluded ?? [];
 	const anchor = query.anchor;
-	const order = anchor?.type === "end" ? "ts DESC, id DESC" : "ts, id";
+	// An event stored twice keeps its id, so its item breaks a tie the two can
+	// still make: every read, and every copy of a person, in one order.
+	const order =
+		anchor?.type === "end" ? "ts DESC, id DESC, event DESC, label DESC" : "ts, id, event, label";
 	const interval = (seconds: number) => `INTERVAL '${Math.round(seconds)} seconds'`;
 	const scanned = windowScanOf(query.window, lag, b.late);
 	const since = overridesSince([{ table: "events", columns: [], ...scanned }]);
@@ -212,7 +218,7 @@ function journeyed(input: JourneysQuery, given: BuildOptions): Journeyed {
 		overridesCte(b, since),
 		...(now ? [personsNowCte(b)] : []),
 		`jraw AS (
-    SELECT ${PERSON} AS actor, e.timestamp AS ts, e.event_id AS id, e.event AS event, ${label} AS label
+    SELECT ${PERSON} AS actor, e.timestamp AS ts, e.event_id AS id, e.event AS event, ${label} AS label, ${weight("e")} AS w
     FROM ${catalog.events} e${personJoins(catalog, now)}${groupJoins(b, grouped, row.groups ?? new Map(), "e.")}
     WHERE ${where.join("\n      AND ")}
 )`,
@@ -224,20 +230,20 @@ function journeyed(input: JourneysQuery, given: BuildOptions): Journeyed {
 		ctes.push(
 			`janchor AS (SELECT actor, ${end ? "max" : "min"}(ts) AS at FROM jev WHERE ${itemIs("event", "label", anchor.item)} GROUP BY actor)`,
 			`jsrc AS (
-    SELECT j.actor, j.ts, j.id, j.event, j.label
+    SELECT j.actor, j.ts, j.id, j.event, j.label, j.w
     FROM jev j JOIN janchor a ON a.actor = j.actor
     WHERE ${end ? `j.ts <= a.at AND j.ts >= a.at - ${interval(query.window_s)}` : `j.ts >= a.at AND j.ts <= a.at + ${interval(query.window_s)}`}
 )`,
 			// One sequence: every event is within the window of the anchor.
-			"jsplit AS (SELECT actor, ts, id, event, label, 1 AS journey FROM jsrc)",
+			"jsplit AS (SELECT actor, ts, id, event, label, w, 1 AS journey FROM jsrc)",
 		);
 	} else {
 		ctes.push(
-			"jgap AS (SELECT *, lag(ts) OVER (PARTITION BY actor ORDER BY ts, id) AS prev FROM jev)",
+			"jgap AS (SELECT *, lag(ts) OVER (PARTITION BY actor ORDER BY ts, id, event, label) AS prev FROM jev)",
 			`jsplit AS (
-    SELECT actor, ts, id, event, label,
+    SELECT actor, ts, id, event, label, w,
         sum(CASE WHEN prev IS NULL OR ts > prev + ${interval(query.gap_s)} THEN 1 ELSE 0 END)
-            OVER (PARTITION BY actor ORDER BY ts, id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS journey
+            OVER (PARTITION BY actor ORDER BY ts, id, event, label ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS journey
     FROM jgap
 )`,
 		);
@@ -246,13 +252,13 @@ function journeyed(input: JourneysQuery, given: BuildOptions): Journeyed {
 	if (query.collapse_repeats) {
 		ctes.push(
 			`jprev AS (SELECT *, lag(event) OVER (${within}) AS pe, lag(label) OVER (${within}) AS pl FROM jsplit)`,
-			"jkept AS (SELECT actor, journey, ts, id, event, label FROM jprev WHERE pe IS NULL OR pe <> event OR pl <> label)",
+			"jkept AS (SELECT actor, journey, ts, id, event, label, w FROM jprev WHERE pe IS NULL OR pe <> event OR pl <> label)",
 		);
 	} else {
-		ctes.push("jkept AS (SELECT actor, journey, ts, id, event, label FROM jsplit)");
+		ctes.push("jkept AS (SELECT actor, journey, ts, id, event, label, w FROM jsplit)");
 	}
 	ctes.push(`jpos AS (
-    SELECT actor, journey, ts, id, event, label,
+    SELECT actor, journey, ts, id, event, label, w,
         row_number() OVER (${within}) AS pos,
         count(*) OVER (PARTITION BY actor, journey) AS len,
         lead(event) OVER (${within}) AS nevent,
@@ -269,19 +275,31 @@ function journeyed(input: JourneysQuery, given: BuildOptions): Journeyed {
 	return { ctes, scans, b, query, order };
 }
 
+/**
+ * The people of `from`'s rows in each group of `by`, as `name`: each person
+ * once, as many as they stand for, their least weight (`common.ts`'s
+ * `weight`), so a person kept of `n` is `n` people at every step.
+ */
+function people(from: string, by: readonly string[], name: string, where?: string): string {
+	const keys = by.join(", ");
+	return `SELECT ${keys}, sum(w) AS ${name} FROM (
+        SELECT ${keys}, actor, min(w) AS w FROM ${from}${where ? ` WHERE ${where}` : ""} GROUP BY ${keys}, actor
+    ) a GROUP BY ${keys}`;
+}
+
 /** The grid's elements, each person's, and each mapped to the rows shown: `jel`, `jtop`, `jmap`. */
 function gridCtes(j: Journeyed): string[] {
 	const max = Math.trunc(j.query.max_steps);
 	const other = literal(JOURNEY_OTHER);
 	return [
 		`jel AS (
-    SELECT actor, 'node' AS kind, pos AS step, event, label, '' AS tevent, '' AS tlabel, ts FROM jpos WHERE pos <= ${max}
+    SELECT actor, w, 'node' AS kind, pos AS step, event, label, '' AS tevent, '' AS tlabel, ts FROM jpos WHERE pos <= ${max}
     UNION ALL
-    SELECT actor, 'edge' AS kind, pos AS step, event, label, nevent AS tevent, nlabel AS tlabel, nts AS ts FROM jpos WHERE nevent IS NOT NULL AND pos < ${max}
+    SELECT actor, w, 'edge' AS kind, pos AS step, event, label, nevent AS tevent, nlabel AS tlabel, nts AS ts FROM jpos WHERE nevent IS NOT NULL AND pos < ${max}
     UNION ALL
-    SELECT actor, 'dropoff' AS kind, len AS step, '' AS event, '' AS label, '' AS tevent, '' AS tlabel, ts FROM jpos WHERE pos = len AND len <= ${max}
+    SELECT actor, w, 'dropoff' AS kind, len AS step, '' AS event, '' AS label, '' AS tevent, '' AS tlabel, ts FROM jpos WHERE pos = len AND len <= ${max}
 )`,
-		`jcount AS (SELECT step, event, label, count(DISTINCT actor) AS n FROM jel WHERE kind = 'node' GROUP BY step, event, label)`,
+		`jcount AS (${people("jel", ["step", "event", "label"], "n", "kind = 'node'")})`,
 		`jtop AS (
     SELECT step, event, label FROM (
         SELECT step, event, label, row_number() OVER (PARTITION BY step ORDER BY n DESC, event, label) AS r FROM jcount
@@ -289,7 +307,7 @@ function gridCtes(j: Journeyed): string[] {
     WHERE r <= ${Math.trunc(j.query.max_rows_per_step)}
 )`,
 		`jmap AS (
-    SELECT x.actor, x.kind, x.step, x.ts, x.event, x.label, x.tevent, x.tlabel,
+    SELECT x.actor, x.w, x.kind, x.step, x.ts, x.event, x.label, x.tevent, x.tlabel,
         CASE WHEN x.kind = 'dropoff' OR s.step IS NOT NULL THEN x.event ELSE ${other} END AS sevent,
         CASE WHEN x.kind = 'dropoff' OR s.step IS NOT NULL THEN x.label ELSE '' END AS slabel,
         CASE WHEN x.kind <> 'edge' OR t.step IS NOT NULL THEN x.tevent ELSE ${other} END AS mevent,
@@ -322,9 +340,8 @@ export function journeysQuery(input: JourneysQuery, given: BuildOptions): QueryP
 	return planOf(
 		j,
 		[...j.ctes, ...gridCtes(j)],
-		`SELECT kind, step, sevent, slabel, mevent AS tevent, mlabel AS tlabel, count(DISTINCT actor) AS actors
-FROM jmap
-GROUP BY kind, step, sevent, slabel, mevent, mlabel`,
+		`SELECT kind, step, sevent, slabel, mevent AS tevent, mlabel AS tlabel, actors
+FROM (${people("jmap", ["kind", "step", "sevent", "slabel", "mevent", "mlabel"], "actors")}) g`,
 	);
 }
 
@@ -349,10 +366,13 @@ export function journeysDetailQuery(input: JourneysQuery, given: BuildOptions): 
     WHERE kind = 'edge' AND sevent <> ${other} AND mevent <> ${other}
 )`,
 			],
-			`SELECT p.event, p.label, p.nevent AS tevent, p.nlabel AS tlabel, count(DISTINCT p.actor) AS actors
-FROM jpos p
-JOIN jshown s ON s.sevent = p.event AND s.slabel = p.label AND s.mevent = p.nevent AND s.mlabel = p.nlabel
-GROUP BY p.event, p.label, p.nevent, p.nlabel`,
+			`SELECT event, label, nevent AS tevent, nlabel AS tlabel, actors
+FROM (${people(
+				`(SELECT p.* FROM jpos p
+    JOIN jshown s ON s.sevent = p.event AND s.slabel = p.label AND s.mevent = p.nevent AND s.mlabel = p.nlabel) x`,
+				["event", "label", "nevent", "nlabel"],
+				"actors",
+			)}) g`,
 		);
 	}
 	const max = Math.trunc(j.query.max_steps);
@@ -366,14 +386,15 @@ GROUP BY p.event, p.label, p.nevent, p.nlabel`,
 		const blank = positions.flatMap((i) =>
 			i <= k ? [] : [`CAST(NULL AS VARCHAR) AS e${i}`, `CAST(NULL AS VARCHAR) AS l${i}`],
 		);
-		return `SELECT ${k} AS len, ${[...kept, ...blank].join(", ")}, count(DISTINCT actor) AS actors FROM jseq WHERE e${k} IS NOT NULL GROUP BY ${kept.join(", ")}`;
+		// One row an actor: their people are their weights.
+		return `SELECT ${k} AS len, ${[...kept, ...blank].join(", ")}, sum(w) AS actors FROM jseq WHERE e${k} IS NOT NULL GROUP BY ${kept.join(", ")}`;
 	});
 	const order = positions.flatMap((i) => [`e${i}`, `l${i}`]);
 	return planOf(
 		j,
 		[
 			...j.ctes,
-			`jseq AS (SELECT actor, ${pivot.join(", ")} FROM jpos WHERE pos <= ${max} GROUP BY actor)`,
+			`jseq AS (SELECT actor, min(w) AS w, ${pivot.join(", ")} FROM jpos WHERE pos <= ${max} GROUP BY actor)`,
 			`jprefix AS (\n    ${branches.join("\n    UNION ALL\n    ")}\n)`,
 		],
 		`SELECT * FROM jprefix

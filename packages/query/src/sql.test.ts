@@ -415,6 +415,8 @@ describe("what a question reads", () => {
 			"timestamp",
 			"event",
 			"__ingest_ts",
+			// How many people each event's stands for (`common.ts`'s `weight`).
+			"sample_interval",
 		]);
 	});
 

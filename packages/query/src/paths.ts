@@ -16,7 +16,9 @@
  *   ones, or with an end the last ones, or with both the first and last half
  *   either side of a `...`.
  * - **An edge** is a step and the one after it, `n_from` to `n+1_to`; its value
- *   is how many sessions took it, and its time the average between the two.
+ *   is how many sessions took it, and its time the average between the two:
+ *   in a weighted project, each session as many as it stands for (`common.ts`'s
+ *   `weight`), so a sampled session counts as the sessions it was kept for.
  *   The commonest `edge_limit` edges are kept, then only those reachable from
  *   a first step.
  *
@@ -42,6 +44,7 @@ import {
 	personsNowCte,
 	sideScans,
 	unique,
+	weight,
 	windowScanOf,
 	windowSql,
 } from "./common.ts";
@@ -217,6 +220,7 @@ function pathsBuilt(
 		"person_key",
 		"event",
 		"event_id",
+		"sample_interval",
 	]);
 	const read = (key: string) => {
 		const property = { type: "event" as const, key };
@@ -311,7 +315,9 @@ function pathsBuilt(
 		query.strip_query_string ? stripQueryString(event) : event,
 	);
 
-	const order = "ORDER BY ts, id";
+	// An event stored twice keeps its id, so the step breaks a tie the two
+	// can still make: every read, and every copy of a person, in one order.
+	const order = "ORDER BY ts, id, item";
 	const start = query.start_point
 		? normalizeTarget(query.start_point, query.strip_query_string === true)
 		: null;
@@ -336,30 +342,30 @@ function pathsBuilt(
 			? [...funnelRows.ctes.filter((cte) => !shared(cte)), `funnel_actors AS (${funnelRows.sql})`]
 			: []),
 		`stepped AS (
-    SELECT ${PERSON} AS person, e.timestamp AS ts, e.event_id AS id, ${step} AS item
+    SELECT ${PERSON} AS person, e.timestamp AS ts, e.event_id AS id, ${step} AS item, ${weight("e")} AS w
     FROM ${catalog.events} e${personJoins(catalog, now)}${groupJoins(b, grouped, row.groups ?? new Map(), "e.")}${funnelJoin}
     WHERE ${where.join("\n      AND ")}
 )`,
 		`gaps AS (
-    SELECT person, ts, id, item,
+    SELECT person, ts, id, item, w,
         CASE WHEN lag(ts) OVER (PARTITION BY person ${order}) IS NULL
               OR date_part('epoch', ts) - date_part('epoch', lag(ts) OVER (PARTITION BY person ${order})) >= ${gap}
              THEN 1 ELSE 0 END AS starts
     FROM stepped${excluded.length ? `\n    WHERE item NOT IN (${excluded.map(literal).join(", ")})` : ""}
 )`,
 		`spans AS (
-    SELECT person, ts, id, item,
+    SELECT person, ts, id, item, w,
         sum(starts) OVER (PARTITION BY person ${order} ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS session
     FROM gaps
 )`,
 		// Of a run of one step, the last.
 		`compacted AS (
-    SELECT person, session, ts, id, item,
+    SELECT person, session, ts, id, item, w,
         lead(item) OVER (PARTITION BY person, session ${order}) AS following
     FROM spans
 )`,
 		`kept AS (
-    SELECT person, session, ts, id, item,
+    SELECT person, session, ts, id, item, w,
         row_number() OVER (PARTITION BY person, session ${order}) AS pos
     FROM compacted
     WHERE following IS NULL OR following <> item
@@ -382,14 +388,14 @@ function pathsBuilt(
     GROUP BY k.person, k.session, s.first
 )`,
 			`relative AS (
-    SELECT k.person, k.session, k.ts, k.id, k.item, k.pos - b.first + 1 AS rel, b.span
+    SELECT k.person, k.session, k.ts, k.id, k.item, k.w, k.pos - b.first + 1 AS rel, b.span
     FROM kept k JOIN bounds b ON k.person = b.person AND k.session = b.session
     WHERE b.span IS NOT NULL AND k.pos >= b.first AND k.pos - b.first + 1 <= b.span
 )`,
 		);
 		// Too long, the first and last halves either side of `...`, which stands
 		// where the step after the first half was.
-		placed = `SELECT person, session, ts, id,
+		placed = `SELECT person, session, ts, id, w,
         CASE WHEN span > ${limit} AND rel = ${half + 1} THEN '...' ELSE item END AS item,
         CASE WHEN span <= ${limit} OR rel <= ${half + 1} THEN rel ELSE rel - span + ${2 * half + 1} END AS n
     FROM relative
@@ -403,12 +409,12 @@ function pathsBuilt(
 		const join = `FROM kept k JOIN targets t ON k.person = t.person AND k.session = t.session
     WHERE t.at IS NOT NULL`;
 		placed = start
-			? `SELECT k.person, k.session, k.ts, k.id, k.item, k.pos - t.at + 1 AS n
+			? `SELECT k.person, k.session, k.ts, k.id, k.item, k.w, k.pos - t.at + 1 AS n
     ${join} AND k.pos >= t.at AND k.pos - t.at < ${limit}`
-			: `SELECT k.person, k.session, k.ts, k.id, k.item, k.pos - greatest(t.at - ${limit}, 0) AS n
+			: `SELECT k.person, k.session, k.ts, k.id, k.item, k.w, k.pos - greatest(t.at - ${limit}, 0) AS n
     ${join} AND k.pos <= t.at AND k.pos > t.at - ${limit}`;
 	} else {
-		placed = `SELECT person, session, ts, id, item, pos AS n FROM kept WHERE pos <= ${limit}`;
+		placed = `SELECT person, session, ts, id, item, w, pos AS n FROM kept WHERE pos <= ${limit}`;
 	}
 	ctes.push(
 		`placed AS (
@@ -418,15 +424,18 @@ function pathsBuilt(
     SELECT${cell ? " person, ts," : ""}
         CAST(n - 1 AS VARCHAR) || '_' || lag(item) OVER (PARTITION BY person, session ORDER BY n) AS source,
         CAST(n AS VARCHAR) || '_' || item AS target,
-        date_part('epoch', ts) - date_part('epoch', lag(ts) OVER (PARTITION BY person, session ORDER BY n)) AS seconds
+        date_part('epoch', ts) - date_part('epoch', lag(ts) OVER (PARTITION BY person, session ORDER BY n)) AS seconds,
+        min(w) OVER (PARTITION BY person, session) AS w
     FROM placed
 )`,
 	);
 	const having: string[] = [];
-	if (query.min_edge_weight) having.push(`count(*) >= ${Math.trunc(query.min_edge_weight)}`);
-	if (query.max_edge_weight) having.push(`count(*) <= ${Math.trunc(query.max_edge_weight)}`);
+	// Each session that took an edge counts as many as it stands for, its
+	// least weight (`common.ts`'s `weight`); its time weighted as often.
+	if (query.min_edge_weight) having.push(`sum(w) >= ${Math.trunc(query.min_edge_weight)}`);
+	if (query.max_edge_weight) having.push(`sum(w) <= ${Math.trunc(query.max_edge_weight)}`);
 	const sql = `WITH ${ctes.join(",\n")}
-SELECT source, target, count(*) AS value, avg(seconds) AS seconds
+SELECT source, target, sum(w) AS value, sum(seconds * w) / sum(CASE WHEN seconds IS NOT NULL THEN w END) AS seconds
 FROM edges
 WHERE source IS NOT NULL
 GROUP BY source, target${having.length ? `\nHAVING ${having.join(" AND ")}` : ""}

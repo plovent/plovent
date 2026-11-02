@@ -124,6 +124,17 @@
  * Values rank by persons at the last step, then the one before, and so on, as
  * PostHog orders them. The null value is kept apart and "other" holds the rest,
  * each person once, however many of its values they had.
+ *
+ * ## Weights
+ *
+ * In a weighted project (`common.ts`'s `weight`), each person goes through
+ * the funnel as ever, their furthest step, times and value their own, as a
+ * sampled person is kept whole; then each counts as many people as they
+ * stand for, their least weight `w`: at each step, in each value's rank, in
+ * each period and in each bin. Times' means are weighted, and their medians
+ * `weightedQuantile`'s, each person's time as many times over. A group, or
+ * an expression's value other than a session's id, counts once, as copies
+ * of its people would share it.
  */
 
 import { quantizeWindow } from "./catalog.ts";
@@ -138,6 +149,7 @@ import {
 	personsNowCte,
 	sideScans,
 	unique,
+	weight,
 	windowScanOf,
 	windowSql,
 } from "./common.ts";
@@ -351,6 +363,49 @@ function leastOver(value: string, past: string, over: string): string {
 	return `nullif(min(coalesce(${value}, ${past})) ${over}, ${past})`;
 }
 
+/**
+ * A quantile of the column `value` over rows each standing for `weight` of
+ * it: exactly the one DuckDB's `quantile_cont` gives over every row repeated
+ * as many times, linear between the two nearest ranks, so a weighted
+ * project's median is its copies' (`weights.fixture.ts`). Rows are ranked by
+ * the weights before them in `value`'s order, so the value at rank `i` is the
+ * row whose weights span it. Nulls weigh nothing, as they count for nothing
+ * in a quantile. Exact in both engines, where Basin SQL's own percentile is
+ * approximate.
+ *
+ * `columns`, the ranks, for a stage of their own over the rows, within
+ * `partition` (empty for all of them), named from `name`; then `of` the
+ * quantile, from the stage after it, by an aggregate: `max`, for a `GROUP BY`
+ * over each partition, or `max(…) OVER (…)` over the same rows.
+ */
+export function weightedQuantile(
+	value: string,
+	weight: string,
+	fraction: number,
+	partition: string,
+	name: string,
+): { columns: string[]; of: (aggregate: (expr: string) => string) => string } {
+	const counted = `CASE WHEN ${value} IS NOT NULL THEN ${weight} ELSE 0 END`;
+	const by = partition ? `PARTITION BY ${partition}` : "";
+	const columns = [
+		`sum(${counted}) OVER (${by}${by ? " " : ""}ORDER BY ${value} ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS ${name}_upto`,
+		`sum(${counted}) OVER (${by}) AS ${name}_all`,
+	];
+	// The rank, from 0, of the value either side of the quantile's place.
+	const rank = (round: "floor" | "ceil") => `${round}(${fraction} * (${name}_all - 1))`;
+	const at = (round: "floor" | "ceil") =>
+		`CASE WHEN ${value} IS NOT NULL AND ${name}_upto - ${weight} <= ${rank(round)} AND ${rank(round)} < ${name}_upto THEN ${value} END`;
+	return {
+		columns,
+		of: (aggregate) => {
+			const low = aggregate(at("floor"));
+			const high = aggregate(at("ceil"));
+			const place = `${fraction} * (${aggregate(`${name}_all`)} - 1)`;
+			return `${low} + (${high} - ${low}) * (${place} - floor(${place}))`;
+		},
+	};
+}
+
 /** Past every row number, and every time: `leastOver`'s. */
 const PAST_RN = "9223372036854775807";
 const PAST_TS = "TIMESTAMP '2200-01-01 00:00:00'";
@@ -504,7 +559,7 @@ function optionalCtes(o: {
 			.map((k) => `WHEN w${k} IS NOT NULL THEN ${j === 1 ? `w${k}` : `wt${k}_${j}`}`)
 			.join(" ")} END`;
 	ctes.push(`orows AS (
-    SELECT ${partition}, ts, o, id${o.valued}, ${reached} AS reached, ${path} AS rpath, ${steps.map((j) => `${timeAt(j)} AS rt${j}`).join(", ")}
+    SELECT ${partition}, ts, o, id, w${o.valued}, ${reached} AS reached, ${path} AS rpath, ${steps.map((j) => `${timeAt(j)} AS rt${j}`).join(", ")}
     FROM o${n}
 )`);
 	ctes.push(
@@ -514,7 +569,7 @@ function optionalCtes(o: {
 	const first = (column: string) =>
 		dialect.first(column, `CASE WHEN reached = furthest THEN 0 ELSE 1 END, ${ORDER}`);
 	ctes.push(`people AS (
-    SELECT ${partition}${o.personValue}, max(furthest) AS k, ${first("rpath")} AS path,
+    SELECT ${partition}${o.personValue}, max(furthest) AS k, min(w) AS w, ${first("rpath")} AS path,
         ${steps.map((j) => `nullif(${first(`rt${j}`)}, ${EPOCH}) AS t${j}`).join(", ")}
     FROM obest
     GROUP BY ${partition}
@@ -593,6 +648,8 @@ function unorderedCtes(
 	excluding: boolean,
 	attributed: boolean,
 	touched: boolean,
+	/** Whether the rows carry their actor's weight, `w`, on to `u12`. */
+	weighted = true,
 ): string[] {
 	const ctes: string[] = [];
 	const width = `INTERVAL '${seconds} seconds'`;
@@ -604,7 +661,7 @@ function unorderedCtes(
 	ctes.push(`u0 AS (SELECT *, row_number() OVER (${by}) AS rn, ${seg} AS seg FROM ${source})`);
 	ctes.push(...pushedCtes(partition, width, attributed));
 	// Each counted event again, where it leaves the window: after this instant.
-	const columns = `${partition}, seg, rn, ts, o, pushed${touched ? ", av" : ""}`;
+	const columns = `${partition}, seg, rn, ts, o${weighted ? ", w" : ""}, pushed${touched ? ", av" : ""}`;
 	ctes.push(`u4 AS (
     SELECT ${columns}, ts AS due, 0 AS sh FROM u3
     UNION ALL
@@ -785,20 +842,24 @@ function pushedCtes(partition: string, width: string, attributed: boolean): stri
  * to `sn`, as `funnelBuilt` makes `ev`'s. Ordered or unordered, with no
  * exclusions, breakdowns or optional steps: an experiment's funnel, whose
  * first step is the exposure (`experiments.ts`). Ends in `reach (person, k)`,
- * `k` the furthest step, from 1.
+ * `k` the furthest step, from 1; `weighted`, where the rows carry their
+ * person's weight as `w`, `reach (person, k, w)`, `w` their least, which a
+ * count of people sums (`common.ts`'s `weight`).
  */
 export function funnelReachCtes(
 	n: number,
 	order: "ordered" | "unordered",
 	seconds: number,
 	source: string,
+	weighted = false,
 ): string[] {
 	if (n < 2) throw new Error("A funnel needs at least two steps");
 	const whole = Math.round(seconds);
+	const w = weighted ? ", min(w) AS w" : "";
 	if (order === "unordered") {
 		return [
-			...unorderedCtes(n, "person", whole, source, false, false, false),
-			"reach AS (SELECT person, max(m) AS k FROM u12 GROUP BY person)",
+			...unorderedCtes(n, "person", whole, source, false, false, false, weighted),
+			`reach AS (SELECT person, max(m) AS k${w} FROM u12 GROUP BY person)`,
 		];
 	}
 	const levels = Array.from({ length: n }, (_, i) => n - i);
@@ -806,7 +867,7 @@ export function funnelReachCtes(
 	return [
 		`l1 AS (SELECT *, CASE WHEN s1 = 1 THEN ts END AS a1, CASE WHEN s1 = 1 THEN ts END AS f1 FROM ${source})`,
 		...orderedLevels(n, "person", whole, false),
-		`reach AS (SELECT person, max(${reached}) AS k FROM l${n} GROUP BY person)`,
+		`reach AS (SELECT person, max(${reached}) AS k${w} FROM l${n} GROUP BY person)`,
 	];
 }
 
@@ -853,9 +914,10 @@ export function funnelActorRows(
 /**
  * A funnel's own rows, an actor each, for a question built on them, as
  * PostHog's correlation builds on its funnel's actors (`correlation.ts`):
- * its CTEs, ending in `people (person, k, t1 … tn[, path])`, which every
+ * its CTEs, ending in `people (person, k, w, t1 … tn[, path])`, which every
  * order, exclusions and optional steps end in. `k` is the furthest step, 0
- * for one who never did step 1; `t1` the counted attempt's step 1, `tj` its
+ * for one who never did step 1; `w` how many the actor stands for, their
+ * least weight, 1 for a group; `t1` the counted attempt's step 1, `tj` its
  * step j, null where it did not reach it. Its breakdown and view are set
  * aside: each actor once, at their furthest.
  */
@@ -1067,15 +1129,21 @@ function funnelBuilt(
 			: PERSON;
 	if (query.aggregation) columns.add("groups");
 	if (byValue) for (const column of byValue.expression.columns) columns.add(column);
+	// What an actor stands for: a person, or a session, as many as its events
+	// are weighted; a group, or another expression's value, once, as the
+	// copies a weight stands for would share it.
+	const weighted = !query.aggregation && (!byValue || byValue.session);
+	if (weighted) columns.add("sample_interval");
 	const select = [
 		`${actor} AS person`,
 		"e.timestamp AS ts",
 		settled ? "e.event_id AS id" : "CAST(NULL AS VARCHAR) AS id",
 		// The person of a value's events, for a session's actors.
 		...(byValue ? [`${PERSON} AS ap`] : []),
+		`${weighted ? weight("e") : "1"} AS w`,
 	];
 	// The source's columns, by name, as each stage passes them on.
-	let carried = ["person", "ts", "id"];
+	let carried = ["person", "ts", "id", "w"];
 	conditions.forEach((condition, i) => {
 		select.push(`CASE WHEN ${condition} THEN 1 ELSE 0 END AS s${i + 1}`);
 		carried.push(`s${i + 1}`);
@@ -1274,7 +1342,7 @@ function funnelBuilt(
 		const stepValued = attribution?.type === "step";
 		ctes.push(...unorderedTrendCtes(n, partition, seconds, source, excluding, stepValued, index));
 		ctes.push(`tp AS (
-    SELECT ${partition}, pi${value ? `, ${partitioned ? "bv" : "min(av)"} AS v` : ""},
+    SELECT ${partition}, pi${value ? `, ${partitioned ? "bv" : "min(av)"} AS v` : ""}, min(w) AS w,
         CASE WHEN max(c) >= ${trends.from} THEN 1 ELSE 0 END AS ent,
         CASE WHEN max(c) >= ${trends.to} THEN 1 ELSE 0 END AS conv
     FROM utrend
@@ -1295,7 +1363,7 @@ function funnelBuilt(
 		);
 		const times = tn.map((j) => `max(CASE WHEN front = 1 AND r = ${j} THEN ts END) AS t${j}`);
 		ctes.push(`people AS (
-    SELECT ${partition}${personValue}, max(m) AS k, ${times.join(", ")}
+    SELECT ${partition}${personValue}, max(m) AS k, min(w) AS w, ${times.join(", ")}
     FROM u12
     GROUP BY ${partition}
     HAVING max(m) > 0
@@ -1374,7 +1442,7 @@ function funnelBuilt(
 			const valued = value === "av" ? ", av" : "";
 			if (trends && !excluding) {
 				ctes.push(`tp AS (
-	    SELECT ${partition}${personValue},
+	    SELECT ${partition}${personValue}, min(w) AS w,
 	        CASE WHEN max(${reached}) >= ${trends.from} THEN 1 ELSE 0 END AS ent,
 	        CASE WHEN max(${reached}) >= ${trends.to} THEN 1 ELSE 0 END AS conv
 	    FROM l${n}
@@ -1392,13 +1460,13 @@ function funnelBuilt(
 				const person = partition.replace(", pi", "");
 				// Its state: the first head not stopped by the exclusions after it.
 				ctes.push(`tstate AS (
-	    SELECT ${partition}${personValue}, max(furthest) AS k, max(conv) AS conv,
+	    SELECT ${partition}${personValue}, max(furthest) AS k, max(conv) AS conv, min(w) AS w,
 	        ${dialect.first("state", "CASE WHEN state = 1 THEN 1 ELSE 0 END, rn")} AS state
 	    FROM trun
 	    GROUP BY ${partition}
 	)`);
 				ctes.push(`tp AS (
-	    SELECT ${partition}${value ? ", v" : ""},
+	    SELECT ${partition}${value ? ", v" : ""}, w,
 	        CASE WHEN conv = 1 THEN 1
 	            WHEN k >= ${trends.from} AND state = 0 AND max(CASE WHEN conv = 0 AND state = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY ${person}) = 0 THEN 1
 	            ELSE 0 END AS ent,
@@ -1407,7 +1475,7 @@ function funnelBuilt(
 	)`);
 			} else if (!excluding) {
 				ctes.push(`rows AS (
-	    SELECT ${partition}, ts, o, id, ${reached} AS reached, ${times.join(", ")}${valued}
+	    SELECT ${partition}, ts, o, id, w, ${reached} AS reached, ${times.join(", ")}${valued}
 	    FROM l${n}
 	)`);
 				ctes.push(
@@ -1422,7 +1490,7 @@ function funnelBuilt(
 						: `min(CASE WHEN reached = furthest THEN rt${j} END) AS t${j}`,
 				);
 				ctes.push(`people AS (
-	    SELECT ${partition}${personValue}, max(furthest) AS k, ${personTimes.join(", ")}
+	    SELECT ${partition}${personValue}, max(furthest) AS k, min(w) AS w, ${personTimes.join(", ")}
 	    FROM best
 	    GROUP BY ${partition}
 	)`);
@@ -1469,7 +1537,7 @@ function funnelBuilt(
 	)`);
 				const personTimes = tn.map((j) => `${dialect.first(`rt${j}`, "rn")} AS t${j}`);
 				ctes.push(`people AS (
-	    SELECT ${partition}${personValue}, max(furthest) AS k, ${personTimes.join(", ")}
+	    SELECT ${partition}${personValue}, max(furthest) AS k, min(w) AS w, ${personTimes.join(", ")}
 	    FROM runs
 	    WHERE head = 1 AND (next_ts IS NULL OR next_ts > start + ${within})
 	    GROUP BY ${partition}
@@ -1529,7 +1597,7 @@ function funnelBuilt(
 		// ranks them; the null value apart.
 		let counted = "tp";
 		if (value) {
-			ctes.push(`tvalued AS (SELECT *, sum(ent) OVER (PARTITION BY v) AS total FROM tp)`);
+			ctes.push(`tvalued AS (SELECT *, sum(ent * w) OVER (PARTITION BY v) AS total FROM tp)`);
 			ctes.push(
 				`tranked AS (SELECT *, dense_rank() OVER (ORDER BY CASE WHEN v IS NULL THEN 1 ELSE 0 END, total DESC, v DESC) AS rank FROM tvalued)`,
 			);
@@ -1539,7 +1607,7 @@ function funnelBuilt(
 			? "CASE WHEN v IS NULL THEN 1 ELSE 0 END AS kind, v AS bucket"
 			: "0 AS kind, CAST(NULL AS VARCHAR) AS bucket";
 		sql = `WITH ${ctes.join(",\n")}
-SELECT ${head}, pi, sum(ent) AS entered, sum(conv) AS converted
+SELECT ${head}, pi, sum(ent * w) AS entered, sum(conv * w) AS converted
 FROM ${counted}${value ? `\nWHERE v IS NULL OR rank <= ${limit}` : ""}
 GROUP BY ${value ? "CASE WHEN v IS NULL THEN 1 ELSE 0 END, v" : "1, 2"}, pi`;
 		if (cell) {
@@ -1566,19 +1634,23 @@ GROUP BY ${value ? "CASE WHEN v IS NULL THEN 1 ELSE 0 END, v" : "1, 2"}, pi`;
 			view.bins === undefined
 				? "least(60, greatest(1, CAST(ceil(cbrt(people)) AS BIGINT)))"
 				: String(Math.min(90, Math.max(1, Math.round(view.bins))));
+		// Each actor's time, as many times as they stand for: their count and
+		// mean weighted, and their median `weightedQuantile`'s.
 		ctes.push(
-			`samples AS (SELECT date_part('epoch', t${view.to}) - date_part('epoch', t${view.from}) AS s FROM people WHERE k >= ${view.to})`,
+			`samples AS (SELECT date_part('epoch', t${view.to}) - date_part('epoch', t${view.from}) AS s, w FROM people WHERE k >= ${view.to})`,
 		);
+		const middle = weightedQuantile("s", "w", 0.5, "", "sq");
+		ctes.push(`sranks AS (SELECT s, w, ${middle.columns.join(", ")} FROM samples)`);
 		ctes.push(`spread AS (
-    SELECT s, count(*) OVER () AS people, floor(min(s) OVER ()) AS lo, ceil(max(s) OVER ()) AS hi,
-        avg(s) OVER () AS mean, ${dialect.percentile("s", 0.5)} OVER () AS middle
-    FROM samples
+    SELECT s, w, sum(w) OVER () AS people, floor(min(s) OVER ()) AS lo, ceil(max(s) OVER ()) AS hi,
+        sum(s * w) OVER () / nullif(sq_all, 0) AS mean, ${middle.of((expr) => `max(${expr}) OVER ()`)} AS middle
+    FROM sranks
 )`);
 		if (view.fixed) {
 			// A comparison's shared bins, as PostHog's `explicit_bins`.
 			const { lo, width, bins: count } = view.fixed;
 			ctes.push(
-				`widths AS (SELECT s, people, hi, mean, middle, ${lo} AS lo, ${width} AS width, ${count} AS bins FROM spread)`,
+				`widths AS (SELECT s, w, people, hi, mean, middle, ${lo} AS lo, ${width} AS width, ${count} AS bins FROM spread)`,
 			);
 		} else {
 			ctes.push(`sized AS (SELECT *, ${bins} AS bins FROM spread)`);
@@ -1587,7 +1659,7 @@ GROUP BY ${value ? "CASE WHEN v IS NULL THEN 1 ELSE 0 END, v" : "1, 2"}, pi`;
 			);
 		}
 		sql = `WITH ${ctes.join(",\n")}
-SELECT people, lo, hi, width, bins, mean, middle, floor((s - lo) / width) AS bin, count(*) AS persons
+SELECT people, lo, hi, width, bins, mean, middle, floor((s - lo) / width) AS bin, sum(w) AS persons
 FROM widths
 GROUP BY people, lo, hi, width, bins, mean, middle, floor((s - lo) / width)`;
 	} else {
@@ -1595,7 +1667,7 @@ GROUP BY people, lo, hi, width, bins, mean, middle, floor((s - lo) / width)`;
 		let bucketed = "people";
 		if (value) {
 			const counts = Array.from({ length: n }, (_, i) => n - i).map(
-				(k) => `sum(CASE WHEN ${reach(k)} THEN 1 ELSE 0 END) OVER (PARTITION BY v) AS c${k}`,
+				(k) => `sum(CASE WHEN ${reach(k)} THEN w ELSE 0 END) OVER (PARTITION BY v) AS c${k}`,
 			);
 			ctes.push(`valued AS (SELECT *, ${counts.join(", ")} FROM people)`);
 			const order = [
@@ -1606,7 +1678,7 @@ GROUP BY people, lo, hi, width, bins, mean, middle, floor((s - lo) / width)`;
 			ctes.push(`ranked AS (SELECT *, dense_rank() OVER (ORDER BY ${order}) AS rank FROM valued)`);
 			const pick = (j: number) => dialect.first(`t${j}`, "k DESC, v");
 			ctes.push(`kinds AS (
-    SELECT person, k, v, ${pathed ? "path, " : ""}${tn.map((j) => `t${j}`).join(", ")},
+    SELECT person, k, v, w, ${pathed ? "path, " : ""}${tn.map((j) => `t${j}`).join(", ")},
         CASE WHEN v IS NULL THEN 1 WHEN rank <= ${limit} THEN 0 ELSE 2 END AS kind,
         CASE WHEN v IS NOT NULL AND rank <= ${limit} THEN v END AS bucket
     FROM ranked
@@ -1614,7 +1686,7 @@ GROUP BY people, lo, hi, width, bins, mean, middle, floor((s - lo) / width)`;
 			// A person with several values in one bucket — "other", by step — is
 			// counted there once, at the furthest they got under any of them.
 			ctes.push(`buckets AS (
-    SELECT person, kind, bucket, max(k) AS k,${pathed ? ` ${dialect.first("path", "k DESC, v")} AS path,` : ""}
+    SELECT person, kind, bucket, max(k) AS k, min(w) AS w,${pathed ? ` ${dialect.first("path", "k DESC, v")} AS path,` : ""}
         ${tn.map((j) => `${pick(j)} AS t${j}`).join(", ")}
     FROM kinds
     GROUP BY person, kind, bucket
@@ -1639,8 +1711,16 @@ GROUP BY people, lo, hi, width, bins, mean, middle, floor((s - lo) / width)`;
 			const preceding = cell.preceding ? `, t${at - 1} AS preceding_ts` : "";
 			actors = `SELECT person AS actor, t${at} AS ts${preceding} FROM ${bucketed} WHERE ${where.join(" AND ")}`;
 		}
-		const stepCounts = tn.map((j) => `sum(CASE WHEN ${reach(j)} THEN 1 ELSE 0 END) AS step_${j}`);
+		// People at each step, as many as each stands for; their times' means
+		// weighted, and their medians `weightedQuantile`'s: within each line,
+		// and, for the grand total's, over every line at once.
+		const stepCounts = tn.map((j) => `sum(CASE WHEN ${reach(j)} THEN w ELSE 0 END) AS step_${j}`);
+		const line = value ? "kind, bucket" : "";
+		const timed: string[] = [];
+		const ranks: string[] = [];
 		const gaps: string[] = [];
+		// Broken down, a line's median on its own row, the grand total's on that one's.
+		const onLines = (sql: string) => (value ? `CASE WHEN grouping(kind) = 0 THEN ${sql} END` : sql);
 		for (let i = 1; i < n; i++) {
 			// With optional steps, each required step's from the required step
 			// before it, on the step it ends at; an optional step has none.
@@ -1650,18 +1730,30 @@ GROUP BY people, lo, hi, width, bins, mean, middle, floor((s - lo) / width)`;
 				pathed && optionalSteps.has(j)
 					? "CAST(NULL AS DOUBLE)"
 					: `CASE WHEN ${reach(j)} AND t${j} > t${prev} THEN date_part('epoch', t${j}) - date_part('epoch', t${prev}) END`;
-			gaps.push(`avg(${gap}) AS avg_${i}`);
-			gaps.push(`${dialect.percentile(gap, 0.5)} AS median_${i}`);
+			timed.push(`${gap} AS g${i}`);
+			const median = weightedQuantile(`g${i}`, "w", 0.5, line, `g${i}`);
+			ranks.push(...median.columns);
+			gaps.push(
+				`sum(g${i} * w) / sum(CASE WHEN g${i} IS NOT NULL THEN w END) AS avg_${i}`,
+				`${onLines(median.of((expr) => `max(${expr})`))} AS median_${i}`,
+			);
 		}
 		// PostHog's `total_median_conversion_time`: the median of each completer's
 		// time from the first step to the last, over every line at once — the
 		// grand total's row, `kind` null, broken down.
-		const total = `CASE WHEN ${reach(n)} THEN date_part('epoch', t${n}) - date_part('epoch', t1) END`;
-		const totalMedian = `${dialect.percentile(total, 0.5)} AS total_median`;
+		timed.push(
+			`CASE WHEN ${reach(n)} THEN date_part('epoch', t${n}) - date_part('epoch', t1) END AS gt`,
+		);
+		const totals = weightedQuantile("gt", "w", 0.5, "", "gt");
+		ranks.push(...totals.columns);
+		const whole = totals.of((expr) => `max(${expr})`);
+		const totalMedian = `${value ? `CASE WHEN grouping(kind) = 1 THEN ${whole} END` : whole} AS total_median`;
+		ctes.push(`timed AS (SELECT *, ${timed.join(", ")} FROM ${bucketed})`);
+		ctes.push(`timed_ranks AS (SELECT *, ${ranks.join(", ")} FROM timed)`);
 		const head = value ? "kind, bucket" : "0 AS kind, CAST(NULL AS VARCHAR) AS bucket";
 		sql = `WITH ${ctes.join(",\n")}
 SELECT ${head}, ${[...stepCounts, ...gaps, totalMedian].join(", ")}
-FROM ${bucketed}${value ? "\nGROUP BY GROUPING SETS ((kind, bucket), ())" : ""}`;
+FROM timed_ranks${value ? "\nGROUP BY GROUPING SETS ((kind, bucket), ())" : ""}`;
 	}
 
 	if (cell && actors !== null) {

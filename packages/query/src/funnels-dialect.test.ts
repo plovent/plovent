@@ -18,6 +18,7 @@ import {
 import { type Made, madeEngine, madeFusionTables } from "./made.fixture.ts";
 import type { BuildOptions, QueryPlan } from "./types.ts";
 import { unkept } from "./project.fixture.ts";
+import { weighable } from "./weights-dialect.fixture.ts";
 
 const at = (day: number, time: string) => `2020-01-0${day}T${time}:00Z`;
 const did = (person: string, event: string, when: string, properties = {}): Made => ({
@@ -145,14 +146,11 @@ describe.skipIf(!hasDuckDb() || !hasUv())("funnels' SQL, in both engines", () =>
 	const local = { project: "test", catalog: LOCAL_CATALOG } as const;
 	const duckPlans = plans({ ...local, dialect: "duckdb" });
 	const fusionPlans = plans({ ...local, dialect: "r2sql" });
-	const tables = madeFusionTables(EVENTS);
+	const tables = weighable(madeFusionTables(EVENTS));
 
-	// Basin SQL's percentiles are its approximate ones (`dialect.ts`): the
-	// medians, and a histogram's middle, are set aside, each engine's own.
-	const exact = (rows: Array<Record<string, unknown>>) =>
-		comparable(rows).map((row) =>
-			Object.fromEntries(Object.entries(row).filter(([key]) => !/median|middle/.test(key))),
-		);
+	// The medians, and a histogram's middle, are exact in both engines
+	// (`weightedQuantile`), where Basin SQL's own percentiles are approximate.
+	const exact = comparable;
 
 	for (const [i, [name, plan]] of duckPlans.entries()) {
 		it(name, async () => {

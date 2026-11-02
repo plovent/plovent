@@ -17,6 +17,10 @@
  *   from first event to last, of any kind. Duration counts whole seconds
  *   crossed, as ClickHouse's `dateDiff('second', …)` does.
  * - Each event counts once by its id, however often it was stored.
+ * - A session's own counts are its own, its events' weights aside: a
+ *   sampled visitor is kept whole, so a kept session is whole too. Where
+ *   sessions are counted, `weighted` gives each its least weight, `w`, as
+ *   many sessions as it stands for (`common.ts`'s `weight`).
  *
  * A session's events are read from a day before the window to a day after
  * it. posthog-js ends a session at 24 hours, so that holds all of one that
@@ -26,7 +30,7 @@
 
 import { channelStages } from "./channels.ts";
 import type { Built } from "./common.ts";
-import { windowScanOf, windowSql } from "./common.ts";
+import { weight, windowScanOf, windowSql } from "./common.ts";
 import { propertyColumns, propertyText, type RowContext } from "./filters.ts";
 import type { Scan, TimeWindow } from "./types.ts";
 
@@ -73,6 +77,8 @@ export interface SessionsOptions {
 	/** Its channel type: three more stages, and SQL of some size. */
 	channel?: boolean;
 	bounceSeconds?: number;
+	/** Each session's least weight, `w`, for a count of sessions to sum: its events' `sample_interval`. */
+	weighted?: boolean;
 }
 
 /**
@@ -93,6 +99,7 @@ export function sessionsCtes(
 		"event",
 		"event_id",
 		"__ingest_ts",
+		...(options.weighted ? ["sample_interval"] : []),
 	]);
 	const text = (key: string) => {
 		const property = { type: "event" as const, key };
@@ -115,7 +122,7 @@ export function sessionsCtes(
 	const ctes = [
 		`sev AS (
     SELECT lower(e.session_id) AS sid, e.timestamp AS ts, e.event_id AS id, e.event AS event,
-        CASE WHEN e.event IN ('$pageview', '$screen') THEN 0 ELSE 1 END AS pri,
+        CASE WHEN e.event IN ('$pageview', '$screen') THEN 0 ELSE 1 END AS pri,${options.weighted ? ` ${weight("e")} AS w,` : ""}
         ${Object.entries(fields)
 					.map(([name, sql]) => `${sql} AS ${name}`)
 					.join(",\n        ")}
@@ -132,7 +139,7 @@ export function sessionsCtes(
 	const own = (x: string) => b.dialect.first(x, "pri, ts, id");
 	const distinct = (events: string) => `count(DISTINCT CASE WHEN event IN (${events}) THEN id END)`;
 	ctes.push(`sagg AS (
-    SELECT sid,
+    SELECT sid,${options.weighted ? " min(w) AS w," : ""}
         min(ts) AS start_ts, max(ts) AS end_ts,
         ${first("url")} AS entry_url, ${last("url")} AS end_url,
         ${first("referrer")} AS entry_referring_domain,
