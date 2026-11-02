@@ -94,6 +94,13 @@ export interface Event {
 	 * against, a decision this system made. Null for ordinary traffic.
 	 */
 	decision_id: string | null;
+
+	/**
+	 * How many events this one stands for: its visitor kept at one in this
+	 * many, past the project's budget (API.md §3.10). Null for 1, every
+	 * visitor kept; every count and sum weighs an event by it.
+	 */
+	sample_interval: number | null;
 }
 
 /**
@@ -143,6 +150,12 @@ export interface RollupRow {
 	last_ts: number;
 	/** What this row was aggregated from. See `ROLLUP_SCHEMA`. */
 	slice: number;
+	/**
+	 * How many people its person stands for, sampled past the budget: the
+	 * least `sample_interval` of its events, null for 1. `events` is weighted
+	 * already, each event counted as many as it stands for.
+	 */
+	sample_interval: number | null;
 }
 
 const HOUR_MS = 3_600_000;

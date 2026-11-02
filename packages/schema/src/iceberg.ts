@@ -127,6 +127,12 @@ export const EVENTS_SCHEMA: readonly StreamColumn[] = [
 	{ name: "utm_term", type: "string", required: false, doc: "utm_term" },
 	{ name: "utm_content", type: "string", required: false, doc: "utm_content" },
 	{ name: "decision_id", type: "string", required: false, doc: "The loop's join key" },
+	{
+		name: "sample_interval",
+		type: "int32",
+		required: false,
+		doc: "Events this one stands for, its visitor sampled past the budget; null for 1",
+	},
 ] as const;
 
 export const PERSON_OVERRIDES_TABLE = "person_overrides" as const;
@@ -339,6 +345,12 @@ export const ROLLUP_SCHEMA: readonly StreamColumn[] = [
 		type: "timestamp",
 		required: true,
 		doc: "When its events arrived, on ingested_at's clock: the request's receive time, or a backfilled hour's start",
+	},
+	{
+		name: "sample_interval",
+		type: "int32",
+		required: false,
+		doc: "What its person stands for, sampled past the budget: their events' least; null for 1",
 	},
 ] as const;
 

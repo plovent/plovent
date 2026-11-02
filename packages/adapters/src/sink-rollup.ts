@@ -26,6 +26,7 @@ export interface RollupRecord extends Record<string, unknown> {
 	first_ts: string;
 	last_ts: string;
 	slice: string;
+	sample_interval: number | null;
 }
 
 export function toRollupRecord(row: RollupRow): RollupRecord {
@@ -38,6 +39,7 @@ export function toRollupRecord(row: RollupRow): RollupRecord {
 		first_ts: new Date(row.first_ts).toISOString(),
 		last_ts: new Date(row.last_ts).toISOString(),
 		slice: new Date(row.slice).toISOString(),
+		sample_interval: row.sample_interval,
 	};
 }
 

@@ -10,5 +10,6 @@ SELECT
 	events,
 	first_ts,
 	last_ts,
-	slice
+	slice,
+	sample_interval
 FROM plovent_person_event_daily;

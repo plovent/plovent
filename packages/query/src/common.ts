@@ -22,6 +22,16 @@
  *   (`dedupe`, `ONCE`): alerts, experiments and revenue read each event
  *   once, and pay for `event_id`.
  *
+ * - **An event stands for `sample_interval` of them** (`weight`): 1, unless
+ *   its project samples its visitors past its budget (API.md §3.10), keeping
+ *   one in `n` of them whole, each of their events weighted `n`. So a count
+ *   of events is a sum of weights; a count of people, or of sessions, a sum
+ *   of each one's least weight; a sum of a value, of the value times its
+ *   weight; an average, the weighted one. What copies of a person would
+ *   share is counted once: groups, names, pages and other values counted
+ *   distinct. Held to `weights.fixture.ts`: every question answers over a
+ *   weighted project what it would over its people copied.
+ *
  * And one thing is true of every read of every table: **it keeps to one
  * project's rows** (`projectWhere`). A deployment's projects share the
  * tables, so a read that forgot would answer one project with another's.
@@ -60,6 +70,16 @@ export function built(given: BuildOptions): Built {
 		...(given.channel_rules?.length ? { channelRules: given.channel_rules } : {}),
 		...(given.revenue ? { revenue: given.revenue } : {}),
 	};
+}
+
+/**
+ * How many events an event stands for, as SQL: its `sample_interval`, 1 for
+ * none, every event of a project that does not sample. Of the column of
+ * `alias` where given. A rollup row's is its person's, its `events` weighted
+ * already.
+ */
+export function weight(alias?: string): string {
+	return `coalesce(${alias ? `${alias}.` : ""}sample_interval, 1)`;
 }
 
 /**

@@ -1,0 +1,157 @@
+/**
+ * Weights, held to copies: a project that samples its visitors past its
+ * budget keeps one in `n` of them, each of their events weighted `n`
+ * (`sample_interval`, API.md §3.10). So every question over a weighted
+ * project must answer what it would over the project those visitors stand
+ * for: each kept person `n` times.
+ *
+ * That is exact, and checkable without a sampler: `weighted` gives each
+ * person of a fixture a weight, and `cloned` makes that many copies of them
+ * instead, under keys, ids and sessions of their own, every copy's events,
+ * versions, merges and distinct ids alike. A question asked of both must
+ * answer the same:
+ *
+ * - counts and sums of events, of people and of sessions, as `n` copies of
+ *   each are `n` of them;
+ * - what copies share, they share once: groups, event names, pages and
+ *   other values counted distinct;
+ * - averages, ratios and conversion rates, as copies change none of them;
+ * - medians and other quantiles, as each copy's value repeated is the same
+ *   quantile weighted.
+ *
+ * Every person's events share one weight, the weight of the person they now
+ * belong to, anonymous and identified keys alike: as a sampler that keeps a
+ * visitor whole keeps them. And every session is one person's: the few the
+ * fixture has several people share are split by person on both sides.
+ */
+
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DuckDbEngine } from "./duckdb.ts";
+import { type Fixture, makeFixture, writeFixture } from "./questions.fixture.ts";
+
+/** A person's weight by the key their events now carry, merges applied. */
+export type WeightOf = (key: string) => number;
+
+/** The person a key now belongs to: an anonymous key's, the person it merged into. */
+export const finalKey = (fixture: Fixture, key: string): string =>
+	fixture.overrides.get(key) ?? key;
+
+/**
+ * 1, 2 or 3, by a hash of the key: most people sampled at some weight, a
+ * third kept whole, so a question that reads one weight for all is caught.
+ */
+export const WEIGHTS: WeightOf = (key) => {
+	let hash = 0;
+	for (const char of key) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+	return 1 + (hash % 3);
+};
+
+/**
+ * The fixture with each session one person's: one some events of other
+ * people share split by person, as a visitor's session is theirs alone, so
+ * a sampler keeps or leaves it whole. Both sides are made from it.
+ */
+function ownSessions(fixture: Fixture): Fixture {
+	const people = new Map<string, Set<string>>();
+	for (const event of fixture.events) {
+		if (event.session_id === null) continue;
+		const seen = people.get(event.session_id) ?? new Set();
+		seen.add(finalKey(fixture, event.person_key));
+		people.set(event.session_id, seen);
+	}
+	return {
+		...fixture,
+		events: fixture.events.map((event) =>
+			event.session_id !== null && (people.get(event.session_id)?.size ?? 0) > 1
+				? { ...event, session_id: `${event.session_id}.${finalKey(fixture, event.person_key)}` }
+				: event,
+		),
+	};
+}
+
+/** The fixture with each event weighted by its person's weight. */
+export function weighted(given: Fixture, weightOf: WeightOf = WEIGHTS): Fixture {
+	const fixture = ownSessions(given);
+	return {
+		...fixture,
+		events: fixture.events.map((event) => {
+			const weight = weightOf(finalKey(fixture, event.person_key));
+			return weight === 1 ? { ...event } : { ...event, sample_interval: weight };
+		}),
+	};
+}
+
+/**
+ * The fixture with each person copied as many times as their weight: the
+ * first copy the person themselves, each other under `<key>~<n>`, with
+ * events, sessions, versions, merges and distinct ids of their own. Groups
+ * and heatmap points are kept once: copies share them.
+ */
+export function cloned(given: Fixture, weightOf: WeightOf = WEIGHTS): Fixture {
+	const fixture = ownSessions(given);
+	const copiesOf = (key: string) => weightOf(finalKey(fixture, key));
+	const as = (value: string, copy: number) => (copy === 0 ? value : `${value}~${copy}`);
+	const each = <T>(key: string, make: (copy: number) => T): T[] =>
+		Array.from({ length: copiesOf(key) }, (_, copy) => make(copy));
+	// A merge's older version points at a key no person has: copied with the key it merged.
+	return {
+		...fixture,
+		events: fixture.events.flatMap((event) =>
+			each(event.person_key, (copy) => ({
+				...event,
+				event_id: as(event.event_id, copy),
+				person_key: as(event.person_key, copy),
+				session_id: event.session_id === null ? null : as(event.session_id, copy),
+			})),
+		),
+		overrides: new Map(
+			[...fixture.overrides].flatMap(([from, to]) =>
+				each(to, (copy) => [as(from, copy), as(to, copy)] as [string, string]),
+			),
+		),
+		overrideRows: fixture.overrideRows.flatMap((row) =>
+			each(row.from_person_key, (copy) => ({
+				...row,
+				from_person_key: as(row.from_person_key, copy),
+				person_key: as(row.person_key, copy),
+			})),
+		),
+		persons: fixture.persons.flatMap((person) =>
+			each(person.key, (copy) => ({
+				...person,
+				id: as(person.id, copy),
+				key: as(person.key, copy),
+			})),
+		),
+		...(fixture.distinctIds
+			? {
+					distinctIds: fixture.distinctIds.flatMap((row) =>
+						each(row.person_key ?? row.distinct_id, (copy) => ({
+							...row,
+							distinct_id: as(row.distinct_id, copy),
+							person_id: as(row.person_id, copy),
+							...(row.person_key === undefined ? {} : { person_key: as(row.person_key, copy) }),
+						})),
+					),
+				}
+			: {}),
+	};
+}
+
+/**
+ * Two engines over one fixture: the weighted project, and the one it stands
+ * for. What a suite asks of one it asks of the other, and requires the same.
+ */
+export function weightedAndCloned(
+	fixture: Fixture = makeFixture(),
+	weightOf: WeightOf = WEIGHTS,
+): { weighted: DuckDbEngine; cloned: DuckDbEngine; fixture: Fixture } {
+	const dir = (name: string) => mkdtempSync(join(tmpdir(), `weights-${name}-`));
+	return {
+		fixture,
+		weighted: new DuckDbEngine({ tables: writeFixture(weighted(fixture, weightOf), dir("w")) }),
+		cloned: new DuckDbEngine({ tables: writeFixture(cloned(fixture, weightOf), dir("c")) }),
+	};
+}

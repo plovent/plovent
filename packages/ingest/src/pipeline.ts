@@ -818,8 +818,11 @@ export function rollupRows(events: Event[], slice: number): RollupRow[] {
 		const ahead = rollupAheadOf(event.timestamp, slice) ?? "";
 		const key = `${event.project_id}\u0000${day}\u0000${event.person_key}\u0000${event.event}\u0000${ahead}`;
 		const existing = rows.get(key);
+		// Each event counted as many as it stands for, its visitor sampled (`sample_interval`).
+		const weight = event.sample_interval ?? 1;
 		if (existing) {
-			existing.events++;
+			existing.events += weight;
+			if (weight < (existing.sample_interval ?? 1)) existing.sample_interval = weight;
 			if (event.timestamp < existing.first_ts) existing.first_ts = event.timestamp;
 			if (event.timestamp > existing.last_ts) existing.last_ts = event.timestamp;
 			continue;
@@ -829,10 +832,11 @@ export function rollupRows(events: Event[], slice: number): RollupRow[] {
 			day,
 			person_key: event.person_key,
 			event: event.event,
-			events: 1,
+			events: weight,
 			first_ts: event.timestamp,
 			last_ts: event.timestamp,
 			slice,
+			sample_interval: event.sample_interval,
 		});
 	}
 	return [...rows.values()];

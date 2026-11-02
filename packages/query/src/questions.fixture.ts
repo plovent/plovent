@@ -48,6 +48,8 @@ export interface FixtureEvent {
 	elements_chain?: string;
 	/** When its person was first seen, as of the event: unknown unless given. */
 	person_created_at?: number;
+	/** How many events it stands for, its visitor sampled: 1 unless given (`weights.fixture.ts`). */
+	sample_interval?: number;
 }
 
 /** A version of a group, as the groups table keeps it: the latest by key is the group now. */
@@ -440,6 +442,7 @@ export function writeFixture(
 			groups: JSON.stringify(e.groups ?? {}),
 			elements_chain: e.elements_chain ?? null,
 			person_created_at: e.person_created_at === undefined ? null : iso(e.person_created_at),
+			sample_interval: e.sample_interval ?? null,
 		})),
 	);
 	write("overrides.jsonl", (id, one) =>
@@ -507,13 +510,13 @@ export function writeFixture(
 		              json_extract_string(properties, '$."utm_source"') AS utm_source, json_extract_string(properties, '$."utm_medium"') AS utm_medium,
 		              json_extract_string(properties, '$."utm_campaign"') AS utm_campaign, json_extract_string(properties, '$."utm_term"') AS utm_term,
 		              json_extract_string(properties, '$."utm_content"') AS utm_content, properties, person_properties,
-		              groups
+		              groups, sample_interval
 		       FROM read_json('${join(dir, "events.jsonl")}', format = 'newline_delimited',
 		            columns = {event_id: 'VARCHAR', project_id: 'VARCHAR', event: 'VARCHAR', timestamp: 'VARCHAR',
 		                       ingested_at: 'VARCHAR', __ingest_ts: 'VARCHAR', person_key: 'VARCHAR',
 		                       session_id: 'VARCHAR', url: 'VARCHAR', browser: 'VARCHAR', properties: 'VARCHAR',
 		                       person_properties: 'VARCHAR', person_mode: 'VARCHAR', groups: 'VARCHAR',
-		                       elements_chain: 'VARCHAR', person_created_at: 'VARCHAR'}))
+		                       elements_chain: 'VARCHAR', person_created_at: 'VARCHAR', sample_interval: 'INTEGER'}))
 		 TO '${tables.events}' (FORMAT PARQUET);
 		 COPY (SELECT project_id, session_id, distinct_id, CAST(timestamp AS TIMESTAMP) AS timestamp,
 		              x, y, scale_factor, viewport_width, viewport_height, pointer_target_fixed, current_url, type,
@@ -550,16 +553,17 @@ export function writeFixture(
 		            columns = {project_id: 'VARCHAR', distinct_id: 'VARCHAR', person_id: 'VARCHAR', person_key: 'VARCHAR', version: 'BIGINT', __ingest_ts: 'VARCHAR'}))
 		 TO '${tables.person_distinct_ids}' (FORMAT PARQUET);
 		 COPY (SELECT project_id, date_trunc('day', timestamp) AS day, person_key, event,
-		              count(*) AS events, min(timestamp) AS first_ts, max(timestamp) AS last_ts,
+		              sum(coalesce(sample_interval, 1)) AS events, min(timestamp) AS first_ts, max(timestamp) AS last_ts,
 		              date_trunc('hour', ingested_at) AS slice,
-		              date_trunc('hour', ingested_at) + INTERVAL '1 hour' AS __ingest_ts
+		              date_trunc('hour', ingested_at) + INTERVAL '1 hour' AS __ingest_ts,
+		              min(sample_interval) AS sample_interval
 		       FROM read_parquet('${tables.events}')
 		       -- One dated past the hour it arrived in is a row of its own (ROLLUP_SCHEMA).
 		       GROUP BY 1, 2, 3, 4, 8, 9,
 		                CASE WHEN timestamp >= date_trunc('hour', ingested_at) + INTERVAL '1 hour' THEN timestamp END)
 		 TO '${tables.person_event_daily}' (FORMAT PARQUET);
 		 COPY (SELECT project_id, time_bucket(INTERVAL '15 minutes', timestamp) AS bucket, event,
-		              count(*) AS events, date_trunc('hour', ingested_at) AS slice,
+		              sum(coalesce(sample_interval, 1)) AS events, date_trunc('hour', ingested_at) AS slice,
 		              date_trunc('hour', ingested_at) + INTERVAL '75 minutes' AS __ingest_ts
 		       FROM read_parquet('${tables.events}') GROUP BY ALL)
 		 TO '${tables.event_counts_15m}' (FORMAT PARQUET);

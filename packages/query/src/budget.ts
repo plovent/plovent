@@ -46,6 +46,7 @@ export const MEASURED_COLUMN_BYTES: Readonly<Record<string, number>> = {
 	groups: 0.006,
 	region: 0.003,
 	decision_id: 0.003,
+	sample_interval: 0.01,
 	elements_chain: 0.003,
 	city: 0.003,
 	// Not in `query-lab`'s dataset. A handful of values each, as `country` has,

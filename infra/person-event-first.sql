@@ -37,5 +37,6 @@ SELECT
 	utm_campaign,
 	utm_term,
 	utm_content,
-	decision_id
+	decision_id,
+	sample_interval
 FROM plovent_person_event_first;

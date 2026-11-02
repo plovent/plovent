@@ -75,6 +75,7 @@ export const EVENTS_LAYOUT: Record<string, number> = {
 	utm_term: 0.19,
 	utm_content: 0.19,
 	decision_id: 0.01,
+	sample_interval: 0.01,
 };
 const ROLLUP_LAYOUT: Record<string, number> = {
 	__ingest_ts: 1.23,

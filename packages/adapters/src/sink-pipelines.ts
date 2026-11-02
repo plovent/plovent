@@ -91,6 +91,7 @@ export interface EventRecord extends Record<string, unknown> {
 	utm_term: string | null;
 	utm_content: string | null;
 	decision_id: string | null;
+	sample_interval: number | null;
 }
 
 export function toRecord(event: Event): EventRecord {

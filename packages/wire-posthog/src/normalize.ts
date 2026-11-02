@@ -139,6 +139,8 @@ export function normalize(
 		utm_term: held(props.utm_term),
 		utm_content: held(props.utm_content),
 		decision_id: held(props.$plovent_decision_id),
+		// Set by ingest where the project samples its visitors, never by what was sent.
+		sample_interval: null,
 	};
 }
 

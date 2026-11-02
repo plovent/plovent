@@ -39,6 +39,11 @@
       "name": "slice",
       "type": "timestamp",
       "required": true
+    },
+    {
+      "name": "sample_interval",
+      "type": "int32",
+      "required": false
     }
   ]
 }

@@ -53,6 +53,7 @@ function event(overrides: Partial<Event> = {}): Event {
 		utm_term: null,
 		utm_content: null,
 		decision_id: null,
+		sample_interval: null,
 		...overrides,
 	};
 }
