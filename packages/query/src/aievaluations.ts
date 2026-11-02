@@ -60,7 +60,7 @@
 
 import { AI_TRACE_EVENTS } from "./aitree.ts";
 import { AiSource, type AiScope, CAPTURE_MS } from "./aitraces.ts";
-import { type Built, built, unique } from "./common.ts";
+import { type Built, built, unique, weight } from "./common.ts";
 import { literal, MAX_LIMIT, type PeriodUnit, timestamp } from "./dialect.ts";
 import type { BuildOptions, QueryPlan, Scan, TimeWindow, WeekStart } from "./types.ts";
 
@@ -271,13 +271,15 @@ function resultsCtes(
 ): { sql: string; scans: Scan[] } {
 	const source = new AiSource(b, [scope.where], scope.person_properties);
 	const text = (key: string) => source.text(key);
-	source.columns.add("event_id").add("distinct_id");
+	source.columns.add("event_id").add("distinct_id").add("sample_interval");
 	const select = [
 		"e.event_id AS uuid",
 		"e.event AS event",
 		"e.timestamp AS timestamp",
 		"e.__ingest_ts AS arrived",
 		"e.distinct_id AS distinct_id",
+		// How many results this one stands for: its generation's person's weight, whose distinct id it carries.
+		`${weight("e")} AS weight`,
 		...Object.entries(RESULT_PROPERTIES).map(([name, key]) => `${text(key)} AS ${name}`),
 		...Object.entries(NUMBER_PROPERTIES).map(
 			([name, key]) => `try_cast(${text(key)} AS DOUBLE) AS ${name}`,
@@ -429,6 +431,13 @@ LIMIT ${Math.trunc(page.limit) + 1}`;
  * failed, not applicable, skipped, its scores' sum and count, its judges'
  * tokens and cost; and its latest time and name, which the caller names it
  * by where its document is gone. `MAX_LIMIT` rows at most.
+ *
+ * A result carries its generation's distinct id, so it is weighted as that
+ * person's events are (`weight`): a project that samples its visitors counts
+ * what every visitor's results would come to, the judges' tokens and cost
+ * among them, as an estimate rather than what its own runs spent. Of one
+ * trace or session, one person's, each result counts once. A page of
+ * results lists them as they are, each its own.
  */
 export function aiEvaluationSummaryQuery(
 	scope: AiEvaluationsScope & { interval?: AiEvaluationIntervals },
@@ -453,19 +462,23 @@ export function aiEvaluationSummaryQuery(
 		"evaluation_name",
 		"CASE WHEN evaluation_name IS NULL THEN 1 ELSE 0 END, timestamp DESC, uuid DESC",
 	);
+	// Each result counted as many as it stands for, its scores, tokens and cost
+	// summed as many times, where results of many people are counted; one
+	// trace's or session's are one person's own, and counted as they are.
+	const w = scope.trace_id === undefined && scope.ai_session_id === undefined ? "weight" : "1";
 	const sql = `${ctes}
 SELECT ${keys.join(", ")},
-    count(*) AS runs,
-    sum(graded) AS graded_runs,
-    sum(CASE WHEN outcome = 'pass' THEN 1 ELSE 0 END) AS passed_runs,
-    sum(CASE WHEN outcome = 'fail' THEN 1 ELSE 0 END) AS failed_runs,
-    sum(not_applicable) AS na_runs,
-    sum(CASE WHEN outcome = 'skipped' THEN 1 ELSE 0 END) AS skipped_runs,
-    sum(score) AS score_sum,
-    count(score) AS score_count,
-    sum(input_tokens) AS input_tokens,
-    sum(output_tokens) AS output_tokens,
-    sum(cost_usd) AS cost_usd,
+    sum(${w}) AS runs,
+    sum(graded * ${w}) AS graded_runs,
+    sum(CASE WHEN outcome = 'pass' THEN ${w} ELSE 0 END) AS passed_runs,
+    sum(CASE WHEN outcome = 'fail' THEN ${w} ELSE 0 END) AS failed_runs,
+    sum(not_applicable * ${w}) AS na_runs,
+    sum(CASE WHEN outcome = 'skipped' THEN ${w} ELSE 0 END) AS skipped_runs,
+    sum(score * ${w}) AS score_sum,
+    sum(CASE WHEN score IS NULL THEN 0 ELSE ${w} END) AS score_count,
+    sum(input_tokens * ${w}) AS input_tokens,
+    sum(output_tokens * ${w}) AS output_tokens,
+    sum(cost_usd * ${w}) AS cost_usd,
     max(timestamp) AS last_at,
     ${name} AS evaluation_name
 FROM judged

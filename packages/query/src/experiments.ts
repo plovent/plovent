@@ -74,6 +74,23 @@
  * sum of the covariate, of its squares, and of its products with the
  * metric: PostHog's `covariate_sum`, `covariate_sum_squares` and
  * `covariate_sum_product`.
+ *
+ * ## Weights
+ *
+ * A sampled person stands for `sample_interval` people (`weight`), so each
+ * exposed person carries their weight, `weight`, their exposures' least,
+ * and every sum is of their copies: `num_users` the weights' sum, each
+ * value and square and product times the weight, so the sums are exactly
+ * the ones over the people they stand for. A person's own value is theirs
+ * unweighted, as each copy's is the same. A group is shared by the copies
+ * of its people, so it is one, weighted 1; its value is over its events as
+ * many times as each is weighted (`copiedRows`), as its people's copies
+ * would have sent them. The clamping percentiles are the copies' too, each
+ * value counted its weight's times.
+ *
+ * The statistics then read a sampled person's copies as independent
+ * samples, which they are not: a variant's variance is understated, by up
+ * to the weight, and its confidence overstated with it.
  */
 
 import {
@@ -86,6 +103,7 @@ import {
 	personJoins,
 	projectArrivalWhere,
 	unique,
+	weight,
 	windowScanOf,
 } from "./common.ts";
 import { literal, timestamp } from "./dialect.ts";
@@ -112,6 +130,7 @@ import { SESSION_PROPERTIES } from "./session-properties.ts";
 import { sessionsCtes } from "./sessions.ts";
 import { SESSION_MATHS } from "./trends.ts";
 import type { BuildOptions, QueryPlan, Scan, TimeWindow } from "./types.ts";
+import { copiesOf } from "./web.ts";
 
 /** One exposed to more than one variant: PostHog's `MULTIPLE_VARIANT_KEY`. */
 export const MULTIPLE_VARIANT_KEY = "$multiple";
@@ -538,6 +557,41 @@ function entityOf(scope: ExperimentScope, b: Built, reading: Reading): string {
 }
 
 /**
+ * An exposed one's weight, as an aggregate over their rows whose weights
+ * are `column`: a person's least, the people they stand for; a group's 1, as
+ * the copies of its people share it.
+ */
+function entityWeight(scope: ExperimentScope, column: string): string {
+	return scope.group === undefined ? `min(${column})` : "1";
+}
+
+/** An events row's weight, as SQL, its column read. */
+function rowWeight(reading: Reading): string {
+	reading.columns.add("sample_interval");
+	return weight("e");
+}
+
+/**
+ * A metric's rows, `select`, which has each row's weight as `w`, as the
+ * copies of a group's people would have sent them: each row as many times
+ * as it is weighted, numbered `copy`, so a group's count, sum, mean or
+ * expression is over its events as they stand for. A person's are their
+ * own, and `select` as it is. `distinct`: the rows' `value` is a session or
+ * a person counted distinct, each copy one of its own, as its copies'
+ * sessions and people are theirs: the value with its copy's number.
+ */
+function copiedRows(scope: ExperimentScope, select: string, distinct = false): string {
+	if (scope.group === undefined) return select;
+	const copies = `SELECT c.*, ${copiesOf("c.w")} AS copy FROM (${select}) c`;
+	if (!distinct) return copies;
+	return `SELECT d.entity_id, d.ts, d.value || '~' || CAST(d.copy AS VARCHAR) AS value FROM (${copies}) d`;
+}
+
+/** Whether a source counts sessions or people distinct: each copy's are its own. */
+const countsCopies = (source: ExperimentSource) =>
+	source.math === "unique_session" || source.math === "dau";
+
+/**
  * Whether exposures are flag calls: `$feature_flag_called`, or PostHog's
  * `$experiment_exposure`, named or by default. Those carry their variant in
  * `$feature_flag_response` and their flag in `$feature_flag`, as PostHog's
@@ -744,6 +798,7 @@ function exposuresCte(
 	const entity = entityOf(scope, b, reading);
 	const where = exposureSql(scope, b, reading);
 	reading.columns.add("event_id");
+	const exposedWeight = entityWeight(scope, rowWeight(reading));
 	const arm = armSql(scope, b);
 	const window = exposureWindow(scope);
 	// PostHog's maturity gate: the conversion window from the first exposure has passed.
@@ -772,12 +827,14 @@ function exposuresCte(
 		const activated = activationSql(scope, b, activating);
 		activating.columns.add("event_id");
 		const breakdowns = firstBreakdowns(scope, b, activating, "e.timestamp, e.event_id");
+		const activatedWeight = entityWeight(scope, rowWeight(activating));
 		return withoutCarried(scope, b, {
 			cte: `${flags},
 exposures AS (
     SELECT ${activator} AS entity_id, min(f.variant) AS variant,
         min(e.timestamp) AS first_exposure_time,
-        ${b.dialect.first("e.event_id", "e.timestamp, e.event_id")} AS exposure_id${breakdowns}
+        ${b.dialect.first("e.event_id", "e.timestamp, e.event_id")} AS exposure_id${breakdowns},
+        ${activatedWeight} AS weight
     FROM ${activating.from()}
     JOIN flag_exposures f ON f.entity_id = ${activator}
     WHERE ${projectArrivalWhere(window, b, "e.").join("\n      AND ")}
@@ -799,7 +856,8 @@ exposures AS (
     SELECT ${entity} AS entity_id,
         ${variantSql(scope, b, arm, "e.timestamp")} AS variant,
         min(e.timestamp) AS first_exposure_time,
-        ${b.dialect.first("e.event_id", "e.timestamp, e.event_id")} AS exposure_id${breakdowns}
+        ${b.dialect.first("e.event_id", "e.timestamp, e.event_id")} AS exposure_id${breakdowns},
+        ${exposedWeight} AS weight
     FROM ${reading.from()}
     WHERE ${projectArrivalWhere(window, b, "e.").join("\n      AND ")}
       AND ${where}
@@ -910,6 +968,7 @@ function sourceCtes(
 	const condition = reading.spec(source);
 	const window = metricWindow(scope, window_s, lookback_s);
 	const select = [`${entity} AS entity_id`, "e.timestamp AS ts"];
+	if (scope.group !== undefined) select.push(`${rowWeight(reading)} AS w`);
 	let aggregate: string;
 	if (source.math === "sql") {
 		if (!source.sql) throw new Error("A `sql` math is an expression");
@@ -933,12 +992,16 @@ function sourceCtes(
 )`;
 	const ctes = [
 		`${name}_events AS (
-    SELECT ${select.join(", ")}
+    ${copiedRows(
+			scope,
+			`SELECT ${select.join(", ")}
     FROM ${reading.from()}
     WHERE ${projectArrivalWhere(window, b, "e.").join("\n      AND ")}
       AND e.timestamp >= ${timestamp(window.from)}
       AND e.timestamp < ${timestamp(window.to)}
-      AND ${condition}${readOnce(source, reading)}
+      AND ${condition}${readOnce(source, reading)}`,
+			countsCopies(source),
+		)}
 )`,
 		aggregated(name, attachSql("m.ts", window_s)),
 	];
@@ -978,22 +1041,26 @@ function sessionValuesCtes(
 	const bk = breakdownColumns(scope);
 	const ctes = [
 		...sessions.ctes,
+		// A group's sessions each as many times as their copies'.
 		`metric_sessions AS (
-    SELECT ${entity} AS entity_id, e.session_id AS session_id, min(e.timestamp) AS ts
+    ${copiedRows(
+			scope,
+			`SELECT ${entity} AS entity_id, e.session_id AS session_id, min(e.timestamp) AS ts${scope.group === undefined ? "" : `, min(${rowWeight(reading)}) AS w`}
     FROM ${reading.from()}
     WHERE ${projectArrivalWhere(window, b, "e.").join("\n      AND ")}
       AND e.timestamp >= ${timestamp(window.from)}
       AND e.timestamp < ${timestamp(window.to)}
       AND ${condition}
       AND e.session_id IS NOT NULL AND e.session_id <> ''
-    GROUP BY ${entity}, e.session_id
+    GROUP BY ${entity}, e.session_id`,
+		)}
 )`,
 		`entity_metrics AS (
-    SELECT x.entity_id, x.variant${carry(bk, "x.")}, ${entityValueSql(source, `CAST(coalesce(s.${field.column}, 0) AS DOUBLE)`)} AS value
+    SELECT x.entity_id, x.variant${carry(bk, "x.")}, x.weight, ${entityValueSql(source, `CAST(coalesce(s.${field.column}, 0) AS DOUBLE)`)} AS value
     FROM exposures x
     JOIN metric_sessions m ON m.entity_id = x.entity_id AND ${attachSql("m.ts", window_s)}
     LEFT JOIN sessions s ON s.sid = lower(m.session_id)
-    GROUP BY x.entity_id, x.variant${carry(bk, "x.")}
+    GROUP BY x.entity_id, x.variant${carry(bk, "x.")}, x.weight
 )`,
 	];
 	return {
@@ -1007,6 +1074,11 @@ function sessionValuesCtes(
  * everyone's — `quantileExact`'s, the value at ⌊p × n⌋ of them in order —
  * or to the least and the greatest where none is asked. `ignore_zeros`
  * takes the upper one of the values that are not 0.
+ *
+ * Everyone is the people the exposed stand for: each value as many times
+ * as its one's `weight`, so `n` is the weights' sum, and the value at a
+ * place in order the one whose run of copies holds it — the weights before
+ * it and its own, summed row by row, ties apart.
  */
 function clampCtes(
 	source: string,
@@ -1019,27 +1091,31 @@ function clampCtes(
 		`CASE WHEN CAST(${p} AS DOUBLE) < 1 THEN CAST(floor(CAST(${p} AS DOUBLE) * CAST(${filtered} AS DOUBLE)) AS BIGINT) + 1 ELSE ${filtered} END`;
 	// With breakdowns, each combination's own percentiles, every variant's pooled: PostHog's.
 	const partition = by.length ? `PARTITION BY ${by.join(", ")}` : "";
-	const ordered = (order: string) => `OVER (${partition}${partition ? " " : ""}ORDER BY ${order})`;
+	const upTo = (order: string) =>
+		`OVER (${partition}${partition ? " " : ""}ORDER BY ${order} ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)`;
+	const nonzero = `CASE WHEN ${column} = 0 THEN 0 ELSE weight END`;
 	const ctes = [
 		`${name}_ranked AS (
-    SELECT ${by.map((c) => `${c}, `).join("")}${column} AS v,
-        row_number() ${ordered(column)} AS rn,
-        count(*) OVER (${partition}) AS n,
-        row_number() ${ordered(`CASE WHEN ${column} = 0 THEN 1 ELSE 0 END, ${column}`)} AS nzrn,
-        sum(CASE WHEN ${column} = 0 THEN 0 ELSE 1 END) OVER (${partition}) AS nzn
+    SELECT ${by.map((c) => `${c}, `).join("")}${column} AS v, weight AS w,
+        sum(weight) ${upTo(column)} AS upto,
+        sum(weight) OVER (${partition}) AS n,
+        sum(${nonzero}) ${upTo(`CASE WHEN ${column} = 0 THEN 1 ELSE 0 END, ${column}`)} AS nzupto,
+        sum(${nonzero}) OVER (${partition}) AS nzn
     FROM ${source}
 )`,
 	];
+	// The value whose copies, in order, hold the place.
+	const at = (place: string, upto: string) => `${upto} - w < ${place} AND ${place} <= ${upto}`;
 	const lower =
 		outliers.lower === undefined
 			? "min(v)"
-			: `max(CASE WHEN rn = ${rank(outliers.lower, "n")} THEN v END)`;
+			: `max(CASE WHEN ${at(rank(outliers.lower, "n"), "upto")} THEN v END)`;
 	const upper =
 		outliers.upper === undefined
 			? "max(v)"
 			: outliers.ignore_zeros
-				? `max(CASE WHEN v <> 0 AND nzrn = ${rank(outliers.upper, "nzn")} THEN v END)`
-				: `max(CASE WHEN rn = ${rank(outliers.upper, "n")} THEN v END)`;
+				? `max(CASE WHEN v <> 0 AND ${at(rank(outliers.upper, "nzn"), "nzupto")} THEN v END)`
+				: `max(CASE WHEN ${at(rank(outliers.upper, "n"), "upto")} THEN v END)`;
 	ctes.push(
 		`${name}_bounds AS (SELECT ${by.map((c) => `${c}, `).join("")}${lower} AS lower_bound, ${upper} AS upper_bound FROM ${name}_ranked${by.length ? ` GROUP BY ${by.join(", ")}` : ""})`,
 	);
@@ -1052,16 +1128,17 @@ function clampCtes(
 	};
 }
 
-/** CUPED's sums, over `covariate_value` and the metric's value. */
+/** CUPED's sums, over `covariate_value` and the metric's value, each one's times their weight. */
 const covariateSums = (value: string) =>
-	`sum(covariate_value) AS covariate_sum, sum(covariate_value * covariate_value) AS covariate_sum_squares, sum((${value}) * covariate_value) AS covariate_sum_product`;
+	`sum(covariate_value * weight) AS covariate_sum, sum(covariate_value * covariate_value * weight) AS covariate_sum_squares, sum((${value}) * covariate_value * weight) AS covariate_sum_product`;
 
 /**
- * The final select over `entity_metrics (entity_id, variant, value)`, and
- * `covariate_value` with CUPED: the variant's sums.
+ * The final select over `entity_metrics (entity_id, variant, weight,
+ * value)`, and `covariate_value` with CUPED: the variant's sums, of the
+ * people the exposed stand for.
  */
 function sumsSql(source: string, cuped: boolean, bk: readonly string[]): string {
-	return `SELECT variant${carry(bk)}, count(*) AS num_users, sum(value) AS total_sum, sum(value * value) AS total_sum_of_squares${cuped ? `,\n    ${covariateSums("value")}` : ""}
+	return `SELECT variant${carry(bk)}, sum(weight) AS num_users, sum(value * weight) AS total_sum, sum(value * value * weight) AS total_sum_of_squares${cuped ? `,\n    ${covariateSums("value")}` : ""}
 FROM ${source}
 GROUP BY variant${carry(bk)}`;
 }
@@ -1102,7 +1179,7 @@ function meanPlan(
 		ctes.push(...values.ctes);
 		scans.push(...values.scans);
 		ctes.push(`entity_metrics AS (
-    SELECT x.entity_id, x.variant${carry(bk, "x.")}, coalesce(mv.value, 0) AS value${cuped ? ", coalesce(mv_pre.value, 0) AS covariate_value" : ""}
+    SELECT x.entity_id, x.variant${carry(bk, "x.")}, x.weight, coalesce(mv.value, 0) AS value${cuped ? ", coalesce(mv_pre.value, 0) AS covariate_value" : ""}
     FROM exposures x
     LEFT JOIN mv ON mv.entity_id = x.entity_id${cuped ? "\n    LEFT JOIN mv_pre ON mv_pre.entity_id = x.entity_id" : ""}
 )`);
@@ -1112,13 +1189,18 @@ function meanPlan(
 		const condition = reading.spec(source);
 		const value = eventValueSql(source, b, reading);
 		const window = metricWindow(scope, metric.window_s, lookback_s);
+		const rowWeights = scope.group === undefined ? "" : `, ${rowWeight(reading)} AS w`;
 		ctes.push(`metric_events AS (
-    SELECT ${entity} AS entity_id, e.timestamp AS ts, ${value} AS value
+    ${copiedRows(
+			scope,
+			`SELECT ${entity} AS entity_id, e.timestamp AS ts, ${value} AS value${rowWeights}
     FROM ${reading.from()}
     WHERE ${projectArrivalWhere(window, b, "e.").join("\n      AND ")}
       AND e.timestamp >= ${timestamp(window.from)}
       AND e.timestamp < ${timestamp(window.to)}
-      AND ${condition}${readOnce(source, reading)}
+      AND ${condition}${readOnce(source, reading)}`,
+			countsCopies(source),
+		)}
 )`);
 		scans.push(...reading.scans(window, namesOf([source]), [source.filters]));
 		const post = attachSql("m.ts", metric.window_s);
@@ -1126,19 +1208,19 @@ function meanPlan(
 			// One join for both windows, each value of its own: PostHog's single scan.
 			const pre = preSql("m.ts", "x.first_exposure_time", lookback_s);
 			ctes.push(`entity_metrics AS (
-    SELECT x.entity_id, x.variant${carry(bk, "x.")},
+    SELECT x.entity_id, x.variant${carry(bk, "x.")}, x.weight,
         ${entityValueSql(source, `CASE WHEN ${post} THEN m.value END`)} AS value,
         ${entityValueSql(source, `CASE WHEN ${pre} THEN m.value END`)} AS covariate_value
     FROM exposures x
     LEFT JOIN metric_events m ON m.entity_id = x.entity_id AND ((${post}) OR (${pre}))
-    GROUP BY x.entity_id, x.variant${carry(bk, "x.")}
+    GROUP BY x.entity_id, x.variant${carry(bk, "x.")}, x.weight
 )`);
 		} else {
 			ctes.push(`entity_metrics AS (
-    SELECT x.entity_id, x.variant${carry(bk, "x.")}, ${entityValueSql(source, "m.value")} AS value
+    SELECT x.entity_id, x.variant${carry(bk, "x.")}, x.weight, ${entityValueSql(source, "m.value")} AS value
     FROM exposures x
     LEFT JOIN metric_events m ON m.entity_id = x.entity_id AND ${post}
-    GROUP BY x.entity_id, x.variant${carry(bk, "x.")}
+    GROUP BY x.entity_id, x.variant${carry(bk, "x.")}, x.weight
 )`);
 		}
 	}
@@ -1146,7 +1228,7 @@ function meanPlan(
 		const crossed = `CASE WHEN value >= ${Number(metric.threshold)} THEN 1 ELSE 0 END`;
 		return planOf(
 			ctes,
-			`SELECT variant${carry(bk)}, count(*) AS num_users, sum(${crossed}) AS total_sum, sum(${crossed}) AS total_sum_of_squares
+			`SELECT variant${carry(bk)}, sum(weight) AS num_users, sum(${crossed} * weight) AS total_sum, sum(${crossed} * weight) AS total_sum_of_squares
 FROM entity_metrics
 GROUP BY variant${carry(bk)}`,
 			scans,
@@ -1159,7 +1241,7 @@ GROUP BY variant${carry(bk)}`,
 		ctes.push(...clamp.ctes);
 		// The covariate is not clamped: PostHog's.
 		ctes.push(`winsorized AS (
-    SELECT entity_metrics.entity_id, entity_metrics.variant${carry(bk, "entity_metrics.")}, ${clamp.clamped} AS value${cuped ? ", entity_metrics.covariate_value" : ""}
+    SELECT entity_metrics.entity_id, entity_metrics.variant${carry(bk, "entity_metrics.")}, entity_metrics.weight, ${clamp.clamped} AS value${cuped ? ", entity_metrics.covariate_value" : ""}
     FROM entity_metrics ${clamp.join}
 )`);
 		return planOf(ctes, sumsSql("winsorized", cuped, bk), scans, b);
@@ -1179,7 +1261,7 @@ function ratioPlan(
 	const scans = [...exposures.scans, ...numerator.scans, ...denominator.scans];
 	const bk = breakdownColumns(scope);
 	ctes.push(`entity_metrics AS (
-    SELECT x.entity_id, x.variant${carry(bk, "x.")}, coalesce(num.value, 0) AS nvalue, coalesce(den.value, 0) AS dvalue
+    SELECT x.entity_id, x.variant${carry(bk, "x.")}, x.weight, coalesce(num.value, 0) AS nvalue, coalesce(den.value, 0) AS dvalue
     FROM exposures x
     LEFT JOIN num ON num.entity_id = x.entity_id
     LEFT JOIN den ON den.entity_id = x.entity_id
@@ -1200,7 +1282,7 @@ function ratioPlan(
 		joins.push(clamp.join);
 	}
 	if (clamps.length > 0) {
-		const kept = ["entity_id", "variant", ...bk, "nvalue", "dvalue"]
+		const kept = ["entity_id", "variant", ...bk, "weight", "nvalue", "dvalue"]
 			.filter((column) => !clamps.some((clamp) => clamp.endsWith(` AS ${column}`)))
 			.map((column) => `entity_metrics.${column}`);
 		ctes.push(`winsorized AS (
@@ -1213,10 +1295,10 @@ function ratioPlan(
 	}
 	return planOf(
 		ctes,
-		`SELECT variant${carry(bk)}, count(*) AS num_users,
-    sum(${n}) AS total_sum, sum(${n} * ${n}) AS total_sum_of_squares,
-    sum(${d}) AS denominator_sum, sum(${d} * ${d}) AS denominator_sum_squares,
-    sum(${n} * ${d}) AS numerator_denominator_sum_product
+		`SELECT variant${carry(bk)}, sum(weight) AS num_users,
+    sum(${n} * weight) AS total_sum, sum(${n} * ${n} * weight) AS total_sum_of_squares,
+    sum(${d} * weight) AS denominator_sum, sum(${d} * ${d} * weight) AS denominator_sum_squares,
+    sum(${n} * ${d} * weight) AS numerator_denominator_sum_product
 FROM ${source}
 GROUP BY variant${carry(bk)}`,
 		scans,
@@ -1249,6 +1331,7 @@ function funnelPlan(
 	const exposure = activation ? activationSql(scope, b, reading) : exposureSql(scope, b, reading);
 	const steps = metric.steps.map((step) => reading.spec(step));
 	reading.columns.add("event_id");
+	const rowWeighs = rowWeight(reading);
 	const bk = breakdownColumns(scope);
 	// Each row's breakdowns: the first exposure's are its exposure's, PostHog's `argMinIf(…, step_0 = 1)`.
 	const rowBreakdowns = activation
@@ -1267,7 +1350,7 @@ function funnelPlan(
 	const ctes = [
 		...(exposures ? [exposures.cte] : []),
 		`fev AS (
-    SELECT ${entity} AS person, e.timestamp AS ts, e.event_id AS id${activation ? "" : `, ${armSql(scope, b)} AS arm`}${rowBreakdowns},
+    SELECT ${entity} AS person, e.timestamp AS ts, e.event_id AS id, ${rowWeighs} AS w${activation ? "" : `, ${armSql(scope, b)} AS arm`}${rowBreakdowns},
         ${conditions.map((condition, i) => `CASE WHEN ${condition} THEN 1 ELSE 0 END AS s${i + 1}`).join(",\n        ")},
         CASE ${conditions.map((condition, i) => `WHEN ${condition} THEN ${i + 1}`).join(" ")} ELSE 0 END AS o
     FROM ${reading.from()}
@@ -1303,9 +1386,9 @@ function funnelPlan(
 	const carriedVisits = dropping ? carriedCte(scope, b) : null;
 	ctes.push(
 		activation
-			? `farm AS (SELECT entity_id AS person, variant${carry(bk)} FROM exposures)`
+			? `farm AS (SELECT entity_id AS person, variant${carry(bk)}, weight FROM exposures)`
 			: `${dropping ? "farm_all" : "farm"} AS (
-    SELECT person, ${variantSql(scope, b, "arm", "ts")} AS variant${cuped ? ", min(ts) AS first_ts" : ""}${bk.map((column) => `, ${b.dialect.first(column, "ts, id")} AS ${column}`).join("")}
+    SELECT person, ${variantSql(scope, b, "arm", "ts")} AS variant, ${entityWeight(scope, "w")} AS weight${cuped ? ", min(ts) AS first_ts" : ""}${bk.map((column) => `, ${b.dialect.first(column, "ts, id")} AS ${column}`).join("")}
     FROM fev
     WHERE s1 = 1
     GROUP BY person${matured}
@@ -1331,22 +1414,22 @@ function funnelPlan(
 )`);
 	}
 	ctes.push(`entity_metrics AS (
-    SELECT a.person AS entity_id, a.variant${carry(bk, "a.")}, coalesce(reach.k, 1) AS k${cuped ? ", coalesce(c.covariate, 0) AS covariate_value" : ""}
+    SELECT a.person AS entity_id, a.variant${carry(bk, "a.")}, a.weight, coalesce(reach.k, 1) AS k${cuped ? ", coalesce(c.covariate, 0) AS covariate_value" : ""}
     FROM farm a
     LEFT JOIN reach ON reach.person = a.person${cuped ? "\n    LEFT JOIN fcov c ON c.person = a.person" : ""}
 )`);
 	const stepCounts = Array.from(
 		{ length: n - 1 },
-		(_, i) => `sum(CASE WHEN k >= ${i + 2} THEN 1 ELSE 0 END) AS step_${i + 1}`,
+		(_, i) => `sum(CASE WHEN k >= ${i + 2} THEN weight ELSE 0 END) AS step_${i + 1}`,
 	);
 	const stepNames = namesOf(metric.steps);
 	const exposed = activation ? namesOf([scope.activation as EventSpec]) : exposureNames(scope);
 	const names = stepNames && exposed ? unique([...exposed, ...stepNames]) : null;
 	return planOf(
 		ctes,
-		`SELECT variant${carry(bk)}, count(*) AS num_users,
-    sum(CASE WHEN k = ${n} THEN 1 ELSE 0 END) AS total_sum,
-    sum(CASE WHEN k = ${n} THEN 1 ELSE 0 END) AS total_sum_of_squares,
+		`SELECT variant${carry(bk)}, sum(weight) AS num_users,
+    sum(CASE WHEN k = ${n} THEN weight ELSE 0 END) AS total_sum,
+    sum(CASE WHEN k = ${n} THEN weight ELSE 0 END) AS total_sum_of_squares,
     ${[...stepCounts, ...(cuped ? [covariateSums(`CASE WHEN k = ${n} THEN 1 ELSE 0 END`)] : [])].join(",\n    ")}
 FROM entity_metrics
 WHERE variant IS NOT NULL AND variant <> ''
@@ -1448,7 +1531,7 @@ function retentionPlan(
 	// The join's bound, PostHog's: the end in seconds, a day more by the day, an hour by the hour.
 	const slack = unit === "day" ? 86_400 : unit === "hour" ? 3600 : 0;
 	ctes.push(`entity_metrics AS (
-    SELECT x.entity_id, x.variant${carry(bk, "x.")},
+    SELECT x.entity_id, x.variant${carry(bk, "x.")}, x.weight,
         max(CASE WHEN c.completion_ts IS NOT NULL
             AND ${truncated("c.completion_ts")} >= ${plusUnits(truncated("s.start_ts"), retention.start, unit)}
             AND ${truncated("c.completion_ts")} <= ${plusUnits(truncated("s.start_ts"), retention.end, unit)}
@@ -1459,12 +1542,12 @@ function retentionPlan(
         AND c.completion_ts >= s.start_ts
         AND c.completion_ts <= s.start_ts + ${interval(endSeconds + slack)}
         AND c.completion_id <> s.start_id
-    GROUP BY x.entity_id, x.variant${carry(bk, "x.")}
+    GROUP BY x.entity_id, x.variant${carry(bk, "x.")}, x.weight
 )`);
 	return planOf(
 		ctes,
-		`SELECT variant${carry(bk)}, count(*) AS num_users, sum(value) AS total_sum, sum(value * value) AS total_sum_of_squares,
-    count(*) AS denominator_sum, count(*) AS denominator_sum_squares, sum(value) AS numerator_denominator_sum_product
+		`SELECT variant${carry(bk)}, sum(weight) AS num_users, sum(value * weight) AS total_sum, sum(value * value * weight) AS total_sum_of_squares,
+    sum(weight) AS denominator_sum, sum(weight) AS denominator_sum_squares, sum(value * weight) AS numerator_denominator_sum_product
 FROM entity_metrics
 WHERE variant IS NOT NULL AND variant <> ''
 GROUP BY variant${carry(bk)}`,
@@ -1588,9 +1671,9 @@ export function experimentExposuresQuery(
 	return planOf(
 		[
 			exposures.cte,
-			`first_exposures AS (SELECT entity_id, variant${segment}, ${day} AS day FROM exposures)`,
+			`first_exposures AS (SELECT entity_id, variant${segment}, weight, ${day} AS day FROM exposures)`,
 		],
-		`SELECT CAST(date_part('epoch', day) AS BIGINT) AS day, variant${segment}, count(*) AS exposed_count
+		`SELECT CAST(date_part('epoch', day) AS BIGINT) AS day, variant${segment}, sum(weight) AS exposed_count
 FROM first_exposures
 WHERE variant IS NOT NULL AND variant <> ''
 GROUP BY day, variant${segment}
