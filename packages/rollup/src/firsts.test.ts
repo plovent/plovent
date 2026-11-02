@@ -57,8 +57,13 @@ class Stream {
 
 /** The stream's JSON, read back as the table: text, and times cast from RFC 3339. */
 const COLUMNS = EVENTS_SCHEMA.map((c) => `${c.name}: 'VARCHAR'`).join(", ");
+// Each column as its type: a weight (`sample_interval`) a whole number, as the table keeps it.
 const AS_TABLE = EVENTS_SCHEMA.map((c) =>
-	c.type === "timestamp" ? `CAST(${c.name} AS TIMESTAMP) AS ${c.name}` : c.name,
+	c.type === "timestamp"
+		? `CAST(${c.name} AS TIMESTAMP) AS ${c.name}`
+		: c.type === "int32"
+			? `CAST(${c.name} AS INTEGER) AS ${c.name}`
+			: c.name,
 ).join(", ");
 
 describe.skipIf(!hasDuckDb())("the first-seen table's ledger", () => {
@@ -102,7 +107,8 @@ describe.skipIf(!hasDuckDb())("the first-seen table's ledger", () => {
 			        ${key} AS person_key, ${nulls},
 			        CASE WHEN hash(${id}) % 2 = 0 THEN 'Chrome' ELSE 'Safari' END AS browser, '{}' AS properties,
 			        '{}' AS person_properties, CAST(NULL AS TIMESTAMP) AS person_created_at,
-			        'full' AS person_mode, '{}' AS groups, ${arrived} + INTERVAL 30 SECOND AS __ingest_ts`;
+			        'full' AS person_mode, '{}' AS groups, CAST(NULL AS INTEGER) AS sample_interval,
+			        ${arrived} + INTERVAL 30 SECOND AS __ingest_ts`;
 		const parts = [
 			`${row(
 				"printf('e%05d', i)",

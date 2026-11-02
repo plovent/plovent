@@ -205,7 +205,7 @@ describe.skipIf(!hasDuckDb())("a late batch, and a person merged away", () => {
 		"-c",
 		// One event happened just before midnight and arrived the next morning;
 		// one person on the plan was merged into another, and is deleted.
-		`COPY (SELECT 'default' AS project_id, * FROM (VALUES
+		`COPY (SELECT 'default' AS project_id, *, CAST(NULL AS INTEGER) AS sample_interval FROM (VALUES
 			('e1', 'clicked', 'k1', '{"plan":"enterprise"}', TIMESTAMP '2026-06-01 23:59:00', TIMESTAMP '2026-06-02 00:20:00'),
 			('e2', 'clicked', 'k2', '{"plan":"enterprise"}', TIMESTAMP '2026-06-02 10:00:00', TIMESTAMP '2026-06-02 10:00:00')
 		) AS t(event_id, event, person_key, person_properties, "timestamp", __ingest_ts)) TO '${events}' (FORMAT PARQUET);
@@ -249,7 +249,7 @@ describe.skipIf(!hasDuckDb())("overrides from before a window's arrivals", () =>
 		"-c",
 		// Three people's events, two of them on keys merged into the third: one
 		// merge a day before the window's arrivals begin, one nine days before.
-		`COPY (SELECT 'default' AS project_id, * FROM (VALUES
+		`COPY (SELECT 'default' AS project_id, *, CAST(NULL AS INTEGER) AS sample_interval FROM (VALUES
 			('e1', 'clicked', 'ka', '{}', TIMESTAMP '2026-06-10 10:00:00', TIMESTAMP '2026-06-10 10:00:00'),
 			('e2', 'clicked', 'kb', '{}', TIMESTAMP '2026-06-10 10:00:00', TIMESTAMP '2026-06-10 10:00:00'),
 			('e3', 'clicked', 'kp', '{}', TIMESTAMP '2026-06-10 10:00:00', TIMESTAMP '2026-06-10 10:00:00')
@@ -538,7 +538,7 @@ describe.skipIf(!hasDuckDb())("an event stored twice", () => {
 	execFileSync("duckdb", [
 		"-c",
 		`COPY (
-			SELECT 'default' AS project_id, * FROM (VALUES
+			SELECT 'default' AS project_id, *, CAST(NULL AS INTEGER) AS sample_interval FROM (VALUES
 				('e1', 'a', TIMESTAMP '2026-06-01 01:00:00', TIMESTAMP '2026-06-01 01:00:00'),
 				('e1', 'a', TIMESTAMP '2026-06-01 01:00:00', TIMESTAMP '2026-06-01 01:00:05'),
 				('e2', 'a', TIMESTAMP '2026-06-01 02:00:00', TIMESTAMP '2026-06-01 02:00:00')

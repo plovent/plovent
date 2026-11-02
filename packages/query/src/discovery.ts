@@ -38,11 +38,19 @@
  * partitions", measured 2026-09-25 — while each runs on its own.
  *
  * Each lists the project's own: its events, people and groups.
+ *
+ * ## Weighted
+ *
+ * What counts events counts each as many as it stands for (`weight` in
+ * `common.ts`): how many events had a name, a key or a value. Names, keys
+ * and values are listed once each, as copies of a person share them. People
+ * and groups are counted as the tables hold them: the persons table keeps
+ * no weight, and a group is one whoever's events it is in.
  */
 
 import { PROMOTED_PROPERTIES } from "@plovent/schema";
 import { catalogOf, quantizeWindow, RAW_LAG_MS } from "./catalog.ts";
-import { projectArrivalWhere, projectOf, projectWhere } from "./common.ts";
+import { projectArrivalWhere, projectOf, projectWhere, weight } from "./common.ts";
 import { DIALECTS, type Dialect, literal, MAX_LIMIT, timestamp } from "./dialect.ts";
 import type { BuildOptions, Catalog, QueryPlan, TimeWindow } from "./types.ts";
 
@@ -90,7 +98,7 @@ export interface EventNamesSpec {
 /** Every event name in the window: how many there were, and the latest. */
 export function eventNames(spec: EventNamesSpec, given: BuildOptions): QueryPlan {
 	const b = options(given);
-	const sql = `SELECT event, count(*) AS events, max(timestamp) AS last_seen
+	const sql = `SELECT event, CAST(sum(${weight()}) AS BIGINT) AS events, max(timestamp) AS last_seen
 FROM ${b.catalog.events}
 WHERE ${within(spec.window, b, given)}
 GROUP BY event
@@ -98,7 +106,7 @@ ORDER BY events DESC, event
 LIMIT ${MAX_LIMIT}`;
 	return {
 		sql,
-		reads: ["project_id", "event", "timestamp", "__ingest_ts"],
+		reads: ["project_id", "event", "timestamp", "sample_interval", "__ingest_ts"],
 		tables: [],
 		source: "raw",
 	};
@@ -126,13 +134,14 @@ export function eventProperties(spec: PropertiesSpec, given: BuildOptions): Quer
 	const where = `${within(spec.window, b, given)}${onlyEvents(spec.events)}`;
 	const sql = `${keyStats(
 		dialect,
-		`SELECT properties
+		`SELECT properties, ${weight()} AS w
             FROM ${catalog.events}
             WHERE ${where.replaceAll("\n  ", "\n              ")}`,
+		true,
 	)}
 ORDER BY present DESC, key
 LIMIT ${MAX_LIMIT}`;
-	const reads = ["project_id", "properties", "timestamp", "__ingest_ts"];
+	const reads = ["project_id", "properties", "timestamp", "sample_interval", "__ingest_ts"];
 	if (spec.events?.length) reads.push("event");
 	return { sql, reads, tables: [], source: "raw" };
 }
@@ -146,16 +155,26 @@ export function promotedProperties(spec: PropertiesSpec, given: BuildOptions): Q
 	const b = options(given);
 	const columns = Object.values(PROMOTED_PROPERTIES);
 	const selected = columns.flatMap((column) => [
-		`count(${column}) AS ${column}_present`,
+		`${counted(column, true)} AS ${column}_present`,
 		`max(${column}) AS ${column}_sample`,
 	]);
 	const sql = `SELECT
     ${selected.join(",\n    ")}
 FROM ${b.catalog.events}
 WHERE ${within(spec.window, b, given)}${onlyEvents(spec.events)}`;
-	const reads = [...columns, "project_id", "timestamp", "__ingest_ts"];
+	const reads = [...columns, "project_id", "timestamp", "sample_interval", "__ingest_ts"];
 	if (spec.events?.length) reads.push("event");
 	return { sql, reads, tables: [], source: "raw" };
+}
+
+/**
+ * How many rows `value` is not null in, as `count(value)`: weighed, each
+ * as many as it stands for, `w`, or the events row's own `weight`.
+ */
+function counted(value: string, weighed: boolean, w = weight()): string {
+	return weighed
+		? `CAST(coalesce(sum(CASE WHEN (${value}) IS NOT NULL THEN ${w} ELSE 0 END), 0) AS BIGINT)`
+		: `count(${value})`;
 }
 
 /** The same, for people's properties as they are now. */
@@ -173,21 +192,24 @@ LIMIT ${MAX_LIMIT}`;
  * were. Read a member at a time where a document is over the cap: a member
  * over it on its own counts as present and not null, which a value that size
  * is, and as neither a number nor a boolean, which it cannot be. A document
- * whose members cannot be read apart is a row under a null key.
+ * whose members cannot be read apart is a row under a null key. `weighed`:
+ * each row of `listed` counted as many as its `w`, as events are.
  */
-function keyStats(dialect: Dialect, listed: string): string {
+function keyStats(dialect: Dialect, listed: string, weighed = false): string {
 	const text = dialect.jsonText("part", "k");
+	const count = (value: string) => counted(value, weighed, "w");
+	const w = weighed ? ", w" : "";
 	return `SELECT k AS key,
-    count(*) AS present,
-    count(CASE WHEN ${dialect.jsonOverCap("part")} THEN '' ELSE ${text} END) AS nonnull,
-    count(${dialect.jsonNumber("part", "k")}) AS numbers,
-    count(${dialect.jsonBoolean("part", "k")}) AS booleans,
-    count(CASE WHEN ltrim(rtrim(${text})) IN ('true', 'false', 'TRUE', 'FALSE') THEN 1 END) AS boolean_like,
+    ${count("1")} AS present,
+    ${count(`CASE WHEN ${dialect.jsonOverCap("part")} THEN '' ELSE ${text} END`)} AS nonnull,
+    ${count(dialect.jsonNumber("part", "k"))} AS numbers,
+    ${count(dialect.jsonBoolean("part", "k"))} AS booleans,
+    ${count(`CASE WHEN ltrim(rtrim(${text})) IN ('true', 'false', 'TRUE', 'FALSE') THEN 1 END`)} AS boolean_like,
     max(${text}) AS sample
 FROM (
-    SELECT part, unnest(${dialect.jsonPartKeys("part")}) AS k
+    SELECT part${w}, unnest(${dialect.jsonPartKeys("part")}) AS k
     FROM (
-        SELECT unnest(coalesce(${dialect.jsonParts("properties")}, ${dialect.array("CAST(NULL AS VARCHAR)")})) AS part
+        SELECT unnest(coalesce(${dialect.jsonParts("properties")}, ${dialect.array("CAST(NULL AS VARCHAR)")})) AS part${w}
         FROM (
             ${listed}
         ) listed
@@ -256,13 +278,19 @@ export function eventPropertyValues(spec: EventValuesSpec, given: BuildOptions):
 	const { catalog, dialect } = b;
 	const column = promotedColumn(spec.key);
 	const value = column ?? dialect.jsonText("properties", literal(spec.key));
-	const sql = `SELECT ${value} AS value, count(*) AS n
+	const sql = `SELECT ${value} AS value, CAST(sum(${weight()}) AS BIGINT) AS n
 FROM ${catalog.events}
 WHERE ${within(spec.window, b, given)}${onlyEvents(spec.events)}${searching(value, spec.search)}
 GROUP BY 1
 ORDER BY n DESC, value
 LIMIT ${limitOf(spec.limit)}`;
-	const reads = [column ?? "properties", "project_id", "timestamp", "__ingest_ts"];
+	const reads = [
+		column ?? "properties",
+		"project_id",
+		"timestamp",
+		"sample_interval",
+		"__ingest_ts",
+	];
 	if (spec.events?.length) reads.push("event");
 	return { sql, reads, tables: [], source: "raw" };
 }

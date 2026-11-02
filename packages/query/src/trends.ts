@@ -49,6 +49,20 @@
  * `total`, `dau`, the active maths and the per-person ones. Anything finer, or
  * in another zone, reads events. (A table of counts per 15 minutes, API.md
  * §14, would let the rollup answer in any zone.)
+ *
+ * ## Weights
+ *
+ * An event stands for as many as its `sample_interval` (`weight` in
+ * `common.ts`), so every row a branch makes carries `w`, and every math is
+ * of the events and people the weighted ones stand for (`measureSql`): a
+ * count of events their weights added up, of people or sessions each one's
+ * least, a sum or an average of values each as many times as it stands for,
+ * and a percentile the one of the values so repeated
+ * (`weightedPercentileSql`). A person's own count, of the per-person maths,
+ * is theirs, as a sampled person is kept whole; a group is one, as copies
+ * of a person share it. The rollup's rows carry their person's least weight
+ * and count their events weighted already; the count table's are weighted.
+ * A `sql` math is the expression as written.
  */
 
 import {
@@ -83,6 +97,7 @@ import {
 	personsNowCte,
 	sideScans,
 	unique,
+	weight,
 	windowScanOf,
 	windowSql,
 } from "./common.ts";
@@ -362,42 +377,181 @@ const SAME_WITH_COPIES: ReadonlySet<TrendMath> = new Set([
 /** Whether an event stored twice changes a math's answer. */
 const changedByCopies = (math: TrendMath): boolean => !SAME_WITH_COPIES.has(math);
 
-/** The aggregate a math takes over a series' rows, for a period or a window. */
-function aggregateOf(ctx: Context, math: TrendMath, index?: number): string {
-	const { dialect } = ctx;
-	switch (math) {
-		case "sql": {
-			// Over the rows, which carry each column it reads by its own name.
-			const expression = ctx.query.series[index ?? -1]?.expression;
-			if (!expression) throw new Error("A `sql` math is an expression");
-			return expressionSql(expression, "", dialect);
-		}
-		case "total":
-			return ctx.query.dedupe ? "count(DISTINCT id)" : "count(*)";
-		case "dau":
-			return "count(DISTINCT person)";
-		case "unique_session":
-			return "count(DISTINCT session)";
-		case "sum":
-		case "avg":
-		case "min":
-		case "max":
-			return `${math}(x)`;
-		default: {
-			const fraction = PERCENTILES[math.replace("_count_per_actor", "")];
-			if (fraction !== undefined) return dialect.percentile("x", fraction);
-			throw new Error(`no aggregate for ${math}`);
-		}
-	}
+/**
+ * A weighted percentile of `x`, each value standing for `w` of them, within
+ * each `partition` of `rows`: the percentile of the values each repeated as
+ * many times as it is weighted, as DuckDB's `quantile_cont` interpolates it.
+ * The `n` values sorted, the one at `fraction × (n − 1)` from the first, and
+ * between two, as far between them as that falls. Each value covers the
+ * places from its running weight less its own to its running weight, so the
+ * value at a place is the least whose running weight is past it. A null
+ * value weighs nothing, and a partition of none of any is null.
+ *
+ * Exact in both engines, where `approx_percentile_cont` is not in R2 SQL, and
+ * no aggregate takes a weight in DuckDB: a running sum over the rows sorted,
+ * which Basin SQL's windows take, as funnels' do. `rows` is a FROM item
+ * whose columns include the partition's, `x` and `w`; the answer is a row a
+ * partition, its columns and each fraction's by its name, and `also`,
+ * aggregates of the partition's `x` and `w` beside them. Shared: any
+ * question with a median of weighted events, people or sessions can take it.
+ */
+export function weightedPercentileSql(
+	rows: string,
+	partition: readonly string[],
+	fractions: ReadonlyArray<readonly [string, number]>,
+	also: readonly string[] = [],
+): string {
+	const by = partition.length ? `PARTITION BY ${partition.join(", ")}` : "";
+	const kept = "CASE WHEN x IS NULL THEN 0 ELSE w END";
+	// The place a fraction falls at, in doubles, as `quantile_cont` takes it: `(n − 1) × fraction`.
+	const places = fractions.map(
+		([, fraction], i) => `CAST(n - 1 AS DOUBLE) * CAST(${fraction} AS DOUBLE) AS r${i}`,
+	);
+	const at = (bound: "floor" | "ceil", i: number) =>
+		`min(CASE WHEN cw > ${bound}(r${i}) THEN x END)`;
+	const values = fractions.map(
+		([name], i) =>
+			`${at("floor", i)} + max(r${i} - floor(r${i})) * (${at("ceil", i)} - ${at("floor", i)}) AS ${name}`,
+	);
+	return `SELECT ${[...partition, ...values, ...also].join(", ")}
+FROM (
+    SELECT ${[...partition, "x", "w", "cw", ...places].join(", ")}
+    FROM (
+        SELECT q.*,
+            sum(${kept}) OVER (${by}${by ? " " : ""}ORDER BY x ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS cw,
+            sum(${kept}) OVER (${by}) AS n
+        FROM ${rows} q
+    ) c
+) r${partition.length ? `\nGROUP BY ${partition.join(", ")}` : ""}`;
 }
 
-/** The math over per-person counts `n`. */
-function perActorAggregate(ctx: Context, math: TrendMath): string {
-	const base = math.replace("_count_per_actor", "");
-	if (base === "avg" || base === "min" || base === "max") return `${base}(n)`;
-	const fraction = PERCENTILES[base];
-	if (fraction === undefined) throw new Error(`no aggregate for ${math}`);
-	return ctx.dialect.percentile("n", fraction);
+/** What a series' rows are measured over: grouped by `keys` throughout, and by period with the window's total. */
+interface Measured {
+	/** A FROM item: the rows, each with `w`, how many events it stands for. */
+	source: string;
+	/** The columns every group keeps: a breakdown's kind and bucket, or a value being ranked. */
+	keys: readonly string[];
+	/** By period (`idx`), and over the window (`idx` null), or over the window alone. */
+	periods: boolean;
+	/** Rows of the rollup or the count table, whose `events` are weighted already. */
+	rollup?: boolean;
+	/** Rows to be taken a session at a time: a session property's math. */
+	sessions?: boolean;
+	/** The actor is a group, which copies of a person share: each counted once. */
+	grouped?: boolean;
+}
+
+/**
+ * A math over a series' rows, weighted (`weight` in `common.ts`): rows of
+ * the keys, `idx` where by period, and `value`. A count of events is a sum
+ * of their weights; of people, sessions or event ids, each one's least,
+ * though a group, which copies share, is one; a sum is of each value times
+ * its weight, an average the weighted one, a percentile the weighted one
+ * (`weightedPercentileSql`), and a least or greatest value as it was. A
+ * person's own count, of the per-actor maths, is theirs, as kept whole; a
+ * group's is of every copy's events, weighted. A `sql` math is the
+ * expression as written: an aggregate over rows, of which nothing can say
+ * how a weight should enter it.
+ */
+function measureSql(ctx: Context, math: TrendMath, index: number, m: Measured): string {
+	const { keys, periods, source } = m;
+	const family = familyOf(math);
+	const cols = (...extra: string[]) => [...keys, ...extra];
+	const sets = (...extra: string[]) => `(${cols(...extra).join(", ")})`;
+	// Units of the rows, one a period and one over the window each, marked `t` apart.
+	const byUnit = (unit: string, select: string[], where = "") =>
+		periods
+			? `SELECT ${cols("idx", "grouping(idx) AS t", ...select).join(", ")}
+    FROM ${source}${where}
+    GROUP BY GROUPING SETS (${sets("idx", unit)}, ${sets(unit)})`
+			: `SELECT ${cols(...select).join(", ")}
+    FROM ${source}${where}
+    GROUP BY ${cols(unit).join(", ")}`;
+	const outer = periods ? cols("idx", "t") : [...keys];
+	const over = (units: string, aggregate: string) =>
+		`SELECT ${cols(...(periods ? ["idx"] : []), `${aggregate} AS value`).join(", ")}
+FROM (${units}) u${outer.length ? `\nGROUP BY ${outer.join(", ")}` : ""}`;
+	// Straight over the rows, a period's and the window's at once.
+	const direct = (aggregate: string) =>
+		periods
+			? `SELECT ${cols("idx", `${aggregate} AS value`).join(", ")}
+FROM ${source}
+GROUP BY GROUPING SETS (${sets("idx")}, ${sets()})`
+			: `SELECT ${cols(`${aggregate} AS value`).join(", ")}
+FROM ${source}${keys.length ? `\nGROUP BY ${keys.join(", ")}` : ""}`;
+	const percentile = (units: string, fraction: number) =>
+		weightedPercentileSql(`(${units})`, outer, [["value", fraction]]);
+	// Of units each with a value `x` and a weight `w`.
+	const ofValues = (units: string, base: string): string => {
+		if (base === "sum") return over(units, "sum(x * w)");
+		if (base === "avg")
+			return over(units, "CAST(sum(x * w) AS DOUBLE) / sum(CASE WHEN x IS NOT NULL THEN w END)");
+		if (base === "min" || base === "max") return over(units, `${base}(x)`);
+		const fraction = PERCENTILES[base];
+		if (fraction === undefined) throw new Error(`no aggregate for ${math}`);
+		return percentile(units, fraction);
+	};
+	// An actor's weight: a person's least, and a group's one.
+	const actorWeight = m.grouped ? "1" : "min(w)";
+
+	if (family === "active") {
+		// Who was active since `recent`: a person once, weighted.
+		return over(
+			byUnit("person", ["person", "max(recent) AS recent", `${actorWeight} AS w`]),
+			"coalesce(sum(CASE WHEN recent = 1 THEN w END), 0)",
+		);
+	}
+	if (family === "per_actor") {
+		// Each actor's own count: a person's, kept whole, as it is; a group's, every copy's.
+		const count = m.rollup ? "sum(events / w)" : m.grouped ? "sum(w)" : "count(*)";
+		return ofValues(
+			byUnit("person", ["person", `${count} AS x`, `${actorWeight} AS w`]),
+			math.replace("_count_per_actor", ""),
+		);
+	}
+	if (math === "sql") {
+		// Over the rows, which carry each column it reads by its own name.
+		const expression = ctx.query.series[index]?.expression;
+		if (!expression) throw new Error("A `sql` math is an expression");
+		return direct(expressionSql(expression, "", ctx.dialect));
+	}
+	if (m.sessions) {
+		// Each session's value once, weighted as its person; events in no session one, which copies share.
+		const units = byUnit("sid", [
+			"sid",
+			"max(x) AS x",
+			"CASE WHEN sid IS NULL THEN 1 ELSE min(w) END AS w",
+		]);
+		return math === "total" ? over(units, "sum(w)") : ofValues(units, math);
+	}
+	switch (math) {
+		case "total":
+			if (m.rollup) return direct("sum(events)");
+			// Each event once, as many as it stands for.
+			return ctx.query.dedupe
+				? over(byUnit("id", ["id", "min(w) AS w"]), "sum(w)")
+				: direct("sum(w)");
+		case "dau":
+			return over(
+				byUnit("person", ["person", `${actorWeight} AS w`], "\n    WHERE person IS NOT NULL"),
+				"sum(w)",
+			);
+		case "unique_session":
+			return over(
+				byUnit("session", ["session", "min(w) AS w"], "\n    WHERE session IS NOT NULL"),
+				"sum(w)",
+			);
+		case "sum":
+			return direct("sum(x * w)");
+		case "avg":
+			return direct("CAST(sum(x * w) AS DOUBLE) / sum(CASE WHEN x IS NOT NULL THEN w END)");
+		case "min":
+		case "max":
+			return direct(`${math}(x)`);
+		default:
+			// Each value once per period and once over the window, weighed together.
+			return ofValues(byUnit("x", ["x", "sum(w) AS w"]), math);
+	}
 }
 
 /** Who a series counts: the person an event is, or its group of the series' type. */
@@ -528,6 +682,9 @@ function eventsBranch(
 		select.push(`${indexSql(ctx, query.interval, "e.timestamp", query.zone)} AS idx`);
 	}
 	if (ctx.actors) select.push("e.timestamp AS ts");
+	// How many events each stands for: what every math but a least or greatest weighs.
+	select.push(`${weight("e")} AS w`);
+	columns.add("sample_interval");
 	if (needsPerson) {
 		select.push(`${actorOf(ctx, series)} AS person`);
 		columns.add(series.group ? "groups" : "person_key");
@@ -618,8 +775,6 @@ function eventsBranch(
 	const persons =
 		needsPerson || current || tested || Boolean(query.breakdown?.cohorts) || revenueJoin !== null;
 	const joins = persons ? `${personJoins(catalog, current)}${revenueJoin?.join ?? ""}` : "";
-	// A count of events over the whole window needs no column at all.
-	if (select.length === 0) select.push("1 AS one");
 	// Sessions, for a session property's math, or one its filters or breakdown read.
 	const sessioned = Boolean(session) || read.some((property) => property.type === "session");
 	if (sessioned) columns.add("session_id");
@@ -639,6 +794,7 @@ function eventsBranch(
 		...windowScanOf(window, lag, ctx.late),
 		...namedScan(series.event, filters),
 	};
+	const are: RowsAre = { sessions: Boolean(session), grouped: Boolean(series.group) };
 	const broken = brokenDown(
 		ctx,
 		name,
@@ -651,12 +807,12 @@ function eventsBranch(
 			...(converting?.scans ?? []),
 			...(revenueJoin?.scans ?? []),
 		],
-		Boolean(session),
+		are,
 	);
 	return {
 		ctes: broken.ctes,
 		select:
-			selectOf(ctx, index, math, broken.source, Boolean(query.breakdown), false, Boolean(session)) +
+			selectOf(ctx, index, math, broken.source, Boolean(query.breakdown), are) +
 			(broken.extra ?? ""),
 		scans: broken.scans,
 		persons,
@@ -679,7 +835,7 @@ function brokenDown(
 	math: TrendMath,
 	ctes: string[],
 	scans: Scan[],
-	sessions = false,
+	are: RowsAre = {},
 ): { ctes: string[]; scans: Scan[]; source: string; reads: number; extra?: string } {
 	if (!ctx.query.breakdown) return { ctes, scans, source: name, reads: 1 };
 	if (ctx.query.breakdown.cohorts)
@@ -710,7 +866,7 @@ function brokenDown(
 			`${name}_rank AS (
     SELECT v, row_number() OVER (ORDER BY partial, metric DESC NULLS LAST, v) AS rank
     FROM (SELECT m.*, ${partialSql(parts, "m.v")} AS partial
-        FROM (${rankMetric(ctx, rows, math, sessions, Number(name.slice(1)))}) m) t
+        FROM (${rankMetric(ctx, rows, math, Number(name.slice(1)), are)}) m) t
 )`,
 			`${name}_b AS (
     SELECT r.*,
@@ -845,11 +1001,13 @@ function firstBranch(
 			row,
 			current,
 			...(series.group ? { actor: groupKeySql(series.group, "e.", ctx.dialect) } : {}),
+			weighed: true,
 		},
 		given,
 		`${name}_f`,
 	);
-	const select = ["person"];
+	// The person, as many as their first stands for.
+	const select = ["person", "min(w) AS w"];
 	if (query.interval !== "total")
 		select.unshift(`${indexSql(ctx, query.interval, "first_ts", query.zone)} AS idx`);
 	if (ctx.actors) select.push("first_ts AS ts");
@@ -870,11 +1028,13 @@ function firstBranch(
     FROM ${name}_f
     GROUP BY person, first_ts
 )`;
-	const broken = brokenDown(ctx, name, "dau", [...firsts.ctes, rows], firsts.scans);
+	const are: RowsAre = { grouped: Boolean(series.group) };
+	const broken = brokenDown(ctx, name, "dau", [...firsts.ctes, rows], firsts.scans, are);
 	return {
 		ctes: broken.ctes,
 		select:
-			selectOf(ctx, index, "dau", broken.source, Boolean(query.breakdown)) + (broken.extra ?? ""),
+			selectOf(ctx, index, "dau", broken.source, Boolean(query.breakdown), are) +
+			(broken.extra ?? ""),
 		scans: broken.scans,
 		persons: true,
 		current: firsts.persons > 0,
@@ -905,9 +1065,10 @@ function rollupBranch(
 	// Only what the series reads: R2 SQL reads no column the answer leaves
 	// unused, and the estimate charges each one named.
 	const counted = math === "total" || family === "per_actor";
+	// A person counts as many as they stand for: their rows' least weight.
 	const columns: RolledColumn[] = [
 		"day",
-		...(needsPerson ? (["person_key"] as const) : []),
+		...(needsPerson ? (["person_key", "sample_interval"] as const) : []),
 		...(counted ? (["events"] as const) : []),
 		...(active ? (["last_ts"] as const) : []),
 	];
@@ -921,7 +1082,10 @@ function rollupBranch(
 	const select: string[] = [];
 	if (query.interval !== "total")
 		select.push(`${indexSql(ctx, query.interval, "r.day", "UTC")} AS idx`);
-	if (needsPerson) select.push("coalesce(ov.person_key, r.person_key) AS person");
+	if (needsPerson) {
+		select.push("coalesce(ov.person_key, r.person_key) AS person");
+		select.push(`${weight("r")} AS w`);
+	}
 	if (counted) select.push("r.events");
 	if (active) {
 		select.push(`${indexGrainSql(ctx, "day", "r.day", "UTC")} AS g`);
@@ -938,7 +1102,7 @@ function rollupBranch(
 )`;
 	return {
 		ctes: [rolled.cte, rows],
-		select: selectOf(ctx, index, math, name, false, true),
+		select: selectOf(ctx, index, math, name, false, { rollup: true }),
 		scans: rolled.scans,
 		derived: { table: "rollup", window: rolled.window },
 		persons: needsPerson,
@@ -972,12 +1136,12 @@ function zonedRollupBranch(
 	const from = new Date(Math.floor(window.from.getTime() / DAY_S / 1000) * DAY_S * 1000);
 	const rolled = rolledRows(
 		{ from, to: window.to },
-		["day", "person_key", "first_ts", "last_ts"],
+		["day", "person_key", "sample_interval", "first_ts", "last_ts"],
 		given,
 		series.event === null ? undefined : [series.event],
 		`${name}_rolled`,
 	);
-	const select = ["person"];
+	const select = ["person", "w"];
 	if (query.interval !== "total")
 		select.push(`${indexSql(ctx, query.interval, "ts", query.zone)} AS idx`);
 	if (active) {
@@ -987,7 +1151,8 @@ function zonedRollupBranch(
 	const rows = `${name} AS (
     SELECT ${select.join(", ")}
     FROM (
-        SELECT coalesce(ov.person_key, r.person_key) AS person, unnest(${ctx.dialect.array("r.first_ts", "r.last_ts")}) AS ts
+        SELECT coalesce(ov.person_key, r.person_key) AS person, ${weight("r")} AS w,
+            unnest(${ctx.dialect.array("r.first_ts", "r.last_ts")}) AS ts
         FROM ${name}_rolled r
         LEFT JOIN overrides ov ON r.person_key = ov.from_person_key
     ) t
@@ -995,7 +1160,7 @@ function zonedRollupBranch(
 )`;
 	return {
 		ctes: [rolled.cte, rows],
-		select: selectOf(ctx, index, math, name, false, true),
+		select: selectOf(ctx, index, math, name, false, { rollup: true }),
 		scans: rolled.scans,
 		derived: { table: "rollup", window: rolled.window },
 		persons: true,
@@ -1029,7 +1194,7 @@ function countsBranch(ctx: Context, index: number, series: TrendSeriesSpec): Bra
 )`;
 	return {
 		ctes: [counted.cte, rows],
-		select: selectOf(ctx, index, "total", name, false, true),
+		select: selectOf(ctx, index, "total", name, false, { rollup: true }),
 		scans: counted.scans,
 		persons: false,
 		current: false,
@@ -1049,35 +1214,35 @@ function timestampOf(at: number): string {
 	return `TIMESTAMP '${new Date(at).toISOString().replace("T", " ").replace("Z", "")}'`;
 }
 
-/** What ranks a breakdown's values: the series' total, per value. */
+/** How a series' rows are read: of the rollup or the count table, a session at a time, of groups. */
+interface RowsAre {
+	rollup?: boolean;
+	sessions?: boolean;
+	grouped?: boolean;
+}
+
+/** What ranks a breakdown's values: the series' total, per value, weighted as the answer is. */
 function rankMetric(
 	ctx: Context,
 	rows: string,
 	math: TrendMath,
-	sessions = false,
-	index?: number,
+	index: number,
+	are: RowsAre = {},
 ): string {
-	if (sessions) {
-		return `SELECT v, ${aggregateOf(ctx, math, index)} AS metric
-        FROM (SELECT v, sid, max(x) AS x FROM ${rows} WHERE v IS NOT NULL GROUP BY v, sid) c
-        GROUP BY v`;
-	}
-	const family = familyOf(math);
-	if (family === "per_actor") {
-		return `SELECT v, ${perActorAggregate(ctx, math)} AS metric
-        FROM (SELECT v, person, count(*) AS n FROM ${rows} WHERE v IS NOT NULL GROUP BY v, person) c
-        GROUP BY v`;
-	}
-	if (family === "active") {
-		return `SELECT v, count(DISTINCT CASE WHEN recent = 1 THEN person END) AS metric
-        FROM ${rows} WHERE v IS NOT NULL GROUP BY v`;
-	}
-	return `SELECT v, ${aggregateOf(ctx, math, index)} AS metric FROM ${rows} WHERE v IS NOT NULL GROUP BY v`;
+	const metric = measureSql(ctx, math, index, {
+		...are,
+		source: `(SELECT * FROM ${rows} WHERE v IS NOT NULL) r`,
+		keys: ["v"],
+		periods: false,
+	});
+	return `SELECT v, value AS metric FROM (${metric}) m`;
 }
 
 /**
  * A series' rows, in the shape every branch answers. `rollup` rows carry a
- * count of events each, `events`, where events rows are one event each.
+ * count of events each, `events`, where events rows are one event each; each
+ * row, of any branch, how many events it stands for, `w`, or its person's
+ * least where it is the rollup's (`measureSql`).
  */
 function selectOf(
 	ctx: Context,
@@ -1085,8 +1250,7 @@ function selectOf(
 	math: TrendMath,
 	source: string,
 	broken: boolean,
-	rollup = false,
-	sessions = false,
+	are: RowsAre = {},
 ): string {
 	const family = familyOf(math);
 	const periods = ctx.query.interval !== "total";
@@ -1095,82 +1259,54 @@ function selectOf(
 	const keys = broken ? ["kind", "bucket"] : [];
 	const sets = (...extra: string[]) => `(${[...keys, ...extra].join(", ")})`;
 	const head = `SELECT ${index} AS series, ${kind} AS kind, ${bucket} AS bucket`;
+	const idx = periods ? "idx" : "CAST(NULL AS BIGINT)";
+	// An actor's weight: a person's least, and a group's, which copies share, one.
+	const actorWeight = are.grouped ? "1" : "min(w)";
 
-	if (sessions) {
-		// Each session's value once per period, and once over the window.
-		const inner = periods
-			? `GROUP BY GROUPING SETS (${sets("idx", "sid")}, ${sets("sid")})`
-			: `GROUP BY ${[...keys, "sid"].join(", ")}`;
-		const innerSelect = [...keys, ...(periods ? ["idx"] : []), "sid", "max(x) AS x"].join(", ");
-		const outerKeys = [...keys, ...(periods ? ["idx"] : [])];
-		const idx = periods ? "idx" : "CAST(NULL AS BIGINT)";
-		return `${head}, ${idx} AS idx, CAST(${aggregateOf(ctx, math, index)} AS DOUBLE) AS value
-FROM (SELECT ${innerSelect} FROM ${source} ${inner}) c${outerKeys.length ? `\nGROUP BY ${outerKeys.join(", ")}` : ""}`;
-	}
-
-	if (family === "events" && math === "dau" && ctx.query.cumulative && periods && !rollup) {
+	if (
+		family === "events" &&
+		math === "dau" &&
+		ctx.query.cumulative &&
+		periods &&
+		!are.rollup &&
+		!are.sessions
+	) {
 		// Each person once, in the first period they are in; over the window, each once.
 		const first = [...keys, "person"].join(", ");
-		return `${head}, idx, CAST(count(*) AS DOUBLE) AS value
-FROM (SELECT ${first}, min(idx) AS idx FROM ${source} WHERE person IS NOT NULL GROUP BY ${first}) f
+		return `${head}, idx, CAST(sum(w) AS DOUBLE) AS value
+FROM (SELECT ${first}, min(idx) AS idx, ${actorWeight} AS w FROM ${source} WHERE person IS NOT NULL GROUP BY ${first}) f
 GROUP BY GROUPING SETS (${sets("idx")}, ${sets()})`;
 	}
 
-	if (family === "events") {
-		const aggregate = rollup
-			? math === "total"
-				? "sum(events)"
-				: "count(DISTINCT person)"
-			: aggregateOf(ctx, math, index);
-		const grouping = periods
-			? `GROUP BY GROUPING SETS (${sets("idx")}, ${sets()})`
-			: keys.length
-				? `GROUP BY ${keys.join(", ")}`
-				: "";
-		const idx = periods ? "idx" : "CAST(NULL AS BIGINT)";
-		return `${head}, ${idx} AS idx, CAST(${aggregate} AS DOUBLE) AS value
-FROM ${source}
-${grouping}`.trimEnd();
+	if (family !== "active" || !periods) {
+		const measured = measureSql(ctx, math, index, { ...are, source, keys, periods });
+		return `${head}, ${idx} AS idx, CAST(value AS DOUBLE) AS value
+FROM (${measured}) m`;
 	}
 
-	if (family === "per_actor") {
-		const count = rollup ? "sum(events)" : "count(*)";
-		const inner = periods
-			? `GROUP BY GROUPING SETS (${sets("idx", "person")}, ${sets("person")})`
-			: `GROUP BY ${[...keys, "person"].join(", ")}`;
-		const innerSelect = [...keys, ...(periods ? ["idx"] : []), "person", `${count} AS n`].join(
-			", ",
-		);
-		const outerKeys = [...keys, ...(periods ? ["idx"] : [])];
-		const idx = periods ? "idx" : "CAST(NULL AS BIGINT)";
-		return `${head}, ${idx} AS idx, CAST(${perActorAggregate(ctx, math)} AS DOUBLE) AS value
-FROM (SELECT ${innerSelect} FROM ${source} ${inner}) c${outerKeys.length ? `\nGROUP BY ${outerKeys.join(", ")}` : ""}`;
-	}
-
-	// Active: where runs of activity start and end, and the recent people.
-	const recentPeople = "count(DISTINCT CASE WHEN recent = 1 THEN person END)";
-	if (!periods) {
-		return `${head}, CAST(NULL AS BIGINT) AS idx, CAST(${recentPeople} AS DOUBLE) AS value
-FROM ${source}${keys.length ? `\nGROUP BY ${keys.join(", ")}` : ""}`;
-	}
+	// Active: where runs of activity start and end, and the recent people,
+	// each run as many as its person stands for. A person active since
+	// `recent` is so on their last day, which holds their latest event.
 	const { span } = activeWindow(ctx.query, math);
 	const partition = [...keys, "person"].join(", ");
 	const name = `a${index}`;
+	const lead = keys.map((key) => `${key}, `).join("");
 	return `${head}, idx, CAST(value AS DOUBLE) AS value FROM (
-    SELECT ${[...keys].map((key) => `${key}, `).join("")}
+    SELECT ${lead}
         CASE WHEN grouping(s) = 0 THEN s WHEN grouping(e) = 0 THEN e END AS idx,
         CASE WHEN grouping(s) = 0 THEN 0 WHEN grouping(e) = 0 THEN 1 ELSE 2 END AS part,
-        CASE WHEN grouping(s) = 0 THEN count(*) WHEN grouping(e) = 0 THEN -count(*) ELSE ${recentPeople} END AS value
+        CASE WHEN grouping(s) = 0 THEN sum(w) WHEN grouping(e) = 0 THEN -sum(w) ELSE coalesce(sum(CASE WHEN latest = 1 THEN w END), 0) END AS value
     FROM (
-        SELECT ${keys.map((key) => `${key}, `).join("")}person, recent,
+        SELECT ${lead}person, w,
+            CASE WHEN next IS NULL THEN recent ELSE 0 END AS latest,
             CASE WHEN prev IS NULL OR g > prev + ${span} THEN g END AS s,
             CASE WHEN next IS NULL OR next > g + ${span} THEN g + ${span} END AS e
         FROM (
-            SELECT ${keys.map((key) => `${key}, `).join("")}person, g, recent,
+            SELECT ${lead}person, g, recent, min(dw) OVER (PARTITION BY ${partition}) AS w,
                 lag(g) OVER (PARTITION BY ${partition} ORDER BY g) AS prev,
                 lead(g) OVER (PARTITION BY ${partition} ORDER BY g) AS next
             FROM (
-                SELECT ${keys.map((key) => `${key}, `).join("")}person, g, max(recent) AS recent
+                SELECT ${lead}person, g, max(recent) AS recent, ${actorWeight} AS dw
                 FROM ${source}
                 GROUP BY ${[...keys, "person", "g"].join(", ")}
             ) days

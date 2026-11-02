@@ -30,7 +30,9 @@ Each settled day of `__ingest_ts` — the partition — is rewritten in one atom
 overwrite of that partition: its rows regrouped by project, day, person, event
 and the hour its events arrived in — a row of one event dated past that hour
 kept apart, as ingest keeps it — `events` summed, `first_ts` the least,
-`last_ts` the greatest, `slice` that hour, `__ingest_ts` the earliest. So every
+`last_ts` the greatest, `slice` that hour, `__ingest_ts` the earliest, and
+`sample_interval`, how many people its person stands for, the least: its
+rows' `events` are weighted already, each event as many as it stands for. So every
 arrival hour keeps exactly its events and its people: reconciliation, which
 compares the rollup with the events table hour by hour of arrival, finds what
 it found before, and a reader — whose arrival bounds fall on hours — reads the
@@ -64,6 +66,7 @@ COLUMNS = [
     "first_ts",
     "last_ts",
     "slice",
+    "sample_interval",
 ]
 HOUR = "CAST(date_trunc('HOUR', slice) AS TIMESTAMP_NTZ)"
 # A row of one event dated past the hour it arrived in stays apart, by its own
@@ -106,7 +109,8 @@ def compact_day(spark, table: str, day: dt.date) -> dict:
     grouped = spark.sql(
         f"""SELECT min(__ingest_ts) AS __ingest_ts, project_id, day, person_key, event,
                    CAST(sum(events) AS BIGINT) AS events, min(first_ts) AS first_ts,
-                   max(last_ts) AS last_ts, CAST(date_trunc('HOUR', slice) AS TIMESTAMP_NTZ) AS slice
+                   max(last_ts) AS last_ts, CAST(date_trunc('HOUR', slice) AS TIMESTAMP_NTZ) AS slice,
+                   min(sample_interval) AS sample_interval
             FROM {source} WHERE {within}
             GROUP BY {GROUP}"""
     ).select(*COLUMNS)

@@ -31,6 +31,7 @@ import {
 	personJoins,
 	projectWhere,
 	unique,
+	weight,
 	windowScanOf,
 	windowSql,
 } from "./common.ts";
@@ -202,6 +203,13 @@ export interface FirstsAsked {
 	actor?: string;
 	/** Whether the rows join `persons_now`, as `p`, for `matching` or `select`. */
 	current: boolean;
+	/**
+	 * Whether each row at a first carries `w`, how many events it stands for
+	 * (`weight` in `common.ts`): its person's weight, sampled, by which a
+	 * count of the people whose first it is is weighed. The first-seen table
+	 * keeps it as the events table does.
+	 */
+	weighed?: boolean;
 }
 
 export interface FirstsRead {
@@ -209,7 +217,8 @@ export interface FirstsRead {
 	 * `${name}_first`, each person's first as `(person, first_ts)`;
 	 * `${name}_at`, the rows in the window; and `${name}`, the rows at a first
 	 * that match, as `(person, first_ts, …select)` — one per event there, so a person whose
-	 * first events share a millisecond has a row for each that matched.
+	 * first events share a millisecond has a row for each that matched — and
+	 * `w`, `weighed`.
 	 */
 	ctes: string[];
 	scans: Scan[];
@@ -268,6 +277,7 @@ export function firstRows(asked: FirstsAsked, given: BuildOptions, name: string)
 		"timestamp",
 		"event",
 		...(asked.actor ? ["groups"] : []),
+		...(asked.weighed ? ["sample_interval"] : []),
 		...(asked.columns ?? []),
 		...(asked.partition?.columns ?? []),
 		...columnsOf(asked.among),
@@ -277,11 +287,16 @@ export function firstRows(asked: FirstsAsked, given: BuildOptions, name: string)
 		node ? [filterSql(node, row)] : [],
 	);
 	const partition = asked.partition;
-	const extras = [...(partition ? [{ sql: partition.sql, as: "v" }] : []), ...(asked.select ?? [])]
+	const weighed = asked.weighed ? [{ sql: weight("e"), as: "w" }] : [];
+	const extras = [
+		...(partition ? [{ sql: partition.sql, as: "v" }] : []),
+		...(asked.select ?? []),
+		...weighed,
+	]
 		.map((s) => `, ${s.sql} AS ${s.as}`)
 		.join("");
 	const joined = `${name} AS (
-    SELECT a.person, a.timestamp AS first_ts${partition ? ", a.v" : ""}${(asked.select ?? []).map((s) => `, a.${s.as}`).join("")}
+    SELECT a.person, a.timestamp AS first_ts${partition ? ", a.v" : ""}${[...(asked.select ?? []), ...weighed].map((s) => `, a.${s.as}`).join("")}
     FROM ${name}_at a
     JOIN ${name}_first f ON a.person = f.person AND a.timestamp = f.first_ts${partition ? " AND a.v IS NOT DISTINCT FROM f.v" : ""}
 )`;

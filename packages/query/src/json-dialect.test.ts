@@ -27,6 +27,7 @@ import { funnelQuery } from "./funnels.ts";
 import { errorIssuesQuery } from "./issues.ts";
 import { JSON_CAP, MEMBERS_PATTERN, memberPattern, stringLiteral, utf8Length } from "./json.ts";
 import { type Made, madeEngine, madeFusionTables } from "./made.fixture.ts";
+import { withWeights } from "./weighed.fixture.ts";
 import { trendQuery } from "./trends.ts";
 import type { BuildOptions, QueryPlan } from "./types.ts";
 
@@ -525,7 +526,7 @@ describe.skipIf(!hasDuckDb() || !hasUv())(
 				const fusion = comparable(
 					datafusionWith(
 						(fusionPlans[i] as [string, Made[], QueryPlan])[2].sql,
-						madeFusionTables(events),
+						withWeights(madeFusionTables(events)),
 					),
 				);
 				expect(duck.length, "rows").toBeGreaterThan(0);

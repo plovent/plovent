@@ -9,6 +9,10 @@
  * - **A calendar heatmap** (`calendar_heatmap_query_runner.py`): events, or
  *   people, by the day of the week and the hour they happened in, each day's
  *   and each hour's, and all of them.
+ *
+ * Both weighted (`weight` in `common.ts`): an event's value, or a session's,
+ * as many times as it stands for, a session as its person; a person as many
+ * people as they stand for, their least weight.
  */
 
 import { quantizeWindow } from "./catalog.ts";
@@ -22,6 +26,7 @@ import {
 	personsNowCte,
 	sideScans,
 	unique,
+	weight,
 	windowScanOf,
 	windowSql,
 } from "./common.ts";
@@ -45,6 +50,7 @@ import { personRevenueJoin } from "./person-revenue.ts";
 import { SESSION_PROPERTIES } from "./session-properties.ts";
 import { sessionsCtes } from "./sessions.ts";
 import type { BuildOptions, QueryPlan, Scan, TimeWindow, WeekStart } from "./types.ts";
+import { weightedPercentileSql } from "./trends.ts";
 import { Zone } from "./zone.ts";
 
 // ---------------------------------------------------------------------------
@@ -123,8 +129,8 @@ export function boxPlotQuery(input: BoxPlotQuery, given: BuildOptions): QueryPla
 	let anyCurrent = 0;
 	let sessioned = false;
 	query.series.forEach((series, i) => {
-		const columns = new Set(["project_id", "__ingest_ts", "timestamp"]);
-		const select = [`${index} AS idx`];
+		const columns = new Set(["project_id", "__ingest_ts", "timestamp", "sample_interval"]);
+		const select = [`${index} AS idx`, `${weight("e")} AS w`];
 		// A person's revenue now, joined where the series' property is it (§5.35).
 		const revenueJoin = personRevenueJoin(b, [series.property], PERSON);
 		const row = revenueJoin ? { ...shared, revenue: revenueJoin.revenue } : shared;
@@ -168,12 +174,30 @@ export function boxPlotQuery(input: BoxPlotQuery, given: BuildOptions): QueryPla
 )`);
 		let source = `b${i}`;
 		if (session) {
-			ctes.push(`v${i} AS (SELECT idx, max(x) AS x FROM b${i} GROUP BY idx, sid)`);
+			// Each session once, as its person; events in no session one, which copies share.
+			ctes.push(
+				`v${i} AS (SELECT idx, max(x) AS x, CASE WHEN sid IS NULL THEN 1 ELSE min(w) END AS w FROM b${i} GROUP BY idx, sid)`,
+			);
 			source = `v${i}`;
 		}
-		const p = (fraction: number) => dialect.percentile("x", fraction);
+		// The quartiles weighted, and beside them how many values, the least, greatest and mean.
+		const box = weightedPercentileSql(
+			source,
+			["idx"],
+			[
+				["q1", 0.25],
+				["q2", 0.5],
+				["q3", 0.75],
+			],
+			[
+				"sum(CASE WHEN x IS NULL THEN 0 ELSE w END) AS n",
+				"min(x) AS lo",
+				"max(x) AS hi",
+				"CAST(sum(x * w) AS DOUBLE) / sum(CASE WHEN x IS NOT NULL THEN w END) AS mean",
+			],
+		);
 		selects.push(
-			`SELECT ${i} AS series, idx, count(x) AS n, min(x) AS lo, ${p(0.25)} AS q1, ${p(0.5)} AS q2, ${p(0.75)} AS q3, max(x) AS hi, avg(x) AS mean FROM ${source} GROUP BY idx`,
+			`SELECT ${i} AS series, idx, CAST(n AS BIGINT) AS n, lo, q1, q2, q3, hi, mean FROM (${box}) q${i}`,
 		);
 		scans.push(
 			{
@@ -290,7 +314,7 @@ export function heatmapQuery(input: HeatmapQuery, given: BuildOptions): QueryPla
 	const window: TimeWindow = bySession
 		? { from: new Date(query.window.from.getTime() - SESSION_LOOKBACK_MS), to: query.window.to }
 		: query.window;
-	const columns = new Set(["project_id", "__ingest_ts", "timestamp"]);
+	const columns = new Set(["project_id", "__ingest_ts", "timestamp", "sample_interval"]);
 	const where = [windowSql(window, b, "e.")];
 	if (query.event !== null) {
 		where.push(`e.event = ${literal(query.event)}`);
@@ -310,9 +334,10 @@ export function heatmapQuery(input: HeatmapQuery, given: BuildOptions): QueryPla
 	if (persons) columns.add("person_key");
 	const sessioned = read.some((property) => property.type === "session");
 	if (sessioned) columns.add("session_id");
+	const w = `${weight("e")} AS w`;
 	const select = bySession
-		? [`${PERSON} AS person`, "e.session_id AS sid", "e.timestamp AS ts"]
-		: [...(unique_ ? [`${PERSON} AS person`] : []), "e.timestamp AS ts"];
+		? [`${PERSON} AS person`, "e.session_id AS sid", "e.timestamp AS ts", w]
+		: [...(unique_ ? [`${PERSON} AS person`] : []), "e.timestamp AS ts", w];
 	const ctes: string[] = [];
 	const scan: Scan = {
 		table: "events",
@@ -334,16 +359,16 @@ export function heatmapQuery(input: HeatmapQuery, given: BuildOptions): QueryPla
 	if (bySession) {
 		// Each session once: its person, at its first event, if that is in the window.
 		ctes.push(`hs AS (
-    SELECT min(person) AS person, min(ts) AS ts FROM hm GROUP BY sid
+    SELECT min(person) AS person, min(ts) AS ts, min(w) AS w FROM hm GROUP BY sid
 )`);
 		ctes.push(
-			`hw AS (SELECT person, ts FROM hs WHERE ts >= ${timestamp(query.window.from)} AND ts < ${timestamp(query.window.to)})`,
+			`hw AS (SELECT person, ts, w FROM hs WHERE ts >= ${timestamp(query.window.from)} AND ts < ${timestamp(query.window.to)})`,
 		);
 		source = "hw";
 	}
 	const local = dialect.local("ts", query.zone);
 	ctes.push(`hc AS (
-    SELECT ${unique_ ? "person, " : ""}CAST(CASE WHEN date_part('dow', ${local}) = 0 THEN 7 ELSE date_part('dow', ${local}) END AS BIGINT) AS d,
+    SELECT ${unique_ ? "person, " : ""}w, CAST(CASE WHEN date_part('dow', ${local}) = 0 THEN 7 ELSE date_part('dow', ${local}) END AS BIGINT) AS d,
         CAST(date_part('hour', ${local}) AS BIGINT) AS h
     FROM ${source}
 )`);
@@ -355,10 +380,21 @@ export function heatmapQuery(input: HeatmapQuery, given: BuildOptions): QueryPla
 		...sideScans(persons ? 1 : 0, now ? 1 : 0, since),
 	];
 	return {
+		// Events as many as they stand for; a person, in each cell, day and hour, once, as many as they stand for.
 		sql: `WITH ${ctes.join(",\n")}
-SELECT d, h, ${unique_ ? "count(DISTINCT person)" : "count(*)"} AS v
+${
+	unique_
+		? `SELECT d, h, CAST(sum(w) AS BIGINT) AS v
+FROM (
+    SELECT d, h, grouping(d) AS gd, grouping(h) AS gh, person, min(w) AS w
+    FROM hc
+    GROUP BY GROUPING SETS ((d, h, person), (d, person), (h, person), (person))
+) u
+GROUP BY d, h, gd, gh`
+		: `SELECT d, h, CAST(sum(w) AS BIGINT) AS v
 FROM hc
-GROUP BY CUBE(d, h)`,
+GROUP BY CUBE(d, h)`
+}`,
 		reads: unique(columns),
 		tables: unique(scans.filter((s) => !s.ingest).map((s) => s.table)),
 		source: "raw",

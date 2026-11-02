@@ -606,7 +606,8 @@ describe.skipIf(!hasDuckDb())("every surface, held to SQL's answer", () => {
 		execFileSync("duckdb", [
 			"-c",
 			`COPY (SELECT * REPLACE (CAST(timestamp AS TIMESTAMP) AS timestamp, CAST(ingested_at AS TIMESTAMP) AS ingested_at,
-			                         CAST(__ingest_ts AS TIMESTAMP) AS __ingest_ts)
+			                         CAST(__ingest_ts AS TIMESTAMP) AS __ingest_ts),
+			              CAST(NULL AS INTEGER) AS sample_interval
 			       FROM read_json('${join(dir, "events.jsonl")}', format = 'newline_delimited', columns = {${text(
 								[
 									"event_id",

@@ -55,7 +55,7 @@
 import type { CountsStore } from "./counts.ts";
 import type { FirstsStore } from "./firsts.ts";
 import type { RevenueStore } from "./revenue.ts";
-import type { RollupRecord, RollupStream } from "./job.ts";
+import { type RollupRecord, type RollupStream, weightOf } from "./job.ts";
 import {
 	arrivalsOf,
 	type TableOptions,
@@ -436,6 +436,8 @@ export function differences(
 			first_ts: new Date(epoch(row.first_ts)).toISOString(),
 			last_ts: new Date(epoch(row.last_ts)).toISOString(),
 			slice: new Date(hour).toISOString(),
+			// Its person's least weight, as the events table holds it: the difference is weighted too.
+			sample_interval: weightOf(row.sample_interval),
 		});
 	}
 	// What is left the events table does not have at all.

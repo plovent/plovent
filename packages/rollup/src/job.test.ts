@@ -319,4 +319,9 @@ describe("toRollupRecord", () => {
 	it("reads a count that came back as a string, as an aggregate may", () => {
 		expect(toRollupRecord(row({ events: "42" })).events).toBe(42);
 	});
+
+	it("keeps a sampled person's least weight, and none for a person kept whole", () => {
+		expect(toRollupRecord(row({ sample_interval: "3" })).sample_interval).toBe(3);
+		expect(toRollupRecord(row({ sample_interval: null })).sample_interval).toBeNull();
+	});
 });

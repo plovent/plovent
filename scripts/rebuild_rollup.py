@@ -30,7 +30,9 @@ person, event and arrival hour — and one for each event dated past the hour it
 arrived in, at its own time, as ingest keeps it (`ROLLUP_SCHEMA`) — `slice` that
 hour, and `__ingest_ts` the earliest arrival among them — so each lands in the partition of the day its
 events arrived, as a row built at ingest does, and readers and reconciliation
-find it where they look.
+find it where they look. Each event counted as many as it stands for, its
+visitor sampled past a budget (`sample_interval`), and each row keeping the
+least of its events', as ingest's rows do.
 
 ## Not atomic
 
@@ -105,8 +107,8 @@ def main() -> int:
     rebuilt = f"""
         SELECT min(ingested_at) AS __ingest_ts, project_id,
                CAST(date_trunc('DAY', timestamp) AS TIMESTAMP_NTZ) AS day, person_key, event,
-               count(*) AS events, min(timestamp) AS first_ts, max(timestamp) AS last_ts,
-               CAST(date_trunc('HOUR', ingested_at) AS TIMESTAMP_NTZ) AS slice
+               sum(coalesce(sample_interval, 1)) AS events, min(timestamp) AS first_ts, max(timestamp) AS last_ts,
+               CAST(date_trunc('HOUR', ingested_at) AS TIMESTAMP_NTZ) AS slice, min(sample_interval) AS sample_interval
         FROM {events} WHERE {arrived}
         GROUP BY project_id, date_trunc('DAY', timestamp), person_key, event, date_trunc('HOUR', ingested_at),
                  CASE WHEN timestamp >= date_trunc('HOUR', ingested_at) + INTERVAL 1 HOUR THEN timestamp END"""
@@ -125,7 +127,7 @@ def main() -> int:
 
     spark.sql(f"DELETE FROM {rollup} WHERE {rows_in}")
     spark.sql(
-        f"INSERT INTO {rollup} SELECT __ingest_ts, project_id, day, person_key, event, events, first_ts, last_ts, slice FROM ({rebuilt})"
+        f"INSERT INTO {rollup} SELECT __ingest_ts, project_id, day, person_key, event, events, first_ts, last_ts, slice, sample_interval FROM ({rebuilt})"
     )
     after = spark.sql(
         f"SELECT count(*) AS n, coalesce(sum(events), 0) AS e FROM {rollup} WHERE {rows_in}"
