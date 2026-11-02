@@ -27,7 +27,8 @@
  * - `properties`: a person's or a group's properties as they are now: the
  *   named ones, null where the profile has none, or every one it has.
  *
- * Per candidate, the distinct actors of each side who had it; with the
+ * Per candidate, the distinct actors of each side who had it, each as many
+ * as they stand for in a weighted project (`common.ts`'s `weight`); with the
  * totals, PostHog's odds ratio with a prior of one in each cell; those held
  * by fewer than PostHog's minimum left out; the ten highest ratios and the
  * ten lowest, ties by event, property, value.
@@ -185,10 +186,13 @@ interface Correlated {
 }
 
 /**
- * The funnel's actors who entered: `actors (actor, won, since, until,
+ * The funnel's actors who entered: `actors (actor, won, w, since, until,
  * won_all, all_n)`, each converter's stretch from their step 1 to their
  * last step, anyone else's to a conversion window after their step 1;
- * `won_all` and `all_n` the totals, on every row.
+ * `won_all` and `all_n` the totals, on every row. Each actor counts as many
+ * as they stand for, `w` (`common.ts`'s `weight`): a person kept whole of
+ * `n` is `n` people with the same stretch and the same candidates; a group,
+ * once.
  */
 function correlated(query: CorrelationQuery, given: BuildOptions): Correlated {
 	const people = funnelPeople(query.funnel, given);
@@ -198,9 +202,9 @@ function correlated(query: CorrelationQuery, given: BuildOptions): Correlated {
 	const ctes = [
 		...people.ctes,
 		`actors AS (
-    SELECT person AS actor, CASE WHEN ${won} THEN 1 ELSE 0 END AS won, t1 AS since,
+    SELECT person AS actor, CASE WHEN ${won} THEN 1 ELSE 0 END AS won, w, t1 AS since,
         CASE WHEN ${won} THEN t${n} ELSE t1 + INTERVAL '${people.seconds} seconds' END AS until,
-        sum(CASE WHEN ${won} THEN 1 ELSE 0 END) OVER () AS won_all, count(*) OVER () AS all_n
+        sum(CASE WHEN ${won} THEN w ELSE 0 END) OVER () AS won_all, sum(w) OVER () AS all_n
     FROM people
     WHERE ${people.reached(1)}
 )`,
@@ -361,21 +365,21 @@ export function correlationPlan(query: CorrelationQuery, given: BuildOptions): Q
 		];
 		ctes.push(
 			`profiled AS (
-    SELECT a.actor, a.won, a.won_all, a.all_n, pr.properties
+    SELECT a.actor, a.won, a.w, a.won_all, a.all_n, pr.properties
     FROM actors a
     LEFT JOIN profiles pr ON pr.key = a.actor
 )`,
 			...(names
 				? [
-						`keyed AS (SELECT actor, won, won_all, all_n, properties, unnest(${dialect.array("CAST(NULL AS VARCHAR)", ...names.map(literal))}) AS k FROM profiled)`,
+						`keyed AS (SELECT actor, won, w, won_all, all_n, properties, unnest(${dialect.array("CAST(NULL AS VARCHAR)", ...names.map(literal))}) AS k FROM profiled)`,
 					]
 				: [
-						`parted AS (SELECT actor, won, won_all, all_n, unnest(array_concat(${nothing}, ${dialect.jsonParts("properties")})) AS part FROM profiled)`,
-						`keyed AS (SELECT actor, won, won_all, all_n, part AS properties, unnest(${dialect.jsonPartKeys("part")}) AS k FROM parted)`,
+						`parted AS (SELECT actor, won, w, won_all, all_n, unnest(array_concat(${nothing}, ${dialect.jsonParts("properties")})) AS part FROM profiled)`,
+						`keyed AS (SELECT actor, won, w, won_all, all_n, part AS properties, unnest(${dialect.jsonPartKeys("part")}) AS k FROM parted)`,
 					]),
 			`pairs AS (
-    SELECT actor, won, won_all, all_n, CAST(NULL AS VARCHAR) AS name, k, v FROM (
-        SELECT actor, won, won_all, all_n, k, ${value} AS v
+    SELECT actor, won, w, won_all, all_n, CAST(NULL AS VARCHAR) AS name, k, v FROM (
+        SELECT actor, won, w, won_all, all_n, k, ${value} AS v
         FROM keyed
     ) x${keep.length ? `\n    WHERE k IS NULL OR (${keep.join(" AND ")})` : ""}
 )`,
@@ -384,10 +388,10 @@ export function correlationPlan(query: CorrelationQuery, given: BuildOptions): Q
 	} else {
 		ctes.push(seenCte(query, c, given, { exclude: true }));
 		ctes.push(`pairs AS (
-    SELECT a.actor, a.won, a.won_all, a.all_n, s.name, s.k, s.v
+    SELECT a.actor, a.won, a.w, a.won_all, a.all_n, s.name, s.k, s.v
     FROM actors a
     LEFT JOIN seen s ON s.actor = a.actor AND s.ts > a.since AND s.ts < a.until
-    GROUP BY a.actor, a.won, a.won_all, a.all_n, s.name, s.k, s.v
+    GROUP BY a.actor, a.won, a.w, a.won_all, a.all_n, s.name, s.k, s.v
 )`);
 		candidate = "name IS NOT NULL";
 	}
@@ -398,7 +402,7 @@ export function correlationPlan(query: CorrelationQuery, given: BuildOptions): Q
 	const least = `least(CAST(${significance.count} AS DOUBLE), CAST(${significance.share} AS DOUBLE) * CAST(all_n AS DOUBLE))`;
 	ctes.push(
 		`counted AS (
-    SELECT name, k, v, sum(won) AS converted, count(*) - sum(won) AS dropped,
+    SELECT name, k, v, sum(won * w) AS converted, sum(w) - sum(won * w) AS dropped,
         max(won_all) AS won_all, max(all_n) AS all_n
     FROM pairs
     GROUP BY name, k, v

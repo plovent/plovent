@@ -43,6 +43,12 @@
  *
  * The rollup answers when no filter asks for what only events hold, in UTC,
  * by the day or longer: a person's periods are the days they had the event.
+ *
+ * In a weighted project (`common.ts`'s `weight`), each person's cohorts and
+ * returns are theirs alone, worked out as ever, as a sampled person is kept
+ * whole; a cell then counts each of its people as many as they stand for,
+ * their least weight, and sums each value as often. A group, which copies
+ * of a person would share, counts once.
  */
 
 import { quantizeWindow, startsOnDay } from "./catalog.ts";
@@ -62,6 +68,7 @@ import {
 	personsNowCte,
 	sideScans,
 	unique,
+	weight,
 	windowScanOf,
 	windowSql,
 } from "./common.ts";
@@ -154,6 +161,13 @@ export type RetentionType =
 
 const DAY_MS = 86_400_000;
 
+/**
+ * A rollup row's weight, as retention reads it: 1, as `rolledRows` does not
+ * read the rows' `sample_interval` yet. Its person's least weight is on
+ * every row, so once it does, this is that column.
+ */
+const ROLLED_WEIGHT = "1";
+
 const UNIT_SECONDS: Record<Exclude<PeriodUnit, "month">, number> = {
 	hour: 3600,
 	day: 86_400,
@@ -226,15 +240,22 @@ ${counted.select}`;
  */
 function countSql(query: RetentionQuery, cells: string): { ctes: string[]; select: string } {
 	const broken = Boolean(query.breakdown);
-	const x = query.aggregate ? ", sum(x) AS x" : "";
-	const counted = `cell_counts AS (
-    SELECT ${broken ? "v, " : ""}s, k, count(DISTINCT person) AS n${x}
+	const by = `${broken ? "v, " : ""}s, k`;
+	// Each person once a cell, with their weight; then the cell's people, as
+	// many as each stands for, and its values as often.
+	const people = `cell_people AS (
+    SELECT ${by}, person, min(w) AS w${query.aggregate ? ", sum(x) AS x" : ""}
     FROM ${cells}
-    GROUP BY ${broken ? "v, " : ""}s, k
+    GROUP BY ${by}, person
+)`;
+	const counted = `cell_counts AS (
+    SELECT ${by}, sum(w) AS n${query.aggregate ? ", sum(x * w) AS x" : ""}
+    FROM cell_people
+    GROUP BY ${by}
 )`;
 	if (!query.breakdown) {
 		return {
-			ctes: [counted],
+			ctes: [people, counted],
 			select: `SELECT s AS cohort, k, n AS persons${query.aggregate ? ", x" : ""} FROM cell_counts`,
 		};
 	}
@@ -244,6 +265,7 @@ function countSql(query: RetentionQuery, cells: string): { ctes: string[]; selec
 	const kept = `CASE WHEN rank <= ${limit} THEN v END`;
 	return {
 		ctes: [
+			people,
 			counted,
 			`value_totals AS (SELECT *, sum(${size}) OVER (PARTITION BY v) AS total FROM cell_counts)`,
 			`value_ranks AS (SELECT *, dense_rank() OVER (ORDER BY total DESC, coalesce(v, '')) AS rank FROM value_totals)`,
@@ -414,8 +436,10 @@ function retentionParts(input: RetentionQuery, given: BuildOptions, ts: boolean)
 	};
 	const joins = new CohortJoins(PERSON, b);
 	const row: RowContext = { ...inWhere, joins };
-	// Who is retained: the person, or the event's group of the type asked.
+	// Who is retained: the person, or the event's group of the type asked;
+	// and how many they stand for, a group once.
 	const actor = query.aggregation ? groupKeySql(query.aggregation, "e.", dialect) : PERSON;
+	const actorWeight = query.aggregation ? "1" : weight("e");
 
 	const ctes = [overridesCte(b)];
 	let scans: Scan[];
@@ -435,7 +459,7 @@ function retentionParts(input: RetentionQuery, given: BuildOptions, ts: boolean)
 			ctes.push(rolled.cte);
 			ctes.push(`rows AS (
     SELECT coalesce(ov.person_key, r.person_key) AS person, ${index("r.day", "UTC")} AS idx,
-        ${is(query.target)} AS t, ${is(query.returning)} AS r
+        ${is(query.target)} AS t, ${is(query.returning)} AS r, ${ROLLED_WEIGHT} AS w
     FROM rolled r
     LEFT JOIN overrides ov ON r.person_key = ov.from_person_key
 )`);
@@ -454,9 +478,9 @@ function retentionParts(input: RetentionQuery, given: BuildOptions, ts: boolean)
 			);
 			ctes.push(rolled.cte);
 			ctes.push(`rows AS (
-    SELECT person, ${index("ts", query.zone)} AS idx, t, r
+    SELECT person, ${index("ts", query.zone)} AS idx, t, r, w
     FROM (
-        SELECT coalesce(ov.person_key, r.person_key) AS person,
+        SELECT coalesce(ov.person_key, r.person_key) AS person, ${ROLLED_WEIGHT} AS w,
             unnest(${dialect.array("r.first_ts", "r.last_ts")}) AS ts,
             ${is(query.target)} AS t, ${is(query.returning)} AS r
         FROM rolled r
@@ -493,7 +517,12 @@ function retentionParts(input: RetentionQuery, given: BuildOptions, ts: boolean)
 			where.push(filterSql(query.filters, row));
 			for (const column of filterColumns(query.filters, row)) columns.add(column);
 		}
-		const select = [`${actor} AS person`, `${index("e.timestamp", query.zone)} AS idx`];
+		const select = [
+			`${actor} AS person`,
+			`${index("e.timestamp", query.zone)} AS idx`,
+			`${actorWeight} AS w`,
+		];
+		if (!query.aggregation) columns.add("sample_interval");
 		if (withTime) select.push("e.timestamp AS ts");
 		if (perEvent && part) {
 			select.push(`${partValueSql(part, inWhere)} AS v`);
@@ -595,13 +624,15 @@ function retentionParts(input: RetentionQuery, given: BuildOptions, ts: boolean)
 				...(value && perEvent && !rolling
 					? { partition: { sql: value, columns: valueColumns, properties: valueProperties } }
 					: {}),
-				...(value && !perEvent
-					? {
-							select: [{ sql: value, as: "v" }],
-							columns: valueColumns,
-							properties: valueProperties,
-						}
-					: {}),
+				select: [
+					...(value && !perEvent ? [{ sql: value, as: "v" }] : []),
+					{ sql: actorWeight, as: "w" },
+				],
+				columns: [
+					...(value && !perEvent ? valueColumns : []),
+					...(query.aggregation ? [] : ["sample_interval"]),
+				],
+				...(value && !perEvent ? { properties: valueProperties } : {}),
 			},
 			given,
 			"t",
@@ -634,7 +665,7 @@ function retentionParts(input: RetentionQuery, given: BuildOptions, ts: boolean)
 			);
 		} else {
 			ctes.push(
-				`a0 AS (SELECT person, min(first_ts) AS t0${firstValue ? ", min(v) AS av" : ""} FROM t GROUP BY person)`,
+				`a0 AS (SELECT person, min(first_ts) AS t0, min(w) AS w${firstValue ? ", min(v) AS av" : ""} FROM t GROUP BY person)`,
 			);
 			ctes.push(
 				`ra AS (SELECT x.*, a.t0${firstValue ? ", a.av" : ""} FROM ${rowsName} x JOIN a0 a ON a.person = x.person)`,
@@ -649,20 +680,20 @@ function retentionParts(input: RetentionQuery, given: BuildOptions, ts: boolean)
 		// buckets have it. Otherwise from the first rows, and returns after.
 		const fromRows = recurring || perEvent;
 		const source = fromRows
-			? `SELECT person, ${v}${s0} AS s, unnest(CASE WHEN r = 1 THEN ${dialect.array("0", windowOf)} ELSE ${dialect.array("0")} END) AS k, r, ts FROM ra WHERE t0 IS NOT NULL AND ts >= t0`
+			? `SELECT person, ${v}${s0} AS s, unnest(CASE WHEN r = 1 THEN ${dialect.array("0", windowOf)} ELSE ${dialect.array("0")} END) AS k, r, ts, w FROM ra WHERE t0 IS NOT NULL AND ts >= t0`
 			: `${
 					lines
-						? `SELECT DISTINCT person, v, ${index("first_ts", query.zone)} AS s, 0 AS k, 0 AS r, first_ts AS ts FROM tv`
-						: `SELECT person, ${v}${s0} AS s, 0 AS k, 0 AS r, t0 AS ts FROM a0`
+						? `SELECT DISTINCT person, v, ${index("first_ts", query.zone)} AS s, 0 AS k, 0 AS r, first_ts AS ts, w FROM tv`
+						: `SELECT person, ${v}${s0} AS s, 0 AS k, 0 AS r, t0 AS ts, w FROM a0`
 				}
         UNION ALL
-        SELECT person, ${v}${s0} AS s, ${windowOf} AS k, r, ts FROM ra WHERE r = 1 AND ts >= t0`;
+        SELECT person, ${v}${s0} AS s, ${windowOf} AS k, r, ts, w FROM ra WHERE r = 1 AND ts >= t0`;
 		// A window is a return where the returning event happened often enough in it.
 		ctes.push(`cells AS (
-    SELECT ${key}, s, k, min(ts) AS ts
+    SELECT ${key}, s, k, min(ts) AS ts, min(w) AS w
     FROM (
         ${source}
-    ) w
+    ) x
     WHERE k < ${n}
     GROUP BY ${key}, s, k
     HAVING k = 0 OR sum(r) >= ${minimum}
@@ -676,12 +707,12 @@ function retentionParts(input: RetentionQuery, given: BuildOptions, ts: boolean)
 		const same = JSON.stringify(query.target) === JSON.stringify(query.returning);
 		if (recurring) {
 			ctes.push(
-				`starts AS (SELECT ${rowKey}, idx AS s, min(ts) AS start_ts FROM ${rowsName} WHERE t = 1 GROUP BY ${rowKey}, idx)`,
+				`starts AS (SELECT ${rowKey}, idx AS s, min(ts) AS start_ts, min(w) AS w FROM ${rowsName} WHERE t = 1 GROUP BY ${rowKey}, idx)`,
 			);
 		} else {
 			ctes.push(`starts AS (
-    SELECT ${key}, s, min(first_ts) AS start_ts
-    FROM (SELECT ${key}, first_ts, ${index("first_ts", query.zone)} AS s FROM ${anchors}) a
+    SELECT ${key}, s, min(first_ts) AS start_ts, min(w) AS w
+    FROM (SELECT ${key}, first_ts, w, ${index("first_ts", query.zone)} AS s FROM ${anchors}) a
     GROUP BY ${key}, s
 )`);
 		}
@@ -691,13 +722,13 @@ function retentionParts(input: RetentionQuery, given: BuildOptions, ts: boolean)
 			.map((column) => `c.${column}`)
 			.join(", ");
 		ctes.push(`cells AS (
-    SELECT ${cols}, c.s, ro.idx - c.s AS k, ro.x, ro.ts
+    SELECT ${cols}, c.s, ro.idx - c.s AS k, ro.x, ro.ts, c.w
     FROM starts c
     JOIN ${rowsName} ro ON ro.person = c.person${on}
     WHERE ro.r = 1 AND ro.idx >= c.s AND ro.idx - c.s < ${n}
       AND (ro.idx > c.s OR ro.ts ${same ? ">=" : ">"} c.start_ts)
     UNION ALL
-    SELECT ${key}, s, 0 AS k, 0 AS x, start_ts AS ts FROM starts
+    SELECT ${key}, s, 0 AS k, 0 AS x, start_ts AS ts, w FROM starts
 )`);
 		timed = true;
 	} else {
@@ -705,21 +736,21 @@ function retentionParts(input: RetentionQuery, given: BuildOptions, ts: boolean)
 		let periods = rowsName;
 		if (minimum > 1) {
 			ctes.push(
-				`per AS (SELECT ${rowKey}, idx, max(t) AS t, sum(r) AS r FROM ${rowsName} GROUP BY ${rowKey}, idx)`,
+				`per AS (SELECT ${rowKey}, idx, max(t) AS t, sum(r) AS r, min(w) AS w FROM ${rowsName} GROUP BY ${rowKey}, idx)`,
 			);
 			periods = "per";
 		}
 		const returned = minimum > 1 ? `r >= ${minimum}` : "r = 1";
 		if (recurring) {
 			ctes.push(`lists AS (
-    SELECT ${rowKey},
+    SELECT ${rowKey}, min(w) AS w,
         array_agg(DISTINCT idx) FILTER (WHERE t = 1) AS starts,
         array_agg(DISTINCT idx) FILTER (WHERE ${returned}) AS returns
     FROM ${periods}
     GROUP BY ${rowKey}
 )`);
 			ctes.push(
-				`cohorts AS (SELECT ${rowKey}, unnest(starts) AS s, returns FROM lists WHERE starts IS NOT NULL)`,
+				`cohorts AS (SELECT ${rowKey}, w, unnest(starts) AS s, returns FROM lists WHERE starts IS NOT NULL)`,
 			);
 		} else {
 			ctes.push(`lists AS (
@@ -731,22 +762,22 @@ function retentionParts(input: RetentionQuery, given: BuildOptions, ts: boolean)
 			// The first ever's value is its first event's: one a person.
 			const firstOf =
 				part && !perEvent
-					? `SELECT person, min(v) AS v, min(${index("first_ts", query.zone)}) AS s FROM ${anchors} GROUP BY person`
-					: `SELECT DISTINCT ${key}, ${index("first_ts", query.zone)} AS s FROM ${anchors}`;
+					? `SELECT person, min(v) AS v, min(${index("first_ts", query.zone)}) AS s, min(w) AS w FROM ${anchors} GROUP BY person`
+					: `SELECT ${key}, ${index("first_ts", query.zone)} AS s, min(w) AS w FROM ${anchors} GROUP BY ${key}, ${index("first_ts", query.zone)}`;
 			const on = partitioned ? " AND a.v IS NOT DISTINCT FROM l.v" : "";
 			const cols = key
 				.split(", ")
 				.map((column) => `a.${column}`)
 				.join(", ");
 			ctes.push(`cohorts AS (
-    SELECT ${cols}, a.s, l.returns
+    SELECT ${cols}, a.s, a.w, l.returns
     FROM (${firstOf}) a
     LEFT JOIN lists l ON a.person = l.person${on}
 )`);
 		}
 		// Each cohort paired with itself, for interval 0, and with every return.
 		ctes.push(
-			`pairs AS (SELECT ${key}, s, unnest(array_prepend(s, coalesce(returns, ${dialect.array("s")}))) AS r FROM cohorts)`,
+			`pairs AS (SELECT ${key}, s, w, unnest(array_prepend(s, coalesce(returns, ${dialect.array("s")}))) AS r FROM cohorts)`,
 		);
 		const brackets = query.brackets?.length ? bracketSpans(query.brackets) : null;
 		const k = brackets
@@ -754,11 +785,11 @@ function retentionParts(input: RetentionQuery, given: BuildOptions, ts: boolean)
 			: "r - s";
 		const last = brackets ? (brackets[brackets.length - 1]?.[1] ?? 0) : n - 1;
 		ctes.push(
-			`cells AS (SELECT ${key}, s, r, ${k} AS k FROM pairs WHERE r >= s AND r - s <= ${last})`,
+			`cells AS (SELECT ${key}, s, r, w, ${k} AS k FROM pairs WHERE r >= s AND r - s <= ${last})`,
 		);
 	}
 	if (query.cumulative) {
-		ctes.push(`kmax AS (SELECT ${key}, s, max(k) AS k FROM cells GROUP BY ${key}, s)`);
+		ctes.push(`kmax AS (SELECT ${key}, s, max(k) AS k, min(w) AS w FROM cells GROUP BY ${key}, s)`);
 		cells = "kmax";
 	}
 	// The overrides the rows need, now that what they read is known: from the
