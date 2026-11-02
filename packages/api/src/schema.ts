@@ -9078,6 +9078,14 @@ export const Root = v.object({
 							),
 						),
 					),
+					sample: v.optional(
+						v.pipe(
+							v.nullable(v.number()),
+							v.description(
+								"One visitor in how many it keeps today, past its budget, each kept visitor's events counted as many: 1 for all. Null where nothing counts",
+							),
+						),
+					),
 					month: v.optional(
 						v.pipe(
 							v.nullable(

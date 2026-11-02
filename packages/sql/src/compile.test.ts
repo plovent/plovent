@@ -358,7 +358,7 @@ describe.skipIf(!hasDuckDb())("what the rewritten queries answer, through DuckDB
 			              'full' AS person_mode, '{"company": "c' || (i % 2) || '"}' AS groups,
 			              CAST(NULL AS VARCHAR) AS elements_chain, 'web' AS lib, '1.0' AS lib_version,
 			              'https://ex.com/' || (i % 5) AS url, CAST(NULL AS VARCHAR) AS referrer,
-			              CAST(NULL AS VARCHAR) AS decision_id, CAST(NULL AS VARCHAR) AS country,
+			              CAST(NULL AS VARCHAR) AS decision_id, CAST(NULL AS INTEGER) AS sample_interval, CAST(NULL AS VARCHAR) AS country,
 			              CAST(NULL AS VARCHAR) AS region, CAST(NULL AS VARCHAR) AS city
 			       FROM range(0, 50) t(i))
 			 TO '${join(dir, "events.parquet")}' (FORMAT PARQUET);

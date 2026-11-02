@@ -20,7 +20,7 @@
 
 import type { Event } from "./event.ts";
 
-export type EventsViewType = "string" | "timestamp" | "json";
+export type EventsViewType = "string" | "timestamp" | "json" | "number";
 
 export interface EventsViewColumn {
 	readonly name: string;
@@ -148,6 +148,8 @@ const VIEW = [
 		holds: ["$plovent_decision_id"],
 		countable: true,
 	},
+	// How many events it stands for, its visitor sampled past the budget (API.md §3.10): 1 unless.
+	{ name: "sample_interval", type: "number", stored: "sample_interval" },
 ] as const satisfies readonly EventsViewColumn[];
 
 export type EventsViewName = (typeof VIEW)[number]["name"];

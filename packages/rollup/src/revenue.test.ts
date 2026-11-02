@@ -87,6 +87,7 @@ describe.skipIf(!hasDuckDb())("the revenue table's ledger", () => {
 			"utm_term",
 			"utm_content",
 			"decision_id",
+			"sample_interval",
 		]
 			.map((c) => `CAST(NULL AS VARCHAR) AS ${c}`)
 			.join(", ");

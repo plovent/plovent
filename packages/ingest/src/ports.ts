@@ -82,6 +82,12 @@ export interface Tenant {
 	 */
 	monthly_budget?: number | null;
 	/**
+	 * One visitor in how many the project keeps today, past its budget
+	 * (API.md §3.10): each by its distinct id, whole, every event kept
+	 * weighted this many (`sample_interval`). Absent, or 1, for all.
+	 */
+	sample?: number;
+	/**
 	 * The requests a minute the project's capture, flags and replay take in
 	 * each Cloudflare location (API.md §3.10), and from each client address:
 	 * false for no limit; absent for the deployment's.

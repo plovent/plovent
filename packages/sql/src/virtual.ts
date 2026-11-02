@@ -76,18 +76,23 @@ const EVENTS_SAID: Readonly<Record<EventsViewName, string>> = {
 	utm_content: "`utm_content`",
 	groups: "`$groups`: each group type's key, as JSON text",
 	decision_id: "`$plovent_decision_id`",
+	sample_interval:
+		"How many events it stands for: 1, unless its project kept one visitor in so many past its budget (API.md §3.10). Count events with `sum(sample_interval)`, not `count()`, where the project samples",
 };
 
 /** `events`' columns: the model's (`EVENTS_VIEW` in `@plovent/schema`), in its order. */
 export const EVENTS_COLUMNS: readonly EventsColumn[] = EVENTS_VIEW.map((column) => ({
 	name: column.name,
-	type: column.type,
+	// A number is SQL's decimal: what `persons.revenue` is too.
+	type: column.type === "number" ? "decimal" : column.type,
 	description: EVENTS_SAID[column.name],
 	sql: column.merged
 		? () => "coalesce(__ov.person_id, e.person_id)"
 		: column.name === "properties"
 			? (dialect: Dialect) => propertiesSql(dialect)
-			: () => `e.${column.stored}`,
+			: column.name === "sample_interval"
+				? () => "coalesce(CAST(e.sample_interval AS BIGINT), 1)"
+				: () => `e.${column.stored}`,
 	reads: column.merged
 		? ["person_id", "person_key"]
 		: column.name === "properties"

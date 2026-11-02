@@ -5,7 +5,7 @@
  * a block, its console lines and a summary row.
  */
 
-import { type IngestDeps, personIdFor } from "@plovent/ingest";
+import { type IngestDeps, keepsVisitor, personIdFor } from "@plovent/ingest";
 import {
 	type ConsoleLogSink,
 	RecordingRequestError,
@@ -74,7 +74,11 @@ export async function handleRecordings(
 			return quotaLimited(request, ["recordings"]);
 		}
 
-		const sessions = readRecordings(events, request.headers.get("user-agent"));
+		// Past its budget (API.md §3.10), only the visitors its events keep:
+		// the same one in `tenant.sample`, by distinct id, as ingest keeps.
+		const sessions = readRecordings(events, request.headers.get("user-agent")).filter((session) =>
+			keepsVisitor(tenant.project_id, session.distinctId, tenant.sample),
+		);
 		let stored: Awaited<ReturnType<typeof storeRecordings>>;
 		try {
 			stored = await storeRecordings(

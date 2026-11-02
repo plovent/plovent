@@ -558,7 +558,13 @@ describe("a project's budget", () => {
 				code: "budget",
 				subject: "shop 100%",
 				detail:
-					"2026-10 has cost $51.00 of its $50.00 budget: 1000 events $50.00, recordings $1.00, AI evaluations $0.00; still stored",
+					"2026-10 has cost $51.00 of its $50.00 budget: 1000 events $50.00, recordings $1.00, AI evaluations $0.00; past it, its visitors are sampled",
+			},
+			{
+				code: "budget_sampling",
+				subject: "shop 1/2",
+				detail:
+					"2026-10 has cost $51.00 of its $50.00 budget: 1000 events $50.00, recordings $1.00, AI evaluations $0.00: one visitor in 2 is kept, whole, each of their events counted 2 times; the rest are dropped until the month turns",
 			},
 		]);
 	});
@@ -606,7 +612,11 @@ describe("a project's budget", () => {
 		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
 		vi.spyOn(console, "log").mockImplementation(() => {});
 		const told = new Set<string>();
+		const sampled: string[] = [];
 		const budgets = {
+			sample: async (month: ReturnType<typeof use>, n: number) => {
+				sampled.push(`${month.project} ${n}`);
+			},
 			uses: async () => [use(10, 20), { ...use(45, 60), project: "blog" }],
 			tell: async (month: ReturnType<typeof use>, mark: string) => {
 				if (mark === "projected") throw new Error("the usage object is down");
@@ -622,5 +632,15 @@ describe("a project's budget", () => {
 		expect(logged.filter((line) => line === "health: budget blog 80%")).toHaveLength(1);
 		expect(logged).not.toContain("health: budget_projected blog");
 		expect(logged.filter((line) => line === "budget not told")).toHaveLength(2);
+		expect(sampled).toEqual([]);
+		// Past the budget, the project samples its visitors, and says so once.
+		errors.mockClear();
+		budgets.uses = async () => [{ ...use(56, 80), project: "shop" }];
+		await checkHealth({}, NOW, budgets);
+		await checkHealth({}, NOW + HOUR, budgets);
+		expect(sampled).toEqual(["shop 4", "shop 4"]);
+		expect(
+			errors.mock.calls.filter((call) => call[0] === "health: budget_sampling shop 1/4"),
+		).toHaveLength(1);
 	});
 });

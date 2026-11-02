@@ -18,11 +18,11 @@ describe("UsageDO", () => {
 		const usage = objectUsage(env.USAGE, project());
 		const day = utcDay(HOUR);
 		expect(await usage.events(day)).toBe(0);
-		expect(await usage.addEvents(day, 120)).toBe(120);
-		expect(await usage.addEvents(day, 5)).toBe(125);
+		expect(await usage.addEvents(day, 120)).toEqual({ events: 120, sample: 1 });
+		expect(await usage.addEvents(day, 5)).toEqual({ events: 125, sample: 1 });
 		expect(await usage.events(day)).toBe(125);
 		// Another day, its own.
-		expect(await usage.addEvents("2026-10-17", 1)).toBe(1);
+		expect(await usage.addEvents("2026-10-17", 1)).toEqual({ events: 1, sample: 1 });
 		expect(await usage.events(day)).toBe(125);
 	});
 
@@ -71,6 +71,15 @@ describe("UsageDO", () => {
 			ai_usd: 0.25,
 			days: [{ day: "2026-11-02", events: 2 }],
 		});
+	});
+
+	it("keeps one visitor in at least as many as it was told, for the rest of the day", async () => {
+		const usage = objectUsage(env.USAGE, project());
+		expect(await usage.day("2026-11-02")).toEqual({ events: 0, sample: 1 });
+		expect(await usage.sample("2026-11-02", 4)).toBe(4);
+		expect(await usage.sample("2026-11-02", 2)).toBe(4);
+		expect(await usage.addEvents("2026-11-02", 3)).toEqual({ events: 3, sample: 4 });
+		expect(await usage.day("2026-11-03")).toEqual({ events: 0, sample: 1 });
 	});
 
 	it("tells of a month's mark once", async () => {

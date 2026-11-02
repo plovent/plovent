@@ -40,12 +40,21 @@
  * long as they are kept; an evaluation at what its model's tokens cost on
  * Workers AI, none on the project's own key. It's told, not refused, as Cloudflare's
  * budget alerts are: the hourly check says when the month passes 50, 80 and
- * 100% of it, or is on pace to (`budgetUse`), and stores on.
+ * 100% of it, or is on pace to (`budgetUse`). Past it, the check has the
+ * project keep one visitor in `sampleFor` (`samples`, which only rises
+ * through a day), each kept visitor's events weighted as many, which
+ * ingest and `/s/` read with the project's day (`DailyQuotas`).
  * `DEFAULT_MONTHLY_BUDGET` where it says nothing; `MONTHLY_BUDGET` sets every
  * project's.
  */
 
-import type { Meter, Tenant, TenantResolver, UsageRecord } from "@plovent/ingest";
+import {
+	MAX_SAMPLE,
+	type Meter,
+	type Tenant,
+	type TenantResolver,
+	type UsageRecord,
+} from "@plovent/ingest";
 import {
 	objectSql,
 	PRICING,
@@ -89,9 +98,17 @@ export interface UsageStore {
 	 * Adds stored events to a UTC day, `YYYY-MM-DD`, and what else it kept to
 	 * its month: the day's events after.
 	 */
-	addEvents(day: string, events: number, spend?: Spend): Promise<number>;
+	addEvents(day: string, events: number, spend?: Spend): Promise<DayTotal>;
 	/** A UTC day's stored events. */
 	events(day: string): Promise<number>;
+	/** A UTC day's stored events, and the one visitor in how many it keeps. */
+	day(day: string): Promise<DayTotal>;
+	/**
+	 * Keeps one visitor in at least `n` for the rest of a UTC day: never fewer
+	 * than it kept, so a visitor left out is left out until the day turns.
+	 * The day's after.
+	 */
+	sample(day: string, n: number): Promise<number>;
 	/** A UTC month's stored events, `YYYY-MM`, and each day's kept from `from` on. */
 	spending(month: string, from: string): Promise<Spending>;
 	/** Keeps that a month's mark was told of: true the first time, false after. */
@@ -103,6 +120,12 @@ export interface UsageStore {
 	takeFetch(hour: number, fetches: number, bytes: number): Promise<number | null>;
 	/** Adds what a fetch read to its hour. */
 	addFetchBytes(hour: number, bytes: number): Promise<void>;
+}
+
+/** A day's events, and the one visitor in how many its project keeps (`sample`); 1 for all. */
+export interface DayTotal {
+	events: number;
+	sample: number;
 }
 
 /** What a project kept besides events, which its budget counts (API.md §3.10). */
@@ -134,6 +157,10 @@ CREATE TABLE IF NOT EXISTS months (
 	blocks INTEGER NOT NULL DEFAULT 0,
 	byte_months REAL NOT NULL DEFAULT 0,
 	ai_usd REAL NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS samples (
+	day TEXT PRIMARY KEY,
+	n INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS told (
 	month TEXT NOT NULL,
@@ -195,7 +222,7 @@ export class UsageDO<Env = unknown> extends DurableObject<Env> {
 		return this.held;
 	}
 
-	async addEvents(day: string, events: number, spend: Spend = NO_SPEND): Promise<number> {
+	async addEvents(day: string, events: number, spend: Spend = NO_SPEND): Promise<DayTotal> {
 		const sql = this.sql;
 		const added = Math.max(0, Math.round(events));
 		const kept = (value: number) => (Number.isFinite(value) && value > 0 ? value : 0);
@@ -225,11 +252,36 @@ export class UsageDO<Env = unknown> extends DurableObject<Env> {
 			);
 			const oldest = utcDay(Date.parse(`${day}T00:00:00Z`) - DAYS_KEPT * DAY_MS);
 			sql.exec("DELETE FROM days WHERE day < ?", oldest);
+			sql.exec("DELETE FROM samples WHERE day < ?", oldest);
 			const oldestMonth = monthsBefore(month, MONTHS_KEPT);
 			sql.exec("DELETE FROM months WHERE month < ?", oldestMonth);
 			sql.exec("DELETE FROM told WHERE month < ?", oldestMonth);
-			return total;
+			return { events: total, sample: this.sampleOf(day) };
 		});
+	}
+
+	/** One visitor in how many a day keeps: 1 for all, unless the hourly check said. */
+	private sampleOf(day: string): number {
+		return (
+			this.sql.exec<{ n: number }>("SELECT n FROM samples WHERE day = ?", day).toArray()[0]?.n ?? 1
+		);
+	}
+
+	async day(day: string): Promise<DayTotal> {
+		return { events: await this.events(day), sample: this.sampleOf(day) };
+	}
+
+	async sample(day: string, n: number): Promise<number> {
+		const asked = Math.max(1, Math.round(n));
+		return this.sql
+			.exec<{ n: number }>(
+				`INSERT INTO samples (day, n) VALUES (?, ?)
+				 ON CONFLICT (day) DO UPDATE SET n = max(n, excluded.n)
+				 RETURNING n`,
+				day,
+				asked,
+			)
+			.one().n;
 	}
 
 	async spending(month: string, from: string): Promise<Spending> {
@@ -313,6 +365,8 @@ export function objectUsage(
 	const stub = () => namespace.getByName(`usage:${project}`);
 	return {
 		addEvents: (day, events, spend) => stub().addEvents(day, events, spend),
+		day: (day) => stub().day(day),
+		sample: (day, n) => stub().sample(day, n),
 		events: (day) => stub().events(day),
 		spending: (month, from) => stub().spending(month, from),
 		told: (month, mark) => stub().told(month, mark),
@@ -333,7 +387,22 @@ export class MemoryUsageStore implements UsageStore {
 	/** Each month's spend besides events. */
 	readonly spends = new Map<string, Spend>();
 
-	async addEvents(day: string, events: number, spend?: Spend): Promise<number> {
+	/** Each day's one visitor in how many. */
+	readonly samples = new Map<string, number>();
+
+	async day(day: string): Promise<DayTotal> {
+		this.calls.push(`day ${day}`);
+		return { events: this.days.get(day) ?? 0, sample: this.samples.get(day) ?? 1 };
+	}
+
+	async sample(day: string, n: number): Promise<number> {
+		this.calls.push(`sample ${day} ${n}`);
+		const kept = Math.max(this.samples.get(day) ?? 1, Math.max(1, Math.round(n)));
+		this.samples.set(day, kept);
+		return kept;
+	}
+
+	async addEvents(day: string, events: number, spend?: Spend): Promise<DayTotal> {
 		this.calls.push(`addEvents ${day} ${events}${spend ? ` ${JSON.stringify(spend)}` : ""}`);
 		const total = (this.days.get(day) ?? 0) + events;
 		this.days.set(day, total);
@@ -346,7 +415,7 @@ export class MemoryUsageStore implements UsageStore {
 				ai_usd: kept.ai_usd + spend.ai_usd,
 			});
 		}
-		return total;
+		return { events: total, sample: this.samples.get(day) ?? 1 };
 	}
 
 	async events(day: string): Promise<number> {
@@ -495,6 +564,19 @@ export function budgetMarks(use: Pick<BudgetUse, "budget" | "spent" | "projected
 	};
 }
 
+/**
+ * One visitor in how many a month past its budget keeps (API.md §3.10):
+ * every one below it; past it one in 2, and one in twice as many for each
+ * further tenth of the budget spent, to one in `MAX_SAMPLE` at half again
+ * past it. Its stored events, not what they stand for, are what it spends,
+ * so the spend slows as the share kept falls.
+ */
+export function sampleFor(use: Pick<BudgetUse, "budget" | "spent">): number {
+	if (use.budget <= 0 || use.spent < use.budget) return 1;
+	const tenths = Math.floor(((use.spent - use.budget) / use.budget) * 10 + 1e-9);
+	return Math.min(MAX_SAMPLE, 2 ** (1 + tenths));
+}
+
 /** What an isolate knows of a project's day. */
 interface Day {
 	day: string;
@@ -504,6 +586,8 @@ interface Day {
 	pending: number;
 	/** And what else was kept, the same. */
 	spend: Spend;
+	/** One visitor in how many the project keeps today, as the object last said: 1 for all. */
+	sample: number;
 	/** When this isolate last began adding to the object, epoch ms. */
 	flushedAt: number;
 	/** A call to the object in flight: an add, or a read. */
@@ -546,6 +630,7 @@ export class DailyQuotas {
 			total: null,
 			pending: 0,
 			spend: { ...NO_SPEND },
+			sample: 1,
 			flushedAt: 0,
 			busy: false,
 		};
@@ -591,9 +676,11 @@ export class DailyQuotas {
 		day.flushedAt = this.now();
 		try {
 			const spends = spent.blocks > 0 || spent.byte_months > 0 || spent.ai_usd > 0;
-			day.total = await this.options
+			const total = await this.options
 				.store(project)
 				.addEvents(day.day, taken, ...(spends ? [spent] : []));
+			day.total = total.events;
+			day.sample = total.sample;
 		} catch (error) {
 			// Counted again with the next: a call that failed added nothing.
 			day.pending += taken;
@@ -610,8 +697,9 @@ export class DailyQuotas {
 	private async ask(project: string, day: Day): Promise<void> {
 		day.busy = true;
 		try {
-			const total = await this.options.store(project).events(day.day);
-			if (day.total === null) day.total = total;
+			const total = await this.options.store(project).day(day.day);
+			if (day.total === null) day.total = total.events;
+			day.sample = Math.max(day.sample, total.sample);
 		} catch (error) {
 			console.error("usage not read", error instanceof Error ? error.message : "error");
 		} finally {
@@ -632,13 +720,16 @@ export class DailyQuotas {
 			byToken: async (token) => {
 				const tenant = await resolver.byToken(token);
 				if (!tenant) return null;
-				const quota = this.quotaOf(tenant);
-				if (quota === null) return { ...tenant, quota: null };
 				const day = this.dayOf(tenant.project_id);
 				if (day.total === null && !day.busy) waitUntil(this.ask(tenant.project_id, day));
+				// Past its budget, one visitor in how many it keeps (API.md §3.10).
+				const sampled = day.sample > 1 ? { sample: day.sample } : {};
+				const quota = this.quotaOf(tenant);
+				if (quota === null) return { ...tenant, ...sampled, quota: null };
 				const used = (day.total ?? 0) + day.pending;
 				return {
 					...tenant,
+					...sampled,
 					quota: { events_remaining: Math.max(0, quota - used), over_limit: used >= quota },
 				};
 			},

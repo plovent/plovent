@@ -192,7 +192,7 @@ describe.skipIf(!hasDuckDb())("exports", () => {
 			              'https://ex.com/' || (i % 5) AS url, 'ex.com' AS host, '/' || (i % 5) AS pathname,
 			              CAST(NULL AS VARCHAR) AS referring_domain, CAST(NULL AS VARCHAR) AS utm_source, CAST(NULL AS VARCHAR) AS utm_medium, CAST(NULL AS VARCHAR) AS utm_campaign, CAST(NULL AS VARCHAR) AS utm_term, CAST(NULL AS VARCHAR) AS utm_content,
 			              CAST(NULL AS VARCHAR) AS referrer,
-			              CAST(NULL AS VARCHAR) AS decision_id, CAST(NULL AS VARCHAR) AS country,
+			              CAST(NULL AS VARCHAR) AS decision_id, CAST(NULL AS INTEGER) AS sample_interval, CAST(NULL AS VARCHAR) AS country,
 			              CAST(NULL AS VARCHAR) AS region, CAST(NULL AS VARCHAR) AS city
 			       FROM range(0, 40) t(i))
 			 TO '${join(dir, "events.parquet")}' (FORMAT PARQUET);`,

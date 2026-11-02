@@ -903,7 +903,7 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
 | Events a request | 1,000 (`MAX_BATCH_EVENTS`), and `/s/`'s snapshots too. PostHog's capture counts only bytes; its one count is OpenTelemetry's 1,000 spans a request, and every SDK sends at most a few hundred a batch, posthog-js, posthog-node and `@plovent/browser` 100 | 413, which posthog-node answers by halving its batch; over Capture V1, `payload_too_large` |
 | Requests a minute a project, in each Cloudflare location | `INGEST_RATE_LIMIT`, 12,000 unless set; a project's own `rate_limit` in `PROJECTS` (§3.2), false for none | 429 with `Retry-After: 60`: capture's `rate limited`, as PostHog's capture answers its own limits; Capture V1's error `rate_limited`; `/flags`' PostHog's flags service's body, `{"type": "validation_error", "code": "rate_limit_exceeded", …}` |
 | Requests a minute from one client address to a project, in each location | `INGEST_CLIENT_RATE_LIMIT`, 1,200 unless set: twenty a second, a score of busy tabs behind one address (a tab sends about one a second at most); its own `client_rate_limit`. An IPv6 address counts by its /64 | The same |
-| What a project's events, recordings and AI evaluations may cost a calendar month (UTC) | `MONTHLY_BUDGET`, $100 unless set, in whole US dollars; its own `monthly_budget` in `PROJECTS`, false for none; over both, what `PATCH /v0/project/budget` sets | Told, not refused, as Cloudflare's budget alerts are: the hourly check says when the month passes 50, 80 and 100% of it, or is on pace to (§4.8), and all of it is still stored |
+| What a project's events, recordings and AI evaluations may cost a calendar month (UTC) | `MONTHLY_BUDGET`, $100 unless set, in whole US dollars; its own `monthly_budget` in `PROJECTS`, false for none; over both, what `PATCH /v0/project/budget` sets | Told, as Cloudflare's budget alerts are: the hourly check says when the month passes 50, 80 and 100% of it, or is on pace to (§4.8). Past it, sampled, not refused: one visitor in 2 kept whole, each of their events counted twice, and one in twice as many for each further tenth spent, to one in 64; every question weighs what was kept |
 | Events a project stores a UTC day | `DAILY_EVENT_QUOTA`, 1,000,000 unless set; its own `daily_event_quota`, false for none | As PostHog answers a project over its quota: capture takes and drops its events, `{"status": "Ok"}` over the first protocol, as PostHog's capture answers its billing limit so that no SDK sends them again; Capture V1 402 `billing_limit_exceeded`; OpenTelemetry 400; `/s/` 200 with `quota_limited: ["recordings"]`; remote config, and `/flags` asked for config, `quotaLimited: ["recordings"]` with `sessionRecording: false`, as PostHog's config says a project over its recordings quota |
 
 - **Rate limits** are Workers Rate Limiting, the `INGEST_RATE` binding, its
@@ -962,12 +962,42 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
   is broken, so the deployment stays `ok`. Each mark is logged as an error
   once a month, so its Workers Issue, which the account's notification
   policy emails, is raised once, and is recorded as the project's ingestion
-  warning (§4.7), where its owner looks. Past
-  100% the events are still stored: a budget is told, not a cap, as
-  Cloudflare's are; the daily quota is the cap until there is a monthly one.
-  `GET /v0` says the project's budget and its month, what it cost by each
-  (§4.1), `GET /v0/health` every project's. Without `USAGE`, no budget is
-  held.
+  warning (§4.7), where its owner looks.
+- **Past the budget, visitors are sampled**, as Cloudflare's own analytics
+  sample rather than refuse: the hourly check has the project keep one
+  visitor in 2 once the month has spent its budget, and one in twice as
+  many for each further tenth of it spent, to one in 64 at half again past
+  it (`sampleFor`). Through a day it only rises; it starts again at every
+  visitor when the month turns, or when the budget is raised and the next
+  day begins.
+  - **A visitor is their distinct id**, decided by a hash of it and the
+    project (`sampling.ts` in `@plovent/ingest`), so every isolate and every
+    request decides them alike, events and recordings both, with nothing
+    kept; and those kept at one in 4 were kept at one in 2, so as the rate
+    rises no one is left out and then let back in. A kept visitor is kept
+    whole. One who identifies is decided again by their new id.
+  - **What is left out is dropped before anything is made of it**: no
+    person looked up or written, no recording kept, the client told it was
+    taken (`dropped_in_ingestion`). An exception is never sampled: error
+    tracking sees each, weighted 1.
+  - **What is kept stands for what was not**: each event's
+    `sample_interval` is the rate it was kept at, and every question weighs
+    by it (`common.ts`' `weight`): a count of events is a sum of weights, a
+    count of people or sessions a sum of each one's least, a sum or an
+    average of a value a weighted one; what copies of a person would share,
+    such as groups and pages counted distinct, counted once. Each question
+    is held to answering over a sampled project what it would over its
+    visitors copied as many times (`weights.fixture.ts`). A person's own
+    numbers, their events, steps and days, are exact: they were kept whole.
+  - **What it saves:** a left-out visitor's events cost the queue and the
+    Worker that reads them, but no person, no storage, no Pipelines and no
+    recording; the budget counts stored events, so its spend slows as the
+    share kept falls.
+  - The daily quota stays the hard cap until there is a monthly one.
+
+  `GET /v0` says the project's budget, its month, what it cost by each, and
+  the visitors it keeps today (`sample`) (§4.1); `GET /v0/health` every
+  project's. Without `USAGE`, no budget is held, and nothing is sampled.
 - **Changing it.** `PATCH /v0/project/budget` (`budget:write`) sets the
   project's own, `{"monthly_budget": 250}` in whole dollars, or `null` for
   the deployment's; it answers the budget held to, the project's own and the
@@ -1102,7 +1132,7 @@ what exists and what it is called.
   "parked": ["ai_observability", "batch_exports", "data_modeling", "early_access_features", "endpoints", "evaluations", "logs", "metrics", "notebooks", "prompts", "revenue_analytics", "subscriptions", "surveys", "tracing", "warehouse"],
   "data": { "first_event_at": "2026-09-21T19:04:26Z", "last_event_at": "2026-09-23T15:56:59Z" },
   "limits": { "max_body_bytes": 65536, "max_notebook_body_bytes": 1179648, "max_cells": 100000, "max_page_rows": 50000, "max_bytes": 10000000000, "token_hourly_bytes": 20000000000 },
-  "ingest": { "daily_event_quota": 1000000, "events_today": 48210, "over_quota": false, "monthly_budget": 100, "month": { "month": "2026-10", "events": 1402336, "spent": 3.12, "costs": { "events": 3, "recordings": 0.12, "evaluations": 0 }, "projected": 6.05 }, "rate_limit": 12000, "client_rate_limit": 1200, "max_batch_events": 1000 },
+  "ingest": { "daily_event_quota": 1000000, "events_today": 48210, "over_quota": false, "monthly_budget": 100, "sample": 1, "month": { "month": "2026-10", "events": 1402336, "spent": 3.12, "costs": { "events": 3, "recordings": 0.12, "evaluations": 0 }, "projected": 6.05 }, "rate_limit": 12000, "client_rate_limit": 1200, "max_batch_events": 1000 },
   "token": { "label": "grafana", "scopes": ["query:read"], "projects": ["app"], "template": "custom", "limited": true }
 }
 ```
@@ -1110,7 +1140,8 @@ what exists and what it is called.
 `ingest` **[built]** is the project's public ingest's limits (§3.10): the
 events it stores a UTC day and what it has stored today, as the deployment
 has counted them, and whether it is over, which is why its events stop
-being stored; its `monthly_budget`, in US dollars, and its `month` against
+being stored; its `monthly_budget`, in US dollars, the one visitor in how many it keeps
+today (`sample`, 1 for all), and its `month` against
 it, the month's `events`, what it cost (`spent`), by `costs` (`events`,
 `recordings`, `evaluations`), and what the month will have cost at its pace
 (`projected`, null on its first day); the requests a minute it takes in each location and from each
@@ -1591,10 +1622,11 @@ its newer list asks, as this one asks none an API key can hold.
   `reason`, `attempts`, `replays` and the bucket `key` it is kept under, its
   step `ingest`, `spill` or `queue`. PostHog's ingestion stalls rather than
   give up, so has none.
-- **And `budget_reached` and `budget_projected`**, Plovent's, category
-  `quota`, PostHog's, which it has no type in; severity `warning`, as the
-  events are still stored: a project's month past 50, 80 or 100% of its
-  budget (§3.10), with its `percent`, or on pace to pass it, each with the
+- **And `budget_reached`, `budget_projected` and `budget_sampling`**,
+  Plovent's, category `quota`, PostHog's, which it has no type in;
+  severity `warning`: a project's month past 50, 80 or 100% of its
+  budget (§3.10), with its `percent`; on pace to pass it; or keeping one
+  visitor in `sample` past it, once for each rate; each with the
   `month`, `budget`, `spent`, `costs`, `projected` and `events`, its step `budget`,
   recorded by the hourly check once a month.
 - **`q`** keeps the warnings whose type or details hold it, case and all, as
@@ -1728,8 +1760,10 @@ it.
   deployment `unhealthy`.
 - **Notices** say what is not broken, and leave it `ok`: `budget` (its
   subject a project and the share of its budget its month passed,
-  `default 80%`) and `budget_projected` (its subject a project on pace to
-  pass its budget), each logged once a month rather than every hour.
+  `default 80%`), `budget_projected` (its subject a project on pace to
+  pass its budget) and `budget_sampling` (its subject a project and the
+  visitors it keeps, `default 1/4`), each logged once a month rather than
+  every hour.
 - **Budgets**, each project's month against its budget (§3.10), from its
   usage object: those with one; null without `USAGE`.
 

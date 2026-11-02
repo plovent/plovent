@@ -630,6 +630,8 @@ export interface IngestLimitsFacts {
 	events_today: number | null;
 	/** What its events may cost a month before its owner is told, in US dollars; null for none. */
 	monthly_budget: number | null;
+	/** One visitor in how many it keeps today, past its budget: 1 for all; null where nothing counts. */
+	sample: number | null;
 	/** Its month so far against it, as the deployment has counted it; null where nothing counts. */
 	month: {
 		month: string;

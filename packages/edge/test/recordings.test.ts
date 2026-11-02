@@ -14,7 +14,13 @@ import {
 	MemoryRecordingStore,
 } from "@plovent/adapters";
 import { definitionsOf, type FlagsPort, MemoryFlagStore } from "@plovent/flags";
-import { type IngestDeps, personIdFor, type Tenant, type UsageRecord } from "@plovent/ingest";
+import {
+	type IngestDeps,
+	keepsVisitor,
+	personIdFor,
+	type Tenant,
+	type UsageRecord,
+} from "@plovent/ingest";
 import { decompressBlock } from "@plovent/replay";
 import { describe, expect, it } from "vitest";
 import recorded from "../../../conformance/session-replay/posthog-js@1.435.6.json";
@@ -125,6 +131,21 @@ describe("/s/, when the project records", () => {
 			retention_period_days: 30,
 			is_deleted: 0,
 		});
+	});
+
+	it("keeps only the visitors its events keep, past the project's budget", async () => {
+		const visitor = "01983d90-510c-7970-a356-ecd2aa03cb22";
+		// The fixture's visitor: left out at the first rate that leaves them out.
+		const out = [2, 4, 8, 16, 32, 64].find((n) => !keepsVisitor("p1", visitor, n));
+		expect(out).toBeDefined();
+		const left = setup({ sample: out as number });
+		expect((await left.send(gzipped([fresh()]))).status).toBe(200);
+		expect(left.rows.rows).toHaveLength(0);
+		expect(metered).toEqual([]);
+		// One rate down, the visitor is kept, as their events are.
+		const kept = setup({ sample: (out as number) / 2 });
+		await kept.send(gzipped([fresh()]));
+		expect(kept.rows.rows).toHaveLength(1);
 	});
 
 	it("takes the encodings capture takes: plain JSON, and base64 in a form", async () => {

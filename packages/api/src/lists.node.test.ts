@@ -134,7 +134,7 @@ describe.skipIf(!hasDuckDb())("lists and people, through the API", () => {
 			              CASE WHEN i % 2 = 0 THEN 'Chrome' ELSE 'Safari' END AS browser,
 			              CAST(NULL AS VARCHAR) AS os, CAST(NULL AS VARCHAR) AS device_type,
 			              CAST(NULL AS VARCHAR) AS lib, CAST(NULL AS VARCHAR) AS lib_version,
-			              CAST(NULL AS VARCHAR) AS referrer, CAST(NULL AS VARCHAR) AS decision_id,
+			              CAST(NULL AS VARCHAR) AS referrer, CAST(NULL AS VARCHAR) AS decision_id, CAST(NULL AS INTEGER) AS sample_interval,
 			              CAST(NULL AS VARCHAR) AS country, CAST(NULL AS VARCHAR) AS region, CAST(NULL AS VARCHAR) AS city,
 			              CAST(NULL AS VARCHAR) AS host, CAST(NULL AS VARCHAR) AS pathname, '{}' AS groups,
 			              CAST(NULL AS VARCHAR) AS referring_domain, CAST(NULL AS VARCHAR) AS utm_source, CAST(NULL AS VARCHAR) AS utm_medium, CAST(NULL AS VARCHAR) AS utm_campaign, CAST(NULL AS VARCHAR) AS utm_term, CAST(NULL AS VARCHAR) AS utm_content,

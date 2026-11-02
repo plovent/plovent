@@ -40,6 +40,7 @@ import {
 } from "@plovent/wire-posthog";
 import { carriesHeatmapData, heatmapRows, withoutHeatmapData } from "./heatmaps.ts";
 import { personIdFor } from "./identity.ts";
+import { keepsVisitor, sampleOf, UNSAMPLED_EVENTS } from "./sampling.ts";
 import type {
 	IngestDeps,
 	IssueLifecycleEvent,
@@ -279,7 +280,27 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 			outcomes.set(wire.uuid, "dropped_in_ingestion");
 		}
 	}
-	const admitted = erased.kept;
+	// Past its budget (API.md §3.10), one visitor in `tenant.sample` kept
+	// whole, by their distinct id: the rest dropped before anything is made of
+	// them, as the client is told they were taken; an exception never sampled
+	// (`sampling.ts`).
+	const sample = sampleOf(tenant.sample);
+	const admitted: WireEvent[] = [];
+	let sampledOut = 0;
+	for (const wire of erased.kept) {
+		if (
+			sample === 1 ||
+			UNSAMPLED_EVENTS.has(String(wire.event)) ||
+			keepsVisitor(tenant.project_id, extractDistinctId(wire), sample)
+		) {
+			admitted.push(wire);
+			continue;
+		}
+		sampledOut++;
+		if (typeof wire.uuid === "string" && wire.uuid !== "") {
+			outcomes.set(wire.uuid, "dropped_in_ingestion");
+		}
+	}
 
 	// An event an earlier request already took is the same event sent again
 	// (`Deduplicator`): dropped before anything is made of it, and the client
@@ -331,7 +352,7 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 		else if (typeof wire.uuid === "string" && wire.uuid !== "") outcomes.set(wire.uuid, "stored");
 	}
 	let rejected = 0;
-	let dropped = cookieless.dropped.length + erased.dropped.length;
+	let dropped = cookieless.dropped.length + erased.dropped.length + sampledOut;
 	let cacheHits = 0;
 	let personless = 0;
 
@@ -546,6 +567,12 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 	// key disagreed with its id would be counted as a different person by every
 	// pre-aggregated query while looking correct in the raw table.
 	for (const event of out) event.person_key = personKeyFor(event.person_id);
+	// Each kept event stands for as many as were kept for it.
+	if (sample > 1) {
+		for (const event of out) {
+			if (!UNSAMPLED_EVENTS.has(event.event)) event.sample_interval = sample;
+		}
+	}
 
 	const doTouches = deps.people.touches - touchesBefore;
 

@@ -15,6 +15,7 @@ import {
 	DailyQuotas,
 	DEFAULT_DAILY_EVENT_QUOTA,
 	DEFAULT_MONTHLY_BUDGET,
+	sampleFor,
 	FLUSH_MS,
 	hourOf,
 	MemoryUsageStore,
@@ -100,7 +101,7 @@ describe("DailyQuotas", () => {
 		// The first answer admits: the isolate has heard nothing yet.
 		expect((await tenants.byToken("phc_p"))?.quota?.over_limit).toBe(false);
 		await settle();
-		expect(store.calls).toEqual([`events ${utcDay(DAY)}`]);
+		expect(store.calls).toEqual([`day ${utcDay(DAY)}`]);
 		expect((await tenants.byToken("phc_p"))?.quota?.over_limit).toBe(true);
 		await settle();
 		// Asked once, not again.
@@ -119,11 +120,11 @@ describe("DailyQuotas", () => {
 		});
 	});
 
-	it("holds no quota for a project that says none, and counts nothing for it", async () => {
+	it("holds no quota for a project that says none, but asks its day, for the visitors it keeps", async () => {
 		const { tenants, settle, store } = setup({ daily_event_quota: null });
 		expect((await tenants.byToken("phc_p"))?.quota).toBeNull();
 		await settle();
-		expect(store.calls).toEqual([]);
+		expect(store.calls).toEqual([`day ${utcDay(DAY)}`]);
 		// The deployment's none, for every project that says nothing.
 		const off = setup({}, null);
 		expect((await off.tenants.byToken("phc_p"))?.quota).toBeNull();
@@ -317,5 +318,33 @@ describe("the meter's spend besides events", () => {
 		meter.record("p", { events: 0, bytes_in: 10, do_touches: 1 });
 		await settle();
 		expect(store.calls).toHaveLength(2);
+	});
+});
+
+describe("a month past its budget", () => {
+	it("keeps every visitor below it, one in 2 at it, twice fewer each further tenth, to one in 64", () => {
+		const at = (share: number) => sampleFor({ budget: 100, spent: share * 100 });
+		expect([0, 0.99, 1, 1.05, 1.1, 1.25, 1.39, 1.4, 1.5, 3].map(at)).toEqual([
+			1, 1, 2, 2, 4, 8, 16, 32, 64, 64,
+		]);
+		expect(sampleFor({ budget: 0, spent: 5 })).toBe(1);
+	});
+
+	it("is said to the isolate with its day, and only rises through it", async () => {
+		const { store, tenants, meter, settle, advance } = setup({ daily_event_quota: null });
+		expect(await store.sample(utcDay(DAY), 4)).toBe(4);
+		expect(await store.sample(utcDay(DAY), 2)).toBe(4);
+		expect((await tenants.byToken("phc_p"))?.sample).toBeUndefined();
+		await settle();
+		expect((await tenants.byToken("phc_p"))?.sample).toBe(4);
+		// Heard again with the next add.
+		await store.sample(utcDay(DAY), 16);
+		advance(FLUSH_MS);
+		meter.record("p", stored(1));
+		await settle();
+		expect((await tenants.byToken("phc_p"))?.sample).toBe(16);
+		// A new day keeps every visitor until it is said otherwise.
+		advance(24 * 3_600_000);
+		expect((await tenants.byToken("phc_p"))?.sample).toBeUndefined();
 	});
 });

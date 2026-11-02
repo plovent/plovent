@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { personIdFor } from "./identity.ts";
 import { applyPersonSteps } from "./person-ops.ts";
 import { IngestError, ingest } from "./pipeline.ts";
+import { keepsVisitor } from "./sampling.ts";
 import type {
 	Deduplicator,
 	ErasedIds,
@@ -1945,5 +1946,49 @@ describe("erased people's events", () => {
 		};
 		await expect(ingest(payload([plain("a", "x")]), d)).rejects.toThrow("erasure queue down");
 		expect(emitted).toEqual([]);
+	});
+});
+
+describe("a project sampling its visitors past its budget", () => {
+	const sampled = { project_id: "proj_1", enabled: true, quota: null, sample: 4 };
+	const ids = Array.from({ length: 40 }, (_, i) => `v${i}`);
+	const kept = ids.filter((id) => keepsVisitor("proj_1", id, 4));
+
+	it("keeps one visitor in n whole, each event weighted n, and tells the client all were taken", async () => {
+		const { deps: d, emitted, people } = deps({ tenant: sampled });
+		const result = await ingest(payload(ids.flatMap((id) => [plain("a", id), plain("b", id)])), d);
+		expect(kept.length).toBeGreaterThan(0);
+		expect(kept.length).toBeLessThan(ids.length);
+		expect(new Set(emitted.map((event) => event.distinct_id))).toEqual(new Set(kept));
+		expect(emitted).toHaveLength(kept.length * 2);
+		expect(emitted.every((event) => event.sample_interval === 4)).toBe(true);
+		expect(result).toMatchObject({
+			accepted: kept.length * 2,
+			dropped: (ids.length - kept.length) * 2,
+		});
+		// Nothing made of the visitors left out: no person looked up.
+		expect(new Set(people.calls.map((call) => call.distinctId))).toEqual(new Set(kept));
+	});
+
+	it("never samples an exception: kept from anyone, weighted 1", async () => {
+		const out = ids.find((id) => !keepsVisitor("proj_1", id, 4)) as string;
+		const { deps: d, emitted } = deps({ tenant: sampled });
+		await ingest(
+			payload([
+				plain("$exception", out, { $exception_list: [{ type: "Error", value: "boom" }] }),
+				plain("a", out),
+			]),
+			d,
+		);
+		expect(emitted.map((event) => [event.event, event.sample_interval])).toEqual([
+			["$exception", null],
+		]);
+	});
+
+	it("keeps and weighs nothing differently for a project that keeps every visitor", async () => {
+		const { deps: d, emitted } = deps({ tenant: { ...sampled, sample: 1 } });
+		await ingest(payload(ids.map((id) => plain("a", id))), d);
+		expect(emitted).toHaveLength(ids.length);
+		expect(emitted.every((event) => event.sample_interval === null)).toBe(true);
 	});
 });

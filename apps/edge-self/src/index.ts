@@ -1449,6 +1449,9 @@ function budgetsOf(env: Env): BudgetSource | undefined {
 				),
 			);
 		},
+		sample: async (use, n) => {
+			await objectUsage(USAGE, use.project).sample(utcDay(Date.now()), n);
+		},
 		tell: async (use, mark) => {
 			if (!(await objectUsage(USAGE, use.project).told(use.month, mark))) return false;
 			if (!FLAGS) return true;
@@ -1469,15 +1472,23 @@ function budgetsOf(env: Env): BudgetSource | undefined {
 			await objectFlagStore(FLAGS, use.project)
 				.recordIngestionWarnings(
 					[
-						mark === "projected"
-							? ingestionWarning("budget_projected", fields, "usage", "budget", now)
-							: ingestionWarning(
-									"budget_reached",
-									{ percent: Number(mark), ...fields },
+						mark.startsWith("sample-")
+							? ingestionWarning(
+									"budget_sampling",
+									{ sample: Number(mark.slice("sample-".length)), ...fields },
 									"usage",
 									"budget",
 									now,
-								),
+								)
+							: mark === "projected"
+								? ingestionWarning("budget_projected", fields, "usage", "budget", now)
+								: ingestionWarning(
+										"budget_reached",
+										{ percent: Number(mark), ...fields },
+										"usage",
+										"budget",
+										now,
+									),
 					],
 					now,
 				)
@@ -1530,6 +1541,9 @@ async function ingestFactsOf(env: Env, project: ApiProject): Promise<IngestLimit
 		daily_event_quota: quota,
 		events_today: quotas && quota !== null ? await quotas.today(project.id) : null,
 		monthly_budget: budget,
+		sample: env.USAGE
+			? (await objectUsage(env.USAGE, project.id).day(utcDay(Date.now()))).sample
+			: null,
 		month: month && {
 			month: month.month,
 			events: month.events,

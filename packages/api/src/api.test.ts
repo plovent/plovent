@@ -330,6 +330,7 @@ describe("tokens", () => {
 					daily_event_quota: 1_000,
 					events_today: 1_000,
 					monthly_budget: 50,
+					sample: 1,
 					month: {
 						month: "2026-11",
 						events: 30_000,
@@ -349,6 +350,7 @@ describe("tokens", () => {
 			daily_event_quota: 1_000,
 			events_today: 1_000,
 			monthly_budget: 50,
+			sample: 1,
 			month: {
 				month: "2026-11",
 				events: 30_000,

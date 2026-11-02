@@ -23,8 +23,9 @@
  * on, kept to be sent again (`batch_dead_lettered`), which PostHog's
  * ingestion, stalling rather than giving up, never has. And a project's month
  * past a share of its budget (`budget_reached`), or on pace to pass it
- * (`budget_projected`), under PostHog's unused `quota` category: its events
- * still stored, so "warning".
+ * (`budget_projected`), or keeping one visitor in so many past it
+ * (`budget_sampling`), under PostHog's unused `quota` category: what is kept
+ * standing for what is not, so "warning".
  */
 
 export type IngestionWarningCategory =
@@ -54,6 +55,7 @@ export const INGESTION_WARNING_TYPES = {
 	batch_dead_lettered: { category: "event", severity: "warning" },
 	budget_reached: { category: "quota", severity: "warning" },
 	budget_projected: { category: "quota", severity: "warning" },
+	budget_sampling: { category: "quota", severity: "warning" },
 } as const satisfies Record<
 	string,
 	{ category: IngestionWarningCategory; severity: IngestionWarningSeverity }

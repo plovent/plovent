@@ -341,6 +341,7 @@ function fusionTables(): Record<string, FusionTable> {
 		window_id: "string",
 		elements_chain: "string",
 		decision_id: "string",
+		sample_interval: "string",
 		lib: "string",
 		lib_version: "string",
 		referrer: "string",

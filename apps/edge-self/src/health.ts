@@ -36,7 +36,7 @@
  */
 
 import { DurableObject } from "cloudflare:workers";
-import { budgetMarks } from "@plovent/adapters";
+import { budgetMarks, sampleFor } from "@plovent/adapters";
 import type {
 	Budget,
 	DeadLetters,
@@ -461,6 +461,8 @@ export interface BudgetSource {
 	 * first time, when it is logged too.
 	 */
 	tell(use: Budget, mark: string): Promise<boolean>;
+	/** Has the project keep one visitor in at least `n` for the rest of the day. */
+	sample(use: Budget, n: number): Promise<void>;
 }
 
 const usd = (value: number) => `$${value.toFixed(2)}`;
@@ -478,7 +480,7 @@ export function budgetNotices(use: Budget): Array<{ mark: string; notice: Health
 			notice: {
 				code: "budget",
 				subject: `${use.project} ${reached}%`,
-				detail: `${month}${pace}${reached === 100 ? "; still stored" : ""}`,
+				detail: `${month}${pace}${reached === 100 ? "; past it, its visitors are sampled" : ""}`,
 			},
 		});
 	}
@@ -486,6 +488,17 @@ export function budgetNotices(use: Budget): Array<{ mark: string; notice: Health
 		notices.push({
 			mark: "projected",
 			notice: { code: "budget_projected", subject: use.project, detail: `${month}${pace}` },
+		});
+	}
+	const sample = sampleFor(use);
+	if (sample > 1) {
+		notices.push({
+			mark: `sample-${sample}`,
+			notice: {
+				code: "budget_sampling",
+				subject: `${use.project} 1/${sample}`,
+				detail: `${month}: one visitor in ${sample} is kept, whole, each of their events counted ${sample} times; the rest are dropped until the month turns`,
+			},
 		});
 	}
 	return notices;
@@ -691,6 +704,18 @@ export async function checkHealth(
 		checkedHour(scheduledTime),
 	);
 	for (const problem of health.problems) logProblem(problem);
+	// Past its budget, the project's visitors sampled: one in as many as its spend says.
+	if (budgets) {
+		const sampling = (health.budgets ?? []).flatMap((use) => {
+			const n = sampleFor(use);
+			return n > 1 ? [budgets.sample(use, n)] : [];
+		});
+		for (const result of await Promise.allSettled(sampling)) {
+			if (result.status === "rejected") {
+				console.error("budget not sampled", errorName(result.reason));
+			}
+		}
+	}
 	// Each mark a month reached, told once: logged, so its Workers Issue emails once.
 	if (budgets) {
 		const told = (health.budgets ?? []).flatMap((use) =>
