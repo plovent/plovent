@@ -35,7 +35,11 @@ function hasDuckDb(): boolean {
 
 const ready = existsSync(join(LAB, "data/persons.parquet")) && hasDuckDb();
 
-const engine = new DuckDbEngine({ tables: { events: EVENTS } });
+// The dataset was made before events had a weight.
+const engine = new DuckDbEngine({
+	tables: { events: EVENTS },
+	predates: { events: { sample_interval: "INTEGER" } },
+});
 const build = { catalog: LOCAL_CATALOG, dialect: "duckdb" } as const;
 
 const DAY = 86_400_000;

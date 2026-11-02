@@ -2,8 +2,8 @@
  * Retention over a weighted project answers what it would over its people
  * copied (`weights.fixture.ts`): each cohort's people at each interval, and
  * a property's sum or average, by every type, period, window and breakdown.
- * Read from events: the rollup's rows are read without their weights so far
- * (`retention.ts`'s `ROLLED_WEIGHT`).
+ * Read from events, and from the rollup, whose rows carry their person's
+ * least weight (`retention.ts`'s `ROLLED_WEIGHT`).
  */
 
 import { describe, expect, it } from "vitest";
@@ -142,6 +142,24 @@ describe.skipIf(!hasDuckDb())("retention over a weighted project and its people 
 			expect(plan.source).toBe("rollup");
 			const [w, c] = await Promise.all([weighted.run(plan), cloned.run(plan)]);
 			expect(readRetentionLines(query, w.rows)).toEqual(readRetentionLines(query, c.rows));
+		}
+	});
+
+	it("reads the rollup's people at their weight, as from the events", async () => {
+		const given = {
+			project: "test",
+			catalog: LOCAL_CATALOG,
+			dialect: "duckdb",
+			source: "rollup",
+		} as const;
+		for (const type of TYPES) {
+			for (const interval of ["day", "week"] as const) {
+				const query = retention({ type, interval });
+				const plan = retentionQuery(query, given);
+				expect(plan.source, `${type} by the ${interval}`).toBe("rollup");
+				const [w, c] = await Promise.all([weighted.run(plan), cloned.run(plan)]);
+				expect(readRetentionLines(query, w.rows)).toEqual(readRetentionLines(query, c.rows));
+			}
 		}
 	});
 

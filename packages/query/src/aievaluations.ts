@@ -434,10 +434,11 @@ LIMIT ${Math.trunc(page.limit) + 1}`;
  *
  * A result carries its generation's distinct id, so it is weighted as that
  * person's events are (`weight`): a project that samples its visitors counts
- * what every visitor's results would come to, the judges' tokens and cost
- * among them, as an estimate rather than what its own runs spent. Of one
- * trace or session, one person's, each result counts once. A page of
- * results lists them as they are, each its own.
+ * what every visitor's results would come to, their outcomes and scores.
+ * The judges' tokens and cost are what its own runs spent, as they are:
+ * runs the sampled-out visitors would have had were never made, nor paid
+ * for. Of one trace or session, one person's, each result counts once. A
+ * page of results lists them as they are, each its own.
  */
 export function aiEvaluationSummaryQuery(
 	scope: AiEvaluationsScope & { interval?: AiEvaluationIntervals },
@@ -462,9 +463,10 @@ export function aiEvaluationSummaryQuery(
 		"evaluation_name",
 		"CASE WHEN evaluation_name IS NULL THEN 1 ELSE 0 END, timestamp DESC, uuid DESC",
 	);
-	// Each result counted as many as it stands for, its scores, tokens and cost
-	// summed as many times, where results of many people are counted; one
-	// trace's or session's are one person's own, and counted as they are.
+	// Each result counted as many as it stands for, its scores summed as many
+	// times, where results of many people are counted; one trace's or
+	// session's are one person's own, and counted as they are. Tokens and
+	// cost are what was spent: never weighted.
 	const w = scope.trace_id === undefined && scope.ai_session_id === undefined ? "weight" : "1";
 	const sql = `${ctes}
 SELECT ${keys.join(", ")},
@@ -476,9 +478,9 @@ SELECT ${keys.join(", ")},
     sum(CASE WHEN outcome = 'skipped' THEN ${w} ELSE 0 END) AS skipped_runs,
     sum(score * ${w}) AS score_sum,
     sum(CASE WHEN score IS NULL THEN 0 ELSE ${w} END) AS score_count,
-    sum(input_tokens * ${w}) AS input_tokens,
-    sum(output_tokens * ${w}) AS output_tokens,
-    sum(cost_usd * ${w}) AS cost_usd,
+    sum(input_tokens) AS input_tokens,
+    sum(output_tokens) AS output_tokens,
+    sum(cost_usd) AS cost_usd,
     max(timestamp) AS last_at,
     ${name} AS evaluation_name
 FROM judged

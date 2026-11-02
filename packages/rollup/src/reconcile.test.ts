@@ -394,6 +394,11 @@ function hasDuckDb(): boolean {
 }
 
 const ready = existsSync(join(LAB, "data/rollup")) && hasDuckDb();
+/** The dataset was made before events and rollup rows had a weight. */
+const PREDATES = {
+	events: { sample_interval: "INTEGER" },
+	person_event_daily: { sample_interval: "INTEGER" },
+};
 const build = { catalog: LOCAL_CATALOG, dialect: "duckdb" } as const;
 /** A week of the lab's arrivals: enough to be real, few enough to be quick. */
 const WEEK = { from: Date.parse("2026-07-01T00:00:00Z"), to: Date.parse("2026-07-08T00:00:00Z") };
@@ -422,7 +427,10 @@ describe.skipIf(!ready)("against query-lab's dataset", () => {
 	}
 
 	it("finds nothing wrong with a rollup built faithfully from the events", async () => {
-		const engine = new DuckDbEngine({ tables: { events: EVENTS, person_event_daily: ROLLUP } });
+		const engine = new DuckDbEngine({
+			tables: { events: EVENTS, person_event_daily: ROLLUP },
+			predates: PREDATES,
+		});
 		const store = await atWeek();
 		const report = await run(engine, store);
 
@@ -438,7 +446,10 @@ describe.skipIf(!ready)("against query-lab's dataset", () => {
 			"short",
 			`SELECT * FROM ROLLUP WHERE slice <> TIMESTAMP '2026-07-03 14:00:00'`,
 		);
-		const engine = new DuckDbEngine({ tables: { events: EVENTS, person_event_daily: short } });
+		const engine = new DuckDbEngine({
+			tables: { events: EVENTS, person_event_daily: short },
+			predates: PREDATES,
+		});
 		const store = await atWeek();
 		await run(engine, store);
 
@@ -463,7 +474,10 @@ describe.skipIf(!ready)("against query-lab's dataset", () => {
 			"-c",
 			`COPY (SELECT * FROM read_parquet('${EVENTS}', hive_partitioning=true) WHERE person_key <> '${person}') TO '${erased}' (FORMAT PARQUET)`,
 		]);
-		const engine = new DuckDbEngine({ tables: { events: erased, person_event_daily: ROLLUP } });
+		const engine = new DuckDbEngine({
+			tables: { events: erased, person_event_daily: ROLLUP },
+			predates: PREDATES,
+		});
 		const store = await atWeek();
 		await run(engine, store);
 

@@ -59,6 +59,12 @@ export interface DuckDbOptions {
 	binary?: string;
 	/** Bytes of output to accept. A dashboard query returns little. */
 	max_output_bytes?: number;
+	/**
+	 * Columns a table's files were written before, each with its type, read
+	 * as null: as Iceberg reads a widened table's older files. `query-lab`'s
+	 * dataset predates `sample_interval`.
+	 */
+	predates?: Record<string, Record<string, string>>;
 }
 
 export class DuckDbEngine implements QueryEngine {
@@ -69,10 +75,12 @@ export class DuckDbEngine implements QueryEngine {
 	}
 
 	async run(plan: QueryPlan): Promise<QueryResult> {
-		const views = Object.entries(this.options.tables).map(
-			([name, path]) =>
-				`CREATE OR REPLACE VIEW ${name} AS SELECT * FROM read_parquet('${path}', hive_partitioning=true);`,
-		);
+		const views = Object.entries(this.options.tables).map(([name, path]) => {
+			const added = Object.entries(this.options.predates?.[name] ?? {}).map(
+				([column, type]) => `, CAST(NULL AS ${type}) AS ${column}`,
+			);
+			return `CREATE OR REPLACE VIEW ${name} AS SELECT *${added.join("")} FROM read_parquet('${path}', hive_partitioning=true);`;
+		});
 		const script = `${JSON_CAP_MACROS}\n${views.join("\n")}\n${plan.sql};`;
 		const options = { maxBuffer: this.options.max_output_bytes ?? 64 * 1024 * 1024 };
 		const binary = this.options.binary ?? "duckdb";

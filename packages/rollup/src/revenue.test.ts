@@ -50,8 +50,13 @@ class Stream {
 
 /** The stream's JSON, read back as the table: text, and times cast from RFC 3339. */
 const COLUMNS = EVENTS_SCHEMA.map((c) => `${c.name}: 'VARCHAR'`).join(", ");
+// Each column as its type: a weight (`sample_interval`) a whole number, as the table keeps it.
 const AS_TABLE = EVENTS_SCHEMA.map((c) =>
-	c.type === "timestamp" ? `CAST(${c.name} AS TIMESTAMP) AS ${c.name}` : c.name,
+	c.type === "timestamp"
+		? `CAST(${c.name} AS TIMESTAMP) AS ${c.name}`
+		: c.type === "int32"
+			? `CAST(${c.name} AS INTEGER) AS ${c.name}`
+			: c.name,
 ).join(", ");
 
 describe.skipIf(!hasDuckDb())("the revenue table's ledger", () => {
@@ -87,7 +92,6 @@ describe.skipIf(!hasDuckDb())("the revenue table's ledger", () => {
 			"utm_term",
 			"utm_content",
 			"decision_id",
-			"sample_interval",
 		]
 			.map((c) => `CAST(NULL AS VARCHAR) AS ${c}`)
 			.join(", ");

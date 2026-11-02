@@ -46,6 +46,11 @@ const engine = new DuckDbEngine({
 		persons: join(LAB, "data/persons.parquet"),
 		person_event_daily: join(LAB, "data/rollup/*/*.parquet"),
 	},
+	// The dataset was made before events and rollup rows had a weight.
+	predates: {
+		events: { sample_interval: "INTEGER" },
+		person_event_daily: { sample_interval: "INTEGER" },
+	},
 });
 
 /** Monday 1 June to Monday 31 August 2026: whole days, and whole weeks from Monday. */
@@ -417,7 +422,10 @@ describe.skipIf(!ready)("the count table agrees with the raw table", () => {
 			       FROM read_parquet('${EVENTS}', hive_partitioning=true) GROUP BY ALL)
 			 TO '${file}' (FORMAT PARQUET);`,
 		]);
-		counted = new DuckDbEngine({ tables: { events: EVENTS, event_counts_15m: file } });
+		counted = new DuckDbEngine({
+			tables: { events: EVENTS, event_counts_15m: file },
+			predates: { events: { sample_interval: "INTEGER" } },
+		});
 	});
 	afterAll(() => {
 		if (dir) rmSync(dir, { recursive: true, force: true });

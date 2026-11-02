@@ -989,6 +989,19 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
     is held to answering over a sampled project what it would over its
     visitors copied as many times (`weights.fixture.ts`). A person's own
     numbers, their events, steps and days, are exact: they were kept whole.
+  - **Not weighted, so counting what was kept:** heatmaps' points, which
+    their own table keeps without a weight; a trend's `sql` math, an
+    expression no weight can be put into; SQL of one's own, which reads
+    `sample_interval` to sum (§6, `events`); the revenue views, rows any
+    SQL reads; lists of rows (events, people, recordings, traces); and AI
+    evaluations' tokens and cost, which are what the kept runs spent.
+  - **Experiments** sum each person's values as many times as they stand
+    for, as their copies would: the statistics then take a kept visitor's
+    copies as independent, so a sampled experiment's intervals are narrower
+    than they should be, by up to the root of the rate.
+  - **Percentiles** are exact: a running sum of weights, interpolated as
+    `quantile_cont` is, in DuckDB and R2 SQL alike, where R2 SQL's were
+    approximate before.
   - **What it saves:** a left-out visitor's events cost the queue and the
     Worker that reads them, but no person, no storage, no Pipelines and no
     recording; the budget counts stored events, so its spend slows as the

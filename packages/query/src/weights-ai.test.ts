@@ -15,7 +15,8 @@
  *   one's row is a row of each of the copies it stands for, as it is;
  * - the evaluations' summary counts results across people: as many as the
  *   copies' results, on both harnesses; of one trace or session, one
- *   person's, as they are.
+ *   person's, as they are. Its tokens and cost are what the kept runs spent,
+ *   never weighted: the copies' runs were never made.
  */
 
 import { mkdtempSync } from "node:fs";
@@ -152,6 +153,10 @@ describe.skipIf(!hasDuckDb())("AI observability over a weighted project", () => 
 	const fixture = withAi(makeFixture());
 	const { weighted, cloned: copies } = weightedAndCloned(fixture);
 	const owned = ownIds(fixture);
+	/** The same results, none weighted: what the kept runs spent. */
+	const unweighted = new DuckDbEngine({
+		tables: writeFixture(fixture, mkdtempSync(join(tmpdir(), "weights-ai-plain-"))),
+	});
 	/** The weight of a person, by a key their events carry, merged or not. */
 	const weightOf = (key: string) => WEIGHTS(finalKey(fixture, key));
 
@@ -206,8 +211,17 @@ describe.skipIf(!hasDuckDb())("AI observability over a weighted project", () => 
 		window: WINDOW,
 		rules: [{ id: "bool" }, { id: "num", numeric: { operator: "gte", threshold: 5 } }],
 	};
-	const summary = async (engine: DuckDbEngine, scope: AiEvaluationsScope) =>
-		figures(await rowsOf(engine, aiEvaluationSummaryQuery(scope, given)), [], () => 1);
+	const summary = async (
+		engine: DuckDbEngine,
+		scope: AiEvaluationsScope,
+		drop: readonly string[] = [],
+	) => figures(await rowsOf(engine, aiEvaluationSummaryQuery(scope, given)), drop, () => 1);
+	/** What the runs spent, which the copies' runs, never made, would not have. */
+	const SPENT = ["input_tokens", "output_tokens", "cost_usd"];
+	const spent = async (engine: DuckDbEngine, scope: AiEvaluationsScope) =>
+		(await rowsOf(engine, aiEvaluationSummaryQuery(scope, given)))
+			.map((row) => JSON.stringify(SPENT.map((key) => [key, value(row[key])])))
+			.sort();
 
 	it("counts the evaluations' results as many as the copies' results", async () => {
 		for (const scope of [
@@ -218,10 +232,12 @@ describe.skipIf(!hasDuckDb())("AI observability over a weighted project", () => 
 				interval: { unit: "day" as const, zone: "Europe/Paris", week_start: "monday" as const },
 			},
 		]) {
-			const answer = await summary(weighted, scope);
+			const answer = await summary(weighted, scope, SPENT);
 			expect(answer.length).toBeGreaterThan(0);
-			expect(await summary(copies, scope)).toEqual(answer);
-			expect(await summary(owned, scope)).toEqual(answer);
+			expect(await summary(copies, scope, SPENT)).toEqual(answer);
+			expect(await summary(owned, scope, SPENT)).toEqual(answer);
+			// What was spent is what the kept runs spent: the same, weighted or not.
+			expect(await spent(weighted, scope)).toEqual(await spent(unweighted, scope));
 		}
 	});
 

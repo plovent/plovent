@@ -161,12 +161,8 @@ export type RetentionType =
 
 const DAY_MS = 86_400_000;
 
-/**
- * A rollup row's weight, as retention reads it: 1, as `rolledRows` does not
- * read the rows' `sample_interval` yet. Its person's least weight is on
- * every row, so once it does, this is that column.
- */
-const ROLLED_WEIGHT = "1";
+/** A rollup row's weight: its person's least, which every row of theirs carries (`rolledRows`). */
+const ROLLED_WEIGHT = weight("r");
 
 const UNIT_SECONDS: Record<Exclude<PeriodUnit, "month">, number> = {
 	hour: 3600,
@@ -455,7 +451,12 @@ function retentionParts(input: RetentionQuery, given: BuildOptions, ts: boolean)
 		// no column the answer leaves unused, and the estimate charges each one.
 		const event: RolledColumn[] = names.some((name) => name !== null) ? ["event"] : [];
 		if (isUtc(query.zone)) {
-			const rolled = rolledRows(query.window, ["day", "person_key", ...event], given, only);
+			const rolled = rolledRows(
+				query.window,
+				["day", "person_key", ...event, "sample_interval"],
+				given,
+				only,
+			);
 			ctes.push(rolled.cte);
 			ctes.push(`rows AS (
     SELECT coalesce(ov.person_key, r.person_key) AS person, ${index("r.day", "UTC")} AS idx,
@@ -472,7 +473,7 @@ function retentionParts(input: RetentionQuery, given: BuildOptions, ts: boolean)
 			const from = new Date(Math.floor(query.window.from.getTime() / DAY_MS) * DAY_MS);
 			const rolled = rolledRows(
 				{ from, to: query.window.to },
-				["day", "person_key", ...event, "first_ts", "last_ts"],
+				["day", "person_key", ...event, "first_ts", "last_ts", "sample_interval"],
 				given,
 				only,
 			);
