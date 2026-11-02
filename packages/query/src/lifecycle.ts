@@ -25,6 +25,10 @@
  * PostHog collects each person's periods into arrays and classifies them
  * with lambdas, which Basin SQL lacks; `lag` and `lead` over a person's
  * periods say the same of each.
+ *
+ * Weighted (`weight` in `common.ts`): a person counts as many people as
+ * they stand for, their least weight; a group, which copies of a person
+ * share, once.
  */
 
 import { quantizeWindow } from "./catalog.ts";
@@ -39,6 +43,7 @@ import {
 	projectWhere,
 	sideScans,
 	unique,
+	weight,
 	windowScanOf,
 	windowSql,
 } from "./common.ts";
@@ -109,7 +114,7 @@ export function lifecycleWindow(
 export function lifecycleQuery(input: LifecycleQuery, given: BuildOptions): QueryPlan {
 	const { ctes, scans, last } = lifecycleParts(input, given, false);
 	const sql = `WITH ${ctes.join(",\n")}
-SELECT idx, status, count(DISTINCT person) AS people
+SELECT idx, status, CAST(sum(w) AS BIGINT) AS people
 FROM statuses
 WHERE idx >= 0 AND idx <= ${last}
 GROUP BY idx, status`;
@@ -180,6 +185,7 @@ function lifecycleParts(input: LifecycleQuery, given: BuildOptions, ts: boolean)
 		"timestamp",
 		"person_key",
 		"person_mode",
+		...(query.aggregation ? [] : ["sample_interval"]),
 	]);
 	const where = [windowSql(read, b, "e."), "e.person_mode <> 'propertyless'"];
 	if (query.aggregation) {
@@ -196,6 +202,8 @@ function lifecycleParts(input: LifecycleQuery, given: BuildOptions, ts: boolean)
 	}
 	const now = current && filterProperties(query.filters).some((p) => p.type === "person");
 	const latest = (column: string) => `${dialect.first(column, "version DESC")}`;
+	// How many each actor stands for: a person their least weight, a group one.
+	const w = (column: string) => (query.aggregation ? "1" : `min(${column})`);
 	const ctes = [
 		overridesCte(
 			b,
@@ -220,27 +228,28 @@ function lifecycleParts(input: LifecycleQuery, given: BuildOptions, ts: boolean)
 		...(ts
 			? [
 					`activity_rows AS (
-    SELECT ${actor} AS person, ${index("e.timestamp")} AS idx, e.timestamp AS ts
+    SELECT ${actor} AS person, ${index("e.timestamp")} AS idx, e.timestamp AS ts, ${weight("e")} AS w
     FROM ${catalog.events} e${personJoins(catalog, now)}${groupJoins(b, grouped, row.groups ?? new Map(), "e.")}
     WHERE ${where.join("\n      AND ")}
 )`,
-					"activity AS (SELECT DISTINCT person, idx FROM activity_rows)",
+					`activity AS (SELECT person, idx, ${w("w")} AS w FROM activity_rows GROUP BY person, idx)`,
 				]
 			: [
 					`activity AS (
-    SELECT DISTINCT ${actor} AS person, ${index("e.timestamp")} AS idx
+    SELECT ${actor} AS person, ${index("e.timestamp")} AS idx, ${w(weight("e"))} AS w
     FROM ${catalog.events} e${personJoins(catalog, now)}${groupJoins(b, grouped, row.groups ?? new Map(), "e.")}
     WHERE ${where.join("\n      AND ")}
+    GROUP BY ${actor}, ${index("e.timestamp")}
 )`,
 				]),
 		`steps AS (
-    SELECT person, idx,
+    SELECT person, idx, min(w) OVER (PARTITION BY person) AS w,
         lag(idx) OVER (PARTITION BY person ORDER BY idx) AS prev,
         lead(idx) OVER (PARTITION BY person ORDER BY idx) AS next
     FROM activity
 )`,
 		`statuses AS (
-    SELECT s.person, s.idx,
+    SELECT s.person, s.idx, s.w,
         CASE
             WHEN s.prev IS NULL THEN CASE WHEN ${index("c.created_at")} = s.idx THEN 'new' ELSE 'resurrecting' END
             WHEN s.prev = s.idx - 1 THEN 'returning'
@@ -249,7 +258,7 @@ function lifecycleParts(input: LifecycleQuery, given: BuildOptions, ts: boolean)
     FROM steps s
     LEFT JOIN created c ON c.key = s.person
     UNION ALL
-    SELECT person, idx + 1 AS idx, 'dormant' AS status
+    SELECT person, idx + 1 AS idx, w, 'dormant' AS status
     FROM steps
     WHERE next IS NULL OR next <> idx + 1
 )`,

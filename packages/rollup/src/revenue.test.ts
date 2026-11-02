@@ -104,7 +104,8 @@ describe.skipIf(!hasDuckDb())("the revenue table's ledger", () => {
 			        ${key} AS person_key, ${nulls},
 			        '{"revenue": ' || ${revenue} || '}' AS properties,
 			        '{}' AS person_properties, CAST(NULL AS TIMESTAMP) AS person_created_at,
-			        'full' AS person_mode, '{}' AS groups, ${arrived} + INTERVAL 30 SECOND AS __ingest_ts`;
+			        'full' AS person_mode, '{}' AS groups, CAST(NULL AS INTEGER) AS sample_interval,
+			        ${arrived} + INTERVAL 30 SECOND AS __ingest_ts`;
 		const names = "CASE i % 3 WHEN 0 THEN '$pageview' WHEN 1 THEN 'click' ELSE 'purchase' END";
 		const parts = [
 			`${row(

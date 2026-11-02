@@ -1,6 +1,8 @@
 /**
  * `event_counts_15m`: how many of each event happened in each UTC quarter
  * hour, by the hour they arrived in (`COUNTS_SCHEMA` says why it exists).
+ * Each event counted as many as it stands for, its visitor sampled (`weight`
+ * in `common.ts`): what is written, checked and read alike.
  *
  * Three queries. The first two are reconciliation's, which writes the table
  * and checks it (`packages/rollup/src/counts.ts`): the events table's counts
@@ -10,7 +12,7 @@
  */
 
 import { catalogOf, DATED_AHEAD_MS, quantizeWindow, RAW_LAG_MS } from "./catalog.ts";
-import { lateOf, lateScans, lateSql, projectOf, projectWhere } from "./common.ts";
+import { lateOf, lateScans, lateSql, projectOf, projectWhere, weight } from "./common.ts";
 import { DIALECTS, literal, MAX_LIMIT, timestamp } from "./dialect.ts";
 import type { BuildOptions, QueryPlan, Scan, TableOptions, TimeWindow } from "./types.ts";
 
@@ -33,7 +35,7 @@ export function countEvents(arrivals: TimeWindow, given: TableOptions = {}): Que
     date_trunc('hour', ingested_at) AS arrived,
     ${dialect.quarterHour("timestamp")} AS bucket,
     event,
-    count(*) AS events
+    sum(${weight()}) AS events
 FROM ${catalog.events}
 WHERE __ingest_ts >= ${timestamp(new Date(arrivals.from.getTime() - SKEW_MS))}
   AND __ingest_ts < ${timestamp(new Date(arrivals.to.getTime() + SKEW_MS))}
@@ -43,13 +45,20 @@ GROUP BY 1, 2, 3, 4
 LIMIT ${MAX_LIMIT}`;
 	return {
 		sql,
-		reads: ["project_id", "ingested_at", "timestamp", "event", "__ingest_ts"],
+		reads: ["project_id", "ingested_at", "timestamp", "event", "sample_interval", "__ingest_ts"],
 		tables: [],
 		source: "raw",
 		scans: [
 			{
 				table: "events",
-				columns: ["project_id", "ingested_at", "timestamp", "event", "__ingest_ts"],
+				columns: [
+					"project_id",
+					"ingested_at",
+					"timestamp",
+					"event",
+					"sample_interval",
+					"__ingest_ts",
+				],
 				ingest: {
 					from: new Date(arrivals.from.getTime() - SKEW_MS),
 					to: new Date(arrivals.to.getTime() + SKEW_MS),
@@ -165,7 +174,7 @@ export function countedRows(
 			: [`__ingest_ts >= ${at(split - SKEW_MS)}`, `__ingest_ts < ${at(arrivedTo)}`];
 	const bucketed = (
 		where: string[],
-	) => `    SELECT ${dialect.quarterHour("timestamp")} AS bucket, count(*) AS events
+	) => `    SELECT ${dialect.quarterHour("timestamp")} AS bucket, sum(${weight()}) AS events
     FROM ${catalog.events}
     WHERE ${[project, ...where].join("\n      AND ")}${only}
     GROUP BY 1`;
@@ -198,6 +207,7 @@ export function countedRows(
 		"project_id",
 		"timestamp",
 		"ingested_at",
+		"sample_interval",
 		"__ingest_ts",
 		...(only ? ["event"] : []),
 	];

@@ -402,7 +402,9 @@ describe("what a question reads", () => {
 		expect(plain.reads).not.toContain("event_id");
 		expect(plain.reads).not.toContain("person_key");
 		const deduped = trendQuery(trendOf({ dedupe: true }), RAW);
-		expect(deduped.sql).toContain("count(DISTINCT id)");
+		// Each event id once, as many as it stands for.
+		expect(deduped.sql).toContain("e.event_id AS id");
+		expect(deduped.sql).toContain("min(w) AS w");
 		expect(deduped.reads).toContain("event_id");
 	});
 

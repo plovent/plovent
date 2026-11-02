@@ -4,7 +4,10 @@
  * checks it with.
  *
  * It holds one row per project, UTC day, person and event name — how many
- * times, and when first and last. `trends.ts` and `retention.ts` answer from
+ * times, and when first and last; and how many people its person stands for,
+ * sampled past a budget (`sample_interval`, the least of its events'), the
+ * count weighted already: each event as many as it stands for (`weight` in
+ * `common.ts`). Every query here that builds or checks it weighs them so. `trends.ts` and `retention.ts` answer from
  * it whatever needs nothing finer: a trend's `total`, `dau`, active and
  * per-person maths, and recurring retention, with no filter or breakdown, in
  * UTC, by the day or longer. A funnel never can: PostHog's definition needs
@@ -61,7 +64,7 @@ import {
 	RAW_LAG_MS,
 	ROLLUP_LAG_MS,
 } from "./catalog.ts";
-import { inList, lateOf, lateScans, lateSql, projectOf, projectWhere } from "./common.ts";
+import { inList, lateOf, lateScans, lateSql, projectOf, projectWhere, weight } from "./common.ts";
 import { literal, MAX_LIMIT, timestamp } from "./dialect.ts";
 import type {
 	BuildOptions,
@@ -95,15 +98,32 @@ function rollupOptions(given: TableOptions = {}): { catalog: Catalog; lags: Roll
 const SKEW_MS = 5 * 60_000;
 
 /** A column of the rows a reader aggregates, and how raw events make it. */
-export type RolledColumn = "day" | "person_key" | "event" | "events" | "first_ts" | "last_ts";
+export type RolledColumn =
+	| "day"
+	| "person_key"
+	| "event"
+	| "events"
+	| "first_ts"
+	| "last_ts"
+	| "sample_interval";
+
+/** The columns raw events make by aggregating, which a reader's rows are not grouped by. */
+const AGGREGATED: ReadonlySet<RolledColumn> = new Set([
+	"events",
+	"first_ts",
+	"last_ts",
+	"sample_interval",
+]);
 
 const RAW_FORM: Record<RolledColumn, string> = {
 	day: "date_trunc('day', timestamp) AS day",
 	person_key: "person_key",
 	event: "event",
-	events: "count(*) AS events",
+	// Each event as many as it stands for, as ingest's rows count them.
+	events: `sum(${weight()}) AS events`,
 	first_ts: "min(timestamp) AS first_ts",
 	last_ts: "max(timestamp) AS last_ts",
+	sample_interval: "min(sample_interval) AS sample_interval",
 };
 
 const HOUR_MS = 3_600_000;
@@ -216,9 +236,7 @@ export function rolledRows(
 	if (split === null && ranges.length === 0)
 		return { cte: `${name} AS (\n${rollup}\n)`, scans: [rollupScan], window: asked };
 
-	const keys = columns.flatMap((column, index) =>
-		column === "events" || column === "first_ts" || column === "last_ts" ? [] : [index + 1],
-	);
+	const keys = columns.flatMap((column, index) => (AGGREGATED.has(column) ? [] : [index + 1]));
 	// What the rollup's rows leave to raw events: arrivals from the split to the
 	// lag's end, and late ones from wherever the rows' arrivals end.
 	const start = split ?? arrivedTo;
@@ -243,7 +261,11 @@ export function rolledRows(
 		columns: [
 			...new Set([
 				...columns.map((column) =>
-					column === "day" || column === "first_ts" ? "timestamp" : column,
+					column === "day" || column === "first_ts"
+						? "timestamp"
+						: column === "events"
+							? "sample_interval"
+							: column,
 				),
 				"project_id",
 				"ingested_at",
@@ -251,7 +273,7 @@ export function rolledRows(
 				...(only ? ["event"] : []),
 				"__ingest_ts",
 			]),
-		].filter((column) => column !== "events"),
+		],
 		...(names?.length ? { names } : {}),
 		...(split === null
 			? { ingest: late[0] as TimeWindow, late: late.slice(1) }
@@ -325,9 +347,10 @@ export function aggregateSlice(
     person_key,
     event,
     date_trunc('hour', ingested_at) AS arrived,
-    count(*) AS events,
+    sum(${weight()}) AS events,
     min(timestamp) AS first_ts,
-    max(timestamp) AS last_ts
+    max(timestamp) AS last_ts,
+    min(sample_interval) AS sample_interval
 FROM ${catalog.events}
 WHERE __ingest_ts >= ${timestamp(slice.from)}
   AND __ingest_ts < ${timestamp(slice.to)}${within}
@@ -336,7 +359,15 @@ LIMIT ${MAX_LIMIT}`;
 
 	return {
 		sql,
-		reads: ["project_id", "person_key", "event", "timestamp", "ingested_at", "__ingest_ts"],
+		reads: [
+			"project_id",
+			"person_key",
+			"event",
+			"timestamp",
+			"ingested_at",
+			"sample_interval",
+			"__ingest_ts",
+		],
 		tables: [],
 		source: "raw",
 	};
@@ -365,7 +396,7 @@ export function reconcileEvents(arrivals: TimeWindow, given?: TableOptions): Que
     date_trunc('hour', ingested_at) AS arrived,
     date_trunc('day', timestamp) AS day,
     event,
-    count(*) AS events,
+    sum(${weight()}) AS events,
     count(DISTINCT person_key) AS persons
 FROM ${catalog.events}
 WHERE __ingest_ts >= ${timestamp(new Date(arrivals.from.getTime() - SKEW_MS))}
@@ -376,7 +407,7 @@ GROUP BY 1, 2, 3
 LIMIT ${MAX_LIMIT}`;
 	return {
 		sql,
-		reads: ["ingested_at", "timestamp", "event", "person_key", "__ingest_ts"],
+		reads: ["ingested_at", "timestamp", "event", "person_key", "sample_interval", "__ingest_ts"],
 		tables: [],
 		source: "raw",
 	};
@@ -465,9 +496,10 @@ export function eventCells(hour: TimeWindow, given?: TableOptions, shard?: KeySh
     person_key,
     event,
     ${AHEAD} AS ahead,
-    count(*) AS events,
+    sum(${weight()}) AS events,
     min(timestamp) AS first_ts,
-    max(timestamp) AS last_ts
+    max(timestamp) AS last_ts,
+    min(sample_interval) AS sample_interval
 FROM ${catalog.events}
 WHERE __ingest_ts >= ${timestamp(new Date(hour.from.getTime() - SKEW_MS))}
   AND __ingest_ts < ${timestamp(new Date(hour.to.getTime() + SKEW_MS))}
@@ -477,7 +509,15 @@ GROUP BY 1, 2, 3, 4, 5
 LIMIT ${MAX_LIMIT}`;
 	return {
 		sql,
-		reads: ["project_id", "timestamp", "person_key", "event", "ingested_at", "__ingest_ts"],
+		reads: [
+			"project_id",
+			"timestamp",
+			"person_key",
+			"event",
+			"ingested_at",
+			"sample_interval",
+			"__ingest_ts",
+		],
 		tables: [],
 		source: "raw",
 	};

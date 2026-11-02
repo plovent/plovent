@@ -85,7 +85,10 @@ describe("discovery's SQL", () => {
 		// A document at a time, each within Basin SQL's cap on JSON (`json.ts`).
 		expect(sql).toContain(`unnest(${R2SQL.jsonPartKeys("part")}) AS k`);
 		expect(sql).toContain(`unnest(coalesce(${R2SQL.jsonParts("properties")}, `);
-		expect(sql).toContain(`count(${R2SQL.jsonNumber("part", "k")}) AS numbers`);
+		// Each event as many as it stands for (`weight`).
+		expect(sql).toContain(
+			`sum(CASE WHEN (${R2SQL.jsonNumber("part", "k")}) IS NOT NULL THEN w ELSE 0 END)`,
+		);
 		expect(sql).not.toContain("UNION");
 	});
 
@@ -98,7 +101,7 @@ describe("discovery's SQL", () => {
 		expect(url.reads).toContain("url");
 		expect(url.reads).not.toContain("properties");
 		expect(promotedProperties({ window: WINDOW }, { project: "test" }).sql).toContain(
-			"count(url) AS url_present",
+			"sum(CASE WHEN (url) IS NOT NULL THEN coalesce(sample_interval, 1) ELSE 0 END)",
 		);
 	});
 
@@ -145,7 +148,8 @@ describe.skipIf(!hasDuckDb())("discovery's answers, through DuckDB", () => {
 			                   NULL::VARCHAR AS lib_version, NULL::VARCHAR AS decision_id, NULL::VARCHAR AS os,
 			                   NULL::VARCHAR AS country, NULL::VARCHAR AS region, NULL::VARCHAR AS city,
 			                   NULL::VARCHAR AS device_type, NULL::VARCHAR AS host, NULL::VARCHAR AS pathname,
-			                   NULL::VARCHAR AS referring_domain, NULL::VARCHAR AS utm_source, NULL::VARCHAR AS utm_medium, NULL::VARCHAR AS utm_campaign, NULL::VARCHAR AS utm_term, NULL::VARCHAR AS utm_content) n)
+			                   NULL::VARCHAR AS referring_domain, NULL::VARCHAR AS utm_source, NULL::VARCHAR AS utm_medium, NULL::VARCHAR AS utm_campaign, NULL::VARCHAR AS utm_term, NULL::VARCHAR AS utm_content,
+			                   NULL::INTEGER AS sample_interval) n)
 			 TO '${events}' (FORMAT PARQUET);
 			 -- The project's, and another's sharing the table: the same events, other values.
 			 COPY (SELECT timestamp AS __ingest_ts, 'test' AS project_id, * FROM read_parquet('${events}')

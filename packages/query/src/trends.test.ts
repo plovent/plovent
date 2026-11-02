@@ -18,6 +18,7 @@ import { actionsApart, type FilterNode, type Property } from "./filters.ts";
 import { type LateCell, lateHoursOf, rangesOf } from "./late.ts";
 import { comparable, datafusionWith, hasUv } from "./engines.fixture.ts";
 import { type Made, type MadeGroup, madeEngine, madeFusionTables } from "./made.fixture.ts";
+import { withWeights } from "./weighed.fixture.ts";
 import { aggregateSlice, lateCells } from "./rollup.ts";
 import type { BuildOptions, LateArrivals, TimeWindow } from "./types.ts";
 import type { CohortPlan } from "./cohorts.ts";
@@ -2470,7 +2471,7 @@ describe.skipIf(!hasDuckDb() || !hasUv())("an event stored twice, in both engine
 	];
 	const { engine, done } = madeEngine(events, []);
 	afterAll(done);
-	const tables = madeFusionTables(events, []);
+	const tables = withWeights(madeFusionTables(events, []));
 	const options = (dialect: "duckdb" | "r2sql"): BuildOptions => ({
 		project: "test",
 		catalog: LOCAL_CATALOG,

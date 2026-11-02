@@ -52,7 +52,7 @@ describe.skipIf(!hasDuckDb())("the count table's ledger", () => {
 			          TIMESTAMP '2026-09-20 10:00:00' + to_seconds(i * 37) AS timestamp,
 			          TIMESTAMP '2026-09-20 10:00:00' + to_seconds(i * 37 + (i % 5) * 60) AS ingested_at,
 			          TIMESTAMP '2026-09-20 10:00:00' + to_seconds(i * 37 + (i % 5) * 60 + 30) AS __ingest_ts,
-			          printf('%016x', i % 20) AS person_key
+			          printf('%016x', i % 20) AS person_key, CAST(NULL AS INTEGER) AS sample_interval
 			   FROM range(0, 1000) t(i))
 			   ${without ? `WHERE person_key <> '${without}'` : ""})
 			 TO '${events}' (FORMAT PARQUET);`,

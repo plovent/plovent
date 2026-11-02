@@ -16,7 +16,8 @@ Needs a JVM (Java 17 or 21). Part of `pnpm verify`.
 The rollup is wrong for an hour of arrivals — a send lost, another landed
 twice — and right either side. Rebuilt for that hour, it holds exactly what
 the events that arrived in it add up to, in the rollup's own columns and
-order, and the hours either side are as they were. A dry run changes
+order — a sampled person's events each as many as it stands for, the row
+their least — and the hours either side are as they were. A dry run changes
 nothing, and a range that is not whole hours, or runs backwards, or says no
 offset, is refused before anything is read.
 """
@@ -38,7 +39,7 @@ from spark_testing import check, create, insert, session
 NS = "ns"
 ROLLUP, EVENTS = f"r2.{NS}.person_event_daily", f"r2.{NS}.events"
 
-# (event_id, person_key, event, happened, arrived)
+# (event_id, person_key, event, happened, arrived[, sample_interval])
 ARRIVALS = [
     ("e1", "k1", "$pageview", "2026-09-20 10:01:00", "2026-09-20 10:02:00"),
     ("e2", "k1", "$pageview", "2026-09-20 10:30:00", "2026-09-20 10:31:00"),
@@ -46,18 +47,21 @@ ARRIVALS = [
     ("e3", "k1", "$pageview", "2026-09-20 11:05:00", "2026-09-20 11:06:00"),
     ("e4", "k1", "$pageview", "2026-09-20 11:40:00", "2026-09-20 11:41:00"),
     ("e5", "k1", "click", "2026-09-20 11:10:00", "2026-09-20 11:12:00"),
-    ("e6", "k2", "$pageview", "2026-09-20 11:20:00", "2026-09-20 11:21:00"),
+    # k2 sampled one in three: each event stands for three.
+    ("e6", "k2", "$pageview", "2026-09-20 11:20:00", "2026-09-20 11:21:00", 3),
     # Happened the day before, arrived in the hour: the day it happened.
     ("e7", "k3", "signup", "2026-09-19 23:59:00", "2026-09-20 11:00:30"),
     # Dated past the hour they arrived in: a row for each time (ROLLUP_SCHEMA).
     ("e9", "k1", "$pageview", "2026-09-20 15:00:00", "2026-09-20 11:30:00"),
     ("e10", "k1", "$pageview", "2026-09-20 15:00:00", "2026-09-20 11:31:00"),
     ("e11", "k1", "$pageview", "2026-09-20 19:00:00", "2026-09-20 11:32:00"),
-    ("e8", "k2", "$pageview", "2026-09-20 12:10:00", "2026-09-20 12:11:00"),
+    ("e8", "k2", "$pageview", "2026-09-20 12:10:00", "2026-09-20 12:11:00", 3),
 ]
 
 
-def event(event_id: str, key: str, name: str, happened: str, arrived: str) -> dict:
+def event(
+    event_id: str, key: str, name: str, happened: str, arrived: str, weight: int | None = None
+) -> dict:
     # Pipelines stamps a row a few seconds after the Worker received it.
     stamped = dt.datetime.fromisoformat(arrived) + dt.timedelta(seconds=20)
     return {
@@ -74,11 +78,20 @@ def event(event_id: str, key: str, name: str, happened: str, arrived: str) -> di
         "person_properties": "{}",
         "person_mode": "full",
         "groups": "{}",
+        "sample_interval": weight,
     }
 
 
 def cell(
-    key: str, name: str, day: str, events: int, first: str, last: str, hour: str, arrived: str
+    key: str,
+    name: str,
+    day: str,
+    events: int,
+    first: str,
+    last: str,
+    hour: str,
+    arrived: str,
+    weight: int | None = None,
 ) -> dict:
     return {
         "__ingest_ts": arrived,
@@ -90,6 +103,7 @@ def cell(
         "first_ts": first,
         "last_ts": last,
         "slice": hour,
+        "sample_interval": weight,
     }
 
 
@@ -98,22 +112,22 @@ def cell(
 ROLLUP_ROWS = [
     cell("k1", "$pageview", "2026-09-20", 2, "2026-09-20 10:01:00", "2026-09-20 10:30:00", "2026-09-20 10:00:00", "2026-09-20 10:02:00"),
     cell("k1", "$pageview", "2026-09-20", 2, "2026-09-20 11:05:00", "2026-09-20 11:40:00", "2026-09-20 11:00:00", "2026-09-20 11:06:00"),
-    cell("k2", "$pageview", "2026-09-20", 1, "2026-09-20 11:20:00", "2026-09-20 11:20:00", "2026-09-20 11:00:00", "2026-09-20 11:21:00"),
-    cell("k2", "$pageview", "2026-09-20", 1, "2026-09-20 11:20:00", "2026-09-20 11:20:00", "2026-09-20 11:00:00", "2026-09-20 11:21:00"),
+    cell("k2", "$pageview", "2026-09-20", 3, "2026-09-20 11:20:00", "2026-09-20 11:20:00", "2026-09-20 11:00:00", "2026-09-20 11:21:00", 3),
+    cell("k2", "$pageview", "2026-09-20", 3, "2026-09-20 11:20:00", "2026-09-20 11:20:00", "2026-09-20 11:00:00", "2026-09-20 11:21:00", 3),
     cell("k3", "signup", "2026-09-19", 1, "2026-09-19 23:59:00", "2026-09-19 23:59:00", "2026-09-20 11:00:00", "2026-09-20 11:00:30"),
-    cell("k2", "$pageview", "2026-09-20", 1, "2026-09-20 12:10:00", "2026-09-20 12:10:00", "2026-09-20 12:00:00", "2026-09-20 12:11:00"),
+    cell("k2", "$pageview", "2026-09-20", 3, "2026-09-20 12:10:00", "2026-09-20 12:10:00", "2026-09-20 12:00:00", "2026-09-20 12:11:00", 3),
 ]
 # fmt: on
 
-# (person, event, day, events, first, last, slice, __ingest_ts): the 11:00 hour, from its events.
+# (person, event, day, events, first, last, slice, __ingest_ts, sample_interval): the 11:00 hour, from its events.
 # fmt: off
 REBUILT = [
-    ("k1", "$pageview", "2026-09-20", 1, "2026-09-20 19:00:00", "2026-09-20 19:00:00", "2026-09-20 11:00:00", "2026-09-20 11:32:00"),
-    ("k1", "$pageview", "2026-09-20", 2, "2026-09-20 11:05:00", "2026-09-20 11:40:00", "2026-09-20 11:00:00", "2026-09-20 11:06:00"),
-    ("k1", "$pageview", "2026-09-20", 2, "2026-09-20 15:00:00", "2026-09-20 15:00:00", "2026-09-20 11:00:00", "2026-09-20 11:30:00"),
-    ("k1", "click", "2026-09-20", 1, "2026-09-20 11:10:00", "2026-09-20 11:10:00", "2026-09-20 11:00:00", "2026-09-20 11:12:00"),
-    ("k2", "$pageview", "2026-09-20", 1, "2026-09-20 11:20:00", "2026-09-20 11:20:00", "2026-09-20 11:00:00", "2026-09-20 11:21:00"),
-    ("k3", "signup", "2026-09-19", 1, "2026-09-19 23:59:00", "2026-09-19 23:59:00", "2026-09-20 11:00:00", "2026-09-20 11:00:30"),
+    ("k1", "$pageview", "2026-09-20", 1, "2026-09-20 19:00:00", "2026-09-20 19:00:00", "2026-09-20 11:00:00", "2026-09-20 11:32:00", None),
+    ("k1", "$pageview", "2026-09-20", 2, "2026-09-20 11:05:00", "2026-09-20 11:40:00", "2026-09-20 11:00:00", "2026-09-20 11:06:00", None),
+    ("k1", "$pageview", "2026-09-20", 2, "2026-09-20 15:00:00", "2026-09-20 15:00:00", "2026-09-20 11:00:00", "2026-09-20 11:30:00", None),
+    ("k1", "click", "2026-09-20", 1, "2026-09-20 11:10:00", "2026-09-20 11:10:00", "2026-09-20 11:00:00", "2026-09-20 11:12:00", None),
+    ("k2", "$pageview", "2026-09-20", 3, "2026-09-20 11:20:00", "2026-09-20 11:20:00", "2026-09-20 11:00:00", "2026-09-20 11:21:00", 3),
+    ("k3", "signup", "2026-09-19", 1, "2026-09-19 23:59:00", "2026-09-19 23:59:00", "2026-09-20 11:00:00", "2026-09-20 11:00:30", None),
 ]
 # fmt: on
 
@@ -125,7 +139,8 @@ def rollup(spark, hour: str | None = None) -> list[tuple]:
         tuple(r)
         for r in spark.sql(
             f"""SELECT person_key, event, date_format(day, 'yyyy-MM-dd'), events, date_format(first_ts, '{fmt}'),
-                       date_format(last_ts, '{fmt}'), date_format(slice, '{fmt}'), date_format(__ingest_ts, '{fmt}')
+                       date_format(last_ts, '{fmt}'), date_format(slice, '{fmt}'), date_format(__ingest_ts, '{fmt}'),
+                       sample_interval
                 FROM {ROLLUP} {where}"""
         ).collect()
     )

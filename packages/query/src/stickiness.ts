@@ -24,6 +24,13 @@
  * The rollup answers a series with no filters and no `interval_count`, by
  * the day or longer, in UTC: its rows are a person's day with an event, and
  * how many times they did it.
+ *
+ * Weighted (`weight` in `common.ts`): a person counts as many people as
+ * they stand for, their least weight, and is active by their own events,
+ * kept whole, as they are; a group, or an expression's value, which copies
+ * of a person share, counts once, and is active by every copy's events,
+ * each counted as many as it stands for. So each row is `c`, the events it
+ * counts towards the criteria, and `w`, its actor's weight.
  */
 
 import { quantizeWindow, startsOnDay } from "./catalog.ts";
@@ -38,6 +45,7 @@ import {
 	personsNowCte,
 	sideScans,
 	unique,
+	weight,
 	windowScanOf,
 	windowSql,
 } from "./common.ts";
@@ -190,8 +198,9 @@ function rollable(query: StickinessQuery, series: StickinessSeries, given: Build
 }
 
 /**
- * A series' events, as rows of `(person, idx, c)`: its actor, the period, one
- * event; and, `ts`, each event's time, for who the number counts.
+ * A series' events, as rows of `(person, idx, c, w)`: its actor, the period,
+ * the events it counts for, and its actor's weight; and, `ts`, each event's
+ * time, for who the number counts.
  */
 function eventRows(
 	query: StickinessQuery,
@@ -205,7 +214,13 @@ function eventRows(
 	const { catalog, dialect, lag } = b;
 	const window = stickinessWindow(query);
 	const current = query.person_properties === "current";
-	const columns = new Set<string>(["project_id", "__ingest_ts", "timestamp", "person_key"]);
+	const columns = new Set<string>([
+		"project_id",
+		"__ingest_ts",
+		"timestamp",
+		"person_key",
+		"sample_interval",
+	]);
 	const where = [windowSql(window, b, "e.")];
 	if (series.event !== null) {
 		where.push(`e.event = ${literal(series.event)}`);
@@ -232,8 +247,11 @@ function eventRows(
 	// People as they are now, only where a filter reads a person property.
 	const now = current && filterProperties(filters).some((p) => p.type === "person");
 	const grouped = groupTypesOf(filterProperties(filters));
+	// A person's own events, as they are; a value copies share, every copy's.
+	const shared = Boolean(series.sql || series.group);
+	const counts = shared ? `${weight("e")} AS c, 1 AS w` : `1 AS c, ${weight("e")} AS w`;
 	const cte = `${name} AS (
-    SELECT ${actor} AS person, ${period} AS idx, 1 AS c${ts ? ", e.timestamp AS ts" : ""}
+    SELECT ${actor} AS person, ${period} AS idx, ${counts}${ts ? ", e.timestamp AS ts" : ""}
     FROM ${catalog.events} e${personJoins(catalog, now)}${groupJoins(b, grouped, row.groups ?? new Map(), "e.")}
     WHERE ${where.join("\n      AND ")}
 )`;
@@ -357,15 +375,17 @@ export function stickinessQuery(input: StickinessQuery, given: BuildOptions): Qu
 		if (rollable(query, series, given)) {
 			const rows = rolledRows(
 				window,
-				["day", "person_key", "events"],
+				["day", "person_key", "events", "sample_interval"],
 				given,
 				series.event === null ? undefined : [series.event],
 				`${name}_rolled`,
 			);
+			// A row's events are weighted: its person's own are as many over their weight.
 			ctes.push(
 				rows.cte,
 				`${name} AS (
-    SELECT coalesce(ov.person_key, r.person_key) AS person, ${periodOf("r.day", "UTC")} AS idx, r.events AS c
+    SELECT coalesce(ov.person_key, r.person_key) AS person, ${periodOf("r.day", "UTC")} AS idx,
+        r.events / ${weight("r")} AS c, ${weight("r")} AS w
     FROM ${name}_rolled r
     LEFT JOIN overrides ov ON r.person_key = ov.from_person_key
 )`,
@@ -381,10 +401,10 @@ export function stickinessQuery(input: StickinessQuery, given: BuildOptions): Qu
 			persons++;
 			if (rows.now) personsNow++;
 		}
-		selects.push(`SELECT ${index} AS series, n, count(*) AS actors
+		selects.push(`SELECT ${index} AS series, n, CAST(sum(w) AS BIGINT) AS actors
 FROM (
-    SELECT person, count(*) AS n
-    FROM (SELECT person, idx FROM ${name} GROUP BY person, idx HAVING ${having}) a
+    SELECT person, count(*) AS n, min(w) AS w
+    FROM (SELECT person, idx, min(w) AS w FROM ${name} GROUP BY person, idx HAVING ${having}) a
     GROUP BY person
 ) t
 GROUP BY n`);

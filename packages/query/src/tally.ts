@@ -9,6 +9,10 @@
  * `person_overrides`, by person id, since a person's object is named by it;
  * and only a person the persons table has ever held, since a visitor who
  * never became one has no object to fold into, and no cohort holds them.
+ *
+ * Counted as they are, not weighted (`weight` in `common.ts`): a seed is one
+ * person's own events, and a person sampled past a budget is kept whole, so
+ * what they did is what their object folds, as many times as they did it.
  */
 
 import { DATED_AHEAD_MS } from "./catalog.ts";

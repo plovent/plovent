@@ -54,6 +54,7 @@ describe("differences", () => {
 				first_ts: "2026-09-20T10:00:00.000Z",
 				last_ts: "2026-09-20T10:30:00.000Z",
 				slice: "2026-09-20T10:00:00.000Z",
+				sample_interval: null,
 			},
 			{
 				...cell("c", 1),
@@ -61,6 +62,7 @@ describe("differences", () => {
 				first_ts: "2026-09-20T10:05:00.000Z",
 				last_ts: "2026-09-20T10:30:00.000Z",
 				slice: "2026-09-20T10:00:00.000Z",
+				sample_interval: null,
 			},
 		]);
 		expect(unmendable).toBe(0);
@@ -87,6 +89,7 @@ describe("differences", () => {
 				first_ts: "2026-09-20T15:00:00.000Z",
 				last_ts: "2026-09-20T15:00:00.000Z",
 				slice: "2026-09-20T10:00:00.000Z",
+				sample_interval: null,
 			},
 		]);
 		const mixed = differences(
@@ -99,6 +102,16 @@ describe("differences", () => {
 			[1, "2026-09-20T15:00:00.000Z"],
 			[-1, "2026-09-20T10:00:00.000Z"],
 		]);
+	});
+
+	it("sends a sampled person's difference weighted, with their least weight", () => {
+		// Two events of a person sampled one in three stand for six; the rollup holds one's three.
+		const { records } = differences(
+			[{ ...cell("s", 6), sample_interval: 3 }],
+			[{ ...cell("s", 3), sample_interval: 3 }],
+			at("2026-09-20T10:00:00Z"),
+		);
+		expect(records.map((r) => [r.events, r.sample_interval])).toEqual([[3, 3]]);
 	});
 
 	it("counts a person the events table does not have as unmendable, and sends nothing for them", () => {
@@ -122,7 +135,7 @@ describe.skipIf(!hasDuckDb())("mending the rollup", () => {
 			              TIMESTAMP '2026-09-20 10:00:00' + to_seconds(i * 37) AS timestamp,
 			              TIMESTAMP '2026-09-20 10:00:00' + to_seconds(i * 37 + (i % 4) * 60) AS ingested_at,
 			              TIMESTAMP '2026-09-20 10:00:00' + to_seconds(i * 37 + (i % 4) * 60 + 30) AS __ingest_ts,
-			              printf('%016x', i % 20) AS person_key
+			              printf('%016x', i % 20) AS person_key, CAST(NULL AS INTEGER) AS sample_interval
 			       FROM range(0, 600) t(i))
 			 TO '${events()}' (FORMAT PARQUET);`,
 		]);

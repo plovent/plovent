@@ -76,6 +76,11 @@ export interface RollupRecord extends Record<string, unknown> {
 	first_ts: string;
 	last_ts: string;
 	slice: string;
+	/**
+	 * How many people its person stands for, sampled past a budget: the least
+	 * `sample_interval` of its events, null for 1. `events` is weighted.
+	 */
+	sample_interval: number | null;
 }
 
 export interface RollupStream {
@@ -330,7 +335,13 @@ export function toRollupRecord(row: Record<string, unknown>): RollupRecord {
 		first_ts: rfc3339(row.first_ts),
 		last_ts: rfc3339(row.last_ts),
 		slice: rfc3339(row.arrived),
+		sample_interval: weightOf(row.sample_interval),
 	};
+}
+
+/** A row's `sample_interval` as the stream takes it: a whole number, or null for 1. */
+export function weightOf(value: unknown): number | null {
+	return value === null || value === undefined ? null : Number(value);
 }
 
 /**

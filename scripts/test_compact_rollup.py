@@ -17,7 +17,8 @@ A settled day of rows as ingest writes them — a row per request, person, day
 and event — becomes a row per person, day, event and hour of arrival: the
 events summed, the first time the least, the last the greatest; a row of an
 event dated past the hour it arrived in stays apart, by its time, as ingest
-keeps it. Every hour of arrival keeps exactly its events and its people, which
+keeps it; a sampled person's rows keep their weighted events, summed, and
+their least weight. Every hour of arrival keeps exactly its events and its people, which
 is what reconciliation
 compares; a day still arriving, or already compact, is left alone; and a day
 changed after the run read it is not overwritten, so an erasure committed
@@ -42,7 +43,15 @@ TABLE = f"r2.{NS}.{compact_rollup.TABLE}"
 NOW = dt.datetime(2026, 9, 22, 12, 0)  # noqa: DTZ001 - UTC without a zone, as the tables keep time
 
 
-def row(person: str, event: str, arrived: str, events: int, first: str, last: str) -> dict:
+def row(
+    person: str,
+    event: str,
+    arrived: str,
+    events: int,
+    first: str,
+    last: str,
+    weight: int | None = None,
+) -> dict:
     """A row as ingest writes it: one request's events of one person and name, at `arrived`."""
     return {
         "__ingest_ts": arrived,
@@ -54,24 +63,27 @@ def row(person: str, event: str, arrived: str, events: int, first: str, last: st
         "first_ts": first,
         "last_ts": last,
         "slice": arrived,
+        "sample_interval": weight,
     }
 
 
+# fmt: off
 ROWS = [
     # 2026-09-20, settled: k1's pageviews in three requests at 10:xx, one at 11:xx.
     row("k1", "$pageview", "2026-09-20 10:05:00", 2, "2026-09-20 10:04:00", "2026-09-20 10:04:30"),
     row("k1", "$pageview", "2026-09-20 10:20:00", 1, "2026-09-20 10:19:00", "2026-09-20 10:19:00"),
     row("k1", "$pageview", "2026-09-20 10:55:00", 3, "2026-09-20 10:50:00", "2026-09-20 10:54:00"),
     row("k1", "$pageview", "2026-09-20 11:10:00", 1, "2026-09-20 11:09:00", "2026-09-20 11:09:00"),
-    # k1's click, and k2's pageviews in the same hour: their own rows.
+    # k1's click, and k2's pageviews in the same hour: their own rows. k2 is
+    # sampled one in two, each of their events counted twice.
     row("k1", "click", "2026-09-20 10:30:00", 1, "2026-09-20 10:29:00", "2026-09-20 10:29:00"),
-    row("k2", "$pageview", "2026-09-20 10:06:00", 1, "2026-09-20 10:05:00", "2026-09-20 10:05:00"),
-    row("k2", "$pageview", "2026-09-20 10:40:00", 4, "2026-09-20 10:30:00", "2026-09-20 10:39:00"),
+    row("k2", "$pageview", "2026-09-20 10:06:00", 2, "2026-09-20 10:05:00", "2026-09-20 10:05:00", 2),
+    row("k2", "$pageview", "2026-09-20 10:40:00", 8, "2026-09-20 10:30:00", "2026-09-20 10:39:00", 2),
     # k2's pageviews dated past the hour they arrived in, each a row of its own
     # (ROLLUP_SCHEMA): two dated 14:00 from two requests, one dated 16:00.
-    row("k2", "$pageview", "2026-09-20 10:41:00", 1, "2026-09-20 14:00:00", "2026-09-20 14:00:00"),
-    row("k2", "$pageview", "2026-09-20 10:50:00", 1, "2026-09-20 14:00:00", "2026-09-20 14:00:00"),
-    row("k2", "$pageview", "2026-09-20 10:52:00", 1, "2026-09-20 16:00:00", "2026-09-20 16:00:00"),
+    row("k2", "$pageview", "2026-09-20 10:41:00", 2, "2026-09-20 14:00:00", "2026-09-20 14:00:00", 2),
+    row("k2", "$pageview", "2026-09-20 10:50:00", 2, "2026-09-20 14:00:00", "2026-09-20 14:00:00", 2),
+    row("k2", "$pageview", "2026-09-20 10:52:00", 2, "2026-09-20 16:00:00", "2026-09-20 16:00:00", 2),
     # An event that happened the day before it arrived: the day it happened.
     row("k3", "signup", "2026-09-20 00:10:00", 1, "2026-09-19 23:59:00", "2026-09-19 23:59:00"),
     row("k3", "signup", "2026-09-20 00:30:00", 1, "2026-09-19 23:58:00", "2026-09-19 23:58:00"),
@@ -81,17 +93,18 @@ ROWS = [
     row("k1", "$pageview", "2026-09-22 09:05:00", 1, "2026-09-22 09:04:00", "2026-09-22 09:04:00"),
     row("k1", "$pageview", "2026-09-22 09:15:00", 1, "2026-09-22 09:14:00", "2026-09-22 09:14:00"),
 ]
+# fmt: on
 
-# (person, event, day, hour of arrival, events, first, last, __ingest_ts)
+# (person, event, day, hour of arrival, events, first, last, __ingest_ts, sample_interval)
 # fmt: off
 COMPACTED = {
-    ("k1", "$pageview", "2026-09-20", "2026-09-20 10:00:00", 6, "2026-09-20 10:04:00", "2026-09-20 10:54:00", "2026-09-20 10:05:00"),
-    ("k1", "$pageview", "2026-09-20", "2026-09-20 11:00:00", 1, "2026-09-20 11:09:00", "2026-09-20 11:09:00", "2026-09-20 11:10:00"),
-    ("k1", "click", "2026-09-20", "2026-09-20 10:00:00", 1, "2026-09-20 10:29:00", "2026-09-20 10:29:00", "2026-09-20 10:30:00"),
-    ("k2", "$pageview", "2026-09-20", "2026-09-20 10:00:00", 5, "2026-09-20 10:05:00", "2026-09-20 10:39:00", "2026-09-20 10:06:00"),
-    ("k2", "$pageview", "2026-09-20", "2026-09-20 10:00:00", 2, "2026-09-20 14:00:00", "2026-09-20 14:00:00", "2026-09-20 10:41:00"),
-    ("k2", "$pageview", "2026-09-20", "2026-09-20 10:00:00", 1, "2026-09-20 16:00:00", "2026-09-20 16:00:00", "2026-09-20 10:52:00"),
-    ("k3", "signup", "2026-09-19", "2026-09-20 00:00:00", 2, "2026-09-19 23:58:00", "2026-09-19 23:59:00", "2026-09-20 00:10:00"),
+    ("k1", "$pageview", "2026-09-20", "2026-09-20 10:00:00", 6, "2026-09-20 10:04:00", "2026-09-20 10:54:00", "2026-09-20 10:05:00", None),
+    ("k1", "$pageview", "2026-09-20", "2026-09-20 11:00:00", 1, "2026-09-20 11:09:00", "2026-09-20 11:09:00", "2026-09-20 11:10:00", None),
+    ("k1", "click", "2026-09-20", "2026-09-20 10:00:00", 1, "2026-09-20 10:29:00", "2026-09-20 10:29:00", "2026-09-20 10:30:00", None),
+    ("k2", "$pageview", "2026-09-20", "2026-09-20 10:00:00", 10, "2026-09-20 10:05:00", "2026-09-20 10:39:00", "2026-09-20 10:06:00", 2),
+    ("k2", "$pageview", "2026-09-20", "2026-09-20 10:00:00", 4, "2026-09-20 14:00:00", "2026-09-20 14:00:00", "2026-09-20 10:41:00", 2),
+    ("k2", "$pageview", "2026-09-20", "2026-09-20 10:00:00", 2, "2026-09-20 16:00:00", "2026-09-20 16:00:00", "2026-09-20 10:52:00", 2),
+    ("k3", "signup", "2026-09-19", "2026-09-20 00:00:00", 2, "2026-09-19 23:58:00", "2026-09-19 23:59:00", "2026-09-20 00:10:00", None),
 }
 # fmt: on
 
@@ -102,7 +115,8 @@ def day_rows(spark, day: str) -> set[tuple]:
         tuple(r)
         for r in spark.sql(
             f"""SELECT person_key, event, date_format(day, 'yyyy-MM-dd'), date_format(slice, '{fmt}'), events,
-                       date_format(first_ts, '{fmt}'), date_format(last_ts, '{fmt}'), date_format(__ingest_ts, '{fmt}')
+                       date_format(first_ts, '{fmt}'), date_format(last_ts, '{fmt}'), date_format(__ingest_ts, '{fmt}'),
+                       sample_interval
                 FROM {TABLE} WHERE to_date(__ingest_ts) = DATE '{day}'"""
         ).collect()
     }
@@ -155,7 +169,7 @@ def main() -> int:
         check(
             "a day compacted",
             (done["rows_before"], done["rows_after"], done["events"]),
-            (12, 7, 18),
+            (12, 7, 26),
         )
         check(
             "to a row per person, day, event and hour of arrival, and each time dated past it",
@@ -194,6 +208,7 @@ def main() -> int:
                 "2026-09-20 17:59:00",
                 "2026-09-20 17:59:00",
                 "2026-09-20 18:00:00",
+                None,
             )
             in day_rows(spark, "2026-09-20"),
             True,
