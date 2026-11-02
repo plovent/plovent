@@ -256,7 +256,9 @@ the next, so one failed by a bug is stored once its fix is deployed, and
 deleted `DEAD_LETTER_DAYS` after it died, 28 unless set (1 to 90), as PostHog's
 dead-letter table keeps 4 weeks;
 erasing a person takes their events out of any kept (`dead-letters.ts`; API.md
-§4.8). The dead-letter queue, which the Worker
+§4.8), and marks their distinct ids erased, as hashes, for as long as a batch
+from before could still arrive, which the consumer drops (`erased.ts`; API.md
+§7.4). The dead-letter queue, which the Worker
 consumes too, keeps what the consumer couldn't, a crash or a timeout, the same
 way. PostHog's ingestion stalls instead, Kafka handing a batch over until it
 goes, and dead-letters only what can never be read; a queue that gives up after

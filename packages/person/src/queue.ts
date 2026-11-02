@@ -13,8 +13,9 @@
  * The person ids the tables know an erased person by, until the tables have
  * been erased too — and then not: a completed request keeps only when it was
  * asked for, when it was done, and how many rows went, which is what an
- * auditor needs and nothing that identifies anyone. Distinct ids are never
- * kept at all.
+ * auditor needs and nothing that identifies anyone. Distinct ids are kept
+ * only as hashes, and only while a batch captured before the erasure could
+ * still reach ingest (`erased`, below).
  *
  * A request's two lists — those person ids, the person's own and the one
  * each of their distinct ids would have had alone, and the hours their
@@ -46,6 +47,20 @@
  * request only once every object is wiped, and `summary` says how far each
  * has got.
  *
+ * ## What the ingest queue still holds
+ *
+ * A capture batch can wait in the ingest queue, its retries, its dead-letter
+ * queue and the bucket's dead batches for weeks, and ingested after the
+ * erasure it would make the person again. So an erasure that asks marks each
+ * of the person's distinct ids erased (`markErased`), as a hash with its
+ * project (`erasedKey`, `erased.ts`), until no batch from before could still
+ * arrive; ingest drops an event captured before its id's erasure
+ * (`ErasedGate`), and the alarm deletes each mark once it has lapsed. The
+ * gate reads the marks at most `ERASED_FRESH_MS` old, so a batch ingested in
+ * that while can miss one: the request's objects are wiped a second time
+ * after `REWIPE_AFTER_MS`, and what it stored lands before the batch takes
+ * the request, which waits for that wipe.
+ *
  * ## Its schema
  *
  * Kept as migrations, in order (`MIGRATIONS`), each applied once, in one
@@ -58,6 +73,21 @@ import { DurableObject } from "cloudflare:workers";
 import { inParts, objectSql } from "@plovent/schema";
 import type { PersonDO } from "./do.ts";
 import { personCell } from "./pool.ts";
+
+/** A distinct id marked erased: by hash with its project, when, and until when (`markErased`). */
+export interface ErasedMark {
+	seq: number;
+	key: string;
+	erased_at: number;
+	until: number;
+}
+
+/** Marks past a sequence number: a full page says more may follow. */
+export interface ErasedPage {
+	marks: ErasedMark[];
+	/** Where the page ended, to ask past; null where nothing follows. */
+	next: number | null;
+}
 
 /** How long a claimed request waits for its batch before another may take it. */
 const LEASE_MS = 6 * 60 * 60_000;
@@ -309,6 +339,24 @@ export const MIGRATIONS: readonly QueueMigration[] = [
 			sql.exec("ALTER TABLE requests ADD COLUMN project TEXT");
 		},
 	},
+	{
+		version: 4,
+		name: "erased",
+		// The distinct ids erased lately, as hashes, until a batch captured
+		// before could no longer arrive, for ingest to drop it; and when a
+		// request's objects are to be wiped again.
+		apply(sql) {
+			sql.exec(`
+				CREATE TABLE IF NOT EXISTS erased (
+					seq       INTEGER PRIMARY KEY AUTOINCREMENT,
+					key       TEXT    NOT NULL,
+					erased_at INTEGER NOT NULL,
+					until     INTEGER NOT NULL
+				)`);
+			sql.exec("CREATE INDEX IF NOT EXISTS erased_until ON erased (until)");
+			sql.exec("ALTER TABLE requests ADD COLUMN rewipe_at INTEGER");
+		},
+	},
 ];
 
 /**
@@ -377,23 +425,26 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 	 * `addPersonIds` and `addHours`, a page at a time. Their objects are all
 	 * still to wipe, and the alarm wipes whatever the route leaves. No batch
 	 * takes it, nor hides it again, for minutes yet. Kept as its project's,
-	 * which is whose status shows it and whose run takes it.
+	 * which is whose status shows it and whose run takes it. With `rewipeAt`,
+	 * every object is wiped again then, and no batch takes it before.
 	 */
 	async enqueue(
 		personIds: string[],
 		now: number,
 		hours: number[] = [],
 		project: string | null = null,
+		rewipeAt: number | null = null,
 	): Promise<string> {
 		this.ensureSchema();
 		const id = crypto.randomUUID();
 		const sql = this.sql;
 		this.ctx.storage.transactionSync(() => {
 			sql.exec(
-				"INSERT INTO requests (id, requested_at, project) VALUES (?, ?, ?)",
+				"INSERT INTO requests (id, requested_at, project, rewipe_at) VALUES (?, ?, ?, ?)",
 				id,
 				now,
 				project,
+				rewipeAt,
 			);
 			this.write(IDS, id, personIds);
 			this.write(HOURS, id, hours);
@@ -407,6 +458,44 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 		this.ensureSchema();
 		this.add(IDS, id, personIds);
 		await this.wake(Date.now() + WIPE_GRACE_MS);
+	}
+
+	/**
+	 * Distinct ids erased at `erasedAt`, by `erasedKey`, kept until `until`:
+	 * ingest drops their events captured before (`ErasedGate`). The alarm
+	 * deletes each once it has lapsed.
+	 */
+	async markErased(keys: string[], erasedAt: number, until: number): Promise<void> {
+		this.ensureSchema();
+		const sql = this.sql;
+		this.ctx.storage.transactionSync(() => {
+			for (const part of inParts(keys, 2)) {
+				sql.exec(
+					`INSERT INTO erased (key, erased_at, until)
+					 SELECT column1, ?, ? FROM (VALUES ${part.map(() => "(?)").join(", ")})`,
+					erasedAt,
+					until,
+					...part,
+				);
+			}
+		});
+		await this.wake(until);
+	}
+
+	/** Up to `limit` marks past `seq` not lapsed by `now`, oldest first: what `ErasedGate` reads. */
+	async erasedAfter(seq: number, now: number, limit = ERASURE_PAGE): Promise<ErasedPage> {
+		this.ensureSchema();
+		const size = Math.min(ERASURE_PAGE, Math.max(1, Math.floor(limit)));
+		const marks = this.sql
+			.exec<{ seq: number; key: string; erased_at: number; until: number }>(
+				"SELECT seq, key, erased_at, until FROM erased WHERE seq > ? AND until > ? ORDER BY seq LIMIT ?",
+				seq,
+				now,
+				size,
+			)
+			.toArray()
+			.map((row) => ({ ...row }));
+		return { marks, next: marks.length === size ? (marks.at(-1)?.seq ?? null) : null };
 	}
 
 	/**
@@ -428,13 +517,16 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 	override async alarm(): Promise<void> {
 		this.ensureSchema();
 		const sql = this.sql;
+		const now = Date.now();
+		this.rewipeDue(now);
+		sql.exec("DELETE FROM erased WHERE until <= ?", now);
 		const oldest = sql
 			.exec<{ id: string; project: string | null }>(
 				`SELECT r.id, r.project FROM requests AS r WHERE r.completed_at IS NULL AND ${UNWIPED}
 				 ORDER BY r.requested_at, r.id LIMIT 1`,
 			)
 			.toArray()[0];
-		if (oldest === undefined) return;
+		if (oldest === undefined) return this.wakeForLater();
 		const request = oldest.id;
 		const project = oldest.project ?? this.env.PROJECT_ID;
 		if (project === undefined)
@@ -459,6 +551,31 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 				)
 				.toArray().length > 0;
 		if (more) await this.ctx.storage.setAlarm(Date.now() + (wiped.length > 0 ? 0 : WIPE_RETRY_MS));
+		else await this.wakeForLater();
+	}
+
+	/** Requests due their second wipe: every object of theirs to wipe again. */
+	private rewipeDue(now: number): void {
+		const sql = this.sql;
+		const due =
+			"SELECT id FROM requests WHERE completed_at IS NULL AND rewipe_at IS NOT NULL AND rewipe_at <= ?";
+		this.ctx.storage.transactionSync(() => {
+			sql.exec(`UPDATE erasure_ids SET wiped = 0 WHERE request IN (${due})`, now);
+			sql.exec(`UPDATE requests SET rewipe_at = NULL WHERE id IN (${due})`, now);
+		});
+	}
+
+	/** With nothing to wipe now, the alarm again at the next second wipe or lapsed mark. */
+	private async wakeForLater(): Promise<void> {
+		const next = this.sql
+			.exec<{ at: number | null }>(
+				`SELECT min(at) AS at FROM (
+					SELECT min(rewipe_at) AS at FROM requests WHERE completed_at IS NULL
+					UNION ALL SELECT min(until) FROM erased
+				)`,
+			)
+			.one().at;
+		if (next !== null) await this.ctx.storage.setAlarm(next);
 	}
 
 	/** The cell a project's person id names, wiped by a call to it. */
@@ -533,7 +650,7 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 		const requests = this.ctx.storage.transactionSync(() => {
 			sql.exec(
 				`UPDATE requests AS r SET claimed_at = ?, batch = ?
-				 WHERE r.completed_at IS NULL AND r.requested_at <= ?
+				 WHERE r.completed_at IS NULL AND r.requested_at <= ? AND r.rewipe_at IS NULL
 				   AND (r.claimed_at IS NULL OR r.claimed_at < ?) AND NOT ${UNWIPED}${scope.where}`,
 				now,
 				batch,

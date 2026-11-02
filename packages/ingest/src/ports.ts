@@ -440,6 +440,18 @@ export interface Deduplicator {
 	claim(tenant: Tenant, events: readonly WireEvent[]): Promise<DedupeClaim>;
 }
 
+/**
+ * Which of a project's distinct ids were erased, and when (`requestErasure`
+ * in @plovent/person). A batch can wait in the ingest queue past its
+ * person's erasure, and stored then it would make them again, a new person,
+ * so an event captured before the erasure of an id it names is dropped.
+ * Throws where it can't tell, so the batch is tried again rather than stored.
+ */
+export interface ErasedIds {
+	/** Of `distinctIds`, those erased, each with when, epoch milliseconds. */
+	erasedAt(tenant: Tenant, distinctIds: readonly string[]): Promise<ReadonlyMap<string, number>>;
+}
+
 export interface IngestDeps {
 	tenants: TenantResolver;
 	people: PersonResolver;
@@ -470,6 +482,8 @@ export interface IngestDeps {
 	cookieless?: CookielessProcessor;
 	/** Drops events an earlier request already took, if the deployment has one. */
 	dedupe?: Deduplicator;
+	/** Drops events captured before their person was erased, where batches wait in a queue. */
+	erased?: ErasedIds;
 	/** Where error tracking's internal events go, if the deployment runs destinations. */
 	issueEvents?: IssueLifecycleDispatcher;
 	meter: Meter;

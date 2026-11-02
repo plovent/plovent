@@ -38,6 +38,15 @@
  * at once. Every list goes to and from the queue in pages (`ERASURE_PAGE`),
  * whatever a person had.
  *
+ * ## Capture behind a queue
+ *
+ * Where capture answers once a batch is queued, a batch can reach ingest
+ * after its person's erasure, and would make them again. With `erasedFor`,
+ * the route marks each of their distinct ids erased in the queue's object,
+ * as hashes, before it wipes anything; ingest drops their events captured
+ * before (`erased.ts`), and the queue wipes their objects again a few
+ * minutes on, for a batch ingested before its isolate read the marks.
+ *
  * ## However many ids
  *
  * One request may make 10,000 subrequests (`subrequests.ts`), and a wipe is
@@ -80,6 +89,7 @@ import {
 	inPool,
 	WIPE_CONCURRENCY,
 } from "./queue.ts";
+import { erasedKey, REWIPE_AFTER_MS } from "./erased.ts";
 import { forgetCached, PERSON_CACHE_TTL_SECONDS } from "./resolver.ts";
 import { Allowance } from "./subrequests.ts";
 
@@ -147,6 +157,14 @@ export interface ErasureOptions {
 	 * changed, counted.
 	 */
 	deadLetters?: (projectId: string, distinctIds: string[]) => Promise<Record<string, number>>;
+	/**
+	 * How long a batch captured before now could still reach ingest, where
+	 * capture is behind a queue: each of the person's distinct ids is marked
+	 * erased that long, for ingest to drop those batches' events of theirs
+	 * (`ErasedGate`), and their objects wiped again after `REWIPE_AFTER_MS`.
+	 * Needs `ERASURE_QUEUE`, which keeps the marks.
+	 */
+	erasedFor?: number;
 	/** Objects the route wipes itself: `WIPE_INLINE` unless set, as tests set fewer. */
 	wipe?: number;
 }
@@ -301,7 +319,15 @@ export async function requestErasure(
 	// Before hiding: once hidden, the events table no longer shows where they were.
 	const hours = await arrivalsSafely(options, person.person_keys);
 	// Recorded before anything of theirs is touched: from here the queue sees it through.
-	const queued = queue ? await enqueue(queue, person.person_ids, now, hours, PROJECT_ID) : null;
+	const marking = queue !== undefined && (options.erasedFor ?? 0) > 0;
+	const rewipeAt = marking ? now + REWIPE_AFTER_MS : null;
+	const queued = queue
+		? await enqueue(queue, person.person_ids, now, hours, PROJECT_ID, rewipeAt)
+		: null;
+	// Before the wipes: a batch from before, ingested after them, would make them again.
+	if (queue && marking) {
+		await markErased(queue, PROJECT_ID, person.distinct_ids, now, now + (options.erasedFor ?? 0));
+	}
 	// Their own object first, then as many as one request wipes; the queue's alarm wipes the rest.
 	const own = person.person_id;
 	const order = own ? [own, ...person.person_ids.filter((id) => id !== own)] : person.person_ids;
@@ -455,17 +481,32 @@ async function enqueue(
 	now: number,
 	hours: number[],
 	project: string,
+	rewipeAt: number | null = null,
 ): Promise<string> {
 	const id = await queue.enqueue(
 		personIds.slice(0, ERASURE_PAGE),
 		now,
 		hours.slice(0, ERASURE_PAGE),
 		project,
+		rewipeAt,
 	);
 	for (let at = ERASURE_PAGE; at < personIds.length; at += ERASURE_PAGE)
 		await queue.addPersonIds(id, personIds.slice(at, at + ERASURE_PAGE));
 	await addHours(queue, id, hours.slice(ERASURE_PAGE));
 	return id;
+}
+
+/** A person's distinct ids marked erased, a page at a time, as hashes (`erasedKey`). */
+async function markErased(
+	queue: DurableObjectStub<ErasureDO>,
+	project: string,
+	distinctIds: readonly string[],
+	now: number,
+	until: number,
+): Promise<void> {
+	const keys = await Promise.all(distinctIds.map((id) => erasedKey(project, id)));
+	for (let at = 0; at < keys.length; at += ERASURE_PAGE)
+		await queue.markErased(keys.slice(at, at + ERASURE_PAGE), now, until);
 }
 
 /**

@@ -29,6 +29,7 @@ export type {
 	CookielessProcessor,
 	DedupeClaim,
 	Deduplicator,
+	ErasedIds,
 	EmitReport,
 	EventSink,
 	ExceptionEvent,

@@ -16,7 +16,8 @@ import type { WireEvent } from "@plovent/wire-posthog";
 import { beforeEach, describe, expect, it } from "vitest";
 import { personCell } from "./pool.ts";
 import { erasePerson, erasureStatus, handleErasure, requestErasure } from "./erase.ts";
-import { IN_FLIGHT_MS } from "./queue.ts";
+import { ErasedGate, erasedKey } from "./erased.ts";
+import { type ErasedPage, IN_FLIGHT_MS } from "./queue.ts";
 import { __clearLocalCache, DOPersonResolver } from "./resolver.ts";
 
 const TOKEN = "phc_erasure";
@@ -490,5 +491,74 @@ describe("the queue of erasures owed to the tables", () => {
 		// The old batch's name gives back nothing now the new batch holds it; no name is refused.
 		expect((await back(body.batch)).body).toEqual({ released: 0 });
 		expect((await call("/release", { method: "POST", body: "{}" })).status).toBe(400);
+	});
+});
+
+describe("an erasure behind the ingest queue", () => {
+	const DAY = 86_400_000;
+	let queueName = "";
+	let now = 0;
+	const queueEnv = () => ({
+		PERSON: env.PERSON,
+		PROJECT_ID: project,
+		ERASURE_QUEUE: {
+			idFromName: () => env.ERASURE_QUEUE.idFromName(queueName),
+			get: (id: DurableObjectId) => env.ERASURE_QUEUE.get(id),
+		} as unknown as DurableObjectNamespace<import("./queue.ts").ErasureDO>,
+	});
+	const queue = () => env.ERASURE_QUEUE.get(env.ERASURE_QUEUE.idFromName(queueName));
+	beforeEach(() => {
+		queueName = `queue-${project}`;
+		// The real clock: the queue's alarm deletes marks that have lapsed by it.
+		now = Date.now();
+	});
+
+	/** Ingest of these events, captured at `capturedAt`, through the gate. */
+	async function ingestAt(capturedAt: number, gate: ErasedGate, ...events: WireEvent[]) {
+		const emitted: string[] = [];
+		const deps: IngestDeps = {
+			tenants: {
+				byToken: async (token) =>
+					token === TOKEN ? { project_id: project, enabled: true, quota: null } : null,
+			},
+			people: new DOPersonResolver({ namespace: env.PERSON, waitUntil: () => {} }),
+			sink: { emit: async (stored) => void emitted.push(...stored.map((e) => e.event)) },
+			meter: { record: () => {} },
+			clock: { now: () => capturedAt },
+			erased: gate,
+		};
+		await ingest({ token: TOKEN, events, sent_at: null, bytes: 256 }, deps);
+		return emitted;
+	}
+
+	it("marks every id erased before it wipes, so a batch from before is dropped and one after is a new person", async () => {
+		const { anon, user } = await identified();
+		await requestErasure(queueEnv(), user, { now: () => now, erasedFor: 7 * DAY });
+		const gate = new ErasedGate(queue, () => now);
+		// Captured before the erasure, ingested after: nothing of theirs made again.
+		__clearLocalCache();
+		expect(
+			await ingestAt(now - 1, gate, event("$pageview", anon, { $set: { plan: "pro" } })),
+		).toEqual([]);
+		expect((await described(user)).person).toBeNull();
+		expect((await described(anon)).person).toBeNull();
+		// Captured after: a new person, as PostHog treats a deleted person's ids.
+		expect(await ingestAt(now + 1, gate, event("$pageview", anon))).toEqual(["$pageview"]);
+		expect((await described(anon)).person).not.toBeNull();
+		// Kept as hashes, never the ids, and only as long as asked.
+		const page = (await queue().erasedAfter(0, now)) as ErasedPage;
+		expect(page.marks.map((mark) => mark.until)).toEqual([now + 7 * DAY, now + 7 * DAY]);
+		expect(page.marks.map((mark) => mark.key).sort()).toEqual(
+			(await Promise.all([anon, user].map((id) => erasedKey(project, id)))).sort(),
+		);
+		// No batch takes it before its second wipe.
+		expect((await queue().claim(now + IN_FLIGHT_MS)).requests).toEqual([]);
+	});
+
+	it("marks nothing, and wipes once, where capture isn't behind a queue", async () => {
+		const { user } = await identified();
+		await requestErasure(queueEnv(), user, { now: () => now });
+		expect(((await queue().erasedAfter(0, now)) as ErasedPage).marks).toEqual([]);
+		expect((await queue().claim(now + IN_FLIGHT_MS)).requests).toHaveLength(1);
 	});
 });

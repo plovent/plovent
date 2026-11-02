@@ -180,6 +180,8 @@ import {
 } from "@plovent/evaluations";
 import {
 	DOPersonResolver,
+	ErasedGate,
+	ERASURE_QUEUE_NAME,
 	ErasureDO,
 	type ErasureOptions,
 	eraseRecordings,
@@ -313,6 +315,8 @@ import {
 	DEAD_LETTER_SUFFIX,
 	deadStoreOf,
 	deadLetterDays,
+	deadLetterDaysAtLeast,
+	inQueueMs,
 	keeperOf,
 	replayDeadLetters,
 	scrubDeadLetters,
@@ -2134,12 +2138,35 @@ export function ingestOptionsOf(env: Env, ctx: ExecutionContext): EdgeOptions {
  */
 function consumerOptionsOf(env: Env, ctx: ExecutionContext): EdgeOptions {
 	const options = ingestOptionsOf(env, ctx);
-	if (!env.DEDUPE) return options;
-	const dedupe = objectDeduplicator(env.DEDUPE, {
-		objects: dedupeObjectsOf(env.DEDUPE_OBJECTS),
-		late: "held",
-	});
-	return { ...options, deps: { ...options.deps, dedupe } };
+	const { DEDUPE, ERASURE_QUEUE } = env;
+	return {
+		...options,
+		deps: {
+			...options.deps,
+			...(DEDUPE
+				? {
+						dedupe: objectDeduplicator(DEDUPE, {
+							objects: dedupeObjectsOf(env.DEDUPE_OBJECTS),
+							late: "held",
+						}),
+					}
+				: {}),
+			// A person erased while their batch waited here: its events of theirs dropped.
+			...(ERASURE_QUEUE ? { erased: erasedGateOf(ERASURE_QUEUE) } : {}),
+		},
+	};
+}
+
+/** The erased ids' marks an isolate holds (`ErasedGate`), read from the erasure queue's object. */
+const erasedGates = new WeakMap<DurableObjectNamespace<ErasureDO>, ErasedGate>();
+
+function erasedGateOf(namespace: DurableObjectNamespace<ErasureDO>): ErasedGate {
+	let gate = erasedGates.get(namespace);
+	if (!gate) {
+		gate = new ErasedGate(() => namespace.get(namespace.idFromName(ERASURE_QUEUE_NAME)));
+		erasedGates.set(namespace, gate);
+	}
+	return gate;
 }
 
 /**
@@ -2396,6 +2423,11 @@ const worker = {
 							...(await objectIssueStore(ISSUES, projectId).eraseVisitors(distinctIds)),
 						}),
 					}
+				: {}),
+			// A batch from before still in the ingest queue would make them again: their
+			// ids marked erased as long as one could arrive, for its consumer to drop.
+			...(env.INGEST_QUEUE && env.ERASURE_QUEUE
+				? { erasedFor: inQueueMs(deadLetterDaysAtLeast(env.DEAD_LETTER_DAYS)) }
 				: {}),
 			// And the batches the ingest queue gave up on, kept to be sent again (dead-letters.ts).
 			...(env.TABLES && env.INGEST_QUEUE

@@ -6,6 +6,7 @@ import { applyPersonSteps } from "./person-ops.ts";
 import { IngestError, ingest } from "./pipeline.ts";
 import type {
 	Deduplicator,
+	ErasedIds,
 	IngestDeps,
 	PersonOutcome,
 	PersonRef,
@@ -1883,5 +1884,66 @@ describe("the deduplicator", () => {
 		);
 		expect(result).toMatchObject({ accepted: 1, unsent: 1, duplicates: 0 });
 		expect(dispatched).toEqual([]);
+	});
+});
+
+describe("erased people's events", () => {
+	const withUuid = (uuid: string, event: ReturnType<typeof plain>) => ({ ...event, uuid });
+
+	/** Erased at these times, by distinct id; records what it was asked. */
+	function erasedAt(erased: Record<string, number>) {
+		const asked: string[][] = [];
+		const port: ErasedIds = {
+			erasedAt: async (_tenant, ids) => {
+				asked.push([...ids]);
+				return new Map(ids.flatMap((id) => (id in erased ? [[id, erased[id] as number]] : [])));
+			},
+		};
+		return { port, asked };
+	}
+
+	it("drops an event captured before its person's erasure, by any id it names", async () => {
+		const { deps: d, emitted, people } = deps();
+		d.erased = erasedAt({ gone: NOW, anon: NOW + 1, old: NOW - 1 }).port;
+		const result = await ingest(
+			payload([
+				withUuid("own", plain("a", "gone", { $set: { email: "x@example.com" } })),
+				withUuid("identify", plain("$identify", "user", { $anon_distinct_id: "anon" })),
+				withUuid("alias", plain("$create_alias", "user", { alias: "gone" })),
+				withUuid("after", plain("b", "old")),
+				withUuid("other", plain("c", "kept")),
+			]),
+			d,
+		);
+		expect(Object.fromEntries(result.outcomes)).toEqual({
+			own: "dropped_in_ingestion",
+			identify: "dropped_in_ingestion",
+			alias: "dropped_in_ingestion",
+			after: "stored",
+			other: "stored",
+		});
+		expect(result).toMatchObject({ accepted: 2, dropped: 3 });
+		expect(emitted.map((event) => event.event)).toEqual(["b", "c"]);
+		// Nothing of the erased made again.
+		expect(people.calls.map((call) => call.distinctId).sort()).toEqual(["kept", "old"]);
+	});
+
+	it("asks once a batch, each id once", async () => {
+		const { deps: d } = deps();
+		const fake = erasedAt({});
+		d.erased = fake.port;
+		await ingest(payload([plain("a", "x"), plain("b", "x"), plain("c", "y")]), d);
+		expect(fake.asked).toEqual([["x", "y"]]);
+	});
+
+	it("throws where it can't tell, rather than store an erased person's events", async () => {
+		const { deps: d, emitted } = deps();
+		d.erased = {
+			erasedAt: async () => {
+				throw new Error("erasure queue down");
+			},
+		};
+		await expect(ingest(payload([plain("a", "x")]), d)).rejects.toThrow("erasure queue down");
+		expect(emitted).toEqual([]);
 	});
 });

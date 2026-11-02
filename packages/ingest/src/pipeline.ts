@@ -270,17 +270,28 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 		if (typeof wire.uuid === "string" && wire.uuid !== "") outcomes.set(wire.uuid, "unsent");
 	}
 
+	// A person erased while the batch waited in the ingest queue (`ErasedIds`):
+	// their events from before it are dropped, as the erasure would have
+	// taken them had they landed, and stored now they would be a new person.
+	const erased = await withoutErased(cookieless.kept, deps, tenant, now);
+	for (const wire of erased.dropped) {
+		if (typeof wire.uuid === "string" && wire.uuid !== "") {
+			outcomes.set(wire.uuid, "dropped_in_ingestion");
+		}
+	}
+	const admitted = erased.kept;
+
 	// An event an earlier request already took is the same event sent again
 	// (`Deduplicator`): dropped before anything is made of it, and the client
 	// told it was taken, as it was. After cookieless mode, whose daily hash is
 	// the distinct id the deduplicator keys a visitor by.
 	const claiming = performance.now();
-	const claim = await claimOf(cookieless.kept, deps, tenant);
+	const claim = await claimOf(admitted, deps, tenant);
 	const dedupeMs = performance.now() - claiming;
 	const fresh: WireEvent[] = [];
 	// Held: another request is still storing it, so it goes unsent, to be asked about again.
 	let held = 0;
-	for (const [index, wire] of cookieless.kept.entries()) {
+	for (const [index, wire] of admitted.entries()) {
 		const uuid = typeof wire.uuid === "string" && wire.uuid !== "" ? wire.uuid : null;
 		if (claim.held.has(index)) {
 			held++;
@@ -320,7 +331,7 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 		else if (typeof wire.uuid === "string" && wire.uuid !== "") outcomes.set(wire.uuid, "stored");
 	}
 	let rejected = 0;
-	let dropped = cookieless.dropped.length;
+	let dropped = cookieless.dropped.length + erased.dropped.length;
 	let cacheHits = 0;
 	let personless = 0;
 
@@ -558,7 +569,7 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 	// send of them again is stored; an event without an id of its own, every
 	// one where any went unsent.
 	const released = new Set<number>();
-	for (const [index, wire] of cookieless.kept.entries()) {
+	for (const [index, wire] of admitted.entries()) {
 		if (claim.copies.has(index) || claim.held.has(index)) continue;
 		const outcome =
 			typeof wire.uuid === "string" && wire.uuid !== "" ? outcomes.get(wire.uuid) : undefined;
@@ -675,6 +686,39 @@ const NOTHING_CLAIMED: Claimed = {
 	settle: async () => {},
 	holds: false,
 };
+
+/**
+ * The batch without the events of people erased after it was captured
+ * (`ErasedIds`): each naming an erased id — its distinct id, the anonymous
+ * id it identifies, or the id it aliases — at or before the erasure. Without
+ * the deployment's list, all of it; where the list can't be read, it throws.
+ */
+async function withoutErased(
+	wires: readonly WireEvent[],
+	deps: IngestDeps,
+	tenant: Tenant,
+	now: number,
+): Promise<{ kept: readonly WireEvent[]; dropped: WireEvent[] }> {
+	if (!deps.erased || wires.length === 0) return { kept: wires, dropped: [] };
+	const named = wires.map(idsNamedBy);
+	const erased = await deps.erased.erasedAt(tenant, [...new Set(named.flat())]);
+	if (erased.size === 0) return { kept: wires, dropped: [] };
+	const kept: WireEvent[] = [];
+	const dropped: WireEvent[] = [];
+	for (const [index, wire] of wires.entries()) {
+		const gone = (named[index] ?? []).some((id) => (erased.get(id) ?? -Infinity) >= now);
+		(gone ? dropped : kept).push(wire);
+	}
+	return { kept, dropped };
+}
+
+/** The distinct ids an event names: its own, the anonymous one it identifies, the one it aliases. */
+function idsNamedBy(wire: WireEvent): string[] {
+	const properties = asRecord(wire.properties);
+	return [extractDistinctId(wire), properties.$anon_distinct_id, properties.alias].filter(
+		(id): id is string => typeof id === "string" && id !== "",
+	);
+}
 
 async function claimOf(
 	wires: readonly WireEvent[],

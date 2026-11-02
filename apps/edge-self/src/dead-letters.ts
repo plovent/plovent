@@ -83,7 +83,36 @@ export function deadLetterDays(value: unknown): number {
 	return days;
 }
 
+/**
+ * `DEAD_LETTER_DAYS` as days for what must outlast the dead batches: the
+ * most it may be, where it is set wrong, as the bucket's rule then keeps them.
+ */
+export function deadLetterDaysAtLeast(value: unknown): number {
+	try {
+		return deadLetterDays(value);
+	} catch {
+		return MAX_DEAD_LETTER_DAYS;
+	}
+}
+
 const DAY_MS = 86_400_000;
+
+/** How long the ingest queue keeps a message: Queues' default, 4 days, as it is made. */
+export const INGEST_QUEUE_KEPT_DAYS = 4;
+
+/** How long its dead-letter queue keeps one: 14 days, as it is made. */
+export const DEAD_LETTER_QUEUE_KEPT_DAYS = 14;
+
+/**
+ * How long a batch captured now could still reach ingest: waiting in the
+ * ingest queue, then its dead-letter queue, then kept dead `days`
+ * (`DEAD_LETTER_DAYS`) and sent again. An erased person's distinct ids are
+ * marked that long, for ingest to drop such a batch's events of theirs
+ * (`erasedFor` in @plovent/person).
+ */
+export function inQueueMs(days: number): number {
+	return (INGEST_QUEUE_KEPT_DAYS + DEAD_LETTER_QUEUE_KEPT_DAYS + days) * DAY_MS;
+}
 
 /** Whether a kept batch has had its days. */
 const expired = (meta: DeadMeta, days: number, now: number) =>

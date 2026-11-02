@@ -59,6 +59,13 @@ export {
 	WIPE_INLINE,
 } from "./erase.ts";
 export {
+	ERASED_FRESH_MS,
+	ErasedGate,
+	type ErasedSource,
+	erasedKey,
+	REWIPE_AFTER_MS,
+} from "./erased.ts";
+export {
 	type ErasedRecordings,
 	eraseRecordings,
 	type HideDeps,
@@ -82,6 +89,8 @@ export {
 } from "./people.ts";
 export {
 	type ClaimedErasure,
+	type ErasedMark,
+	type ErasedPage,
 	ERASURE_QUEUE_NAME,
 	type ErasureClaim,
 	ErasureDO,

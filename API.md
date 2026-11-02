@@ -1641,8 +1641,8 @@ it.
   weeks, and a whole number from 1 to 90, anything else refused (the cron's
   `cron:dead_letters` heartbeat failing, its log saying why); the answer's
   `days` says what is in effect. The bucket's `ingest-dead` lifecycle rule
-  deletes any left at 90, should the cron stop. Erasing a person (§7) takes
-  their events out of every one kept.
+  deletes any left at 90, should the cron stop. Erasing a person (§7.4) takes
+  their events out of every one kept, and drops those of any sent again.
   Each is also an ingestion warning in its project (§4.7). A problem while
   any are kept. Null without the ingest queue and bucket.
   **[built]**
@@ -12579,6 +12579,22 @@ each issue's latest occurrence was.
 - Where it leaves materialized views owing a rebuild, `views_owed` says how
   many: each read inline until it is rebuilt, within a day (§5.37)
   **[built]**.
+- Behind the ingest queue (§4.8), a batch captured before the erasure can
+  reach ingest after it, from the queue's retries, its dead-letter queue or
+  a kept dead batch sent again, and would make the person again. So each of
+  their distinct ids is marked erased in the erasure queue, as a SHA-256 hash
+  with the project, before anything is wiped, and ingest drops every event
+  captured before the erasure that names one: as its distinct id, its
+  `$anon_distinct_id` or its `alias`. An event captured after is a new
+  person, as PostHog treats a deleted person's ids. A mark is kept as long
+  as such a batch could arrive: 4 days in the ingest queue, 14 in its
+  dead-letter queue and `DEAD_LETTER_DAYS` kept dead, 46 days unless set;
+  the queue's alarm deletes it then. The consumer reads the marks at most a
+  minute old, so the person's objects are wiped again 5 minutes on, for a
+  batch ingested in that minute, and the daily job takes the erasure only
+  after. Where the marks can't be read, the consumer tries its batch again
+  later rather than store it unchecked. Without `ERASURE_QUEUE`, nothing is
+  marked **[built]**.
 
 ### 7.5 `GET /v0/erasures` and `POST /v0/erasures/run` **[built]**
 

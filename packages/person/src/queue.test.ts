@@ -14,6 +14,7 @@ import {
 	type ErasureDO,
 	type ErasurePage,
 	type ErasureSummary,
+	type ErasedPage,
 	IN_FLIGHT_MS,
 	MIGRATIONS,
 	migrate,
@@ -262,11 +263,13 @@ describe("the queue's schema", () => {
 				"rehidden_at",
 				"batch",
 				"project",
+				"rewipe_at",
 			]);
 			expect(sql.exec("SELECT version, name FROM migrations ORDER BY version").toArray()).toEqual([
 				{ version: 1, name: "requests" },
 				{ version: 2, name: "lists" },
 				{ version: 3, name: "projects" },
+				{ version: 4, name: "erased" },
 			]);
 			// Made before projects were kept: none, so whose they are is not guessed.
 			expect(sql.exec("SELECT count(*) AS n FROM requests WHERE project IS NULL").one()).toEqual({
@@ -307,6 +310,7 @@ describe("the queue's schema", () => {
 				"rehidden_at",
 				"batch",
 				"project",
+				"rewipe_at",
 			]);
 		});
 	});
@@ -414,11 +418,75 @@ describe("the wipes", () => {
 		expect(await counted.complete([id], "{}", LATER)).toBe(1);
 	});
 
+	it("wipes every object again when asked, and no batch takes it before", async () => {
+		const id = await counted.enqueue(people(3), NOW, [], "project", Date.now() + HOUR);
+		await drain(counted);
+		expect(await wiping(counted)).toEqual([]);
+		// Waiting its second wipe, the alarm set for it.
+		expect((await counted.claim(LATER)).requests).toEqual([]);
+		await runInDurableObject(counted, async (_object, state) => {
+			expect(await state.storage.getAlarm()).toBeGreaterThan(Date.now() + HOUR - 60_000);
+			state.storage.sql.exec("UPDATE requests SET rewipe_at = ? WHERE id = ?", Date.now() - 1, id);
+			await state.storage.setAlarm(Date.now());
+		});
+		await drain(counted);
+		const { wipes } = await seen();
+		expect(Object.fromEntries(wipes)).toEqual(Object.fromEntries(people(3).map((p) => [p, 2])));
+		expect((await counted.claim(LATER)).requests).toEqual([
+			{ id, requested_at: NOW, person_ids: 3 },
+		]);
+	});
+
 	it("hands out at most a pass's share of requests to hide again, the oldest first", async () => {
 		const ids = [];
 		for (let i = 0; i < 3; i++) ids.push(await queue.enqueue(people(1, i), NOW + i));
 		expect(await queue.dueForRehide(LATER + 2, IN_FLIGHT_MS, 2)).toEqual(ids.slice(0, 2));
 		expect(await queue.dueForRehide(LATER + 2, IN_FLIGHT_MS, 2)).toEqual(ids.slice(2));
 		expect(await queue.dueForRehide(LATER + 2, IN_FLIGHT_MS, 2)).toEqual([]);
+	});
+});
+
+describe("erased ids' marks", () => {
+	const key = (n: number) => n.toString(16).padStart(64, "0");
+	const keys = (n: number, from = 0) => Array.from({ length: n }, (_, i) => key(from + i));
+	const after = (seq: number, now: number, limit?: number) =>
+		queue.erasedAfter(seq, now, limit) as Promise<ErasedPage>;
+
+	it("keeps each, written in parts, and reads those past a point a page at a time", async () => {
+		// Ahead of the clock: the alarm deletes what has lapsed.
+		const at = Date.now() + HOUR;
+		// 98 keys and the two times fill a statement; 99 take two.
+		await queue.markErased(keys(99), at, at + HOUR);
+		await queue.markErased(keys(2, 99), at + 1, at + 2 * HOUR);
+		const first = await after(0, at, 60);
+		expect(first.marks.map((mark) => mark.key)).toEqual(keys(60));
+		expect(first.marks[0]).toMatchObject({ erased_at: at, until: at + HOUR });
+		const rest = await after(first.next ?? 0, at, 60);
+		expect(rest.marks.map((mark) => mark.key)).toEqual(keys(41, 60));
+		expect(rest.next).toBeNull();
+		// Lapsed ones are not read, and nothing past the last.
+		const later = await after(0, at + HOUR);
+		expect(later.marks.map((mark) => mark.key)).toEqual(keys(2, 99));
+		expect((await after(rest.marks.at(-1)?.seq ?? 0, at)).marks).toEqual([]);
+	});
+
+	it("are deleted by the alarm once lapsed, which comes back for the next", async () => {
+		const soon = Date.now() + 1_000;
+		await queue.markErased(keys(1), NOW, soon);
+		await queue.markErased(keys(1, 1), NOW, soon + HOUR);
+		expect(await runInDurableObject(queue, (_object, state) => state.storage.getAlarm())).toBe(
+			soon,
+		);
+		await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(soon), { timeout: 5_000 });
+		await runDurableObjectAlarm(queue);
+		await runInDurableObject(queue, async (_object, state) => {
+			expect(
+				state.storage.sql
+					.exec<{ key: string }>("SELECT key FROM erased")
+					.toArray()
+					.map((row) => row.key),
+			).toEqual([key(1)]);
+			expect(await state.storage.getAlarm()).toBe(soon + HOUR);
+		});
 	});
 });
