@@ -58,12 +58,12 @@ export const POSTHOG_REPLAY = [0, 0, 25, 85, 172.5, 272.5, 542.5, 967.5, 1717.5]
  * million, identified events again by the million, recordings past them by the thousand.
  */
 export const HOSTED = {
-	base: 49,
+	base: 59,
 	includedEvents: 1000000,
 	includedRecordings: 5000,
-	eventsPerMillion: 17,
-	identifiedPerMillion: 5,
-	recordingsPerThousand: 2,
+	eventsPerMillion: 19,
+	identifiedPerMillion: 6,
+	recordingsPerThousand: 2.25,
 } as const;
 
 /** What the deployment's figure assumes. */
