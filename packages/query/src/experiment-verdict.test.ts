@@ -430,6 +430,23 @@ describe("an experiment's verdict", () => {
 		});
 	});
 
+	it("does not ship what only a sampled project's copies made significant: it is sized in the people its kept stand for", () => {
+		// The first case's 2,000 a variant, each 1 of 8 kept: 250 kept a variant, 25 and 35 converting.
+		const sampled = (key: string, k: number): VariantSums => ({
+			...converted(key, 2000, k),
+			weight_sum_squares: 2000 * 8,
+		});
+		const verdict = judged([metric([sampled("control", 200), sampled("test", 280)])], 14);
+		expect(verdict).toMatchObject({
+			decision: "inconclusive",
+			reason: "not_enough_traffic",
+			// 1,570 kept a variant, each standing for 8.
+			sized_for: { sample_per_variant: 12_560, source: "results" },
+		});
+		expect(verdict?.variants[0]).toMatchObject({ key: "test", outcome: "open", exposures: 2000 });
+		expect(verdict?.recommendation).toContain("It needs about 12,560 exposed a variant");
+	});
+
 	it("gives none without a primary metric's answer", () => {
 		expect(judged([{ ...metric([converted("control", 10, 1)]), results: null }], 3)).toBe(null);
 		expect(judged([metric([converted("control", 10, 1)], { role: "secondary" })], 3)).toBe(null);

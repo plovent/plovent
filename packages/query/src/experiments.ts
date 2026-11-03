@@ -88,9 +88,12 @@
  * would have sent them. The clamping percentiles are the copies' too, each
  * value counted its weight's times.
  *
- * The statistics then read a sampled person's copies as independent
- * samples, which they are not: a variant's variance is understated, by up
- * to the weight, and its confidence overstated with it.
+ * Each variant's sums also carry the sum of its weights squared,
+ * `weight_sum_squares`, so the statistics take each kept person as one
+ * draw, not as the copies they stand for (`effectiveSamples`,
+ * `experiment-results.ts`): the copies of a person are not independent
+ * samples, and read as such they would understate a variant's variance by
+ * up to the weight.
  */
 
 import {
@@ -1128,6 +1131,13 @@ function clampCtes(
 	};
 }
 
+/**
+ * The sum of each exposed one's weight squared, beside `num_users`' sum of
+ * the weights: what the statistics count a variant's kept people by
+ * (`effectiveSamples`, `experiment-results.ts`).
+ */
+const WEIGHT_SQUARES = "sum(weight * weight) AS weight_sum_squares";
+
 /** CUPED's sums, over `covariate_value` and the metric's value, each one's times their weight. */
 const covariateSums = (value: string) =>
 	`sum(covariate_value * weight) AS covariate_sum, sum(covariate_value * covariate_value * weight) AS covariate_sum_squares, sum((${value}) * covariate_value * weight) AS covariate_sum_product`;
@@ -1138,7 +1148,7 @@ const covariateSums = (value: string) =>
  * people the exposed stand for.
  */
 function sumsSql(source: string, cuped: boolean, bk: readonly string[]): string {
-	return `SELECT variant${carry(bk)}, sum(weight) AS num_users, sum(value * weight) AS total_sum, sum(value * value * weight) AS total_sum_of_squares${cuped ? `,\n    ${covariateSums("value")}` : ""}
+	return `SELECT variant${carry(bk)}, sum(weight) AS num_users, ${WEIGHT_SQUARES}, sum(value * weight) AS total_sum, sum(value * value * weight) AS total_sum_of_squares${cuped ? `,\n    ${covariateSums("value")}` : ""}
 FROM ${source}
 GROUP BY variant${carry(bk)}`;
 }
@@ -1228,7 +1238,7 @@ function meanPlan(
 		const crossed = `CASE WHEN value >= ${Number(metric.threshold)} THEN 1 ELSE 0 END`;
 		return planOf(
 			ctes,
-			`SELECT variant${carry(bk)}, sum(weight) AS num_users, sum(${crossed} * weight) AS total_sum, sum(${crossed} * weight) AS total_sum_of_squares
+			`SELECT variant${carry(bk)}, sum(weight) AS num_users, ${WEIGHT_SQUARES}, sum(${crossed} * weight) AS total_sum, sum(${crossed} * weight) AS total_sum_of_squares
 FROM entity_metrics
 GROUP BY variant${carry(bk)}`,
 			scans,
@@ -1295,7 +1305,7 @@ function ratioPlan(
 	}
 	return planOf(
 		ctes,
-		`SELECT variant${carry(bk)}, sum(weight) AS num_users,
+		`SELECT variant${carry(bk)}, sum(weight) AS num_users, ${WEIGHT_SQUARES},
     sum(${n} * weight) AS total_sum, sum(${n} * ${n} * weight) AS total_sum_of_squares,
     sum(${d} * weight) AS denominator_sum, sum(${d} * ${d} * weight) AS denominator_sum_squares,
     sum(${n} * ${d} * weight) AS numerator_denominator_sum_product
@@ -1427,7 +1437,7 @@ function funnelPlan(
 	const names = stepNames && exposed ? unique([...exposed, ...stepNames]) : null;
 	return planOf(
 		ctes,
-		`SELECT variant${carry(bk)}, sum(weight) AS num_users,
+		`SELECT variant${carry(bk)}, sum(weight) AS num_users, ${WEIGHT_SQUARES},
     sum(CASE WHEN k = ${n} THEN weight ELSE 0 END) AS total_sum,
     sum(CASE WHEN k = ${n} THEN weight ELSE 0 END) AS total_sum_of_squares,
     ${[...stepCounts, ...(cuped ? [covariateSums(`CASE WHEN k = ${n} THEN 1 ELSE 0 END`)] : [])].join(",\n    ")}
@@ -1546,7 +1556,7 @@ function retentionPlan(
 )`);
 	return planOf(
 		ctes,
-		`SELECT variant${carry(bk)}, sum(weight) AS num_users, sum(value * weight) AS total_sum, sum(value * value * weight) AS total_sum_of_squares,
+		`SELECT variant${carry(bk)}, sum(weight) AS num_users, ${WEIGHT_SQUARES}, sum(value * weight) AS total_sum, sum(value * value * weight) AS total_sum_of_squares,
     sum(weight) AS denominator_sum, sum(weight) AS denominator_sum_squares, sum(value * weight) AS numerator_denominator_sum_product
 FROM entity_metrics
 WHERE variant IS NOT NULL AND variant <> ''
@@ -1591,6 +1601,12 @@ export interface VariantSums {
 	covariate_sum?: number;
 	covariate_sum_squares?: number;
 	covariate_sum_product?: number;
+	/**
+	 * Where some exposed one was sampled: the sum of each one's weight
+	 * squared, which `number_of_samples` sums. None where every weight is 1,
+	 * as it is then `number_of_samples` itself.
+	 */
+	weight_sum_squares?: number;
 }
 
 /** A row's sums, and its breakdown's values: PostHog's `get_variant_result`. */
@@ -1638,6 +1654,8 @@ export function readExperimentRows(
 			sums.covariate_sum_squares = number(row.covariate_sum_squares);
 			sums.covariate_sum_product = number(row.covariate_sum_product);
 		}
+		const squares = number(row.weight_sum_squares);
+		if (squares !== 0 && squares !== sums.number_of_samples) sums.weight_sum_squares = squares;
 		read.push({
 			breakdown: columns.length ? columns.map((column) => String(row[column])) : null,
 			sums,
@@ -1673,7 +1691,7 @@ export function experimentExposuresQuery(
 			exposures.cte,
 			`first_exposures AS (SELECT entity_id, variant${segment}, weight, ${day} AS day FROM exposures)`,
 		],
-		`SELECT CAST(date_part('epoch', day) AS BIGINT) AS day, variant${segment}, sum(weight) AS exposed_count
+		`SELECT CAST(date_part('epoch', day) AS BIGINT) AS day, variant${segment}, sum(weight) AS exposed_count, ${WEIGHT_SQUARES}
 FROM first_exposures
 WHERE variant IS NOT NULL AND variant <> ''
 GROUP BY day, variant${segment}

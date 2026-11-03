@@ -553,6 +553,26 @@ describe("the sample ratio mismatch, as test_experiment_exposures_query_runner.p
 	});
 });
 
+describe("a sampled project's sample ratio mismatch (Plovent's)", () => {
+	const even = { control: 50, test: 50 };
+
+	it("tests the draws, and expects the people they stand for", () => {
+		// 70 and 55 kept, each standing for 8.
+		const srm = sampleRatioMismatch({ control: 560, test: 440 }, even, { control: 70, test: 55 });
+		expect(srm?.expected).toEqual({ control: 500, test: 500 });
+		expect(srm?.p_value).toBe(sampleRatioMismatch({ control: 70, test: 55 }, even)?.p_value);
+		// As copies, the same split would be a mismatch.
+		expect(sampleRatioMismatch({ control: 560, test: 440 }, even)?.p_value).toBeLessThan(0.001);
+		expect(srm?.p_value).toBeGreaterThan(0.1);
+	});
+
+	it("tests nothing under 100 draws, however many they stand for", () => {
+		expect(sampleRatioMismatch({ control: 400, test: 400 }, even, { control: 40, test: 40 })).toBe(
+			null,
+		);
+	});
+});
+
 describe("PostHog's code's own values, SciPy 1.18.1, to 1e-12", () => {
 	it("Welch's t-test, mean, proportion and ratio", () => {
 		const mean = frequentistTest(M.treatment, M.control);

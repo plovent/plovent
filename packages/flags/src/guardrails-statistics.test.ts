@@ -215,3 +215,50 @@ describe("what a check can see, said with its verdict", () => {
 		);
 	});
 });
+
+describe("a sampled project's guardrail", () => {
+	/** Exceptions of `n` kept a side, each standing for `rate`, `served` of those served throwing once. */
+	function sampled(n: number, served: number, rate: number) {
+		const side = (key: string, sum: number) => ({
+			key,
+			number_of_samples: n * rate,
+			sum: sum * rate,
+			sum_squares: sum * rate,
+			...(rate === 1 ? {} : { weight_sum_squares: n * rate * rate }),
+		});
+		const results = experimentResults(
+			{ kind: "mean" },
+			[side("not_served", 0), side("true", served)],
+			"not_served",
+			{
+				method: "frequentist",
+				ci_level: 0.95,
+				alpha: 0.05,
+				difference_type: "absolute",
+				sequential: true,
+				tuning_parameter: DEFAULT_SEQUENTIAL_TUNING_PARAMETER,
+			},
+		);
+		return judgeAnswer(ask("absolute"), { kind: "experiment", results }, 100);
+	}
+
+	it("judges the kept, not their copies: what only the copies would breach on is clear", () => {
+		// 150 kept a side, 6 of those served throwing: as 1,200 copies a side, a breach.
+		expect(sampled(150 * 8, 6 * 8, 1).verdict).toBe("breach");
+		const kept = sampled(150, 6, 8);
+		expect(kept.verdict).toBe("clear");
+		expect(kept.exposures).toEqual({ not_served: 1200, true: 1200 });
+		expect(kept.detectable).toMatchObject({
+			at: "now",
+			exposures: { not_served: 150, true: 150 },
+		});
+	});
+
+	it("counts min_exposures in draws: 50 kept a side are not 100, however many they stand for", () => {
+		const few = sampled(50, 4, 8);
+		expect(few.verdict).toBe("insufficient");
+		expect(few.detail).toMatch(
+			/^true against not_served: 50 exposed on the smaller side, of the 100 needed/,
+		);
+	});
+});

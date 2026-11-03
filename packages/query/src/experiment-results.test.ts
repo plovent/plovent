@@ -20,6 +20,7 @@ import {
 	type StatsSettings,
 	statisticOf,
 	validateVariant,
+	type VariantResult,
 } from "./experiment-results.ts";
 import { DEFAULT_SEQUENTIAL_TUNING_PARAMETER, StatisticError } from "./experiment-stats.ts";
 import { type BrokenDownSums, type VariantSums, withinVisitDay } from "./experiments.ts";
@@ -412,6 +413,82 @@ describe("an answer with breakdowns: experiment_query_runner.py's _calculate", (
 		expect([got.baseline.number_of_samples, got.baseline.sum, got.variant_results[0]?.sum]).toEqual(
 			[3, 40, 30],
 		);
+	});
+});
+
+describe("a sampled project's sums (Plovent's, API.md §3.10)", () => {
+	/** Sums of people each standing for `rate`: their copies', and their weights squared. */
+	const sampled = (one: VariantSums, rate: number): VariantSums => ({
+		key: one.key,
+		number_of_samples: one.number_of_samples * rate,
+		sum: one.sum * rate,
+		sum_squares: one.sum_squares * rate,
+		weight_sum_squares: one.number_of_samples * rate * rate,
+	});
+	/** What its statistics say, its sums aside. */
+	const said = (variant: VariantResult | undefined) =>
+		variant && {
+			interval:
+				variant.method === "bayesian" ? variant.credible_interval : variant.confidence_interval,
+			chance: variant.method === "bayesian" ? variant.chance_to_win : variant.p_value,
+			significant: variant.significant,
+			delta: variant.delta,
+			failures: variant.validation_failures,
+		};
+
+	it("takes the statistics of the kept, each one draw, and shows the sums of those they stand for", () => {
+		for (const settings of [BAYESIAN, FREQUENTIST, { ...FREQUENTIST, sequential: true }]) {
+			const kept = experimentResults(MEAN, SET_A, "control", settings);
+			const got = experimentResults(
+				MEAN,
+				SET_A.map((one) => sampled(one, 8)),
+				"control",
+				settings,
+			);
+			expect(said(got.variant_results[0])).toEqual(said(kept.variant_results[0]));
+			expect(got.variant_results[0]).toMatchObject({
+				number_of_samples: 8000,
+				sum: 960,
+				weight_sum_squares: 64_000,
+			});
+		}
+	});
+
+	it("counts the draws a variant needs: 50 exposed, 5 conversions", () => {
+		const funnel = { kind: "funnel" } as const;
+		// 49 kept, each standing for 8: 392 exposed, but 49 draws.
+		expect(validateVariant(sampled(sums("c", 49, 10, 10), 8), funnel).validation_failures).toEqual([
+			"not-enough-exposures",
+		]);
+		expect(validateVariant(sampled(sums("c", 50, 4, 4), 8), funnel).validation_failures).toEqual([
+			"not-enough-metric-data",
+		]);
+		expect(validateVariant(sampled(sums("c", 50, 5, 5), 8), funnel).validation_failures).toEqual(
+			[],
+		);
+	});
+
+	it("weighs each kept one by Kish's effective sample where their weights differ", () => {
+		// 100 kept at 1, 100 at 4: 500 exposed, Σw² 1,700, so (500)² / 1,700 = 147 draws.
+		const mixed: VariantSums = { ...sums("c", 500, 100, 300), weight_sum_squares: 1700 };
+		const stat = statisticOf(MEAN, mixed);
+		expect(stat.n).toBeCloseTo(250_000 / 1700, 12);
+		expect(stat.kind === "mean" && stat.sum / stat.n).toBeCloseTo(0.2, 12);
+	});
+
+	it("adds a sampled combination's weights squared to an unsampled one's exposed", () => {
+		const got = aggregateAcrossBreakdowns([
+			row(["Chrome"], sums("test", 10, 1, 1)),
+			row(["Safari"], { ...sums("test", 40, 4, 4), weight_sum_squares: 160 }),
+		]);
+		expect(got).toEqual([{ ...sums("test", 50, 5, 5), weight_sum_squares: 170 }]);
+		// None sampled: none.
+		expect(
+			aggregateAcrossBreakdowns([
+				row(["Chrome"], sums("test", 10, 1, 1)),
+				row(["Safari"], sums("test", 40, 4, 4)),
+			]),
+		).toEqual([sums("test", 50, 5, 5)]);
 	});
 });
 

@@ -43,6 +43,14 @@
  * The sample a variant needs is sized from the control's own sums where they
  * give a statistic; else from PostHog's `recommended_sample_size`, kept with
  * the experiment when it launched (`experiment-estimate.ts`).
+ *
+ * Of a sampled project, that sample is of draws, each kept person one
+ * (`effectiveSamples`, `experiment-results.ts`), and its exposures stand
+ * for more people than were kept: a variant needs as many more exposed as
+ * each kept one stands for, every variant's exposures together by their
+ * weights' squares, so it is sized, counted and projected in the people its
+ * exposures count, the draws it needs among them. An early harm's
+ * `min_exposures` are draws too.
  */
 
 import {
@@ -56,6 +64,8 @@ import {
 	type Sizing,
 } from "./experiment-estimate.ts";
 import {
+	drawnSums,
+	effectiveSamples,
 	experimentResults,
 	MINIMUM_EXPOSURES,
 	type ExperimentResults,
@@ -219,6 +229,8 @@ export function baselineOfSums(
 ): Baseline | null {
 	if ((sums.validation_failures ?? []).length > 0) return null;
 	const value = calculateBaselineValue(sums, metricType);
+	// Its variance from its draws: of a sampled project, the kept, its mean theirs.
+	const drawn = drawnSums(sums);
 	if (value === null || !Number.isFinite(value)) return null;
 	if (metricType === "funnel") return { metric_type: metricType, value, variance: null };
 	if (metricType === "ratio" || metricType === "retention") {
@@ -228,10 +240,10 @@ export function baselineOfSums(
 			variance: calculateVarianceFromStats(value, metricType, sums),
 		};
 	}
-	const n = sums.number_of_samples;
+	const n = drawn.number_of_samples;
 	const variance =
 		n > 1
-			? statisticVariance({ kind: "mean", n, sum: sums.sum, sum_squares: sums.sum_squares })
+			? statisticVariance({ kind: "mean", n, sum: drawn.sum, sum_squares: drawn.sum_squares })
 			: null;
 	return { metric_type: metricType, value, variance };
 }
@@ -307,6 +319,13 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 	// What it was sized for: the control's sums now, else the estimate kept at launch.
 	const sizing = sizingOf(settings, input.minimum_detectable_effect, input.power);
 	const control = baselineOfSums(decides.metric_type, baseline);
+	// Draws as the exposed count: as many people as each kept one stands for, of a sampled project.
+	const sides = [baseline, ...tested];
+	const perDraw =
+		sides.reduce((sum, side) => sum + side.number_of_samples, 0) /
+		sides.reduce((sum, side) => sum + effectiveSamples(side), 0);
+	const people = (draws: number) =>
+		perDraw === 1 || !Number.isFinite(perDraw) ? draws : Math.ceil(draws * perDraw);
 	let perVariant = control ? samplePerVariant(control, sizing) : null;
 	let source: Verdict["sized_for"]["source"] = perVariant === null ? null : "results";
 	const arms = 1 + tested.length;
@@ -314,6 +333,8 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 		perVariant = Math.ceil(input.recommended_sample_size / arms);
 		source = "launch";
 	}
+	if (perVariant !== null) perVariant = people(perVariant);
+	const leastExposed = people(MINIMUM_EXPOSURES);
 
 	// Exposures a day so far, and each variant's at its share of the split.
 	const exposures: Record<string, number> = { [baseline.key]: baseline.number_of_samples };
@@ -482,7 +503,7 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 		.map((one) =>
 			one.interval
 				? `${one.key} from ${range(one.interval, difference)}`
-				: `${one.key} anything yet (${count(one.exposures)} exposed, under the ${MINIMUM_EXPOSURES} a variant any statistic needs, or no statistic)`,
+				: `${one.key} anything yet (${count(one.exposures)} exposed, under the ${count(leastExposed)} a variant any statistic needs, or no statistic)`,
 		)
 		.join("; ");
 	const instead =
@@ -510,10 +531,10 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 		});
 	}
 	if (perVariant === null) {
-		const first = daysTo(MINIMUM_EXPOSURES);
+		const first = daysTo(leastExposed);
 		return made("keep_running", {
 			reason: "unsized",
-			recommendation: `Keep it running, but it cannot be sized yet: nobody in ${baseline.key} counts toward ${named} so far, so a ${input.minimum_detectable_effect}% change has no baseline to measure from.${first === null || first === 0 ? "" : ` At its rate so far, its variants reach the ${MINIMUM_EXPOSURES} exposed any statistic needs in about ${days(first)}.`} Ask \`estimate_experiment\` how long it needs, from the traffic before it started.`,
+			recommendation: `Keep it running, but it cannot be sized yet: nobody in ${baseline.key} counts toward ${named} so far, so a ${input.minimum_detectable_effect}% change has no baseline to measure from.${first === null || first === 0 ? "" : ` At its rate so far, its variants reach the ${count(leastExposed)} exposed any statistic needs in about ${days(first)}.`} Ask \`estimate_experiment\` how long it needs, from the traffic before it started.`,
 		});
 	}
 	return made("keep_running", {
@@ -534,8 +555,8 @@ function kindOf(metric: VerdictMetric): MetricKind {
  * secondary metrics and those its guardrails name, the deciding one aside.
  * Read `early`, each is judged again as a guardrail check judges a breach —
  * a frequentist sequential test from its sums, at the guardrails' `alpha`,
- * each side past their `min_exposures` — since a fixed-horizon or Bayesian
- * significance read early is a peek; else as its own statistics say.
+ * each side past their `min_exposures` in draws — since a fixed-horizon or
+ * Bayesian significance read early is a peek; else as its own statistics say.
  */
 function harmsOf(input: VerdictInput, decides: VerdictMetric, early: boolean): Verdict["harmed"] {
 	const guard = input.guardrails;
@@ -556,7 +577,7 @@ function harmsOf(input: VerdictInput, decides: VerdictMetric, early: boolean): V
 		let read: readonly VariantResult[] = tested;
 		if (early) {
 			const judged = tested.filter(
-				(one) => Math.min(one.number_of_samples, baseline.number_of_samples) >= least,
+				(one) => Math.min(effectiveSamples(one), effectiveSamples(baseline)) >= least,
 			);
 			if (judged.length === 0) continue;
 			const kind = kindOf(metric);

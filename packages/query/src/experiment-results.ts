@@ -12,6 +12,17 @@
  * `experimentAnswer` is its runner's `_calculate` over the query's rows:
  * the variants no one saw added, and with breakdowns each combination's
  * results beside the overall ones.
+ *
+ * Of a sampled project (API.md §3.10), the sums are of the people the kept
+ * stand for, each kept person's values as many times as their weight, so
+ * every mean, rate and lift is the whole population's. But the copies of a
+ * person are one draw, not many: the statistics take each variant's sums
+ * scaled to its effective sample, Kish's (Σw)² / Σw² (`drawnSums`), which is
+ * the number kept where every one of them stands for as many, and their sums
+ * then the kept people's own. Its means are unchanged by the scaling; its
+ * variances, intervals, chances and p-values are those of what was kept,
+ * and so are the minimums a variant needs before it has statistics. A
+ * variant's sums are shown as they are, of the people they stand for.
  */
 
 import {
@@ -38,6 +49,63 @@ export type ValidationFailure =
 export const MINIMUM_EXPOSURES = 50;
 /** A funnel's or retention's conversions, likewise. */
 export const MINIMUM_CONVERSIONS = 5;
+
+/**
+ * What each of a variant's sums counts as in draws: Σw / Σw², so its
+ * exposed count as (Σw)² / Σw², Kish's effective sample size; 1 where no
+ * one was sampled, and `1 / n` where each stands for `n`.
+ */
+export function drawsPerWeight(
+	sums: Pick<VariantSums, "number_of_samples" | "weight_sum_squares">,
+): number {
+	const squares = sums.weight_sum_squares;
+	if (squares === undefined || !(squares > 0) || squares === sums.number_of_samples) return 1;
+	return sums.number_of_samples / squares;
+}
+
+/** A variant's exposed as draws: the kept, where each stands for as many (`drawsPerWeight`). */
+export function effectiveSamples(
+	sums: Pick<VariantSums, "number_of_samples" | "weight_sum_squares">,
+): number {
+	return sums.number_of_samples * drawsPerWeight(sums);
+}
+
+/** A variant's sum of its weights squared: `number_of_samples` where none was sampled. */
+export function weightSquaresOf(
+	sums: Pick<VariantSums, "number_of_samples" | "weight_sum_squares">,
+): number {
+	return sums.weight_sum_squares ?? sums.number_of_samples;
+}
+
+/**
+ * A variant's sums as draws: each scaled by `drawsPerWeight`, its mean
+ * unchanged, so every statistic of them counts each kept person once. The
+ * sums themselves where no one was sampled.
+ */
+export function drawnSums<T extends VariantSums>(sums: T): T {
+	const f = drawsPerWeight(sums);
+	if (f === 1) return sums;
+	const { weight_sum_squares: _, ...rest } = sums;
+	const drawn: VariantSums = {
+		...rest,
+		number_of_samples: sums.number_of_samples * f,
+		sum: sums.sum * f,
+		sum_squares: sums.sum_squares * f,
+	};
+	if (sums.step_counts !== undefined) drawn.step_counts = sums.step_counts.map((n) => n * f);
+	for (const field of [
+		"denominator_sum",
+		"denominator_sum_squares",
+		"numerator_denominator_sum_product",
+		"covariate_sum",
+		"covariate_sum_squares",
+		"covariate_sum_product",
+	] as const) {
+		const value = sums[field];
+		if (value !== undefined) drawn[field] = value * f;
+	}
+	return drawn as T;
+}
 
 /** What a metric is, as the statistics read it. */
 export interface MetricKind {
@@ -132,6 +200,8 @@ export interface CookielessSummary {
  * PostHog's `validate_variant_result`. A baseline of nothing is refused for a
  * relative lift, which divides by it, as PostHog refuses it; an absolute one
  * needs no baseline above zero, so Plovent judges it (PostHog refuses that too).
+ * The exposures and conversions a variant needs are draws (`drawnSums`): of
+ * a sampled project, the kept.
  */
 export function validateVariant(
 	sums: VariantSums,
@@ -140,8 +210,12 @@ export function validateVariant(
 	differenceType: DifferenceType = "relative",
 ): ValidatedSums {
 	const failures: ValidationFailure[] = [];
-	if (sums.number_of_samples < MINIMUM_EXPOSURES) failures.push("not-enough-exposures");
-	if ((metric.kind === "funnel" || metric.kind === "retention") && sums.sum < MINIMUM_CONVERSIONS) {
+	const drawn = drawnSums(sums);
+	if (drawn.number_of_samples < MINIMUM_EXPOSURES) failures.push("not-enough-exposures");
+	if (
+		(metric.kind === "funnel" || metric.kind === "retention") &&
+		drawn.sum < MINIMUM_CONVERSIONS
+	) {
 		failures.push("not-enough-metric-data");
 	}
 	// A ratio is undefined without its denominator.
@@ -152,15 +226,21 @@ export function validateVariant(
 	return { ...sums, validation_failures: failures };
 }
 
-/** PostHog's `metric_variant_to_statistic`: what the sums are, as a statistic. */
-export function statisticOf(metric: MetricKind, sums: VariantSums): Statistic {
+/**
+ * PostHog's `metric_variant_to_statistic`: what the sums are, as a
+ * statistic, of their draws (`drawnSums`). A conversion's count is whole
+ * before it is scaled, as each kept one's weight is.
+ */
+export function statisticOf(metric: MetricKind, given: VariantSums): Statistic {
+	const sums = drawnSums(given);
 	const n = sums.number_of_samples;
+	const conversions = Math.trunc(given.sum) * drawsPerWeight(given);
 	if (metric.kind === "mean") {
 		return metric.threshold
-			? proportion(n, Math.trunc(sums.sum))
+			? proportion(n, conversions)
 			: sampleMean(n, sums.sum, sums.sum_squares);
 	}
-	if (metric.kind === "funnel") return proportion(n, Math.trunc(sums.sum));
+	if (metric.kind === "funnel") return proportion(n, conversions);
 	// A ratio; and retention as one, so its variance holds both sides'.
 	return ratio(
 		n,
@@ -170,7 +250,8 @@ export function statisticOf(metric: MetricKind, sums: VariantSums): Statistic {
 	);
 }
 
-function covariateOf(sums: ValidatedSums): CupedCovariate {
+function covariateOf(given: ValidatedSums): CupedCovariate {
+	const sums = drawnSums(given);
 	return {
 		pre: sampleMean(
 			sums.number_of_samples,
@@ -418,6 +499,11 @@ export function aggregateAcrossBreakdowns(rows: readonly BrokenDownSums[]): Vari
 			aggregated.covariate_sum = total((sums) => sums.covariate_sum);
 			aggregated.covariate_sum_squares = total((sums) => sums.covariate_sum_squares);
 			aggregated.covariate_sum_product = total((sums) => sums.covariate_sum_product);
+		}
+		// Plovent's: a sampled one's weights, squared, wherever any row has them.
+		if (list.some((sums) => sums.weight_sum_squares !== undefined)) {
+			const squares = total(weightSquaresOf);
+			if (squares !== aggregated.number_of_samples) aggregated.weight_sum_squares = squares;
 		}
 		return aggregated;
 	});

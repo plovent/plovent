@@ -33,6 +33,7 @@ import {
 	pythonRound,
 	type StatsSettings,
 	type VariantSums,
+	weightSquaresOf,
 } from "@plovent/query";
 import {
 	baselineKeyOf,
@@ -288,6 +289,7 @@ const SUM_FIELDS = [
 	"covariate_sum",
 	"covariate_sum_squares",
 	"covariate_sum_product",
+	"weight_sum_squares",
 ] as const;
 
 /** A variant's sums from its result, its statistics left behind. */
@@ -324,14 +326,20 @@ export function metricKindOf(metric: Json, rows: readonly BrokenDownSums[]): Met
  */
 export const POINT_BREAKDOWN_LIMIT = 25;
 
-/** Two variants' sums added: every field a sum, a funnel's step counts step by step. */
+/**
+ * Two variants' sums added: every field a sum, a funnel's step counts step
+ * by step; a sampled one's weights squared, where either has them, each
+ * one's `number_of_samples` where it has none (`weightSquaresOf`).
+ */
 function addSums(a: VariantSums, b: VariantSums): VariantSums {
 	const added: Record<string, unknown> = { key: a.key };
 	for (const field of SUM_FIELDS) {
 		const x = a[field];
 		const y = b[field];
 		if (x === undefined && y === undefined) continue;
-		if (field === "step_counts") {
+		if (field === "weight_sum_squares") {
+			added[field] = weightSquaresOf(a) + weightSquaresOf(b);
+		} else if (field === "step_counts") {
 			const left = (x as number[] | undefined) ?? [];
 			const right = (y as number[] | undefined) ?? [];
 			added[field] = Array.from(

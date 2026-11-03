@@ -4,11 +4,18 @@
  * copied give — `num_users` each copy one, `sum` and `sum_squares` each
  * copy's value and its square — for people and for groups, with
  * breakdowns, clamping, CUPED and activation.
+ *
+ * Its statistics are not the copies': a kept person is one draw, however
+ * many they stand for (`drawnSums`, `experiment-results.ts`). Over a project
+ * keeping one in four, its lifts are the copies', and its intervals,
+ * chances, p-values and significance are those of the kept alone, wider
+ * than the copies'; so a lift only the copies made significant is not.
  */
 
 import { describe, expect, it } from "vitest";
 import { LOCAL_CATALOG } from "./catalog.ts";
 import { checkDialect, DIALECTS } from "./dialect.ts";
+import { DuckDbEngine } from "./duckdb.ts";
 import {
 	comparable,
 	datafusionWith,
@@ -16,8 +23,17 @@ import {
 	hasDuckDb,
 	hasUv,
 } from "./engines.fixture.ts";
+import {
+	type ExperimentAnswer,
+	experimentAnswer,
+	type MetricKind,
+	type StatsSettings,
+	type VariantResult,
+} from "./experiment-results.ts";
+import { DEFAULT_SEQUENTIAL_TUNING_PARAMETER } from "./experiment-stats.ts";
 import { EXPRESSION_ROW } from "./filters.ts";
 import {
+	type BrokenDownSums,
 	experimentExposuresQuery,
 	type ExperimentMetric,
 	experimentQuery,
@@ -31,11 +47,12 @@ import {
 	FIXTURE_TO,
 	type FixtureEvent,
 	makeFixture,
+	writeFixture,
 } from "./questions.fixture.ts";
-import { type Made, madeEngine, madeFusionTables, sessionId } from "./made.fixture.ts";
+import { type Made, madeEngine, madeFixture, madeFusionTables, sessionId } from "./made.fixture.ts";
 import type { QueryPlan } from "./types.ts";
-import { finalKey } from "./weights.fixture.ts";
-import { weightedAndClonedSessions } from "./weights-sessions.fixture.ts";
+import { cloned, finalKey, scratchDir, weighted } from "./weights.fixture.ts";
+import { uuidOf, weightedAndClonedSessions } from "./weights-sessions.fixture.ts";
 
 const DAY_MS = 86_400_000;
 const given = { project: "test", catalog: LOCAL_CATALOG, dialect: "duckdb" } as const;
@@ -265,6 +282,14 @@ function cases(): Array<[string, ExperimentScope, ExperimentMetric]> {
 	);
 }
 
+/** A row or sums without some of its fields. */
+const without = (value: object, ...keys: string[]): Record<string, unknown> =>
+	Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)));
+
+/** The rows' sums, the weights' squares left out: the copies, each weighing 1, have none. */
+const unsquared = (rows: readonly BrokenDownSums[]) =>
+	rows.map((row) => ({ ...row, sums: without(row.sums, "weight_sum_squares") }));
+
 /** Rows as numbers to 9 digits, in one order: each engine sums in its own. */
 function settled(rows: ReadonlyArray<unknown>): string[] {
 	const round = (value: unknown): unknown =>
@@ -296,17 +321,223 @@ describe.skipIf(!hasDuckDb())("experiments over a weighted project", () => {
 			if (!name.startsWith("the least, of companies")) {
 				expect(copies.some((one) => one.sums.sum !== 0)).toBe(true);
 			}
-			expect(settled(read(w))).toEqual(settled(copies));
+			const sampled = read(w);
+			expect(settled(unsquared(sampled))).toEqual(settled(copies));
+			// And the weights' squares, where some person weighs more than 1; a group weighs 1.
+			const squared = sampled.filter((one) => one.sums.weight_sum_squares !== undefined);
+			if (scope.group === undefined) expect(squared.length).toBeGreaterThan(0);
+			else expect(squared).toEqual([]);
+			for (const { sums } of squared) {
+				expect(sums.weight_sum_squares).toBeGreaterThan(sums.number_of_samples);
+			}
 		});
 	}
 
 	it("counts the exposed by day as the copies do, of people and of groups", async () => {
+		const exposed = (rows: ReadonlyArray<Record<string, unknown>> | undefined) =>
+			(rows ?? []).map((row) => without(row, "weight_sum_squares"));
 		for (const scope of [SCOPE, { ...SCOPE, ...GROUPS }]) {
 			const [w, c] = await both(experimentExposuresQuery(scope, "Europe/Paris", given));
 			expect((c ?? []).length).toBeGreaterThan(0);
-			expect(settled(w ?? [])).toEqual(settled(c ?? []));
+			expect(settled(exposed(w))).toEqual(settled(exposed(c)));
 		}
 	});
+});
+
+const BAYESIAN: StatsSettings = {
+	method: "bayesian",
+	ci_level: 0.95,
+	alpha: 0.05,
+	difference_type: "relative",
+	sequential: false,
+	tuning_parameter: DEFAULT_SEQUENTIAL_TUNING_PARAMETER,
+};
+const FREQUENTIST: StatsSettings = { ...BAYESIAN, method: "frequentist" };
+
+/** Each method the statistics run, and either lift. */
+const METHODS: StatsSettings[] = [
+	BAYESIAN,
+	FREQUENTIST,
+	{ ...FREQUENTIST, sequential: true },
+	{ ...BAYESIAN, difference_type: "absolute" },
+	{ ...FREQUENTIST, difference_type: "absolute" },
+];
+
+/** What the statistics read a metric as, as the API's question has them. */
+function kindOf(metric: ExperimentMetric): MetricKind {
+	return {
+		kind: metric.kind,
+		...(metric.kind === "mean" && metric.threshold !== undefined ? { threshold: true } : {}),
+		...((metric.kind === "mean" || metric.kind === "funnel") && metric.cuped
+			? { cuped: true }
+			: {}),
+	};
+}
+
+/** Every test variant's results: the overall ones, and each combination of breakdown values'. */
+const variantsOf = (answer: ExperimentAnswer): VariantResult[] => [
+	...answer.variant_results,
+	...(answer.breakdown_results ?? []).flatMap((one) => one.variants),
+];
+
+/** A variant's interval, credible or confidence. */
+const intervalOf = (variant: VariantResult) =>
+	variant.method === "bayesian" ? variant.credible_interval : variant.confidence_interval;
+
+/** A variant's sums alone: its weights' squares and its statistics left out. */
+const sumsOf = (sums: ExperimentAnswer["baseline"]) =>
+	without(sums, "weight_sum_squares", "validation_failures");
+
+/** What a variant's statistics say: its interval, how sure, and whether it is significant. */
+const statisticsOf = (variant: VariantResult) => ({
+	interval: intervalOf(variant),
+	chance: variant.method === "bayesian" ? variant.chance_to_win : variant.p_value,
+	significant: variant.significant,
+	failures: variant.validation_failures,
+});
+
+/** Each session id a UUIDv7, as `weightedAndClonedSessions` gives them, so sessions are counted. */
+const uuidSessions = (fixture: Fixture): Fixture => ({
+	...fixture,
+	events: fixture.events.map((event) => ({ ...event, session_id: uuidOf(event.session_id) })),
+});
+
+/**
+ * Three projects of one fixture's people: one keeping each at 1 in `rate`,
+ * their events weighted `rate`; the kept alone, unweighted; and the people
+ * the kept stand for, each copied `rate` times.
+ */
+function sampledProjects(fixture: Fixture, rate: number) {
+	const engine = (made: Fixture, name: string) =>
+		new DuckDbEngine({ tables: writeFixture(uuidSessions(made), scratchDir(name)) });
+	return {
+		sampled: engine(
+			weighted(fixture, () => rate),
+			"sampled",
+		),
+		kept: engine(
+			weighted(fixture, () => 1),
+			"kept",
+		),
+		copies: engine(
+			cloned(fixture, () => rate),
+			"copies",
+		),
+	};
+}
+
+/** An experiment's answer from an engine, the control its baseline. */
+async function answerOf(
+	engine: DuckDbEngine,
+	scope: ExperimentScope,
+	metric: ExperimentMetric,
+	settings: StatsSettings,
+): Promise<ExperimentAnswer> {
+	const { rows } = await engine.run(experimentQuery(scope, metric, given));
+	const keys = scope.arms.map((arm) => arm.key);
+	return experimentAnswer(
+		kindOf(metric),
+		readExperimentRows(scope, metric, rows),
+		keys,
+		"control",
+		settings,
+	);
+}
+
+describe.skipIf(!hasDuckDb())("experiments' statistics over a sampled project", () => {
+	// Enough people that the kept alone, some 100 a variant, have statistics.
+	const { sampled, kept, copies } = sampledProjects(withExposures(makeFixture(7, 220)), 4);
+	let widened = 0;
+
+	for (const [name, scope, metric] of cases()) {
+		// A group is one draw, weighted 1, its value its people's copies': its statistics are the copies'.
+		if (scope.group !== undefined) continue;
+		it(`takes ${name}'s intervals from the kept, its lifts from the copies`, async () => {
+			for (const settings of METHODS) {
+				const w = await answerOf(sampled, scope, metric, settings);
+				const k = await answerOf(kept, scope, metric, settings);
+				const c = await answerOf(copies, scope, metric, settings);
+				// Its sums are the copies', its statistics the kept's.
+				expect(settled([sumsOf(w.baseline)])).toEqual(settled([sumsOf(c.baseline)]));
+				expect(settled(variantsOf(w).map(statisticsOf))).toEqual(
+					settled(variantsOf(k).map(statisticsOf)),
+				);
+				for (const [i, variant] of variantsOf(w).entries()) {
+					const copied = variantsOf(c)[i] as VariantResult;
+					if (variant.delta === null || copied.delta === null) continue;
+					// The copies' lift, wider either side of it.
+					expect(variant.delta).toBeCloseTo(copied.delta, 9);
+					const [low, high] = intervalOf(variant) as [number, number];
+					const [copiedLow, copiedHigh] = intervalOf(copied) as [number, number];
+					expect(high - low).toBeGreaterThan(copiedHigh - copiedLow);
+					widened++;
+				}
+			}
+		});
+	}
+
+	it("widened intervals: every metric's, by every method", () => {
+		expect(widened).toBeGreaterThan(100);
+	});
+});
+
+/**
+ * An experiment of 100 people a variant, 30 of the control's buying once
+ * and 40 of the test's: a lift of a third, which 100 a variant cannot tell
+ * from none at 95%, by either method, and their eight copies each can.
+ */
+function aLiftOnlyCopiesShow(): Fixture {
+	const day = "2026-10-21";
+	const events: Made[] = [];
+	for (let i = 0; i < 200; i++) {
+		const person = `p${String(i).padStart(3, "0")}`;
+		const variant = i < 100 ? "control" : "test";
+		events.push({
+			person,
+			event: "$feature_flag_called",
+			at: `${day}T09:00:00Z`,
+			properties: { $feature_flag: "f", $feature_flag_response: variant },
+		});
+		if (i % 100 < (variant === "control" ? 30 : 40)) {
+			events.push({ person, event: "purchase", at: `${day}T10:00:00Z`, properties: { price: 7 } });
+		}
+	}
+	return madeFixture(events);
+}
+
+describe.skipIf(!hasDuckDb())("a sampled experiment's significance", () => {
+	const { sampled, kept, copies } = sampledProjects(aLiftOnlyCopiesShow(), 8);
+	const purchases: ExperimentMetric = {
+		kind: "mean",
+		source: { event: "purchase", math: "total" },
+		window_s: 0,
+	};
+	const bought: ExperimentMetric = {
+		kind: "funnel",
+		steps: [{ event: "purchase" }],
+		order: "ordered",
+		window_s: 0,
+	};
+
+	for (const [name, metric] of [
+		["a count", purchases],
+		["a funnel", bought],
+	] as const) {
+		it(`is not reached on ${name} only the copies made significant`, async () => {
+			for (const settings of METHODS) {
+				const testOf = async (engine: DuckDbEngine) =>
+					(await answerOf(engine, SCOPE, metric, settings)).variant_results[0] as VariantResult;
+				const [w, k, c] = [await testOf(sampled), await testOf(kept), await testOf(copies)];
+				// 800 a variant, as copies: significant.
+				expect(c.significant).toBe(true);
+				// 100 a variant, standing for 800: not, as the 100 alone are not.
+				expect(w.significant).toBe(false);
+				expect(settled([statisticsOf(w)])).toEqual(settled([statisticsOf(k)]));
+				expect(w.delta).toBeCloseTo(c.delta as number, 9);
+				expect([w.number_of_samples, w.weight_sum_squares]).toEqual([800, 6400]);
+			}
+		});
+	}
 });
 
 /**
