@@ -262,7 +262,8 @@ export interface UsageRecord {
 	/**
 	 * Events taken and dropped, their visitors sampled out past the budget:
 	 * never stored, so never what the budget spends, but held to the day's
-	 * quota with what was, as each cost the queue and the Worker.
+	 * quota with what was, as each cost a Worker. Counted where dropped, at
+	 * capture or in ingest, once.
 	 */
 	sampled_out?: number;
 }

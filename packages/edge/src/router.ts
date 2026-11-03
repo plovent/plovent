@@ -39,7 +39,10 @@ import {
 	IngestError,
 	type IngestResult,
 	ingest,
+	keepsEvent,
 	payloadToken,
+	sampleOf,
+	type Tenant,
 	type TenantQuota,
 } from "@plovent/ingest";
 import type { IngestionWarning } from "@plovent/schema";
@@ -65,6 +68,7 @@ import {
 	FLAGS_LIMITS,
 	flagsRateLimited,
 	flagsResponse,
+	isCookieless,
 	OTLP_PATHS,
 	onlyAiEvents,
 	otlpOk,
@@ -101,6 +105,7 @@ import {
 	V1_PATHS,
 	V1Error,
 	type V1Outcome,
+	type WireEvent,
 	v1ErrorResponse,
 	v1Preflight,
 	v1Response,
@@ -472,17 +477,26 @@ async function handleCapture(
 		if (handoff) {
 			// Its project is checked now, as ingest would: handed off, an
 			// unknown or over-quota project would be answered taken and dropped.
-			const refused = await refusedBeforeHandoff(payloadToken(payload), options);
-			if (refused === "over_limit") return billingLimited(request);
-			if (refused) throw refused;
+			const admitted = await admittedForHandoff(payloadToken(payload), options);
+			if (admitted === "over_limit") return billingLimited(request);
+			if (admitted instanceof IngestError) throw admitted;
+			// A batch all of whose visitors are left out is answered as taken, as it was.
+			const events = sampledAtCapture(admitted, payload, options);
+			if (events.length === 0 && payload.events.length > 0) return captureOk(request);
 			// Taken once the queue has all of it: a send that fails is a 503,
 			// which the SDK sends again, and what of it did go is then a copy,
 			// which the deduplicator drops.
 			const started = performance.now();
-			await handoff(capturedOf(request, options, payload));
+			await handoff(capturedOf(request, options, { ...payload, events }));
 			return handedOff(captureOk(request), performance.now() - started, options);
 		}
-		const result = await ingest(payload, depsFor(request, options));
+		const events = sampledAtCapture(
+			await tenantOf(payloadToken(payload), options),
+			payload,
+			options,
+		);
+		if (events.length === 0 && payload.events.length > 0) return captureOk(request);
+		const result = await ingest({ ...payload, events }, depsFor(request, options));
 
 		// Over its daily quota (API.md §3.10): taken and dropped, as PostHog's
 		// capture answers a billing limit, so no SDK sends it again.
@@ -510,19 +524,57 @@ async function handleCapture(
 }
 
 /**
- * Why ingest would refuse a batch before reading it, asked before it is
- * handed off: its project unknown or disabled (thrown as ingest throws
- * it), or over its day's quota. Null where it would be taken.
+ * The project a batch is for, asked before it is handed off, or why ingest
+ * would refuse it before reading it: its project unknown or disabled (thrown
+ * as ingest throws it), or over its day's quota.
  */
-async function refusedBeforeHandoff(
+async function admittedForHandoff(
 	token: string | null,
 	options: EdgeOptions,
-): Promise<IngestError | "over_limit" | null> {
+): Promise<Tenant | IngestError | "over_limit"> {
 	if (!token) return new IngestError("No project token in request", 401);
 	const tenant = await options.deps.tenants.byToken(token);
 	if (!tenant) return new IngestError("Unknown project token", 401);
 	if (!tenant.enabled) return new IngestError("Project disabled", 403);
-	return tenant.quota?.over_limit ? "over_limit" : null;
+	return tenant.quota?.over_limit ? "over_limit" : tenant;
+}
+
+/** The project a token names, where it has one; ingest refuses the rest as it always did. */
+async function tenantOf(token: string | null, options: EdgeOptions): Promise<Tenant | null> {
+	return token ? options.deps.tenants.byToken(token) : null;
+}
+
+/**
+ * A batch's events without those of the visitors its project leaves out past
+ * its budget (API.md §3.10), by ingest's own rule (`keepsEvent`), so they
+ * cost no queue and no Worker reading it: what is handed on, or ingested
+ * inline. Each counted toward the project's day as ingest counts one
+ * (`sampled_out`), as taken, and only here, as ingest never sees it; and,
+ * where none is left, the request's bytes, which ingest would have counted.
+ * A cookieless event is left for ingest, which knows its visitor only once
+ * it has their daily hash. Where the project keeps every visitor, or isn't
+ * one ingest would take, the events as they came.
+ */
+function sampledAtCapture(
+	tenant: Tenant | null,
+	payload: Pick<WirePayload, "events" | "bytes">,
+	options: EdgeOptions,
+): WireEvent[] {
+	const sample = sampleOf(tenant?.sample);
+	if (!tenant?.enabled || tenant.quota?.over_limit || sample === 1) return payload.events;
+	const kept = payload.events.filter(
+		(wire) => isCookieless(wire) || keepsEvent(tenant.project_id, wire, sample),
+	);
+	const sampledOut = payload.events.length - kept.length;
+	if (sampledOut > 0) {
+		options.deps.meter.record(tenant.project_id, {
+			events: 0,
+			bytes_in: kept.length === 0 ? payload.bytes : 0,
+			do_touches: 0,
+			sampled_out: sampledOut,
+		});
+	}
+	return kept;
 }
 
 function capturedOf(request: Request, options: EdgeOptions, payload: WirePayload): CapturedBatch {
@@ -587,9 +639,10 @@ async function handleV1Capture(
 		let ingested: IngestResult | undefined;
 		let handoffMs: number | undefined;
 		const handoff = handoffOf(request, options);
+		// An event whose visitor is left out is answered `ok`, as ingest's drop of it was.
 		if (kept.length > 0 && handoff) {
-			const refused = await refusedBeforeHandoff(context.token, options);
-			if (refused === "over_limit") {
+			const admitted = await admittedForHandoff(context.token, options);
+			if (admitted === "over_limit") {
 				throw new V1Error(
 					"billing_limit_exceeded",
 					402,
@@ -597,30 +650,41 @@ async function handleV1Capture(
 					"Billing quota exceeded. Events are being dropped.",
 				);
 			}
-			if (refused) throw refused;
-			const started = performance.now();
-			await handoff(
-				capturedOf(request, options, {
-					token: context.token,
-					events: kept,
-					sent_at: context.sentAt,
-					bytes: batch.bytes,
-					force_personless: batch.personless,
-				}),
-			);
-			handoffMs = performance.now() - started;
+			if (admitted instanceof IngestError) throw admitted;
+			const sampled = sampledAtCapture(admitted, { events: kept, bytes: batch.bytes }, options);
+			if (sampled.length > 0) {
+				const started = performance.now();
+				await handoff(
+					capturedOf(request, options, {
+						token: context.token,
+						events: sampled,
+						sent_at: context.sentAt,
+						bytes: batch.bytes,
+						force_personless: batch.personless,
+					}),
+				);
+				handoffMs = performance.now() - started;
+			}
 		} else if (kept.length > 0) {
-			const result = await ingest(
-				{
-					token: context.token,
-					events: kept,
-					sent_at: context.sentAt,
-					bytes: batch.bytes,
-					force_personless: batch.personless,
-				},
-				depsFor(request, options),
+			const sampled = sampledAtCapture(
+				await tenantOf(context.token, options),
+				{ events: kept, bytes: batch.bytes },
+				options,
 			);
-			if (result.over_limit) {
+			const result =
+				sampled.length > 0
+					? await ingest(
+							{
+								token: context.token,
+								events: sampled,
+								sent_at: context.sentAt,
+								bytes: batch.bytes,
+								force_personless: batch.personless,
+							},
+							depsFor(request, options),
+						)
+					: undefined;
+			if (result?.over_limit) {
 				throw new V1Error(
 					"billing_limit_exceeded",
 					402,
@@ -628,7 +692,7 @@ async function handleV1Capture(
 					"Billing quota exceeded. Events are being dropped.",
 				);
 			}
-			outcomes = result.outcomes;
+			if (result) outcomes = result.outcomes;
 			ingested = result;
 		}
 
@@ -1384,10 +1448,12 @@ async function handleOtlp(request: Request, options: EdgeOptions): Promise<Respo
 		const limited = await overRate(request, options, otlp.token, otlp.events.length);
 		if (limited) return rateLimited(request, limited.retryAfter);
 
+		const events = sampledAtCapture(await tenantOf(otlp.token, options), otlp, options);
+		if (events.length === 0) return otlpOk(request);
 		const result = await ingest(
 			{
 				token: otlp.token,
-				events: otlp.events,
+				events,
 				sent_at: null,
 				bytes: otlp.bytes,
 				force_personless: otlp.personless,

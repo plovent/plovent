@@ -922,7 +922,8 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
   not limited. Without the binding, nothing is.
 - **The daily quota** is the account: each project's events taken, those
   stored and those dropped as their visitors were sampled out past the
-  budget, each of which cost the queue and the Worker all the same, counted
+  budget, each of which cost a Worker all the same, and is counted once,
+  where it was dropped, at capture or in ingest; counted
   in its usage object (`USAGE`), which each isolate adds to at most every
   ten seconds, off the response path, hearing the day's total back. So it
   holds to within seconds of traffic, not exactly: a request is held to it
@@ -1015,10 +1016,14 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
   - **Percentiles** are exact: a running sum of weights, interpolated as
     `quantile_cont` is, in DuckDB and R2 SQL alike, where R2 SQL's were
     approximate before.
-  - **What it saves:** a left-out visitor's events cost the queue and the
-    Worker that reads them, but no person, no storage, no Pipelines and no
-    recording; the budget counts stored events, so its spend slows as the
-    share kept falls.
+  - **What it saves:** a left-out visitor's events are dropped at capture,
+    by ingest's own rule (`keepsEvent`), before their batch is queued: they
+    cost the request that brought them, but no queue, no Worker reading it,
+    no person, no storage, no Pipelines and no recording, and a batch left
+    out whole is answered as taken and queues nothing. Ingest leaves them
+    out again, for a batch queued before the rate rose and a cookieless
+    visitor, known by their daily hash only there. The budget counts stored
+    events, so its spend slows as the share kept falls.
   - The daily quota stays the hard cap until there is a monthly one, and
     holds the events taken, a sampled-out visitor's among them: the rate
     makes what is stored fewer, never what the quota lets in, so a flood

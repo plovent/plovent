@@ -13,7 +13,12 @@
  *
  * An exception is never sampled: error tracking sees each as it happened,
  * weighted 1, whoever sent it.
+ *
+ * Capture decides first, so a visitor left out costs no queue (`keepsEvent`),
+ * and ingest again, for a batch queued before the rate rose.
  */
+
+import { extractDistinctId, type WireEvent } from "@plovent/wire-posthog";
 
 /** The most visitors one stands for: one in 64 kept. */
 export const MAX_SAMPLE = 64;
@@ -42,3 +47,17 @@ export function keepsVisitor(project: string, distinctId: string, n: number | un
 
 /** Events no budget samples: an exception, which error tracking reads one by one. */
 export const UNSAMPLED_EVENTS: ReadonlySet<string> = new Set(["$exception"]);
+
+/**
+ * Whether a project keeping one visitor in `n` keeps this event: an exception
+ * always, else as its visitor is, by the distinct id ingest stores it under
+ * (`extractDistinctId`) — an `$identify` by the id it identifies as, never
+ * the anonymous one it names. Capture and ingest both ask it.
+ */
+export function keepsEvent(project: string, wire: WireEvent, n: number | undefined): boolean {
+	return (
+		sampleOf(n) === 1 ||
+		UNSAMPLED_EVENTS.has(String(wire.event)) ||
+		keepsVisitor(project, extractDistinctId(wire), n)
+	);
+}
