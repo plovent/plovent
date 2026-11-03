@@ -49,8 +49,10 @@
  * for more people than were kept: a variant needs as many more exposed as
  * each kept one stands for, every variant's exposures together by their
  * weights' squares, so it is sized, counted and projected in the people its
- * exposures count, the draws it needs among them. An early harm's
- * `min_exposures` are draws too.
+ * exposures count, the draws it needs among them. The launch's
+ * `recommended_sample_size` is in people already — its estimate counted the
+ * draws in the people each kept one stood for then — so it is read as it
+ * is, not counted again. An early harm's `min_exposures` are draws too.
  */
 
 import {
@@ -128,7 +130,11 @@ export interface VerdictInput {
 	end: number | null;
 	/** Its own limit; null for none set. */
 	max_duration_days: number | null;
-	/** PostHog's `recommended_sample_size` as kept: the total it was sized for at launch. */
+	/**
+	 * PostHog's `recommended_sample_size` as kept: the total it was sized for
+	 * at launch, in people, a sampled project's draws counted in those they
+	 * stood for then (`@plovent/api`'s `runningTimeOf`).
+	 */
 	recommended_sample_size: number | null;
 	/** Each variant's share of the split, by key: an even split where not given. */
 	weights?: Readonly<Record<string, number>>;
@@ -326,14 +332,15 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 		sides.reduce((sum, side) => sum + effectiveSamples(side), 0);
 	const people = (draws: number) =>
 		perDraw === 1 || !Number.isFinite(perDraw) ? draws : Math.ceil(draws * perDraw);
-	let perVariant = control ? samplePerVariant(control, sizing) : null;
+	const sized = control ? samplePerVariant(control, sizing) : null;
+	let perVariant = sized === null ? null : people(sized);
 	let source: Verdict["sized_for"]["source"] = perVariant === null ? null : "results";
 	const arms = 1 + tested.length;
+	// The launch's is in people already, its estimate's draws counted in those it stood for then.
 	if (perVariant === null && input.recommended_sample_size && input.recommended_sample_size > 0) {
 		perVariant = Math.ceil(input.recommended_sample_size / arms);
 		source = "launch";
 	}
-	if (perVariant !== null) perVariant = people(perVariant);
 	const leastExposed = people(MINIMUM_EXPOSURES);
 
 	// Exposures a day so far, and each variant's at its share of the split.

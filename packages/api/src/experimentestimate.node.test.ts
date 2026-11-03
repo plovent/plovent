@@ -486,3 +486,135 @@ describe.skipIf(!hasDuckDb())("the verdict on a kept experiment's results", () =
 		});
 	});
 });
+
+describe.skipIf(!hasDuckDb())("a sampled project's estimate (API.md §3.10)", () => {
+	/** The events with their visitors kept at one in `n`: each standing for `n`. */
+	const sampled = (events: Made[], n: number): Made[] =>
+		events.map((event) => ({ ...event, sample_interval: n }));
+	/** Each visitor `n` times over, unsampled: as many people as `sampled`'s stand for. */
+	const copied = (events: Made[], n: number): Made[] =>
+		Array.from({ length: n }, (_, c) =>
+			events.map((event) => ({ ...event, person: `${event.person}~${c}` })),
+		).flat();
+	const asked = async (events: Made[]) => {
+		const got = await site(events).call("POST", "/v0/experiments/estimate", {
+			metric: SIGNUPS,
+			traffic: PRICING,
+		});
+		expect(got.status, JSON.stringify(got.body)).toBe(200);
+		return got.body.estimate as Estimate & { sampled?: Json; guardrails: Json };
+	};
+
+	it("sizes its sample in the kept and counts it in people: at 1 in 8, eight times the days of as many people unsampled", async () => {
+		const kept = await asked(sampled(EVENTS, 8));
+		const copies = await asked(copied(EVENTS, 8));
+		// Both: 1,120 people, 80 a day, 5% signing up; 3,314 draws a variant for a 30% change.
+		for (const estimate of [kept, copies]) {
+			expect(estimate.traffic).toMatchObject({ units: 1120, per_day: 80 });
+			expect(estimate.baseline_value as number).toBeCloseTo(0.05, 10);
+		}
+		// Unsampled, each person a draw: 3,314 people, at 40 a variant a day.
+		expect(copies).toMatchObject({
+			sample_size_per_variant: 3314,
+			recommended_sample_size: 6628,
+			days: Math.ceil(3314 / 40),
+			guardrails: { min_exposures: 100, days: Math.ceil(100 / 40) },
+		});
+		expect(copies.sampled).toBeUndefined();
+		// Kept 1 in 8, each a draw standing for 8: 3,314 kept, 26,512 people, at 40 a variant a day.
+		expect(kept).toMatchObject({
+			sample_size_per_variant: 3314 * 8,
+			recommended_sample_size: 3314 * 8 * 2,
+			days: Math.ceil((3314 * 8) / 40),
+			sampled: { people_per_kept: 8, kept_per_variant: 3314 },
+			guardrails: { min_exposures: 100, days: Math.ceil((100 * 8) / 40) },
+		});
+		expect((kept.days as number) / (copies.days as number)).toBeCloseTo(8, 1);
+		// As long as an unsampled project with only its kept traffic: 140 people, 10 a day.
+		expect(kept.days).toBe((await asked(EVENTS)).days);
+		expect(kept.warning).toContain("until each variant has 100 kept, about 800 exposed");
+	});
+
+	/** Exposed to `flag`'s `variant` `minutes` after NOW. */
+	const exposed = (flag: string, person: string, variant: string, minutes: number): Made => ({
+		person,
+		event: "$feature_flag_called",
+		at: new Date(Date.parse(NOW) + minutes * 60_000).toISOString(),
+		properties: {
+			$feature_flag: flag,
+			$feature_flag_response: variant,
+			$feature_flag_variant: variant,
+		},
+	});
+	const SUBSCRIBES = { type: "funnel", name: "Subscribes", steps: [{ event: "subscribe" }] };
+
+	it("keeps the launch's sample in people, which its verdict reads as it is, not counted again", async () => {
+		const flag = "sampled-launch";
+		const p = site(
+			sampled([...EVENTS, exposed(flag, "x1", "control", 10), exposed(flag, "x2", "test", 60)], 8),
+		);
+		const made = await p.create({
+			name: "Sampled launch",
+			feature_flag_key: flag,
+			metrics: [SUBSCRIBES],
+		});
+		const launched = await p.action(made.id, "launch");
+		expect(launched.status, JSON.stringify(launched.body)).toBe(200);
+		const estimate = launched.body.estimate as Estimate & { sampled: Json };
+		expect(estimate.sampled).toMatchObject({ people_per_kept: 8 });
+		const perVariant = estimate.sample_size_per_variant as number;
+		expect(perVariant).toBe((estimate.sampled.kept_per_variant as number) * 8);
+		expect(launched.body.running_time_calculation).toMatchObject({
+			recommended_sample_size: perVariant * 2,
+		});
+		// One kept a variant, no statistic: the launch's, in people as kept.
+		p.clock.now = Date.parse(NOW) + DAY;
+		const results = await p.call("GET", `/v0/experiments/${made.id}/results`);
+		expect(results.status, JSON.stringify(results.body)).toBe(200);
+		expect(results.body.verdict).toMatchObject({
+			sized_for: { source: "launch", sample_per_variant: perVariant },
+		});
+	});
+
+	it("sizes one running as its verdict does: the kept its control needs, in the people they stand for", async () => {
+		// 100 kept a variant over two days, each standing for 8; 10 and 14 of them subscribe.
+		const flag = "sampled-running";
+		const arm = (variant: string, converts: number): Made[] =>
+			Array.from({ length: 100 }, (_, i) => [
+				exposed(flag, `${variant}${i}`, variant, i * 28),
+				...(i < converts
+					? [
+							{
+								person: `${variant}${i}`,
+								event: "subscribe",
+								at: exposed(flag, "", "", i * 28 + 5).at,
+							},
+						]
+					: []),
+			]).flat();
+		const p = site(sampled([...EVENTS, ...arm("control", 10), ...arm("test", 14)], 8));
+		const made = await p.create({
+			name: "Sampled running",
+			feature_flag_key: flag,
+			metrics: [SUBSCRIBES],
+		});
+		expect((await p.action(made.id, "launch")).status).toBe(200);
+		p.clock.now = Date.parse(NOW) + 3 * DAY;
+		const got = await p.call("POST", `/v0/experiments/${made.id}/estimate`, {});
+		expect(got.status, JSON.stringify(got.body)).toBe(200);
+		const estimate = got.body.estimate as Estimate & { sampled: Json };
+		const results = await p.call("GET", `/v0/experiments/${made.id}/results`);
+		expect(results.status, JSON.stringify(results.body)).toBe(200);
+		const verdict = results.body.verdict as Json & { sized_for: Json };
+		// 10% converting, a 30% change: 1,570 kept a variant (15.70 × 0.09 / 0.03²), 12,560 people.
+		expect(estimate).toMatchObject({
+			baseline_source: "results",
+			sample_size_per_variant: 12_560,
+			sampled: { people_per_kept: 8, kept_per_variant: 1570 },
+			traffic: { source: "experiment", units: 1600 },
+		});
+		expect(verdict.sized_for).toMatchObject({ source: "results", sample_per_variant: 12_560 });
+		// 800 people a variant of 12,560, at 800 a variant over 3 days.
+		expect(estimate.days_remaining).toBe(Math.ceil((12_560 - 800) / (800 / 3)));
+	});
+});

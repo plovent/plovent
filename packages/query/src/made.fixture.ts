@@ -33,6 +33,8 @@ export interface Made {
 	elements_chain?: string;
 	/** When its person was first seen, as of the event: `YYYY-MM-DD`, or with a time, in UTC. */
 	person_created_at?: string;
+	/** The rate its visitor was kept at, one in this many (API.md §3.10): none for 1. */
+	sample_interval?: number;
 }
 
 /** A group's version as the groups table keeps it, by hand: made at `at`, version 1 unless said. */
@@ -104,6 +106,7 @@ export function madeFixture(
 			...(made.person_created_at === undefined
 				? {}
 				: { person_created_at: instant(made.person_created_at) }),
+			...(made.sample_interval === undefined ? {} : { sample_interval: made.sample_interval }),
 		})),
 		overrides: new Map(),
 		overrideRows: [],
@@ -210,8 +213,8 @@ export function madeFusionTables(
 					properties: JSON.stringify(event.properties ?? {}),
 					person_properties: JSON.stringify(event.person_properties ?? {}),
 					groups: JSON.stringify(event.groups ?? {}),
-					// No one sampled: every event 1, as `madeEngine` writes them.
-					sample_interval: null,
+					// Its visitor's rate where sampled, else null for 1, as `madeEngine` writes them.
+					sample_interval: event.sample_interval ?? null,
 				};
 			}),
 		},

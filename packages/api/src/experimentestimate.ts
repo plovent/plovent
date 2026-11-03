@@ -30,6 +30,19 @@
  * - **One running** is sized from its own control's sums and its exposures
  *   so far, as PostHog's automatic mode; until its control gives a
  *   statistic, from the traffic before it started.
+ * - **Of a sampled project** (API.md §3.10), as its verdict sizes it
+ *   (`experiment-verdict.ts`): the sample a variant needs is of draws, each
+ *   kept person one, since that is what its statistics count
+ *   (`effectiveSamples`); its traffic and exposures are of the people the
+ *   kept stand for. So the draws are counted in people, as many as each
+ *   kept one stands for — its traffic's, or for one running its exposures',
+ *   every variant's together — and its days are those people over its
+ *   people a day: as long as an unsampled project with only its kept
+ *   traffic would take, at one in 8 eight times an unsampled one's with as
+ *   many people. Its `recommended_sample_size`, and so what a launch keeps,
+ *   is in people, as PostHog's is of exposures, and its verdict reads it so.
+ *   A guardrail's `min_exposures` are draws too: its days are to the people
+ *   they stand for.
  */
 
 import {
@@ -62,6 +75,7 @@ import {
 	DEFAULT_POWER,
 	daysToSample,
 	detectableShift,
+	effectiveSamples,
 	type ExperimentResults,
 	rolloutDays,
 	samplePerVariant,
@@ -147,6 +161,12 @@ export interface Estimate {
 	};
 	recommendation: "experiment" | "guarded_rollout" | null;
 	warning: string | null;
+	/**
+	 * Of a sampled project only: the people each kept one stands for, and the
+	 * draws a variant needs, the kept, which `sample_size_per_variant` counts
+	 * in those people.
+	 */
+	sampled?: { people_per_kept: number; kept_per_variant: number | null };
 }
 
 /** What a measurement of eligible traffic is asked with. */
@@ -264,6 +284,8 @@ interface Sized {
 	ladder: readonly number[];
 	/** One running: its exposures so far by variant, in the split's order, and its days. */
 	running?: { exposures: number[]; elapsed: number };
+	/** The people each kept one stands for, of a sampled project (`peoplePerKept`); 1 of one not. */
+	perKept: number;
 	/** The metric's name, for the warning's words. */
 	name: string;
 }
@@ -288,6 +310,20 @@ function daysLeft(
 	return Math.ceil(most);
 }
 
+/**
+ * The people each kept one stands for, of sums some sampled people are in:
+ * their people over their draws, every side's together, as a verdict counts
+ * them (`experiment-verdict.ts`). 1 where none was sampled, or none is there.
+ */
+function peoplePerKept(
+	sides: ReadonlyArray<Pick<VariantSums, "number_of_samples" | "weight_sum_squares">>,
+): number {
+	const people = sides.reduce((sum, side) => sum + side.number_of_samples, 0);
+	const kept = sides.reduce((sum, side) => sum + effectiveSamples(side), 0);
+	const per = people / kept;
+	return Number.isFinite(per) && per > 0 ? per : 1;
+}
+
 const count = (value: number) => Math.round(value).toLocaleString("en-US");
 const daysWords = (value: number) => (value === 1 ? "1 day" : `${count(value)} days`);
 
@@ -295,7 +331,10 @@ const daysWords = (value: number) => (value === 1 ? "1 day" : `${count(value)} d
 function estimated(s: Sized): Estimate {
 	const { sizing, allocation, traffic, baseline } = s;
 	const k = allocation.weights.length;
-	const perVariant = baseline ? samplePerVariant(baseline, sizing) : null;
+	// Draws as people: as many as each kept one stands for, of a sampled project; its traffic is of them.
+	const people = (draws: number) => (s.perKept === 1 ? draws : Math.ceil(draws * s.perKept));
+	const kept = baseline ? samplePerVariant(baseline, sizing) : null;
+	const perVariant = kept === null ? null : people(kept);
 	const perDay = traffic?.per_day ?? null;
 	const rate = perDay === null ? null : perDay * (allocation.rollout_percentage / 100);
 	const full = { ...allocation, rollout_percentage: 100 };
@@ -311,9 +350,11 @@ function estimated(s: Sized): Estimate {
 	const daysFull = daysToSample(perVariant, perDay, full);
 	const total = perVariant === null ? null : perVariant * k;
 	const m = s.guardrails.min_exposures;
+	// Its guardrails' draws, as the people they stand for.
+	const exposed = people(m);
 	const guardDays = s.running
-		? daysLeft(m, s.running.exposures, rate, allocation.weights)
-		: daysToSample(m, perDay, allocation);
+		? daysLeft(exposed, s.running.exposures, rate, allocation.weights)
+		: daysToSample(exposed, perDay, allocation);
 	const slowest = slowestArmPerDay(perDay, full);
 	const concludes = days === null ? null : days <= s.max;
 	const recommendation =
@@ -349,7 +390,7 @@ function estimated(s: Sized): Estimate {
 		guardrails: {
 			min_exposures: m,
 			days: guardDays,
-			days_at_full_rollout: slowest === null ? null : Math.ceil(m / slowest),
+			days_at_full_rollout: slowest === null ? null : Math.ceil(exposed / slowest),
 			detectable_exceptions: detectableShift({
 				mean: 0,
 				variance: 0,
@@ -362,10 +403,18 @@ function estimated(s: Sized): Estimate {
 			}),
 			rollout: s.ladder
 				.filter((rung) => rung > 0 && rung < 100)
-				.map((rung) => ({ rollout_percentage: rung, days: rolloutDays(m, perDay, rung) })),
+				.map((rung) => ({ rollout_percentage: rung, days: rolloutDays(exposed, perDay, rung) })),
 		},
 		recommendation,
-		warning: warningOf(s, { perVariant, days, daysFull, guardDays, perDay }),
+		warning: warningOf(s, { perVariant, days, daysFull, guardDays, perDay, exposed }),
+		...(s.perKept === 1
+			? {}
+			: {
+					sampled: {
+						people_per_kept: Number(s.perKept.toPrecision(4)),
+						kept_per_variant: kept,
+					},
+				}),
 	};
 }
 
@@ -378,6 +427,8 @@ function warningOf(
 		daysFull: number | null;
 		guardDays: number | null;
 		perDay: number | null;
+		/** Its guardrails' `min_exposures` as the people they stand for. */
+		exposed: number;
 	},
 ): string | null {
 	const sentences: string[] = [];
@@ -405,7 +456,7 @@ function warningOf(
 	}
 	if (got.guardDays !== null && got.guardDays > Math.min(s.max, 7)) {
 		sentences.push(
-			`Its guardrails judge nothing until each variant has ${s.guardrails.min_exposures} exposed: about ${daysWords(got.guardDays)} at this rollout. Until then their checks are \`insufficient\`, which holds nothing up and rolls nothing back.`,
+			`Its guardrails judge nothing until each variant has ${s.perKept === 1 ? `${s.guardrails.min_exposures} exposed` : `${s.guardrails.min_exposures} kept, about ${count(got.exposed)} exposed`}: about ${daysWords(got.guardDays)} at this rollout. Until then their checks are \`insufficient\`, which holds nothing up and rolls nothing back.`,
 		);
 	}
 	return sentences.length > 0 ? sentences.join(" ") : null;
@@ -506,6 +557,8 @@ export async function estimateOfBody(a: ExperimentsAsked, body: EstimateBody): P
 		body.power ?? DEFAULT_POWER,
 	);
 	let baseline: Baseline | null = given || stats ? givenBaseline(type, body) : null;
+	// What the project's events say each kept one stands for; PostHog's inputs alone, as given.
+	let perKept = 1;
 	let baselineSource: Estimate["baseline_source"] = baseline ? "given" : null;
 	let traffic: Traffic | null =
 		body.exposure_rate_per_day === undefined || body.exposure_rate_per_day === null
@@ -535,6 +588,7 @@ export async function estimateOfBody(a: ExperimentsAsked, body: EstimateBody): P
 		});
 		if ("dry" in measured) return dryAnswer(measured.dry);
 		traffic ??= measured.traffic;
+		perKept = peoplePerKept([measured.sums]);
 		if (!baseline && metricDoc) {
 			baseline = baselineOfSums(type, measured.sums);
 			baselineSource = "measured";
@@ -558,6 +612,7 @@ export async function estimateOfBody(a: ExperimentsAsked, body: EstimateBody): P
 			guardrails: project.guardrails,
 			ladder: project.ladder,
 			name: metricDoc ? metricName(metricDoc) : "the metric",
+			perKept,
 		}),
 	};
 }
@@ -715,6 +770,7 @@ export async function estimateOfSaved(
 				baseline: baselineOfSums(type, measured.sums),
 				baselineSource: "measured",
 				traffic: measured.traffic,
+				perKept: peoplePerKept([measured.sums]),
 			}),
 		};
 	}
@@ -744,12 +800,16 @@ export async function estimateOfSaved(
 	const rate = calculateExposureRate(total, elapsed);
 	let baseline = baselineOfSums(type, control);
 	let baselineSource: Estimate["baseline_source"] = baseline ? "results" : null;
+	// Each kept one's people as its verdict counts them: its exposures', every variant's together.
+	let perKept = peoplePerKept([control, ...tested]);
 	if (!baseline) {
 		// Its control gives no statistic yet: its metric over the traffic before it started.
 		const before = await measure(a, measuring(start));
 		if ("dry" in before) return dryAnswer(before.dry);
 		baseline = baselineOfSums(type, before.sums);
 		baselineSource = baseline ? "measured" : null;
+		// No one exposed yet: what the traffic before it says.
+		if (total === 0) perKept = peoplePerKept([before.sums]);
 	}
 	return {
 		estimate: estimated({
@@ -769,6 +829,7 @@ export async function estimateOfSaved(
 							per_day: Number((rate / (rollout / 100 || 1)).toPrecision(4)),
 						},
 			running: { exposures, elapsed },
+			perKept,
 		}),
 	};
 }
@@ -782,7 +843,10 @@ export async function estimateSavedExperiment(a: ExperimentsAsked): Promise<Resp
 
 /**
  * PostHog's `running_time_calculation`, as a launch keeps it from its
- * estimate: its effect, the total sample, and the days at its rollout.
+ * estimate: its effect, the total sample, and the days at its rollout. The
+ * sample is in people, as the estimate's is — of a sampled project, the
+ * draws it needs counted in the people each kept one stood for then — so
+ * its verdict reads it as exposures, unconverted.
  */
 export function runningTimeOf(estimate: Estimate): Json {
 	return {

@@ -447,6 +447,21 @@ describe("an experiment's verdict", () => {
 		expect(verdict?.recommendation).toContain("It needs about 12,560 exposed a variant");
 	});
 
+	it("reads a sampled project's launch sample as it was kept: in people already, not counted again", () => {
+		// 24 and 8 exposed, 3 and 1 kept, each standing for 8: no statistic, so the launch's 12,560 a variant.
+		const sampled = (key: string, n: number): VariantSums => ({
+			...converted(key, n, 0),
+			weight_sum_squares: n * 8,
+		});
+		const verdict = judged([metric([sampled("control", 24), sampled("test", 8)])], 1, {
+			recommended_sample_size: 25_120,
+		});
+		expect(verdict).toMatchObject({
+			decision: "inconclusive",
+			sized_for: { sample_per_variant: 12_560, source: "launch" },
+		});
+	});
+
 	it("gives none without a primary metric's answer", () => {
 		expect(judged([{ ...metric([converted("control", 10, 1)]), results: null }], 3)).toBe(null);
 		expect(judged([metric([converted("control", 10, 1)], { role: "secondary" })], 3)).toBe(null);

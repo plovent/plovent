@@ -146,7 +146,10 @@ export const RunningTimeCalculation = describe(
 		),
 		recommended_sample_size: v.optional(
 			v.nullable(
-				describe(v.number(), "The total sample, every variant's, it was sized for: kept at launch"),
+				describe(
+					v.number(),
+					"The total sample, every variant's, it was sized for: kept at launch, in people, exposures as counted, a sampled project's draws counted in those they stood for (§3.10)",
+				),
 			),
 		),
 		exposure_estimate_config: v.optional(
@@ -548,7 +551,7 @@ export const ExperimentEstimate = describe(
 		variance: v.nullable(v.number()),
 		recommended_sample_size: describe(
 			v.nullable(v.number()),
-			"PostHog's: the total sample, every variant's",
+			"PostHog's: the total sample, every variant's, in people, as exposures are counted",
 		),
 		recommended_running_time_days: describe(
 			v.nullable(v.number()),
@@ -558,7 +561,10 @@ export const ExperimentEstimate = describe(
 		alpha: v.number(),
 		power: v.number(),
 		sequential: v.boolean(),
-		sample_size_per_variant: v.nullable(v.number()),
+		sample_size_per_variant: describe(
+			v.nullable(v.number()),
+			"The people each variant needs: of a sampled project, the kept it needs, counted in the people each stands for (§3.10)",
+		),
 		baseline_source: v.nullable(v.picklist(["given", "measured", "results"])),
 		traffic: v.nullable(Json),
 		exposure_rate_per_day: v.nullable(v.number()),
@@ -579,6 +585,12 @@ export const ExperimentEstimate = describe(
 			"What to run: an experiment where it can conclude within its limit, else a guarded rollout",
 		),
 		warning: v.nullable(v.string()),
+		sampled: v.optional(
+			describe(
+				v.object({ people_per_kept: v.number(), kept_per_variant: v.nullable(v.number()) }),
+				"Of a sampled project only (§3.10): the people each kept one stands for, and the kept a variant needs, its statistics' draws, which `sample_size_per_variant` counts in people",
+			),
+		),
 	}),
 	"How long an experiment needs: the sample a variant needs for the effect it is sized for, at its level and power, and the days that takes on its eligible traffic; its guardrails' days to `min_exposures`; and which to run (§5.39)",
 );

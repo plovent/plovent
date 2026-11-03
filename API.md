@@ -1027,7 +1027,10 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
     split's check, a guardrail's `min_exposures`, and the sample a verdict
     waits for, sized in draws and counted in the people they stand for.
     Its exposures are still those people. Its sums are held to the copies,
-    its statistics to the kept alone (`weights-experiments.test.ts`).
+    its statistics to the kept alone (`weights-experiments.test.ts`). An
+    estimate (§5.39) sizes as its verdict does, its days those people over
+    its people a day, so at one in n it needs n times the days of a project
+    with as many people unsampled.
   - **Percentiles** are exact: a running sum of weights, interpolated as
     `quantile_cont` is, in DuckDB and R2 SQL alike, where R2 SQL's were
     approximate before.
@@ -9281,7 +9284,8 @@ and the object's alarm starting points.
     without `control`. Its answer has its `estimate` (below), made once the
     agent policy allows the launch and never deciding it, and kept in
     `running_time_calculation`: `recommended_sample_size`, the total it was
-    sized for, and `recommended_running_time`, its days. `dry_run: true`
+    sized for, in people, as its exposures are counted, and
+    `recommended_running_time`, its days. `dry_run: true`
     answers it as launched, whom its flag would reach (§5.45) and its
     estimate, and launches nothing. A create's answer has its `estimate`
     too, and `dry_run: true` makes nothing: 200, its id 0.
@@ -9473,6 +9477,22 @@ tests), fed from the project's events where it is not told.
   conclude within its limit — at a wider rollout, maybe — else
   `guarded_rollout`; and a plain `warning` where it cannot, needs widening,
   or its guardrails would judge nothing for over a week.
+- **Of a sampled project** (§3.10), as its verdict sizes it: its statistics
+  count each kept person once, so the sample a variant needs is of the
+  kept, while its traffic and exposures are of the people they stand for.
+  Its samples, `recommended_sample_size` and `sample_size_per_variant`, are
+  that many kept counted in people, as many as each stands for — its
+  traffic's, or for one running its exposures', every variant's together —
+  and its days those people over its people a day: as long as a project
+  with only its kept traffic would take, at one in 8 eight times as long as
+  one with as many people unsampled. Its guardrails' `min_exposures` are
+  kept too, and their days to the people those stand for. It adds
+  `sampled`: `people_per_kept`, and `kept_per_variant`, the kept a variant
+  needs. A launch keeps the sample in people, and its verdict reads it so,
+  not counting it again: of the people each kept one stood for at launch,
+  so where the rate has moved since, its control's own sums, once they give
+  a statistic, size it anew. PostHog's inputs alone, with no events read,
+  are taken as given: their exposures a day are each a draw.
 
 **Day by day** (`GET …/timeseries?metric=<uuid>`, `query:read` too): each of
 the project's days from its start's to its end's or today's, the day's point
