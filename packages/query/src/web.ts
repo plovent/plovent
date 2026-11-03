@@ -48,6 +48,7 @@ import {
 	weight,
 	windowScanOf,
 	windowSql,
+	copiesOf,
 } from "./common.ts";
 import { literal } from "./dialect.ts";
 import {
@@ -64,18 +65,6 @@ import { groupAliases, groupJoins, groupScans, groupTypesOf } from "./groups.ts"
 import { pythonRound } from "./rounding.ts";
 import { BOUNCE_SECONDS, domainSql, pathSql, sessionIdSql, sessionsCtes } from "./sessions.ts";
 import type { BuildOptions, QueryPlan, Scan, TimeWindow } from "./types.ts";
-
-/**
- * A row as many times as `weight` says, as an item of a select list: each
- * copy one more row, so a quantile of the rows is the one of the events or
- * sessions they stand for, exactly, with each engine's own percentile and
- * its own interpolation (`weights.fixture.ts`). `unnest` in the select list,
- * which Basin SQL's engine takes as DuckDB does; as a table it refuses it.
- * The rows a quantile reads are as many as there were before sampling.
- */
-export function copiesOf(weight: string): string {
-	return `unnest(range(0, ${weight}))`;
-}
 
 /**
  * The weight of a distinct value's first row, else 0, as a column of a
@@ -921,7 +910,9 @@ export function webStatsQuery(input: WebStatsQuery, given: BuildOptions): QueryP
 				`${number("$prev_pageview_duration")} IS NOT NULL`,
 			];
 			if (filters) where.push(filterSql(filters, row));
-			// Each time as many times as its event is weighted: the copies' percentile.
+			// Each time as many times as its event is weighted: the copies' percentile,
+			// each engine's own, approximate in R2 SQL as an unsampled project's always
+			// was; not `quantiles.ts`' exact one, which would change R2 SQL's answers.
 			ctes.push(`time_copies AS (
     SELECT ${previous} AS b1, CASE WHEN ${cur("e.timestamp")} THEN ${duration} END AS now,
         CASE WHEN ${prev("e.timestamp")} THEN ${duration} END AS before, ${copiesOf(weight("e"))} AS copy

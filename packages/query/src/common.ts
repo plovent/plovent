@@ -83,6 +83,21 @@ export function weight(alias?: string): string {
 }
 
 /**
+ * A row as many times as `weight` says, as an item of a select list: each
+ * copy one more row, numbered from 0, so what is read of the rows is of the
+ * events or people they stand for. Experiments copy a group's rows, as its
+ * people's copies would have sent them; web analytics' time on page copies
+ * its times and takes each engine's own percentile of them, approximate in
+ * R2 SQL as its unweighted times' always were, where every other percentile
+ * is exact (`quantiles.ts`). `unnest` in the select list, which Basin SQL's
+ * engine takes as DuckDB does; as a table it refuses it. The rows read are
+ * as many as there were before sampling.
+ */
+export function copiesOf(weight: string): string {
+	return `unnest(range(0, ${weight}))`;
+}
+
+/**
  * The project a plan reads the rows of. Required of every question's
  * options, and checked here too, as a caller the type checker cannot see may
  * still leave it out.

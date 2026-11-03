@@ -36,7 +36,6 @@ import {
 } from "./made.fixture.ts";
 import type { BuildOptions, QueryPlan } from "./types.ts";
 import { unkept } from "./project.fixture.ts";
-import { weighable } from "./weights-dialect.fixture.ts";
 
 const minute = (n: number) =>
 	new Date(Date.parse("2024-01-02T10:00:00Z") + n * 60_000).toISOString();
@@ -211,7 +210,7 @@ function cells(): Array<[string, CorrelationQuery, CorrelationCell]> {
 
 /** The made rows as DataFusion takes them, with their chains, and people. */
 function tables(): Record<string, FusionTable> {
-	const made = weighable(madeFusionTables(EVENTS, GROUPS));
+	const made = madeFusionTables(EVENTS, GROUPS);
 	const events = made.events as FusionTable;
 	return {
 		...made,

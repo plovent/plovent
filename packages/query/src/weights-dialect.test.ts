@@ -28,10 +28,10 @@ import {
 } from "./made.fixture.ts";
 import { writeFixture } from "./questions.fixture.ts";
 import { stickinessQuery } from "./stickiness.ts";
-import { type TrendMath, type TrendQuery, trendQuery, weightedPercentileSql } from "./trends.ts";
+import { weightedPercentileSql } from "./quantiles.ts";
+import { type TrendMath, type TrendQuery, trendQuery } from "./trends.ts";
 import type { BuildOptions, QueryPlan } from "./types.ts";
-import { withWeights } from "./weighed.fixture.ts";
-import { scratchDir } from "./weights.fixture.ts";
+import { scratchDir, withWeights } from "./weights.fixture.ts";
 
 /** Each person's weight: one kept whole, the rest sampled one in two and one in three. */
 const WEIGHT: Record<string, number | null> = { p1: null, p2: 2, p3: 3 };
@@ -221,10 +221,7 @@ describe.skipIf(!hasDuckDb() || !hasUv())("the trend group's weighted SQL, in bo
 			dir,
 		),
 	});
-	const tables = withWeights(
-		madeFusionTables(EVENTS, GROUPS),
-		(row) => WEIGHT[String(row.person_key)] ?? null,
-	);
+	const tables = withWeights(madeFusionTables(EVENTS, GROUPS), (key) => WEIGHT[key] ?? null);
 
 	it.each(SHAPES)("%s answers the same in DataFusion as in DuckDB", async (_, build) => {
 		const duck = comparable((await engine.run(build("duckdb"))).rows);

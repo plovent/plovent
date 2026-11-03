@@ -41,8 +41,7 @@ import {
 	trendQuery,
 } from "./trends.ts";
 import type { BuildOptions, QueryPlan } from "./types.ts";
-import { weightedAndCloned } from "./weights.fixture.ts";
-import { approx, weightedAndClonedSessions } from "./weighed.fixture.ts";
+import { approx, weightedAndCloned, weightedAndClonedSessions } from "./weights.fixture.ts";
 
 const WINDOW = { from: new Date(FIXTURE_FROM), to: new Date(FIXTURE_TO) };
 const PRICE = { type: "event", key: "price" } as const;

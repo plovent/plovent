@@ -19,7 +19,6 @@ import {
 } from "./journeys.ts";
 import { type Made, madeEngine, madeFusionTables } from "./made.fixture.ts";
 import type { BuildOptions, QueryPlan } from "./types.ts";
-import { weighable } from "./weights-dialect.fixture.ts";
 import { unkept } from "./project.fixture.ts";
 
 const at = (minutes: number) =>
@@ -152,7 +151,7 @@ describe.skipIf(!hasDuckDb() || !hasUv())("journeys' SQL, in both engines", () =
 	const duckPlans = plans({ ...local, dialect: "duckdb" });
 	const fusionPlans = plans({ ...local, dialect: "r2sql" });
 	const tables = {
-		...weighable(madeFusionTables(EVENTS)),
+		...madeFusionTables(EVENTS),
 		persons: projectTable({
 			columns: {
 				id: "string" as const,

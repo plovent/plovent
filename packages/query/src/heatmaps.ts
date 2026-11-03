@@ -52,7 +52,7 @@ import {
 } from "./filters.ts";
 import { groupAliases, groupJoins, groupScans, groupTypesOf } from "./groups.ts";
 import { clickhouseRoundSql, pythonRound } from "./rounding.ts";
-import { weightedPercentileSql } from "./trends.ts";
+import { weightedPercentileSql } from "./quantiles.ts";
 import type { BuildOptions, QueryPlan, Scan, TimeWindow } from "./types.ts";
 
 const DAY_MS = 86_400_000;

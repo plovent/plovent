@@ -15,7 +15,6 @@ import { checkDialect } from "./dialect.ts";
 import { eventProperties } from "./discovery.ts";
 import { comparable, datafusionWith, hasDuckDb, hasUv } from "./engines.fixture.ts";
 import { type Made, madeEngine, madeFusionTables } from "./made.fixture.ts";
-import { withWeights } from "./weighed.fixture.ts";
 
 const WINDOW = { from: new Date("2026-10-06T00:00:00Z"), to: new Date("2026-10-07T00:00:00Z") };
 
@@ -53,7 +52,7 @@ describe.skipIf(!hasDuckDb() || !hasUv())("discovery's property keys, in both en
 		const fusion = comparable(
 			datafusionWith(
 				eventProperties({ window: WINDOW }, { ...local, dialect: "r2sql" }).sql,
-				withWeights(madeFusionTables(EVENTS)),
+				madeFusionTables(EVENTS),
 			),
 		);
 		expect(fusion).toEqual(duck);
