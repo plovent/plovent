@@ -40,7 +40,7 @@ import {
 } from "@plovent/wire-posthog";
 import { carriesHeatmapData, heatmapRows, withoutHeatmapData } from "./heatmaps.ts";
 import { personIdFor } from "./identity.ts";
-import { keepsVisitor, sampleOf, UNSAMPLED_EVENTS } from "./sampling.ts";
+import { keepsEvent, sampleOf, UNSAMPLED_EVENTS } from "./sampling.ts";
 import type {
 	IngestDeps,
 	IssueLifecycleEvent,
@@ -283,16 +283,14 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 	// Past its budget (API.md §3.10), one visitor in `tenant.sample` kept
 	// whole, by their distinct id: the rest dropped before anything is made of
 	// them, as the client is told they were taken; an exception never sampled
-	// (`sampling.ts`).
+	// (`sampling.ts`). Capture has already left most of them out, by the same
+	// rule: what reaches here is a batch queued before the rate rose, and a
+	// cookieless visitor, known by their daily hash only now.
 	const sample = sampleOf(tenant.sample);
 	const admitted: WireEvent[] = [];
 	let sampledOut = 0;
 	for (const wire of erased.kept) {
-		if (
-			sample === 1 ||
-			UNSAMPLED_EVENTS.has(String(wire.event)) ||
-			keepsVisitor(tenant.project_id, extractDistinctId(wire), sample)
-		) {
+		if (keepsEvent(tenant.project_id, wire, sample)) {
 			admitted.push(wire);
 			continue;
 		}

@@ -53,10 +53,11 @@
  * 100% of it, or is on pace to (`budgetUse`). Past it, the check has the
  * project keep one visitor in `sampleFor` (`samples`, which only rises
  * through a day), each kept visitor's events weighted as many, which
- * ingest and `/s/` read with the project's day (`DailyQuotas`). The daily
- * quota holds the events taken, a visitor's sampled out among them: each
- * cost the queue and the Worker, so the quota still bounds what a stranger
- * with the token can make a deployment pay for, however few are kept.
+ * capture, ingest and `/s/` read with the project's day (`DailyQuotas`).
+ * The daily quota holds the events taken, a visitor's sampled out among
+ * them: each cost a Worker, at capture or in ingest, so the quota still
+ * bounds what a stranger with the token can make a deployment pay for,
+ * however few are kept.
  * `DEFAULT_MONTHLY_BUDGET` where it says nothing; `MONTHLY_BUDGET` sets every
  * project's.
  */
@@ -115,8 +116,8 @@ export interface UsageStore {
 	addEvents(day: string, events: number, spend?: Spend, sampledOut?: number): Promise<DayTotal>;
 	/**
 	 * A UTC day's events taken: those stored, and those dropped as their
-	 * visitors were sampled out, which cost the queue and the Worker all the
-	 * same. What the daily quota holds.
+	 * visitors were sampled out, which cost a Worker all the same. What the
+	 * daily quota holds.
 	 */
 	events(day: string): Promise<number>;
 	/** A UTC day's events taken, and the one visitor in how many it keeps. */

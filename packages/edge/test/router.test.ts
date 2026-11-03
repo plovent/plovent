@@ -4,7 +4,14 @@
  */
 
 import { brotliCompressSync, zstdCompressSync } from "node:zlib";
-import type { IngestDeps, PersonOutcome, PersonRef, Tenant } from "@plovent/ingest";
+import {
+	type IngestDeps,
+	keepsVisitor,
+	type PersonOutcome,
+	type PersonRef,
+	type Tenant,
+	type UsageRecord,
+} from "@plovent/ingest";
 import { describe, expect, it } from "vitest";
 import { type CapturedBatch, handleRequest, ingestCaptured } from "../src/index.ts";
 
@@ -22,6 +29,8 @@ function deps(
 		emitted?: string[];
 		/** Event ids the sink calls too big to ever store. */
 		tooBig?: string[];
+		/** What the meter is told. */
+		metered?: UsageRecord[];
 	} = {},
 ): IngestDeps {
 	return {
@@ -51,7 +60,7 @@ function deps(
 				return { too_big };
 			},
 		},
-		meter: { record: () => {} },
+		meter: { record: (_project, usage) => void options.metered?.push(usage) },
 		clock: { now: () => Date.now() },
 	};
 }
@@ -637,5 +646,195 @@ describe("the ingest lab's arms", () => {
 		const emitted: string[] = [];
 		await handleRequest(armed("d"), { deps: deps({ emitted }) });
 		expect(emitted.length).toBeGreaterThan(0);
+	});
+});
+
+describe("a project sampling its visitors past its budget, at capture", () => {
+	const SAMPLE = 4;
+	const ids = Array.from({ length: 64 }, (_, i) => `visitor-${i}`);
+	// Visitors it keeps and leaves out at one in 4, by ingest's own rule.
+	const KEPT = ids.find((id) => keepsVisitor("p", id, SAMPLE)) as string;
+	const [OUT, OUT_TOO] = ids.filter((id) => !keepsVisitor("p", id, SAMPLE)) as [string, string];
+
+	const event = (distinct_id: string, name = "$pageview", properties = {}) => ({
+		event: name,
+		uuid: crypto.randomUUID(),
+		distinct_id,
+		properties,
+	});
+	type Sent = ReturnType<typeof event>;
+	const v0 = (events: Sent[], path = "/batch/") =>
+		new Request(`https://ingest.example.test/posthog${path}`, {
+			method: "POST",
+			body: JSON.stringify({ api_key: TOKEN, batch: events }),
+		});
+
+	/** Capture behind a handoff, for a project keeping one visitor in `sample`. */
+	function queued(sample?: number, tenant: Partial<Tenant> = {}) {
+		const taken: CapturedBatch[] = [];
+		const metered: UsageRecord[] = [];
+		const emitted: string[] = [];
+		const options = {
+			deps: deps({
+				tenant: { ...(sample === undefined ? {} : { sample }), ...tenant },
+				metered,
+				emitted,
+			}),
+			handoff: async (batch: CapturedBatch) => void taken.push(batch),
+		};
+		const queuedIds = () =>
+			taken.flatMap((batch) =>
+				batch.payload.events.map((wire) => `${wire.event} ${wire.distinct_id}`),
+			);
+		const sampledOut = () => metered.reduce((n, usage) => n + (usage.sampled_out ?? 0), 0);
+		return { options, taken, metered, emitted, queuedIds, sampledOut };
+	}
+
+	it("queues the visitors it keeps and an exception from any, and counts the rest once", async () => {
+		const capture = queued(SAMPLE);
+		const response = await handleRequest(
+			v0([event(KEPT), event(OUT), event(OUT, "$exception"), event(OUT_TOO)]),
+			capture.options,
+		);
+		expect(response.status).toBe(200);
+		expect(capture.queuedIds()).toEqual([`$pageview ${KEPT}`, `$exception ${OUT}`]);
+		expect(capture.metered).toEqual([{ events: 0, bytes_in: 0, do_touches: 0, sampled_out: 2 }]);
+		// The consumer stores what was queued, and counts none of it sampled out again.
+		const result = await ingestCaptured(capture.taken[0] as CapturedBatch, capture.options);
+		expect(result.accepted).toBe(2);
+		expect(capture.emitted).toEqual(["$pageview", "$exception"]);
+		expect(capture.sampledOut()).toBe(2);
+	});
+
+	it("answers a batch it leaves out whole as one it took, and queues nothing", async () => {
+		const taken = await handleRequest(v0([event(KEPT)]), queued(SAMPLE).options);
+		const capture = queued(SAMPLE);
+		const request = v0([event(OUT), event(OUT_TOO)]);
+		const bytes = (await request.clone().text()).length;
+		const response = await handleRequest(request, capture.options);
+		expect(response.status).toBe(taken.status);
+		expect(await response.text()).toBe(await taken.text());
+		expect(capture.taken).toEqual([]);
+		// Its bytes counted here, as ingest would have.
+		expect(capture.metered).toEqual([
+			{ events: 0, bytes_in: bytes, do_touches: 0, sampled_out: 2 },
+		]);
+
+		const v1 = queued(SAMPLE);
+		const [a, b] = [crypto.randomUUID(), crypto.randomUUID()];
+		const answer = await handleRequest(
+			v1Request([
+				{ uuid: a, distinct_id: OUT },
+				{ uuid: b, distinct_id: OUT_TOO },
+			]),
+			v1.options,
+		);
+		expect(answer.status).toBe(200);
+		expect(await resultsOf(answer)).toEqual({ [a]: { result: "ok" }, [b]: { result: "ok" } });
+		expect(v1.taken).toEqual([]);
+		expect(v1.sampledOut()).toBe(2);
+	});
+
+	it("leaves them out on every path that carries events", async () => {
+		for (const path of ["/e/", "/i/v0/e/", "/batch/", "/i/v0/ai/batch/"]) {
+			const capture = queued(SAMPLE);
+			const name = path.includes("ai") ? "$ai_generation" : "$pageview";
+			const response = await handleRequest(
+				v0([event(KEPT, name), event(OUT, name)], path),
+				capture.options,
+			);
+			expect(response.status, path).toBe(200);
+			expect(capture.queuedIds(), path).toEqual([`${name} ${KEPT}`]);
+			expect(capture.sampledOut(), path).toBe(1);
+		}
+		for (const [path, name] of [
+			["/i/v1/analytics/events", "$pageview"],
+			["/i/v1/ai/events", "$ai_generation"],
+		] as const) {
+			const capture = queued(SAMPLE);
+			const [kept, out] = [crypto.randomUUID(), crypto.randomUUID()];
+			const response = await handleRequest(
+				v1Request(
+					[
+						{ uuid: kept, distinct_id: KEPT, event: name },
+						{ uuid: out, distinct_id: OUT, event: name },
+					],
+					path,
+				),
+				capture.options,
+			);
+			expect(await resultsOf(response), path).toEqual({
+				[kept]: { result: "ok" },
+				[out]: { result: "ok" },
+			});
+			expect(capture.queuedIds(), path).toEqual([`${name} ${KEPT}`]);
+			expect(capture.sampledOut(), path).toBe(1);
+		}
+	});
+
+	it("leaves them out inline too, counted once", async () => {
+		const capture = queued(SAMPLE);
+		const inline = { deps: capture.options.deps };
+		expect((await handleRequest(v0([event(KEPT), event(OUT)]), inline)).status).toBe(200);
+		expect(capture.emitted).toEqual(["$pageview"]);
+		expect(capture.sampledOut()).toBe(1);
+		// Left out before ingest, which counted only what it stored.
+		expect(capture.metered.find((usage) => usage.events > 0)?.sampled_out).toBeUndefined();
+		// None left: nothing ingested, and the SDK told it was taken.
+		const response = await handleRequest(v0([event(OUT_TOO)]), inline);
+		expect(response.status).toBe(200);
+		expect(capture.emitted).toEqual(["$pageview"]);
+		expect(capture.sampledOut()).toBe(2);
+		const uuid = crypto.randomUUID();
+		const v1 = await handleRequest(v1Request([{ uuid, distinct_id: OUT }]), inline);
+		expect(await resultsOf(v1)).toEqual({ [uuid]: { result: "ok" } });
+		expect(capture.emitted).toEqual(["$pageview"]);
+		expect(capture.sampledOut()).toBe(3);
+	});
+
+	it("decides an identify by the id it identifies as, as ingest stores it", async () => {
+		const capture = queued(SAMPLE);
+		await handleRequest(
+			v0([
+				event(KEPT, "$identify", { $anon_distinct_id: OUT }),
+				event(OUT, "$identify", { $anon_distinct_id: KEPT }),
+			]),
+			capture.options,
+		);
+		expect(capture.queuedIds()).toEqual([`$identify ${KEPT}`]);
+		expect(capture.sampledOut()).toBe(1);
+	});
+
+	it("leaves a cookieless event to ingest, which knows its visitor by their daily hash", async () => {
+		const capture = queued(SAMPLE);
+		await handleRequest(v0([event(OUT, "$pageview", { $cookieless_mode: true })]), capture.options);
+		expect(capture.queuedIds()).toEqual([`$pageview ${OUT}`]);
+		expect(capture.metered).toEqual([]);
+	});
+
+	it("keeps every visitor of a project that samples none, as it always did", async () => {
+		for (const sample of [undefined, 1]) {
+			const capture = queued(sample);
+			await handleRequest(v0([event(KEPT), event(OUT)]), capture.options);
+			expect(capture.queuedIds()).toEqual([`$pageview ${KEPT}`, `$pageview ${OUT}`]);
+			expect(capture.metered).toEqual([]);
+		}
+	});
+
+	it("still leaves out at ingest a batch queued before the rate rose", async () => {
+		const before = queued(1);
+		await handleRequest(v0([event(KEPT), event(OUT)]), before.options);
+		const after = queued(SAMPLE);
+		await ingestCaptured(before.taken[0] as CapturedBatch, after.options);
+		expect(after.emitted).toEqual(["$pageview"]);
+		expect(after.sampledOut()).toBe(1);
+	});
+
+	it("counts nothing sampled out for a project over its quota, refused as before", async () => {
+		const capture = queued(SAMPLE, { quota: { events_remaining: 0, over_limit: true } });
+		await handleRequest(v0([event(OUT)]), capture.options);
+		await handleRequest(v0([event(OUT)]), { deps: capture.options.deps });
+		expect(capture.taken).toEqual([]);
+		expect(capture.metered).toEqual([]);
 	});
 });

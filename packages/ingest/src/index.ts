@@ -62,4 +62,4 @@ export type {
 	UsageRecord,
 } from "./ports.ts";
 export { systemClock } from "./ports.ts";
-export { keepsVisitor, MAX_SAMPLE, sampleOf, UNSAMPLED_EVENTS } from "./sampling.ts";
+export { keepsEvent, keepsVisitor, MAX_SAMPLE, sampleOf, UNSAMPLED_EVENTS } from "./sampling.ts";

@@ -1,6 +1,11 @@
 import { type CapturedBatch, type EdgeOptions, handleRequest } from "@plovent/edge";
 import type { Event, PersonStep } from "@plovent/schema";
-import type { IngestDeps, PersonResolver } from "@plovent/ingest";
+import {
+	type IngestDeps,
+	keepsVisitor,
+	type PersonResolver,
+	type UsageRecord,
+} from "@plovent/ingest";
 import { describe, expect, it, vi } from "vitest";
 import {
 	backoffOf,
@@ -14,6 +19,7 @@ import {
 	messagesOf,
 	SPILL_PREFIX,
 	type Spills,
+	type Stored,
 	stored,
 } from "./ingest-queue.ts";
 
@@ -279,6 +285,42 @@ describe("capture behind a queue: the edge", () => {
 		});
 		expect(unknown.status).toBe(401);
 		expect(sent).toEqual([]);
+	});
+
+	it("queues none of a visitor its project leaves out past its budget, counting them taken", async () => {
+		const ids = Array.from({ length: 64 }, (_, i) => `v${i}`);
+		const kept = ids.find((id) => keepsVisitor("p", id, 4)) as string;
+		const out = ids.find((id) => !keepsVisitor("p", id, 4)) as string;
+		const sampling = {
+			byToken: async (token: string) =>
+				token === TOKEN ? { project_id: "p", enabled: true, quota: null, sample: 4 } : null,
+		};
+		const metered: UsageRecord[] = [];
+		const { queue, sent } = fakeQueue();
+		const { options: base } = options();
+		const edge: EdgeOptions = {
+			...base,
+			deps: {
+				...base.deps,
+				tenants: sampling,
+				meter: { record: (_p, usage) => metered.push(usage) },
+			},
+			handoff: handoffOf({ INGEST_QUEUE: queue }),
+		};
+		const left = await handleRequest(
+			capture({ api_key: TOKEN, batch: [{ ...events[0], distinct_id: out }] }),
+			edge,
+		);
+		expect(left.status).toBe(200);
+		expect(sent).toEqual([]);
+		const both = [
+			{ event: "$pageview", distinct_id: kept, uuid: uuid(2), properties: {} },
+			{ event: "$pageview", distinct_id: out, uuid: uuid(3), properties: {} },
+		];
+		expect((await handleRequest(capture({ api_key: TOKEN, batch: both }), edge)).status).toBe(200);
+		expect(sent).toHaveLength(1);
+		expect((sent[0] as Stored).payload.events.map((e) => e.uuid)).toEqual([uuid(2)]);
+		expect(metered.reduce((n, usage) => n + (usage.sampled_out ?? 0), 0)).toBe(2);
 	});
 });
 
