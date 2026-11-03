@@ -22,7 +22,7 @@ import {
 	type WebStatsQuery,
 	webStatsQuery,
 } from "./web.ts";
-import { weightedAndClonedSessions } from "./weights-sessions.fixture.ts";
+import { weightedAndClonedSessions } from "./weights.fixture.ts";
 
 const DAY_MS = 86_400_000;
 const given = { project: "test", catalog: LOCAL_CATALOG, dialect: "duckdb" } as const;

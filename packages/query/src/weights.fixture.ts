@@ -24,13 +24,20 @@
  * visitor whole keeps them, their heatmap points too. And every session is
  * one person's: the few the fixture has several people share are split by
  * person on both sides.
+ *
+ * Besides the rule, what the weights' suites share: both sides with session
+ * ids a session is counted by (`weightedAndClonedSessions`), DataFusion's
+ * made tables weighted as the DuckDB side is (`withWeights`), a folder that
+ * goes when its suite does (`scratchDir`), and numbers matched to five
+ * places (`approx`).
  */
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, onTestFinished } from "vitest";
+import { afterAll, expect, onTestFinished } from "vitest";
 import { DuckDbEngine } from "./duckdb.ts";
+import type { FusionTable } from "./engines.fixture.ts";
 import {
 	type Fixture,
 	type FixtureHeatmap,
@@ -216,4 +223,86 @@ export function weightedAndCloned(
 		weighted: new DuckDbEngine({ tables: writeFixture(weighted(fixture, weightOf), dir("w")) }),
 		cloned: new DuckDbEngine({ tables: writeFixture(cloned(fixture, weightOf), dir("c")) }),
 	};
+}
+
+/** A UUIDv7 for each session id, in the order they are first asked for. */
+const uuids = new Map<string, string>();
+
+/**
+ * A session id's UUIDv7: its own, the same each time, on either side and in
+ * any project made in the run; none and an empty one as they are. Sessions
+ * are counted only by a UUIDv7 id (`sessionIdSql`), which the fixture's are
+ * not, and a copy's, `<id>~<n>`, is no longer; so each, a copy's included,
+ * is given one of its own.
+ */
+export function uuidOf(id: string | null): string | null {
+	if (id === null || id === "") return id;
+	let uuid = uuids.get(id);
+	if (uuid === undefined) {
+		const hex = (uuids.size + 1).toString(16).padStart(12, "0");
+		uuid = `019a0000-0000-7000-8000-${hex}`;
+		uuids.set(id, uuid);
+	}
+	return uuid;
+}
+
+/** The fixture with every session id a UUIDv7 (`uuidOf`). */
+function uuidSessions(fixture: Fixture): Fixture {
+	return {
+		...fixture,
+		events: fixture.events.map((event) => ({ ...event, session_id: uuidOf(event.session_id) })),
+	};
+}
+
+/** As `weightedAndCloned`, each side's sessions with ids a session is counted by (`uuidOf`). */
+export function weightedAndClonedSessions(
+	fixture: Fixture = makeFixture(),
+	weightOf: WeightOf = WEIGHTS,
+): { weighted: DuckDbEngine; cloned: DuckDbEngine; fixture: Fixture } {
+	const dir = scratchDir;
+	return {
+		fixture,
+		weighted: new DuckDbEngine({
+			tables: writeFixture(uuidSessions(weighted(fixture, weightOf)), dir("w")),
+		}),
+		cloned: new DuckDbEngine({
+			tables: writeFixture(uuidSessions(cloned(fixture, weightOf)), dir("c")),
+		}),
+	};
+}
+
+/**
+ * The tables DataFusion is handed (`madeFusionTables`), the events table's
+ * rows each with a `sample_interval` by its person's key, null for 1 where
+ * `weightOf` gives none: as `weighted` gives the DuckDB side.
+ */
+export function withWeights(
+	tables: Record<string, FusionTable>,
+	weightOf: (personKey: string) => number | null,
+): Record<string, FusionTable> {
+	const events = tables.events;
+	if (!events) return tables;
+	return {
+		...tables,
+		events: {
+			columns: { ...events.columns, sample_interval: "int" },
+			rows: events.rows.map((row) => ({
+				...row,
+				sample_interval: weightOf(String(row.person_key)),
+			})),
+		},
+	};
+}
+
+/**
+ * A value with each number in it to be matched to five places, as `toEqual`
+ * takes it: answers the engines add up in their own order agree to the last
+ * few places, not every one.
+ */
+export function approx(value: unknown): unknown {
+	if (typeof value === "number") return expect.closeTo(value, 5);
+	if (Array.isArray(value)) return value.map(approx);
+	if (value !== null && typeof value === "object")
+		return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, approx(v)]));
+	return value;
 }

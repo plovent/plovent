@@ -51,8 +51,14 @@ import {
 } from "./questions.fixture.ts";
 import { type Made, madeEngine, madeFixture, madeFusionTables, sessionId } from "./made.fixture.ts";
 import type { QueryPlan } from "./types.ts";
-import { cloned, finalKey, scratchDir, weighted } from "./weights.fixture.ts";
-import { uuidOf, weightedAndClonedSessions } from "./weights-sessions.fixture.ts";
+import {
+	cloned,
+	finalKey,
+	scratchDir,
+	uuidOf,
+	weighted,
+	weightedAndClonedSessions,
+} from "./weights.fixture.ts";
 
 const DAY_MS = 86_400_000;
 const given = { project: "test", catalog: LOCAL_CATALOG, dialect: "duckdb" } as const;

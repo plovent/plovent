@@ -18,7 +18,6 @@ import {
 import { type Made, madeEngine, madeFusionTables } from "./made.fixture.ts";
 import type { BuildOptions, QueryPlan } from "./types.ts";
 import { unkept } from "./project.fixture.ts";
-import { weighable } from "./weights-dialect.fixture.ts";
 
 const at = (day: number, time: string) => `2020-01-0${day}T${time}:00Z`;
 const did = (person: string, event: string, when: string, properties = {}): Made => ({
@@ -146,7 +145,7 @@ describe.skipIf(!hasDuckDb() || !hasUv())("funnels' SQL, in both engines", () =>
 	const local = { project: "test", catalog: LOCAL_CATALOG } as const;
 	const duckPlans = plans({ ...local, dialect: "duckdb" });
 	const fusionPlans = plans({ ...local, dialect: "r2sql" });
-	const tables = weighable(madeFusionTables(EVENTS));
+	const tables = madeFusionTables(EVENTS);
 
 	// The medians, and a histogram's middle, are exact in both engines
 	// (`weightedQuantile`), where Basin SQL's own percentiles are approximate.

@@ -180,6 +180,7 @@ import { firstRows } from "./firsts.ts";
 import type { CohortLine } from "./trends.ts";
 import { groupAliases, groupJoins, groupKeySql, groupScans, groupTypesOf } from "./groups.ts";
 import { personRevenueJoin } from "./person-revenue.ts";
+import { weightedQuantile } from "./quantiles.ts";
 import { sessionsCtes } from "./sessions.ts";
 import type {
 	BuildOptions,
@@ -361,49 +362,6 @@ const ORDER = "ts, o, id";
  */
 function leastOver(value: string, past: string, over: string): string {
 	return `nullif(min(coalesce(${value}, ${past})) ${over}, ${past})`;
-}
-
-/**
- * A quantile of the column `value` over rows each standing for `weight` of
- * it: exactly the one DuckDB's `quantile_cont` gives over every row repeated
- * as many times, linear between the two nearest ranks, so a weighted
- * project's median is its copies' (`weights.fixture.ts`). Rows are ranked by
- * the weights before them in `value`'s order, so the value at rank `i` is the
- * row whose weights span it. Nulls weigh nothing, as they count for nothing
- * in a quantile. Exact in both engines, where Basin SQL's own percentile is
- * approximate.
- *
- * `columns`, the ranks, for a stage of their own over the rows, within
- * `partition` (empty for all of them), named from `name`; then `of` the
- * quantile, from the stage after it, by an aggregate: `max`, for a `GROUP BY`
- * over each partition, or `max(…) OVER (…)` over the same rows.
- */
-export function weightedQuantile(
-	value: string,
-	weight: string,
-	fraction: number,
-	partition: string,
-	name: string,
-): { columns: string[]; of: (aggregate: (expr: string) => string) => string } {
-	const counted = `CASE WHEN ${value} IS NOT NULL THEN ${weight} ELSE 0 END`;
-	const by = partition ? `PARTITION BY ${partition}` : "";
-	const columns = [
-		`sum(${counted}) OVER (${by}${by ? " " : ""}ORDER BY ${value} ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS ${name}_upto`,
-		`sum(${counted}) OVER (${by}) AS ${name}_all`,
-	];
-	// The rank, from 0, of the value either side of the quantile's place.
-	const rank = (round: "floor" | "ceil") => `${round}(${fraction} * (${name}_all - 1))`;
-	const at = (round: "floor" | "ceil") =>
-		`CASE WHEN ${value} IS NOT NULL AND ${name}_upto - ${weight} <= ${rank(round)} AND ${rank(round)} < ${name}_upto THEN ${value} END`;
-	return {
-		columns,
-		of: (aggregate) => {
-			const low = aggregate(at("floor"));
-			const high = aggregate(at("ceil"));
-			const place = `${fraction} * (${aggregate(`${name}_all`)} - 1)`;
-			return `${low} + (${high} - ${low}) * (${place} - floor(${place}))`;
-		},
-	};
 }
 
 /** Past every row number, and every time: `leastOver`'s. */
@@ -1639,11 +1597,11 @@ GROUP BY ${value ? "CASE WHEN v IS NULL THEN 1 ELSE 0 END, v" : "1, 2"}, pi`;
 		ctes.push(
 			`samples AS (SELECT date_part('epoch', t${view.to}) - date_part('epoch', t${view.from}) AS s, w FROM people WHERE k >= ${view.to})`,
 		);
-		const middle = weightedQuantile("s", "w", 0.5, "", "sq");
+		const middle = weightedQuantile("s", "w", [], "sq");
 		ctes.push(`sranks AS (SELECT s, w, ${middle.columns.join(", ")} FROM samples)`);
 		ctes.push(`spread AS (
     SELECT s, w, sum(w) OVER () AS people, floor(min(s) OVER ()) AS lo, ceil(max(s) OVER ()) AS hi,
-        sum(s * w) OVER () / nullif(sq_all, 0) AS mean, ${middle.of((expr) => `max(${expr}) OVER ()`)} AS middle
+        sum(s * w) OVER () / nullif(sq_all, 0) AS mean, ${middle.at(0.5, (expr) => `max(${expr}) OVER ()`)} AS middle
     FROM sranks
 )`);
 		if (view.fixed) {
@@ -1715,7 +1673,7 @@ GROUP BY people, lo, hi, width, bins, mean, middle, floor((s - lo) / width)`;
 		// weighted, and their medians `weightedQuantile`'s: within each line,
 		// and, for the grand total's, over every line at once.
 		const stepCounts = tn.map((j) => `sum(CASE WHEN ${reach(j)} THEN w ELSE 0 END) AS step_${j}`);
-		const line = value ? "kind, bucket" : "";
+		const line = value ? ["kind", "bucket"] : [];
 		const timed: string[] = [];
 		const ranks: string[] = [];
 		const gaps: string[] = [];
@@ -1731,11 +1689,11 @@ GROUP BY people, lo, hi, width, bins, mean, middle, floor((s - lo) / width)`;
 					? "CAST(NULL AS DOUBLE)"
 					: `CASE WHEN ${reach(j)} AND t${j} > t${prev} THEN date_part('epoch', t${j}) - date_part('epoch', t${prev}) END`;
 			timed.push(`${gap} AS g${i}`);
-			const median = weightedQuantile(`g${i}`, "w", 0.5, line, `g${i}`);
+			const median = weightedQuantile(`g${i}`, "w", line, `g${i}`);
 			ranks.push(...median.columns);
 			gaps.push(
 				`sum(g${i} * w) / sum(CASE WHEN g${i} IS NOT NULL THEN w END) AS avg_${i}`,
-				`${onLines(median.of((expr) => `max(${expr})`))} AS median_${i}`,
+				`${onLines(median.at(0.5, (expr) => `max(${expr})`))} AS median_${i}`,
 			);
 		}
 		// PostHog's `total_median_conversion_time`: the median of each completer's
@@ -1744,9 +1702,9 @@ GROUP BY people, lo, hi, width, bins, mean, middle, floor((s - lo) / width)`;
 		timed.push(
 			`CASE WHEN ${reach(n)} THEN date_part('epoch', t${n}) - date_part('epoch', t1) END AS gt`,
 		);
-		const totals = weightedQuantile("gt", "w", 0.5, "", "gt");
+		const totals = weightedQuantile("gt", "w", [], "gt");
 		ranks.push(...totals.columns);
-		const whole = totals.of((expr) => `max(${expr})`);
+		const whole = totals.at(0.5, (expr) => `max(${expr})`);
 		const totalMedian = `${value ? `CASE WHEN grouping(kind) = 1 THEN ${whole} END` : whole} AS total_median`;
 		ctes.push(`timed AS (SELECT *, ${timed.join(", ")} FROM ${bucketed})`);
 		ctes.push(`timed_ranks AS (SELECT *, ${ranks.join(", ")} FROM timed)`);

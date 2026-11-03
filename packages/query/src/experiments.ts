@@ -108,6 +108,7 @@ import {
 	unique,
 	weight,
 	windowScanOf,
+	copiesOf,
 } from "./common.ts";
 import { literal, timestamp } from "./dialect.ts";
 import {
@@ -133,7 +134,6 @@ import { SESSION_PROPERTIES } from "./session-properties.ts";
 import { sessionsCtes } from "./sessions.ts";
 import { SESSION_MATHS } from "./trends.ts";
 import type { BuildOptions, QueryPlan, Scan, TimeWindow } from "./types.ts";
-import { copiesOf } from "./web.ts";
 
 /** One exposed to more than one variant: PostHog's `MULTIPLE_VARIANT_KEY`. */
 export const MULTIPLE_VARIANT_KEY = "$multiple";

@@ -50,7 +50,7 @@ import { personRevenueJoin } from "./person-revenue.ts";
 import { SESSION_PROPERTIES } from "./session-properties.ts";
 import { sessionsCtes } from "./sessions.ts";
 import type { BuildOptions, QueryPlan, Scan, TimeWindow, WeekStart } from "./types.ts";
-import { weightedPercentileSql } from "./trends.ts";
+import { weightedPercentileSql } from "./quantiles.ts";
 import { Zone } from "./zone.ts";
 
 // ---------------------------------------------------------------------------

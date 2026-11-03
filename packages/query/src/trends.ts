@@ -83,6 +83,7 @@ import {
 	rawPartsSql,
 } from "./breakdowns.ts";
 import { quantizeWindow, startsOnDay } from "./catalog.ts";
+import { weightedPercentileSql } from "./quantiles.ts";
 import { type CohortPlan, membersSql } from "./cohorts.ts";
 import { SESSION_PROPERTIES } from "./session-properties.ts";
 import { sessionsCtes } from "./sessions.ts";
@@ -376,54 +377,6 @@ const SAME_WITH_COPIES: ReadonlySet<TrendMath> = new Set([
 
 /** Whether an event stored twice changes a math's answer. */
 const changedByCopies = (math: TrendMath): boolean => !SAME_WITH_COPIES.has(math);
-
-/**
- * A weighted percentile of `x`, each value standing for `w` of them, within
- * each `partition` of `rows`: the percentile of the values each repeated as
- * many times as it is weighted, as DuckDB's `quantile_cont` interpolates it.
- * The `n` values sorted, the one at `fraction × (n − 1)` from the first, and
- * between two, as far between them as that falls. Each value covers the
- * places from its running weight less its own to its running weight, so the
- * value at a place is the least whose running weight is past it. A null
- * value weighs nothing, and a partition of none of any is null.
- *
- * Exact in both engines, where `approx_percentile_cont` is not in R2 SQL, and
- * no aggregate takes a weight in DuckDB: a running sum over the rows sorted,
- * which Basin SQL's windows take, as funnels' do. `rows` is a FROM item
- * whose columns include the partition's, `x` and `w`; the answer is a row a
- * partition, its columns and each fraction's by its name, and `also`,
- * aggregates of the partition's `x` and `w` beside them. Shared: any
- * question with a median of weighted events, people or sessions can take it.
- */
-export function weightedPercentileSql(
-	rows: string,
-	partition: readonly string[],
-	fractions: ReadonlyArray<readonly [string, number]>,
-	also: readonly string[] = [],
-): string {
-	const by = partition.length ? `PARTITION BY ${partition.join(", ")}` : "";
-	const kept = "CASE WHEN x IS NULL THEN 0 ELSE w END";
-	// The place a fraction falls at, in doubles, as `quantile_cont` takes it: `(n − 1) × fraction`.
-	const places = fractions.map(
-		([, fraction], i) => `CAST(n - 1 AS DOUBLE) * CAST(${fraction} AS DOUBLE) AS r${i}`,
-	);
-	const at = (bound: "floor" | "ceil", i: number) =>
-		`min(CASE WHEN cw > ${bound}(r${i}) THEN x END)`;
-	const values = fractions.map(
-		([name], i) =>
-			`${at("floor", i)} + max(r${i} - floor(r${i})) * (${at("ceil", i)} - ${at("floor", i)}) AS ${name}`,
-	);
-	return `SELECT ${[...partition, ...values, ...also].join(", ")}
-FROM (
-    SELECT ${[...partition, "x", "w", "cw", ...places].join(", ")}
-    FROM (
-        SELECT q.*,
-            sum(${kept}) OVER (${by}${by ? " " : ""}ORDER BY x ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS cw,
-            sum(${kept}) OVER (${by}) AS n
-        FROM ${rows} q
-    ) c
-) r${partition.length ? `\nGROUP BY ${partition.join(", ")}` : ""}`;
-}
 
 /** What a series' rows are measured over: grouped by `keys` throughout, and by period with the window's total. */
 interface Measured {
