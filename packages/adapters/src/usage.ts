@@ -32,7 +32,9 @@
  * Where neither says, a project with a budget takes its quota from it
  * (`dailyQuotaFor`): `DAILY_SHARES` times the budget's daily share of
  * events, some 4.7 million a day at the default $100, so that past the
- * budget sampling has room to work before a flood is refused. Its budget is
+ * budget sampling has room to work before a flood is refused; never under
+ * `DEFAULT_DAILY_EVENT_QUOTA`, so a budget set low never refuses a site's
+ * real traffic. Its budget is
  * what the hourly check last held it to, `PATCH /v0/project/budget`'s
  * among them, else what is configured. A project with none keeps
  * `DEFAULT_DAILY_EVENT_QUOTA`.
@@ -67,6 +69,7 @@ import {
 	type UsageRecord,
 } from "@plovent/ingest";
 import {
+	dailyQuotaFor,
 	objectSql,
 	PRICING,
 	USD_PER_MILLION_EVENTS,
@@ -74,21 +77,7 @@ import {
 } from "@plovent/schema";
 import { DurableObject } from "cloudflare:workers";
 
-/** Events a project without a budget takes a UTC day unless it, or `DAILY_EVENT_QUOTA`, says. */
-export const DEFAULT_DAILY_EVENT_QUOTA = 1_000_000;
-
-/** How many times its budget's daily share of events a project may take in a day. */
-export const DAILY_SHARES = 3;
-
-/**
- * The daily quota a budget gives, where nothing else says: `DAILY_SHARES`
- * times a thirtieth of the events the month's budget buys, at
- * `USD_PER_MILLION_EVENTS`; `DEFAULT_DAILY_EVENT_QUOTA` for no budget.
- */
-export function dailyQuotaFor(budget: number | null): number {
-	if (budget === null || !(budget > 0)) return DEFAULT_DAILY_EVENT_QUOTA;
-	return Math.round(((DAILY_SHARES * budget) / 30 / USD_PER_MILLION_EVENTS) * 1e6);
-}
+export { DAILY_SHARES, dailyQuotaFor, DEFAULT_DAILY_EVENT_QUOTA } from "@plovent/schema";
 
 /**
  * What a project's events may cost a month, in US dollars, unless it, or

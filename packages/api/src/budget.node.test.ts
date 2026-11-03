@@ -124,4 +124,28 @@ describe("the monthly budget", () => {
 		const reader = await p.call("POST", "/v0/tokens", { label: "r", scopes: ["project:read"] });
 		expect((await p.set(50, reader.body.token as string)).status).toBe(403);
 	});
+
+	it("is set under the floor's budget by a limited credential only once a person approves", async () => {
+		const p = setup();
+		const agent = await p.token(true);
+		const person = await p.token(false);
+		// $25 is over it: lowered at once.
+		expect((await p.set(25, agent)).body).toMatchObject({ monthly_budget: 25 });
+		const dry = await p.set(10, agent, { dry_run: true });
+		expect(dry.status).toBe(403);
+		expect(dry.body).toMatchObject({
+			code: "agent_budget_floor",
+			asks_person: true,
+			extra: { asked: 10, floor: 22 },
+		});
+		const asked = await p.set(10, agent);
+		expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+		expect((await p.call("GET", "/v0/project/settings")).body.monthly_budget).toBe(25);
+		expect((await p.call("POST", "/v0/approvals/1/approve", {}, person)).body).toMatchObject({
+			applied: true,
+			answer: { monthly_budget: 10 },
+		});
+		// A person sets one under it at once.
+		expect((await p.set(5, person)).body).toMatchObject({ monthly_budget: 5 });
+	});
 });

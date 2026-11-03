@@ -3729,7 +3729,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 		name: "set_budget",
 		title: "Set the monthly budget",
 		description:
-			"Set the project's monthly budget in whole US dollars, or null for the deployment's: what its stored events, recordings and AI evaluations may cost a calendar month before its owner is told (at 50, 80 and 100%, and when on pace to pass it). Past it nothing is refused. `project`'s `ingest.month` says the month so far. Lowering it is made at once; where your credential is limited, raising it becomes a change request a person decides (`change_request`), and only when the user asked for it. Every change is recorded.",
+			"Set the project's monthly budget in whole US dollars, or null for the deployment's: what its stored events, recordings and AI evaluations may cost a calendar month before its owner is told (at 50, 80 and 100%, and when on pace to pass it). Past it nothing is refused. `project`'s `ingest.month` says the month so far. Lowering it is made at once, unless under about $22; where your credential is limited, raising it, or setting it under that, becomes a change request a person decides (`change_request`), and only when the user asked for it. Every change is recorded.",
 		scopes: ["budget:write"],
 		feature: ["flags", "agent_writes"],
 		writes: true,

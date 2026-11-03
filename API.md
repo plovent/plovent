@@ -904,7 +904,7 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
 | Requests a minute a project, in each Cloudflare location | `INGEST_RATE_LIMIT`, 12,000 unless set; a project's own `rate_limit` in `PROJECTS` (§3.2), false for none | 429 with `Retry-After: 60`: capture's `rate limited`, as PostHog's capture answers its own limits; Capture V1's error `rate_limited`; `/flags`' PostHog's flags service's body, `{"type": "validation_error", "code": "rate_limit_exceeded", …}` |
 | Requests a minute from one client address to a project, in each location | `INGEST_CLIENT_RATE_LIMIT`, 1,200 unless set: twenty a second, a score of busy tabs behind one address (a tab sends about one a second at most); its own `client_rate_limit`. An IPv6 address counts by its /64 | The same |
 | What a project's events, recordings and AI evaluations may cost a calendar month (UTC) | `MONTHLY_BUDGET`, $100 unless set, in whole US dollars; its own `monthly_budget` in `PROJECTS`, false for none; over both, what `PATCH /v0/project/budget` sets | Told, as Cloudflare's budget alerts are: the hourly check says when the month passes 50, 80 and 100% of it, or is on pace to (§4.8). Past it, sampled, not refused: one visitor in 2 kept whole, each of their events counted twice, and one in twice as many for each further tenth spent, to one in 64; every question weighs what was kept |
-| Events a project takes a UTC day | `DAILY_EVENT_QUOTA` where set; its own `daily_event_quota`, false for none; else three times its budget's daily share of events, some 4.7 million at the default $100, and 1,000,000 for a project with no budget | As PostHog answers a project over its quota: capture takes and drops its events, `{"status": "Ok"}` over the first protocol, as PostHog's capture answers its billing limit so that no SDK sends them again; Capture V1 402 `billing_limit_exceeded`; OpenTelemetry 400; `/s/` 200 with `quota_limited: ["recordings"]`; remote config, and `/flags` asked for config, `quotaLimited: ["recordings"]` with `sessionRecording: false`, as PostHog's config says a project over its recordings quota |
+| Events a project takes a UTC day | `DAILY_EVENT_QUOTA` where set; its own `daily_event_quota`, false for none; else three times its budget's daily share of events, some 4.7 million at the default $100, and never under 1,000,000, a project with no budget's | As PostHog answers a project over its quota: capture takes and drops its events, `{"status": "Ok"}` over the first protocol, as PostHog's capture answers its billing limit so that no SDK sends them again; Capture V1 402 `billing_limit_exceeded`; OpenTelemetry 400; `/s/` 200 with `quota_limited: ["recordings"]`; remote config, and `/flags` asked for config, `quotaLimited: ["recordings"]` with `sessionRecording: false`, as PostHog's config says a project over its recordings quota |
 
 - **Rate limits** are Workers Rate Limiting, the `INGEST_RATE` binding, its
   own limit a unit of 100 requests a minute that every limit is counted in:
@@ -936,8 +936,10 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
   budget a month. The budget is the one the hourly check last held the day
   to, a change by `PATCH /v0/project/budget` among them, so a raise lifts
   the quota within the hour; before the day's first check, the configured
-  one. A project with no budget keeps a million events a UTC day, far above
-  a small or medium site. Flags are still evaluated over it: a
+  one. It is never under a million events a UTC day, far above a small or
+  medium site, which a project with no budget keeps: a budget set low, by
+  an agent or by mistake, samples a site's visitors, and never refuses its
+  real traffic. Flags are still evaluated over it: a
   stranger who spends a project's day should not be able to switch off what
   its flags show. `GET /v0` says each project's quota and its day so far
   (§4.1). Without `USAGE`, no quota is held.
@@ -1025,7 +1027,10 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
   the deployment's; it answers the budget held to, the project's own and the
   deployment's. A limited credential, an agent's, lowers it at once, and
   asks a person to raise it, `null` back to a higher deployment's among
-  that: refused `agent_budget_raise`, made a change request where the
+  that: refused `agent_budget_raise`; and to set one under the budget whose
+  quota is the floor, some $22, from which a site's visitors are sampled so
+  soon that most could be left out: refused `agent_budget_floor`; each made
+  a change request where the
   project has approvals on (§5.45), which a person with `budget:write`
   approves. `dry_run` answers without changing it. Every change is recorded
   in the activity record as the `Project`'s `monthly_budget`, with who made

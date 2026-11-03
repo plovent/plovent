@@ -159,7 +159,8 @@ export interface Refused {
 		| "agent_share_review"
 		| "agent_alert_creates"
 		| "agent_real_time_alerts"
-		| "agent_budget_raise";
+		| "agent_budget_raise"
+		| "agent_budget_floor";
 	detail: string;
 	/** 429 where waiting is the answer, else 403. */
 	status: 403 | 429;
@@ -216,6 +217,7 @@ const RANK: Record<Refused["code"], number> = {
 	agent_skill_review: 9,
 	agent_destination_review: 9,
 	agent_budget_raise: 9,
+	agent_budget_floor: 9,
 	agent_share_review: 9,
 	agent_no_ship: 7,
 	agent_no_stop: 7,
@@ -420,6 +422,20 @@ export const budgetRaise = (from: number | null, to: number | null): Refused => 
 	status: 403,
 	detail: `The project's monthly budget is ${from === null ? "none" : `$${from}`}: a limited credential lowers it at once, but raises it${to === null ? " to none" : ` to $${to}`} only once a person with full access approves, as a change request where the project has approvals on.`,
 	extra: { monthly_budget: from, asked: to },
+});
+
+/**
+ * A limited credential's budget under the one whose daily quota is the
+ * floor (API.md §3.10): the quota holds there, but the project's visitors
+ * are sampled from so low a spend that most of a real site's could be left
+ * out, which an agent misled by text planted in events could set. Made once
+ * a person with full access approves it.
+ */
+export const budgetFloor = (to: number, floor: number): Refused => ({
+	code: "agent_budget_floor",
+	status: 403,
+	detail: `A monthly budget under $${Math.ceil(floor)} samples the project's visitors from so low a spend that most of a site's could be left out: a limited credential sets $${to} only once a person with full access approves, as a change request where the project has approvals on.`,
+	extra: { asked: to, floor: Math.ceil(floor) },
 });
 
 /**

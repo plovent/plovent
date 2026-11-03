@@ -149,6 +149,7 @@ import { problemOf } from "./issues.ts";
 import {
 	agentAlertCaps,
 	agentWritesOf,
+	budgetFloor,
 	budgetRaise,
 	DESTINATION_REVIEW,
 	notMadeByAgents,
@@ -503,7 +504,7 @@ import {
 	templateAt,
 	writeHogFunction,
 } from "./hogfunctions.ts";
-import { offers, parkedOf, type Product, uuidT } from "@plovent/schema";
+import { FLOOR_BUDGET, offers, parkedOf, type Product, uuidT } from "@plovent/schema";
 import { kindProduct, parked, pathProduct, refuseParked } from "./products.ts";
 import {
 	backfillAt,
@@ -5651,6 +5652,10 @@ async function updateBudget(a: Asked): Promise<Response> {
 		// None is no budget at all: past any, so setting one lowers it.
 		const raises = to === null ? from !== null : from !== null && to > from;
 		if (raises) throw agentWrites.refusal(budgetRaise(from, to), a.now());
+		// So low that most of a site's visitors could be sampled out: a person's to set.
+		if (to !== null && to < FLOOR_BUDGET && to !== from) {
+			throw agentWrites.refusal(budgetFloor(to, FLOOR_BUDGET), a.now());
+		}
 	}
 	const answer = (set: number | null) => ({
 		monthly_budget: set ?? deployment,
