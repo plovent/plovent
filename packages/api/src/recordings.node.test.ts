@@ -251,6 +251,9 @@ describe.skipIf(!hasDuckDb())("recordings, through the API", () => {
 		if (dir) rmSync(dir, { recursive: true, force: true });
 	});
 
+	/** What the next hides throw, in turn: a catalog that refuses the commit. */
+	const refuseHide: Error[] = [];
+
 	async function setup(extra: Partial<ApiOptions> = {}) {
 		const r2 = bucket();
 		for (const block of BLOCKS) {
@@ -268,6 +271,8 @@ describe.skipIf(!hasDuckDb())("recordings, through the API", () => {
 			store: r2.store,
 			rows: { emit: async (r) => void rows.push(...r) },
 			hide: async (session, arrivals) => {
+				const refused = refuseHide.shift();
+				if (refused) throw refused;
 				hidden.push({ session, arrivals });
 				return { rows: 1, partitions: 1, delete_files: 1 };
 			},
@@ -523,6 +528,31 @@ describe.skipIf(!hasDuckDb())("recordings, through the API", () => {
 		]);
 		expect((await call("GET", `/v0/recordings/${ONE}/snapshots`)).status).toBe(404);
 		expect((await call("DELETE", `/v0/recordings/${ONE}`)).status).toBe(404);
+	});
+
+	// plovent-test, 2026-11-03: deletes four at a time were refused by the
+	// catalog as too many commits to session_replay_events, and answered 500.
+	it("answers 503 with Retry-After where the catalog takes no more commits, and deletes nothing", async () => {
+		const { call, r2, hidden } = await setup();
+		const busy = Object.assign(
+			new Error("commit plovent.session_replay_events: 429 TooManyRequestsException"),
+			{ name: "CatalogError", status: 429 },
+		);
+		refuseHide.push(busy);
+		const refused = await call("DELETE", `/v0/recordings/${ONE}`);
+		expect(refused.status).toBe(503);
+		expect(refused.headers.get("retry-after")).toBe("10");
+		expect(refused.body).toMatchObject({ type: "server_error", code: "catalog_busy" });
+		expect(hidden).toEqual([]);
+		expect([...r2.objects.keys()].filter((key) => key.includes(ONE)).length).toBe(
+			BLOCKS.filter((block) => block.session === ONE).length,
+		);
+		// Asked again, it goes through.
+		expect((await call("DELETE", `/v0/recordings/${ONE}`)).status).toBe(204);
+		// Any other catalog refusal stays a 500.
+		refuseHide.push(Object.assign(new Error("commit: 403"), { name: "CatalogError", status: 403 }));
+		const { call: again } = await setup();
+		expect((await again("DELETE", `/v0/recordings/${SINGLE}`)).status).toBe(500);
 	});
 
 	it("leaves a tombstone row when the recording may still have rows on their way", async () => {

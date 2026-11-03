@@ -114,3 +114,28 @@ export const tooLarge = (limit: number): ApiError =>
  */
 export const notImplemented = (detail: string, attr?: string): ApiError =>
 	new ApiError(501, withAttr({ type: "invalid_request", code: "not_implemented", detail }, attr));
+
+/** Seconds `catalogBusy` says to wait: the catalog's own backoff has been waited already. */
+export const CATALOG_BUSY_RETRY_S = 10;
+
+/**
+ * A table's commits still refused as too many once the catalog client has
+ * waited and sent its commit again (`@plovent/iceberg`'s `CatalogError`, 429):
+ * 503 `catalog_busy` with `Retry-After`, as nothing was done and asking again
+ * shortly works, where any other failure is a 500. Null for anything else.
+ */
+export function catalogBusy(error: unknown): ApiError | null {
+	if (!(error instanceof Error) || error.name !== "CatalogError") return null;
+	if ((error as { status?: unknown }).status !== 429) return null;
+	return new ApiError(
+		503,
+		{
+			type: "server_error",
+			code: "catalog_busy",
+			detail:
+				"the table is taking too many changes at once; nothing was changed, so ask again shortly",
+			retry_after: CATALOG_BUSY_RETRY_S,
+		},
+		{ "Retry-After": String(CATALOG_BUSY_RETRY_S) },
+	);
+}

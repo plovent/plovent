@@ -24,7 +24,17 @@ export interface RestCatalogOptions {
 	warehouse: string;
 	token: string;
 	fetch?: typeof fetch;
+	/** How a refused commit waits before it is sent again; `setTimeout` unless given. */
+	wait?: (ms: number) => Promise<void>;
 }
+
+/**
+ * How long a commit the catalog refused as too many waits before each time
+ * it is sent again: R2 Data Catalog takes only so many commits a table at
+ * once and answers the rest 429 (seen on plovent-test, 2026-11-03, four
+ * recordings deleted at once), having done nothing with them.
+ */
+export const COMMIT_BACKOFF_MS: readonly number[] = [500, 1_000, 2_000, 4_000];
 
 export interface LoadedTable {
 	metadata: TableMetadata;
@@ -228,21 +238,27 @@ export class RestCatalog {
 		requirements: Requirement[],
 		updates: Update[],
 	): Promise<CommitOutcome> {
+		const url = await this.tableUrl(namespace, table);
+		const body = stringifyJson({
+			identifier: { namespace: [namespace], name: table },
+			requirements,
+			updates,
+		});
+		const wait = this.options.wait ?? ((ms) => new Promise<void>((done) => setTimeout(done, ms)));
 		let response: Response;
-		try {
-			response = await this.send(await this.tableUrl(namespace, table), {
-				method: "POST",
-				headers: this.headers(),
-				body: stringifyJson({
-					identifier: { namespace: [namespace], name: table },
-					requirements,
-					updates,
-				}),
-			});
-		} catch (error) {
-			return { kind: "unknown", message: error instanceof Error ? error.message : String(error) };
+		let text: string;
+		for (let attempt = 0; ; attempt++) {
+			try {
+				response = await this.send(url, { method: "POST", headers: this.headers(), body });
+			} catch (error) {
+				return { kind: "unknown", message: error instanceof Error ? error.message : String(error) };
+			}
+			text = await response.text();
+			// Refused before anything was done: the same commit, sent again, asks the same.
+			const backoff = COMMIT_BACKOFF_MS[attempt];
+			if (response.status !== 429 || backoff === undefined) break;
+			await wait(backoff);
 		}
-		const text = await response.text();
 		if (response.ok)
 			return { kind: "committed", metadata: (parseJson(text) as LoadedTable).metadata };
 		if (response.status === 409) return { kind: "conflict", message: reasonOf(text) };

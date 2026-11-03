@@ -115,6 +115,7 @@ import {
 } from "./issuelifecycle.ts";
 import {
 	ApiError,
+	catalogBusy,
 	conflict,
 	invalid,
 	json,
@@ -859,9 +860,11 @@ export async function handleApi(
 				? await flagDefinitions(asked, env, options)
 				: await route(path, asked, env, options, record ? seen : undefined);
 	} catch (error) {
-		if (error instanceof ApiError) {
-			response = error.response();
-			thrownCode = error.body.code;
+		const busy = error instanceof ApiError ? null : catalogBusy(error);
+		if (error instanceof ApiError || busy) {
+			const refused = busy ?? (error as ApiError);
+			response = refused.response();
+			thrownCode = refused.body.code;
 		} else {
 			// Named, not dumped: a request body can hold a person's properties.
 			console.error(

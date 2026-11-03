@@ -3152,7 +3152,12 @@ too (§7.4). Only the project's own rows are hidden, whatever another site's
 session is called: a session id is the browser's to choose, so the hiding is
 an equality delete on `block_key`, the keys of the blocks listed under the
 project's own prefix (`recordings/<period>/<project>/<session>/`), in the days
-its rows arrived, asked by `project_id` and `session_id` **[built]**.
+its rows arrived, asked by `project_id` and `session_id` **[built]**. Basin's
+catalog takes only so many commits to a table at once and refuses the rest
+429, having done nothing: each is sent again after half a second, then one,
+two and four, and one still refused is answered 503 `catalog_busy` with
+`Retry-After: 10`, nothing deleted, as is any other request whose commit it
+refuses so; deleting many at once, one at a time is surest.
 
 **How long they last.** A recording is kept its project's period,
 `SESSION_RECORDING`: 30, 90, 365 or 1,825 days. It leaves every list, and

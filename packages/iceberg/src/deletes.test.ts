@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { readContainer } from "./avro.ts";
-import { RestCatalog } from "./catalog.ts";
+import { CatalogError, COMMIT_BACKOFF_MS, RestCatalog } from "./catalog.ts";
 import { commitEqualityDeletes } from "./deletes.ts";
 import type { TableMetadata } from "./metadata.ts";
 import { MemoryCatalog, MemoryStore } from "./testing.ts";
@@ -221,6 +221,51 @@ describe("committing equality deletes", () => {
 		} finally {
 			globalThis.fetch = original;
 		}
+	});
+
+	// plovent-test, 2026-11-03: four recordings deleted at once, a commit each to
+	// session_replay_events; R2 Data Catalog answered some "429 Rate limit
+	// exceeded: too many commits to this table or view", having done nothing.
+	it("sends a commit refused as one too many again, after a wait, and gives up in the end", async () => {
+		const throttled = (times: number) => {
+			let left = times;
+			return (input: RequestInfo | URL, init?: RequestInit) => {
+				if (init?.method === "POST" && String(input).includes("/tables/events") && left-- > 0)
+					return Promise.resolve(
+						Response.json(
+							{
+								error: {
+									message: "Rate limit exceeded: too many commits to this table or view",
+									type: "TooManyRequestsException",
+									code: 429,
+								},
+							},
+							{ status: 429 },
+						),
+					);
+				return memory.fetch(input, init);
+			};
+		};
+		const waited: number[] = [];
+		const wait = async (ms: number) => void waited.push(ms);
+		const options = {
+			endpoint: "https://catalog.example/acct/bucket",
+			warehouse: "w",
+			token: "t",
+			wait,
+		};
+		const twice = new RestCatalog({ ...options, fetch: throttled(2) });
+		await expect(commit({ catalog: twice })).resolves.toMatchObject({ attempts: 1 });
+		expect(waited).toEqual(COMMIT_BACKOFF_MS.slice(0, 2));
+		expect(fake.commits).toBe(1);
+
+		waited.length = 0;
+		const always = new RestCatalog({ ...options, fetch: throttled(Number.POSITIVE_INFINITY) });
+		const refused = await commit({ catalog: always }).catch((error: unknown) => error);
+		expect(refused).toBeInstanceOf(CatalogError);
+		expect(refused).toMatchObject({ status: 429 });
+		expect(waited).toEqual(COMMIT_BACKOFF_MS);
+		expect(fake.commits).toBe(1);
 	});
 
 	it("never hands back the credentials the catalog vends with a table", async () => {
