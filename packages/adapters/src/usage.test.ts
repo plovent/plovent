@@ -12,7 +12,9 @@ import {
 	budgetMarks,
 	budgetOf,
 	budgetUse,
+	DAILY_SHARES,
 	DailyQuotas,
+	dailyQuotaFor,
 	DEFAULT_DAILY_EVENT_QUOTA,
 	DEFAULT_MONTHLY_BUDGET,
 	sampleFor,
@@ -56,13 +58,44 @@ function setup(tenant: Partial<Tenant> = {}, quota?: number | null) {
 const stored = (events: number) => ({ events, bytes_in: 0, do_touches: 0 });
 
 describe("DailyQuotas", () => {
-	it("gives every project the default quota, a million a day, unless it says", async () => {
+	it("gives a project its budget's quota, and one without a budget a million a day, unless it says", async () => {
 		const { tenants, settle } = setup();
 		expect(await tenants.byToken("phc_p")).toMatchObject({
-			quota: { events_remaining: DEFAULT_DAILY_EVENT_QUOTA, over_limit: false },
+			quota: {
+				events_remaining: dailyQuotaFor(DEFAULT_MONTHLY_BUDGET),
+				over_limit: false,
+			},
 		});
 		await settle();
 		expect(await tenants.byToken("phc_nobody")).toBeNull();
+		const none = setup({ monthly_budget: null });
+		expect(await none.tenants.byToken("phc_p")).toMatchObject({
+			quota: { events_remaining: DEFAULT_DAILY_EVENT_QUOTA, over_limit: false },
+		});
+	});
+
+	it("takes a budget's quota as three times its daily share of events", () => {
+		expect(DAILY_SHARES).toBe(3);
+		expect(dailyQuotaFor(100)).toBe(Math.round((10 / USD_PER_MILLION_EVENTS) * 1e6));
+		expect(dailyQuotaFor(100)).toBeGreaterThan(4_600_000);
+		expect(dailyQuotaFor(10)).toBe(Math.round(dailyQuotaFor(100) / 10));
+		expect(dailyQuotaFor(null)).toBe(DEFAULT_DAILY_EVENT_QUOTA);
+	});
+
+	it("takes the quota from the budget the hourly check held the day to, over what is configured", async () => {
+		const { store, tenants, settle } = setup({ monthly_budget: 100 });
+		await store.sample(utcDay(DAY), 1, 10);
+		await tenants.byToken("phc_p");
+		await settle();
+		expect((await tenants.byToken("phc_p"))?.quota?.events_remaining).toBe(dailyQuotaFor(10));
+		// Held to none: the default, as a project without one.
+		const none = setup({ monthly_budget: 100 });
+		await none.store.sample(utcDay(DAY), 1, null);
+		await none.tenants.byToken("phc_p");
+		await none.settle();
+		expect((await none.tenants.byToken("phc_p"))?.quota?.events_remaining).toBe(
+			DEFAULT_DAILY_EVENT_QUOTA,
+		);
 	});
 
 	it("adds what a batch stored to the project's object, at most every FLUSH_MS", async () => {

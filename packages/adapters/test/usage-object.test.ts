@@ -80,6 +80,13 @@ describe("UsageDO", () => {
 		expect(await usage.sample("2026-11-02", 2)).toBe(4);
 		expect(await usage.addEvents("2026-11-02", 3)).toEqual({ events: 3, sample: 4 });
 		expect(await usage.day("2026-11-03")).toEqual({ events: 0, sample: 1 });
+		// Held to a budget by the hourly check, which leaves the rate as it was.
+		expect(await usage.sample("2026-11-02", 1, 250)).toBe(4);
+		expect(await usage.day("2026-11-02")).toEqual({ events: 3, sample: 4, budget: 250 });
+		await usage.sample("2026-11-02", 1, null);
+		expect((await usage.day("2026-11-02")).budget).toBeNull();
+		await usage.sample("2026-11-02", 8);
+		expect(await usage.day("2026-11-02")).toEqual({ events: 3, sample: 8, budget: null });
 	});
 
 	it("holds a day's events dropped as their visitors were sampled out to its quota, not its month", async () => {

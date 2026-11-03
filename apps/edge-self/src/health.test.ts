@@ -632,9 +632,11 @@ describe("a project's budget", () => {
 		expect(logged.filter((line) => line === "health: budget blog 80%")).toHaveLength(1);
 		expect(logged).not.toContain("health: budget_projected blog");
 		expect(logged.filter((line) => line === "budget not told")).toHaveLength(2);
-		expect(sampled).toEqual([]);
+		// Each project's day held to its budget every hour, every visitor kept below it.
+		expect(sampled).toEqual(["shop 1", "blog 1", "shop 1", "blog 1"]);
 		// Past the budget, the project samples its visitors, and says so once.
 		errors.mockClear();
+		sampled.length = 0;
 		budgets.uses = async () => [{ ...use(56, 80), project: "shop" }];
 		await checkHealth({}, NOW, budgets);
 		await checkHealth({}, NOW + HOUR, budgets);

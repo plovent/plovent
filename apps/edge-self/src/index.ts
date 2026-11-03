@@ -1450,7 +1450,7 @@ function budgetsOf(env: Env): BudgetSource | undefined {
 			);
 		},
 		sample: async (use, n) => {
-			await objectUsage(USAGE, use.project).sample(utcDay(Date.now()), n);
+			await objectUsage(USAGE, use.project).sample(utcDay(Date.now()), n, use.budget);
 		},
 		tell: async (use, mark) => {
 			if (!(await objectUsage(USAGE, use.project).told(use.month, mark))) return false;
@@ -1526,13 +1526,14 @@ function limitsOf(env: Env, request: Request): { limits?: IngestLimits } {
 async function ingestFactsOf(env: Env, project: ApiProject): Promise<IngestLimitsFacts> {
 	const tenant = await projectsOf(env).byToken(project.token);
 	const quotas = quotasOf(env);
-	const quota = quotas && tenant ? quotas.quotaOf(tenant) : null;
 	const limit = (own: number | false | undefined, deployment: number | false) => {
 		if (!env.INGEST_RATE) return null;
 		const held = own ?? deployment;
 		return held === false ? null : held;
 	};
 	const budget = env.USAGE && tenant ? await budgetHeld(env, project.id) : null;
+	// Its quota as its own day is held to: taken from the budget held, where it sets none.
+	const quota = quotas && tenant ? quotas.quotaOf(tenant, budget) : null;
 	const month =
 		env.USAGE && budget !== null
 			? await budgetUse(objectUsage(env.USAGE, project.id), project.id, budget, Date.now())
@@ -1923,7 +1924,7 @@ interface Env {
 	 * Without it, no quota is held and fetches have no budget.
 	 */
 	USAGE?: DurableObjectNamespace<UsageDO>;
-	/** Events a project stores a UTC day, where its entry says nothing: 1,000,000 unless set; false for none. */
+	/** Events a project takes a UTC day, where its entry says nothing: else three times its budget's daily share; false for none. */
 	DAILY_EVENT_QUOTA?: string | number | boolean;
 	/** What a project's events may cost a month in US dollars, where its entry says nothing: 100 unless set; false for none. */
 	MONTHLY_BUDGET?: string | number | boolean;

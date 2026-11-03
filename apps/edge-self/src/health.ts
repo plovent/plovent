@@ -461,7 +461,10 @@ export interface BudgetSource {
 	 * first time, when it is logged too.
 	 */
 	tell(use: Budget, mark: string): Promise<boolean>;
-	/** Has the project keep one visitor in at least `n` for the rest of the day. */
+	/**
+	 * Has the project keep one visitor in at least `n` for the rest of the
+	 * day, and holds the day to its budget, which its quota is taken from.
+	 */
 	sample(use: Budget, n: number): Promise<void>;
 }
 
@@ -704,12 +707,10 @@ export async function checkHealth(
 		checkedHour(scheduledTime),
 	);
 	for (const problem of health.problems) logProblem(problem);
-	// Past its budget, the project's visitors sampled: one in as many as its spend says.
+	// Each project's day held to its budget, which its quota is taken from; and past
+	// its budget, its visitors sampled: one in as many as its spend says.
 	if (budgets) {
-		const sampling = (health.budgets ?? []).flatMap((use) => {
-			const n = sampleFor(use);
-			return n > 1 ? [budgets.sample(use, n)] : [];
-		});
+		const sampling = (health.budgets ?? []).map((use) => budgets.sample(use, sampleFor(use)));
 		for (const result of await Promise.allSettled(sampling)) {
 			if (result.status === "rejected") {
 				console.error("budget not sampled", errorName(result.reason));

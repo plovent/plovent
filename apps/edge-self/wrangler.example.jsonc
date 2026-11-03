@@ -155,8 +155,9 @@
 
     // Public ingest's limits (API.md §3.10). A project token ships in the
     // page, so anyone can send with it. With USAGE bound (below), each project
-    // stores at most DAILY_EVENT_QUOTA events a UTC day, a million unless set
-    // (false for none), and is then answered as PostHog answers a project over
+    // takes at most DAILY_EVENT_QUOTA events a UTC day where set (false for
+    // none), else three times its MONTHLY_BUDGET's daily share, a million
+    // for a project with no budget, and is then answered as PostHog answers a project over
     // its quota: capture takes and drops its events, `/s/` and remote config
     // say recordings are quota limited. With INGEST_RATE (below), capture,
     // flags and replay take INGEST_RATE_LIMIT requests a minute a project in
