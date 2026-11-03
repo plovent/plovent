@@ -618,5 +618,28 @@ describe.skipIf(!hasDuckDb())(
 			expect(results.rows.map((row) => row.session_id)).toEqual(["session_2", "session_1"]);
 			expect(results).toMatchObject({ total_count: 3, has_more: true });
 		});
+
+		it("of a sampled project, the total what the points stand for, the pages of those kept (§3.10)", async () => {
+			const rows = ["09:00", "09:01"].map((at, i) => ({
+				...point(`session_${i}`, "click", `2023-03-08T${at}:00`, { x: 5, y: 10 }),
+				sample_interval: 4,
+			}));
+			const asked = (limit: number) =>
+				ask(rows, {
+					kind: "heatmap_events",
+					window: { from: "2023-03-08" },
+					points: [{ x: 0, y: 16, target_fixed: true }],
+					limit,
+				});
+			const results = (answer: { body: Json }) =>
+				answer.body.results as { rows: Json[]; total_count: number; has_more: boolean };
+			const all = results(await asked(2));
+			expect(all.rows).toHaveLength(2);
+			expect(all).toMatchObject({ total_count: 8, has_more: false });
+			expect(results(await asked(1))).toMatchObject({ total_count: 8, has_more: true });
+			// The heatmap's own count of the place is the same.
+			const map = await heatmap(rows, { window: { from: "2023-03-08" } });
+			expect(map.rows[0]?.count).toBe(8);
+		});
 	},
 );

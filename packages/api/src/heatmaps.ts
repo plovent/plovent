@@ -202,7 +202,11 @@ export async function askHeatmapEvents(question: HeatmapEventsQuestion, answerin
 	if (!page || !count) throw new Error("a heatmap's events' two plans answered fewer");
 	const meta = outcomeMeta(page, setting.zone);
 	if (page.dry || count.dry) return { kind: "heatmap_events", results: null, meta };
-	const total = Number(count.answered.result.rows[0]?.total ?? 0);
+	// How many the points stand for, weighted as a heatmap counts them (API.md
+	// §3.10); and how many were kept, the rows the pages are of.
+	const counted = count.answered.result.rows[0];
+	const total = Number(counted?.total ?? 0);
+	const kept = Number(counted?.kept ?? 0);
 	return {
 		kind: "heatmap_events",
 		results: {
@@ -217,7 +221,7 @@ export async function askHeatmapEvents(question: HeatmapEventsQuestion, answerin
 				type: String(row.type),
 			})),
 			total_count: total,
-			has_more: total > query.offset + query.limit,
+			has_more: kept > query.offset + query.limit,
 		},
 		meta,
 	};

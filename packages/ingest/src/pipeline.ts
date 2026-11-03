@@ -342,6 +342,10 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 				properties,
 			});
 			if ("rows" in extracted) {
+				// Each point stands for as many as its event does: its visitor's, kept one in `sample`.
+				if (sample > 1 && !UNSAMPLED_EVENTS.has(String(wire.event))) {
+					for (const row of extracted.rows) row.sample_interval = sample;
+				}
 				points.push(...extracted.rows);
 				for (const warning of extracted.warnings) console.warn("heatmap data left out", warning);
 				kept = true;

@@ -14,5 +14,6 @@ SELECT
 	viewport_height,
 	pointer_target_fixed,
 	current_url,
-	type
+	type,
+	sample_interval
 FROM plovent_heatmaps;

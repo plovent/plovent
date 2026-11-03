@@ -167,12 +167,15 @@ function fusionTables(): Record<string, FusionTable> {
 				pointer_target_fixed: "bool",
 				current_url: "string",
 				type: "string",
+				sample_interval: "int",
 				__ingest_ts: "timestamp",
 			},
 			rows: HEATMAPS.map(({ at, ...row }) => ({
 				...row,
 				timestamp: iso(at),
 				__ingest_ts: plus(at),
+				// No one sampled: every point 1, as `madeEngine` writes them.
+				sample_interval: null,
 			})),
 		}),
 		events: projectTable({

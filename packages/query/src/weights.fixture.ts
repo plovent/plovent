@@ -21,8 +21,9 @@
  *
  * Every person's events share one weight, the weight of the person they now
  * belong to, anonymous and identified keys alike: as a sampler that keeps a
- * visitor whole keeps them. And every session is one person's: the few the
- * fixture has several people share are split by person on both sides.
+ * visitor whole keeps them, their heatmap points too. And every session is
+ * one person's: the few the fixture has several people share are split by
+ * person on both sides.
  */
 
 import { mkdtempSync, rmSync } from "node:fs";
@@ -30,7 +31,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, onTestFinished } from "vitest";
 import { DuckDbEngine } from "./duckdb.ts";
-import { type Fixture, makeFixture, writeFixture } from "./questions.fixture.ts";
+import {
+	type Fixture,
+	type FixtureHeatmap,
+	makeFixture,
+	writeFixture,
+} from "./questions.fixture.ts";
 
 /** A person's weight by the key their events now carry, merges applied. */
 export type WeightOf = (key: string) => number;
@@ -38,6 +44,9 @@ export type WeightOf = (key: string) => number;
 /** The person a key now belongs to: an anonymous key's, the person it merged into. */
 export const finalKey = (fixture: Fixture, key: string): string =>
 	fixture.overrides.get(key) ?? key;
+
+/** The key a heatmap point's distinct id is of, as `writeFixture` names a key's: `d-<key>`. */
+export const pointKey = (point: FixtureHeatmap): string => point.distinct_id.replace(/^d-/, "");
 
 /**
  * 1, 2 or 3, by a hash of the key: most people sampled at some weight, a
@@ -52,7 +61,8 @@ export const WEIGHTS: WeightOf = (key) => {
 /**
  * The fixture with each session one person's: one some events of other
  * people share split by person, as a visitor's session is theirs alone, so
- * a sampler keeps or leaves it whole. Both sides are made from it.
+ * a sampler keeps or leaves it whole, and their points' with them. Both
+ * sides are made from it.
  */
 function ownSessions(fixture: Fixture): Fixture {
 	const people = new Map<string, Set<string>>();
@@ -62,17 +72,31 @@ function ownSessions(fixture: Fixture): Fixture {
 		seen.add(finalKey(fixture, event.person_key));
 		people.set(event.session_id, seen);
 	}
+	const shared = (session: string | null): session is string =>
+		session !== null && (people.get(session)?.size ?? 0) > 1;
 	return {
 		...fixture,
 		events: fixture.events.map((event) =>
-			event.session_id !== null && (people.get(event.session_id)?.size ?? 0) > 1
+			shared(event.session_id)
 				? { ...event, session_id: `${event.session_id}.${finalKey(fixture, event.person_key)}` }
 				: event,
 		),
+		...(fixture.heatmaps
+			? {
+					heatmaps: fixture.heatmaps.map((point) =>
+						shared(point.session_id)
+							? {
+									...point,
+									session_id: `${point.session_id}.${finalKey(fixture, pointKey(point))}`,
+								}
+							: point,
+					),
+				}
+			: {}),
 	};
 }
 
-/** The fixture with each event weighted by its person's weight. */
+/** The fixture with each event and heatmap point weighted by its person's weight. */
 export function weighted(given: Fixture, weightOf: WeightOf = WEIGHTS): Fixture {
 	const fixture = ownSessions(given);
 	return {
@@ -81,14 +105,23 @@ export function weighted(given: Fixture, weightOf: WeightOf = WEIGHTS): Fixture 
 			const weight = weightOf(finalKey(fixture, event.person_key));
 			return weight === 1 ? { ...event } : { ...event, sample_interval: weight };
 		}),
+		...(fixture.heatmaps
+			? {
+					heatmaps: fixture.heatmaps.map((point) => {
+						const weight = weightOf(finalKey(fixture, pointKey(point)));
+						return weight === 1 ? { ...point } : { ...point, sample_interval: weight };
+					}),
+				}
+			: {}),
 	};
 }
 
 /**
  * The fixture with each person copied as many times as their weight: the
  * first copy the person themselves, each other under `<key>~<n>`, with
- * events, sessions, versions, merges and distinct ids of their own. Groups
- * and heatmap points are kept once: copies share them.
+ * events, sessions, heatmap points, versions, merges and distinct ids of
+ * their own; a point with no session has none in any copy. Groups are kept
+ * once: copies share them.
  */
 export function cloned(given: Fixture, weightOf: WeightOf = WEIGHTS): Fixture {
 	const fixture = ownSessions(given);
@@ -107,6 +140,17 @@ export function cloned(given: Fixture, weightOf: WeightOf = WEIGHTS): Fixture {
 				session_id: event.session_id === null ? null : as(event.session_id, copy),
 			})),
 		),
+		...(fixture.heatmaps
+			? {
+					heatmaps: fixture.heatmaps.flatMap((point) =>
+						each(pointKey(point), (copy) => ({
+							...point,
+							distinct_id: as(point.distinct_id, copy),
+							session_id: point.session_id === "" ? "" : as(point.session_id, copy),
+						})),
+					),
+				}
+			: {}),
 		overrides: new Map(
 			[...fixture.overrides].flatMap(([from, to]) =>
 				each(to, (copy) => [as(from, copy), as(to, copy)] as [string, string]),
