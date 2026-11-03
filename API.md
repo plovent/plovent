@@ -1033,7 +1033,9 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
     with as many people unsampled.
   - **Percentiles** are exact: a running sum of weights, interpolated as
     `quantile_cont` is, in DuckDB and R2 SQL alike, where R2 SQL's were
-    approximate before.
+    approximate before; but for web analytics' time on page, whose rows are
+    copied as many times as they stand for and read by R2 SQL's
+    `approx_percentile_cont`, approximate as it always was there.
   - **What it saves:** a left-out visitor's events are dropped at capture,
     by ingest's own rule (`keepsEvent`), before their batch is queued: they
     cost the request that brought them, but no queue, no Worker reading it,
