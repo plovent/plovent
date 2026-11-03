@@ -221,7 +221,7 @@ export const ROWS: ReadonlyArray<Row> = [
 		feature: "Free tier",
 		cells: {
 			Plovent: { mark: "partial", text: "Workers Paid, $5/mo" },
-			"Plovent Hosted": { mark: "soon", text: "from $59/mo, beta estimate" },
+			"Plovent Hosted": { mark: "soon", text: "from $79/mo, beta estimate" },
 			PostHog: { mark: "yes", text: "1M events/mo" },
 			Amplitude: { mark: "yes", text: "2M events/mo" },
 			Mixpanel: { mark: "yes", text: "1M events/mo" },
