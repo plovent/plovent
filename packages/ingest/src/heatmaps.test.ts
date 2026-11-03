@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 import { carriesHeatmapData, type HeatmapSource, heatmapRows } from "./heatmaps.ts";
 import { ingest } from "./pipeline.ts";
 import type { IngestDeps, PersonRef, Tenant } from "./ports.ts";
+import { keepsVisitor } from "./sampling.ts";
 
 /** PostHog's `createTestEvent`: a mouse move and a click on one page. */
 const source = (
@@ -72,6 +73,7 @@ describe("heatmap points, as PostHog extracts them", () => {
 			scale_factor: 16,
 			timestamp: Date.parse("2024-04-17T12:06:46.861Z"),
 			distinct_id: "018eebf3-79b1-7082-a7c6-eeb56a36002f",
+			sample_interval: null,
 		});
 		// The event is not changed.
 		expect(Object.keys(event.properties.$heatmap_data as object)).toEqual([
@@ -405,5 +407,28 @@ describe("heatmap points, through ingest", () => {
 		);
 		expect(processed).toBe(0);
 		expect(ctx.rows).toHaveLength(1);
+	});
+
+	it("keeps a sampled project's points of the visitors it keeps, each weighted as their events are", async () => {
+		const ids = Array.from({ length: 40 }, (_, i) => `v${i}`);
+		const kept = ids.filter((id) => keepsVisitor("proj_1", id, 4));
+		const of = (id: string) => [
+			{ ...POINTS, uuid: undefined, properties: { ...POINTS.properties, distinct_id: id } },
+			{ ...PAGEVIEW, properties: { ...PAGEVIEW.properties, distinct_id: id } },
+		];
+		const ctx = setup({ heatmaps_opt_in: true, sample: 4 });
+		await ingest(payload(ids.flatMap(of)), ctx.deps);
+		expect(kept.length).toBeGreaterThan(0);
+		expect(kept.length).toBeLessThan(ids.length);
+		expect(new Set(ctx.rows.map((row) => row.distinct_id))).toEqual(new Set(kept));
+		// Each kept visitor's click, and their page view's click and scroll depth.
+		expect(ctx.rows).toHaveLength(kept.length * 3);
+		expect(ctx.rows.every((row) => row.sample_interval === 4)).toBe(true);
+		expect(ctx.emitted.every((event) => event.sample_interval === 4)).toBe(true);
+
+		const whole = setup({ heatmaps_opt_in: true, sample: 1 });
+		await ingest(payload(ids.flatMap(of)), whole.deps);
+		expect(whole.rows).toHaveLength(ids.length * 3);
+		expect(whole.rows.every((row) => row.sample_interval === null)).toBe(true);
 	});
 });

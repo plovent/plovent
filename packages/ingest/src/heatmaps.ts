@@ -141,6 +141,8 @@ export function heatmapRows(event: HeatmapSource): HeatmapExtract {
 					pointer_target_fixed: item.target_fixed,
 					current_url: url,
 					type: item.type,
+					// Set by ingest where the project samples its visitors, as an event's is.
+					sample_interval: null,
 				});
 			}
 		}

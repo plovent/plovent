@@ -1003,8 +1003,13 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
     is held to answering over a sampled project what it would over its
     visitors copied as many times (`weights.fixture.ts`). A person's own
     numbers, their events, steps and days, are exact: they were kept whole.
-  - **Not weighted, so counting what was kept:** heatmaps' points, which
-    their own table keeps without a weight; a trend's `sql` math, an
+  - **Heatmaps' points are weighted as events are**: each keeps its event's
+    `sample_interval` in the `heatmaps` table, so a heatmap's places and
+    scroll depth's buckets count points as a sum of weights and people as a
+    sum of each one's least, the fold's share and median viewport height
+    are the weighted ones, and `heatmap_events`' `total_count` is what its
+    points stand for, its rows and `has_more` the points kept, as a list's.
+  - **Not weighted, so counting what was kept:** a trend's `sql` math, an
     expression no weight can be put into; SQL of one's own, which reads
     `sample_interval` to sum (§6, `events`); the revenue views, rows any
     SQL reads; lists of rows (events, people, recordings, traces); and AI
@@ -3949,6 +3954,9 @@ organisation without limits, and posthog-js records:
   illegal, gives none.
 - **`$heatmap_data` is taken off every event that is stored**, as
   PostHog's capture takes it.
+- **Sampled as their events are**: past the project's budget only the
+  points of the visitors it keeps, each standing for as many as its event
+  (`sample_interval`), every count of them weighted (§3.10).
 - **Kept 90 days, as PostHog keeps them**: the daily job deletes a point
   once `HEATMAPS_RETENTION_DAYS` whole days, 90 unless set, have passed
   since the day it arrived, a day of arrival at a time

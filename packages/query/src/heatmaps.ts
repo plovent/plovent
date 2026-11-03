@@ -17,6 +17,13 @@
  * to even, where Basin SQL and DuckDB round halves away from zero: here
  * `clickhouseRoundSql` rounds as ClickHouse does.
  *
+ * A point stands for `sample_interval` of them, as its event does, its
+ * visitor sampled past the project's budget (`weight`, API.md §3.10): so a
+ * count of points is a sum of their weights, a count of the people behind
+ * them a sum of each one's least, the fold's share one of weighted counts
+ * and its median the weighted one. The events behind points are a list, of
+ * the points kept, but their count is weighted, as a heatmap's is.
+ *
  * A day is the project's: the window runs from the start of its first day to
  * the start of the day after its last, that instant included, as PostHog's
  * `timestamp <= date_to + 1 day` includes it.
@@ -29,6 +36,7 @@ import {
 	overridesSince,
 	PERSON,
 	personJoins,
+	weight,
 	windowScanOf,
 	windowSql,
 } from "./common.ts";
@@ -44,6 +52,7 @@ import {
 } from "./filters.ts";
 import { groupAliases, groupJoins, groupScans, groupTypesOf } from "./groups.ts";
 import { clickhouseRoundSql, pythonRound } from "./rounding.ts";
+import { weightedPercentileSql } from "./trends.ts";
 import type { BuildOptions, QueryPlan, Scan, TimeWindow } from "./types.ts";
 
 const DAY_MS = 86_400_000;
@@ -205,6 +214,7 @@ function scoped(scope: HeatmapScope, b: Built) {
 				"current_url",
 				"distinct_id",
 				"session_id",
+				"sample_interval",
 				"__ingest_ts",
 			],
 			...windowScanOf(window, lag, b.late),
@@ -251,8 +261,24 @@ function plan(sql: string, scans: Scan[]): QueryPlan {
 	};
 }
 
-const counted = (aggregation: HeatmapAggregation) =>
-	aggregation === "unique_visitors" ? "count(DISTINCT distinct_id)" : "count(*)";
+/**
+ * Each place's count, `cnt`, of `rows`, which have `distinct_id` and `w`,
+ * grouped by `keys`: its points' weights summed; or with `unique_visitors`,
+ * each distinct id's least weight, as many visitors as theirs stands for.
+ */
+function countedSql(
+	aggregation: HeatmapAggregation,
+	rows: string,
+	keys: readonly string[],
+): string {
+	const by = keys.join(", ");
+	if (aggregation !== "unique_visitors") {
+		return `SELECT ${by}, sum(w) AS cnt FROM ${rows} GROUP BY ${by}`;
+	}
+	return `SELECT ${by}, sum(w) AS cnt
+    FROM (SELECT ${by}, distinct_id, min(w) AS w FROM ${rows} GROUP BY ${by}, distinct_id) v
+    GROUP BY ${by}`;
+}
 
 /**
  * A heatmap's points, hottest first, a page of them and one more: PostHog's
@@ -268,14 +294,12 @@ export function pageHeatmapQuery(query: PageHeatmapQuery, given: BuildOptions): 
 		...ctes,
 		`points AS (
     SELECT h.distinct_id AS distinct_id, h.pointer_target_fixed AS pointer_target_fixed,
-        ${across("h.")} AS pointer_relative_x, h.y * h.scale_factor AS pointer_y
+        ${across("h.")} AS pointer_relative_x, h.y * h.scale_factor AS pointer_y, ${weight("h")} AS w
     FROM ${from}
     WHERE ${where.join("\n      AND ")}
 )`,
 		`cells AS (
-    SELECT pointer_target_fixed, pointer_relative_x, pointer_y, ${counted(query.aggregation)} AS cnt
-    FROM points
-    GROUP BY pointer_target_fixed, pointer_relative_x, pointer_y
+    ${countedSql(query.aggregation, "points", ["pointer_target_fixed", "pointer_relative_x", "pointer_y"])}
 )`,
 		`ranked AS (
     SELECT *, row_number() OVER (ORDER BY cnt DESC, pointer_y, pointer_relative_x, pointer_target_fixed) AS rn
@@ -318,18 +342,32 @@ export function readPageHeatmap(
 /**
  * How many of a heatmap's unfixed points were below the viewport they were
  * seen in, and its points' median viewport height: PostHog's
- * `FOLD_SUMMARY_QUERY`, over the same points. The median is of every point,
- * fixed ones too, as PostHog's is.
+ * `FOLD_SUMMARY_QUERY`, over the same points, each counted as many as it
+ * stands for. The median is of every point, fixed ones too, as PostHog's
+ * is, and weighted (`weightedPercentileSql`), as `median` interpolates.
  */
 export function heatmapFoldQuery(scope: HeatmapScope, given: BuildOptions): QueryPlan {
 	const b = built(given);
 	const { from, where, ctes, scans } = scoped(scope, b);
-	const sql = `${ctes.length ? `WITH ${ctes.join(",\n")}\n` : ""}SELECT
-    sum(CASE WHEN NOT h.pointer_target_fixed THEN 1 ELSE 0 END) AS total,
-    sum(CASE WHEN h.y > h.viewport_height AND NOT h.pointer_target_fixed THEN 1 ELSE 0 END) AS below_fold,
-    median(h.viewport_height * h.scale_factor) AS median_viewport_height
-FROM ${from}
-WHERE ${where.join("\n  AND ")}`;
+	const sql = `WITH ${[
+		...ctes,
+		`points AS (
+    SELECT h.pointer_target_fixed AS fixed, h.y > h.viewport_height AS below,
+        h.viewport_height * h.scale_factor AS x, ${weight("h")} AS w
+    FROM ${from}
+    WHERE ${where.join("\n      AND ")}
+)`,
+		`middle AS (
+${weightedPercentileSql("points", [], [["median_viewport_height", 0.5]])}
+)`,
+	].join(",\n")}
+SELECT f.total, f.below_fold, m.median_viewport_height
+FROM (
+    SELECT sum(CASE WHEN NOT fixed THEN w ELSE 0 END) AS total,
+        sum(CASE WHEN below AND NOT fixed THEN w ELSE 0 END) AS below_fold
+    FROM points
+) f
+CROSS JOIN middle m`;
 	return plan(sql, scans);
 }
 
@@ -360,7 +398,7 @@ export function readHeatmapFold(rows: ReadonlyArray<Record<string, unknown>>): H
 /**
  * Each 100-pixel bucket of the viewport's bottom at page views' deepest
  * scrolls, deepest last: PostHog's `SCROLL_DEPTH_QUERY`, its running total
- * left to the reader.
+ * left to the reader. Counted as a heatmap's places are, weighted.
  */
 export function scrollDepthQuery(scope: HeatmapScope, given: BuildOptions): QueryPlan {
 	const b = built(given);
@@ -369,14 +407,17 @@ export function scrollDepthQuery(scope: HeatmapScope, given: BuildOptions): Quer
 		...ctes,
 		`depths AS (
     SELECT h.distinct_id AS distinct_id,
-        CAST(floor(CAST((h.y + h.viewport_height) * h.scale_factor AS DOUBLE) / 100) AS BIGINT) * 100 AS bucket
+        CAST(floor(CAST((h.y + h.viewport_height) * h.scale_factor AS DOUBLE) / 100) AS BIGINT) * 100 AS bucket,
+        ${weight("h")} AS w
     FROM ${from}
     WHERE ${where.join("\n      AND ")}
 )`,
+		`buckets AS (
+    ${countedSql(scope.aggregation, "depths", ["bucket"])}
+)`,
 	].join(",\n")}
-SELECT bucket, ${counted(scope.aggregation)} AS cnt
-FROM depths
-GROUP BY bucket
+SELECT bucket, cnt
+FROM buckets
 ORDER BY bucket`;
 	return plan(sql, scans);
 }
@@ -441,12 +482,16 @@ ORDER BY rn`;
 	return plan(sql, scans);
 }
 
-/** How many events are behind the points: PostHog's `total_count`. */
+/**
+ * How many events are behind the points: PostHog's `total_count`, each
+ * counted as many as it stands for, as a heatmap counts them; and how many
+ * were kept, `kept`, the rows a page of them is taken from.
+ */
 export function heatmapEventsCountQuery(query: HeatmapEventsQuery, given: BuildOptions): QueryPlan {
 	const b = built(given);
 	const { from, where, ctes, scans } = scoped(query, b);
 	where.push(atPoints(query.points));
-	const sql = `${ctes.length ? `WITH ${ctes.join(",\n")}\n` : ""}SELECT count(*) AS total
+	const sql = `${ctes.length ? `WITH ${ctes.join(",\n")}\n` : ""}SELECT sum(${weight("h")}) AS total, count(*) AS kept
 FROM ${from}
 WHERE ${where.join("\n  AND ")}`;
 	return plan(sql, scans);

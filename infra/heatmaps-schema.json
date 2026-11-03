@@ -59,6 +59,11 @@
       "name": "type",
       "type": "string",
       "required": true
+    },
+    {
+      "name": "sample_interval",
+      "type": "int32",
+      "required": false
     }
   ]
 }

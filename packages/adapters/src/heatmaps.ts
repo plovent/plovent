@@ -25,6 +25,7 @@ export interface HeatmapRecord extends Record<string, unknown> {
 	pointer_target_fixed: boolean;
 	current_url: string;
 	type: string;
+	sample_interval: number | null;
 }
 
 /** Rows a send carries at most: a few megabytes, well inside the stream's 5 MB. */

@@ -8,7 +8,9 @@
  * Coordinates and the viewport are PostHog's: divided by `scale_factor`, 16,
  * and rounded, so a point is a 16-pixel cell, as PostHog stores it, and its
  * queries read the same numbers. `__ingest_ts`, which Pipelines appends, is
- * when a row arrived.
+ * when a row arrived. And beside PostHog's columns `sample_interval`, how
+ * many points a point stands for, its visitor sampled past the project's
+ * budget, as an event's (API.md §3.10).
  */
 
 import type { StreamColumn } from "./iceberg.ts";
@@ -19,9 +21,9 @@ export const HEATMAPS_TABLE = "heatmaps" as const;
 export const HEATMAP_SCALE_FACTOR = 16;
 
 /**
- * PostHog's columns, with `project_id` for its `team_id`. Its `Int16`s are
- * `int32` here: Pipelines has no 16-bit type, and every value PostHog keeps
- * fits.
+ * PostHog's columns, with `project_id` for its `team_id`, and the weight,
+ * optional so a kept table widens. Its `Int16`s are `int32` here: Pipelines
+ * has no 16-bit type, and every value PostHog keeps fits.
  */
 export const HEATMAPS_SCHEMA: readonly StreamColumn[] = [
 	{ name: "project_id", type: "string", required: true, doc: "Tenant" },
@@ -61,6 +63,12 @@ export const HEATMAPS_SCHEMA: readonly StreamColumn[] = [
 		required: true,
 		doc: "click, rageclick, deadclick, mousemove or scrolldepth",
 	},
+	{
+		name: "sample_interval",
+		type: "int32",
+		required: false,
+		doc: "Points this one stands for, its visitor sampled past the budget; null for 1",
+	},
 ] as const;
 
 /** A row, its timestamp in epoch milliseconds; the sink writes RFC 3339. */
@@ -77,4 +85,10 @@ export interface HeatmapRow {
 	pointer_target_fixed: boolean;
 	current_url: string;
 	type: string;
+	/**
+	 * How many points this one stands for: its event's `sample_interval`, its
+	 * visitor kept at one in this many past the project's budget (API.md
+	 * §3.10). Null for 1; every count of points weighs a point by it.
+	 */
+	sample_interval: number | null;
 }
