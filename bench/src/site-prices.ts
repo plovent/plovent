@@ -30,12 +30,7 @@ import { fileURLToPath } from "node:url";
 
 import { atListPrice, METERS, together } from "./bill.ts";
 import { POSTHOG_PRODUCTS, posthogAnalyticsUsd, tiered } from "./cost.ts";
-import {
-	featureLines,
-	piped,
-	REPLAY_ROW_BYTES,
-	SCENARIO_EXCEPTIONS_PER_EVENT,
-} from "./features.ts";
+import { featureLines, replayBlocks, SCENARIO_EXCEPTIONS_PER_EVENT } from "./features.ts";
 import { deriveCard } from "./hosted.ts";
 import {
 	ask,
@@ -286,15 +281,13 @@ export const USD_PER_MILLION_EVENTS = ${Math.round(USD_PER_MILLION_EVENTS * 1e4)
 
 /**
  * A million of a recording's blocks taken and written past every allowance,
- * at list price: the request, its R2 write, its summary row piped and its
- * log lines, not what R2 keeps, which is counted by the bytes (API.md §3.10).
- * Modelled, not measured: the ingest lab sent no recordings.
+ * at list price: the request and its CPU, its R2 write, its calls to the usage
+ * object, its summary row and console lines piped, and their log lines, not
+ * what R2 keeps, which is counted by the bytes (API.md §3.10). Measured on
+ * plovent-test on 2026-11-03 (bench/src/features.ts, \`REPLAY_BLOCK\`).
  */
 export const USD_PER_MILLION_RECORDING_BLOCKS = ${
-		Math.round(
-			atListPrice(logged({ workerRequests: 1e6, classA: 1e6, ...piped(1e6 * REPLAY_ROW_BYTES) })) *
-				1e4,
-		) / 1e4
+		Math.round(atListPrice(logged(replayBlocks(1e6))) * 1e4) / 1e4
 	};
 `,
 );

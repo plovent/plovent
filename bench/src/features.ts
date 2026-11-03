@@ -37,10 +37,27 @@ const RECORDINGS_PER_EVENT = 1 / 200;
  * and a half active minutes.
  */
 const BLOCKS_PER_RECORDING = 50;
-/** A recording's blocks, gzipped. Not measured: a guess on the heavy side, as replay's full snapshots are large. */
-const RECORDING_BYTES = 1 * MB;
 /** A block's summary row, as `session_replay_events` is sent it, uncompressed JSON. */
 export const REPLAY_ROW_BYTES = 400;
+/**
+ * What a recording's block uses, measured on plovent-test on 2026-11-03:
+ * 29,571 blocks of 200 synthetic posthog-js sessions through `/posthog/s/`,
+ * shaped like the deployment's 88 real recordings (a full snapshot each page,
+ * some 2.8 KB a snapshot event). Each block was a Worker request of 4.4 ms
+ * CPU, one R2 write, 0.15 calls to its project's usage object, its summary
+ * row and 0.73 console lines piped, and 15.5 KB kept in R2, gzipped.
+ */
+export const REPLAY_BLOCK = { cpuMs: 4.4, usageCalls: 0.15, consoleLines: 0.73, bytes: 15_500 };
+/** A console line as `console_logs` is sent it, uncompressed JSON. Not measured. */
+const CONSOLE_LINE_BYTES = 300;
+/** What `blocks` of recordings use, but for what R2 keeps of them. */
+export const replayBlocks = (blocks: number): Use => ({
+	workerRequests: blocks,
+	workerCpuMs: blocks * REPLAY_BLOCK.cpuMs,
+	classA: blocks,
+	objectRequests: blocks * REPLAY_BLOCK.usageCalls,
+	...piped(blocks * (REPLAY_ROW_BYTES + REPLAY_BLOCK.consoleLines * CONSOLE_LINE_BYTES)),
+});
 /** How long recordings are kept: PostHog's default. */
 const REPLAY_RETENTION_DAYS = 30;
 
@@ -170,10 +187,8 @@ export function featureLines(
 			feature: "Session replay",
 			usage: `${count(recordings)} recordings, ${count(blocks)} blocks`,
 			use: {
-				workerRequests: blocks,
-				classA: blocks,
-				storedGbMonths: (recordings * RECORDING_BYTES * (REPLAY_RETENTION_DAYS / 30)) / GB,
-				...piped(blocks * REPLAY_ROW_BYTES),
+				...replayBlocks(blocks),
+				storedGbMonths: (blocks * REPLAY_BLOCK.bytes * (REPLAY_RETENTION_DAYS / 30)) / GB,
 			},
 			posthog: tiered(recordings, POSTHOG_PRODUCTS.sessionReplay.tiers),
 		},
@@ -243,7 +258,7 @@ export function featureLines(
 
 /** The scenario, said once. */
 export const SCENARIO = `A scenario, not measured, scaled with events: one recording in 200 events, of
-${BLOCKS_PER_RECORDING} blocks and ${RECORDING_BYTES / MB} MB, kept ${REPLAY_RETENTION_DAYS} days; ${LOGS_BYTES_PER_MILLION_EVENTS / GB} GB of logs a million events, kept
+${BLOCKS_PER_RECORDING} blocks of ${REPLAY_BLOCK.bytes / 1000} KB, kept ${REPLAY_RETENTION_DAYS} days; ${LOGS_BYTES_PER_MILLION_EVENTS / GB} GB of logs a million events, kept
 ${LOGS_RETENTION_DAYS} days; an exception in a thousand events; one event in twenty to a webhook;
 an hourly batch export of every event; a Stripe row synced in 100 events, and
 ${DELIVERIES_PER_SYNCED_ROW} webhook deliveries a row, ${DRAINING_TABLES} tables drained hourly; ten

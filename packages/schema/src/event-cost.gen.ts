@@ -9,8 +9,9 @@ export const USD_PER_MILLION_EVENTS = 2.1374;
 
 /**
  * A million of a recording's blocks taken and written past every allowance,
- * at list price: the request, its R2 write, its summary row piped and its
- * log lines, not what R2 keeps, which is counted by the bytes (API.md §3.10).
- * Modelled, not measured: the ingest lab sent no recordings.
+ * at list price: the request and its CPU, its R2 write, its calls to the usage
+ * object, its summary row and console lines piped, and their log lines, not
+ * what R2 keeps, which is counted by the bytes (API.md §3.10). Measured on
+ * plovent-test on 2026-11-03 (bench/src/features.ts, `REPLAY_BLOCK`).
  */
-export const USD_PER_MILLION_RECORDING_BLOCKS = 5.135;
+export const USD_PER_MILLION_RECORDING_BLOCKS = 5.3116;
