@@ -5,9 +5,6 @@
  * person's, so a copy's is its own, as its events' ids are.
  */
 
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { LOCAL_CATALOG } from "./catalog.ts";
 import { DuckDbEngine } from "./duckdb.ts";
@@ -28,7 +25,7 @@ import {
 	surveyStatsQuery,
 } from "./surveys.ts";
 import type { QueryPlan } from "./types.ts";
-import { cloned, weighted } from "./weights.fixture.ts";
+import { cloned, weighted, scratchDir } from "./weights.fixture.ts";
 
 const SURVEY = "0190e0ad-0000-7000-8000-000000000001";
 const OTHER = "0190e0ad-0000-7000-8000-000000000002";
@@ -97,7 +94,7 @@ function engines(fixture: Fixture): { weighted: DuckDbEngine; cloned: DuckDbEngi
 				: event;
 		}),
 	};
-	const dir = (name: string) => mkdtempSync(join(tmpdir(), `weights-surveys-${name}-`));
+	const dir = (name: string) => scratchDir(`surveys-${name}`);
 	return {
 		weighted: new DuckDbEngine({ tables: writeFixture(weighted(fixture), dir("w")) }),
 		cloned: new DuckDbEngine({ tables: writeFixture(own, dir("c")) }),

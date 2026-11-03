@@ -12,14 +12,11 @@
  *   places, not every one: `approx`.
  */
 
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { expect } from "vitest";
 import { DuckDbEngine } from "./duckdb.ts";
 import type { FusionTable } from "./engines.fixture.ts";
 import { type Fixture, makeFixture, writeFixture } from "./questions.fixture.ts";
-import { cloned, weighted, WEIGHTS, type WeightOf } from "./weights.fixture.ts";
+import { cloned, scratchDir, weighted, WEIGHTS, type WeightOf } from "./weights.fixture.ts";
 
 /**
  * The tables with each events row's `sample_interval`: `weightOf` its row's,
@@ -66,7 +63,7 @@ export function weightedAndClonedSessions(
 	fixture: Fixture = makeFixture(),
 	weightOf: WeightOf = WEIGHTS,
 ): { weighted: DuckDbEngine; cloned: DuckDbEngine } {
-	const dir = (name: string) => mkdtempSync(join(tmpdir(), `weights-${name}-`));
+	const dir = scratchDir;
 	const ids = new Map<string, number>();
 	return {
 		weighted: new DuckDbEngine({

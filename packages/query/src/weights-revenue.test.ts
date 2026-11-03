@@ -4,9 +4,6 @@
  * are its people's together, so the same of both.
  */
 
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { LOCAL_CATALOG } from "./catalog.ts";
 import { built } from "./common.ts";
@@ -17,7 +14,7 @@ import { groupRevenueSql, personRevenueSql, type RevenueReads } from "./person-r
 import { type Fixture, FIXTURE_TO, makeFixture, writeFixture } from "./questions.fixture.ts";
 import type { RevenueEvent } from "./revenue-events.ts";
 import type { QueryPlan } from "./types.ts";
-import { weightedAndCloned } from "./weights.fixture.ts";
+import { weightedAndCloned, scratchDir } from "./weights.fixture.ts";
 
 const PURCHASE: RevenueEvent = {
 	event: "purchase",
@@ -116,7 +113,7 @@ const BOUGHT: Made[] = [
 
 describe.skipIf(!hasDuckDb() || !hasUv())("a group's weighted revenue, in both engines", () => {
 	const fixture = madeFixture(BOUGHT);
-	const dir = mkdtempSync(join(tmpdir(), "weights-revenue-"));
+	const dir = scratchDir("revenue");
 	const duck = new DuckDbEngine({
 		tables: writeFixture(
 			{

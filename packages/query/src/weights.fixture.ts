@@ -25,9 +25,10 @@
  * fixture has several people share are split by person on both sides.
  */
 
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { afterAll, onTestFinished } from "vitest";
 import { DuckDbEngine } from "./duckdb.ts";
 import { type Fixture, makeFixture, writeFixture } from "./questions.fixture.ts";
 
@@ -141,6 +142,23 @@ export function cloned(given: Fixture, weightOf: WeightOf = WEIGHTS): Fixture {
 }
 
 /**
+ * A folder for a suite's tables, deleted once the suite has run: each
+ * fixture writes some 15 MB, and a run makes dozens.
+ */
+export function scratchDir(name: string): string {
+	const dir = mkdtempSync(join(tmpdir(), `weights-${name}-`));
+	const remove = () => rmSync(dir, { recursive: true, force: true });
+	// Made in a test, gone after the test; made as a suite is collected, after
+	// the suite. Only the first says when it is called outside a test.
+	try {
+		onTestFinished(remove);
+	} catch {
+		afterAll(remove);
+	}
+	return dir;
+}
+
+/**
  * Two engines over one fixture: the weighted project, and the one it stands
  * for. What a suite asks of one it asks of the other, and requires the same.
  */
@@ -148,7 +166,7 @@ export function weightedAndCloned(
 	fixture: Fixture = makeFixture(),
 	weightOf: WeightOf = WEIGHTS,
 ): { weighted: DuckDbEngine; cloned: DuckDbEngine; fixture: Fixture } {
-	const dir = (name: string) => mkdtempSync(join(tmpdir(), `weights-${name}-`));
+	const dir = scratchDir;
 	return {
 		fixture,
 		weighted: new DuckDbEngine({ tables: writeFixture(weighted(fixture, weightOf), dir("w")) }),

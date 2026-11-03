@@ -7,10 +7,7 @@
  * weighted alike, with the same answers.
  */
 
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { LOCAL_CATALOG } from "./catalog.ts";
 import { checkDialect } from "./dialect.ts";
 import { boxPlotQuery, heatmapQuery } from "./displays.ts";
@@ -34,6 +31,7 @@ import { stickinessQuery } from "./stickiness.ts";
 import { type TrendMath, type TrendQuery, trendQuery, weightedPercentileSql } from "./trends.ts";
 import type { BuildOptions, QueryPlan } from "./types.ts";
 import { withWeights } from "./weighed.fixture.ts";
+import { scratchDir } from "./weights.fixture.ts";
 
 /** Each person's weight: one kept whole, the rest sampled one in two and one in three. */
 const WEIGHT: Record<string, number | null> = { p1: null, p2: 2, p3: 3 };
@@ -209,8 +207,7 @@ describe("the trend group's weighted SQL, as Basin SQL takes it", () => {
 });
 
 describe.skipIf(!hasDuckDb() || !hasUv())("the trend group's weighted SQL, in both engines", () => {
-	const dir = mkdtempSync(join(tmpdir(), "weights-dialect-"));
-	afterAll(() => rmSync(dir, { recursive: true, force: true }));
+	const dir = scratchDir("dialect");
 	const fixture = madeFixture(EVENTS, GROUPS);
 	const engine = new DuckDbEngine({
 		tables: writeFixture(

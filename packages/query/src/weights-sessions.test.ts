@@ -6,9 +6,6 @@
  * be.
  */
 
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { LOCAL_CATALOG } from "./catalog.ts";
 import { built } from "./common.ts";
@@ -17,7 +14,7 @@ import { DuckDbEngine } from "./duckdb.ts";
 import { hasDuckDb } from "./engines.fixture.ts";
 import { FIXTURE_FROM, FIXTURE_TO, makeFixture, writeFixture } from "./questions.fixture.ts";
 import { sessionsCtes } from "./sessions.ts";
-import { finalKey, WEIGHTS, weighted } from "./weights.fixture.ts";
+import { finalKey, WEIGHTS, weighted, scratchDir } from "./weights.fixture.ts";
 
 const WINDOW = { from: new Date(FIXTURE_FROM), to: new Date(FIXTURE_TO) };
 
@@ -36,7 +33,7 @@ describe.skipIf(!hasDuckDb())("sessions' weights", () => {
 		};
 		const project = weighted(fixture);
 		const engine = new DuckDbEngine({
-			tables: writeFixture(project, mkdtempSync(join(tmpdir(), "weights-sessions-"))),
+			tables: writeFixture(project, scratchDir("sessions")),
 		});
 		const b = built({ project: "test", catalog: LOCAL_CATALOG, dialect: "duckdb" });
 		const { ctes, scan } = sessionsCtes(WINDOW, b, { weighted: true });

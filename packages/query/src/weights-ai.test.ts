@@ -19,9 +19,6 @@
  *   never weighted: the copies' runs were never made.
  */
 
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { aiEvaluationSummaryQuery, type AiEvaluationsScope } from "./aievaluations.ts";
 import { aiSessionsQuery, aiTracesPageQuery, aiUsersQuery } from "./aitraces.ts";
@@ -37,7 +34,7 @@ import {
 	writeFixture,
 } from "./questions.fixture.ts";
 import type { QueryPlan } from "./types.ts";
-import { cloned, finalKey, weightedAndCloned, WEIGHTS } from "./weights.fixture.ts";
+import { cloned, finalKey, scratchDir, weightedAndCloned, WEIGHTS } from "./weights.fixture.ts";
 
 const given = { project: "test", catalog: LOCAL_CATALOG, dialect: "duckdb" } as const;
 const WINDOW = { from: new Date(FIXTURE_FROM), to: new Date(FIXTURE_TO) };
@@ -122,7 +119,7 @@ function ownIds(fixture: Fixture): DuckDbEngine {
 		}
 		return { ...event, properties };
 	});
-	const dir = mkdtempSync(join(tmpdir(), "weights-ai-"));
+	const dir = scratchDir("ai");
 	return new DuckDbEngine({ tables: writeFixture({ ...copies, events }, dir) });
 }
 
@@ -155,7 +152,7 @@ describe.skipIf(!hasDuckDb())("AI observability over a weighted project", () => 
 	const owned = ownIds(fixture);
 	/** The same results, none weighted: what the kept runs spent. */
 	const unweighted = new DuckDbEngine({
-		tables: writeFixture(fixture, mkdtempSync(join(tmpdir(), "weights-ai-plain-"))),
+		tables: writeFixture(fixture, scratchDir("ai-plain")),
 	});
 	/** The weight of a person, by a key their events carry, merged or not. */
 	const weightOf = (key: string) => WEIGHTS(finalKey(fixture, key));

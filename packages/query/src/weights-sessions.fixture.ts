@@ -6,12 +6,9 @@
  * included, is given a UUIDv7 of its own, the same on both sides.
  */
 
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { DuckDbEngine } from "./duckdb.ts";
 import { type Fixture, makeFixture, writeFixture } from "./questions.fixture.ts";
-import { cloned, weighted, type WeightOf, WEIGHTS } from "./weights.fixture.ts";
+import { cloned, scratchDir, weighted, type WeightOf, WEIGHTS } from "./weights.fixture.ts";
 
 /** A UUIDv7 for each id, in the order they are first asked for. */
 const uuids = new Map<string, string>();
@@ -41,7 +38,7 @@ export function weightedAndClonedSessions(
 	fixture: Fixture = makeFixture(),
 	weightOf: WeightOf = WEIGHTS,
 ): { weighted: DuckDbEngine; cloned: DuckDbEngine; fixture: Fixture } {
-	const dir = (name: string) => mkdtempSync(join(tmpdir(), `weights-${name}-`));
+	const dir = scratchDir;
 	return {
 		fixture,
 		weighted: new DuckDbEngine({
