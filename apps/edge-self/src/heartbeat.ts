@@ -64,6 +64,24 @@ export async function expectHeartbeat(
 	}
 }
 
+/**
+ * Moves a heartbeat's deadline to `due_at`, saying nothing of how anything
+ * went: an alarm set again outside its run, later than the run had set it, is
+ * due then, not by the deadline that run left. Never fails what it watches.
+ */
+export async function moveHeartbeat(
+	health: HealthNamespace | undefined,
+	name: string,
+	due_at: number,
+): Promise<void> {
+	if (!health) return;
+	try {
+		await health.getByName(HEALTH_OBJECT).due(name, due_at, Date.now());
+	} catch (error) {
+		console.error("heartbeat not moved", name, errorName(error));
+	}
+}
+
 /** Forgets a heartbeat: what it watched is not run here any more, so is never late. */
 export async function forgetHeartbeat(
 	health: HealthNamespace | undefined,

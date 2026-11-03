@@ -21,6 +21,7 @@ import {
 	HealthDO,
 	type HealthNamespace,
 	healthOf,
+	movedAlarm,
 	lateProblems,
 	nextWatch,
 	stateOf,
@@ -282,6 +283,50 @@ describe("an object's alarm, watched", () => {
 		await watchedAlarm(broken, { getAlarm: async () => null }, "alarm:x", async () => void ran++);
 		expect(ran).toBe(2);
 		expect(errors).toHaveBeenCalledWith("heartbeat not kept", "alarm:x", "Error");
+	});
+
+	// plovent-test, 11-01 to 11-03: the library's run started a check and left its
+	// alarm on the check's hold, 19 minutes on; the check reported back seconds
+	// later and moved it to the next one, at 16:41; late every hour until then.
+	it("is due when it is set again outside its run, not by what the run left", async () => {
+		const { health } = object();
+		const namespace = namespaceOf(health);
+		const hold = NOW + 19 * MINUTE;
+		const next = NOW + 15 * HOUR;
+		await watchedAlarm(
+			namespace,
+			{ getAlarm: async () => hold },
+			"alarm:library:default",
+			async () => {},
+		);
+		await movedAlarm(namespace, "alarm:library:default", next);
+		const [kept] = await health.heartbeats();
+		expect(kept).toMatchObject({ due_at: next + ALARM_GRACE_MS, failed_at: null });
+		expect(kept?.ok_at).not.toBeNull();
+		expect(stateOf(kept as Beat, hold + ALARM_GRACE_MS + HOUR)).toBe("ok");
+		expect(stateOf(kept as Beat, next + ALARM_GRACE_MS + MINUTE)).toBe("late");
+	});
+
+	it("is due when it is set again while the run's heartbeat is kept", async () => {
+		const { health } = object();
+		const hold = NOW + 19 * MINUTE;
+		const next = NOW + 15 * HOUR;
+		const reads = [hold, next];
+		const storage = { getAlarm: async () => reads.shift() ?? next };
+		await watchedAlarm(namespaceOf(health), storage, "alarm:library:default", async () => {});
+		expect((await health.heartbeats())[0]?.due_at).toBe(next + ALARM_GRACE_MS);
+	});
+
+	it("expects one never kept by the time it is set for, and says nothing of how it went", async () => {
+		const { health } = object();
+		await movedAlarm(namespaceOf(health), "alarm:library:shop", NOW + HOUR);
+		expect((await health.heartbeats())[0]).toEqual({
+			name: "alarm:library:shop",
+			ok_at: null,
+			failed_at: null,
+			error: null,
+			due_at: NOW + HOUR + ALARM_GRACE_MS,
+		});
 	});
 });
 

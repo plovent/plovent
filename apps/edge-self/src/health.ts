@@ -53,6 +53,7 @@ import {
 	HEALTH_OBJECT,
 	type HealthNamespace,
 	keepHeartbeat,
+	moveHeartbeat,
 	type Outcome,
 } from "./heartbeat.ts";
 
@@ -167,6 +168,24 @@ export class HealthDO extends DurableObject {
 		await this.arm(now);
 	}
 
+	/**
+	 * Moves a heartbeat's deadline to `due_at`, and nothing else: its alarm
+	 * was set again outside its run. One not kept is expected by then, as
+	 * `expect` expects it.
+	 */
+	async due(name: string, due_at: number, now: number): Promise<void> {
+		const kept = await this.ctx.storage.get<Beat | number>([SINCE, KEY + name]);
+		const was = kept.get(KEY + name) as Beat | undefined;
+		await this.ctx.storage.put({
+			...(kept.has(SINCE) ? {} : { [SINCE]: now }),
+			[KEY + name]: {
+				...(was ?? { name, ok_at: null, failed_at: null, error: null }),
+				due_at,
+			} satisfies Beat,
+		});
+		await this.arm(now);
+	}
+
 	/** Forgets a heartbeat: what it watched is not run here any more, so is never said to be late. */
 	async forget(name: string): Promise<void> {
 		await this.ctx.storage.delete(KEY + name);
@@ -277,6 +296,22 @@ export async function watchedAlarm(
 		ok: true,
 		due_at: next === null ? null : next + ALARM_GRACE_MS,
 	});
+	// Set again while that was kept, by a call the run's work answered: due then.
+	const since = await storage.getAlarm();
+	if (since !== null && since !== next) await movedAlarm(health, name, since);
+}
+
+/**
+ * An object's alarm set again outside its run, for `at`: `name`'s heartbeat
+ * due by then, with the same grace. Without it, an alarm its run left set
+ * for minutes on, then moved hours on, reads as late in between.
+ */
+export async function movedAlarm(
+	health: HealthNamespace | undefined,
+	name: string,
+	at: number,
+): Promise<void> {
+	await moveHeartbeat(health, name, at + ALARM_GRACE_MS);
 }
 
 /**

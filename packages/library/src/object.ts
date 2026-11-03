@@ -1529,8 +1529,17 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 			this.work?.subscriptions.nextAlarm(now, this.env.SUBSCRIPTION_DELIVERIES !== undefined) ??
 				null,
 		].filter((at): at is number => at !== null);
-		if (times.length > 0) await this.ctx.storage.setAlarm(Math.min(...times));
+		if (times.length === 0) return;
+		const at = Math.min(...times);
+		await this.ctx.storage.setAlarm(at);
+		await this.alarmSet(at);
 	}
+	/**
+	 * Told each time the alarm is set, inside its run or out of it: a check's
+	 * Workflow reporting back moves it from the check's hold to the next one
+	 * due, hours on, which whatever watches the alarm needs to know.
+	 */
+	protected async alarmSet(_at: number): Promise<void> {}
 	async createAlert(project: string, input: NewAlert) {
 		const done = this.of(project).alerts.create(input, this.alertSettings());
 		await this.armAlerts(input.now);

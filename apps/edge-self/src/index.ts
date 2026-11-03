@@ -299,6 +299,7 @@ import {
 	healthBinding,
 	HealthDO,
 	healthNow,
+	movedAlarm,
 	watchedAlarm,
 } from "./health.ts";
 import { placed, placedEnv } from "./jurisdiction.ts";
@@ -1365,9 +1366,27 @@ export class LibraryDO extends placed(LibraryObject)<Env> {
 		return varsOf(this.env, projectNamed(this.env, this.ctx.id.name, "library:"));
 	}
 
+	/** Whether its alarm is running: its heartbeat is then kept once it has run. */
+	private running = false;
+
 	/** Its alarm, the schedule of alerts and subscriptions, watched by the health check (§4.8). */
 	override async alarm(): Promise<void> {
-		await watchedAlarm(this.env.HEALTH, this.ctx.storage, alarmName(this.ctx), () => super.alarm());
+		this.running = true;
+		try {
+			await watchedAlarm(this.env.HEALTH, this.ctx.storage, alarmName(this.ctx), () =>
+				super.alarm(),
+			);
+		} finally {
+			this.running = false;
+		}
+	}
+
+	/**
+	 * Its alarm set outside its run, as a check's Workflow reporting back sets
+	 * it, from the check's hold to the next one due: the heartbeat due then.
+	 */
+	protected override async alarmSet(at: number): Promise<void> {
+		if (!this.running) await movedAlarm(this.env.HEALTH, alarmName(this.ctx), at);
 	}
 }
 

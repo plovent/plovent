@@ -125,6 +125,32 @@ describe("the alarm, the alerts' schedule", () => {
 		expect(started).toHaveLength(1);
 	});
 
+	it("tells whatever watches it each time it is set, in its run and out of it", async () => {
+		const told: number[] = [];
+		class Watched extends LibraryDO {
+			protected override async alarmSet(at: number): Promise<void> {
+				told.push(at);
+			}
+		}
+		const alarms: number[] = [];
+		const sql = nodeSql();
+		const object = new Watched(
+			{
+				storage: {
+					sql,
+					transactionSync: savepoints(sql),
+					setAlarm: async (at: number) => void alarms.push(at),
+				},
+			} as never,
+			{ ALERT_CHECKS: { create: async (instance: Started) => ({ id: instance.id }) } } as never,
+		);
+		const library = objectLibrary({ getByName: () => object } as never, "test");
+		await made(library, alertOn((await insightOf(library)).id));
+		await object.alarm();
+		expect(told).toEqual([NOW, NOW + CHECK_BUDGET_MS]);
+		expect(told).toEqual(alarms.slice(-2));
+	});
+
 	it("starts a real-time alert's check with its shorter budget", async () => {
 		const { object, library, alarms } = setup();
 		const insight = await insightOf(library);

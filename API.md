@@ -1723,7 +1723,10 @@ it.
   the cron and its parts two hours and ten minutes after the last that went
   well, so one missed hour is not said and two are; the daily job a day and
   two hours after its last start; an alarm half an hour after the next one
-  it set, and nothing where it set none. Past that, it is `late`; with its
+  it set, and nothing where it set none, or after the one the library
+  object set since, outside its run, as an alert check or a subscription's
+  delivery reporting back moves it from the check's hold to the next one
+  due. Past that, it is `late`; with its
   last run failed and not late yet, `failing`; with nothing due, `idle`.
 - **The daily backup** (`backup`), where the deployment binds a backup
   bucket as `BACKUP` (docs/recovery.md §6): a run copies the tables and the
