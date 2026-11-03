@@ -14,4 +14,4 @@ export const USD_PER_MILLION_EVENTS = 2.1374;
  * what R2 keeps, which is counted by the bytes (API.md §3.10). Measured on
  * plovent-test on 2026-11-03 (bench/src/features.ts, `REPLAY_BLOCK`).
  */
-export const USD_PER_MILLION_RECORDING_BLOCKS = 5.3116;
+export const USD_PER_MILLION_RECORDING_BLOCKS = 5.937;

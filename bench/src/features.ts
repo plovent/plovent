@@ -32,22 +32,27 @@ const MONTH_HOURS = 24 * 30;
  */
 const RECORDINGS_PER_EVENT = 1 / 200;
 /**
- * Blocks a recording writes: posthog-js flushes about every 3 s while someone
- * is active, and each request writes one block (REPLAY.md §2), so 50 is two
- * and a half active minutes.
+ * Blocks a recording writes, each request one (REPLAY.md §2): plovent-test's
+ * real recordings sent some ten a recorded minute (2026-11-03), so 50 is a
+ * recording of PostHog's published median length, about five minutes.
  */
 const BLOCKS_PER_RECORDING = 50;
 /** A block's summary row, as `session_replay_events` is sent it, uncompressed JSON. */
 export const REPLAY_ROW_BYTES = 400;
 /**
- * What a recording's block uses, measured on plovent-test on 2026-11-03:
- * 29,571 blocks of 200 synthetic posthog-js sessions through `/posthog/s/`,
- * shaped like the deployment's 88 real recordings (a full snapshot each page,
- * some 2.8 KB a snapshot event). Each block was a Worker request of 4.4 ms
- * CPU, one R2 write, 0.15 calls to its project's usage object, its summary
- * row and 0.73 console lines piped, and 15.5 KB kept in R2, gzipped.
+ * What a recording's block uses, measured on plovent-test on 2026-11-03.
+ * Two runs of synthetic posthog-js sessions through `/posthog/s/`, 29,571 and
+ * 30,524 blocks, the second's lengths PostHog's published ones (a median of
+ * some 5 minutes, a mean of 28): a Worker request each, one R2 write, 0.18
+ * calls to its project's usage object, 0.73 console lines. Its CPU and its
+ * bytes from the deployment's real recordings, which change more than the
+ * synthetic ones did: 35 ms of CPU a block on average, over 430 real requests
+ * that week (median 6 ms; the runs' lighter blocks took 4.5), and 54 KB kept
+ * a block, gzipped, over 3,484 real blocks, steady from short recordings to
+ * long. Real recordings sent some ten blocks a recorded minute, so a
+ * five-minute one is about 50.
  */
-export const REPLAY_BLOCK = { cpuMs: 4.4, usageCalls: 0.15, consoleLines: 0.73, bytes: 15_500 };
+export const REPLAY_BLOCK = { cpuMs: 35, usageCalls: 0.18, consoleLines: 0.73, bytes: 54_000 };
 /** A console line as `console_logs` is sent it, uncompressed JSON. Not measured. */
 const CONSOLE_LINE_BYTES = 300;
 /** What `blocks` of recordings use, but for what R2 keeps of them. */

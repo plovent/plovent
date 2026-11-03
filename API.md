@@ -951,13 +951,14 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
     for the rest.
   - **Recordings**: each block `/s/` writes, its request and CPU, R2 write,
     calls to the usage object, summary row, console lines and log lines,
-    $5.31 a million; and its gzipped bytes at R2's storage, $0.015 a
+    $5.94 a million; and its gzipped bytes at R2's storage, $0.015 a
     GB-month, for as long as the project keeps them (`SESSION_RECORDING`'s
-    30 days to 5 years). Measured on plovent-test on 2026-11-03, 29,571
-    blocks of sessions shaped like its real recordings: 4.4 ms of CPU and
-    15.5 KB kept a block, 3.5% over the model it replaced; the budget's
-    count of the run, $0.16, matched what Cloudflare's analytics said it
-    used.
+    30 days to 5 years). Measured on plovent-test on 2026-11-03: two runs of
+    some 30,000 blocks each, the second's sessions as long as PostHog
+    publishes its customers' to be, for what a block costs to take; and the
+    deployment's real recordings for its CPU, 35 ms a block, and its size,
+    54 KB kept, as theirs change more than synthetic ones. The budget's
+    count of each run matched what Cloudflare's analytics said it used.
   - **AI evaluations**: what each judged run's model call cost on Workers AI,
     its tokens at the model's price, as its `$ai_evaluation` event says
     (`$ai_total_cost_usd`). None on the project's own provider key, which
