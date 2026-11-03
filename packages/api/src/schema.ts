@@ -7495,6 +7495,14 @@ const variantSums = {
 	),
 	covariate_sum_squares: v.optional(v.number()),
 	covariate_sum_product: v.optional(v.number()),
+	weight_sum_squares: v.optional(
+		v.pipe(
+			v.number(),
+			v.description(
+				"Where the project sampled some of them (§3.10): the sum of each one's weight squared. Its statistics count its kept, (number_of_samples)² / weight_sum_squares, not the people they stand for",
+			),
+		),
+	),
 	validation_failures: v.pipe(
 		v.array(
 			v.picklist(["not-enough-exposures", "not-enough-metric-data", "baseline-mean-is-zero"]),

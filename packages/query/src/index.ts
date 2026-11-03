@@ -369,6 +369,9 @@ export {
 	addMissingVariants,
 	aggregateAcrossBreakdowns,
 	baselineOf,
+	drawnSums,
+	drawsPerWeight,
+	effectiveSamples,
 	type BayesianVariant,
 	type BreakdownResult,
 	type ExperimentAnswer,
@@ -387,6 +390,7 @@ export {
 	type ValidationFailure,
 	validateVariant,
 	type VariantResult,
+	weightSquaresOf,
 } from "./experiment-results.ts";
 export {
 	type Allocation,

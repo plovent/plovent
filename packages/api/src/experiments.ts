@@ -21,6 +21,7 @@ import {
 	DEFAULT_CUPED_LOOKBACK_DAYS,
 	type DifferenceType,
 	DEFAULT_SEQUENTIAL_TUNING_PARAMETER,
+	effectiveSamples,
 	type ExperimentArm,
 	type ExperimentMetric,
 	type ExperimentScope,
@@ -810,6 +811,8 @@ export async function askExperimentExposures(
 		)
 		.map((at) => zone.iso(at).slice(0, 10));
 	const counts = new Map<string, Map<string, number>>();
+	// Of a sampled project, each variant's weights squared: what the split's check counts its draws by.
+	const squares = new Map<string, number>();
 	// Held in the control, cookieless visit days are none of the split's: counted apart.
 	const segments = { stable: 0, cookieless: 0 };
 	// And by variant, each segment's own: what was exposed of each.
@@ -827,6 +830,7 @@ export async function askExperimentExposures(
 			bySegment[segment][variant] = (bySegment[segment][variant] ?? 0) + exposed;
 		}
 		if (visit && scope.cookieless === "control") continue;
+		squares.set(variant, (squares.get(variant) ?? 0) + Number(row.weight_sum_squares ?? exposed));
 		const day = zone.iso(Number(row.day) * 1000).slice(0, 10);
 		const byDay = counts.get(variant) ?? new Map<string, number>();
 		byDay.set(day, (byDay.get(day) ?? 0) + exposed);
@@ -860,6 +864,21 @@ export async function askExperimentExposures(
 	const observed = Object.fromEntries(
 		Object.entries(total_exposures).filter(([key]) => key !== MULTIPLE_VARIANT_KEY),
 	);
+	// The check is of draws, each kept one once (`effectiveSamples`); the exposures where none was sampled.
+	const sampled = Object.keys(observed).some(
+		(key) => (squares.get(key) ?? 0) !== (observed[key] ?? 0),
+	);
+	const drawn = sampled
+		? Object.fromEntries(
+				Object.entries(observed).map(([key, n]) => [
+					key,
+					effectiveSamples({
+						number_of_samples: n,
+						...(squares.has(key) ? { weight_sum_squares: squares.get(key) as number } : {}),
+					}),
+				]),
+			)
+		: observed;
 	// PostHog's bias risk: while it runs, an uneven split losing more than 0.1% to `$multiple`.
 	const split = scope.arms.map((arm) => shares[arm.key] ?? 0);
 	const even = evenSplit(split.length).every((share, i) => share === split[i]);
@@ -875,7 +894,7 @@ export async function askExperimentExposures(
 		results: {
 			timeseries,
 			total_exposures,
-			sample_ratio_mismatch: sampleRatioMismatch(observed, shares),
+			sample_ratio_mismatch: sampleRatioMismatch(observed, shares, drawn),
 			bias_risk,
 			// As a saved experiment's results say it: what is counted, held out, and each segment's.
 			...(scope.cookieless === "control"

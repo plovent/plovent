@@ -30,7 +30,12 @@
  * it: the change is theirs then, and nothing is put back over it.
  */
 
-import { calculatorMetricType, detectableShift, type Shift } from "@plovent/query";
+import {
+	calculatorMetricType,
+	detectableShift,
+	effectiveSamples,
+	type Shift,
+} from "@plovent/query";
 import type { ActivityEntry, ActivityNote, ActivityScope } from "./activity.ts";
 import type { ExperimentRead } from "./experimentdesk.ts";
 import {
@@ -387,6 +392,8 @@ interface VariantNumbers {
 	/** The metric's sum over the variant's exposed: a mean's numerator. */
 	sum?: number;
 	sum_squares?: number;
+	/** A sampled project's: its exposed one's weights squared (`effectiveSamples`). */
+	weight_sum_squares?: number;
 	significant?: boolean | null;
 	delta?: number | null;
 	p_value?: number | null;
@@ -400,6 +407,19 @@ const harmful = (delta: number | null | undefined, goal: "increase" | "decrease"
 	typeof delta === "number" && (goal === "decrease" ? delta > 0 : delta < 0);
 
 const percent = (delta: number) => `${delta > 0 ? "+" : ""}${(delta * 100).toFixed(1)}%`;
+
+/**
+ * A side's exposed as the sequential test counts them: each kept person
+ * once, however many a sampled project's stand for; its exposed where none
+ * was sampled.
+ */
+const drawnOf = (side: VariantNumbers): number =>
+	effectiveSamples({
+		number_of_samples: side.number_of_samples ?? 0,
+		...(side.weight_sum_squares === undefined
+			? {}
+			: { weight_sum_squares: side.weight_sum_squares }),
+	});
 
 /** A side's mean, where its sum is told: what an absolute lift is the difference of. */
 const meanOfSide = (side: VariantNumbers): number | null =>
@@ -434,6 +454,7 @@ function movedBy(
  * call significant at their exposures — or, short of `min_exposures`, once
  * the smaller side has them, the split as it is (even, where a side has
  * none) — at the control's mean and spread; the least sensitive of them.
+ * Its exposures are draws (`drawnOf`): of a sampled project, the kept.
  */
 function sightOf(
 	ask: Pick<GuardrailAsk, "kind" | "goal" | "difference" | "shape">,
@@ -446,18 +467,18 @@ function sightOf(
 	const sum = baseline.sum ?? 0;
 	const mean = n > 0 ? sum / n : 0;
 	const variance = n > 1 ? Math.max(((baseline.sum_squares ?? 0) - sum ** 2 / n) / (n - 1), 0) : 0;
-	const fewest = Math.min(n, ...variants.map((variant) => variant.number_of_samples ?? 0));
+	const drawn = drawnOf(baseline);
+	const fewest = Math.min(drawn, ...variants.map(drawnOf));
 	const at = fewest < minExposures ? "min_exposures" : "now";
 	const scale = at === "now" ? 1 : fewest > 0 ? minExposures / fewest : null;
 	const difference = ask.difference ?? "relative";
 	const way = ask.goal === "decrease" ? "up" : "down";
 	const exposures: Record<string, number> = {
-		[baseline.key]: scale === null ? minExposures : Math.round(n * scale),
+		[baseline.key]: scale === null ? minExposures : Math.round(drawn * scale),
 	};
 	let value: number | null = null;
 	for (const variant of variants) {
-		const treated =
-			scale === null ? minExposures : Math.round((variant.number_of_samples ?? 0) * scale);
+		const treated = scale === null ? minExposures : Math.round(drawnOf(variant) * scale);
 		exposures[variant.key] = treated;
 		const shift = detectableShift({
 			mean,
@@ -500,7 +521,8 @@ function sightWords(sight: GuardrailSight, minExposures: number, baseline: Varia
 
 /**
  * One metric's answer judged: a test variant significantly against the
- * metric's goal, with each side past `min_exposures`, is a breach; one
+ * metric's goal, with each side past `min_exposures` — draws, of a sampled
+ * project the kept (`drawnOf`) — is a breach; one
  * without enough exposures or a statistic is unclear; the rest are clear.
  * Sides with none of the metric at all are clear: nothing moved, though no
  * statistic is drawn from no variance. Exceptions are asked as an absolute
@@ -543,9 +565,9 @@ export function judgeAnswer(
 	let nothing = 0;
 	for (const variant of variants) {
 		exposures[variant.key] = variant.number_of_samples ?? 0;
-		const fewest = Math.min(baseline.number_of_samples ?? 0, variant.number_of_samples ?? 0);
+		const fewest = Math.min(drawnOf(baseline), drawnOf(variant));
 		if (fewest < minExposures) {
-			unclear ??= `${variant.key} against ${baseline.key}: ${fewest} exposed on the smaller side, of the ${minExposures} needed before it is judged.`;
+			unclear ??= `${variant.key} against ${baseline.key}: ${Math.round(fewest)} exposed on the smaller side, of the ${minExposures} needed before it is judged.`;
 			continue;
 		}
 		judged++;

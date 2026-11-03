@@ -1009,9 +1009,19 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
     SQL reads; lists of rows (events, people, recordings, traces); and AI
     evaluations' tokens and cost, which are what the kept runs spent.
   - **Experiments** sum each person's values as many times as they stand
-    for, as their copies would: the statistics then take a kept visitor's
-    copies as independent, so a sampled experiment's intervals are narrower
-    than they should be, by up to the root of the rate.
+    for, as their copies would, so a variant's means, rates and lifts are
+    those of everyone it stands for; but a kept visitor is one draw, not as
+    many as they stand for, so its statistics are of what was kept. Each
+    variant's sums carry `weight_sum_squares`, and its intervals, chances
+    to win, p-values and significance — Bayesian or frequentist,
+    sequential or not, CUPED or not, of a mean, a funnel, a ratio or a
+    retention — are of its effective sample, (Σw)² / Σw², the number kept
+    where each stands for as many, its sums scaled to it. So is what
+    decides on them: the 50 exposed and 5 conversions a variant needs, the
+    split's check, a guardrail's `min_exposures`, and the sample a verdict
+    waits for, sized in draws and counted in the people they stand for.
+    Its exposures are still those people. Its sums are held to the copies,
+    its statistics to the kept alone (`weights-experiments.test.ts`).
   - **Percentiles** are exact: a running sum of weights, interpolated as
     `quantile_cont` is, in DuckDB and R2 SQL alike, where R2 SQL's were
     approximate before.
@@ -4140,9 +4150,11 @@ It answers PostHog's `ExperimentQueryResponse`, in `results`:
 `{"baseline", "variant_results", "breakdown_results"}`. Each variant has
 its sums — `number_of_samples`, `sum`, `sum_squares`, a funnel's
 `step_counts`, a ratio's or retention's denominator sums, CUPED's covariate
-sums — and `validation_failures`: fewer than 50 exposed, fewer than 5
-conversions, no denominator, or a baseline of 0 for a relative lift, and it
-has no statistics. An absolute lift (`difference: "absolute"`) divides by
+sums, and, where the project sampled some of them, `weight_sum_squares`,
+by which its statistics count the kept (§3.10) — and
+`validation_failures`: fewer than 50 exposed, fewer than 5 conversions, no
+denominator, or a baseline of 0 for a relative lift, and it has no
+statistics. An absolute lift (`difference: "absolute"`) divides by
 nothing, so a baseline of 0 is judged: PostHog's `validate_variant_result`
 refuses it whatever the lift, a deliberate difference.
 Each other variant has, Bayesian, `chance_to_win` and `credible_interval`;
@@ -4177,8 +4189,8 @@ when read.
 "total_exposures", "sample_ratio_mismatch", "bias_risk"}` — each exposed
 one on the day of their first exposure, in the project's zone, cumulative
 over every day from the start; Pearson's chi-square of the totals against
-the split, from 100 exposures; and, while the experiment runs on an uneven
-split, the share of those exposed to more than one variant, where above
+the split, from 100 exposures, a sampled project's of its kept (§3.10);
+and, while the experiment runs on an uneven split, the share of those exposed to more than one variant, where above
 0.1%. Asked with `cookieless`, or reading a saved experiment's rule
 without it, which takes that experiment's own: `control` leaves the visit
 days it held out of the timeseries and the split's check,

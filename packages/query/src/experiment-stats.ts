@@ -674,25 +674,36 @@ export interface SampleRatioMismatch {
  * Pearson's chi-square test of the exposures against the split: each
  * variant's share is its percentage of those above 0, and a variant with none
  * is left out. Null below 100 exposures, or with fewer than two variants.
+ *
+ * Plovent's: `drawn`, where a sampled project's exposures stand for more
+ * than were kept, is each variant's exposures as draws (`effectiveSamples`,
+ * `experiment-results.ts`), which the test is of, and its 100; `expected`
+ * is still of `observed`, the people they stand for.
  */
 export function sampleRatioMismatch(
 	observed: Readonly<Record<string, number>>,
 	percentages: Readonly<Record<string, number>>,
+	drawn: Readonly<Record<string, number>> = observed,
 ): SampleRatioMismatch | null {
 	const keys = Object.keys(percentages).filter((key) => (percentages[key] ?? 0) > 0);
 	if (keys.length < 2) return null;
-	const counts = keys.map((key) => observed[key] ?? 0);
+	const totalPercentage = keys.reduce((sum, key) => sum + (percentages[key] ?? 0), 0);
+	const expectedOf = (counts: Readonly<Record<string, number>>) => {
+		const total = keys.reduce((sum, key) => sum + (counts[key] ?? 0), 0);
+		return keys.map((key) => ((percentages[key] ?? 0) / totalPercentage) * total);
+	};
+	const counts = keys.map((key) => drawn[key] ?? 0);
 	const total = counts.reduce((sum, count) => sum + count, 0);
 	if (total < SRM_MINIMUM_SAMPLE_SIZE) return null;
-	const totalPercentage = keys.reduce((sum, key) => sum + (percentages[key] ?? 0), 0);
-	const expected = keys.map((key) => ((percentages[key] ?? 0) / totalPercentage) * total);
+	const expected = expectedOf(drawn);
 	let chiSquare = 0;
 	for (const [i, count] of counts.entries()) {
 		const e = expected[i] as number;
 		chiSquare += (count - e) ** 2 / e;
 	}
+	const shown = drawn === observed ? expected : expectedOf(observed);
 	return {
-		expected: Object.fromEntries(keys.map((key, i) => [key, expected[i] as number])),
+		expected: Object.fromEntries(keys.map((key, i) => [key, shown[i] as number])),
 		p_value: chiSquareSf(chiSquare, keys.length - 1),
 	};
 }
