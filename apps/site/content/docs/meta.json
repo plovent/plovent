@@ -1,3 +1,3 @@
 {
-  "pages": ["index", "install", "agents", "start", "deploy", "posthog"]
+  "pages": ["index", "install", "platforms", "agents", "start", "deploy", "posthog"]
 }

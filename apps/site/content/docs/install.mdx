@@ -5,12 +5,12 @@ description: TanStack Start, Astro, any other Vite site, or one script tag for a
 
 You need two things from your Plovent deployment: its URL, and the project's token, `phc_…`. The token is public: it ships in every page, and lets a page send events and nothing more. The deployment's config names it, `PROJECT_TOKEN`, or the site's entry in `PROJECTS`.
 
-| Your site                                      | Install                         |
-| ---------------------------------------------- | ------------------------------- |
-| [TanStack Start](#tanstack-start)              | `pnpm add -D @plovent/vite`     |
-| [Astro](#astro)                                | `pnpm astro add @plovent/astro` |
-| [Any other Vite site](#any-other-vite-site)    | `pnpm add -D @plovent/vite`     |
-| [Anything else](#anything-else-one-script-tag) | One script tag                  |
+| Your site                                      | Install                                          |
+| ---------------------------------------------- | ------------------------------------------------ |
+| [TanStack Start](#tanstack-start)              | `pnpm add -D @plovent/vite`                      |
+| [Astro](#astro)                                | `pnpm astro add @plovent/astro`                  |
+| [Any other Vite site](#any-other-vite-site)    | `pnpm add -D @plovent/vite`                      |
+| [Anything else](#anything-else-one-script-tag) | One script tag: [where it goes](/docs/platforms) |
 
 With the Vite plugin or the Astro integration, a production build uploads the client's source maps for error tracking and deletes them, so they are never served; pins the release, from git, into the code; and starts Plovent's browser client in every page, with error tracking, feature flags, session replay, autocapture, heatmaps and dead clicks. Consent is handled by default: where the law asks for it, a visitor is asked, and counted without cookies until they say yes.
 
@@ -111,7 +111,9 @@ The client starts from a module script the plugin adds to each HTML page. Where 
 </script>
 ```
 
-`apiHost` is your deployment's URL with `/posthog`, or, once [/start serves capture from your domain](/docs/start#serving-capture-from-your-domain), `https://<your domain>/_p`. Each extension loads its own module from beside the script, so keep the version pinned. jsDelivr is a third party: it sees each visitor's address, and your deployment's privacy notice does not name it. To keep it out, serve the same files, `dist/plovent-*.min.*` from the `@plovent/browser` package, from your own site, and point the tag at them. This path uploads no source maps.
+Where it goes on WordPress, Webflow, Shopify, Ghost, Squarespace, Wix, Framer, Next.js and others: [Install on any platform](/docs/platforms).
+
+`apiHost` is your deployment's URL with `/posthog`, or, once [/start serves capture from your domain](/docs/start#serving-capture-from-your-domain), `https://<your domain>/_p`. A proxy of your own, such as a rewrite on Vercel or Netlify, would make every visitor look like one: [why](/docs/platforms#why-not-another-proxy). Each extension loads its own module from beside the script, so keep the version pinned. jsDelivr is a third party: it sees each visitor's address, and your deployment's privacy notice does not name it. To keep it out, serve the same files, `dist/plovent-*.min.*` from the `@plovent/browser` package, from your own site, and point the tag at them. This path uploads no source maps.
 
 ## From your code
 
@@ -178,7 +180,7 @@ If your site sends one, the client needs to reach where it sends its events and 
 connect-src 'self' https://plovent.example.com
 ```
 
-The Vite plugin and the Astro integration bundle the client into your own scripts, so `script-src` needs nothing new, and the middleware writes its one inline script under your page's nonce. In TanStack Start, where a middleware before Plovent's sets the policy after the page renders, pass the nonce on to Plovent's as `next({ context: { nonce } })`. The script tag from jsDelivr needs `https://cdn.jsdelivr.net` in `script-src`.
+The Vite plugin and the Astro integration bundle the client into your own scripts, so `script-src` needs nothing new, and the middleware writes its one inline script under your page's nonce. In TanStack Start, where a middleware before Plovent's sets the policy after the page renders, pass the nonce on to Plovent's as `next({ context: { nonce } })`. The script tag from jsDelivr needs `https://cdn.jsdelivr.net` in `script-src`, and its inline script a hash or nonce: [per platform](/docs/platforms#before-you-paste).
 
 ## Tokens
 
