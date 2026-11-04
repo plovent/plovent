@@ -1,0 +1,239 @@
+---
+title: Install on any platform
+description: Where the script tag goes on WordPress, Webflow, Shopify, Ghost, Squarespace, Wix, Framer, a static site, Next.js, Nuxt, SvelteKit and React Router, and how to serve capture from your own domain.
+---
+
+A site with no Vite build of its own takes Plovent's [script tag](/docs/install#anything-else-one-script-tag). Paste it once, so it is in the `<head>` of every page. It starts on each page load. A site that changes pages without loading them is counted too: the client captures a `$pageview` each time the URL's path changes through the browser's history.
+
+| Your site                                         | Where the tag goes                                        |
+| ------------------------------------------------- | --------------------------------------------------------- |
+| [WordPress](#wordpress)                           | A header and footer plugin, or `wp_head` in your own code |
+| [WordPress.com](#wordpresscom)                    | The same plugin, on a paid plan                           |
+| [Webflow](#webflow)                               | Site settings, Custom code, Head code                     |
+| [Shopify](#shopify)                               | The theme's `layout/theme.liquid`                         |
+| [Ghost](#ghost)                                   | Settings, Code injection, Site header                     |
+| [Squarespace](#squarespace)                       | Code Injection, Header                                    |
+| [Wix](#wix)                                       | Settings, Custom Code                                     |
+| [Framer](#framer)                                 | Project Settings, Custom Code                             |
+| [A static site](#a-static-site)                   | Each page's `<head>`, or the template they share          |
+| [Next.js](#nextjs)                                | `next/script` in `app/layout.tsx`                         |
+| [Nuxt, SvelteKit, React Router](#vite-frameworks) | The root HTML each page shares                            |
+
+TanStack Start, Astro and other Vite sites take the [Vite plugin or the Astro integration](/docs/install) instead.
+
+## Before you paste
+
+**`apiHost`** is your deployment's URL with `/posthog`, or `https://<your domain>/_p` where capture is [served from your own domain](#capture-from-your-own-domain).
+
+**Whose banner.** The tag asks for consent with Plovent's banner, where the law asks for it, and counts visitors without cookies until they say yes. Where the platform shows its own cookie banner, a visitor in the EU would see two. To use the platform's instead, leave out `plovent.consentBanner`, and tell the client each answer the platform's banner hears:
+
+```html
+<script>
+	plovent
+		.createPostHog({
+			projectToken: "phc_…",
+			apiHost: "https://plovent.example.com/posthog",
+			consent: "auto",
+			extensions: [/* as in the tag */],
+		})
+		.then((posthog) => {
+			window.posthog = posthog;
+			// The platform's banner asks: allowed is its answer, true or false.
+			const answered = (allowed) => {
+				const { choice } = posthog.getConsent();
+				if (allowed && choice !== "granted") posthog.optIn();
+				if (!allowed && choice !== "denied") posthog.optOut();
+			};
+			// Then the platform's listener, from its section below.
+		});
+</script>
+```
+
+Until an answer, a visitor who must be asked is still counted without cookies. Each `optIn()` records an `$opt_in` event, so call it on an answer, not on every page. The sections below say how each platform's banner can be heard, where it can.
+
+**Content-Security-Policy.** Where your site sends one, the tag needs:
+
+```text
+script-src https://cdn.jsdelivr.net 'sha256-…'
+connect-src 'self' https://plovent.example.com
+```
+
+`https://cdn.jsdelivr.net` is the script and the modules it loads beside it. The inline `<script>` that starts the client needs its hash, a nonce, or `'unsafe-inline'`; the hash changes whenever you edit it. To need none of them, put the starting code in a `.js` file on your own site and load it with `<script src>`. `connect-src` needs the deployment's origin, or only `'self'` where capture is served from your own domain. The consent banner's styles need nothing in `style-src`.
+
+## WordPress
+
+WordPress has no setting of its own for code in the head. Themes print it where WordPress calls [`wp_head`](https://developer.wordpress.org/reference/hooks/wp_head/), which block themes call too, with no `header.php`.
+
+The usual way is the plugin WPCode, [Insert Headers and Footers](https://wordpress.org/plugins/insert-headers-and-footers/): **Code Snippets » Header & Footer**, paste the tag into **Header**, and save. It goes in the `<head>` of every page. In your own theme or plugin instead, print it from a function hooked to `wp_head`.
+
+**Its consent.** A cookie banner plugin that supports the [WP Consent API](https://wordpress.org/plugins/wp-consent-api/) sends `wp_listen_for_consent_change` as a visitor answers, by category. Plovent's is `statistics`. Add this to the tag after `answered`, [above](#before-you-paste):
+
+```js
+document.addEventListener("wp_listen_for_consent_change", (event) => {
+	const statistics = event.detail.statistics;
+	if (statistics === "allow" || statistics === "deny") answered(statistics === "allow");
+});
+```
+
+Don't ask `wp_has_consent` on each page: without a banner plugin it always says yes.
+
+**Content-Security-Policy:** where a security plugin or your server sends one, add [the sources above](#before-you-paste).
+
+## WordPress.com
+
+On the Personal, Premium, Business and Commerce plans, which [may add code](https://wordpress.com/support/adding-code-to-headers/): install Insert Headers and Footers by WPCode, then **Code Snippets → Header & Footer**, paste the tag into **Header**, and **Save Changes**. A free site can't add it.
+
+WordPress.com [strongly recommends](https://wordpress.com/support/cloudflare-dns/) leaving its records unproxied on Cloudflare, so send capture to the deployment's own address.
+
+## Webflow
+
+On a Core, Growth, Agency or Freelancer Workspace, or a site with a Site plan: **Site settings > Custom code**, paste the tag into **Head code**, and **Save changes**. It goes live when the site is [published](https://help.webflow.com/hc/en-us/articles/33961357265299-Custom-code-in-head-and-body-tags).
+
+Webflow runs custom code in its preview and comment modes too, so your own previews would be captured. Wrap the tag to keep it out of them:
+
+```html
+<!-- EXCLUDE FROM PREVIEW: START -->
+<script src="…"></script>
+<script>
+	…
+</script>
+<!-- EXCLUDE FROM PREVIEW: END -->
+```
+
+**Its consent.** Webflow's [consent API](https://developers.webflow.com/browser/reference/consent-management) covers only its own Analyze and Optimize, so use Plovent's banner.
+
+**Content-Security-Policy:** only Webflow Enterprise sites can [set headers](https://help.webflow.com/hc/en-us/articles/46651836279059-Custom-security-headers). On one that sends a policy, add the sources above.
+
+**From your domain:** Webflow's records on Cloudflare are [DNS only](https://help.webflow.com/hc/en-us/articles/33961315914515-Connect-your-Cloudflare-domain-to-Webflow), which no Worker route reaches, unless the site uses [Orange-to-Orange](https://help.webflow.com/hc/en-us/articles/45039458051347-Using-Cloudflare-Orange-to-Orange-O2O-with-Webflow), on a paid Site plan, whose records are proxied.
+
+## Shopify
+
+In your Shopify admin, **Online Store**, then the theme's **⋯ > Edit code**. Open `layout/theme.liquid`, the [layout every page uses](https://shopify.dev/docs/storefronts/themes/architecture/layouts), and paste the tag just before `</head>`. A theme update can drop [code you added](https://help.shopify.com/en/manual/online-store/themes/theme-structure/extend/edit-theme-code): paste it again after one.
+
+The tag runs on the storefront: products, collections, the cart. Shopify runs no script tag of a store's on checkout, Thank you or Order status pages any more ([checkout.liquid](https://shopify.dev/docs/storefronts/themes/architecture/layouts/checkout-liquid)). A [custom pixel](https://shopify.dev/docs/apps/build/marketing-analytics/pixels) runs there, but in a sandboxed frame that can't see the page, so Plovent's client doesn't run in one: a recording ends at the cart.
+
+**Its consent.** Shopify's cookie banner governs Shopify's own cookies and pixels, [not a script in your theme](https://help.shopify.com/en/manual/privacy-and-security/privacy/customer-privacy-settings/privacy-settings). Use Plovent's banner, or hear Shopify's through its [Customer Privacy API](https://shopify.dev/docs/api/customer-privacy), added to the tag after `answered`:
+
+```js
+window.Shopify.loadFeatures([{ name: "consent-tracking-api", version: "0.2" }], (error) => {
+	if (!error && window.Shopify.customerPrivacy.analyticsProcessingAllowed()) answered(true);
+});
+document.addEventListener("visitorConsentCollected", (event) =>
+	answered(event.detail.analyticsAllowed),
+);
+```
+
+Shopify allows analytics by default where no consent is required, and only after a yes where it is.
+
+**Content-Security-Policy:** Shopify's storefronts send one with no `script-src` or `connect-src` (as of November 2026), so the tag needs nothing added.
+
+## Ghost
+
+In Ghost's admin, **Settings**, then **Code injection** under **Advanced**. Paste the tag into **Site header**, and save. Ghost prints it where the theme has `{{ghost_head}}`, just before `</head>` in [`default.hbs`](https://docs.ghost.org/themes/helpers/utility/ghost_head_foot); a theme without it prints nothing.
+
+**Its consent.** Ghost [sets no non-essential cookies](https://ghost.org/help/cookie-notice/) and ships no banner, so use Plovent's.
+
+**From your domain:** Ghost asks for its records on Cloudflare to be [DNS only](https://ghost.org/help/cloudflare-domain-setup/), so send capture to the deployment's own address.
+
+## Squarespace
+
+On the Core, Plus and Advanced plans, open the **Code Injection** panel, paste the tag into **Header**, and save. It goes in the `<head>` of [every page](https://support.squarespace.com/hc/en-us/articles/205815908-Customize-parts-of-your-site-with-code-injection), except checkout, which takes no code.
+
+The injected code runs in the editor's preview too, so your own editing is captured; **Disable Scripts in Preview** stops it there.
+
+**Its consent.** Squarespace's [cookie banner](https://support.squarespace.com/hc/en-us/articles/206545727-Providing-cookie-consent-options-with-a-banner) documents no way for a script to hear its answer. Use Plovent's banner.
+
+## Wix
+
+The site must be published, with a connected domain. In its dashboard, **Settings**, then **Custom Code** under **Development & integrations**, and **+ Add Custom Code**. Paste the tag, choose **All pages** and **Load code once**, place it in **Head**, and [apply it](https://support.wix.com/en/article/wix-editor-embedding-custom-code-on-your-site). It runs on the published site, never in the editor.
+
+Wix sites are [single-page apps](https://support.wix.com/en/article/custom-code-loading-options): load it once, and the client counts each page from the history change. **Reload on every page** would start a new client with each.
+
+**Its consent.** Wix loads custom code marked Essential, its default, [before consent](https://support.wix.com/en/article/categorizing-your-custom-code), and says analytics should never be marked so. Under **Code Type**, mark it **Analytic**: Wix's banner then loads it only after a yes. As the visitor has already been asked, set `consent: "none"` in the tag and leave out `plovent.consentBanner`. A visitor who doesn't say yes isn't counted.
+
+Wix [locks `fetch` and `XMLHttpRequest`](https://dev.wix.com/docs/develop-websites-sdk/code-your-site/best-practices/about-frontend-security.md) against wrapping, which is how a recording keeps a page's network requests: expect recordings there without them.
+
+**Content-Security-Policy:** only Wix Studio's enterprise sites can [set headers](https://support.wix.com/en/article/request-adding-and-customizing-security-headers).
+
+## Framer
+
+**Project Settings**, the **Custom Code** tab, **Add Script**. Paste the tag, place it at the end of the head, on every page, and choose **Once**: [**Run on every page visit**](https://www.framer.com/help/articles/how-to-add-custom-code/) would start a new client at each page. Framer runs custom code only on the published site, not the canvas.
+
+**Its consent.** Framer's cookie banner component works with Google Tag Manager's consent mode, and documents no answer a script can hear. Use Plovent's banner.
+
+**Content-Security-Policy:** [set it](https://www.framer.com/help/articles/how-to-add-a-content-security-policy/) as a header with Advanced Hosting (**Site Settings → Hosting → Headers**), or as a `<meta http-equiv="Content-Security-Policy">` at the start of the head in custom code. Include the sources above in either.
+
+## A static site
+
+Paste the tag before `</head>` in each page, or in the layout your generator builds them from, Hugo's, Eleventy's, Jekyll's. Put the starting code in a file beside your pages and load it with `<script src>`, and a policy needs no hash for it.
+
+**Content-Security-Policy:** set it where your host lets you set headers, or as a `<meta http-equiv>` in each page's head.
+
+## Next.js
+
+Next.js builds with Turbopack or webpack, not Vite, so it takes the script tag. Put both scripts in the root layout, `app/layout.tsx`, with `next/script`. [`beforeInteractive`](https://nextjs.org/docs/app/api-reference/components/script) runs them once per page load, in the order given, and never again on client-side navigation:
+
+```tsx title="app/layout.tsx"
+import Script from "next/script";
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+	return (
+		<html lang="en">
+			<body>
+				{children}
+				<Script
+					src="https://cdn.jsdelivr.net/npm/@plovent/browser@0.1.0/dist/plovent-browser.min.js"
+					strategy="beforeInteractive"
+				/>
+				<Script id="plovent" strategy="beforeInteractive">
+					{`plovent.createPostHog({ … }).then((posthog) => { … });`}
+				</Script>
+			</body>
+		</html>
+	);
+}
+```
+
+**Content-Security-Policy:** with Next.js's [nonce](https://nextjs.org/docs/app/guides/content-security-policy), set in `proxy.ts`, give both `<Script>`s `nonce={nonce}`, read from `(await headers()).get("x-nonce")`. Nonces need pages rendered on demand.
+
+Don't send capture through a Next.js rewrite to the deployment: [see why](#why-not-another-proxy).
+
+## Vite frameworks
+
+Nuxt 4.5 and later, SvelteKit 3 and React Router 8 build with Vite 8, which the Vite plugin takes. The plugin is built and tested with TanStack Start, Astro, and Vite sites whose pages are HTML files; on these it isn't, and their servers don't run Plovent's middleware. Use the script tag.
+
+**Nuxt:** in `app.vue`, with [`useHead`](https://nuxt.com/docs/4.x/getting-started/seo-meta):
+
+```ts
+useHead({
+	script: [
+		{ src: "https://cdn.jsdelivr.net/npm/@plovent/browser@0.1.0/dist/plovent-browser.min.js" },
+		{ innerHTML: "plovent.createPostHog({ … }).then((posthog) => { … });" },
+	],
+});
+```
+
+**SvelteKit:** in `src/app.html`, just after `%sveltekit.head%`, as [its docs place](https://svelte.dev/docs/kit/environment-variables) an analytics tag. With SvelteKit's `csp` in `vite.config.js`, give both tags `nonce="%sveltekit.nonce%"` for pages rendered on demand. A prerendered page can't take a nonce: load the starting code from a file in `static/` instead.
+
+**React Router:** in `app/root.tsx`, in the `Layout`'s `<head>`. Where a nonce-based policy is set, React Router hands its nonce to its own scripts only, through `<ServerRouter nonce>`; give it to these two as well.
+
+## Capture from your own domain
+
+Two routes serve capture from your site's own domain, at `/_p`, and the deployment counts each visitor right through both:
+
+- **Your site's own Worker, bound to the deployment.** A site built with the Vite plugin or the Astro integration, on the deployment's Cloudflare account, [serves `/_p` itself](/docs/install#your-sites-server) through a service binding.
+- **/start's capture Worker on your domain**, for any other site whose domain is on Cloudflare, in the deployment's account: [Serving capture from your domain](/docs/start#serving-capture-from-your-domain). Then the tag's `apiHost` is `https://<your domain>/_p`.
+
+The second works for a site hosted anywhere, Vercel and Netlify included, where Cloudflare proxies its hostname. A Workers route runs only on a hostname whose DNS record is [**Proxied**](https://developers.cloudflare.com/workers/configuration/routing/routes/), the orange cloud, in front of whatever origin the record points to, and takes only the requests it matches, here `/_p/*`. On a record set to **DNS only**, `/_p` goes to your host, which answers 404. A route is for one hostname: type the one your pages are served from, as `example.com/_p/*` doesn't serve `www.example.com`.
+
+Your host may ask you not to proxy it. Vercel [recommends connecting directly](https://vercel.com/kb/guide/cloudflare-with-vercel), Netlify [supports it only on Enterprise](https://answers.netlify.com/t/support-guide-why-not-proxy-to-netlify/8869), and Webflow, Ghost and WordPress.com ask for DNS only, above. There, send capture to the deployment's own address.
+
+### Why not another proxy
+
+Next.js rewrites, Netlify's redirects, nginx's `proxy_pass` and a Worker on another Cloudflare account all reach the deployment over the internet. Cloudflare then tells the deployment the [proxy is the visitor](https://developers.cloudflare.com/fundamentals/reference/http-headers/): `CF-Connecting-IP` is the proxy's address, and where Cloudflare places the request is where the proxy is. A Worker on another account arrives as Cloudflare's one address for Workers, `2a06:98c0:3600::103`. The deployment reads only those, never `X-Forwarded-For`, which any sender can write. Through such a proxy:
+
+- **Every visitor is one client.** A project allows one address 1,200 requests a minute in each Cloudflare location, about a score of busy tabs. Past it, the proxy's requests are refused, and their events lost. Turning a project's `client_rate_limit` off lifts this one, not the two below.
+- **Visitors not yet known by an id run together.** Before a visitor says yes, they are counted by a daily hash of their address, their browser's user agent and the site's host. Behind one address, everyone on the same browser is one visitor a day.
+- **Everyone is where the proxy is.** Country, region and city are the proxy's, and so are flags that target a country. Consent is asked by the visitor's country: through a proxy in the US, visitors in the EU are never asked, and through one in the EU, everyone is.
+
+Only a request through the deployment's `Site` service binding can say where its visitor is, and only a Worker on the deployment's own account can hold one. Until a proxy outside Cloudflare can do the same, send capture from the browser to the deployment's own address.
