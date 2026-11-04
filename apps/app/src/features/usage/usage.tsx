@@ -7,6 +7,7 @@
  */
 
 import { Meter } from "@cloudflare/kumo/components/meter";
+import { Stack, Text } from "@plovent/ui";
 import { useSuspenseQuery } from "@tanstack/react-query";
 
 import { Card, Facts } from "../../components/cards.tsx";
@@ -42,7 +43,7 @@ export function Usage() {
 
 function Limits() {
 	const project = useProject();
-	const { data: limits } = useSuspenseQuery(usage(project.id));
+	const { data: limits, dataUpdatedAt } = useSuspenseQuery(usage(project.id));
 	if (!limits)
 		return (
 			<Nothing
@@ -50,7 +51,8 @@ function Limits() {
 				description="This deployment keeps no count of its usage, so there's nothing to show."
 			/>
 		);
-	const now = Date.now();
+	// As of when they were counted: the pace is of what had come in then.
+	const now = dataUpdatedAt;
 	return (
 		<>
 			<MonthCard
@@ -94,13 +96,17 @@ function MonthCard({
 	return (
 		<Card
 			title="This month"
-			aside={<span className="text-sm text-kumo-subtle">{gone}% of it gone</span>}
+			aside={
+				<Text variant="small" tone="muted">
+					{gone}% of it gone
+				</Text>
+			}
 		>
-			<div className="flex flex-col gap-4">
+			<Stack gap="m">
 				{budget === null ? (
-					<p className="text-sm">
+					<Text as="p" variant="small" wrap="pretty">
 						{usd.format(month.spent)} spent, and no budget set, so nothing tells you of a flood.
-					</p>
+					</Text>
 				) : (
 					<Meter
 						label="Spent of the budget"
@@ -108,7 +114,11 @@ function MonthCard({
 						customValue={`${usd.format(month.spent)} of ${usd.format(budget)}`}
 					/>
 				)}
-				{reached && <p className="text-sm">{budgetSaid(reached, sample)}</p>}
+				{reached && (
+					<Text as="p" variant="small" wrap="pretty">
+						{budgetSaid(reached, sample)}
+					</Text>
+				)}
 				<Facts
 					facts={[
 						{ label: "Events", value: formatCount(month.events) },
@@ -121,7 +131,7 @@ function MonthCard({
 						},
 					]}
 				/>
-			</div>
+			</Stack>
 		</Card>
 	);
 }
@@ -156,23 +166,30 @@ function DayCard({
 		return <Card title="Today">This project has no daily quota.</Card>;
 	const reached = quotaReached(today, quota, now);
 	return (
-		<Card title="Today" aside={<span className="text-sm text-kumo-subtle">UTC</span>}>
-			<div className="flex flex-col gap-4">
+		<Card
+			title="Today"
+			aside={
+				<Text variant="small" tone="muted">
+					UTC
+				</Text>
+			}
+		>
+			<Stack gap="m">
 				<Meter
 					label="Events of the daily quota"
 					value={Math.min(100, (today / quota) * 100)}
 					customValue={`${formatCount(today)} of ${formatCount(quota)}`}
 				/>
 				{reached && (
-					<p className="text-sm">
+					<Text as="p" variant="small" wrap="pretty">
 						{over || reached.kind === "reached"
 							? "The quota is reached: events past it aren't stored until midnight UTC."
 							: reached.kind === "on"
 								? `At today's pace the quota is reached ${when.format(reached.at)}, and events past it aren't stored until midnight UTC.`
 								: "At today's pace the day stays under its quota."}
-					</p>
+					</Text>
 				)}
-			</div>
+			</Stack>
 		</Card>
 	);
 }
