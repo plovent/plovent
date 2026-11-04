@@ -5,7 +5,7 @@
  */
 
 import { Link } from "@cloudflare/kumo/components/link";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 
 import { BreakdownList, Card, CardTabs, Kpi, KpiRow, Mono } from "../../components/cards.tsx";
@@ -13,8 +13,8 @@ import { LineChart } from "../../components/line-chart.tsx";
 import { RangeChoice } from "../../components/range.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
-import { formatCount, formatFigure } from "../../lib/format.ts";
-import { answer } from "../../lib/queries.ts";
+import { formatCount, formatFigure, notesOn } from "../../lib/format.ts";
+import { answer, notes } from "../../lib/queries.ts";
 import { useProject, useRange } from "../../lib/search.ts";
 import { FirstSteps, useFirstEvent } from "./first-steps.tsx";
 import { label, type WebBreakdown } from "./values.ts";
@@ -169,6 +169,8 @@ function Visitors() {
 	);
 	const results = data.results;
 	const current = results?.series[0]?.values ?? [];
+	const periods = results?.periods ?? [];
+	const { data: marked = [] } = useQuery(notes(project.id, periods[0] ?? from));
 	return (
 		<LineChart
 			label={`Visitors each ${interval} over the last ${long}, against the ${long} before`}
@@ -180,6 +182,7 @@ function Visitors() {
 			format={formatCount}
 			currentName="Visitors"
 			previousName="Before"
+			notes={notesOn(periods, marked)}
 		/>
 	);
 }

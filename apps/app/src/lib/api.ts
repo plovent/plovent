@@ -178,6 +178,42 @@ export async function agentsConnected(signal?: AbortSignal): Promise<number | nu
 	return ((await response.json()) as { connected?: number }).connected ?? null;
 }
 
+/** An annotation as a chart marks it: when, and what it says. */
+export interface Note {
+	at: string;
+	text: string;
+}
+
+/**
+ * The project's annotations a chart of the whole project draws (§5.30):
+ * dated, not hidden, scoped to the project or the organization, from
+ * `from`. None where the person may not read them.
+ */
+export async function projectNotes(project: string, from: string, signal?: AbortSignal) {
+	const params = new URLSearchParams({
+		date_from: from,
+		hidden_in_user_interface: "false",
+		limit: "200",
+	});
+	try {
+		const { annotations } = await call<{
+			annotations: {
+				date_marker: string | null;
+				content: string | null;
+				emoji?: string | null;
+				scope: string;
+			}[];
+		}>(`/annotations?${params}`, { project, signal });
+		return annotations.flatMap((one): Note[] =>
+			one.date_marker && (one.scope === "project" || one.scope === "organization")
+				? [{ at: one.date_marker, text: [one.emoji, one.content].filter(Boolean).join(" ") }]
+				: [],
+		);
+	} catch {
+		return [];
+	}
+}
+
 /** The project's limits and what it has spent against them, as its ingest counts them, asked afresh. */
 export const usage = async (project: string, signal?: AbortSignal) =>
 	(await call<Discovery>("?refresh=true", { project, signal })).ingest ?? null;

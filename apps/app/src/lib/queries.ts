@@ -12,6 +12,7 @@ import {
 	listExperiments,
 	listFlags,
 	noWayIn,
+	projectNotes,
 	type Question,
 	usage as usageOf,
 } from "./api.ts";
@@ -69,6 +70,14 @@ export const today = (project: string) =>
 		queryKey: ["events-today", project],
 		queryFn: ({ signal }) => eventsToday(project, signal),
 		staleTime: 0,
+	});
+
+/** The project's annotations over a range, as its charts mark them: they change by hand. */
+export const notes = (project: string, from: string) =>
+	queryOptions({
+		queryKey: ["notes", project, from],
+		queryFn: ({ signal }) => projectNotes(project, from, signal),
+		staleTime: 60_000,
 	});
 
 /** The project's limits and spend: counted as events come in, so read afresh after a minute. */

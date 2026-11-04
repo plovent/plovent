@@ -46,6 +46,8 @@ const FEW = 5;
 
 const HEIGHT = 240;
 
+const NO_NOTES: readonly { i: number; text: string }[] = [];
+
 /**
  * This period's line over a fill, and the period before's dashed, with both
  * figures where the pointer rests.
@@ -60,6 +62,7 @@ export function LineChart({
 	label,
 	currentName,
 	previousName,
+	notes = NO_NOTES,
 }: {
 	/** Each period's start. */
 	periods: readonly string[];
@@ -74,6 +77,8 @@ export function LineChart({
 	currentName: string;
 	/** The earlier series' name, where there is one. */
 	previousName?: string;
+	/** The project's annotations, each on the period it falls in: marked under it, and said where the pointer rests. */
+	notes?: readonly { i: number; text: string }[];
 }) {
 	const titles = periods.map((period) => formatPeriodTitle(period, interval, timeZone));
 	// A new definition redraws the chart; the React Compiler keeps this one while its inputs hold.
@@ -106,8 +111,11 @@ export function LineChart({
 				? Array.from({ length: Math.max(1, Math.ceil(top)) + 1 }, (_, i) => i)
 				: undefined;
 		const y = (row: Row) => row.value;
+		const marked = [...new Set(notes.map((note) => note.i))].map((i) => ({ i, value: 0 }));
 		return defineChart({
 			marks: [
+				// Each annotated period, marked on the axis.
+				decorative(dot(marked, { x: "i", y: "value", r: 4, fill: "var(--chart-before)" })),
 				// The fill isn't something to point at: the pointer finds the lines.
 				decorative(areaY(now, { x: "i", y1: 0, y2: y, fill: `url(#${FILL})` })),
 				decorative(
@@ -211,11 +219,20 @@ export function LineChart({
 			renderTooltipBody={({ points }) => {
 				const at = points[0]?.datum.i;
 				const rows = [...points].sort((a, b) => b.datum.value - a.datum.value);
+				const said = notes.filter((note) => note.i === at);
 				return (
 					<div className="max-w-xs min-w-37.5 rounded-lg bg-kumo-base p-2 shadow-md outline-1 outline-kumo-line">
 						<div className="mb-1 text-xs font-semibold text-kumo-default">
 							{at === undefined ? "" : titles[at]}
 						</div>
+						{said.slice(0, 3).map((note) => (
+							<div key={note.text} className="mb-1 line-clamp-3 text-xs text-kumo-default">
+								{note.text}
+							</div>
+						))}
+						{said.length > 3 && (
+							<div className="mb-1 text-xs text-kumo-subtle">and {said.length - 3} more</div>
+						)}
 						{rows.map((point) => (
 							<div
 								key={point.datum.series}

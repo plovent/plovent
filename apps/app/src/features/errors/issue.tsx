@@ -7,7 +7,7 @@
 
 import { Badge } from "@cloudflare/kumo/components/badge";
 import { Stack } from "@plovent/ui";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import { useState } from "react";
 
@@ -25,8 +25,8 @@ import { RangeChoice } from "../../components/range.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { StackTrace } from "../../components/stack-trace.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
-import { formatAgo, formatCount, formatMoment } from "../../lib/format.ts";
-import { answer } from "../../lib/queries.ts";
+import { formatAgo, formatCount, formatMoment, notesOn } from "../../lib/format.ts";
+import { answer, notes } from "../../lib/queries.ts";
 import { useProject, useRange } from "../../lib/search.ts";
 import { occurrenceOf } from "./exception.ts";
 import { STATUSES } from "./status.ts";
@@ -178,15 +178,19 @@ function Occurrences({ issue }: { issue: string }) {
 			window: { from },
 		}),
 	);
+	const periods = data.results?.periods ?? [];
+	// A deploy's annotation beside the errors it brought.
+	const { data: marked = [] } = useQuery(notes(project.id, periods[0] ?? from));
 	return (
 		<LineChart
 			label={`Occurrences each ${interval} over the last ${long}`}
-			periods={data.results?.periods ?? []}
+			periods={periods}
 			interval={interval}
 			timeZone={data.meta.timezone}
 			current={data.results?.series[0]?.values ?? []}
 			format={formatCount}
 			currentName="Occurrences"
+			notes={notesOn(periods, marked)}
 		/>
 	);
 }

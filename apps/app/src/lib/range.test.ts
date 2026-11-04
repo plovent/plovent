@@ -31,3 +31,22 @@ describe("a range", () => {
 		expect(rangeOf("nonsense")).toMatchObject({ from: "-7d" });
 	});
 });
+
+describe("a note on a chart", async () => {
+	const { notesOn } = await import("./format.ts");
+	const periods = ["2026-11-01T00:00:00Z", "2026-11-02T00:00:00Z", "2026-11-03T00:00:00Z"];
+
+	it("falls on the period it's in, and nowhere before the first", () => {
+		expect(
+			notesOn(periods, [
+				{ at: "2026-11-02T13:00:00Z", text: "deploy" },
+				{ at: "2026-11-03", text: "launch" },
+				{ at: "2026-10-31T23:59:00Z", text: "too early" },
+				{ at: "not a date", text: "nothing" },
+			]),
+		).toEqual([
+			{ i: 1, text: "deploy" },
+			{ i: 2, text: "launch" },
+		]);
+	});
+});

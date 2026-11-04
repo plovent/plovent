@@ -89,3 +89,16 @@ export function formatDate(iso: string, now = Date.now()) {
 /** A moment in full, for a title: Oct 15, 2026, 11:26 AM. */
 export const formatMoment = (iso: string) =>
 	new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
+
+/** Each note on the period it falls in: the last whose start is at or before it; none before the first. */
+export function notesOn(
+	periods: readonly string[],
+	notes: readonly { at: string; text: string }[],
+) {
+	const starts = periods.map((period) => Date.parse(period));
+	return notes.flatMap((note) => {
+		const at = Date.parse(note.at);
+		const i = starts.findLastIndex((start) => start <= at);
+		return i < 0 || Number.isNaN(at) ? [] : [{ i, text: note.text }];
+	});
+}
