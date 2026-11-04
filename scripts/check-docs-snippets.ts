@@ -29,6 +29,7 @@ const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
 export const SNIPPET_DOCS = [
 	"packages/skills/skills/installing-plovent/SKILL.md",
 	"apps/site/content/docs/install.mdx",
+	"apps/site/content/docs/platforms.mdx",
 	"packages/vite/README.md",
 	"packages/astro/README.md",
 	"packages/browser/README.md",
