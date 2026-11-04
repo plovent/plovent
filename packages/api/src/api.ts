@@ -4358,6 +4358,8 @@ async function project({ env, options, caller, store, project: chosen }: Asked) 
 			tokens: store !== undefined,
 			people: options.people !== undefined,
 			sql: query && hasParser(),
+			// The AI bots report (§5.49), `web_ai_bots`: what a dashboard asks only where it's answered.
+			ai_bots: query,
 			exports: query && hasParser() && options.exports !== undefined,
 			flags: options.flags !== undefined,
 			// Saved experiments' daily points and backfills (§5.39): the `EXPERIMENT_POINTS` Workflow.

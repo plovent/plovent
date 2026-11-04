@@ -17,7 +17,7 @@ import { Card } from "../../components/cards.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
 import type { AnswerTo } from "../../lib/api.ts";
 import { formatCount } from "../../lib/format.ts";
-import { answer } from "../../lib/queries.ts";
+import { answer, discovery } from "../../lib/queries.ts";
 import { useProject, useRange } from "../../lib/search.ts";
 
 type Results = NonNullable<AnswerTo<{ kind: "web_ai_bots" }>["results"]>;
@@ -27,6 +27,9 @@ const DOCS = "https://plovent.com/docs/ai-bots";
 
 export function AiBotsCard() {
 	const { stale } = useRange();
+	const { data } = useSuspenseQuery(discovery());
+	// A deployment from before the report has none to ask: no card, rather than its refusal.
+	if (!data.features.ai_bots) return null;
 	return (
 		<Card title="AI bots" wide stale={stale}>
 			<Asked fallback={<Placeholder height="list" />}>

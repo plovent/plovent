@@ -1186,7 +1186,7 @@ what exists and what it is called.
 {
   "api": "v1",
   "project": { "id": "…", "timezone": "Europe/Berlin", "week_start": "monday" },
-  "features": { "query": true, "discovery": true, "rollup": true, "estimates": true, "tokens": true, "people": true, "sql": true, "exports": true, "flags": true, "recordings": true, "destinations": true, "insights": true, "alerts": true, "library": true, "notebooks": false, "logs": false, "warehouse": false, "…": false },
+  "features": { "query": true, "discovery": true, "rollup": true, "estimates": true, "tokens": true, "people": true, "sql": true, "ai_bots": true, "exports": true, "flags": true, "recordings": true, "destinations": true, "insights": true, "alerts": true, "library": true, "notebooks": false, "logs": false, "warehouse": false, "…": false },
   "parked": ["ai_observability", "batch_exports", "data_modeling", "early_access_features", "endpoints", "evaluations", "logs", "metrics", "notebooks", "prompts", "revenue_analytics", "subscriptions", "surveys", "tracing", "warehouse"],
   "data": { "first_event_at": "2026-09-21T19:04:26Z", "last_event_at": "2026-09-23T15:56:59Z" },
   "limits": { "max_body_bytes": 65536, "max_notebook_body_bytes": 1179648, "max_cells": 100000, "max_page_rows": 50000, "max_bytes": 10000000000, "token_hourly_bytes": 20000000000 },
