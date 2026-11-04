@@ -19,6 +19,9 @@
  *   their midnight would take the first day's hash for both.
  * - **`$cookieless_extra` that is not text is hashed as its JSON**, where
  *   PostHog's `.slice` throws on it and fails the batch.
+ *
+ * The address and user agent it is given are not PostHog's exact ones:
+ * `identity.ts` says how they are read first, and why.
  */
 
 import { getDomain } from "tldts";
@@ -261,7 +264,9 @@ const encoder = new TextEncoder();
  * The hash: of the project, the visitor's address, the site's root domain,
  * their user agent, how many identifies came before (`n`, stateful mode's)
  * and the first 100 characters of `$cookieless_extra`, keyed with the day's
- * salt. `cache`, a batch's own, is keyed by `day` and the input.
+ * salt. `cache`, a batch's own, is keyed by `day` and the input. PostHog's,
+ * of whatever it is given: capture and `/flags` give it the address and
+ * user agent as `identity.ts` reads them.
  */
 export function doHash(
 	salt: Uint8Array,

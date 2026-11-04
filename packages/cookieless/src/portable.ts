@@ -31,6 +31,14 @@ export {
 	unpadded,
 	uuidv7,
 } from "./hash.ts";
+export type { VisitorNetwork } from "./identity.ts";
+export {
+	addressForHash,
+	isRelayNetwork,
+	networkOf,
+	RELAY_ASNS,
+	userAgentForHash,
+} from "./identity.ts";
 export { MemoryCookielessStore, MemoryStateStorage } from "./memory.ts";
 export type { Session, StateStorage, Track, Tracked } from "./state.ts";
 export { SESSION_INACTIVITY_MS, track } from "./state.ts";

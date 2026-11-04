@@ -20,8 +20,10 @@ import {
 	cookielessProcessor,
 	namedCountry,
 	carryKeyFor,
+	networkOf,
 	openCarry,
 	sealCarry,
+	type VisitorNetwork,
 	visitorCountry,
 } from "@plovent/cookieless/portable";
 import {
@@ -207,6 +209,15 @@ export interface EdgeOptions {
 	 */
 	cookieless?: CookielessOptions;
 	/**
+	 * The visitor's network, where the request's own `cf` is not the
+	 * visitor's: a first-party proxy passing on its visitor's ASN and
+	 * organisation. Cookieless mode groups a relay network's addresses by it
+	 * (`@plovent/cookieless`'s `identity.ts`). Unset, the request's
+	 * `cf.asn` and `cf.asOrganization`; null, none, every address hashed as
+	 * a home's or a phone's.
+	 */
+	network?: VisitorNetwork | null;
+	/**
 	 * The rate limits capture, flags and replay are held to (API.md §3.10),
 	 * where the deployment has bound them: `rateLimits` over Workers Rate
 	 * Limiting. Without it, none.
@@ -314,11 +325,16 @@ export async function handleRequest(request: Request, options: EdgeOptions): Pro
 	return errorResponse(request, 404, "Not found");
 }
 
-/** The address and user agent cookieless mode hashes: the request's, never what an event says. */
-function clientOf(request: Request) {
+/**
+ * The address, user agent and network cookieless mode hashes: the
+ * request's, never what an event says; the network the deployment was
+ * given for its visitor, else the request's own.
+ */
+function clientOf(request: Request, options: EdgeOptions): RequestSource["client"] {
 	return {
 		ip: request.headers.get("cf-connecting-ip"),
 		userAgent: request.headers.get("user-agent"),
+		network: options.network !== undefined ? options.network : networkOf(request.cf),
 	};
 }
 
@@ -353,7 +369,7 @@ function depsFor(request: Request, options: EdgeOptions): IngestDeps {
 	const arm = labArmOf(request, options);
 	const given = bypassed ? undeduped : options.deps;
 	return depsFrom(
-		{ origin: pageOrigin(request), client: clientOf(request) },
+		{ origin: pageOrigin(request), client: clientOf(request, options) },
 		arm && "inline" in arm ? arm.inline(given) : given,
 		options,
 	);
@@ -363,8 +379,11 @@ function depsFor(request: Request, options: EdgeOptions): IngestDeps {
 interface RequestSource {
 	/** The page it came from, for error tracking's in-app frames. */
 	origin: string | null;
-	/** What cookieless mode hashes. */
-	client: { ip: string | null; userAgent: string | null };
+	/**
+	 * What cookieless mode hashes. `network` is absent from a batch queued
+	 * before it was carried, whose relay addresses are then hashed exact.
+	 */
+	client: { ip: string | null; userAgent: string | null; network?: VisitorNetwork | null };
 }
 
 /**
@@ -581,7 +600,7 @@ function capturedOf(request: Request, options: EdgeOptions, payload: WirePayload
 	return {
 		payload,
 		origin: pageOrigin(request),
-		client: clientOf(request),
+		client: clientOf(request, options),
 		geo: options.deps.geo ?? null,
 		received: Date.now(),
 	};
@@ -1099,7 +1118,7 @@ async function withCookielessId(
 	} catch {
 		return { status: 500, message: "An internal error occurred while processing your request." };
 	}
-	const client = clientOf(request);
+	const client = clientOf(request, options);
 	const answer = await cookielessDistinctId(
 		{
 			distinctId: ask.distinctId,
@@ -1107,6 +1126,7 @@ async function withCookielessId(
 			mode,
 			timezone: cookieless.timezone(project),
 			ip: client.ip,
+			network: client.network ?? null,
 			origin: request.headers.get("origin"),
 			userAgent: client.userAgent,
 			eventTimeZone: ask.timezone,

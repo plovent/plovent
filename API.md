@@ -11712,6 +11712,40 @@ is counted with no identifier from the device:
   `$device_id` `cookielessd_<…>` and a `$session_id`, a UUIDv7. The same
   visitor is the same id all day, on every subdomain of the site, and a new
   one the next.
+- **The address and user agent as hashed are not PostHog's exact ones**
+  (Plovent's own, `identity.ts`, since 2026-11-04), so that a visitor stays
+  one id through their day where either changes under them:
+  - **The user agent without its versions**: `Chrome/131.0.0.0` is hashed
+    as `Chrome/`, `rv:133.0` as `rv:`, `CPU iPhone OS 18_1` as `CPU iPhone
+    OS`, `Android 14` as `Android`, a WebView's `Build/…` and iOS's
+    `Mobile/15E148` as `Build/` and `Mobile/`. Kept: the browser, the
+    operating system (`Windows NT 10.0` too, which no update changes), the
+    device's class and model (`Mobile`, `iPad`, `SM-S918B`, `Pixel 8`,
+    `FBDV/iPhone15,2`) and its architecture. A browser updated between two
+    visits of a day was a second visitor.
+  - **A relay network's address as its block**: IPv4 /24, IPv6 /48, where
+    the request's network (Cloudflare's `cf.asn` and `cf.asOrganization`)
+    is one that sends a visitor out through a pool of addresses: iCloud
+    Private Relay's egress (Akamai 36183, Cloudflare 13335, Fastly 54113
+    and 394192), Cloudflare WARP, the clouds and hosting VPNs run on,
+    corporate gateways (Zscaler, Netskope, Cisco Umbrella, Prisma Access),
+    or a network whose name says hosting, VPN, proxy, data center, servers
+    or cloud. The list is `RELAY_ASNS`, each entry's holder checked; it
+    names no ISP or carrier.
+  - **Any other IPv6 address as its /64**, one home's or one phone's link,
+    inside which a device takes a new temporary address every day or sooner.
+  - **Any other IPv4 address exact**, as before: an ISP's or a carrier's
+    block grouped would merge neighbours.
+
+  What it costs is merging: two visitors behind one address, or one relay
+  block, whose browsers differ only by version are one. Where the
+  deployment is reached through a first-party proxy, the proxy gives the
+  visitor's network; without one, every address is hashed as a home's.
+  **The deploy that brings it splits that day's visitors once**: each
+  visitor seen before it is given a second id after it, for the rest of the
+  day, their visit day counted twice and their session cut at the deploy,
+  and from the next day's salt nothing remains of it. A batch queued before the deploy and
+  ingested after has no network, and hashes a relay's address exact.
 - **What is never stored**: the address and the user agent past the hash.
   `$ip`, `$raw_user_agent` and `$cookieless_extra` are taken off the event,
   and `$raw_user_agent` off its `$set`, `$initial_raw_user_agent` off its

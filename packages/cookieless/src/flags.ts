@@ -11,7 +11,9 @@
  * with its errors' statuses and words from rust/feature-flags/src/api/errors.rs.
  * The inputs are the request's: its address, its `Origin`'s host, its
  * `User-Agent`, and the body's `timezone` and `cookieless_hash_extra`; the
- * time, the body's `sent_at`, else the query's, else now.
+ * time, the body's `sent_at`, else the query's, else now. The address and
+ * user agent are read as ingest reads them (`identity.ts`), with the
+ * request's network.
  *
  * In stateless mode `n` is 0, as ingest's is; in stateful mode it is the
  * count of the visitor's identifies that day, read and never written.
@@ -26,6 +28,7 @@ import {
 	toYYYYMMDDInTimezoneSafe,
 	unpadded,
 } from "./hash.ts";
+import { addressForHash, userAgentForHash, type VisitorNetwork } from "./identity.ts";
 import type { CookielessMode, CookielessStore } from "./step.ts";
 
 /** What a `/flags` request gives the hash. */
@@ -38,6 +41,8 @@ export interface CookielessFlagsInput {
 	timezone: string;
 	/** `cf-connecting-ip`. */
 	ip: string | null;
+	/** The request's network, as ingest is given it (`CookielessContext.network`). */
+	network?: VisitorNetwork | null | undefined;
 	/** The request's `Origin`, whose root domain is the site. */
 	origin: string | null;
 	/** The request's `User-Agent`. */
@@ -75,8 +80,8 @@ export async function cookielessDistinctId(
 				? "user_agent"
 				: null;
 	if (missing) return { status: 400, message: `Missing required property: ${missing}` };
-	const ip = input.ip as string;
-	const userAgent = input.userAgent as string;
+	const ip = addressForHash(input.ip as string, input.network);
+	const userAgent = userAgentForHash(input.userAgent as string);
 	const timestamp = input.sentAt ?? input.now;
 	const day = toYYYYMMDDInTimezoneSafe(timestamp, input.eventTimeZone, input.timezone);
 	const outOfRange = {

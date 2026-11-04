@@ -6,7 +6,12 @@
  */
 
 import { MemorySink, NoopMeter, StaticTenantResolver } from "@plovent/adapters";
-import { type CookielessMode, forgetKeptSalts, objectCookielessStore } from "@plovent/cookieless";
+import {
+	type CookielessMode,
+	forgetKeptSalts,
+	objectCookielessStore,
+	type VisitorNetwork,
+} from "@plovent/cookieless";
 import type { Config, Definitions, FlagsPort, Predicate, StoredFlag } from "@plovent/flags";
 import type { IngestDeps, PersonRef } from "@plovent/ingest";
 import { env } from "cloudflare:workers";
@@ -33,7 +38,12 @@ interface Edge {
 }
 
 function edge(
-	options: { mode?: CookielessMode; flags?: StoredFlag[]; warnings?: string[] } = {},
+	options: {
+		mode?: CookielessMode;
+		flags?: StoredFlag[];
+		warnings?: string[];
+		network?: VisitorNetwork | null;
+	} = {},
 ): Edge {
 	const sink = new MemorySink();
 	const project = `cookieless-${++projects}-${Math.floor(Math.random() * 1e9)}`;
@@ -83,6 +93,7 @@ function edge(
 				timezone: () => "UTC",
 				warn: (_project, warnings) => options.warnings?.push(...warnings.map((w) => w.type)),
 			},
+			...(options.network !== undefined ? { network: options.network } : {}),
 		});
 	return { call, sink, project, clock };
 }
@@ -368,7 +379,8 @@ describe("cookieless /flags", () => {
 		const browsers = new Set<boolean | undefined>();
 		for (let i = 0; i < 24; i++) {
 			browsers.add(
-				await enabled(await call(flags({}, { "user-agent": `${UA} build/${i}` })), "half"),
+				// A device's model, which the hash keeps; a version would be taken out.
+				await enabled(await call(flags({}, { "user-agent": `${UA} Model-${i}` })), "half"),
 			);
 		}
 		expect(browsers).toEqual(new Set([true, false]));
@@ -412,6 +424,70 @@ describe("cookieless /flags", () => {
 });
 
 /** Another edge on the same project, its flags these: so a test reads what an earlier capture stored. */
+/** The request as Cloudflare hands it over, its `cf` naming the visitor's network. */
+const fromNetwork = (request: Request, network: { asn: number; asOrganization: string }) =>
+	new Request(request, { cf: network } as RequestInit);
+
+const PRIVATE_RELAY = { asn: 36183, asOrganization: "Akamai Technologies, Inc." };
+
+describe("cookieless visitors whose address changes under them", () => {
+	it("are one visitor through a relay's addresses, by the request's own network", async () => {
+		const { call, sink, clock } = edge();
+		await call(fromNetwork(capture([pageEvent(clock.at)], "172.224.226.9"), PRIVATE_RELAY));
+		clock.at += 60_000;
+		await call(fromNetwork(capture([pageEvent(clock.at)], "172.224.226.77"), PRIVATE_RELAY));
+		const [first, moved] = sink.events;
+		expect(moved?.distinct_id).toBe(first?.distinct_id);
+		expect(moved?.session_id).toBe(first?.session_id);
+		// The same two addresses on a home's network are neighbours.
+		const home = { asn: 7922, asOrganization: "Comcast Cable Communications, LLC" };
+		await call(fromNetwork(capture([pageEvent(clock.at)], "172.224.226.9"), home));
+		await call(fromNetwork(capture([pageEvent(clock.at)], "172.224.226.77"), home));
+		expect(sink.events[3]?.distinct_id).not.toBe(sink.events[2]?.distinct_id);
+		// And with no network named.
+		await call(capture([pageEvent(clock.at)], "172.224.226.9"));
+		await call(capture([pageEvent(clock.at)], "172.224.226.77"));
+		expect(sink.events[5]?.distinct_id).not.toBe(sink.events[4]?.distinct_id);
+	});
+
+	it("take the network the deployment is given over the request's, as a first-party proxy gives it", async () => {
+		const proxied = edge({ network: PRIVATE_RELAY });
+		await proxied.call(capture([pageEvent(proxied.clock.at)], "172.224.226.9"));
+		await proxied.call(capture([pageEvent(proxied.clock.at)], "172.224.226.77"));
+		const [first, moved] = proxied.sink.events;
+		expect(moved?.distinct_id).toBe(first?.distinct_id);
+		// Given none, none: the request's own `cf` is the proxy's, not the visitor's.
+		const unnamed = edge({ network: null });
+		const at = unnamed.clock.at;
+		await unnamed.call(fromNetwork(capture([pageEvent(at)], "172.224.226.9"), PRIVATE_RELAY));
+		await unnamed.call(fromNetwork(capture([pageEvent(at)], "172.224.226.77"), PRIVATE_RELAY));
+		expect(unnamed.sink.events[1]?.distinct_id).not.toBe(unnamed.sink.events[0]?.distinct_id);
+	});
+
+	it("are evaluated by /flags under the id capture gave them, from another address of the block, their browser updated", async () => {
+		const probe = edge();
+		const first = capture([pageEvent(probe.clock.at)], "172.224.226.9");
+		await probe.call(fromNetwork(first, PRIVATE_RELAY));
+		const storedId = probe.sink.events[0]?.distinct_id as string;
+		const call = edgeOf(probe.project, [onlyFor(9, "returning", storedId)]);
+		const updated = UA.replace("Chrome/130.0", "Chrome/131.0");
+		const asked = (address: string) =>
+			fromNetwork(flags({}, { "cf-connecting-ip": address, "user-agent": updated }), PRIVATE_RELAY);
+		expect(await enabled(await call(asked("172.224.226.200")), "returning")).toBe(true);
+		expect(await enabled(await call(asked("172.224.227.9")), "returning")).toBe(false);
+	});
+
+	it("are one visitor through their device's temporary IPv6 addresses, and not the next link", async () => {
+		const { call, sink, clock } = edge();
+		await call(capture([pageEvent(clock.at)], "2001:db8:1234:5678:a1b2:c3d4:e5f6:789"));
+		await call(capture([pageEvent(clock.at)], "2001:db8:1234:5678:1f2e:3d4c:5b6a:7988"));
+		await call(capture([pageEvent(clock.at)], "2001:db8:1234:5679:a1b2:c3d4:e5f6:789"));
+		const [morning, afternoon, nextDoor] = sink.events;
+		expect(afternoon?.distinct_id).toBe(morning?.distinct_id);
+		expect(nextDoor?.distinct_id).not.toBe(morning?.distinct_id);
+	});
+});
+
 function edgeOf(project: string, flags: StoredFlag[]) {
 	const port: FlagsPort = {
 		definitions: async (now): Promise<Definitions> => ({

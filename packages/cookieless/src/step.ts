@@ -13,6 +13,11 @@
  * - **The address is the request's**, `cf-connecting-ip`, never the event's
  *   `$ip`; the user agent is the event's `$raw_user_agent`, else the
  *   request's `User-Agent`; the host `$host`, else `$current_url`'s.
+ * - **The address and user agent are hashed as `identity.ts` reads them**:
+ *   the user agent without its versions, a relay network's address as its
+ *   block and any other IPv6 address as its /64, where PostHog hashes both
+ *   exact. The request's network, which says what is a relay, is the
+ *   caller's to give.
  * - **The time is the event's as stored**, its skew corrected, which
  *   PostHog's capture has already done to the timestamp its step reads.
  * - **Salts and state are a Durable Object's** (`object.ts`), not Redis's,
@@ -52,6 +57,7 @@ import {
 	toYYYYMMDDInTimezoneSafe,
 	unpadded,
 } from "./hash.ts";
+import { addressForHash, userAgentForHash, type VisitorNetwork } from "./identity.ts";
 import type { Track, Tracked } from "./state.ts";
 
 /**
@@ -89,6 +95,12 @@ export interface CookielessContext {
 	ip: string | null;
 	/** The request's `User-Agent`, for an event without `$raw_user_agent`. */
 	userAgent: string | null;
+	/**
+	 * The network the request came from, `request.cf`'s ASN and organisation,
+	 * which says whether its address is grouped (`identity.ts`). Absent or
+	 * null, the address is a home's or a phone's.
+	 */
+	network?: VisitorNetwork | null | undefined;
 	/** The batch's `sent_at`, which corrects each event's clock. */
 	sentAt: string | number | null;
 	now: number;
@@ -103,8 +115,10 @@ interface Hashed {
 	zone: string | undefined;
 	day: string;
 	salt: Uint8Array;
+	/** The address as hashed (`addressForHash`). */
 	ip: string;
 	rootDomain: string;
+	/** The user agent as hashed (`userAgentForHash`). */
 	userAgent: string;
 	extra: string;
 	base: Uint8Array;
@@ -240,7 +254,9 @@ async function processBatch(
 		}
 		const rootDomain = extractRootDomain(host);
 		const extra = hashExtraOf(properties[COOKIELESS_EXTRA_PROPERTY]);
-		const base = doHash(salt, context.project, ip, rootDomain, userAgent, 0, extra, {
+		const address = addressForHash(ip, context.network);
+		const agent = userAgentForHash(userAgent);
+		const base = doHash(salt, context.project, address, rootDomain, agent, 0, extra, {
 			day,
 			hashes,
 		});
@@ -253,9 +269,9 @@ async function processBatch(
 			zone,
 			day,
 			salt,
-			ip,
+			ip: address,
 			rootDomain,
-			userAgent,
+			userAgent: agent,
 			extra,
 			base,
 			kind:
@@ -399,8 +415,12 @@ export interface CookielessProcessorOptions {
 	mode(project: string): Promise<CookielessMode>;
 	/** The project's time zone. */
 	timezone(project: string): string;
-	/** The request: its `cf-connecting-ip` and `User-Agent`. */
-	request: { ip: string | null; userAgent: string | null };
+	/** The request: its `cf-connecting-ip`, `User-Agent` and network (`CookielessContext.network`). */
+	request: {
+		ip: string | null;
+		userAgent: string | null;
+		network?: VisitorNetwork | null | undefined;
+	};
 	/** Where the batch's ingestion warnings go, off the response path; none recorded without it. */
 	warn?: (project: string, warnings: IngestionWarning[]) => void;
 }
@@ -432,6 +452,7 @@ export function cookielessProcessor(options: CookielessProcessorOptions): Cookie
 					timezone: options.timezone(project),
 					ip: options.request.ip,
 					userAgent: options.request.userAgent,
+					network: options.request.network ?? null,
 					sentAt,
 					now,
 				},
