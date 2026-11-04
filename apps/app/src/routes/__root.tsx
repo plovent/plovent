@@ -17,11 +17,22 @@ import {
 	useNavigate,
 } from "@tanstack/react-router";
 
+import { Commands } from "../components/command-palette.tsx";
 import { AppFrame } from "../components/shell.tsx";
 import { Failed } from "../components/states.tsx";
 import { ACCOUNT, DEPLOYMENT } from "../lib/api.ts";
 import { discovery, waysIn } from "../lib/queries.ts";
 import { Search, useProject } from "../lib/search.ts";
+
+/** Each screen, and the letter after `g` that goes to it. */
+const SCREENS = [
+	{ href: "/", label: "Overview", key: "o" },
+	{ href: "/errors", label: "Errors", key: "e" },
+	{ href: "/flags", label: "Flags", key: "f" },
+	{ href: "/experiments", label: "Experiments", key: "x" },
+	{ href: "/usage", label: "Usage", key: "u" },
+	{ href: "/install", label: "Install", key: "i" },
+] as const;
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
 	validateSearch: Search,
@@ -40,14 +51,15 @@ function Root() {
 	const { data: noWayIn } = useQuery(waysIn());
 	const projects = data.projects ?? [{ id: project.id, name: project.name ?? project.id }];
 	const under = (path: string) => pathname === path || pathname.startsWith(`${path}/`);
+	const chooseProject = (id: string) => {
+		void navigate({ to: ".", search: (previous) => ({ ...previous, project: id }) });
+	};
 	return (
 		<AppFrame
 			deployment={new URL(DEPLOYMENT).host}
 			projects={projects.map((p) => ({ id: p.id, name: p.name ?? p.id }))}
 			project={project.id}
-			onProjectChange={(id) => {
-				void navigate({ to: ".", search: (previous) => ({ ...previous, project: id }) });
-			}}
+			onProjectChange={chooseProject}
 			nav={[
 				{ href: "/", label: "Overview", icon: ChartLineUpIcon, active: pathname === "/" },
 				{ href: "/errors", label: "Errors", icon: BugIcon, active: under("/errors") },
@@ -80,6 +92,11 @@ function Root() {
 			}
 		>
 			<Outlet />
+			<Commands
+				screens={SCREENS}
+				projects={projects.map((p) => ({ id: p.id, name: p.name ?? p.id }))}
+				onProject={chooseProject}
+			/>
 		</AppFrame>
 	);
 }

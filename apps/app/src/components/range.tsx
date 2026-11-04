@@ -15,7 +15,8 @@ export function RangeChoice() {
 	const navigate = root.useNavigate();
 	const asked = root.useSearch().range ?? DEFAULT_RANGE;
 	const typed = !(asked in RANGES);
-	const [draft, setDraft] = useState(typed ? asked : "");
+	// What's being typed; else the typed range in force, however it was chosen.
+	const [draft, setDraft] = useState<string | null>(null);
 	const [wrong, setWrong] = useState(false);
 	const choose = (range: Range) => {
 		void navigate({
@@ -33,8 +34,9 @@ export function RangeChoice() {
 				value={typed ? "" : asked}
 				options={Object.entries(RANGES).map(([value, range]) => ({ value, label: range.label }))}
 				onChange={(range) => {
-					setDraft("");
+					setDraft(null);
 					setWrong(false);
+					setDraft(null);
 					choose(range);
 				}}
 			/>
@@ -43,7 +45,7 @@ export function RangeChoice() {
 				placeholder="6h, 2w, 3m"
 				size="sm"
 				className="w-24"
-				value={draft}
+				value={draft ?? (typed ? asked : "")}
 				aria-invalid={wrong}
 				onChange={(event) => {
 					setDraft(event.target.value);
@@ -51,11 +53,12 @@ export function RangeChoice() {
 				}}
 				onKeyDown={(event) => {
 					if (event.key !== "Enter") return;
-					const range = draft.trim().toLowerCase();
+					const range = (draft ?? "").trim().toLowerCase();
 					if (!TYPED_RANGE.test(range) && !(range in RANGES)) {
 						setWrong(true);
 						return;
 					}
+					setDraft(null);
 					choose(range);
 				}}
 			/>
