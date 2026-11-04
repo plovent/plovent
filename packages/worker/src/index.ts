@@ -45,7 +45,15 @@
  *   a visitor who has not answered is taken as one who must be asked, and
  *   the browser decides.
  *
- * `handle(request, next, options)` does all three around a handler, as
+ * - **Capture from the site's own address.** Where the deployment is
+ *   bound, the visitors' capture is served at `/_p/…` (`proxyCapture`) and
+ *   passed on through the binding, so the browser sends it to the site
+ *   itself: no other origin for a blocker's list to name, no CORS, and a
+ *   policy of `connect-src 'self'`. The deployment is told it is the
+ *   visitor's, and where Cloudflare placed them, so it is limited and
+ *   located as one sent to it directly.
+ *
+ * `handle(request, next, options)` does all of it around a handler, as
  * `@plovent/astro`'s middleware and `@plovent/vite/tanstack-start`'s do; each
  * piece is also its own function. Nothing here ever fails a request: whatever
  * cannot be done is left undone.
@@ -247,6 +255,107 @@ export interface WorkerOptions {
 	 * which is used first.
 	 */
 	nonce?: string | undefined;
+	/**
+	 * The visitors' capture served from the site's own address, at `path`
+	 * (`/_p` unless said), and passed on through `binding`
+	 * (`proxyCapture`): what the browser's client sends to where it is told
+	 * the site serves it. Default on where `binding` is set; `false` turns it
+	 * off. Never over the internet, where the deployment would see the site's
+	 * Worker in place of each visitor.
+	 */
+	firstParty?: boolean | { path?: string | undefined } | undefined;
+}
+
+/** Where a site serves its visitors' capture from its own address, unless it says. */
+export const FIRST_PARTY_PATH = "/_p";
+
+/** The header the deployment reads a proxied visitor's place from, through its `Site` entrypoint. */
+export const VISITOR_HEADER = "x-plovent-visitor";
+
+/** What of a visitor's `request.cf` is passed on with their capture: where they are, and their network. */
+const PLACE_KEYS = [
+	"country",
+	"region",
+	"regionCode",
+	"city",
+	"postalCode",
+	"continent",
+	"latitude",
+	"longitude",
+	"timezone",
+	"asn",
+	"asOrganization",
+] as const;
+
+/** The path the site serves capture at, where it does: `firstParty`'s, under a binding. */
+export function firstPartyPath(
+	options: Pick<WorkerOptions, "firstParty" | "binding">,
+): string | undefined {
+	const { firstParty } = options;
+	// On by default only where the deployment is bound: never over the internet.
+	if (firstParty === false || (firstParty === undefined && !options.binding)) return undefined;
+	const path = (typeof firstParty === "object" && firstParty.path) || FIRST_PARTY_PATH;
+	const trimmed = path.replace(/^\/+|\/+$/gu, "");
+	return trimmed ? `/${trimmed}` : undefined;
+}
+
+/**
+ * A visitor's capture, sent to the site's own address under `firstParty`'s
+ * path, passed on to the deployment as its `/posthog/…`; undefined for any
+ * other request. Through the service binding only (`fetch`, where given,
+ * for tests): over the internet the deployment would take the site's Worker
+ * for each visitor, and limit them all as one. The visitor's cookies for
+ * the site and any `Authorization` stay here, and nothing the deployment
+ * answers sets a cookie on the site.
+ */
+export async function proxyCapture(
+	request: Request,
+	options: Pick<WorkerOptions, "firstParty" | "binding" | "fetch" | "env" | "host">,
+): Promise<Response | undefined> {
+	const path = firstPartyPath(options);
+	if (!path) return undefined;
+	const url = new URL(request.url);
+	if (url.pathname !== path && !url.pathname.startsWith(`${path}/`)) return undefined;
+	const send =
+		options.fetch ??
+		(options.binding ? await bindingFetch(options.binding, options.env) : undefined);
+	if (!send) {
+		warnOnce(
+			`first-party:${options.binding ?? ""}`,
+			`Plovent: capture at ${path} needs the service binding \`${options.binding ?? ""}\` to the deployment, which this Worker doesn't have`,
+		);
+		return new Response(null, { status: 503 });
+	}
+	const target = new URL(
+		`/posthog${url.pathname.slice(path.length)}${url.search}`,
+		options.host ?? "https://deployment.invalid",
+	);
+	const headers = new Headers(request.headers);
+	headers.delete("cookie");
+	headers.delete("authorization");
+	const cf = (request as { cf?: Record<string, unknown> }).cf;
+	const place = Object.fromEntries(
+		PLACE_KEYS.flatMap((key) => (cf?.[key] === undefined ? [] : [[key, cf[key]]])),
+	);
+	headers.set(VISITOR_HEADER, encodeURIComponent(JSON.stringify(place)));
+	const bodied = request.method !== "GET" && request.method !== "HEAD";
+	let answered: Response;
+	try {
+		answered = await send(
+			new Request(target, {
+				method: request.method,
+				headers,
+				// Streamed as it comes: `duplex` is what Node asks of a streamed body, and workerd lets be.
+				...(bodied ? { body: request.body, duplex: "half" } : {}),
+				redirect: "manual",
+			} as RequestInit),
+		);
+	} catch {
+		return new Response(null, { status: 502 });
+	}
+	const response = new Response(answered.body, answered);
+	response.headers.delete("set-cookie");
+	return response;
 }
 
 // Remove C0 controls, DEL, and C1 controls from the ids, as posthog-node does
@@ -1224,6 +1333,9 @@ export async function handle(
 	given: WorkerOptions,
 ): Promise<Response> {
 	const started = Date.now();
+	// The visitors' capture, where the site serves it: passed on, and nothing else done.
+	const captured = await proxyCapture(request, given).catch(() => undefined);
+	if (captured) return captured;
 	let options = given;
 	let bound = false;
 	try {

@@ -289,6 +289,7 @@ import {
 } from "@plovent/error-tracking";
 
 import { agentCallsOf, restCallsOf, throughBinding } from "./agentcalls.ts";
+import { placeOf, proxiedVisitor } from "./proxied.ts";
 import { DAILY_JOB_NAME, DailyJob } from "./daily-job.ts";
 import { type EmailEnv, emailSenderOf } from "./email.ts";
 import {
@@ -2850,7 +2851,7 @@ const worker = {
 		const api = await handleApi(request, apiEnv, { ...apiOptions, ...restCalls });
 		if (api) return api;
 
-		const cf = request.cf as IncomingRequestCfProperties | undefined;
+		const cf = placeOf(request);
 		const { FLAGS } = env;
 		const definitions = FLAGS
 			? (project: string, now: number) =>
@@ -3355,6 +3356,11 @@ export class Tokens extends placed(WorkerEntrypoint)<Env> {
  */
 export class Site extends placed(WorkerEntrypoint)<Env> {
 	override async fetch(request: Request): Promise<Response> {
+		// A visitor's capture the site serves first-party (`@plovent/worker`'s
+		// `proxyCapture`): theirs, not the site's, so held as from the internet.
+		const proxied = proxiedVisitor(request);
+		if (proxied === "refused") return new Response(null, { status: 404 });
+		if (proxied) return worker.fetch(proxied, this.env, this.ctx);
 		SITE_REQUESTS.add(request);
 		return worker.fetch(throughBinding(request), this.env, this.ctx);
 	}

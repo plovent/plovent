@@ -14,6 +14,7 @@ import {
 	handle,
 	injectBootstrap,
 	projectConfig,
+	proxyCapture,
 	settle,
 	visitorOf,
 } from "../src/index.ts";
@@ -310,5 +311,32 @@ describe("cloudflare:workers' tracing", () => {
 		expect(tracing.getActiveSpan()).toBeUndefined();
 		const visitor = visitorOf(navigation({ cookie }), TOKEN);
 		await expect(annotateSpan(visitor, { release: "1.0" })).resolves.toBeUndefined();
+	});
+});
+
+describe("capture from the site's own address, in workerd", () => {
+	it("streams a visitor's batch on to the deployment as it came", async () => {
+		const sent: { url: string; body: string; place: string | null }[] = [];
+		const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const request = new Request(input, init);
+			sent.push({
+				url: request.url,
+				body: await request.text(),
+				place: request.headers.get("x-plovent-visitor"),
+			});
+			return new Response(null, { status: 200 });
+		}) as typeof globalThis.fetch;
+		const response = await proxyCapture(
+			new Request("https://example.com/_p/i/v0/e/", { method: "POST", body: "a".repeat(100_000) }),
+			{ firstParty: true, fetch, host: "https://plovent.example.com" },
+		);
+		expect(response?.status).toBe(200);
+		expect(sent).toEqual([
+			{
+				url: "https://plovent.example.com/posthog/i/v0/e/",
+				body: "a".repeat(100_000),
+				place: "%7B%7D",
+			},
+		]);
 	});
 });

@@ -82,6 +82,8 @@ export interface ClientConfig {
 	cookie: ExtensionSetting;
 	/** Consent handling, or `false` for none: `@plovent/browser`'s own behaviour. */
 	consent: false | ClientConsent;
+	/** Where the site's own server serves capture, from the page's own origin; the deployment's address where unset. */
+	firstParty?: string | undefined;
 }
 
 export function releaseModule(release: PublicRelease | undefined): string {
@@ -162,7 +164,7 @@ export function browserClientModule(config: ClientConfig): string {
 	const consent = config.quiet ? false : config.consent;
 	const options: Record<string, unknown> = {
 		projectToken: config.projectToken,
-		apiHost: `${config.host}/posthog`,
+		...(config.firstParty ? {} : { apiHost: `${config.host}/posthog` }),
 		...(consent ? { consent: consent.ask } : {}),
 		...(config.quiet ? { optOutByDefault: true } : {}),
 		...config.options,
@@ -184,7 +186,7 @@ export function browserClientModule(config: ClientConfig): string {
 		`const g = typeof window === "undefined" ? undefined : window;`,
 		`const b = g && g.${BOOTSTRAP_GLOBAL};`,
 		// Unless the app names its own. What the page's server decided of consent, the client starts with.
-		`const started = g && (g.${CLIENT_GLOBAL} ??= createPostHog({ bootstrap: ${bootstrap},${consent ? " consentRequired: b && b.consent ? b.consent.required : undefined," : ""} ...${JSON.stringify(options)}, extensions: [${installs.join(", ")}] }));`,
+		`const started = g && (g.${CLIENT_GLOBAL} ??= createPostHog({ bootstrap: ${bootstrap},${consent ? " consentRequired: b && b.consent ? b.consent.required : undefined," : ""}${config.firstParty ? ` apiHost: g.location.origin + ${JSON.stringify(config.firstParty)},` : ""} ...${JSON.stringify(options)}, extensions: [${installs.join(", ")}] }));`,
 		`export const plovent = started;`,
 		// The banner, loaded only where a visitor must be asked, or opens their choices.
 		...(banner

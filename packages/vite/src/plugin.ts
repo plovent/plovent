@@ -198,6 +198,22 @@ export interface ServerOptions {
 	 * site's compatibility flags is the other way.
 	 */
 	binding?: string;
+	/**
+	 * The visitors' capture served from the site's own address, at `path`
+	 * (`/_p` unless said), and passed on to the deployment through `binding`:
+	 * the browser sends to the site itself, so no blocker's list of other
+	 * origins names it. Default on where `binding` is set; `false` sends to
+	 * the deployment's own address, as without a binding.
+	 */
+	firstParty?: boolean | { path?: string };
+}
+
+/** Where the site serves capture, as `@plovent/worker`'s `firstPartyPath` decides it for the server. */
+export function firstPartyPathOf(server: ServerOptions | undefined): string | undefined {
+	if (!server?.binding || server.firstParty === false) return undefined;
+	const path = (typeof server.firstParty === "object" && server.firstParty.path) || "/_p";
+	const trimmed = path.replace(/^\/+|\/+$/gu, "");
+	return trimmed ? `/${trimmed}` : undefined;
 }
 
 export interface SourcemapOptions {
@@ -378,6 +394,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 		tracing: captureOptions?.tracing ?? true,
 		cookie: captureOptions?.cookie ?? true,
 		consent,
+		...(firstParty() ? { firstParty: firstParty() } : {}),
 	});
 
 	const host = () => normalizeHost(options.host ?? env.PLOVENT_HOST);
@@ -394,6 +411,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 
 	const serverOptions =
 		options.server === false ? undefined : typeof options.server === "object" ? options.server : {};
+	const firstParty = () => firstPartyPathOf(serverOptions);
 	/** What `virtual:plovent/server` gives the site's own server: null where it does nothing. */
 	const serverConfig = () => {
 		const token = options.projectToken ?? env.PLOVENT_PROJECT_TOKEN;
@@ -417,6 +435,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 				? { serverTiming: serverOptions.serverTiming }
 				: {}),
 			...(serverOptions.binding ? { binding: serverOptions.binding } : {}),
+			...(serverOptions.firstParty !== undefined ? { firstParty: serverOptions.firstParty } : {}),
 			// The site's server decides as its pages do, and tells each page what it decided.
 			...(captureOptions ? { consent: consent ? { ask: consent.ask } : (false as const) } : {}),
 		};

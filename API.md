@@ -919,7 +919,8 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
   share: hence twenty a second, and a project's own `client_rate_limit`,
   or false, where many of its visitors share one, as an office's or a
   server's SDK does. A site's own Worker through the `Site` entrypoint is
-  not limited. Without the binding, nothing is.
+  not limited, but a visitor's capture it passes on from its own address
+  is, as theirs (§5.46). Without the binding, nothing is.
 - **The daily quota** is the account: each project's events taken, those
   stored and those dropped as their visitors were sampled out past the
   budget, each of which cost a Worker all the same, and is counted once,
@@ -11675,6 +11676,21 @@ schema.
   binding with `"entrypoint": "Site"`, which only a Worker on the same
   account can hold. Everything else the deployment answers is answered
   through it as over the internet.
+- **A visitor's capture, from the site's own address.** `@plovent/worker`
+  serves the visitors' capture at `/_p/…` on the site and passes each
+  request on through the binding as `/posthog/…`, marked
+  `x-plovent-visitor`: where Cloudflare placed the visitor (`country`,
+  `region`, `regionCode`, `city`, `postalCode`, `continent`, `latitude`,
+  `longitude`, `timezone`, `asn`, `asOrganization` of their `request.cf`),
+  JSON, URI-encoded, with their `CF-Connecting-IP` as it came. The
+  deployment takes such a request as the visitor's, not the site's: held to
+  the rate limits (§3.10), placed and counted by the cookieless hash as one
+  sent to it directly, and refused (404) anywhere but `/posthog/…`, so a
+  visitor reaches nothing the site's own server may ask without a token.
+  The visitor's cookies for the site and any `Authorization` are not
+  passed on, and no cookie the deployment sets reaches the site. Never over
+  the internet, where the deployment would take the site's Worker for every
+  visitor.
 - **What it holds** (`@plovent/flags`' `local.ts`): `version` 1; `project`,
   the project's id; `flags`, every flag not deleted, whole, seeds included;
   `groupTypes`; `cookielessExperiments`, the running experiments' treatment

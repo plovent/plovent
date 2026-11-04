@@ -102,6 +102,27 @@ describe("the browser's client module", () => {
 		expect(second.plovent).toBe(first.plovent);
 	});
 
+	it("sends to the page's own origin where the site's server serves capture, unless the app says", async () => {
+		const sent = async (config: ClientConfig) => {
+			const calls: Record<string, unknown>[] = [];
+			const window = { location: { origin: "https://example.com" } };
+			const createPostHog = (options: Record<string, unknown>) => {
+				calls.push(options);
+				return Promise.resolve({});
+			};
+			await run(browserClientModule(config), { window, createPostHog, ...EXTENSIONS });
+			return calls[0]?.apiHost;
+		};
+		expect(await sent({ ...CONFIG, firstParty: "/_p" })).toBe("https://example.com/_p");
+		expect(
+			await sent({
+				...CONFIG,
+				firstParty: "/_p",
+				options: { apiHost: "https://elsewhere.example" },
+			}),
+		).toBe("https://elsewhere.example");
+	});
+
 	it("installs errors, flags and replay from their own entries, each unless its setting is false", () => {
 		const code = browserClientModule(CONFIG);
 		expect(code).toContain('import { errors } from "@plovent/browser/errors";');

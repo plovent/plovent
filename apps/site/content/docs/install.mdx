@@ -154,6 +154,12 @@ With TanStack Start and Astro, Plovent's middleware runs around each page your s
 plovent({ server: { binding: "PLOVENT" } });
 ```
 
+With the binding, your visitors' capture goes through your site too. The browser sends events, recordings and its flags requests to `/_p` on your own domain, and your site's Worker passes them on through the binding with where Cloudflare placed each visitor, so they count, and are limited, as if sent straight to the deployment. A blocker that goes by a list of analytics domains has no other domain to block, and the site's cookies stay behind. To serve it under another path, or to send to the deployment's own address instead:
+
+```ts title="vite.config.ts"
+plovent({ server: { binding: "PLOVENT", firstParty: { path: "/stats" } } }); // or firstParty: false
+```
+
 **On another account**, which no binding reaches, the server asks over the internet. To decide flags itself there too, give it a token holding `feature_flag:read` as a secret: `wrangler secret put PLOVENT_FLAGS_TOKEN`.
 
 Turn on traces and Issues in your site's `wrangler.jsonc`, so Cloudflare keeps what the middleware sets:
@@ -166,7 +172,7 @@ Turn on traces and Issues in your site's `wrangler.jsonc`, so Cloudflare keeps w
 
 ## Content-Security-Policy
 
-If your site sends one, add your deployment's origin to `connect-src`: the client sends its events there, and asks it for its settings and flags.
+If your site sends one, the client needs to reach where it sends its events and asks for its settings and flags. Where your site's server serves them at `/_p`, as it does with a binding, that is your own origin, and `connect-src 'self'` already allows it. Otherwise add your deployment's origin:
 
 ```text
 connect-src 'self' https://plovent.example.com
