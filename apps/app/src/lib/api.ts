@@ -178,6 +178,10 @@ export async function agentsConnected(signal?: AbortSignal): Promise<number | nu
 	return ((await response.json()) as { connected?: number }).connected ?? null;
 }
 
+/** The project's limits and what it has spent against them, as its ingest counts them, asked afresh. */
+export const usage = async (project: string, signal?: AbortSignal) =>
+	(await call<Discovery>("?refresh=true", { project, signal })).ingest ?? null;
+
 /** The events the project has stored today, as its ingest counts them, asked afresh. */
 export const eventsToday = async (project: string, signal?: AbortSignal) =>
 	(await call<Discovery>("?refresh=true", { project, signal })).ingest?.events_today ?? 0;

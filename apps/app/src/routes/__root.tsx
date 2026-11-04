@@ -3,6 +3,7 @@ import {
 	BugIcon,
 	ChartLineUpIcon,
 	FlaskIcon,
+	GaugeIcon,
 	PlugIcon,
 	ToggleRightIcon,
 	WarningIcon,
@@ -57,6 +58,7 @@ function Root() {
 					icon: FlaskIcon,
 					active: under("/experiments"),
 				},
+				{ href: "/usage", label: "Usage", icon: GaugeIcon, active: pathname === "/usage" },
 				{ href: "/install", label: "Install", icon: PlugIcon, active: pathname === "/install" },
 			]}
 			account={ACCOUNT}

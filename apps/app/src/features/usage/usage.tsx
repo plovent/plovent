@@ -1,0 +1,178 @@
+/**
+ * What the project spends against its limits, and when it reaches them at
+ * its pace: the month's spend against its budget, by what it went on, and
+ * today's events against the daily quota (API.md §3.10). Told, not refused:
+ * past the budget the deployment keeps one visitor in some, and past the
+ * quota it stores nothing more that day.
+ */
+
+import { Meter } from "@cloudflare/kumo/components/meter";
+import { useSuspenseQuery } from "@tanstack/react-query";
+
+import { Card, Facts } from "../../components/cards.tsx";
+import { PageBody, PageHeader } from "../../components/shell.tsx";
+import { Asked, Nothing } from "../../components/states.tsx";
+import { formatCount } from "../../lib/format.ts";
+import { usage } from "../../lib/queries.ts";
+import { useProject } from "../../lib/search.ts";
+import { budgetReached, monthGone, quotaReached } from "./pace.ts";
+
+const usd = new Intl.NumberFormat("en", { style: "currency", currency: "USD" });
+const when = new Intl.DateTimeFormat("en", {
+	month: "short",
+	day: "numeric",
+	hour: "numeric",
+	minute: "2-digit",
+	timeZone: "UTC",
+	timeZoneName: "short",
+});
+
+export function Usage() {
+	return (
+		<>
+			<PageHeader title="Usage" />
+			<PageBody>
+				<Asked fallback={null}>
+					<Limits />
+				</Asked>
+			</PageBody>
+		</>
+	);
+}
+
+function Limits() {
+	const project = useProject();
+	const { data: limits } = useSuspenseQuery(usage(project.id));
+	if (!limits)
+		return (
+			<Nothing
+				title="No usage counted"
+				description="This deployment keeps no count of its usage, so there's nothing to show."
+			/>
+		);
+	const now = Date.now();
+	return (
+		<>
+			<MonthCard
+				budget={limits.monthly_budget ?? null}
+				month={limits.month ?? null}
+				sample={limits.sample ?? null}
+				now={now}
+			/>
+			<DayCard
+				quota={limits.daily_event_quota}
+				today={limits.events_today}
+				over={limits.over_quota}
+				now={now}
+			/>
+		</>
+	);
+}
+
+interface Month {
+	month: string;
+	events: number;
+	spent: number;
+	costs: { events: number; recordings: number; evaluations: number };
+	projected: number | null;
+}
+
+function MonthCard({
+	budget,
+	month,
+	sample,
+	now,
+}: {
+	budget: number | null;
+	month: Month | null;
+	sample: number | null;
+	now: number;
+}) {
+	if (!month) return <Card title="This month">Nothing has been counted this month yet.</Card>;
+	const reached = budget === null ? null : budgetReached(month.spent, budget, now);
+	const gone = Math.round(monthGone(now) * 100);
+	return (
+		<Card
+			title="This month"
+			aside={<span className="text-sm text-kumo-subtle">{gone}% of it gone</span>}
+		>
+			<div className="flex flex-col gap-4">
+				{budget === null ? (
+					<p className="text-sm">
+						{usd.format(month.spent)} spent, and no budget set, so nothing tells you of a flood.
+					</p>
+				) : (
+					<Meter
+						label="Spent of the budget"
+						value={Math.min(100, (month.spent / budget) * 100)}
+						customValue={`${usd.format(month.spent)} of ${usd.format(budget)}`}
+					/>
+				)}
+				{reached && <p className="text-sm">{budgetSaid(reached, sample)}</p>}
+				<Facts
+					facts={[
+						{ label: "Events", value: formatCount(month.events) },
+						{ label: "On events", value: usd.format(month.costs.events) },
+						{ label: "On recordings", value: usd.format(month.costs.recordings) },
+						{ label: "On AI evaluations", value: usd.format(month.costs.evaluations) },
+						{
+							label: "At this pace, the month",
+							value: month.projected === null ? "–" : usd.format(month.projected),
+						},
+					]}
+				/>
+			</div>
+		</Card>
+	);
+}
+
+function budgetSaid(reached: NonNullable<ReturnType<typeof budgetReached>>, sample: number | null) {
+	const keeping =
+		sample !== null && sample > 1
+			? ` It keeps one visitor in ${sample} now, each counted as ${sample}.`
+			: "";
+	switch (reached.kind) {
+		case "reached":
+			return `The budget is spent. Past it, the deployment keeps one visitor in two, then fewer as the month goes on.${keeping}`;
+		case "on":
+			return `At this pace the budget is spent ${when.format(reached.at)}. Past it, the deployment keeps one visitor in two.`;
+		case "not-this-month":
+			return "At this pace the month stays under its budget.";
+	}
+}
+
+function DayCard({
+	quota,
+	today,
+	over,
+	now,
+}: {
+	quota: number | null;
+	today: number | null;
+	over: boolean;
+	now: number;
+}) {
+	if (quota === null || today === null)
+		return <Card title="Today">This project has no daily quota.</Card>;
+	const reached = quotaReached(today, quota, now);
+	return (
+		<Card title="Today" aside={<span className="text-sm text-kumo-subtle">UTC</span>}>
+			<div className="flex flex-col gap-4">
+				<Meter
+					label="Events of the daily quota"
+					value={Math.min(100, (today / quota) * 100)}
+					customValue={`${formatCount(today)} of ${formatCount(quota)}`}
+				/>
+				{reached && (
+					<p className="text-sm">
+						{over || reached.kind === "reached"
+							? "The quota is reached: events past it aren't stored until midnight UTC."
+							: reached.kind === "on"
+								? `At today's pace the quota is reached ${when.format(reached.at)}, and events past it aren't stored until midnight UTC.`
+								: "At today's pace the day stays under its quota."}
+					</p>
+				)}
+			</div>
+		</Card>
+	);
+}

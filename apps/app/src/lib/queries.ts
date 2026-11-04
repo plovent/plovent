@@ -13,6 +13,7 @@ import {
 	listFlags,
 	noWayIn,
 	type Question,
+	usage as usageOf,
 } from "./api.ts";
 
 /** What the deployment has: read once a session, as it changes with a deploy. */
@@ -68,6 +69,14 @@ export const today = (project: string) =>
 		queryKey: ["events-today", project],
 		queryFn: ({ signal }) => eventsToday(project, signal),
 		staleTime: 0,
+	});
+
+/** The project's limits and spend: counted as events come in, so read afresh after a minute. */
+export const usage = (project: string) =>
+	queryOptions({
+		queryKey: ["usage", project],
+		queryFn: ({ signal }) => usageOf(project, signal),
+		staleTime: 60_000,
 	});
 
 /** Flags and experiments change by hand, an agent's or a person's: read afresh after a minute. */

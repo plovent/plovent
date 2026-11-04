@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as InstallRouteImport } from './routes/install'
+import { Route as UsageRouteImport } from './routes/usage'
 import { Route as ErrorsIndexRouteImport } from './routes/errors/index'
 import { Route as ErrorsIdRouteImport } from './routes/errors/$id'
 import { Route as ExperimentsIndexRouteImport } from './routes/experiments/index'
@@ -26,6 +27,11 @@ const IndexRoute = IndexRouteImport.update({
 const InstallRoute = InstallRouteImport.update({
   id: '/install',
   path: '/install',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const UsageRoute = UsageRouteImport.update({
+  id: '/usage',
+  path: '/usage',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ErrorsIndexRoute = ErrorsIndexRouteImport.update({
@@ -62,6 +68,7 @@ const FlagsKeyRoute = FlagsKeyRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/install': typeof InstallRoute
+  '/usage': typeof UsageRoute
   '/errors/$id': typeof ErrorsIdRoute
   '/experiments/$id': typeof ExperimentsIdRoute
   '/flags/$key': typeof FlagsKeyRoute
@@ -72,6 +79,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/install': typeof InstallRoute
+  '/usage': typeof UsageRoute
   '/errors/$id': typeof ErrorsIdRoute
   '/experiments/$id': typeof ExperimentsIdRoute
   '/flags/$key': typeof FlagsKeyRoute
@@ -83,6 +91,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/install': typeof InstallRoute
+  '/usage': typeof UsageRoute
   '/errors/$id': typeof ErrorsIdRoute
   '/experiments/$id': typeof ExperimentsIdRoute
   '/flags/$key': typeof FlagsKeyRoute
@@ -95,6 +104,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/install'
+    | '/usage'
     | '/errors/$id'
     | '/experiments/$id'
     | '/flags/$key'
@@ -105,6 +115,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/install'
+    | '/usage'
     | '/errors/$id'
     | '/experiments/$id'
     | '/flags/$key'
@@ -115,6 +126,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/install'
+    | '/usage'
     | '/errors/$id'
     | '/experiments/$id'
     | '/flags/$key'
@@ -126,6 +138,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   InstallRoute: typeof InstallRoute
+  UsageRoute: typeof UsageRoute
   ErrorsIdRoute: typeof ErrorsIdRoute
   ExperimentsIdRoute: typeof ExperimentsIdRoute
   FlagsKeyRoute: typeof FlagsKeyRoute
@@ -148,6 +161,13 @@ declare module '@tanstack/react-router' {
       path: '/install'
       fullPath: '/install'
       preLoaderRoute: typeof InstallRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/usage': {
+      id: '/usage'
+      path: '/usage'
+      fullPath: '/usage'
+      preLoaderRoute: typeof UsageRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/errors/': {
@@ -198,6 +218,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   InstallRoute: InstallRoute,
+  UsageRoute: UsageRoute,
   ErrorsIdRoute: ErrorsIdRoute,
   ExperimentsIdRoute: ExperimentsIdRoute,
   FlagsKeyRoute: FlagsKeyRoute,
