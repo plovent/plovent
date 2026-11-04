@@ -622,6 +622,58 @@ describe.skipIf(!hasDuckDb())("funnels, through DuckDB, against PostHog's funnel
 		expect(checked).toBeGreaterThan(20);
 	});
 
+	it("lists the event each actor is counted at, as PostHog's function's matched events: the step's, the one before's for those who dropped", async () => {
+		const local = { project: "test", catalog: LOCAL_CATALOG, dialect: "duckdb" } as const;
+		let checked = 0;
+		for (const query of [funnel({}), funnel({ order: "strict" })]) {
+			// Each person's counted attempt's events, step by step, as the function keeps them.
+			const want = new Map(
+				referenceResults(fixture, query).map((result) => [result.person, result]),
+			);
+			for (let step = 1; step <= 3; step++) {
+				for (const dropped of step > 1 ? [false, true] : [false]) {
+					const cell = { step, ...(dropped ? { dropped } : {}), matched: true };
+					const rows = (
+						await engine.run(
+							actorsPlan(funnelActorRows(query, cell, local), { limit: 10_000 }, local),
+						)
+					).rows;
+					// As many as without them: one event an actor.
+					const plain = (
+						await engine.run(
+							actorsPlan(
+								funnelActorRows(query, { step, ...(dropped ? { dropped } : {}) }, local),
+								{ limit: 10_000 },
+								local,
+							),
+						)
+					).rows;
+					expect(rows.length, `${query.order} ${step} ${dropped}`).toBe(plain.length);
+					for (const row of rows) {
+						expect(Number(row.events)).toBe(1);
+						const result = want.get(String(row.actor));
+						const index = result?.uuids?.[(dropped ? step - 1 : step) - 1];
+						expect(index, `${query.order} ${String(row.actor)}`).toBeDefined();
+						const event = fixture.events[index as number];
+						expect(row.meid).toBe(event?.event_id);
+						expect(row.msid ?? null).toBe(event?.session_id ?? null);
+						checked++;
+					}
+				}
+			}
+		}
+		expect(checked).toBeGreaterThan(100);
+		expect(
+			checkDialect(
+				actorsPlan(
+					funnelActorRows(funnel({}), { step: 2, matched: true }, { project: "test" }),
+					{ limit: 10 },
+					{ project: "test" },
+				).sql,
+			),
+		).toEqual([]);
+	});
+
 	/**
 	 * The SQL's answer against PostHog's function. Where the steps repeat an
 	 * event, against the function taking each event whole — the one place

@@ -1403,7 +1403,14 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 				return json(await askSpansDurationHistogram(question, asking));
 			}
 			if (question.kind === "persons") return askPersons(question, asking);
-			if (question.kind === "actors") return askActors(question, asking);
+			if (question.kind === "actors") {
+				// Their recordings are recordings: the scope that reads them, where the deployment records.
+				if (question.include_recordings) {
+					need(a.caller, "session_recording:read");
+					recordingsOf(a.options);
+				}
+				return askActors(question, asking);
+			}
 			if (question.kind === "recordings") {
 				recordingsOf(a.options);
 				return askRecordings(question, asking);

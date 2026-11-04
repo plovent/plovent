@@ -25,6 +25,7 @@ import {
 	type FilterNode,
 	type ActorRows,
 	actorsPlan,
+	AnswerError,
 	breakdownValue,
 	type BuildOptions,
 	AUTOCAPTURE,
@@ -70,7 +71,7 @@ import {
 } from "@plovent/query";
 import { EVENTS_VIEW, personKeyFor } from "@plovent/schema";
 import { actionNamed, withAction } from "./actions.ts";
-import { invalid, notConfigured } from "./errors.ts";
+import { invalid, notConfigured, notImplemented } from "./errors.ts";
 import { uuidOf } from "./surveys.ts";
 import { readable, readFilters, readOwnFilters } from "./filters.ts";
 import {
@@ -224,6 +225,11 @@ export interface Page {
 	exact?: { from: number; to: number };
 	/** One row as the answer shows it. */
 	shown(row: Record<string, unknown>): unknown;
+	/**
+	 * Read what a batch of rows needs before they are shown, such as which
+	 * of their sessions were recorded: a few hundred rows at a time.
+	 */
+	prepare?(rows: readonly Record<string, unknown>[]): Promise<void>;
 	/** The next page's cursor, from this one's last row. */
 	after(row: Record<string, unknown>): Cursor["a"];
 	/** Whether a row is the one shown before it again, stored twice: shown once. */
@@ -282,7 +288,9 @@ export async function streamed(page: Page, answering: Answering): Promise<Respon
 	const head = JSON.stringify({ kind: page.kind, results: { ...page.head, [page.field]: [] } });
 	// Everything before the rows' closing bracket.
 	const open = head.slice(0, head.lastIndexOf("]}}"));
+	// Rows taken for the page, and written out.
 	let shown = 0;
+	let written = 0;
 	let last: Record<string, unknown> | null = null;
 	let more = false;
 	let started = false;
@@ -297,39 +305,57 @@ export async function streamed(page: Page, answering: Answering): Promise<Respon
 					return;
 				}
 				// A few hundred rows a write: one each would spend the page on writes.
+				const batch: Record<string, unknown>[] = [];
+				let done = false;
 				for (let i = 0; i < 256; i++) {
 					const next = await rows.next();
 					if (next.done) {
-						const read = answer.tail();
-						const charged = read.scanned_bytes ?? 0;
-						if (answering.meter && charged > 0) answering.meter.charge(charged);
-						const cursor =
-							more && last
-								? encodeCursor({
-										k: page.kind,
-										q: page.question,
-										...(page.pinned === undefined ? {} : { n: page.pinned }),
-										w: page.exact
-											? [page.exact.from, page.exact.to]
-											: page.window
-												? [page.window.from.getTime(), page.window.to.getTime()]
-												: null,
-										a: page.after(last),
-									})
-								: null;
-						out += `],"next_cursor":${JSON.stringify(cursor)}},"meta":${JSON.stringify(metaOf(page, read))}}`;
-						controller.enqueue(encoder.encode(out));
-						controller.close();
-						return;
+						done = true;
+						break;
 					}
 					if (last && page.same?.(last, next.value)) continue;
 					if (shown === page.limit) {
 						more = true;
 						continue;
 					}
-					out += (shown > 0 ? "," : "") + JSON.stringify(page.shown(next.value));
+					// Written as it comes, unless the batch is read for first.
+					if (page.prepare) batch.push(next.value);
+					else {
+						out += (written > 0 ? "," : "") + JSON.stringify(page.shown(next.value));
+						written++;
+					}
 					last = next.value;
 					shown++;
+				}
+				if (page.prepare && batch.length > 0) {
+					await page.prepare(batch);
+					for (const row of batch) {
+						out += (written > 0 ? "," : "") + JSON.stringify(page.shown(row));
+						written++;
+					}
+				}
+				if (done) {
+					const read = answer.tail();
+					const charged = read.scanned_bytes ?? 0;
+					if (answering.meter && charged > 0) answering.meter.charge(charged);
+					const cursor =
+						more && last
+							? encodeCursor({
+									k: page.kind,
+									q: page.question,
+									...(page.pinned === undefined ? {} : { n: page.pinned }),
+									w: page.exact
+										? [page.exact.from, page.exact.to]
+										: page.window
+											? [page.window.from.getTime(), page.window.to.getTime()]
+											: null,
+									a: page.after(last),
+								})
+							: null;
+					out += `],"next_cursor":${JSON.stringify(cursor)}},"meta":${JSON.stringify(metaOf(page, read))}}`;
+					controller.enqueue(encoder.encode(out));
+					controller.close();
+					return;
 				}
 				controller.enqueue(encoder.encode(out));
 			} catch (error) {
@@ -949,6 +975,13 @@ export async function askActors(question: ActorsQuestion, answering: Answering):
 			throw invalid("invalid_value", `a ${kind}'s number is not opened by \`${field}\``, field);
 		}
 	}
+	const recorded = question.include_recordings === true;
+	if (recorded && kind !== "funnel") {
+		throw notImplemented(
+			"only a funnel's steps list their actors' recordings, for now",
+			"include_recordings",
+		);
+	}
 	const source = question.question;
 	const opened =
 		source.kind === "trend"
@@ -988,6 +1021,28 @@ export async function askActors(question: ActorsQuestion, answering: Answering):
 		created_at: iso(row.created_at),
 		is_identified: row.is_identified === true || row.is_identified === "true",
 	});
+	// With `include_recordings`, each batch's sessions that were recorded, as PostHog's
+	// `RecordingsHelper` keeps those with a recording not expired or deleted.
+	let recordedSessions = new Set<string>();
+	const matched = (row: Record<string, unknown>) => {
+		const session = typeof row.msid === "string" && row.msid !== "" ? row.msid : null;
+		if (session === null || !recordedSessions.has(session)) return [];
+		return [
+			{
+				session_id: session,
+				events: [
+					{
+						uuid: String(row.meid),
+						timestamp: iso(row.last_seen),
+						window_id: typeof row.mwid === "string" && row.mwid !== "" ? row.mwid : null,
+					},
+				],
+				...(asking.player ? { player_url: asking.player(session) } : {}),
+			},
+		];
+	};
+	const recordings = (row: Record<string, unknown>) =>
+		recorded ? { matched_recordings: matched(row) } : {};
 	const page: Page = {
 		kind: "actors",
 		field: "actors",
@@ -999,6 +1054,13 @@ export async function askActors(question: ActorsQuestion, answering: Answering):
 		setting: opened.setting,
 		estimate,
 		pinned: asking.now(),
+		...(recorded
+			? {
+					prepare: async (rows: readonly Record<string, unknown>[]) => {
+						recordedSessions = await recordedOf(rows, question, opened.setting, asking);
+					},
+				}
+			: {}),
 		shown: (row) =>
 			by === "session"
 				? {
@@ -1007,6 +1069,7 @@ export async function askActors(question: ActorsQuestion, answering: Answering):
 						person: row.id === null || row.id === undefined ? null : person(row),
 						events: count(row.events),
 						last_seen: iso(row.last_seen),
+						...recordings(row),
 					}
 				: by === "value"
 					? {
@@ -1014,6 +1077,7 @@ export async function askActors(question: ActorsQuestion, answering: Answering):
 							key: row.actor,
 							events: count(row.events),
 							last_seen: iso(row.last_seen),
+							...recordings(row),
 						}
 					: group === undefined
 						? {
@@ -1024,6 +1088,7 @@ export async function askActors(question: ActorsQuestion, answering: Answering):
 								is_identified: row.is_identified === true || row.is_identified === "true",
 								events: count(row.events),
 								last_seen: iso(row.last_seen),
+								...recordings(row),
 							}
 						: {
 								type: "group",
@@ -1033,10 +1098,65 @@ export async function askActors(question: ActorsQuestion, answering: Answering):
 								created_at: iso(row.created_at),
 								events: count(row.events),
 								last_seen: iso(row.last_seen),
+								...recordings(row),
 							},
 		after: (row) => [count(row.events), String(row.actor)],
 	};
 	return question.dry_run ? dryRun(page) : streamed(page, asking);
+}
+
+/**
+ * Which of a page's matched sessions (`msid`) were recorded: PostHog's
+ * `RecordingsHelper`, the sessions with a recording neither expired nor
+ * deleted, read as the recordings list reads them, among those that began
+ * from a day before the page's first matched event to a day after its last.
+ */
+async function recordedOf(
+	rows: readonly Record<string, unknown>[],
+	question: ActorsQuestion,
+	setting: Setting,
+	answering: Answering,
+): Promise<Set<string>> {
+	const sessions = [
+		...new Set(
+			rows.flatMap((row) => (typeof row.msid === "string" && row.msid !== "" ? [row.msid] : [])),
+		),
+	];
+	if (sessions.length === 0) return new Set();
+	const times = rows.flatMap((row) => {
+		const at = readTime(row.last_seen);
+		return typeof row.msid === "string" && at !== null ? [at] : [];
+	});
+	const now = answering.now();
+	const plan = await lateBuilt(
+		(given) =>
+			recordingsList(
+				{
+					window: {
+						from: new Date(Math.min(...times) - DAY_MS),
+						to: new Date(Math.max(...times) + DAY_MS),
+					},
+					now,
+					session_ids: sessions,
+					order: "start_time",
+					direction: "desc",
+					limit: sessions.length,
+				},
+				given,
+			),
+		buildOf(answering),
+		answering.late_index,
+	);
+	await priced(plan, question, setting, answering);
+	let found: Array<Record<string, unknown>>;
+	try {
+		const answer = await answering.engine.run(plan);
+		if (answering.meter && answer.scanned_bytes) answering.meter.charge(answer.scanned_bytes);
+		found = answer.rows;
+	} catch (error) {
+		throw engineError(new AnswerError(plan, error));
+	}
+	return new Set(found.map((row) => String(row.session_id)));
 }
 
 /** A trend's number: a series, a period's — or the window's, for a total — and a breakdown's line. */
@@ -1290,6 +1410,12 @@ async function funnelNumber(
 			throw invalid("invalid_value", "a funnel's trends open a period: leave `step` out", "step");
 		}
 		cell.period = periodIn(question.period, funnelPeriods(asked), "period", "period");
+		if (question.include_recordings) {
+			throw notImplemented(
+				"a funnel's trends list no recordings, for now: its steps do",
+				"include_recordings",
+			);
+		}
 		if (question.other) {
 			throw invalid("invalid_value", 'a funnel\'s trends have no "other" line', "other");
 		}
@@ -1312,6 +1438,7 @@ async function funnelNumber(
 			throw invalid("invalid_value", "no one drops before the first step", "dropped");
 		}
 		cell.step = question.step;
+		if (question.include_recordings) cell.matched = true;
 		// A time to convert's people are its steps'.
 		if (asked.view?.kind === "time_to_convert") {
 			const { view: _, ...steps } = asked;

@@ -107,6 +107,42 @@
 	}
 }
 
+/*
+ * A funnel step's bar: its share of the first step (--fill), and faint past
+ * it, to the step before's share (--before), those who dropped before it.
+ */
+@utility funnel-bar {
+	position: relative;
+	overflow: hidden;
+	&::before,
+	&::after {
+		content: "";
+		position: absolute;
+		inset: 0;
+		border-radius: inherit;
+		background: var(--color-chart-1);
+		transform-origin: left;
+		transition: transform 240ms var(--ease-out);
+	}
+	&::before {
+		opacity: 0.22;
+		transform: scaleX(var(--before, 0));
+	}
+	&::after {
+		transform: scaleX(var(--fill, 0));
+	}
+	&:dir(rtl)::before,
+	&:dir(rtl)::after {
+		transform-origin: right;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		&::before,
+		&::after {
+			transition: none;
+		}
+	}
+}
+
 /* The page's column: as wide as Cloudflare's dashboard lets a page's. */
 @theme {
 	--container-page: 1400px;

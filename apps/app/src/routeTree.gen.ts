@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as FunnelsRouteImport } from './routes/funnels'
 import { Route as InstallRouteImport } from './routes/install'
 import { Route as UsageRouteImport } from './routes/usage'
 import { Route as ErrorsIndexRouteImport } from './routes/errors/index'
@@ -22,6 +23,11 @@ import { Route as FlagsKeyRouteImport } from './routes/flags/$key'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FunnelsRoute = FunnelsRouteImport.update({
+  id: '/funnels',
+  path: '/funnels',
   getParentRoute: () => rootRouteImport,
 } as any)
 const InstallRoute = InstallRouteImport.update({
@@ -67,6 +73,7 @@ const FlagsKeyRoute = FlagsKeyRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/funnels': typeof FunnelsRoute
   '/install': typeof InstallRoute
   '/usage': typeof UsageRoute
   '/errors/$id': typeof ErrorsIdRoute
@@ -78,6 +85,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/funnels': typeof FunnelsRoute
   '/install': typeof InstallRoute
   '/usage': typeof UsageRoute
   '/errors/$id': typeof ErrorsIdRoute
@@ -90,6 +98,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/funnels': typeof FunnelsRoute
   '/install': typeof InstallRoute
   '/usage': typeof UsageRoute
   '/errors/$id': typeof ErrorsIdRoute
@@ -103,6 +112,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/funnels'
     | '/install'
     | '/usage'
     | '/errors/$id'
@@ -114,6 +124,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/funnels'
     | '/install'
     | '/usage'
     | '/errors/$id'
@@ -125,6 +136,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/funnels'
     | '/install'
     | '/usage'
     | '/errors/$id'
@@ -137,6 +149,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  FunnelsRoute: typeof FunnelsRoute
   InstallRoute: typeof InstallRoute
   UsageRoute: typeof UsageRoute
   ErrorsIdRoute: typeof ErrorsIdRoute
@@ -154,6 +167,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/funnels': {
+      id: '/funnels'
+      path: '/funnels'
+      fullPath: '/funnels'
+      preLoaderRoute: typeof FunnelsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/install': {
@@ -217,6 +237,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  FunnelsRoute: FunnelsRoute,
   InstallRoute: InstallRoute,
   UsageRoute: UsageRoute,
   ErrorsIdRoute: ErrorsIdRoute,

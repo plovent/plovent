@@ -33,6 +33,12 @@ export interface ActorRows {
 	 * person, `sql` rows of `(actor, ts, person)`; `value`, any other.
 	 */
 	by?: "session" | "value";
+	/**
+	 * With the event each actor is counted at, a row an actor, as `msid`,
+	 * `meid` and `mwid`: its session, id and window (a funnel's `matched`),
+	 * listed beside each actor, its time `last_seen`.
+	 */
+	matched?: boolean;
 }
 
 export interface ActorsPage {
@@ -47,10 +53,12 @@ export function actorsPlan(rows: ActorRows, page: ActorsPage, given: BuildOption
 	const b: Built = built(given);
 	const { catalog, dialect, project } = b;
 	const latest = (column: string) => `${dialect.first(column, "version DESC")} AS ${column}`;
+	// A row an actor, so any of its own is its event.
+	const matched = rows.matched ? ", min(msid) AS msid, min(meid) AS meid, min(mwid) AS mwid" : "";
 	const ctes = [
 		...rows.ctes,
 		`counted AS (
-    SELECT actor, count(ts) AS events, max(ts) AS last_seen${rows.by === "session" ? ", min(person) AS person" : ""}
+    SELECT actor, count(ts) AS events, max(ts) AS last_seen${rows.by === "session" ? ", min(person) AS person" : ""}${matched}
     FROM (${rows.sql}) r
     WHERE actor IS NOT NULL
     GROUP BY actor
@@ -106,6 +114,7 @@ export function actorsPlan(rows: ActorRows, page: ActorsPage, given: BuildOption
 	const where = page.after
 		? `\nWHERE c.events < ${Math.trunc(page.after.events)} OR (c.events = ${Math.trunc(page.after.events)} AND c.actor > ${literal(page.after.actor)})`
 		: "";
+	if (rows.matched) select += ", c.msid, c.meid, c.mwid";
 	const sql = `WITH ${ctes.join(",\n")}
 SELECT ${select}
 FROM counted c
