@@ -17,6 +17,7 @@ import {
 	FREE,
 	HOSTED,
 	LARGEST,
+	MODEL,
 	MORE_COUNT,
 	type Plan,
 	POSTHOG_REPLAY,
@@ -29,13 +30,14 @@ import {
 /**
  * Plovent Hosted's estimated month at `events`, `identified` of them
  * identified, and `recordings`: the beta card
- * from the deployment's model. Not a price yet: shown as
- * "est." and labelled beta.
+ * from the deployment's model, error events left unbilled.
+ * Not a price yet: shown as "est." and labelled beta.
  */
 const hostedAt = (events: number, recordings: number, identified = 0) =>
 	Math.round(
 		HOSTED.base +
-			(Math.max(0, events - HOSTED.includedEvents) / 1e6) * HOSTED.eventsPerMillion +
+			(Math.max(0, events * (1 - MODEL.exceptionsPerEvent) - HOSTED.includedEvents) / 1e6) *
+				HOSTED.eventsPerMillion +
 			(identified / 1e6) * HOSTED.identifiedPerMillion +
 			(Math.max(0, recordings - HOSTED.includedRecordings) / 1000) * HOSTED.recordingsPerThousand,
 	);
@@ -134,7 +136,7 @@ const rowsAt = (stop: Stop, r: number, billing: Billing): PriceRow[] => [
 	},
 	{
 		name: "Plovent Hosted · Beta",
-		note: `Estimated beta pricing: from $${HOSTED.base}/mo, 1M events and 5k recordings included`,
+		note: `Estimated beta pricing: from $${HOSTED.base}/mo, 1M events and 5k recordings included, errors free`,
 		usd: hostedAt(stop.events, RECORDINGS[r] ?? 0),
 		lacks: [
 			`est. ${formatUsd(hostedAt(stop.events, RECORDINGS[r] ?? 0, stop.events))} if events are identified`,
