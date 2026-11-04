@@ -103,7 +103,7 @@ const walk = (dir: string): string[] =>
 
 /** One Worker's dry-run upload, its made-up values made placeholders, its files written under `out`. */
 async function bundle(
-	app: "edge-self" | "auth",
+	app: "edge-self" | "auth" | "capture",
 	configText: string,
 	out: string,
 	swaps: [string, string][],
@@ -228,6 +228,15 @@ async function main() {
 	const swaps = placeholders(streams);
 	const edge = await bundle("edge-self", configs.edge, out, swaps);
 	const auth = await bundle("auth", configs.auth, out, swaps);
+	// Served from a site's own domain, bound to the deployment by its name.
+	const capture = await bundle(
+		"capture",
+		readFileSync(join(ROOT, "apps/capture/wrangler.jsonc"), "utf8")
+			.replace(/"name": "plovent-capture"/u, `"name": "${NAME}-capture"`)
+			.replace(/"service": "plovent"/u, `"service": "${NAME}"`),
+		out,
+		swaps,
+	);
 	rmSync(join(out, ".build"), { recursive: true, force: true });
 
 	const migrations = join(ROOT, "apps/auth/migrations");
@@ -237,6 +246,7 @@ async function main() {
 		daily: { className: "DailyJob", instanceType: "standard-2" },
 		edge,
 		auth,
+		capture,
 		// A Worker's upload doesn't carry its schedules: the install sets them as wrangler's triggers do.
 		crons: (parseJsonc(configs.edge) as { triggers?: { crons?: string[] } }).triggers?.crons ?? [],
 		migrations: readdirSync(migrations)

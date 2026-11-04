@@ -8,6 +8,7 @@
  * before it goes, as they'd outlive it (tags.ts).
  */
 
+import { stopCapture, type ZoneCall } from "./capture.ts";
 import { isTableStream, partsOf, tablePartsOf } from "../install.ts";
 import { ApiError, type Rest } from "./rest.ts";
 import { s3Call, s3Of } from "./s3.ts";
@@ -30,6 +31,8 @@ export interface Uninstall {
 	/** Where not all of a deployment goes: only these parts of it (an install's, `Scope`). */
 	only?: Scope;
 	fetch?: typeof fetch;
+	/** Calls under `/zones`, where the grant may: the routes serving its capture from a domain go too. */
+	zones?: ZoneCall;
 }
 
 /**
@@ -51,7 +54,7 @@ export interface Scope {
 /** Removes a deployment; what it removed, in words. */
 export async function uninstall(
 	api: Rest,
-	{ name, tables, data, only, fetch: fetcher = fetch }: Uninstall,
+	{ name, tables, data, only, fetch: fetcher = fetch, zones }: Uninstall,
 ): Promise<string[]> {
 	const parts = partsOf(name);
 	const takes = (part: Exclude<keyof Scope, "tokens">) => !only || only[part];
@@ -106,6 +109,8 @@ export async function uninstall(
 				`/queues/${queue.queue_id}/consumers/${consumer.consumer_id}`,
 			);
 	}
+	// What serves its capture from a domain, bound to it: a whole deployment's only, as no install makes it.
+	if (!only) removed.push(...(await stopCapture({ api, zones }, name)));
 	if (takes("workers"))
 		for (const script of [parts.auth, parts.worker]) {
 			await clearTags(api, workerTagged(script));
@@ -214,6 +219,8 @@ export const REMOVE_STEPS = {
 			tables: release.tables,
 			data: made.removal?.data === true,
 			fetch,
+			// The routes serving its capture from a domain, where the removal's consent let it read them.
+			zones: api.zone,
 		});
 	},
 } satisfies Record<string, (context: StepContext) => Promise<void>>;

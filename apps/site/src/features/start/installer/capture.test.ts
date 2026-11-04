@@ -1,0 +1,198 @@
+/**
+ * Serving a deployment's capture from one of the account's domains
+ * (capture.ts): the capture Worker bound to the deployment, then its route,
+ * against a stand-in for the calls it makes.
+ */
+
+import { describe, expect, it } from "vitest";
+import { CaptureRefused } from "../cloudflare.ts";
+import { domainOf, serveCapture, stopCapture } from "./capture.ts";
+import type { Release, ReleaseStore } from "./release.ts";
+import { ApiError, type Rest } from "./rest.ts";
+
+const ACCOUNT = "acc-1";
+
+const RELEASE = {
+	version: "v2",
+	capture: {
+		metadata: {
+			main_module: "index.js",
+			bindings: [
+				{ type: "service", name: "PLOVENT", service: "{{name}}", entrypoint: "Site" },
+				{ type: "plain_text", name: "CAPTURE_PATH", text: "/_p" },
+			],
+		},
+		modules: [{ name: "index.js", key: "capture/modules/index.js" }],
+	},
+} as unknown as Release;
+
+const store: ReleaseStore = {
+	release: async () => RELEASE,
+	file: async () => new Blob(["export default {}"]),
+};
+
+/** The account and its zones as Cloudflare would answer, and what was asked of them. */
+function standIn(
+	zones: { id: string; name: string; status?: string; account?: string }[],
+	routes: Record<string, { id: string; pattern: string; script?: string }[]> = {},
+	{ zoneScopes = true }: { zoneScopes?: boolean } = {},
+) {
+	const calls: string[] = [];
+	const uploads: Record<string, unknown>[] = [];
+	const scripts = new Set<string>(["acme-capture-old"]);
+	const missing = (path: string) => new ApiError(404, [10007], "not found", path);
+	const api = {
+		accountId: ACCOUNT,
+		find: async (path: string) => {
+			const script = /\/workers\/scripts\/([^/]+)\/settings/u.exec(path)?.[1];
+			return script && scripts.has(script) ? {} : null;
+		},
+		delete: async (path: string) => {
+			calls.push(`DELETE ${path}`);
+			const script = /\/workers\/scripts\/([^/?]+)/u.exec(path)?.[1];
+			if (script) scripts.delete(script);
+			return null;
+		},
+		form: async (method: string, path: string, form: FormData) => {
+			calls.push(`${method} ${path.replace(/\?.*$/u, "")}`);
+			uploads.push(JSON.parse(await (form.get("metadata") as Blob).text()));
+			const script = /\/workers\/scripts\/([^/?]+)/u.exec(path)?.[1];
+			if (script) scripts.add(script);
+			return {};
+		},
+		zone: async (method: string, path: string, body?: unknown) => {
+			calls.push(`${method} /zones${path}`);
+			if (!zoneScopes) throw new ApiError(403, [10000], "Authentication error", path);
+			if (path.startsWith("?")) {
+				const name = new URLSearchParams(path.slice(1)).get("name");
+				return zones
+					.filter((zone) => name === null || zone.name === name)
+					.map((zone) => ({
+						id: zone.id,
+						name: zone.name,
+						status: zone.status ?? "active",
+						account: { id: zone.account ?? ACCOUNT },
+					}));
+			}
+			const [, zone, , , route] = path.split("/");
+			if (!zone) throw missing(path);
+			const held = (routes[zone] ??= []);
+			if (method === "GET") return held;
+			if (method === "POST") {
+				held.push({ id: `r${held.length + 1}`, ...(body as { pattern: string; script: string }) });
+				return {};
+			}
+			if (method === "PUT") {
+				const at = held.findIndex((one) => one.id === route);
+				held[at] = { id: route ?? "", ...(body as { pattern: string; script: string }) };
+				return {};
+			}
+			routes[zone] = held.filter((one) => one.id !== route);
+			return null;
+		},
+	} as unknown as Rest;
+	return { api, calls, uploads, scripts, routes };
+}
+
+const serve = (cloudflare: ReturnType<typeof standIn>, domain: string, release = RELEASE) =>
+	serveCapture(
+		{ api: cloudflare.api, zones: cloudflare.api.zone, store, release, fetch },
+		"acme",
+		domain,
+	);
+
+describe("a domain typed", () => {
+	it("is read as a zone's name would be", () => {
+		expect(domainOf(" https://Shop.Example.com/pricing ")).toBe("shop.example.com");
+		expect(domainOf("example.com.")).toBe("example.com");
+		expect(domainOf("localhost")).toBeUndefined();
+		expect(domainOf("not a domain")).toBeUndefined();
+	});
+});
+
+describe("serving capture from a domain", () => {
+	it("uploads the capture Worker bound to the deployment, then routes the domain's /_p to it", async () => {
+		const cloudflare = standIn([{ id: "z1", name: "example.com" }]);
+		await expect(serve(cloudflare, "shop.example.com")).resolves.toEqual({
+			host: "shop.example.com",
+			path: "/_p",
+			script: "acme-capture",
+		});
+		expect(cloudflare.uploads[0]?.bindings).toContainEqual({
+			type: "service",
+			name: "PLOVENT",
+			service: "acme",
+			entrypoint: "Site",
+		});
+		expect(cloudflare.routes.z1).toEqual([
+			{ id: "r1", pattern: "shop.example.com/_p/*", script: "acme-capture" },
+		]);
+	});
+
+	it("points a route it made before at the Worker again, rather than making a second", async () => {
+		const cloudflare = standIn([{ id: "z1", name: "example.com" }], {
+			z1: [{ id: "r9", pattern: "example.com/_p/*", script: "acme-capture" }],
+		});
+		await serve(cloudflare, "example.com");
+		expect(cloudflare.routes.z1).toEqual([
+			{ id: "r9", pattern: "example.com/_p/*", script: "acme-capture" },
+		]);
+	});
+
+	it("refuses, before it changes anything it can't take back, where it can't", async () => {
+		const refusal = (promise: Promise<unknown>) =>
+			promise.then(
+				() => "served",
+				(error: unknown) => (error instanceof CaptureRefused ? error.code : error),
+			);
+		expect(await refusal(serve(standIn([]), "example.com"))).toBe("domain-elsewhere");
+		expect(
+			await refusal(
+				serve(standIn([{ id: "z1", name: "example.com", account: "other" }]), "example.com"),
+			),
+		).toBe("domain-elsewhere");
+		expect(
+			await refusal(
+				serve(standIn([{ id: "z1", name: "example.com", status: "pending" }]), "example.com"),
+			),
+		).toBe("domain-pending");
+		const taken = standIn([{ id: "z1", name: "example.com" }], {
+			z1: [{ id: "r1", pattern: "example.com/_p/*", script: "someone-elses" }],
+		});
+		expect(await refusal(serve(taken, "example.com"))).toBe("route-taken");
+		expect(taken.routes.z1).toEqual([
+			{ id: "r1", pattern: "example.com/_p/*", script: "someone-elses" },
+		]);
+		const old = { ...RELEASE, capture: undefined } as Release;
+		expect(
+			await refusal(serve(standIn([{ id: "z1", name: "example.com" }]), "example.com", old)),
+		).toBe("capture-release");
+	});
+});
+
+describe("taking capture off its domains", () => {
+	it("takes the routes running its capture Worker, then the Worker, and leaves others' routes", async () => {
+		const cloudflare = standIn([{ id: "z1", name: "example.com" }], {
+			z1: [
+				{ id: "r1", pattern: "example.com/_p/*", script: "acme-capture" },
+				{ id: "r2", pattern: "example.com/api/*", script: "someone-elses" },
+			],
+		});
+		await serve(cloudflare, "example.com");
+		const removed = await stopCapture({ api: cloudflare.api, zones: cloudflare.api.zone }, "acme");
+		expect(removed).toEqual(["route example.com/_p/*", "Worker acme-capture"]);
+		expect(cloudflare.routes.z1).toEqual([
+			{ id: "r2", pattern: "example.com/api/*", script: "someone-elses" },
+		]);
+		expect(cloudflare.scripts.has("acme-capture")).toBe(false);
+	});
+
+	it("still takes the Worker where the zones can't be read, and nothing where there is none", async () => {
+		const cloudflare = standIn([{ id: "z1", name: "example.com" }], {}, { zoneScopes: false });
+		cloudflare.scripts.add("acme-capture");
+		expect(await stopCapture({ api: cloudflare.api, zones: cloudflare.api.zone }, "acme")).toEqual([
+			"Worker acme-capture",
+		]);
+		expect(await stopCapture({ api: cloudflare.api, zones: undefined }, "acme")).toEqual([]);
+	});
+});

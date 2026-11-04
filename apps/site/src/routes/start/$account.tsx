@@ -14,6 +14,8 @@ export const Route = createFileRoute("/start/$account")({
 		name?: string;
 		location?: string;
 		taken?: string;
+		served?: string;
+		at?: string;
 	} => ({
 		...(typeof search.error === "string" ? { error: search.error } : {}),
 		...(search.needs === "workers-paid" ? { needs: "workers-paid" as const } : {}),
@@ -22,6 +24,11 @@ export const Route = createFileRoute("/start/$account")({
 		...(typeof search.location === "string" ? { location: search.location } : {}),
 		// What held the names the install would give, as kinds the form has words for.
 		...(typeof search.taken === "string" ? { taken: search.taken } : {}),
+		// A deployment's capture just served from a domain, and where.
+		...(typeof search.served === "string" ? { served: search.served } : {}),
+		...(typeof search.at === "string" && /^https:\/\/[a-z0-9.-]+\/[a-z0-9_-]+$/u.test(search.at)
+			? { at: search.at }
+			: {}),
 	}),
 	loader: ({ params }) => loadAccount({ data: params.account }),
 	head: ({ loaderData }) => ({
@@ -32,7 +39,7 @@ export const Route = createFileRoute("/start/$account")({
 
 function Account() {
 	const { person, account, branch, origin, near, unfinished, traffic } = Route.useLoaderData();
-	const { error, needs, name, location, taken } = Route.useSearch();
+	const { error, needs, name, location, taken, served, at } = Route.useSearch();
 	return (
 		<AccountScreen
 			person={person}
@@ -45,6 +52,7 @@ function Account() {
 			near={near}
 			unfinished={unfinished}
 			traffic={traffic}
+			served={served && at ? { name: served, at } : undefined}
 		/>
 	);
 }

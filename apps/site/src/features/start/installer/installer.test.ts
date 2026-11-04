@@ -331,6 +331,9 @@ function fakeCloudflare() {
 				return new Response(null, { status: 204 });
 			return Response.json({ error: { message: `the stand-in has no ${at}` } }, { status: 404 });
 		}
+		// The account has no domains here: nothing serves capture from one.
+		if (url.pathname.startsWith("/client/v4/zones"))
+			return Response.json({ success: true, errors: [], result: [] });
 		const path = url.pathname.replace(`/client/v4/accounts/${ACCOUNT}`, "");
 		const body =
 			typeof init.body === "string"

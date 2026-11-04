@@ -10,6 +10,7 @@
  */
 
 import {
+	CaptureRefused,
 	type Cloudflare,
 	CloudflareError,
 	InstallRefused,
@@ -30,6 +31,7 @@ import {
 } from "./install.ts";
 import type { SignIn } from "./installer/grant.ts";
 import { DASH, TokenError, tokensFrom } from "./installer/oauth.ts";
+import { serveCapture } from "./installer/capture.ts";
 import { latestRelease, type Release, releaseAt } from "./installer/release.ts";
 import { ApiError, rest } from "./installer/rest.ts";
 import {
@@ -465,6 +467,22 @@ export function cloudflareApi(
 				throw error;
 			}
 			return id;
+		},
+		serveCapture: async (grant, account, { name, domain }) => {
+			const deployment = account.deployments.find((one) => one.name === name);
+			if (!deployment) throw new CloudflareError(`${account.name} has no deployment named ${name}`);
+			// The deployment must take a visitor's capture passed on as theirs, which releases since
+			// 2026-11-05 do: one running another release than the site's is updated first.
+			if (deployment.release !== account.release)
+				throw new CaptureRefused("capture-release", `${name} runs another release than the site's`);
+			const store = releaseAt(await newest(), fetcher);
+			const api = rest(grant.token, account.id, fetcher);
+			const { host, path } = await serveCapture(
+				{ api, zones: api.zone, store, release: await store.release(), fetch: fetcher },
+				name,
+				domain,
+			);
+			return { host, path };
 		},
 		install: async (grant, account, { name, location, by }) => {
 			const id = randomToken();

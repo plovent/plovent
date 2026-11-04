@@ -64,6 +64,18 @@ export const mayMakeTokens = (scopes: readonly string[]) => scopes.includes(TOKE
 export const TRAFFIC_SCOPES = ["account-analytics.read", "zone.read"] as const;
 
 /**
+ * Serving a deployment's capture from one of the account's domains
+ * (installer/capture.ts): finding the domain's zone and putting a route on
+ * it, beside Workers Admin for its capture Worker. Asked for only then.
+ * Removing a deployment asks for them too, optional, to take those routes.
+ */
+export const DOMAIN_SCOPES = ["zone.read", "workers-routes.write"] as const;
+
+/** Whether a grant may serve capture from a domain. */
+export const mayServeCapture = (scopes: readonly string[]) =>
+	[...DOMAIN_SCOPES, INSTALL_SCOPES[0]].every((scope) => scopes.includes(scope));
+
+/**
  * Tagging what an install makes as its own (installer/tags.ts): asked for
  * with installing, optional, as an install goes on untagged without them.
  */
@@ -121,6 +133,15 @@ export interface Cloudflare {
 		account: Account,
 		options: { name: string; data: boolean; by: string },
 	): Promise<string>;
+	/**
+	 * Serves a deployment's capture from one of the account's own domains, at
+	 * once: its capture Worker on `<domain>/_p/*`. Where it now serves.
+	 */
+	serveCapture(
+		grant: Grant,
+		account: Account,
+		options: { name: string; domain: string },
+	): Promise<{ host: string; path: string }>;
 	/** Starts installing Plovent in an account, for the person `by`; the install's id. */
 	install(
 		grant: Grant,
@@ -182,6 +203,15 @@ export class InstallRefused extends CloudflareError {
 		super(message);
 		this.code = code;
 		this.taken = taken;
+	}
+}
+
+/** Serving capture from a domain refused, before anything was made, for a reason the screen can say. */
+export class CaptureRefused extends CloudflareError {
+	readonly code: "capture-release" | "domain-elsewhere" | "domain-pending" | "route-taken";
+	constructor(code: CaptureRefused["code"], message: string) {
+		super(message);
+		this.code = code;
 	}
 }
 
@@ -328,6 +358,11 @@ export function fakeCloudflare(now: () => number = Date.now): Cloudflare {
 					r: { data },
 				} satisfies FakeInstallId),
 			),
+		serveCapture: async (_grant, account, { name, domain }) => {
+			if (!account.deployments.some((one) => one.name === name))
+				throw new CloudflareError(`${account.name} has no deployment named ${name}`);
+			return { host: domain, path: "/_p" };
+		},
 		install: async (_grant, account, { name, location }) => {
 			if (account.id === "acc-unknown-free") throw new NeedsWorkersPaid();
 			return btoa(

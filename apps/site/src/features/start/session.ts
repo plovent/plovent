@@ -50,6 +50,8 @@ export interface Trip {
 	update?: { accountId: string; name: string };
 	/** A deployment to remove, its name typed to confirm, and whether its data goes too. */
 	uninstall?: { accountId: string; name: string; data: boolean };
+	/** A deployment whose capture to serve from one of the account's domains. */
+	serve?: { accountId: string; name: string; domain: string };
 }
 
 const text = (name: string) => {

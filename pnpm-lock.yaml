@@ -616,6 +616,12 @@ importers:
         specifier: 'catalog:'
         version: 4.1.11(@opentelemetry/api@1.9.1)(@types/node@24.13.6)(jsdom@30.1.0(@noble/hashes@2.4.0))(vite@8.3.1(@types/node@24.13.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
+  apps/capture:
+    dependencies:
+      '@plovent/worker':
+        specifier: workspace:*
+        version: link:../../packages/worker
+
   apps/edge-self:
     dependencies:
       '@plovent/adapters':

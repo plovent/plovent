@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["@cloudflare/workers-types"],
+    // @plovent/worker as its source is, not as it was last packed.
+    "customConditions": ["@plovent/source"]
+  },
+  "include": ["src/**/*.ts"]
+}

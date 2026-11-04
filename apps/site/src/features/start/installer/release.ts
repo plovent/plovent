@@ -50,6 +50,12 @@ export interface Release {
 	edge: WorkerBundle;
 	auth: WorkerBundle;
 	/**
+	 * The Worker that serves a deployment's capture from a site's own domain
+	 * (apps/capture, installer/capture.ts), bound to `{{name}}`. Missing from
+	 * releases before 2026-11-05, which can't serve it.
+	 */
+	capture?: WorkerBundle;
+	/**
 	 * The edge Worker's schedules (its hourly sweep), which an upload doesn't
 	 * carry. Missing from releases before 2026-11-03, whose installs had none.
 	 */

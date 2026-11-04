@@ -1,0 +1,15 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  // A deployment's capture, served from a site's own domain on a route,
+  // `<domain>/_p/*`, which "Serve from your domain" on /start puts there
+  // (apps/site/src/features/start/installer/capture.ts): each request passed
+  // on to the deployment through its `Site` entrypoint as the visitor's
+  // (@plovent/worker's `proxyCapture`). A release builds it with the
+  // deployment's name for `service`; this config is for that build alone.
+  "name": "plovent-capture",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-15",
+  "services": [{ "binding": "PLOVENT", "service": "plovent", "entrypoint": "Site" }],
+  "vars": { "CAPTURE_PATH": "/_p" },
+  "observability": { "enabled": true },
+}

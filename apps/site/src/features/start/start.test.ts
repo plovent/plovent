@@ -154,6 +154,7 @@ describe("what an install makes", () => {
 			tablesToken: "acme-analytics-tables",
 			analyticsToken: "acme-analytics-analytics",
 			token: "acme-analytics-updates",
+			capture: "acme-analytics-capture",
 		});
 		for (const name of Object.values(parts).flat())
 			expect(name.replaceAll("_", "-")).toMatch(/^acme-analytics/u);
@@ -180,9 +181,10 @@ describe("what an install makes", () => {
 			.map((step) => step.detail)
 			.join(" ");
 		// The container application is the daily job's, said as the daily job; the streams, named by
-		// their columns too, are said as one for each table.
+		// their columns too, are said as one for each table; capture's Worker isn't an install's.
 		for (const [part, name] of Object.entries(partsOf("acme")))
-			if (part !== "application" && part !== "streams") expect(said).toContain(name);
+			if (part !== "application" && part !== "streams" && part !== "capture")
+				expect(said).toContain(name);
 	});
 });
 

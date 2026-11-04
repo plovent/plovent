@@ -79,11 +79,19 @@ Each is found before what serves changes, or leaves the old release serving. Fix
 | The new version didn't answer in five minutes          | Nothing else changed, and the old one serves on. Try again, or ask for help with the release  |
 | It stopped answering on the new release                | The old one is back. Where the release changed its Durable Objects, it can't be: ask for help |
 
+## Serving capture from your domain
+
+A site with Plovent's script tag sends its events to the deployment's own address. **Serve capture from your domain**, on the account's screen, has it send them to your site's domain instead, at `/_p`, where blockers that go by a list of analytics domains leave them alone. Type the domain; it must be on the same Cloudflare account as the deployment, and active there.
+
+It asks Cloudflare again, for Workers Admin, Zone Read and Workers Routes Write, and puts one Worker, `my-plovent-capture`, on one route, `example.com/_p/*`. The Worker passes each request on to `my-plovent` through a service binding, with where Cloudflare placed the visitor, so they count as if sent straight to it. Nothing else of the site changes. Then set the tag's `apiHost` to `https://example.com/_p`.
+
+It refuses a domain on another account, one not yet active on Cloudflare, one whose `/_p` another Worker serves, and a deployment running an older release than the site's: update it first. A site built with the Vite plugin or the Astro integration and bound to the deployment [serves `/_p` itself](/docs/install#your-sites-server), and needs none of this.
+
 ## Removing
 
-**Remove a deployment**, folded away at the foot of the account's screen, wants its name typed to confirm. It asks Cloudflare again, with Account API Tokens Write switched on, as its tokens go too.
+**Remove a deployment**, folded away at the foot of the account's screen, wants its name typed to confirm. It asks Cloudflare again, with Account API Tokens Write switched on, as its tokens go too, and Zone Read and Workers Routes Write, to take any route serving its capture from a domain.
 
-- **Keep it** removes the Workers `my-plovent` and `my-plovent-auth`, its tables' streams, queues, daily job and tokens. The bucket `my-plovent-events` and the database `my-plovent-auth` stay, with every event and account in them: installing `my-plovent` again carries them on.
+- **Keep it** removes the Workers `my-plovent`, `my-plovent-auth` and `my-plovent-capture`, with its routes, its tables' streams, queues, daily job and tokens. The bucket `my-plovent-events` and the database `my-plovent-auth` stay, with every event and account in them: installing `my-plovent` again carries them on.
 - **Delete it too** removes those, then the bucket and the database, with every event, recording and account in them, for good.
 
 Only what bears the deployment's exact names goes, never a name that only starts with it. If removing stops, try it again: what is already gone is passed over.

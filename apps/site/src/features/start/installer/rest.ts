@@ -64,6 +64,8 @@ export interface Rest {
 	catalog<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<T>;
 	/** A call outside the account, as the assets upload is, with a token of its own. */
 	raw<T>(url: string, init: RequestInit): Promise<T>;
+	/** `path` under `/zones`, the account's domains', with the same token: `?name=…`, `/<id>/workers/routes`. */
+	zone<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T>;
 }
 
 export function rest(token: string, accountId: string, fetcher: typeof fetch = fetch): Rest {
@@ -94,9 +96,14 @@ export function rest(token: string, accountId: string, fetcher: typeof fetch = f
 		}
 		return body.result;
 	};
-	const call = <T>(method: string, path: string, body?: unknown) =>
+	const call = <T>(
+		method: string,
+		path: string,
+		body?: unknown,
+		under = `/accounts/${accountId}`,
+	) =>
 		send<T>(
-			`${API}/accounts/${accountId}${path}`,
+			`${API}${under}${path}`,
 			{
 				method,
 				headers: {
@@ -123,6 +130,7 @@ export function rest(token: string, accountId: string, fetcher: typeof fetch = f
 		put: (path, body) => call("PUT", path, body),
 		patch: (path, body) => call("PATCH", path, body),
 		delete: (path) => call("DELETE", path),
+		zone: (method, path, body) => call(method, path, body, "/zones"),
 		form: (method, path, form, headers = {}) =>
 			send(
 				`${API}/accounts/${accountId}${path}`,

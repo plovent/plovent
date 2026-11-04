@@ -1,12 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
 
 import {
+	DOMAIN_SCOPES,
 	INSTALL_SCOPES,
 	SIGN_IN_SCOPES,
 	TRAFFIC_SCOPES,
 	TAG_SCOPES,
 	TOKEN_SCOPES,
 } from "../../../features/start/cloudflare.ts";
+import { domainOf } from "../../../features/start/installer/capture.ts";
 import { RENEW_SCOPE } from "../../../features/start/installer/oauth.ts";
 import { LOCATIONS } from "../../../features/start/journey.ts";
 import { challengeOf, randomToken } from "../../../features/start/seal.ts";
@@ -22,7 +24,10 @@ import { cloudflareOf, type PendingInstall, startTrip } from "../../../features/
  * asks for the same, to remove what a stopped install made;
  * `?account=&update=<deployment>` asks for the same, to update it; and
  * `?account=&uninstall=<deployment>&confirm=<its name, typed>[&data=1]`, to
- * remove it, its data too where asked: not without its name typed.
+ * remove it, its data too where asked: not without its name typed, asking
+ * besides for the zone scopes, to take any route serving its capture; and
+ * `?account=&serve=<deployment>&domain=<domain>`, to serve its capture from
+ * one of the account's domains: Workers Admin and the zone scopes only.
  */
 export const Route = createFileRoute("/auth/cloudflare/")({
 	server: {
@@ -35,6 +40,12 @@ export const Route = createFileRoute("/auth/cloudflare/")({
 				const carry = carryOf(url.searchParams);
 				const update = updateOf(url.searchParams);
 				const uninstall = uninstallOf(url.searchParams);
+				const serve = serveOf(url.searchParams);
+				if (serve === "no-domain")
+					return Response.redirect(
+						`${url.origin}/start/${encodeURIComponent(url.searchParams.get("account") ?? "")}?error=no-domain`,
+						302,
+					);
 				if (uninstall === "unconfirmed")
 					return Response.redirect(
 						`${url.origin}/start/${encodeURIComponent(url.searchParams.get("account") ?? "")}?error=unconfirmed`,
@@ -50,6 +61,7 @@ export const Route = createFileRoute("/auth/cloudflare/")({
 						...(carry ? { carry } : {}),
 						...(update ? { update } : {}),
 						...(uninstall ? { uninstall } : {}),
+						...(serve ? { serve } : {}),
 					},
 					set.secret,
 				);
@@ -59,8 +71,16 @@ export const Route = createFileRoute("/auth/cloudflare/")({
 					redirectUri: `${url.origin}/auth/cloudflare/callback`,
 					// All an install takes, at once, so it never stops halfway to ask. An install's may
 					// renew, so it never stops to ask again either; signing in's may not.
-					scopes:
-						carry || install || update || uninstall
+					scopes: serve
+						? [
+								...new Set([
+									...SIGN_IN_SCOPES,
+									...TRAFFIC_SCOPES,
+									INSTALL_SCOPES[0],
+									...DOMAIN_SCOPES,
+								]),
+							]
+						: carry || install || update || uninstall
 							? [
 									...new Set([
 										...SIGN_IN_SCOPES,
@@ -68,6 +88,7 @@ export const Route = createFileRoute("/auth/cloudflare/")({
 										...INSTALL_SCOPES,
 										...TAG_SCOPES,
 										...TOKEN_SCOPES,
+										...(uninstall ? DOMAIN_SCOPES : []),
 										RENEW_SCOPE,
 									]),
 								]
@@ -95,6 +116,15 @@ function uninstallOf(params: URLSearchParams) {
 	if (!accountId || !name) return undefined;
 	if (params.get("confirm")?.trim() !== name) return "unconfirmed" as const;
 	return { accountId, name, data: params.get("data") === "1" };
+}
+
+/** The deployment whose capture to serve from a domain; "no-domain" where what was typed isn't one. */
+function serveOf(params: URLSearchParams) {
+	const accountId = params.get("account");
+	const name = params.get("serve");
+	if (!accountId || !name) return undefined;
+	const domain = domainOf(params.get("domain") ?? "");
+	return domain ? { accountId, name, domain } : ("no-domain" as const);
 }
 
 /** The deployment to update, or none: the callback checks it's there. */

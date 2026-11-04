@@ -111,7 +111,7 @@ The client starts from a module script the plugin adds to each HTML page. Where 
 </script>
 ```
 
-`apiHost` is your deployment's URL with `/posthog`. Each extension loads its own module from beside the script, so keep the version pinned. jsDelivr is a third party: it sees each visitor's address, and your deployment's privacy notice does not name it. To keep it out, serve the same files, `dist/plovent-*.min.*` from the `@plovent/browser` package, from your own site, and point the tag at them. This path uploads no source maps.
+`apiHost` is your deployment's URL with `/posthog`, or, once [/start serves capture from your domain](/docs/start#serving-capture-from-your-domain), `https://<your domain>/_p`. Each extension loads its own module from beside the script, so keep the version pinned. jsDelivr is a third party: it sees each visitor's address, and your deployment's privacy notice does not name it. To keep it out, serve the same files, `dist/plovent-*.min.*` from the `@plovent/browser` package, from your own site, and point the tag at them. This path uploads no source maps.
 
 ## From your code
 

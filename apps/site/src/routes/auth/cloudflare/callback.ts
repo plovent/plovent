@@ -1,10 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 
 import {
+	CaptureRefused,
 	CloudflareError,
 	InstallRefused,
 	mayInstall,
 	mayMakeTokens,
+	mayServeCapture,
 	NeedsWorkersPaid,
 } from "../../../features/start/cloudflare.ts";
 import { branchOf, nameProblem } from "../../../features/start/journey.ts";
@@ -37,6 +39,7 @@ export const Route = createFileRoute("/auth/cloudflare/callback")({
 				const carry = trip?.carry;
 				const update = trip?.update;
 				const uninstall = trip?.uninstall;
+				const serve = trip?.serve;
 				// Back where the person came from, with why, and an install's form as they left it.
 				const back = (error: string, taken: readonly string[] = []) => {
 					if (carry)
@@ -54,6 +57,7 @@ export const Route = createFileRoute("/auth/cloudflare/callback")({
 						);
 					if (update) return to(`/start/${update.accountId}?error=${error}`);
 					if (uninstall) return to(`/start/${uninstall.accountId}?error=${error}`);
+					if (serve) return to(`/start/${serve.accountId}?error=${error}`);
 					return to(`/start?error=${error}`);
 				};
 				const code = url.searchParams.get("code");
@@ -69,7 +73,10 @@ export const Route = createFileRoute("/auth/cloudflare/callback")({
 					const canInstall = mayInstall(grant.scopes);
 					const canMakeTokens = mayMakeTokens(grant.scopes);
 					const own = await sessionOf(set.secret);
-					if ((!install && !carry && !update && !uninstall) || own?.person.id !== person.id)
+					if (
+						(!install && !carry && !update && !uninstall && !serve) ||
+						own?.person.id !== person.id
+					)
 						await startSession(
 							{ person, token: grant.token, canMakeTokens },
 							grant.expiresAt,
@@ -104,6 +111,24 @@ export const Route = createFileRoute("/auth/cloudflare/callback")({
 							by: person.id,
 						});
 						return to(`/start/${account.id}/install/${encodeURIComponent(id)}`);
+					}
+					if (serve) {
+						// Switched off on Cloudflare's screen, the domain's scopes weren't granted.
+						if (!mayServeCapture(grant.scopes)) return back("narrowed");
+						const account = (await set.cloudflare.accounts(grant.token)).find(
+							(one) => one.id === serve.accountId,
+						);
+						if (!account) return back("unavailable-install");
+						const served = await set.cloudflare.serveCapture(grant, account, {
+							name: serve.name,
+							domain: serve.domain,
+						});
+						return to(
+							`/start/${account.id}?${new URLSearchParams({
+								served: serve.name,
+								at: `https://${served.host}${served.path}`,
+							})}`,
+						);
 					}
 					if (uninstall) {
 						// Its tokens go too, which takes the token scope as installing did.
@@ -141,6 +166,7 @@ export const Route = createFileRoute("/auth/cloudflare/callback")({
 						return to(`/start/${install.accountId}?needs=workers-paid`);
 					// Refused before anything was made, for a reason the form can say.
 					if (error instanceof InstallRefused) return back(error.code, error.taken);
+					if (error instanceof CaptureRefused) return back(error.code);
 					// Otherwise the page can't say why, so the Worker's logs do.
 					reportError("Cloudflare's callback failed", error);
 					return back(error instanceof CloudflareError ? "refused" : "failed");

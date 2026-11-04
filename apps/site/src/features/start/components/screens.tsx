@@ -178,6 +178,7 @@ export function AccountScreen({
 	near,
 	unfinished = NONE,
 	traffic = null,
+	served,
 }: {
 	person: Person;
 	account: Account;
@@ -200,6 +201,8 @@ export function AccountScreen({
 	unfinished?: Install[];
 	/** What the account's sites drew last week, where Cloudflare said. */
 	traffic?: Traffic | null;
+	/** A deployment whose capture was just served from a domain, and where. */
+	served?: { name: string; at: string } | undefined;
 }) {
 	if (needsWorkersPaid && branch.kind === "install")
 		return <UpgradeScreen person={person} account={account} found />;
@@ -212,6 +215,7 @@ export function AccountScreen({
 					deployments={[branch.deployment]}
 					unfinished={unfinished}
 					error={error}
+					served={served}
 				/>
 			);
 		case "choose":
@@ -222,6 +226,7 @@ export function AccountScreen({
 					deployments={branch.deployments}
 					unfinished={unfinished}
 					error={error}
+					served={served}
 				/>
 			);
 		case "install":
@@ -249,12 +254,14 @@ function OpenScreen({
 	deployments,
 	unfinished,
 	error,
+	served,
 }: {
 	person: Person;
 	account: Account;
 	deployments: Deployment[];
 	unfinished: Install[];
 	error?: string | undefined;
+	served?: { name: string; at: string } | undefined;
 }) {
 	const one = deployments.length === 1;
 	return (
@@ -285,6 +292,9 @@ function OpenScreen({
 				</ChoiceList>
 			</Panel>
 			<Updates account={account} deployments={deployments} error={error} />
+			{account.canDeploy && (
+				<ServeCapture account={account} deployments={deployments} error={error} served={served} />
+			)}
 			{account.canDeploy && (
 				<RemoveDeployment account={account} deployments={deployments} error={error} />
 			)}
@@ -369,6 +379,113 @@ function RemoveDeployment({
 						<SubmitButton>
 							{data === "delete" ? "Remove it and its data" : "Remove it"}
 						</SubmitButton>
+					</Form>
+				</Stack>
+			</details>
+		</Panel>
+	);
+}
+
+/** What /start/<account>?error= says, back from serving capture from a domain. */
+const SERVE_ERRORS: Record<string, string> = {
+	"no-domain": "That isn't a domain. Type one such as example.com.",
+	"domain-elsewhere":
+		"That domain isn't on this Cloudflare account. Capture can be served only from a domain on the account Plovent runs on.",
+	"domain-pending":
+		"That domain isn't active on Cloudflare yet: its nameservers must point to Cloudflare first.",
+	"route-taken":
+		"Another Worker already serves /_p on that domain. Take its route off first, or use another domain.",
+	"capture-release": "That deployment runs an older release: update it first, above.",
+};
+
+/**
+ * Serving a deployment's capture from one of the account's domains, for a
+ * site with Plovent's script tag: its capture Worker on `<domain>/_p/*`
+ * (installer/capture.ts). A site built with the Vite plugin or the Astro
+ * integration and bound to the deployment serves `/_p` itself. Folded away
+ * until it's done, or went wrong.
+ */
+function ServeCapture({
+	account,
+	deployments,
+	error,
+	served,
+}: {
+	account: Account;
+	deployments: Deployment[];
+	error?: string | undefined;
+	served?: { name: string; at: string } | undefined;
+}) {
+	const [chosen, setChosen] = useState(deployments[0]?.name ?? "");
+	const [domain, setDomain] = useState("");
+	const failed = error ? SERVE_ERRORS[error] : undefined;
+	const [problem, setProblem] = useState(failed);
+	const submit = () => {
+		if (
+			!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/iu.test(
+				domain
+					.trim()
+					.replace(/^https?:\/\//iu, "")
+					.replace(/\/.*$/u, ""),
+			)
+		) {
+			setProblem(SERVE_ERRORS["no-domain"]);
+			return;
+		}
+		live.capture("cta_clicked", { cta: "deployment_serve_capture" });
+		location.assign(
+			`/auth/cloudflare?${new URLSearchParams({ account: account.id, serve: chosen, domain: domain.trim() })}`,
+		);
+	};
+	return (
+		<Panel enter={280}>
+			<details open={served !== undefined || failed !== undefined}>
+				<summary>
+					<Text as="span" weight="medium">
+						Serve capture from your domain
+					</Text>
+				</summary>
+				<Stack gap="m" paddingTop="m">
+					{served ? (
+						<Stack gap="s">
+							<Text as="p" wrap="pretty">
+								{served.name}'s capture is served at {served.at}. Point your script tag there:
+							</Text>
+							<CopyCommand command={`apiHost: "${served.at}"`} />
+						</Stack>
+					) : (
+						<Text as="p" variant="small" tone="muted" wrap="pretty">
+							Your visitors' browsers send to your own domain, which blockers that go by a list of
+							analytics domains leave alone. A site built with Plovent's Vite plugin or Astro
+							integration, bound to the deployment, does this itself.
+						</Text>
+					)}
+					<Form onSubmit={submit}>
+						{deployments.length > 1 && (
+							<CardChoice
+								label="Deployment"
+								name="deployment"
+								options={deployments.map((one) => ({
+									id: one.name,
+									label: one.name,
+									note: new URL(one.url).host,
+								}))}
+								value={chosen}
+								onChange={setChosen}
+							/>
+						)}
+						<TextField
+							label="Your site's domain"
+							name="domain"
+							value={domain}
+							onChange={(value) => {
+								setDomain(value);
+								setProblem(undefined);
+							}}
+							hint="On this Cloudflare account: Plovent's Worker goes on its /_p, and nothing else of the site changes"
+							problem={problem}
+						/>
+						<SubmitButton>Serve from this domain</SubmitButton>
 					</Form>
 				</Stack>
 			</details>

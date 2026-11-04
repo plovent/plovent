@@ -122,6 +122,8 @@ export function partsOf(name: string) {
 		tablesToken: `${name}-tables`,
 		analyticsToken: `${name}-analytics`,
 		token: `${name}-updates`,
+		/** What serves its capture from a site's own domain, where asked (installer/capture.ts). */
+		capture: `${name}-capture`,
 	};
 }
 
