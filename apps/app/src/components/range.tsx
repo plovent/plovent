@@ -36,7 +36,6 @@ export function RangeChoice() {
 				onChange={(range) => {
 					setDraft(null);
 					setWrong(false);
-					setDraft(null);
 					choose(range);
 				}}
 			/>
