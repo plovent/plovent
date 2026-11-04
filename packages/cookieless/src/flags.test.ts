@@ -79,6 +79,44 @@ describe("the id /flags evaluates a cookieless visitor with", () => {
 		}
 	});
 
+	it("reads the address and user agent as ingest does: a relay's block, no versions", async () => {
+		const relay = { asn: 13335, asOrganization: "Cloudflare, Inc." };
+		const chrome = (version: number) =>
+			`Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version}.0.0.0 Safari/537.36`;
+		const [outcome] = await applyCookieless(
+			[
+				{
+					event: "$pageview",
+					distinct_id: COOKIELESS_SENTINEL,
+					timestamp: new Date(NOW).toISOString(),
+					uuid: crypto.randomUUID(),
+					properties: {
+						$cookieless_mode: true,
+						$host: "www.example.com",
+						$raw_user_agent: chrome(130),
+					},
+				},
+			],
+			{
+				project: PROJECT,
+				mode: 2,
+				timezone: "UTC",
+				ip: "104.28.0.10",
+				network: relay,
+				userAgent: null,
+				sentAt: null,
+				now: NOW,
+			},
+			store,
+		);
+		if (outcome?.kind !== "kept") throw new Error("not kept");
+		// The visitor's next request leaves from another address of the block, their browser updated.
+		const moved = asked({ ip: "104.28.0.77", network: relay, userAgent: chrome(131) });
+		expect(await idOf(moved)).toBe(outcome.event.distinct_id);
+		// Without the network, the address is a home's, exact: someone else.
+		expect(await idOf({ ...moved, network: null })).not.toBe(outcome.event.distinct_id);
+	});
+
 	it("is a different visitor's for a different address or user agent", async () => {
 		const one = await idOf(asked());
 		const otherAddress = await idOf(asked({ ip: "198.51.100.4" }));

@@ -50,6 +50,7 @@
  */
 
 import { DurableObject } from "cloudflare:workers";
+import { networkOf } from "@plovent/cookieless/portable";
 import { dedupeObjectName } from "@plovent/dedupe";
 import { type CapturedBatch, type EdgeOptions, ingestCaptured, type LabArm } from "@plovent/edge";
 import type { GeoContext, IngestResult } from "@plovent/ingest";
@@ -299,6 +300,7 @@ export abstract class LabBufferObject<
 			client: {
 				ip: request.headers.get("cf-connecting-ip"),
 				userAgent: request.headers.get("user-agent"),
+				network: networkOf(cf),
 			},
 			geo,
 		} satisfies Pick<CapturedBatch, "client" | "geo">);

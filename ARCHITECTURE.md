@@ -227,8 +227,8 @@ against the source of every current PostHog SDK before it went.
 
 The decoded batch is checked against its project — known, enabled, under its
 day's quota, as step 3 would — and sent to the ingest queue with what ingest
-reads of the request: where it came from, the address and user agent that
-cookieless mode hashes, and when the edge took it
+reads of the request: where it came from, the address, user agent and network
+that cookieless mode hashes, and when the edge took it
 ([apps/edge-self/src/ingest-queue.ts](apps/edge-self/src/ingest-queue.ts)).
 The SDK is answered 200 once the queue has all of it, so an answer means the
 batch is durable, as PostHog's capture answers once Kafka has it; a send that

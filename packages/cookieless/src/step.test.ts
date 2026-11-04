@@ -19,6 +19,7 @@ import type { CookielessOutcome } from "@plovent/ingest";
 import { COOKIELESS_SENTINEL, type WireEvent } from "@plovent/wire-posthog";
 import { beforeEach, describe, expect, it } from "vitest";
 import { uuidv7 } from "./hash.ts";
+import type { VisitorNetwork } from "./identity.ts";
 import { MemoryCookielessStore } from "./memory.ts";
 import {
 	applyCookieless,
@@ -103,6 +104,7 @@ beforeEach(() => {
 
 interface Asked {
 	ip?: string | null;
+	network?: VisitorNetwork | null;
 	requestUserAgent?: string | null;
 	at?: Date;
 	mode?: CookielessMode;
@@ -117,6 +119,7 @@ async function processBatch(events: WireEvent[], asked: Asked = {}): Promise<Coo
 			mode: asked.mode ?? 2,
 			timezone: "UTC",
 			ip: asked.ip === undefined ? "1.2.3.4" : asked.ip,
+			network: asked.network ?? null,
 			userAgent: asked.requestUserAgent ?? null,
 			sentAt: null,
 			now: (asked.at ?? now).getTime(),
@@ -489,7 +492,141 @@ describe("Plovent's inputs", () => {
 	});
 });
 
+/** posthog-js's event from a browser, its user agent `$raw_user_agent`. */
+const browsing = (at: Date, agent: string): WireEvent => ({
+	...cookieless(at),
+	properties: { ...(cookieless(at).properties as object), $raw_user_agent: agent },
+});
+
+const CHROME_130 =
+	"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
+const CHROME_131 = CHROME_130.replace("Chrome/130", "Chrome/131");
+const FIREFOX = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0";
+const PRIVATE_RELAY: VisitorNetwork = { asn: 36183, asOrganization: "Akamai Technologies, Inc." };
+const HOME: VisitorNetwork = { asn: 7922, asOrganization: "Comcast Cable Communications, LLC" };
+
+describe("the visitor as hashed (identity.ts)", () => {
+	it("keeps a visitor whose browser updated within the day, and their session", async () => {
+		const before = await processEvent(browsing(now, CHROME_130));
+		const after = await processEvent(browsing(aBitLater, CHROME_131), { at: aBitLater });
+		expect(after?.distinct_id).toBe(before?.distinct_id);
+		expect(props(after).$session_id).toBe(props(before).$session_id);
+		expect(props(after).$device_id).toBe(props(before).$device_id);
+	});
+
+	it("still tells two browsers on one address apart", async () => {
+		const chrome = await processEvent(browsing(now, CHROME_131));
+		const firefox = await processEvent(browsing(now, FIREFOX));
+		expect(firefox?.distinct_id).not.toBe(chrome?.distinct_id);
+	});
+
+	it("keeps a relay visitor whose address moved within its /24, and their session", async () => {
+		const first = await processEvent(event, { ip: "172.224.226.9", network: PRIVATE_RELAY });
+		const moved = await processEvent(eventABitLater, {
+			ip: "172.224.226.77",
+			network: PRIVATE_RELAY,
+			at: aBitLater,
+		});
+		expect(moved?.distinct_id).toBe(first?.distinct_id);
+		expect(props(moved).$session_id).toBe(props(first).$session_id);
+		const elsewhere = await processEvent(event, { ip: "172.224.227.9", network: PRIVATE_RELAY });
+		expect(elsewhere?.distinct_id).not.toBe(first?.distinct_id);
+	});
+
+	it("keeps a relay visitor whose IPv6 address moved within its /48", async () => {
+		const first = await processEvent(event, {
+			ip: "2a02:26f7:b380:1be0::1",
+			network: PRIVATE_RELAY,
+		});
+		const moved = await processEvent(event, {
+			ip: "2a02:26f7:b380:a32d::5",
+			network: PRIVATE_RELAY,
+		});
+		expect(moved?.distinct_id).toBe(first?.distinct_id);
+	});
+
+	it("keeps a home's neighbours apart: its IPv4 address is exact", async () => {
+		const one = await processEvent(event, { ip: "198.51.100.7", network: HOME });
+		const neighbour = await processEvent(event, { ip: "198.51.100.8", network: HOME });
+		const unknown = await processEvent(event, { ip: "198.51.100.8" });
+		expect(neighbour?.distinct_id).not.toBe(one?.distinct_id);
+		expect(unknown?.distinct_id).toBe(neighbour?.distinct_id);
+	});
+
+	it("keeps an IPv6 visitor through their device's new temporary address, and not the next link", async () => {
+		const morning = await processEvent(event, {
+			ip: "2001:db8:1234:5678:a1b2:c3d4:e5f6:789",
+			network: HOME,
+		});
+		const afternoon = await processEvent(event, {
+			ip: "2001:db8:1234:5678:1f2e::7988",
+			network: HOME,
+		});
+		const nextDoor = await processEvent(event, {
+			ip: "2001:db8:1234:5679:a1b2:c3d4:e5f6:789",
+			network: HOME,
+		});
+		expect(afternoon?.distinct_id).toBe(morning?.distinct_id);
+		expect(nextDoor?.distinct_id).not.toBe(morning?.distinct_id);
+	});
+
+	it("follows an identify through a relay's moved address and an update, in stateful mode", async () => {
+		await processEvent(
+			{ ...identifyEvent, properties: { ...props(identifyEvent), $raw_user_agent: CHROME_130 } },
+			{ ip: "172.224.226.9", network: PRIVATE_RELAY },
+		);
+		const before = await processEvent(browsing(now, CHROME_130), {
+			ip: "172.224.226.9",
+			network: PRIVATE_RELAY,
+		});
+		const after = await processEvent(browsing(aBitLater, CHROME_131), {
+			ip: "172.224.226.200",
+			network: PRIVATE_RELAY,
+			at: aBitLater,
+		});
+		expect(after?.distinct_id).toBe(before?.distinct_id);
+	});
+
+	it("keeps none of what it read: the stored event has no address, user agent or network", async () => {
+		const actual = await processEvent(
+			{
+				...browsing(now, CHROME_131),
+				properties: { ...props(browsing(now, CHROME_131)), $ip: "172.224.226.9" },
+			},
+			{ ip: "172.224.226.9", network: PRIVATE_RELAY },
+		);
+		const stored = JSON.stringify(actual);
+		for (const part of ["172.224.226", "Chrome/", "Windows NT", "36183", "Akamai"]) {
+			expect(stored).not.toContain(part);
+		}
+	});
+});
+
 describe("the processor", () => {
+	it("hashes with the request's network", async () => {
+		const processorAt = (ip: string, network?: VisitorNetwork) =>
+			cookielessProcessor({
+				store,
+				mode: async () => 2,
+				timezone: () => "UTC",
+				request: { ip, userAgent: null, ...(network ? { network } : {}) },
+			});
+		const tenant = { project_id: PROJECT, enabled: true, quota: null };
+		const idAt = async (ip: string, network?: VisitorNetwork) => {
+			const [outcome] = await processorAt(ip, network).process(
+				tenant,
+				[event],
+				null,
+				now.getTime(),
+			);
+			return outcome?.kind === "kept" ? outcome.event.distinct_id : undefined;
+		};
+		expect(await idAt("172.224.226.9", PRIVATE_RELAY)).toBe(
+			await idAt("172.224.226.10", PRIVATE_RELAY),
+		);
+		expect(await idAt("172.224.226.9")).not.toBe(await idAt("172.224.226.10"));
+	});
+
 	it("records each warning type once an hour a project, off the batch", async () => {
 		const recorded: Array<{ project: string; types: string[] }> = [];
 		const processor = cookielessProcessor({
