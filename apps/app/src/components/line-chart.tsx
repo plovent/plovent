@@ -19,7 +19,7 @@ import { tooltip } from "@tanstack/charts/tooltip";
 
 import "virtual:kumo-chart.css";
 
-import { formatPeriod, formatPeriodTitle, startsDay } from "../lib/format.ts";
+import { formatPeriod, formatPeriodTitle, type Interval, startsDay } from "../lib/format.ts";
 
 interface Row {
 	i: number;
@@ -34,7 +34,12 @@ const FILL = "chart-fill";
 const X_TICKS = 5;
 
 /** The steps a time axis takes between labels, in periods, as ECharts rounds them. */
-const STEPS = { hour: [1, 2, 3, 4, 6, 12, 24], day: [1, 2, 3, 7, 14, 30], week: [1, 2, 4, 8, 13] };
+const STEPS: Record<Interval, number[]> = {
+	hour: [1, 2, 3, 4, 6, 12, 24],
+	day: [1, 2, 3, 7, 14, 30],
+	week: [1, 2, 4, 8, 13],
+	month: [1, 2, 3, 6, 12],
+};
 
 /** Below this many, a count's axis marks each whole number, as Kumo's minimum interval of 1 does. */
 const FEW = 5;
@@ -58,7 +63,7 @@ export function LineChart({
 }: {
 	/** Each period's start. */
 	periods: readonly string[];
-	interval: "hour" | "day" | "week";
+	interval: Interval;
 	/** The zone the periods were counted in. */
 	timeZone: string;
 	current: readonly number[];

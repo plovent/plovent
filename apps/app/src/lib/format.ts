@@ -25,21 +25,26 @@ export function formatFigure(kind: "unit" | "duration_s" | "percentage", value: 
 	return formatCount(value);
 }
 
+/** The intervals a line is drawn by. */
+export type Interval = "hour" | "day" | "week" | "month";
+
 /** A period's start on an axis, in the zone the answer was counted in. */
-export function formatPeriod(iso: string, interval: "hour" | "day" | "week", timeZone: string) {
+export function formatPeriod(iso: string, interval: Interval, timeZone: string) {
 	const date = new Date(iso);
-	return interval === "hour"
-		? new Intl.DateTimeFormat("en", { hour: "numeric", timeZone }).format(date)
-		: new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone }).format(date);
+	if (interval === "hour")
+		return new Intl.DateTimeFormat("en", { hour: "numeric", timeZone }).format(date);
+	if (interval === "month")
+		return new Intl.DateTimeFormat("en", { month: "short", year: "2-digit", timeZone }).format(
+			date,
+		);
+	return new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone }).format(date);
 }
 
 /** A period in full, as a chart's tooltip heads it: Oct 28, 3 PM. */
-export function formatPeriodTitle(
-	iso: string,
-	interval: "hour" | "day" | "week",
-	timeZone: string,
-) {
+export function formatPeriodTitle(iso: string, interval: Interval, timeZone: string) {
 	const date = new Date(iso);
+	if (interval === "month")
+		return new Intl.DateTimeFormat("en", { month: "long", year: "numeric", timeZone }).format(date);
 	const day = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone }).format(
 		date,
 	);
