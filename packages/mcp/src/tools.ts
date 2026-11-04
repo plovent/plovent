@@ -2128,6 +2128,21 @@ const TOOLS_ALL: readonly Tool[] = [
 		}),
 	},
 	{
+		name: "web_ai_bots",
+		title: "AI bots and the visits they send",
+		description:
+			"By AI company: its verified bots' requests to the project's zones, as Cloudflare counts them (crawlers run no JavaScript), split into assistant, search and training, with HTML pages read; the visits its assistants sent back; and pages read a visit. Without Cloudflare, the visits alone, `cloudflare.detail` saying why.",
+		scopes: ["query:read"],
+		feature: "query",
+		inputSchema: question("WebAiBots"),
+		outputSchema: answer("WebAiBotsAnswer"),
+		request: (args) => ({
+			method: "POST",
+			path: "/v0/query",
+			body: { ...args, kind: "web_ai_bots" },
+		}),
+	},
+	{
 		name: "heatmap",
 		title: "Heatmap",
 		description:

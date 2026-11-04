@@ -42,6 +42,11 @@
     // `rate_limit` and `client_rate_limit`, requests
     // a minute, over INGEST_RATE_LIMIT and INGEST_CLIENT_RATE_LIMIT; each a
     // positive whole number, or false for none.
+    // `cloudflare_zones`, the ids of the Cloudflare zones a site is served from
+    // (a zone's overview shows it), and `cloudflare_hosts` where a zone serves
+    // more than the site: what the AI bots report reads (API.md §5.49), each
+    // project's own. Without PROJECTS, CLOUDFLARE_ZONES and CLOUDFLARE_HOSTS,
+    // comma-separated.
     "PROJECTS": [{ "id": "default", "token": "{{project_token}}" }],
 
     // The parked products this deployment offers (API.md §3.12; ROADMAP.md,
@@ -205,7 +210,10 @@
     // at /v0/mcp is signed with a secret of its own, ADMIN_TOKEN until set:
     //   openssl rand -base64 32 | wrangler secret put MCP_STATE_SECRET
     // The health check (API.md §4.8) reads the rows Pipelines dropped with a
-    // Cloudflare API token holding Account Analytics Read on this account:
+    // Cloudflare API token holding Account Analytics Read on this account,
+    // and the web_ai_bots question (API.md §5.49) reads the requests AI bots
+    // made of each project's cloudflare_zones with it, which needs Analytics
+    // Read on those zones too (Zone, Analytics, Read):
     //   wrangler secret put ACCOUNT_ANALYTICS_TOKEN
     // With TABLES (below) and R2_CATALOG_TOKEN it also prices each question
     // from the tables' manifests before running it: dry runs, and the budget.

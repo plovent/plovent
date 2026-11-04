@@ -2171,7 +2171,9 @@ interface Env {
 	/**
 	 * A Cloudflare API token holding Account Analytics Read on the account
 	 * `R2_SQL_ACCOUNT_ID` names: the health check reads the rows Pipelines
-	 * dropped with it (API.md §4.8). Without it, they go unread.
+	 * dropped with it (API.md §4.8). Without it, they go unread. With
+	 * Analytics Read on the zones projects name in `cloudflare_zones` too,
+	 * `web_ai_bots` reads AI bots' requests of them (§5.49).
 	 *
 	 *   wrangler secret put ACCOUNT_ANALYTICS_TOKEN
 	 */
@@ -2704,6 +2706,8 @@ const worker = {
 			definitionCache: cacheApiEndpointCache(caches.default),
 			// What PostHog's SDKs fetch prompts by, a minute (API.md §5.42).
 			promptCache: cacheApiEndpointCache(caches.default),
+			// What Cloudflare said of AI bots' requests, as long as an answer keeps (API.md §5.49).
+			crawlers: { cache: cacheApiEndpointCache(caches.default) },
 			// What a share link shows, a minute; its views held to their rates (§5.47).
 			shareCache: cacheApiEndpointCache(caches.default),
 			...(env.INGEST_RATE ? { shareLimiter: shareLimiter(env.INGEST_RATE) } : {}),

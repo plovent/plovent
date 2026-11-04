@@ -187,7 +187,7 @@ export function stepsOf(name: string): Omit<Step, "state">[] {
 		{
 			id: "tokens",
 			label: "API tokens",
-			detail: `${parts.tablesToken}, which writes and reads its tables, and ${parts.analyticsToken}`,
+			detail: `${parts.tablesToken}, which writes and reads its tables, and ${parts.analyticsToken}, which reads the account's analytics and its sites'`,
 		},
 		{
 			id: "tables",

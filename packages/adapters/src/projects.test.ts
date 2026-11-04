@@ -179,6 +179,39 @@ describe("StaticProjectRegistry", () => {
 		expect(refused({}, { EVENTS_RETENTION_DAYS: "forever" })).toThrow("EVENTS_RETENTION_DAYS");
 	});
 
+	it("keeps each project's own Cloudflare zones and hosts, never the deployment's", () => {
+		const zone = "0123456789abcdef0123456789abcdef";
+		const registry = StaticProjectRegistry.fromVars({
+			CLOUDFLARE_ZONES: "ffffffffffffffffffffffffffffffff",
+			PROJECTS: [
+				{
+					...SITES[0],
+					cloudflare_zones: [zone.toUpperCase(), zone],
+					cloudflare_hosts: ["Shop.Example.com"],
+				},
+				SITES[1],
+			],
+		});
+		expect(registry.byId("shop")).toMatchObject({
+			cloudflare_zones: [zone],
+			cloudflare_hosts: ["shop.example.com"],
+		});
+		expect(registry.byId("blog")?.cloudflare_zones).toBeUndefined();
+		const one = StaticProjectRegistry.fromVars({
+			PROJECT_TOKEN: "phc_1",
+			PROJECT_ID: "default",
+			CLOUDFLARE_ZONES: `${zone}, `,
+		});
+		expect(one.defaultProject.cloudflare_zones).toEqual([zone]);
+		const refused = (entry: Record<string, unknown>) => () =>
+			StaticProjectRegistry.fromVars({ PROJECTS: [{ ...SITES[0], ...entry }] });
+		expect(refused({ cloudflare_zones: ["example.com"] })).toThrow("is not a zone id");
+		expect(refused({ cloudflare_zones: [zone], cloudflare_hosts: ["https://x.com"] })).toThrow(
+			"is not a host",
+		);
+		expect(refused({ cloudflare_hosts: ["x.com"] })).toThrow("names no zone");
+	});
+
 	it("takes PROJECT_ID as the default where PROJECTS lists it", () => {
 		const registry = StaticProjectRegistry.fromVars({
 			PROJECTS: SITES,

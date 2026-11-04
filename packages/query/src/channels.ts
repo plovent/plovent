@@ -183,6 +183,36 @@ function cutKindSql(x: string): string {
 	return `CASE WHEN ${two} IN (${[...SUFFIXES].map(literal).join(", ")}) THEN ${kindSql(lastLabels(x, 3), SOURCES.three)} WHEN ${x} LIKE '%.%' THEN ${kindSql(two, SOURCES.two)} END`;
 }
 
+/** The table's source keys whose organic type is `type`: `AI`'s are its assistants' domains and names. */
+export function sourcesOfType(type: string): string[] {
+	return ROWS.filter(([, kind, , , organic]) => kind === "source" && organic === type).map(
+		([key]) => key,
+	);
+}
+
+/**
+ * Which of `keys` a source is, as the channel type looks it up: as given,
+ * then cut to its registrable domain as `cutKindSql` cuts it; null where it
+ * is none of them. So `www.chatgpt.com` is `chatgpt.com`, as it is `AI`.
+ */
+export function sourceKeySql(x: string, keys: readonly string[]): string {
+	const all = keys.map(literal).join(", ");
+	const at = (labels: number) =>
+		keys
+			.filter((key) => {
+				const parts = key.split(".");
+				return labels === 2
+					? parts.length === 2
+					: parts.length === 3 && SUFFIXES.has(parts.slice(1).join("."));
+			})
+			.map(literal);
+	const cut = (n: number, listed: string[]) =>
+		listed.length === 0
+			? "NULL"
+			: `CASE WHEN ${lastLabels(x, n)} IN (${listed.join(", ")}) THEN ${lastLabels(x, n)} END`;
+	return `CASE WHEN ${x} IN (${all}) THEN ${x} WHEN ${lastLabels(x, 2)} IN (${[...SUFFIXES].map(literal).join(", ")}) THEN ${cut(3, at(3))} WHEN ${x} LIKE '%.%' THEN ${cut(2, at(2))} END`;
+}
+
 /** A medium's paid or organic type: looked up as given only. */
 function mediumSql(x: string, paid: boolean): string {
 	const by = new Map<string, string[]>();

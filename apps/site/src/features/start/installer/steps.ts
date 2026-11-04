@@ -72,6 +72,12 @@ export interface Made {
 	analyticsTokenId?: string;
 	/** Why the analytics token wasn't made, where it wasn't: the install goes on without it. */
 	analyticsNote?: string;
+	/**
+	 * Why the analytics token reads no zone's analytics, where Cloudflare
+	 * refused it the zones': made with the account's alone, the AI bots
+	 * report (API.md §5.49) is the visits sent back alone until it has them.
+	 */
+	analyticsZonesNote?: string;
 	maintained?: boolean;
 	/** Bindings whose kept table is aside while their sink is made (history.ts). */
 	keeping?: string[];
@@ -379,7 +385,6 @@ async function tokens({ api, install, made, kept, mayMakeTokens, save }: StepCon
 	if (!mayMakeTokens)
 		throw new NeedsYou("Cloudflare asks you to let Plovent make the deployment's tokens");
 	const parts = partsOf(install.name);
-	const account = { [`com.cloudflare.api.account.${api.accountId}`]: "*" };
 	if (!kept.tablesToken) {
 		const token = await freshToken(
 			{ api, made, save },
@@ -391,15 +396,19 @@ async function tokens({ api, install, made, kept, mayMakeTokens, save }: StepCon
 		await save();
 	}
 	if (!kept.analyticsToken && !made.analyticsNote) {
-		// Only the health check's count of rows Pipelines dropped: without it, it goes on.
+		// The health check's count of rows Pipelines dropped, and the AI bots
+		// report's read of the account's zones: without it, both go on without.
 		try {
-			const token = await freshToken({ api, made, save }, parts.analyticsToken, [
-				{
-					effect: "allow",
-					resources: account,
-					permission_groups: await groupsNamed(api, ["Account Analytics Read"]),
-				},
-			]);
+			const policies = await analyticsPolicies(api);
+			let token: { id: string; value: string };
+			try {
+				token = await freshToken({ api, made, save }, parts.analyticsToken, policies);
+			} catch (error) {
+				// The zones' refused (an OAuth grant caps a token at its scopes): the account's alone.
+				if (policies.length === 1 || (error instanceof ApiError && error.passing)) throw error;
+				made.analyticsZonesNote = error instanceof Error ? error.message : String(error);
+				token = await freshToken({ api, made, save }, parts.analyticsToken, policies.slice(0, 1));
+			}
 			kept.analyticsToken = token.value;
 			made.analyticsTokenId = token.id;
 		} catch (error) {
@@ -408,6 +417,41 @@ async function tokens({ api, install, made, kept, mayMakeTokens, save }: StepCon
 		}
 		await save();
 	}
+}
+
+/**
+ * The analytics token's policies: Account Analytics Read on the account,
+ * which the health check reads Pipelines' drops with; and Analytics Read on
+ * every zone of the account (developers.cloudflare.com/fundamentals/api/
+ * how-to/create-via-api, the account's zones nested under it), which the AI
+ * bots report reads its projects' zones with (API.md §5.49). The zones'
+ * alone are left off where Cloudflare offers no zone Analytics Read group.
+ */
+export async function analyticsPolicies(api: Rest) {
+	const accountId = `com.cloudflare.api.account.${api.accountId}`;
+	const [account] = await groupsNamed(api, ["Account Analytics Read"]);
+	const policies: Array<{
+		effect: "allow";
+		resources: Record<string, unknown>;
+		permission_groups: { id: string }[];
+	}> = [
+		{
+			effect: "allow",
+			resources: { [accountId]: "*" },
+			permission_groups: [account as { id: string }],
+		},
+	];
+	try {
+		const zones = await groupsNamed(api, [["Analytics Read", "Zone Analytics Read"]]);
+		policies.push({
+			effect: "allow",
+			resources: { [accountId]: { "com.cloudflare.api.account.zone.*": "*" } },
+			permission_groups: zones,
+		});
+	} catch (error) {
+		if (!(error instanceof FixFirst)) throw error;
+	}
+	return policies;
 }
 
 const ROLL_SECONDS = 300;

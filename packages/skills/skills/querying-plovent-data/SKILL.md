@@ -45,6 +45,7 @@ not a reason to use it.
 | `paths` | The journeys people take, step by step |
 | `funnel_correlation` | What goes with converting through a funnel |
 | `web_overview`, `web_stats` | A site's visitors, views, sessions and bounce rate, and tables of its pages, sources and devices |
+| `web_ai_bots` | Which AI companies' bots read the site and what for, as Cloudflare counts them, beside the visits their assistants sent back |
 | `events`, `persons` | Rows: the events themselves, or people as they are now |
 | `actors` | Who is behind one number of another question |
 

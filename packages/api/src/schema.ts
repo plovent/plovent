@@ -1454,6 +1454,16 @@ export const WebOverview = v.strictObject({
 	conversion_goal: v.optional(ConversionGoal),
 });
 
+/**
+ * How AI companies' bots treat the site (§5.49): Cloudflare's count of their
+ * verified bots' requests to the project's zones, and the visits their
+ * assistants sent back, from the site's own sessions.
+ */
+export const WebAiBots = v.strictObject({
+	kind: v.literal("web_ai_bots"),
+	...common,
+});
+
 export const WEB_BREAKDOWNS = [
 	"page",
 	"initial_page",
@@ -3169,6 +3179,7 @@ export const Question = v.variant("kind", [
 	PathsV1,
 	WebOverview,
 	WebStats,
+	WebAiBots,
 	Heatmap,
 	ScrollDepth,
 	HeatmapEvents,
@@ -3276,6 +3287,7 @@ export type PathsQuestion = v.InferOutput<typeof Paths>;
 export type PathsV1Question = v.InferOutput<typeof PathsV1>;
 export type WebOverviewQuestion = v.InferOutput<typeof WebOverview>;
 export type WebStatsQuestion = v.InferOutput<typeof WebStats>;
+export type WebAiBotsQuestion = v.InferOutput<typeof WebAiBots>;
 export type HeatmapQuestion = v.InferOutput<typeof Heatmap>;
 export type ScrollDepthQuestion = v.InferOutput<typeof ScrollDepth>;
 export type HeatmapEventsQuestion = v.InferOutput<typeof HeatmapEvents>;
@@ -7386,6 +7398,119 @@ export const WebStatsAnswer = v.object({
 	meta: Meta,
 });
 
+const ByPurposeAnswer = v.pipe(
+	v.nullable(
+		v.object({
+			assistant: v.number(),
+			search: v.number(),
+			training: v.number(),
+			total: v.number(),
+		}),
+	),
+	v.description(
+		"By what the bot read for: an assistant fetching a page for a person, an AI search index, or a model's training data; and in all. Null where Cloudflare's side was not read.",
+	),
+);
+
+const AiBotsFigures = {
+	requests: ByPurposeAnswer,
+	html_pages: v.pipe(
+		ByPurposeAnswer,
+		v.description(
+			"Requests answered 200 with HTML: the pages read. Null where Cloudflare's side was not read.",
+		),
+	),
+	visits: v.pipe(
+		v.number(),
+		v.description("Sessions the company's assistants sent to the site, begun in the window."),
+	),
+	visitors: v.number(),
+	reads_per_visit: v.pipe(
+		v.nullable(v.number()),
+		v.description(
+			"HTML pages read for each visit sent back, to two places: null where no visit was sent, or Cloudflare's side was not read for the whole window.",
+		),
+	),
+};
+
+export const WebAiBotsRowAnswer = v.object({
+	operator: v.pipe(
+		v.string(),
+		v.description(
+			"The company: `OpenAI`, `Anthropic`, `Perplexity`; `Other` for a bot no catalog names.",
+		),
+	),
+	...AiBotsFigures,
+	bots: v.array(
+		v.object({
+			name: v.pipe(
+				v.string(),
+				v.description("As its user agent names it: `GPTBot`, `ChatGPT-User`."),
+			),
+			purpose: v.picklist(["assistant", "search", "training"]),
+			categories: v.pipe(
+				v.array(v.string()),
+				v.description(
+					"Cloudflare's verified bot categories of its requests, old and new: `AI Crawler`, `Training`.",
+				),
+			),
+			requests: v.number(),
+			html_pages: v.number(),
+		}),
+	),
+	sources: v.array(
+		v.object({
+			source: v.pipe(
+				v.string(),
+				v.description(
+					"The UTM source or referring domain the visits came by, as the channel table keys it: `chatgpt.com`.",
+				),
+			),
+			product: v.string(),
+			visits: v.number(),
+			visitors: v.number(),
+			views: v.number(),
+		}),
+	),
+});
+
+export const WebAiBotsAnswer = v.object({
+	kind: v.literal("web_ai_bots"),
+	results: v.pipe(
+		v.nullable(
+			v.object({
+				rows: v.array(WebAiBotsRowAnswer),
+				total: v.object(AiBotsFigures),
+				sessions: v.pipe(
+					v.number(),
+					v.description(
+						"Every session begun in the window, from anywhere: what the visits sent are a share of.",
+					),
+				),
+				cloudflare: v.object({
+					status: v.pipe(
+						v.picklist(["ok", "partial", "not_configured", "unavailable"]),
+						v.description(
+							"`ok`, the window read; `partial`, as far back as the zones' plan keeps; `not_configured`, no zone or no token; `unavailable`, Cloudflare refused or was not reached. The site's side is answered whatever it is.",
+						),
+					),
+					detail: v.pipe(
+						v.nullable(v.string()),
+						v.description("Why it is not `ok`, and what to do."),
+					),
+					zones: v.array(v.string()),
+					hosts: v.array(v.string()),
+					from: v.nullable(v.string()),
+					to: v.nullable(v.string()),
+					truncated: v.boolean(),
+				}),
+			}),
+		),
+		v.description("Null for a dry run."),
+	),
+	meta: Meta,
+});
+
 export const HeatmapAnswer = v.object({
 	kind: v.literal("heatmap"),
 	results: v.pipe(
@@ -8726,6 +8851,7 @@ export const Answer = v.variant("kind", [
 	PathsV1Answer,
 	WebOverviewAnswer,
 	WebStatsAnswer,
+	WebAiBotsAnswer,
 	HeatmapAnswer,
 	ScrollDepthAnswer,
 	HeatmapEventsAnswer,

@@ -3,9 +3,7 @@ title: Install from /start
 description: Sign in with Cloudflare, name a deployment, and Plovent makes it in your account. Update it and remove it from the same page.
 ---
 
-<Callout>
-	/start is not open to the public yet. These are the steps it takes once it is.
-</Callout>
+<Callout>/start is not open to the public yet. These are the steps it takes once it is.</Callout>
 
 [/start](/start) puts the steps of [Deploy your own](/docs/deploy) into your Cloudflare account for you, through Cloudflare's API. You sign in with Cloudflare, name the deployment, choose where its data is kept, and it runs. The same page later updates it to a new release, and removes it.
 
@@ -34,7 +32,7 @@ For a deployment named `my-plovent`, every name starts with it, so nothing else 
 - **A D1 database** `my-plovent-auth`, for signing in.
 - **A stream for each of its ten tables**, `my_plovent_events_…` and the like, each with its sink and pipeline, written to its table every five minutes.
 - **The daily job**, the Container application `my-plovent-dailyjob`, which compacts the tables and carries out erasures.
-- **API tokens** `my-plovent-tables`, which writes and reads its tables; `my-plovent-analytics`, the health check's count of rows Pipelines dropped; and `my-plovent-updates`, which can only redeploy the two Workers. The install goes on without the last two where Cloudflare won't make them.
+- **API tokens** `my-plovent-tables`, which writes and reads its tables; `my-plovent-analytics`, which reads the account's analytics for the health check's count of rows Pipelines dropped, and its zones' for the [AI bots report](/docs/ai-bots) (made without the zones' where Cloudflare refuses them); and `my-plovent-updates`, which can only redeploy the two Workers. The install goes on without the last two where Cloudflare won't make them.
 - **Secrets**, made and sealed in the Workers. Nobody handles them.
 
 Then it checks the deployment answers. A clean install usually takes about 2 minutes, and you can leave the page: it carries on in your account.

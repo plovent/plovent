@@ -1,7 +1,8 @@
 /**
  * After install, the first screen: how many came, from where, to what, on
- * what. Every figure is a question to the deployment's API (web_overview,
- * web_stats and a trend), so each card loads, fails and retries on its own.
+ * what, and which AI companies read it. Every figure is a question to the
+ * deployment's API (web_overview, web_stats, a trend and web_ai_bots), so
+ * each card loads, fails and retries on its own.
  */
 
 import { Link } from "@cloudflare/kumo/components/link";
@@ -16,6 +17,7 @@ import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
 import { formatCount, formatFigure } from "../../lib/format.ts";
 import { answer } from "../../lib/queries.ts";
 import { useProject, useRange } from "../../lib/search.ts";
+import { AiBotsCard } from "./ai-bots.tsx";
 import { FirstSteps, useFirstEvent } from "./first-steps.tsx";
 import { label, type WebBreakdown } from "./values.ts";
 
@@ -85,6 +87,7 @@ function Overviewed() {
 					{ value: "language", label: "Languages" },
 				]}
 			/>
+			<AiBotsCard />
 		</>
 	);
 }

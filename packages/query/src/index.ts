@@ -669,6 +669,28 @@ export {
 	type ChannelOperator,
 	type ChannelRule,
 } from "./channels.ts";
+export {
+	AI_BOTS,
+	AI_PURPOSES,
+	AI_SOURCE_KEYS,
+	AI_SOURCES,
+	type AiBot,
+	type AiBotSeen,
+	type AiBotsReport,
+	type AiBotsRow,
+	aiBotOf,
+	type AiPurpose,
+	type AiReferral,
+	type AiReferrals,
+	type AiReferralsQuery,
+	aiReferralsQuery,
+	type BotRequests,
+	botOf,
+	type ByPurpose,
+	joinAiBots,
+	purposeOf,
+	readAiReferrals,
+} from "./aibots.ts";
 export { isSessionProperty, SESSION_PROPERTIES } from "./session-properties.ts";
 export { BOUNCE_SECONDS } from "./sessions.ts";
 export { SESSION_MATHS } from "./trends.ts";

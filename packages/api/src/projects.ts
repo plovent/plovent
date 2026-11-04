@@ -28,6 +28,13 @@ export interface ApiProject {
 	timezone?: string;
 	/** The day its weeks start on, where it says: else `WEEK_START`. */
 	week_start?: "sunday" | "monday";
+	/**
+	 * The Cloudflare zones its site is served from, by id, and the hosts of
+	 * them that are its site, where not all: what `web_ai_bots` reads (§5.49).
+	 * Its own alone: one site's zones are not another's.
+	 */
+	cloudflare_zones?: readonly string[];
+	cloudflare_hosts?: readonly string[];
 }
 
 /** What a request's project is chosen from: every project, and the default. */
@@ -123,13 +130,20 @@ export function projectByToken(projects: ProjectList, caller: Caller, token: str
 	return project;
 }
 
-/** The vars a project's requests read: the deployment's, with the project's own over them. */
+/**
+ * The vars a project's requests read: the deployment's, with the project's
+ * own over them. Its Cloudflare zones and hosts are its own or none, never
+ * the deployment's: `CLOUDFLARE_ZONES` names the zones of a deployment that
+ * lists no projects.
+ */
 export function projectEnv<
 	E extends {
 		PROJECT_ID?: string;
 		PROJECT_TOKEN?: string;
 		PROJECT_TIMEZONE?: string;
 		WEEK_START?: string;
+		CLOUDFLARE_ZONES?: string;
+		CLOUDFLARE_HOSTS?: string;
 	},
 >(env: E, project: ApiProject): E {
 	return {
@@ -138,6 +152,8 @@ export function projectEnv<
 		PROJECT_TOKEN: project.token,
 		...(project.timezone ? { PROJECT_TIMEZONE: project.timezone } : {}),
 		...(project.week_start ? { WEEK_START: project.week_start } : {}),
+		CLOUDFLARE_ZONES: (project.cloudflare_zones ?? []).join(","),
+		CLOUDFLARE_HOSTS: (project.cloudflare_hosts ?? []).join(","),
 	};
 }
 

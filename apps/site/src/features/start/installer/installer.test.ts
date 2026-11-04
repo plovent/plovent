@@ -483,6 +483,7 @@ function fakeCloudflare() {
 					"Workers R2 Storage Write",
 					"Basin SQL Read",
 					"Account Analytics Read",
+					"Analytics Read",
 					"Individual Workers Editor",
 					"Workers R2 Storage Bucket Item Write",
 				].map((name, i) => ({ id: `group${i}`, name })),
@@ -1161,6 +1162,51 @@ describe("an install, against a stand-in Cloudflare", () => {
 		expect(finished(install)).toBe(true);
 		expect(install.steps.find((step) => step.id === "updates")?.detail).toMatch(
 			/Not made: Invalid resource/u,
+		);
+	});
+
+	it("lets the analytics token read the account's zones, for the AI bots report", async () => {
+		const cloudflare = fakeCloudflare();
+		const state = begin();
+		await run(state, cloudflare);
+		expect(finished(installOf(state))).toBe(true);
+		const token = cloudflare.made.tokens.find((one) => one.name === "acme-analytics");
+		const account = `com.cloudflare.api.account.${ACCOUNT}`;
+		expect(token?.policies).toEqual([
+			{ effect: "allow", resources: { [account]: "*" }, permission_groups: [{ id: "group3" }] },
+			{
+				effect: "allow",
+				resources: { [account]: { "com.cloudflare.api.account.zone.*": "*" } },
+				permission_groups: [{ id: "group4" }],
+			},
+		]);
+	});
+
+	it("makes the analytics token with the account's alone where Cloudflare refuses the zones', and says so", async () => {
+		const cloudflare = fakeCloudflare();
+		const state = begin();
+		const fetcher = cloudflare.fetch;
+		cloudflare.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const path = new URL(urlOf(input)).pathname.replace(`/client/v4/accounts/${ACCOUNT}`, "");
+			const body = typeof init?.body === "string" ? init.body : "";
+			if (path === "/tokens" && init?.method === "POST" && body.includes("account.zone.*"))
+				return Response.json(
+					{
+						success: false,
+						result: null,
+						errors: [{ code: 1001, message: "Permission not granted to this client" }],
+					},
+					{ status: 403 },
+				);
+			return fetcher(input, init);
+		}) as typeof fetch;
+		await run(state, cloudflare);
+		const install = installOf(state);
+		expect(finished(install)).toBe(true);
+		const token = cloudflare.made.tokens.find((one) => one.name === "acme-analytics");
+		expect(token?.policies).toHaveLength(1);
+		expect(install.steps.find((step) => step.id === "tokens")?.detail).toMatch(
+			/Not made: its read of the account's zones, for the AI bots report \(.*Permission not granted/u,
 		);
 	});
 });
