@@ -20,7 +20,14 @@ import {
 	type Taken,
 } from "./cloudflare.ts";
 import type { Traffic } from "./estimate.ts";
-import { DEPLOYMENT_TAG, finished, type Install, partsOf, tablePartsOf } from "./install.ts";
+import {
+	DEPLOYMENT_TAG,
+	finished,
+	type Install,
+	partsOf,
+	releaseOfTags,
+	tablePartsOf,
+} from "./install.ts";
 import type { SignIn } from "./installer/grant.ts";
 import { DASH, TokenError, tokensFrom } from "./installer/oauth.ts";
 import { type Release, releaseAt } from "./installer/release.ts";
@@ -33,7 +40,7 @@ import {
 	tagsOf,
 	untaggable,
 } from "./installer/tags.ts";
-import type { Account, Deployment, Location, Person } from "./journey.ts";
+import { type Account, type Deployment, LOCATIONS, type Location, type Person } from "./journey.ts";
 import { randomToken } from "./seal.ts";
 
 const API = "https://api.cloudflare.com/client/v4";
@@ -57,7 +64,25 @@ interface InstallStub {
 		release: string;
 		by: string;
 		kept: { bucket: boolean; database: boolean };
-		signIn: SignIn;
+		signIn: SignIn & { mayMakeTokens: boolean };
+	}): Promise<void>;
+	update(input: {
+		id: string;
+		accountId: string;
+		name: string;
+		location: Location;
+		release: string;
+		by: string;
+		signIn: SignIn & { mayMakeTokens: boolean };
+	}): Promise<void>;
+	removeDeployment(input: {
+		id: string;
+		accountId: string;
+		name: string;
+		release: string;
+		by: string;
+		data: boolean;
+		signIn: SignIn & { mayMakeTokens: boolean };
 	}): Promise<void>;
 	progress(accountId: string, by: string): Promise<Install | null>;
 	carryOn(
@@ -212,12 +237,35 @@ export function cloudflareApi(
 		}
 		return body.result;
 	};
+	/**
+	 * Holds a deployment's name for an install or update while it's unfinished:
+	 * no other here may take it, as each finds what it makes by name. One that
+	 * ended lets go of it.
+	 */
+	const claim = async (accountId: string, entry: ListedInstall) => {
+		const list = listOf(accountId);
+		for (;;) {
+			const holder = await list.claim(entry);
+			if (!holder) return list;
+			const held = await installs(holder.id).progress(accountId, holder.by);
+			if (held && !finished(held))
+				throw new InstallRefused(
+					holder.by === entry.by ? "unfinished" : "unfinished-other",
+					held.update
+						? `${entry.name} is being updated`
+						: held.removal
+							? `${entry.name} is being removed`
+							: `An unfinished install here is named ${entry.name}`,
+				);
+			await list.drop([holder.id]);
+		}
+	};
 	/** A call whose failure means "Cloudflare won't say", not an error to show. */
 	const maybe = async <T>(token: string, path: string): Promise<T | null> =>
 		call<T>(token, path).catch(() => null);
 
 	const deploymentsOf = async (token: string, accountId: string): Promise<Deployment[]> => {
-		const scripts = await maybe<{ id: string }[]>(
+		const scripts = await maybe<{ id: string; tags?: string[] | null }[]>(
 			token,
 			`/accounts/${accountId}/workers/scripts?tags=${encodeURIComponent(`${DEPLOYMENT_TAG}:yes`)}`,
 		);
@@ -226,12 +274,16 @@ export function cloudflareApi(
 			token,
 			`/accounts/${accountId}/workers/subdomain`,
 		);
-		return scripts.map((script) => ({
-			name: script.id,
-			url: subdomain
-				? `https://${script.id}.${subdomain.subdomain}.workers.dev`
-				: `https://dash.cloudflare.com/${accountId}/workers/services/view/${script.id}`,
-		}));
+		return scripts.map((script) => {
+			const release = releaseOfTags(script.tags);
+			return {
+				name: script.id,
+				url: subdomain
+					? `https://${script.id}.${subdomain.subdomain}.workers.dev`
+					: `https://dash.cloudflare.com/${accountId}/workers/services/view/${script.id}`,
+				...(release ? { release } : {}),
+			};
+		});
 	};
 
 	return {
@@ -271,9 +323,16 @@ export function cloudflareApi(
 		},
 
 		accounts: async (token): Promise<Account[]> => {
-			const [accounts, memberships] = await Promise.all([
+			const [accounts, memberships, release] = await Promise.all([
 				call<{ id: string; name: string }[]>(token, "/accounts?per_page=50"),
 				maybe<{ account: { id: string }; roles?: string[] }[]>(token, "/memberships?per_page=50"),
+				// The release updates go to; where it can't be read, none is offered.
+				options.installer
+					? releaseAt(options.installer.release, fetcher)
+							.release()
+							.then((one) => one.version)
+							.catch(() => undefined)
+					: undefined,
 			]);
 			return Promise.all(
 				accounts.map(async (account): Promise<Account> => {
@@ -288,6 +347,7 @@ export function cloudflareApi(
 						// Unknown roles let the person through: the installer meets Cloudflare's own answer.
 						canDeploy: roles === undefined || roles.some((role) => DEPLOYING_ROLE.test(role)),
 						deployments,
+						...(release ? { release } : {}),
 					};
 				}),
 			);
@@ -351,23 +411,61 @@ export function cloudflareApi(
 			};
 		},
 
+		update: async (grant, account, { name, by }) => {
+			if (!account.deployments.some((one) => one.name === name))
+				throw new CloudflareError(`${account.name} has no deployment named ${name}`);
+			const id = randomToken();
+			const list = await claim(account.id, { id, by, name });
+			try {
+				const api = rest(grant.token, account.id, fetcher);
+				// Where its data is kept, as its Worker was told: where any queue the release adds goes.
+				const settings = await api.get<{ bindings?: { name: string; text?: unknown }[] }>(
+					`/workers/scripts/${name}/settings`,
+				);
+				const jurisdiction = settings.bindings?.find((one) => one.name === "JURISDICTION")?.text;
+				const location =
+					LOCATIONS.find((one) => one.jurisdiction !== null && one.jurisdiction === jurisdiction)
+						?.id ?? "auto";
+				await installs(id).update({
+					id,
+					accountId: account.id,
+					name,
+					location,
+					release: installer().release,
+					by,
+					signIn: { ...signInOf(grant), mayMakeTokens: mayMakeTokens(grant.scopes) },
+				});
+			} catch (error) {
+				await list.drop([id]);
+				throw error;
+			}
+			return id;
+		},
+		uninstall: async (grant, account, { name, data, by }) => {
+			if (!account.deployments.some((one) => one.name === name))
+				throw new CloudflareError(`${account.name} has no deployment named ${name}`);
+			const id = randomToken();
+			const list = await claim(account.id, { id, by, name });
+			try {
+				await installs(id).removeDeployment({
+					id,
+					accountId: account.id,
+					name,
+					release: installer().release,
+					by,
+					data,
+					signIn: { ...signInOf(grant), mayMakeTokens: mayMakeTokens(grant.scopes) },
+				});
+			} catch (error) {
+				await list.drop([id]);
+				throw error;
+			}
+			return id;
+		},
 		install: async (grant, account, { name, location, by }) => {
 			const id = randomToken();
 			const release = installer().release;
-			const list = listOf(account.id);
-			// The name is the install's while it is unfinished: no other install here may take it,
-			// and find what it made as its own. One that ended lets go of it.
-			for (;;) {
-				const holder = await list.claim({ id, by, name });
-				if (!holder) break;
-				const held = await installs(holder.id).progress(account.id, holder.by);
-				if (held && !finished(held))
-					throw new InstallRefused(
-						holder.by === by ? "unfinished" : "unfinished-other",
-						`An unfinished install here is named ${name}`,
-					);
-				await list.drop([holder.id]);
-			}
+			const list = await claim(account.id, { id, by, name });
 			try {
 				const kept = await preflight(
 					rest(grant.token, account.id, fetcher),
@@ -382,7 +480,7 @@ export function cloudflareApi(
 					release,
 					by,
 					kept,
-					signIn: signInOf(grant),
+					signIn: { ...signInOf(grant), mayMakeTokens: mayMakeTokens(grant.scopes) },
 				});
 			} catch (error) {
 				await list.drop([id]);

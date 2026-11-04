@@ -15,7 +15,8 @@ import { Installs } from "./installs.ts";
 import { revoke, TokenError } from "./oauth.ts";
 import { filled, type Release, releaseAt, type ReleaseStore } from "./release.ts";
 import { rest } from "./rest.ts";
-import { type Kept, nothingMade } from "./steps.ts";
+import { type Binding, type Kept, nothingMade } from "./steps.ts";
+import { DRAIN_MS } from "./update.ts";
 import { uninstall } from "./uninstall.ts";
 
 const ACCOUNT = "a".repeat(32);
@@ -45,6 +46,7 @@ const RELEASE: Release = {
 				},
 			],
 			containers: [{ name: "{{name}}-dailyjob", class_name: "DailyJob" }],
+			code_update_strategy: { mode: "deferred", max_delay: 300 },
 		},
 		modules: [{ name: "index.js", key: "edge/index.js" }],
 	},
@@ -83,6 +85,7 @@ const RELEASE: Release = {
 		},
 	],
 	expiry: [{ id: "recordings-30d", prefix: "recordings/30d/", days: 30 }],
+	crons: ["15 * * * *"],
 };
 
 /** The release's two tables' streams, sinks and pipelines, as an install of `acme` names them. */
@@ -144,7 +147,7 @@ function fakeCloudflare() {
 		}[],
 		databases: [] as { uuid: string; name: string }[],
 		migrations: [] as string[],
-		tokens: [] as { id: string; name: string; policies: unknown }[],
+		tokens: [] as { id: string; name: string; policies: unknown; issued_on?: string }[],
 		streams: [] as { id: string; name: string }[],
 		sinks: [] as { id: string; name: string; config: Record<string, unknown> }[],
 		pipelines: [] as { id: string; name: string; sql: string }[],
@@ -152,8 +155,45 @@ function fakeCloudflare() {
 		/** Each Workflow's script, by its name. */
 		workflows: new Map<string, string>(),
 		routes: new Set<string>(),
-		applications: [] as { id: string; name: string; durable_objects: unknown }[],
+		applications: [] as {
+			id: string;
+			name: string;
+			durable_objects: unknown;
+			configuration?: { image?: string };
+		}[],
+		rollouts: [] as { application: string; image: unknown }[],
 		secrets: new Map<string, string[]>(),
+		/** Each Worker's versions, uploaded whole or alone, and the shares of its traffic each takes. */
+		versions: new Map<string, { id: string; metadata: Record<string, unknown> }[]>(),
+		deployed: new Map<string, { version_id: string; percentage: number }[]>(),
+		/** Each Worker's secrets by name, kept from upload to upload as `keep_bindings` keeps them. */
+		kept: new Map<string, Set<string>>(),
+		/** Each Worker's tags, as its upload or its settings set them. */
+		scriptTags: new Map<string, string[]>(),
+		schedules: new Map<string, string[]>(),
+	};
+	/** Versions that answer nothing: asked through an override, or once serving. */
+	const broken = new Set<string>();
+	/** Versions that answer through an override, but nothing once serving. */
+	const brokenServing = new Set<string>();
+	/** How versions uploaded from now on answer. */
+	let uploads: "fine" | "broken" | "broken-serving" = "fine";
+	/** The version serving most of a Worker's traffic. */
+	const servingOf = (script: string) =>
+		[...(made.deployed.get(script) ?? [])].sort((a, b) => b.percentage - a.percentage)[0]
+			?.version_id;
+	/** A Worker's version, uploaded: its secrets kept, its tags set where it names them. */
+	const uploaded = (name: string, metadata: Record<string, unknown>) => {
+		const version = { id: id(), metadata };
+		if (uploads === "broken") broken.add(version.id);
+		if (uploads === "broken-serving") brokenServing.add(version.id);
+		made.versions.set(name, [...(made.versions.get(name) ?? []), version]);
+		const secrets = made.kept.get(name) ?? new Set<string>();
+		for (const binding of (metadata.bindings ?? []) as { type: string; name: string }[])
+			if (binding.type === "secret_text") secrets.add(binding.name);
+		made.kept.set(name, secrets);
+		if (Array.isArray(metadata.tags)) made.scriptTags.set(name, metadata.tags as string[]);
+		return version;
 	};
 	let subdomain: string | null = "acme";
 	/** The sign-in without the tag scopes. */
@@ -188,6 +228,31 @@ function fakeCloudflare() {
 		const method = init.method ?? "GET";
 		if (url.hostname.endsWith(".workers.dev")) {
 			if (!healthy) return new Response("", { status: 404 });
+			const script = url.hostname.split(".")[0] ?? "";
+			const override = new Headers(init.headers)
+				.get("Cloudflare-Workers-Version-Overrides")
+				?.match(/^[^=]+="([^"]+)"$/u)?.[1];
+			const overridden =
+				override && made.deployed.get(script)?.some((one) => one.version_id === override);
+			const answering = overridden ? override : servingOf(script);
+			if (!overridden && answering && brokenServing.has(answering))
+				return new Response("", { status: 500 });
+			// The edge Worker answers sign-in through auth's binding, so a broken auth breaks it too.
+			const through =
+				url.pathname.startsWith("/api/auth") && !override ? servingOf(`${script}-auth`) : undefined;
+			if (
+				(answering && broken.has(answering)) ||
+				(through && (broken.has(through) || brokenServing.has(through)))
+			)
+				return new Response("", { status: 500 });
+			// As the auth Worker does at its own address: everything on to the deployment's.
+			if (script.endsWith("-auth"))
+				return new Response(null, {
+					status: 308,
+					headers: {
+						Location: `https://${script.slice(0, -"-auth".length)}.acme.workers.dev${url.pathname}`,
+					},
+				});
 			if (url.pathname === "/v0/openapi.json") return Response.json({ openapi: "3.1.0" });
 			if (url.pathname === "/v0") return new Response("", { status: 401 });
 			if (url.pathname === "/api/auth/jwks") return Response.json({ keys: [] });
@@ -424,7 +489,12 @@ function fakeCloudflare() {
 			);
 		if (path === "/tokens" && method === "GET") return ok(made.tokens);
 		if (path === "/tokens" && method === "POST") {
-			const token = { id: id(), name: String(json.name), policies: json.policies };
+			const token = {
+				id: id(),
+				name: String(json.name),
+				policies: json.policies,
+				issued_on: now(),
+			};
 			made.tokens.push(token);
 			return ok({ id: token.id, value: `value-of-${token.name}` });
 		}
@@ -445,7 +515,7 @@ function fakeCloudflare() {
 				if (made.tables.has(`${config.bucket}/${config.namespace}.${config.table_name}`))
 					return no(422, "writing to existing Catalog tables is not yet supported", 1012);
 			}
-			const thing = { ...json, id: id(), name: String(json.name) };
+			const thing = { ...json, id: id(), name: String(json.name), created_at: now() };
 			list.push(thing as never);
 			return ok(thing);
 		}
@@ -478,8 +548,62 @@ function fakeCloudflare() {
 			const name = match[1] ?? "";
 			if (!made.scripts.has(name)) made.born.set(`worker:${name}`, now());
 			made.scripts.set(name, [...(made.scripts.get(name) ?? []), metadata]);
+			const version = uploaded(name, metadata);
+			made.deployed.set(name, [{ version_id: version.id, percentage: 100 }]);
 			return ok({ id: name });
 		}
+		if ((match = path.match(/^\/workers\/scripts\/([^/]+)\/versions$/u)) && method === "POST") {
+			const form = body as FormData;
+			const metadata = JSON.parse(await (form.get("metadata") as Blob).text()) as Record<
+				string,
+				unknown
+			>;
+			const name = match[1] ?? "";
+			if (!made.scripts.has(name))
+				return no(404, "This Worker does not exist on your account.", 10007);
+			// A deployment carries it, not a version: Cloudflare says so.
+			if ("code_update_strategy" in metadata)
+				return no(400, '"code_update_strategy" is not supported by this endpoint', 10021);
+			// As Cloudflare refuses a version that adds or removes a Durable Object class.
+			const classes = (meta: Record<string, unknown> | undefined) =>
+				Object.keys((meta?.exports ?? {}) as object)
+					.sort()
+					.join();
+			const serving = made.versions.get(name)?.find((one) => one.id === servingOf(name));
+			if (classes(serving?.metadata) !== classes(metadata))
+				return no(
+					400,
+					"A version can't add or delete a Durable Object class: deploy it whole",
+					10211,
+				);
+			made.scripts.set(name, [...(made.scripts.get(name) ?? []), metadata]);
+			return ok({ id: uploaded(name, metadata).id });
+		}
+		if ((match = path.match(/^\/workers\/scripts\/([^/]+)\/deployments$/u))) {
+			const name = match[1] ?? "";
+			if (method === "GET")
+				return ok({ deployments: [{ versions: made.deployed.get(name) ?? [] }] });
+			const versions = json.versions as { version_id: string; percentage: number }[];
+			if (versions.reduce((sum, one) => sum + one.percentage, 0) !== 100)
+				return no(400, "The percentages must add up to 100");
+			made.deployed.set(name, versions);
+			return ok({ id: id() });
+		}
+		if ((match = path.match(/^\/workers\/scripts\/([^/]+)\/script-settings$/u))) {
+			made.scriptTags.set(match[1] ?? "", json.tags as string[]);
+			return ok({});
+		}
+		if ((match = path.match(/^\/workers\/scripts\/([^/]+)\/schedules$/u))) {
+			made.schedules.set(
+				match[1] ?? "",
+				(body as unknown as { cron: string }[]).map((one) => one.cron),
+			);
+			return ok({});
+		}
+		if ((match = path.match(/^\/workers\/scripts\/([^/]+)\/secrets$/u)) && method === "GET")
+			return ok(
+				[...(made.kept.get(match[1] ?? "") ?? [])].map((name) => ({ name, type: "secret_text" })),
+			);
 		if ((match = path.match(/^\/workers\/workers\/([^/]+)$/u)) && method === "GET")
 			return made.scripts.has(match[1] ?? "")
 				? ok({
@@ -487,16 +611,46 @@ function fakeCloudflare() {
 						created_on: made.born.get(`worker:${match[1]}`) ?? "2026-01-01T00:00:00Z",
 					})
 				: no(404, "This Worker does not exist on your account.", 10007);
-		if ((match = path.match(/^\/workers\/scripts\/([^/]+)\/settings$/u)) && method === "GET")
-			return made.scripts.has(match[1] ?? "")
-				? ok({})
-				: no(404, "This Worker does not exist on your account.", 10007);
+		if ((match = path.match(/^\/workers\/scripts\/([^/]+)\/settings$/u)) && method === "GET") {
+			const name = match[1] ?? "";
+			if (!made.scripts.has(name))
+				return no(404, "This Worker does not exist on your account.", 10007);
+			const serving = made.versions.get(name)?.find((one) => one.id === servingOf(name));
+			// As Cloudflare says them: a stream's binding names it `pipeline`; a secret, no value.
+			const bindings = ((serving?.metadata.bindings ?? []) as Record<string, unknown>[]).flatMap(
+				(binding) =>
+					binding.type === "secret_text"
+						? []
+						: binding.type === "pipelines"
+							? [{ type: "pipelines", name: binding.name, pipeline: binding.stream }]
+							: [binding],
+			);
+			return ok({
+				bindings: [
+					...bindings,
+					...[...(made.kept.get(name) ?? [])].map((secret) => ({
+						type: "secret_text",
+						name: secret,
+					})),
+				],
+			});
+		}
 		if (path === "/workers/scripts" && method === "GET")
-			return ok([...made.scripts.keys()].map((name) => ({ id: name, tag: `tag-of-${name}` })));
+			return ok(
+				[...made.scripts.keys()].map((name) => ({
+					id: name,
+					tag: `tag-of-${name}`,
+					tags: made.scriptTags.get(name) ?? [],
+					exports:
+						made.versions.get(name)?.find((one) => one.id === servingOf(name))?.metadata.exports ??
+						null,
+				})),
+			);
 		if (/^\/workers\/scripts\/[^/]+\/assets-upload-session$/u.test(path))
 			return ok({ jwt: "session-jwt", buckets: [["h1"], ["h2"]] });
 		if (path === "/workers/assets/upload") return ok({ jwt: "done-jwt" });
 		if ((match = path.match(/^\/workers\/scripts\/([^/]+)\/subdomain$/u))) {
+			if (method === "GET") return ok({ enabled: made.routes.has(match[1] ?? "") });
 			made.routes.add(match[1] ?? "");
 			return ok({});
 		}
@@ -520,6 +674,23 @@ function fakeCloudflare() {
 						]
 					: [],
 			);
+		if ((match = path.match(/^\/containers\/applications\/([^/]+)\/rollouts$/u))) {
+			made.rollouts.push({
+				application: match[1] ?? "",
+				image: (json.target_configuration as { image?: string }).image,
+			});
+			return ok({ id: id() });
+		}
+		if ((match = path.match(/^\/containers\/applications\/([^/]+)$/u))) {
+			const application = made.applications.find((one) => one.id === match?.[1]);
+			if (!application) return no(404, "no application");
+			if (method === "PATCH")
+				application.configuration = {
+					...application.configuration,
+					...(json.configuration as object),
+				};
+			return ok(application);
+		}
 		if (path === "/containers/applications")
 			if (method === "GET") return ok(made.applications);
 			else {
@@ -527,6 +698,7 @@ function fakeCloudflare() {
 					id: id(),
 					name: String(json.name),
 					durable_objects: json.durable_objects,
+					configuration: json.configuration as { image?: string },
 				};
 				made.applications.push(application);
 				return ok(application);
@@ -587,6 +759,11 @@ function fakeCloudflare() {
 		refuseTags: () => {
 			tagsRefused = true;
 		},
+		/** How versions uploaded from now on answer. */
+		uploadsAnswer: (how: typeof uploads) => {
+			uploads = how;
+		},
+		servingOf,
 	};
 	return stand;
 }
@@ -690,7 +867,9 @@ describe("an install, against a stand-in Cloudflare", () => {
 		expect(names(edge[1])).toEqual(
 			expect.arrayContaining(["ADMIN_TOKEN", "R2_SQL_TOKEN", "ACCOUNT_ANALYTICS_TOKEN"]),
 		);
-		expect(edge[1]?.tags).toEqual(["plovent:deployment"]);
+		// Found again by its tag, which says the release it runs, and its hourly sweep scheduled.
+		expect(edge[1]?.tags).toEqual(["plovent:deployment", "plovent-release-test"]);
+		expect(cloudflare.made.schedules.get("acme")).toEqual(["15 * * * *"]);
 		// Installed in the EU: its objects kept there, and the privacy notice saying so.
 		const vars = Object.fromEntries(
 			((edge[1]?.bindings ?? []) as { type: string; name: string; text?: string }[])
@@ -1016,6 +1195,12 @@ describe("starting an install", () => {
 				start: async (input) => {
 					started.push(input);
 				},
+				update: async (input) => {
+					started.push({ ...input, kind: "update" });
+				},
+				removeDeployment: async (input) => {
+					started.push({ ...input, kind: "remove" });
+				},
 				progress: async () => standing.get(id as string) ?? null,
 				carryOn: async () => true,
 				revealAdminToken: async () => null,
@@ -1076,7 +1261,13 @@ describe("starting an install", () => {
 				release: "https://releases.example/test/",
 				by: "person-1",
 				kept: { bucket: false, database: false },
-				signIn: { token: "token", expiresAt: 3_600_000, refreshToken: "refresh" },
+				// Its scopes leave out making tokens, so the install will stop and ask for it.
+				signIn: {
+					token: "token",
+					expiresAt: 3_600_000,
+					refreshToken: "refresh",
+					mayMakeTokens: false,
+				},
 			},
 		]);
 	});
@@ -1142,6 +1333,53 @@ describe("starting an install", () => {
 		await expect(
 			api.install(GRANT, account, { name: "acme", location: "eu", by: "p2" }),
 		).resolves.toBeTruthy();
+	});
+
+	it("starts an update in its own object, where its data is kept as its Worker was told", async () => {
+		const cloudflare = fakeCloudflare();
+		await run(begin(), cloudflare);
+		const started: unknown[] = [];
+		const api = cloudflareApi(
+			{ clientId: "c", clientSecret: "s", installer: installer(started) },
+			withRelease(cloudflare),
+		);
+		const deployed = {
+			...account,
+			deployments: [{ name: "acme", url: "https://acme.acme.workers.dev" }],
+		};
+		const id = await api.update(GRANT, deployed, { name: "acme", by: "person-1" });
+		expect(started).toEqual([
+			expect.objectContaining({ id, kind: "update", name: "acme", location: "eu", by: "person-1" }),
+		]);
+		await expect(api.update(GRANT, account, { name: "acme", by: "person-1" })).rejects.toThrow(
+			/no deployment named acme/u,
+		);
+	});
+
+	it("lets no update start while an install or another update of that name is unfinished", async () => {
+		const cloudflare = fakeCloudflare();
+		await run(begin(), cloudflare);
+		const standing = new Map<string, Install | null>();
+		const api = cloudflareApi(
+			{ clientId: "c", clientSecret: "s", installer: installer([], standing) },
+			withRelease(cloudflare),
+		);
+		const deployed = {
+			...account,
+			deployments: [{ name: "acme", url: "https://acme.acme.workers.dev" }],
+		};
+		const first = await api.update(GRANT, deployed, { name: "acme", by: "p1" });
+		standing.set(first, {
+			...installOf(newInstall({ ...begin(), kind: "update", made: nothingMade(), now: 0 })),
+			id: first,
+		});
+		await expect(api.update(GRANT, deployed, { name: "acme", by: "p2" })).rejects.toMatchObject({
+			code: "unfinished-other",
+			message: "acme is being updated",
+		});
+		await expect(
+			api.install(GRANT, account, { name: "acme", location: "eu", by: "p1" }),
+		).rejects.toMatchObject({ code: "unfinished" });
 	});
 
 	it("takes over nothing of another's: every name it would give must be free", async () => {
@@ -1342,7 +1580,11 @@ describe("an install's own object", () => {
 		return { installs, storage, alarm, revoked, drive };
 	}
 
-	const start = (installs: Installs, kept = { bucket: false, database: false }) =>
+	const start = (
+		installs: Installs,
+		kept = { bucket: false, database: false },
+		mayMakeTokens = false,
+	) =>
 		installs.start({
 			id: "install-1",
 			accountId: ACCOUNT,
@@ -1351,7 +1593,7 @@ describe("an install's own object", () => {
 			release: "https://releases.example/test/",
 			by: "person-1",
 			kept,
-			signIn: { token: "t1", expiresAt: HOUR, refreshToken: "r1" },
+			signIn: { token: "t1", expiresAt: HOUR, refreshToken: "r1", mayMakeTokens },
 		});
 
 	beforeEach(() => {
@@ -1393,6 +1635,16 @@ describe("an install's own object", () => {
 		expect(await installs.revealAdminToken(ACCOUNT, "person-1")).toBeNull();
 		expect((await installs.progress(ACCOUNT, "person-1"))?.adminTokenHeld).toBe(false);
 		expect(alarm.at).toBe(Date.now() + DAY);
+	});
+
+	it("makes the tokens without stopping where Install's consent let it", async () => {
+		const { installs, revoked, drive } = object(fakeCloudflare());
+		await start(installs, undefined, true);
+		await drive(10 * 60_000);
+		const done = (await installs.progress(ACCOUNT, "person-1")) as Install;
+		expect(waitingOnYou(done)).toBeUndefined();
+		expect(finished(done)).toBe(true);
+		expect(revoked).toEqual(["r1"]);
 	});
 
 	it("forgets an unshown admin token after a day", async () => {
@@ -1790,5 +2042,487 @@ describe("uninstalling", () => {
 		const again = begin();
 		await run(again, cloudflare);
 		expect(finished(installOf(again))).toBe(true);
+	});
+});
+
+describe("an update, against a stand-in Cloudflare", () => {
+	/** A later release: persons gains a column, and the edge Worker a setting. */
+	const LATER: Release = {
+		...RELEASE,
+		version: "test-2",
+		edge: {
+			...RELEASE.edge,
+			metadata: {
+				...RELEASE.edge.metadata,
+				bindings: [
+					...(RELEASE.edge.metadata.bindings as Binding[]),
+					{ type: "plain_text", name: "NEW_SETTING", text: "on" },
+				],
+			},
+		},
+		tables: RELEASE.tables.map((table) =>
+			table.binding === "PERSONS"
+				? { ...table, fields: [...table.fields, { name: "email", type: "string" }] }
+				: table,
+		),
+	};
+	const LATER_PERSONS = tablePartsOf("acme", LATER.tables[1] as Release["tables"][number]);
+
+	/** acme, installed from RELEASE, each table written to once. */
+	const installed = async () => {
+		const cloudflare = fakeCloudflare();
+		const state = begin();
+		const clock = { now: 0 };
+		await run(state, cloudflare, { clock });
+		expect(finished(installOf(state))).toBe(true);
+		cloudflare.write();
+		const serving = { edge: cloudflare.servingOf("acme"), auth: cloudflare.servingOf("acme-auth") };
+		const streamOf = (name: string) => cloudflare.made.streams.find((one) => one.name === name)?.id;
+		return { cloudflare, clock, serving, streamOf, calls: cloudflare.calls.length };
+	};
+	const beginUpdate = (now: number) =>
+		newInstall({
+			id: "update-1",
+			kind: "update",
+			accountId: ACCOUNT,
+			name: "acme",
+			location: "eu",
+			release: "https://releases.example/test-2/",
+			made: nothingMade(),
+			now,
+		});
+	/** The version a Worker serves, its bindings by name. */
+	const bindingsOf = (cloudflare: ReturnType<typeof fakeCloudflare>, script: string) => {
+		const version = cloudflare.made.versions
+			.get(script)
+			?.find((one) => one.id === cloudflare.servingOf(script));
+		return Object.fromEntries(
+			((version?.metadata.bindings ?? []) as Binding[]).map((binding) => [binding.name, binding]),
+		);
+	};
+	const posted = (cloudflare: ReturnType<typeof fakeCloudflare>, from: number, path: RegExp) =>
+		cloudflare.calls.slice(from).filter((call) => call.method === "POST" && path.test(call.path));
+
+	it("makes changed tables anew beside the old, serves the new once they answer, and lets the old go once drained", async () => {
+		const { cloudflare, clock, serving, streamOf, calls } = await installed();
+		const events = streamOf(EVENTS.stream);
+		const persons = streamOf(PERSONS.stream);
+		// A project added since it was installed, which the update keeps.
+		const projects = bindingsOf(cloudflare, "acme").PROJECTS as Binding;
+		projects.json = [...(projects.json as unknown[]), { id: "shop", token: "phc_shop" }];
+
+		const state = beginUpdate(clock.now);
+		await run(state, cloudflare, { clock, release: LATER });
+		const update = installOf(state);
+		expect(finished(update)).toBe(true);
+		expect(update.update).toEqual({ from: "test", to: "test-2" });
+
+		// New versions serve, bound to the unchanged events stream and the new persons one.
+		expect(cloudflare.servingOf("acme")).not.toBe(serving.edge);
+		expect(cloudflare.servingOf("acme-auth")).not.toBe(serving.auth);
+		const bindings = bindingsOf(cloudflare, "acme");
+		expect(bindings.STREAM?.stream).toBe(events);
+		expect(bindings.PERSONS?.stream).toBe(streamOf(LATER_PERSONS.stream));
+		// What it was given stays as it was; what the release adds is there; no secret is sent again.
+		expect(bindings.PROJECTS?.json).toEqual(projects.json);
+		expect(bindings.JURISDICTION?.text).toBe("eu");
+		expect(bindings.NEW_SETTING?.text).toBe("on");
+		expect(Object.values(bindings).filter((one) => one.type === "secret_text")).toEqual([]);
+		// How its Durable Objects take new code goes with each deployment, as a version can't carry it.
+		expect(
+			posted(cloudflare, calls, /\/deployments$/u).map(
+				(call) => (call.body as { code_update_strategy?: unknown }).code_update_strategy,
+			),
+		).toEqual([
+			undefined,
+			{ mode: "deferred", max_delay: 300 },
+			undefined,
+			{ mode: "deferred", max_delay: 300 },
+		]);
+		// Each asked at none of the traffic first, then given all of it.
+		expect(
+			posted(cloudflare, calls, /\/deployments$/u).map((call) =>
+				(call.body as { versions: { percentage: number }[] }).versions.map((one) => one.percentage),
+			),
+		).toEqual([[0, 100], [0, 100], [100], [100]]);
+		// The persons table carried on, widened: its history stays.
+		expect(
+			cloudflare.made.tables.get("acme-events/plovent.persons")?.map((one) => one.name),
+		).toEqual(["__ingest_ts", "id", "email"]);
+		// The new sink writes with a token made for it; the install's stays for the others.
+		expect(cloudflare.made.tokens.filter((one) => one.name === "acme-tables")).toHaveLength(2);
+		// The old persons stream, sink and pipeline went, once drained; the events one stays.
+		expect(cloudflare.made.streams.map((one) => one.id)).toEqual(
+			expect.arrayContaining([events, streamOf(LATER_PERSONS.stream)]),
+		);
+		expect(cloudflare.made.streams.map((one) => one.id)).not.toContain(persons);
+		expect(cloudflare.made.sinks.map((one) => one.name)).not.toContain(PERSONS.sink);
+		expect(cloudflare.made.pipelines.map((one) => one.name)).not.toContain(PERSONS.pipeline);
+		expect(clock.now).toBeGreaterThanOrEqual((state.made.updating?.switched ?? 0) + DRAIN_MS);
+		// Found again as running the new release, its schedule set.
+		expect(cloudflare.made.scriptTags.get("acme")).toEqual([
+			"plovent:deployment",
+			"plovent-release-test-2",
+		]);
+		expect(cloudflare.made.schedules.get("acme")).toEqual(["15 * * * *"]);
+	});
+
+	it("gives settings nobody changed the release's value, and keeps those the person set", async () => {
+		const { cloudflare, clock } = await installed();
+		const projects = bindingsOf(cloudflare, "acme").PROJECTS as Binding;
+		projects.json = [...(projects.json as unknown[]), { id: "shop", token: "phc_shop" }];
+		const shipped = (bindings: Binding[]) =>
+			Object.fromEntries(
+				bindings.flatMap((one) =>
+					one.type === "plain_text"
+						? [[one.name, [one.text]]]
+						: one.type === "json"
+							? [[one.name, [one.json]]]
+							: [],
+				),
+			);
+		// PUBLIC_URL's default moves, as a release might: untouched, it follows.
+		const moved: Release = {
+			...LATER,
+			edge: {
+				...LATER.edge,
+				metadata: {
+					...LATER.edge.metadata,
+					bindings: (LATER.edge.metadata.bindings as Binding[]).map((one) =>
+						one.name === "PUBLIC_URL" ? { ...one, text: "{{url}}/" } : one,
+					),
+				},
+			},
+			defaults: {
+				edge: {
+					...shipped(RELEASE.edge.metadata.bindings as Binding[]),
+					PUBLIC_URL: ["{{url}}", "{{url}}/"],
+				},
+				auth: shipped(RELEASE.auth.metadata.bindings as Binding[]),
+			},
+		};
+		const state = beginUpdate(clock.now);
+		await run(state, cloudflare, { clock, release: moved });
+		expect(finished(installOf(state))).toBe(true);
+		const bindings = bindingsOf(cloudflare, "acme");
+		expect(bindings.PUBLIC_URL?.text).toBe("https://acme.acme.workers.dev/");
+		expect(bindings.PROJECTS?.json).toEqual(projects.json);
+		expect(bindings.JURISDICTION?.text).toBe("eu");
+		expect(state.made.updating?.customized).toEqual(["PROJECTS"]);
+		expect(installOf(state).steps.find((one) => one.id === "workers")?.detail).toMatch(
+			/Kept as you set them: PROJECTS$/u,
+		);
+	});
+
+	it("lets go of a token an update made once no sink writes with it, keeping the install's", async () => {
+		const { cloudflare, clock } = await installed();
+		await run(beginUpdate(clock.now), cloudflare, { clock, release: LATER });
+		const tablesTokens = () =>
+			cloudflare.made.tokens.filter((one) => one.name === "acme-tables").map((one) => one.id);
+		const [install, first] = tablesTokens();
+		expect(tablesTokens()).toHaveLength(2);
+		// Persons changes again: its new sink writes with a newer token, and the first's has none.
+		const again: Release = {
+			...LATER,
+			version: "test-3",
+			tables: LATER.tables.map((table) =>
+				table.binding === "PERSONS"
+					? { ...table, fields: [...table.fields, { name: "name", type: "string" }] }
+					: table,
+			),
+		};
+		await run({ ...beginUpdate(clock.now), id: "update-2" }, cloudflare, { clock, release: again });
+		const left = tablesTokens();
+		expect(left).toHaveLength(2);
+		expect(left).toContain(install);
+		expect(left).not.toContain(first);
+	});
+
+	it("refuses a Worker that lost its tables' token, which only installing makes", async () => {
+		const { cloudflare, clock } = await installed();
+		cloudflare.made.kept.get("acme")?.delete("R2_CATALOG_TOKEN");
+		const state = beginUpdate(clock.now);
+		await run(state, cloudflare, { clock, release: LATER });
+		expect(failure(installOf(state))?.error).toMatch(
+			/lost R2_CATALOG_TOKEN,.* install acme again/u,
+		);
+	});
+
+	it("makes nothing anew where nothing changed, and lets nothing go", async () => {
+		const { cloudflare, clock, calls } = await installed();
+		const state = beginUpdate(clock.now);
+		await run(state, cloudflare, { clock });
+		expect(finished(installOf(state))).toBe(true);
+		expect(posted(cloudflare, calls, /^\/(tokens|pipelines)/u)).toEqual([]);
+		expect(cloudflare.calls.slice(calls).filter((call) => call.method === "DELETE")).toEqual([]);
+	});
+
+	it("refuses before changing anything where the account has no room for the new tables beside the old", async () => {
+		const { cloudflare, clock, calls } = await installed();
+		for (let i = 0; i < 18; i++)
+			cloudflare.made.streams.push({ id: `other${i}`, name: `other_${i}` });
+		const state = beginUpdate(clock.now);
+		await run(state, cloudflare, { clock, release: LATER });
+		const stopped = failure(installOf(state));
+		expect(stopped?.id).toBe("survey");
+		expect(stopped?.error).toMatch(/makes 1 streams .* holds 20 .* delete 1/u);
+		expect(cloudflare.calls.slice(calls).filter((call) => call.method !== "GET")).toEqual([]);
+	});
+
+	it("puts the old versions back where the new don't answer, the old streams still theirs, and carries on once put right", async () => {
+		const { cloudflare, clock, serving, streamOf } = await installed();
+		const persons = streamOf(PERSONS.stream);
+		cloudflare.uploadsAnswer("broken");
+		const state = beginUpdate(clock.now);
+		await run(state, cloudflare, { clock, release: LATER });
+		const stopped = failure(installOf(state));
+		expect(stopped?.id).toBe("workers");
+		expect(stopped?.error).toMatch(/didn't answer in five minutes, so the old one serves on/u);
+		expect(cloudflare.made.deployed.get("acme")).toEqual([
+			{ version_id: serving.edge, percentage: 100 },
+		]);
+		expect(cloudflare.made.deployed.get("acme-auth")).toEqual([
+			{ version_id: serving.auth, percentage: 100 },
+		]);
+		expect(bindingsOf(cloudflare, "acme").PERSONS?.stream).toBe(persons);
+		expect(streamOf(PERSONS.stream)).toBe(persons);
+
+		cloudflare.uploadsAnswer("fine");
+		expect(carryOn(state, clock.now)).toBe(true);
+		await run(state, cloudflare, { clock, release: LATER });
+		expect(finished(installOf(state))).toBe(true);
+		expect(bindingsOf(cloudflare, "acme").PERSONS?.stream).toBe(streamOf(LATER_PERSONS.stream));
+	});
+
+	it("puts the old versions back where the new stop answering once they serve", async () => {
+		const { cloudflare, clock, serving, streamOf } = await installed();
+		const persons = streamOf(PERSONS.stream);
+		cloudflare.uploadsAnswer("broken-serving");
+		const state = beginUpdate(clock.now);
+		await run(state, cloudflare, { clock, release: LATER });
+		const stopped = failure(installOf(state));
+		expect(stopped?.id).toBe("workers");
+		expect(stopped?.error).toMatch(/the old one is back, on the tables it wrote to/u);
+		expect(cloudflare.servingOf("acme")).toBe(serving.edge);
+		expect(cloudflare.servingOf("acme-auth")).toBe(serving.auth);
+		// Nothing let go: the old streams are the ones written to again.
+		expect(streamOf(PERSONS.stream)).toBe(persons);
+	});
+
+	it("makes the secrets a release adds, and binds none it has", async () => {
+		const { cloudflare, clock } = await installed();
+		cloudflare.made.kept.get("acme")?.delete("ERASURE_TOKEN");
+		const state = beginUpdate(clock.now);
+		await run(state, cloudflare, { clock, release: LATER });
+		expect(finished(installOf(state))).toBe(true);
+		const uploaded = cloudflare.made.versions.get("acme")?.at(-1)?.metadata.bindings as Binding[];
+		expect(uploaded.filter((one) => one.type === "secret_text").map((one) => one.name)).toEqual([
+			"ERASURE_TOKEN",
+		]);
+		expect(cloudflare.made.kept.get("acme")).toContain("ERASURE_TOKEN");
+	});
+
+	it("deploys the edge Worker whole where a Durable Object class is added, as a version can't be", async () => {
+		const { cloudflare, clock, calls } = await installed();
+		const withClass: Release = {
+			...LATER,
+			edge: {
+				...LATER.edge,
+				metadata: {
+					...LATER.edge.metadata,
+					exports: { NotesDO: { type: "durable-object", storage: "sqlite" } },
+				},
+			},
+		};
+		const state = beginUpdate(clock.now);
+		await run(state, cloudflare, { clock, release: withClass });
+		expect(finished(installOf(state))).toBe(true);
+		expect(state.made.updating?.whole).toBe(true);
+		expect(posted(cloudflare, calls, /^\/workers\/scripts\/acme\/versions$/u)).toEqual([]);
+		expect(posted(cloudflare, calls, /^\/workers\/scripts\/acme-auth\/versions$/u)).toHaveLength(1);
+		expect(bindingsOf(cloudflare, "acme").PERSONS?.stream).toBeDefined();
+	});
+
+	it("refuses a release that retypes a column, before making anything or touching the Workers", async () => {
+		const { cloudflare, clock, calls } = await installed();
+		const retyped: Release = {
+			...LATER,
+			tables: RELEASE.tables.map((table) =>
+				table.binding === "PERSONS"
+					? { ...table, fields: [{ name: "id", type: "int64", required: true }] }
+					: table,
+			),
+		};
+		const state = beginUpdate(clock.now);
+		await run(state, cloudflare, { clock, release: retyped });
+		const stopped = failure(installOf(state));
+		expect(stopped?.id).toBe("tables");
+		expect(stopped?.error).toMatch(/can't carry on .* nothing was changed/u);
+		expect(posted(cloudflare, calls, /^\/pipelines|\/versions$|\/deployments$/u)).toEqual([]);
+	});
+
+	it("waits for the person where a changed table needs a token they didn't let it make", async () => {
+		const { cloudflare, clock } = await installed();
+		const state = beginUpdate(clock.now);
+		const kept: Kept = {};
+		await run(state, cloudflare, { clock, release: LATER, mayMakeTokens: false, kept });
+		expect(waitingOnYou(installOf(state))?.id).toBe("tables");
+		expect(carryOn(state, clock.now)).toBe(true);
+		await run(state, cloudflare, { clock, release: LATER, kept });
+		expect(finished(installOf(state))).toBe(true);
+	});
+
+	it("rolls a changed image out to the daily job", async () => {
+		const { cloudflare, clock } = await installed();
+		const state = beginUpdate(clock.now);
+		await run(state, cloudflare, {
+			clock,
+			release: { ...LATER, image: "docker.io/plovent/daily@sha256:def" },
+		});
+		expect(finished(installOf(state))).toBe(true);
+		expect(cloudflare.made.applications[0]?.configuration?.image).toBe(
+			"docker.io/plovent/daily@sha256:def",
+		);
+		expect(cloudflare.made.rollouts).toEqual([
+			{
+				application: cloudflare.made.applications[0]?.id,
+				image: "docker.io/plovent/daily@sha256:def",
+			},
+		]);
+	});
+
+	it("refuses a Worker Plovent didn't install, and one part way through a gradual deployment", async () => {
+		const { cloudflare, clock, serving } = await installed();
+		cloudflare.made.deployed.set("acme", [
+			{ version_id: serving.edge ?? "", percentage: 50 },
+			{ version_id: "other", percentage: 50 },
+		]);
+		const gradual = beginUpdate(clock.now);
+		await run(gradual, cloudflare, { clock, release: LATER });
+		expect(failure(installOf(gradual))?.error).toMatch(/part way through a gradual deployment/u);
+
+		cloudflare.made.scriptTags.set("acme", []);
+		const untagged = beginUpdate(clock.now);
+		await run(untagged, cloudflare, { clock, release: LATER });
+		expect(failure(installOf(untagged))?.error).toMatch(/isn't a deployment Plovent installed/u);
+	});
+});
+
+describe("removing a whole deployment", () => {
+	const removal = (data: boolean, now: number) =>
+		newInstall({
+			id: "remove-1",
+			kind: "remove",
+			accountId: ACCOUNT,
+			name: "acme",
+			location: "auto",
+			release: "https://releases.example/test/",
+			made: { ...nothingMade(), removal: { data } },
+			now,
+		});
+	const installed = async () => {
+		const cloudflare = fakeCloudflare();
+		const clock = { now: 0 };
+		await run(begin(), cloudflare, { clock });
+		cloudflare.write();
+		return { cloudflare, clock };
+	};
+
+	it("removes all of it but its data, which installing again carries on", async () => {
+		const { cloudflare, clock } = await installed();
+		const state = removal(false, clock.now);
+		await run(state, cloudflare, { clock });
+		const shown = installOf(state);
+		expect(finished(shown)).toBe(true);
+		expect(shown.removal).toEqual({ data: false });
+		expect([...cloudflare.made.scripts.keys()]).toEqual([]);
+		expect(cloudflare.made.streams).toEqual([]);
+		expect(cloudflare.made.queues).toEqual([]);
+		expect(cloudflare.made.tokens.map((one) => one.name)).toEqual([]);
+		expect([...cloudflare.made.buckets]).toEqual(["acme-events"]);
+		expect(cloudflare.made.databases.map((one) => one.name)).toEqual(["acme-auth"]);
+	});
+
+	it("removes its data too where asked", async () => {
+		const { cloudflare, clock } = await installed();
+		const state = removal(true, clock.now);
+		await run(state, cloudflare, { clock });
+		expect(finished(installOf(state))).toBe(true);
+		expect([...cloudflare.made.buckets]).toEqual([]);
+		expect(cloudflare.made.databases).toEqual([]);
+	});
+
+	it("removes the streams its Worker writes to, though another release's columns named them", async () => {
+		const { cloudflare, clock } = await installed();
+		const persons = cloudflare.made.streams.find((one) => one.name === PERSONS.stream);
+		const other: Release = {
+			...RELEASE,
+			tables: RELEASE.tables.map((table) =>
+				table.binding === "PERSONS"
+					? { ...table, fields: [...table.fields, { name: "email", type: "string" }] }
+					: table,
+			),
+		};
+		const state = removal(false, clock.now);
+		await run(state, cloudflare, { clock, release: other });
+		expect(finished(installOf(state))).toBe(true);
+		expect(cloudflare.made.streams).not.toContainEqual(persons);
+		expect(cloudflare.made.streams).toEqual([]);
+	});
+
+	it("starts in its own object for a deployment the account has, its name held while it runs", async () => {
+		const cloudflare = fakeCloudflare();
+		const started: unknown[] = [];
+		const lists = new Map<string, ListedInstall[]>();
+		const api = cloudflareApi(
+			{
+				clientId: "c",
+				clientSecret: "s",
+				installer: {
+					namespace: {
+						idFromName: (name) => name,
+						get: () => ({
+							start: async () => {},
+							update: async () => {},
+							removeDeployment: async (input) => {
+								started.push(input);
+							},
+							progress: async () => null,
+							carryOn: async () => true,
+							revealAdminToken: async () => null,
+							ownerLink: async () => null,
+							remove: async () => true,
+						}),
+					},
+					lists: {
+						idFromName: (name) => name,
+						get: (id) => ({
+							entries: async () => lists.get(id as string) ?? [],
+							claim: async (entry) => {
+								lists.set(id as string, [...(lists.get(id as string) ?? []), entry]);
+								return null;
+							},
+							drop: async () => {},
+						}),
+					},
+					release: "https://releases.example/test/",
+				},
+			},
+			cloudflare.fetch,
+		);
+		const account = {
+			id: ACCOUNT,
+			name: "Acme",
+			plan: "unknown" as const,
+			canDeploy: true,
+			deployments: [{ name: "acme", url: "https://acme.acme.workers.dev" }],
+		};
+		const grant = { token: "token", expiresAt: 3_600_000, scopes: [] };
+		const id = await api.uninstall(grant, account, { name: "acme", data: true, by: "p1" });
+		expect(started).toEqual([expect.objectContaining({ id, name: "acme", data: true, by: "p1" })]);
+		expect(lists.get(ACCOUNT)?.map((one) => one.name)).toEqual(["acme"]);
+		await expect(
+			api.uninstall(grant, account, { name: "other", data: false, by: "p1" }),
+		).rejects.toThrow(/no deployment named other/u);
 	});
 });

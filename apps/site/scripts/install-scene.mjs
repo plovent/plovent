@@ -10,7 +10,7 @@
  * What an install makes, laid out across the page as the events run: the
  * sites, then the deployment's Worker, its Pipelines streams and the R2
  * bucket that holds its tables. In front, what serves beside them: the
- * sign-in Worker and its D1, the queue, the daily job's container, and the
+ * sign-in Worker and its D1, the queues, the daily job's container, and the
  * token that can only redeploy the Workers. Each wears Cloudflare's own
  * product icon on its top face (cloudflare-docs, src/icons, CC BY 4.0, at
  * 289645c66b); the sites, not the install's, wear a browser of our own. All
@@ -46,7 +46,7 @@ const option = (name) => {
 };
 
 const W = 1100;
-const H = 372;
+const H = 400;
 /** Along the row, one step: the main row runs (1, -1), across the screen. */
 const STEP = 30;
 /** The front row, toward the viewer. */
@@ -99,7 +99,19 @@ const PIECES = [
 		icon: "containers",
 		label: "below",
 	},
-	{ id: "queue", kind: "box", i: 2.3, f: 1.1, w: 12, d: 12, h: 4, icon: "queues", label: "below" },
+	{
+		id: "queue",
+		kind: "box",
+		i: 2.3,
+		f: 1.1,
+		w: 12,
+		d: 12,
+		h: 4,
+		icon: "queues",
+		label: "below",
+		// Capture's queue, its dead letters and the destinations'.
+		names: 3,
+	},
 	{ id: "auth", kind: "box", i: 1.4, f: 1.1, w: 12, d: 12, h: 5, icon: "workers", label: "below" },
 	{ id: "database", kind: "cylinder", i: 1.4, f: 0.58, r: 4.6, h: 4, icon: "d1", label: null },
 	{ id: "token", kind: "box", i: 0.5, f: 1.1, w: 10, d: 10, h: 1.6, icon: "api", label: "below" },
@@ -142,6 +154,12 @@ const PAD = 60;
 const HEADROOM = 34;
 /** How far Plovent's ground reaches past what the install makes, in the drawing's units. */
 const MARGIN = 26;
+/** About a label's height, two lines, in the drawing's units, and each name past its first. */
+const LABEL = 46;
+const NAME_LINE = 14;
+/** How tall a piece's label stands, with all its names. */
+const labelOf = (id) =>
+	LABEL + ((PIECES.find((piece) => piece.id === id)?.names ?? 1) - 1) * NAME_LINE;
 
 /**
  * The camera, fitted so Plovent's ground is centred, not the whole scene:
@@ -299,8 +317,6 @@ const LABELS = Object.fromEntries(
  * in the accent, the one corner), so its corners are the page's.
  */
 const GROUND = (() => {
-	/** About a label's height, two lines, in the drawing's units. */
-	const LABEL = 46;
 	const made = PIECES.filter((piece) => !piece.outside);
 	const points = made.flatMap((piece) => {
 		const [cx, cy] = centreOf(piece);
@@ -312,13 +328,16 @@ const GROUND = (() => {
 			[cx + half, cy - half, heightOf(piece)],
 		].map((point) => k.iso(point, projection));
 	});
-	const named = made.map((piece) => LABELS[piece.id]).filter(Boolean);
+	const named = made
+		.filter((piece) => LABELS[piece.id])
+		.map((piece) => ({ ...LABELS[piece.id], height: labelOf(piece.id) }));
 	const x0 = Math.min(...points.map(([x]) => x)) - MARGIN;
 	const x1 = Math.max(...points.map(([x]) => x)) + MARGIN;
 	const y0 =
 		Math.min(...named.filter(({ side }) => side === "above").map(({ y }) => y)) - LABEL - 10;
 	const y1 =
-		Math.max(...named.filter(({ side }) => side === "below").map(({ y }) => y)) + LABEL + 8;
+		Math.max(...named.filter(({ side }) => side === "below").map(({ y, height }) => y + height)) +
+		8;
 	return { x: Math.round(x0), y: Math.round(y0), w: Math.round(x1 - x0), h: Math.round(y1 - y0) };
 })();
 
@@ -327,7 +346,6 @@ const GROUND = (() => {
  * and its label together (the sign-in Worker with its database).
  */
 const HITS = (() => {
-	const LABEL = 46;
 	const groups = { auth: ["auth", "database"] };
 	return Object.fromEntries(
 		Object.keys(LABELS).map((id) => {
@@ -344,7 +362,10 @@ const HITS = (() => {
 			});
 			const { y, side } = LABELS[id];
 			const xs = points.map(([px]) => px);
-			const ys = [...points.map(([, py]) => py), side === "above" ? y - LABEL : y + LABEL];
+			const ys = [
+				...points.map(([, py]) => py),
+				side === "above" ? y - labelOf(id) : y + labelOf(id),
+			];
 			const x0 = Math.min(...xs);
 			const x1 = Math.max(...xs);
 			const w = Math.max(x1 - x0, 110);

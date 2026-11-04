@@ -9,6 +9,7 @@ import {
 } from "../../../features/start/cloudflare.ts";
 import { branchOf, nameProblem } from "../../../features/start/journey.ts";
 import { cloudflareOf, endTrip, sessionOf, startSession } from "../../../features/start/session.ts";
+import { reportError } from "../../../lib/report.ts";
 
 /**
  * Back from Cloudflare: the state checked against the sealed trip, the code
@@ -16,7 +17,8 @@ import { cloudflareOf, endTrip, sessionOf, startSession } from "../../../feature
  * the install starts here and the browser goes to its progress; back from
  * carrying one on, at its tokens or after a failure, the stopped install
  * carries on with the fresh sign-in; back from removing one, it removes what
- * it made. A sign-in given to an install is the install's, which lets go of
+ * it made; back from updating a deployment, the update starts and the browser
+ * goes to its progress; back from removing one, the removal does. A sign-in given to an install is the install's, which lets go of
  * it when it stops: the person's own session, where they have one, stays
  * theirs. Every failure lands
  * on a page with a reason it can say, an install's form as it was left.
@@ -33,6 +35,8 @@ export const Route = createFileRoute("/auth/cloudflare/callback")({
 				const trip = await endTrip(set.secret);
 				const install = trip?.install;
 				const carry = trip?.carry;
+				const update = trip?.update;
+				const uninstall = trip?.uninstall;
 				// Back where the person came from, with why, and an install's form as they left it.
 				const back = (error: string, taken: readonly string[] = []) => {
 					if (carry)
@@ -48,6 +52,8 @@ export const Route = createFileRoute("/auth/cloudflare/callback")({
 								...(taken.length > 0 ? { taken: taken.join(",") } : {}),
 							})}`,
 						);
+					if (update) return to(`/start/${update.accountId}?error=${error}`);
+					if (uninstall) return to(`/start/${uninstall.accountId}?error=${error}`);
 					return to(`/start?error=${error}`);
 				};
 				const code = url.searchParams.get("code");
@@ -63,7 +69,7 @@ export const Route = createFileRoute("/auth/cloudflare/callback")({
 					const canInstall = mayInstall(grant.scopes);
 					const canMakeTokens = mayMakeTokens(grant.scopes);
 					const own = await sessionOf(set.secret);
-					if ((!install && !carry) || own?.person.id !== person.id)
+					if ((!install && !carry && !update && !uninstall) || own?.person.id !== person.id)
 						await startSession(
 							{ person, token: grant.token, canMakeTokens },
 							grant.expiresAt,
@@ -84,6 +90,35 @@ export const Route = createFileRoute("/auth/cloudflare/callback")({
 							person.id,
 						);
 						return to(`/start/${carry.accountId}/install/${encodeURIComponent(id)}`);
+					}
+					if (update) {
+						// Switched off on Cloudflare's screen, what updating needs wasn't granted. Tokens may be:
+						// an update makes one only where a table's columns changed, and asks then.
+						if (!canInstall) return back("narrowed");
+						const account = (await set.cloudflare.accounts(grant.token)).find(
+							(one) => one.id === update.accountId,
+						);
+						if (!account) return back("unavailable-install");
+						const id = await set.cloudflare.update(grant, account, {
+							name: update.name,
+							by: person.id,
+						});
+						return to(`/start/${account.id}/install/${encodeURIComponent(id)}`);
+					}
+					if (uninstall) {
+						// Its tokens go too, which takes the token scope as installing did.
+						if (!canInstall) return back("narrowed");
+						if (!canMakeTokens) return back("tokens-off");
+						const account = (await set.cloudflare.accounts(grant.token)).find(
+							(one) => one.id === uninstall.accountId,
+						);
+						if (!account) return back("unavailable-install");
+						const id = await set.cloudflare.uninstall(grant, account, {
+							name: uninstall.name,
+							data: uninstall.data,
+							by: person.id,
+						});
+						return to(`/start/${account.id}/install/${encodeURIComponent(id)}`);
 					}
 					if (!install) return to("/start");
 					// Switched off on Cloudflare's screen, the install's permissions weren't granted.
@@ -106,6 +141,8 @@ export const Route = createFileRoute("/auth/cloudflare/callback")({
 						return to(`/start/${install.accountId}?needs=workers-paid`);
 					// Refused before anything was made, for a reason the form can say.
 					if (error instanceof InstallRefused) return back(error.code, error.taken);
+					// Otherwise the page can't say why, so the Worker's logs do.
+					reportError("Cloudflare's callback failed", error);
 					return back(error instanceof CloudflareError ? "refused" : "failed");
 				}
 			},

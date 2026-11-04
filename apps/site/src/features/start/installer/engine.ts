@@ -10,25 +10,41 @@
 import {
 	type Install,
 	partsOf,
+	REMOVE_STEP_IDS,
+	removeStepsOf,
+	type RunStepId,
 	STEP_IDS,
-	type StepId,
 	type StepState,
 	stepsOf,
+	UPDATE_STEP_IDS,
+	updateStepsOf,
 } from "../install.ts";
 import type { Location } from "../journey.ts";
 import { ReleaseUnanswered } from "./release.ts";
 import { ApiError } from "./rest.ts";
-import { FixFirst, type Made, NeedsYou, NotYet, STEPS, type StepContext } from "./steps.ts";
+import {
+	FixFirst,
+	type Made,
+	NeedsYou,
+	NotYet,
+	STEPS,
+	type StepContext,
+	WaitUntil,
+} from "./steps.ts";
+import { REMOVE_STEPS } from "./uninstall.ts";
+import { UPDATE_STEPS } from "./update.ts";
 
 /** An install as it is kept between its turns. */
 export interface InstallState {
 	id: string;
+	/** An update of a deployment there already (update.ts), or its removal (uninstall.ts), rather than an install. */
+	kind?: "update" | "remove";
 	accountId: string;
 	name: string;
 	location: Location;
 	/** Where its release is read from, fixed when it began. */
 	release: string;
-	steps: Record<StepId, { state: StepState; error?: string }>;
+	steps: Partial<Record<RunStepId, { state: StepState; error?: string }>>;
 	/** Tries of the current step that Cloudflare was busy for. */
 	attempts: number;
 	/** When the current step began, for how long a check may wait. */
@@ -42,6 +58,7 @@ export interface InstallState {
 
 export function newInstall(input: {
 	id: string;
+	kind?: "update" | "remove";
 	accountId: string;
 	name: string;
 	location: Location;
@@ -52,9 +69,7 @@ export function newInstall(input: {
 	const { now, ...rest } = input;
 	return {
 		...rest,
-		steps: Object.fromEntries(
-			STEP_IDS.map((id) => [id, { state: "waiting" }]),
-		) as InstallState["steps"],
+		steps: Object.fromEntries(idsOf(input).map((id) => [id, { state: "waiting" }])),
 		attempts: 0,
 		since: now,
 		ranMs: 0,
@@ -62,9 +77,17 @@ export function newInstall(input: {
 	};
 }
 
+/** An install's steps, or an update's. */
+const idsOf = (state: Pick<InstallState, "kind">): readonly RunStepId[] =>
+	state.kind === "update" ? UPDATE_STEP_IDS : state.kind === "remove" ? REMOVE_STEP_IDS : STEP_IDS;
+
+/** A step's state, waiting where it has none yet. */
+export const stepOf = (state: InstallState, id: RunStepId) =>
+	state.steps[id] ?? { state: "waiting" as const };
+
 /** The step the install is on: the first not done, or none once all are. */
 export const currentStep = (state: InstallState) =>
-	STEP_IDS.find((id) => state.steps[id].state !== "done");
+	idsOf(state).find((id) => stepOf(state, id).state !== "done");
 
 /** Tries of a step Cloudflare is busy for before it fails. */
 const TRIES = 6;
@@ -108,7 +131,7 @@ async function turn(
 ): Promise<number | null> {
 	const id = currentStep(state);
 	if (!id) return null;
-	const step = state.steps[id];
+	const step = stepOf(state, id);
 	if (step.state === "failed" || step.state === "needs-you") return null;
 	if (step.state === "waiting") {
 		state.steps[id] = { state: "running" };
@@ -116,8 +139,16 @@ async function turn(
 		state.since = now();
 	}
 	try {
-		await STEPS[id]({ ...context, made: state.made });
+		const run =
+			state.kind === "update"
+				? UPDATE_STEPS[id as keyof typeof UPDATE_STEPS]
+				: state.kind === "remove"
+					? REMOVE_STEPS[id as keyof typeof REMOVE_STEPS]
+					: STEPS[id as keyof typeof STEPS];
+		await run({ ...context, made: state.made, now });
 	} catch (error) {
+		// A wait the step keeps the clock on itself, as for what drains.
+		if (error instanceof WaitUntil) return Math.max(error.at, now() + 1000);
 		if (error instanceof NeedsYou) {
 			state.steps[id] = { state: "needs-you", error: error.message };
 			return null;
@@ -164,7 +195,7 @@ async function turn(
 export function carryOn(state: InstallState, now: number): boolean {
 	const id = currentStep(state);
 	if (!id) return false;
-	const step = state.steps[id];
+	const step = stepOf(state, id);
 	if (step.state !== "needs-you" && step.state !== "failed") return false;
 	state.steps[id] = { state: "running" };
 	state.attempts = 0;
@@ -189,8 +220,22 @@ export function installOf(state: InstallState): Install {
 		...(subdomain
 			? { dashboard: `https://${partsOf(state.name).worker}.${subdomain}.workers.dev/` }
 			: {}),
-		steps: stepsOf(state.name).map((step) => {
-			const kept = state.steps[step.id];
+		...(state.kind === "update"
+			? {
+					update: {
+						...(state.made.updating?.from ? { from: state.made.updating.from } : {}),
+						to: state.made.updating?.to ?? "",
+					},
+				}
+			: {}),
+		...(state.kind === "remove" ? { removal: { data: state.made.removal?.data === true } } : {}),
+		steps: (state.kind === "update"
+			? updateStepsOf(state.name)
+			: state.kind === "remove"
+				? removeStepsOf(state.name, state.made.removal?.data === true)
+				: stepsOf(state.name)
+		).map((step) => {
+			const kept = stepOf(state, step.id);
 			const note =
 				step.id === "updates"
 					? state.made.updatesNote
@@ -203,6 +248,14 @@ export function installOf(state: InstallState): Install {
 				...(kept.error ? { error: kept.error } : {}),
 				// Done without the one thing it could go on without: said, not hidden.
 				...(kept.state === "done" && note ? { detail: `${step.detail}. Not made: ${note}` } : {}),
+				...(kept.state === "done" &&
+				step.id === "workers" &&
+				state.kind === "update" &&
+				state.made.updating?.customized?.length
+					? {
+							detail: `${step.detail}. Kept as you set them: ${state.made.updating.customized.join(", ")}`,
+						}
+					: {}),
 				...(kept.state === "done" && step.id === "tables" && state.made.adopted?.length
 					? { detail: `${step.detail}. Its history, kept from before, carries on` }
 					: {}),

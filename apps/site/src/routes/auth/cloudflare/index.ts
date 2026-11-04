@@ -19,7 +19,10 @@ import { cloudflareOf, type PendingInstall, startTrip } from "../../../features/
  * starts it; `?account=&tokens=<install>`, from an install waiting on its
  * tokens, or `?account=&retry=<install>`, from one that failed, asks for the
  * same, and the callback carries the install on; `?account=&remove=<install>`
- * asks for the same, to remove what a stopped install made.
+ * asks for the same, to remove what a stopped install made;
+ * `?account=&update=<deployment>` asks for the same, to update it; and
+ * `?account=&uninstall=<deployment>&confirm=<its name, typed>[&data=1]`, to
+ * remove it, its data too where asked: not without its name typed.
  */
 export const Route = createFileRoute("/auth/cloudflare/")({
 	server: {
@@ -30,10 +33,24 @@ export const Route = createFileRoute("/auth/cloudflare/")({
 				if (!set) return Response.redirect(`${url.origin}/start?error=unavailable`, 302);
 				const install = pendingOf(url.searchParams);
 				const carry = carryOf(url.searchParams);
+				const update = updateOf(url.searchParams);
+				const uninstall = uninstallOf(url.searchParams);
+				if (uninstall === "unconfirmed")
+					return Response.redirect(
+						`${url.origin}/start/${encodeURIComponent(url.searchParams.get("account") ?? "")}?error=unconfirmed`,
+						302,
+					);
 				const state = randomToken();
 				const verifier = randomToken();
 				await startTrip(
-					{ state, verifier, ...(install ? { install } : {}), ...(carry ? { carry } : {}) },
+					{
+						state,
+						verifier,
+						...(install ? { install } : {}),
+						...(carry ? { carry } : {}),
+						...(update ? { update } : {}),
+						...(uninstall ? { uninstall } : {}),
+					},
 					set.secret,
 				);
 				const location = set.cloudflare.authorizeUrl({
@@ -43,7 +60,7 @@ export const Route = createFileRoute("/auth/cloudflare/")({
 					// All an install takes, at once, so it never stops halfway to ask. An install's may
 					// renew, so it never stops to ask again either; signing in's may not.
 					scopes:
-						carry || install
+						carry || install || update || uninstall
 							? [
 									...new Set([
 										...SIGN_IN_SCOPES,
@@ -69,6 +86,22 @@ function pendingOf(params: URLSearchParams): PendingInstall | undefined {
 	const location = LOCATIONS.find((one) => one.id === params.get("location"))?.id;
 	if (!accountId || !name || !location) return undefined;
 	return { accountId, name, location };
+}
+
+/** The deployment to remove, its name typed to confirm it, or none; "unconfirmed" where it wasn't typed. */
+function uninstallOf(params: URLSearchParams) {
+	const accountId = params.get("account");
+	const name = params.get("uninstall");
+	if (!accountId || !name) return undefined;
+	if (params.get("confirm")?.trim() !== name) return "unconfirmed" as const;
+	return { accountId, name, data: params.get("data") === "1" };
+}
+
+/** The deployment to update, or none: the callback checks it's there. */
+function updateOf(params: URLSearchParams) {
+	const accountId = params.get("account");
+	const name = params.get("update");
+	return accountId && name ? { accountId, name } : undefined;
 }
 
 /** The stopped install to carry on, or to remove, or none. */

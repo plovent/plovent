@@ -6,7 +6,7 @@
  */
 
 import type { Traffic } from "./estimate.ts";
-import { type Install, STEP_IDS, stepsOf } from "./install.ts";
+import { type Install, removeStepsOf, type RunStepId, stepsOf, updateStepsOf } from "./install.ts";
 import type { Account, Location, Person } from "./journey.ts";
 
 /**
@@ -105,6 +105,22 @@ export interface Cloudflare {
 	 * null where it won't say, as without TRAFFIC_SCOPES.
 	 */
 	traffic(token: string, accountId: string): Promise<Traffic | null>;
+	/**
+	 * Starts updating a deployment in an account to the release the site
+	 * installs, for the person `by`; the update's id, its progress read as an
+	 * install's is.
+	 */
+	update(grant: Grant, account: Account, options: { name: string; by: string }): Promise<string>;
+	/**
+	 * Starts removing a whole deployment from an account, with its data where
+	 * `data`, for the person `by`; the removal's id, its progress read as an
+	 * install's is.
+	 */
+	uninstall(
+		grant: Grant,
+		account: Account,
+		options: { name: string; data: boolean; by: string },
+	): Promise<string>;
 	/** Starts installing Plovent in an account, for the person `by`; the install's id. */
 	install(
 		grant: Grant,
@@ -195,7 +211,9 @@ const FAKE_ACCOUNTS: Account[] = [
 		name: "Principle Stash",
 		plan: "paid",
 		canDeploy: true,
-		deployments: [{ name: "plovent", url: "https://plovent.principlestash.workers.dev" }],
+		deployments: [
+			{ name: "plovent", url: "https://plovent.principlestash.workers.dev", release: "fake-1" },
+		],
 	},
 	{
 		id: "acc-two",
@@ -214,7 +232,7 @@ const FAKE_ACCOUNTS: Account[] = [
 ];
 
 /** How long each step takes in the stand-in, in ms: long enough to watch. */
-const FAKE_MS: Record<(typeof STEP_IDS)[number], number> = {
+const FAKE_MS: Record<RunStepId, number> = {
 	bucket: 2400,
 	queue: 1200,
 	tokens: 900,
@@ -224,7 +242,14 @@ const FAKE_MS: Record<(typeof STEP_IDS)[number], number> = {
 	daily: 3000,
 	updates: 700,
 	checks: 1600,
+	survey: 1400,
+	prepare: 1200,
+	tidy: 4000,
+	remove: 5000,
 };
+
+/** The release the stand-in installs, and the one its deployments run, older. */
+const FAKE_RELEASE = "fake-2";
 
 /** A deployment of this name fails in the stand-in, to show what failing looks like. */
 export const FAKE_FAILING_NAME = "fail-demo";
@@ -236,6 +261,10 @@ interface FakeInstallId {
 	t: number;
 	/** When the person let its tokens be made: until then it waits at that step. */
 	k?: number;
+	/** An update, which waits on nothing. */
+	u?: true;
+	/** A removal, and whether its data goes too. */
+	r?: { data: boolean };
 }
 
 const decodeFake = (installId: string): FakeInstallId | null => {
@@ -258,7 +287,8 @@ export function fakeCloudflare(now: () => number = Date.now): Cloudflare {
 			scopes: code.split(" ").slice(1),
 		}),
 		person: async () => ({ id: "fake-person", email: "you@example.com" }),
-		accounts: async () => structuredClone(FAKE_ACCOUNTS),
+		accounts: async () =>
+			structuredClone(FAKE_ACCOUNTS).map((account) => ({ ...account, release: FAKE_RELEASE })),
 		traffic: async () => ({
 			days: 7,
 			sites: [
@@ -278,6 +308,26 @@ export function fakeCloudflare(now: () => number = Date.now): Cloudflare {
 				},
 			],
 		}),
+		update: async (_grant, account, { name }) =>
+			btoa(
+				JSON.stringify({
+					a: account.id,
+					n: name,
+					l: "auto",
+					t: now(),
+					u: true,
+				} satisfies FakeInstallId),
+			),
+		uninstall: async (_grant, account, { name, data }) =>
+			btoa(
+				JSON.stringify({
+					a: account.id,
+					n: name,
+					l: "auto",
+					t: now(),
+					r: { data },
+				} satisfies FakeInstallId),
+			),
 		install: async (_grant, account, { name, location }) => {
 			if (account.id === "acc-unknown-free") throw new NeedsWorkersPaid();
 			return btoa(
@@ -294,7 +344,9 @@ export function fakeCloudflare(now: () => number = Date.now): Cloudflare {
 			if (!id || id.a !== accountId) return null;
 			let elapsed = now() - id.t;
 			let stopped = false;
-			const steps = stepsOf(id.n).map((step) => {
+			const steps = (
+				id.r ? removeStepsOf(id.n, id.r.data) : id.u ? updateStepsOf(id.n) : stepsOf(id.n)
+			).map((step) => {
 				if (stopped) return { ...step, state: "waiting" as const };
 				// The tokens wait on the person; from when they let them be made, the clock runs on.
 				if (step.id === "tokens") {
@@ -330,8 +382,10 @@ export function fakeCloudflare(now: () => number = Date.now): Cloudflare {
 				url: `https://${id.n}.${subdomain}.workers.dev`,
 				dashboard: `https://${id.n}.${subdomain}.workers.dev/`,
 				steps,
+				...(id.u ? { update: { from: "fake-1", to: FAKE_RELEASE } } : {}),
+				...(id.r ? { removal: id.r } : {}),
 				// The stand-in keeps nothing, so its token can be shown again and again.
-				adminTokenHeld: steps.every((step) => step.state === "done"),
+				adminTokenHeld: !id.u && !id.r && steps.every((step) => step.state === "done"),
 			};
 		},
 		// The stand-in keeps no installs, so has none to list or remove.

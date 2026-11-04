@@ -22,11 +22,34 @@ export const STEP_IDS = [
 ] as const;
 export type StepId = (typeof STEP_IDS)[number];
 
+/**
+ * What updating a deployment to another release does (installer/update.ts):
+ * look before changing anything, add what the release adds, make the
+ * tables whose columns changed anew beside the old, put the new Workers up
+ * once they answer, then let the old tables' streams go once they've drained.
+ */
+export const UPDATE_STEP_IDS = [
+	"survey",
+	"prepare",
+	"tables",
+	"workers",
+	"daily",
+	"checks",
+	"tidy",
+] as const;
+export type UpdateStepId = (typeof UPDATE_STEP_IDS)[number];
+
+/** Removing a whole deployment, as the person asks from its account (installer/uninstall.ts). */
+export const REMOVE_STEP_IDS = ["remove"] as const;
+
+/** A step of an install, an update or a removal. */
+export type RunStepId = StepId | UpdateStepId | (typeof REMOVE_STEP_IDS)[number];
+
 /** `needs-you`: the install waits on the person, as for its tokens (see `TOKEN_SCOPES`). */
 export type StepState = "waiting" | "running" | "done" | "failed" | "needs-you";
 
 export interface Step {
-	id: StepId;
+	id: RunStepId;
 	label: string;
 	detail: string;
 	state: StepState;
@@ -37,12 +60,26 @@ export interface Step {
 /** The tag an install gives a deployment's main Worker, by which signing in finds it again. */
 export const DEPLOYMENT_TAG = "plovent:deployment";
 
+/** The tag that says which release a deployment's Workers run, beside `DEPLOYMENT_TAG`. */
+export const releaseTag = (version: string) =>
+	`plovent-release-${version.toLowerCase().replaceAll(/[^a-z0-9.-]/gu, "-")}`;
+
+/** The release a Worker's tags say it runs, or none where they don't, as before releases were tagged. */
+export function releaseOfTags(tags: readonly string[] | null | undefined) {
+	const prefix = releaseTag("");
+	return tags?.find((tag) => tag.startsWith(prefix))?.slice(prefix.length) || undefined;
+}
+
 /** An install as the screen shows it. */
 export interface Install {
 	id: string;
 	accountId: string;
 	name: string;
 	location: Location;
+	/** An update of a deployment, rather than an install: from the release it ran, where known, to this one. */
+	update?: { from?: string; to: string };
+	/** The removal of a whole deployment, rather than an install: whether its data goes too. */
+	removal?: { data: boolean };
 	/** Where the deployment answers once its Workers are up. */
 	url: string;
 	/** Its dashboard: the deployment's root, once the install knows its subdomain. */
@@ -86,6 +123,20 @@ export function partsOf(name: string) {
 		analyticsToken: `${name}-analytics`,
 		token: `${name}-updates`,
 	};
+}
+
+/**
+ * Whether a stream is one an install gives a deployment's table, by its
+ * name: the deployment's, a table's (infra/released-columns.json), and
+ * the mark of some release's columns.
+ */
+export function isTableStream(stream: string, deployment: string) {
+	const prefix = `${deployment.replaceAll("-", "_")}_`;
+	if (!stream.startsWith(prefix)) return false;
+	const rest = stream.slice(prefix.length);
+	return Object.keys(released).some((table) =>
+		new RegExp(`^${table}_[0-9a-f]{6}$`, "u").test(rest),
+	);
 }
 
 /** A table as a release lists it: its name, and its stream's columns. */
@@ -164,6 +215,59 @@ export function stepsOf(name: string): Omit<Step, "state">[] {
 			detail: `${parts.token}, which can only redeploy ${parts.worker} and ${parts.auth}`,
 		},
 		{ id: "checks", label: "Checks", detail: "It answers, and asks for a token" },
+	];
+}
+
+/** The step of removing a deployment, as its screen says it. */
+export function removeStepsOf(name: string, data: boolean): Omit<Step, "state">[] {
+	const parts = partsOf(name);
+	return [
+		{
+			id: "remove",
+			label: data ? "Remove it and its data" : "Remove it",
+			detail: data
+				? `${parts.worker}, ${parts.auth}, its tables' streams, queues, daily job and tokens; then ${parts.bucket} and ${parts.database}, with every event, recording and account in them`
+				: `${parts.worker}, ${parts.auth}, its tables' streams, queues, daily job and tokens. ${parts.bucket} and ${parts.database} stay: installing ${name} again carries them on`,
+		},
+	];
+}
+
+/** Each step of an update, as its screen says it, for a deployment of this name. */
+export function updateStepsOf(name: string): Omit<Step, "state">[] {
+	const parts = partsOf(name);
+	return [
+		{
+			id: "survey",
+			label: "Look first",
+			detail: "What runs now and what this release changes, before anything does",
+		},
+		{
+			id: "prepare",
+			label: "Queues, database and bucket",
+			detail: `Any the release adds, and ${parts.database}'s migrations, which only add`,
+		},
+		{
+			id: "tables",
+			label: "Tables",
+			detail:
+				"A new stream beside each table whose columns changed; the table and its history stay",
+		},
+		{
+			id: "workers",
+			label: "Workers",
+			detail: `${parts.worker} and ${parts.auth}, checked before they take traffic, and put back if they fail`,
+		},
+		{
+			id: "daily",
+			label: "Daily job",
+			detail: `${parts.daily}'s image, where the release changes it`,
+		},
+		{ id: "checks", label: "Checks", detail: "It answers, and asks for a token" },
+		{
+			id: "tidy",
+			label: "Tidy up",
+			detail: "The streams the new tables replaced, once what they hold has been written",
+		},
 	];
 }
 

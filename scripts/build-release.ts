@@ -231,6 +231,8 @@ async function main() {
 		daily: { className: "DailyJob", instanceType: "standard-2" },
 		edge,
 		auth,
+		// A Worker's upload doesn't carry its schedules: the install sets them as wrangler's triggers do.
+		crons: (parseJsonc(configs.edge) as { triggers?: { crons?: string[] } }).triggers?.crons ?? [],
 		migrations: readdirSync(migrations)
 			.filter((file) => file.endsWith(".sql"))
 			.sort()
@@ -260,11 +262,40 @@ async function main() {
 		],
 	};
 	firstRequired(release.tables);
+	release.defaults = releasedDefaults(release);
 	writeFileSync(join(out, "release.json"), `${JSON.stringify(release, null, "\t")}\n`);
 	console.log(`release ${version} written to ${relative(ROOT, out)}`);
 }
 
 await main();
+
+/**
+ * Every plain value the Workers have shipped with, release after release, in
+ * `infra/released-defaults.json`, this release's added, to commit with it:
+ * an update keeps a deployment's value only where it's none of them, so a
+ * setting the person changed stays and one they never touched follows the
+ * release (apps/site/src/features/start/installer/update.ts).
+ */
+function releasedDefaults(release: Release): NonNullable<Release["defaults"]> {
+	const file = join(ROOT, "infra/released-defaults.json");
+	const known = (
+		existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : { edge: {}, auth: {} }
+	) as { edge: Record<string, unknown[]>; auth: Record<string, unknown[]> };
+	for (const worker of ["edge", "auth"] as const)
+		for (const binding of (release[worker].metadata.bindings ?? []) as {
+			type: string;
+			name: string;
+			text?: unknown;
+			json?: unknown;
+		}[]) {
+			if (binding.type !== "plain_text" && binding.type !== "json") continue;
+			const value = binding.type === "json" ? binding.json : binding.text;
+			const seen = (known[worker][binding.name] ??= []);
+			if (!seen.some((one) => JSON.stringify(one) === JSON.stringify(value))) seen.push(value);
+		}
+	writeFileSync(file, `${JSON.stringify(known, null, "\t")}\n`);
+	return known;
+}
 
 /**
  * A column added to a table after its first release is optional: a reinstall

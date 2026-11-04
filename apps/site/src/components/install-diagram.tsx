@@ -13,6 +13,7 @@ import {
 	LightningIcon,
 	PaperPlaneTiltIcon,
 	PipeIcon,
+	TrayIcon,
 	UserCircleIcon,
 } from "@phosphor-icons/react/ssr";
 import type { ReactNode } from "react";
@@ -24,6 +25,8 @@ export interface InstallParts {
 	database: string;
 	streams: readonly string[];
 	bucket: string;
+	ingestQueue: string;
+	ingestDeadLetters: string;
 	queue: string;
 	daily: string;
 	token: string;
@@ -128,6 +131,14 @@ export function InstallDiagram({ prefix, parts }: { prefix: string; parts: Insta
 					name={parts.worker}
 					prefix={prefix}
 					does="Takes events; answers the dashboard, the API and your agent"
+				/>
+				<Flow label="in batches" />
+				<Node
+					icon={icon(TrayIcon)}
+					kind="Queues"
+					name={[parts.ingestQueue, parts.ingestDeadLetters]}
+					prefix={prefix}
+					does="Hold events on their way in; the second keeps any that fail"
 				/>
 				<Flow label="as they arrive" />
 				<Node

@@ -7,7 +7,7 @@
  */
 
 import { LOCATIONS, type Location } from "../journey.ts";
-import { DEPLOYMENT_TAG, partsOf, type StepId, tablePartsOf } from "../install.ts";
+import { DEPLOYMENT_TAG, partsOf, releaseTag, type StepId, tablePartsOf } from "../install.ts";
 import {
 	type Fill,
 	filled,
@@ -29,6 +29,7 @@ import {
 	workerTagged,
 } from "./tags.ts";
 import { API, ApiError, type Rest, rest } from "./rest.ts";
+import type { Updating } from "./update.ts";
 
 /** What an install has made, noted as it goes. */
 export interface Made {
@@ -96,6 +97,10 @@ export interface Made {
 	updateTokenId?: string;
 	/** Why the update token wasn't made, where it wasn't. */
 	updatesNote?: string;
+	/** An update's own, beside what it found made (update.ts). */
+	updating?: Updating;
+	/** A removal's: whether the data goes too (uninstall.ts). */
+	removal?: { data: boolean };
 }
 
 export const nothingMade = (): Made => ({
@@ -129,6 +134,13 @@ export interface StepContext {
 	/** Keeps what was made so far: called after each thing made. */
 	save: () => Promise<void>;
 	fetch: typeof fetch;
+	/**
+	 * Makes `kept.tablesToken` where it isn't, as a step about to make a sink
+	 * asks: an update's, which never held the install's (update.ts).
+	 */
+	tablesToken?: () => Promise<void>;
+	/** The engine's clock, for steps that wait (ms since the epoch). */
+	now?: () => number;
 }
 
 /**
@@ -165,11 +177,20 @@ export class NotYet extends Error {}
 /** Something to put right in the account before the install can go on. */
 export class FixFirst extends Error {}
 
+/** Not yet, and asked again at `at`, however long that is: a wait a step keeps the clock on. */
+export class WaitUntil extends Error {
+	readonly at: number;
+	constructor(message: string, at: number) {
+		super(message);
+		this.at = at;
+	}
+}
+
 const placing = (location: Location) => LOCATIONS.find((one) => one.id === location);
 
 // The steps.
 
-async function bucket(context: StepContext) {
+export async function bucket(context: StepContext) {
 	const { api, install, release, made, save } = context;
 	const { bucket: name } = partsOf(install.name);
 	if (!made.bucket) {
@@ -238,7 +259,7 @@ async function queueNamed(
 	);
 }
 
-async function queue(context: StepContext) {
+export async function queue(context: StepContext) {
 	const { api, install, release, made, save } = context;
 	const parts = partsOf(install.name);
 	// Capture's: each request's batch, sent on to ingest, and what ingest gave up on, kept for its 14 days.
@@ -319,7 +340,7 @@ export async function groupsNamed(api: Rest, names: readonly (string | readonly 
  * never kept, goes first, so no token is left that nothing holds. One it
  * didn't make, it leaves, and stops: it may be another deployment's.
  */
-async function freshToken(
+export async function freshToken(
 	{ api, made, save }: Pick<StepContext, "api" | "made" | "save">,
 	name: string,
 	policies: unknown[],
@@ -338,25 +359,33 @@ async function freshToken(
 	return api.post<{ id: string; value: string }>("/tokens", { name, policies });
 }
 
+/**
+ * The tables token's policies: it writes the tables (the sinks, compaction)
+ * and reads them (Basin SQL), as the dashboard's R2 Admin Read & Write does.
+ */
+export const tablesPolicies = async (api: Rest) => [
+	{
+		effect: "allow",
+		resources: { [`com.cloudflare.api.account.${api.accountId}`]: "*" },
+		permission_groups: await groupsNamed(api, [
+			["Basin Catalog Write", "Workers R2 Data Catalog Write"],
+			"Workers R2 Storage Write",
+			["Basin SQL Read", "Workers R2 SQL Read"],
+		]),
+	},
+];
+
 async function tokens({ api, install, made, kept, mayMakeTokens, save }: StepContext) {
 	if (!mayMakeTokens)
 		throw new NeedsYou("Cloudflare asks you to let Plovent make the deployment's tokens");
 	const parts = partsOf(install.name);
 	const account = { [`com.cloudflare.api.account.${api.accountId}`]: "*" };
 	if (!kept.tablesToken) {
-		// Writes the tables (the sinks, compaction) and reads them (Basin SQL), as the
-		// dashboard's R2 Admin Read & Write does.
-		const token = await freshToken({ api, made, save }, parts.tablesToken, [
-			{
-				effect: "allow",
-				resources: account,
-				permission_groups: await groupsNamed(api, [
-					["Basin Catalog Write", "Workers R2 Data Catalog Write"],
-					"Workers R2 Storage Write",
-					["Basin SQL Read", "Workers R2 SQL Read"],
-				]),
-			},
-		]);
+		const token = await freshToken(
+			{ api, made, save },
+			parts.tablesToken,
+			await tablesPolicies(api),
+		);
 		kept.tablesToken = token.value;
 		made.tablesTokenId = token.id;
 		await save();
@@ -426,11 +455,17 @@ async function makeSink(
 /** Pipelines' code for a sink to a catalog table that is there already. */
 const EXISTING_TABLE = 1012;
 
-async function tables({ api, install, release, made, kept, save, fetch }: StepContext) {
+export async function tables(context: StepContext) {
+	const { api, install, release, made, save, fetch } = context;
 	const parts = partsOf(install.name);
-	const token = kept.tablesToken;
-	if (!token) throw new NeedsYou("The tables' token isn't made yet");
+	// Asked for only where a sink is made: an update whose tables are all there makes none.
+	const tablesToken = async () => {
+		await context.tablesToken?.();
+		if (!context.kept.tablesToken) throw new NeedsYou("The tables' token isn't made yet");
+		return context.kept.tablesToken;
+	};
 	if (!made.maintained) {
+		const token = await tablesToken();
 		// Before any table exists, so each is made compacted, its old snapshots expiring
 		// (scripts/provision.ts says why for both).
 		await api.post(`/basin-catalog/${parts.bucket}/credential`, { token });
@@ -462,6 +497,7 @@ async function tables({ api, install, release, made, kept, save, fetch }: StepCo
 		if (!made.sinks[table.binding]) {
 			let sink = await idNamed(api, "sinks", names.sink);
 			if (!sink) {
+				const token = await tablesToken();
 				catalog ??= await catalogOf(rest(token, api.accountId, fetch), parts.bucket);
 				const found = await catalog.find(table.namespace, table.table);
 				if (found) {
@@ -483,7 +519,7 @@ async function tables({ api, install, release, made, kept, save, fetch }: StepCo
 		}
 		// Back before the sink's first write, which waits on its pipeline and the Workers.
 		if (made.keeping?.includes(table.binding)) {
-			catalog ??= await catalogOf(rest(token, api.accountId, fetch), parts.bucket);
+			catalog ??= await catalogOf(rest(await tablesToken(), api.accountId, fetch), parts.bucket);
 			if (await catalog.find(table.namespace, asideOf(table.table))) {
 				if (await catalog.find(table.namespace, table.table))
 					throw new FixFirst(
@@ -526,25 +562,36 @@ export function projectToken() {
 	return token;
 }
 
+/** The edge Worker's own secrets (README, the deployment's secrets), each as it's made. */
+export const EDGE_SECRETS: Readonly<Record<string, () => string>> = {
+	ADMIN_TOKEN: () => hex(32),
+	ERASURE_TOKEN: () => hex(32),
+	ENCRYPTION_KEY: () => base64(32),
+	MCP_STATE_SECRET: () => base64(32),
+};
+/** The edge Worker's secrets that are the tables token, which is made, not drawn. */
+export const TABLES_SECRETS = ["R2_SQL_TOKEN", "R2_CATALOG_TOKEN"] as const;
+/** The auth Worker's. */
+export const AUTH_SECRETS: Readonly<Record<string, () => string>> = {
+	BETTER_AUTH_SECRET: () => base64(32),
+};
+
 async function secrets({ kept, save }: StepContext) {
-	kept.secrets ??= {
-		ADMIN_TOKEN: hex(32),
-		ERASURE_TOKEN: hex(32),
-		ENCRYPTION_KEY: base64(32),
-		MCP_STATE_SECRET: base64(32),
-	};
-	kept.authSecret ??= base64(32);
+	kept.secrets ??= Object.fromEntries(
+		Object.entries(EDGE_SECRETS).map(([name, make]) => [name, make()]),
+	);
+	kept.authSecret ??= AUTH_SECRETS.BETTER_AUTH_SECRET?.();
 	kept.projectToken ??= projectToken();
 	await save();
 }
 
-interface Binding {
+export interface Binding {
 	type: string;
 	name: string;
 	[key: string]: unknown;
 }
 
-interface Metadata {
+export interface Metadata {
 	bindings?: Binding[];
 	[key: string]: unknown;
 }
@@ -671,25 +718,31 @@ async function uploadAssets(
 	return jwt;
 }
 
-/** Uploads one Worker: its metadata filled, its secrets bound, and `leave` bindings left out. */
-async function upload(
+export interface UploadOptions {
+	secrets: Record<string, string>;
+	/** Plain values it is given besides its release's. */
+	vars?: Record<string, string>;
+	/** Bindings that stand in place of the release's of their names, or beside them: an update's kept values. */
+	keep?: readonly Binding[];
+	leave?: (binding: Binding) => boolean;
+	tags?: string[];
+}
+
+/** One Worker's upload, as a form: its metadata filled, its secrets bound, `leave` bindings left out. */
+export async function uploadOf(
 	context: StepContext,
 	bundle: WorkerBundle,
 	script: string,
-	options: {
-		secrets: Record<string, string>;
-		/** Plain values it is given besides its release's. */
-		vars?: Record<string, string>;
-		leave?: (binding: Binding) => boolean;
-		tags?: string[];
-	},
+	options: UploadOptions & { annotations?: Record<string, string> },
 ) {
 	const metadata = filled(bundle.metadata, fillOf(context)) as Metadata;
 	const added = { ...options.vars, ...options.secrets };
+	const kept = new Set((options.keep ?? []).map((binding) => binding.name));
 	metadata.bindings = [
 		...(metadata.bindings ?? []).filter(
-			(binding) => !options.leave?.(binding) && !(binding.name in added),
+			(binding) => !options.leave?.(binding) && !(binding.name in added) && !kept.has(binding.name),
 		),
+		...(options.keep ?? []).filter((binding) => !(binding.name in added)),
 		...Object.entries(options.vars ?? {}).map(([name, text]) => ({
 			type: "plain_text",
 			name,
@@ -702,6 +755,7 @@ async function upload(
 		})),
 	];
 	if (options.tags) metadata.tags = options.tags;
+	if (options.annotations) metadata.annotations = options.annotations;
 	if (bundle.assets)
 		metadata.assets = {
 			jwt: await uploadAssets(context, script, bundle.assets.files),
@@ -716,23 +770,50 @@ async function upload(
 				type: module.type ?? "application/javascript+module",
 			}),
 		);
+	return { metadata, form };
+}
+
+/** Sends a Worker's upload, which streams made a minute ago may not take yet. */
+export async function sent<T>(send: () => Promise<T>) {
 	try {
-		await context.api.form(
-			"PUT",
-			`/workers/scripts/${script}?excludeScript=true&bindings_inherit=strict`,
-			form,
-		);
+		return await send();
 	} catch (error) {
 		// Streams made a minute ago can't be bound yet: Cloudflare says so, then takes them.
 		if (error instanceof ApiError && /pipeline binding error/iu.test(error.message))
 			throw new NotYet("Cloudflare is still setting up the tables' streams");
 		throw error;
 	}
+}
+
+/** Uploads one Worker whole, deployed at once. */
+export async function upload(
+	context: StepContext,
+	bundle: WorkerBundle,
+	script: string,
+	options: UploadOptions,
+) {
+	const { metadata, form } = await uploadOf(context, bundle, script, options);
+	await sent(() =>
+		context.api.form(
+			"PUT",
+			`/workers/scripts/${script}?excludeScript=true&bindings_inherit=strict`,
+			form,
+		),
+	);
 	return metadata;
 }
 
+/** Sets the edge Worker's schedules to its release's, where it has any to set. */
+export async function schedule({ api, install, release }: StepContext) {
+	if (!release.crons) return;
+	await api.put(
+		`/workers/scripts/${partsOf(install.name).worker}/schedules`,
+		release.crons.map((cron) => ({ cron })),
+	);
+}
+
 /** Registers a Worker as a queue's consumer, where it isn't already. */
-async function consume(
+export async function consume(
 	api: Rest,
 	queueId: string | undefined,
 	script: string,
@@ -782,7 +863,7 @@ async function workers(context: StepContext) {
 			secrets: secretsOfEdge,
 			vars,
 			leave: bindsAuth,
-			tags: [DEPLOYMENT_TAG],
+			tags: [DEPLOYMENT_TAG, releaseTag(release.version)],
 		});
 		made.edge = true;
 		await save();
@@ -799,7 +880,7 @@ async function workers(context: StepContext) {
 		metadata = await upload(context, release.edge, parts.worker, {
 			secrets: secretsOfEdge,
 			vars,
-			tags: [DEPLOYMENT_TAG],
+			tags: [DEPLOYMENT_TAG, releaseTag(release.version)],
 		});
 		made.linked = true;
 		await save();
@@ -851,11 +932,13 @@ async function workers(context: StepContext) {
 		made.routes = true;
 		await save();
 	}
+	// The hourly sweep: dead letters sent again, health and usage kept (apps/edge-self's cron).
+	await schedule(context);
 	await tag(context, "worker", workerTagged(parts.worker));
 	await tag(context, "auth", workerTagged(parts.auth));
 }
 
-async function daily({ api, install, release, made, save }: StepContext) {
+export async function daily({ api, install, release, made, save }: StepContext) {
 	const parts = partsOf(install.name);
 	if (!made.namespaceId) {
 		const namespaces = await api.get<{ id: string; script?: string; class?: string }[]>(
@@ -926,7 +1009,7 @@ async function updates({ api, install, made, kept, save }: StepContext) {
 }
 
 /** The quick checks of scripts/smoke.ts, those a new deployment can pass. */
-async function checks(context: StepContext) {
+export async function checks(context: StepContext) {
 	const fill = fillOf(context);
 	// Called on its own: Workers' fetch refuses to be called as another object's method.
 	const { fetch } = context;

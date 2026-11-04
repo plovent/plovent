@@ -8,6 +8,8 @@
 export interface Deployment {
 	name: string;
 	url: string;
+	/** The release it runs, as its Worker's tags say: none where they don't, as before they did. */
+	release?: string;
 }
 
 /** What the flow needs to know of one Cloudflare account. */
@@ -19,6 +21,8 @@ export interface Account {
 	/** Whether the person signed in may create Workers, buckets and the rest in it. */
 	canDeploy: boolean;
 	deployments: Deployment[];
+	/** The release the site installs, which a deployment running another may update to. */
+	release?: string;
 }
 
 /** The signed-in person, as Cloudflare names them. */

@@ -24,6 +24,7 @@ import {
 	type InstallState,
 	installOf,
 	newInstall,
+	stepOf,
 } from "./engine.ts";
 import { type Held, held, ready, type SignIn } from "./grant.ts";
 import { type Client, revoke } from "./oauth.ts";
@@ -79,7 +80,7 @@ const REMOVE_TRIES = 6;
  * have been its alone since (install-list.ts); data kept from before it stays.
  */
 function scopeOf({ steps, made }: InstallState): Scope {
-	const began = (id: StepId) => steps[id].state !== "waiting";
+	const began = (id: StepId) => (steps[id]?.state ?? "waiting") !== "waiting";
 	return {
 		bucket: began("bucket") && !made.kept?.bucket,
 		queue: began("queue"),
@@ -187,13 +188,62 @@ export class Installs extends DurableObject<Env> {
 		by: string;
 		/** Which of its bucket and database were there before it, as kept data. */
 		kept: { bucket: boolean; database: boolean };
-		signIn: SignIn;
+		signIn: SignIn & { mayMakeTokens: boolean };
 	}): Promise<void> {
 		if (await this.ctx.storage.get("state")) return;
 		const { signIn, by, kept, ...install } = input;
 		const state = newInstall({ ...install, made: { ...nothingMade(), kept }, now: Date.now() });
 		await this.ctx.storage.put({ state, by });
-		await this.hold(held(signIn, false, Date.now()));
+		await this.hold(held(signIn, signIn.mayMakeTokens, Date.now()));
+		await this.ctx.storage.setAlarm(Date.now());
+	}
+
+	/**
+	 * Starts updating a deployment to the site's release (update.ts): kept,
+	 * then its first step at once, which looks before anything changes.
+	 */
+	async update(input: {
+		id: string;
+		accountId: string;
+		name: string;
+		/** Where its data is kept, as its Workers say: where any queue the release adds goes. */
+		location: Location;
+		release: string;
+		by: string;
+		signIn: SignIn & { mayMakeTokens: boolean };
+	}): Promise<void> {
+		if (await this.ctx.storage.get("state")) return;
+		const { signIn, by, ...update } = input;
+		const state = newInstall({ ...update, kind: "update", made: nothingMade(), now: Date.now() });
+		await this.ctx.storage.put({ state, by });
+		await this.hold(held(signIn, signIn.mayMakeTokens, Date.now()));
+		await this.ctx.storage.setAlarm(Date.now());
+	}
+
+	/**
+	 * Starts removing a whole deployment, as the person asked from its
+	 * account, with its data where they said: kept, then run at once.
+	 */
+	async removeDeployment(input: {
+		id: string;
+		accountId: string;
+		name: string;
+		release: string;
+		by: string;
+		data: boolean;
+		signIn: SignIn & { mayMakeTokens: boolean };
+	}): Promise<void> {
+		if (await this.ctx.storage.get("state")) return;
+		const { signIn, by, data, ...removal } = input;
+		const state = newInstall({
+			...removal,
+			kind: "remove",
+			location: "auto",
+			made: { ...nothingMade(), removal: { data } },
+			now: Date.now(),
+		});
+		await this.ctx.storage.put({ state, by });
+		await this.hold(held(signIn, signIn.mayMakeTokens, Date.now()));
 		await this.ctx.storage.setAlarm(Date.now());
 	}
 
@@ -305,7 +355,9 @@ export class Installs extends DurableObject<Env> {
 		const state = await this.theirs(accountId, by);
 		const id = state && currentStep(state);
 		// Only stopped: one running is still making, and one done is a deployment.
-		if (!id || !["failed", "needs-you"].includes(state.steps[id].state)) return false;
+		if (!id || !["failed", "needs-you"].includes(stepOf(state, id).state)) return false;
+		// An update's deployment was there before it, and a removal removes: neither has its own to.
+		if (state.kind) return false;
 		// Begun before installs noted what was there before them, it can't tell its own from kept data.
 		if (!state.made.kept) return false;
 		const before = await this.held();
@@ -383,7 +435,7 @@ export class Installs extends DurableObject<Env> {
 			return;
 		}
 		// Stopped, and woken at the week's end: all of it goes.
-		if (["failed", "needs-you"].includes(state.steps[id].state)) {
+		if (["failed", "needs-you"].includes(stepOf(state, id).state)) {
 			await this.letGo(before);
 			const forget = (await this.ctx.storage.get<number>("forget")) ?? 0;
 			if (Date.now() >= forget) await this.ctx.storage.deleteAll();

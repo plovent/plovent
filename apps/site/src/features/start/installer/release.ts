@@ -49,6 +49,19 @@ export interface Release {
 	daily: { className: string; instanceType: string };
 	edge: WorkerBundle;
 	auth: WorkerBundle;
+	/**
+	 * The edge Worker's schedules (its hourly sweep), which an upload doesn't
+	 * carry. Missing from releases before 2026-11-03, whose installs had none.
+	 */
+	crons?: readonly string[];
+	/**
+	 * Every value each Worker's plain and JSON bindings have shipped with, by
+	 * name, this release's among them (infra/released-defaults.json): a
+	 * deployment's value found here was never changed, so an update gives it
+	 * this release's. Missing from releases before 2026-11-03, whose updates
+	 * keep every value.
+	 */
+	defaults?: Readonly<Record<"edge" | "auth", Readonly<Record<string, readonly unknown[]>>>>;
 	/** auth's D1 migrations, in the order they are applied. */
 	migrations: readonly { name: string; sql: string }[];
 	tables: readonly ReleaseTable[];

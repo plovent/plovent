@@ -25,7 +25,8 @@ const EXPLAINED: Record<keyof typeof HITS, string> = {
 	streams: "Batches events up on their way to storage.",
 	bucket: "Keeps every event, as tables in your own storage.",
 	daily: "Tidies the tables once a day, so questions stay fast.",
-	queue: "Passes events and alerts on to your other tools.",
+	queue:
+		"Holds visitors' events on their way in, and passes events and alerts on to your other tools.",
 	auth: "Your dashboard and its sign-in. D1 remembers who's allowed in.",
 	token: "Lets Plovent update itself, and nothing else.",
 };
@@ -67,6 +68,8 @@ export interface SceneParts {
 	auth: string;
 	streams: readonly string[];
 	bucket: string;
+	ingestQueue: string;
+	ingestDeadLetters: string;
 	queue: string;
 	daily: string;
 	token: string;
@@ -139,7 +142,7 @@ const KINDS: ReadonlyArray<readonly [keyof typeof HITS, string]> = [
 	["streams", "Pipelines"],
 	["bucket", "R2 bucket"],
 	["daily", "Container"],
-	["queue", "Queue"],
+	["queue", "Queues"],
 	["auth", "Worker and D1"],
 	["token", "API token"],
 ];
@@ -211,8 +214,11 @@ export function InstallScene({
 				<Label id="auth" kind="Worker and D1" state={online?.auth}>
 					<Named name={parts.auth} prefix={prefix} />
 				</Label>
-				<Label id="queue" kind="Queue" state={online?.queue}>
-					<Named name={parts.queue} prefix={prefix} />
+				<Label id="queue" kind="Queues" state={online?.queue}>
+					<NamedList
+						names={[parts.ingestQueue, parts.ingestDeadLetters, parts.queue]}
+						prefix={prefix}
+					/>
 				</Label>
 				<Label id="daily" kind="Container" state={online?.daily}>
 					<Named name={parts.daily} prefix={prefix} />

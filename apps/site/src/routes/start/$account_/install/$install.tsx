@@ -15,7 +15,17 @@ export const Route = createFileRoute("/start/$account_/install/$install")({
 	loader: ({ params }) =>
 		loadInstall({ data: { accountId: params.account, installId: params.install } }),
 	head: ({ loaderData }) => ({
-		meta: [{ title: `Installing ${loaderData?.install.name ?? "Plovent"} · Plovent` }],
+		meta: [
+			{
+				title: `${
+					loaderData?.install.removal
+						? "Removing"
+						: loaderData?.install.update
+							? "Updating"
+							: "Installing"
+				} ${loaderData?.install.name ?? "Plovent"} · Plovent`,
+			},
+		],
 	}),
 	component: Installing,
 });

@@ -8,11 +8,14 @@ import {
 	ArchiveIcon,
 	ArrowRightIcon,
 	ArrowsClockwiseIcon,
+	ArrowCircleUpIcon,
+	BroomIcon,
 	CubeIcon,
 	KeyIcon,
 	LightningIcon,
 	ListChecksIcon,
 	LockKeyIcon,
+	MagnifyingGlassIcon,
 	PaperPlaneTiltIcon,
 	TableIcon,
 	TimerIcon,
@@ -57,7 +60,7 @@ import {
 	type Install,
 	partsOf,
 	type Step,
-	type StepId,
+	type RunStepId,
 	waitingOnYou,
 } from "../install.ts";
 import type { Taken } from "../cloudflare.ts";
@@ -208,6 +211,7 @@ export function AccountScreen({
 					account={account}
 					deployments={[branch.deployment]}
 					unfinished={unfinished}
+					error={error}
 				/>
 			);
 		case "choose":
@@ -217,6 +221,7 @@ export function AccountScreen({
 					account={account}
 					deployments={branch.deployments}
 					unfinished={unfinished}
+					error={error}
 				/>
 			);
 		case "install":
@@ -243,11 +248,13 @@ function OpenScreen({
 	account,
 	deployments,
 	unfinished,
+	error,
 }: {
 	person: Person;
 	account: Account;
 	deployments: Deployment[];
 	unfinished: Install[];
+	error?: string | undefined;
 }) {
 	const one = deployments.length === 1;
 	return (
@@ -277,7 +284,168 @@ function OpenScreen({
 					))}
 				</ChoiceList>
 			</Panel>
+			<Updates account={account} deployments={deployments} error={error} />
+			{account.canDeploy && (
+				<RemoveDeployment account={account} deployments={deployments} error={error} />
+			)}
 		</StartLayout>
+	);
+}
+
+/**
+ * Removing a deployment, from its account: its name typed to confirm, and
+ * its data kept unless the person says otherwise. Folded away, as it's rare.
+ */
+function RemoveDeployment({
+	account,
+	deployments,
+	error,
+}: {
+	account: Account;
+	deployments: Deployment[];
+	error?: string | undefined;
+}) {
+	const only = deployments.length === 1 ? deployments[0]?.name : undefined;
+	const [typed, setTyped] = useState("");
+	const [data, setData] = useState<"keep" | "delete">("keep");
+	const [problem, setProblem] = useState(
+		error === "unconfirmed" ? "Type the deployment's name exactly to remove it." : undefined,
+	);
+	const submit = () => {
+		const chosen = deployments.find((one) => one.name === typed.trim());
+		if (!chosen) {
+			setProblem("Type the deployment's name exactly to remove it.");
+			return;
+		}
+		live.capture("cta_clicked", { cta: "deployment_remove", data });
+		location.assign(
+			`/auth/cloudflare?${new URLSearchParams({
+				account: account.id,
+				uninstall: chosen.name,
+				confirm: typed.trim(),
+				...(data === "delete" ? { data: "1" } : {}),
+			})}`,
+		);
+	};
+	return (
+		<Panel enter={300}>
+			<details open={error === "unconfirmed"}>
+				<summary>
+					<Text as="span" weight="medium">
+						Remove a deployment
+					</Text>
+				</summary>
+				<Stack gap="m" paddingTop="m">
+					<Form onSubmit={submit}>
+						<TextField
+							label={only ? `Type ${only} to remove it` : "Type the name of the one to remove"}
+							name="confirm"
+							value={typed}
+							onChange={(value) => {
+								setTyped(value);
+								setProblem(undefined);
+							}}
+							hint="Its Workers, tables' streams, queues, daily job and tokens go from your account"
+							problem={problem}
+						/>
+						<CardChoice
+							label="Its data"
+							name="data"
+							options={[
+								{
+									id: "keep",
+									label: "Keep it",
+									note: "The bucket and database stay: installing it again under its name carries them on",
+								},
+								{
+									id: "delete",
+									label: "Delete it too",
+									note: "Every event, recording and account in it, for good",
+								},
+							]}
+							value={data}
+							onChange={setData}
+						/>
+						<SubmitButton>
+							{data === "delete" ? "Remove it and its data" : "Remove it"}
+						</SubmitButton>
+					</Form>
+				</Stack>
+			</details>
+		</Panel>
+	);
+}
+
+/** What /start/<account>?error= says, back from an update's consent or a removal's. */
+const UPDATE_ERRORS: Record<string, string> = {
+	declined: "Cloudflare said you declined, so nothing was changed.",
+	narrowed:
+		"Cloudflare didn't grant every permission this needs: one was switched off on its screen. Try again and leave them on.",
+	"tokens-off":
+		"Cloudflare left “Account API Tokens Write” switched off, which removing a deployment's tokens takes, so nothing was changed.",
+	expired: "That took too long, or came from another tab. Try again.",
+	"unavailable-install": "That deployment isn't in this account any more.",
+	unfinished:
+		"That deployment is already being updated, installed or removed: carry that on, above.",
+	"unfinished-other":
+		"Someone else in this account is already updating, installing or removing it.",
+	refused: "Cloudflare refused to start it. Nothing was changed.",
+	failed: "Cloudflare didn't let it start. Nothing was changed: try again.",
+};
+
+/** Deployments here running a release other than the site's, each offered the update. */
+function Updates({
+	account,
+	deployments,
+	error,
+}: {
+	account: Account;
+	deployments: Deployment[];
+	error?: string | undefined;
+}) {
+	const release = account.release;
+	const problem = error ? UPDATE_ERRORS[error] : undefined;
+	if (!release || !account.canDeploy) return null;
+	const behind = deployments.filter((deployment) => deployment.release !== release);
+	if (behind.length === 0 && !problem) return null;
+	return (
+		<Panel enter={260}>
+			<Stack gap="l">
+				{problem && (
+					<Text as="p" variant="small" tone="accent-ink" wrap="pretty">
+						{problem}
+					</Text>
+				)}
+				{behind.map((deployment) => (
+					<Row key={deployment.name} flexWrap gap="m" alignItems="center" justifyContent="between">
+						<Stack gap="2xs">
+							<Text as="p" weight="medium">
+								{deployment.name} can be updated
+							</Text>
+							<Text as="p" variant="small" tone="muted" wrap="pretty">
+								{deployment.release ? `It runs ${deployment.release}; ` : ""}
+								{release} is out. Its data and settings stay, and what serves changes only once the
+								new release answers.
+							</Text>
+						</Stack>
+						<ButtonList
+							size="small"
+							actions={[
+								{
+									label: `Update to ${release}`,
+									icon: <ArrowCircleUpIcon size={16} weight="bold" aria-hidden="true" />,
+									variant: "primary",
+									href: `/auth/cloudflare?${new URLSearchParams({ account: account.id, update: deployment.name })}`,
+									ownEvent: true,
+									onClick: (event) =>
+										live.capture("cta_clicked", { cta: "deployment_update" }, event.currentTarget),
+								},
+							]}
+						/>
+					</Row>
+				))}
+			</Stack>
+		</Panel>
 	);
 }
 
@@ -498,7 +666,7 @@ function standing(install: Install) {
 	const at = step.label;
 	if (step.state === "needs-you") return `Waiting on you at ${at}`;
 	if (step.state === "failed") return `Stopped at ${at}`;
-	return `Installing ${at}`;
+	return `${install.removal ? "Removing" : install.update ? "Updating" : "Installing"}: ${at}`;
 }
 
 /** Installs of theirs here that haven't finished: each to carry on, or, stopped, to remove. */
@@ -507,7 +675,9 @@ function Unfinished({ installs }: { installs: Install[] }) {
 	return (
 		<Panel enter={180}>
 			<Text as="h2" weight="medium">
-				Unfinished installs
+				{installs.some((install) => install.update || install.removal)
+					? "Unfinished"
+					: "Unfinished installs"}
 			</Text>
 			<Stack gap="l">
 				{installs.map((install) => {
@@ -700,17 +870,21 @@ function Elapsed({ install }: { install: Install }) {
 					{clock(ran)}
 				</Text>
 				{finished(install)
-					? " to install"
+					? install.update
+						? " to update"
+						: " to install"
 					: runningSince === undefined
 						? " so far"
-						: ` · ${USUALLY}`}
+						: install.update
+							? ""
+							: ` · ${USUALLY}`}
 			</Text>
 		</Row>
 	);
 }
 
 /** Each step's icon. */
-const STEP_ICONS: Record<StepId, typeof KeyIcon> = {
+const STEP_ICONS: Record<RunStepId, typeof KeyIcon> = {
 	bucket: ArchiveIcon,
 	queue: PaperPlaneTiltIcon,
 	tokens: KeyIcon,
@@ -720,6 +894,10 @@ const STEP_ICONS: Record<StepId, typeof KeyIcon> = {
 	daily: CubeIcon,
 	updates: ArrowsClockwiseIcon,
 	checks: ListChecksIcon,
+	survey: MagnifyingGlassIcon,
+	prepare: PaperPlaneTiltIcon,
+	tidy: BroomIcon,
+	remove: TrashIcon,
 };
 
 function iconOf(step: Step) {
@@ -728,8 +906,9 @@ function iconOf(step: Step) {
 }
 
 /** The scene's pieces each step makes. */
-const MAKES: Partial<Record<StepId, Piece[]>> = {
+const MAKES: Partial<Record<RunStepId, Piece[]>> = {
 	bucket: ["bucket"],
+	prepare: ["bucket", "queue", "database"],
 	queue: ["queue", "database"],
 	tables: ["streams"],
 	workers: ["worker", "auth"],
@@ -862,37 +1041,72 @@ export function InstallScreen({
 			</Stack>
 		);
 	};
+	const update = install.update;
+	const removal = install.removal;
+	const tidying = update && install.steps.find((step) => step.state !== "done")?.id === "tidy";
 	return (
 		<StartLayout
 			title={
 				<Morph
 					value={
-						removing
-							? `Removing ${install.name}`
-							: install.removeError
-								? "Removing it stopped"
-								: done
-									? `${install.name} is running`
-									: failed
-										? "The install stopped"
-										: `Installing ${install.name}`
+						removal
+							? done
+								? `${install.name} is removed`
+								: failed || waiting
+									? "Removing it stopped"
+									: `Removing ${install.name}`
+							: update
+								? done
+									? `${install.name} is up to date`
+									: failed || waiting
+										? "The update stopped"
+										: `Updating ${install.name}`
+								: removing
+									? `Removing ${install.name}`
+									: install.removeError
+										? "Removing it stopped"
+										: done
+											? `${install.name} is running`
+											: failed
+												? "The install stopped"
+												: `Installing ${install.name}`
 					}
 				/>
 			}
 			lede={
-				removing
-					? "Deleting what it made from your account. Data that was there before it stays."
-					: install.removeError
-						? install.removeError
-						: done
-							? "Next, add it to a site: your coding agent can, or one command and two lines of config."
+				removal
+					? done
+						? removal.data
+							? "It's gone, with its data: nothing of it is left in your account."
+							: `It's gone. Its bucket and database stay, with every event and account in them: installing ${install.name} again carries them on.`
+						: failed
+							? "Fix what it says, then try again: it carries on from where it stopped, and what's gone stays gone."
+							: waiting
+								? "It's waiting on you, and carries on once you've signed in again."
+								: "Deleting it from your account. You can leave this page: it carries on in your account."
+					: update
+						? done
+							? `It runs ${update.to} now${update.from ? `, from ${update.from}` : ""}.`
 							: failed
-								? "Fix what it says, then try again: it carries on from the step that stopped, and makes nothing twice."
-								: atTokens
-									? "It has stopped at its tokens, and goes on once they're made. Nothing past them has been made yet."
-									: waiting
-										? "It stopped because Cloudflare's sign-in lapsed. Sign in again and it carries on where it stopped."
-										: "This takes a couple of minutes. You can leave this page: it carries on in your account."
+								? "Fix what it says, then try again: it carries on from the step that stopped. Unless it says otherwise, what was serving serves on."
+								: waiting
+									? "It's waiting on you, and carries on once you've signed in again. What was serving serves on meanwhile."
+									: tidying
+										? "The new release is serving. The streams it replaced are kept a quarter of an hour, until what they hold is written, then go."
+										: "Nothing that serves changes until the new release answers. You can leave this page: it carries on in your account."
+						: removing
+							? "Deleting what it made from your account. Data that was there before it stays."
+							: install.removeError
+								? install.removeError
+								: done
+									? "Next, add it to a site: your coding agent can, or one command and two lines of config."
+									: failed
+										? "Fix what it says, then try again: it carries on from the step that stopped, and makes nothing twice."
+										: atTokens
+											? "It has stopped at its tokens, and goes on once they're made. Nothing past them has been made yet."
+											: waiting
+												? "It stopped because Cloudflare's sign-in lapsed. Sign in again and it carries on where it stopped."
+												: "This takes a couple of minutes. You can leave this page: it carries on in your account."
 			}
 			person={person}
 			wide={
@@ -912,7 +1126,7 @@ export function InstallScreen({
 					accountId={install.accountId}
 				/>
 			</Panel>
-			{done && (
+			{done && !update && !removal && (
 				<Panel enter={0}>
 					<Stack gap="m">
 						<Text as="p" weight="medium">
@@ -928,7 +1142,7 @@ export function InstallScreen({
 					<OpenDashboard install={install} />
 				</Panel>
 			)}
-			{done && <AdminToken install={install} />}
+			{done && !update && !removal && <AdminToken install={install} />}
 		</StartLayout>
 	);
 }

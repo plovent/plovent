@@ -46,6 +46,10 @@ export interface Trip {
 	 * its tokens, failed and tried again, or to have what it made removed.
 	 */
 	carry?: { accountId: string; installId: string; tokens: boolean; remove?: boolean };
+	/** A deployment to update, by its name: the callback checks it's there before starting. */
+	update?: { accountId: string; name: string };
+	/** A deployment to remove, its name typed to confirm, and whether its data goes too. */
+	uninstall?: { accountId: string; name: string; data: boolean };
 }
 
 const text = (name: string) => {

@@ -8,10 +8,10 @@
  * before it goes, as they'd outlive it (tags.ts).
  */
 
-import { partsOf, tablePartsOf } from "../install.ts";
+import { isTableStream, partsOf, tablePartsOf } from "../install.ts";
 import { ApiError, type Rest } from "./rest.ts";
 import { s3Call, s3Of } from "./s3.ts";
-import { groupsNamed, idNamed } from "./steps.ts";
+import { groupsNamed, idNamed, type StepContext } from "./steps.ts";
 import { bucketTagged, clearTags, databaseTagged, queueTagged, workerTagged } from "./tags.ts";
 
 export interface Uninstall {
@@ -65,6 +65,9 @@ export async function uninstall(
 		}
 	};
 
+	// The streams its Worker writes to, whatever release's columns named them: found while it's there.
+	const bound = takes("tables") ? await boundStreams(api, name) : [];
+
 	// What runs first: the daily job, the Workflows, the queues' consumers, then
 	// the Workers, whose Durable Objects and routes go with them. Cloudflare
 	// won't delete a consuming Worker, even forced, nor a queue a Worker binds,
@@ -114,11 +117,11 @@ export async function uninstall(
 	}
 
 	// The tables' pipelines, then what they read and write.
+	const streams = new Set([...tables.map((table) => tablePartsOf(name, table).stream), ...bound]);
 	for (const kind of takes("tables") ? (["pipelines", "sinks", "streams"] as const) : [])
-		for (const table of tables) {
-			const named = tablePartsOf(name, table);
+		for (const stream of streams) {
 			const thing =
-				kind === "pipelines" ? named.pipeline : kind === "sinks" ? named.sink : named.stream;
+				kind === "pipelines" ? `${stream}_pipeline` : kind === "sinks" ? `${stream}_sink` : stream;
 			const id = await idNamed(api, kind, thing);
 			if (id) await remove(`${kind.slice(0, -1)} ${thing}`, `/pipelines/v1/${kind}/${id}`);
 		}
@@ -174,6 +177,46 @@ export async function uninstall(
 	}
 	return removed.filter((what) => !what.startsWith("object "));
 }
+
+/**
+ * The streams a deployment's Worker is bound to, by name, those named as an
+ * install names its tables': a deployment on an older release has streams
+ * of other columns than this one's.
+ */
+async function boundStreams(api: Rest, name: string) {
+	const settings = await api.find<{
+		bindings?: { type: string; pipeline?: string; stream?: string }[];
+	}>(`/workers/scripts/${partsOf(name).worker}/settings`);
+	const ids = new Set(
+		(settings?.bindings ?? [])
+			.filter((binding) => binding.type === "pipelines")
+			.map((binding) => binding.pipeline ?? binding.stream),
+	);
+	if (ids.size === 0) return [];
+	const streams = await api.get<{ id: string; name: string }[]>(
+		"/pipelines/v1/streams?per_page=100",
+	);
+	return streams
+		.filter((one) => ids.has(one.id) && isTableStream(one.name, name))
+		.map((one) => one.name);
+}
+
+/**
+ * Removing a whole deployment, as the person asks from its account: every
+ * part of it by its names, its data too where they said. Run as an
+ * install's steps are (engine.ts), so it's tried again where Cloudflare was
+ * busy and waits on the person where their sign-in lapsed.
+ */
+export const REMOVE_STEPS = {
+	remove: async ({ api, install, release, made, fetch }: StepContext) => {
+		await uninstall(api, {
+			name: install.name,
+			tables: release.tables,
+			data: made.removal?.data === true,
+			fetch,
+		});
+	},
+} satisfies Record<string, (context: StepContext) => Promise<void>>;
 
 /**
  * Aborts the uploads a sink left half done: no listing of objects shows them,

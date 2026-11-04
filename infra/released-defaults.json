@@ -1,0 +1,62 @@
+{
+	"edge": {
+		"AUTH_ISSUER": [
+			"https://{{name}}.{{subdomain}}.workers.dev/api/auth"
+		],
+		"MCP_RESOURCE": [
+			"https://{{name}}.{{subdomain}}.workers.dev/v0/mcp"
+		],
+		"PROJECT_TOKEN": [
+			"{{projectToken}}"
+		],
+		"PROJECT_ID": [
+			"default"
+		],
+		"SESSION_RECORDING": [
+			"30d"
+		],
+		"R2_SQL_ACCOUNT_ID": [
+			"{{account}}"
+		],
+		"R2_SQL_BUCKET": [
+			"{{name}}-events"
+		],
+		"PUBLIC_URL": [
+			"https://{{name}}.{{subdomain}}.workers.dev"
+		],
+		"PROJECTS": [
+			[
+				{
+					"id": "default",
+					"token": "{{projectToken}}"
+				}
+			]
+		],
+		"FLAG_CALLED_PERSONLESS": [
+			false
+		],
+		"PERSON_PROCESSING_OPT_OUT": [
+			false
+		],
+		"PERSON_LAST_SEEN_AT_ENABLED": [
+			false
+		],
+		"HEATMAPS_OPT_IN": [
+			true
+		],
+		"CAPTURE_DEAD_CLICKS": [
+			true
+		]
+	},
+	"auth": {
+		"AUTH_URL": [
+			"https://{{name}}.{{subdomain}}.workers.dev"
+		],
+		"MCP_RESOURCE": [
+			"https://{{name}}.{{subdomain}}.workers.dev/v0/mcp"
+		],
+		"ALLOW_DYNAMIC_REGISTRATION": [
+			"true"
+		]
+	}
+}
