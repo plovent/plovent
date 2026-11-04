@@ -12,9 +12,11 @@
  *     --image docker.io/<namespace>/plovent-daily@sha256:… [--version <v>] [--out <dir>]
  *
  * `--image` is the daily job's image, public on Docker Hub and pinned by its
- * digest. The release is written to `--out` (dist/release/<version>), as
- * `release.json` and each file at the key it names, ready to publish at the
- * URL the site's `RELEASES_URL` gives.
+ * digest. The release is written under `--out` (dist/release) as releases
+ * are published (installer/release.ts, `latestRelease`): `<version>/`, its
+ * `release.json` and each file at the key it names, and `latest.json`
+ * naming it, so `--out` served as it is answers as the site's
+ * `RELEASES_URL`; `scripts/publish-release.ts` publishes it.
  */
 
 import { execFileSync } from "node:child_process";
@@ -32,11 +34,12 @@ import { dirname, extname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { EVENTS_NAMESPACE, productsOf, RETENTION_DAYS } from "../packages/schema/src/index.ts";
-import type {
-	Release,
-	ReleaseAsset,
-	ReleaseFile,
-	WorkerBundle,
+import {
+	type Release,
+	type ReleaseAsset,
+	type ReleaseFile,
+	VERSION,
+	type WorkerBundle,
 } from "../apps/site/src/features/start/installer/release.ts";
 import { CONFIGS, configsFor, type Deployment } from "./configure.ts";
 import { parseJsonc } from "./setup-access.ts";
@@ -194,7 +197,10 @@ async function main() {
 	const version =
 		option("version") ??
 		execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: ROOT }).toString().trim();
-	const out = option("out") ?? join(ROOT, "dist/release", version);
+	if (!VERSION.test(version))
+		throw new Error(`--version ${version}: letters, digits, dots, dashes and underscores`);
+	const releases = option("out") ?? join(ROOT, "dist/release");
+	const out = join(releases, version);
 	rmSync(out, { recursive: true, force: true });
 	mkdirSync(out, { recursive: true });
 
@@ -264,7 +270,8 @@ async function main() {
 	firstRequired(release.tables);
 	release.defaults = releasedDefaults(release);
 	writeFileSync(join(out, "release.json"), `${JSON.stringify(release, null, "\t")}\n`);
-	console.log(`release ${version} written to ${relative(ROOT, out)}`);
+	writeFileSync(join(releases, "latest.json"), `${JSON.stringify({ version })}\n`);
+	console.log(`release ${version} written to ${relative(ROOT, out)}, and named the latest`);
 }
 
 await main();

@@ -1,0 +1,91 @@
+---
+title: Install from /start
+description: Sign in with Cloudflare, name a deployment, and Plovent makes it in your account. Update it and remove it from the same page.
+---
+
+<Callout>
+	/start is not open to the public yet. These are the steps it takes once it is.
+</Callout>
+
+[/start](/start) puts the steps of [Deploy your own](/docs/deploy) into your Cloudflare account for you, through Cloudflare's API. You sign in with Cloudflare, name the deployment, choose where its data is kept, and it runs. The same page later updates it to a new release, and removes it.
+
+## What you need
+
+- **A Cloudflare account on Workers Paid**, $5 a month, as Pipelines and Containers do not run without it. If the account has no Workers Paid, the install stops before it makes anything and sends you to upgrade; come back, and the page carries on.
+- **A workers.dev subdomain**, chosen in the dashboard (Workers & Pages). Without one, nothing is made.
+- **A role that may create Workers and buckets**: an administrator, or Workers' own admin. With another role, /start gives you a link to send an admin, who signs in and installs it for the account.
+- **Room for its tables.** Each deployment takes ten of the 20 Pipelines streams Cloudflare allows an account, and an update needs room to make a changed table's stream beside the old one. One deployment serves several sites, each its own project, so an account seldom needs a second.
+
+What it costs is what [Deploy your own](/docs/deploy#what-it-is) says. Where you let it read what your sites drew last week, /start estimates your monthly bill from it.
+
+## What the sign-in asks for
+
+Signing in only reads: who you are, your accounts and your role in each, and whether Plovent is already there. Reading your sites' traffic, for the estimate, is optional.
+
+Installing asks Cloudflare again, for what making a deployment takes: Workers, R2 and its catalog, D1, Queues, Pipelines and Containers. It also asks to make the deployment's API tokens. Cloudflare lists that one, **Account API Tokens Write**, under **Sensitive scopes**, switched off: switch it on. Left off, nothing is installed. Tagging what it makes as Plovent's is optional; without it the install goes on, untagged.
+
+## What an install makes
+
+For a deployment named `my-plovent`, every name starts with it, so nothing else in the account is touched:
+
+- **Workers** `my-plovent`, which takes events and answers the API and MCP, and `my-plovent-auth`, which signs people in, both on your workers.dev.
+- **An R2 bucket** `my-plovent-events`, its tables kept as Iceberg in its catalog: in the EU or the US, near Asia-Pacific or Oceania, or near where you install from, as you chose.
+- **Queues** `my-plovent-ingest` and `my-plovent-ingest-dlq` for capture, and `my-plovent-destinations` for alerts.
+- **A D1 database** `my-plovent-auth`, for signing in.
+- **A stream for each of its ten tables**, `my_plovent_events_…` and the like, each with its sink and pipeline, written to its table every five minutes.
+- **The daily job**, the Container application `my-plovent-dailyjob`, which compacts the tables and carries out erasures.
+- **API tokens** `my-plovent-tables`, which writes and reads its tables; `my-plovent-analytics`, the health check's count of rows Pipelines dropped; and `my-plovent-updates`, which can only redeploy the two Workers. The install goes on without the last two where Cloudflare won't make them.
+- **Secrets**, made and sealed in the Workers. Nobody handles them.
+
+Then it checks the deployment answers. A clean install usually takes about 2 minutes, and you can leave the page: it carries on in your account.
+
+When it is done, **Show admin token** shows its admin token once. Save it: Plovent forgets it as it shows it. Issue yourself a token with it, as [after a deploy by hand](/docs/deploy#after-the-first-deploy), and put it away. Missed, set a new one:
+
+```sh
+pnpm dlx wrangler secret put ADMIN_TOKEN --name my-plovent
+```
+
+Then [install it on your site](/docs/install).
+
+## When an install stops
+
+It stops at a step that fails, and says why in words to act on. Fix what it says and **Try again**: it carries on from the step that stopped, and makes nothing twice. If Cloudflare's sign-in lapsed, **Sign in again** carries it on.
+
+An unfinished install holds its name, and is listed on the account's screen to **Carry on**. One that stopped can instead **Remove what it made**: only what it made goes, and data that was there before it stays.
+
+## Updating
+
+When a new release is out, the account's screen says `my-plovent can be updated` and offers **Update to** the release. It asks Cloudflare again, as installing did. Its data and settings stay, and what serves changes only once the new release answers.
+
+1. **Look first.** It reads what runs now and what the release changes, before it changes anything. A setting nobody changed, still a value some release shipped, follows the new release. One you set is kept, and this step names it: `Kept as you set them: …`. Secrets stay; any the release adds are made.
+2. **Queues, database and bucket.** Any the release adds, and the database's migrations, which only add.
+3. **Tables.** A stream's columns are fixed when it's made, so a table whose columns changed gets a new stream, sink and pipeline beside the old, writing to the same table. The table and its history stay. Its new stream writes with a token of its own: where Account API Tokens Write was left off this time, the update waits here for you to let Plovent make it.
+4. **Workers.** Both are uploaded as new versions at none of the traffic, and asked until they answer. Only then do they take all of it. If they stop answering after, the old versions are put back. A release that adds or removes a Durable Object class can't be a version, so the `my-plovent` Worker is deployed whole, unchecked first.
+5. **Daily job.** Its new image, where the release changes it.
+6. **Checks.** It answers, and asks for a token.
+7. **Tidy up.** The streams the new tables replaced are kept a quarter of an hour after the switch, until what they hold is written, then deleted.
+
+### What it refuses
+
+Each is found before what serves changes, or leaves the old release serving. Fix it, then try again: it carries on from the step that stopped.
+
+| It says                                                | What to do                                                                                    |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `my-plovent` isn't a deployment Plovent installed      | It isn't updated from here: deploy it [by hand](/docs/deploy#after-the-first-deploy)          |
+| `my-plovent-auth` isn't there                          | Install `my-plovent` again                                                                    |
+| Part way through a gradual deployment                  | Finish it or roll it back in the dashboard                                                    |
+| No room for the streams, sinks or pipelines it makes   | Delete as many as it says that the account doesn't need                                       |
+| `my-plovent` has lost its tables' token                | Install `my-plovent` again, keeping its data                                                  |
+| `my-plovent`'s workers.dev address is off              | Turn it on (Settings, Domains & Routes)                                                       |
+| The release changes a table in a way it can't carry on | Nothing was changed: a release that retypes a column needs a new table                        |
+| The new version didn't answer in five minutes          | Nothing else changed, and the old one serves on. Try again, or ask for help with the release  |
+| It stopped answering on the new release                | The old one is back. Where the release changed its Durable Objects, it can't be: ask for help |
+
+## Removing
+
+**Remove a deployment**, folded away at the foot of the account's screen, wants its name typed to confirm. It asks Cloudflare again, with Account API Tokens Write switched on, as its tokens go too.
+
+- **Keep it** removes the Workers `my-plovent` and `my-plovent-auth`, its tables' streams, queues, daily job and tokens. The bucket `my-plovent-events` and the database `my-plovent-auth` stay, with every event and account in them: installing `my-plovent` again carries them on.
+- **Delete it too** removes those, then the bucket and the database, with every event, recording and account in them, for good.
+
+Only what bears the deployment's exact names goes, never a name that only starts with it. If removing stops, try it again: what is already gone is passed over.

@@ -18,6 +18,7 @@
     "provision": "node --experimental-strip-types scripts/provision.ts",
     "configure": "node --experimental-strip-types scripts/configure.ts",
     "release": "node --experimental-strip-types --no-warnings scripts/build-release.ts",
+    "release:publish": "node --experimental-strip-types --no-warnings scripts/publish-release.ts",
     "bench": "node --experimental-strip-types --import ./dogfood/src/hooks.ts bench/src/run.ts",
     "bench:cpu": "node --experimental-strip-types --import ./dogfood/src/hooks.ts bench/src/cpu.ts",
     "bench:memory": "node --experimental-strip-types --import ./dogfood/src/hooks.ts bench/src/memory.ts",

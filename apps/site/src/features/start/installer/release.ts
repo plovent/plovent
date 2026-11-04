@@ -78,27 +78,57 @@ export interface ReleaseStore {
 /** The release didn't answer, or answered busy: worth another try. */
 export class ReleaseUnanswered extends Error {}
 
+/** `key` beside `base`, as a directory's. */
+const keyAt = (base: string, key: string) =>
+	new URL(key, base.endsWith("/") ? base : `${base}/`).toString();
+
+/** What's published at `url`, or the reason it wasn't read: worth another try, or not. */
+async function readAt(url: string, what: string, fetcher: typeof fetch) {
+	let response: Response;
+	try {
+		response = await fetcher(url);
+	} catch (error) {
+		throw new ReleaseUnanswered(
+			`The release didn't answer: ${error instanceof Error ? error.message : String(error)}`,
+		);
+	}
+	if (response.status >= 500 || response.status === 429)
+		throw new ReleaseUnanswered(`The release's ${what} answered ${response.status}`);
+	if (!response.ok) throw new Error(`The release's ${what} answered ${response.status}`);
+	return response;
+}
+
 /** A release published at a URL: `release.json`, and each file at its key beside it. */
 export function releaseAt(base: string, fetcher: typeof fetch = fetch): ReleaseStore {
-	const at = (key: string) => new URL(key, base.endsWith("/") ? base : `${base}/`).toString();
-	const read = async (key: string) => {
-		let response: Response;
-		try {
-			response = await fetcher(at(key));
-		} catch (error) {
-			throw new ReleaseUnanswered(
-				`The release didn't answer: ${error instanceof Error ? error.message : String(error)}`,
-			);
-		}
-		if (response.status >= 500 || response.status === 429)
-			throw new ReleaseUnanswered(`The release's ${key} answered ${response.status}`);
-		if (!response.ok) throw new Error(`The release's ${key} answered ${response.status}`);
-		return response;
-	};
+	const read = (key: string) => readAt(keyAt(base, key), key, fetcher);
 	return {
 		release: async () => (await read("release.json")).json(),
 		file: async (key) => (await read(key)).blob(),
 	};
+}
+
+/** A release's version as it's published: one segment of a URL's path. */
+export const VERSION = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
+
+/**
+ * The newest release where releases are published (`RELEASES_URL`): each
+ * under its version, as `releaseAt` reads one, and `latest.json`, `{
+ * "version" }`, naming the newest (scripts/publish-release.ts). An install,
+ * an update or a removal reads it once, as it starts, and keeps the
+ * release's own URL, so one published while it runs changes none of its steps.
+ */
+export async function latestRelease(
+	base: string,
+	fetcher: typeof fetch = fetch,
+): Promise<{ version: string; url: string }> {
+	const { version } = (await (
+		await readAt(keyAt(base, "latest.json"), "latest.json", fetcher)
+	).json()) as {
+		version?: unknown;
+	};
+	if (typeof version !== "string" || !VERSION.test(version))
+		throw new Error("The releases' latest.json names no version");
+	return { version, url: keyAt(base, `${version}/`) };
 }
 
 /** What fills a release's placeholders, for one deployment. */

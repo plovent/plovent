@@ -13,7 +13,7 @@ import {
 import { held, HOLD_MS, ready } from "./grant.ts";
 import { Installs } from "./installs.ts";
 import { revoke, TokenError } from "./oauth.ts";
-import { filled, type Release, releaseAt, type ReleaseStore } from "./release.ts";
+import { filled, latestRelease, type Release, releaseAt, type ReleaseStore } from "./release.ts";
 import { rest } from "./rest.ts";
 import { type Binding, type Kept, nothingMade } from "./steps.ts";
 import { DRAIN_MS } from "./update.ts";
@@ -1175,6 +1175,27 @@ describe("a release's placeholders", () => {
 	});
 });
 
+describe("where releases are published", () => {
+	const at = (latest: unknown) =>
+		(async (input: RequestInfo | URL) =>
+			urlOf(input) === "https://releases.example/latest.json"
+				? Response.json(latest)
+				: new Response(null, { status: 404 })) as typeof fetch;
+
+	it("names the newest under its version", async () => {
+		await expect(
+			latestRelease("https://releases.example", at({ version: "0.4.1" })),
+		).resolves.toEqual({ version: "0.4.1", url: "https://releases.example/0.4.1/" });
+	});
+
+	it("refuses a version that isn't one segment of a path", async () => {
+		for (const version of ["../x", "a/b", "", 3])
+			await expect(latestRelease("https://releases.example/", at({ version }))).rejects.toThrow(
+				/names no version/u,
+			);
+	});
+});
+
 describe("starting an install", () => {
 	// What the person granted beyond the sign-in itself stays behind.
 	const GRANT = {
@@ -1229,7 +1250,7 @@ describe("starting an install", () => {
 				};
 			},
 		},
-		release: "https://releases.example/test/",
+		release: "https://releases.example/",
 	});
 	const account = {
 		id: ACCOUNT,
@@ -1240,9 +1261,11 @@ describe("starting an install", () => {
 	};
 	const withRelease = (cloudflare: ReturnType<typeof fakeCloudflare>) =>
 		(async (input: RequestInfo | URL, init?: RequestInit) =>
-			urlOf(input).startsWith("https://releases.example/")
-				? Response.json(RELEASE)
-				: cloudflare.fetch(input, init)) as typeof fetch;
+			urlOf(input) === "https://releases.example/latest.json"
+				? Response.json({ version: RELEASE.version })
+				: urlOf(input).startsWith("https://releases.example/")
+					? Response.json(RELEASE)
+					: cloudflare.fetch(input, init)) as typeof fetch;
 
 	it("checks the account first, then starts it in its own object", async () => {
 		const cloudflare = fakeCloudflare();
@@ -2505,10 +2528,13 @@ describe("removing a whole deployment", () => {
 							drop: async () => {},
 						}),
 					},
-					release: "https://releases.example/test/",
+					release: "https://releases.example/",
 				},
 			},
-			cloudflare.fetch,
+			(async (input: RequestInfo | URL, init?: RequestInit) =>
+				urlOf(input) === "https://releases.example/latest.json"
+					? Response.json({ version: "v2" })
+					: cloudflare.fetch(input, init)) as typeof fetch,
 		);
 		const account = {
 			id: ACCOUNT,
@@ -2519,7 +2545,16 @@ describe("removing a whole deployment", () => {
 		};
 		const grant = { token: "token", expiresAt: 3_600_000, scopes: [] };
 		const id = await api.uninstall(grant, account, { name: "acme", data: true, by: "p1" });
-		expect(started).toEqual([expect.objectContaining({ id, name: "acme", data: true, by: "p1" })]);
+		// The newest release's own URL, kept to its end, whatever is published meanwhile.
+		expect(started).toEqual([
+			expect.objectContaining({
+				id,
+				name: "acme",
+				data: true,
+				by: "p1",
+				release: "https://releases.example/v2/",
+			}),
+		]);
 		expect(lists.get(ACCOUNT)?.map((one) => one.name)).toEqual(["acme"]);
 		await expect(
 			api.uninstall(grant, account, { name: "other", data: false, by: "p1" }),

@@ -30,7 +30,7 @@ import {
 } from "./install.ts";
 import type { SignIn } from "./installer/grant.ts";
 import { DASH, TokenError, tokensFrom } from "./installer/oauth.ts";
-import { type Release, releaseAt } from "./installer/release.ts";
+import { latestRelease, type Release, releaseAt } from "./installer/release.ts";
 import { ApiError, rest } from "./installer/rest.ts";
 import {
 	bucketTagged,
@@ -117,10 +117,11 @@ export interface ListedInstall {
 	name: string;
 }
 
-/** The installs' namespace, their lists', and where the release they install is published. */
+/** The installs' namespace, their lists', and where releases are published. */
 export interface Installer {
 	namespace: { idFromName(name: string): unknown; get(id: unknown): InstallStub };
 	lists: { idFromName(name: string): unknown; get(id: unknown): InstallListStub };
+	/** `RELEASES_URL`: each release under its version, and `latest.json` naming the newest. */
 	release: string;
 }
 
@@ -222,6 +223,8 @@ export function cloudflareApi(
 		const { lists } = installer();
 		return lists.get(lists.idFromName(accountId));
 	};
+	/** The newest release's own URL, which a run keeps to its end (`latestRelease`). */
+	const newest = async () => (await latestRelease(installer().release, fetcher)).url;
 	const call = async <T>(token: string, path: string): Promise<T> => {
 		const response = await fetcher(`${API}${path}`, {
 			headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
@@ -328,8 +331,7 @@ export function cloudflareApi(
 				maybe<{ account: { id: string }; roles?: string[] }[]>(token, "/memberships?per_page=50"),
 				// The release updates go to; where it can't be read, none is offered.
 				options.installer
-					? releaseAt(options.installer.release, fetcher)
-							.release()
+					? latestRelease(options.installer.release, fetcher)
 							.then((one) => one.version)
 							.catch(() => undefined)
 					: undefined,
@@ -415,6 +417,7 @@ export function cloudflareApi(
 			if (!account.deployments.some((one) => one.name === name))
 				throw new CloudflareError(`${account.name} has no deployment named ${name}`);
 			const id = randomToken();
+			const release = await newest();
 			const list = await claim(account.id, { id, by, name });
 			try {
 				const api = rest(grant.token, account.id, fetcher);
@@ -431,7 +434,7 @@ export function cloudflareApi(
 					accountId: account.id,
 					name,
 					location,
-					release: installer().release,
+					release,
 					by,
 					signIn: { ...signInOf(grant), mayMakeTokens: mayMakeTokens(grant.scopes) },
 				});
@@ -445,13 +448,14 @@ export function cloudflareApi(
 			if (!account.deployments.some((one) => one.name === name))
 				throw new CloudflareError(`${account.name} has no deployment named ${name}`);
 			const id = randomToken();
+			const release = await newest();
 			const list = await claim(account.id, { id, by, name });
 			try {
 				await installs(id).removeDeployment({
 					id,
 					accountId: account.id,
 					name,
-					release: installer().release,
+					release,
 					by,
 					data,
 					signIn: { ...signInOf(grant), mayMakeTokens: mayMakeTokens(grant.scopes) },
@@ -464,7 +468,7 @@ export function cloudflareApi(
 		},
 		install: async (grant, account, { name, location, by }) => {
 			const id = randomToken();
-			const release = installer().release;
+			const release = await newest();
 			const list = await claim(account.id, { id, by, name });
 			try {
 				const kept = await preflight(

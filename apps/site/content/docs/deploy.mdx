@@ -10,6 +10,8 @@ description: Two Workers, a bucket and its tables, on your own Cloudflare accoun
 
 A deployment is yours: it runs on your Cloudflare account, and every event lands in your own R2 bucket, as Iceberg tables any engine that reads Iceberg can query.
 
+Most people install from [/start](/docs/start), which signs in with Cloudflare and takes these steps for you. This page is the route by hand.
+
 ## What it is
 
 - **The deployment's Worker** takes events, answers the API and MCP, and starts a daily job, a Container, that compacts the tables and carries out erasures.
