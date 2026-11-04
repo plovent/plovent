@@ -87,7 +87,12 @@ import {
 	protectedResourceMetadata,
 	verifyAccessToken,
 } from "@plovent/mcp";
-import { CookielessDO, DEFAULT_COOKIELESS_MODE, objectCookielessStore } from "@plovent/cookieless";
+import {
+	CookielessDO,
+	DEFAULT_COOKIELESS_MODE,
+	networkOf,
+	objectCookielessStore,
+} from "@plovent/cookieless";
 import { DedupeDO, dedupeObjectsOf, objectDeduplicator } from "@plovent/dedupe";
 import {
 	type CapturedBatch,
@@ -2904,6 +2909,8 @@ const worker = {
 			}),
 			...cookielessOf(env, ctx, definitions),
 			...limitsOf(env, request),
+			// A visitor's capture their site passed on: their network, as the site's server said.
+			...(cf !== request.cf ? { network: networkOf(cf) } : {}),
 		});
 	},
 
