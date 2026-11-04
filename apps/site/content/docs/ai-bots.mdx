@@ -1,0 +1,51 @@
+---
+title: AI bots
+description: Which AI companies read your site, what for, and how many visits their assistants send back.
+---
+
+The overview's AI bots card puts two counts side by side, one from each source:
+
+- **What the bots read**, from Cloudflare: each AI company's verified bots' requests to your site's zones, and the HTML pages they read. They are split by what the bot reads for: an assistant fetching a page someone asked about (ChatGPT-User, Claude-User, Perplexity-User), an AI search index (OAI-SearchBot, PerplexityBot), or a model's training data (GPTBot, ClaudeBot).
+- **What they send back**, from your own events: the visits that came from the company's assistants, such as ChatGPT, Claude, Perplexity and Gemini.
+
+Pages read for each visit sent back puts the two together.
+
+## Why Cloudflare counts the bots
+
+Crawlers run no JavaScript, so your site's capture never sees them. A bot fetches a page's HTML and leaves, and no event is ever sent. Cloudflare sees the request at its edge, so the bots' side comes from Cloudflare's analytics of your zone. Only bots Cloudflare has verified are counted, so a scraper that calls itself GPTBot is not.
+
+A visit an assistant sends back is a person in a browser. It is counted like any other visit: by its `utm_source` (ChatGPT adds `utm_source=chatgpt.com` to its links), or else its referrer.
+
+## Setting it up
+
+The bots' side needs two things:
+
+1. **Your zones.** Give the project's entry in `PROJECTS` the ids of the Cloudflare zones your site is served from. A zone's id is on its overview page in the dashboard. Where a zone also serves things that aren't the site, name the site's hosts too:
+
+   ```jsonc
+   "PROJECTS": [
+     {
+       "id": "shop",
+       "token": "phc_…",
+       "cloudflare_zones": ["0123456789abcdef0123456789abcdef"],
+       "cloudflare_hosts": ["www.example.com"]
+     }
+   ]
+   ```
+
+   A deployment without `PROJECTS` uses `CLOUDFLARE_ZONES` and `CLOUDFLARE_HOSTS` instead, comma-separated.
+
+2. **A token that reads them.** The deployment reads Cloudflare with its `ACCOUNT_ANALYTICS_TOKEN` secret. That token needs **Account Analytics Read** and, on the zones, **Analytics Read** (Zone, Analytics, Read). An install from [`/start`](/docs/start) makes the token with both, on every zone of the account. Where Cloudflare refuses the zones' permission, it makes the token without them and the install says so. Add the permission to the `<name>-analytics` token in the dashboard. A deployment set up by hand puts its own token:
+
+   ```sh
+   wrangler secret put ACCOUNT_ANALYTICS_TOKEN
+   ```
+
+Until both are there, the card shows the visits sent back alone and says what is missing. It does the same when Cloudflare can't be reached.
+
+## What to know
+
+- Cloudflare keeps a zone's requests for as long as its plan allows. A range longer than that is read as far back as it goes, and the ratio is left out, because the two sides would cover different days.
+- Cloudflare's counts are its own, adaptively sampled.
+- Search engines' own crawlers, such as Googlebot and Bingbot, are left out. The visits they send come back as Organic Search, which the Sources card counts.
+- An agent asks the same with the `web_ai_bots` tool, or `POST /v0/query` with `{"kind": "web_ai_bots"}`. API.md §5.49 has the details.

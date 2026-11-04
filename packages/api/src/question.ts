@@ -163,6 +163,7 @@ import { askMetricSamples, askMetrics } from "./metrics.ts";
 import { askExperiment, askExperimentExposures } from "./experiments.ts";
 import { askJourneys } from "./journeys.ts";
 import { askHeatmapEvents, askPageHeatmap, askScrollDepth } from "./heatmaps.ts";
+import type { CrawlerReader } from "./crawlers.ts";
 import type { Scope } from "./scopes.ts";
 import { refuseRemovedRevenueKind, seriesCurrency, type TrendRates } from "./revenue.ts";
 import type { ProjectSettings } from "./settings.ts";
@@ -240,6 +241,11 @@ export interface Answering {
 	evaluations?: readonly Record<string, unknown>[];
 	/** Where a person watches a session's recording, where the deployment has a player (§5.8). */
 	player?: (session: string) => string;
+	/**
+	 * The requests AI bots made of the project's zones, as Cloudflare counts
+	 * them, for `web_ai_bots` (§5.49): absent where the deployment reads none.
+	 */
+	crawlers?: CrawlerReader;
 }
 
 /**
@@ -276,6 +282,7 @@ const KINDS = new Set([
 	"paths_v1",
 	"web_overview",
 	"web_stats",
+	"web_ai_bots",
 	"heatmap",
 	"scroll_depth",
 	"heatmap_events",
@@ -388,8 +395,9 @@ export function questionScope(question: QuestionInput): Scope {
 
 /**
  * The questions answered whole: the lists answer a page at a time
- * (`lists.ts`), and AI observability's and the traces' are answered by
- * `aitraces.ts` and `traces.ts`, which the router asks.
+ * (`lists.ts`), and AI observability's, the traces' and `web_ai_bots` are
+ * answered by `aitraces.ts`, `traces.ts` and `aibots.ts`, which the router
+ * asks.
  */
 export type WholeQuestion = Exclude<
 	QuestionInput,
@@ -411,7 +419,8 @@ export type WholeQuestion = Exclude<
 			| "ai_sessions"
 			| "ai_users"
 			| "ai_evaluation_runs"
-			| "ai_evaluation_summary";
+			| "ai_evaluation_summary"
+			| "web_ai_bots";
 	}
 >;
 

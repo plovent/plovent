@@ -29,6 +29,8 @@ import type {
 	Root,
 	Trend,
 	TrendAnswer,
+	WebAiBots,
+	WebAiBotsAnswer,
 	WebOverview,
 	WebOverviewAnswer,
 	WebStats,
@@ -64,6 +66,7 @@ interface Questions {
 	trend: [v.InferInput<typeof Trend>, v.InferOutput<typeof TrendAnswer>];
 	web_overview: [v.InferInput<typeof WebOverview>, v.InferOutput<typeof WebOverviewAnswer>];
 	web_stats: [v.InferInput<typeof WebStats>, v.InferOutput<typeof WebStatsAnswer>];
+	web_ai_bots: [v.InferInput<typeof WebAiBots>, v.InferOutput<typeof WebAiBotsAnswer>];
 }
 export type Kind = keyof Questions;
 export type Question<K extends Kind = Kind> = Questions[K][0];

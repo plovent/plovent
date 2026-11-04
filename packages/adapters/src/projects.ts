@@ -43,6 +43,16 @@ export interface Project {
 	 * Absent, they are kept until they are deleted, as before there was one.
 	 */
 	events_retention_days?: number;
+	/**
+	 * The Cloudflare zones its site is served from, by id, and the hosts of
+	 * them that are its site where not all of them: what the AI bots report
+	 * reads Cloudflare's requests of (API.md §5.49). Its entry's
+	 * `cloudflare_zones` and `cloudflare_hosts`; where the deployment lists
+	 * no projects, `CLOUDFLARE_ZONES` and `CLOUDFLARE_HOSTS`, comma-separated.
+	 * Absent, the report is the visits sent back alone.
+	 */
+	cloudflare_zones?: string[];
+	cloudflare_hosts?: string[];
 }
 
 /** Each key an entry may have: its own, then its settings, by the vars that set them. */
@@ -55,6 +65,8 @@ const ENTRY_KEYS = {
 	privacy_controller: null,
 	privacy_contact: null,
 	events_retention_days: null,
+	cloudflare_zones: null,
+	cloudflare_hosts: null,
 	// Its own only: the deployment's are the rate limiting bindings' own limits.
 	rate_limit: null,
 	client_rate_limit: null,
@@ -127,6 +139,63 @@ function eventsRetentionOf(
 	return days === false ? undefined : days;
 }
 
+/** A zone's id, as its dashboard's overview shows it. */
+const ZONE_ID = /^[0-9a-f]{32}$/;
+/** A host as a request names it: letters, digits, `-` and `.`, with no scheme, port or path. */
+const HOST =
+	/^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
+
+/**
+ * A project's Cloudflare zones or hosts (API.md §5.49): a list, or text
+ * separated by commas, as a var holds it; each in lower case, once. Empty
+ * where none are given.
+ */
+function cloudflareOf(value: unknown, named: string, kind: "zones" | "hosts"): string[] {
+	if (value === undefined || value === null || value === "") return [];
+	const parts =
+		typeof value === "string"
+			? value.split(",")
+			: Array.isArray(value) && value.every((part) => typeof part === "string")
+				? (value as string[])
+				: null;
+	if (!parts) {
+		throw new Error(`${named} must be a list of ${kind === "zones" ? "zone ids" : "hosts"}`);
+	}
+	const listed = [...new Set(parts.map((part) => part.trim().toLowerCase()).filter(Boolean))];
+	for (const part of listed) {
+		if (kind === "zones" && !ZONE_ID.test(part)) {
+			throw new Error(
+				`${named}: ${JSON.stringify(part)} is not a zone id, 32 hex characters as a zone's overview shows it`,
+			);
+		}
+		if (kind === "hosts" && !HOST.test(part)) {
+			throw new Error(
+				`${named}: ${JSON.stringify(part)} is not a host, such as \`www.example.com\``,
+			);
+		}
+	}
+	const most = kind === "zones" ? 20 : 50;
+	if (listed.length > most) throw new Error(`${named} names at most ${most} ${kind}`);
+	return listed;
+}
+
+/** A project's zones and hosts, as `Project` keeps them: none where it names no zone. */
+function zonesOf(
+	zones: unknown,
+	hosts: unknown,
+	at: { zones: string; hosts: string },
+): Pick<Project, "cloudflare_zones" | "cloudflare_hosts"> {
+	const ids = cloudflareOf(zones, at.zones, "zones");
+	const names = cloudflareOf(hosts, at.hosts, "hosts");
+	if (names.length > 0 && ids.length === 0) {
+		throw new Error(`${at.hosts} names hosts, but ${at.zones} names no zone they are in`);
+	}
+	return {
+		...(ids.length > 0 ? { cloudflare_zones: ids } : {}),
+		...(names.length > 0 ? { cloudflare_hosts: names } : {}),
+	};
+}
+
 function projectOf(entry: unknown, at: string, deployment: Record<string, unknown>): Project {
 	if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
 		throw new Error(`${at} must be an object with an id and a token`);
@@ -170,6 +239,11 @@ function projectOf(entry: unknown, at: string, deployment: Record<string, unknow
 	}
 	const privacy = privacyOf(fields, deployment, at);
 	const retention = eventsRetentionOf(fields, deployment, at);
+	// Its own alone, never the deployment's: one site's zones are not another's.
+	const cloudflare = zonesOf(fields.cloudflare_zones, fields.cloudflare_hosts, {
+		zones: `${at}.cloudflare_zones`,
+		hosts: `${at}.cloudflare_hosts`,
+	});
 	return {
 		id,
 		token,
@@ -179,6 +253,7 @@ function projectOf(entry: unknown, at: string, deployment: Record<string, unknow
 		settings,
 		...(privacy ? { privacy } : {}),
 		...(retention === undefined ? {} : { events_retention_days: retention }),
+		...cloudflare,
 	};
 }
 
@@ -230,6 +305,10 @@ export class StaticProjectRegistry implements TenantResolver {
 			}
 			const privacy = privacyOf({}, vars as Record<string, unknown>, "PROJECT_ID");
 			const retention = eventsRetentionOf({}, vars as Record<string, unknown>, "PROJECT_ID");
+			const cloudflare = zonesOf(read("CLOUDFLARE_ZONES"), read("CLOUDFLARE_HOSTS"), {
+				zones: "CLOUDFLARE_ZONES",
+				hosts: "CLOUDFLARE_HOSTS",
+			});
 			return new StaticProjectRegistry([
 				{
 					id,
@@ -238,6 +317,7 @@ export class StaticProjectRegistry implements TenantResolver {
 					settings: tenantSettingsFromVars(vars),
 					...(privacy ? { privacy } : {}),
 					...(retention === undefined ? {} : { events_retention_days: retention }),
+					...cloudflare,
 				},
 			]);
 		}

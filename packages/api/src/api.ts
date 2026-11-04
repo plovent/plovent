@@ -573,6 +573,8 @@ import {
 } from "./projects.ts";
 import type { EvaluationRoute, EvaluationsDeps } from "./evaluationroutes.ts";
 import { type Health, healthJson } from "./health.ts";
+import { type CrawlerDeps, crawlerReaderOf } from "./crawlers.ts";
+import { askWebAiBots } from "./aibots.ts";
 import * as evaluationsApi from "./evaluations.ts";
 import * as evaluationBackfillsApi from "./evaluationbackfills.ts";
 import * as providerKeysApi from "./providerkeys.ts";
@@ -604,6 +606,20 @@ export interface ApiEnv {
 	R2_SQL_ACCOUNT_ID?: string;
 	R2_SQL_BUCKET?: string;
 	R2_SQL_TOKEN?: string;
+	/**
+	 * A Cloudflare API token with Account Analytics Read, and Analytics Read
+	 * on the zones `web_ai_bots` reads (§5.49): the deployment's analytics
+	 * token. Without it, that question answers the site's side alone.
+	 */
+	ACCOUNT_ANALYTICS_TOKEN?: string;
+	/**
+	 * The ids of the project's Cloudflare zones, comma-separated, and the
+	 * hosts of them its site is, if not all: a project's `cloudflare_zones`
+	 * and `cloudflare_hosts` in `PROJECTS`, these where none are listed
+	 * (`projectEnv`). What `web_ai_bots` reads Cloudflare's requests of (§5.49).
+	 */
+	CLOUDFLARE_ZONES?: string;
+	CLOUDFLARE_HOSTS?: string;
 	/** Fraction of settled cache hits to check against R2 SQL. Default 0. */
 	QUERY_CACHE_VERIFY_FRACTION?: string | number;
 	/** The deployment's public origin, which destinations' globals link to. */
@@ -797,6 +813,12 @@ export interface ApiOptions {
 	 * /v0/health` answers `not_configured`.
 	 */
 	health?: () => Promise<Health>;
+	/**
+	 * How `web_ai_bots` reads Cloudflare's analytics (§5.49): the location's
+	 * cache, and in place of the global `fetch`, a test's. Without it,
+	 * Cloudflare is asked every time, where `ACCOUNT_ANALYTICS_TOKEN` is set.
+	 */
+	crawlers?: CrawlerDeps;
 }
 
 /** A deployment's projects, and what each one's requests are answered with. */
@@ -1398,6 +1420,8 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			if (question.kind === "ai_evaluation_summary") {
 				return json(await askAiEvaluationSummary(question, asking));
 			}
+			// AI bots' reads and the visits they send (§5.49): answered by `aibots.ts`, Cloudflare asked beside.
+			if (question.kind === "web_ai_bots") return json(await askWebAiBots(question, asking));
 			return json(await ask(question, asking));
 		},
 	}),
@@ -3974,6 +3998,10 @@ export async function askSaved(
 			"kind",
 		);
 	}
+	// Half of it is Cloudflare's, read now: no insight saves it (§5.49).
+	if (question.kind === "web_ai_bots") {
+		throw invalid("invalid_value", "`web_ai_bots` is asked, never saved", "kind");
+	}
 	const now = options.now ?? Date.now;
 	const meter = checkMeter(checking);
 	return heldToBudget(checking, async () =>
@@ -4270,6 +4298,7 @@ function answering(env: ApiEnv, options: ApiOptions, now: () => number): Answeri
 		...(options.tableFiles ? { tableFiles: options.tableFiles } : {}),
 		...(options.people ? { people: options.people } : {}),
 		...(options.build ? { build: options.build } : {}),
+		crawlers: crawlerReaderOf(env, options.crawlers ?? {}, now),
 		firstEvent: (events) =>
 			firstEventOf(engine, engineKey(env, options), now(), events, {
 				...options.build,

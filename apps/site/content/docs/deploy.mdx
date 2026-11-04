@@ -58,15 +58,15 @@ pnpm check:deployment --quick --wait 180 --url https://my-plovent.<your subdomai
 
 `provision.sh` needs an R2 API token with Admin Read & Write, made in the dashboard (R2, Manage API tokens), in `infra/.catalog-token`. The secrets files, which git ignores, hold:
 
-| Secret                             | What it is                                                                                        |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `ADMIN_TOKEN`                      | The first token: every scope, and it never expires. Issue scoped tokens with it, then put it away |
-| `R2_SQL_TOKEN`, `R2_CATALOG_TOKEN` | Reading the tables, and writing them; the catalog token does both                                 |
-| `ERASURE_TOKEN`                    | The daily job's report of the erasures it did                                                     |
-| `ENCRYPTION_KEY`                   | 32 random bytes in base64, which seal the secrets the deployment keeps                            |
-| `MCP_STATE_SECRET`                 | Signs the change requests an agent makes                                                          |
-| `ACCOUNT_ANALYTICS_TOKEN`          | Optional: the health check's count of the rows Pipelines dropped                                  |
-| `BETTER_AUTH_SECRET`               | The auth Worker's own, in its file                                                                |
+| Secret                             | What it is                                                                                                                                 |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ADMIN_TOKEN`                      | The first token: every scope, and it never expires. Issue scoped tokens with it, then put it away                                          |
+| `R2_SQL_TOKEN`, `R2_CATALOG_TOKEN` | Reading the tables, and writing them; the catalog token does both                                                                          |
+| `ERASURE_TOKEN`                    | The daily job's report of the erasures it did                                                                                              |
+| `ENCRYPTION_KEY`                   | 32 random bytes in base64, which seal the secrets the deployment keeps                                                                     |
+| `MCP_STATE_SECRET`                 | Signs the change requests an agent makes                                                                                                   |
+| `ACCOUNT_ANALYTICS_TOKEN`          | Optional: the health check's count of the rows Pipelines dropped, and with Analytics Read on your sites' zones, the AI bots that read them |
+| `BETTER_AUTH_SECRET`               | The auth Worker's own, in its file                                                                                                         |
 
 The repository's README has each step in full.
 

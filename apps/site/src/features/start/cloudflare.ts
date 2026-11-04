@@ -45,6 +45,11 @@ export const INSTALL_SCOPES = [
  * analytics': Cloudflare caps a token an OAuth grant makes at the scopes
  * granted (its changelog, 2026-10-01). Only the first decides whether tokens
  * can be made; the analytics token is one the install goes on without.
+ * Zone analytics, which the AI bots report reads (API.md §5.49), are not
+ * asked for: the scope's name is unread (`GET /oauth/scopes` needs a sign-in
+ * of its own), and a scope Cloudflare doesn't know would refuse the whole
+ * consent. The installer asks the token for them and goes on without where
+ * the grant doesn't reach (`analyticsPolicies`).
  */
 export const TOKEN_SCOPES = [
 	"account-api-tokens.write",

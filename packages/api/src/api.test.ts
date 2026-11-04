@@ -292,6 +292,7 @@ describe("the OpenAPI document", () => {
 			"trace",
 			"traces",
 			"trend",
+			"web_ai_bots",
 			"web_overview",
 			"web_stats",
 		];

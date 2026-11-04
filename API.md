@@ -78,7 +78,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET /v0/schema` | `query:read` | The virtual tables SQL reads **[built]** |
 | | `GET /v0/ingestion_warnings` | `ingestion_warning:read` | What ingest dropped for size or could not count without cookies, by type, over 30 days, as PostHog's ingestion warnings (§4.7) **[built]** |
 | Consent | `GET /v0/privacy/notice?token=…&format=…` | none | The project's privacy notice, written from what it and the deployment do, as Markdown, HTML or JSON (§5.46) **[built]** |
-| Questions | `POST /v0/query` | `query:read`; `event:read` for `events`; `person:read` for `persons` and `actors` (`group:read` where they are groups); `session_recording:read` for `recordings`; `heatmap:read` for `heatmap`, `scroll_depth` and `heatmap_events`; `error_tracking:read` for `error_issues`, `error_issue_breakdowns`, `error_issue_releases` and `error_issue_correlation`; `logs:read` for `logs`, `logs_count`, `logs_sparkline` and `logs_count_ranges`; `metrics:read` for `metrics` and `metric_samples`; `tracing:read` for `traces`, `spans`, `trace`, `spans_count`, `spans_sparkline` and `spans_duration_histogram`; `llm_analytics:read` for `ai_traces`, `ai_trace`, `ai_sessions`, `ai_users`, `ai_evaluation_runs` and `ai_evaluation_summary` | Trends, funnels, retention, stickiness, lifecycle, paths, the web overview and stats table, heatmaps, experiments, error tracking's issues; event, person and recording lists; OpenTelemetry traces and spans (§5.38); LLM traces, their sessions and users (§5.34); AI evaluations' results (§5.43); who is behind a number **[built]** |
+| Questions | `POST /v0/query` | `query:read`; `event:read` for `events`; `person:read` for `persons` and `actors` (`group:read` where they are groups); `session_recording:read` for `recordings`; `heatmap:read` for `heatmap`, `scroll_depth` and `heatmap_events`; `error_tracking:read` for `error_issues`, `error_issue_breakdowns`, `error_issue_releases` and `error_issue_correlation`; `logs:read` for `logs`, `logs_count`, `logs_sparkline` and `logs_count_ranges`; `metrics:read` for `metrics` and `metric_samples`; `tracing:read` for `traces`, `spans`, `trace`, `spans_count`, `spans_sparkline` and `spans_duration_histogram`; `llm_analytics:read` for `ai_traces`, `ai_trace`, `ai_sessions`, `ai_users`, `ai_evaluation_runs` and `ai_evaluation_summary` | Trends, funnels, retention, stickiness, lifecycle, paths, the web overview and stats table, AI bots and the visits they send (§5.49), heatmaps, experiments, error tracking's issues; event, person and recording lists; OpenTelemetry traces and spans (§5.38); LLM traces, their sessions and users (§5.34); AI evaluations' results (§5.43); who is behind a number **[built]** |
 | | `POST /v0/paths/funnel` | `query:read` | The funnel question a segment of journeys is (§5.11) **[built]** |
 | | `POST /v0/sql` | `sql:read` | SQL over the virtual tables **[built]** |
 | | `POST /v0/exports`, `GET /v0/exports/{id}` | `sql:read` | Everything a query answers, into a file kept a day **[built]** |
@@ -1836,7 +1836,7 @@ it.
 One question per request, as `{"kind": …}`.
 - **Kinds:** `trend`, `funnel`, `funnel_correlation` (§5.33), `retention`,
   `stickiness`, `lifecycle`, `paths` (Journeys) and `paths_v1`,
-  `web_overview`, `web_stats`, the
+  `web_overview`, `web_stats`, `web_ai_bots` (§5.49), the
   heatmaps', the experiments', `events`, `persons`, `recordings`,
   `actors`, the traces' `traces`, `spans`, `trace`, `spans_count`,
   `spans_sparkline` and `spans_duration_histogram` (§5.38), and AI
@@ -12330,6 +12330,134 @@ Where this differs from PostHog's, on purpose:
   own team.
 - **Not built:** a nested field's name; and a page for any of it.
 
+### 5.49 `web_ai_bots`: AI bots and the visits they send **[built]**
+
+How AI companies treat a site, from two sources that neither Cloudflare's
+dashboard nor a site's own analytics has together: Cloudflare's count of the
+requests their verified bots made of the site's zones, and the site's own
+sessions their assistants sent. Plovent's own; PostHog has no counterpart.
+
+```json
+{ "kind": "web_ai_bots", "window": { "from": "-7d" } }
+```
+
+It takes what every question takes (§5.1). Its `filters` and
+`filter_test_accounts` narrow the visits sent back; Cloudflare's side is
+every verified AI bot's request, which no filter of the site's events can
+reach.
+
+**Crawlers run no JavaScript, so the site's capture never sees them.** A
+bot that reads a page fetches its HTML and leaves: no `$pageview` is sent,
+and nothing Plovent stores holds it. Cloudflare sees the request at its
+edge, which is why its side comes from Cloudflare. An assistant's visit sent
+back is a person in a browser, and is the site's like any other.
+
+**Cloudflare's side** (`packages/api/src/crawlers.ts`):
+- Each zone's `httpRequestsAdaptiveGroups` from the GraphQL Analytics API,
+  the dataset Cloudflare's AI Crawl Control queries: requests from real
+  clients (`requestSource: "eyeball"`) with any verified bot category, by
+  `verifiedBotCategory` and `userAgent`; and again those answered 200 with
+  HTML, the **pages read**. Both dimensions are on every plan. A bot's
+  detection ids would name it without its user agent, but need Bot
+  Management. Only verified bots count: a user agent claiming to be GPTBot
+  is not believed unless Cloudflare verified it. The counts are Cloudflare's,
+  adaptively sampled.
+- **Which zones:** the project's `cloudflare_zones` in `PROJECTS`, by id,
+  32 hex characters as a zone's overview page shows it; and where one zone
+  serves more than the site, its `cloudflare_hosts`, requests to those hosts
+  alone. A deployment that lists no projects names them in
+  `CLOUDFLARE_ZONES` and `CLOUDFLARE_HOSTS`, comma-separated. A project's
+  zones are its own: a `PROJECTS` entry without them has none, whatever
+  `CLOUDFLARE_ZONES` says. Zone ids are asked for because the token reads
+  analytics and nothing else, so it cannot look a zone up by its name.
+- **The credential:** `ACCOUNT_ANALYTICS_TOKEN`, the deployment's analytics
+  token, which also reads what Pipelines dropped (§4.8). A zone's analytics
+  need **Analytics Read on the zone** (Zone, Analytics, Read) beside Account
+  Analytics Read. An install from `/start` asks for both on every zone of
+  the account in its `<name>-analytics` token, and makes it with Account
+  Analytics Read alone where Cloudflare refuses the zones' (the install's
+  record says so). A token made by hand needs both.
+- **How far back:** as far as each zone's plan keeps, and no wider span a
+  query than its plan answers, both read first from the dataset's
+  `settings`: the strictest zone's. The window is cut to the one and split
+  by the other, four spans a request.
+- **Kept** in the location's cache as answers are (§3.8): five minutes for a
+  window reaching the present, an hour for one that ended. A refusal is not
+  kept, so a token fixed is read at once.
+
+**What a bot read for**, `assistant`, `search` or `training`, is
+Cloudflare's own where its verified bot category says one. Cloudflare
+reorganized its categories on 2026-07-01, and both are read, in any case or
+spacing:
+
+| Cloudflare's category | Purpose |
+| --- | --- |
+| `AI Assistant` (before 2026-07-01), `Agent` | `assistant`: fetching a page a person asked about |
+| `AI Search` (before), `Search` | `search`: an AI search index |
+| `AI Crawler` (before), `Training` | `training`: a model's training data |
+
+Its company and name come from its user agent, matched against a catalog of
+AI companies' documented bots (`AI_BOTS` in `packages/query/src/aibots.ts`):
+`ChatGPT-User`, `OAI-SearchBot` and `GPTBot` are OpenAI's, `Claude-User`,
+`Claude-SearchBot` and `ClaudeBot` Anthropic's, `Perplexity-User` and
+`PerplexityBot` Perplexity's, and Google's, Meta's, Mistral's,
+DuckDuckGo's, Cohere's, ByteDance's, Amazon's, Common Crawl's and others'.
+Where the category says no purpose, the catalog's stands. A request counts
+where its category is one of the AI ones above, or its user agent is in the
+catalog. `Search` alone is every search engine's, so Googlebot, Bingbot and
+Applebot, whose visits come back as Organic Search (§5.12), are left out. A
+bot in an AI category that the catalog lacks is the company `Other`, named
+as its user agent names itself.
+
+**The visits sent back** are sessions as the web overview counts them
+(§5.12): each begun in the window, credited by its first event, its views
+those passing the filters. A session is an assistant's where its first
+view's `utm_source`, else its referring domain, is one of the sources
+PostHog's channel table types `AI`, looked up as the channel type looks
+sources up, cut to the registrable domain. So `utm_source=chatgpt.com`,
+which ChatGPT adds to its links, counts though the browser sent no referrer,
+and `www.perplexity.ai` is `perplexity.ai`. This is the AI channel type's
+own test, whatever the project's own channel rules rename it to. Each
+source's company is `AI_SOURCES`, and a test holds it to the table.
+
+**The answer:**
+- `rows`: one per company with either side, most pages read first, then
+  most visits. Each has:
+  - `requests` and `html_pages`, each `{assistant, search, training,
+    total}`.
+  - `visits` (sessions sent back) and `visitors`, each visitor once across
+    the company's sources.
+  - `reads_per_visit`: pages read for each visit sent back, to two places.
+  - `bots`: each bot's `name`, `purpose`, Cloudflare's `categories` and
+    counts.
+  - `sources`: each source's visits, visitors and views.
+- `total` holds the same figures for every company together.
+- `sessions` is every session begun in the window, from anywhere: the visits
+  sent back are a share of it.
+- `cloudflare` says what Cloudflare's side is:
+  - `status`: `ok`; `partial`, read only as far back as the zones' plan
+    keeps; `not_configured`, with no zone or no token; or `unavailable`,
+    when Cloudflare refused or was not reached.
+  - `detail`: why, and what to set.
+  - `zones` and `hosts`.
+  - `from` and `to`: what was read.
+  - `truncated`: a query came back with as many groups as one may.
+- **It degrades to the site's side.** Where Cloudflare's side is not
+  read, `requests` and `html_pages` are null and the visits sent back are
+  answered all the same. Where it is `partial`, the counts are of the days
+  read, and every `reads_per_visit` is null: the two sides would be of
+  different days.
+- A dry run prices the site's side and asks Cloudflare nothing. Cloudflare's
+  side costs no budget (§3.9).
+- It is asked, never saved: no insight, endpoint or alert holds it, as half
+  of it is read from Cloudflare at the time it is asked.
+
+**Not verified against Cloudflare yet** (2026-11-04): the queries were built
+from Cloudflare's documentation and its AI Crawl Control examples, and are
+tested against a fake of its API. `verifiedBotCategory_neq: ""`, the values
+the new categories take in GraphQL, and the zone permission an OAuth grant
+can hand a token it makes are each unread on a live account.
+
 ## 6. SQL: `POST /v0/sql` **[built]**
 
 For what the questions cannot say yet. Needs `sql:read`.
@@ -13548,7 +13676,7 @@ the extension.
 | `property_values` | `GET /v0/properties/values` | `event:read` or `person:read` |
 | `describe_event` | `PATCH /v0/events/{name}`, recorded in the record of changes (§4.6) | `event_definition:write` |
 | `describe_property` | `PATCH /v0/properties/{type}/{key}` | `property_definition:write` |
-| `trend`, `funnel`, `funnel_correlation`, `retention`, `stickiness`, `lifecycle`, `paths`, `paths_v1`, `web_overview`, `web_stats` | `POST /v0/query` | `query:read` |
+| `trend`, `funnel`, `funnel_correlation`, `retention`, `stickiness`, `lifecycle`, `paths`, `paths_v1`, `web_overview`, `web_stats`, `web_ai_bots` | `POST /v0/query` | `query:read` |
 | `paths_funnel` | `POST /v0/paths/funnel` | `query:read` |
 | `heatmap`, `scroll_depth`, `heatmap_events` | `POST /v0/query` | `heatmap:read` |
 | `experiment`, `experiment_exposures` | `POST /v0/query`; named by `experiment_id` alone, `GET /v0/experiments/{id}` first | `query:read`; `experiment:read` by id |

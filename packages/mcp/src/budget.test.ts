@@ -33,9 +33,11 @@ type Json = Record<string, unknown>;
  * and `destination_templates`, about 1,200), the list then 38,405; and by
  * 1,000 more for its alerts (`create_alert`, `update_alert`, `delete_alert`,
  * about 950), the list then 39,358; and by 500 more for its budget
- * (`set_budget`, about 410), the list then 39,768.
+ * (`set_budget`, about 410), the list then 39,768; and by 400 more,
+ * 2026-11-04, for the AI bots report (`web_ai_bots`, about 275), the list
+ * then 40,042.
  */
-const BUDGET = { agent: 40_000, projectRead: 2_000, tool: 1_250 } as const;
+const BUDGET = { agent: 40_400, projectRead: 2_000, tool: 1_250 } as const;
 
 /**
  * claude.ai drops a tool whose `inputSchema` reaches this many characters,

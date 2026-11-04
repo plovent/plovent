@@ -240,7 +240,10 @@ export function installOf(state: InstallState): Install {
 				step.id === "updates"
 					? state.made.updatesNote
 					: step.id === "tokens"
-						? state.made.analyticsNote
+						? (state.made.analyticsNote ??
+							(state.made.analyticsZonesNote
+								? `its read of the account's zones, for the AI bots report (${state.made.analyticsZonesNote})`
+								: undefined))
 						: undefined;
 			return {
 				...step,
