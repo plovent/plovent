@@ -852,6 +852,13 @@ export interface FunnelCell {
 	 * PostHog's `includePrecedingTimestamp`, which paths between two steps read.
 	 */
 	preceding?: boolean;
+	/**
+	 * With the event the number counts each actor at — the counted attempt's
+	 * event of the step, the one before for those who dropped — as `msid`,
+	 * `meid` and `mwid`, its session, id and window: PostHog's
+	 * `includeRecordings`' matching events. Of the steps, not trends.
+	 */
+	matched?: boolean;
 }
 
 /**
@@ -1099,7 +1106,11 @@ function funnelBuilt(
 		// The person of a value's events, for a session's actors.
 		...(byValue ? [`${PERSON} AS ap`] : []),
 		`${weighted ? weight("e") : "1"} AS w`,
+		// The event a number counts its actor at, for the recordings it is in.
+		...(cell?.matched ? ["e.session_id AS msid", "e.event_id AS meid", "e.window_id AS mwid"] : []),
 	];
+	if (cell?.matched)
+		for (const column of ["session_id", "event_id", "window_id"]) columns.add(column);
 	// The source's columns, by name, as each stage passes them on.
 	let carried = ["person", "ts", "id", "w"];
 	conditions.forEach((condition, i) => {
@@ -1569,6 +1580,7 @@ SELECT ${head}, pi, sum(ent * w) AS entered, sum(conv * w) AS converted
 FROM ${counted}${value ? `\nWHERE v IS NULL OR rank <= ${limit}` : ""}
 GROUP BY ${value ? "CASE WHEN v IS NULL THEN 1 ELSE 0 END, v" : "1, 2"}, pi`;
 		if (cell) {
+			if (cell.matched) throw new Error("A funnel's trends keep no matched events: its steps do");
 			const where = [
 				`c.pi = ${Math.trunc(cell.period ?? 0)}`,
 				"c.ent = 1",
@@ -1668,6 +1680,18 @@ GROUP BY people, lo, hi, width, bins, mean, middle, floor((s - lo) / width)`;
 				throw new Error("The first step has no step before it, as PostHog's has none");
 			const preceding = cell.preceding ? `, t${at - 1} AS preceding_ts` : "";
 			actors = `SELECT person AS actor, t${at} AS ts${preceding} FROM ${bucketed} WHERE ${where.join(" AND ")}`;
+			if (cell.matched) {
+				if (cell.preceding)
+					throw new Error("A funnel's matched events go without its preceding times");
+				// The event at that moment that is the step — of an unordered funnel,
+				// any step: its `t` are its steps' times in order. Of several at one
+				// millisecond, the least id, as the function takes an instant's in order.
+				const is = unordered ? "m.o > 0" : `m.s${at} = 1`;
+				actors = `SELECT a.actor, a.ts, ${dialect.first("m.msid", "m.meid")} AS msid, min(m.meid) AS meid, ${dialect.first("m.mwid", "m.meid")} AS mwid
+    FROM (${actors}) a
+    LEFT JOIN ev m ON m.person = a.actor AND m.ts = a.ts AND ${is}
+    GROUP BY a.actor, a.ts`;
+			}
 		}
 		// People at each step, as many as each stands for; their times' means
 		// weighted, and their medians `weightedQuantile`'s: within each line,
@@ -1722,8 +1746,15 @@ FROM timed_ranks${value ? "\nGROUP BY GROUPING SETS ((kind, bucket), ())" : ""}`
 			sql: sessions
 				? `SELECT a.*, sp.ap AS person FROM (${actors}) a LEFT JOIN (SELECT person, min(ap) AS ap FROM ev GROUP BY person) sp ON sp.person = a.actor`
 				: actors,
-			// The rows are read once more, for who is listed; a session's person, once again.
-			scans: [...all, eventsScan, ...(sessions ? [eventsScan] : [])],
+			// The rows are read once more, for who is listed; a session's person, once again;
+			// the event each is counted at, once again.
+			scans: [
+				...all,
+				eventsScan,
+				...(sessions ? [eventsScan] : []),
+				...(cell.matched ? [eventsScan] : []),
+			],
+			...(cell.matched ? { matched: true } : {}),
 			...(query.aggregation ? { group: query.aggregation } : {}),
 			...(byValue ? { by: sessions ? "session" : "value" } : {}),
 		};

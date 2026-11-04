@@ -87,6 +87,8 @@ export function run(
 	at: Record<number, number>;
 	/** Not the function's: the counted attempt's step 1, as each step's time is in `at`. */
 	start: number;
+	/** The function's: the counted attempt's required steps' events, in order, by `uuid`. */
+	uuids: number[];
 } {
 	let maxStep: [number, Entered] = [0, DEFAULT];
 	const entered: Entered[] = Array.from({ length: numSteps + 1 }, () => DEFAULT);
@@ -183,7 +185,7 @@ export function run(
 		if ((entered[numSteps] as Entered).timestamp > 0) break;
 	}
 	// A person whose furthest attempt ends stopped is left out: step -1.
-	if (maxStep[1].excluded) return { step: -1, timings: [], path: 0, at: {}, start: 0 };
+	if (maxStep[1].excluded) return { step: -1, timings: [], path: 0, at: {}, start: 0, uuids: [] };
 	const timings = maxStep[1].timings;
 	return {
 		step: maxStep[0],
@@ -191,6 +193,7 @@ export function run(
 		path: maxStep[1].steps,
 		at: maxStep[1].at,
 		start: maxStep[1].timestamp,
+		uuids: maxStep[1].uuids,
 	};
 }
 
@@ -289,6 +292,8 @@ export type Result = {
 	 */
 	start: number;
 	final: number | null;
+	/** The counted attempt's required steps' events, in order, as indexes of the fixture's: ordered funnels'. */
+	uuids?: number[];
 };
 
 /** Each person's result from PostHog's function, once per breakdown value they are counted under. */
@@ -404,7 +409,7 @@ export function referenceResults(fixture: Fixture, query: FunnelQuery, whole = f
 		const optional = new Set(query.steps.flatMap((step, i) => (step.optional ? [i + 1] : [])));
 		for (const value of values) {
 			const own = allEvents ? events.filter((e) => e.breakdown === value) : events;
-			const { step, timings, path, at, start, final } = unordered
+			const { step, timings, path, at, start, final, uuids } = unordered
 				? unorderedOf(runUnordered(n, query.conversion_window_s, breakdownStep, value, own), n)
 				: orderedOf(
 						run(n, query.conversion_window_s, breakdownStep, value, own, whole, strict, optional),
@@ -414,7 +419,17 @@ export function referenceResults(fixture: Fixture, query: FunnelQuery, whole = f
 			// left out by an exclusion, or an unordered funnel's that counted none.
 			if (step === 0 && rows.every((r) => firstStep(r) === 0)) continue;
 			if (step < 0 || (unordered && step === 0)) continue;
-			results.push({ person, value, step, timings, path, at, start, final });
+			results.push({
+				person,
+				value,
+				step,
+				timings,
+				path,
+				at,
+				start,
+				final,
+				...(uuids ? { uuids } : {}),
+			});
 		}
 	}
 	return results;
@@ -440,6 +455,7 @@ function unorderedOf(got: ReturnType<typeof runUnordered>, n: number) {
 		at: {},
 		start: first === undefined ? 0 : ms(first),
 		final: got.step === n && last !== undefined ? ms(last) : null,
+		uuids: undefined,
 	};
 }
 

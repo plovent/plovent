@@ -3,6 +3,7 @@ import {
 	BugIcon,
 	ChartLineUpIcon,
 	FlaskIcon,
+	FunnelIcon,
 	GaugeIcon,
 	PlugIcon,
 	ToggleRightIcon,
@@ -28,6 +29,7 @@ import { Search, useProject } from "../lib/search.ts";
 const SCREENS = [
 	{ href: "/", label: "Overview", key: "o" },
 	{ href: "/errors", label: "Errors", key: "e" },
+	{ href: "/funnels", label: "Funnels", key: "n" },
 	{ href: "/flags", label: "Flags", key: "f" },
 	{ href: "/experiments", label: "Experiments", key: "x" },
 	{ href: "/usage", label: "Usage", key: "u" },
@@ -63,6 +65,7 @@ function Root() {
 			nav={[
 				{ href: "/", label: "Overview", icon: ChartLineUpIcon, active: pathname === "/" },
 				{ href: "/errors", label: "Errors", icon: BugIcon, active: under("/errors") },
+				{ href: "/funnels", label: "Funnels", icon: FunnelIcon, active: pathname === "/funnels" },
 				{ href: "/flags", label: "Flags", icon: ToggleRightIcon, active: under("/flags") },
 				{
 					href: "/experiments",

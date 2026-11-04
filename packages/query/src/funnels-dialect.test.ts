@@ -9,7 +9,9 @@ import { afterAll, describe, expect, it } from "vitest";
 import { LOCAL_CATALOG } from "./catalog.ts";
 import { checkDialect } from "./dialect.ts";
 import { comparable, datafusionWith, hasDuckDb, hasUv } from "./engines.fixture.ts";
+import { actorsPlan } from "./actors.ts";
 import {
+	funnelActorRows,
 	type FunnelExclusion,
 	type FunnelOrder,
 	type FunnelQuery,
@@ -158,5 +160,32 @@ describe.skipIf(!hasDuckDb() || !hasUv())("funnels' SQL, in both engines", () =>
 			expect(duck.length, "rows").toBeGreaterThan(0);
 			expect(fusion).toEqual(duck);
 		});
+	}
+
+	// Who a step counts, each with the event they are counted at (`include_recordings`).
+	for (const order of ["ordered", "strict", "unordered"] as FunnelOrder[]) {
+		for (const dropped of [false, true]) {
+			it(`${order}: ${dropped ? "step 3's drop-offs" : "step 2's people"}, each with their matched event`, async () => {
+				const query: FunnelQuery = { ...BASE, order, conversion_window_s: 86_400 };
+				const cell = { step: dropped ? 3 : 2, matched: true, ...(dropped ? { dropped } : {}) };
+				// The rows the actors are listed from: the persons table is not in DataFusion's tables.
+				const sqlOf = (dialect: "duckdb" | "r2sql") => {
+					const rows = funnelActorRows(query, cell, { ...local, dialect });
+					return `WITH ${rows.ctes.join(",\n")}\nSELECT * FROM (${rows.sql}) r ORDER BY actor`;
+				};
+				const listed = actorsPlan(
+					funnelActorRows(query, cell, { project: "test", dialect: "r2sql" }),
+					{ limit: 100 },
+					{ project: "test", dialect: "r2sql" },
+				);
+				expect(checkDialect(listed.sql)).toEqual([]);
+				expect(unkept(listed)).toEqual([]);
+				const duck = exact((await engine.run({ ...listed, sql: sqlOf("duckdb") })).rows);
+				const fusion = exact(datafusionWith(sqlOf("r2sql"), tables));
+				expect(duck.length, "rows").toBeGreaterThan(0);
+				expect(duck.every((row) => row.meid !== null)).toBe(true);
+				expect(fusion).toEqual(duck);
+			});
+		}
 	}
 });

@@ -1,0 +1,298 @@
+/**
+ * Funnels: two or more of the project's events, in order, and how many got
+ * from each to the next within the conversion window, over the range (API.md
+ * §5.4). Who reached a step, or dropped before it, opens beside it (§5.15's
+ * `actors`), each with the recording of the very moment the number counts
+ * them at (`include_recordings`), and their other recordings in the range.
+ * The steps live in the URL, so a funnel is a link.
+ */
+
+import { Button } from "@cloudflare/kumo/components/button";
+import { Select } from "@cloudflare/kumo/components/select";
+import { ArrowRightIcon, PlusIcon } from "@phosphor-icons/react";
+import { Row, Text } from "@plovent/ui";
+import { useSuspenseQuery } from "@tanstack/react-query";
+import { getRouteApi } from "@tanstack/react-router";
+import { useState } from "react";
+
+import { Card, Kpi, KpiRow, Mono } from "../../components/cards.tsx";
+import { EventPicker } from "../../components/event-picker.tsx";
+import { FunnelSteps } from "../../components/funnel-steps.tsx";
+import { Panel } from "../../components/panel.tsx";
+import { RangeChoice } from "../../components/range.tsx";
+import { PageBody, PageHeader } from "../../components/shell.tsx";
+import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
+import { formatCount, formatDuration, formatPercent } from "../../lib/format.ts";
+import { answer, eventNames } from "../../lib/queries.ts";
+import { useProject, useRange } from "../../lib/search.ts";
+import { Actors } from "./actors.tsx";
+import {
+	DEFAULT_WITHIN,
+	figuresOf,
+	type FunnelQuestion,
+	MOST_STEPS,
+	type Opened,
+	WITHIN,
+	type Within,
+	withinOf,
+	withStep,
+} from "./steps.ts";
+
+const route = getRouteApi("/funnels");
+
+export function Funnels() {
+	const { steps = [], within = DEFAULT_WITHIN } = route.useSearch();
+	const navigate = route.useNavigate();
+	const setSteps = (next: string[] | undefined) => {
+		void navigate({ search: (previous) => ({ ...previous, steps: next }) });
+	};
+	const setWithin = (next: Within) => {
+		void navigate({ search: (previous) => ({ ...previous, within: withinOf(next) }) });
+	};
+	return (
+		<>
+			<PageHeader
+				title="Funnels"
+				description="How many go from one event to the next, and who dropped off where."
+			>
+				<RangeChoice />
+			</PageHeader>
+			<PageBody>
+				<Card
+					title="Steps"
+					wide
+					aside={
+						<Select
+							aria-label="Conversion window"
+							value={within}
+							onValueChange={(next) => {
+								if (typeof next === "string" && next in WITHIN) setWithin(next as Within);
+							}}
+							items={Object.entries(WITHIN).map(([value, choice]) => ({
+								value,
+								label: `Within ${choice.label}`,
+							}))}
+						>
+							{Object.entries(WITHIN).map(([value, choice]) => (
+								<Select.Option key={value} value={value}>
+									Within {choice.label}
+								</Select.Option>
+							))}
+						</Select>
+					}
+				>
+					<Asked fallback={<Placeholder height="kpi" />}>
+						<StepsChoice steps={steps} onChange={setSteps} />
+					</Asked>
+				</Card>
+				{steps.length < 2 ? (
+					<Card title="Conversion" wide>
+						<Nothing
+							title={steps.length ? "Add another step" : "Pick the steps"}
+							description="A funnel needs two or more events, in the order people do them: a page view, then a sign-up, say. A single goal is a funnel of the event before it and the goal."
+						/>
+					</Card>
+				) : (
+					<Funnel steps={steps} within={within} />
+				)}
+			</PageBody>
+		</>
+	);
+}
+
+/** The steps, each a picker of the project's events, in order, and one more to add. */
+function StepsChoice({
+	steps,
+	onChange,
+}: {
+	steps: readonly string[];
+	onChange: (steps: string[] | undefined) => void;
+}) {
+	const project = useProject();
+	const { data } = useSuspenseQuery(eventNames(project.id));
+	const events = data.map((event) => event.name);
+	const [adding, setAdding] = useState(false);
+	return (
+		<Row as="ol" gap="s" alignItems="center" flexWrap>
+			{steps.map((event, i) => (
+				// A step is its place: the same event may be two steps.
+				// oxlint-disable-next-line react/no-array-index-key
+				<Row as="li" key={i} gap="2xs" alignItems="center">
+					{i > 0 && (
+						<Text tone="muted">
+							<ArrowRightIcon aria-hidden />
+						</Text>
+					)}
+					<Text variant="small" tone="muted" tabular>
+						{i + 1}
+					</Text>
+					<EventPicker
+						events={events}
+						value={event}
+						label={`Step ${i + 1}`}
+						onChange={(next) => onChange(withStep(steps, i, next))}
+						onClear={() => onChange(withStep(steps, i, null))}
+					/>
+				</Row>
+			))}
+			{steps.length < MOST_STEPS && (
+				<Row as="li" gap="2xs" alignItems="center">
+					{steps.length > 0 && (
+						<Text tone="muted">
+							<ArrowRightIcon aria-hidden />
+						</Text>
+					)}
+					{adding || steps.length < 2 ? (
+						<EventPicker
+							events={events}
+							value={null}
+							label={`Step ${steps.length + 1}`}
+							placeholder={steps.length ? "Then…" : "First, an event"}
+							onChange={(next) => {
+								setAdding(false);
+								onChange(withStep(steps, steps.length, next));
+							}}
+						/>
+					) : (
+						<Button
+							size="sm"
+							variant="secondary"
+							icon={<PlusIcon />}
+							onClick={() => setAdding(true)}
+						>
+							Add a step
+						</Button>
+					)}
+				</Row>
+			)}
+		</Row>
+	);
+}
+
+/** The funnel: its headline figures, each step's bar, and who is behind each. */
+function Funnel({ steps, within }: { steps: readonly string[]; within: Within }) {
+	const { from, stale } = useRange();
+	const window = WITHIN[within];
+	const question: FunnelQuestion = {
+		kind: "funnel",
+		window: { from },
+		steps: steps.map((event) => ({ event })),
+		conversion_window: { value: window.value, unit: window.unit },
+	};
+	const [opened, setOpened] = useState<Opened | null>(null);
+	return (
+		<>
+			<Asked fallback={<Placeholder height="chart" />}>
+				<Conversion question={question} within={within} stale={stale} onOpen={setOpened} />
+			</Asked>
+			<Panel
+				open={opened !== null}
+				onOpenChange={(open) => {
+					if (!open) setOpened(null);
+				}}
+				title={
+					opened
+						? `${formatCount(opened.count)} ${opened.dropped ? "dropped off before" : opened.step === 1 ? "entered at" : "converted to"} step ${opened.step}`
+						: ""
+				}
+				description={opened ? <Mono>{opened.label}</Mono> : null}
+			>
+				{opened && (
+					<Asked fallback={<Placeholder height="list" />}>
+						<Actors question={question} opened={opened} />
+					</Asked>
+				)}
+			</Panel>
+		</>
+	);
+}
+
+function Conversion({
+	question,
+	within,
+	stale,
+	onOpen,
+}: {
+	question: FunnelQuestion;
+	within: Within;
+	stale: boolean;
+	onOpen: (opened: Opened) => void;
+}) {
+	const project = useProject();
+	const { long } = useRange();
+	const { data } = useSuspenseQuery(answer(project.id, question));
+	const results = data.results;
+	const answered = results && "steps" in results ? results.steps : [];
+	const figures = figuresOf(answered);
+	const first = figures[0];
+	const last = figures.at(-1);
+	if (!first || !last || first.persons === 0) {
+		return (
+			<Card title="Conversion" wide>
+				<Nothing
+					title={`No one did the first step in the last ${long}`}
+					description="Pick another first step, or a longer range."
+				/>
+			</Card>
+		);
+	}
+	const total =
+		results && "total_median_seconds" in results ? (results.total_median_seconds ?? null) : null;
+	return (
+		<>
+			<KpiRow stale={stale}>
+				<Kpi label="Entered" value={formatCount(first.persons)} />
+				<Kpi label="Converted" value={formatCount(last.persons)} />
+				<Kpi label="Conversion" value={formatPercent(last.ofFirst)} />
+				<Kpi label="Median time" value={total === null ? "–" : formatDuration(total)} />
+			</KpiRow>
+			<Card
+				title="Conversion"
+				wide
+				stale={stale}
+				aside={
+					<Text variant="small" tone="muted">
+						People, within {WITHIN[within].label} of their first step
+					</Text>
+				}
+			>
+				<FunnelSteps
+					steps={figures.map((step) => ({
+						step: step.step,
+						label: <Mono>{step.label}</Mono>,
+						persons: formatCount(step.persons),
+						fill: step.ofFirst / 100,
+						before: step.previousOfFirst / 100,
+						facts: [
+							{ label: "Of the first", value: formatPercent(step.ofFirst) },
+							...(step.step > 1
+								? [
+										{ label: "From the step before", value: formatPercent(step.ofPrevious) },
+										{ label: "Dropped", value: formatPercent(step.droppedOfPrevious) },
+										{
+											label: "Median time",
+											value: step.medianSeconds === null ? "–" : formatDuration(step.medianSeconds),
+										},
+									]
+								: []),
+						],
+						anyone: step.persons > 0,
+						...(step.step > 1
+							? { dropped: formatCount(step.dropped), anyoneDropped: step.dropped > 0 }
+							: {}),
+					}))}
+					onOpen={(step, dropped) => {
+						const figure = figures[step - 1];
+						if (!figure) return;
+						onOpen({
+							step,
+							dropped,
+							label: figure.label,
+							count: dropped ? figure.dropped : figure.persons,
+						});
+					}}
+				/>
+			</Card>
+		</>
+	);
+}

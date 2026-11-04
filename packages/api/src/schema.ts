@@ -2758,6 +2758,14 @@ export const Actors = v.strictObject({
 			),
 		),
 	),
+	include_recordings: v.optional(
+		v.pipe(
+			v.boolean(),
+			v.description(
+				"PostHog's `includeRecordings`: each actor with `matched_recordings`, the recorded sessions of the events the number counts them at. A funnel's steps only, for now; needs `session_recording:read`.",
+			),
+		),
+	),
 	dry_run: v.optional(v.boolean()),
 	max_bytes: v.optional(int(1)),
 	...page,
@@ -7159,6 +7167,36 @@ export const PersonsAnswer = v.object({
 	...streamedPage,
 });
 
+/** PostHog's `matched_recordings`: a recorded session of the events a number counts its actor at. */
+export const MatchedRecording = v.object({
+	session_id: v.string(),
+	events: v.array(
+		v.object({
+			uuid: v.pipe(v.string(), v.description("The event's id.")),
+			timestamp: v.string(),
+			window_id: v.nullable(v.string()),
+		}),
+	),
+	player_url: v.optional(
+		v.pipe(
+			v.string(),
+			v.description(
+				"Where a person watches it, where the deployment has a player: Plovent's, as a recording's (§5.8).",
+			),
+		),
+	),
+});
+
+/** With `include_recordings`: none where those events' sessions were not recorded, or have expired. */
+const matchedRecordings = v.optional(
+	v.pipe(
+		v.array(MatchedRecording),
+		v.description(
+			"With `include_recordings`: the recorded sessions of the events the number counts the actor at, each with those events; empty where none was recorded, or the recording expired or was deleted.",
+		),
+	),
+);
+
 const actorFields = {
 	properties: v.record(v.string(), v.unknown()),
 	created_at: v.nullable(v.string()),
@@ -7167,6 +7205,7 @@ const actorFields = {
 		v.description("The events of theirs the number counts: one for a first time's."),
 	),
 	last_seen: v.pipe(v.nullable(v.string()), v.description("The latest of those events.")),
+	matched_recordings: matchedRecordings,
 };
 
 export const ActorRow = v.variant("type", [
@@ -7199,6 +7238,7 @@ export const ActorRow = v.variant("type", [
 			),
 			events: v.number(),
 			last_seen: v.nullable(v.string()),
+			matched_recordings: matchedRecordings,
 		}),
 		v.description(
 			"A funnel of sessions' (`aggregation_sql` of the session id): the session, and its person.",
@@ -7210,6 +7250,7 @@ export const ActorRow = v.variant("type", [
 			key: v.string(),
 			events: v.number(),
 			last_seen: v.nullable(v.string()),
+			matched_recordings: matchedRecordings,
 		}),
 		v.description("A funnel of another expression's values: the value."),
 	),

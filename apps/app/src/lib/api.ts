@@ -16,6 +16,8 @@ import type {
 	SavedExperimentResults,
 } from "@plovent/api/experiments";
 import type {
+	Actors,
+	ActorsAnswer,
 	ActivityList,
 	ErrorBody,
 	ErrorIssueBreakdowns,
@@ -24,8 +26,13 @@ import type {
 	ErrorIssueReleasesAnswer,
 	ErrorIssues,
 	ErrorIssuesAnswer,
+	EventList,
 	Flag,
 	FlagList,
+	Funnel,
+	FunnelAnswer,
+	Recordings,
+	RecordingsAnswer,
 	Root,
 	Trend,
 	TrendAnswer,
@@ -62,6 +69,9 @@ interface Questions {
 		v.InferOutput<typeof ErrorIssueReleasesAnswer>,
 	];
 	trend: [v.InferInput<typeof Trend>, v.InferOutput<typeof TrendAnswer>];
+	funnel: [v.InferInput<typeof Funnel>, v.InferOutput<typeof FunnelAnswer>];
+	actors: [v.InferInput<typeof Actors>, v.InferOutput<typeof ActorsAnswer>];
+	recordings: [v.InferInput<typeof Recordings>, v.InferOutput<typeof RecordingsAnswer>];
 	web_overview: [v.InferInput<typeof WebOverview>, v.InferOutput<typeof WebOverviewAnswer>];
 	web_stats: [v.InferInput<typeof WebStats>, v.InferOutput<typeof WebStatsAnswer>];
 }
@@ -122,6 +132,15 @@ export const discover = (signal?: AbortSignal) => call<Discovery>("", { signal }
 /** A question about one project (API.md §5). */
 export const ask = <Q extends Question>(project: string, question: Q, signal?: AbortSignal) =>
 	call<AnswerTo<Q>>("/query", { project, body: question, signal });
+
+/** The project's events, busiest in the last 30 days first, as pickers list them (API.md §4.2). */
+export const listEvents = async (project: string, signal?: AbortSignal) =>
+	(
+		await call<v.InferOutput<typeof EventList>>("/events?exclude_hidden=true&limit=500", {
+			project,
+			signal,
+		})
+	).events;
 
 export type FlagObject = v.InferOutput<typeof Flag>;
 export type Activity = v.InferOutput<typeof ActivityList>;

@@ -10,6 +10,7 @@ import {
 	getExperiment,
 	getFlag,
 	listExperiments,
+	listEvents,
 	listFlags,
 	noWayIn,
 	projectNotes,
@@ -33,6 +34,14 @@ export const answer = <Q extends Question>(project: string, question: Q) =>
 	queryOptions({
 		queryKey: ["answer", project, question],
 		queryFn: ({ signal }) => ask(project, question, signal),
+		staleTime: 5 * 60_000,
+	});
+
+/** The project's events, as a picker lists them: new ones show up within the roll, five minutes. */
+export const eventNames = (project: string) =>
+	queryOptions({
+		queryKey: ["events", project],
+		queryFn: ({ signal }) => listEvents(project, signal),
 		staleTime: 5 * 60_000,
 	});
 
