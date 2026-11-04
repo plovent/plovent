@@ -51,9 +51,15 @@ export function Kpi({
 	change,
 	increaseIsBad,
 	against,
+	selected,
+	onSelect,
 }: {
 	label: string;
 	value: ReactNode;
+	/** Whether the chart below shows it, where it can. */
+	selected?: boolean;
+	/** Charts it, where it can be charted: the card is then a button. */
+	onSelect?: () => void;
 	/** Percent change from the period before; null where there's nothing to compare; left out, unsaid. */
 	change?: number | null;
 	increaseIsBad?: boolean;
@@ -62,7 +68,7 @@ export function Kpi({
 }) {
 	const good = change != null && change !== 0 && change > 0 !== Boolean(increaseIsBad);
 	const Arrow = change != null && change < 0 ? ArrowDownRightIcon : ArrowUpRightIcon;
-	return (
+	const card = (
 		<LayerCard>
 			<LayerCard.Primary className="flex flex-col gap-1.5">
 				<span className="text-sm text-kumo-subtle">{label}</span>
@@ -91,6 +97,21 @@ export function Kpi({
 				)}
 			</LayerCard.Primary>
 		</LayerCard>
+	);
+	if (!onSelect) return card;
+	return (
+		<button
+			type="button"
+			aria-pressed={selected}
+			aria-label={`Chart ${label}`}
+			onClick={onSelect}
+			className={cx(
+				"cursor-pointer rounded-lg text-start transition-transform duration-150 ease-out active:scale-95",
+				selected && "outline-2 outline-kumo-brand",
+			)}
+		>
+			{card}
+		</button>
 	);
 }
 

@@ -19,6 +19,15 @@ import { useProject, useRange } from "../../lib/search.ts";
 import { FirstSteps, useFirstEvent } from "./first-steps.tsx";
 import { label, type WebBreakdown } from "./values.ts";
 
+/** The figures the chart can draw, and how a trend counts each: a figure's card charts it. */
+const CHARTED = {
+	visitors: { label: "Visitors", math: "dau" },
+	views: { label: "Page views", math: "total" },
+	sessions: { label: "Sessions", math: "unique_session" },
+} as const;
+type Charted = keyof typeof CHARTED;
+const isCharted = (key: string): key is Charted => key in CHARTED;
+
 const FIGURES: Record<string, { label: string; increaseIsBad?: boolean }> = {
 	visitors: { label: "Visitors" },
 	views: { label: "Page views" },
@@ -43,12 +52,13 @@ export function Overview() {
 
 /** The overview itself: its figures, the visitors line and the breakdowns. */
 function Overviewed() {
+	const [charted, setCharted] = useState<Charted>("visitors");
 	return (
 		<>
 			<Asked fallback={<KpiPlaceholders />}>
-				<Figures />
+				<Figures charted={charted} onChart={setCharted} />
 			</Asked>
-			<VisitorsCard />
+			<ChartCard charted={charted} />
 			<BreakdownCard
 				title="Pages"
 				head="Page"
@@ -106,7 +116,7 @@ function KpiPlaceholders() {
 	);
 }
 
-function Figures() {
+function Figures({ charted, onChart }: { charted: Charted; onChart: (key: Charted) => void }) {
 	const project = useProject();
 	const { from, long, stale } = useRange();
 	const { data } = useSuspenseQuery(
@@ -127,6 +137,9 @@ function Figures() {
 							change={item.change_from_previous_pct}
 							increaseIsBad={item.is_increase_bad ?? figure.increaseIsBad ?? false}
 							against={`the ${long} before`}
+							{...(isCharted(item.key)
+								? { selected: item.key === charted, onSelect: () => onChart(item.key as Charted) }
+								: {})}
 						/>
 					);
 				})}
@@ -144,24 +157,25 @@ function Figures() {
 	);
 }
 
-function VisitorsCard() {
+function ChartCard({ charted }: { charted: Charted }) {
 	const { stale } = useRange();
 	return (
-		<Card title="Visitors" wide stale={stale}>
+		<Card title={CHARTED[charted].label} wide stale={stale}>
 			<Asked fallback={<Placeholder height="chart" />}>
-				<Visitors />
+				<Line charted={charted} />
 			</Asked>
 		</Card>
 	);
 }
 
-function Visitors() {
+function Line({ charted }: { charted: Charted }) {
 	const project = useProject();
 	const { from, interval, long } = useRange();
+	const { label, math } = CHARTED[charted];
 	const { data } = useSuspenseQuery(
 		answer(project.id, {
 			kind: "trend",
-			series: [{ event: "$pageview", math: "dau" }],
+			series: [{ event: "$pageview", math }],
 			interval,
 			window: { from },
 			compare: true,
@@ -173,14 +187,14 @@ function Visitors() {
 	const { data: marked = [] } = useQuery(notes(project.id, periods[0] ?? from));
 	return (
 		<LineChart
-			label={`Visitors each ${interval} over the last ${long}, against the ${long} before`}
+			label={`${label} each ${interval} over the last ${long}, against the ${long} before`}
 			periods={results?.periods ?? []}
 			interval={interval}
 			timeZone={data.meta.timezone}
 			current={current}
 			previous={results?.previous?.series[0]?.values}
 			format={formatCount}
-			currentName="Visitors"
+			currentName={label}
 			previousName="Before"
 			notes={notesOn(periods, marked)}
 		/>
