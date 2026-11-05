@@ -23,6 +23,8 @@
     "packages/replay/src/fixtures",
     "packages/error-tracking/src/fixtures",
     "packages/cookieless/src/fixtures",
+    "packages/cookieless/src/schemes.json",
+    "packages/cookieless/src/relay-asns.json",
     "packages/destinations/src/fixtures",
     "packages/evaluations/src/fixtures",
     "packages/hog/src/vm",

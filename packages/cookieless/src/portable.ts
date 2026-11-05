@@ -31,7 +31,7 @@ export {
 	unpadded,
 	uuidv7,
 } from "./hash.ts";
-export type { HashScheme, VisitorNetwork } from "./identity.ts";
+export type { HashScheme, RelayKind, VisitorNetwork } from "./identity.ts";
 export {
 	addressForHash,
 	CURRENT_SCHEME,
@@ -40,6 +40,8 @@ export {
 	networkOf,
 	POSTHOG_SCHEME,
 	RELAY_ASNS,
+	RELAY_NETWORKS,
+	relayKindOf,
 	schemeOf,
 	userAgentForHash,
 } from "./identity.ts";

@@ -50,7 +50,12 @@
  * proxy's headers and network, so only the event is read.
  */
 
-import { isRelayNetwork, RELAY_ASNS, type VisitorNetwork } from "@plovent/cookieless/portable";
+import {
+	isRelayNetwork,
+	RELAY_ASNS,
+	relayKindOf,
+	type VisitorNetwork,
+} from "@plovent/cookieless/portable";
 import type { WireEvent } from "@plovent/wire-posthog";
 
 /** Why capture left out or marked an event; the first of an event's is the one it is counted under. */
@@ -521,6 +526,11 @@ const HOSTING_ORGANIZATION = /\b(?:hosting|vps|data ?cent(?:er|re)s?|colocation|
 export function isDatacenterNetwork(network: VisitorNetwork | null | undefined): boolean {
 	if (!network || !isRelayNetwork(network)) return false;
 	if (network.asn !== null && PEOPLE_RELAYS.has(network.asn)) return false;
+	// The list's own word for what a network is: a VPN's or a gateway's is people's.
+	const kind = relayKindOf(network.asn);
+	if (kind === "private-relay" || kind === "relay" || kind === "vpn" || kind === "gateway") {
+		return false;
+	}
 	if (network.asn !== null && RELAY_ASNS.has(network.asn)) return true;
 	return network.asOrganization !== null && HOSTING_ORGANIZATION.test(network.asOrganization);
 }
