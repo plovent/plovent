@@ -66,7 +66,7 @@ import {
 	serverClientModule,
 	serverModule,
 } from "./client-module.ts";
-import { type Env, ploventEnv } from "./env.ts";
+import { type Env, ploventEnv, proxySecretSet } from "./env.ts";
 import { type ReleaseInfo, type ReleaseOptions, releaseInfo } from "./release.ts";
 import { encodeSourceAndMap, MAX_SOURCE_AND_MAP_BYTES } from "./symbol-data.ts";
 
@@ -203,14 +203,20 @@ export interface ServerOptions {
 	 * (`/_p` unless said), and passed on to the deployment through `binding`:
 	 * the browser sends to the site itself, so no blocker's list of other
 	 * origins names it. Default on where `binding` is set; `false` sends to
-	 * the deployment's own address, as without a binding.
+	 * the deployment's own address, as without a binding. On a site the
+	 * binding cannot reach, as on another Cloudflare account, `true` serves it
+	 * all the same, passed on over the internet with the Worker's
+	 * `PLOVENT_PROXY_SECRET`, a proxy secret, which the deployment takes the
+	 * visitor's address and place on trust for.
 	 */
 	firstParty?: boolean | { path?: string };
 }
 
 /** Where the site serves capture, as `@plovent/worker`'s `firstPartyPath` decides it for the server. */
 export function firstPartyPathOf(server: ServerOptions | undefined): string | undefined {
-	if (!server?.binding || server.firstParty === false) return undefined;
+	if (!server || server.firstParty === false) return undefined;
+	// Without a binding, only where asked: the Worker then needs its proxy secret.
+	if (!server.binding && server.firstParty === undefined) return undefined;
 	const path = (typeof server.firstParty === "object" && server.firstParty.path) || "/_p";
 	const trimmed = path.replace(/^\/+|\/+$/gu, "");
 	return trimmed ? `/${trimmed}` : undefined;
@@ -470,6 +476,14 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 		configResolved(config) {
 			root = config.root;
 			logger = config.logger;
+			// Capture at /_p with no binding needs the Worker's proxy secret, which only
+			// development can see here (`.dev.vars`, `.env`); a build's is set on Cloudflare.
+			const served = firstParty();
+			if (command === "serve" && served && !serverOptions?.binding && !proxySecretSet(root, env))
+				warnOnce(
+					"no-proxy-secret",
+					`Plovent: capture at ${served} has no service binding, and no PLOVENT_PROXY_SECRET in .dev.vars or .env, so it answers 503. Bind the deployment (server: { binding: "PLOVENT" }) on its own account; on another, issue a proxy secret (POST /v0/tokens with "scopes": ["capture:proxy"]) and set it: \`wrangler secret put PLOVENT_PROXY_SECRET\`, and in .dev.vars for development.`,
+				);
 			if (command !== "build" || !sourcemapOptions) return;
 			if (!host() || !(sourcemapOptions.apiToken ?? env.PLOVENT_API_TOKEN)) {
 				const asked = options.sourcemaps !== undefined;

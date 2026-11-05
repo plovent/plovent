@@ -215,10 +215,26 @@ export const DESCRIPTIONS: Record<Scope, string> = {
 	"property_definition:write": "Describing, typing, tagging, verifying and hiding properties",
 };
 
-/** A scope a token can hold: any of the above, or all of them. */
-export type Grant = Scope | "*";
+/**
+ * A proxy secret's one scope (API.md §8, §5.46): the deployment takes the
+ * visitor's address and place that a site's own proxy passes on with
+ * capture as the visitor's. Not an API scope: no operation asks for it, `*`
+ * does not include it, the API refuses a secret that holds it, and it is
+ * held alone, for one project.
+ */
+export const PROXY_SCOPE = "capture:proxy";
 
-export const GRANTS: readonly Grant[] = [...SCOPES, "*"];
+/**
+ * What issuing a proxy secret needs besides `token:write`: whoever holds one
+ * chooses the addresses and countries the project's capture counts by, and
+ * so the consent rule each visitor gets, as the project's settings do.
+ */
+export const PROXY_ISSUER_SCOPE: Scope = "project:write";
+
+/** A scope a token can hold: any of the above, or all of them; or a proxy secret's own. */
+export type Grant = Scope | "*" | typeof PROXY_SCOPE;
+
+export const GRANTS: readonly Grant[] = [...SCOPES, "*", PROXY_SCOPE];
 
 /** Whether scopes held include `needed`, directly, through `*`, or as the `write` of a `read`. */
 export function grants(held: readonly string[], needed: Scope): boolean {
@@ -232,6 +248,10 @@ export function grants(held: readonly string[], needed: Scope): boolean {
  */
 export function beyond(held: readonly string[], requested: readonly Grant[]): Grant | null {
 	for (const scope of requested) {
+		if (scope === PROXY_SCOPE) {
+			if (!grants(held, PROXY_ISSUER_SCOPE)) return scope;
+			continue;
+		}
 		if (scope === "*" ? !held.includes("*") : !grants(held, scope)) return scope;
 	}
 	return null;

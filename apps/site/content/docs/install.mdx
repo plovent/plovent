@@ -113,7 +113,7 @@ The client starts from a module script the plugin adds to each HTML page. Where 
 
 Where it goes on WordPress, Webflow, Shopify, Ghost, Squarespace, Wix, Framer, Next.js and others: [Install on any platform](/docs/platforms).
 
-`apiHost` is your deployment's URL with `/posthog`, or, once [/start serves capture from your domain](/docs/start#serving-capture-from-your-domain), `https://<your domain>/_p`. A proxy of your own, such as a rewrite on Vercel or Netlify, would make every visitor look like one: [why](/docs/platforms#why-not-another-proxy). Each extension loads its own module from beside the script, so keep the version pinned. jsDelivr is a third party: it sees each visitor's address, and your deployment's privacy notice does not name it. To keep it out, serve the same files, `dist/plovent-*.min.*` from the `@plovent/browser` package, from your own site, and point the tag at them. This path uploads no source maps.
+`apiHost` is your deployment's URL with `/posthog`, or `https://<your domain>/_p` where your domain serves capture: through [/start's capture Worker](/docs/start#serving-capture-from-your-domain), or a [proxy of your own](/docs/platforms#a-proxy-of-your-own) on Vercel, Netlify, nginx or another Cloudflare account, which passes each visitor's address and place on with a proxy secret. A plain rewrite, which can't, would make every visitor look like one. Each extension loads its own module from beside the script, so keep the version pinned. jsDelivr is a third party: it sees each visitor's address, and your deployment's privacy notice does not name it. To keep it out, serve the same files, `dist/plovent-*.min.*` from the `@plovent/browser` package, from your own site, and point the tag at them. This path uploads no source maps.
 
 ## From your code
 
@@ -162,7 +162,7 @@ With the binding, your visitors' capture goes through your site too. The browser
 plovent({ server: { binding: "PLOVENT", firstParty: { path: "/stats" } } }); // or firstParty: false
 ```
 
-**On another account**, which no binding reaches, the server asks over the internet. To decide flags itself there too, give it a token holding `feature_flag:read` as a secret: `wrangler secret put PLOVENT_FLAGS_TOKEN`.
+**On another account**, which no binding reaches, the server asks over the internet. To decide flags itself there too, give it a token holding `feature_flag:read` as a secret: `wrangler secret put PLOVENT_FLAGS_TOKEN`. To serve capture at `/_p` there too, turn it on with `server: { firstParty: true }` and give it a proxy secret, `wrangler secret put PLOVENT_PROXY_SECRET`: the Worker then passes each visitor's capture on over the internet with their address and place, which the deployment takes on the secret's word ([a proxy of your own](/docs/platforms#a-proxy-of-your-own)). With neither the binding nor the secret, `/_p` answers 503, and `vite dev` says so.
 
 Turn on traces and Issues in your site's `wrangler.jsonc`, so Cloudflare keeps what the middleware sets:
 
@@ -184,12 +184,13 @@ The Vite plugin and the Astro integration bundle the client into your own script
 
 ## Tokens
 
-Two tokens are held by machines, and each is issued with one scope:
+Three tokens are held by machines, and each is issued with one scope:
 
-| Token                 | Scope                                              | Where it lives           |
-| --------------------- | -------------------------------------------------- | ------------------------ |
-| `PLOVENT_API_TOKEN`   | `error_tracking:write`, to upload source maps      | Your CI's secrets        |
-| `PLOVENT_FLAGS_TOKEN` | `feature_flag:read`, for a site on another account | The site's Worker secret |
+| Token                  | Scope                                                                                                                                                   | Where it lives                                                  |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `PLOVENT_API_TOKEN`    | `error_tracking:write`, to upload source maps                                                                                                           | Your CI's secrets                                               |
+| `PLOVENT_FLAGS_TOKEN`  | `feature_flag:read`, for a site on another account                                                                                                      | The site's Worker secret                                        |
+| `PLOVENT_PROXY_SECRET` | `capture:proxy`, for capture at `/_p` where no binding reaches: a proxy secret, `prx_…`, which never expires unless asked to and authorizes no API call | The site's Worker secret, or its host's server-side environment |
 
 Issue each with `"expires_at": null`, using a token that may issue tokens and never expires itself, since no token outlives the one that issued it. The deployment's `ADMIN_TOKEN` is for exactly this:
 

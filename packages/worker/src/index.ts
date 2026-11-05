@@ -257,20 +257,36 @@ export interface WorkerOptions {
 	nonce?: string | undefined;
 	/**
 	 * The visitors' capture served from the site's own address, at `path`
-	 * (`/_p` unless said), and passed on through `binding`
+	 * (`/_p` unless said), and passed on through `binding`, or, where no
+	 * binding reaches the deployment, over the internet with `proxySecret`
 	 * (`proxyCapture`): what the browser's client sends to where it is told
-	 * the site serves it. Default on where `binding` is set; `false` turns it
-	 * off. Never over the internet, where the deployment would see the site's
-	 * Worker in place of each visitor.
+	 * the site serves it. Default on where `binding` or `proxySecret` is set;
+	 * `false` turns it off. Never over the internet without the secret, where
+	 * the deployment would see the site's Worker in place of each visitor.
 	 */
 	firstParty?: boolean | { path?: string | undefined } | undefined;
+	/**
+	 * A proxy secret (`capture:proxy`, API.md §8), for a site the deployment's
+	 * binding cannot reach, as on another Cloudflare account: the visitors'
+	 * capture goes to the deployment over the internet with it, and their
+	 * address and place, which the deployment then takes as theirs. `env`'s
+	 * `PLOVENT_PROXY_SECRET` by default, a secret; the deployment is `host`,
+	 * else `env`'s `PLOVENT_HOST`. Never sent anywhere but the deployment.
+	 */
+	proxySecret?: string | undefined;
 }
 
 /** Where a site serves its visitors' capture from its own address, unless it says. */
 export const FIRST_PARTY_PATH = "/_p";
 
-/** The header the deployment reads a proxied visitor's place from, through its `Site` entrypoint. */
+/** The header the deployment reads a proxied visitor's place from, through its `Site` entrypoint or from a trusted proxy. */
 export const VISITOR_HEADER = "x-plovent-visitor";
+
+/** The header a trusted proxy's secret goes in, over the internet. */
+export const PROXY_HEADER = "x-plovent-proxy";
+
+/** The header a trusted proxy names its visitor's address in. */
+export const CLIENT_IP_HEADER = "x-plovent-client-ip";
 
 /** What of a visitor's `request.cf` is passed on with their capture: where they are, and their network. */
 const PLACE_KEYS = [
@@ -311,52 +327,80 @@ function botVerdictOf(
 	return Object.keys(verdict).length > 0 ? verdict : undefined;
 }
 
-/** The path the site serves capture at, where it does: `firstParty`'s, under a binding. */
+/** The path the site serves capture at, where it does: `firstParty`'s, under a binding or with a proxy secret. */
 export function firstPartyPath(
-	options: Pick<WorkerOptions, "firstParty" | "binding">,
+	options: Pick<WorkerOptions, "firstParty" | "binding" | "proxySecret">,
 ): string | undefined {
 	const { firstParty } = options;
-	// On by default only where the deployment is bound: never over the internet.
-	if (firstParty === false || (firstParty === undefined && !options.binding)) return undefined;
+	// On by default only where the deployment is bound, or trusts the site's secret.
+	if (
+		firstParty === false ||
+		(firstParty === undefined && !options.binding && !options.proxySecret)
+	)
+		return undefined;
 	const path = (typeof firstParty === "object" && firstParty.path) || FIRST_PARTY_PATH;
 	const trimmed = path.replace(/^\/+|\/+$/gu, "");
 	return trimmed ? `/${trimmed}` : undefined;
 }
 
+/** A string setting from `env` (`cloudflare:workers`' by default); undefined where it is unset or empty. */
+async function envString(
+	name: string,
+	env: Record<string, unknown> | undefined,
+): Promise<string | undefined> {
+	const value = (env ?? (await workersEnv()))?.[name];
+	return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+}
+
 /**
  * A visitor's capture, sent to the site's own address under `firstParty`'s
  * path, passed on to the deployment as its `/posthog/…`; undefined for any
- * other request. Through the service binding only (`fetch`, where given,
- * for tests): over the internet the deployment would take the site's Worker
- * for each visitor, and limit them all as one. The visitor's cookies for
- * the site and any `Authorization` stay here, and nothing the deployment
+ * other request. Through the service binding (`fetch`, where given without
+ * a proxy secret, for tests); else, with a proxy secret, over the internet,
+ * the secret, the visitor's `CF-Connecting-IP` and their place in the
+ * headers the deployment trusts it for (API.md §5.46). Never over the
+ * internet without one: the deployment would take the site's Worker for
+ * each visitor, and limit them all as one. The visitor's cookies for the
+ * site and any `Authorization` stay here, and nothing the deployment
  * answers sets a cookie on the site.
  */
 export async function proxyCapture(
 	request: Request,
-	options: Pick<WorkerOptions, "firstParty" | "binding" | "fetch" | "env" | "host">,
+	options: Pick<WorkerOptions, "firstParty" | "binding" | "fetch" | "env" | "host" | "proxySecret">,
 ): Promise<Response | undefined> {
-	const path = firstPartyPath(options);
+	const secret = options.proxySecret ?? (await envString("PLOVENT_PROXY_SECRET", options.env));
+	const path = firstPartyPath({ ...options, proxySecret: secret });
 	if (!path) return undefined;
 	const url = new URL(request.url);
 	if (url.pathname !== path && !url.pathname.startsWith(`${path}/`)) return undefined;
-	const send =
-		options.fetch ??
-		(options.binding ? await bindingFetch(options.binding, options.env) : undefined);
+	const bound = options.binding ? await bindingFetch(options.binding, options.env) : undefined;
+	const host = options.host ?? (await envString("PLOVENT_HOST", options.env));
+	// The binding where the Worker has it; else the internet, where the deployment trusts the secret.
+	const overInternet = !bound && secret !== undefined && host !== undefined;
+	const send = bound
+		? (options.fetch ?? bound)
+		: overInternet
+			? (options.fetch ?? globalThis.fetch)
+			: options.fetch;
 	if (!send) {
-		warnOnce(
-			`first-party:${options.binding ?? ""}`,
-			`Plovent: capture at ${path} needs the service binding \`${options.binding ?? ""}\` to the deployment, which this Worker doesn't have`,
-		);
-		return new Response(null, { status: 503 });
+		const missing = `Plovent: capture at ${path} has no way to the deployment: ${
+			options.binding
+				? `this Worker has no service binding \`${options.binding}\` (\`"services": [{ "binding": "${options.binding}", "service": "<the deployment's Worker>", "entrypoint": "Site" }]\` in wrangler.jsonc, on the deployment's account)`
+				: "bind the deployment's `Site` entrypoint (`server: { binding: \"PLOVENT\" }`, on the deployment's account)"
+		}, or, on any other account, set PLOVENT_PROXY_SECRET (a proxy secret: POST /v0/tokens with "scopes": ["capture:proxy"]) as a secret${host ? "" : " and PLOVENT_HOST to the deployment's URL"}`;
+		warnOnce(`first-party:${options.binding ?? ""}:${host ?? ""}`, missing);
+		return new Response(missing, { status: 503, headers: { "content-type": "text/plain" } });
 	}
 	const target = new URL(
 		`/posthog${url.pathname.slice(path.length)}${url.search}`,
-		options.host ?? "https://deployment.invalid",
+		host ?? "https://deployment.invalid",
 	);
 	const headers = new Headers(request.headers);
 	headers.delete("cookie");
 	headers.delete("authorization");
+	// A proxy's headers are the site's to set, never its visitor's.
+	headers.delete(PROXY_HEADER);
+	headers.delete(CLIENT_IP_HEADER);
 	const cf = (request as { cf?: Record<string, unknown> }).cf;
 	const place: Record<string, unknown> = Object.fromEntries(
 		PLACE_KEYS.flatMap((key) => (cf?.[key] === undefined ? [] : [[key, cf[key]]])),
@@ -364,6 +408,17 @@ export async function proxyCapture(
 	const verdict = botVerdictOf(cf);
 	if (verdict) place.botManagement = verdict;
 	headers.set(VISITOR_HEADER, encodeURIComponent(JSON.stringify(place)));
+	if (overInternet) {
+		const address = request.headers.get("cf-connecting-ip");
+		// Cloudflare's own headers describe this Worker's request, not the visitor's: the deployment's are set anew.
+		// Named first, then deleted: deleting while iterating `Headers` skips names.
+		const hops = Array.from(headers.keys()).filter(
+			(name) => name.startsWith("cf-") || name === "x-forwarded-for" || name === "x-real-ip",
+		);
+		for (const name of hops) headers.delete(name);
+		headers.set(PROXY_HEADER, secret);
+		if (address) headers.set(CLIENT_IP_HEADER, address);
+	}
 	const bodied = request.method !== "GET" && request.method !== "HEAD";
 	let answered: Response;
 	try {

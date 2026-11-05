@@ -1,0 +1,8 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // Node's `process.env` for Next.js; Workers types for the Worker on another account.
+    "types": ["node", "@cloudflare/workers-types"]
+  },
+  "include": ["**/*.ts"]
+}

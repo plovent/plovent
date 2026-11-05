@@ -339,4 +339,41 @@ describe("capture from the site's own address, in workerd", () => {
 			},
 		]);
 	});
+
+	it("streams it over the internet with the proxy secret where no binding reaches, as the site's Worker on another account", async () => {
+		const sent: { request: Request; body: string }[] = [];
+		const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const request = new Request(input, init);
+			sent.push({ request, body: await request.text() });
+			return new Response(null, { status: 200 });
+		}) as typeof globalThis.fetch;
+		const secret = `prx_${"k".repeat(43)}`;
+		const response = await proxyCapture(
+			new Request("https://example.com/_p/e/", {
+				method: "POST",
+				body: "a".repeat(100_000),
+				headers: { "cf-connecting-ip": "2001:db8::1" },
+			}),
+			{
+				fetch,
+				env: { PLOVENT_PROXY_SECRET: secret, PLOVENT_HOST: "https://plovent.example.com" },
+			},
+		);
+		expect(response?.status).toBe(200);
+		const forwarded = sent[0]?.request;
+		expect(forwarded?.url).toBe("https://plovent.example.com/posthog/e/");
+		expect(sent[0]?.body).toBe("a".repeat(100_000));
+		expect(forwarded?.headers.get("x-plovent-proxy")).toBe(secret);
+		expect(forwarded?.headers.get("x-plovent-client-ip")).toBe("2001:db8::1");
+		expect(forwarded?.headers.get("cf-connecting-ip")).toBeNull();
+	});
+
+	it("answers 503, saying what to set, with neither", async () => {
+		const response = await proxyCapture(
+			new Request("https://example.com/_p/e/", { method: "POST", body: "x" }),
+			{ firstParty: true, env: {} },
+		);
+		expect(response?.status).toBe(503);
+		expect(await response?.text()).toContain("PLOVENT_PROXY_SECRET");
+	});
 });

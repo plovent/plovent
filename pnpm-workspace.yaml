@@ -35,6 +35,8 @@ catalog:
   "@liquidglassjs/core": 0.6.1
   "@liquidglassjs/react": 0.6.1
   "@modelcontextprotocol/client": 2.1.0
+  # Types only, for the Netlify recipe in examples/proxies: what its edge functions are given.
+  "@netlify/edge-functions": 4.0.3
   "@openfeature/core": 1.12.0
   "@openfeature/server-sdk": 1.23.0
   "@openfeature/web-sdk": 1.10.0

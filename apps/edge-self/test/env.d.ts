@@ -1,3 +1,5 @@
+import type { TokenDO } from "@plovent/api";
+import type { CookielessDO } from "@plovent/cookieless";
 import type { DailyJob } from "../src/daily-job.ts";
 import type { HealthDO } from "../src/health.ts";
 import type { TestLabBufferDO } from "./worker.ts";
@@ -15,6 +17,8 @@ declare global {
 			EMAIL: SendEmail;
 			EMAIL_TO_ONCALL: SendEmail;
 			LAB_BUFFER: DurableObjectNamespace<TestLabBufferDO>;
+			TOKENS: DurableObjectNamespace<TokenDO>;
+			COOKIELESS: DurableObjectNamespace<CookielessDO>;
 		}
 	}
 }

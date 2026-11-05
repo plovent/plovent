@@ -34,6 +34,19 @@ export function Install() {
 							</Link>{" "}
 							has the Vite plugin, the Astro integration and a script tag.
 						</Text>
+						<Text variant="small" tone="muted">
+							To serve capture from your own domain through Next.js, Netlify, nginx or a Worker on
+							another Cloudflare account, issue that proxy a secret with{" "}
+							<code>"scopes": ["capture:proxy"]</code> (POST /v0/tokens) and follow{" "}
+							<Link
+								href="https://plovent.com/docs/platforms#a-proxy-of-your-own"
+								target="_blank"
+								rel="noreferrer"
+							>
+								its recipe
+							</Link>
+							.
+						</Text>
 					</Stack>
 				</Card>
 				<Card title="Arriving" wide>

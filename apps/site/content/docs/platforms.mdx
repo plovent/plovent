@@ -196,7 +196,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 
 **Content-Security-Policy:** with Next.js's [nonce](https://nextjs.org/docs/app/guides/content-security-policy), set in `proxy.ts`, give both `<Script>`s `nonce={nonce}`, read from `(await headers()).get("x-nonce")`. Nonces need pages rendered on demand.
 
-Don't send capture through a Next.js rewrite to the deployment: [see why](#why-not-another-proxy).
+To serve capture from your own domain, a `rewrites` entry won't do, as it can't say who each visitor is: use [`proxy.ts` with a proxy secret](#nextjs-on-vercel-or-anywhere).
 
 ## Vite frameworks
 
@@ -219,21 +219,210 @@ useHead({
 
 ## Capture from your own domain
 
-Two routes serve capture from your site's own domain, at `/_p`, and the deployment counts each visitor right through both:
+Three routes serve capture from your site's own domain, at `/_p`, and the deployment counts each visitor right through all three. Then the tag's `apiHost` is `https://<your domain>/_p`.
 
-- **Your site's own Worker, bound to the deployment.** A site built with the Vite plugin or the Astro integration, on the deployment's Cloudflare account, [serves `/_p` itself](/docs/install#your-sites-server) through a service binding.
-- **/start's capture Worker on your domain**, for any other site whose domain is on Cloudflare, in the deployment's account: [Serving capture from your domain](/docs/start#serving-capture-from-your-domain). Then the tag's `apiHost` is `https://<your domain>/_p`.
+| Your site                                                                                   | Route                                                                                                                         |
+| ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Built with the Vite plugin or the Astro integration, on the deployment's Cloudflare account | **Its own Worker, bound to the deployment**: [serves `/_p` itself](/docs/install#your-sites-server) through a service binding |
+| Any other site whose domain is on Cloudflare, in the deployment's account                   | **/start's capture Worker on your domain**: [Serving capture from your domain](/docs/start#serving-capture-from-your-domain)  |
+| A domain that can't be on Cloudflare, or a Worker on another Cloudflare account             | **A proxy of your own, trusted with a secret**: [below](#a-proxy-of-your-own)                                                 |
 
-The second works for a site hosted anywhere, Vercel and Netlify included, where Cloudflare proxies its hostname. A Workers route runs only on a hostname whose DNS record is [**Proxied**](https://developers.cloudflare.com/workers/configuration/routing/routes/), the orange cloud, in front of whatever origin the record points to, and takes only the requests it matches, here `/_p/*`. On a record set to **DNS only**, `/_p` goes to your host, which answers 404, so /start refuses such a domain until its record is proxied. A route is for one hostname: type the one your pages are served from, as `example.com/_p/*` doesn't serve `www.example.com`.
+Take the first route that fits. The binding is the one to use where it can be had: the visitor's address and place are Cloudflare's own, and there is no secret to keep. /start's Worker works for a site hosted anywhere, Vercel and Netlify included, where Cloudflare proxies its hostname. A Workers route runs only on a hostname whose DNS record is [**Proxied**](https://developers.cloudflare.com/workers/configuration/routing/routes/), the orange cloud, in front of whatever origin the record points to, and takes only the requests it matches, here `/_p/*`. On a record set to **DNS only**, `/_p` goes to your host, which answers 404, so /start refuses such a domain until its record is proxied. A route is for one hostname: type the one your pages are served from, as `example.com/_p/*` doesn't serve `www.example.com`.
 
-Your host may ask you not to proxy it. Vercel [recommends connecting directly](https://vercel.com/kb/guide/cloudflare-with-vercel), Netlify [supports it only on Enterprise](https://answers.netlify.com/t/support-guide-why-not-proxy-to-netlify/8869), and Webflow, Ghost and WordPress.com ask for DNS only, above. There, send capture to the deployment's own address.
+Your host may ask you not to proxy it. Vercel [recommends connecting directly](https://vercel.com/kb/guide/cloudflare-with-vercel), Netlify [supports it only on Enterprise](https://answers.netlify.com/t/support-guide-why-not-proxy-to-netlify/8869), and Webflow, Ghost and WordPress.com ask for DNS only, above. There, serve `/_p` from a proxy of your own, or send capture to the deployment's own address.
 
-### Why not another proxy
+### A proxy of your own
 
-Next.js rewrites, Netlify's redirects, nginx's `proxy_pass` and a Worker on another Cloudflare account all reach the deployment over the internet. Cloudflare then tells the deployment the [proxy is the visitor](https://developers.cloudflare.com/fundamentals/reference/http-headers/): `CF-Connecting-IP` is the proxy's address, and where Cloudflare places the request is where the proxy is. A Worker on another account arrives as Cloudflare's one address for Workers, `2a06:98c0:3600::103`. The deployment reads only those, never `X-Forwarded-For`, which any sender can write. Through such a proxy:
+A proxy outside the binding, such as Next.js on Vercel, a Netlify Edge Function, nginx, or a Worker on another Cloudflare account, reaches the deployment over the internet. Cloudflare then tells the deployment the [proxy is the visitor](https://developers.cloudflare.com/fundamentals/reference/http-headers/): `CF-Connecting-IP` is the proxy's address, and where Cloudflare places the request is where the proxy is. A Worker on another account arrives as Cloudflare's one address for Workers, `2a06:98c0:3600::103`. Taken at that word, every visitor would be one client, held to one address's 1,200 requests a minute; visitors not yet known by an id would run together under one daily hash; and everyone would be where the proxy is, for their country, their country-targeted flags and whether they are asked for consent.
 
-- **Every visitor is one client.** A project allows one address 1,200 requests a minute in each Cloudflare location, about a score of busy tabs. Past it, the proxy's requests are refused, and their events lost. Turning a project's `client_rate_limit` off lifts this one, not the two below.
-- **Visitors not yet known by an id run together.** Before a visitor says yes, they are counted by a daily hash of their address, their browser's user agent and the site's host. Behind one address, everyone on the same browser is one visitor a day.
-- **Everyone is where the proxy is.** Country, region and city are the proxy's, and so are flags that target a country. Consent is asked by the visitor's country: through a proxy in the US, visitors in the EU are never asked, and through one in the EU, everyone is.
+So the proxy says who the visitor is, and proves it may with a **proxy secret**. The deployment then takes its word, and never `X-Forwarded-For`, which every hop and any sender writes to. Issue one per proxy, labelled for it, with a token that may issue tokens and never expires, as `ADMIN_TOKEN` (`project:write` and `token:write` are what it takes):
 
-Only a request through the deployment's `Site` service binding can say where its visitor is, and only a Worker on the deployment's own account can hold one. Until a proxy outside Cloudflare can do the same, send capture from the browser to the deployment's own address.
+```sh
+curl https://plovent.example.com/v0/tokens \
+  -H "authorization: Bearer $ADMIN_TOKEN" \
+  --json '{ "label": "shop: Vercel", "scopes": ["capture:proxy"] }'
+```
+
+It answers `"token": "prx_…"`, shown once. It is for the request's project alone, never expires unless issued with an `expires_at`, and authorizes no API call. Keep it in your host's server-side environment variables, as `PLOVENT_PROXY_SECRET`, never in the page. `GET /v0/tokens` lists it, with when it was last used, and `DELETE /v0/tokens/{id}` revokes it, everywhere within a minute.
+
+The proxy sends three headers with each request it passes on to `<deployment>/posthog/…`:
+
+| Header                | What it says                                                                                                                                                                                             |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `x-plovent-proxy`     | The proxy secret                                                                                                                                                                                         |
+| `x-plovent-client-ip` | The visitor's address, IPv4 or IPv6                                                                                                                                                                      |
+| `x-plovent-visitor`   | Where they are, as JSON, URI-encoded: `country` at least, and `regionCode`, `city`, `postalCode`, `continent`, `latitude`, `longitude`, `timezone`, `asn` and `asOrganization` where the host gives them |
+
+With a live secret for the project the request's token names, the request is the visitor's: limited by their address, counted by their own cookieless hash, and placed, for flags and consent, where the proxy said. A wrong, revoked or expired secret is refused, `401` with `invalid_proxy_secret`, as is one for another project, and a secret with no visitor's address `400` with `invalid_client_ip`, so a proxy set up wrong is noticed rather than its visitors run together. Without a secret, the other two headers are dropped.
+
+**Whoever holds the secret can make up visitors.** With it, anyone can send the project's capture from addresses and countries of their choosing: inflate its counts, and choose which consent rule a visitor gets. The project's own limit and daily quota still hold it. Give each proxy its own secret and label, so a leaked one is the one revoked, and keep it on the server, never in a page or a repository.
+
+A rewrite that can't add a header doesn't qualify: Next.js's `rewrites` in `next.config.ts` and Netlify's `_redirects` pass the request on as it came, so the deployment sees the proxy for every visitor. Each recipe below sets the secret from an environment variable and maps its host's own geo headers.
+
+#### Next.js, on Vercel or anywhere
+
+On Vercel, which sets `x-real-ip` and `x-vercel-ip-*` for every request and overwrites any a client sends. Elsewhere, make sure whatever is in front of Next.js sets `x-real-ip` to the visitor's address. Next.js 16 calls the file `proxy.ts`; before 16, name it `middleware.ts` and the function `middleware`.
+
+```ts title="proxy.ts"
+// proxy.ts, beside `app/`: capture at /_p, passed on to Plovent with each visitor's address and place.
+// Set PLOVENT_HOST (your deployment's URL) and PLOVENT_PROXY_SECRET (a proxy secret) in the project's
+// environment variables, and `skipTrailingSlashRedirect: true` in next.config.ts.
+
+/** What answers a hop, not the visitor's request: never passed on. */
+const HOP = ["connection", "keep-alive", "transfer-encoding", "upgrade", "te", "host", "expect"];
+
+export async function proxy(request: Request): Promise<Response> {
+	const { PLOVENT_HOST, PLOVENT_PROXY_SECRET } = process.env;
+	if (!PLOVENT_HOST || !PLOVENT_PROXY_SECRET)
+		return new Response("Set PLOVENT_HOST and PLOVENT_PROXY_SECRET", { status: 503 });
+	const url = new URL(request.url);
+	const target = new URL(`/posthog${url.pathname.slice("/_p".length)}${url.search}`, PLOVENT_HOST);
+	const given = (name: string) => request.headers.get(name) || undefined;
+	const number = (name: string) => (given(name) ? Number(given(name)) : undefined);
+	const city = given("x-vercel-ip-city");
+	// Vercel's own, which it sets for every request and overwrites when a client sends them.
+	const place = {
+		country: given("x-vercel-ip-country"),
+		regionCode: given("x-vercel-ip-country-region"),
+		city: city && decodeURIComponent(city),
+		continent: given("x-vercel-ip-continent"),
+		postalCode: given("x-vercel-ip-postal-code"),
+		latitude: number("x-vercel-ip-latitude"),
+		longitude: number("x-vercel-ip-longitude"),
+		timezone: given("x-vercel-ip-timezone"),
+	};
+	const headers = new Headers(request.headers);
+	for (const name of [...HOP, "cookie", "authorization", "x-forwarded-for", "x-real-ip"])
+		headers.delete(name);
+	headers.set("x-plovent-proxy", PLOVENT_PROXY_SECRET);
+	headers.set("x-plovent-client-ip", given("x-real-ip") ?? "");
+	headers.set("x-plovent-visitor", encodeURIComponent(JSON.stringify(place)));
+	const bodied = request.method !== "GET" && request.method !== "HEAD";
+	const answered = await fetch(target, {
+		method: request.method,
+		headers,
+		...(bodied ? { body: request.body, duplex: "half" } : {}),
+		redirect: "manual",
+	} as RequestInit);
+	// Node's fetch has already decoded the body: its encoding and length are no longer the body's.
+	const response = new Response(answered.body, answered);
+	for (const name of ["content-encoding", "content-length", "set-cookie"])
+		response.headers.delete(name);
+	return response;
+}
+
+export const config = { matcher: "/_p/:path*" };
+```
+
+PostHog's SDKs send to paths that end in `/`, which Next.js would otherwise redirect away from:
+
+```ts title="next.config.ts"
+export default { skipTrailingSlashRedirect: true };
+```
+
+#### Netlify Edge Functions
+
+Netlify's [`context.ip` and `context.geo`](https://docs.netlify.com/build/edge-functions/api/) are the visitor's.
+
+```ts title="netlify/edge-functions/plovent.ts"
+// netlify/edge-functions/plovent.ts: capture at /_p, passed on to Plovent with each visitor's address and
+// place. Set PLOVENT_HOST (your deployment's URL) and PLOVENT_PROXY_SECRET (a proxy secret) in the site's
+// environment variables, scoped to Functions.
+import type { Config, Context } from "@netlify/edge-functions";
+
+export default async (request: Request, context: Context): Promise<Response> => {
+	const host = Netlify.env.get("PLOVENT_HOST");
+	const secret = Netlify.env.get("PLOVENT_PROXY_SECRET");
+	if (!host || !secret)
+		return new Response("Set PLOVENT_HOST and PLOVENT_PROXY_SECRET", { status: 503 });
+	const url = new URL(request.url);
+	const target = new URL(`/posthog${url.pathname.slice("/_p".length)}${url.search}`, host);
+	const { geo } = context;
+	const place = {
+		country: geo.country?.code,
+		regionCode: geo.subdivision?.code,
+		city: geo.city,
+		postalCode: geo.postalCode,
+		latitude: geo.latitude,
+		longitude: geo.longitude,
+		timezone: geo.timezone,
+	};
+	const headers = new Headers(request.headers);
+	for (const name of [
+		"host",
+		"cookie",
+		"authorization",
+		"x-forwarded-for",
+		"x-nf-client-connection-ip",
+	])
+		headers.delete(name);
+	headers.set("x-plovent-proxy", secret);
+	headers.set("x-plovent-client-ip", context.ip);
+	headers.set("x-plovent-visitor", encodeURIComponent(JSON.stringify(place)));
+	const bodied = request.method !== "GET" && request.method !== "HEAD";
+	const answered = await fetch(target, {
+		method: request.method,
+		headers,
+		...(bodied ? { body: request.body } : {}),
+		redirect: "manual",
+	});
+	const response = new Response(answered.body, answered);
+	for (const name of ["content-encoding", "content-length", "set-cookie"])
+		response.headers.delete(name);
+	return response;
+};
+
+export const config: Config = { path: "/_p/*" };
+```
+
+#### nginx
+
+With the [official image](https://hub.docker.com/_/nginx), which fills a template's `${…}` from the environment at start and leaves nginx's own `$variables` alone, and [`ngx_http_geoip2_module`](https://github.com/leev/ngx_http_geoip2_module) for the visitor's country. `$remote_addr` is the address nginx was connected from: where a load balancer is in front of it, set [`real_ip_header`](https://nginx.org/en/docs/http/ngx_http_realip_module.html) and `set_real_ip_from` to it, so it is the visitor's.
+
+```nginx title="/etc/nginx/templates/plovent.conf.template"
+# /etc/nginx/templates/plovent.conf.template: the official nginx image writes it to conf.d at start,
+# with PLOVENT_HOST (your deployment's URL) and PLOVENT_PROXY_SECRET (a proxy secret) filled in from
+# the environment. The visitor's country and region from MaxMind's GeoLite2 database, through
+# ngx_http_geoip2_module; without it, leave the two geoip2 lines and X-Plovent-Visitor out.
+geoip2 /etc/nginx/GeoLite2-City.mmdb {
+    $plovent_country country iso_code;
+    $plovent_region subdivisions 0 iso_code;
+}
+
+server {
+    listen 80;
+
+    location /_p/ {
+        proxy_pass ${PLOVENT_HOST}/posthog/;
+        proxy_ssl_server_name on;
+        proxy_set_header X-Plovent-Proxy "${PLOVENT_PROXY_SECRET}";
+        proxy_set_header X-Plovent-Client-IP $remote_addr;
+        proxy_set_header X-Plovent-Visitor '{"country":"$plovent_country","regionCode":"$plovent_region"}';
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header Cookie "";
+        proxy_set_header Authorization "";
+        proxy_hide_header Set-Cookie;
+    }
+}
+```
+
+Without a country, a visitor is asked for consent as one from an unknown country is: by the project's `consent_required_unknown_country`.
+
+#### A Worker on another Cloudflare account
+
+A site built with the Vite plugin or the Astro integration serves `/_p` itself, as with a binding, once told to and given the secret: `plovent({ server: { firstParty: true } })`, and `wrangler secret put PLOVENT_PROXY_SECRET`. Its Worker passes on Cloudflare's own `CF-Connecting-IP` and `request.cf` for each visitor. Any other Worker on your site's route does the same with `@plovent/worker`:
+
+```ts title="src/index.ts"
+// A Worker on your site's route, on any Cloudflare account: capture at /_p passed on to Plovent with each
+// visitor's address and place, everything else to your site. `wrangler secret put PLOVENT_PROXY_SECRET`,
+// and PLOVENT_HOST (your deployment's URL) in `vars`.
+import { proxyCapture } from "@plovent/worker";
+
+export default {
+	async fetch(request: Request, env: Record<string, unknown>): Promise<Response> {
+		return (await proxyCapture(request, { env, firstParty: true })) ?? fetch(request);
+	},
+};
+```
+
+With neither the binding nor the secret, `/_p` answers `503`, saying what to set.

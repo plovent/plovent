@@ -33,6 +33,12 @@ export const TOKENS_OBJECT = "tokens";
 /** Every issued token starts with this, so a leaked one is recognisable. */
 export const TOKEN_PREFIX = "prc_";
 
+/**
+ * Every proxy secret (`capture:proxy`, API.md §8) starts with this instead:
+ * a leaked one is recognisable as one, and the API refuses it unread.
+ */
+export const PROXY_SECRET_PREFIX = "prx_";
+
 const HOUR_MS = 3_600_000;
 
 /**
@@ -118,10 +124,10 @@ export function hourOf(at: number): number {
 	return Math.floor(at / HOUR_MS) * HOUR_MS;
 }
 
-/** A new token: the prefix and 32 random bytes, base64url. */
-export function newSecret(): string {
+/** A new token, or proxy secret with its own prefix: the prefix and 32 random bytes, base64url. */
+export function newSecret(prefix: string = TOKEN_PREFIX): string {
 	const bytes = crypto.getRandomValues(new Uint8Array(32));
-	return `${TOKEN_PREFIX}${base64url(bytes)}`;
+	return `${prefix}${base64url(bytes)}`;
 }
 
 export function newTokenId(): string {
@@ -129,8 +135,9 @@ export function newTokenId(): string {
 	return `tok_${[...bytes].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
 }
 
+/** Its prefix, `prc_` or `prx_`, and its last four characters. */
 export function maskOf(secret: string): string {
-	return `${TOKEN_PREFIX}…${secret.slice(-4)}`;
+	return `${secret.slice(0, TOKEN_PREFIX.length)}…${secret.slice(-4)}`;
 }
 
 export async function hashOf(secret: string): Promise<string> {

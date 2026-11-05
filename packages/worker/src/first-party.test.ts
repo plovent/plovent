@@ -5,7 +5,15 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { FIRST_PARTY_PATH, firstPartyPath, handle, proxyCapture, VISITOR_HEADER } from "./index.ts";
+import {
+	CLIENT_IP_HEADER,
+	FIRST_PARTY_PATH,
+	firstPartyPath,
+	handle,
+	PROXY_HEADER,
+	proxyCapture,
+	VISITOR_HEADER,
+} from "./index.ts";
 
 const TOKEN = "phc_first_party";
 
@@ -150,7 +158,7 @@ describe("capture from the site's own address", () => {
 		expect(sent.map((one) => new URL(one.url).pathname)).toEqual(["/posthog/flags/"]);
 	});
 
-	it("says so where the binding is missing, rather than sending every visitor as the site", async () => {
+	it("says what to set where neither the binding nor a proxy secret is had, rather than sending every visitor as the site", async () => {
 		const response = await proxyCapture(
 			visitorRequest("/_p/i/v0/e/", { method: "POST", body: "x" }),
 			{
@@ -159,6 +167,71 @@ describe("capture from the site's own address", () => {
 			},
 		);
 		expect(response?.status).toBe(503);
+		const said = await response?.text();
+		expect(said).toContain("`PLOVENT`");
+		expect(said).toContain("PLOVENT_PROXY_SECRET");
+		expect(said).toContain("PLOVENT_HOST");
+	});
+
+	it("is on with a proxy secret alone, and off without either", () => {
+		expect(firstPartyPath({ proxySecret: "prx_x" })).toBe(FIRST_PARTY_PATH);
+		expect(firstPartyPath({ proxySecret: "prx_x", firstParty: false })).toBeUndefined();
+	});
+
+	it("goes over the internet with the proxy secret where no binding reaches, the visitor's address and place with it", async () => {
+		const { sent, fetch } = deployment();
+		const secret = `prx_${"s".repeat(43)}`;
+		const response = await proxyCapture(
+			visitorRequest("/_p/e/?ver=1", {
+				method: "POST",
+				body: "batch",
+				headers: {
+					cookie: "session=secret",
+					"cf-connecting-ip": "198.51.100.7",
+					"cf-ipcountry": "FR",
+					"cf-ray": "8f0000000000000-CDG",
+					"x-forwarded-for": "198.51.100.7",
+					"user-agent": "Mozilla/5.0",
+					// Made up by the visitor: never passed on as theirs.
+					"x-plovent-proxy": "prx_made_up",
+					"x-plovent-client-ip": "10.0.0.1",
+				},
+				cf: { country: "FR", city: "Paris", asn: 3215 },
+			}),
+			{
+				binding: "PLOVENT",
+				fetch,
+				env: { PLOVENT_PROXY_SECRET: secret, PLOVENT_HOST: "https://plovent.example.com" },
+			},
+		);
+		expect(response?.status).toBe(200);
+		const [forwarded] = sent;
+		expect(forwarded?.url).toBe("https://plovent.example.com/posthog/e/?ver=1");
+		expect(await forwarded?.text()).toBe("batch");
+		expect(forwarded?.headers.get(PROXY_HEADER)).toBe(secret);
+		expect(forwarded?.headers.get(CLIENT_IP_HEADER)).toBe("198.51.100.7");
+		expect(JSON.parse(decodeURIComponent(forwarded?.headers.get(VISITOR_HEADER) ?? ""))).toEqual({
+			country: "FR",
+			city: "Paris",
+			asn: 3215,
+		});
+		expect(forwarded?.headers.get("user-agent")).toBe("Mozilla/5.0");
+		for (const gone of ["cookie", "cf-connecting-ip", "cf-ipcountry", "cf-ray", "x-forwarded-for"])
+			expect(forwarded?.headers.get(gone), gone).toBeNull();
+	});
+
+	it("drops a proxy's headers a visitor sent, through the binding", async () => {
+		const { sent, fetch } = deployment();
+		await proxyCapture(
+			visitorRequest("/_p/e/", {
+				method: "POST",
+				body: "batch",
+				headers: { "x-plovent-proxy": "prx_made_up", "x-plovent-client-ip": "10.0.0.1" },
+			}),
+			{ firstParty: true, fetch },
+		);
+		expect(sent[0]?.headers.get(PROXY_HEADER)).toBeNull();
+		expect(sent[0]?.headers.get(CLIENT_IP_HEADER)).toBeNull();
 	});
 
 	it("answers before the site's own handler, which never runs for capture", async () => {

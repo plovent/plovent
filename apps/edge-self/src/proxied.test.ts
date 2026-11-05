@@ -1,6 +1,12 @@
 import { cloudflareVerdictOf } from "@plovent/edge";
 import { describe, expect, it } from "vitest";
-import { placeOf, PROXIED_HEADER, proxiedVisitor } from "./proxied.ts";
+import {
+	CLIENT_IP_HEADER,
+	placeOf,
+	PROXIED_HEADER,
+	proxiedVisitor,
+	PROXY_HEADER,
+} from "./proxied.ts";
 
 const marked = (path: string, place: unknown, headers: Record<string, string> = {}) =>
 	new Request(`https://deployment.invalid${path}`, {
@@ -49,6 +55,20 @@ describe("a visitor's capture a site passed on", () => {
 		if (!(visitor instanceof Request)) throw new Error("not passed on");
 		expect(placeOf(visitor)).toEqual({});
 		expect(visitor.headers.get("cf-ipcountry")).toBeNull();
+	});
+
+	it("drops a proxy's headers a visitor sent the site, keeping the address Cloudflare gave", () => {
+		const visitor = proxiedVisitor(
+			marked(
+				"/posthog/e/",
+				{ country: "FR" },
+				{ [PROXY_HEADER]: "prx_made_up", [CLIENT_IP_HEADER]: "198.51.100.1" },
+			),
+		);
+		if (!(visitor instanceof Request)) throw new Error("not passed on");
+		expect(visitor.headers.get(PROXY_HEADER)).toBeNull();
+		expect(visitor.headers.get(CLIENT_IP_HEADER)).toBeNull();
+		expect(visitor.headers.get("cf-connecting-ip")).toBe("203.0.113.9");
 	});
 
 	it("leaves the site's own requests as they are", () => {

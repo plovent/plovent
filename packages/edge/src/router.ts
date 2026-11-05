@@ -50,6 +50,7 @@ import {
 	sampleOf,
 	type Tenant,
 	type TenantQuota,
+	type TenantResolver,
 } from "@plovent/ingest";
 import type { IngestionWarning } from "@plovent/schema";
 import {
@@ -233,6 +234,13 @@ export interface EdgeOptions {
 	 */
 	network?: VisitorNetwork | null;
 	/**
+	 * The project a trusted proxy's secret is for, where the request came
+	 * through one (API.md §5.46): a request naming another project's token is
+	 * refused, 401 `invalid_proxy_secret`, as the proxy may make up visitors'
+	 * addresses for its own project alone.
+	 */
+	proxiedFor?: string;
+	/**
 	 * The rate limits capture, flags and replay are held to (API.md §3.10),
 	 * where the deployment has bound them: `rateLimits` over Workers Rate
 	 * Limiting. Without it, none.
@@ -309,7 +317,17 @@ function posthogPath(pathname: string): string | null {
 	return ROOT_PATHS.has(pathname) ? pathname : null;
 }
 
+/**
+ * A trusted proxy's refusal (API.md §5.46): PostHog's JSON error, code
+ * `invalid_proxy_secret`, so a proxy sent with the wrong secret is noticed
+ * rather than its visitors run together.
+ */
+export function invalidProxySecret(request: Request, detail: string): Response {
+	return flagsAuthError(request, "invalid_proxy_secret", detail);
+}
+
 export async function handleRequest(request: Request, options: EdgeOptions): Promise<Response> {
+	if (options.proxiedFor !== undefined) return heldToProxy(request, options, options.proxiedFor);
 	const url = new URL(request.url);
 	if (url.pathname === "/" || url.pathname === "/_health") {
 		return new Response(JSON.stringify({ service: "plovent", status: "ok" }), {
@@ -365,6 +383,42 @@ export async function handleRequest(request: Request, options: EdgeOptions): Pro
 	if (path.startsWith("/api/product_tours")) return emptyJson(request, { product_tours: [] });
 
 	return errorResponse(request, 404, "Not found");
+}
+
+/**
+ * A trusted proxy's request, answered as any, but for its secret's project
+ * alone: every route resolves its project through `tenants`, so a token of
+ * another project resolves to none there, which every route refuses before
+ * taking anything, and the refusal is then said as the secret's.
+ */
+async function heldToProxy(
+	request: Request,
+	options: EdgeOptions,
+	project: string,
+): Promise<Response> {
+	const { tenants } = options.deps;
+	let another = false;
+	const held: TenantResolver = {
+		byToken: async (token) => {
+			const tenant = await tenants.byToken(token);
+			if (tenant && tenant.project_id !== project) {
+				another = true;
+				return null;
+			}
+			return tenant;
+		},
+	};
+	const { proxiedFor: _held, ...rest } = options;
+	const response = await handleRequest(request, {
+		...rest,
+		deps: { ...options.deps, tenants: held },
+	});
+	if (!another) return response;
+	await response.body?.cancel().catch(() => undefined);
+	return invalidProxySecret(
+		request,
+		`this proxy secret is for project \`${project}\`, and the request names another project's token`,
+	);
 }
 
 /**

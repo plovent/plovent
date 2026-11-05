@@ -234,6 +234,7 @@ Scopes are written the way PostHog writes them:
 | `person:write` | Erasure, its status, and starting its job. PostHog's scope for deleting persons | Irreversible |
 | `sql:read` | `POST /v0/sql`, which can read anything the virtual tables hold | Yes |
 | `token:write` | Issuing, listing and revoking tokens | — |
+| `capture:proxy` | Not an API scope: a proxy secret's, alone, for one project. Capture takes a site's own proxy's word for its visitors' addresses and places with it (§5.46, §8); the API refuses it. `*` does not include it; issuing one needs `project:write` | Whoever holds it can make up visitors' addresses and countries for its project |
 | `feature_flag:read` | Listing and reading feature flags, and their definitions for server SDKs (FLAGS.md); whom a flag or a condition reaches, counted (§5.45). PostHog's scope | Counts of people, never who |
 | `feature_flag:write` | Making, changing and deleting them. PostHog's scope | — |
 | `cohort:read` | Listing and reading cohorts, and a static cohort's person ids. PostHog's scope | Person ids |
@@ -922,7 +923,9 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
   or false, where many of its visitors share one, as an office's or a
   server's SDK does. A site's own Worker through the `Site` entrypoint is
   not limited, but a visitor's capture it passes on from its own address
-  is, as theirs (§5.46). Without the binding, nothing is.
+  is, as theirs (§5.46). A trusted proxy's request, with its proxy
+  secret, is limited by the visitor's address it names, never the proxy's
+  own (§5.46). Without the binding, nothing is.
 - **The daily quota** is the account: each project's events taken, those
   stored and those dropped as their visitors were sampled out past the
   budget or as a bot's (§4.9), each of which cost a Worker all the same, and is counted once,
@@ -1953,8 +1956,9 @@ filter. Since 2026-11-04 (`@plovent/edge`'s `bots.ts`).
   more than the address Cloudflare took it from, or a user agent not the
   event's) is read by its events alone, as is a site's own server's through
   the `Site` entrypoint; a visitor's capture a site's Worker passes on
-  through it is the visitor's, with their network and Cloudflare's verdict
-  as the Worker said them (§5.46).
+  through it, or a trusted proxy with its proxy secret, is the visitor's,
+  with their network and Cloudflare's verdict as the Worker or the proxy
+  said them (§5.46).
 - **What it costs.** An event left out is dropped before its batch is
   queued, as a sampled-out visitor's is (§3.10): answered as taken
   (`{"status": "Ok"}`, Capture V1's `ok`), never stored, and counted toward
@@ -11940,8 +11944,43 @@ schema.
   visitor reaches nothing the site's own server may ask without a token.
   The visitor's cookies for the site and any `Authorization` are not
   passed on, and no cookie the deployment sets reaches the site. Never over
-  the internet, where the deployment would take the site's Worker for every
-  visitor.
+  the internet without a proxy secret, where the deployment would take the
+  site's Worker for every visitor.
+- **A trusted proxy's capture, over the internet** **[built]**. A proxy the
+  binding cannot reach (Next.js on Vercel, a Netlify Edge Function, nginx,
+  a Worker on another account, `@plovent/worker` there with
+  `PLOVENT_PROXY_SECRET`) passes a visitor's request on to `/posthog/…`
+  with three headers: `x-plovent-proxy`, a proxy secret (§8);
+  `x-plovent-client-ip`, the visitor's address, IPv4 or IPv6, never
+  `X-Forwarded-For`; and `x-plovent-visitor`, their place as above, JSON,
+  URI-encoded or plain, `country` at least. With a live secret for the
+  project the request's token names, the deployment takes the request as
+  the visitor's, as through the binding: their address as
+  `CF-Connecting-IP`, so the client limit (§3.10) and the cookieless hash
+  read it; their country as `CF-IPCountry`, for consent and flags; their
+  network and Bot Management's verdict as the proxy said them, and none of
+  Cloudflare's `cf` for the request, which is the proxy's.
+  `X-Forwarded-For` is dropped, so the bot filter reads it as sent
+  directly (§4.9).
+  - **Refused clearly.** A secret that is not live, or is for another
+    project than the request's token, is 401 `invalid_proxy_secret`; a live
+    one with no address 400 `invalid_client_ip`; the token object
+    unreachable, 503. A proxy set up wrong is noticed, not run together.
+  - **Without a secret**, or anywhere but `/posthog/…`, the three headers
+    are dropped and the request is what it was.
+  - **Checked a minute per location**, as tokens are: a live secret's
+    answer, and a refused one's too, are kept in the location's cache for
+    60 seconds, so a proxy's every request does not ask the one token
+    object, and a revocation takes up to a minute elsewhere.
+  - **What it trusts.** Whoever holds a project's proxy secret can make up
+    its visitors' addresses and countries: inflate its counts, and choose
+    the consent rule a visitor gets. The project's limit and daily quota
+    still hold them. A secret per proxy, labelled for it, and revoking the
+    one that leaked, are the answer; it is kept on the proxy's server,
+    never in a page.
+  - **No cap of its own.** A secret's events are the project's, held to its
+    rate limit and its quota, not counted per secret; `last_used_at` says
+    which secrets are in use.
 - **What it holds** (`@plovent/flags`' `local.ts`): `version` 1; `project`,
   the project's id; `flags`, every flag not deleted, whole, seeds included;
   `groupTypes`; `cookielessExperiments`, the running experiments' treatment
@@ -13377,6 +13416,35 @@ location's cache within the minute (below).
   signed in as a revoked token is refused at their next consent, token or
   refresh (§9).
 - **`last_used_at` is to the hour.**
+
+**Proxy secrets** **[built]**: `"scopes": ["capture:proxy"]` issues one, a
+credential of the same machinery (kept hashed in the token object, listed,
+revoked, cached a minute) for a site's own proxy to pass its visitors'
+addresses and places on with capture (§5.46), and nothing else:
+
+```json
+{ "label": "shop: Vercel", "scopes": ["capture:proxy"] }
+```
+
+- **A scope of its own, not an API scope.** No operation asks for
+  `capture:proxy`, `*` does not include it, and the API refuses a proxy
+  secret whatever the route (401). It stands alone: with any other scope,
+  400 `invalid_value`; with `"full_access": true`, 400 `contradictory`.
+- **Its own prefix**, `prx_`, masked `prx_…abcd`, so a leaked one is
+  recognised as one, and template `proxy`, limited.
+- **One project**: the request's unless `projects` names one; more than
+  one, or `*`, is 400 `invalid_value`. A request naming another project's
+  token through it is refused (§5.46).
+- **Never expires** unless `expires_at` says, as it is set once on a
+  proxy's host; still no later than its issuer, as any token (403
+  `outlives_issuer`), so issue it with `ADMIN_TOKEN` or a token that never
+  expires. Revoking its issuer revokes it, down the line.
+- **Issuing one needs `project:write`** besides `token:write` (403
+  `missing_scope`): whoever holds it chooses the addresses and countries
+  the project's capture counts by, and so the consent rule each visitor
+  gets.
+- **A label per proxy**, such as `shop: Vercel`, so the one that leaked is
+  the one revoked.
 
 What happened to the first secrets:
 - **`QUERY_TOKEN` is gone**, with the route it guarded (step 3).

@@ -6,7 +6,9 @@
  * break-glass credential (API.md §3.2): it never expires and reaches
  * everything, so it issues scoped tokens and is otherwise kept put away.
  * Issued tokens start `prc_` and live, hashed, in the token object
- * (`tokens.ts`).
+ * (`tokens.ts`). A proxy secret (`prx_`, `capture:proxy`) lives there too,
+ * but is no token here: the API refuses it, and capture alone reads it
+ * (`verifyProxySecret`).
  *
  * A token is read from the `Authorization` header and nowhere else. PostHog
  * also takes one from the body or the query string, which is where tokens end
@@ -23,8 +25,15 @@
 
 import { authorized } from "@plovent/query";
 import { missingScope, unauthorized } from "./errors.ts";
-import { type Grant, grants, legacyAccessOf, type Scope } from "./scopes.ts";
-import { hashOf, TOKEN_PREFIX, type TokenRecord, type TokenStore } from "./tokens.ts";
+import { type Grant, grants, legacyAccessOf, PROXY_SCOPE, type Scope } from "./scopes.ts";
+import {
+	EVERY_PROJECT,
+	hashOf,
+	PROXY_SECRET_PREFIX,
+	TOKEN_PREFIX,
+	type TokenRecord,
+	type TokenStore,
+} from "./tokens.ts";
 
 export interface Caller {
 	/** The token's id, or `admin` for `ADMIN_TOKEN`. */
@@ -80,25 +89,104 @@ export interface AuthOptions {
 
 const ASK = "send `Authorization: Bearer <token>`: `ADMIN_TOKEN`, or one it issued";
 
+const PROXY_SECRET_REFUSED =
+	"this is a proxy secret: it lets a site's own proxy pass on its visitors' addresses with capture (`x-plovent-proxy`), and authorizes no API call";
+
 export async function authenticate(request: Request, options: AuthOptions): Promise<Caller> {
 	const header = request.headers.get("authorization") ?? "";
 	const given = header.slice(0, 7).toLowerCase() === "bearer " ? header.slice(7).trim() : "";
 	if (given === "") throw unauthorized(ASK);
 	if (authorized(request, options.adminToken)) return ADMIN;
+	if (given.startsWith(PROXY_SECRET_PREFIX)) throw unauthorized(PROXY_SECRET_REFUSED);
 	if (!given.startsWith(TOKEN_PREFIX) || !options.store)
 		throw unauthorized("this token is not one this deployment issued");
 
-	const hash = await hashOf(given);
-	const cached = await readCached(options.cache, hash);
-	if (cached && (cached.expires_at === null || cached.expires_at > options.now))
-		return callerOf(cached);
-	const record = await options.store.verify(hash, options.now);
+	const record = await verified(await hashOf(given), options.store, options.cache, options.now);
 	if (!record)
 		throw unauthorized(
 			"this token is not one this deployment issued, or it was revoked or has expired",
 		);
-	await writeCached(options.cache, hash, record);
+	// Never a proxy secret's, whatever its prefix: it holds no API scope.
+	if (record.scopes.includes(PROXY_SCOPE)) throw unauthorized(PROXY_SECRET_REFUSED);
 	return callerOf(record);
+}
+
+/** A token's record by its hash: this location's copy, kept a minute, else the object's. */
+async function verified(
+	hash: string,
+	store: TokenStore,
+	cache: Cache | undefined,
+	now: number,
+): Promise<TokenRecord | null> {
+	const cached = await readCached(cache, hash);
+	if (cached && (cached.expires_at === null || cached.expires_at > now)) return cached;
+	const record = await store.verify(hash, now);
+	if (record) await writeCached(cache, hash, record);
+	return record;
+}
+
+/** What a live proxy secret is: its id and label, and the one project it is for. */
+export interface ProxySecret {
+	id: string;
+	label: string;
+	project: string;
+}
+
+/**
+ * The proxy secret `x-plovent-proxy` carried (API.md §5.46), where it is a
+ * live one: issued with `capture:proxy` alone, for one project, and neither
+ * revoked nor expired. Null for anything else. Kept as tokens are, a minute
+ * in the location's cache; and one refused is remembered as refused there
+ * for a minute too, so a proxy sending a wrong secret with every visitor's
+ * request does not ask the one token object each time. A random secret
+ * never becomes valid later, so remembering a refusal turns nothing away
+ * that would have passed. Throws where the object could not be asked.
+ */
+export async function verifyProxySecret(
+	secret: string,
+	options: { store?: TokenStore | undefined; cache?: Cache | undefined; now: number },
+): Promise<ProxySecret | null> {
+	if (!options.store || !PROXY_SECRET.test(secret)) return null;
+	const hash = await hashOf(secret);
+	if (await refusedHere(options.cache, hash)) return null;
+	const record = await verified(hash, options.store, options.cache, options.now);
+	const project = record?.projects?.length === 1 ? record.projects[0] : undefined;
+	if (
+		!record ||
+		record.scopes.length !== 1 ||
+		record.scopes[0] !== PROXY_SCOPE ||
+		project === undefined ||
+		project === EVERY_PROJECT
+	) {
+		await refuseHere(options.cache, hash);
+		return null;
+	}
+	return { id: record.id, label: record.label, project };
+}
+
+/** A proxy secret as `newSecret` makes one: its prefix and 32 bytes, base64url. */
+const PROXY_SECRET = new RegExp(`^${PROXY_SECRET_PREFIX}[A-Za-z0-9_-]{43}$`);
+
+function refusedKey(hash: string): Request {
+	return new Request(`https://tokens.plovent.invalid/refused/${hash}`);
+}
+
+async function refusedHere(cache: Cache | undefined, hash: string): Promise<boolean> {
+	if (!cache) return false;
+	try {
+		return (await cache.match(refusedKey(hash))) !== undefined;
+	} catch {
+		return false;
+	}
+}
+
+async function refuseHere(cache: Cache | undefined, hash: string): Promise<void> {
+	await cache
+		?.put(
+			refusedKey(hash),
+			new Response("refused", { headers: { "cache-control": `max-age=${TOKEN_CACHE_SECONDS}` } }),
+		)
+		.catch(() => undefined);
 }
 
 /** Refuses a caller without `scope`. */
