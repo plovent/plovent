@@ -35,9 +35,16 @@ type Json = Record<string, unknown>;
  * about 950), the list then 39,358; and by 500 more for its budget
  * (`set_budget`, about 410), the list then 39,768; and by 400 more,
  * 2026-11-04, for the AI bots report (`web_ai_bots`, about 275), the list
- * then 40,042.
+ * then 40,042; then the bot audit (`bots`), the list 40,125. Audited
+ * 2026-11-05 for trimming: arguments are 22,824 of it, descriptions 12,218,
+ * annotations 2,507 and titles about 820; arguments repeated across tools
+ * (`window`, `links`, `limit`, `dry_run`…) would save about 2,100 if shared,
+ * and the read-only tools' annotations stay whole, as a client may read a
+ * missing `destructiveHint` as the spec's default, true. Under a tenth to
+ * gain, so the budget was raised instead, by 4,600, to 45,000, for the tools
+ * coming next.
  */
-const BUDGET = { agent: 40_400, projectRead: 2_000, tool: 1_250 } as const;
+const BUDGET = { agent: 45_000, projectRead: 2_000, tool: 1_250 } as const;
 
 /**
  * claude.ai drops a tool whose `inputSchema` reaches this many characters,
