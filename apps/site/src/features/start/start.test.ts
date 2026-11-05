@@ -92,6 +92,7 @@ describe("what each consent asks of Cloudflare", () => {
 			"account-api-tokens.write",
 			"r2-catalog-sql.read",
 			"account-analytics.read",
+			"analytics.read",
 		]);
 		expect(mayMakeTokens([...SIGN_IN_SCOPES, ...INSTALL_SCOPES])).toBe(false);
 		expect(mayMakeTokens([...TOKEN_SCOPES])).toBe(true);

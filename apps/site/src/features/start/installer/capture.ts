@@ -29,6 +29,12 @@ interface Zone {
 	account: { id: string };
 }
 
+interface DnsRecord {
+	name: string;
+	type: string;
+	proxied?: boolean;
+}
+
 interface Route {
 	id: string;
 	pattern: string;
@@ -72,6 +78,7 @@ export async function serveCapture(
 	if (!release.capture)
 		throw new CaptureRefused("capture-release", "This release can't serve capture from a domain");
 	const zone = await zoneOf(zones, api.accountId, domain);
+	await proxiedOn(zones, zone, domain);
 	const script = partsOf(name).capture;
 	await upload(
 		{
@@ -115,6 +122,29 @@ async function zoneOf(zones: ZoneCall, accountId: string, domain: string): Promi
 		return zone;
 	}
 	throw new CaptureRefused("domain-elsewhere", `${domain} isn't a domain on this account`);
+}
+
+/**
+ * That `domain`'s DNS record on `zone` is proxied: a Workers route runs only
+ * on a proxied hostname, in front of any origin (developers.cloudflare.com/
+ * workers/configuration/routing/routes), so a DNS-only one would leave
+ * `/_p` the origin's 404. The domain's own A, AAAA or CNAME records, else a
+ * wildcard's that covers it, as Cloudflare answers a name with no record of
+ * its own.
+ */
+async function proxiedOn(zones: ZoneCall, zone: Zone, domain: string): Promise<void> {
+	const records = (name: string) =>
+		zones<DnsRecord[]>(
+			"GET",
+			`/${zone.id}/dns_records?name=${encodeURIComponent(name)}&per_page=100`,
+		).then((all) => all.filter((record) => ["A", "AAAA", "CNAME"].includes(record.type)));
+	let found = await records(domain);
+	if (found.length === 0 && domain !== zone.name)
+		found = await records(`*.${domain.split(".").slice(1).join(".")}`);
+	if (found.length === 0)
+		throw new CaptureRefused("domain-unresolved", `${domain} has no A, AAAA or CNAME record`);
+	if (found.some((record) => !record.proxied))
+		throw new CaptureRefused("domain-unproxied", `${domain}'s DNS record isn't proxied`);
 }
 
 /**

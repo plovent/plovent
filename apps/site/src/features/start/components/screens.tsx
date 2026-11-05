@@ -393,6 +393,10 @@ const SERVE_ERRORS: Record<string, string> = {
 		"That domain isn't on this Cloudflare account. Capture can be served only from a domain on the account Plovent runs on.",
 	"domain-pending":
 		"That domain isn't active on Cloudflare yet: its nameservers must point to Cloudflare first.",
+	"domain-unproxied":
+		"That domain's DNS record isn't proxied (its cloud is grey), so a request never reaches the Worker. Switch it to Proxied in the domain's DNS settings, then try again.",
+	"domain-unresolved":
+		"That domain has no DNS record on Cloudflare (A, AAAA or CNAME), so nothing reaches it. Add one, proxied, then try again.",
 	"route-taken":
 		"Another Worker already serves /_p on that domain. Take its route off first, or use another domain.",
 	"capture-release": "That deployment runs an older release: update it first, above.",

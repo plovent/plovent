@@ -83,9 +83,9 @@ Each is found before what serves changes, or leaves the old release serving. Fix
 
 A site with Plovent's script tag sends its events to the deployment's own address. **Serve capture from your domain**, on the account's screen, has it send them to your site's domain instead, at `/_p`, where blockers that go by a list of analytics domains leave them alone. Type the domain; it must be on the same Cloudflare account as the deployment, and active there.
 
-It asks Cloudflare again, for Workers Admin, Zone Read and Workers Routes Write, and puts one Worker, `my-plovent-capture`, on one route, `example.com/_p/*`. The Worker passes each request on to `my-plovent` through a service binding, with where Cloudflare placed the visitor, so they count as if sent straight to it. Nothing else of the site changes. Then set the tag's `apiHost` to `https://example.com/_p`.
+It asks Cloudflare again, for Workers Admin, Zone Read, DNS Read and Workers Routes Write, and puts one Worker, `my-plovent-capture`, on one route, `example.com/_p/*`. The Worker passes each request on to `my-plovent` through a service binding, with where Cloudflare placed the visitor, so they count as if sent straight to it. Nothing else of the site changes. Then set the tag's `apiHost` to `https://example.com/_p`.
 
-It refuses a domain on another account, one not yet active on Cloudflare, one whose `/_p` another Worker serves, and a deployment running an older release than the site's: update it first. A site built with the Vite plugin or the Astro integration and bound to the deployment [serves `/_p` itself](/docs/install#your-sites-server), and needs none of this.
+It refuses a domain on another account, one not yet active on Cloudflare, one with no DNS record or whose record is **DNS only** (a Worker route runs only on a proxied hostname, so `/_p` would be your host's 404), one whose `/_p` another Worker serves, and a deployment running an older release than the site's: update it first. A site built with the Vite plugin or the Astro integration and bound to the deployment [serves `/_p` itself](/docs/install#your-sites-server), and needs none of this.
 
 ## Removing
 

@@ -35,7 +35,14 @@ const store: ReleaseStore = {
 function standIn(
 	zones: { id: string; name: string; status?: string; account?: string }[],
 	routes: Record<string, { id: string; pattern: string; script?: string }[]> = {},
-	{ zoneScopes = true }: { zoneScopes?: boolean } = {},
+	{
+		zoneScopes = true,
+		dns,
+	}: {
+		zoneScopes?: boolean;
+		/** Each name's records; any name is a proxied A record where not given. */
+		dns?: Record<string, { type: string; proxied: boolean }[]>;
+	} = {},
 ) {
 	const calls: string[] = [];
 	const uploads: Record<string, unknown>[] = [];
@@ -73,6 +80,12 @@ function standIn(
 						status: zone.status ?? "active",
 						account: { id: zone.account ?? ACCOUNT },
 					}));
+			}
+			const records = /^\/[^/]+\/dns_records\?(.*)$/u.exec(path);
+			if (records) {
+				const name = new URLSearchParams(records[1]).get("name") ?? "";
+				const held = dns ? (dns[name] ?? []) : [{ type: "A", proxied: true }];
+				return held.map((record) => ({ name, ...record }));
 			}
 			const [, zone, , , route] = path.split("/");
 			if (!zone) throw missing(path);
@@ -160,6 +173,34 @@ describe("serving capture from a domain", () => {
 			z1: [{ id: "r1", pattern: "example.com/_p/*", script: "someone-elses" }],
 		});
 		expect(await refusal(serve(taken, "example.com"))).toBe("route-taken");
+		// A route runs only on a proxied hostname: a DNS-only record, or none, would leave /_p the origin's 404.
+		const zone = [{ id: "z1", name: "example.com" }];
+		const greyed = standIn(zone, {}, { dns: { "example.com": [{ type: "A", proxied: false }] } });
+		expect(await refusal(serve(greyed, "example.com"))).toBe("domain-unproxied");
+		expect(greyed.uploads).toEqual([]);
+		expect(await refusal(serve(standIn(zone, {}, { dns: {} }), "shop.example.com"))).toBe(
+			"domain-unresolved",
+		);
+		// A name with no record of its own is answered by a wildcard's, as Cloudflare answers it.
+		const wild = standIn(
+			zone,
+			{},
+			{ dns: { "*.example.com": [{ type: "CNAME", proxied: true }] } },
+		);
+		expect(await refusal(serve(wild, "shop.example.com"))).toBe("served");
+		const mixed = standIn(
+			zone,
+			{},
+			{
+				dns: {
+					"example.com": [
+						{ type: "A", proxied: true },
+						{ type: "AAAA", proxied: false },
+					],
+				},
+			},
+		);
+		expect(await refusal(serve(mixed, "example.com"))).toBe("domain-unproxied");
 		expect(taken.routes.z1).toEqual([
 			{ id: "r1", pattern: "example.com/_p/*", script: "someone-elses" },
 		]);

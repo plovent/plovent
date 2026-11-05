@@ -45,16 +45,17 @@ export const INSTALL_SCOPES = [
  * analytics': Cloudflare caps a token an OAuth grant makes at the scopes
  * granted (its changelog, 2026-10-01). Only the first decides whether tokens
  * can be made; the analytics token is one the install goes on without.
- * Zone analytics, which the AI bots report reads (API.md §5.49), are not
- * asked for: the scope's name is unread (`GET /oauth/scopes` needs a sign-in
- * of its own), and a scope Cloudflare doesn't know would refuse the whole
- * consent. The installer asks the token for them and goes on without where
- * the grant doesn't reach (`analyticsPolicies`).
+ * `analytics.read` is zone Analytics Read ("Zone Analytics" on the client's
+ * scope picker, "Analytics Read" in `GET /oauth/scopes`, read 2026-11-05),
+ * which the AI bots report reads the account's zones with (API.md §5.49).
+ * The installer asks the token for it and goes on without where the grant
+ * doesn't reach (`analyticsPolicies`).
  */
 export const TOKEN_SCOPES = [
 	"account-api-tokens.write",
 	"r2-catalog-sql.read",
 	"account-analytics.read",
+	"analytics.read",
 ] as const;
 
 /** Whether a grant may make the deployment's tokens. */
@@ -70,11 +71,12 @@ export const TRAFFIC_SCOPES = ["account-analytics.read", "zone.read"] as const;
 
 /**
  * Serving a deployment's capture from one of the account's domains
- * (installer/capture.ts): finding the domain's zone and putting a route on
- * it, beside Workers Admin for its capture Worker. Asked for only then.
+ * (installer/capture.ts): finding the domain's zone, reading that its DNS
+ * record is proxied (a route runs only there), and putting a route on it,
+ * beside Workers Admin for its capture Worker. Asked for only then.
  * Removing a deployment asks for them too, optional, to take those routes.
  */
-export const DOMAIN_SCOPES = ["zone.read", "workers-routes.write"] as const;
+export const DOMAIN_SCOPES = ["zone.read", "dns.read", "workers-routes.write"] as const;
 
 /** Whether a grant may serve capture from a domain. */
 export const mayServeCapture = (scopes: readonly string[]) =>
@@ -213,7 +215,13 @@ export class InstallRefused extends CloudflareError {
 
 /** Serving capture from a domain refused, before anything was made, for a reason the screen can say. */
 export class CaptureRefused extends CloudflareError {
-	readonly code: "capture-release" | "domain-elsewhere" | "domain-pending" | "route-taken";
+	readonly code:
+		| "capture-release"
+		| "domain-elsewhere"
+		| "domain-pending"
+		| "domain-unproxied"
+		| "domain-unresolved"
+		| "route-taken";
 	constructor(code: CaptureRefused["code"], message: string) {
 		super(message);
 		this.code = code;
