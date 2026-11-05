@@ -8,6 +8,7 @@
 import { COOKIELESS_SENTINEL, type WireEvent } from "@plovent/wire-posthog";
 import { beforeEach, describe, expect, it } from "vitest";
 import { type CookielessFlagsInput, cookielessDistinctId } from "./flags.ts";
+import { POSTHOG_SCHEME } from "./identity.ts";
 import { MemoryCookielessStore } from "./memory.ts";
 import { applyCookieless, type CookielessMode, type CookielessStore } from "./step.ts";
 
@@ -115,6 +116,24 @@ describe("the id /flags evaluates a cookieless visitor with", () => {
 		expect(await idOf(moved)).toBe(outcome.event.distinct_id);
 		// Without the network, the address is a home's, exact: someone else.
 		expect(await idOf({ ...moved, network: null })).not.toBe(outcome.event.distinct_id);
+	});
+
+	it("reads them exact under a day's salt made before schemes, as ingest does under it", async () => {
+		store.salts.set("2026-10-14", {
+			salt: crypto.getRandomValues(new Uint8Array(16)),
+			scheme: POSTHOG_SCHEME,
+		});
+		const relay = { asn: 13335, asOrganization: "Cloudflare, Inc." };
+		const chrome = (version: number) =>
+			`Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version}.0.0.0 Safari/537.36`;
+		for (const mode of [1, 2] as const) {
+			const event = await ingested({ properties: { $raw_user_agent: chrome(130) } }, mode);
+			const same = asked({ mode, userAgent: chrome(130), network: relay });
+			expect(await idOf(same)).toBe(event.distinct_id);
+			// Exact: another address of the block, or another version, is someone else that day.
+			expect(await idOf({ ...same, ip: "203.0.113.8" })).not.toBe(event.distinct_id);
+			expect(await idOf({ ...same, userAgent: chrome(131) })).not.toBe(event.distinct_id);
+		}
 	});
 
 	it("is a different visitor's for a different address or user agent", async () => {

@@ -11887,16 +11887,33 @@ is counted with no identifier from the device:
   visitor is the same id all day, on every subdomain of the site, and a new
   one the next.
 - **The address and user agent as hashed are not PostHog's exact ones**
-  (Plovent's own, `identity.ts`, since 2026-11-04), so that a visitor stays
-  one id through their day where either changes under them:
-  - **The user agent without its versions**: `Chrome/131.0.0.0` is hashed
-    as `Chrome/`, `rv:133.0` as `rv:`, `CPU iPhone OS 18_1` as `CPU iPhone
-    OS`, `Android 14` as `Android`, a WebView's `Build/…` and iOS's
-    `Mobile/15E148` as `Build/` and `Mobile/`. Kept: the browser, the
-    operating system (`Windows NT 10.0` too, which no update changes), the
-    device's class and model (`Mobile`, `iPad`, `SM-S918B`, `Pixel 8`,
-    `FBDV/iPhone15,2`) and its architecture. A browser updated between two
-    visits of a day was a second visitor.
+  (Plovent's own, `identity.ts`), so that a visitor stays one id through
+  their day where either changes under them:
+  - **The user agent without the versions that change during a day**: a
+    browser's or an app's, which update whenever it is next started, at
+    any hour. Stripped: `Chrome/131.0.0.0` is hashed as `Chrome/`, and so
+    `CriOS/`, `Firefox/`, `FxiOS/`, `Edg/`, `EdgiOS/`, `OPR/`,
+    `SamsungBrowser/` and every other product's digits after a slash,
+    `Mozilla/5.0`, `AppleWebKit/…` and `Gecko/…` among them; `rv:133.0` as
+    `rv:`; an in-app browser's app version and builds (Facebook's `FBAV/`,
+    `FBBV/` and `FBRV/`, Instagram's `Instagram 345.0.5.20.92` and the build
+    number last in its parentheses, WeChat's `MicroMessenger/8.0.47(0x…)`,
+    an Electron app's). Kept: the operating system's version, whose update
+    needs a restart, mostly overnight, and which tells a household's
+    devices of one model apart — `CPU iPhone OS 18_1`, `CPU OS 18_1`, an
+    app's `iOS 17_5_1`, `Mac OS X 10_15_7`, `Android 14`, `CrOS x86_64
+    14541.0.0`, `Windows NT 10.0`, Android's `Build/…` and iOS's
+    `Mobile/15E148`, Facebook's `FBSV/17.5.1` — and Safari's `Version/18.1`,
+    which on iOS is the system's WebKit, updated with it, and since iOS 26,
+    whose user agent stays `CPU iPhone OS 18_6`, the only token that says
+    which iOS it is; on a Mac, where `Mac OS X 10_15_7` never moves, it is
+    what tells two Macs apart. Kept too: the browser, the device's class and
+    model (`Mobile`, `iPad`, `SM-S918B`, `Pixel 8`, `FBDV/iPhone15,2`) and
+    its architecture. A version not recognised is left: the cost is a new
+    id at that update, never two devices merged. A browser updated between
+    two visits of a day was a second visitor; a system updated during a
+    visitor's day still splits them once, at the update, as PostHog does,
+    and so does a Safari update on a Mac that comes apart from the system's.
   - **A relay network's address as its block**: IPv4 /24, IPv6 /48, where
     the request's network (Cloudflare's `cf.asn` and `cf.asOrganization`)
     is one that sends a visitor out through a pool of addresses: iCloud
@@ -11912,21 +11929,30 @@ is counted with no identifier from the device:
     block grouped would merge neighbours.
 
   What it costs is merging: two visitors behind one address, or one relay
-  block, whose browsers differ only by version are one. Where the
-  deployment is reached through a first-party proxy, the proxy gives the
-  visitor's network; without one, every address is hashed as a home's.
-  **The deploy that brings it splits that day's visitors once**: each
-  visitor seen before it is given a second id after it, for the rest of the
-  day, their visit day counted twice and their session cut at the deploy,
-  and from the next day's salt nothing remains of it. A batch queued before the deploy and
-  ingested after has no network, and hashes a relay's address exact.
+  block, whose browsers differ only by the browser's version are one; two
+  devices of one model that differ by their system's version stay two.
+  Where the deployment is reached through a first-party proxy, the proxy
+  gives the visitor's network; without one, every address is hashed as a
+  home's.
+- **How a day is read is its salt's**: each salt is kept with the scheme it
+  was made under, and every hash of its day, capture's in either mode
+  (stateful mode's re-hash after an identify too) and `/flags`', reads the
+  address and user agent by it, so that a day never mixes two readings. A
+  salt made before schemes were kept is PostHog's, both exact; a salt made
+  since is the reading above. A new reading therefore starts at the first
+  salt made after its deploy, the next day's, with no setting: **the deploy
+  splits no visitor**, and a batch queued before it and ingested after,
+  which carries no network, is hashed by its day's salt like any other.
+  A change to the reading is a new scheme, the old one kept until the last
+  salt made under it is deleted.
 - **What is never stored**: the address and the user agent past the hash.
   `$ip`, `$raw_user_agent` and `$cookieless_extra` are taken off the event,
   and `$raw_user_agent` off its `$set`, `$initial_raw_user_agent` off its
   `$set_once`, wherever the SDK put them, before anything reads it.
 - **Salts**: 128 random bits a calendar day, made on first use and kept in
-  the deployment's `COOKIELESS` Durable Object, `salts`; each isolate asks
-  it once a day. A salt may be used from when its day begins at UTC+14 until
+  the deployment's `COOKIELESS` Durable Object, `salts`, each with its
+  scheme (a column added in place, null for a salt made before it); each
+  isolate asks it once a day. A salt may be used from when its day begins at UTC+14 until
   72 hours, PostHog's lag, after it ends at UTC−12 — 108 hours from the
   start of its UTC day — and is deleted then, by alarm, after which no hash
   of that day can be recomputed from an address. PostHog's window opens 12

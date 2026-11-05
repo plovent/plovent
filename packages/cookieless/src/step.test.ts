@@ -18,8 +18,14 @@
 import type { CookielessOutcome } from "@plovent/ingest";
 import { COOKIELESS_SENTINEL, type WireEvent } from "@plovent/wire-posthog";
 import { beforeEach, describe, expect, it } from "vitest";
-import { uuidv7 } from "./hash.ts";
-import type { VisitorNetwork } from "./identity.ts";
+import cases from "./fixtures/posthog-test-cases.json";
+import { doHash, hashToDistinctId, uuidv7 } from "./hash.ts";
+import {
+	CURRENT_SCHEME,
+	POSTHOG_SCHEME,
+	userAgentForHash,
+	type VisitorNetwork,
+} from "./identity.ts";
 import { MemoryCookielessStore } from "./memory.ts";
 import {
 	applyCookieless,
@@ -663,5 +669,129 @@ describe("the processor", () => {
 			{ kind: "unsent", reason: "cookieless_fail_close" },
 			{ kind: "kept", event: nonCookielessEvent },
 		]);
+	});
+});
+
+/** A day's salt as one made before schemes were kept: read as PostHog's. */
+const madeBefore = (salt = crypto.getRandomValues(new Uint8Array(16))) => ({
+	salt,
+	scheme: POSTHOG_SCHEME,
+});
+const DAY = "2025-01-10";
+const NEXT_DAY = "2025-01-11";
+const fromBase64 = (text: string) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
+
+describe("the scheme of the day's salt", () => {
+	it("hashes PostHog's shared test cases as PostHog does under a salt made before schemes", async () => {
+		for (const testCase of cases.test_cases) {
+			const using = new MemoryCookielessStore();
+			using.salts.set(DAY, madeBefore(fromBase64(testCase.salt)));
+			const properties = {
+				$cookieless_mode: true,
+				$host: testCase.root_domain,
+				$raw_user_agent: testCase.user_agent,
+				...(testCase.hash_extra ? { $cookieless_extra: testCase.hash_extra } : {}),
+			};
+			// `n` is how many identifies came before: that many, sent first.
+			const identifies = Array.from({ length: testCase.n }, () => ({
+				...identifyEvent,
+				properties: { ...props(identifyEvent), ...properties },
+				uuid: uuidAt(now),
+			}));
+			const outcomes = await applyCookieless(
+				[...identifies, { ...cookieless(now), properties }],
+				{
+					project: String(testCase.team_id),
+					mode: 2,
+					timezone: "UTC",
+					ip: testCase.ip,
+					network: PRIVATE_RELAY,
+					userAgent: null,
+					sentAt: null,
+					now: now.getTime(),
+				},
+				using,
+			);
+			const last = outcomes.at(-1);
+			expect(last?.kind === "kept" ? last.event.distinct_id : undefined).toBe(
+				`cookieless_${testCase.expected.replace(/=+$/, "")}`,
+			);
+		}
+	});
+
+	it("keeps a day hashed one way: PostHog's all day where its salt was made before, the current from the next", async () => {
+		store.salts.set(DAY, madeBefore());
+		// Under the day's salt made before, a browser update is someone new, as it was all day.
+		const before = await processEvent(browsing(now, CHROME_130));
+		const after = await processEvent(browsing(aBitLater, CHROME_131), { at: aBitLater });
+		expect(after?.distinct_id).not.toBe(before?.distinct_id);
+		// A visitor seen before the deploy and after it, the same browser, stays one, their session too.
+		const again = await processEvent(browsing(aBitLater, CHROME_130), { at: aBitLater });
+		expect(again?.distinct_id).toBe(before?.distinct_id);
+		expect(props(again).$session_id).toBe(props(before).$session_id);
+		// The next day's salt is made under the current scheme: the update is the same visitor.
+		const nextBefore = await processEvent(browsing(differentDay, CHROME_130), {
+			at: differentDay,
+		});
+		const nextAfter = await processEvent(browsing(differentDay, CHROME_131), {
+			at: differentDay,
+		});
+		expect(store.salts.get(NEXT_DAY)?.scheme).toBe(CURRENT_SCHEME);
+		expect(nextAfter?.distinct_id).toBe(nextBefore?.distinct_id);
+	});
+
+	it("hashes a relay's address exact under a salt made before, network or none, as a batch queued before the deploy", async () => {
+		store.salts.set(DAY, madeBefore());
+		const queued = await processEvent(event, { ip: "172.224.226.9" });
+		const carried = await processEvent(event, { ip: "172.224.226.9", network: PRIVATE_RELAY });
+		expect(carried?.distinct_id).toBe(queued?.distinct_id);
+		const moved = await processEvent(event, { ip: "172.224.226.77", network: PRIVATE_RELAY });
+		expect(moved?.distinct_id).not.toBe(carried?.distinct_id);
+	});
+
+	it("re-hashes after an identify by the day's scheme, in a batch that spans two days' salts", async () => {
+		const oldSalt = madeBefore();
+		store.salts.set(DAY, oldSalt);
+		const late = new Date("2025-01-10T23:50:00Z");
+		const early = new Date("2025-01-11T00:10:00Z");
+		const identifyAt = (when: Date) => ({
+			...identifyEvent,
+			timestamp: when.toISOString(),
+			uuid: uuidAt(when),
+			properties: { ...props(identifyEvent), $raw_user_agent: CHROME_130 },
+		});
+		const outcomes = await processBatch(
+			[
+				identifyAt(late),
+				browsing(late, CHROME_130),
+				identifyAt(early),
+				browsing(early, CHROME_131),
+			],
+			{ ip: "172.224.226.9", network: PRIVATE_RELAY, at: new Date("2025-01-11T00:20:00Z") },
+		);
+		const [, lateAnon, , earlyAnon] = outcomes.map((outcome) =>
+			outcome.kind === "kept" ? outcome.event : undefined,
+		);
+		const newSalt = store.salts.get(NEXT_DAY);
+		expect(newSalt?.scheme).toBe(CURRENT_SCHEME);
+		// Logged out after one identify, `n` is 1: each re-hashed with its own day's reading.
+		expect(lateAnon?.distinct_id).toBe(
+			hashToDistinctId(
+				doHash(oldSalt.salt, PROJECT, "172.224.226.9", "example.com", CHROME_130, 1, ""),
+			),
+		);
+		expect(earlyAnon?.distinct_id).toBe(
+			hashToDistinctId(
+				doHash(
+					newSalt?.salt as Uint8Array,
+					PROJECT,
+					"172.224.226.0/24",
+					"example.com",
+					userAgentForHash(CHROME_131),
+					1,
+					"",
+				),
+			),
+		);
 	});
 });

@@ -20,8 +20,9 @@
  * - **`$cookieless_extra` that is not text is hashed as its JSON**, where
  *   PostHog's `.slice` throws on it and fails the batch.
  *
- * The address and user agent it is given are not PostHog's exact ones:
- * `identity.ts` says how they are read first, and why.
+ * The address and user agent it is given are PostHog's exact ones only
+ * under a salt made before schemes were kept: `identity.ts` says how they
+ * are read under the others, and why.
  */
 
 import { getDomain } from "tldts";
@@ -266,7 +267,7 @@ const encoder = new TextEncoder();
  * and the first 100 characters of `$cookieless_extra`, keyed with the day's
  * salt. `cache`, a batch's own, is keyed by `day` and the input. PostHog's,
  * of whatever it is given: capture and `/flags` give it the address and
- * user agent as `identity.ts` reads them.
+ * user agent as `identity.ts` reads them by the scheme of the day's salt.
  */
 export function doHash(
 	salt: Uint8Array,

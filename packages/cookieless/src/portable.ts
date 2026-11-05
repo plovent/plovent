@@ -31,12 +31,16 @@ export {
 	unpadded,
 	uuidv7,
 } from "./hash.ts";
-export type { VisitorNetwork } from "./identity.ts";
+export type { HashScheme, VisitorNetwork } from "./identity.ts";
 export {
 	addressForHash,
+	CURRENT_SCHEME,
+	inputsForHash,
 	isRelayNetwork,
 	networkOf,
+	POSTHOG_SCHEME,
 	RELAY_ASNS,
+	schemeOf,
 	userAgentForHash,
 } from "./identity.ts";
 export { MemoryCookielessStore, MemoryStateStorage } from "./memory.ts";
@@ -47,6 +51,7 @@ export type {
 	CookielessMode,
 	CookielessProcessorOptions,
 	CookielessStore,
+	DaySalt,
 } from "./step.ts";
 export {
 	applyCookieless,

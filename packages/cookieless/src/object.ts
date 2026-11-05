@@ -6,7 +6,9 @@
  * - **`salts`**, the deployment's one: 128 random bits a calendar day, made
  *   when the day's first cookieless event needs them and deleted, by alarm,
  *   when the day's window closes (`saltWindow`): 72 hours after the day has
- *   ended everywhere. Every isolate asks it once a day and keeps the answer
+ *   ended everywhere. Each is kept with the scheme it was made under
+ *   (`HashScheme`), which every hash of its day reads the address and user
+ *   agent by. Every isolate asks it once a day and keeps the answer
  *   (`objectCookielessStore`), so it is asked about as often as there are
  *   isolates, not events.
  * - **`carry`**, the deployment's carry key: 32 random bytes made once,
@@ -26,7 +28,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { inParts, objectSql } from "@plovent/schema";
 import { isCalendarDateValid, saltWindow } from "./hash.ts";
-import type { CookielessStore } from "./step.ts";
+import { CURRENT_SCHEME, schemeOf } from "./identity.ts";
+import type { CookielessStore, DaySalt } from "./step.ts";
 import {
 	type Session,
 	type StateStorage,
@@ -60,13 +63,24 @@ export function shardOf(base: string): number {
 	return sum % STATE_SHARDS;
 }
 
+/**
+ * A salt's `scheme` is null for a salt made before schemes were kept, which
+ * is PostHog's (`schemeOf`).
+ */
 const SALTS_SCHEMA = `
 	CREATE TABLE IF NOT EXISTS salts (
-		day   TEXT    PRIMARY KEY,
-		salt  BLOB    NOT NULL,
-		until INTEGER NOT NULL
+		day    TEXT    PRIMARY KEY,
+		salt   BLOB    NOT NULL,
+		until  INTEGER NOT NULL,
+		scheme INTEGER
 	);
 `;
+
+/**
+ * Added with schemes: `CREATE TABLE IF NOT EXISTS` does not add it to a
+ * table made before, whose salts it leaves null, PostHog's, as they were used.
+ */
+const SCHEME_COLUMN = "ALTER TABLE salts ADD COLUMN scheme INTEGER";
 
 const CARRY_SCHEMA = `
 	CREATE TABLE IF NOT EXISTS carry_key (
@@ -91,8 +105,25 @@ const STATE_SCHEMA = `
 `;
 
 export class CookielessDO extends DurableObject {
+	/** Whether this instance has made or brought up to date the `salts` table. */
+	private saltsReady = false;
+
 	private sql(): SqlStorage {
 		return objectSql(this.ctx.storage.sql, this.env);
+	}
+
+	/** The `salts` table, made or given its `scheme` column, once an instance. */
+	private saltsTable(): SqlStorage {
+		const sql = this.sql();
+		if (this.saltsReady) return sql;
+		sql.exec(SALTS_SCHEMA);
+		const columns = sql
+			.exec<{ name: string }>("PRAGMA table_info(salts)")
+			.toArray()
+			.map((column) => column.name);
+		if (!columns.includes("scheme")) sql.exec(SCHEME_COLUMN);
+		this.saltsReady = true;
+		return sql;
 	}
 
 	private hasTable(name: string): boolean {
@@ -104,29 +135,33 @@ export class CookielessDO extends DurableObject {
 	}
 
 	/**
-	 * The day's salt, made on first use; null for a day whose salt may not be
-	 * used at `now`, for which none is ever made. Everything before the alarm
-	 * is synchronous, so two first events of a day cannot make two salts.
+	 * The day's salt and its scheme, made on first use under the current
+	 * scheme; null for a day whose salt may not be used at `now`, for which
+	 * none is ever made. Everything before the alarm is synchronous, so two
+	 * first events of a day cannot make two salts.
 	 */
-	async salt(day: string, now: number): Promise<Uint8Array | null> {
+	async salt(day: string, now: number): Promise<DaySalt | null> {
 		const window = saltWindow(day);
 		if (!window || !isCalendarDateValid(day, now)) return null;
-		const sql = this.sql();
-		sql.exec(SALTS_SCHEMA);
+		const sql = this.saltsTable();
 		const kept = sql
-			.exec<{ salt: ArrayBuffer }>("SELECT salt FROM salts WHERE day = ?", day)
+			.exec<{ salt: ArrayBuffer; scheme: number | null }>(
+				"SELECT salt, scheme FROM salts WHERE day = ?",
+				day,
+			)
 			.toArray()[0];
-		if (kept) return new Uint8Array(kept.salt);
+		if (kept) return { salt: new Uint8Array(kept.salt), scheme: schemeOf(kept.scheme) };
 		const salt = crypto.getRandomValues(new Uint8Array(16));
 		sql.exec(
-			"INSERT INTO salts (day, salt, until) VALUES (?, ?, ?)",
+			"INSERT INTO salts (day, salt, until, scheme) VALUES (?, ?, ?, ?)",
 			day,
 			salt.buffer,
 			window.until,
+			CURRENT_SCHEME,
 		);
 		const alarm = await this.ctx.storage.getAlarm();
 		if (alarm === null || alarm > window.until) await this.ctx.storage.setAlarm(window.until);
-		return salt;
+		return { salt, scheme: CURRENT_SCHEME };
 	}
 
 	/** The deployment's carry key, made on first use (`CARRY_OBJECT`); synchronous, so it is made once. */
@@ -175,6 +210,8 @@ export class CookielessDO extends DurableObject {
 			.exec<{ next: number | null }>("SELECT MIN(until) AS next FROM salts")
 			.one().next;
 		if (next === null) {
+			// The table goes with the rest: the next salt makes it again.
+			this.saltsReady = false;
 			await this.ctx.storage.deleteAlarm();
 			await this.ctx.storage.deleteAll();
 			return;
@@ -275,7 +312,7 @@ class SqlStateStorage implements StateStorage {
  * answered, never while asked, as an ask its request left unfinished would
  * never finish for the requests waiting on it.
  */
-const kept = new Map<string, Uint8Array>();
+const kept = new Map<string, DaySalt>();
 let carried: Uint8Array | undefined;
 
 /**
@@ -297,7 +334,10 @@ export function objectCookielessStore(
 			if (salt) return salt;
 			const answer = await namespace.getByName(SALTS_OBJECT).salt(day, now);
 			if (!answer) return null;
-			const asked = new Uint8Array(answer);
+			const asked: DaySalt = {
+				salt: new Uint8Array(answer.salt),
+				scheme: schemeOf(answer.scheme),
+			};
 			kept.set(day, asked);
 			return asked;
 		},
