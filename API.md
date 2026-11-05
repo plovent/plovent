@@ -3994,7 +3994,10 @@ funnel's steps]**, 2026-11-04. Needs `session_recording:read` beside
   of the step before, as PostHog's `matched_events_array[step]`. One event
   an actor, so one session at most. Of several of the actor's events of that
   step at one millisecond, the least id, as the funnel function takes an
-  instant's events in order. Checked against the ported function, event by
+  instant's events in order. Found in the page's one query, but by reading
+  the funnel's events a second time, joined to each actor at the step's
+  time: the funnel's attempts keep their steps' times, not their events.
+  Checked against the ported function, event by
   event, for ordered and strict funnels (`funnels.test.ts`), in DuckDB and
   DataFusion alike (`funnels-dialect.test.ts`), and against PostHog's
   `test_funnel_person_recordings` (`funnelrecordings.node.test.ts`).
@@ -4006,10 +4009,13 @@ funnel's steps]**, 2026-11-04. Needs `session_recording:read` beside
   `argMin` takes one. A group's, of its events. The latest 100 of an
   actor's in a session, each once, where PostHog keeps any 100
   (`groupUniqArray(100)`), sessionless ones among them, which no recording
-  holds. Each session latest first, and its events. They are read apart
-  from the actors, for each page's (`matchedEventsPlan`): the number's
-  events once more, priced and metered as the page is, and not in a
-  `dry_run`'s estimate. Checked against the definitions, event by event,
+  holds. Each session latest first, and its events. They are gathered as
+  the actors are counted, in the page's one query, as PostHog's
+  `groupUniqArray(100)` is (`actorsPlan`): the number's events read once,
+  with their session, id and window columns besides, an aggregate Basin
+  SQL documents and no window function; measured on 7,200 events in
+  DataFusion, 19% to 33% fewer bytes than reading them again for each
+  page, and one query fewer. Checked against the definitions, event by event,
   for counts, dau, weekly actives, a group's and first times
   (`trends.test.ts`), in DuckDB and DataFusion alike, broken down and
   over the window too (`trends-dialect.test.ts`), and against PostHog's
@@ -4019,8 +4025,21 @@ funnel's steps]**, 2026-11-04. Needs `session_recording:read` beside
 - **Only recorded sessions are listed:** a session with a recording neither
   expired nor deleted, as the recordings list reads them, among those that
   began from a day before the page's first matched event to a day after
-  its last; `[]` where there is none. That is a second, small query a page,
-  priced and metered as the first is.
+  its last; `[]` where there is none. That is a second, small query for
+  each 256 rows of a page, of the recordings table alone, priced and
+  metered as the first is, as of now to the next five minutes.
+- **What it costs:** a `dry_run`'s `estimate` is the page's read, with the
+  matched events' columns, and the recordings lookup's, over the recordings
+  that began from a day before the events the page reads to a day after,
+  once for each 256 rows the page may hold; `max_bytes` and the token's
+  hour hold to it all.
+- **From the location's cache:** an actors page of at most 1,000 rows, and
+  a recordings lookup, asked again with the same SQL — the same page
+  within the five minutes a window is quantized to (§3.8) — is answered
+  from the location's cache where the deployment keeps one, as questions
+  are: `meta.cached`, read and charged nothing. Kept five minutes at most,
+  so a person changed or erased shows within them; the question's
+  `refresh: true` asks the engine again.
 - **`player_url`**, where the deployment has a player, as a recording's
   (§5.8): Plovent's, beside PostHog's fields.
 - **Not yet:** a funnel's trends and a funnel correlation's rows are

@@ -68,6 +68,18 @@
 	}
 }
 
+/*
+ * A panel (src/components/panel.tsx) as tall as the screen leaves it: Kumo's
+ * dialog sits 2rem from the top, 4rem from 40rem wide, so as much again is
+ * left below, and its body scrolls within it.
+ */
+@utility panel-height {
+	max-height: calc(100dvh - 4rem);
+	@media (width >= 40rem) {
+		max-height: calc(100dvh - 8rem);
+	}
+}
+
 /* The KPIs: as many a row as fit at 128px or more, so five sit in one on a laptop. */
 @utility grid-cols-kpis {
 	grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));

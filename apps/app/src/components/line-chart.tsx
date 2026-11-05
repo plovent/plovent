@@ -2,7 +2,9 @@
  * The line chart, drawn by TanStack Charts in the look of Kumo's
  * TimeseriesChart (Cloudflare's dashboard charts): its palette and axis
  * greys, dashed grid, tick stubs, a 2px line over a fading fill, a rule and
- * dots where the pointer rests, and Kumo's tooltip beside the pointer.
+ * dots where the pointer rests, and Kumo's tooltip beside the pointer. A
+ * period can be picked, by a click or from the keyboard, where a screen opens
+ * something of it.
  *
  * Its colours come from Kumo itself (vite.config.ts reads them as the app is
  * built), so a Kumo update recolours it. The rest
@@ -63,6 +65,8 @@ export function LineChart({
 	currentName,
 	previousName,
 	notes = NO_NOTES,
+	onPick,
+	pickHint,
 }: {
 	/** Each period's start. */
 	periods: readonly string[];
@@ -79,6 +83,14 @@ export function LineChart({
 	previousName?: string;
 	/** The project's annotations, each on the period it falls in: marked under it, and said where the pointer rests. */
 	notes?: readonly { i: number; text: string }[];
+	/**
+	 * A period clicked, or Enter or Space on it from the keyboard (arrows move
+	 * between them): its index. The period's, whichever line is nearer, as
+	 * the tooltip gathers both.
+	 */
+	onPick?: (i: number) => void;
+	/** Said under each period's figures, and to a screen reader, where one can be picked. */
+	pickHint?: string;
 }) {
 	const titles = periods.map((period) => formatPeriodTitle(period, interval, timeZone));
 	// A new definition redraws the chart; the React Compiler keeps this one while its inputs hold.
@@ -212,10 +224,20 @@ export function LineChart({
 
 	return (
 		<Chart
-			className="chart"
+			className={onPick ? "chart cursor-pointer" : "chart"}
 			definition={definition}
 			height={HEIGHT}
 			ariaLabel={label}
+			{...(onPick && pickHint
+				? { ariaDescription: `${pickHint}. Arrow keys move between periods; Enter picks one.` }
+				: {})}
+			{...(onPick
+				? {
+						onSelect: (point: { datum: Row } | null) => {
+							if (point) onPick(point.datum.i);
+						},
+					}
+				: {})}
 			renderTooltipBody={({ points }) => {
 				const at = points[0]?.datum.i;
 				const rows = [...points].sort((a, b) => b.datum.value - a.datum.value);
@@ -251,6 +273,7 @@ export function LineChart({
 								</span>
 							</div>
 						))}
+						{onPick && pickHint && <div className="mt-1 text-xs text-kumo-subtle">{pickHint}</div>}
 					</div>
 				);
 			}}

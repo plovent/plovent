@@ -1754,7 +1754,7 @@ FROM timed_ranks${value ? "\nGROUP BY GROUPING SETS ((kind, bucket), ())" : ""}`
 				...(sessions ? [eventsScan] : []),
 				...(cell.matched ? [eventsScan] : []),
 			],
-			...(cell.matched ? { matched: true } : {}),
+			...(cell.matched ? { matched: "actor" as const } : {}),
 			...(query.aggregation ? { group: query.aggregation } : {}),
 			...(byValue ? { by: sessions ? "session" : "value" } : {}),
 		};

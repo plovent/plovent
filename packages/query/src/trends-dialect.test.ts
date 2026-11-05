@@ -1,16 +1,24 @@
 /**
- * The events a trend's actors are counted at (`include_recordings`), as
- * Basin SQL takes them, and run in DataFusion, its engine, over the rows
- * DuckDB answers from, with the same answers: a count, a count broken down,
+ * The events a trend's actors are counted at (`include_recordings`),
+ * gathered by the actors' page as it counts them, as Basin SQL takes it, and
+ * run in DataFusion, its engine, over the rows DuckDB answers from, with the
+ * same answers: a count, a count broken down,
  * the active maths, a first time and a group's. Who each cell counts, and
  * its events, against the definitions, are `trends.test.ts`'s.
  */
 
 import { afterAll, describe, expect, it } from "vitest";
-import { matchedEventsPlan } from "./actors.ts";
+import { actorsPlan, matchedEvents } from "./actors.ts";
 import { LOCAL_CATALOG } from "./catalog.ts";
 import { checkDialect } from "./dialect.ts";
-import { comparable, datafusionWith, hasDuckDb, hasUv } from "./engines.fixture.ts";
+import {
+	comparable,
+	datafusionWith,
+	type FusionTable,
+	hasDuckDb,
+	hasUv,
+	projectTable,
+} from "./engines.fixture.ts";
 import { type Made, madeEngine, madeFusionTables } from "./made.fixture.ts";
 import { unkept } from "./project.fixture.ts";
 import { type TrendCell, type TrendQuery, trendActorRows } from "./trends.ts";
@@ -101,16 +109,46 @@ const CELLS: Array<[string, TrendQuery, TrendCell]> = [
 	],
 ];
 
-const ACTORS = ["p1", "p2", "p3", "p4", "acme", "globex"];
+/** A page of a cell's actors, each with its matched events, gathered in the one query. */
+const page = (query: TrendQuery, cell: TrendCell, options: BuildOptions) =>
+	actorsPlan(trendActorRows(query, { ...cell, matched: true }, options), { limit: 100 }, options);
+
+/** The persons table, as DataFusion takes it: the people the events name. */
+const PERSONS: FusionTable = projectTable({
+	columns: {
+		id: "string",
+		key: "string",
+		created_at: "timestamp",
+		properties: "string",
+		is_identified: "bool",
+		is_deleted: "bool",
+		version: "int",
+	},
+	rows: ["p1", "p2", "p3", "p4"].map((key) => ({
+		id: `id-${key}`,
+		key,
+		created_at: "2019-12-01 00:00:00",
+		properties: "{}",
+		is_identified: true,
+		is_deleted: false,
+		version: 1,
+	})),
+});
 
 describe("a trend's matched events, as Basin SQL takes them", () => {
 	for (const [name, query, cell] of CELLS) {
 		it(name, () => {
-			const plan = matchedEventsPlan(
-				trendActorRows(query, { ...cell, matched: true }, { project: "test", dialect: "r2sql" }),
-				ACTORS,
-			);
+			const options = { project: "test", dialect: "r2sql" } as const;
+			const plan = page(query, cell, options);
 			expect(checkDialect(plan.sql)).toEqual([]);
+			// Gathered as the actors are counted: no window function more than the
+			// page without them, and the events read as often.
+			const plain = actorsPlan(trendActorRows(query, cell, options), { limit: 100 }, options);
+			const windows = (sql: string) => sql.match(/\bOVER\s*\(/gi)?.length ?? 0;
+			expect(windows(plan.sql)).toBe(windows(plain.sql));
+			const reads = (scans: typeof plan.scans) =>
+				scans?.filter((scan) => scan.table === "events").length;
+			expect(reads(plan.scans)).toBe(reads(plain.scans));
 			// And keeps every read to its project, as the tables hold every project's.
 			expect(unkept(plan)).toEqual([]);
 		});
@@ -120,30 +158,29 @@ describe("a trend's matched events, as Basin SQL takes them", () => {
 describe.skipIf(!hasDuckDb() || !hasUv())("a trend's matched events, in both engines", () => {
 	const { engine, done } = madeEngine(EVENTS);
 	afterAll(done);
-	const tables = madeFusionTables(EVENTS);
+	const tables = { ...madeFusionTables(EVENTS), persons: PERSONS };
 	const options = (dialect: "duckdb" | "r2sql"): BuildOptions => ({
 		project: "test",
 		catalog: LOCAL_CATALOG,
 		dialect,
 	});
+	// Who is listed, how many events, and which: the person's own columns are the tables'.
+	const listed = (rows: Array<Record<string, unknown>>) =>
+		comparable(
+			rows.map((row) => ({
+				actor: row.actor,
+				events: row.events,
+				matched_events: row.matched_events ?? null,
+				listed: matchedEvents(row),
+			})),
+		);
 
 	for (const [name, query, cell] of CELLS) {
 		it(name, async () => {
-			const matched = { ...cell, matched: true };
-			const duck = comparable(
-				(
-					await engine.run(
-						matchedEventsPlan(trendActorRows(query, matched, options("duckdb")), ACTORS),
-					)
-				).rows,
-			);
-			const fusion = comparable(
-				datafusionWith(
-					matchedEventsPlan(trendActorRows(query, matched, options("r2sql")), ACTORS).sql,
-					tables,
-				),
-			);
+			const duck = listed((await engine.run(page(query, cell, options("duckdb")))).rows);
+			const fusion = listed(datafusionWith(page(query, cell, options("r2sql")).sql, tables));
 			expect(duck.length, "rows").toBeGreaterThan(0);
+			expect(duck.some((row) => (row.listed as unknown[]).length > 0)).toBe(true);
 			expect(fusion).toEqual(duck);
 		});
 	}

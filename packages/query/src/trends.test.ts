@@ -53,7 +53,7 @@ import {
 	trendActorRows,
 	trendQuery,
 } from "./trends.ts";
-import { actorsPlan, MATCHED_EVENTS, matchedEventsPlan } from "./actors.ts";
+import { actorsPlan, MATCHED_EVENTS, matchedEvents } from "./actors.ts";
 import {
 	binLabel,
 	breakdownValue,
@@ -1223,26 +1223,36 @@ describe.skipIf(!hasDuckDb())("trends, through DuckDB, against the definitions",
 		for (const [what, query, want] of cases) {
 			for (let period = 0; period < trendPeriods(query).length; period++) {
 				const cell = { series: 0, period };
-				const actors = (
+				const plain = (
 					await engine.run(actorsPlan(trendActorRows(query, cell, local), { limit: 10_000 }, local))
-				).rows.map((row) => String(row.actor));
+				).rows;
 				const expected = want(period);
-				const rows =
-					actors.length === 0
-						? []
-						: (
-								await engine.run(
-									matchedEventsPlan(
-										trendActorRows(query, { ...cell, matched: true }, local),
-										actors,
-									),
-								)
-							).rows;
+				// The same page, with each actor's events gathered as they are counted.
+				const rows = (
+					await engine.run(
+						actorsPlan(
+							trendActorRows(query, { ...cell, matched: true }, local),
+							{ limit: 10_000 },
+							local,
+						),
+					)
+				).rows;
+				const counts = (page: typeof rows) =>
+					page.map((row) => [String(row.actor), Number(row.events)] as const);
+				expect(counts(rows), `${what}, period ${period}: who, and how many`).toEqual(counts(plain));
 				const got = new Map<string, Set<string>>();
+				let events = 0;
 				for (const row of rows) {
-					const actor = String(row.actor);
-					const key = `${String(row.meid)} ${String(row.msid)} ${row.mwid === null || row.mwid === undefined ? null : String(row.mwid)}`;
-					got.set(actor, (got.get(actor) ?? new Set()).add(key));
+					const listed = matchedEvents(row);
+					// Latest first.
+					const times = listed.map((event) => event.at);
+					expect(times).toEqual([...times].sort((a, b) => b - a));
+					for (const event of listed) {
+						const key = `${event.uuid} ${event.session} ${event.window}`;
+						const actor = String(row.actor);
+						got.set(actor, (got.get(actor) ?? new Set()).add(key));
+					}
+					events += listed.length;
 				}
 				// The latest 100 an actor, where there are more.
 				for (const [actor, ids] of expected) {
@@ -1254,7 +1264,7 @@ describe.skipIf(!hasDuckDb())("trends, through DuckDB, against the definitions",
 				const sorted = (map: Map<string, Set<string>>) =>
 					[...map].map(([actor, ids]) => [actor, [...ids].sort()] as const).sort();
 				expect(sorted(got), `${what}, period ${period}`).toEqual(sorted(expected));
-				checked += rows.length;
+				checked += events;
 			}
 		}
 		expect(checked).toBeGreaterThan(100);
