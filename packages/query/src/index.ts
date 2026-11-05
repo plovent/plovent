@@ -599,7 +599,8 @@ export {
 	type ActorsPage,
 	actorsPlan,
 	MATCHED_EVENTS,
-	matchedEventsPlan,
+	type MatchedEvent,
+	matchedEvents,
 } from "./actors.ts";
 export {
 	type AskedWindow,

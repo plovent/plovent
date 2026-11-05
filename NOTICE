@@ -209,7 +209,7 @@ PostHog's product analytics queries — https://github.com/PostHog/posthog
       cases of test_trends.py and test_trends_query_runner.py, of
       stickiness/test/test_stickiness_query_runner.py, and of funnels/test/
       test_funnel.py, test_funnel_trends.py and test_funnel_time_to_convert.py
-    packages/query/src/actors.ts (matchedEventsPlan), the matched events of
+    packages/query/src/actors.ts (matched_events), the matched events of
     trends.ts, and packages/api/src/lists.ts (include_recordings)
       an actor's recordings: the matching_events of
       trends/trends_actors_query_builder.py, and RecordingsHelper of

@@ -25,7 +25,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MemoryFlagStore } from "@plovent/flags";
-import { LOCAL_CATALOG } from "@plovent/query";
+import { LOCAL_CATALOG, MemoryQueryCache, type QueryPlan } from "@plovent/query";
 import { DuckDbEngine } from "@plovent/query/duckdb";
 import { writeFixture } from "@plovent/query/fixture";
 import { type Made, type MadeGroup, madeFixture } from "@plovent/query/made";
@@ -405,6 +405,87 @@ describe.skipIf(!hasDuckDb())("a trend's actors with their recordings", () => {
 			expect(first?.matched_recordings).toEqual([
 				{ ...OLD, player_url: "https://auth.example.com/recordings/s-old?project=test" },
 			]);
+		});
+
+		it("reads the events once: the page gathers each actor's as it counts them, and asked again, the location's cache answers", async () => {
+			const asked: string[] = [];
+			const counting = {
+				run: (plan: QueryPlan) => {
+					asked.push(plan.sql);
+					return engine.run(plan);
+				},
+			} as unknown as DuckDbEngine;
+			const cache = new MemoryQueryCache(() => Date.parse(ASKED));
+			const { call } = await setup(counting, ASKED, { cache });
+			const body = {
+				kind: "actors",
+				question: views(),
+				period: "2021-02-03T00:00:00Z",
+				include_recordings: true,
+			};
+			const first = await call(body);
+			expect(first.status).toBe(200);
+			// The page, then the recordings lookup: no second read of the events.
+			expect(asked).toHaveLength(2);
+			expect(asked[0]).toContain("matched_events");
+			expect(asked[1]).toContain("session_replay_events");
+			expect((first.body.meta as Json).cached).toBe(false);
+			const again = await call(body);
+			expect(asked).toHaveLength(2);
+			expect((again.body.meta as Json).cached).toBe(true);
+			expect(again.body.results).toEqual(first.body.results);
+			const ana = (first.body.results as { actors: Json[] }).actors[0];
+			expect(ana?.matched_recordings).toEqual([S2, S1]);
+			// `refresh` asks the engine again.
+			await call({ ...body, question: { ...views(), refresh: true } });
+			expect(asked).toHaveLength(4);
+		});
+
+		it("prices the recordings lookup in a dry run, beside the page's own read", async () => {
+			// Every table one file, as API.md §3.9's tests have it.
+			const file = (columns: Record<string, number>) => ({
+				snapshot_id: "1",
+				files: [
+					{
+						content: 0,
+						file_size: 50_000_000,
+						record_count: 1_000_000,
+						ingest: {
+							min: Date.parse("2021-01-01T00:00:00Z"),
+							max: Date.parse("2021-03-01T00:00:00Z"),
+						},
+						columns,
+					},
+				],
+			});
+			const tableFiles = async (table: string) =>
+				(table === "recordings"
+					? file({ session_id: 1_000_000, start_time: 1_000_000, __ingest_ts: 1_000_000 })
+					: file({
+							event: 1_000_000,
+							timestamp: 2_000_000,
+							__ingest_ts: 1_000_000,
+							person_key: 8_000_000,
+							session_id: 4_000_000,
+							event_id: 4_000_000,
+							window_id: 4_000_000,
+						})) as never;
+			const { call } = await setup(engine, ASKED, { tableFiles });
+			const bytes = async (recordings: boolean) => {
+				const dry = await call({
+					kind: "actors",
+					question: views(),
+					period: "2021-02-03T00:00:00Z",
+					dry_run: true,
+					...(recordings ? { include_recordings: true } : {}),
+				});
+				expect(dry.status, JSON.stringify(dry.body)).toBe(200);
+				return (dry.body.meta as { estimate: { bytes: number } }).estimate.bytes;
+			};
+			const plain = await bytes(false);
+			const recorded = await bytes(true);
+			// The events' sessions, ids and windows, and the recordings table's 3 MB once.
+			expect(recorded - plain).toBeGreaterThanOrEqual(12_000_000 + 3_000_000);
 		});
 
 		it("needs session_recording:read", async () => {

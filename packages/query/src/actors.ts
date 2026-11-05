@@ -12,6 +12,7 @@
 
 import { type Built, built, projectWhere, unique } from "./common.ts";
 import { literal } from "./dialect.ts";
+import { readTime } from "./instant.ts";
 import type { BuildOptions, QueryPlan, Scan } from "./types.ts";
 
 /** The rows a cell counts, each with its actor and its time. */
@@ -34,11 +35,13 @@ export interface ActorRows {
 	 */
 	by?: "session" | "value";
 	/**
-	 * With the event each actor is counted at, a row an actor, as `msid`,
-	 * `meid` and `mwid`: its session, id and window (a funnel's `matched`),
-	 * listed beside each actor, its time `last_seen`.
+	 * With the events each actor is counted at, as `msid`, `meid` and `mwid`:
+	 * their session, id and window. `actor`: a row an actor, its one event
+	 * listed beside it, at `last_seen` (a funnel's `matched`). `events`: each
+	 * row its own event, and each actor's latest `MATCHED_EVENTS` in a session
+	 * gathered as its rows are counted, as `matched_events` (a trend's).
 	 */
-	matched?: boolean;
+	matched?: "actor" | "events";
 }
 
 /** An event's session, id and window, as rows that carry it name them. */
@@ -54,6 +57,60 @@ export const MATCHED_SELECT = [
  */
 export const MATCHED_EVENTS = 100;
 
+/** Between a matched event's fields, and between its events, in `matched_events`. */
+const FIELD = 31;
+const EVENT = 30;
+
+/** An event a number counts its actor at, in a session: PostHog's matching event. */
+export interface MatchedEvent {
+	session: string;
+	uuid: string;
+	/** Epoch ms. */
+	at: number;
+	window: string | null;
+}
+
+/**
+ * An actor's events in a session, the latest `MATCHED_EVENTS`, as one text:
+ * each its time in epoch ms, session, id and window, apart by `FIELD`, the
+ * events apart by `EVENT`, latest first, of several at once the least id
+ * first. Of rows `(ts, msid, meid, mwid)` already made distinct, so each
+ * event once; with aggregates Basin SQL documents and no window function.
+ * A text rather than a list, as both engines answer a text alike.
+ */
+function matchedEventsSql(): string {
+	const ms = "CAST(round(date_part('epoch', ts) * 1000) AS BIGINT)";
+	const fields = [`CAST(${ms} AS VARCHAR)`, "msid", "coalesce(meid, '')", "coalesce(mwid, '')"];
+	const text = `concat(${fields.join(`, chr(${FIELD}), `)})`;
+	const sessioned = "msid IS NOT NULL AND msid <> '' AND ts IS NOT NULL";
+	return `array_to_string(array_slice(array_agg(${text} ORDER BY ts DESC, meid) FILTER (WHERE ${sessioned}), 1, ${MATCHED_EVENTS}), chr(${EVENT}))`;
+}
+
+/**
+ * The events a page's row lists its actor at: a trend's `matched_events`,
+ * or a funnel's one, its `msid`, `meid` and `mwid` at `last_seen`.
+ */
+export function matchedEvents(row: Record<string, unknown>): MatchedEvent[] {
+	if (typeof row.matched_events === "string") {
+		return row.matched_events.split(String.fromCharCode(EVENT)).flatMap((text) => {
+			const [ms, session, uuid, window] = text.split(String.fromCharCode(FIELD));
+			const at = Number(ms);
+			if (!session || ms === undefined || ms === "" || !Number.isFinite(at)) return [];
+			return [{ session, uuid: uuid ?? "", at, window: window ? window : null }];
+		});
+	}
+	const at = readTime(row.last_seen);
+	if (typeof row.msid !== "string" || row.msid === "" || at === null) return [];
+	return [
+		{
+			session: row.msid,
+			uuid: String(row.meid),
+			at,
+			window: typeof row.mwid === "string" && row.mwid !== "" ? row.mwid : null,
+		},
+	];
+}
+
 export interface ActorsPage {
 	/** Rows to show; one more is read, which says there is another page. */
 	limit: number;
@@ -66,17 +123,35 @@ export function actorsPlan(rows: ActorRows, page: ActorsPage, given: BuildOption
 	const b: Built = built(given);
 	const { catalog, dialect, project } = b;
 	const latest = (column: string) => `${dialect.first(column, "version DESC")} AS ${column}`;
-	// A row an actor, so any of its own is its event.
-	const matched = rows.matched ? ", min(msid) AS msid, min(meid) AS meid, min(mwid) AS mwid" : "";
-	const ctes = [
-		...rows.ctes,
-		`counted AS (
-    SELECT actor, count(ts) AS events, max(ts) AS last_seen${rows.by === "session" ? ", min(person) AS person" : ""}${matched}
+	const person = rows.by === "session" ? ", min(person) AS person" : "";
+	let counted: string;
+	if (rows.matched === "events") {
+		// Each event once, with how many rows it is, so an actor's count is still
+		// its rows'; and its events gathered in the same pass that counts them,
+		// as PostHog's `groupUniqArray(100)` is, not read again for the page.
+		counted = `counted AS (
+    SELECT actor, sum(CASE WHEN ts IS NOT NULL THEN n ELSE 0 END) AS events, max(ts) AS last_seen${person},
+        ${matchedEventsSql()} AS matched_events
+    FROM (
+        SELECT actor, ts, msid, meid, mwid${person}, count(*) AS n
+        FROM (${rows.sql}) r
+        WHERE actor IS NOT NULL
+        GROUP BY actor, ts, msid, meid, mwid
+    ) d
+    GROUP BY actor
+)`;
+	} else {
+		// A row an actor, so any of its own is its event.
+		const matched =
+			rows.matched === "actor" ? ", min(msid) AS msid, min(meid) AS meid, min(mwid) AS mwid" : "";
+		counted = `counted AS (
+    SELECT actor, count(ts) AS events, max(ts) AS last_seen${person}${matched}
     FROM (${rows.sql}) r
     WHERE actor IS NOT NULL
     GROUP BY actor
-)`,
-	];
+)`;
+	}
+	const ctes = [...rows.ctes, counted];
 	const scans: Scan[] = [...rows.scans];
 	let select: string;
 	let join: string;
@@ -127,7 +202,8 @@ export function actorsPlan(rows: ActorRows, page: ActorsPage, given: BuildOption
 	const where = page.after
 		? `\nWHERE c.events < ${Math.trunc(page.after.events)} OR (c.events = ${Math.trunc(page.after.events)} AND c.actor > ${literal(page.after.actor)})`
 		: "";
-	if (rows.matched) select += ", c.msid, c.meid, c.mwid";
+	if (rows.matched === "actor") select += ", c.msid, c.meid, c.mwid";
+	if (rows.matched === "events") select += ", c.matched_events";
 	const sql = `WITH ${ctes.join(",\n")}
 SELECT ${select}
 FROM counted c
@@ -140,41 +216,5 @@ LIMIT ${Math.trunc(page.limit) + 1}`;
 		tables: unique(scans.filter((scan) => !scan.ingest).map((scan) => scan.table)),
 		source: "raw",
 		scans,
-	};
-}
-
-/**
- * The events some of a cell's actors are counted at, for their recordings:
- * PostHog's trends' `matching_events`, `groupUniqArray(100)` of each actor's
- * events' `(timestamp, uuid, $session_id, $window_id)`. `rows` carry each
- * event (`msid`, `meid`, `mwid`, as a trend's `matched` cell's do); read
- * again for the actors of a page, a row an event: each event once, those in
- * no session left out, as no recording holds them, and of the rest the
- * latest 100 an actor (`MATCHED_EVENTS`), where PostHog keeps any 100.
- */
-export function matchedEventsPlan(rows: ActorRows, actors: readonly string[]): QueryPlan {
-	if (actors.length === 0) throw new Error("A page's matched events are of its actors");
-	const sql = `${rows.ctes.length ? `WITH ${rows.ctes.join(",\n")}\n` : ""}SELECT actor, ts, msid, meid, mwid
-FROM (
-    SELECT actor, ts, msid, meid, mwid,
-        row_number() OVER (PARTITION BY actor ORDER BY ts DESC, meid) AS n
-    FROM (
-        SELECT r.actor, r.ts, r.msid, r.meid, r.mwid
-        FROM (${rows.sql}) r
-        WHERE r.actor IN (${actors.map((actor) => literal(actor)).join(", ")})
-          AND r.msid IS NOT NULL
-          AND r.msid <> ''
-        GROUP BY r.actor, r.ts, r.msid, r.meid, r.mwid
-    ) e
-) m
-WHERE n <= ${MATCHED_EVENTS}`;
-	return {
-		sql,
-		reads: unique(
-			rows.scans.filter((scan) => scan.table === "events").flatMap((scan) => scan.columns),
-		),
-		tables: unique(rows.scans.filter((scan) => !scan.ingest).map((scan) => scan.table)),
-		source: "raw",
-		scans: rows.scans,
 	};
 }

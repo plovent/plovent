@@ -25,8 +25,12 @@ import {
 	type FilterNode,
 	type ActorRows,
 	actorsPlan,
-	matchedEventsPlan,
 	AnswerError,
+	CachedEngine,
+	type MatchedEvent,
+	matchedEvents,
+	QUANTIZE_MS,
+	type QueryCache,
 	breakdownValue,
 	type BuildOptions,
 	AUTOCAPTURE,
@@ -238,10 +242,46 @@ export interface Page {
 	question: string;
 	setting: Setting;
 	estimate: Estimate | null;
+	/**
+	 * Answered from the location's cache where the deployment keeps one, as
+	 * questions' answers are (`CachedEngine`): the page held whole, so only
+	 * one of at most `CACHED_PAGE` rows. `refresh` asks the engine again.
+	 */
+	cache?: { refresh: boolean; ttl_seconds: number };
+}
+
+/** The most rows a page may have to be kept in the location's cache: it is held whole. */
+const CACHED_PAGE = 1_000;
+
+/** Rows taken from the engine for each write, and each `prepare`. */
+const BATCH = 256;
+
+/** An engine that answers from the location's cache, as `runChosen`'s does. */
+function cachedEngine(
+	answering: Answering,
+	cache: QueryCache,
+	options: { refresh: boolean; ttl_seconds?: number },
+): CachedEngine {
+	return new CachedEngine(answering.engine, cache, {
+		bypass: options.refresh,
+		verify_fraction: answering.verify_fraction ?? 0,
+		...(answering.random ? { random: answering.random } : {}),
+		...(answering.waitUntil ? { waitUntil: answering.waitUntil } : {}),
+		...(options.ttl_seconds === undefined
+			? {}
+			: {
+					settled_ttl_seconds: options.ttl_seconds,
+					live_ttl_seconds: Math.min(options.ttl_seconds, 300),
+				}),
+		now: answering.now,
+	});
 }
 
 /** `meta`, as the questions answer it. */
-function metaOf(page: Page, read: { scanned_bytes?: number; files_scanned?: number }) {
+function metaOf(
+	page: Page,
+	read: { scanned_bytes?: number; files_scanned?: number; cached?: boolean },
+) {
 	return {
 		...(page.exact
 			? { window: { from: microsAnswer(page.exact.from), to: microsAnswer(page.exact.to) } }
@@ -255,7 +295,7 @@ function metaOf(page: Page, read: { scanned_bytes?: number; files_scanned?: numb
 				: {}),
 		timezone: page.setting.zone.name,
 		source: "raw",
-		cached: false,
+		cached: read.cached === true,
 		...(read.scanned_bytes === undefined ? {} : { scanned_bytes: read.scanned_bytes }),
 		...(read.files_scanned === undefined ? {} : { files_scanned: read.files_scanned }),
 		...(page.estimate
@@ -279,8 +319,29 @@ function metaOf(page: Page, read: { scanned_bytes?: number; files_scanned?: numb
  */
 export async function streamed(page: Page, answering: Answering): Promise<Response> {
 	let answer: Awaited<ReturnType<typeof streamOf>>;
+	// A page from the cache read nothing, and is charged nothing.
+	let cached = false;
 	try {
-		answer = await streamOf(answering.engine, page.plan);
+		if (page.cache && answering.cache && page.limit <= CACHED_PAGE) {
+			const result = await cachedEngine(answering, answering.cache, page.cache).run(page.plan);
+			cached = result.cached === true;
+			answer = {
+				rows: (async function* () {
+					yield* result.rows;
+				})(),
+				tail: () =>
+					cached
+						? {}
+						: {
+								...(result.scanned_bytes === undefined
+									? {}
+									: { scanned_bytes: result.scanned_bytes }),
+								...(result.files_scanned === undefined
+									? {}
+									: { files_scanned: result.files_scanned }),
+							},
+			};
+		} else answer = await streamOf(answering.engine, page.plan);
 	} catch (error) {
 		throw engineError(error);
 	}
@@ -308,7 +369,7 @@ export async function streamed(page: Page, answering: Answering): Promise<Respon
 				// A few hundred rows a write: one each would spend the page on writes.
 				const batch: Record<string, unknown>[] = [];
 				let done = false;
-				for (let i = 0; i < 256; i++) {
+				for (let i = 0; i < BATCH; i++) {
 					const next = await rows.next();
 					if (next.done) {
 						done = true;
@@ -353,7 +414,7 @@ export async function streamed(page: Page, answering: Answering): Promise<Respon
 									a: page.after(last),
 								})
 							: null;
-					out += `],"next_cursor":${JSON.stringify(cursor)}},"meta":${JSON.stringify(metaOf(page, read))}}`;
+					out += `],"next_cursor":${JSON.stringify(cursor)}},"meta":${JSON.stringify(metaOf(page, { ...read, cached }))}}`;
 					controller.enqueue(encoder.encode(out));
 					controller.close();
 					return;
@@ -929,14 +990,11 @@ interface Opened {
 	group?: string;
 	/** Where its actors are an expression's values: sessions, with their person, or other values. */
 	by?: "session" | "value";
-	rows(given: BuildOptions): ActorRows;
 	/**
-	 * With `include_recordings`, where the actors' events are read apart
-	 * from them: the rows again, each with its event (`msid`, `meid`,
-	 * `mwid`), for `matchedEventsPlan`. A trend's; a funnel's carry its one
-	 * event in the actors' rows.
+	 * The rows its number counts; with `include_recordings`, each actor's
+	 * events with them (`ActorRows.matched`), listed by the page's one query.
 	 */
-	matched?(given: BuildOptions): ActorRows;
+	rows(given: BuildOptions): ActorRows;
 }
 
 /** The selectors each kind of question takes; any other given is refused, naming it. */
@@ -1020,7 +1078,26 @@ export async function askActors(question: ActorsQuestion, answering: Answering):
 		buildOf(asking),
 		asking.late_index,
 	);
-	const estimate = await priced(plan, question, opened.setting, asking);
+	// With recordings, the lookup of which sessions were recorded, once for each
+	// batch of rows the page shows, priced with it: over the recordings that
+	// began from a day before the events the page reads to a day after.
+	const lookups = recorded ? Math.ceil(limit / BATCH) : 0;
+	const lookup =
+		lookups > 0 ? await recordingsLookup(["-"], readWindow(plan, opened.window), asking) : null;
+	const estimate = await priced(
+		lookup && plan.scans && lookup.scans
+			? {
+					...plan,
+					scans: [
+						...plan.scans,
+						...Array.from({ length: lookups }, () => lookup.scans ?? []).flat(),
+					],
+				}
+			: plan,
+		question,
+		opened.setting,
+		asking,
+	);
 	const group = opened.group;
 	const by = opened.by;
 	const person = (row: Record<string, unknown>) => ({
@@ -1029,16 +1106,16 @@ export async function askActors(question: ActorsQuestion, answering: Answering):
 		created_at: iso(row.created_at),
 		is_identified: row.is_identified === true || row.is_identified === "true",
 	});
-	// With `include_recordings`, each batch's actors' matched events, and which of
-	// their sessions were recorded, as PostHog's `RecordingsHelper` keeps those with
-	// a recording not expired or deleted.
-	let matchedEvents = new Map<string, MatchedEvent[]>();
+	// With `include_recordings`, each batch's actors' matched events, as their rows
+	// carry them, and which of their sessions were recorded, as PostHog's
+	// `RecordingsHelper` keeps those with a recording not expired or deleted.
+	let listed = new Map<string, MatchedEvent[]>();
 	let recordedSessions = new Set<string>();
 	const recordings = (row: Record<string, unknown>) =>
 		recorded
 			? {
 					matched_recordings: matchedRecordings(
-						matchedEvents.get(String(row.actor)) ?? [],
+						listed.get(String(row.actor)) ?? [],
 						recordedSessions,
 						asking.player,
 					),
@@ -1055,14 +1132,14 @@ export async function askActors(question: ActorsQuestion, answering: Answering):
 		setting: opened.setting,
 		estimate,
 		pinned: asking.now(),
+		// Kept five minutes at most, so a person changed or deleted shows within them.
+		cache: { refresh: source.refresh === true, ttl_seconds: 300 },
 		...(recorded
 			? {
 					prepare: async (rows: readonly Record<string, unknown>[]) => {
-						matchedEvents = opened.matched
-							? await matchedEventsOf(rows, opened.matched, question, opened.setting, asking)
-							: carriedEvents(rows);
+						listed = new Map(rows.map((row) => [String(row.actor), matchedEvents(row)]));
 						recordedSessions = await recordedOf(
-							[...matchedEvents.values()].flat(),
+							[...listed.values()].flat(),
 							question,
 							opened.setting,
 							asking,
@@ -1114,67 +1191,61 @@ export async function askActors(question: ActorsQuestion, answering: Answering):
 	return question.dry_run ? dryRun(page) : streamed(page, asking);
 }
 
-/** An event a number counts its actor at, in a session: PostHog's matching event. */
-interface MatchedEvent {
-	session: string;
-	uuid: string;
-	/** Epoch ms. */
-	at: number;
-	window: string | null;
-}
-
-/** A matched event of a row that has one: its `msid`, `meid` and `mwid`, at `ts`. */
-function matchedEvent(row: Record<string, unknown>, ts: unknown): MatchedEvent[] {
-	const at = readTime(ts);
-	if (typeof row.msid !== "string" || row.msid === "" || at === null) return [];
-	return [
-		{
-			session: row.msid,
-			uuid: String(row.meid),
-			at,
-			window: typeof row.mwid === "string" && row.mwid !== "" ? row.mwid : null,
-		},
-	];
-}
-
-/** A funnel's actors' events, one each, carried in their own rows at `last_seen`. */
-function carriedEvents(rows: readonly Record<string, unknown>[]): Map<string, MatchedEvent[]> {
-	return new Map(rows.map((row) => [String(row.actor), matchedEvent(row, row.last_seen)]));
+/**
+ * The window a plan's events are read over, by when they arrived, where it
+ * says: what its rows' matched events can fall in. Else the number's own.
+ */
+function readWindow(plan: QueryPlan, window: TimeWindow): TimeWindow {
+	const read = (plan.scans ?? []).flatMap((scan) =>
+		scan.table === "events" && scan.ingest ? [scan.ingest] : [],
+	);
+	if (read.length === 0) return window;
+	return {
+		from: new Date(Math.min(...read.map((one) => one.from.getTime()))),
+		to: new Date(Math.max(...read.map((one) => one.to.getTime()))),
+	};
 }
 
 /**
- * A page's actors' matched events, read apart from them: a trend's
- * `matching_events`, the cell's events of each actor in a session, the
- * latest 100 (`matchedEventsPlan`). A second query, priced and
- * metered as the first is.
+ * Which of some sessions have a recording neither expired nor deleted,
+ * read as the recordings list reads them, among those that began from a day
+ * before `around` to a day after. As of now to the next five minutes, as an
+ * answer's window is quantized, so the same page asked again is the same
+ * SQL and the location's cache can answer it: a recording that expires
+ * within those minutes is left out.
  */
-async function matchedEventsOf(
-	rows: readonly Record<string, unknown>[],
-	matched: (given: BuildOptions) => ActorRows,
-	question: ActorsQuestion,
-	setting: Setting,
+function recordingsLookup(
+	sessions: readonly string[],
+	around: TimeWindow,
 	answering: Answering,
-): Promise<Map<string, MatchedEvent[]>> {
-	const actors = [...new Set(rows.map((row) => String(row.actor)))];
-	const out = new Map<string, MatchedEvent[]>();
-	if (actors.length === 0) return out;
-	const plan = await lateBuilt(
-		(given) => matchedEventsPlan(matched(given), actors),
+): Promise<QueryPlan> {
+	const now = Math.ceil(answering.now() / QUANTIZE_MS) * QUANTIZE_MS;
+	return lateBuilt(
+		(given) =>
+			recordingsList(
+				{
+					window: {
+						from: new Date(around.from.getTime() - DAY_MS),
+						to: new Date(around.to.getTime() + DAY_MS),
+					},
+					now,
+					session_ids: [...sessions],
+					order: "start_time",
+					direction: "desc",
+					limit: sessions.length,
+				},
+				given,
+			),
 		buildOf(answering),
 		answering.late_index,
 	);
-	for (const row of await sideRows(plan, question, setting, answering)) {
-		const actor = String(row.actor);
-		out.set(actor, [...(out.get(actor) ?? []), ...matchedEvent(row, row.ts)]);
-	}
-	return out;
 }
 
 /**
  * Which of some matched events' sessions were recorded: PostHog's
- * `RecordingsHelper`, the sessions with a recording neither expired nor
- * deleted, read as the recordings list reads them, among those that began
- * from a day before the first of the events to a day after the last.
+ * `RecordingsHelper` (`recordingsLookup`), around the events' times. Priced
+ * and metered as the page is, and answered from the location's cache where
+ * the deployment keeps one.
  */
 async function recordedOf(
 	events: readonly MatchedEvent[],
@@ -1185,42 +1256,22 @@ async function recordedOf(
 	const sessions = [...new Set(events.map((event) => event.session))];
 	const times = events.map((event) => event.at);
 	if (sessions.length === 0) return new Set();
-	const now = answering.now();
-	const plan = await lateBuilt(
-		(given) =>
-			recordingsList(
-				{
-					window: {
-						from: new Date(Math.min(...times) - DAY_MS),
-						to: new Date(Math.max(...times) + DAY_MS),
-					},
-					now,
-					session_ids: sessions,
-					order: "start_time",
-					direction: "desc",
-					limit: sessions.length,
-				},
-				given,
-			),
-		buildOf(answering),
-		answering.late_index,
+	const plan = await recordingsLookup(
+		sessions,
+		{ from: new Date(Math.min(...times)), to: new Date(Math.max(...times)) },
+		answering,
 	);
-	const found = await sideRows(plan, question, setting, answering);
-	return new Set(found.map((row) => String(row.session_id)));
-}
-
-/** A small query beside a page's: priced, run and metered as the page's own is. */
-async function sideRows(
-	plan: QueryPlan,
-	question: ActorsQuestion,
-	setting: Setting,
-	answering: Answering,
-): Promise<Array<Record<string, unknown>>> {
 	await priced(plan, question, setting, answering);
 	try {
-		const answer = await answering.engine.run(plan);
-		if (answering.meter && answer.scanned_bytes) answering.meter.charge(answer.scanned_bytes);
-		return answer.rows;
+		const answer = answering.cache
+			? await cachedEngine(answering, answering.cache, {
+					refresh: question.question.refresh === true,
+				}).run(plan)
+			: await answering.engine.run(plan);
+		if (answering.meter && answer.scanned_bytes && !answer.cached) {
+			answering.meter.charge(answer.scanned_bytes);
+		}
+		return new Set(answer.rows.map((row) => String(row.session_id)));
 	} catch (error) {
 		throw engineError(new AnswerError(plan, error));
 	}
@@ -1339,13 +1390,8 @@ async function trendNumber(
 		setting,
 		window: asked.window,
 		...(spec.group === undefined ? {} : { group: spec.group }),
-		rows: (given) => trendActorRows(asked, cell, given),
-		...(question.include_recordings
-			? {
-					matched: (given: BuildOptions) =>
-						trendActorRows(asked, { ...cell, matched: true }, given),
-				}
-			: {}),
+		rows: (given) =>
+			trendActorRows(asked, question.include_recordings ? { ...cell, matched: true } : cell, given),
 	};
 }
 

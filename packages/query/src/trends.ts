@@ -1421,8 +1421,8 @@ export interface TrendCell {
 	/**
 	 * With each row's event as `msid`, `meid` and `mwid`, its session, id and
 	 * window: PostHog's `include_recordings`' `matching_events`, which
-	 * `matchedEventsPlan` reads for a page's actors. A first-time math's row
-	 * is its first event: of several at that millisecond, the least id's.
+	 * `actorsPlan` gathers as it counts each actor's rows. A first-time math's
+	 * row is its first event: of several at that millisecond, the least id's.
 	 */
 	matched?: boolean;
 }
@@ -1514,6 +1514,7 @@ export function trendActorRows(input: TrendQuery, cell: TrendCell, given: BuildO
 			),
 		],
 		...(series.group ? { group: series.group } : {}),
+		...(cell.matched ? { matched: "events" as const } : {}),
 	};
 }
 
