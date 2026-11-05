@@ -186,13 +186,13 @@ The Vite plugin and the Astro integration bundle the client into your own script
 
 Three tokens are held by machines, and each is issued with one scope:
 
-| Token                  | Scope                                                                                                                                                   | Where it lives                                                  |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `PLOVENT_API_TOKEN`    | `error_tracking:write`, to upload source maps                                                                                                           | Your CI's secrets                                               |
-| `PLOVENT_FLAGS_TOKEN`  | `feature_flag:read`, for a site on another account                                                                                                      | The site's Worker secret                                        |
-| `PLOVENT_PROXY_SECRET` | `capture:proxy`, for capture at `/_p` where no binding reaches: a proxy secret, `prx_…`, which never expires unless asked to and authorizes no API call | The site's Worker secret, or its host's server-side environment |
+| Token                  | Scope                                                                                                                                                        | Where it lives                                                  |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------- |
+| `PLOVENT_API_TOKEN`    | `error_tracking:write`, to upload source maps                                                                                                                | Your CI's secrets                                               |
+| `PLOVENT_FLAGS_TOKEN`  | `feature_flag:read`, for a site on another account                                                                                                           | The site's Worker secret                                        |
+| `PLOVENT_PROXY_SECRET` | `capture:proxy`, for capture at `/_p` where no binding reaches: a proxy secret, `prx_…`, which never expires, outlives its issuer and authorizes no API call | The site's Worker secret, or its host's server-side environment |
 
-Issue each with `"expires_at": null`, using a token that may issue tokens and never expires itself, since no token outlives the one that issued it. The deployment's `ADMIN_TOKEN` is for exactly this:
+Issue the first two with `"expires_at": null`, using a token that may issue tokens and never expires itself, since no token outlives the one that issued it. The deployment's `ADMIN_TOKEN` is for exactly this. A proxy secret never expires whatever issued it, and the dashboard's **Install** screen issues one, lists them and revokes one, for an account that may manage tokens and the project's settings ([a proxy of your own](/docs/platforms#a-proxy-of-your-own)):
 
 ```sh
 curl https://plovent.example.com/v0/tokens \
@@ -200,14 +200,14 @@ curl https://plovent.example.com/v0/tokens \
   --json '{ "label": "shop: CI source map uploads", "scopes": ["error_tracking:write"], "expires_at": null }'
 ```
 
-Tokens last 90 days unless issued so. These two never expire, by choice: when one ends, nothing fails loudly. Builds pass but upload no maps, so errors stop resolving to source; a site's server quietly asks for flags on every page. Nothing warns before a token ends. So each is issued to last, holding one scope, labelled with its site, and revoked by hand when the site or its CI goes, or as soon as it may have leaked:
+Tokens last 90 days unless issued so. These never expire, by choice: when one ends, nothing fails loudly. Builds pass but upload no maps, so errors stop resolving to source; a site's server quietly asks for flags on every page; a proxy's capture is refused. Nothing warns before a token ends. So each is issued to last, holding one scope, labelled with its site, and revoked by hand when the site or its CI goes, or as soon as it may have leaked:
 
 ```sh
 curl https://plovent.example.com/v0/tokens -H "authorization: Bearer $ADMIN_TOKEN"   # each by label
 curl -X DELETE https://plovent.example.com/v0/tokens/<id> -H "authorization: Bearer $ADMIN_TOKEN"
 ```
 
-A revoked token stops working within the minute, and so does every token it issued.
+A revoked token stops working within the minute, and so does every token it issued, but a proxy secret, which goes only when revoked itself.
 
 ## Check it worked
 

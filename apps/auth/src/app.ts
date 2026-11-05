@@ -14,6 +14,8 @@
  *   long, its audience `/v0`, `purpose: "app"`, carrying the person's reads
  *   and projects. The API takes it on those routes and nowhere else. The
  *   page never holds a token: its session cookie, same-site, is its sign-in.
+ * - Its one write, the project's proxy secrets at `/v0/tokens`, has a token
+ *   of its own, for a person whose scopes allow it (`proxy-secrets.ts`).
  */
 
 import { READ_SCOPES } from "@plovent/api/scopes";
@@ -21,6 +23,7 @@ import { READ_SCOPES } from "@plovent/api/scopes";
 import { type Auth, BASE_PATH } from "./auth.ts";
 import type { Env } from "./env.ts";
 import { parseProjects } from "./projects.ts";
+import { isProxySecretsCall, proxySecrets } from "./proxy-secrets.ts";
 import { parseScopes } from "./scopes.ts";
 
 const TOKEN_SECONDS = 300;
@@ -150,6 +153,8 @@ const CALLS: ReadonlyArray<[RegExp, string]> = [
 /** One of the page's calls, asked of the API as the person. */
 async function call(request: Request, env: Env, auth: Auth, url: URL): Promise<Response> {
 	const route = url.pathname.slice(APP_API.length);
+	// The one write: the project's proxy secrets, with a token of their own (`proxy-secrets.ts`).
+	if (isProxySecretsCall(route)) return proxySecrets(request, env, auth, route);
 	const method = CALLS.find(([path]) => path.test(route))?.[1];
 	if (method === undefined) return refusal("The app asks nothing here", 404);
 	if (request.method !== method) {

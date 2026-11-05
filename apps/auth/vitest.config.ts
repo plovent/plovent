@@ -421,6 +421,33 @@ async function appStandIn(request: Request, url: URL): Promise<Response> {
 	);
 }
 
+/**
+ * The API, as the app's proxy secrets ask it (`src/proxy-secrets.ts`): their
+ * own token alone, for `/v0/tokens`; what the call carried, echoed for the
+ * tests, and a revocation answered as the API does, 204 with no body.
+ */
+async function proxySecretsStandIn(request: Request, url: URL): Promise<Response> {
+	const claims = claimsOf(request);
+	if (claims?.purpose !== "proxy_secrets" || claims.aud !== "https://mcp.test/v0/tokens") {
+		return Response.json({ detail: "not the proxy secrets' token" }, { status: 401 });
+	}
+	if (request.method === "DELETE") return new Response(null, { status: 204 });
+	const body = request.method === "POST" ? await request.text() : null;
+	return Response.json(
+		{
+			received: {
+				token: request.headers.get("authorization")?.replace(/^Bearer /, ""),
+				project: request.headers.get("x-plovent-project"),
+				type: request.headers.get("content-type"),
+				method: request.method,
+				path: `${url.pathname}${url.search}`,
+				body,
+			},
+		},
+		{ status: request.method === "POST" ? 201 : 200, headers: { "set-cookie": "api=1" } },
+	);
+}
+
 /** What the recordings stand-in was asked, for the tests to read back (`/__recordings_received`). */
 const RECORDINGS_RECEIVED: Array<Record<string, unknown>> = [];
 
@@ -619,6 +646,9 @@ export default defineConfig(async () => ({
 						// The app's calls (`src/app.ts`), by their token.
 						if (claimsOf(request)?.purpose === "app")
 							return appStandIn(request, new URL(request.url));
+						// The app's proxy secrets (`src/proxy-secrets.ts`), by theirs.
+						if (claimsOf(request)?.purpose === "proxy_secrets")
+							return proxySecretsStandIn(request, new URL(request.url));
 						if (path.startsWith("/v0/approvals/")) return approvalsStandIn(request, path);
 						// The recordings pages' calls (API.md §9), and what they sent, read back.
 						if (path === "/__recordings_received") {

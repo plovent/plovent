@@ -11,6 +11,12 @@
  * and nothing else, whatever else it claims.
  * No access token opens these as the person's, as with the recordings pages'
  * (`recordings-page.ts`).
+ *
+ * The app's one write: the project's proxy secrets (API.md §8), listed,
+ * issued and revoked at `/v0/tokens` with a token of their own, `purpose:
+ * "proxy_secrets"`, its audience `/v0/tokens`, made only for a person whose
+ * own scopes hold `token:write` and `project:write`, which the API takes
+ * for proxy secrets alone (`proxySecretKeeperOf`).
  */
 
 import type { Caller } from "@plovent/api";
@@ -30,6 +36,14 @@ export const APP_READS: readonly RegExp[] = [
 export const forApp = (method: string, pathname: string): boolean =>
 	(method === "GET" && (pathname === "/v0" || APP_READS.some((read) => read.test(pathname)))) ||
 	(method === "POST" && pathname === "/v0/query");
+
+/**
+ * The routes the app manages the project's proxy secrets on (API.md §8):
+ * listing and issuing them, and revoking one by its id.
+ */
+export const forProxySecrets = (method: string, pathname: string): boolean =>
+	(pathname === "/v0/tokens" && (method === "GET" || method === "POST")) ||
+	(method === "DELETE" && /^\/v0\/tokens\/tok_[0-9a-f]{20}$/.test(pathname));
 
 /** The auth Worker's own pages and routes. */
 const AUTH_PAGES = new Set([
@@ -71,7 +85,7 @@ export function forAuthWorker(request: Request, pathname: string): boolean {
 	if (AUTH_PAGES.has(pathname) || AUTH_PREFIXES.some((prefix) => pathname.startsWith(prefix)))
 		return true;
 	const { headers } = request;
-	if (forApp(request.method, pathname)) {
+	if (forApp(request.method, pathname) || forProxySecrets(request.method, pathname)) {
 		return (
 			!headers.has("authorization") &&
 			(headers.get("sec-fetch-site") === "same-origin" ||
@@ -90,6 +104,49 @@ export function forAuthWorker(request: Request, pathname: string): boolean {
 /** The audience the app's token is for: the API, beside the MCP endpoint. */
 export const appAudience = (oauth: Pick<OAuthResource, "resource">): string =>
 	new URL("/v0", oauth.resource).toString();
+
+/** The audience the app's token for proxy secrets is for: the API's tokens. */
+export const proxySecretsAudience = (oauth: Pick<OAuthResource, "resource">): string =>
+	new URL("/v0/tokens", oauth.resource).toString();
+
+/** What managing proxy secrets needs, as the API asks it of anyone (API.md §8). */
+const PROXY_SECRET_SCOPES = ["token:write", "project:write"] as const;
+
+/**
+ * The person the app manages proxy secrets as, where its token verifies: a
+ * token of its own, `purpose: "proxy_secrets"`, its audience `/v0/tokens`,
+ * carrying at most `token:write` and `project:write`. The API takes it for
+ * proxy secrets alone (`proxySecretsOnly`), listing, issuing and revoking
+ * them, and refuses it anything else. Null for any other token.
+ */
+export async function proxySecretKeeperOf(
+	request: Request,
+	oauth: OAuthResource,
+): Promise<Caller | null> {
+	const bearer = /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
+	if (!bearer || !looksLikeJwt(bearer)) return null;
+	const claims = await verifyAccessToken(bearer, {
+		...oauth,
+		resource: proxySecretsAudience(oauth),
+	});
+	if (!claims?.sub || claims.purpose !== "proxy_secrets") return null;
+	const granted = (typeof claims.scope === "string" ? claims.scope : "").split(" ");
+	return {
+		id: `oauth:${claims.sub}`,
+		label: typeof claims.name === "string" && claims.name !== "" ? claims.name : "a person",
+		scopes: PROXY_SECRET_SCOPES.filter((scope) => granted.includes(scope)),
+		template: "custom",
+		limited: true,
+		proxySecretsOnly: true,
+		...(Array.isArray(claims.projects)
+			? {
+					projects: claims.projects.filter(
+						(project): project is string => typeof project === "string",
+					),
+				}
+			: {}),
+	};
+}
 
 /**
  * The person the app asks as, where its token verifies: limited, and reading

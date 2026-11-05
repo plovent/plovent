@@ -162,6 +162,19 @@ fonts under `/_app/`, kept a year, and the player's under `/assets/`.
   A call from another site, by `Sec-Fetch-Site`, or a question that is not
   JSON is refused; a lapsed session answers 401, and the page sends the
   person to sign in and back.
+- **Its one write**, the project's proxy secrets (`src/proxy-secrets.ts`,
+  API.md §8): `GET /v0/tokens`, `POST /v0/tokens` from `{ "label": "…" }`
+  alone, sent on as `"scopes": ["capture:proxy"]`, and `DELETE
+  /v0/tokens/{id}`, for a person whose cap holds `token:write` and
+  `project:write` (403 `missing_scope` otherwise, and the Install screen
+  shows the API's way instead). Each with a token of its own, five minutes
+  long, its audience `/v0/tokens`, `purpose: "proxy_secrets"`, which the API
+  takes for proxy secrets alone. A change must carry the deployment's own
+  `Origin` besides `Sec-Fetch-Site`, as the approval page's decision does.
+  A cap holds those two, which OAuth never offers, where `/setup` names
+  them, or `admin`, and its maker's token holds them; for the owner and
+  someone signed in as a token, where the token holds them; for Access,
+  where `ACCESS_SCOPES` or a group gives them.
 - The deployment's own Worker sends a browser opening its `/` here; anything
   else asking it `/` is told its health, as before.
 

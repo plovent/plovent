@@ -19,7 +19,7 @@ import { APIError } from "better-auth/api";
 import { decodeJwt } from "jose";
 import type { Env } from "./env.ts";
 import { keptProjects, PROJECT } from "./projects.ts";
-import { NAMEABLE, OFFLINE, oauthScopes, parseScopes, SCOPES } from "./scopes.ts";
+import { CAP_SCOPES, NAMEABLE, OFFLINE, oauthScopes, parseScopes } from "./scopes.ts";
 
 export const ACCESS_PROVIDER = "cloudflare-access";
 
@@ -84,7 +84,7 @@ export function accessScopes(env: Env, groups: unknown): string {
 		...theirs.flatMap((group) => byGroup.get(group) ?? []),
 		OFFLINE,
 	]);
-	return SCOPES.filter((scope) => granted.has(scope)).join(" ");
+	return CAP_SCOPES.filter((scope) => granted.has(scope)).join(" ");
 }
 
 interface StoredAccount {

@@ -27,7 +27,7 @@ import {
 	WebOverviewAnswer,
 	WebStatsAnswer,
 } from "./schema.ts";
-import { MemoryTokenStore } from "./tokens.ts";
+import { hashOf, MemoryTokenStore } from "./tokens.ts";
 import { verifyProxySecret } from "./auth.ts";
 import { MemoryFlagStore } from "@plovent/flags";
 import { carryKeyFor, decodeCarryKey, openCarry, sealCarry } from "@plovent/cookieless/portable";
@@ -43,6 +43,23 @@ function at(value: unknown, path: string): unknown {
 	}
 	return here;
 }
+/** A location's cache, as far as tokens use it: kept by URL, ignoring how long. */
+function memoryCache(): Cache {
+	const kept = new Map<string, { body: string; headers: Headers }>();
+	const key = (request: RequestInfo | URL) =>
+		request instanceof Request ? request.url : String(request);
+	return {
+		match: async (request: RequestInfo | URL) => {
+			const hit = kept.get(key(request));
+			return hit ? new Response(hit.body, { headers: hit.headers }) : undefined;
+		},
+		put: async (request: RequestInfo | URL, response: Response) => {
+			kept.set(key(request), { body: await response.text(), headers: response.headers });
+		},
+		delete: async (request: RequestInfo | URL) => kept.delete(key(request)),
+	} as unknown as Cache;
+}
+
 const NOW = Date.parse("2026-09-24T12:00:00Z");
 const ENV: ApiEnv = { ADMIN_TOKEN: ADMIN, PROJECT_ID: "test" };
 const PERSON: PersonView = {
@@ -924,7 +941,7 @@ describe("tokens", () => {
 		expect((await ask(owner, {})).status).toBe(201);
 	});
 
-	it("end a proxy secret with an issuer that expires, unless it says sooner", async () => {
+	it("never end a proxy secret with an issuer that expires, unless it says, and then past its issuer too", async () => {
 		const { call } = setup();
 		const short = await call("POST", "/v0/tokens", {
 			token: ADMIN,
@@ -934,12 +951,158 @@ describe("tokens", () => {
 				expires_at: "2026-10-01",
 			},
 		});
-		const proxy = await call("POST", "/v0/tokens", {
-			token: at(short.body, "token") as string,
-			body: { label: "p", scopes: ["capture:proxy"] },
+		const issuer = at(short.body, "token") as string;
+		const ask = (body: Record<string, unknown>) =>
+			call("POST", "/v0/tokens", {
+				token: issuer,
+				body: { label: "p", scopes: ["capture:proxy"], ...body },
+			});
+		for (const body of [{}, { expires_at: null }]) {
+			const proxy = await ask(body);
+			expect(proxy.status, JSON.stringify(body)).toBe(201);
+			expect(at(proxy.body, "expires_at")).toBeNull();
+		}
+		// Named, it holds, with no ceiling: later than the issuer's own.
+		const named = await ask({ expires_at: "2027-01-01T00:00:00Z" });
+		expect(named.status).toBe(201);
+		expect(at(named.body, "expires_at")).toBe("2027-01-01T00:00:00Z");
+		expect((await ask({ expires_at: "2026-09-01" })).body).toMatchObject({
+			code: "invalid_value",
+			attr: "expires_at",
 		});
-		expect(proxy.status).toBe(201);
-		expect(at(proxy.body, "expires_at")).toBe(at(short.body, "expires_at"));
+		// Any other token it issues still ends with it.
+		const other = await call("POST", "/v0/tokens", {
+			token: issuer,
+			body: { label: "t", scopes: ["token:write"], expires_at: null },
+		});
+		expect(other.body).toMatchObject({ code: "outlives_issuer" });
+	});
+
+	it("leave a proxy secret, and its cached copy, when its issuer is revoked: it goes by its own id", async () => {
+		const cache = memoryCache();
+		const { call, tokens } = setup({ options: { tokenCache: cache } });
+		const capture = (secret: string) =>
+			verifyProxySecret(secret, { store: tokens, cache, now: NOW });
+		const made = async (token: string, scopes: string[]) => {
+			const { status, body } = await call("POST", "/v0/tokens", {
+				token,
+				body: { label: scopes.join(" "), scopes },
+			});
+			expect(status).toBe(201);
+			return { id: at(body, "id") as string, token: at(body, "token") as string };
+		};
+		const issuer = await made(ADMIN, ["token:write", "project:write", "query:read"]);
+		const minted = await made(issuer.token, ["query:read"]);
+		const proxy = await made(issuer.token, ["capture:proxy"]);
+		// Each read once, so this location holds a copy of each.
+		for (const live of [issuer, minted])
+			expect((await call("GET", "/v0", { token: live.token })).status).toBe(200);
+		expect(await capture(proxy.token)).toMatchObject({ id: proxy.id });
+		expect((await call("DELETE", `/v0/tokens/${issuer.id}`, { token: ADMIN })).status).toBe(204);
+		// The issuer and what else it issued gone here at once, their copies dropped.
+		for (const gone of [issuer, minted])
+			expect((await call("GET", "/v0", { token: gone.token })).status).toBe(401);
+		// The proxy secret still live, in the object and in this location's copy alike.
+		expect(await tokens.verify(await hashOf(proxy.token), NOW)).toMatchObject({ id: proxy.id });
+		expect(await capture(proxy.token)).toMatchObject({ id: proxy.id, project: "test" });
+		const listed = (await call("GET", "/v0/tokens", { token: ADMIN })).body as {
+			tokens: Array<{ id: string; created_by: string }>;
+		};
+		expect(listed.tokens).toEqual([
+			expect.objectContaining({ id: proxy.id, created_by: issuer.id }),
+		]);
+		// Revoked by its own id, it goes, its copy here with it.
+		expect((await call("DELETE", `/v0/tokens/${proxy.id}`, { token: ADMIN })).status).toBe(204);
+		expect(await capture(proxy.token)).toBeNull();
+		expect((await call("GET", "/v0/tokens", { token: ADMIN })).body).toEqual({ tokens: [] });
+	});
+
+	it("are listed, issued and revoked by the app's person for proxy secrets alone, who asks nothing else", async () => {
+		const { call, issue, options } = setup();
+		const keeper = {
+			id: "oauth:user-1",
+			label: "Ada",
+			scopes: ["token:write", "project:write"] as const,
+			template: "custom",
+			limited: true,
+			projects: ["test"],
+			proxySecretsOnly: true,
+		};
+		const as = async (who: typeof keeper, method: string, path: string, body?: unknown) => {
+			const response = await handleApi(
+				new Request(`https://example.com${path}`, {
+					method,
+					headers: { "content-type": "application/json" },
+					...(body === undefined ? {} : { body: JSON.stringify(body) }),
+				}),
+				ENV,
+				{ ...options, caller: { ...who, scopes: [...who.scopes] } },
+			);
+			const text = (await response?.text()) ?? "";
+			return { status: response?.status, body: text ? (JSON.parse(text) as unknown) : null };
+		};
+		await issue(["query:read"]);
+		const theirs = await call("POST", "/v0/tokens", {
+			token: ADMIN,
+			body: { label: "shop: nginx", scopes: ["capture:proxy"] },
+		});
+		const apiToken = at((await call("GET", "/v0/tokens", { token: ADMIN })).body, "tokens.0.id");
+
+		// Listed: the proxy secrets alone.
+		const listed = await as(keeper, "GET", "/v0/tokens");
+		expect(listed.status).toBe(200);
+		expect((listed.body as { tokens: Array<{ id: string }> }).tokens.map((t) => t.id)).toEqual([
+			at(theirs.body, "id"),
+		]);
+
+		// Issued: a proxy secret, theirs, never expiring; anything else refused.
+		const made = await as(keeper, "POST", "/v0/tokens", {
+			label: "shop: Vercel",
+			scopes: ["capture:proxy"],
+		});
+		expect(made.status).toBe(201);
+		expect(made.body).toMatchObject({
+			scopes: ["capture:proxy"],
+			created_by: "oauth:user-1",
+			expires_at: null,
+			projects: ["test"],
+			template: "proxy",
+		});
+		for (const body of [
+			{ label: "t", scopes: ["token:write"] },
+			{ label: "t", scopes: ["project:write"] },
+			{ label: "t" },
+		]) {
+			const refused = await as(keeper, "POST", "/v0/tokens", body);
+			expect(refused.status, JSON.stringify(body)).toBe(403);
+			expect(refused.body).toMatchObject({ code: "proxy_secrets_only" });
+		}
+
+		// Revoked: a proxy secret; any other token is none it knows of.
+		expect((await as(keeper, "DELETE", `/v0/tokens/${String(apiToken)}`)).status).toBe(404);
+		expect((await as(keeper, "DELETE", `/v0/tokens/${String(at(made.body, "id"))}`)).status).toBe(
+			204,
+		);
+		expect(at((await call("GET", "/v0/tokens", { token: ADMIN })).body, "tokens.length")).toBe(2);
+
+		// Nothing else, whatever its scopes would say.
+		for (const [method, path] of [
+			["GET", "/v0"],
+			["GET", "/v0/project/settings"],
+			["PATCH", "/v0/project/settings"],
+		] as const) {
+			const refused = await as(keeper, method, path, method === "GET" ? undefined : {});
+			expect(refused.status, path).toBe(403);
+			expect(refused.body).toMatchObject({ code: "proxy_secrets_only" });
+		}
+
+		// And as the API asks of anyone: `project:write` to issue one.
+		const reader = { ...keeper, scopes: ["token:write"] as const };
+		const denied = await as(reader as never, "POST", "/v0/tokens", {
+			label: "p",
+			scopes: ["capture:proxy"],
+		});
+		expect(denied.body).toMatchObject({ code: "missing_scope", extra: { scope: "project:write" } });
 	});
 
 	it("are only ADMIN_TOKEN where the deployment has no token object", async () => {

@@ -10,7 +10,15 @@ import { ACCESS_PROVIDER, accessConfigured, type Auth, BASE_PATH, tokenFinder } 
 import type { Env } from "./env.ts";
 import { describeProjects, parseProjects } from "./projects.ts";
 import { DESCRIPTIONS, PRESETS } from "@plovent/api/scopes";
-import { API_SCOPES, FULL, OFFLINE, oauthScopes, parseScopes, WRITES } from "./scopes.ts";
+import {
+	API_SCOPES,
+	APP_WRITES,
+	FULL,
+	OFFLINE,
+	oauthScopes,
+	parseScopes,
+	WRITES,
+} from "./scopes.ts";
 import { waysIn } from "./owner-link.ts";
 import { recheckSignedIn, signedInTokenOf } from "./token-sign-in.ts";
 
@@ -19,6 +27,20 @@ const DESCRIBED: Record<string, string> = {
 	[FULL]:
 		"Full access: what it changes of flags and experiments, and of whom they reach, skips this project's rollout limits and automatic guardrail rollback, and it may approve change requests. Leave it unticked for an agent",
 	[OFFLINE]: "Stay connected: renew access without signing in again",
+};
+
+/**
+ * What `/setup` describes besides: the app's own writes, which a cap may
+ * hold and consent never shows, as no assistant is granted them.
+ */
+const SETUP_DESCRIBED: Record<string, string> = {
+	...DESCRIBED,
+	...Object.fromEntries(
+		APP_WRITES.map((scope) => [
+			scope,
+			`${DESCRIPTIONS[scope]}. In the app only, never granted to an assistant: with both, issuing and revoking the project's proxy secrets`,
+		]),
+	),
 };
 
 /**
@@ -437,12 +459,12 @@ export function setup(): Response {
 	};
 	// The viewer's ticked to start: an account may grant people's data only where its maker says,
 	// and full access only where it ticks it.
-	const boxes = [...API_SCOPES, FULL]
+	const boxes = [...API_SCOPES, FULL, ...APP_WRITES]
 		.map(
 			(
 				scope,
 			) => `<label class="scope"><input type="checkbox" name="scopes" value="${scope}" ${presets.viewer.includes(scope) ? "checked" : ""}>
-<span><code>${scope}</code><small>${escape(DESCRIBED[scope])}</small></span></label>`,
+<span><code>${scope}</code><small>${escape(SETUP_DESCRIBED[scope] ?? "")}</small></span></label>`,
 		)
 		.join("");
 	return page(

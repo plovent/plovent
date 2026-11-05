@@ -94,6 +94,26 @@ describe("the token object", () => {
 		expect(await store.verify(parent.hash, NOW)).not.toBeNull();
 	});
 
+	it("leaves the proxy secrets a token issued, down the line, when it is revoked: each goes by its own id", async () => {
+		const store = objectTokenStore(env.TOKENS);
+		const root = await fresh("root");
+		const child = await fresh("child");
+		const proxy = await fresh("proxy");
+		const deeper = await fresh("deeper proxy");
+		await store.issue(root.token, NOW);
+		await store.issue({ ...child.token, created_by: root.token.id }, NOW);
+		const asProxy = { scopes: ["capture:proxy" as const], projects: ["site"], template: "proxy" };
+		await store.issue({ ...proxy.token, ...asProxy, created_by: root.token.id }, NOW);
+		await store.issue({ ...deeper.token, ...asProxy, created_by: child.token.id }, NOW);
+		const gone = await store.revoke(root.token.id);
+		expect(gone).toEqual({ hash: root.hash, minted: [{ id: child.token.id, hash: child.hash }] });
+		for (const kept of [proxy, deeper])
+			expect(await store.verify(kept.hash, NOW)).toMatchObject({ scopes: ["capture:proxy"] });
+		expect(await store.revoke(proxy.token.id)).toEqual({ hash: proxy.hash, minted: [] });
+		expect(await store.verify(proxy.hash, NOW)).toBeNull();
+		expect(await store.verify(deeper.hash, NOW)).not.toBeNull();
+	});
+
 	it("finds a live token by its id, for the auth Worker's recheck, and not one revoked or expired", async () => {
 		const store = objectTokenStore(env.TOKENS);
 		const live = await fresh("live", NOW + HOUR);

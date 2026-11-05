@@ -21,11 +21,16 @@
  * A token goes with every token it issued, and every token those issued,
  * down the line: what it handed out is no more trusted than it is. So
  * revoking a leaked token also ends the tokens someone made with it.
+ *
+ * But not the proxy secrets among them (`capture:proxy`, API.md §8): each
+ * is set once on a proxy's host, where nothing would say it had gone but
+ * its visitors run together, so it goes only when revoked by its own id.
+ * It issues nothing, so nothing goes with it either.
  */
 
 import { DurableObject } from "cloudflare:workers";
 import { objectSql } from "@plovent/schema";
-import { type Access, type Grant, legacyAccessOf } from "./scopes.ts";
+import { type Access, type Grant, legacyAccessOf, PROXY_SCOPE } from "./scopes.ts";
 
 /** The one object. */
 export const TOKENS_OBJECT = "tokens";
@@ -92,11 +97,18 @@ export interface NewToken {
 	limited: boolean;
 }
 
+/** Whether a token is a proxy secret: `capture:proxy`, which it holds alone (API.md §8). */
+export const isProxySecret = (token: Pick<TokenRecord, "scopes">): boolean =>
+	token.scopes.includes(PROXY_SCOPE);
+
 /** What a revocation took: the token, and every token it issued, down the line. */
 export interface Revoked {
 	/** The revoked token's hash, so a cached copy can be dropped. */
 	hash: string;
-	/** The tokens it issued, and those they issued, revoked with it: each one's id and hash. */
+	/**
+	 * The tokens it issued, and those they issued, revoked with it: each one's
+	 * id and hash. Never a proxy secret, which outlives its issuer.
+	 */
 	minted: Array<{ id: string; hash: string }>;
 }
 
@@ -104,7 +116,10 @@ export interface Revoked {
 export interface TokenStore {
 	issue(token: NewToken, now: number): Promise<TokenRecord>;
 	list(): Promise<TokenRecord[]>;
-	/** Revokes the token and every token it issued, down the line; null if there was none. */
+	/**
+	 * Revokes the token and every token it issued, down the line, but the proxy
+	 * secrets among those; null if there was none.
+	 */
 	revoke(id: string): Promise<Revoked | null>;
 	/** The token with this hash, if it exists and has not expired. */
 	verify(hash: string, now: number): Promise<TokenRecord | null>;
@@ -276,10 +291,12 @@ export class TokenDO extends DurableObject implements TokenStore {
 
 	async revoke(id: string): Promise<Revoked | null> {
 		this.ensureSchema();
-		// The token, and each token issued by one already in the line: read, then deleted together.
+		// The token, and each token issued by one already in the line, but a proxy secret, which
+		// outlives its issuer: read, then deleted together.
 		const line = `WITH RECURSIVE line(id) AS (
 			SELECT id FROM tokens WHERE id = ?
 			UNION SELECT tokens.id FROM tokens JOIN line ON tokens.created_by = line.id
+				WHERE instr(tokens.scopes, '"${PROXY_SCOPE}"') = 0
 		)`;
 		const rows = this.sql
 			.exec<{ id: string; hash: string }>(
@@ -405,7 +422,7 @@ export class MemoryTokenStore implements TokenStore {
 		for (let grew = true; grew;) {
 			grew = false;
 			for (const token of this.tokens.values()) {
-				if (line.has(token.created_by) && !line.has(token.id)) {
+				if (line.has(token.created_by) && !line.has(token.id) && !isProxySecret(token)) {
 					line.add(token.id);
 					grew = true;
 				}

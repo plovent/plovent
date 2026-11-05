@@ -3357,7 +3357,7 @@ export const TokenRequest = v.strictObject({
 		v.pipe(
 			v.nullable(Instant),
 			v.description(
-				"When it stops working: 90 days from now unless sent, a proxy secret never, and never for `null`. No later than its issuer's own expiry, where it has one (§8)",
+				"When it stops working: 90 days from now unless sent, a proxy secret never, and never for `null`. No later than its issuer's own expiry, where it has one, but for a proxy secret, which outlives its issuer (§8)",
 			),
 		),
 	),
@@ -3382,7 +3382,7 @@ export const Token = v.object({
 	created_by: v.pipe(
 		v.string(),
 		v.description(
-			"Who issued it: a token's id, or `admin` for `ADMIN_TOKEN`. Revoking that token revokes this one (§8)",
+			"Who issued it: a token's id, `admin` for `ADMIN_TOKEN`, or `oauth:<id>` for a person in the app. Revoking that token revokes this one, unless this is a proxy secret (§8)",
 		),
 	),
 	last_used_at: v.nullable(v.string()),

@@ -30,6 +30,21 @@ export const FULL = FULL_ACCESS;
 export const SCOPES: readonly string[] = [...API_SCOPES, FULL, OFFLINE];
 
 /**
+ * The app's own writes, which a person's cap may hold beside what OAuth
+ * offers, and OAuth never offers: managing the project's proxy secrets in
+ * the app (API.md §8), which the API asks both of. Granted to no assistant:
+ * the consent page and every token OAuth issues leave them out.
+ */
+export const APP_WRITES: readonly Scope[] = ["token:write", "project:write"];
+
+/** What a cap may hold: OAuth's, and the app's own writes. */
+export const CAP_SCOPES: readonly string[] = [...SCOPES, ...APP_WRITES];
+
+/** The app's own writes a Plovent token's grants cover: `*`, or each by name. */
+export const appWritesOf = (grants: readonly string[]): Scope[] =>
+	APP_WRITES.filter((scope) => grants.includes("*") || grants.includes(scope));
+
+/**
  * Whether names given for a person's cap give them full access to grant:
  * a full-access template (`editor`, `admin`, `all_access`), `*`, or
  * `full_access` itself (API.md §3.2).
@@ -61,23 +76,26 @@ export const parseScopes = (text: unknown): string[] =>
 	typeof text === "string" ? text.split(/\s+/).filter(Boolean) : [];
 
 /**
- * Scopes and presets (`packages/api/src/scopes.ts`) as what OAuth offers:
- * each scope as itself, each preset as what it covers of them, so `editor`
- * and `admin` give the analyst's reads and the writes OAuth offers, and full
- * access where the names give it (`givesFullAccess`); and the names that are
- * neither.
+ * Scopes and presets (`packages/api/src/scopes.ts`) as what a cap holds:
+ * each scope OAuth offers as itself, each preset as what it covers of them,
+ * so `editor` and `admin` give the analyst's reads and the writes OAuth
+ * offers, and full access where the names give it (`givesFullAccess`); the
+ * app's own writes where named, or `admin` gives them (`APP_WRITES`); and
+ * the names that are none of these.
  */
 export function oauthScopes(names: readonly string[]): { scopes: string[]; unknown: string[] } {
 	const unknown = names.filter(
 		(name) =>
 			name !== FULL &&
 			!(API_SCOPES as readonly string[]).includes(name) &&
+			!(APP_WRITES as readonly string[]).includes(name) &&
 			!Object.hasOwn(PRESETS, name),
 	);
 	const known = names.filter((name) => !unknown.includes(name) && name !== FULL);
-	const covered: string[] = coveredBy(expandScopes(known));
+	const expanded = expandScopes(known);
+	const covered: string[] = [...coveredBy(expanded), ...appWritesOf(expanded)];
 	return { scopes: givesFullAccess(names) ? [...covered, FULL] : covered, unknown };
 }
 
 /** What a name that is neither scope nor preset is told: what there is. */
-export const NAMEABLE = `${API_SCOPES.join(", ")}, ${FULL}, or the presets ${PRESET_NAMES.join(", ")}`;
+export const NAMEABLE = `${API_SCOPES.join(", ")}, ${APP_WRITES.join(", ")}, ${FULL}, or the presets ${PRESET_NAMES.join(", ")}`;

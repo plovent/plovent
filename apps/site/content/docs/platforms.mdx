@@ -235,15 +235,15 @@ Your host may ask you not to proxy it. Vercel [recommends connecting directly](h
 
 A proxy outside the binding, such as Next.js on Vercel, a Netlify Edge Function, nginx, or a Worker on another Cloudflare account, reaches the deployment over the internet. Cloudflare then tells the deployment the [proxy is the visitor](https://developers.cloudflare.com/fundamentals/reference/http-headers/): `CF-Connecting-IP` is the proxy's address, and where Cloudflare places the request is where the proxy is. A Worker on another account arrives as Cloudflare's one address for Workers, `2a06:98c0:3600::103`. Taken at that word, every visitor would be one client, held to one address's 1,200 requests a minute; visitors not yet known by an id would run together under one daily hash; and everyone would be where the proxy is, for their country, their country-targeted flags and whether they are asked for consent.
 
-So the proxy says who the visitor is, and proves it may with a **proxy secret**. The deployment then takes its word, and never `X-Forwarded-For`, which every hop and any sender writes to. Issue one per proxy, labelled for it, with a token that may issue tokens and never expires, as `ADMIN_TOKEN` (`project:write` and `token:write` are what it takes):
+So the proxy says who the visitor is, and proves it may with a **proxy secret**. The deployment then takes its word, and never `X-Forwarded-For`, which every hop and any sender writes to. Issue one per proxy, labelled for it. The dashboard's **Install** screen does it: **New proxy secret**, a label, and the secret, shown once. It lists your project's secrets with when each was last used, and revokes one. That takes an account that may manage tokens and the project's settings, `token:write` and `project:write`. Or ask the API with a token that holds both:
 
 ```sh
 curl https://plovent.example.com/v0/tokens \
-  -H "authorization: Bearer $ADMIN_TOKEN" \
+  -H "authorization: Bearer $PLOVENT_TOKEN" \
   --json '{ "label": "shop: Vercel", "scopes": ["capture:proxy"] }'
 ```
 
-It answers `"token": "prx_…"`, shown once. It is for the request's project alone, never expires unless issued with an `expires_at`, and authorizes no API call. Keep it in your host's server-side environment variables, as `PLOVENT_PROXY_SECRET`, never in the page. `GET /v0/tokens` lists it, with when it was last used, and `DELETE /v0/tokens/{id}` revokes it, everywhere within a minute.
+It answers `"token": "prx_…"`, shown once. It is for the request's project alone, and authorizes no API call. It never expires, and outlives the token that issued it: revoking that token leaves it, so revoke the secret itself when its proxy goes or it may have leaked. Keep it in your host's server-side environment variables, as `PLOVENT_PROXY_SECRET`, never in the page. `GET /v0/tokens` lists it, with when it was last used, and `DELETE /v0/tokens/{id}` revokes it, everywhere within a minute.
 
 The proxy sends three headers with each request it passes on to `<deployment>/posthog/…`:
 

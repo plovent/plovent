@@ -52,9 +52,17 @@ describe("what someone Access lets in may grant", () => {
 		expect(accessScopes(env, [])).toBe([...viewer, "offline_access"].join(" "));
 		expect(accessScopes(env, ["analysts"])).toBe([...READ_SCOPES, "offline_access"].join(" "));
 		// An admin's adds the writes OAuth offers, and no other, and full access to grant, which its
-		// template has (API.md §3.2, §5.45); an editor's the same, less destinations'.
+		// template has (API.md §3.2, §5.45); an editor's the same, less destinations'. And the
+		// app's own writes, for the project's proxy secrets, which OAuth never offers (§8).
 		expect(accessScopes(env, ["admins"])).toBe(
-			[...READ_SCOPES, ...OAUTH_WRITES, "full_access", "offline_access"].join(" "),
+			[
+				...READ_SCOPES,
+				...OAUTH_WRITES,
+				"full_access",
+				"offline_access",
+				"token:write",
+				"project:write",
+			].join(" "),
 		);
 		// The traces, logs and dashboards an assistant reads are among them.
 		for (const scope of ["tracing:read", "logs:read", "dashboard:read", "llm_analytics:read"])
