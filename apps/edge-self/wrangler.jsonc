@@ -46,12 +46,24 @@
     // project's own. Without PROJECTS, CLOUDFLARE_ZONES and CLOUDFLARE_HOSTS,
     // comma-separated.
     "PROJECTS": [
-      { "id": "default", "token": "phc_REDACTED", "name": "Plovent site" },
-      { "id": "cashx-id", "token": "phc_REDACTED", "name": "Cashx.ID" },
+      {
+        "id": "default",
+        "token": "phc_REDACTED",
+        "name": "Plovent site",
+        "cloudflare_zones": ["00000000000000000000000000000000"],
+        "cloudflare_hosts": ["plovent.com"],
+      },
+      {
+        "id": "cashx-id",
+        "token": "phc_REDACTED",
+        "name": "Cashx.ID",
+        "cloudflare_zones": ["00000000000000000000000000000000"],
+      },
       {
         "id": "principlestash",
         "token": "phc_REDACTED",
         "name": "Principle Stash",
+        "cloudflare_zones": ["00000000000000000000000000000000"],
       },
     ],
 
