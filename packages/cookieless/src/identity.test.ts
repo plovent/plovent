@@ -21,6 +21,7 @@ import {
 	RELAY_ASNS,
 	schemeOf,
 	userAgentForHash,
+	userAgentForHash1,
 	type VisitorNetwork,
 } from "./identity.ts";
 import { DISTINCT, OS_APART, OS_UPDATES, UPDATES } from "./identity.corpus.ts";
@@ -110,6 +111,23 @@ describe("userAgentForHash", () => {
 		);
 	});
 
+	it("takes ByteDance's in-app browsers' app versions, builds and tags out, and leaves the system's", () => {
+		expect(userAgentForHash(DISTINCT["TikTok, iPhone"] as string)).toBe(
+			"Mozilla/ (iPhone; CPU iPhone OS 17_5_1 like Mac OS X) AppleWebKit/ (KHTML, like Gecko) Mobile/15E148 BytedanceWebview/ musical_ly_ JsSdk/ NetType/G Channel/App Store ByteLocale/en Region/US FalconTag/",
+		);
+		expect(userAgentForHash(DISTINCT["TikTok, Moto G7"] as string)).toBe(
+			"Mozilla/ (Linux; Android 10; moto g(7) Build/QP6_S30.52-23-13-4; wv) AppleWebKit/ (KHTML, like Gecko) Version/4.0 Chrome/ Mobile Safari/ musical_ly_ JsSdk/ NetType/WIFI Channel/googleplay AppName/musical_ly app_version/ ByteLocale/en ByteFullLocale/en Region/US Spark/ AppVersion/ PIA/ BytedanceWebview/",
+		);
+		// Glued to Safari's token, as TikTok Lite sends it.
+		expect(userAgentForHash(DISTINCT["TikTok Lite, an Android tablet"] as string)).toContain(
+			"Safari/trill_ JsSdk/",
+		);
+		// A name like theirs that is no app of theirs is left.
+		expect(userAgentForHash("Example/1.0 my_trill_2 Rifles_3.0")).toBe(
+			"Example/ my_trill_2 Rifles_3.0",
+		);
+	});
+
 	it("leaves a user agent with no versions as it is", () => {
 		for (const userAgent of ["Test User Agent", "curl", "Mozilla (compatible; Example)"]) {
 			expect(userAgentForHash(userAgent)).toBe(userAgent);
@@ -127,6 +145,8 @@ describe("the scheme a day's salt says to read by", () => {
 		expect(schemeOf(undefined)).toBe(POSTHOG_SCHEME);
 		expect(schemeOf(0)).toBe(POSTHOG_SCHEME);
 		expect(schemeOf(1)).toBe(1);
+		expect(schemeOf(2)).toBe(2);
+		expect(schemeOf("2")).toBe(CURRENT_SCHEME);
 		// One from a later deploy, rolled back: the nearest this code has.
 		expect(schemeOf(7)).toBe(CURRENT_SCHEME);
 		expect(CURRENT_SCHEME).not.toBe(POSTHOG_SCHEME);
@@ -160,6 +180,21 @@ describe("the scheme a day's salt says to read by", () => {
 				testCase.hash_extra,
 			);
 			expect(btoa(String.fromCharCode(...hash))).toBe(testCase.expected);
+		}
+	});
+
+	it("reads TikTok's user agent by the day's scheme: from 2 an update of the app is one visitor, under 1 two", () => {
+		const [before, after] = UPDATES["TikTok's in-app browser, iPhone"] as [string, string];
+		const read = (scheme: number, userAgent: string) =>
+			inputsForHash(scheme, "203.0.113.7", userAgent, null).userAgent;
+		expect(read(1, before)).not.toBe(read(1, after));
+		expect(read(1, before)).toBe(userAgentForHash1(before));
+		expect(read(2, before)).toBe(read(2, after));
+		expect(read(2, before)).toBe(userAgentForHash(before));
+		// Scheme 2 differs from 1 only where ByteDance's tokens are.
+		for (const userAgent of Object.values(DISTINCT)) {
+			if (/musical_ly|trill_|aweme|Bytedance/.test(userAgent)) continue;
+			expect(read(2, userAgent), userAgent).toBe(read(1, userAgent));
 		}
 	});
 

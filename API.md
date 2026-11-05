@@ -11991,7 +11991,14 @@ is counted with no identifier from the device:
     `rv:`; an in-app browser's app version and builds (Facebook's `FBAV/`,
     `FBBV/` and `FBRV/`, Instagram's `Instagram 345.0.5.20.92` and the build
     number last in its parentheses, WeChat's `MicroMessenger/8.0.47(0x…)`,
-    an Electron app's). Kept: the operating system's version, whose update
+    an Electron app's; from scheme 2, ByteDance's in-app browsers', TikTok's
+    `musical_ly_37.5.0` and `trill_…` on iOS and their build
+    `musical_ly_2023705050` on Android, Douyin's `aweme_…`, `Rifle_…`, the
+    WebView's build `BytedanceWebview/d8a21c6`, `Spark/1.2.4-alpha.5`, and
+    the UUIDs its containers are tagged with, `FalconTag/`, `HybridTag/` and
+    `BulletTag/`, which ByteDance does not say last an install rather than a
+    page; their `app_version/`, `AppVersion/`, `JsSdk/` and `PIA/` are every
+    product's digits after a slash). Kept: the operating system's version, whose update
     needs a restart, mostly overnight, and which tells a household's
     devices of one model apart — `CPU iPhone OS 18_1`, `CPU OS 18_1`, an
     app's `iOS 17_5_1`, `Mac OS X 10_15_7`, `Android 14`, `CrOS x86_64
@@ -12037,7 +12044,14 @@ is counted with no identifier from the device:
   splits no visitor**, and a batch queued before it and ingested after,
   which carries no network, is hashed by its day's salt like any other.
   A change to the reading is a new scheme, the old one kept until the last
-  salt made under it is deleted.
+  salt made under it is deleted. The schemes (`packages/cookieless/src/schemes.json`):
+  0, PostHog's; 1, the reading above with the first, hand-kept list of
+  relay networks; 2, ByteDance's in-app browsers' versions taken out too.
+  Each scheme names its user agent reading and its relay ASNs, and
+  `scheme-guard.test.ts` holds each to what it was recorded reading
+  (`fixtures/scheme-readings.json`): a reading changed under a scheme
+  fails it, with what to do instead, `pnpm hash-schemes --add-scheme`, which
+  adds and records a new scheme and never rewrites one recorded.
 - **What is never stored**: the address and the user agent past the hash.
   `$ip`, `$raw_user_agent` and `$cookieless_extra` are taken off the event,
   and `$raw_user_agent` off its `$set`, `$initial_raw_user_agent` off its

@@ -118,6 +118,35 @@ export const UPDATES: Record<string, [before: string, after: string]> = {
 		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Slack/4.40.128 Chrome/128.0.6613.186 Electron/32.2.0 Safari/537.36",
 		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Slack/4.41.105 Chrome/130.0.6723.137 Electron/33.2.1 Safari/537.36",
 	],
+	// ByteDance's in-app browsers: each first is a user agent published in
+	// whichbrowser/parser-php#696 (2025), ua-parser's uap-core tests, Matomo's
+	// device-detector fixtures or f2etw/detect-inapp#35; each second, the
+	// same with the app's tokens moved as an update moves them, and its
+	// containers' tags new.
+	"TikTok's in-app browser, iPhone": [
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 BytedanceWebview/d8a21c6 musical_ly_30.9.0 JsSdk/2.0 NetType/WIFI Channel/App Store ByteLocale/da Region/DK FalconTag/4AC4D114-6C20-4FB0-98BA-8E6B1AFBCB47",
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 BytedanceWebview/e2b47a9 musical_ly_37.5.0 JsSdk/2.0 NetType/WIFI Channel/App Store ByteLocale/da Region/DK FalconTag/0F3E99C2-17A4-4B8E-9D61-2C5A7E0B44D3",
+	],
+	"TikTok's in-app browser, iPhone, Safari's tokens": [
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 17_3_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.3.1 Mobile/15E148 Safari/604.1 musical_ly_34.3.1 JsSdk/2.0 NetType/4G Channel/App Store ByteLocale/en Region/US isDarkMode/1 WKWebView/1 RevealType/Dialog",
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 17_3_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.3.1 Mobile/15E148 Safari/604.1 musical_ly_37.5.0 JsSdk/2.0 NetType/5G Channel/App Store ByteLocale/en Region/US isDarkMode/0 WKWebView/1 RevealType/Dialog",
+	],
+	"TikTok's in-app browser, iPhone, its modules named": [
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 16_0_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 BytedanceWebview/d8a21c6 musical_ly_26.2.0 JsSdk/2.0 NetType/4G Channel/App Store ByteLocale/en Region/GB musical_ly_26.3.0 JsSdk/2.0 NetType/MOBILE Channel/App Store AppVersion/26.3.0 AppName/musical_ly Rifle_26.3.0 HybridTag/D4509D41-374D-4EFC-8C54-38378107CCB8 WKWebView/1 Bullet/1 musical_ly/26.3.0 Spark/1.1.8.7-bugfix FalconTag/3519627B-978F-4C09-8585-E5DA83CE3CD5",
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 16_0_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 BytedanceWebview/d8a21c6 musical_ly_37.4.0 JsSdk/2.0 NetType/4G Channel/App Store ByteLocale/en Region/GB musical_ly_37.5.0 JsSdk/2.0 NetType/MOBILE Channel/App Store AppVersion/37.5.0 AppName/musical_ly Rifle_37.5.0 HybridTag/8E21C0B4-5A7F-4C3D-9B12-6F4E0D9A7C55 WKWebView/1 Bullet/1 musical_ly/37.5.0 Spark/2.0.3-rc.1 FalconTag/C7A0E3F1-2B8D-4E6A-A4C9-15D7F2B3E08A",
+	],
+	"TikTok's in-app browser, Android": [
+		"Mozilla/5.0 (Linux; Android 10; moto g(7) Build/QP6_S30.52-23-13-4; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/108.0.5359.128 Mobile Safari/537.36 musical_ly_2022704050 JsSdk/1.0 NetType/WIFI Channel/googleplay AppName/musical_ly app_version/27.4.5 ByteLocale/en ByteFullLocale/en Region/US Spark/1.2.4-alpha.5 AppVersion/27.4.5 PIA/1.5.10 BytedanceWebview/d8a21c6",
+		"Mozilla/5.0 (Linux; Android 10; moto g(7) Build/QP6_S30.52-23-13-4; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/108.0.5359.128 Mobile Safari/537.36 musical_ly_2023705050 JsSdk/1.0 NetType/WIFI Channel/googleplay AppName/musical_ly app_version/37.5.5 ByteLocale/en ByteFullLocale/en Region/US Spark/1.5.8.1-bugfix AppVersion/37.5.5 PIA/2.1.3 BytedanceWebview/d8a21c6",
+	],
+	"TikTok's in-app browser, Android, as trill": [
+		"Mozilla/5.0 (Linux; Android 12; Pixel 3 Build/SP1A.210812.015; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/96.0.4664.104 Mobile Safari/537.36  trill_2022206050 JsSdk/1.0 NetType/WIFI Channel/googleplay AppName/musical_ly app_version/22.6.5 ByteLocale/en ByteFullLocale/en Region/US BytedanceWebview/d8a21c6",
+		"Mozilla/5.0 (Linux; Android 12; Pixel 3 Build/SP1A.210812.015; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/96.0.4664.104 Mobile Safari/537.36  trill_2022307030 JsSdk/1.0 NetType/WIFI Channel/googleplay AppName/musical_ly app_version/23.7.3 ByteLocale/en ByteFullLocale/en Region/US BytedanceWebview/d8a21c6",
+	],
+	"Douyin's in-app browser, iPhone": [
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 aweme_31.9.0 Region/CN AppTheme/light NetType/WIFI JsSdk/2.0 Channel/App ByteLocale/zh ByteFullLocale/zh-Hans-CN WKWebView/1 Bullet/1 aweme/31.9.0 BulletTag/C4F7B8CE-DCC0-492D-934F-923A3909D158 BytedanceWebview/d8a21c6 FalconTag/D8105CFD-2385-4C85-AB6C-7A3DF31B9ACE",
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 aweme_32.4.0 Region/CN AppTheme/light NetType/WIFI JsSdk/2.0 Channel/App ByteLocale/zh ByteFullLocale/zh-Hans-CN WKWebView/1 Bullet/1 aweme/32.4.0 BulletTag/1B6E2D90-7F3A-4C58-8E0D-A2C4B6F81937 BytedanceWebview/d8a21c6 FalconTag/5E9C0A7B-3D21-4F86-B0E4-7A1C2D3E4F50",
+	],
 };
 
 /**
@@ -220,6 +249,18 @@ export const OS_APART: Record<string, [one: string, other: string]> = {
 		"Mozilla/5.0 (iPhone; CPU iPhone OS 17_5_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 345.0.5.20.92 (iPhone15,2; iOS 17_5_1; en_US; en; scale=3.00; 1179x2556; 626177398)",
 		"Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 345.0.5.20.92 (iPhone15,2; iOS 17_6; en_US; en; scale=3.00; 1179x2556; 626177398)",
 	],
+	"Two iPhones, TikTok, iOS 17.5.1 and 17.6": [
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 17_5_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 BytedanceWebview/d8a21c6 trill_34.9.0 JsSdk/2.0 NetType/4G Channel/App Store ByteLocale/en Region/MY FalconTag/31CFA6E0-CAE5-4ECF-A13A-ADFCAFC2428F",
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 BytedanceWebview/d8a21c6 trill_34.9.0 JsSdk/2.0 NetType/4G Channel/App Store ByteLocale/en Region/MY FalconTag/31CFA6E0-CAE5-4ECF-A13A-ADFCAFC2428F",
+	],
+	"Two iPhones, TikTok with Safari's tokens, iOS 17.3.1 and 17.4": [
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 17_3_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.3.1 Mobile/15E148 Safari/604.1 musical_ly_34.3.1 JsSdk/2.0 NetType/4G Channel/App Store ByteLocale/en Region/US isDarkMode/1 WKWebView/1 RevealType/Dialog",
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1 musical_ly_34.3.1 JsSdk/2.0 NetType/4G Channel/App Store ByteLocale/en Region/US isDarkMode/1 WKWebView/1 RevealType/Dialog",
+	],
+	"Two Pixel 8s, TikTok, a security update apart": [
+		"Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A.240805.005; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/128.0.6613.127 Mobile Safari/537.36 musical_ly_2023705050 JsSdk/1.0 NetType/WIFI Channel/googleplay AppName/musical_ly app_version/37.5.5 ByteLocale/en ByteFullLocale/en Region/US Spark/1.5.8.1-bugfix AppVersion/37.5.5 PIA/2.1.3 BytedanceWebview/d8a21c6",
+		"Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A.240905.003; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/128.0.6613.127 Mobile Safari/537.36 musical_ly_2023705050 JsSdk/1.0 NetType/WIFI Channel/googleplay AppName/musical_ly app_version/37.5.5 ByteLocale/en ByteFullLocale/en Region/US Spark/1.5.8.1-bugfix AppVersion/37.5.5 PIA/2.1.3 BytedanceWebview/d8a21c6",
+	],
 };
 
 /**
@@ -315,6 +356,20 @@ export const DISTINCT: Record<string, string> = {
 		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Slack/4.41.105 Chrome/130.0.6723.137 Electron/33.2.1 Safari/537.36",
 	"Another Electron app":
 		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Code/1.95.3 Chrome/128.0.6613.186 Electron/32.2.1 Safari/537.36",
+	"TikTok, iPhone":
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 17_5_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 BytedanceWebview/d8a21c6 musical_ly_34.9.0 JsSdk/2.0 NetType/4G Channel/App Store ByteLocale/en Region/US FalconTag/31CFA6E0-CAE5-4ECF-A13A-ADFCAFC2428F",
+	"TikTok, iPad":
+		"Mozilla/5.0 (iPad; CPU OS 17_5_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 BytedanceWebview/d8a21c6 musical_ly_34.9.0 JsSdk/2.0 NetType/WIFI Channel/App Store ByteLocale/en Region/US FalconTag/31CFA6E0-CAE5-4ECF-A13A-ADFCAFC2428F",
+	"TikTok, iPhone, in Malaysia":
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 17_5_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 BytedanceWebview/d8a21c6 trill_34.9.0 JsSdk/2.0 NetType/4G Channel/App Store ByteLocale/en Region/MY FalconTag/31CFA6E0-CAE5-4ECF-A13A-ADFCAFC2428F",
+	"TikTok, Moto G7":
+		"Mozilla/5.0 (Linux; Android 10; moto g(7) Build/QP6_S30.52-23-13-4; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/108.0.5359.128 Mobile Safari/537.36 musical_ly_2022704050 JsSdk/1.0 NetType/WIFI Channel/googleplay AppName/musical_ly app_version/27.4.5 ByteLocale/en ByteFullLocale/en Region/US Spark/1.2.4-alpha.5 AppVersion/27.4.5 PIA/1.5.10 BytedanceWebview/d8a21c6",
+	"TikTok, Pixel 8":
+		"Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A.240805.005; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/128.0.6613.127 Mobile Safari/537.36 musical_ly_2023705050 JsSdk/1.0 NetType/WIFI Channel/googleplay AppName/musical_ly app_version/37.5.5 ByteLocale/en ByteFullLocale/en Region/US Spark/1.5.8.1-bugfix AppVersion/37.5.5 PIA/2.1.3 BytedanceWebview/d8a21c6",
+	"TikTok Lite, an Android tablet":
+		"Mozilla/5.0 (Linux; Android 8.1.0; Twist Tab Build/OC; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/70.0.3538.110 Safari/537.36trill_400 JsSdk/1.0 NetType/WIFI Channel/googleplay AppName/musically_go app_version/4.0.0 ByteLocale/pt-BR Region/BR",
+	"Douyin, iPhone":
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 aweme_31.9.0 Region/CN AppTheme/light NetType/WIFI JsSdk/2.0 Channel/App ByteLocale/zh ByteFullLocale/zh-Hans-CN WKWebView/1 Bullet/1 aweme/31.9.0 BulletTag/C4F7B8CE-DCC0-492D-934F-923A3909D158 BytedanceWebview/d8a21c6 FalconTag/D8105CFD-2385-4C85-AB6C-7A3DF31B9ACE",
 };
 
 /**

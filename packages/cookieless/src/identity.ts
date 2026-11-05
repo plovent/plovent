@@ -50,6 +50,8 @@
  * someone new the next day, as before.
  */
 
+import SCHEMES from "./schemes.json" with { type: "json" };
+
 /**
  * The network a request came from, as Cloudflare names it on every plan
  * (`request.cf.asn`, `request.cf.asOrganization`). Passed in by the caller:
@@ -136,10 +138,20 @@ export const RELAY_ASNS: ReadonlyMap<number, string> = new Map([
 const RELAY_ORGANIZATION =
 	/\b(?:hosting|vps|vpn|proxy|data ?cent(?:er|re)s?|colocation|servers?|cloud)\b/i;
 
-/** Whether a visitor's network sends one visitor out through many addresses: listed, or named for hosting. */
-export function isRelayNetwork(network: VisitorNetwork | null | undefined): boolean {
+/** Relay ASNs, as a list of them or a map from them. */
+type RelayAsns = ReadonlySet<number> | ReadonlyMap<number, unknown>;
+
+/**
+ * Whether a visitor's network sends one visitor out through many addresses:
+ * listed, or named for hosting. Listed by the current list unless another
+ * is given: a day's hash reads by its scheme's (`relayAsnsOf`).
+ */
+export function isRelayNetwork(
+	network: VisitorNetwork | null | undefined,
+	relays: RelayAsns = RELAY_ASNS,
+): boolean {
 	if (!network) return false;
-	if (network.asn !== null && RELAY_ASNS.has(network.asn)) return true;
+	if (network.asn !== null && relays.has(network.asn)) return true;
 	return network.asOrganization !== null && RELAY_ORGANIZATION.test(network.asOrganization);
 }
 
@@ -193,8 +205,12 @@ function ipv6Prefix(groups: number[], bits: number): string {
  * address exact. An IPv4 address written as IPv6 (`::ffff:192.0.2.1`) is
  * read as IPv4; anything unreadable is hashed as it came.
  */
-export function addressForHash(ip: string, network: VisitorNetwork | null | undefined): string {
-	const relay = isRelayNetwork(network);
+export function addressForHash(
+	ip: string,
+	network: VisitorNetwork | null | undefined,
+	relays: RelayAsns = RELAY_ASNS,
+): string {
+	const relay = isRelayNetwork(network, relays);
 	const v4 = ipv4Of(ip);
 	if (v4) return relay ? `${v4[0]}.${v4[1]}.${v4[2]}.0/${RELAY_IPV4_BITS}` : ip;
 	const v6 = ipv6Of(ip);
@@ -203,7 +219,7 @@ export function addressForHash(ip: string, network: VisitorNetwork | null | unde
 		v6.slice(0, 5).every((group) => group === 0) && v6[5] === 0xffff
 			? `${(v6[6] as number) >> 8}.${(v6[6] as number) & 0xff}.${(v6[7] as number) >> 8}.${(v6[7] as number) & 0xff}`
 			: null;
-	if (mapped) return addressForHash(mapped, network);
+	if (mapped) return addressForHash(mapped, network, relays);
 	return ipv6Prefix(v6, relay ? RELAY_IPV6_BITS : LINK_IPV6_BITS);
 }
 
@@ -286,8 +302,20 @@ const READ = new RegExp(
  * It leaves a version it does not recognise rather than take what may be a
  * device's: a version left costs what it always did, a new id on that
  * update, where a model taken would merge two devices that were apart.
+ *
+ * Read so by scheme 2 and later; scheme 1's reading, `userAgentForHash1`,
+ * is this without ByteDance's tokens.
  */
 export function userAgentForHash(userAgent: string): string {
+	return userAgentForHash1(
+		userAgent.replace(BYTEDANCE, (_match, app: string | undefined, keyed: string | undefined) =>
+			app !== undefined ? `${app}_` : `${keyed}/`,
+		),
+	);
+}
+
+/** Scheme 1's reading of the user agent: every version `READ` matches, and no more. */
+export function userAgentForHash1(userAgent: string): string {
 	return userAgent.replace(
 		READ,
 		(_match, kept: string | undefined, revision: string | undefined, slashed: string | undefined) =>
@@ -296,31 +324,107 @@ export function userAgentForHash(userAgent: string): string {
 }
 
 /**
+ * ByteDance's in-app browsers' tokens that move with an update of the app,
+ * stripped from scheme 2 on, the name kept. TikTok's (`musical_ly`, and
+ * `trill` where it is sold as that), Douyin's (`aweme`) and a module's
+ * (`Rifle`), each its name, an underscore and the app's version (iOS:
+ * `musical_ly_37.5.0`) or build (Android: `musical_ly_2023705050`), never
+ * read by `READ`, which takes a version only after a slash or a space.
+ * And, after a slash, what `READ` leaves of a version that has letters in
+ * it: the WebView's build (`BytedanceWebview/d8a21c6`), its Spark SDK's
+ * (`Spark/1.2.4-alpha.5`), and the UUIDs its containers are tagged with
+ * (`FalconTag/`, `HybridTag/`, `BulletTag/`), which ByteDance does not say
+ * last an install rather than a page, and which, kept, would split a
+ * visitor at each if they did not. With them gone a TikTok visitor is told
+ * apart as Safari's is, by their system and its version.
+ *
+ * Their versions after a slash, `app_version/37.5.0`, `AppVersion/`,
+ * `JsSdk/2.0`, `PIA/1.5.10`, `musical_ly/26.3.0`, are `READ`'s already; the
+ * device and system are kept (`Build/`, `CPU iPhone OS 17_5_1`), and so are
+ * the app's settings (`ByteLocale/en`, `Region/US`, `Channel/googleplay`).
+ * The formats are those in ua-parser's uap-core tests, Matomo's
+ * device-detector fixtures and isbot's, read 2026-11-05.
+ */
+const BYTEDANCE_APP = String.raw`(?<![A-Za-z_])(musical_ly|trill|aweme|Rifle)_\d+(?:\.\d+)*`;
+const BYTEDANCE_KEYED = String.raw`\b(BytedanceWebview|Spark|FalconTag|HybridTag|BulletTag)\/[0-9A-Za-z._-]+`;
+const BYTEDANCE = new RegExp(`${BYTEDANCE_APP}|${BYTEDANCE_KEYED}`, "g");
+
+/** How each version of the user agent's reading reads it, by the number `schemes.json` names it by. */
+const USER_AGENT_READINGS: ReadonlyMap<number, (userAgent: string) => string> = new Map([
+	[1, userAgentForHash1],
+	[2, userAgentForHash],
+]);
+
+/** The user agent's newest reading, which a new scheme reads by. */
+export const CURRENT_USER_AGENT_READING = Math.max(...USER_AGENT_READINGS.keys());
+
+/**
  * How a day's hash reads the address and the user agent, kept with that
  * day's salt (`DaySalt`), so that every hash of a day reads them one way:
  *
  * - **0, PostHog's**: both exactly as the request carries them. A salt kept
  *   with no scheme, made before schemes were kept, is read so, as it was
  *   used so.
- * - **1, Plovent's**: `addressForHash` and `userAgentForHash`. Every salt
- *   made since.
+ * - **1 and on, Plovent's**: `addressForHash`, by the relay ASNs the
+ *   scheme names, and the user agent by the reading it names, each in
+ *   `schemes.json`: 1, the first, `userAgentForHash1` and the hand-kept
+ *   list; 2, with ByteDance's in-app browsers' versions taken out too
+ *   (`userAgentForHash`).
  *
  * Changing how either reads a visitor is a new scheme, made the current
  * one, the old one kept here until the last salt made under it is gone, 108
  * hours after its day began: then the change starts at a day's salt, and a
- * day's visitors are never split by its deploy. `scheme-guard.test.ts` holds
- * every scheme to the readings recorded for it
- * (`fixtures/scheme-readings.json`), and fails where one reads differently;
- * `pnpm hash-schemes --record` records a new scheme's and refuses to change
- * one recorded.
+ * day's visitors are never split by its deploy. A new list of relay ASNs is
+ * a new scheme too (`scripts/relay-asns.ts`), so a deployment takes one up
+ * at a day's salt, never during a day. `scheme-guard.test.ts` holds every
+ * scheme to the readings recorded for it (`fixtures/scheme-readings.json`)
+ * and fails where one reads differently; `pnpm hash-schemes --add-scheme`
+ * adds one for the newest reading and list and records it, and `--record`
+ * refuses to change a reading recorded.
  */
 export type HashScheme = number;
+
+/** A scheme as `schemes.json` keeps it. */
+interface SchemeEntry {
+	/** When it was added. */
+	since: string;
+	/** Its reading of the user agent (`USER_AGENT_READINGS`). */
+	userAgent: number;
+	/** The relay ASNs it groups addresses on, ascending. */
+	relayAsns: number[];
+}
+
+/** How a scheme reads, as `inputsForHash` reads by it. */
+interface Reading {
+	userAgent: (userAgent: string) => string;
+	relays: ReadonlySet<number>;
+	relayAsns: number[];
+}
 
 /** PostHog's: the address and user agent as the request carries them. */
 export const POSTHOG_SCHEME: HashScheme = 0;
 
-/** The scheme every new salt is made under. */
-export const CURRENT_SCHEME: HashScheme = 1;
+/** Every scheme after PostHog's, by number. A scheme naming a reading this code lacks is a mistake the tests catch. */
+const READINGS: ReadonlyMap<HashScheme, Reading> = new Map(
+	Object.entries(SCHEMES as Record<string, SchemeEntry>).map(([scheme, entry]) => {
+		const userAgent = USER_AGENT_READINGS.get(entry.userAgent);
+		if (!userAgent)
+			throw new Error(`scheme ${scheme} reads the user agent by ${entry.userAgent}, unknown`);
+		return [
+			Number(scheme),
+			{ userAgent, relays: new Set(entry.relayAsns), relayAsns: entry.relayAsns },
+		] as const;
+	}),
+);
+
+/** Every scheme this code reads, PostHog's first: each held to its recorded readings (`scheme-guard.ts`). */
+export const KNOWN_SCHEMES: readonly HashScheme[] = [
+	POSTHOG_SCHEME,
+	...[...READINGS.keys()].sort((a, b) => a - b),
+];
+
+/** The scheme every new salt is made under: the newest. */
+export const CURRENT_SCHEME: HashScheme = Math.max(...KNOWN_SCHEMES);
 
 /**
  * The scheme a salt was kept with: none, from before schemes were kept, is
@@ -329,15 +433,22 @@ export const CURRENT_SCHEME: HashScheme = 1;
  */
 export function schemeOf(kept: unknown): HashScheme {
 	if (kept === null || kept === undefined) return POSTHOG_SCHEME;
-	return kept === 0 || kept === 1 ? kept : CURRENT_SCHEME;
+	return typeof kept === "number" && KNOWN_SCHEMES.includes(kept) ? kept : CURRENT_SCHEME;
 }
-
-/** Every scheme this code reads, PostHog's first: each held to its recorded readings (`scheme-guard.ts`). */
-export const KNOWN_SCHEMES: readonly HashScheme[] = [POSTHOG_SCHEME, 1];
 
 /** The ASNs a scheme reads as relays, ascending; none for PostHog's, which reads no network. */
 export function relayAsnsOf(scheme: HashScheme): number[] {
-	if (scheme === POSTHOG_SCHEME) return [];
+	return [...(READINGS.get(scheme)?.relayAsns ?? [])];
+}
+
+/** The user agent reading a scheme reads by; null for PostHog's, which reads none. */
+export function userAgentReadingOf(scheme: HashScheme): number | null {
+	const entry = (SCHEMES as Record<string, SchemeEntry>)[String(scheme)];
+	return entry ? entry.userAgent : null;
+}
+
+/** The current relay list's ASNs, ascending, which a new scheme reads by. */
+export function currentRelayAsns(): number[] {
 	return [...RELAY_ASNS.keys()].sort((a, b) => a - b);
 }
 
@@ -349,5 +460,9 @@ export function inputsForHash(
 	network: VisitorNetwork | null | undefined,
 ): { ip: string; userAgent: string } {
 	if (scheme === POSTHOG_SCHEME) return { ip, userAgent };
-	return { ip: addressForHash(ip, network), userAgent: userAgentForHash(userAgent) };
+	const reading = (READINGS.get(scheme) ?? READINGS.get(CURRENT_SCHEME)) as Reading;
+	return {
+		ip: addressForHash(ip, network, reading.relays),
+		userAgent: reading.userAgent(userAgent),
+	};
 }

@@ -18,10 +18,13 @@
 import { ADDRESSES, DISTINCT, NETWORKS, OS_APART, OS_UPDATES, UPDATES } from "./identity.corpus.ts";
 import {
 	CURRENT_SCHEME,
+	CURRENT_USER_AGENT_READING,
+	currentRelayAsns,
 	type HashScheme,
 	inputsForHash,
 	KNOWN_SCHEMES,
 	relayAsnsOf,
+	userAgentReadingOf,
 	type VisitorNetwork,
 } from "./identity.ts";
 
@@ -50,8 +53,10 @@ export interface SchemeFixture {
 /** What a failure says to do. */
 export const GUARD_ADVICE =
 	"A salt is kept with the scheme it was made under and every hash of its day reads by that scheme, " +
-	"so a scheme's reading may never change. Keep the old reading as it was, make the new one a new " +
-	"scheme number, the current one (identity.ts), and record it with `pnpm hash-schemes --record`. " +
+	"so a scheme's reading may never change. Keep the old reading as it was (a new user agent reading " +
+	"is a new entry in identity.ts's USER_AGENT_READINGS; a new relay list is relay-asns.json's), and " +
+	"make the new one a new scheme number, the current one, with `pnpm hash-schemes --add-scheme`, " +
+	"which records it. " +
 	"Keep the old scheme until 108 hours after its successor is deployed, when its last salt is deleted.";
 
 /** The address user agents are read with, and the user agent addresses are read with. */
@@ -176,6 +181,19 @@ export async function differences(fixture: SchemeFixture, scheme: HashScheme): P
  */
 export async function check(fixture: SchemeFixture): Promise<string[]> {
 	const found: string[] = [];
+	if (userAgentReadingOf(CURRENT_SCHEME) !== CURRENT_USER_AGENT_READING) {
+		found.push(
+			`the current scheme, ${CURRENT_SCHEME}, reads the user agent by reading ` +
+				`${userAgentReadingOf(CURRENT_SCHEME)}, not the newest, ${CURRENT_USER_AGENT_READING}: ` +
+				"add a scheme for it with `pnpm hash-schemes --add-scheme`",
+		);
+	}
+	if (relayAsnsOf(CURRENT_SCHEME).join(",") !== currentRelayAsns().join(",")) {
+		found.push(
+			`the current scheme, ${CURRENT_SCHEME}, reads by other relay ASNs than the current list ` +
+				"(relay-asns.json): add a scheme for the list with `pnpm hash-schemes --add-scheme`",
+		);
+	}
 	if (!fixture.schemes[String(CURRENT_SCHEME)]) {
 		found.push(`the current scheme, ${CURRENT_SCHEME}, has no readings recorded`);
 	}
