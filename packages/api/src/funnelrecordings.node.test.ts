@@ -221,7 +221,7 @@ describe.skipIf(!hasDuckDb())("a funnel's actors with their recordings", () => {
 		]);
 	});
 
-	it("needs session_recording:read, a deployment that records, and a funnel's steps", async () => {
+	it("needs session_recording:read, a deployment that records, and a funnel's steps or a trend's numbers", async () => {
 		const { call, issue } = await setup();
 		const people = await issue(["person:read"]);
 		const asked = { kind: "actors", question: FUNNEL, step: 2, include_recordings: true };
@@ -236,18 +236,15 @@ describe.skipIf(!hasDuckDb())("a funnel's actors with their recordings", () => {
 		const unrecorded = await setup({ recordings: undefined });
 		expect((await unrecorded.call("/v0/query", asked)).body.code).toBe("not_configured");
 
-		const trend = await call("/v0/query", {
+		// A trend's numbers list theirs (`trendrecordings.node.test.ts`); stickiness' not yet.
+		const stickiness = await call("/v0/query", {
 			kind: "actors",
-			question: {
-				kind: "trend",
-				window: FUNNEL.window,
-				series: [{ event: "step one" }],
-				interval: "total",
-			},
+			question: { kind: "stickiness", window: FUNNEL.window, series: [{ event: "step one" }] },
+			intervals: 1,
 			include_recordings: true,
 		});
-		expect(trend.status).toBe(501);
-		expect(trend.body.attr).toBe("include_recordings");
+		expect(stickiness.status, JSON.stringify(stickiness.body)).toBe(501);
+		expect(stickiness.body.attr).toBe("include_recordings");
 		const trends = await call("/v0/query", {
 			...asked,
 			step: undefined,

@@ -53,7 +53,7 @@ import {
 	trendActorRows,
 	trendQuery,
 } from "./trends.ts";
-import { actorsPlan } from "./actors.ts";
+import { actorsPlan, MATCHED_EVENTS, matchedEventsPlan } from "./actors.ts";
 import {
 	binLabel,
 	breakdownValue,
@@ -1141,6 +1141,123 @@ describe.skipIf(!hasDuckDb())("trends, through DuckDB, against the definitions",
 			const order = actors.map((row) => [Number(row.events), String(row.actor)] as const);
 			expect(order).toEqual([...order].sort((a, b) => b[0] - a[0] || (a[1] < b[1] ? -1 : 1)));
 		}
+	});
+
+	it("lists each actor's events in a session, as PostHog's matching events: those the cell counts, a first time's first", async () => {
+		const local = { project: "test", catalog: LOCAL_CATALOG, dialect: "duckdb" } as const;
+		const DAY = 86_400_000;
+		type Event = (typeof fixture.events)[number];
+		// An event as a row lists it: its id, stored twice now and then with another session, its session and window.
+		const keyOf = (e: Event) => {
+			const window = e.properties.$window_id;
+			return `${e.event_id} ${e.session_id} ${typeof window === "string" ? window : null}`;
+		};
+		const personOf = (key: string) => fixture.overrides.get(key) ?? key;
+		const sessioned = (event: Event) => event.session_id !== null && event.session_id !== "";
+		/**
+		 * The events of each actor a day counts, in a session: of `event` (any
+		 * where null), from `back` days before it, as PostHog's actors query
+		 * reads an active math's, and never before the window.
+		 */
+		const counted =
+			(
+				query: TrendQuery,
+				event: string | null,
+				actor: (e: Event) => string | undefined,
+				back = 0,
+			) =>
+			(period: number) => {
+				const start = trendPeriods(query)[period] as number;
+				const from = back > 0 ? start - back * DAY : Math.max(start, query.window.from.getTime());
+				const out = new Map<string, Set<string>>();
+				for (const e of fixture.events) {
+					if (event !== null && e.event !== event) continue;
+					if (e.timestamp < from || e.timestamp >= start + DAY) continue;
+					if (e.timestamp >= query.window.to.getTime() || !sessioned(e)) continue;
+					const who = actor(e);
+					if (who === undefined) continue;
+					out.set(who, (out.get(who) ?? new Set()).add(keyOf(e)));
+				}
+				return out;
+			};
+		const person = (e: Event) => personOf(e.person_key);
+		const total = trend({ series: [{ event: "$pageview", math: "total" }] });
+		const dau = trend({ series: [{ event: "click", math: "dau" }] });
+		const weekly = trend({ series: [{ event: null, math: "weekly_active" }] });
+		const group = trend({ series: [{ event: null, math: "dau", group: "company" }] });
+		// A first time's one event: the person's first of the name ever, where it falls in the day.
+		const firsts = trend({
+			window: { from: new Date(FIXTURE_FROM - 4 * DAY), to: new Date(FIXTURE_TO) },
+			series: [{ event: "click", math: "first_time_for_user" }],
+		});
+		const firstOf = new Map<string, Event>();
+		for (const e of fixture.events) {
+			if (e.event !== "click") continue;
+			const was = firstOf.get(person(e));
+			if (
+				!was ||
+				e.timestamp < was.timestamp ||
+				(e.timestamp === was.timestamp && e.event_id < was.event_id)
+			)
+				firstOf.set(person(e), e);
+		}
+		const firstIn = (period: number) => {
+			const start = trendPeriods(firsts)[period] as number;
+			const out = new Map<string, Set<string>>();
+			for (const [who, e] of firstOf) {
+				if (e.timestamp < Math.max(start, firsts.window.from.getTime())) continue;
+				if (e.timestamp >= start + DAY || !sessioned(e)) continue;
+				out.set(who, new Set([keyOf(e)]));
+			}
+			return out;
+		};
+		const cases: Array<[string, TrendQuery, (period: number) => Map<string, Set<string>>]> = [
+			["a count", total, counted(total, "$pageview", person)],
+			["dau", dau, counted(dau, "click", person)],
+			["weekly actives", weekly, counted(weekly, null, person, 6)],
+			// An empty key is no group, as PostHog leaves empty groups out.
+			["a group's dau", group, counted(group, null, (e) => e.groups?.company || undefined)],
+			["first times", firsts, firstIn],
+		];
+		let checked = 0;
+		for (const [what, query, want] of cases) {
+			for (let period = 0; period < trendPeriods(query).length; period++) {
+				const cell = { series: 0, period };
+				const actors = (
+					await engine.run(actorsPlan(trendActorRows(query, cell, local), { limit: 10_000 }, local))
+				).rows.map((row) => String(row.actor));
+				const expected = want(period);
+				const rows =
+					actors.length === 0
+						? []
+						: (
+								await engine.run(
+									matchedEventsPlan(
+										trendActorRows(query, { ...cell, matched: true }, local),
+										actors,
+									),
+								)
+							).rows;
+				const got = new Map<string, Set<string>>();
+				for (const row of rows) {
+					const actor = String(row.actor);
+					const key = `${String(row.meid)} ${String(row.msid)} ${row.mwid === null || row.mwid === undefined ? null : String(row.mwid)}`;
+					got.set(actor, (got.get(actor) ?? new Set()).add(key));
+				}
+				// The latest 100 an actor, where there are more.
+				for (const [actor, ids] of expected) {
+					if (ids.size > MATCHED_EVENTS) {
+						expect(got.get(actor)?.size).toBe(MATCHED_EVENTS);
+						expected.set(actor, got.get(actor) as Set<string>);
+					}
+				}
+				const sorted = (map: Map<string, Set<string>>) =>
+					[...map].map(([actor, ids]) => [actor, [...ids].sort()] as const).sort();
+				expect(sorted(got), `${what}, period ${period}`).toEqual(sorted(expected));
+				checked += rows.length;
+			}
+		}
+		expect(checked).toBeGreaterThan(100);
 	});
 
 	it.each(["sum", "avg", "min", "max", "median", "p75", "p99"] as TrendMath[])(

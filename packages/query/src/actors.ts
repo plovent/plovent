@@ -41,6 +41,19 @@ export interface ActorRows {
 	matched?: boolean;
 }
 
+/** An event's session, id and window, as rows that carry it name them. */
+export const MATCHED_SELECT = [
+	{ column: "session_id", as: "msid" },
+	{ column: "event_id", as: "meid" },
+	{ column: "window_id", as: "mwid" },
+] as const;
+
+/**
+ * The most of an actor's events listed with their recordings: PostHog's
+ * `groupUniqArray(100)` of a trend's `matching_events`.
+ */
+export const MATCHED_EVENTS = 100;
+
 export interface ActorsPage {
 	/** Rows to show; one more is read, which says there is another page. */
 	limit: number;
@@ -127,5 +140,41 @@ LIMIT ${Math.trunc(page.limit) + 1}`;
 		tables: unique(scans.filter((scan) => !scan.ingest).map((scan) => scan.table)),
 		source: "raw",
 		scans,
+	};
+}
+
+/**
+ * The events some of a cell's actors are counted at, for their recordings:
+ * PostHog's trends' `matching_events`, `groupUniqArray(100)` of each actor's
+ * events' `(timestamp, uuid, $session_id, $window_id)`. `rows` carry each
+ * event (`msid`, `meid`, `mwid`, as a trend's `matched` cell's do); read
+ * again for the actors of a page, a row an event: each event once, those in
+ * no session left out, as no recording holds them, and of the rest the
+ * latest 100 an actor (`MATCHED_EVENTS`), where PostHog keeps any 100.
+ */
+export function matchedEventsPlan(rows: ActorRows, actors: readonly string[]): QueryPlan {
+	if (actors.length === 0) throw new Error("A page's matched events are of its actors");
+	const sql = `${rows.ctes.length ? `WITH ${rows.ctes.join(",\n")}\n` : ""}SELECT actor, ts, msid, meid, mwid
+FROM (
+    SELECT actor, ts, msid, meid, mwid,
+        row_number() OVER (PARTITION BY actor ORDER BY ts DESC, meid) AS n
+    FROM (
+        SELECT r.actor, r.ts, r.msid, r.meid, r.mwid
+        FROM (${rows.sql}) r
+        WHERE r.actor IN (${actors.map((actor) => literal(actor)).join(", ")})
+          AND r.msid IS NOT NULL
+          AND r.msid <> ''
+        GROUP BY r.actor, r.ts, r.msid, r.meid, r.mwid
+    ) e
+) m
+WHERE n <= ${MATCHED_EVENTS}`;
+	return {
+		sql,
+		reads: unique(
+			rows.scans.filter((scan) => scan.table === "events").flatMap((scan) => scan.columns),
+		),
+		tables: unique(rows.scans.filter((scan) => !scan.ingest).map((scan) => scan.table)),
+		source: "raw",
+		scans: rows.scans,
 	};
 }
