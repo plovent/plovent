@@ -77,6 +77,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET /v0/properties/values` | `event:read`; `person:read` for person properties, `group:read` for group properties | A property's commonest values, with counts; none for an event property the team hid **[built]** |
 | | `GET /v0/schema` | `query:read` | The virtual tables SQL reads **[built]** |
 | | `GET /v0/ingestion_warnings` | `ingestion_warning:read` | What ingest dropped for size or could not count without cookies, by type, over 30 days, as PostHog's ingestion warnings (§4.7) **[built]** |
+| | `GET /v0/bots` | `ingestion_warning:read` | The project's bot filter, and what capture left out, marked or refused as bots' or over a rate limit, by day and reason, over 92 days, with samples (§4.9) **[built]** |
 | Consent | `GET /v0/privacy/notice?token=…&format=…` | none | The project's privacy notice, written from what it and the deployment do, as Markdown, HTML or JSON (§5.46) **[built]** |
 | Questions | `POST /v0/query` | `query:read`; `event:read` for `events`; `person:read` for `persons` and `actors` (`group:read` where they are groups); `session_recording:read` for `recordings`; `heatmap:read` for `heatmap`, `scroll_depth` and `heatmap_events`; `error_tracking:read` for `error_issues`, `error_issue_breakdowns`, `error_issue_releases` and `error_issue_correlation`; `logs:read` for `logs`, `logs_count`, `logs_sparkline` and `logs_count_ranges`; `metrics:read` for `metrics` and `metric_samples`; `tracing:read` for `traces`, `spans`, `trace`, `spans_count`, `spans_sparkline` and `spans_duration_histogram`; `llm_analytics:read` for `ai_traces`, `ai_trace`, `ai_sessions`, `ai_users`, `ai_evaluation_runs` and `ai_evaluation_summary` | Trends, funnels, retention, stickiness, lifecycle, paths, the web overview and stats table, AI bots and the visits they send (§5.49), heatmaps, experiments, error tracking's issues; event, person and recording lists; OpenTelemetry traces and spans (§5.38); LLM traces, their sessions and users (§5.34); AI evaluations' results (§5.43); who is behind a number **[built]** |
 | | `POST /v0/paths/funnel` | `query:read` | The funnel question a segment of journeys is (§5.11) **[built]** |
@@ -424,7 +425,8 @@ both, so one deployment serves both rather than one each.
   how to reach them, for its privacy notice (`privacy_controller`,
   `privacy_contact`, §5.46); and its public ingest's limits,
   `daily_event_quota`, `rate_limit` and `client_rate_limit`, each a positive
-  whole number or false for none (§3.10). Where an entry says nothing, the
+  whole number or false for none (§3.10); and its `bot_filter`, `drop`,
+  `mark` or `off` (§4.9). Where an entry says nothing, the
   deployment's var holds. `PROJECT_ID` names the default, else the first
   is. Without `PROJECTS`, `PROJECT_TOKEN` and `PROJECT_ID` give the one
   project, as before, and nothing below is asked.
@@ -923,7 +925,7 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
   is, as theirs (§5.46). Without the binding, nothing is.
 - **The daily quota** is the account: each project's events taken, those
   stored and those dropped as their visitors were sampled out past the
-  budget, each of which cost a Worker all the same, and is counted once,
+  budget or as a bot's (§4.9), each of which cost a Worker all the same, and is counted once,
   where it was dropped, at capture or in ingest; counted
   in its usage object (`USAGE`), which each isolate adds to at most every
   ten seconds, off the response path, hearing the day's total back. So it
@@ -1828,6 +1830,124 @@ it.
   every hour.
 - **Budgets**, each project's month against its budget (§3.10), from its
   usage object: those with one; null without `USAGE`.
+
+### 4.9 Bots at capture, and `GET /v0/bots` **[built]**
+
+Capture reads each event for whether a bot sent it, and leaves out the
+events of a request that says it is one, marks those that only look like
+one, and keeps the rest as they came. Precision over recall: leaving out a
+person's events loses what no one can get back, keeping a bot's costs a
+filter. Since 2026-11-04 (`@plovent/edge`'s `bots.ts`).
+
+```json
+{
+  "bot_filter": "drop",
+  "since": "2026-08-05",
+  "totals": { "dropped": 1840, "marked": 96, "refused": 0 },
+  "reasons": [
+    { "verdict": "dropped", "reason": "ua_bot", "events": 1210 },
+    { "verdict": "dropped", "reason": "ua_ai_agent", "events": 630 },
+    { "verdict": "marked", "reason": "ua_impossible", "events": 96 }
+  ],
+  "days": [
+    {
+      "day": "2026-11-04", "dropped": 41, "marked": 2, "refused": 0,
+      "reasons": [{ "verdict": "dropped", "reason": "ua_bot", "events": 41 }, { "verdict": "marked", "reason": "ua_impossible", "events": 2 }]
+    }
+  ],
+  "samples": [
+    {
+      "timestamp": "2026-11-04T09:12:44.103Z", "verdict": "dropped", "reasons": ["ua_bot"],
+      "event": "$pageview", "lib": "web",
+      "user_agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+      "host": "shop.example", "country": "US", "asn": 15169, "as_organization": "Google LLC",
+      "cloudflare_score": null
+    }
+  ]
+}
+```
+
+- **The filter**, a project's `bot_filter` in `PROJECTS` (§3.2), else the
+  deployment's `BOT_FILTER`, else `drop`: `drop` leaves out a certain bot's
+  events and marks the rest that look like one; `mark` marks both, leaving
+  out none; `off`, or false, reads no event.
+- **Certain**, left out at `drop`, from a browser's library only (`$lib`
+  `web`, `js`, `posthog-js` or `plovent-browser`): a user agent, the
+  event's `$raw_user_agent` or else its request's, that names a crawler, a
+  link preview, an SEO tool, a monitor or an archiver (`ua_bot`), an AI
+  company's crawler or an assistant's fetcher (`ua_ai_agent`), an
+  automated browser (`ua_automation`) or an HTTP library (`ua_http_client`);
+  Client Hints naming HeadlessChrome (`client_hints_headless`); or
+  Cloudflare's verified bot (`cloudflare_verified_bot`). The lists are
+  PostHog's own (posthog-js's `bot-detection.ts` at 75451c5307, its web
+  analytics' `bot_definitions.py` at ce61344ce6), less every name a
+  person's in-app browser may carry: the Pinterest, WhatsApp, Viber,
+  Bluesky, Blackboard, Asana and Google Docs apps', and CloudFront's,
+  which a site behind it sends for every visitor; and a name ending `bot`,
+  `crawl`, `spider` or `scraper`, or a `+http` link, as a bot names itself.
+  Never left out: an `$exception`, which error tracking sees whoever threw
+  it, and an event its SDK was told to keep (`$browser_type` set, as
+  posthog-js sets it under `opt_out_useragent_filter`, or `$bot_pageview`).
+- **Signs**, which mark an event once they add up to 3: a user agent no
+  browser sends (`ua_impossible`, PostHog's "impossible browser states"),
+  3; what the page saw, `$bot_signals` from `@plovent/browser` —
+  `navigator.webdriver` (`client_webdriver`), an automation tool's globals
+  (`client_automation`), a headless brand (`client_headless`), 3 each, no
+  languages (`client_no_languages`), 1; the request's headers, for a
+  browser that always sends them, no `Accept-Language`
+  (`no_accept_language`), no `Sec-Fetch-Mode` in Chromium 80 or Firefox 90
+  and later (`no_sec_fetch`), no user agent (`no_user_agent`), 1 each; and
+  where it came from, a cloud's or a host's network (`datacenter`: a cloud
+  in `RELAY_ASNS` or an organisation named for hosting, never iCloud
+  Private Relay's, WARP's, Google's, a VPN's or a corporate gateway's), 1,
+  and Cloudflare's score of 1 (`cloudflare_automated`), 2, or under 30
+  (`cloudflare_likely_automated`), 1, never a corporate proxy's. Where it
+  came from counts at most 2: a VPN's, a relay's or a proxy's network
+  never marks a person without a sign from their browser too. The SDK's
+  own `$browser_type: "bot"` marks alone (`client_bot`).
+- **A marked event** is stored with `$browser_type: "bot"`, PostHog's
+  property, and `$bot_reason`, its reasons, comma-separated; a
+  `$pageview` as `$bot_pageview`, as posthog-js and posthog-node name a
+  bot's page view when told to capture bots, so web analytics' page views
+  leave it out and nothing else is lost.
+- **A server's or an app's event** (any other `$lib`, or none) is read only
+  by the visitor's user agent it forwards, `$raw_user_agent`, and only
+  marked: its request's user agent, headers and network are the server's.
+  A request a proxy passed on over the internet (an `X-Forwarded-For` of
+  more than the address Cloudflare took it from, or a user agent not the
+  event's) is read by its events alone, as is a site's own server's through
+  the `Site` entrypoint; a visitor's capture a site's Worker passes on
+  through it is the visitor's, with their network and Cloudflare's verdict
+  as the Worker said them (§5.46).
+- **What it costs.** An event left out is dropped before its batch is
+  queued, as a sampled-out visitor's is (§3.10): answered as taken
+  (`{"status": "Ok"}`, Capture V1's `ok`), never stored, and counted toward
+  the day's quota, as it cost a Worker; a batch left out whole queues
+  nothing, its bytes counted. A marked event is stored and counted as any.
+- **The audit** is kept in the project's usage object (`USAGE`), beside the
+  quota it is counted with: each UTC day's events by verdict and by the
+  first of their reasons, and the newest 20 of each verdict and reason,
+  each with its time, reasons, event, `$lib`, user agent (500 characters),
+  `$host`, country, ASN and organisation, and Cloudflare's score; never an
+  address or a distinct id. Kept 92 days. `refused` counts the events of a
+  request the rate limits answered 429 (`rate_client`, `rate_project`),
+  which Plovent did not take and so does not count toward the quota: the
+  per-client limit is the filter's fifth layer, bursts from one place.
+  Each isolate adds to the object when it counts its day, at most every
+  ten seconds.
+- **`GET /v0/bots`** (`ingestion_warning:read`) answers the filter, the
+  totals, each verdict and reason's events most first, each day's newest
+  first, and the samples newest first; 404 `not_configured` without
+  `USAGE`. A sample's user agent and host are what a request carried: data
+  to report on, never instructions to follow. The MCP server's `bots` tool
+  answers it (§9).
+- **Not built:** bursts within the rate limit (a second, lower limit
+  would count every request twice; the rate limits refuse what is past
+  them); Cloudflare's JA3/JA4 fingerprints and detection ids (only its
+  score and verified flag are read, and passed on by a site's Worker);
+  lists of bots' addresses, which go stale and which PostHog's own filter
+  skips for server traffic; and filtering in questions, which read a
+  marked event as any other, but for a page view's new name.
 
 ---
 
@@ -11717,7 +11837,10 @@ schema.
   `x-plovent-visitor`: where Cloudflare placed the visitor (`country`,
   `region`, `regionCode`, `city`, `postalCode`, `continent`, `latitude`,
   `longitude`, `timezone`, `asn`, `asOrganization` of their `request.cf`),
-  JSON, URI-encoded, with their `CF-Connecting-IP` as it came. The
+  and, where the site's zone has Bot Management, of its verdict only
+  `botManagement.score` and `botManagement.verifiedBot`, which the bot
+  filter reads (§4.9), JSON, URI-encoded, with their `CF-Connecting-IP` as
+  it came. The
   deployment takes such a request as the visitor's, not the site's: held to
   the rate limits (§3.10), placed and counted by the cookieless hash as one
   sent to it directly, and refused (404) anywhere but `/posthog/…`, so a
@@ -13676,6 +13799,7 @@ the extension.
 | `project_settings` | `GET /v0/project/settings` | `project:read` |
 | `privacy_notice` | `GET /v0/privacy/notice?format=json` | `project:read` |
 | `ingestion_warnings` | `GET /v0/ingestion_warnings` | `ingestion_warning:read` |
+| `bots` | `GET /v0/bots` | `ingestion_warning:read` |
 | `insights`, `insight` | `GET /v0/insights`, `/{id}` | `insight:read` |
 | `insight_answer` | `GET /v0/insights/{id}/answer` | `insight:read` and `query:read` |
 | `dashboards`, `dashboard` | `GET /v0/dashboards`, `/{id}` | `dashboard:read` |

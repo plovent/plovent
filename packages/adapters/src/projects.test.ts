@@ -212,6 +212,37 @@ describe("StaticProjectRegistry", () => {
 		expect(refused({ cloudflare_hosts: ["x.com"] })).toThrow("names no zone");
 	});
 
+	it("takes each project's bot filter over the deployment's, and refuses one it doesn't know", async () => {
+		const registry = StaticProjectRegistry.fromVars({
+			BOT_FILTER: "mark",
+			PROJECTS: [
+				{ id: "shop", token: "phc_shop" },
+				{ id: "blog", token: "phc_blog", bot_filter: "drop" },
+				{ id: "lab", token: "phc_lab", bot_filter: false },
+			],
+		});
+		expect((await registry.byToken("phc_shop"))?.bot_filter).toBe("mark");
+		expect((await registry.byToken("phc_blog"))?.bot_filter).toBe("drop");
+		expect((await registry.byToken("phc_lab"))?.bot_filter).toBe("off");
+		// Neither says: the deployment's default, which capture holds.
+		const unset = StaticProjectRegistry.fromVars({ PROJECTS: [{ id: "a", token: "phc_a" }] });
+		expect(await unset.byToken("phc_a")).not.toHaveProperty("bot_filter");
+		const single = StaticProjectRegistry.fromVars({
+			PROJECT_TOKEN: "phc_one",
+			PROJECT_ID: "one",
+			BOT_FILTER: "off",
+		});
+		expect((await single.byToken("phc_one"))?.bot_filter).toBe("off");
+		expect(() =>
+			StaticProjectRegistry.fromVars({
+				PROJECTS: [{ id: "a", token: "phc_a", bot_filter: "strict" }],
+			}),
+		).toThrow('PROJECTS[0]: BOT_FILTER must be drop, mark, off or false, not "strict"');
+		expect(() =>
+			StaticProjectRegistry.fromVars({ BOT_FILTER: true, PROJECTS: [{ id: "a", token: "phc_a" }] }),
+		).toThrow("BOT_FILTER must be drop, mark, off or false");
+	});
+
 	it("takes PROJECT_ID as the default where PROJECTS lists it", () => {
 		const registry = StaticProjectRegistry.fromVars({
 			PROJECTS: SITES,

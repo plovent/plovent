@@ -1,3 +1,4 @@
+import { cloudflareVerdictOf } from "@plovent/edge";
 import { describe, expect, it } from "vitest";
 import { placeOf, PROXIED_HEADER, proxiedVisitor } from "./proxied.ts";
 
@@ -23,6 +24,17 @@ describe("a visitor's capture a site passed on", () => {
 		expect(visitor.headers.get(PROXIED_HEADER)).toBeNull();
 		expect(visitor.headers.get("cf-connecting-ip")).toBe("203.0.113.9");
 		expect(await visitor.text()).toBe("batch");
+	});
+
+	it("carries Bot Management's verdict on them where their site's zone has it, as the bot filter reads it", () => {
+		const visitor = proxiedVisitor(
+			marked("/posthog/e/", { country: "US", botManagement: { score: 2, verifiedBot: false } }),
+		);
+		if (!(visitor instanceof Request)) throw new Error("not passed on");
+		expect(cloudflareVerdictOf(placeOf(visitor))).toEqual({ score: 2, verifiedBot: false });
+		const without = proxiedVisitor(marked("/posthog/e/", { country: "US" }));
+		if (!(without instanceof Request)) throw new Error("not passed on");
+		expect(cloudflareVerdictOf(placeOf(without))).toBeNull();
 	});
 
 	it("is refused outside capture's paths, so a visitor can't ask what the site's server may", () => {

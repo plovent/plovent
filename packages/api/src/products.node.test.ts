@@ -71,6 +71,8 @@ const LOOP_SEGMENTS = new Set<string | undefined>([
 	"privacy",
 	"group_types",
 	"ingestion_warnings",
+	// What capture left out as bots' (§4.9): ingestion's, as its warnings are.
+	"bots",
 	"tokens",
 	// The deployment's own health (§4.8): no product's.
 	"health",

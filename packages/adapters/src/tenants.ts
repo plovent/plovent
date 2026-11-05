@@ -8,7 +8,7 @@
  * be extended to gate reads.
  */
 
-import { assertProjectId, type Tenant, type TenantResolver } from "@plovent/ingest";
+import { assertProjectId, type BotFilter, type Tenant, type TenantResolver } from "@plovent/ingest";
 
 /**
  * A project's person-processing switches, under PostHog's names. Every one is
@@ -26,6 +26,7 @@ export type TenantSettings = Pick<
 	| "monthly_budget"
 	| "rate_limit"
 	| "client_rate_limit"
+	| "bot_filter"
 >;
 
 /** The `wrangler.jsonc` vars that set them, for self-deploy. */
@@ -84,7 +85,21 @@ export function tenantSettingsFromVars(vars: object): TenantSettings {
 			console_logs: flag("SESSION_RECORDING_CONSOLE_LOGS") ?? true,
 		};
 	}
+	const bots = botFilterOf("BOT_FILTER", read("BOT_FILTER"));
+	if (bots !== undefined) settings.bot_filter = bots;
 	return settings;
+}
+
+/**
+ * What capture does with a bot's events (API.md §4.9), as a var or a
+ * `PROJECTS` entry sets it: `drop`, `mark` or `off`, or false for off.
+ * Undefined where unset; anything else refused at startup, as a switch is.
+ */
+export function botFilterOf(name: string, value: unknown): BotFilter | undefined {
+	if (value === undefined || value === "") return undefined;
+	if (value === false || value === "false") return "off";
+	if (value === "drop" || value === "mark" || value === "off") return value;
+	throw new Error(`${name} must be drop, mark, off or false, not ${JSON.stringify(value)}`);
 }
 
 /**
@@ -179,6 +194,11 @@ export class KVTenantResolver implements TenantResolver {
 					person_last_seen_at_enabled: record.person_last_seen_at_enabled === true,
 					heatmaps_opt_in: record.heatmaps_opt_in === true,
 					capture_dead_clicks: record.capture_dead_clicks === true,
+					...(record.bot_filter === "drop" ||
+					record.bot_filter === "mark" ||
+					record.bot_filter === "off"
+						? { bot_filter: record.bot_filter }
+						: {}),
 				}
 			: null;
 

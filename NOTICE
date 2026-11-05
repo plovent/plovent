@@ -1437,6 +1437,24 @@ PostHog's ingestion warnings — https://github.com/PostHog/posthog
     packages/api/src/ingestion-warnings.node.test.ts
       its tests' cases, from posthog/api/test/test_ingestion_warnings.py
 
+PostHog's bot detection — https://github.com/PostHog/posthog and
+https://github.com/PostHog/posthog-js
+  MIT License (everything outside posthog's ee/ directory, and posthog-js's
+  packages/core), Copyright (c) 2020-2026 PostHog Inc. Drawn on, each credited
+  at the point of use (API.md §4.9):
+
+    packages/edge/src/bots.ts
+      the user agents of bots, AI agents and automated browsers, a selection,
+      from posthog-js packages/core/src/utils/bot-detection.ts at
+      75451c5307027347cc442c7f8c62747e5daf7f56 and posthog
+      products/web_analytics/backend/hogql_queries/bot_definitions.py at
+      ce61344ce6464b46051755b4ab520eb134a466cf; its "impossible browser
+      states", from the same; the browser libraries whose requests are read
+      (`web`, `js`), from nodejs/src/cdp/templates/_transformations/
+      bot-detection/bot-detection.template.ts at the same commit
+    packages/browser/src/bot-filter.ts
+      `pinterestbot` for `pinterest`, from posthog-js's bot-detection.ts
+
 The Model Context Protocol conformance suite —
 https://github.com/modelcontextprotocol/conformance
   MIT License, Copyright (c) 2024-2025 Model Context Protocol a Series of LF

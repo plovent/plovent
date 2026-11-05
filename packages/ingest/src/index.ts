@@ -24,6 +24,10 @@ export { PERSON_CONCURRENCY, PERSON_WAIT_MS, PersonGathering } from "./person-ga
 export { SINK_MAX_EVENTS, SINK_WINDOW_MS, SinkGathering } from "./sink-gathering.ts";
 
 export type {
+	BotFilter,
+	BotSample,
+	BotTally,
+	BotVerdict,
 	Clock,
 	CookielessOutcome,
 	CookielessProcessor,

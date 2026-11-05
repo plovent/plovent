@@ -13,6 +13,7 @@
 
 import { WorkerEntrypoint } from "cloudflare:workers";
 import {
+	BOT_DAYS_KEPT,
 	budgetOf,
 	budgetUse,
 	CacheApiQueryCache,
@@ -49,6 +50,7 @@ import {
 	type ApiOptions,
 	type ApiProject,
 	type Caller,
+	type BotFacts,
 	type IngestLimitsFacts,
 	type PrivacyFacts,
 	FULL_ACCESS,
@@ -96,7 +98,9 @@ import {
 import { DedupeDO, dedupeObjectsOf, objectDeduplicator } from "@plovent/dedupe";
 import {
 	type CapturedBatch,
+	cloudflareVerdictOf,
 	type CookielessOptions,
+	DEFAULT_BOT_FILTER,
 	DEFAULT_CLIENT_RATE_LIMIT,
 	DEFAULT_RATE_LIMIT,
 	type EdgeOptions,
@@ -1590,6 +1594,20 @@ async function ingestFactsOf(env: Env, project: ApiProject): Promise<IngestLimit
 	};
 }
 
+/**
+ * A project's bot filter and the audit its usage object keeps of what
+ * capture left out, marked or refused (API.md §4.9): `BOT_DAYS_KEPT` days
+ * of it.
+ */
+async function botFactsOf(env: Env, project: ApiProject): Promise<BotFacts> {
+	const tenant = await projectsOf(env).byToken(project.token);
+	const since = utcDay(Date.now() - (BOT_DAYS_KEPT - 1) * 86_400_000);
+	const audit = env.USAGE
+		? await objectUsage(env.USAGE, project.id).bots(since)
+		: { days: [], samples: [] };
+	return { bot_filter: tenant?.bot_filter ?? DEFAULT_BOT_FILTER, since, ...audit };
+}
+
 /** Whether the deployment lists its projects, rather than naming its one. */
 const listsProjects = (env: Env) => env.PROJECTS !== undefined && env.PROJECTS !== "";
 
@@ -1932,6 +1950,11 @@ interface Env {
 	INGEST_RATE_LIMIT?: string | number | boolean;
 	/** Requests a minute one client address may send a project in one location: 1,200 unless set; false for none. */
 	INGEST_CLIENT_RATE_LIMIT?: string | number | boolean;
+	/**
+	 * What capture does with a bot's events where a project's entry says
+	 * nothing (API.md §4.9): `drop` unless set, `mark`, or `off` (false).
+	 */
+	BOT_FILTER?: string | boolean;
 	/**
 	 * Share links' rates (API.md §5.47), counted on `INGEST_RATE` under keys
 	 * of their own: views a minute of one link in each location, 1,200 unless
@@ -2639,6 +2662,8 @@ const worker = {
 				privacy: privacyFactsOf(env, project.id, replay !== null && replay !== undefined),
 				// Its public ingest's limits, and its day so far, for `GET /v0` (§3.10).
 				ingest: () => ingestFactsOf(env, project),
+				// Its bot filter and what it left out, for `GET /v0/bots` (§4.9).
+				...(env.USAGE ? { bots: () => botFactsOf(env, project) } : {}),
 				// Its monthly budget as configured, which `PATCH /v0/project/budget`'s replaces (§3.10).
 				...(env.USAGE && env.FLAGS ? { monthlyBudget: configuredBudget(env, project.id) } : {}),
 				...(env.FLAGS
@@ -2915,6 +2940,12 @@ const worker = {
 			...limitsOf(env, request),
 			// A visitor's capture their site passed on: their network, as the site's server said.
 			...(cf !== request.cf ? { network: networkOf(cf) } : {}),
+			// Bots, by each project's filter (API.md §4.9): a site's own server's request read
+			// for its events alone; a visitor's their site passed on with their Cloudflare verdict.
+			bots: {
+				visitor: !SITE_REQUESTS.has(request),
+				...(cf !== request.cf ? { cloudflare: cloudflareVerdictOf(cf) } : {}),
+			},
 		});
 	},
 

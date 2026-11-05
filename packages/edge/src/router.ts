@@ -35,6 +35,10 @@ import {
 	runtimeOf,
 } from "@plovent/flags/portable";
 import {
+	type BotFilter,
+	type BotSample,
+	type BotTally,
+	type BotVerdict,
 	type EventOutcome,
 	type GeoContext,
 	type IngestDeps,
@@ -114,6 +118,15 @@ import {
 	WireDecodeError,
 	type WirePayload,
 } from "@plovent/wire-posthog";
+import {
+	type BotReason,
+	type BotRequest,
+	botRequestOf,
+	type CloudflareBotVerdict,
+	cloudflareVerdictOf,
+	markedEvent,
+	screenEvent,
+} from "./bots.ts";
 import type { IngestLimits, RateLimited } from "./limits.ts";
 import { handleRecordings, type RecordingsPort } from "./recordings.ts";
 import { handleScript, isScriptPath, type ScriptFetcher } from "./scripts.ts";
@@ -223,7 +236,34 @@ export interface EdgeOptions {
 	 * Limiting. Without it, none.
 	 */
 	limits?: IngestLimits;
+	/**
+	 * Bot filtering at capture (API.md §4.9), where the deployment runs it:
+	 * each event of a bot left out or marked by its project's `bot_filter`,
+	 * and what was, with what the rate limits refused, counted toward the
+	 * project's audit through the meter. Without it, no event is read for
+	 * bots, and nothing is counted.
+	 */
+	bots?: BotOptions;
 }
+
+/** What the deployment says of a request, for bot filtering (`bots.ts`). */
+export interface BotOptions {
+	/**
+	 * The request is a visitor's own, from the internet or passed on by
+	 * their site's first-party proxy; false for a site's own server through
+	 * the `Site` entrypoint, whose headers and network are its own.
+	 */
+	visitor: boolean;
+	/**
+	 * Cloudflare Bot Management's verdict on the visitor, where the
+	 * request's own `cf` is not theirs: a first-party proxy passing on its
+	 * visitor's. Unset, the request's own `cf.botManagement`; null, none.
+	 */
+	cloudflare?: CloudflareBotVerdict | null;
+}
+
+/** What capture does with a bot's events where a project says nothing (API.md §4.9). */
+export const DEFAULT_BOT_FILTER: BotFilter = "drop";
 
 /** What cookieless mode is run with, beside each request's address and user agent. */
 export interface CookielessOptions {
@@ -476,11 +516,34 @@ async function overRate(
 	options: EdgeOptions,
 	token: string | null,
 	events: number,
+	wires: readonly WireEvent[] = [],
 ): Promise<RateLimited | null> {
 	if (!options.limits || !token) return null;
 	const tenant = await options.deps.tenants.byToken(token);
 	if (!tenant?.enabled) return null;
-	return options.limits.admit(tenant, request, events);
+	const limited = await options.limits.admit(tenant, request, events);
+	// Counted in the project's audit, where the deployment keeps one: what was refused, and why.
+	if (limited && options.bots && events > 0) {
+		const reason: BotReason = limited.scope === "client" ? "rate_client" : "rate_project";
+		const first = wires[0];
+		options.deps.meter.record(tenant.project_id, {
+			events: 0,
+			bytes_in: 0,
+			do_touches: 0,
+			bots: {
+				counts: [{ verdict: "refused", reason, events }],
+				samples: [
+					botSample(
+						first ?? {},
+						"refused",
+						[reason],
+						botRequestFor(request, options.bots, options),
+					),
+				],
+			},
+		});
+	}
+	return limited;
 }
 
 async function handleCapture(
@@ -490,7 +553,13 @@ async function handleCapture(
 ): Promise<Response> {
 	try {
 		const payload = await decodeRequest(request, decodeLimits);
-		const limited = await overRate(request, options, payloadToken(payload), payload.events.length);
+		const limited = await overRate(
+			request,
+			options,
+			payloadToken(payload),
+			payload.events.length,
+			payload.events,
+		);
 		if (limited) return rateLimited(request, limited.retryAfter);
 		const handoff = handoffOf(request, options);
 		if (handoff) {
@@ -500,7 +569,7 @@ async function handleCapture(
 			if (admitted === "over_limit") return billingLimited(request);
 			if (admitted instanceof IngestError) throw admitted;
 			// A batch all of whose visitors are left out is answered as taken, as it was.
-			const events = sampledAtCapture(admitted, payload, options);
+			const events = screenedAtCapture(admitted, request, payload, options);
 			if (events.length === 0 && payload.events.length > 0) return captureOk(request);
 			// Taken once the queue has all of it: a send that fails is a 503,
 			// which the SDK sends again, and what of it did go is then a copy,
@@ -509,8 +578,9 @@ async function handleCapture(
 			await handoff(capturedOf(request, options, { ...payload, events }));
 			return handedOff(captureOk(request), performance.now() - started, options);
 		}
-		const events = sampledAtCapture(
+		const events = screenedAtCapture(
 			await tenantOf(payloadToken(payload), options),
+			request,
 			payload,
 			options,
 		);
@@ -579,21 +649,139 @@ function sampledAtCapture(
 	payload: Pick<WirePayload, "events" | "bytes">,
 	options: EdgeOptions,
 ): WireEvent[] {
-	const sample = sampleOf(tenant?.sample);
-	if (!tenant?.enabled || tenant.quota?.over_limit || sample === 1) return payload.events;
-	const kept = payload.events.filter(
-		(wire) => isCookieless(wire) || keepsEvent(tenant.project_id, wire, sample),
-	);
-	const sampledOut = payload.events.length - kept.length;
-	if (sampledOut > 0) {
+	return screenedAtCapture(tenant, null, payload, options);
+}
+
+/**
+ * A batch's events as capture keeps them: a bot's left out or marked by its
+ * project's filter (API.md §4.9), where the deployment reads bots and a
+ * request is given; then those of the visitors the project leaves out past
+ * its budget, as `sampledAtCapture` says. What was left out, of either, is
+ * counted toward the project's day in one record, a bot's toward its audit
+ * too, and, where none is left, the request's bytes, which ingest would
+ * have counted. A project over its quota, or none ingest would take, keeps
+ * its events as they came: ingest refuses them whole.
+ */
+function screenedAtCapture(
+	tenant: Tenant | null,
+	request: Request | null,
+	payload: Pick<WirePayload, "events" | "bytes">,
+	options: EdgeOptions,
+): WireEvent[] {
+	if (!tenant?.enabled || tenant.quota?.over_limit) return payload.events;
+	const screened = request
+		? botsAtCapture(tenant, request, payload.events, options)
+		: { kept: payload.events, tally: undefined };
+	const sample = sampleOf(tenant.sample);
+	const kept =
+		sample === 1
+			? screened.kept
+			: screened.kept.filter(
+					(wire) => isCookieless(wire) || keepsEvent(tenant.project_id, wire, sample),
+				);
+	const sampledOut = screened.kept.length - kept.length;
+	if (sampledOut > 0 || screened.tally) {
 		options.deps.meter.record(tenant.project_id, {
 			events: 0,
 			bytes_in: kept.length === 0 ? payload.bytes : 0,
 			do_touches: 0,
-			sampled_out: sampledOut,
+			...(sampledOut > 0 ? { sampled_out: sampledOut } : {}),
+			...(screened.tally ? { bots: screened.tally } : {}),
 		});
 	}
 	return kept;
+}
+
+/**
+ * A batch's events read for bots (`bots.ts`), by the project's filter: a
+ * certain bot's left out where it is `drop`, but an exception, which error
+ * tracking sees whoever threw it, and an event its SDK was told to keep;
+ * every other one that looks like a bot's kept marked. And what was done,
+ * each event counted under its first reason, with the first of each to
+ * show. Where the deployment reads no bots, or the project's filter is
+ * `off`, the events as they came.
+ */
+function botsAtCapture(
+	tenant: Tenant,
+	request: Request,
+	events: readonly WireEvent[],
+	options: EdgeOptions,
+): { kept: WireEvent[]; tally: BotTally | undefined } {
+	const filter = tenant.bot_filter ?? DEFAULT_BOT_FILTER;
+	if (!options.bots || filter === "off" || events.length === 0) {
+		return { kept: [...events], tally: undefined };
+	}
+	const read = botRequestFor(request, options.bots, options);
+	const kept: WireEvent[] = [];
+	const counts = new Map<string, { verdict: BotVerdict; reason: string; events: number }>();
+	const samples: BotSample[] = [];
+	for (const wire of events) {
+		const screen = screenEvent(wire, read);
+		if (!screen) {
+			kept.push(wire);
+			continue;
+		}
+		const verdict: BotVerdict =
+			filter === "drop" && screen.certain && !screen.labelled && wire.event !== "$exception"
+				? "dropped"
+				: "marked";
+		if (verdict === "marked") kept.push(markedEvent(wire, screen.reasons));
+		const reason = screen.reasons[0] as BotReason;
+		const key = `${verdict} ${reason}`;
+		const counted = counts.get(key);
+		if (counted) {
+			counted.events += 1;
+			continue;
+		}
+		counts.set(key, { verdict, reason, events: 1 });
+		samples.push(botSample(wire, verdict, screen.reasons, read));
+	}
+	return {
+		kept,
+		tally: counts.size > 0 ? { counts: [...counts.values()], samples } : undefined,
+	};
+}
+
+/** What is read of a request for bots: its visitor's network and Cloudflare's verdict, as given. */
+function botRequestFor(request: Request, bots: BotOptions, options: EdgeOptions): BotRequest {
+	return botRequestOf(
+		request,
+		bots.visitor,
+		clientOf(request, options).network ?? null,
+		bots.cloudflare !== undefined ? bots.cloudflare : cloudflareVerdictOf(request.cf),
+	);
+}
+
+/** Text from an event kept to show, cut to `max` characters; null for none. */
+function shown(value: unknown, max: number): string | null {
+	if (typeof value !== "string" || value === "") return null;
+	return value.length > max ? value.slice(0, max) : value;
+}
+
+/**
+ * One event as the audit shows it: what it was, its user agent and host,
+ * and where it came from, never its visitor's address or distinct id.
+ */
+function botSample(
+	wire: WireEvent,
+	verdict: BotVerdict,
+	reasons: readonly BotReason[],
+	read: BotRequest,
+): BotSample {
+	const properties = wire.properties ?? {};
+	return {
+		at: Date.now(),
+		verdict,
+		reasons: [...reasons],
+		event: shown(wire.event, 200),
+		lib: shown(properties.$lib, 100),
+		user_agent: shown(properties.$raw_user_agent, 500) ?? shown(read.userAgent, 500),
+		host: shown(properties.$host, 200),
+		country: read.country,
+		asn: read.network?.asn ?? null,
+		as_organization: shown(read.network?.asOrganization, 200),
+		cloudflare_score: read.cloudflare?.score ?? null,
+	};
 }
 
 function capturedOf(request: Request, options: EdgeOptions, payload: WirePayload): CapturedBatch {
@@ -643,7 +831,7 @@ async function handleV1Capture(
 		const batch = await readV1Batch(request, context, aiOnly ? V1_AI_LIMITS : V1_LIMITS);
 		const events = aiOnly ? onlyAiEvents(batch.events) : batch.events;
 		const kept = events.flatMap((event) => (event.wire ? [event.wire] : []));
-		const limited = await overRate(request, options, context.token, events.length);
+		const limited = await overRate(request, options, context.token, events.length, kept);
 		if (limited) {
 			throw new V1Error(
 				"rate_limited",
@@ -670,7 +858,12 @@ async function handleV1Capture(
 				);
 			}
 			if (admitted instanceof IngestError) throw admitted;
-			const sampled = sampledAtCapture(admitted, { events: kept, bytes: batch.bytes }, options);
+			const sampled = screenedAtCapture(
+				admitted,
+				request,
+				{ events: kept, bytes: batch.bytes },
+				options,
+			);
 			if (sampled.length > 0) {
 				const started = performance.now();
 				await handoff(
@@ -685,8 +878,9 @@ async function handleV1Capture(
 				handoffMs = performance.now() - started;
 			}
 		} else if (kept.length > 0) {
-			const sampled = sampledAtCapture(
+			const sampled = screenedAtCapture(
 				await tenantOf(context.token, options),
+				request,
 				{ events: kept, bytes: batch.bytes },
 				options,
 			);

@@ -67,6 +67,8 @@ export {
 	sampleFor,
 	sourceMapBudget,
 	type SourceMapBudgetOptions,
+	type BotAudit,
+	BOT_DAYS_KEPT,
 	type Spending,
 	UsageDO,
 	type UsageStore,
@@ -75,6 +77,7 @@ export {
 } from "./usage.ts";
 export type { TenantRecord, TenantSettings } from "./tenants.ts";
 export {
+	botFilterOf,
 	countOrOff,
 	KVTenantResolver,
 	StaticTenantResolver,

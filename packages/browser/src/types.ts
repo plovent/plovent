@@ -56,6 +56,10 @@ export interface StorageLike {
 export interface BrowserNavigator {
 	readonly userAgent?: string;
 	readonly webdriver?: boolean;
+	/** The visitor's languages, most preferred first: empty only in a browser a program drives. */
+	readonly languages?: readonly string[];
+	/** User-Agent Client Hints, where the browser has them: its brands. */
+	readonly userAgentData?: { readonly brands?: ReadonlyArray<{ readonly brand: string }> };
 	readonly onLine?: boolean;
 	/** Global Privacy Control: the visitor's browser asks sites not to sell or share their data. */
 	readonly globalPrivacyControl?: boolean;

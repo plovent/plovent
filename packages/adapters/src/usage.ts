@@ -63,6 +63,9 @@
  */
 
 import {
+	type BotSample,
+	type BotTally,
+	type BotVerdict,
 	MAX_SAMPLE,
 	type Meter,
 	type Tenant,
@@ -99,6 +102,20 @@ const DAYS_KEPT = 8;
 const HOURS_KEPT = 48;
 /** Months the object keeps its months' totals, and what it told of each. */
 const MONTHS_KEPT = 13;
+/**
+ * Days the object keeps what capture left out, marked or refused as bots'
+ * or over a rate limit (API.md §4.9): about three months, for an owner to
+ * find a day their numbers fell and see why.
+ */
+export const BOT_DAYS_KEPT = 92;
+/** The newest events of each verdict and reason the object keeps to show. */
+export const BOT_SAMPLES_KEPT = 20;
+/**
+ * The most of each verdict and reason an isolate holds to show between
+ * adding to the object, the newest: so a flood of one kind leaves room for
+ * the rest.
+ */
+const BOT_SAMPLES_PENDING = 5;
 
 const DAY_MS = 86_400_000;
 /** The whole days before today a month's pace is taken from. */
@@ -113,7 +130,13 @@ export interface UsageStore {
 	 * month, and the events it took and dropped, their visitors sampled out:
 	 * the day's taken after.
 	 */
-	addEvents(day: string, events: number, spend?: Spend, sampledOut?: number): Promise<DayTotal>;
+	addEvents(
+		day: string,
+		events: number,
+		spend?: Spend,
+		sampledOut?: number,
+		bots?: BotTally,
+	): Promise<DayTotal>;
 	/**
 	 * A UTC day's events taken: those stored, and those dropped as their
 	 * visitors were sampled out, which cost a Worker all the same. What the
@@ -141,6 +164,28 @@ export interface UsageStore {
 	takeFetch(hour: number, fetches: number, bytes: number): Promise<number | null>;
 	/** Adds what a fetch read to its hour. */
 	addFetchBytes(hour: number, bytes: number): Promise<void>;
+	/**
+	 * What capture left out, marked or refused from a UTC day on, as the
+	 * object keeps it (API.md §4.9): each day's events by verdict and reason,
+	 * and the newest few of each, newest first.
+	 */
+	bots(from: string): Promise<BotAudit>;
+}
+
+/** What capture left out, marked or refused, as a project's object keeps it (API.md §4.9). */
+export interface BotAudit {
+	/** Each day's events by verdict and reason, the oldest day first. */
+	days: Array<{ day: string; verdict: BotVerdict; reason: string; events: number }>;
+	/** The newest of each verdict and reason, newest first. */
+	samples: BotSample[];
+}
+
+/** A tally's events left out: what the day's quota holds as taken. */
+function droppedOf(bots: BotTally | undefined): number {
+	return (bots?.counts ?? []).reduce(
+		(sum, count) => (count.verdict === "dropped" ? sum + Math.max(0, count.events) : sum),
+		0,
+	);
 }
 
 /** A day's row of `samples`, as read. */
@@ -208,6 +253,20 @@ CREATE TABLE IF NOT EXISTS fetch_hours (
 	fetches INTEGER NOT NULL,
 	bytes INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS bot_days (
+	day TEXT NOT NULL,
+	verdict TEXT NOT NULL,
+	reason TEXT NOT NULL,
+	events INTEGER NOT NULL,
+	PRIMARY KEY (day, verdict, reason)
+);
+CREATE TABLE IF NOT EXISTS bot_samples (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	day TEXT NOT NULL,
+	verdict TEXT NOT NULL,
+	reason TEXT NOT NULL,
+	sample TEXT NOT NULL
+);
 `;
 
 /** A UTC day, as `days` keys it. */
@@ -263,6 +322,7 @@ export class UsageDO<Env = unknown> extends DurableObject<Env> {
 		events: number,
 		spend: Spend = NO_SPEND,
 		sampledOut = 0,
+		bots?: BotTally,
 	): Promise<DayTotal> {
 		const sql = this.sql;
 		const added = Math.max(0, Math.round(events));
@@ -300,6 +360,7 @@ export class UsageDO<Env = unknown> extends DurableObject<Env> {
 					dropped,
 				);
 			}
+			if (bots) this.addBots(day, bots);
 			const oldest = utcDay(Date.parse(`${day}T00:00:00Z`) - DAYS_KEPT * DAY_MS);
 			sql.exec("DELETE FROM days WHERE day < ?", oldest);
 			sql.exec("DELETE FROM samples WHERE day < ?", oldest);
@@ -307,8 +368,92 @@ export class UsageDO<Env = unknown> extends DurableObject<Env> {
 			sql.exec("DELETE FROM months WHERE month < ?", oldestMonth);
 			sql.exec("DELETE FROM told WHERE month < ?", oldestMonth);
 			const sampled = this.sampledOf(day);
-			return { events: total + sampled.dropped, ...heldOf(sampled) };
+			return { events: total + sampled.dropped + this.botsDroppedOf(day), ...heldOf(sampled) };
 		});
+	}
+
+	/**
+	 * What capture left out, marked or refused, added to its day; the newest
+	 * few of each verdict and reason kept; and every day of it past
+	 * `BOT_DAYS_KEPT` forgotten.
+	 */
+	private addBots(day: string, bots: BotTally): void {
+		const sql = this.sql;
+		for (const count of bots.counts) {
+			const events = Math.max(0, Math.round(count.events));
+			if (events === 0) continue;
+			sql.exec(
+				`INSERT INTO bot_days (day, verdict, reason, events) VALUES (?, ?, ?, ?)
+				 ON CONFLICT (day, verdict, reason) DO UPDATE SET events = events + excluded.events`,
+				day,
+				count.verdict,
+				count.reason,
+				events,
+			);
+		}
+		const kinds = new Map<string, [string, string]>();
+		for (const sample of bots.samples) {
+			const reason = sample.reasons[0] ?? "";
+			sql.exec(
+				"INSERT INTO bot_samples (day, verdict, reason, sample) VALUES (?, ?, ?, ?)",
+				utcDay(sample.at),
+				sample.verdict,
+				reason,
+				JSON.stringify(sample),
+			);
+			kinds.set(`${sample.verdict} ${reason}`, [sample.verdict, reason]);
+		}
+		for (const [verdict, reason] of kinds.values()) {
+			sql.exec(
+				`DELETE FROM bot_samples WHERE verdict = ? AND reason = ? AND id NOT IN
+				 (SELECT id FROM bot_samples WHERE verdict = ? AND reason = ? ORDER BY id DESC LIMIT ?)`,
+				verdict,
+				reason,
+				verdict,
+				reason,
+				BOT_SAMPLES_KEPT,
+			);
+		}
+		const oldest = utcDay(Date.parse(`${day}T00:00:00Z`) - BOT_DAYS_KEPT * DAY_MS);
+		sql.exec("DELETE FROM bot_days WHERE day < ?", oldest);
+		sql.exec("DELETE FROM bot_samples WHERE day < ?", oldest);
+	}
+
+	/** A day's events capture left out as bots': taken, so held to the quota. */
+	private botsDroppedOf(day: string): number {
+		return (
+			this.sql
+				.exec<{ events: number | null }>(
+					"SELECT sum(events) AS events FROM bot_days WHERE day = ? AND verdict = 'dropped'",
+					day,
+				)
+				.toArray()[0]?.events ?? 0
+		);
+	}
+
+	async bots(from: string): Promise<BotAudit> {
+		const sql = this.sql;
+		const days = sql
+			.exec<{ day: string; verdict: BotVerdict; reason: string; events: number }>(
+				`SELECT day, verdict, reason, events FROM bot_days WHERE day >= ?
+				 ORDER BY day, verdict, events DESC, reason`,
+				from,
+			)
+			.toArray()
+			.map((row) => ({
+				day: row.day,
+				verdict: row.verdict,
+				reason: row.reason,
+				events: row.events,
+			}));
+		const samples = sql
+			.exec<{ sample: string }>(
+				"SELECT sample FROM bot_samples WHERE day >= ? ORDER BY id DESC",
+				from,
+			)
+			.toArray()
+			.map((row) => JSON.parse(row.sample) as BotSample);
+		return { days, samples };
 	}
 
 	/**
@@ -385,7 +530,7 @@ export class UsageDO<Env = unknown> extends DurableObject<Env> {
 		const stored =
 			this.sql.exec<{ events: number }>("SELECT events FROM days WHERE day = ?", day).toArray()[0]
 				?.events ?? 0;
-		return stored + this.sampledOf(day).dropped;
+		return stored + this.sampledOf(day).dropped + this.botsDroppedOf(day);
 	}
 
 	async takeFetch(hour: number, fetches: number, bytes: number): Promise<number | null> {
@@ -425,7 +570,8 @@ export function objectUsage(
 ): UsageStore {
 	const stub = () => namespace.getByName(`usage:${project}`);
 	return {
-		addEvents: (day, events, spend, sampledOut) => stub().addEvents(day, events, spend, sampledOut),
+		addEvents: (day, events, spend, sampledOut, bots) =>
+			stub().addEvents(day, events, spend, sampledOut, bots),
 		day: (day) => stub().day(day),
 		sample: (day, n, budget) => stub().sample(day, n, budget),
 		events: (day) => stub().events(day),
@@ -435,6 +581,7 @@ export function objectUsage(
 		addFetchBytes: async (hour, bytes) => {
 			await stub().addFetchBytes(hour, bytes);
 		},
+		bots: (from) => stub().bots(from),
 	};
 }
 
@@ -453,8 +600,14 @@ export class MemoryUsageStore implements UsageStore {
 	/** Each day's events dropped, their visitors sampled out. */
 	readonly dropped = new Map<string, number>();
 
+	/** What capture left out, marked or refused, as it was added. */
+	readonly botTallies: Array<{ day: string; bots: BotTally }> = [];
+
 	private taken(day: string): number {
-		return (this.days.get(day) ?? 0) + (this.dropped.get(day) ?? 0);
+		const bots = this.botTallies
+			.filter((added) => added.day === day)
+			.reduce((sum, added) => sum + droppedOf(added.bots), 0);
+		return (this.days.get(day) ?? 0) + (this.dropped.get(day) ?? 0) + bots;
 	}
 
 	/** Each day's budget, where the hourly check held it to one. */
@@ -480,11 +633,21 @@ export class MemoryUsageStore implements UsageStore {
 		return kept;
 	}
 
-	async addEvents(day: string, events: number, spend?: Spend, sampledOut = 0): Promise<DayTotal> {
+	async addEvents(
+		day: string,
+		events: number,
+		spend?: Spend,
+		sampledOut = 0,
+		bots?: BotTally,
+	): Promise<DayTotal> {
+		const tallied = bots
+			? ` bots ${bots.counts.map((c) => `${c.verdict}:${c.reason}:${c.events}`).join(",")}`
+			: "";
 		this.calls.push(
-			`addEvents ${day} ${events}${spend ? ` ${JSON.stringify(spend)}` : ""}${sampledOut > 0 ? ` dropped ${sampledOut}` : ""}`,
+			`addEvents ${day} ${events}${spend ? ` ${JSON.stringify(spend)}` : ""}${sampledOut > 0 ? ` dropped ${sampledOut}` : ""}${tallied}`,
 		);
 		this.days.set(day, (this.days.get(day) ?? 0) + events);
+		if (bots) this.botTallies.push({ day, bots });
 		if (sampledOut > 0) this.dropped.set(day, (this.dropped.get(day) ?? 0) + sampledOut);
 		if (spend) {
 			const month = day.slice(0, 7);
@@ -537,6 +700,30 @@ export class MemoryUsageStore implements UsageStore {
 		this.calls.push(`addFetchBytes ${hour} ${bytes}`);
 		const row = this.hours.get(hour) ?? { fetches: 0, bytes: 0 };
 		this.hours.set(hour, { ...row, bytes: row.bytes + bytes });
+	}
+
+	async bots(from: string): Promise<BotAudit> {
+		this.calls.push(`bots ${from}`);
+		const counts = new Map<string, BotAudit["days"][number]>();
+		const samples: BotSample[] = [];
+		for (const { day, bots } of this.botTallies) {
+			if (day < from) continue;
+			for (const count of bots.counts) {
+				const key = `${day} ${count.verdict} ${count.reason}`;
+				const kept = counts.get(key);
+				if (kept) kept.events += count.events;
+				else counts.set(key, { day, ...count });
+			}
+			samples.push(...bots.samples.filter((sample) => utcDay(sample.at) >= from));
+		}
+		const days = [...counts.values()].sort(
+			(a, b) =>
+				a.day.localeCompare(b.day) ||
+				a.verdict.localeCompare(b.verdict) ||
+				b.events - a.events ||
+				a.reason.localeCompare(b.reason),
+		);
+		return { days, samples: samples.reverse() };
 	}
 }
 
@@ -668,6 +855,14 @@ interface Day {
 	dropped: number;
 	/** And what else was kept, the same. */
 	spend: Spend;
+	/**
+	 * What capture left out, marked or refused here and has not added yet
+	 * (API.md §4.9): events by `verdict reason`, a few to show, and those
+	 * left out, which the quota holds as taken.
+	 */
+	bots: Map<string, number>;
+	botSamples: BotSample[];
+	botsDropped: number;
 	/** One visitor in how many the project keeps today, as the object last said: 1 for all. */
 	sample: number;
 	/** The budget the hourly check held today to, as the object last said; absent before. */
@@ -715,6 +910,9 @@ export class DailyQuotas {
 			pending: 0,
 			dropped: 0,
 			spend: { ...NO_SPEND },
+			bots: new Map(),
+			botSamples: [],
+			botsDropped: 0,
 			sample: 1,
 			flushedAt: 0,
 			busy: false,
@@ -747,8 +945,20 @@ export class DailyQuotas {
 				const byteMonths = usage.recording_byte_months ?? 0;
 				const ai = usage.ai_usd ?? 0;
 				const dropped = usage.sampled_out ?? 0;
-				if (usage.events <= 0 && blocks <= 0 && byteMonths <= 0 && ai <= 0 && dropped <= 0) return;
+				const bots = usage.bots;
+				const tallied = (bots?.counts.length ?? 0) > 0 || (bots?.samples.length ?? 0) > 0;
+				if (
+					usage.events <= 0 &&
+					blocks <= 0 &&
+					byteMonths <= 0 &&
+					ai <= 0 &&
+					dropped <= 0 &&
+					!tallied
+				) {
+					return;
+				}
 				const day = this.dayOf(project);
+				if (bots) addTally(day, bots);
 				day.pending += Math.max(0, usage.events);
 				day.dropped += Math.max(0, dropped);
 				day.spend.blocks += Math.max(0, blocks);
@@ -765,16 +975,21 @@ export class DailyQuotas {
 		const taken = day.pending;
 		const dropped = day.dropped;
 		const spent = day.spend;
+		const bots = tallyOf(day);
 		day.pending = 0;
 		day.dropped = 0;
 		day.spend = { ...NO_SPEND };
+		day.bots = new Map();
+		day.botSamples = [];
+		day.botsDropped = 0;
 		day.busy = true;
 		day.flushedAt = this.now();
 		try {
 			const spends = spent.blocks > 0 || spent.byte_months > 0 || spent.ai_usd > 0;
 			const store = this.options.store(project);
-			const total =
-				dropped > 0
+			const total = bots
+				? await store.addEvents(day.day, taken, spent, dropped, bots)
+				: dropped > 0
 					? await store.addEvents(day.day, taken, spent, dropped)
 					: await store.addEvents(day.day, taken, ...(spends ? [spent] : []));
 			day.total = total.events;
@@ -787,6 +1002,7 @@ export class DailyQuotas {
 			day.spend.blocks += spent.blocks;
 			day.spend.byte_months += spent.byte_months;
 			day.spend.ai_usd += spent.ai_usd;
+			if (bots) addTally(day, bots);
 			console.error("usage not counted", error instanceof Error ? error.message : "error");
 		} finally {
 			day.busy = false;
@@ -827,8 +1043,8 @@ export class DailyQuotas {
 				const sampled = day.sample > 1 ? { sample: day.sample } : {};
 				const quota = this.quotaOf(tenant, day.budget);
 				if (quota === null) return { ...tenant, ...sampled, quota: null };
-				// Taken, not only stored: a visitor sampled out cost the queue and the Worker too.
-				const used = (day.total ?? 0) + day.pending + day.dropped;
+				// Taken, not only stored: a visitor sampled out, or a bot left out, cost a Worker too.
+				const used = (day.total ?? 0) + day.pending + day.dropped + day.botsDropped;
 				return {
 					...tenant,
 					...sampled,
@@ -842,8 +1058,37 @@ export class DailyQuotas {
 	async today(project: string): Promise<number> {
 		const day = this.dayOf(project);
 		const total = await this.options.store(project).events(day.day);
-		return total + day.pending + day.dropped;
+		return total + day.pending + day.dropped + day.botsDropped;
 	}
+}
+
+/** A tally added to what an isolate holds of a day: its counts summed, its newest samples kept. */
+function addTally(day: Day, bots: BotTally): void {
+	for (const count of bots.counts) {
+		const events = Math.max(0, count.events);
+		if (events === 0) continue;
+		const key = `${count.verdict} ${count.reason}`;
+		day.bots.set(key, (day.bots.get(key) ?? 0) + events);
+	}
+	day.botsDropped += droppedOf(bots);
+	for (const sample of bots.samples) {
+		const kind = (held: BotSample) =>
+			held.verdict === sample.verdict && held.reasons[0] === sample.reasons[0];
+		if (day.botSamples.filter(kind).length >= BOT_SAMPLES_PENDING) {
+			day.botSamples.splice(day.botSamples.findIndex(kind), 1);
+		}
+		day.botSamples.push(sample);
+	}
+}
+
+/** What an isolate holds of a day's tally, to add to its object; undefined for none. */
+function tallyOf(day: Day): BotTally | undefined {
+	if (day.bots.size === 0 && day.botSamples.length === 0) return undefined;
+	const counts = [...day.bots].map(([key, events]) => {
+		const [verdict, reason = ""] = key.split(" ") as [BotVerdict, string];
+		return { verdict, reason, events };
+	});
+	return { counts, samples: day.botSamples };
 }
 
 export interface SourceMapBudgetOptions {
