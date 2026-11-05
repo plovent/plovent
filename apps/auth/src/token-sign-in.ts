@@ -6,7 +6,9 @@
  *   are signed in as that token, and may grant no more than it holds
  *   (`coveredBy`), and no `offline_access`, so a grant made this way lasts no
  *   longer than an hour's access token. The token itself is checked by the
- *   deployment's API and never stored.
+ *   deployment's API and never stored. Where it holds `token:write` and
+ *   `project:write`, they manage the project's proxy secrets in the app too
+ *   (`APP_WRITES`), which no grant carries.
  * - **Accounts, made by an admin.** Sign-up is closed: whoever holds a token
  *   that may manage tokens (`token:write`) makes an account, with an email,
  *   a password, the most it may grant, and the projects it acts on: the
@@ -39,7 +41,15 @@ import {
 import { setSessionCookie } from "better-auth/cookies";
 import * as z from "zod";
 import { describeProjects, keptProjects, PROJECT, within } from "./projects.ts";
-import { coveredBy, FULL, NAMEABLE, OFFLINE, oauthScopes } from "./scopes.ts";
+import {
+	APP_WRITES,
+	appWritesOf,
+	coveredBy,
+	FULL,
+	NAMEABLE,
+	OFFLINE,
+	oauthScopes,
+} from "./scopes.ts";
 
 /** What the API says of a token: its id, its label, its grants and its projects. Null if it is not one. */
 export interface TokenFound {
@@ -178,10 +188,12 @@ export function tokenSignIn(
 						});
 					}
 					// Full access to grant only where the token has it: never more than it holds.
-					const scopes = [...coveredBy(found.scopes), ...(found.limited === false ? [FULL] : [])];
-					if (scopes.length === 0) {
+					const granted = [...coveredBy(found.scopes), ...(found.limited === false ? [FULL] : [])];
+					if (granted.length === 0) {
 						throw new APIError("FORBIDDEN", { message: "That token may not read anything." });
 					}
+					// And the app's own writes it holds, for the project's proxy secrets (API.md §8).
+					const scopes = [...granted, ...appWritesOf(found.scopes)];
 					const adapter = ctx.context.internalAdapter;
 					// One person per token, found again by it: the token's id, never the token.
 					const email = emailOf(found.id);
@@ -236,6 +248,15 @@ export function tokenSignIn(
 						throw new APIError("FORBIDDEN", {
 							message:
 								"That token is limited, so cannot give full access: name a template without it, or use a token with full access.",
+						});
+					}
+					// Nor the app's own writes by one without them: managing the project's proxy secrets.
+					const lacking = APP_WRITES.filter(
+						(scope) => scopes.includes(scope) && !appWritesOf(found.scopes).includes(scope),
+					);
+					if (lacking.length > 0) {
+						throw new APIError("FORBIDDEN", {
+							message: `That token does not hold ${lacking.join(" or ")}, so cannot give it.`,
 						});
 					}
 					// Never beyond the maker's: its own projects, or any where it acts on every one.

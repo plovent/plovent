@@ -278,6 +278,49 @@ describe("the authorization server", () => {
 		expect(consentPage).not.toContain("It can only read");
 	});
 
+	it("never offers an assistant the app's own writes, a cap's for proxy secrets alone", async () => {
+		const made = await SELF.fetch(
+			`${AUTH}/api/auth/accounts`,
+			json({
+				token: "owner-token",
+				email: "app-writes@example.com",
+				name: "A",
+				password: "a-long-password-1",
+				scopes: ["admin"],
+			}),
+		);
+		expect(made.status).toBe(200);
+		// No client may ask for them, though this admin's cap holds both.
+		for (const scope of ["token:write", "project:write"]) {
+			const registered = await SELF.fetch(
+				`${AUTH}/api/auth/oauth2/register`,
+				json({
+					client_name: "Test client",
+					redirect_uris: [REDIRECT],
+					token_endpoint_auth_method: "none",
+					grant_types: ["authorization_code"],
+					response_types: ["code"],
+					scope: `query:read ${scope}`,
+				}),
+			);
+			expect(registered.status, scope).toBe(400);
+			expect(await registered.json()).toMatchObject({ error: "invalid_scope" });
+		}
+		// And what one is granted carries neither.
+		const { status, body } = await authorize({
+			scope: "query:read",
+			signIn: (go, oauth_query) =>
+				go(
+					"/api/auth/sign-in/email",
+					json({ email: "app-writes@example.com", password: "a-long-password-1", oauth_query }),
+				),
+		});
+		expect(status).toBe(200);
+		expect(String((await claims(body.access_token as string)).scope).split(" ")).toEqual([
+			"query:read",
+		]);
+	});
+
 	it("never lets a person grant a write beyond their cap", async () => {
 		const made = await SELF.fetch(
 			`${AUTH}/api/auth/accounts`,

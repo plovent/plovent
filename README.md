@@ -279,8 +279,8 @@ pnpm check:deployment --quick --wait 180 --auth --url https://my-plovent-auth.<s
 template, and use that; put `ADMIN_TOKEN` away. An agent's is on the
 `agent` template ([Connect an agent](#connect-an-agent)); a site's build
 and server take theirs as their install says. Each lasts 90 days unless it
-says otherwise, and none outlives the token that issued it (API.md §3.2,
-§8).
+says otherwise, and none outlives the token that issued it but a proxy
+secret, which lasts until revoked itself (API.md §3.2, §8).
 
 ```sh
 ADMIN_TOKEN=$(sed -n 's/^ADMIN_TOKEN=//p' infra/.env.my-plovent)

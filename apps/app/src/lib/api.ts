@@ -32,9 +32,12 @@ import type {
 	FlagList,
 	Funnel,
 	FunnelAnswer,
+	IssuedToken,
 	Recordings,
 	RecordingsAnswer,
 	Root,
+	Token,
+	TokenList,
 	Trend,
 	TrendAnswer,
 	WebAiBots,
@@ -103,10 +106,15 @@ export class ApiError extends Error {
 
 async function call<T>(
 	path: string,
-	{ project, body, signal }: { project?: string; body?: unknown; signal?: AbortSignal },
+	{
+		project,
+		body,
+		signal,
+		method,
+	}: { project?: string; body?: unknown; signal?: AbortSignal; method?: "DELETE" },
 ): Promise<T> {
 	const response = await fetch(`${API}${path}`, {
-		method: body === undefined ? "GET" : "POST",
+		method: method ?? (body === undefined ? "GET" : "POST"),
 		headers: {
 			...(project ? { "x-plovent-project": project } : {}),
 			...(body === undefined ? {} : { "content-type": "application/json" }),
@@ -127,6 +135,7 @@ async function call<T>(
 		> | null;
 		throw new ApiError(response.status, error);
 	}
+	if (response.status === 204) return undefined as T;
 	return (await response.json()) as T;
 }
 
@@ -175,6 +184,33 @@ export const getExperiment = (project: string, id: number, signal?: AbortSignal)
 /** An experiment's metrics' results now, and what they say to do. */
 export const experimentResults = (project: string, id: number, signal?: AbortSignal) =>
 	call<ExperimentResults>(`/experiments/${id}/results`, { project, signal });
+
+export type ProxySecret = v.InferOutput<typeof Token>;
+export type IssuedProxySecret = v.InferOutput<typeof IssuedToken>;
+
+/**
+ * The project's proxy secrets (API.md §8), oldest first: null where the
+ * person may not manage them (403), or the host lets the app manage none
+ * (404, or 401 where it signs no one in for it), so the screen says how to
+ * issue one with the API instead.
+ */
+export async function listProxySecrets(project: string, signal?: AbortSignal) {
+	try {
+		const { tokens } = await call<v.InferOutput<typeof TokenList>>("/tokens", { project, signal });
+		return tokens.filter((token) => token.scopes.includes("capture:proxy"));
+	} catch (error) {
+		if (error instanceof ApiError && [401, 403, 404, 405].includes(error.status)) return null;
+		throw error;
+	}
+}
+
+/** A new proxy secret for the project, by its label: shown once, in `token`. */
+export const issueProxySecret = (project: string, label: string) =>
+	call<IssuedProxySecret>("/tokens", { project, body: { label } });
+
+/** Revokes one of the project's proxy secrets, by its id. */
+export const revokeProxySecret = (project: string, id: string) =>
+	call<undefined>(`/tokens/${encodeURIComponent(id)}`, { project, method: "DELETE" });
 
 /**
  * Whether the person signed in has no way to sign in again, a passkey, a

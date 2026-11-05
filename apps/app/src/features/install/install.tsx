@@ -1,6 +1,6 @@
 /**
- * Getting events in: where a site sends them and with what token, and
- * whether any are arriving.
+ * Getting events in: where a site sends them and with what token, the
+ * project's proxy secrets, and whether any events are arriving.
  */
 
 import { ClipboardText } from "@cloudflare/kumo/components/clipboard-text";
@@ -16,6 +16,7 @@ import { DEPLOYMENT } from "../../lib/api.ts";
 import { formatCount } from "../../lib/format.ts";
 import { answer } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
+import { ProxySecrets } from "./proxy-secrets.tsx";
 
 export function Install() {
 	const project = useProject();
@@ -34,10 +35,13 @@ export function Install() {
 							</Link>{" "}
 							has the Vite plugin, the Astro integration and a script tag.
 						</Text>
+					</Stack>
+				</Card>
+				<Card title="Proxy secrets" wide>
+					<Stack gap="l">
 						<Text variant="small" tone="muted">
 							To serve capture from your own domain through Next.js, Netlify, nginx or a Worker on
-							another Cloudflare account, issue that proxy a secret with{" "}
-							<code>"scopes": ["capture:proxy"]</code> (POST /v0/tokens) and follow{" "}
+							another Cloudflare account, give that proxy a secret of its own and follow{" "}
 							<Link
 								href="https://plovent.com/docs/platforms#a-proxy-of-your-own"
 								target="_blank"
@@ -45,8 +49,11 @@ export function Install() {
 							>
 								its recipe
 							</Link>
-							.
+							. With it, the proxy passes on each visitor's address and country.
 						</Text>
+						<Asked fallback={<Placeholder height="list" />}>
+							<ProxySecrets project={project.id} />
+						</Asked>
 					</Stack>
 				</Card>
 				<Card title="Arriving" wide>

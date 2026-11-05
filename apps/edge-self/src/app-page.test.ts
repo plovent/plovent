@@ -10,9 +10,15 @@
 
 import { exportJWK, generateKeyPair, type JWTPayload, SignJWT } from "jose";
 import { describe, expect, it } from "vitest";
-import { handleApi } from "@plovent/api";
+import { handleApi, MemoryTokenStore } from "@plovent/api";
 import type { OAuthResource } from "@plovent/mcp";
-import { appViewerOf, forApp, forAuthWorker } from "./app-page.ts";
+import {
+	appViewerOf,
+	forApp,
+	forAuthWorker,
+	forProxySecrets,
+	proxySecretKeeperOf,
+} from "./app-page.ts";
 
 const ISSUER = "https://auth.example.test/api/auth";
 const RESOURCE = "https://plovent.example.test/v0/mcp";
@@ -182,7 +188,13 @@ describe("a person's side, at this Worker's address", () => {
 		expect(ask("/v0", { cookie: "__Secure-better-auth.session_token=x" })).toBe(true);
 		expect(ask("/v0", { ...same, authorization: "Bearer phx_x" })).toBe(false);
 		expect(ask("/v0")).toBe(false);
-		expect(ask("/v0/tokens", same)).toBe(false);
+		// And its proxy secrets' (§8), the same way.
+		expect(ask("/v0/tokens", same)).toBe(true);
+		expect(ask("/v0/tokens", same, "POST")).toBe(true);
+		expect(ask("/v0/tokens/tok_0123456789abcdef0123", same, "DELETE")).toBe(true);
+		expect(ask("/v0/tokens", { ...same, authorization: "Bearer prc_x" })).toBe(false);
+		expect(ask("/v0/tokens", same, "PATCH")).toBe(false);
+		expect(ask("/v0/tokens")).toBe(false);
 	});
 
 	it("is never an SDK's: ingest, flags, posthog-js's scripts", () => {
@@ -197,5 +209,101 @@ describe("a person's side, at this Worker's address", () => {
 			expect(ask(path, {}, "POST"), path).toBe(false);
 			expect(ask(path), path).toBe(false);
 		}
+	});
+});
+
+const KEEPER = { purpose: "proxy_secrets", name: "Ada", scope: "token:write project:write" };
+const TOKENS_AUDIENCE = `${API}/tokens`;
+
+describe("the app's token for proxy secrets", () => {
+	const at = (bearer: string, method = "GET", path = "/v0/tokens") =>
+		new Request(`https://plovent.example.test${path}`, {
+			method,
+			headers: { authorization: `Bearer ${bearer}` },
+		});
+
+	it("is a person managing proxy secrets alone, with those two scopes at most, in their projects", async () => {
+		const claimed = await token(
+			{
+				...KEEPER,
+				scope: "token:write project:write query:read full_access *",
+				projects: ["shop"],
+			},
+			{ audience: TOKENS_AUDIENCE },
+		);
+		expect(await proxySecretKeeperOf(at(claimed), oauth)).toEqual({
+			id: "oauth:u1",
+			label: "Ada",
+			scopes: ["token:write", "project:write"],
+			template: "custom",
+			limited: true,
+			proxySecretsOnly: true,
+			projects: ["shop"],
+		});
+	});
+
+	it("is no other token: the app's reading one, an access token, or one for another audience", async () => {
+		const refused = [
+			await token(APP),
+			await token(APP, { audience: TOKENS_AUDIENCE }),
+			await token(KEEPER),
+			await token({ scope: "token:write project:write" }, { audience: TOKENS_AUDIENCE }),
+			await token(KEEPER, { audience: RESOURCE }),
+			await token(KEEPER, { audience: TOKENS_AUDIENCE, key: other.privateKey }),
+			await token(KEEPER, { audience: TOKENS_AUDIENCE, seconds: -60 }),
+		];
+		for (const bearer of refused) expect(await proxySecretKeeperOf(at(bearer), oauth)).toBeNull();
+		// Nor is it the app's reading token.
+		const keeper = await token(KEEPER, { audience: TOKENS_AUDIENCE });
+		expect(await appViewerOf(asked(keeper), oauth)).toBeNull();
+	});
+
+	it("is taken on listing, issuing and revoking tokens, and nowhere else", () => {
+		for (const [method, path] of [
+			["GET", "/v0/tokens"],
+			["POST", "/v0/tokens"],
+			["DELETE", "/v0/tokens/tok_0123456789abcdef0123"],
+		] as const) {
+			expect(forProxySecrets(method, path), `${method} ${path}`).toBe(true);
+		}
+		for (const [method, path] of [
+			["PATCH", "/v0/tokens"],
+			["DELETE", "/v0/tokens"],
+			["GET", "/v0/tokens/tok_0123456789abcdef0123"],
+			["DELETE", "/v0/tokens/admin"],
+			["DELETE", "/v0/tokens/tok_0123456789abcdef0123/x"],
+			["GET", "/v0"],
+			["POST", "/v0/query"],
+		] as const) {
+			expect(forProxySecrets(method, path), `${method} ${path}`).toBe(false);
+		}
+	});
+
+	it("issues a proxy secret through the API, and nothing else", async () => {
+		const tokens = new MemoryTokenStore();
+		const caller = await proxySecretKeeperOf(
+			at(await token(KEEPER, { audience: TOKENS_AUDIENCE })),
+			oauth,
+		);
+		const ask = async (method: string, path: string, body?: unknown) =>
+			(await handleApi(
+				new Request(`https://plovent.example.test${path}`, {
+					method,
+					headers: { "content-type": "application/json" },
+					...(body === undefined ? {} : { body: JSON.stringify(body) }),
+				}),
+				{ ADMIN_TOKEN: "admin-for-tests", PROJECT_ID: "p1" },
+				{ caller: caller ?? undefined, tokens },
+			)) as Response;
+		const made = await ask("POST", "/v0/tokens", {
+			label: "shop: Vercel",
+			scopes: ["capture:proxy"],
+		});
+		expect(made.status).toBe(201);
+		expect(await made.json()).toMatchObject({ created_by: "oauth:u1", expires_at: null });
+		const other = await ask("POST", "/v0/tokens", { label: "t", scopes: ["token:write"] });
+		expect(other.status).toBe(403);
+		expect(((await other.json()) as { code: string }).code).toBe("proxy_secrets_only");
+		expect((await ask("GET", "/v0")).status).toBe(403);
 	});
 });

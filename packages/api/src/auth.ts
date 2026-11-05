@@ -63,6 +63,12 @@ export interface Caller {
 	 * Absent or null for one that never does, as `ADMIN_TOKEN` never does.
 	 */
 	expires_at?: number | null;
+	/**
+	 * A person in the app managing their project's proxy secrets (API.md §8),
+	 * through the token the auth Worker makes them for it: it lists, issues
+	 * and revokes proxy secrets, and asks nothing else, whatever its scopes.
+	 */
+	proxySecretsOnly?: boolean;
 }
 
 export const ADMIN: Caller = {

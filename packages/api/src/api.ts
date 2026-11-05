@@ -559,6 +559,7 @@ import {
 	EVERY_PROJECT,
 	hashOf,
 	hourOf,
+	isProxySecret,
 	maskOf,
 	newSecret,
 	newTokenId,
@@ -3362,17 +3363,23 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		json({
 			tokens: (await issued(a.store).list())
 				.filter((record) => withinReach(a, record))
+				// The app's person managing proxy secrets sees those alone (§8).
+				.filter((record) => !a.caller.proxySecretsOnly || isProxySecret(record))
 				.map((record) => tokenOf(record, defaultProjectsOf(a))),
 		}),
 	issueToken: (a) => issue(a, issued(a.store)),
 	revokeToken: async (a) => {
 		const store = issued(a.store);
-		// Another project's token is none of this one's business: as if there were none.
-		if (a.options.projects) {
+		// Another project's token is none of this one's business: as if there were none; and
+		// to the app's person managing proxy secrets, any token but one.
+		if (a.options.projects || a.caller.proxySecretsOnly) {
 			const record = (await store.list()).find((candidate) => candidate.id === a.id);
 			if (!record || !withinReach(a, record)) throw notFound("there is no token with that id");
+			if (a.caller.proxySecretsOnly && !isProxySecret(record))
+				throw notFound("there is no proxy secret with that id");
 		}
-		// It, and every token it issued, down the line (`created_by`): this location's copies dropped.
+		// It, and every token it issued, down the line (`created_by`), but the proxy secrets those
+		// issued, which outlive their issuer (§8): this location's copies of those revoked dropped.
 		const gone = await store.revoke(a.id);
 		if (!gone) throw notFound("there is no token with that id");
 		for (const hash of [gone.hash, ...gone.minted.map((token) => token.hash)])
@@ -3442,6 +3449,9 @@ async function route(
 	if (!found)
 		throw notFound(`there is nothing at ${path}; GET /v0/openapi.json lists what there is`);
 	if (!operation) throw methods();
+	// The app's person managing proxy secrets lists, issues and revokes those, and asks nothing else (§8).
+	if (caller.proxySecretsOnly && !PROXY_SECRET_OPERATIONS.has(operation.id))
+		throw proxySecretsOnly();
 	// A parked product's, before anything of it is read (§3.12).
 	refuseParked(options.products, pathProduct(operation.path));
 	const url = new URL(request.url);
@@ -6346,8 +6356,10 @@ async function issue(a: Asked, store: TokenStore): Promise<Response> {
 	const { label, expires_at } = parsed.output;
 	// The `agent` template unless the scopes are named: limited, the safe choice.
 	const named = parsed.output.scopes ?? ["agent"];
-	// A proxy secret (§5.46): `capture:proxy` alone, for one project, lasting until revoked.
+	// A proxy secret (§5.46): `capture:proxy` alone, for one project, lasting until revoked by its own id.
 	const proxy = named.includes(PROXY_SCOPE);
+	// The app's person managing proxy secrets issues those and nothing else (§8).
+	if (caller.proxySecretsOnly && !proxy) throw proxySecretsOnly();
 	if (proxy) proxySecretAsked(caller, named, parsed.output.full_access);
 	const access = proxy
 		? { template: "proxy", limited: true }
@@ -6376,7 +6388,8 @@ async function issue(a: Asked, store: TokenStore): Promise<Response> {
 		});
 	}
 	// 90 days unless it says (`DEFAULT_TOKEN_LIFETIME_MS`), a proxy secret never; `null` for never.
-	const ceiling = caller.expires_at ?? null;
+	// A proxy secret, set once on a proxy's host, outlives its issuer (§8): no ceiling for it.
+	const ceiling = proxy ? null : (caller.expires_at ?? null);
 	const lifetime = proxy ? Number.POSITIVE_INFINITY : now + DEFAULT_TOKEN_LIFETIME_MS;
 	const lasting = Math.min(lifetime, ceiling ?? Number.POSITIVE_INFINITY);
 	const expires =
@@ -6389,7 +6402,7 @@ async function issue(a: Asked, store: TokenStore): Promise<Response> {
 				: instantOf(expires_at, "to", { now, weekStart: "sunday" }, "expires_at");
 	if (expires !== null && expires <= now)
 		throw invalid("invalid_value", "`expires_at` must be in the future", "expires_at");
-	// Nor does it outlive its issuer: what it hands out goes when it does.
+	// Nor does a token outlive its issuer: what it hands out goes when it does.
 	if (ceiling !== null && (expires === null || expires > ceiling)) {
 		throw new ApiError(403, {
 			type: "permission_denied",
@@ -6437,6 +6450,23 @@ async function issue(a: Asked, store: TokenStore): Promise<Response> {
 		},
 		201,
 	);
+}
+
+/** What the app's person managing a project's proxy secrets may ask (§8): listing, issuing, revoking. */
+const PROXY_SECRET_OPERATIONS: ReadonlySet<string> = new Set([
+	"listTokens",
+	"issueToken",
+	"revokeToken",
+]);
+
+/** The app's person managing proxy secrets, asking anything else of the API (§8). */
+function proxySecretsOnly(): ApiError {
+	return new ApiError(403, {
+		type: "permission_denied",
+		code: "proxy_secrets_only",
+		detail:
+			"this credential is the app's, for the project's proxy secrets alone: it lists, issues and revokes those, `capture:proxy` alone, and nothing else",
+	});
 }
 
 /**

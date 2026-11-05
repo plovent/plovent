@@ -321,7 +321,13 @@ import {
 } from "./health.ts";
 import { placed, placedEnv } from "./jurisdiction.ts";
 import { offeredEnv, productsFor, publishedDefinitions } from "./products.ts";
-import { appViewerOf, forApp, forAuthWorker } from "./app-page.ts";
+import {
+	appViewerOf,
+	forApp,
+	forAuthWorker,
+	forProxySecrets,
+	proxySecretKeeperOf,
+} from "./app-page.ts";
 import { forRecordingsPage, recordingsViewerOf } from "./recordings-page.ts";
 import { labIngestOptions, labOf } from "./lab.ts";
 import {
@@ -2868,6 +2874,16 @@ const worker = {
 		// The recordings pages' calls: a person the auth Worker signed in, reading recordings (§9).
 		if (oauth && forRecordingsPage(pathname)) {
 			const person = await recordingsViewerOf(request, oauth);
+			if (person) {
+				return (
+					(await handleApi(request, apiEnv, { ...apiOptions, caller: person })) ??
+					new Response(null, { status: 404 })
+				);
+			}
+		}
+		// The app's proxy secrets: a person the auth Worker signed in, managing those alone (§8).
+		if (oauth && forProxySecrets(request.method, pathname)) {
+			const person = await proxySecretKeeperOf(request, oauth);
 			if (person) {
 				return (
 					(await handleApi(request, apiEnv, { ...apiOptions, caller: person })) ??

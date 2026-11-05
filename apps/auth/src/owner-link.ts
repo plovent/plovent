@@ -31,7 +31,7 @@ import * as z from "zod";
 
 import { ACCESS_PROVIDER } from "./access.ts";
 import { keptProjects } from "./projects.ts";
-import { coveredBy, FULL, OFFLINE } from "./scopes.ts";
+import { appWritesOf, coveredBy, FULL, OFFLINE } from "./scopes.ts";
 import { ADMIN_TOKEN_ID, signedInTokenOf, type TokenFound } from "./token-sign-in.ts";
 
 /** How long a link signs in for. */
@@ -139,8 +139,11 @@ export function ownerLink(
 					}
 					const fields = {
 						name: ctx.body.name,
-						// Everything the token holds, full access with it, and a refresh token.
-						scopes: [...coveredBy(found.scopes), FULL, OFFLINE].join(" "),
+						// Everything the token holds, the app's own writes among it, full access with
+						// it, and a refresh token.
+						scopes: [...coveredBy(found.scopes), ...appWritesOf(found.scopes), FULL, OFFLINE].join(
+							" ",
+						),
 						...(found.projects ? { projects: keptProjects(found.projects) } : {}),
 					};
 					const user = known

@@ -3560,7 +3560,7 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	},
 	revokeToken: {
 		summary:
-			"Revoke a token, and every token it issued, and theirs, down the line. Other locations may accept them for up to a minute",
+			"Revoke a token, and every token it issued, and theirs, down the line, but proxy secrets, which go only by their own id. Other locations may accept them for up to a minute",
 		parameters: [ID],
 		responses: { "204": { description: "Revoked" }, ...failures(401, 403, 404) },
 	},

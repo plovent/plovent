@@ -362,6 +362,10 @@ emergency, and kept put away otherwise:
   issued, down the line (`created_by`, which the list shows): what it
   handed out is trusted no more than it is. The auth Worker's sessions and
   grants made by signing in as any of them end at their next use (§9).
+- **But a proxy secret** (`capture:proxy`, §8) never expires unless it
+  says, outlives its issuer and is revoked by its own id alone, since
+  2026-11-05: it is set once on a proxy's host, where its ending would
+  show only as the site's visitors run together.
 
 **Presets** **[built]**, since 2026-10-04. Wherever scopes are listed, a
 preset can stand for a set of them: a token's (§8), an account's at
@@ -13429,7 +13433,8 @@ with it (403 `limited_issuer`), and nobody issues scopes they lack (403
 `expires_at` is when it stops working: 90 days from now unless sent, and
 never for `null` (§3.2). A token issued by one that expires lasts no longer
 than its issuer: by default it ends with it, and asking past it, or `null`,
-is 403 `outlives_issuer`.
+is 403 `outlives_issuer`. A proxy secret is the exception: it never expires
+unless it says, whatever its issuer's expiry (below).
 
 It answers 201, with `warning` where the token has full access:
 
@@ -13442,13 +13447,16 @@ It answers 201, with `warning` where the token has full access:
 `last_used_at`, `expires_at`, `projects`, `template` and `limited`. `label`,
 the masked form and `last_used_at` follow PostHog's personal API keys, and
 `projects` its `scoped_teams`; `created_by`, `expires_at` and `projects` are
-this API's own. `created_by` is the token that issued it, or `admin` for
-`ADMIN_TOKEN`.
+this API's own. `created_by` is the token that issued it, `admin` for
+`ADMIN_TOKEN`, or `oauth:<id>` for a person who issued a proxy secret in the
+app (below).
 
 **`DELETE /v0/tokens/{id}`** revokes one, and every token it issued, and
 every token those issued, down the line: what `created_by` shows, read
 before revoking. Each goes from the token object at once, and from each
-location's cache within the minute (below).
+location's cache within the minute (below). The proxy secrets in that line
+stay: each goes only when revoked by its own id, its cached copies kept,
+as it is still live.
 
 - **The token itself is shown once.** It is stored as a SHA-256 hash, in a
   Durable Object with its label and scopes. PostHog stores its keys the same
@@ -13490,16 +13498,40 @@ addresses and places on with capture (§5.46), and nothing else:
 - **One project**: the request's unless `projects` names one; more than
   one, or `*`, is 400 `invalid_value`. A request naming another project's
   token through it is refused (§5.46).
-- **Never expires** unless `expires_at` says, as it is set once on a
-  proxy's host; still no later than its issuer, as any token (403
-  `outlives_issuer`), so issue it with `ADMIN_TOKEN` or a token that never
-  expires. Revoking its issuer revokes it, down the line.
+- **Never expires, and outlives its issuer**, since 2026-11-05: it is set
+  once on a proxy's host, where its ending would show only as the site's
+  visitors run together, so it lasts until revoked by its own id.
+  `expires_at: null` whatever the issuer's own expiry; an `expires_at`
+  named for it still holds, and may be later than the issuer's, as no
+  ceiling applies (no `outlives_issuer`). Revoking its issuer leaves it,
+  and it issues nothing, so nothing goes with it either.
 - **Issuing one needs `project:write`** besides `token:write` (403
   `missing_scope`): whoever holds it chooses the addresses and countries
   the project's capture counts by, and so the consent rule each visitor
   gets.
 - **A label per proxy**, such as `shop: Vercel`, so the one that leaked is
   the one revoked.
+
+**In the app** **[built]**, since 2026-11-05: the Install screen lists the
+project's proxy secrets (label, masked form, made, last used), issues one
+with a label, showing it once, and revokes one, for a person whose own
+scopes (§9) hold `token:write` and `project:write`; to anyone else it says
+how to issue one here. Nothing else of tokens is the app's to change.
+- **A token of its own.** For each of these calls the auth Worker makes the
+  person a token, five minutes long, its audience `/v0/tokens`, `purpose:
+  "proxy_secrets"`, carrying those two scopes and the person's projects,
+  and none where their cap lacks either (403 `missing_scope`, said by the
+  auth Worker). The API takes it on `GET /v0/tokens`, `POST /v0/tokens`
+  and `DELETE /v0/tokens/{id}` alone, and through it lists only proxy
+  secrets, issues only `capture:proxy` (anything else 403
+  `proxy_secrets_only`) and revokes only a proxy secret (any other id
+  404). Any other route is 403 `proxy_secrets_only`.
+- **From the app's page alone.** A call another site's page makes, by
+  `Sec-Fetch-Site`, is refused; an issue or a revocation must also say the
+  deployment's own `Origin`, and an issue is JSON, `{ "label": "…" }`, which
+  the auth Worker sends on as `"scopes": ["capture:proxy"]` for the
+  request's project: any other field is 400. A person signed in as an API
+  token acts only while it lasts (§9).
 
 What happened to the first secrets:
 - **`QUERY_TOKEN` is gone**, with the route it guarded (step 3).
@@ -13840,6 +13872,14 @@ failed has left Access out, so it is not kept.
   `ACCESS_SCOPES` and `ACCESS_GROUP_SCOPES` can name presets (§3.2), each
   what it covers of these; `/setup` has buttons for the viewer's, the
   analyst's, the agent's and the editor's, which has full access.
+- **The app's own writes**, since 2026-11-05: a cap may also hold
+  `token:write` and `project:write`, which OAuth never offers, so that the
+  person manages their project's proxy secrets in the app (§8). An account
+  gets them where `/setup` names them, or `admin`, and its maker's token
+  holds them; the owner (`/welcome`), and someone signed in as an API
+  token, where the token holds them; someone Access lets in, where
+  `ACCESS_SCOPES` or their group gives them. An account made before then
+  holds neither until it is made again, as with the later writes above.
 - **Each person acts on projects** in a deployment of several (§3.2),
   carried in every token as its `projects` claim **[built]**, 2026-10-04:
   - signed in as an API token: that token's projects;

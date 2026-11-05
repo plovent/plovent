@@ -13,6 +13,7 @@ import {
 	listExperiments,
 	listEvents,
 	listFlags,
+	listProxySecrets,
 	noWayIn,
 	projectNotes,
 	type Question,
@@ -44,6 +45,14 @@ export const eventNames = (project: string) =>
 		queryKey: ["events", project],
 		queryFn: ({ signal }) => listEvents(project, signal),
 		staleTime: 5 * 60_000,
+	});
+
+/** The project's proxy secrets, or null where the person may not manage them here. */
+export const proxySecrets = (project: string) =>
+	queryOptions({
+		queryKey: ["proxy-secrets", project],
+		queryFn: ({ signal }) => listProxySecrets(project, signal),
+		staleTime: 60_000,
 	});
 
 /** Whether the person has no way to sign in again: asked again on coming back to the page. */

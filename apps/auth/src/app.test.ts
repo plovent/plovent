@@ -212,7 +212,9 @@ describe("the app's calls", () => {
 			body: "kind=trend",
 		});
 		expect(form.status).toBe(415);
-		expect((await go("/v0/tokens")).status).toBe(404);
+		// Tokens: proxy secrets alone, and only for a person who may manage them (below).
+		expect((await go("/v0/tokens")).status).toBe(403);
+		expect((await go("/v0/tokens/tok_0123456789abcdef0123/x")).status).toBe(404);
 		// Flags and experiments read, never written.
 		expect((await go("/v0/flags/new-checkout/enable", post({}))).status).toBe(404);
 		expect((await go("/v0/experiments/12/launch", post({}))).status).toBe(404);
@@ -229,5 +231,162 @@ describe("the app's calls", () => {
 		expect((await go("/v0", post({}))).status).toBe(405);
 		const long = await go("/v0/query", post({ kind: "trend", pad: "x".repeat(70_000) }));
 		expect(long.status).toBe(413);
+	});
+});
+
+describe("the app's proxy secrets", () => {
+	const KEEPER = ["query:read", "token:write", "project:write"];
+	const same = { "sec-fetch-site": "same-origin", "x-plovent-project": "shop" };
+	const ID = "tok_0123456789abcdef0123";
+
+	it("are listed, issued and revoked as the person, with a token for them alone", async () => {
+		const { go, user } = await signedIn(KEEPER, ["shop"]);
+		const listed = await go("/v0/tokens", { headers: same });
+		expect(listed.status).toBe(200);
+		expect(listed.headers.get("cache-control")).toBe("no-store");
+		expect(listed.headers.getSetCookie()).toEqual([]);
+		const { received } = (await listed.json()) as Echo;
+		expect(received).toMatchObject({ method: "GET", path: "/v0/tokens", project: "shop" });
+		const jwks = (await (await SELF.fetch(`${AUTH}/api/auth/jwks`)).json()) as { keys: never[] };
+		const { payload: claims } = await jwtVerify(received.token, createLocalJWKSet(jwks), {
+			issuer: `${AUTH}/api/auth`,
+			audience: "https://mcp.test/v0/tokens",
+		});
+		expect(claims).toMatchObject({
+			sub: user.id,
+			purpose: "proxy_secrets",
+			scope: "token:write project:write",
+			projects: ["shop"],
+		});
+		expect((claims.exp as number) - (claims.iat as number)).toBe(300);
+
+		// Issued from a label alone, sent on as a proxy secret and nothing else.
+		for (const body of [
+			{ label: " shop: Vercel " },
+			{ label: "shop: Vercel", scopes: ["capture:proxy"] },
+		]) {
+			const made = await go("/v0/tokens", post(body, same));
+			expect(made.status, JSON.stringify(body)).toBe(201);
+			expect(((await made.json()) as Echo).received).toMatchObject({
+				method: "POST",
+				project: "shop",
+				type: "application/json",
+				body: JSON.stringify({ label: "shop: Vercel", scopes: ["capture:proxy"] }),
+			});
+		}
+		const revoked = await go(`/v0/tokens/${ID}`, { method: "DELETE", headers: same });
+		expect(revoked.status).toBe(204);
+	});
+
+	it("are a person's signed in as an API token only where it holds both", async () => {
+		for (const [token, status] of [
+			["owner-token", 200],
+			["site-admin-token", 403],
+		] as const) {
+			const go = browser();
+			const signed = await go("/api/auth/sign-in/api-token", post({ token }));
+			expect(signed.status, await signed.clone().text()).toBe(200);
+			expect((await go("/v0/tokens", { headers: same })).status, token).toBe(status);
+		}
+	});
+
+	it("are refused to a person whose scopes lack token:write or project:write, no token made", async () => {
+		for (const scopes of [["query:read"], ["query:read", "token:write"]]) {
+			const { go } = await signedIn(scopes);
+			for (const [path, init] of [
+				["/v0/tokens", { headers: same }],
+				["/v0/tokens", post({ label: "p" }, same)],
+				[`/v0/tokens/${ID}`, { method: "DELETE", headers: same }],
+			] as const) {
+				const refused = await go(path, init);
+				expect(refused.status, `${scopes.join(" ")} ${path}`).toBe(403);
+				expect(await refused.json()).toMatchObject({ code: "missing_scope" });
+			}
+		}
+	});
+
+	it("issue nothing but a proxy secret, and only from the app's own page", async () => {
+		const { go } = await signedIn(KEEPER);
+		for (const body of [
+			{ label: "t", scopes: ["query:read"] },
+			{ label: "t", scopes: ["capture:proxy", "token:write"] },
+			{ label: "t", full_access: true },
+			{ label: "t", expires_at: "2027-01-01" },
+			{ label: "t", projects: ["*"] },
+			{ label: "  " },
+			{ scopes: ["capture:proxy"] },
+			["capture:proxy"],
+		]) {
+			const refused = await go("/v0/tokens", post(body, same));
+			expect(refused.status, JSON.stringify(body)).toBe(400);
+		}
+		// A form's body, which any page can send.
+		const form = await go("/v0/tokens", {
+			method: "POST",
+			headers: { ...same, "content-type": "application/x-www-form-urlencoded" },
+			body: "label=x",
+		});
+		expect(form.status).toBe(415);
+		// Another site's page, by what the browser says of it or by its origin.
+		const elsewhere = await go("/v0/tokens", { headers: { "sec-fetch-site": "cross-site" } });
+		expect(elsewhere.status).toBe(403);
+		for (const origin of ["https://elsewhere.example", "null"]) {
+			const issued = await go("/v0/tokens", post({ label: "p" }, { ...same, origin }));
+			expect(issued.status, origin).toBe(403);
+			const revoked = await go(`/v0/tokens/${ID}`, {
+				method: "DELETE",
+				headers: { ...same, origin },
+			});
+			expect(revoked.status, origin).toBe(403);
+		}
+		// Only the three routes, each by its method.
+		expect((await go("/v0/tokens", { method: "PATCH", headers: same })).status).toBe(405);
+		expect((await go(`/v0/tokens/${ID}`, { headers: same })).status).toBe(405);
+		expect((await go("/v0/tokens/admin", { method: "DELETE", headers: same })).status).toBe(404);
+		// Signed out, sent to sign in.
+		const signedOut = await browser()("/v0/tokens", { headers: same });
+		expect(signedOut.status).toBe(401);
+	});
+});
+
+describe("an account's app writes", () => {
+	const make = (token: string, scopes: string[], projects?: string[]) =>
+		SELF.fetch(
+			`${AUTH}/api/auth/accounts`,
+			post({
+				token,
+				email: `writes${++accounts}@example.com`,
+				name: "Writes",
+				password: "a-password-of-twelve",
+				scopes,
+				...(projects ? { projects } : {}),
+			}),
+		);
+
+	it("are given by a token that holds them, `admin` among the names, and by no other", async () => {
+		expect((await make("owner-token", ["admin"])).status).toBe(200);
+		expect((await make("owner-token", ["viewer", "token:write", "project:write"])).status).toBe(
+			200,
+		);
+		// This one holds `token:write`, not `project:write`.
+		expect((await make("site-admin-token", ["query:read", "token:write"], ["site-b"])).status).toBe(
+			200,
+		);
+		const refused = await make("site-admin-token", ["query:read", "project:write"], ["site-b"]);
+		expect(refused.status).toBe(403);
+		expect(((await refused.json()) as { message: string }).message).toContain("project:write");
+	});
+
+	it("let the person manage proxy secrets in the app, and are ticked on /setup only by hand", async () => {
+		const { go } = await signedIn(["admin"]);
+		expect((await go("/v0/tokens", { headers: { "sec-fetch-site": "same-origin" } })).status).toBe(
+			200,
+		);
+		const account = await (await go("/account")).text();
+		expect(account).toContain("<code>token:write</code>");
+		expect(account).toContain("<code>project:write</code>");
+		const setup = await (await SELF.fetch(`${AUTH}/setup`)).text();
+		expect(setup).toMatch(/value="token:write" >/);
+		expect(setup).toMatch(/value="project:write" >/);
 	});
 });
