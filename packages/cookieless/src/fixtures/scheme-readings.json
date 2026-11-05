@@ -3458,6 +3458,15 @@
         "ua DISTINCT: TikTok, iPad": "Mozilla/ (iPad; CPU OS 17_5_1 like Mac OS X) AppleWebKit/ (KHTML, like Gecko) Mobile/15E148 BytedanceWebview/ musical_ly_ JsSdk/ NetType/WIFI Channel/App Store ByteLocale/en Region/US FalconTag/",
         "ua DISTINCT: TikTok Lite, an Android tablet": "Mozilla/ (Linux; Android 8.1.0; Twist Tab Build/OC; wv) AppleWebKit/ (KHTML, like Gecko) Version/4.0 Chrome/ Safari/trill_ JsSdk/ NetType/WIFI Channel/googleplay AppName/musically_go app_version/ ByteLocale/pt-BR Region/BR"
       }
+    },
+    "3": {
+      "relayAsns": {
+        "count": 884,
+        "sha256": "1d7fb7caa8070fb62a3bec8fdb6e552aacd2d9eb56c1e166f531a39a6d3c72a9"
+      },
+      "readings": {
+        "sameAs": "2"
+      }
     }
   }
 }

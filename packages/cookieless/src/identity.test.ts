@@ -19,12 +19,17 @@ import {
 	networkOf,
 	POSTHOG_SCHEME,
 	RELAY_ASNS,
+	RELAY_NETWORKS,
+	relayAsnsOf,
+	relayKindOf,
 	schemeOf,
 	userAgentForHash,
 	userAgentForHash1,
 	type VisitorNetwork,
 } from "./identity.ts";
 import { DISTINCT, OS_APART, OS_UPDATES, UPDATES } from "./identity.corpus.ts";
+import RELAY_LIST from "./relay-asns.json" with { type: "json" };
+import { RELAY_ALWAYS, RELAY_NEVER } from "./relay-overrides.ts";
 
 describe("userAgentForHash", () => {
 	it.each(Object.entries(UPDATES))(
@@ -272,6 +277,47 @@ describe("isRelayNetwork", () => {
 		expect(isRelayNetwork(null)).toBe(false);
 		expect(isRelayNetwork(undefined)).toBe(false);
 		expect(isRelayNetwork({ asn: null, asOrganization: null })).toBe(false);
+	});
+});
+
+describe("the relay list", () => {
+	it("holds every network kept by hand, as kept, and none kept out", () => {
+		for (const [asn, override] of RELAY_ALWAYS) {
+			expect(RELAY_NETWORKS.get(asn), String(asn)).toEqual(override);
+		}
+		for (const [asn, why] of RELAY_NEVER) {
+			expect(RELAY_NETWORKS.has(asn), `AS${asn}: ${why}`).toBe(false);
+		}
+	});
+
+	it("names each network's holder, kind and sources, one entry an ASN, ascending", () => {
+		const asns = RELAY_LIST.networks.map((network) => network.asn);
+		expect(asns).toEqual([...new Set(asns)].sort((a, b) => a - b));
+		const sources = new Set(Object.keys(RELAY_LIST.sources));
+		for (const network of RELAY_LIST.networks) {
+			expect(network.holder.trim(), String(network.asn)).not.toBe("");
+			expect(network.sources.length, String(network.asn)).toBeGreaterThan(0);
+			for (const source of network.sources) expect(sources).toContain(source);
+		}
+		expect(relayKindOf(36183)).toBe("private-relay");
+		expect(relayKindOf(7922)).toBeNull();
+		expect(relayKindOf(null)).toBeNull();
+	});
+
+	it("is the current scheme's, and scheme 2's is the hand-kept list it grew from", () => {
+		expect(relayAsnsOf(CURRENT_SCHEME)).toEqual([...RELAY_ASNS.keys()]);
+		expect(relayAsnsOf(2)).toEqual([...RELAY_ALWAYS.keys()].sort((a, b) => a - b));
+		expect(relayAsnsOf(1)).toEqual(relayAsnsOf(2));
+		expect(relayAsnsOf(POSTHOG_SCHEME)).toEqual([]);
+	});
+
+	it("is read by the day's scheme: a network only the generated list holds is grouped from scheme 3", () => {
+		const leaseweb: VisitorNetwork = { asn: 393886, asOrganization: "Leaseweb USA, Inc." };
+		expect(RELAY_ALWAYS.has(393886)).toBe(false);
+		expect(RELAY_NETWORKS.get(393886)?.kind).toBe("hosting");
+		const read = (scheme: number) => inputsForHash(scheme, "192.0.2.77", "curl", leaseweb).ip;
+		expect(read(2)).toBe("192.0.2.77");
+		expect(read(3)).toBe("192.0.2.0/24");
 	});
 });
 
