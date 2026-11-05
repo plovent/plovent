@@ -856,7 +856,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		// alone, the flag and experiment writes, their record, change requests and reach among them (§5.45),
 		// agents' own record (§5.48), and what an agent writes for the next one: definitions and
 		// skills (§4.6, §5.44).
-		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(108);
+		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(109);
 	});
 
 	it("offers a parked product's tools where the deployment names it, or names none", async () => {
