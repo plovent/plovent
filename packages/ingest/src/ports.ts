@@ -118,6 +118,23 @@ export type BotVerdict = "dropped" | "marked" | "refused";
  */
 export interface BotTally {
 	counts: Array<{ verdict: BotVerdict; reason: string; events: number }>;
+	/**
+	 * The same events by the bot that sent them: the name its user agent
+	 * or Client Hints gave, or Cloudflare's verified bot's category, else
+	 * its first reason; and that reason. Absent from a tally before names.
+	 */
+	names?: Array<{ verdict: BotVerdict; name: string; reason: string; events: number }>;
+	/**
+	 * The same events by the network they came from, its ASN and
+	 * organisation; both null where capture had not the sender's own (a
+	 * server's or an app's SDK, a proxy over the internet) or none.
+	 */
+	networks?: Array<{
+		verdict: BotVerdict;
+		asn: number | null;
+		as_organization: string | null;
+		events: number;
+	}>;
 	/** A few of them, as the audit shows them. */
 	samples: BotSample[];
 }

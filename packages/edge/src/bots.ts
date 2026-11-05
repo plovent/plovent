@@ -166,226 +166,261 @@ export const BROWSER_LIBS: ReadonlySet<string> = new Set([
 // visitor; and its `Claude/… Electron` and `ChatGPT/… Electron`, desktop
 // apps a person browses in.
 
+/**
+ * A bot or a tool a user agent names, as its maker writes it; or, where the
+ * fragment matched is not its name (a version's slash, a URL), the fragment
+ * and the name. Matched lower-cased, anywhere in the user agent.
+ */
+type Named = string | readonly [fragment: string, name: string];
+
 /** AI companies' crawlers, and the fetchers an assistant sends to read a page for someone. */
-const AI_AGENTS = [
-	"gptbot",
-	"chatgpt-user",
-	"oai-searchbot",
-	"claudebot",
-	"claude-user",
-	"claude-searchbot",
-	"claude-web",
+const AI_AGENTS: readonly Named[] = [
+	"GPTBot",
+	"ChatGPT-User",
+	"OAI-SearchBot",
+	"ClaudeBot",
+	"Claude-User",
+	"Claude-SearchBot",
+	"Claude-Web",
 	"anthropic-ai",
-	"perplexitybot",
-	"perplexity-user",
-	"ccbot",
-	"bytespider",
-	"tiktokspider",
+	"PerplexityBot",
+	"Perplexity-User",
+	"CCBot",
+	"Bytespider",
+	"TikTokSpider",
 	"meta-externalagent",
 	"meta-externalfetcher",
 	"meta-webindexer",
-	"amazonbot",
-	"amzn-searchbot",
+	"Amazonbot",
+	"Amzn-SearchBot",
 	"cohere-ai",
-	"diffbot",
-	"timpibot",
-	"youbot",
-	"mistralai-user",
-	"duckassistbot",
-	"google-cloudvertexbot",
-	"google-extended",
-	"google-notebooklm",
-	"googleagent-mariner",
-	"applebot-extended",
-	"ai2bot",
-	"imagesiftbot",
+	"Diffbot",
+	"Timpibot",
+	"YouBot",
+	"MistralAI-User",
+	"DuckAssistBot",
+	"Google-CloudVertexBot",
+	"Google-Extended",
+	"Google-NotebookLM",
+	"GoogleAgent-Mariner",
+	"Applebot-Extended",
+	"AI2Bot",
+	"ImagesiftBot",
 	"omgili",
 	"webzio-extended",
-	"manus-user",
-	"firecrawlagent",
-	"petalbot",
-	"brightbot",
+	"Manus-User",
+	"FirecrawlAgent",
+	"PetalBot",
+	"Brightbot",
 	"amazon-bedrock-agentcore-browser",
-] as const;
+];
 
 /** Search engines', social networks' previews, SEO tools, monitors and archivers. */
-const BOTS = [
+const BOTS: readonly Named[] = [
 	// Search
-	"googlebot",
-	"googleother",
-	"google-inspectiontool",
-	"storebot-google",
-	"adsbot-google",
-	"mediapartners-google",
-	"apis-google",
-	"feedfetcher-google",
-	"duplexweb-google",
-	"google-read-aloud",
-	"google favicon",
-	"google web preview",
-	"google-pagerenderer",
-	"google-safety",
-	"google-structured-data-testing",
-	"google-site-verification",
-	"googleimageproxy",
+	"Googlebot",
+	"GoogleOther",
+	"Google-InspectionTool",
+	"Storebot-Google",
+	"AdsBot-Google",
+	"Mediapartners-Google",
+	"APIs-Google",
+	"FeedFetcher-Google",
+	"DuplexWeb-Google",
+	"Google-Read-Aloud",
+	"Google Favicon",
+	"Google Web Preview",
+	"Google-PageRenderer",
+	"Google-Safety",
+	"Google-Structured-Data-Testing",
+	"Google-Site-Verification",
+	"GoogleImageProxy",
 	"bingbot",
-	"bingpreview",
+	"BingPreview",
 	"msnbot",
 	"adidxbot",
-	"yahoo! slurp",
-	"slurp",
-	"duckduckbot",
-	"baiduspider",
-	"yandexbot",
-	"yandex.com/bots",
-	"yandexrenderresourcesbot",
-	"sogou web spider",
-	"360spider",
-	"yisouspider",
-	"seznambot",
-	"qwantbot",
-	"mojeekbot",
-	"applebot",
+	"Yahoo! Slurp",
+	"Slurp",
+	"DuckDuckBot",
+	"Baiduspider",
+	"YandexBot",
+	["yandex.com/bots", "Yandex"],
+	"YandexRenderResourcesBot",
+	"Sogou web spider",
+	"360Spider",
+	"YisouSpider",
+	"SeznamBot",
+	"Qwantbot",
+	"MojeekBot",
+	"Applebot",
 	"coccocbot",
-	"naverbot",
-	"yeti/",
+	"NaverBot",
+	["yeti/", "Yeti"],
 	// Previews of a link
 	"facebookexternalhit",
 	"facebookcatalog",
-	"facebookbot",
-	"twitterbot",
-	"linkedinbot",
-	"pinterestbot",
-	"slackbot",
-	"slack-imgproxy",
-	"telegrambot",
-	"discordbot",
+	"FacebookBot",
+	"Twitterbot",
+	"LinkedInBot",
+	"Pinterestbot",
+	"Slackbot",
+	"Slack-ImgProxy",
+	"TelegramBot",
+	"Discordbot",
 	"redditbot",
-	"skypeuripreview",
-	"iframely",
-	"embedly",
-	"snap url preview",
-	"vkshare",
-	"cardyb",
-	"applenewsbot",
-	"flipboardproxy",
-	"microsoftpreview",
+	"SkypeUriPreview",
+	"Iframely",
+	"Embedly",
+	"Snap URL Preview",
+	"vkShare",
+	"Cardyb",
+	"AppleNewsBot",
+	"FlipboardProxy",
+	"MicrosoftPreview",
 	// SEO and marketing
-	"ahrefsbot",
-	"ahrefssiteaudit",
-	"semrushbot",
-	"siteauditbot",
-	"splitsignalbot",
-	"mj12bot",
-	"dotbot",
-	"dataforseobot",
-	"barkrowler",
-	"serankingbacklinksbot",
+	"AhrefsBot",
+	"AhrefsSiteAudit",
+	"SemrushBot",
+	"SiteAuditBot",
+	"SplitSignalBot",
+	"MJ12bot",
+	"DotBot",
+	"DataForSeoBot",
+	"Barkrowler",
+	"SERankingBacklinksBot",
 	"serpstatbot",
-	"screaming frog",
-	"sitebulb",
+	"Screaming Frog",
+	"Sitebulb",
 	"rogerbot",
-	"blexbot",
-	"megaindex",
-	"awariobot",
-	"backlinksextendedbot",
+	"BLEXBot",
+	"MegaIndex",
+	"AwarioBot",
+	"BacklinksExtendedBot",
 	"trendictionbot",
-	"oncrawl",
-	"siteimprove",
-	"monsidobot",
-	"brightedge crawler",
-	"clearscopebot",
-	"seokicks",
-	"leikibot",
-	"turnitin",
-	"hubspot crawler",
+	"OnCrawl",
+	"Siteimprove",
+	"MonsidoBot",
+	"BrightEdge Crawler",
+	"ClearscopeBot",
+	"SEOkicks",
+	"LeikiBot",
+	"Turnitin",
+	"HubSpot Crawler",
 	// Monitors, audits and scanners
-	"uptimerobot",
-	"pingdom",
-	"site24x7",
-	"statuscake",
-	"better uptime bot",
-	"sentryuptimebot",
-	"datadogsynthetics",
-	"checkly",
-	"ruxitsynthetic",
-	"gtmetrix",
-	"chrome-lighthouse",
-	"ptst/",
-	"dareboost",
-	"newrelicpinger",
-	"catchpoint",
-	"ghost inspector",
-	"grafanasyntheticmonitoring",
-	"hetrixtools",
-	"freshping",
-	"cookiebot",
-	"cookiehubscan",
-	"cookiescript",
-	"onetrust",
+	"UptimeRobot",
+	"Pingdom",
+	"Site24x7",
+	"StatusCake",
+	"Better Uptime Bot",
+	"SentryUptimeBot",
+	"DatadogSynthetics",
+	"Checkly",
+	"RuxitSynthetic",
+	"GTmetrix",
+	"Chrome-Lighthouse",
+	["ptst/", "WebPageTest"],
+	"DareBoost",
+	"NewRelicPinger",
+	"Catchpoint",
+	"Ghost Inspector",
+	"GrafanaSyntheticMonitoring",
+	"HetrixTools",
+	"Freshping",
+	"Cookiebot",
+	"CookieHubScan",
+	"CookieScript",
+	"OneTrust",
 	"vercel-screenshot",
 	"vercelbot",
-	"prerender",
-	"zoombot",
-	"nessus",
-	"censysinspect",
+	"Prerender",
+	"ZoomBot",
+	"Nessus",
+	"CensysInspect",
 	"zgrab",
-	"nmap scripting engine",
+	"Nmap Scripting Engine",
 	"masscan",
-	"internetmeasurement",
-	"expanse, a palo alto networks company",
+	"InternetMeasurement",
+	["expanse, a palo alto networks company", "Expanse"],
 	// Archives
 	"ia_archiver",
 	"archive.org_bot",
-	"archive-it",
-	"heritrix",
-] as const;
+	"Archive-It",
+	"Heritrix",
+];
 
 /** Browsers driven by a program, which say so. */
-const AUTOMATION = [
-	"headlesschrome",
-	"headless",
-	"phantomjs",
-	"lightpanda",
-	"puppeteer",
-	"playwright",
-	"selenium",
-	"slimerjs",
+const AUTOMATION: readonly Named[] = [
+	"HeadlessChrome",
+	"Headless",
+	"PhantomJS",
+	"Lightpanda",
+	"Puppeteer",
+	"Playwright",
+	"Selenium",
+	"SlimerJS",
 	"wkhtmltopdf",
-	"cypress",
-	"htmlunit",
+	"Cypress",
+	"HtmlUnit",
 	"jsdom",
-	"happydom",
-	"zombie.js",
-] as const;
+	["happydom", "happy-dom"],
+	"Zombie.js",
+];
 
 /** HTTP libraries and command-line tools: never a browser's own user agent. */
-const HTTP_CLIENTS = [
-	"curl/",
-	"wget/",
+const HTTP_CLIENTS: readonly Named[] = [
+	["curl/", "curl"],
+	["wget/", "Wget"],
 	"python-requests",
-	"python-urllib",
+	"Python-urllib",
 	"python-httpx",
 	"aiohttp",
-	"httpx/",
-	"go-http-client",
+	["httpx/", "httpx"],
+	"Go-http-client",
 	"node-fetch",
-	"axios/",
+	["axios/", "axios"],
 	"undici",
 	"okhttp",
-	"java/",
-	"apache-httpclient",
+	["java/", "Java"],
+	"Apache-HttpClient",
 	"libwww-perl",
-	"scrapy",
-	"guzzlehttp",
-	"postmanruntime",
-	"insomnia/",
-	"httpie/",
-	"reqwest/",
-	"hackney/",
-	"deno/",
-	"bun/",
-] as const;
+	"Scrapy",
+	"GuzzleHttp",
+	"PostmanRuntime",
+	["insomnia/", "Insomnia"],
+	["httpie/", "HTTPie"],
+	["reqwest/", "reqwest"],
+	["hackney/", "hackney"],
+	["deno/", "Deno"],
+	["bun/", "Bun"],
+];
+
+/** What a user agent may say it is. */
+export type UserAgentReason =
+	| "ua_bot"
+	| "ua_ai_agent"
+	| "ua_automation"
+	| "ua_http_client"
+	| "ua_impossible";
+
+/** Each kind's list, in the order a user agent is read against them, each entry lower-cased to match. */
+const CATALOG: ReadonlyArray<{
+	reason: UserAgentReason;
+	entries: ReadonlyArray<{ fragment: string; name: string }>;
+}> = (
+	[
+		["ua_ai_agent", AI_AGENTS],
+		["ua_automation", AUTOMATION],
+		["ua_bot", BOTS],
+		["ua_http_client", HTTP_CLIENTS],
+	] as const
+).map(([reason, list]) => ({
+	reason,
+	entries: list.map((entry) =>
+		typeof entry === "string"
+			? { fragment: entry.toLowerCase(), name: entry }
+			: { fragment: entry[0], name: entry[1] },
+	),
+}));
 
 /**
  * Words a bot's user agent uses of itself, where its own name is listed
@@ -395,6 +430,13 @@ const HTTP_CLIENTS = [
  * of them; but the Cubot phone's model, which is taken out first.
  */
 const SELF_DECLARED = /bot(?:\/|;|\)|\.html?|\.php|$)|crawl|spider|scraper|\+https?:/;
+
+/**
+ * The name such a bot gives itself, where it gives one: a word ending
+ * `bot`, `crawler`, `spider` or `scraper`, up to 40 characters, as its user
+ * agent writes it. Never the Cubot phone's model.
+ */
+const SELF_NAMED = /[a-z0-9][\w.-]{0,32}(?:bot|crawler|spider|scraper)(?![a-z])/gi;
 
 /**
  * User agents no browser sends, from PostHog's "impossible browser states"
@@ -414,18 +456,47 @@ const IMPOSSIBLE = [
 	/Mozlila\//,
 ];
 
-/** What a user agent says of itself: what kind of bot, or nothing. */
-export function userAgentReason(
+/**
+ * What a user agent says of itself: what kind of bot, and the name it
+ * gives where it gives one (`Googlebot`, `HeadlessChrome`, `curl`), the
+ * catalog's spelling of a listed one; or nothing.
+ */
+export function userAgentBot(
 	userAgent: string,
-): "ua_bot" | "ua_ai_agent" | "ua_automation" | "ua_http_client" | "ua_impossible" | null {
+): { reason: UserAgentReason; name: string | null } | null {
 	const lower = userAgent.toLowerCase();
-	if (AI_AGENTS.some((name) => lower.includes(name))) return "ua_ai_agent";
-	if (AUTOMATION.some((name) => lower.includes(name))) return "ua_automation";
-	if (BOTS.some((name) => lower.includes(name))) return "ua_bot";
-	if (HTTP_CLIENTS.some((name) => lower.includes(name))) return "ua_http_client";
-	if (SELF_DECLARED.test(lower.replaceAll("cubot", ""))) return "ua_bot";
-	if (IMPOSSIBLE.some((pattern) => pattern.test(userAgent))) return "ua_impossible";
+	for (const { reason, entries } of CATALOG) {
+		// Of a kind's names, the one the user agent gives first, the longest
+		// where two start together: "TelegramBot (like TwitterBot)" is Telegram's.
+		let found: { at: number; fragment: string; name: string } | null = null;
+		for (const entry of entries) {
+			const at = lower.indexOf(entry.fragment);
+			if (at < 0) continue;
+			if (
+				!found ||
+				at < found.at ||
+				(at === found.at && entry.fragment.length > found.fragment.length)
+			) {
+				found = { at, ...entry };
+			}
+		}
+		if (found) return { reason, name: found.name };
+	}
+	if (SELF_DECLARED.test(lower.replaceAll("cubot", ""))) {
+		const named = [...userAgent.matchAll(SELF_NAMED)].find(
+			([word]) => word.toLowerCase() !== "cubot",
+		);
+		return { reason: "ua_bot", name: named?.[0] ?? null };
+	}
+	if (IMPOSSIBLE.some((pattern) => pattern.test(userAgent))) {
+		return { reason: "ua_impossible", name: null };
+	}
 	return null;
+}
+
+/** What a user agent says of itself: what kind of bot, or nothing. */
+export function userAgentReason(userAgent: string): UserAgentReason | null {
+	return userAgentBot(userAgent)?.reason ?? null;
 }
 
 /**
@@ -464,9 +535,19 @@ export interface CloudflareBotVerdict {
 	verifiedBot: boolean;
 	/** From a corporate proxy, whose score is the proxy's; absent where unknown. */
 	corporateProxy?: boolean;
+	/**
+	 * A verified bot's category (`request.cf.verifiedBotCategory`, "Search
+	 * Engine Crawler"), where Cloudflare gives one: it names no bot, so the
+	 * audit counts a verified bot whose user agent names none by it.
+	 */
+	category?: string;
 }
 
-/** The verdict a request's `cf` holds; null where its zone has no Bot Management. */
+/**
+ * The verdict a request's `cf` holds; null where its zone has no Bot
+ * Management. A verified bot's category is `cf.verifiedBotCategory`, or,
+ * passed on by a site's Worker, the verdict's own.
+ */
 export function cloudflareVerdictOf(cf: unknown): CloudflareBotVerdict | null {
 	if (typeof cf !== "object" || cf === null) return null;
 	const management = (cf as { botManagement?: unknown }).botManagement;
@@ -477,10 +558,15 @@ export function cloudflareVerdictOf(cf: unknown): CloudflareBotVerdict | null {
 			? score
 			: null;
 	if (scored === null && verifiedBot !== true) return null;
+	const category = [
+		(management as { verifiedBotCategory?: unknown }).verifiedBotCategory,
+		(cf as { verifiedBotCategory?: unknown }).verifiedBotCategory,
+	].find((said): said is string => typeof said === "string" && said.trim() !== "");
 	return {
 		score: scored,
 		verifiedBot: verifiedBot === true,
 		...(typeof corporateProxy === "boolean" ? { corporateProxy } : {}),
+		...(verifiedBot === true && category ? { category: category.trim().slice(0, 60) } : {}),
 	};
 }
 
@@ -589,28 +675,19 @@ export interface BotScreen {
  */
 export function screenEvent(wire: WireEvent, request: BotRequest): BotScreen | null {
 	const properties = wire.properties ?? {};
-	const lib = typeof properties.$lib === "string" ? properties.$lib : null;
 	const browserType = properties.$browser_type;
 	const labelled = typeof browserType === "string" || wire.event === "$bot_pageview";
-	const own = textOf(
-		typeof properties.$raw_user_agent === "string" ? properties.$raw_user_agent : null,
-	);
+	const { browser, fromVisitor, agent } = whoseOf(wire, request);
 	const reasons = new Set<BotReason>();
 	if (browserType === "bot" || wire.event === "$bot_pageview") reasons.add("client_bot");
 
-	if (lib === null || !BROWSER_LIBS.has(lib)) {
+	if (!browser) {
 		// A server's or an app's: only the user agent it forwards, and only to mark.
-		const said = own === null ? null : userAgentReason(own);
+		const said = agent === null ? null : userAgentReason(agent);
 		if (said !== null && said !== "ua_http_client" && said !== "ua_impossible") reasons.add(said);
 		return decided(reasons, false, labelled);
 	}
 
-	// A browser's: its request is its visitor's, unless a proxy passed it on.
-	const fromVisitor =
-		request.visitor &&
-		!request.forwarded &&
-		(own === null || request.userAgent === null || sameAgent(own, request.userAgent));
-	const agent = own ?? (request.visitor ? request.userAgent : null);
 	if (agent !== null) {
 		const said = userAgentReason(agent);
 		if (said !== null) reasons.add(said);
@@ -634,6 +711,67 @@ export function screenEvent(wire: WireEvent, request: BotRequest): BotScreen | n
 		}
 	}
 	return decided(reasons, true, labelled);
+}
+
+/**
+ * Whose an event's user agent and request are: a browser's library's or
+ * not; the request its visitor's own, unless a proxy passed it on or it is
+ * a site's own server's; and the user agent it is read by, its own
+ * `$raw_user_agent`, else, for a browser's library, its request's.
+ */
+function whoseOf(
+	wire: WireEvent,
+	request: BotRequest,
+): { browser: boolean; fromVisitor: boolean; agent: string | null } {
+	const properties = wire.properties ?? {};
+	const lib = typeof properties.$lib === "string" ? properties.$lib : null;
+	const own = textOf(
+		typeof properties.$raw_user_agent === "string" ? properties.$raw_user_agent : null,
+	);
+	if (lib === null || !BROWSER_LIBS.has(lib))
+		return { browser: false, fromVisitor: false, agent: own };
+	const fromVisitor =
+		request.visitor &&
+		!request.forwarded &&
+		(own === null || request.userAgent === null || sameAgent(own, request.userAgent));
+	return { browser: true, fromVisitor, agent: own ?? (request.visitor ? request.userAgent : null) };
+}
+
+/** Who sent an event capture left out or marked, as the audit counts it (API.md §4.9). */
+export interface BotSender {
+	/**
+	 * The bot's name: its user agent's (`Googlebot`, `curl`), else
+	 * `HeadlessChrome` where Client Hints name it, else Cloudflare's
+	 * verified bot's category; null where nothing names it.
+	 */
+	name: string | null;
+	/** The network it came from, where the request is the sender's own; null otherwise. */
+	network: VisitorNetwork | null;
+}
+
+/**
+ * Who sent an event, as the audit counts it: by the same user agent and
+ * request `screenEvent` reads. A server's or an app's SDK's request, or a
+ * proxy's, is not its visitor's, so its network is not counted as theirs.
+ */
+export function senderOf(wire: WireEvent, request: BotRequest): BotSender {
+	const { fromVisitor, agent } = whoseOf(wire, request);
+	const said = agent === null ? null : (userAgentBot(agent)?.name ?? null);
+	const verified = fromVisitor && request.cloudflare?.verifiedBot ? request.cloudflare : null;
+	const name =
+		said ??
+		(fromVisitor && request.headlessHints ? "HeadlessChrome" : null) ??
+		(verified?.category ? `Cloudflare verified: ${verified.category}` : null);
+	return { name, network: fromVisitor ? request.network : null };
+}
+
+/**
+ * The name a request's user agent gives, for what the rate limits refuse:
+ * the request is who sent it, whatever its events say. Null where it names
+ * no bot.
+ */
+export function requestBotName(request: BotRequest): string | null {
+	return request.userAgent === null ? null : (userAgentBot(request.userAgent)?.name ?? null);
 }
 
 /** Whether the event's user agent is its request's: one posthog-js cut short at 1,000 characters too. */

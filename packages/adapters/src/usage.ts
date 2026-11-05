@@ -97,19 +97,36 @@ export const BUDGET_MARKS = [50, 80, 100] as const;
 /** How often, at most, an isolate adds what it counted to a project's object. */
 export const FLUSH_MS = 10_000;
 
-/** Days a project's object keeps its days' totals, and hours its fetches. */
-const DAYS_KEPT = 8;
-const HOURS_KEPT = 48;
-/** Months the object keeps its months' totals, and what it told of each. */
-const MONTHS_KEPT = 13;
 /**
  * Days the object keeps what capture left out, marked or refused as bots'
  * or over a rate limit (API.md §4.9): about three months, for an owner to
  * find a day their numbers fell and see why.
  */
 export const BOT_DAYS_KEPT = 92;
+/**
+ * Days a project's object keeps its days' totals, and their visitors
+ * sampled out: as long as the bot audit, whose shares are of each day's
+ * events taken. 92 rows of each. Hours it keeps its fetches.
+ */
+const DAYS_KEPT = BOT_DAYS_KEPT;
+const HOURS_KEPT = 48;
+/** Months the object keeps its months' totals, and what it told of each. */
+const MONTHS_KEPT = 13;
 /** The newest events of each verdict and reason the object keeps to show. */
 export const BOT_SAMPLES_KEPT = 20;
+/**
+ * The most bots by name, and networks, the object counts a day, and an
+ * isolate holds between adding to it: the first to come, each counted in
+ * full; every other one's events counted together as the day's rest, so a
+ * flood of user agents or addresses never grows the object past them.
+ */
+export const BOT_NAMES_KEPT = 50;
+export const BOT_NETWORKS_KEPT = 50;
+/** How a tally and the object write the rest past those kept: no bot's name, no network's ASN. */
+const OTHER_NAME = "";
+const OTHER_ASN = -1;
+/** A network the object counts with no ASN known. */
+const UNKNOWN_ASN = 0;
 /**
  * The most of each verdict and reason an isolate holds to show between
  * adding to the object, the newest: so a flood of one kind leaves room for
@@ -165,19 +182,97 @@ export interface UsageStore {
 	/** Adds what a fetch read to its hour. */
 	addFetchBytes(hour: number, bytes: number): Promise<void>;
 	/**
-	 * What capture left out, marked or refused from a UTC day on, as the
-	 * object keeps it (API.md §4.9): each day's events by verdict and reason,
-	 * and the newest few of each, newest first.
+	 * What capture left out, marked or refused from a UTC day on, to one
+	 * where given, as the object keeps it (API.md §4.9): each day's events by
+	 * verdict and reason, by bot and by network, the newest few of each
+	 * verdict and reason, newest first, and each day's events taken.
 	 */
-	bots(from: string): Promise<BotAudit>;
+	bots(from: string, to?: string): Promise<BotAudit>;
 }
 
 /** What capture left out, marked or refused, as a project's object keeps it (API.md §4.9). */
 export interface BotAudit {
 	/** Each day's events by verdict and reason, the oldest day first. */
 	days: Array<{ day: string; verdict: BotVerdict; reason: string; events: number }>;
+	/**
+	 * Each day's events by verdict and bot: its name, else its first
+	 * reason; null for the rest past `BOT_NAMES_KEPT` that day. The oldest
+	 * day first.
+	 */
+	names: Array<{
+		day: string;
+		verdict: BotVerdict;
+		name: string | null;
+		reason: string;
+		events: number;
+	}>;
+	/**
+	 * Each day's events by verdict and network: its ASN and organisation,
+	 * both null where unknown, or `other` for the rest past
+	 * `BOT_NETWORKS_KEPT` that day. The oldest day first.
+	 */
+	networks: Array<{
+		day: string;
+		verdict: BotVerdict;
+		asn: number | null;
+		as_organization: string | null;
+		other: boolean;
+		events: number;
+	}>;
+	/** Each day's events taken, stored, sampled out and left out as bots': what shares are of. */
+	taken: Array<{ day: string; events: number }>;
 	/** The newest of each verdict and reason, newest first. */
 	samples: BotSample[];
+}
+
+/** A day past any the object keeps: a read's end where none is given. */
+const LAST_DAY = "9999-12-31";
+
+/**
+ * `value` where it is one of `kept`, or `kept` has room for it, which it
+ * then takes; `other` past `most`.
+ */
+function keptOf<T>(kept: Set<T>, value: T, other: T, most: number): T {
+	if (kept.has(value)) return value;
+	if (kept.size >= most) return other;
+	kept.add(value);
+	return value;
+}
+
+/**
+ * The ASN a network is counted under: its own while `kept` has room,
+ * `UNKNOWN_ASN` for none, `OTHER_ASN` for the rest.
+ */
+function networkKey(asn: number | null, kept: Set<number>): number {
+	if (asn === OTHER_ASN) return OTHER_ASN;
+	if (asn === null || asn <= 0) return UNKNOWN_ASN;
+	return keptOf(kept, asn, OTHER_ASN, BOT_NETWORKS_KEPT);
+}
+
+/** A network's row as the audit reads it, from how it is counted. */
+function networkRow(
+	day: string,
+	verdict: BotVerdict,
+	asn: number,
+	organization: string | null,
+	events: number,
+): BotAudit["networks"][number] {
+	return {
+		day,
+		verdict,
+		asn: asn > 0 ? asn : null,
+		as_organization: asn > 0 ? organization : null,
+		other: asn === OTHER_ASN,
+		events,
+	};
+}
+
+/** Each day's taken that took any, the oldest first. */
+function takenOf(taken: Map<string, number>): Array<{ day: string; events: number }> {
+	return [...taken]
+		.filter(([, events]) => events > 0)
+		.sort(([a], [b]) => a.localeCompare(b))
+		.map(([day, events]) => ({ day, events }));
 }
 
 /** A tally's events left out: what the day's quota holds as taken. */
@@ -267,6 +362,22 @@ CREATE TABLE IF NOT EXISTS bot_samples (
 	reason TEXT NOT NULL,
 	sample TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS bot_names (
+	day TEXT NOT NULL,
+	verdict TEXT NOT NULL,
+	name TEXT NOT NULL,
+	reason TEXT NOT NULL,
+	events INTEGER NOT NULL,
+	PRIMARY KEY (day, verdict, name, reason)
+);
+CREATE TABLE IF NOT EXISTS bot_networks (
+	day TEXT NOT NULL,
+	verdict TEXT NOT NULL,
+	asn INTEGER NOT NULL,
+	as_organization TEXT,
+	events INTEGER NOT NULL,
+	PRIMARY KEY (day, verdict, asn)
+);
 `;
 
 /** A UTC day, as `days` keys it. */
@@ -306,7 +417,7 @@ export class UsageDO<Env = unknown> extends DurableObject<Env> {
 					.toArray().length > 0;
 			this.held.exec(SCHEMA);
 			// An object that counted days before it counted months: its month
-			// begun from the days it kept, at most DAYS_KEPT of them.
+			// begun from the days it kept, at most the 8 it kept then.
 			if (!counted) {
 				this.held.exec(
 					"INSERT INTO months (month, events) SELECT substr(day, 1, 7), sum(events) FROM days GROUP BY 1",
@@ -373,12 +484,65 @@ export class UsageDO<Env = unknown> extends DurableObject<Env> {
 	}
 
 	/**
-	 * What capture left out, marked or refused, added to its day; the newest
-	 * few of each verdict and reason kept; and every day of it past
+	 * What capture left out, marked or refused, added to its day, by reason,
+	 * by bot and by network, each of the last two its first
+	 * `BOT_NAMES_KEPT` and `BOT_NETWORKS_KEPT` and the rest together; the
+	 * newest few of each verdict and reason kept; and every day of it past
 	 * `BOT_DAYS_KEPT` forgotten.
 	 */
 	private addBots(day: string, bots: BotTally): void {
 		const sql = this.sql;
+		const names = new Set(
+			sql
+				.exec<{ name: string }>(
+					"SELECT DISTINCT name FROM bot_names WHERE day = ? AND name != ?",
+					day,
+					OTHER_NAME,
+				)
+				.toArray()
+				.map((row) => row.name),
+		);
+		for (const count of bots.names ?? []) {
+			const events = Math.max(0, Math.round(count.events));
+			if (events === 0) continue;
+			const name =
+				count.name === OTHER_NAME
+					? OTHER_NAME
+					: keptOf(names, count.name, OTHER_NAME, BOT_NAMES_KEPT);
+			sql.exec(
+				`INSERT INTO bot_names (day, verdict, name, reason, events) VALUES (?, ?, ?, ?, ?)
+				 ON CONFLICT (day, verdict, name, reason) DO UPDATE SET events = events + excluded.events`,
+				day,
+				count.verdict,
+				name,
+				count.reason,
+				events,
+			);
+		}
+		const networks = new Set(
+			sql
+				.exec<{ asn: number }>(
+					"SELECT DISTINCT asn FROM bot_networks WHERE day = ? AND asn > 0",
+					day,
+				)
+				.toArray()
+				.map((row) => row.asn),
+		);
+		for (const count of bots.networks ?? []) {
+			const events = Math.max(0, Math.round(count.events));
+			if (events === 0) continue;
+			const asn = networkKey(count.asn, networks);
+			sql.exec(
+				`INSERT INTO bot_networks (day, verdict, asn, as_organization, events) VALUES (?, ?, ?, ?, ?)
+				 ON CONFLICT (day, verdict, asn) DO UPDATE SET events = events + excluded.events,
+					as_organization = coalesce(excluded.as_organization, as_organization)`,
+				day,
+				count.verdict,
+				asn,
+				asn > 0 ? count.as_organization : null,
+				events,
+			);
+		}
 		for (const count of bots.counts) {
 			const events = Math.max(0, Math.round(count.events));
 			if (events === 0) continue;
@@ -417,6 +581,8 @@ export class UsageDO<Env = unknown> extends DurableObject<Env> {
 		const oldest = utcDay(Date.parse(`${day}T00:00:00Z`) - BOT_DAYS_KEPT * DAY_MS);
 		sql.exec("DELETE FROM bot_days WHERE day < ?", oldest);
 		sql.exec("DELETE FROM bot_samples WHERE day < ?", oldest);
+		sql.exec("DELETE FROM bot_names WHERE day < ?", oldest);
+		sql.exec("DELETE FROM bot_networks WHERE day < ?", oldest);
 	}
 
 	/** A day's events capture left out as bots': taken, so held to the quota. */
@@ -431,13 +597,14 @@ export class UsageDO<Env = unknown> extends DurableObject<Env> {
 		);
 	}
 
-	async bots(from: string): Promise<BotAudit> {
+	async bots(from: string, to = LAST_DAY): Promise<BotAudit> {
 		const sql = this.sql;
 		const days = sql
 			.exec<{ day: string; verdict: BotVerdict; reason: string; events: number }>(
-				`SELECT day, verdict, reason, events FROM bot_days WHERE day >= ?
+				`SELECT day, verdict, reason, events FROM bot_days WHERE day >= ? AND day <= ?
 				 ORDER BY day, verdict, events DESC, reason`,
 				from,
+				to,
 			)
 			.toArray()
 			.map((row) => ({
@@ -446,14 +613,78 @@ export class UsageDO<Env = unknown> extends DurableObject<Env> {
 				reason: row.reason,
 				events: row.events,
 			}));
+		const names = sql
+			.exec<{ day: string; verdict: BotVerdict; name: string; reason: string; events: number }>(
+				`SELECT day, verdict, name, reason, events FROM bot_names WHERE day >= ? AND day <= ?
+				 ORDER BY day, verdict, events DESC, name, reason`,
+				from,
+				to,
+			)
+			.toArray()
+			.map((row) => ({
+				day: row.day,
+				verdict: row.verdict,
+				name: row.name === OTHER_NAME ? null : row.name,
+				reason: row.reason,
+				events: row.events,
+			}));
+		const networks = sql
+			.exec<{
+				day: string;
+				verdict: BotVerdict;
+				asn: number;
+				as_organization: string | null;
+				events: number;
+			}>(
+				`SELECT day, verdict, asn, as_organization, events FROM bot_networks
+				 WHERE day >= ? AND day <= ? ORDER BY day, verdict, events DESC, asn`,
+				from,
+				to,
+			)
+			.toArray()
+			.map((row) => networkRow(row.day, row.verdict, row.asn, row.as_organization, row.events));
+		// Each day's taken: stored, sampled out, and left out as bots'.
+		const taken = new Map<string, number>();
+		const add = (rows: Array<{ day: string; events: number | null }>) => {
+			for (const row of rows) taken.set(row.day, (taken.get(row.day) ?? 0) + (row.events ?? 0));
+		};
+		add(
+			sql
+				.exec<{ day: string; events: number }>(
+					"SELECT day, events FROM days WHERE day >= ? AND day <= ?",
+					from,
+					to,
+				)
+				.toArray(),
+		);
+		add(
+			sql
+				.exec<{ day: string; events: number }>(
+					"SELECT day, dropped AS events FROM samples WHERE day >= ? AND day <= ? AND dropped > 0",
+					from,
+					to,
+				)
+				.toArray(),
+		);
+		add(
+			sql
+				.exec<{ day: string; events: number }>(
+					`SELECT day, sum(events) AS events FROM bot_days
+					 WHERE day >= ? AND day <= ? AND verdict = 'dropped' GROUP BY day`,
+					from,
+					to,
+				)
+				.toArray(),
+		);
 		const samples = sql
 			.exec<{ sample: string }>(
-				"SELECT sample FROM bot_samples WHERE day >= ? ORDER BY id DESC",
+				"SELECT sample FROM bot_samples WHERE day >= ? AND day <= ? ORDER BY id DESC",
 				from,
+				to,
 			)
 			.toArray()
 			.map((row) => JSON.parse(row.sample) as BotSample);
-		return { days, samples };
+		return { days, names, networks, taken: takenOf(taken), samples };
 	}
 
 	/**
@@ -581,7 +812,7 @@ export function objectUsage(
 		addFetchBytes: async (hour, bytes) => {
 			await stub().addFetchBytes(hour, bytes);
 		},
-		bots: (from) => stub().bots(from),
+		bots: (from, to) => stub().bots(from, to),
 	};
 }
 
@@ -702,19 +933,57 @@ export class MemoryUsageStore implements UsageStore {
 		this.hours.set(hour, { ...row, bytes: row.bytes + bytes });
 	}
 
-	async bots(from: string): Promise<BotAudit> {
-		this.calls.push(`bots ${from}`);
+	async bots(from: string, to = LAST_DAY): Promise<BotAudit> {
+		this.calls.push(`bots ${from}${to === LAST_DAY ? "" : ` ${to}`}`);
 		const counts = new Map<string, BotAudit["days"][number]>();
+		const names = new Map<string, BotAudit["names"][number]>();
+		const networks = new Map<string, BotAudit["networks"][number]>();
+		// Each day's names and networks counted, as the object caps them.
+		const namesOf = new Map<string, Set<string>>();
+		const networksOf = new Map<string, Set<number>>();
 		const samples: BotSample[] = [];
+		const inRange = (day: string) => day >= from && day <= to;
 		for (const { day, bots } of this.botTallies) {
-			if (day < from) continue;
+			if (!inRange(day)) continue;
 			for (const count of bots.counts) {
 				const key = `${day} ${count.verdict} ${count.reason}`;
 				const kept = counts.get(key);
 				if (kept) kept.events += count.events;
 				else counts.set(key, { day, ...count });
 			}
-			samples.push(...bots.samples.filter((sample) => utcDay(sample.at) >= from));
+			const dayNames = namesOf.get(day) ?? new Set<string>();
+			namesOf.set(day, dayNames);
+			for (const count of bots.names ?? []) {
+				const name =
+					count.name === OTHER_NAME
+						? OTHER_NAME
+						: keptOf(dayNames, count.name, OTHER_NAME, BOT_NAMES_KEPT);
+				const key = `${day}\t${count.verdict}\t${name}\t${count.reason}`;
+				const kept = names.get(key);
+				if (kept) kept.events += count.events;
+				else
+					names.set(key, {
+						day,
+						verdict: count.verdict,
+						name: name === OTHER_NAME ? null : name,
+						reason: count.reason,
+						events: count.events,
+					});
+			}
+			const dayNetworks = networksOf.get(day) ?? new Set<number>();
+			networksOf.set(day, dayNetworks);
+			for (const count of bots.networks ?? []) {
+				const asn = networkKey(count.asn, dayNetworks);
+				const key = `${day}\t${count.verdict}\t${asn}`;
+				const kept = networks.get(key);
+				if (kept) kept.events += count.events;
+				else
+					networks.set(
+						key,
+						networkRow(day, count.verdict, asn, count.as_organization, count.events),
+					);
+			}
+			samples.push(...bots.samples.filter((sample) => inRange(utcDay(sample.at))));
 		}
 		const days = [...counts.values()].sort(
 			(a, b) =>
@@ -723,7 +992,23 @@ export class MemoryUsageStore implements UsageStore {
 				b.events - a.events ||
 				a.reason.localeCompare(b.reason),
 		);
-		return { days, samples: samples.reverse() };
+		const taken = new Map<string, number>();
+		for (const day of new Set([...this.days.keys(), ...this.dropped.keys(), ...namesOf.keys()])) {
+			if (inRange(day) && this.taken(day) > 0) taken.set(day, this.taken(day));
+		}
+		return {
+			days,
+			names: [...names.values()].sort(
+				(a, b) =>
+					a.day.localeCompare(b.day) || a.verdict.localeCompare(b.verdict) || b.events - a.events,
+			),
+			networks: [...networks.values()].sort(
+				(a, b) =>
+					a.day.localeCompare(b.day) || a.verdict.localeCompare(b.verdict) || b.events - a.events,
+			),
+			taken: takenOf(taken),
+			samples: samples.reverse(),
+		};
 	}
 }
 
@@ -861,6 +1146,9 @@ interface Day {
 	 * left out, which the quota holds as taken.
 	 */
 	bots: Map<string, number>;
+	/** The same by bot and by network, at most `BOT_NAMES_KEPT` and `BOT_NETWORKS_KEPT` of each. */
+	botNames: Map<string, NonNullable<BotTally["names"]>[number]>;
+	botNetworks: Map<string, NonNullable<BotTally["networks"]>[number]>;
 	botSamples: BotSample[];
 	botsDropped: number;
 	/** One visitor in how many the project keeps today, as the object last said: 1 for all. */
@@ -911,6 +1199,8 @@ export class DailyQuotas {
 			dropped: 0,
 			spend: { ...NO_SPEND },
 			bots: new Map(),
+			botNames: new Map(),
+			botNetworks: new Map(),
 			botSamples: [],
 			botsDropped: 0,
 			sample: 1,
@@ -980,6 +1270,8 @@ export class DailyQuotas {
 		day.dropped = 0;
 		day.spend = { ...NO_SPEND };
 		day.bots = new Map();
+		day.botNames = new Map();
+		day.botNetworks = new Map();
 		day.botSamples = [];
 		day.botsDropped = 0;
 		day.busy = true;
@@ -1070,6 +1362,41 @@ function addTally(day: Day, bots: BotTally): void {
 		const key = `${count.verdict} ${count.reason}`;
 		day.bots.set(key, (day.bots.get(key) ?? 0) + events);
 	}
+	const names = new Set(
+		[...day.botNames.values()].map((count) => count.name).filter((name) => name !== OTHER_NAME),
+	);
+	for (const count of bots.names ?? []) {
+		const events = Math.max(0, count.events);
+		if (events === 0) continue;
+		const name =
+			count.name === OTHER_NAME
+				? OTHER_NAME
+				: keptOf(names, count.name, OTHER_NAME, BOT_NAMES_KEPT);
+		const key = `${count.verdict}\t${name}\t${count.reason}`;
+		const held = day.botNames.get(key);
+		if (held) held.events += events;
+		else day.botNames.set(key, { verdict: count.verdict, name, reason: count.reason, events });
+	}
+	const networks = new Set(
+		[...day.botNetworks.values()].flatMap((count) =>
+			count.asn !== null && count.asn > 0 ? [count.asn] : [],
+		),
+	);
+	for (const count of bots.networks ?? []) {
+		const events = Math.max(0, count.events);
+		if (events === 0) continue;
+		const asn = networkKey(count.asn, networks);
+		const key = `${count.verdict}\t${asn}`;
+		const held = day.botNetworks.get(key);
+		if (held) held.events += events;
+		else
+			day.botNetworks.set(key, {
+				verdict: count.verdict,
+				asn: asn === UNKNOWN_ASN ? null : asn,
+				as_organization: asn > 0 ? count.as_organization : null,
+				events,
+			});
+	}
 	day.botsDropped += droppedOf(bots);
 	for (const sample of bots.samples) {
 		const kind = (held: BotSample) =>
@@ -1088,7 +1415,12 @@ function tallyOf(day: Day): BotTally | undefined {
 		const [verdict, reason = ""] = key.split(" ") as [BotVerdict, string];
 		return { verdict, reason, events };
 	});
-	return { counts, samples: day.botSamples };
+	return {
+		counts,
+		...(day.botNames.size > 0 ? { names: [...day.botNames.values()] } : {}),
+		...(day.botNetworks.size > 0 ? { networks: [...day.botNetworks.values()] } : {}),
+		samples: day.botSamples,
+	};
 }
 
 export interface SourceMapBudgetOptions {

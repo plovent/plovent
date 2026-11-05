@@ -174,6 +174,8 @@ describe("a project's bot filter, by default", () => {
 				do_touches: 0,
 				bots: {
 					counts: [{ verdict: "dropped", reason: "ua_bot", events: 2 }],
+					names: [{ verdict: "dropped", name: "Googlebot", reason: "ua_bot", events: 2 }],
+					networks: [{ verdict: "dropped", asn: null, as_organization: null, events: 2 }],
 					samples: [
 						{
 							at: expect.any(Number),
@@ -403,9 +405,115 @@ describe("the request read for bots", () => {
 	});
 });
 
+/** A capture's audit by bot, as `verdict name reason events`. */
+const byName = (c: ReturnType<typeof capture>) =>
+	c
+		.tallies()
+		.flatMap((tally) => tally.names ?? [])
+		.map((count) => `${count.verdict} ${count.name} ${count.reason} ${count.events}`);
+
+/** A capture's audit by network, as `verdict asn organisation events`. */
+const byNetwork = (c: ReturnType<typeof capture>) =>
+	c
+		.tallies()
+		.flatMap((tally) => tally.networks ?? [])
+		.map((count) => `${count.verdict} ${count.asn} ${count.as_organization} ${count.events}`);
+
+const DIGITALOCEAN = { asn: 14061, asOrganization: "DigitalOcean, LLC" };
+
+describe("the audit by bot and network", () => {
+	it("counts each event by the bot its user agent names, else its reason, and its network", async () => {
+		const c = capture();
+		await handleRequest(
+			v0(
+				[browserEvent("$pageview", GOOGLEBOT), browserEvent("$autocapture", GOOGLEBOT)],
+				GOOGLEBOT,
+			),
+			{ ...c.inline, network: { asn: 15169, asOrganization: "Google LLC" } },
+		);
+		const python = "python-requests/2.32.3";
+		await handleRequest(v0([browserEvent("$pageview", python)], python, {}), {
+			...c.inline,
+			network: DIGITALOCEAN,
+		});
+		await handleRequest(v0([browserEvent("$pageview", MALFORMED)], MALFORMED), c.inline);
+		expect(byName(c)).toEqual([
+			"dropped Googlebot ua_bot 2",
+			"dropped python-requests ua_http_client 1",
+			"marked ua_impossible ua_impossible 1",
+		]);
+		expect(byNetwork(c)).toEqual([
+			"dropped 15169 Google LLC 2",
+			"dropped 14061 DigitalOcean, LLC 1",
+			"marked null null 1",
+		]);
+	});
+
+	it("names a headless browser by its Client Hints, and a verified bot by Cloudflare's category", async () => {
+		const hinted = capture();
+		await handleRequest(
+			v0([browserEvent("$pageview", CHROME)], CHROME, {
+				...BROWSER_HEADERS,
+				"sec-ch-ua": '"HeadlessChrome";v="143", "Chromium";v="143"',
+			}),
+			hinted.inline,
+		);
+		expect(byName(hinted)).toEqual(["dropped HeadlessChrome client_hints_headless 1"]);
+		const verified = capture(
+			{},
+			{
+				visitor: true,
+				cloudflare: { score: 50, verifiedBot: true, category: "Search Engine Crawler" },
+			},
+		);
+		await handleRequest(v0([browserEvent("$pageview", CHROME)], CHROME), verified.inline);
+		expect(byName(verified)).toEqual([
+			"dropped Cloudflare verified: Search Engine Crawler cloudflare_verified_bot 1",
+		]);
+		// Its user agent's name, where it gives one, over the category.
+		await handleRequest(v0([browserEvent("$pageview", GOOGLEBOT)], GOOGLEBOT), verified.inline);
+		expect(byName(verified)[1]).toBe("dropped Googlebot cloudflare_verified_bot 1");
+	});
+
+	it("counts a server SDK's event by the user agent it forwards, its network unknown", async () => {
+		const c = capture();
+		const server = {
+			event: "$pageview",
+			distinct_id: "server-visitor",
+			properties: { $lib: "posthog-node", $raw_user_agent: GOOGLEBOT },
+		};
+		await handleRequest(v0([server], "posthog-node/5.55.0", {}), {
+			...c.inline,
+			network: { asn: 16509, asOrganization: "Amazon.com, Inc." },
+		});
+		expect(byName(c)).toEqual(["marked Googlebot ua_bot 1"]);
+		// The server's network, not its visitor's.
+		expect(byNetwork(c)).toEqual(["marked null null 1"]);
+	});
+});
+
 describe("what the rate limits refuse", () => {
 	const limits = (scope: "client" | "project"): IngestLimits => ({
 		admit: async () => ({ scope, retryAfter: 60 }),
+	});
+
+	it("is counted by its request's bot, else its reason, and its request's network", async () => {
+		const c = capture();
+		const curl = "curl/8.4.0";
+		await handleRequest(v0([browserEvent("$pageview", curl)], curl, {}), {
+			...c.inline,
+			limits: limits("client"),
+			network: DIGITALOCEAN,
+		});
+		await handleRequest(v0([browserEvent("$pageview", CHROME)], CHROME), {
+			...c.inline,
+			limits: limits("project"),
+		});
+		expect(byName(c)).toEqual([
+			"refused curl rate_client 1",
+			"refused rate_project rate_project 1",
+		]);
+		expect(byNetwork(c)).toEqual(["refused 14061 DigitalOcean, LLC 1", "refused null null 1"]);
 	});
 
 	it("is counted in the audit, never toward the day: it was not taken", async () => {

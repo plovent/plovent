@@ -5732,6 +5732,30 @@ const BotVerdict = v.pipe(
 
 const BotCount = v.object({ verdict: BotVerdict, reason: BotReason, events: v.number() });
 
+const BotShare = v.pipe(
+	v.nullable(v.number()),
+	v.description(
+		"Of every event capture had in the range, taken or refused, 0 to 1; null where it had none",
+	),
+);
+
+const BotQuotaShare = v.pipe(
+	v.nullable(v.number()),
+	v.description(
+		"Of the daily quota over the range's days, what it took, left out or marked, 0 to 1: refused events took none. Null where the project has no quota",
+	),
+);
+
+/** One sender's events in the range, by verdict, and its shares. */
+const BotSent = {
+	events: v.pipe(v.number(), v.description("Every verdict's")),
+	dropped: v.number(),
+	marked: v.number(),
+	refused: v.number(),
+	share: BotShare,
+	quota_share: BotQuotaShare,
+};
+
 /** The bot filter and its audit (§4.9). */
 export const Bots = v.object({
 	bot_filter: v.pipe(
@@ -5741,7 +5765,63 @@ export const Bots = v.object({
 		),
 	),
 	since: v.pipe(v.string(), v.description("The first UTC day kept, `YYYY-MM-DD`: 92 days ago")),
+	from: v.pipe(
+		v.string(),
+		v.description("The first UTC day read: `date_from`, else `since`, never before it"),
+	),
+	to: v.pipe(v.string(), v.description("The last UTC day read, included: `date_to`, else today")),
+	daily_event_quota: v.pipe(
+		v.nullable(v.number()),
+		v.description("The project's daily event quota as it stands now, null for none"),
+	),
+	taken: v.pipe(
+		v.number(),
+		v.description(
+			"Events taken in the range: stored, sampled out and left out as bots'. What the quota holds",
+		),
+	),
 	totals: v.object({ dropped: v.number(), marked: v.number(), refused: v.number() }),
+	share: BotShare,
+	quota_share: BotQuotaShare,
+	bots: v.pipe(
+		v.array(
+			v.object({
+				name: v.pipe(
+					v.nullable(v.string()),
+					v.description(
+						"The bot's name as its user agent gives it (`Googlebot`, `AhrefsBot`, `python-requests`), `HeadlessChrome` from Client Hints, `Cloudflare verified: <category>`; else its first reason; null for `other`",
+					),
+				),
+				kind: v.pipe(
+					v.picklist(["bot", "reason", "other"]),
+					v.description(
+						"`bot`, a name; `reason`, nothing named it, so its reason; `other`, the rest: past the 20 listed, or past the first 50 names a day, counted together",
+					),
+				),
+				reasons: v.pipe(v.array(BotReason), v.description("Why, the most events first")),
+				...BotSent,
+			}),
+		),
+		v.description("The 20 bots with the most events, the most first, then `other`"),
+	),
+	networks: v.pipe(
+		v.array(
+			v.object({
+				asn: v.nullable(v.number()),
+				as_organization: v.nullable(v.string()),
+				kind: v.pipe(
+					v.picklist(["network", "unknown", "other"]),
+					v.description(
+						"`network`, an ASN; `unknown`, none known or not the sender's own (a server's or an app's SDK, a proxy over the internet); `other`, the rest: past the 20 listed, or past the first 50 networks a day",
+					),
+				),
+				...BotSent,
+			}),
+		),
+		v.description(
+			"The 20 networks with the most events, the most first, then `other`: what the rate limits refused counted by its request's",
+		),
+	),
 	reasons: v.pipe(v.array(BotCount), v.description("Each verdict and reason's events, most first")),
 	days: v.pipe(
 		v.array(
@@ -5750,6 +5830,11 @@ export const Bots = v.object({
 				dropped: v.number(),
 				marked: v.number(),
 				refused: v.number(),
+				taken: v.pipe(v.number(), v.description("The day's events taken")),
+				quota_share: v.pipe(
+					v.nullable(v.number()),
+					v.description("Of the day's quota, what it left out and marked; null for none"),
+				),
 				reasons: v.array(BotCount),
 			}),
 		),

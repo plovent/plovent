@@ -289,18 +289,24 @@ const PLACE_KEYS = [
 
 /**
  * Of Bot Management's verdict on a visitor, where the site's zone has it,
- * only what the deployment's bot filter reads: the score, and whether
- * Cloudflare verified the bot. Undefined for a zone without it.
+ * only what the deployment's bot filter reads: the score, whether
+ * Cloudflare verified the bot, and a verified bot's category
+ * (`cf.verifiedBotCategory`), which the audit counts it by where its user
+ * agent names nothing. Undefined for a zone without it.
  */
 function botVerdictOf(
 	cf: Record<string, unknown> | undefined,
-): { score?: number; verifiedBot?: boolean } | undefined {
+): { score?: number; verifiedBot?: boolean; verifiedBotCategory?: string } | undefined {
 	const management = cf?.botManagement;
 	if (typeof management !== "object" || management === null) return undefined;
 	const { score, verifiedBot } = management as Record<string, unknown>;
+	const category = cf?.verifiedBotCategory;
 	const verdict = {
 		...(typeof score === "number" ? { score } : {}),
 		...(typeof verifiedBot === "boolean" ? { verifiedBot } : {}),
+		...(verifiedBot === true && typeof category === "string" && category !== ""
+			? { verifiedBotCategory: category }
+			: {}),
 	};
 	return Object.keys(verdict).length > 0 ? verdict : undefined;
 }

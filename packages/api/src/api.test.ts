@@ -379,7 +379,7 @@ describe("tokens", () => {
 		expect(await setup().call("GET", "/v0", { token: ADMIN })).not.toHaveProperty("body.ingest");
 	});
 
-	it("say what capture left out as bots', by verdict, reason and day, with samples (§4.9)", async () => {
+	it("say what capture left out as bots', by bot, network, verdict, reason and day, with samples (§4.9)", async () => {
 		const sample = {
 			at: Date.parse("2026-11-04T09:12:44.103Z"),
 			verdict: "dropped" as const,
@@ -398,12 +398,105 @@ describe("tokens", () => {
 				bots: async () => ({
 					bot_filter: "drop",
 					since: "2026-08-05",
+					from: "2026-11-03",
+					to: "2026-11-04",
+					daily_event_quota: 1000,
 					days: [
 						{ day: "2026-11-03", verdict: "dropped", reason: "ua_bot", events: 5 },
 						{ day: "2026-11-03", verdict: "refused", reason: "rate_client", events: 100 },
 						{ day: "2026-11-04", verdict: "dropped", reason: "ua_bot", events: 7 },
 						{ day: "2026-11-04", verdict: "dropped", reason: "ua_ai_agent", events: 2 },
 						{ day: "2026-11-04", verdict: "marked", reason: "ua_impossible", events: 1 },
+					],
+					names: [
+						{
+							day: "2026-11-03",
+							verdict: "dropped",
+							name: "Googlebot",
+							reason: "ua_bot",
+							events: 5,
+						},
+						{
+							day: "2026-11-03",
+							verdict: "refused",
+							name: "curl",
+							reason: "rate_client",
+							events: 100,
+						},
+						{
+							day: "2026-11-04",
+							verdict: "dropped",
+							name: "Googlebot",
+							reason: "ua_bot",
+							events: 4,
+						},
+						{
+							day: "2026-11-04",
+							verdict: "dropped",
+							name: "AhrefsBot",
+							reason: "ua_bot",
+							events: 3,
+						},
+						{
+							day: "2026-11-04",
+							verdict: "dropped",
+							name: "GPTBot",
+							reason: "ua_ai_agent",
+							events: 2,
+						},
+						{
+							day: "2026-11-04",
+							verdict: "marked",
+							name: "ua_impossible",
+							reason: "ua_impossible",
+							events: 1,
+						},
+					],
+					networks: [
+						{
+							day: "2026-11-03",
+							verdict: "dropped",
+							asn: 15169,
+							as_organization: "Google LLC",
+							other: false,
+							events: 5,
+						},
+						{
+							day: "2026-11-03",
+							verdict: "refused",
+							asn: 14061,
+							as_organization: "DigitalOcean, LLC",
+							other: false,
+							events: 100,
+						},
+						{
+							day: "2026-11-04",
+							verdict: "dropped",
+							asn: 15169,
+							as_organization: "Google LLC",
+							other: false,
+							events: 4,
+						},
+						{
+							day: "2026-11-04",
+							verdict: "dropped",
+							asn: null,
+							as_organization: null,
+							other: false,
+							events: 5,
+						},
+						{
+							day: "2026-11-04",
+							verdict: "marked",
+							asn: null,
+							as_organization: null,
+							other: true,
+							events: 1,
+						},
+					],
+					taken: [
+						{ day: "2026-11-03", events: 395 },
+						{ day: "2026-11-04", events: 590 },
 					],
 					samples: [sample],
 				}),
@@ -412,10 +505,99 @@ describe("tokens", () => {
 		const { status, body } = await call("GET", "/v0/bots", { token: ADMIN });
 		expect(status).toBe(200);
 		expect(v.is(Bots, body)).toBe(true);
+		// Shares of the 1,085 events capture had, taken or refused, and of two days' quota of 1,000.
+		const sent = (dropped: number, marked: number, refused: number) => ({
+			events: dropped + marked + refused,
+			dropped,
+			marked,
+			refused,
+		});
 		expect(body).toEqual({
 			bot_filter: "drop",
 			since: "2026-08-05",
+			from: "2026-11-03",
+			to: "2026-11-04",
+			daily_event_quota: 1000,
+			taken: 985,
 			totals: { dropped: 14, marked: 1, refused: 100 },
+			share: 0.106,
+			quota_share: 0.0075,
+			bots: [
+				{
+					name: "curl",
+					kind: "bot",
+					...sent(0, 0, 100),
+					reasons: ["rate_client"],
+					share: 0.0922,
+					quota_share: 0,
+				},
+				{
+					name: "Googlebot",
+					kind: "bot",
+					...sent(9, 0, 0),
+					reasons: ["ua_bot"],
+					share: 0.0083,
+					quota_share: 0.0045,
+				},
+				{
+					name: "AhrefsBot",
+					kind: "bot",
+					...sent(3, 0, 0),
+					reasons: ["ua_bot"],
+					share: 0.0028,
+					quota_share: 0.0015,
+				},
+				{
+					name: "GPTBot",
+					kind: "bot",
+					...sent(2, 0, 0),
+					reasons: ["ua_ai_agent"],
+					share: 0.0018,
+					quota_share: 0.001,
+				},
+				{
+					name: "ua_impossible",
+					kind: "reason",
+					...sent(0, 1, 0),
+					reasons: ["ua_impossible"],
+					share: 0.0009,
+					quota_share: 0.0005,
+				},
+			],
+			networks: [
+				{
+					asn: 14061,
+					as_organization: "DigitalOcean, LLC",
+					kind: "network",
+					...sent(0, 0, 100),
+					share: 0.0922,
+					quota_share: 0,
+				},
+				{
+					asn: 15169,
+					as_organization: "Google LLC",
+					kind: "network",
+					...sent(9, 0, 0),
+					share: 0.0083,
+					quota_share: 0.0045,
+				},
+				{
+					asn: null,
+					as_organization: null,
+					kind: "unknown",
+					...sent(5, 0, 0),
+					share: 0.0046,
+					quota_share: 0.0025,
+				},
+				{
+					asn: null,
+					as_organization: null,
+					kind: "other",
+					...sent(0, 1, 0),
+					share: 0.0009,
+					quota_share: 0.0005,
+				},
+			],
 			reasons: [
 				{ verdict: "refused", reason: "rate_client", events: 100 },
 				{ verdict: "dropped", reason: "ua_bot", events: 12 },
@@ -428,6 +610,8 @@ describe("tokens", () => {
 					dropped: 9,
 					marked: 1,
 					refused: 0,
+					taken: 590,
+					quota_share: 0.01,
 					reasons: [
 						{ verdict: "dropped", reason: "ua_bot", events: 7 },
 						{ verdict: "dropped", reason: "ua_ai_agent", events: 2 },
@@ -439,6 +623,8 @@ describe("tokens", () => {
 					dropped: 5,
 					marked: 0,
 					refused: 100,
+					taken: 395,
+					quota_share: 0.005,
 					reasons: [
 						{ verdict: "dropped", reason: "ua_bot", events: 5 },
 						{ verdict: "refused", reason: "rate_client", events: 100 },
@@ -471,6 +657,52 @@ describe("tokens", () => {
 		expect((await setup().call("GET", "/v0/bots", { token: ADMIN })).body).toMatchObject({
 			code: "not_configured",
 		});
+	});
+
+	it("read the bot audit of the UTC days asked, and say an object's older shape without its lists (§4.9)", async () => {
+		const asked: Array<{ from?: string; to?: string }> = [];
+		const { call } = setup({
+			options: {
+				bots: async (range) => {
+					asked.push(range);
+					return {
+						bot_filter: "mark",
+						since: "2026-06-25",
+						days: [{ day: "2026-09-24", verdict: "marked", reason: "datacenter", events: 3 }],
+						samples: [],
+					};
+				},
+			},
+		});
+		const { status, body } = await call("GET", "/v0/bots?date_from=2026-09-01&date_to=2026-09-24", {
+			token: ADMIN,
+		});
+		expect(status).toBe(200);
+		expect(v.is(Bots, body)).toBe(true);
+		expect(asked).toEqual([{ from: "2026-09-01", to: "2026-09-24" }]);
+		// An object's older facts, without a range, a quota or what was taken: every day kept to
+		// today, no lists, and no shares.
+		expect(body).toMatchObject({
+			from: "2026-06-25",
+			to: "2026-09-24",
+			daily_event_quota: null,
+			taken: 0,
+			share: null,
+			quota_share: null,
+			bots: [],
+			networks: [],
+		});
+		await call("GET", "/v0/bots", { token: ADMIN });
+		expect(asked[1]).toEqual({});
+		for (const query of [
+			"date_from=yesterday",
+			"date_to=2026-13-45",
+			"date_from=2026-09-24&date_to=2026-09-01",
+		]) {
+			const refused = await call("GET", `/v0/bots?${query}`, { token: ADMIN });
+			expect(refused.status, query).toBe(400);
+			expect(refused.body).toMatchObject({ code: "invalid_value" });
+		}
 	});
 
 	it("are issued once, listed without their secret, and work", async () => {

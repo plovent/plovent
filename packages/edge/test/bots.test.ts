@@ -13,6 +13,8 @@ import {
 	isDatacenterNetwork,
 	markedEvent,
 	screenEvent,
+	senderOf,
+	userAgentBot,
 	userAgentReason,
 } from "../src/bots.ts";
 
@@ -326,6 +328,55 @@ describe("a bot's user agent", () => {
 		});
 	}
 
+	it("names the bot as its maker writes it, the first a user agent gives", () => {
+		const names = Object.values(BOTS)
+			.flat()
+			.map((agent) => userAgentBot(agent)?.name ?? null);
+		expect(names).toEqual(expect.arrayContaining(["Googlebot", "AhrefsBot", "GPTBot", "curl"]));
+		const named = (agent: string) => userAgentBot(agent)?.name;
+		expect(named("TelegramBot (like TwitterBot)")).toBe("TelegramBot");
+		expect(named("Mozilla/5.0 (compatible; Yahoo! Slurp; http://help.yahoo.com)")).toBe(
+			"Yahoo! Slurp",
+		);
+		expect(named(BOTS.ua_automation[0])).toBe("HeadlessChrome");
+		expect(named("python-requests/2.32.3")).toBe("python-requests");
+		expect(named("Mozilla/5.0 (compatible; yandex.com/bots)")).toBe("Yandex");
+		// A bot listed nowhere, by the name it gives itself; none where it gives none.
+		expect(named("Mozilla/5.0 (compatible; FooBot/1.0)")).toBe("FooBot");
+		expect(named("SomeCrawler/2.0")).toBe("SomeCrawler");
+		expect(named("http.rb/5.1.1 (Mastodon/4.2.0; +https://mastodon.social/)")).toBeNull();
+		// An impossible browser names nothing.
+		expect(userAgentBot(BOTS.ua_impossible[0])).toEqual({ reason: "ua_impossible", name: null });
+		expect(userAgentBot(PEOPLE["Chrome, Windows"])).toBeNull();
+	});
+
+	it("is who sent an event: its name, and its network where the request is its own", () => {
+		const google = BOTS.ua_bot[0];
+		expect(senderOf(pageview(google), read({ userAgent: google, network: AWS }))).toEqual({
+			name: "Googlebot",
+			network: AWS,
+		});
+		// A server's event: the user agent it forwards, never the server's network.
+		expect(senderOf(pageview(google, {}, "posthog-node"), read({ network: AWS }))).toEqual({
+			name: "Googlebot",
+			network: null,
+		});
+		// A proxy's: the event's name, not its network.
+		expect(senderOf(pageview(google), read({ userAgent: google, forwarded: true }))).toEqual({
+			name: "Googlebot",
+			network: null,
+		});
+		const chrome = PEOPLE["Chrome, Windows"];
+		expect(senderOf(pageview(chrome), read({ headlessHints: true })).name).toBe("HeadlessChrome");
+		expect(
+			senderOf(
+				pageview(chrome),
+				read({ cloudflare: { score: 90, verifiedBot: true, category: "Monitoring & Analytics" } }),
+			).name,
+		).toBe("Cloudflare verified: Monitoring & Analytics");
+		expect(senderOf(pageview(chrome), read()).name).toBeNull();
+	});
+
 	it("is certain from a browser's library, its own or its request's", () => {
 		const google = BOTS.ua_bot[0];
 		expect(screenEvent(pageview(google), read({ userAgent: google }))).toEqual({
@@ -618,6 +669,25 @@ describe("reading a request", () => {
 				botManagement: { score: 87, verifiedBot: true, corporateProxy: false },
 			}),
 		).toEqual({ score: 87, verifiedBot: true, corporateProxy: false });
+		// A verified bot's category, from `cf` or as a site's Worker passed it on.
+		expect(
+			cloudflareVerdictOf({
+				verifiedBotCategory: "Search Engine Crawler",
+				botManagement: { score: 1, verifiedBot: true },
+			}),
+		).toEqual({ score: 1, verifiedBot: true, category: "Search Engine Crawler" });
+		expect(
+			cloudflareVerdictOf({
+				botManagement: { score: 1, verifiedBot: true, verifiedBotCategory: "AI Crawler" },
+			}),
+		).toEqual({ score: 1, verifiedBot: true, category: "AI Crawler" });
+		// None for a bot Cloudflare did not verify.
+		expect(
+			cloudflareVerdictOf({
+				verifiedBotCategory: "Search Engine Crawler",
+				botManagement: { score: 1, verifiedBot: false },
+			}),
+		).toEqual({ score: 1, verifiedBot: false });
 		// No score is none: 0 is Cloudflare's "not computed".
 		expect(cloudflareVerdictOf({ botManagement: { score: 0, verifiedBot: false } })).toBeNull();
 		expect(cloudflareVerdictOf({ asn: 7922 })).toBeNull();

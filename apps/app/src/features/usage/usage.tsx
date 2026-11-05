@@ -3,7 +3,8 @@
  * its pace: the month's spend against its budget, by what it went on, and
  * today's events against the daily quota (API.md §3.10). Told, not refused:
  * past the budget the deployment keeps one visitor in some, and past the
- * quota it stores nothing more that day.
+ * quota it stores nothing more that day. And what of it bots took, where
+ * the deployment keeps the bot filter's audit (§4.9, `bots-card.tsx`).
  */
 
 import { Meter } from "@cloudflare/kumo/components/meter";
@@ -16,6 +17,7 @@ import { Asked, Nothing } from "../../components/states.tsx";
 import { formatCount } from "../../lib/format.ts";
 import { usage } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
+import { BotsCard } from "./bots-card.tsx";
 import { budgetReached, monthGone, quotaReached } from "./pace.ts";
 
 const usd = new Intl.NumberFormat("en", { style: "currency", currency: "USD" });
@@ -67,6 +69,7 @@ function Limits() {
 				over={limits.over_quota}
 				now={now}
 			/>
+			<BotsCard now={now} />
 		</>
 	);
 }

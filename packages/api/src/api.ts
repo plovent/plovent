@@ -677,8 +677,38 @@ export interface BotFacts {
 	bot_filter: "drop" | "mark" | "off";
 	/** The first UTC day the audit keeps, `YYYY-MM-DD`. */
 	since: string;
+	/** The UTC days read, `YYYY-MM-DD`, both included: the range asked, within those kept. */
+	from?: string;
+	to?: string;
+	/** The project's daily event quota as it stands, null for none; absent where unread. */
+	daily_event_quota?: number | null;
 	/** Each day's events by verdict and reason, the oldest day first. */
 	days: Array<{ day: string; verdict: BotVerdictFact; reason: string; events: number }>;
+	/**
+	 * Each day's events by verdict and bot: its name, else its first reason;
+	 * null for the rest past the day's first 50. Absent before names were counted.
+	 */
+	names?: Array<{
+		day: string;
+		verdict: BotVerdictFact;
+		name: string | null;
+		reason: string;
+		events: number;
+	}>;
+	/**
+	 * Each day's events by verdict and network, its ASN and organisation
+	 * null where unknown; `other` for the rest past the day's first 50.
+	 */
+	networks?: Array<{
+		day: string;
+		verdict: BotVerdictFact;
+		asn: number | null;
+		as_organization: string | null;
+		other: boolean;
+		events: number;
+	}>;
+	/** Each day's events taken: stored, sampled out and left out as bots'. */
+	taken?: Array<{ day: string; events: number }>;
 	/** The newest few of each verdict and reason, newest first. */
 	samples: Array<{
 		/** When capture took it, epoch ms. */
@@ -723,9 +753,10 @@ export interface ApiOptions {
 	ingest?: () => Promise<IngestLimitsFacts>;
 	/**
 	 * The project's bot filter and its audit (§4.9), which `GET /v0/bots`
-	 * answers, where the deployment keeps one.
+	 * answers, where the deployment keeps one: of the UTC days asked, both
+	 * included, else every day kept, held to those kept.
 	 */
-	bots?: () => Promise<BotFacts>;
+	bots?: (range: { from?: string; to?: string }) => Promise<BotFacts>;
 	/**
 	 * The project's monthly budget as the deployment's configuration sets
 	 * it, in US dollars, null for none: what `PATCH /v0/project/budget`'s
@@ -3221,7 +3252,8 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		if (!a.options.bots) {
 			throw notConfigured("the bot filter's audit needs the usage objects: bind `USAGE`");
 		}
-		return json(botsAnswer(await a.options.bots()));
+		const range = botRange(a.url);
+		return json(botsAnswer(await a.options.bots(range), a.now()));
 	},
 	// PostHog's ingestion warnings, from the project's flags object, which the person objects tell (§4.7).
 	ingestionWarnings: async (a) => {
@@ -4357,12 +4389,79 @@ function answering(env: ApiEnv, options: ApiOptions, now: () => number): Answeri
 	};
 }
 
+/** The UTC days `GET /v0/bots` is asked for (§4.9): `date_from` and `date_to`, each `YYYY-MM-DD`. */
+function botRange(url: URL): { from?: string; to?: string } {
+	const day = (name: string) => {
+		const said = url.searchParams.get(name);
+		if (said === null || said === "") return undefined;
+		if (!/^\d{4}-\d{2}-\d{2}$/.test(said) || Number.isNaN(Date.parse(`${said}T00:00:00Z`))) {
+			throw invalid("invalid_value", `\`${name}\` is a UTC day, \`YYYY-MM-DD\``, name);
+		}
+		return said;
+	};
+	const from = day("date_from");
+	const to = day("date_to");
+	if (from !== undefined && to !== undefined && from > to) {
+		throw invalid("invalid_value", "`date_from` is after `date_to`", "date_from");
+	}
+	return { ...(from ? { from } : {}), ...(to ? { to } : {}) };
+}
+
+/** The bots and networks `GET /v0/bots` lists by name, the most first; the rest are `other`. */
+const BOTS_LISTED = 20;
+
+/** A share, 0 to 1, to four places; null where there is nothing to be a share of. */
+const shareOf = (part: number, whole: number) =>
+	whole > 0 ? Math.round((part / whole) * 10_000) / 10_000 : null;
+
+/** Whole UTC days from one to another, both included. */
+const daysFrom = (from: string, to: string) =>
+	Math.max(
+		0,
+		Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1,
+	);
+
+type BotCounted = Record<BotVerdictFact, number> & { events: number };
+
 /**
- * `GET /v0/bots`' answer (§4.9): the filter, what was done each way in all,
- * by reason, most first, and by day, newest first, and the samples, each
- * time as ISO 8601.
+ * Each sender's events, the most first, its first `BOTS_LISTED` kept and
+ * the rest, with those already counted as other, as one `other`.
  */
-function botsAnswer(facts: BotFacts) {
+function listed<T extends BotCounted>(
+	counted: T[],
+	other: (rest: T[]) => T,
+	isOther: (row: T) => boolean,
+): T[] {
+	const ranked = counted.filter((row) => !isOther(row)).sort((a, b) => b.events - a.events);
+	const rest = [...ranked.slice(BOTS_LISTED), ...counted.filter(isOther)];
+	return rest.length > 0 ? [...ranked.slice(0, BOTS_LISTED), other(rest)] : ranked;
+}
+
+/** Each verdict's events of rows, summed. */
+function summed(rows: BotCounted[]): BotCounted {
+	const sum: BotCounted = { events: 0, dropped: 0, marked: 0, refused: 0 };
+	for (const row of rows) {
+		sum.events += row.events;
+		sum.dropped += row.dropped;
+		sum.marked += row.marked;
+		sum.refused += row.refused;
+	}
+	return sum;
+}
+
+/**
+ * `GET /v0/bots`' answer (§4.9): the filter, the range, what was done each
+ * way in all, by bot and by network, most first, with each one's share of
+ * the events capture had and of the daily quota, by reason, most first,
+ * and by day, newest first, and the samples, each time as ISO 8601.
+ */
+function botsAnswer(facts: BotFacts, now: number) {
+	const today = new Date(now).toISOString().slice(0, 10);
+	const from = facts.from ?? facts.since;
+	const to = facts.to ?? today;
+	const quota = facts.daily_event_quota ?? null;
+	const takenOn = new Map((facts.taken ?? []).map((row) => [row.day, row.events]));
+	const taken = [...takenOn.values()].reduce((sum, events) => sum + events, 0);
 	const totals: Record<BotVerdictFact, number> = { dropped: 0, marked: 0, refused: 0 };
 	const byReason = new Map<string, { verdict: BotVerdictFact; reason: string; events: number }>();
 	const byDay = new Map<
@@ -4389,17 +4488,121 @@ function botsAnswer(facts: BotFacts) {
 		day.reasons.push({ verdict: row.verdict, reason: row.reason, events: row.events });
 		byDay.set(row.day, day);
 	}
+	// Shares of what capture had in the range: taken, and refused by the rate limits.
+	const received = taken + totals.refused;
+	// Of the quota: what was taken, left out or marked, over the range's days' quotas.
+	const quotaOf = (row: Record<BotVerdictFact, number>, days = daysFrom(from, to)) =>
+		quota === null ? null : shareOf(row.dropped + row.marked, quota * days);
+	const shares = <T extends BotCounted>(row: T) => ({
+		...row,
+		share: shareOf(row.events, received),
+		quota_share: quotaOf(row),
+	});
+
+	const byName = new Map<
+		string,
+		BotCounted & {
+			name: string | null;
+			kind: "bot" | "reason" | "other";
+			reasons: Map<string, number>;
+		}
+	>();
+	for (const row of facts.names ?? []) {
+		const kind = row.name === null ? "other" : row.name === row.reason ? "reason" : "bot";
+		const key = row.name ?? "";
+		const bot = byName.get(key) ?? {
+			name: row.name,
+			kind,
+			events: 0,
+			dropped: 0,
+			marked: 0,
+			refused: 0,
+			reasons: new Map<string, number>(),
+		};
+		bot.events += row.events;
+		bot[row.verdict] += row.events;
+		bot.reasons.set(row.reason, (bot.reasons.get(row.reason) ?? 0) + row.events);
+		byName.set(key, bot);
+	}
+	const bots = listed(
+		[...byName.values()],
+		(rest) => ({
+			name: null,
+			kind: "other" as const,
+			...summed(rest),
+			reasons: new Map(
+				rest
+					.flatMap((bot) => [...bot.reasons])
+					.reduce((all, [reason, events]) => {
+						all.set(reason, (all.get(reason) ?? 0) + events);
+						return all;
+					}, new Map<string, number>()),
+			),
+		}),
+		(bot) => bot.kind === "other",
+	).map(({ reasons, ...bot }) =>
+		shares({
+			...bot,
+			reasons: [...reasons].sort((a, b) => b[1] - a[1]).map(([reason]) => reason),
+		}),
+	);
+
+	const byNetwork = new Map<
+		string,
+		BotCounted & {
+			asn: number | null;
+			as_organization: string | null;
+			kind: "network" | "unknown" | "other";
+		}
+	>();
+	for (const row of facts.networks ?? []) {
+		const kind = row.other ? "other" : row.asn === null ? "unknown" : "network";
+		const key = kind === "network" ? String(row.asn) : kind;
+		const network = byNetwork.get(key) ?? {
+			asn: row.asn,
+			as_organization: row.as_organization,
+			kind,
+			events: 0,
+			dropped: 0,
+			marked: 0,
+			refused: 0,
+		};
+		network.events += row.events;
+		network[row.verdict] += row.events;
+		network.as_organization ??= row.as_organization;
+		byNetwork.set(key, network);
+	}
+	const networks = listed(
+		[...byNetwork.values()],
+		(rest) => ({ asn: null, as_organization: null, kind: "other" as const, ...summed(rest) }),
+		(network) => network.kind === "other",
+	).map(shares);
+
 	return {
 		bot_filter: facts.bot_filter,
 		since: facts.since,
+		from,
+		to,
+		daily_event_quota: quota,
+		taken,
 		totals,
+		share: shareOf(totals.dropped + totals.marked + totals.refused, received),
+		quota_share: quotaOf(totals),
+		bots,
+		networks,
 		reasons: [...byReason.values()].sort(
 			(a, b) =>
 				b.events - a.events ||
 				a.verdict.localeCompare(b.verdict) ||
 				a.reason.localeCompare(b.reason),
 		),
-		days: [...byDay.values()].sort((a, b) => b.day.localeCompare(a.day)),
+		days: [...byDay.values()]
+			.sort((a, b) => b.day.localeCompare(a.day))
+			.map((day) => ({
+				...day,
+				taken: takenOn.get(day.day) ?? 0,
+				quota_share: quotaOf(day, 1),
+			})),
 		samples: facts.samples.map(({ at, ...sample }) => ({
 			...sample,
 			timestamp: new Date(at).toISOString(),
@@ -4460,6 +4663,8 @@ async function project({ env, options, caller, store, project: chosen }: Asked) 
 			sql: query && hasParser(),
 			// The AI bots report (§5.49), `web_ai_bots`: what a dashboard asks only where it's answered.
 			ai_bots: query,
+			// The bot filter's audit (§4.9), `GET /v0/bots`, by bot and network: the usage objects bound.
+			bots: options.bots !== undefined,
 			exports: query && hasParser() && options.exports !== undefined,
 			flags: options.flags !== undefined,
 			// Saved experiments' daily points and backfills (§5.39): the `EXPERIMENT_POINTS` Workflow.

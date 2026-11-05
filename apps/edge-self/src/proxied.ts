@@ -18,8 +18,8 @@ export const PROXIED_HEADER = "x-plovent-visitor";
 /**
  * What of `request.cf` a site's server passes on of its visitor, as
  * `@plovent/worker` sends it; and of Bot Management's verdict, where the
- * site's zone has it, only its score and whether the bot is verified
- * (API.md §5.46), what the bot filter reads (§4.9).
+ * site's zone has it, only its score, whether the bot is verified, and a
+ * verified bot's category (API.md §5.46), what the bot filter reads (§4.9).
  */
 export type VisitorPlace = Partial<
 	Pick<
@@ -35,7 +35,7 @@ export type VisitorPlace = Partial<
 		| "timezone"
 		| "asn"
 		| "asOrganization"
-	> & { botManagement: { score?: number; verifiedBot?: boolean } }
+	> & { botManagement: { score?: number; verifiedBot?: boolean; verifiedBotCategory?: string } }
 >;
 
 /** Where Cloudflare placed each proxied visitor's request, as their site's server said. */

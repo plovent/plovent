@@ -125,7 +125,9 @@ import {
 	type CloudflareBotVerdict,
 	cloudflareVerdictOf,
 	markedEvent,
+	requestBotName,
 	screenEvent,
+	senderOf,
 } from "./bots.ts";
 import type { IngestLimits, RateLimited } from "./limits.ts";
 import { handleRecordings, type RecordingsPort } from "./recordings.ts";
@@ -526,20 +528,17 @@ async function overRate(
 	if (limited && options.bots && events > 0) {
 		const reason: BotReason = limited.scope === "client" ? "rate_client" : "rate_project";
 		const first = wires[0];
+		const read = botRequestFor(request, options.bots, options);
+		// By who sent the request: its user agent's name, and its network, whoever's it is.
 		options.deps.meter.record(tenant.project_id, {
 			events: 0,
 			bytes_in: 0,
 			do_touches: 0,
 			bots: {
 				counts: [{ verdict: "refused", reason, events }],
-				samples: [
-					botSample(
-						first ?? {},
-						"refused",
-						[reason],
-						botRequestFor(request, options.bots, options),
-					),
-				],
+				names: [{ verdict: "refused", name: requestBotName(read) ?? reason, reason, events }],
+				networks: [{ verdict: "refused", ...networkCounted(read.network), events }],
+				samples: [botSample(first ?? {}, "refused", [reason], read)],
 			},
 		});
 	}
@@ -714,6 +713,8 @@ function botsAtCapture(
 	const read = botRequestFor(request, options.bots, options);
 	const kept: WireEvent[] = [];
 	const counts = new Map<string, { verdict: BotVerdict; reason: string; events: number }>();
+	const names = new Map<string, NonNullable<BotTally["names"]>[number]>();
+	const networks = new Map<string, NonNullable<BotTally["networks"]>[number]>();
 	const samples: BotSample[] = [];
 	for (const wire of events) {
 		const screen = screenEvent(wire, read);
@@ -727,6 +728,16 @@ function botsAtCapture(
 				: "marked";
 		if (verdict === "marked") kept.push(markedEvent(wire, screen.reasons));
 		const reason = screen.reasons[0] as BotReason;
+		// Counted by who sent it too: its name, else its reason; and its own network.
+		const sender = senderOf(wire, read);
+		const name = sender.name ?? reason;
+		const named = names.get(`${verdict}\t${name}\t${reason}`);
+		if (named) named.events += 1;
+		else names.set(`${verdict}\t${name}\t${reason}`, { verdict, name, reason, events: 1 });
+		const network = networkCounted(sender.network);
+		const from = networks.get(`${verdict}\t${network.asn}`);
+		if (from) from.events += 1;
+		else networks.set(`${verdict}\t${network.asn}`, { verdict, ...network, events: 1 });
 		const key = `${verdict} ${reason}`;
 		const counted = counts.get(key);
 		if (counted) {
@@ -738,7 +749,26 @@ function botsAtCapture(
 	}
 	return {
 		kept,
-		tally: counts.size > 0 ? { counts: [...counts.values()], samples } : undefined,
+		tally:
+			counts.size > 0
+				? {
+						counts: [...counts.values()],
+						names: [...names.values()],
+						networks: [...networks.values()],
+						samples,
+					}
+				: undefined,
+	};
+}
+
+/** A network as the audit counts it: its ASN and organisation, each null where unknown. */
+function networkCounted(network: VisitorNetwork | null): {
+	asn: number | null;
+	as_organization: string | null;
+} {
+	return {
+		asn: network?.asn ?? null,
+		as_organization: network?.asn != null ? shown(network.asOrganization, 200) : null,
 	};
 }
 
