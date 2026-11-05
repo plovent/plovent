@@ -104,6 +104,25 @@ describe("capture from the site's own address", () => {
 		expect(JSON.parse(decodeURIComponent(sent[1]?.headers.get(VISITOR_HEADER) ?? ""))).toEqual({
 			country: "US",
 		});
+		// A verified bot's category, which the audit counts it by.
+		await proxyCapture(
+			visitorRequest("/_p/e/", {
+				method: "POST",
+				body: "batch",
+				cf: {
+					verifiedBotCategory: "Search Engine Crawler",
+					botManagement: { score: 1, verifiedBot: true },
+				},
+			}),
+			{ firstParty: true, fetch },
+		);
+		expect(JSON.parse(decodeURIComponent(sent[2]?.headers.get(VISITOR_HEADER) ?? ""))).toEqual({
+			botManagement: {
+				score: 1,
+				verifiedBot: true,
+				verifiedBotCategory: "Search Engine Crawler",
+			},
+		});
 	});
 
 	it("leaves every other request alone, and sets no cookie on the site", async () => {

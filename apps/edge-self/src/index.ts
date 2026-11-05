@@ -1596,16 +1596,33 @@ async function ingestFactsOf(env: Env, project: ApiProject): Promise<IngestLimit
 
 /**
  * A project's bot filter and the audit its usage object keeps of what
- * capture left out, marked or refused (API.md §4.9): `BOT_DAYS_KEPT` days
- * of it.
+ * capture left out, marked or refused (API.md §4.9), of the UTC days asked
+ * within the `BOT_DAYS_KEPT` it keeps; and its daily quota, as `GET /v0`
+ * says it, which the audit's shares of the quota are of.
  */
-async function botFactsOf(env: Env, project: ApiProject): Promise<BotFacts> {
+async function botFactsOf(
+	env: Env,
+	project: ApiProject,
+	range: { from?: string; to?: string },
+): Promise<BotFacts> {
 	const tenant = await projectsOf(env).byToken(project.token);
+	const today = utcDay(Date.now());
 	const since = utcDay(Date.now() - (BOT_DAYS_KEPT - 1) * 86_400_000);
+	const from = range.from && range.from > since ? range.from : since;
+	const to = range.to && range.to < today ? range.to : today;
+	const quotas = quotasOf(env);
+	const budget = env.USAGE && tenant ? await budgetHeld(env, project.id) : null;
 	const audit = env.USAGE
-		? await objectUsage(env.USAGE, project.id).bots(since)
-		: { days: [], samples: [] };
-	return { bot_filter: tenant?.bot_filter ?? DEFAULT_BOT_FILTER, since, ...audit };
+		? await objectUsage(env.USAGE, project.id).bots(from, to)
+		: { days: [], names: [], networks: [], taken: [], samples: [] };
+	return {
+		bot_filter: tenant?.bot_filter ?? DEFAULT_BOT_FILTER,
+		since,
+		from,
+		to,
+		daily_event_quota: quotas && tenant ? quotas.quotaOf(tenant, budget) : null,
+		...audit,
+	};
 }
 
 /** Whether the deployment lists its projects, rather than naming its one. */
@@ -2663,7 +2680,7 @@ const worker = {
 				// Its public ingest's limits, and its day so far, for `GET /v0` (§3.10).
 				ingest: () => ingestFactsOf(env, project),
 				// Its bot filter and what it left out, for `GET /v0/bots` (§4.9).
-				...(env.USAGE ? { bots: () => botFactsOf(env, project) } : {}),
+				...(env.USAGE ? { bots: (range) => botFactsOf(env, project, range) } : {}),
 				// Its monthly budget as configured, which `PATCH /v0/project/budget`'s replaces (§3.10).
 				...(env.USAGE && env.FLAGS ? { monthlyBudget: configuredBudget(env, project.id) } : {}),
 				...(env.FLAGS

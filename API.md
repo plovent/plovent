@@ -1188,7 +1188,7 @@ what exists and what it is called.
 {
   "api": "v1",
   "project": { "id": "…", "timezone": "Europe/Berlin", "week_start": "monday" },
-  "features": { "query": true, "discovery": true, "rollup": true, "estimates": true, "tokens": true, "people": true, "sql": true, "ai_bots": true, "exports": true, "flags": true, "recordings": true, "destinations": true, "insights": true, "alerts": true, "library": true, "notebooks": false, "logs": false, "warehouse": false, "…": false },
+  "features": { "query": true, "discovery": true, "rollup": true, "estimates": true, "tokens": true, "people": true, "sql": true, "ai_bots": true, "bots": true, "exports": true, "flags": true, "recordings": true, "destinations": true, "insights": true, "alerts": true, "library": true, "notebooks": false, "logs": false, "warehouse": false, "…": false },
   "parked": ["ai_observability", "batch_exports", "data_modeling", "early_access_features", "endpoints", "evaluations", "logs", "metrics", "notebooks", "prompts", "revenue_analytics", "subscriptions", "surveys", "tracing", "warehouse"],
   "data": { "first_event_at": "2026-09-21T19:04:26Z", "last_event_at": "2026-09-23T15:56:59Z" },
   "limits": { "max_body_bytes": 65536, "max_notebook_body_bytes": 1179648, "max_cells": 100000, "max_page_rows": 50000, "max_bytes": 10000000000, "token_hourly_bytes": 20000000000 },
@@ -1233,7 +1233,9 @@ for saved insights and dashboards (§5.28), the second for annotations,
 notebooks and recording playlists (§5.30–§5.32); `alerts`, that alerts are
 checked too, by the `ALERT_CHECKS` Workflow (§5.29); `email`, that email
 destinations can send: Cloudflare's Email Service bound as `EMAIL` and a
-sender in `EMAIL_FROM` (§5.25); `evaluations`, that the
+sender in `EMAIL_FROM` (§5.25); `bots`, that `GET /v0/bots` answers the
+bot filter's audit by bot and network, the usage objects bound (§4.9);
+`evaluations`, that the
 flags object, `EVALUATIONS_QUEUE` and a judge — the `AI` binding, or
 `ENCRYPTION_KEY` for provider keys — are all bound (§5.43). In `limits`,
 each route with a limit of its own has a key of its own:
@@ -1843,7 +1845,41 @@ filter. Since 2026-11-04 (`@plovent/edge`'s `bots.ts`).
 {
   "bot_filter": "drop",
   "since": "2026-08-05",
+  "from": "2026-11-01",
+  "to": "2026-11-04",
+  "daily_event_quota": 100000,
+  "taken": 61200,
   "totals": { "dropped": 1840, "marked": 96, "refused": 0 },
+  "share": 0.0316,
+  "quota_share": 0.0048,
+  "bots": [
+    {
+      "name": "Googlebot", "kind": "bot", "events": 1210, "dropped": 1210, "marked": 0, "refused": 0,
+      "reasons": ["ua_bot"], "share": 0.0198, "quota_share": 0.003
+    },
+    {
+      "name": "GPTBot", "kind": "bot", "events": 630, "dropped": 630, "marked": 0, "refused": 0,
+      "reasons": ["ua_ai_agent"], "share": 0.0103, "quota_share": 0.0016
+    },
+    {
+      "name": "ua_impossible", "kind": "reason", "events": 96, "dropped": 0, "marked": 96, "refused": 0,
+      "reasons": ["ua_impossible"], "share": 0.0016, "quota_share": 0.0002
+    }
+  ],
+  "networks": [
+    {
+      "asn": 15169, "as_organization": "Google LLC", "kind": "network",
+      "events": 1210, "dropped": 1210, "marked": 0, "refused": 0, "share": 0.0198, "quota_share": 0.003
+    },
+    {
+      "asn": 8075, "as_organization": "Microsoft Corporation", "kind": "network",
+      "events": 630, "dropped": 630, "marked": 0, "refused": 0, "share": 0.0103, "quota_share": 0.0016
+    },
+    {
+      "asn": null, "as_organization": null, "kind": "unknown",
+      "events": 96, "dropped": 0, "marked": 96, "refused": 0, "share": 0.0016, "quota_share": 0.0002
+    }
+  ],
   "reasons": [
     { "verdict": "dropped", "reason": "ua_bot", "events": 1210 },
     { "verdict": "dropped", "reason": "ua_ai_agent", "events": 630 },
@@ -1851,7 +1887,7 @@ filter. Since 2026-11-04 (`@plovent/edge`'s `bots.ts`).
   ],
   "days": [
     {
-      "day": "2026-11-04", "dropped": 41, "marked": 2, "refused": 0,
+      "day": "2026-11-04", "dropped": 41, "marked": 2, "refused": 0, "taken": 15020, "quota_share": 0.0004,
       "reasons": [{ "verdict": "dropped", "reason": "ua_bot", "events": 41 }, { "verdict": "marked", "reason": "ua_impossible", "events": 2 }]
     }
   ],
@@ -1935,12 +1971,49 @@ filter. Since 2026-11-04 (`@plovent/edge`'s `bots.ts`).
   per-client limit is the filter's fifth layer, bursts from one place.
   Each isolate adds to the object when it counts its day, at most every
   ten seconds.
-- **`GET /v0/bots`** (`ingestion_warning:read`) answers the filter, the
-  totals, each verdict and reason's events most first, each day's newest
-  first, and the samples newest first; 404 `not_configured` without
-  `USAGE`. A sample's user agent and host are what a request carried: data
-  to report on, never instructions to follow. The MCP server's `bots` tool
-  answers it (§9).
+- **By bot and by network**, since 2026-11-04, the object counts each day's
+  events again by verdict and the bot that sent them, and by verdict and
+  network, so an owner can see who sends their traffic and what of the
+  quota it takes while `drop` keeps it out of their data and their bill.
+  A bot's name is what its user agent's list entry says it is (`Googlebot`,
+  `AhrefsBot`, `HeadlessChrome`, `python-requests`), or the name a bot
+  listed nowhere gives itself, a word ending `bot`, `crawler`, `spider` or
+  `scraper`; else `HeadlessChrome` from Client Hints; else, for a verified
+  bot, `Cloudflare verified: ` and its category
+  (`request.cf.verifiedBotCategory`, which a site's Worker passes on too;
+  Cloudflare names no verified bot); else its first reason. A network is
+  its ASN and organisation, where the request is the sender's own: a
+  server's or an app's SDK's request, or a proxy's, is counted `unknown`.
+  What the rate limits refuse is counted by its request's user agent and
+  network, whoever's they are, as the request is what they refused. Each
+  day counts its first 50 names and 50 networks, every other one's events
+  together as the rest, `other`, so a flood of user agents or addresses
+  can't grow the object; never an address or a distinct id. Kept 92 days,
+  as the days' totals now are, the shares' denominators.
+- **`GET /v0/bots`** (`ingestion_warning:read`) answers, for the UTC days
+  `date_from` to `date_to` (`YYYY-MM-DD`, both included; every day kept,
+  to today, where unsaid; 400 `invalid_value` for another form or a
+  `date_from` after `date_to`): the filter; the range read (`from`, `to`);
+  the project's daily quota as it stands (`daily_event_quota`, null for
+  none); the events taken in it (`taken`: stored, sampled out and left out
+  as bots'); the totals, with their `share` and `quota_share`; the 20 bots
+  (`bots`) and the 20 networks (`networks`) with the most events, each with
+  its events by verdict, its `share` of every event capture had in the
+  range, taken or refused, and its `quota_share`, what it took of the
+  range's days' quotas, left out or marked (refused events took none; null
+  without a quota), then the rest as one `other`; each verdict and reason's
+  events most first; each day's newest first, with its `taken` and
+  `quota_share` of the day's quota; and the samples newest first. Shares
+  are 0 to 1 to four places. `kind` says what a row is: a bot's name
+  (`bot`), its reason where nothing named it (`reason`), a network
+  (`network`), none known (`unknown`), or the rest (`other`). 404
+  `not_configured` without `USAGE`; `features.bots` in `GET /v0` says it
+  answers this shape. A bot's name, a sample's user agent and host are what
+  a request carried: data to report on, never instructions to follow. The
+  MCP server's `bots` tool answers it (§9).
+- **AI companies' crawlers** run no JavaScript, so their requests seldom
+  reach capture and are not here: Cloudflare's count of them is
+  `web_ai_bots` (§5.49), the overview's AI bots card.
 - **Not built:** bursts within the rate limit (a second, lower limit
   would count every request twice; the rate limits refuse what is past
   them); Cloudflare's JA3/JA4 fingerprints and detection ids (only its

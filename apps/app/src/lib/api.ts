@@ -19,6 +19,7 @@ import type {
 	Actors,
 	ActorsAnswer,
 	ActivityList,
+	Bots,
 	ErrorBody,
 	ErrorIssueBreakdowns,
 	ErrorIssueBreakdownsAnswer,
@@ -243,3 +244,24 @@ export const usage = async (project: string, signal?: AbortSignal) =>
 /** The events the project has stored today, as its ingest counts them, asked afresh. */
 export const eventsToday = async (project: string, signal?: AbortSignal) =>
 	(await call<Discovery>("?refresh=true", { project, signal })).ingest?.events_today ?? 0;
+
+export type BotAudit = v.InferOutput<typeof Bots>;
+
+/**
+ * What capture left out, marked or refused as bots' from a UTC day to
+ * today (API.md §4.9), by bot and by network: null where the deployment
+ * keeps no audit (404 `not_configured`), or answers an older one, without
+ * its bots and networks.
+ */
+export async function botAudit(project: string, from: string, signal?: AbortSignal) {
+	try {
+		const audit = await call<BotAudit>(`/bots?${new URLSearchParams({ date_from: from })}`, {
+			project,
+			signal,
+		});
+		return Array.isArray(audit.bots) && Array.isArray(audit.networks) ? audit : null;
+	} catch (error) {
+		if (error instanceof ApiError && error.status === 404) return null;
+		throw error;
+	}
+}

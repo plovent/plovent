@@ -3,6 +3,7 @@ import { queryOptions } from "@tanstack/react-query";
 import {
 	agentsConnected,
 	ask,
+	botAudit,
 	discover,
 	eventsToday,
 	experimentResults,
@@ -94,6 +95,14 @@ export const usage = (project: string) =>
 	queryOptions({
 		queryKey: ["usage", project],
 		queryFn: ({ signal }) => usageOf(project, signal),
+		staleTime: 60_000,
+	});
+
+/** The bot filter's audit from a UTC day: counted as events come in, so read afresh after a minute. */
+export const bots = (project: string, from: string) =>
+	queryOptions({
+		queryKey: ["bots", project, from],
+		queryFn: ({ signal }) => botAudit(project, from, signal),
 		staleTime: 60_000,
 	});
 

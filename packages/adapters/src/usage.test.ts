@@ -509,6 +509,61 @@ describe("what capture left out as bots', in the day's quota and the audit", () 
 		]);
 	});
 
+	it("adds an isolate's counts by bot and network together, past the day's first 50 as the rest", async () => {
+		const { store, meter, settle, advance } = setup();
+		meter.record("p", stored(1));
+		await settle();
+		advance(1);
+		for (let i = 0; i < 60; i++) {
+			meter.record("p", {
+				...stored(0),
+				bots: {
+					counts: [{ verdict: "dropped", reason: "ua_bot", events: 2 }],
+					names: [{ verdict: "dropped", name: `Bot${i}`, reason: "ua_bot", events: 2 }],
+					networks: [
+						{ verdict: "dropped", asn: 1000 + i, as_organization: `Host ${i}`, events: 1 },
+						{ verdict: "dropped", asn: null, as_organization: null, events: 1 },
+					],
+					samples: [],
+				},
+			});
+		}
+		advance(FLUSH_MS);
+		meter.record("p", {
+			...stored(0),
+			bots: {
+				counts: [{ verdict: "dropped", reason: "ua_bot", events: 3 }],
+				names: [{ verdict: "dropped", name: "Bot0", reason: "ua_bot", events: 3 }],
+				networks: [{ verdict: "dropped", asn: 1000, as_organization: "Host 0", events: 3 }],
+				samples: [],
+			},
+		});
+		await settle();
+		const audit = await store.bots(utcDay(DAY));
+		const names = audit.names;
+		expect(names).toHaveLength(51);
+		expect(names[0]).toEqual({
+			day: utcDay(DAY),
+			verdict: "dropped",
+			name: null,
+			reason: "ua_bot",
+			events: 20,
+		});
+		expect(names.find((row) => row.name === "Bot0")?.events).toBe(5);
+		expect(names.some((row) => row.name === "Bot50")).toBe(false);
+		const networks = audit.networks;
+		expect(networks.find((row) => row.other)?.events).toBe(10);
+		expect(networks.find((row) => row.asn === null && !row.other)?.events).toBe(60);
+		expect(networks.find((row) => row.asn === 1000)).toMatchObject({
+			as_organization: "Host 0",
+			events: 4,
+		});
+		expect(networks.filter((row) => row.asn !== null)).toHaveLength(50);
+		// Every event once, as by reason.
+		expect(names.reduce((sum, row) => sum + row.events, 0)).toBe(123);
+		expect(networks.reduce((sum, row) => sum + row.events, 0)).toBe(123);
+	});
+
 	it("counts a tally again with the next where the object failed to take it", async () => {
 		const { store, meter, settle, advance } = setup();
 		const add = store.addEvents.bind(store);

@@ -26,21 +26,23 @@ describe("UsageDO", () => {
 		expect(await usage.events(day)).toBe(125);
 	});
 
-	it("forgets days a week past", async () => {
+	it("forgets days past the bot audit's 92, which reads their totals", async () => {
 		const usage = objectUsage(env.USAGE, project());
-		await usage.addEvents("2026-10-01", 9);
+		await usage.addEvents("2026-07-01", 9);
+		await usage.addEvents("2026-08-20", 2);
 		await usage.addEvents("2026-10-16", 1);
-		expect(await usage.events("2026-10-01")).toBe(0);
+		expect(await usage.events("2026-07-01")).toBe(0);
+		expect(await usage.events("2026-08-20")).toBe(2);
 	});
 
 	it("adds each batch to its month too, and keeps it past the days it forgets", async () => {
 		const usage = objectUsage(env.USAGE, project());
-		await usage.addEvents("2026-10-01", 9);
+		await usage.addEvents("2026-07-01", 9);
 		await usage.addEvents("2026-10-28", 1);
 		await usage.addEvents("2026-11-01", 4);
-		// The 1st forgotten as a day, kept in its month.
-		expect(await usage.spending("2026-10", "2026-09-01")).toEqual({
-			events: 10,
+		// The 1st of July forgotten as a day, kept in its month.
+		expect(await usage.spending("2026-07", "2026-06-01")).toEqual({
+			events: 9,
 			blocks: 0,
 			byte_months: 0,
 			ai_usd: 0,
@@ -170,8 +172,134 @@ describe("UsageDO's audit of what capture left out", () => {
 				{ day, verdict: "marked", reason: "datacenter", events: 2 },
 				{ day, verdict: "refused", reason: "rate_client", events: 100 },
 			],
+			names: [],
+			networks: [],
+			taken: [{ day, events: 21 }],
 			samples: [sample("dropped", "ua_bot", HOUR)],
 		});
+	});
+
+	it("adds each day's events by bot and by network, the first 50 of each and the rest together", async () => {
+		const usage = objectUsage(env.USAGE, project());
+		const day = utcDay(HOUR);
+		const names = Array.from({ length: 49 }, (_, i) => ({
+			verdict: "dropped" as const,
+			name: `Bot${i}`,
+			reason: "ua_bot",
+			events: 1,
+		}));
+		await usage.addEvents(day, 100, undefined, 0, {
+			counts: [{ verdict: "dropped", reason: "ua_bot", events: 52 }],
+			names: [
+				{ verdict: "dropped", name: "Googlebot", reason: "cloudflare_verified_bot", events: 3 },
+				...names,
+			],
+			networks: [
+				{ verdict: "dropped", asn: 15169, as_organization: "Google LLC", events: 3 },
+				{ verdict: "dropped", asn: null, as_organization: null, events: 49 },
+			],
+			samples: [],
+		});
+		// A name past the day's 50 is the rest's; one already counted is still its own.
+		await usage.addEvents(day, 0, undefined, 0, {
+			counts: [
+				{ verdict: "dropped", reason: "ua_http_client", events: 4 },
+				{ verdict: "refused", reason: "rate_client", events: 9 },
+			],
+			names: [
+				{ verdict: "dropped", name: "curl", reason: "ua_http_client", events: 4 },
+				{ verdict: "dropped", name: "", reason: "ua_bot", events: 0 },
+				{ verdict: "refused", name: "Googlebot", reason: "rate_client", events: 9 },
+			],
+			networks: [
+				{ verdict: "dropped", asn: 14061, as_organization: "DigitalOcean, LLC", events: 4 },
+				{ verdict: "refused", asn: 15169, as_organization: null, events: 9 },
+			],
+			samples: [],
+		});
+		const audit = await usage.bots(day);
+		expect(
+			audit.names.filter((row) => row.name !== null && row.name.startsWith("Bot")),
+		).toHaveLength(49);
+		expect(audit.names.filter((row) => !row.name?.startsWith("Bot"))).toEqual([
+			{ day, verdict: "dropped", name: null, reason: "ua_http_client", events: 4 },
+			{ day, verdict: "dropped", name: "Googlebot", reason: "cloudflare_verified_bot", events: 3 },
+			{ day, verdict: "refused", name: "Googlebot", reason: "rate_client", events: 9 },
+		]);
+		// 50 networks a day too; one with no ASN is unknown, never the rest.
+		expect(audit.networks).toEqual([
+			{
+				day,
+				verdict: "dropped",
+				asn: null,
+				as_organization: null,
+				other: false,
+				events: 49,
+			},
+			{
+				day,
+				verdict: "dropped",
+				asn: 14061,
+				as_organization: "DigitalOcean, LLC",
+				other: false,
+				events: 4,
+			},
+			{
+				day,
+				verdict: "dropped",
+				asn: 15169,
+				as_organization: "Google LLC",
+				other: false,
+				events: 3,
+			},
+			{
+				day,
+				verdict: "refused",
+				asn: 15169,
+				as_organization: null,
+				other: false,
+				events: 9,
+			},
+		]);
+		// Stored, and left out: what shares are of.
+		expect(audit.taken).toEqual([{ day, events: 156 }]);
+	});
+
+	it("caps networks at 50 a day, and reads a range of days", async () => {
+		const usage = objectUsage(env.USAGE, project());
+		const day = utcDay(HOUR);
+		const next = utcDay(HOUR + 86_400_000);
+		await usage.addEvents(day, 0, undefined, 0, {
+			counts: [{ verdict: "marked", reason: "datacenter", events: 55 }],
+			names: [{ verdict: "marked", name: "datacenter", reason: "datacenter", events: 55 }],
+			networks: Array.from({ length: 55 }, (_, i) => ({
+				verdict: "marked" as const,
+				asn: 64_500 + i,
+				as_organization: `Host ${i}`,
+				events: 1,
+			})),
+			samples: [],
+		});
+		await usage.addEvents(next, 3, undefined, 2, {
+			counts: [{ verdict: "dropped", reason: "ua_bot", events: 1 }],
+			names: [{ verdict: "dropped", name: "AhrefsBot", reason: "ua_bot", events: 1 }],
+			networks: [{ verdict: "dropped", asn: 64_599, as_organization: "Host 99", events: 1 }],
+			samples: [],
+		});
+		const first = await usage.bots(day, day);
+		expect(first.networks.filter((row) => row.other)).toEqual([
+			{ day, verdict: "marked", asn: null, as_organization: null, other: true, events: 5 },
+		]);
+		expect(first.networks).toHaveLength(51);
+		// The next day has room of its own.
+		const second = await usage.bots(next, next);
+		expect(second.names).toEqual([
+			{ day: next, verdict: "dropped", name: "AhrefsBot", reason: "ua_bot", events: 1 },
+		]);
+		expect(second.networks).toMatchObject([{ asn: 64_599, other: false, events: 1 }]);
+		expect(second.taken).toEqual([{ day: next, events: 6 }]);
+		expect(second.days).toHaveLength(1);
+		expect((await usage.bots(day)).taken).toEqual([{ day: next, events: 6 }]);
 	});
 
 	it("keeps the newest of each verdict and reason, and about three months", async () => {

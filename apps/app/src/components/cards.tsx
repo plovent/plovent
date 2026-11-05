@@ -182,6 +182,11 @@ export function Facts({ facts }: { facts: ReadonlyArray<{ label: string; value: 
 	);
 }
 
+/** Two of a card's parts side by side, one above the other on a narrow screen. */
+export function Pair({ children }: { children: ReactNode }) {
+	return <div className="grid min-w-0 grid-cols-2 gap-4 max-md:grid-cols-1">{children}</div>;
+}
+
 /** A value set in the monospace face: a path, an id. */
 export function Mono({ children }: { children: ReactNode }) {
 	return <span className="font-mono text-xs">{children}</span>;
