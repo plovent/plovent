@@ -4,7 +4,7 @@
  * has a way in; the link's code is spent by the first to ask; asked again
  * for an unclaimed account, a new link; and the person, signed in, sets a
  * password once, and signs in with it after; the account page says they
- * have no way back in until they do.
+ * have no way back in until they do, and holds them there till then.
  */
 
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
@@ -94,6 +94,16 @@ describe("the owner's link", () => {
 		const none = async () =>
 			((await (await go("/api/auth/ways-in")).json()) as { none: boolean }).none;
 		expect(await none()).toBe(true);
+		// Held there until they add one: the app, its calls, its proxy secrets and consenting.
+		const page = { headers: { "sec-fetch-dest": "document", accept: "text/html" } };
+		for (const path of ["/", "/overview", "/consent?client_id=x"]) {
+			const held = await go(path, page);
+			expect([held.status, held.headers.get("location")], path).toEqual([302, `${AUTH}/account`]);
+		}
+		const sameSite = { headers: { "sec-fetch-site": "same-origin" } };
+		expect((await go("/v0", sameSite)).status).toBe(403);
+		expect((await go("/v0/tokens", sameSite)).status).toBe(403);
+		expect(before).toMatch(/<a id="open"[^>]* hidden>/);
 
 		// A password, once, and signing in with it after.
 		const set = await go("/api/auth/password", post({ password: "a-password-of-twelve" }));
@@ -105,6 +115,9 @@ describe("the owner's link", () => {
 		expect(after).not.toContain('id="no-way-in"');
 		expect(after).not.toContain('id="set-password"');
 		expect(await none()).toBe(false);
+		expect(after).not.toMatch(/<a id="open"[^>]* hidden>/);
+		const opened = await go("/", page);
+		expect(opened.headers.get("location")).toBeNull();
 		const back = await browser()(
 			"/api/auth/sign-in/email",
 			post({ email: "ada@example.com", password: "a-password-of-twelve" }),

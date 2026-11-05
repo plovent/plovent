@@ -19,7 +19,7 @@ import {
 	parseScopes,
 	WRITES,
 } from "./scopes.ts";
-import { waysIn } from "./owner-link.ts";
+import { ADD_WAY_IN, waysIn, withoutWayIn } from "./owner-link.ts";
 import { recheckSignedIn, signedInTokenOf } from "./token-sign-in.ts";
 
 const DESCRIBED: Record<string, string> = {
@@ -255,6 +255,9 @@ export async function consent(request: Request, env: Env, auth: Auth): Promise<R
 	const find = env.TOKENS ? tokenFinder(env.TOKENS) : null;
 	if ((await recheckSignedIn(await auth.$context, session.user, find)) === "gone")
 		return Response.redirect(new URL(`/sign-in${url.search}`, url).toString(), 302);
+	// No assistant is let in by someone who can't sign in again yet (`withoutWayIn`).
+	if (await withoutWayIn(await auth.$context, session.user))
+		return Response.redirect(new URL(ADD_WAY_IN, url).toString(), 302);
 	const clientId = url.searchParams.get("client_id") ?? "";
 	const client = (await auth.api
 		.getOAuthClientPublic({ query: { client_id: clientId }, headers: request.headers })
@@ -362,7 +365,7 @@ document.getElementById("add-passkey").addEventListener("submit", async (e) => {
     authenticatorAttachment: c.authenticatorAttachment || undefined, response: { clientDataJSON: b64u.str(r.clientDataJSON),
     attestationObject: b64u.str(r.attestationObject), transports: r.getTransports ? r.getTransports() : [] } } });
   document.querySelector("#add-passkey .muted").textContent = "Passkey added.";
-  document.getElementById("no-way-in")?.remove(); } catch (err) { fail(err); } });`;
+  document.getElementById("no-way-in")?.remove(); document.getElementById("open")?.removeAttribute("hidden"); } catch (err) { fail(err); } });`;
 
 /** A password, for a person without one, from a form `#set-password`: the welcome page's, and the account page's. */
 const SET_PASSWORD_FORM = `<form id="set-password"><strong>Password</strong><label for="pw">New password, 12 characters or more</label><input id="pw" name="password" type="password" autocomplete="new-password" minlength="12" required><button class="secondary">Set password</button></form>`;
@@ -370,7 +373,7 @@ const SET_PASSWORD = `
 document.getElementById("set-password").addEventListener("submit", async (e) => { e.preventDefault(); try {
   await call("/password", { password: new FormData(e.target).get("password") });
   e.target.replaceChildren(Object.assign(document.createElement("p"), { textContent: "Password set." }));
-  document.getElementById("no-way-in")?.remove();
+  document.getElementById("no-way-in")?.remove(); document.getElementById("open")?.removeAttribute("hidden");
 } catch (err) { fail(err); } });`;
 
 /**
@@ -388,10 +391,10 @@ export function welcome(): Response {
 <div id="spent" hidden><h1>This link has been used or has expired</h1><p class="lead">Each link signs in once, within fifteen minutes. <a href="/sign-in">Sign in</a>, or open the dashboard again from the install.</p></div>
 <div id="no-code" hidden><h1>This link arrived without its code</h1><p class="lead">Whatever opened it dropped the part after the #. Paste the whole link into your browser's address bar.</p></div>
 <div id="unanswered" hidden><h1>Couldn't sign you in</h1><p class="lead">The link wasn't used, so it still works.</p><div class="row"><span></span><button id="again">Try again</button></div></div>
-<div id="welcome" hidden><h1>Welcome, <span id="name"></span></h1><p class="lead">This link worked once. Add a way to sign in again.</p>
+<div id="welcome" hidden><h1>Welcome, <span id="name"></span></h1><p class="lead">This link worked once. Add a passkey or a password to sign in again, then go on.</p>
 <div class="card"><form id="add-passkey"><strong>Passkey</strong><p class="muted">Sign in with your device.</p><button>Add a passkey</button></form>
 <div class="sep"></div>${SET_PASSWORD_FORM}</div>
-<div class="row"><span></span><a class="button secondary" href="/">Open Plovent</a></div></div>`,
+<div class="row"><span></span><a id="open" class="button" href="/" hidden>Open Plovent</a></div></div>`,
 		`
 const code = location.hash.slice(1);
 const show = (id) => { for (const part of ["signing-in", "spent", "no-code", "unanswered", "welcome"]) document.getElementById(part).hidden = part !== id; };
@@ -431,7 +434,7 @@ export async function account(request: Request, auth: Auth): Promise<Response> {
 	return page(
 		"Account",
 		`<h1>${escape(name)}</h1><p class="lead">${name === email ? "Your account" : escape(email)}</p>
-${noWayIn ? `<p id="no-way-in" class="notice" role="status">You can't sign in again yet. Add a passkey or a password before you sign out.</p>` : ""}
+${noWayIn ? `<p id="no-way-in" class="notice" role="status">You can't sign in again yet. Add a passkey or a password to go on.</p>` : ""}
 ${
 	ways
 		? `<div class="card"><form id="add-passkey"><strong>Passkey</strong><p class="muted">${passkeys === 0 ? "Sign in with your device." : passkeys === 1 ? "One added." : `${passkeys} added.`}</p><button class="secondary">Add a passkey</button></form>
@@ -440,7 +443,7 @@ ${
 }
 <div class="card"><strong>Acts on</strong><p class="muted">${escape(describeProjects(projects))}</p>
 <details><summary>May grant ${scopes.length === 1 ? "one scope" : `${scopes.length} scopes`}</summary><p class="muted scopes">${scopes.map((s) => `<code>${escape(s)}</code>`).join(" ") || "nothing"}</p></details></div>
-<div class="row"><a class="button secondary" href="/">Open Plovent</a><form id="sign-out"><button class="danger">Sign out</button></form></div>`,
+<div class="row"><a id="open" class="button secondary" href="/"${noWayIn ? " hidden" : ""}>Open Plovent</a><form id="sign-out"><button class="danger">Sign out</button></form></div>`,
 		`
 ${ADD_PASSKEY}
 ${ways && !ways.password ? SET_PASSWORD : ""}

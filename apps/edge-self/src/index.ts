@@ -1661,8 +1661,11 @@ const MCP_PATH = "/v0/mcp";
 /**
  * The auth Worker's published keys, kept a few minutes: they change only when
  * it rotates them, and a token signed by a new one waits at most that long.
+ * The keys are kept, never the fetch: a promise kept across requests is the
+ * I/O of the request that made it, and one still pending when that request
+ * ended never settles, so every request after would wait on it.
  */
-let keysCache: { at: number; keys: Promise<JSONWebKeySet> } | undefined;
+let keysCache: { at: number; keys: JSONWebKeySet } | undefined;
 const KEYS_TTL_MS = 5 * 60_000;
 
 /**
@@ -1711,19 +1714,13 @@ function oauthOf(env: Env): OAuthResource | null {
 		// Every read, the writes OAuth offers an assistant, full access for a person whose own
 		// role has it, and a refresh token (§9, §5.45); none only a parked product asks (§3.12).
 		scopes: offeredScopes([...OAUTH_SCOPES, FULL_ACCESS, "offline_access"], productsFor(env)),
-		keys: () => {
-			if (!keysCache || Date.now() - keysCache.at > KEYS_TTL_MS) {
-				const keys = AUTH.fetch(`${AUTH_ISSUER}/jwks`).then(async (response) => {
-					if (!response.ok)
-						throw new Error(`the auth Worker answered ${response.status} for its keys`);
-					return (await response.json()) as JSONWebKeySet;
-				});
-				keys.catch(() => {
-					keysCache = undefined;
-				});
-				keysCache = { at: Date.now(), keys };
-			}
-			return keysCache.keys;
+		keys: async () => {
+			if (keysCache && Date.now() - keysCache.at <= KEYS_TTL_MS) return keysCache.keys;
+			const response = await AUTH.fetch(`${AUTH_ISSUER}/jwks`);
+			if (!response.ok) throw new Error(`the auth Worker answered ${response.status} for its keys`);
+			const keys = (await response.json()) as JSONWebKeySet;
+			keysCache = { at: Date.now(), keys };
+			return keys;
 		},
 	};
 }

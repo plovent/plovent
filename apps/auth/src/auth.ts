@@ -257,38 +257,28 @@ export function authOptions(env: Env) {
 export const createAuth = (env: Env) => betterAuth(authOptions(env));
 export type Auth = ReturnType<typeof createAuth>;
 
-const instances = new WeakMap<Env, Auth>();
-
 /**
- * The Worker's one Better Auth, built on its first request and kept while
- * the isolate lives: workerd hands every request the same `env`. Building one
- * runs every plugin's setup, and with Access set up that fetches Access's
- * discovery document, which is then once, not on every request. A build
- * whose discovery failed has left Access out, so it is not kept.
+ * The request's Better Auth, built for it alone. One kept for the isolate
+ * shared its database client between requests, and Kysely serialises a
+ * SQLite dialect's queries, D1's among them, behind one lock: a request that
+ * ended holding it, its query's I/O never settling once its request was
+ * gone, left every later request in that isolate waiting, for good (seen
+ * 2026-11-05 as sign-in, `get-session` and the app's calls hanging at random).
+ * So nothing a request waits on is another request's. With Access set up, a
+ * build asks Access for its discovery document; one that fails leaves Access
+ * out of that request alone.
  *
- * The request that builds it waits for the build (`ctx`), even where it
- * answers without it: I/O left pending when its request ends never settles,
- * and every request after would wait on it.
+ * The request waits for its build (`ctx`), even where it answers without it,
+ * so its own I/O settles before it ends.
  */
 export function authFor(env: Env, ctx?: Pick<ExecutionContext, "waitUntil">): Auth {
-	const kept = instances.get(env);
-	if (kept) return kept;
 	const auth = createAuth(env);
-	instances.set(env, auth);
 	ctx?.waitUntil(
 		auth.$context.then(
 			() => undefined,
 			() => undefined,
 		),
 	);
-	if (accessConfigured(env)) {
-		const drop = () => {
-			if (instances.get(env) === auth) instances.delete(env);
-		};
-		void auth.$context.then((context) => {
-			if (!context.socialProviders.some((provider) => provider.id === ACCESS_PROVIDER)) drop();
-		}, drop);
-	}
 	return auth;
 }
 export { API_SCOPES };

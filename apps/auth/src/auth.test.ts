@@ -1311,7 +1311,7 @@ describe("Cloudflare Access, as a way in", () => {
 		});
 	});
 
-	it("is built once per Worker, asking Access for its discovery once, and again only after that failed", async () => {
+	it("is built for each request, so none waits on another's I/O, and one Access was down for leaves Access out of that one alone", async () => {
 		const { authFor } = await import("./auth.ts");
 		const discovery = `${ACCESS_BASE}/.well-known/openid-configuration`;
 		let asked = 0;
@@ -1337,15 +1337,17 @@ describe("Cloudflare Access, as a way in", () => {
 				ACCESS_CLIENT_ID: ACCESS_CLIENT,
 				ACCESS_CLIENT_SECRET: ACCESS_SECRET,
 			};
-			// Access is down while the first is built: it leaves Access out, so it is not kept.
+			// Access is down while the first is built: it leaves Access out of that request.
 			const first = authFor(accessEnv);
-			await first.$context;
+			const without = await first.$context;
+			expect(without.socialProviders.some((p) => p.id === "cloudflare-access")).toBe(false);
 			up = true;
 			const second = authFor(accessEnv);
 			expect(second).not.toBe(first);
 			await second.$context;
-			for (let i = 0; i < 3; i++) expect(authFor(accessEnv)).toBe(second);
+			// Each build asks Access, as each request's is its own.
 			expect(asked).toBe(2);
+			expect(authFor(accessEnv)).not.toBe(second);
 			const started = await second.handler(
 				new Request(`${AUTH}/api/auth/sign-in/social`, {
 					method: "POST",
@@ -1354,7 +1356,6 @@ describe("Cloudflare Access, as a way in", () => {
 				}),
 			);
 			expect(started.status).toBe(200);
-			expect(asked).toBe(2);
 		} finally {
 			globalThis.fetch = real;
 		}

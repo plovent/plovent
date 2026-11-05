@@ -78,6 +78,25 @@ export async function waysIn({ adapter }: Reader, userId: string) {
 	return { password: has("credential"), access: has(ACCESS_PROVIDER), passkeys };
 }
 
+/** Where someone without a way in of their own is held until they add one. */
+export const ADD_WAY_IN = "/account";
+
+/**
+ * Whether a person signed in has no way back in of their own yet: signed in
+ * by the owner's link, with no password, passkey or Access added since. They
+ * are held at `ADD_WAY_IN` until they add one, so a link that signs in once
+ * never leaves an account no one can sign in to again. A person signed in as
+ * an API token signs in again with the token.
+ */
+export async function withoutWayIn(
+	context: Reader,
+	user: { id: string; email: string },
+): Promise<boolean> {
+	if (signedInTokenOf(user.email) !== null) return false;
+	const ways = await waysIn(context, user.id);
+	return !ways.password && !ways.access && ways.passkeys === 0;
+}
+
 /** Whether a person, or anyone, has a way in of their own: a password, Access or a passkey. */
 async function claimed({ adapter }: AuthContext, userId?: string): Promise<boolean> {
 	const byUser = userId ? [{ field: "userId", value: userId }] : [];
