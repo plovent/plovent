@@ -1,0 +1,24 @@
+# /etc/nginx/templates/plovent.conf.template: the official nginx image writes it to conf.d at start,
+# with PLOVENT_HOST (your deployment's URL) and PLOVENT_PROXY_SECRET (a proxy secret) filled in from
+# the environment. The visitor's country and region from MaxMind's GeoLite2 database, through
+# ngx_http_geoip2_module; without it, leave the two geoip2 lines and X-Plovent-Visitor out.
+geoip2 /etc/nginx/GeoLite2-City.mmdb {
+    $plovent_country country iso_code;
+    $plovent_region subdivisions 0 iso_code;
+}
+
+server {
+    listen 80;
+
+    location /_p/ {
+        proxy_pass ${PLOVENT_HOST}/posthog/;
+        proxy_ssl_server_name on;
+        proxy_set_header X-Plovent-Proxy "${PLOVENT_PROXY_SECRET}";
+        proxy_set_header X-Plovent-Client-IP $remote_addr;
+        proxy_set_header X-Plovent-Visitor '{"country":"$plovent_country","regionCode":"$plovent_region"}';
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header Cookie "";
+        proxy_set_header Authorization "";
+        proxy_hide_header Set-Cookie;
+    }
+}

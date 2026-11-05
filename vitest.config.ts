@@ -34,6 +34,8 @@ export default defineConfig({
 						"apps/edge-self/src/**/*.test.ts",
 						// The example sites, built offline.
 						"examples/*.test.ts",
+						// The trusted-proxy recipes, run against the deployment's own check.
+						"examples/proxies/*.test.ts",
 					],
 				},
 			},

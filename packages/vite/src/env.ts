@@ -43,6 +43,16 @@ function readEnvFile(path: string): Record<string, string> {
 	}
 }
 
+/**
+ * Whether development has the site's Worker's proxy secret: in `env` (the
+ * process and `.env` files), or in `.dev.vars`, where Wrangler keeps a
+ * Worker's secrets for development. Never read beyond whether it is set.
+ */
+export function proxySecretSet(dir: string, env: Env): boolean {
+	if (env.PLOVENT_PROXY_SECRET) return true;
+	return Boolean(readEnvFile(join(dir, ".dev.vars")).PLOVENT_PROXY_SECRET);
+}
+
 /** `PLOVENT_*` for a build of `mode` from `dir`, the process's taking precedence. */
 export function ploventEnv(dir: string, mode: string, processEnv: Env = process.env): Env {
 	const files = [".env", ".env.local", `.env.${mode}`, `.env.${mode}.local`];

@@ -540,7 +540,16 @@ import { askEligible } from "./experiments.ts";
 import { journeySegmentFunnel } from "./journeys.ts";
 import { askExport, getExport } from "./exports.ts";
 import type { ModelPlanner } from "@plovent/warehouse";
-import { accessOf, beyond, expandScopes, type Grant, grants, type Scope } from "./scopes.ts";
+import {
+	accessOf,
+	beyond,
+	expandScopes,
+	type Grant,
+	grants,
+	PROXY_ISSUER_SCOPE,
+	PROXY_SCOPE,
+	type Scope,
+} from "./scopes.ts";
 import { type Clock, instantOf, iso, readTime } from "./time.ts";
 import { sqlSchema } from "./virtual.ts";
 import * as symbols from "./symbolsets.ts";
@@ -554,6 +563,7 @@ import {
 	newSecret,
 	newTokenId,
 	objectTokenStore,
+	PROXY_SECRET_PREFIX,
 	type TokenDO,
 	type TokenRecord,
 	type TokenStore,
@@ -6336,7 +6346,12 @@ async function issue(a: Asked, store: TokenStore): Promise<Response> {
 	const { label, expires_at } = parsed.output;
 	// The `agent` template unless the scopes are named: limited, the safe choice.
 	const named = parsed.output.scopes ?? ["agent"];
-	const access = accessOf(named, parsed.output.full_access);
+	// A proxy secret (§5.46): `capture:proxy` alone, for one project, lasting until revoked.
+	const proxy = named.includes(PROXY_SCOPE);
+	if (proxy) proxySecretAsked(caller, named, parsed.output.full_access);
+	const access = proxy
+		? { template: "proxy", limited: true }
+		: accessOf(named, parsed.output.full_access);
 	if (typeof access === "string") throw invalid("contradictory", access, "full_access");
 	const scopes = expandScopes(named) as Grant[];
 	// Nobody issues more than they have.
@@ -6360,11 +6375,15 @@ async function issue(a: Asked, store: TokenStore): Promise<Response> {
 			extra: { template: caller.template ?? "custom", limited: true },
 		});
 	}
-	// 90 days unless it says (`DEFAULT_TOKEN_LIFETIME_MS`); `null` for never.
+	// 90 days unless it says (`DEFAULT_TOKEN_LIFETIME_MS`), a proxy secret never; `null` for never.
 	const ceiling = caller.expires_at ?? null;
+	const lifetime = proxy ? Number.POSITIVE_INFINITY : now + DEFAULT_TOKEN_LIFETIME_MS;
+	const lasting = Math.min(lifetime, ceiling ?? Number.POSITIVE_INFINITY);
 	const expires =
 		expires_at === undefined
-			? Math.min(now + DEFAULT_TOKEN_LIFETIME_MS, ceiling ?? Number.POSITIVE_INFINITY)
+			? Number.isFinite(lasting)
+				? lasting
+				: null
 			: expires_at === null
 				? null
 				: instantOf(expires_at, "to", { now, weekStart: "sunday" }, "expires_at");
@@ -6381,8 +6400,14 @@ async function issue(a: Asked, store: TokenStore): Promise<Response> {
 		});
 	}
 	const projects = tokenProjects(a, parsed.output.projects);
+	if (proxy && (projects.length !== 1 || projects[0] === EVERY_PROJECT))
+		throw invalid(
+			"invalid_value",
+			"a proxy secret is for one project: name it alone in `projects`, or leave `projects` out for the request's",
+			"projects",
+		);
 
-	const secret = newSecret();
+	const secret = newSecret(proxy ? PROXY_SECRET_PREFIX : undefined);
 	const record = await store.issue(
 		{
 			id: newTokenId(),
@@ -6412,6 +6437,36 @@ async function issue(a: Asked, store: TokenStore): Promise<Response> {
 		},
 		201,
 	);
+}
+
+/**
+ * Refuses a proxy secret asked for wrongly (§8): `capture:proxy` with any
+ * other scope, which it would carry onto a host outside Cloudflare; with
+ * `full_access`, which it has no API access to give; or by a caller without
+ * `project:write`, as the secret decides whose address and country the
+ * project's capture counts by.
+ */
+function proxySecretAsked(caller: Caller, named: readonly string[], fullAccess?: boolean): void {
+	if (named.length !== 1)
+		throw invalid(
+			"invalid_value",
+			"`capture:proxy` is a proxy secret's, and stands alone: it authorizes no API call, so issue API scopes as a token of their own",
+			"scopes",
+		);
+	if (fullAccess === true)
+		throw invalid(
+			"contradictory",
+			"a proxy secret authorizes no API call, so has no full access to give",
+			"full_access",
+		);
+	if (!grants(caller.scopes, PROXY_ISSUER_SCOPE))
+		throw new ApiError(403, {
+			type: "permission_denied",
+			code: "missing_scope",
+			detail: `issuing a proxy secret needs \`${PROXY_ISSUER_SCOPE}\`: whoever holds one chooses the addresses and countries the project's capture counts its visitors by`,
+			attr: "scopes",
+			extra: { scope: PROXY_ISSUER_SCOPE },
+		});
 }
 
 function tokenOf(record: TokenRecord, defaultProjects: string[]) {

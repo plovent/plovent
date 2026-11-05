@@ -28,6 +28,7 @@ import {
 	WebStatsAnswer,
 } from "./schema.ts";
 import { MemoryTokenStore } from "./tokens.ts";
+import { verifyProxySecret } from "./auth.ts";
 import { MemoryFlagStore } from "@plovent/flags";
 import { carryKeyFor, decodeCarryKey, openCarry, sealCarry } from "@plovent/cookieless/portable";
 
@@ -851,6 +852,94 @@ describe("tokens", () => {
 		for (const gone of [leaked, minted, deeper])
 			expect((await call("GET", "/v0", { token: gone.token })).status).toBe(401);
 		expect((await call("GET", "/v0", { token: bystander.token })).status).toBe(200);
+	});
+
+	it("issue a proxy secret with `capture:proxy` alone: for one project, lasting until revoked, and refused by the API", async () => {
+		const { call, tokens } = setup();
+		const issued = await call("POST", "/v0/tokens", {
+			token: ADMIN,
+			body: { label: "vercel: shop", scopes: ["capture:proxy"] },
+		});
+		expect(issued.status).toBe(201);
+		const secret = at(issued.body, "token") as string;
+		expect(secret).toMatch(/^prx_[A-Za-z0-9_-]{43}$/);
+		expect(issued.body).toMatchObject({
+			scopes: ["capture:proxy"],
+			projects: ["test"],
+			expires_at: null,
+			template: "proxy",
+			limited: true,
+			mask: `prx_…${secret.slice(-4)}`,
+		});
+		expect(at(issued.body, "warning")).toBeUndefined();
+		const list = await call("GET", "/v0/tokens", { token: ADMIN });
+		expect(v.is(TokenList, list.body)).toBe(true);
+		// Never the API's, whatever the route asks.
+		const refused = await call("GET", "/v0", { token: secret });
+		expect(refused.status).toBe(401);
+		expect(JSON.stringify(refused.body)).toContain("proxy secret");
+		// What capture asks: live, for its one project, until revoked.
+		expect(await verifyProxySecret(secret, { store: tokens, now: NOW })).toMatchObject({
+			label: "vercel: shop",
+			project: "test",
+		});
+		expect(await verifyProxySecret(`${secret.slice(0, -1)}x`, { store: tokens, now: NOW })).toBe(
+			null,
+		);
+		const id = at(issued.body, "id") as string;
+		expect((await call("DELETE", `/v0/tokens/${id}`, { token: ADMIN })).status).toBe(204);
+		expect(await verifyProxySecret(secret, { store: tokens, now: NOW })).toBeNull();
+	});
+
+	it("never take an API token as a proxy secret, nor `*` as `capture:proxy`", async () => {
+		const { issue, tokens } = setup();
+		const all = await issue(["*"]);
+		expect(await verifyProxySecret(all, { store: tokens, now: NOW })).toBeNull();
+		expect(await verifyProxySecret(`prx_${all.slice(4)}`, { store: tokens, now: NOW })).toBeNull();
+	});
+
+	it("refuse a proxy secret with other scopes, full access, every project, or an issuer without project:write", async () => {
+		const { call, issue } = setup();
+		const ask = (token: string, body: Record<string, unknown>) =>
+			call("POST", "/v0/tokens", {
+				token,
+				body: { label: "p", scopes: ["capture:proxy"], ...body },
+			});
+		const mixed = await ask(ADMIN, { scopes: ["capture:proxy", "query:read"] });
+		expect(mixed.status).toBe(400);
+		expect(mixed.body).toMatchObject({ code: "invalid_value", attr: "scopes" });
+		const full = await ask(ADMIN, { full_access: true });
+		expect(full.body).toMatchObject({ code: "contradictory", attr: "full_access" });
+		const every = await ask(ADMIN, { projects: ["*"] });
+		expect(every.status).toBe(400);
+		expect(every.body).toMatchObject({ code: "invalid_value", attr: "projects" });
+		const writer = await issue(["token:write"]);
+		const denied = await ask(writer, {});
+		expect(denied.status).toBe(403);
+		expect(denied.body).toMatchObject({
+			code: "missing_scope",
+			extra: { scope: "project:write" },
+		});
+		const owner = await issue(["token:write", "project:write"]);
+		expect((await ask(owner, {})).status).toBe(201);
+	});
+
+	it("end a proxy secret with an issuer that expires, unless it says sooner", async () => {
+		const { call } = setup();
+		const short = await call("POST", "/v0/tokens", {
+			token: ADMIN,
+			body: {
+				label: "short",
+				scopes: ["token:write", "project:write"],
+				expires_at: "2026-10-01",
+			},
+		});
+		const proxy = await call("POST", "/v0/tokens", {
+			token: at(short.body, "token") as string,
+			body: { label: "p", scopes: ["capture:proxy"] },
+		});
+		expect(proxy.status).toBe(201);
+		expect(at(proxy.body, "expires_at")).toBe(at(short.body, "expires_at"));
 	});
 
 	it("are only ADMIN_TOKEN where the deployment has no token object", async () => {

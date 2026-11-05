@@ -6,6 +6,8 @@ import type { EventOutcome, IngestResult } from "@plovent/ingest";
 import { LabBufferObject } from "../src/lab-buffer.ts";
 
 export { DailyJob } from "../src/daily-job.ts";
+export { TokenDO } from "@plovent/api";
+export { CookielessDO } from "@plovent/cookieless";
 export { HealthDO } from "../src/health.ts";
 
 /** The daily job of a deployment that binds no backup bucket. */

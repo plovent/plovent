@@ -15,9 +15,14 @@
       { "name": "OVERKEPT_DAILY_JOB", "class_name": "OverkeptDailyJob" },
       // The ingest lab's buffer, its ingest a stand-in (lab-buffer.ts).
       { "name": "LAB_BUFFER", "class_name": "TestLabBufferDO" },
+      // Trusted proxies (proxy.test.ts): their secrets, and the salts their visitors are hashed with.
+      { "name": "TOKENS", "class_name": "TokenDO" },
+      { "name": "COOKIELESS", "class_name": "CookielessDO" },
     ],
   },
   "exports": {
+    "TokenDO": { "type": "durable-object", "storage": "sqlite" },
+    "CookielessDO": { "type": "durable-object", "storage": "sqlite" },
     "DailyJob": { "type": "durable-object", "storage": "sqlite" },
     "HealthDO": { "type": "durable-object", "storage": "sqlite" },
     "UnbackedDailyJob": { "type": "durable-object", "storage": "sqlite" },

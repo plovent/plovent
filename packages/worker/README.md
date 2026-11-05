@@ -304,6 +304,8 @@ it. `serverTiming: false` turns it off.
 | `waitUntil` | What keeps a refresh behind the pages alive: `cloudflare:workers`' `waitUntil` by default |
 | `consent` | `{ ask, timeoutMs }`: `"auto"` (the default) asks the deployment for the visitor's country, `"required"` and `"none"` decide without asking; `false` reads the identity cookie whatever the answer, but for a no |
 | `derive` | Told of a page whose body writing the bootstrap replaced |
+| `firstParty` | Capture served at `/_p`, or `{ path }`, and passed on to the deployment: through `binding`, else over the internet with `proxySecret`. Default on where either is set; `false` turns it off. With neither, it answers 503, saying what to set |
+| `proxySecret` | A proxy secret (`capture:proxy`), for capture over the internet where no binding reaches, with each visitor's address and place: `env`'s `PLOVENT_PROXY_SECRET` by default. The deployment is `host`, else `env`'s `PLOVENT_HOST` |
 
 It weighs about 3.7 KB gzipped in the Worker.
 

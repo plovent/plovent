@@ -73,6 +73,7 @@ import {
 	surveyTasks,
 	sweepExports,
 	TokenDO,
+	verifyProxySecret,
 } from "@plovent/api";
 import {
 	DEFAULT_EVALUATION_DAILY_RUNS,
@@ -298,7 +299,13 @@ import {
 } from "@plovent/error-tracking";
 
 import { agentCallsOf, restCallsOf, throughBinding } from "./agentcalls.ts";
-import { placeOf, proxiedVisitor } from "./proxied.ts";
+import {
+	fromTheInternet,
+	placeOf,
+	proxiedProject,
+	proxiedVisitor,
+	type ProxySecrets,
+} from "./proxied.ts";
 import { DAILY_JOB_NAME, DailyJob } from "./daily-job.ts";
 import { type EmailEnv, emailSenderOf } from "./email.ts";
 import {
@@ -2957,6 +2964,10 @@ const worker = {
 			...limitsOf(env, request),
 			// A visitor's capture their site passed on: their network, as the site's server said.
 			...(cf !== request.cf ? { network: networkOf(cf) } : {}),
+			// A trusted proxy's, held to its secret's project (§5.46).
+			...(proxiedProject(request) !== undefined
+				? { proxiedFor: proxiedProject(request) as string }
+				: {}),
 			// Bots, by each project's filter (API.md §4.9): a site's own server's request read
 			// for its events alone; a visitor's their site passed on with their Cloudflare verdict.
 			bots: {
@@ -3371,7 +3382,32 @@ const worker = {
 		);
 	},
 } satisfies ExportedHandler<Env>;
-export default worker;
+
+/**
+ * A proxy secret, asked of the token object through the location's cache,
+ * a minute for a live one and a refused one alike (API.md §5.46).
+ */
+function proxySecretsOf(env: Env): ProxySecrets | undefined {
+	const { TOKENS } = env;
+	if (!TOKENS) return undefined;
+	const store = objectTokenStore(TOKENS);
+	return (secret) => verifyProxySecret(secret, { store, cache: caches.default, now: Date.now() });
+}
+
+/**
+ * The Worker, as the internet reaches it: a trusted proxy's request taken
+ * as its visitor's, and the headers that would claim so dropped from any
+ * other (`fromTheInternet`). The entrypoints call `worker.fetch` directly:
+ * what comes through them is the account's own.
+ */
+export default {
+	...worker,
+	async fetch(request: Request, deployed: Env, ctx: ExecutionContext): Promise<Response> {
+		const taken = await fromTheInternet(request, proxySecretsOf(placedEnv(deployed)));
+		if (taken instanceof Response) return taken;
+		return worker.fetch(taken, deployed, ctx);
+	},
+} satisfies ExportedHandler<Env>;
 
 /** Requests that came through the `Site` entrypoint: a service binding, never the internet. */
 const SITE_REQUESTS = new WeakSet<Request>();

@@ -32,4 +32,10 @@ export type {
 	LabArm,
 	LogsRulesPort,
 } from "./router.ts";
-export { DEFAULT_BOT_FILTER, handleRequest, ingestCaptured, POSTHOG_PREFIX } from "./router.ts";
+export {
+	DEFAULT_BOT_FILTER,
+	handleRequest,
+	ingestCaptured,
+	invalidProxySecret,
+	POSTHOG_PREFIX,
+} from "./router.ts";

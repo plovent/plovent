@@ -20,7 +20,14 @@ export { type ApiProject, PROJECT_HEADER, projectEnv } from "./projects.ts";
 export type { PrivacyFacts, PrivacyNotice } from "./privacy.ts";
 export type { AlertsDeps } from "./alerts.ts";
 export type { SubscriptionsDeps } from "./subscriptions.ts";
-export { ADMIN, authenticate, type Caller, isLimited } from "./auth.ts";
+export {
+	ADMIN,
+	authenticate,
+	type Caller,
+	isLimited,
+	type ProxySecret,
+	verifyProxySecret,
+} from "./auth.ts";
 export { AGENT_WRITES_DEFAULTS, type AgentWritesSettings, agentWritesOf } from "./agentpolicy.ts";
 export {
 	AGENT_CALL_BREAKDOWNS,
@@ -74,6 +81,7 @@ export {
 	type Preset,
 	PRESET_NAMES,
 	PRESETS,
+	PROXY_SCOPE,
 	READ_SCOPES,
 	type ReadScope,
 	type Scope,
@@ -84,6 +92,7 @@ export {
 	EVERY_PROJECT,
 	MemoryTokenStore,
 	objectTokenStore,
+	PROXY_SECRET_PREFIX,
 	type Revoked,
 	TOKEN_PREFIX,
 	TokenDO,

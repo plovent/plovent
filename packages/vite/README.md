@@ -193,7 +193,12 @@ flags are decided in the site's own server and it never waits on the
 deployment (`@plovent/worker`, "Decided here, never waited for"). Without a
 binding, as from another Cloudflare account, a token with
 `feature_flag:read` in the `PLOVENT_FLAGS_TOKEN` secret does the same over
-the internet; issue it with `"expires_at": null`, as the build's. In local
+the internet; issue it with `"expires_at": null`, as the build's. There,
+`server: { firstParty: true }` serves capture at `/_p` all the same, with a
+proxy secret (`capture:proxy`) in the `PLOVENT_PROXY_SECRET` secret: the
+site's Worker passes each visitor's address and place on with it, and
+`vite dev` warns where neither the binding nor the secret (in `.dev.vars`
+or `.env`) is set. In local
 development, where the deployment is not running beside the site, the
 binding's calls go over the internet instead, said once. Or add
 `global_fetch_strictly_public` to the site's `compatibility_flags`, which

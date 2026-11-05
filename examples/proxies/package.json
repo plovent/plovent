@@ -1,0 +1,18 @@
+{
+  "name": "@plovent/example-proxies",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The trusted-proxy recipes platforms.mdx shows, as files: Next.js, Netlify Edge Functions, nginx and a Worker on another account. proxies.test.ts runs each against the deployment's own check.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "catalog:",
+    "@netlify/edge-functions": "catalog:",
+    "@plovent/worker": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

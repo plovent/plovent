@@ -233,6 +233,9 @@ catalogs:
     '@modelcontextprotocol/client':
       specifier: 2.1.0
       version: 2.1.0
+    '@netlify/edge-functions':
+      specifier: 4.0.3
+      version: 4.0.3
     '@openfeature/core':
       specifier: 1.12.0
       version: 1.12.0
@@ -902,6 +905,27 @@ importers:
       wrangler:
         specifier: 'catalog:'
         version: 4.147.0(@cloudflare/workers-types@5.20261001.1)(@types/node@24.13.6)
+
+  examples/proxies:
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: 'catalog:'
+        version: 5.20261001.1
+      '@netlify/edge-functions':
+        specifier: 'catalog:'
+        version: 4.0.3
+      '@plovent/worker':
+        specifier: workspace:*
+        version: link:../../packages/worker
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.13.6
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+      vitest:
+        specifier: 'catalog:'
+        version: 4.1.11(@opentelemetry/api@1.9.1)(@types/node@24.13.6)(jsdom@30.1.0(@noble/hashes@2.4.0))(vite@8.3.1(@types/node@24.13.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   examples/tanstack-start:
     dependencies:
@@ -2720,6 +2744,14 @@ packages:
     peerDependencies:
       '@emnapi/core': ^1.7.1 || ^2.0.0-alpha.4
       '@emnapi/runtime': ^1.7.1 || ^2.0.0-alpha.4
+
+  '@netlify/edge-functions@4.0.3':
+    resolution: {integrity: sha512-AMxIH6D+VaMbCWFVXeYtCGGqIGxJ/92vbRj9fVzWvTvfjUA4S+0zHWnDLpa36CkYRk7ED00PR1Gh1W+CSAB/8g==}
+    engines: {node: '>=22.12.0'}
+
+  '@netlify/types@3.3.0':
+    resolution: {integrity: sha512-u/uh0vOFslJsTcG8nnynAKnTpVIakXbv3mkBG9DTqKZrDEzmfLKDZ3I7evHA3/CYUmNB24pNrzlHj2nIsqEwzg==}
+    engines: {node: '>=22.12.0'}
 
   '@noble/ciphers@2.4.0':
     resolution: {integrity: sha512-AnjFn0Jv92laAkvMrghlFZq4qQCIN/4DxFV/eooqtC2YTjB7kBeLMS2T9KJX4Dn+ZVXLOwK0lSgqDtx9gvxtiw==}
@@ -7567,6 +7599,12 @@ snapshots:
       '@emnapi/runtime': 1.11.3
       '@tybys/wasm-util': 0.10.4
     optional: true
+
+  '@netlify/edge-functions@4.0.3':
+    dependencies:
+      '@netlify/types': 3.3.0
+
+  '@netlify/types@3.3.0': {}
 
   '@noble/ciphers@2.4.0': {}
 
