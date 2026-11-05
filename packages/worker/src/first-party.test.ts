@@ -72,6 +72,40 @@ describe("capture from the site's own address", () => {
 		});
 	});
 
+	it("passes on of Bot Management's verdict only its score and whether the bot is verified", async () => {
+		const { sent, fetch } = deployment();
+		await proxyCapture(
+			visitorRequest("/_p/e/", {
+				method: "POST",
+				body: "batch",
+				cf: {
+					country: "US",
+					botManagement: {
+						score: 1,
+						verifiedBot: false,
+						corporateProxy: false,
+						ja3Hash: "e7d705a3286e19ea42f587b344ee6865",
+						ja4: "t13d1516h2_8daaf6152771_02713d6af862",
+						detectionIds: [201326592],
+					},
+				},
+			}),
+			{ firstParty: true, fetch },
+		);
+		expect(JSON.parse(decodeURIComponent(sent[0]?.headers.get(VISITOR_HEADER) ?? ""))).toEqual({
+			country: "US",
+			botManagement: { score: 1, verifiedBot: false },
+		});
+		// A zone without it passes none.
+		await proxyCapture(
+			visitorRequest("/_p/e/", { method: "POST", body: "batch", cf: { country: "US" } }),
+			{ firstParty: true, fetch },
+		);
+		expect(JSON.parse(decodeURIComponent(sent[1]?.headers.get(VISITOR_HEADER) ?? ""))).toEqual({
+			country: "US",
+		});
+	});
+
 	it("leaves every other request alone, and sets no cookie on the site", async () => {
 		const { sent, fetch } = deployment(
 			() =>

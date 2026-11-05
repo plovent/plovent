@@ -287,6 +287,24 @@ const PLACE_KEYS = [
 	"asOrganization",
 ] as const;
 
+/**
+ * Of Bot Management's verdict on a visitor, where the site's zone has it,
+ * only what the deployment's bot filter reads: the score, and whether
+ * Cloudflare verified the bot. Undefined for a zone without it.
+ */
+function botVerdictOf(
+	cf: Record<string, unknown> | undefined,
+): { score?: number; verifiedBot?: boolean } | undefined {
+	const management = cf?.botManagement;
+	if (typeof management !== "object" || management === null) return undefined;
+	const { score, verifiedBot } = management as Record<string, unknown>;
+	const verdict = {
+		...(typeof score === "number" ? { score } : {}),
+		...(typeof verifiedBot === "boolean" ? { verifiedBot } : {}),
+	};
+	return Object.keys(verdict).length > 0 ? verdict : undefined;
+}
+
 /** The path the site serves capture at, where it does: `firstParty`'s, under a binding. */
 export function firstPartyPath(
 	options: Pick<WorkerOptions, "firstParty" | "binding">,
@@ -334,9 +352,11 @@ export async function proxyCapture(
 	headers.delete("cookie");
 	headers.delete("authorization");
 	const cf = (request as { cf?: Record<string, unknown> }).cf;
-	const place = Object.fromEntries(
+	const place: Record<string, unknown> = Object.fromEntries(
 		PLACE_KEYS.flatMap((key) => (cf?.[key] === undefined ? [] : [[key, cf[key]]])),
 	);
+	const verdict = botVerdictOf(cf);
+	if (verdict) place.botManagement = verdict;
 	headers.set(VISITOR_HEADER, encodeURIComponent(JSON.stringify(place)));
 	const bodied = request.method !== "GET" && request.method !== "HEAD";
 	let answered: Response;

@@ -649,6 +649,37 @@ export interface IngestLimitsFacts {
 	max_batch_events: number;
 }
 
+/** What capture did with one event for being a bot's, or over a rate limit (§4.9). */
+export type BotVerdictFact = "dropped" | "marked" | "refused";
+
+/**
+ * What `GET /v0/bots` reads of a project (§4.9): its bot filter, and the
+ * audit its usage object keeps of what capture left out, marked or refused.
+ */
+export interface BotFacts {
+	/** What capture does with a bot's events: `drop`, `mark` or `off`. */
+	bot_filter: "drop" | "mark" | "off";
+	/** The first UTC day the audit keeps, `YYYY-MM-DD`. */
+	since: string;
+	/** Each day's events by verdict and reason, the oldest day first. */
+	days: Array<{ day: string; verdict: BotVerdictFact; reason: string; events: number }>;
+	/** The newest few of each verdict and reason, newest first. */
+	samples: Array<{
+		/** When capture took it, epoch ms. */
+		at: number;
+		verdict: BotVerdictFact;
+		reasons: string[];
+		event: string | null;
+		lib: string | null;
+		user_agent: string | null;
+		host: string | null;
+		country: string | null;
+		asn: number | null;
+		as_organization: string | null;
+		cloudflare_score: number | null;
+	}>;
+}
+
 export interface ApiOptions {
 	/** In place of R2 SQL, for tests. */
 	engine?: QueryEngine;
@@ -674,6 +705,11 @@ export interface ApiOptions {
 	 * `GET /v0` reports, where the deployment holds them.
 	 */
 	ingest?: () => Promise<IngestLimitsFacts>;
+	/**
+	 * The project's bot filter and its audit (§4.9), which `GET /v0/bots`
+	 * answers, where the deployment keeps one.
+	 */
+	bots?: () => Promise<BotFacts>;
 	/**
 	 * The project's monthly budget as the deployment's configuration sets
 	 * it, in US dollars, null for none: what `PATCH /v0/project/budget`'s
@@ -3149,6 +3185,13 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		return json(settingsOf(changed.settings));
 	},
 	groupTypes: async (a) => json(groupTypesJson(await flagsOf(a).listGroupTypes())),
+	// What capture left out, marked or refused as bots', from the project's usage object (§4.9).
+	bots: async (a) => {
+		if (!a.options.bots) {
+			throw notConfigured("the bot filter's audit needs the usage objects: bind `USAGE`");
+		}
+		return json(botsAnswer(await a.options.bots()));
+	},
 	// PostHog's ingestion warnings, from the project's flags object, which the person objects tell (§4.7).
 	ingestionWarnings: async (a) => {
 		const q = a.url.searchParams.get("q");
@@ -4275,6 +4318,56 @@ function answering(env: ApiEnv, options: ApiOptions, now: () => number): Answeri
 				...options.build,
 				project: projectOf(env),
 			}),
+	};
+}
+
+/**
+ * `GET /v0/bots`' answer (§4.9): the filter, what was done each way in all,
+ * by reason, most first, and by day, newest first, and the samples, each
+ * time as ISO 8601.
+ */
+function botsAnswer(facts: BotFacts) {
+	const totals: Record<BotVerdictFact, number> = { dropped: 0, marked: 0, refused: 0 };
+	const byReason = new Map<string, { verdict: BotVerdictFact; reason: string; events: number }>();
+	const byDay = new Map<
+		string,
+		Record<BotVerdictFact, number> & {
+			day: string;
+			reasons: Array<{ verdict: BotVerdictFact; reason: string; events: number }>;
+		}
+	>();
+	for (const row of facts.days) {
+		totals[row.verdict] += row.events;
+		const key = `${row.verdict} ${row.reason}`;
+		const counted = byReason.get(key);
+		if (counted) counted.events += row.events;
+		else byReason.set(key, { verdict: row.verdict, reason: row.reason, events: row.events });
+		const day = byDay.get(row.day) ?? {
+			day: row.day,
+			dropped: 0,
+			marked: 0,
+			refused: 0,
+			reasons: [],
+		};
+		day[row.verdict] += row.events;
+		day.reasons.push({ verdict: row.verdict, reason: row.reason, events: row.events });
+		byDay.set(row.day, day);
+	}
+	return {
+		bot_filter: facts.bot_filter,
+		since: facts.since,
+		totals,
+		reasons: [...byReason.values()].sort(
+			(a, b) =>
+				b.events - a.events ||
+				a.verdict.localeCompare(b.verdict) ||
+				a.reason.localeCompare(b.reason),
+		),
+		days: [...byDay.values()].sort((a, b) => b.day.localeCompare(a.day)),
+		samples: facts.samples.map(({ at, ...sample }) => ({
+			...sample,
+			timestamp: new Date(at).toISOString(),
+		})),
 	};
 }
 

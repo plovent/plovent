@@ -1,6 +1,7 @@
 export {
 	type ApiEnv,
 	type ApiOptions,
+	type BotFacts,
 	type IngestLimitsFacts,
 	type ApiProjects,
 	askLogsAlertCounts,

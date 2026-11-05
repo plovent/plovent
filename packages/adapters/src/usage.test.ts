@@ -417,3 +417,122 @@ describe("a day's quota, its visitors sampled", () => {
 		expect((await tenants.byToken("phc_p"))?.quota?.over_limit).toBe(true);
 	});
 });
+
+describe("what capture left out as bots', in the day's quota and the audit", () => {
+	const sample = (verdict: "dropped" | "marked" | "refused", reason: string, at = DAY) => ({
+		at,
+		verdict,
+		reasons: [reason],
+		event: "$pageview",
+		lib: "web",
+		user_agent: "Googlebot/2.1",
+		host: "example.com",
+		country: "US",
+		asn: 15169,
+		as_organization: "Google",
+		cloudflare_score: null,
+	});
+
+	it("holds the events left out to the quota, as those sampled out are, and not those marked or refused", async () => {
+		const { store, tenants, meter, settle } = setup({ daily_event_quota: 100 });
+		meter.record("p", {
+			...stored(10),
+			bots: {
+				counts: [
+					{ verdict: "dropped", reason: "ua_bot", events: 40 },
+					{ verdict: "marked", reason: "datacenter", events: 3 },
+					{ verdict: "refused", reason: "rate_client", events: 500 },
+				],
+				samples: [sample("dropped", "ua_bot")],
+			},
+		});
+		await settle();
+		expect(store.calls).toEqual([
+			`addEvents ${utcDay(DAY)} 10 {"blocks":0,"byte_months":0,"ai_usd":0} bots dropped:ua_bot:40,marked:datacenter:3,refused:rate_client:500`,
+		]);
+		expect(await store.events(utcDay(DAY))).toBe(50);
+		expect(await tenants.byToken("phc_p")).toMatchObject({
+			quota: { events_remaining: 50, over_limit: false },
+		});
+		// The budget spends what was stored, not what was left out.
+		expect((await store.spending(utcDay(DAY).slice(0, 7), utcDay(DAY))).events).toBe(10);
+	});
+
+	it("counts what an isolate left out and has not added yet", async () => {
+		const { tenants, meter, settle, advance, quotas } = setup({ daily_event_quota: 100 });
+		meter.record("p", stored(1));
+		await settle();
+		advance(1);
+		meter.record("p", {
+			...stored(0),
+			bots: { counts: [{ verdict: "dropped", reason: "ua_bot", events: 99 }], samples: [] },
+		});
+		expect((await tenants.byToken("phc_p"))?.quota?.over_limit).toBe(true);
+		expect(await quotas.today("p")).toBe(100);
+	});
+
+	it("adds an isolate's tallies together, its newest samples kept, in one call", async () => {
+		const { store, meter, settle, advance } = setup();
+		meter.record("p", stored(1));
+		await settle();
+		advance(1);
+		for (let i = 0; i < 30; i++) {
+			meter.record("p", {
+				...stored(0),
+				bots: {
+					counts: [{ verdict: "dropped", reason: "ua_bot", events: 2 }],
+					samples: [sample("dropped", "ua_bot", DAY + i)],
+				},
+			});
+		}
+		advance(FLUSH_MS);
+		meter.record("p", {
+			...stored(0),
+			bots: {
+				counts: [{ verdict: "marked", reason: "ua_impossible", events: 1 }],
+				samples: [sample("marked", "ua_impossible", DAY + 100)],
+			},
+		});
+		await settle();
+		expect(store.calls.slice(1)).toEqual([
+			`addEvents ${utcDay(DAY)} 0 {"blocks":0,"byte_months":0,"ai_usd":0} bots dropped:ua_bot:60,marked:ua_impossible:1`,
+		]);
+		const audit = await store.bots(utcDay(DAY));
+		expect(audit.days).toEqual([
+			{ day: utcDay(DAY), verdict: "dropped", reason: "ua_bot", events: 60 },
+			{ day: utcDay(DAY), verdict: "marked", reason: "ua_impossible", events: 1 },
+		]);
+		// The newest 5 of each kind held, newest first, so a flood of one leaves room for the rest.
+		expect(audit.samples.map((s) => `${s.reasons[0]} ${s.at - DAY}`)).toEqual([
+			"ua_impossible 100",
+			...Array.from({ length: 5 }, (_, i) => `ua_bot ${29 - i}`),
+		]);
+	});
+
+	it("counts a tally again with the next where the object failed to take it", async () => {
+		const { store, meter, settle, advance } = setup();
+		const add = store.addEvents.bind(store);
+		let fail = true;
+		store.addEvents = async (...args) => {
+			if (fail) throw new Error("object unavailable");
+			return add(...args);
+		};
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		meter.record("p", {
+			...stored(0),
+			bots: { counts: [{ verdict: "dropped", reason: "ua_bot", events: 5 }], samples: [] },
+		});
+		await settle();
+		fail = false;
+		advance(FLUSH_MS);
+		meter.record("p", {
+			...stored(0),
+			bots: { counts: [{ verdict: "dropped", reason: "ua_bot", events: 1 }], samples: [] },
+		});
+		await settle();
+		error.mockRestore();
+		expect((await store.bots(utcDay(DAY))).days).toEqual([
+			{ day: utcDay(DAY), verdict: "dropped", reason: "ua_bot", events: 6 },
+		]);
+	});
+});

@@ -41,7 +41,8 @@
     // over DAILY_EVENT_QUOTA, `monthly_budget` over MONTHLY_BUDGET, and
     // `rate_limit` and `client_rate_limit`, requests
     // a minute, over INGEST_RATE_LIMIT and INGEST_CLIENT_RATE_LIMIT; each a
-    // positive whole number, or false for none.
+    // positive whole number, or false for none. And `bot_filter` over
+    // BOT_FILTER (API.md §4.9).
     "PROJECTS": [{ "id": "default", "token": "{{project_token}}" }],
 
     // The parked products this deployment offers (API.md §3.12; ROADMAP.md,
@@ -171,6 +172,13 @@
     // "MONTHLY_BUDGET": 100,
     // "INGEST_RATE_LIMIT": 12000,
     // "INGEST_CLIENT_RATE_LIMIT": 1200,
+    // Bots at capture (API.md §4.9): `drop` unless set leaves out the events
+    // of a request that says it is a bot (Googlebot, GPTBot, HeadlessChrome,
+    // curl, Cloudflare's verified bots) and marks those that only look like
+    // one, `$browser_type: "bot"`, a page view as `$bot_pageview`; `mark`
+    // marks both; `off` (or false) reads none. What was left out is counted
+    // toward the day's quota and kept 92 days in USAGE for GET /v0/bots.
+    // "BOT_FILTER": "drop",
     // Share links (API.md §5.47), counted on INGEST_RATE too: SHARE_RATE_LIMIT
     // views of one link a minute in each location, 1,200 unless set, and
     // SHARE_CLIENT_RATE_LIMIT from one client address, 120 (false for none);

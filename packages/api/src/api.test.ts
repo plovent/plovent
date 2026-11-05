@@ -16,6 +16,7 @@ import type { Health } from "./health.ts";
 import { iso } from "./time.ts";
 import {
 	Action,
+	Bots,
 	Cohort,
 	FunnelAnswer,
 	HealthAnswer,
@@ -375,6 +376,100 @@ describe("tokens", () => {
 		expect(unread.status).toBe(200);
 		expect(at(unread.body, "ingest")).toBeNull();
 		expect(await setup().call("GET", "/v0", { token: ADMIN })).not.toHaveProperty("body.ingest");
+	});
+
+	it("say what capture left out as bots', by verdict, reason and day, with samples (§4.9)", async () => {
+		const sample = {
+			at: Date.parse("2026-11-04T09:12:44.103Z"),
+			verdict: "dropped" as const,
+			reasons: ["ua_bot"],
+			event: "$pageview",
+			lib: "web",
+			user_agent: "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+			host: "shop.example",
+			country: "US",
+			asn: 15169,
+			as_organization: "Google LLC",
+			cloudflare_score: null,
+		};
+		const { call, issue } = setup({
+			options: {
+				bots: async () => ({
+					bot_filter: "drop",
+					since: "2026-08-05",
+					days: [
+						{ day: "2026-11-03", verdict: "dropped", reason: "ua_bot", events: 5 },
+						{ day: "2026-11-03", verdict: "refused", reason: "rate_client", events: 100 },
+						{ day: "2026-11-04", verdict: "dropped", reason: "ua_bot", events: 7 },
+						{ day: "2026-11-04", verdict: "dropped", reason: "ua_ai_agent", events: 2 },
+						{ day: "2026-11-04", verdict: "marked", reason: "ua_impossible", events: 1 },
+					],
+					samples: [sample],
+				}),
+			},
+		});
+		const { status, body } = await call("GET", "/v0/bots", { token: ADMIN });
+		expect(status).toBe(200);
+		expect(v.is(Bots, body)).toBe(true);
+		expect(body).toEqual({
+			bot_filter: "drop",
+			since: "2026-08-05",
+			totals: { dropped: 14, marked: 1, refused: 100 },
+			reasons: [
+				{ verdict: "refused", reason: "rate_client", events: 100 },
+				{ verdict: "dropped", reason: "ua_bot", events: 12 },
+				{ verdict: "dropped", reason: "ua_ai_agent", events: 2 },
+				{ verdict: "marked", reason: "ua_impossible", events: 1 },
+			],
+			days: [
+				{
+					day: "2026-11-04",
+					dropped: 9,
+					marked: 1,
+					refused: 0,
+					reasons: [
+						{ verdict: "dropped", reason: "ua_bot", events: 7 },
+						{ verdict: "dropped", reason: "ua_ai_agent", events: 2 },
+						{ verdict: "marked", reason: "ua_impossible", events: 1 },
+					],
+				},
+				{
+					day: "2026-11-03",
+					dropped: 5,
+					marked: 0,
+					refused: 100,
+					reasons: [
+						{ verdict: "dropped", reason: "ua_bot", events: 5 },
+						{ verdict: "refused", reason: "rate_client", events: 100 },
+					],
+				},
+			],
+			samples: [
+				{
+					timestamp: "2026-11-04T09:12:44.103Z",
+					verdict: "dropped",
+					reasons: ["ua_bot"],
+					event: "$pageview",
+					lib: "web",
+					user_agent: sample.user_agent,
+					host: "shop.example",
+					country: "US",
+					asn: 15169,
+					as_organization: "Google LLC",
+					cloudflare_score: null,
+				},
+			],
+		});
+		// Ingestion's scope, as its warnings are.
+		const reader = await issue(["query:read"]);
+		expect((await call("GET", "/v0/bots", { token: reader })).body).toMatchObject({
+			code: "missing_scope",
+			extra: { scope: "ingestion_warning:read" },
+		});
+		// No usage objects, no audit.
+		expect((await setup().call("GET", "/v0/bots", { token: ADMIN })).body).toMatchObject({
+			code: "not_configured",
+		});
 	});
 
 	it("are issued once, listed without their secret, and work", async () => {

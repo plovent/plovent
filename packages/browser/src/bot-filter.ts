@@ -2,6 +2,10 @@
  * Ported from PostHog (MIT, (c) PostHog Inc.), commit
  * dea3a53a4094c7bef72ab60f0e365a68000dfd75:
  * posthog-js packages/browser-next/src/bot-filter.ts.
+ *
+ * Changed for Plovent: `pinterestbot` for the bare `pinterest`, which the
+ * Pinterest app's own browser sends too, a person, as posthog-js has since
+ * changed it (packages/core/src/utils/bot-detection.ts at 75451c5307).
  */
 
 import type { BrowserNavigator } from "./types.ts";
@@ -28,7 +32,7 @@ const BLOCKED_USER_AGENTS = [
 	"mj12bot",
 	"oai-searchbot",
 	"perplexitybot",
-	"pinterest",
+	"pinterestbot",
 	"prerender",
 	"semrushbot",
 	"slackbot",

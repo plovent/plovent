@@ -115,6 +115,7 @@ describe("the official client", () => {
 				"property_values",
 				"survey_stats",
 				"survey_responses",
+				"bots",
 				"trend",
 				"funnel",
 				"funnel_correlation",
@@ -590,6 +591,7 @@ describe("what the server may answer from", () => {
 			"project_settings",
 			"privacy_notice",
 			"ingestion_warnings",
+			"bots",
 			"insights",
 			"insight",
 			"insight_answer",
@@ -850,7 +852,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		// alone, the flag and experiment writes, their record, change requests and reach among them (§5.45),
 		// agents' own record (§5.48), and what an agent writes for the next one: definitions and
 		// skills (§4.6, §5.44).
-		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(107);
+		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(108);
 	});
 
 	it("offers a parked product's tools where the deployment names it, or names none", async () => {
@@ -1170,6 +1172,49 @@ describe("ingestion warnings (API.md §4.7)", () => {
 		// Offered only to a token holding PostHog's scope for them.
 		const viewer = await connected(mcp, { pin: MODERN }, await issue(["viewer"]));
 		expect((await viewer.listTools()).tools.map((t) => t.name)).not.toContain("ingestion_warnings");
+		await viewer.close();
+	});
+});
+
+describe("bots at capture (API.md §4.9)", () => {
+	it("says what was left out, the answer checked by the client against the tool's output schema", async () => {
+		const { mcp, issue } = setup(
+			{},
+			{
+				bots: async () => ({
+					bot_filter: "drop",
+					since: "2026-06-25",
+					days: [{ day: "2026-09-24", verdict: "dropped", reason: "ua_ai_agent", events: 3 }],
+					samples: [
+						{
+							at: NOW,
+							verdict: "dropped",
+							reasons: ["ua_ai_agent"],
+							event: "$pageview",
+							lib: "web",
+							user_agent:
+								"Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0)",
+							host: null,
+							country: null,
+							asn: null,
+							as_organization: null,
+							cloudflare_score: null,
+						},
+					],
+				}),
+			},
+		);
+		const client = await connected(mcp, { pin: MODERN });
+		const called = await client.callTool({ name: "bots", arguments: {} });
+		expect(called.isError).toBe(false);
+		expect(called.structuredContent).toMatchObject({
+			bot_filter: "drop",
+			totals: { dropped: 3, marked: 0, refused: 0 },
+			reasons: [{ verdict: "dropped", reason: "ua_ai_agent", events: 3 }],
+		});
+		await client.close();
+		const viewer = await connected(mcp, { pin: MODERN }, await issue(["viewer"]));
+		expect((await viewer.listTools()).tools.map((t) => t.name)).not.toContain("bots");
 		await viewer.close();
 	});
 });

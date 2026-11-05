@@ -1485,6 +1485,8 @@ export const OPERATIONS = [
 		path: "/v0/ingestion_warnings",
 		needs: "ingestion_warning:read",
 	},
+	// What capture left out, marked or refused as bots' (§4.9): ingestion's, as its warnings are.
+	{ id: "bots", method: "GET", path: "/v0/bots", needs: "ingestion_warning:read" },
 	{ id: "setGroupTypes", method: "PUT", path: "/v0/group_types", needs: "group:write" },
 	{ id: "listTokens", method: "GET", path: "/v0/tokens", needs: "token:write" },
 	{ id: "issueToken", method: "POST", path: "/v0/tokens", needs: "token:write" },

@@ -94,6 +94,53 @@ export interface Tenant {
 	 */
 	rate_limit?: number | false;
 	client_rate_limit?: number | false;
+	/**
+	 * What capture does with a bot's events (API.md §4.9): `drop` leaves out
+	 * those of a visitor that says it is one and marks those that look like
+	 * one; `mark` marks both; `off` neither. Absent for the deployment's
+	 * default, `drop`.
+	 */
+	bot_filter?: BotFilter;
+}
+
+/** What capture does with a bot's events (API.md §4.9). */
+export type BotFilter = "drop" | "mark" | "off";
+
+/**
+ * What capture did with an event for being a bot's, or a rate limit's
+ * (API.md §4.9): left it out, kept it marked, or refused its request.
+ */
+export type BotVerdict = "dropped" | "marked" | "refused";
+
+/**
+ * What capture left out, marked or refused, toward a project's audit
+ * (API.md §4.9): each event counted once, under the first of its reasons.
+ */
+export interface BotTally {
+	counts: Array<{ verdict: BotVerdict; reason: string; events: number }>;
+	/** A few of them, as the audit shows them. */
+	samples: BotSample[];
+}
+
+/**
+ * One event capture left out, marked or refused, as the audit keeps it: what
+ * it was and what was read of it, never its visitor's address or id.
+ */
+export interface BotSample {
+	/** When capture took it, epoch ms. */
+	at: number;
+	verdict: BotVerdict;
+	/** Why, the first the one it is counted under. */
+	reasons: string[];
+	event: string | null;
+	lib: string | null;
+	user_agent: string | null;
+	host: string | null;
+	country: string | null;
+	asn: number | null;
+	as_organization: string | null;
+	/** Cloudflare Bot Management's score of the request, where its zone has it. */
+	cloudflare_score: number | null;
 }
 
 export interface SessionRecordingSettings {
@@ -266,6 +313,14 @@ export interface UsageRecord {
 	 * capture or in ingest, once.
 	 */
 	sampled_out?: number;
+	/**
+	 * What capture left out, marked or refused as a bot's, or as over a rate
+	 * limit (API.md §4.9), for the project's audit. Those left out are held
+	 * to the day's quota as `sampled_out` is, as each cost a Worker; those
+	 * marked are stored, and counted in `events` where they are; those
+	 * refused never were taken, and are not.
+	 */
+	bots?: BotTally;
 }
 
 export interface Clock {

@@ -46,6 +46,7 @@ import {
 	MAX_ANALYTICS_BYTES,
 } from "./analytics-internal.ts";
 import { isLikelyBot } from "./bot-filter.ts";
+import { botSignals } from "./bot-signals.ts";
 import { captureFailure, EMPTY_CAPTURE_SUMMARY } from "./capture-summary.ts";
 import {
 	type CaptureMode,
@@ -358,6 +359,8 @@ class PostHogBrowserClient implements PostHog {
 	private readonly _optOutByDefault: boolean;
 	private readonly _signal: PrivacySignal | undefined;
 	private readonly _browserNavigator: BrowserNavigator | undefined;
+	/** What the page shows of a program driving it (`bot-signals.ts`), read at the first event. */
+	private _botSignals: string[] | undefined;
 	/** Whether consent is required for this visitor: undefined until the client hears. */
 	private _required: boolean | undefined;
 	/** Who said so: the setting, the page's server, or the deployment, which has the last word. */
@@ -836,11 +839,15 @@ class PostHogBrowserClient implements PostHog {
 			if (messageProperties[key] === undefined) messageProperties[key] = value;
 			if (observedProperties[key] === undefined) observedProperties[key] = value;
 		}
+		// Sent only where the page shows any: the deployment's bot filter weighs them (API.md §4.9).
+		this._botSignals ??= botSignals(this._browserNavigator);
+		const signals = this._botSignals.length > 0 ? { $bot_signals: [...this._botSignals] } : {};
 		Object.assign(messageProperties, {
 			token: this.projectToken,
 			distinct_id: distinctId,
 			$groups: groups,
 			...identity,
+			...signals,
 			$lib: LIBRARY_NAME,
 			$lib_version: version,
 		});
@@ -849,6 +856,7 @@ class PostHogBrowserClient implements PostHog {
 			distinct_id: distinctId,
 			$groups: { ...groups },
 			...identity,
+			...signals,
 			$lib: LIBRARY_NAME,
 			$lib_version: version,
 		});

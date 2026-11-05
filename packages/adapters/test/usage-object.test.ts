@@ -128,3 +128,83 @@ describe("UsageDO", () => {
 		expect(await usage.takeFetch(HOUR, 10, 100)).toBeNull();
 	});
 });
+
+describe("UsageDO's audit of what capture left out", () => {
+	const sample = (verdict: "dropped" | "marked" | "refused", reason: string, at: number) => ({
+		at,
+		verdict,
+		reasons: [reason],
+		event: "$pageview",
+		lib: "web",
+		user_agent: "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+		host: "example.com",
+		country: "US",
+		asn: 15169,
+		as_organization: "Google",
+		cloudflare_score: null,
+	});
+	const DAY_MS = 86_400_000;
+
+	it("adds each day's events by verdict and reason, those left out to the day's quota", async () => {
+		const usage = objectUsage(env.USAGE, project());
+		const day = utcDay(HOUR);
+		expect(
+			await usage.addEvents(day, 10, undefined, 0, {
+				counts: [
+					{ verdict: "dropped", reason: "ua_bot", events: 7 },
+					{ verdict: "marked", reason: "datacenter", events: 2 },
+					{ verdict: "refused", reason: "rate_client", events: 100 },
+				],
+				samples: [sample("dropped", "ua_bot", HOUR)],
+			}),
+		).toEqual({ events: 17, sample: 1 });
+		await usage.addEvents(day, 0, undefined, 3, {
+			counts: [{ verdict: "dropped", reason: "ua_bot", events: 1 }],
+			samples: [],
+		});
+		// Stored, sampled out and left out as a bot's: all taken.
+		expect(await usage.events(day)).toBe(21);
+		expect(await usage.bots(day)).toEqual({
+			days: [
+				{ day, verdict: "dropped", reason: "ua_bot", events: 8 },
+				{ day, verdict: "marked", reason: "datacenter", events: 2 },
+				{ day, verdict: "refused", reason: "rate_client", events: 100 },
+			],
+			samples: [sample("dropped", "ua_bot", HOUR)],
+		});
+	});
+
+	it("keeps the newest of each verdict and reason, and about three months", async () => {
+		const usage = objectUsage(env.USAGE, project());
+		const old = HOUR - 100 * DAY_MS;
+		await usage.addEvents(utcDay(old), 0, undefined, 0, {
+			counts: [{ verdict: "dropped", reason: "ua_bot", events: 4 }],
+			samples: [sample("dropped", "ua_bot", old)],
+		});
+		const recent = HOUR - 80 * DAY_MS;
+		await usage.addEvents(utcDay(recent), 0, undefined, 0, {
+			counts: [{ verdict: "marked", reason: "ua_impossible", events: 1 }],
+			samples: [sample("marked", "ua_impossible", recent)],
+		});
+		const samples = Array.from({ length: 25 }, (_, i) =>
+			sample("dropped", "ua_ai_agent", HOUR + i),
+		);
+		await usage.addEvents(utcDay(HOUR), 0, undefined, 0, {
+			counts: [{ verdict: "dropped", reason: "ua_ai_agent", events: 25 }],
+			samples,
+		});
+		const audit = await usage.bots("2000-01-01");
+		// A hundred days back is forgotten, eighty kept.
+		expect(audit.days).toEqual([
+			{ day: utcDay(recent), verdict: "marked", reason: "ua_impossible", events: 1 },
+			{ day: utcDay(HOUR), verdict: "dropped", reason: "ua_ai_agent", events: 25 },
+		]);
+		expect(audit.samples.filter((s) => s.reasons[0] === "ua_ai_agent").map((s) => s.at)).toEqual(
+			Array.from({ length: 20 }, (_, i) => HOUR + 24 - i),
+		);
+		expect(audit.samples.filter((s) => s.reasons[0] === "ua_impossible")).toHaveLength(1);
+		expect(audit.samples.some((s) => s.at === old)).toBe(false);
+		// Read from a day on.
+		expect((await usage.bots(utcDay(HOUR))).days).toHaveLength(1);
+	});
+});

@@ -1,4 +1,13 @@
 export {
+	BOT_REASONS,
+	type BotReason,
+	BROWSER_LIBS,
+	type CloudflareBotVerdict,
+	cloudflareVerdictOf,
+	isDatacenterNetwork,
+	userAgentReason,
+} from "./bots.ts";
+export {
 	clientAddress,
 	DEFAULT_CLIENT_RATE_LIMIT,
 	DEFAULT_RATE_LIMIT,
@@ -16,10 +25,11 @@ export { RECORDING_LIMITS, type RecordingsPort } from "./recordings.ts";
 /** The most events one request may carry (API.md §3.10). */
 export { MAX_BATCH_EVENTS } from "@plovent/wire-posthog";
 export type {
+	BotOptions,
 	CapturedBatch,
 	CookielessOptions,
 	EdgeOptions,
 	LabArm,
 	LogsRulesPort,
 } from "./router.ts";
-export { handleRequest, ingestCaptured, POSTHOG_PREFIX } from "./router.ts";
+export { DEFAULT_BOT_FILTER, handleRequest, ingestCaptured, POSTHOG_PREFIX } from "./router.ts";
