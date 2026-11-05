@@ -3994,13 +3994,22 @@ funnel's steps]**, 2026-11-04. Needs `session_recording:read` beside
   actor's counted attempt's event of the step, and for those who dropped,
   of the step before, as PostHog's `matched_events_array[step]`. One event
   an actor, so one session at most. Of several of the actor's events of that
-  step at one millisecond, the least id, as the funnel function takes an
-  instant's events in order. Found in the page's one query, but by reading
-  the funnel's events a second time, joined to each actor at the step's
-  time: the funnel's attempts keep their steps' times, not their events.
-  Checked against the ported function, event by
-  event, for ordered and strict funnels (`funnels.test.ts`), in DuckDB and
-  DataFusion alike (`funnels-dialect.test.ts`), and against PostHog's
+  step at one instant, the least id, as the funnel function takes an
+  instant's events in order; where the line's value is the step's own (each
+  event in its own value's funnel, or the step a breakdown is attributed
+  to), of those with the line's value, as the function takes only those.
+  Carried with the attempt as its time is, in the page's one query: the
+  step's time in microseconds and its event as one text, so whatever least,
+  greatest, first or last carries a time carries its event, in every order,
+  with exclusions, optional steps, breakdowns, groups and first times. The
+  funnel's events are read once, with their session, id and window columns
+  besides, and not joined again; measured on 7,200 events in DataFusion,
+  16% to 46% fewer bytes than joining them again at the step's time, the
+  most for a strict funnel, whose read has the events' ids already, and one
+  read of the events fewer. Checked against the ported function, event by event, for
+  ordered and strict funnels, and against that join for every kind of
+  funnel (`funnels.test.ts`), in DuckDB and DataFusion alike
+  (`funnels-dialect.test.ts`), and against PostHog's
   `test_funnel_person_recordings` (`funnelrecordings.node.test.ts`).
 - **A trend's are each actor's events the number counts,** as its
   `events` are: of the series and its filters, in the period, of the

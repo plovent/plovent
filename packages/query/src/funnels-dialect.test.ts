@@ -11,6 +11,7 @@ import { checkDialect } from "./dialect.ts";
 import { comparable, datafusionWith, hasDuckDb, hasUv } from "./engines.fixture.ts";
 import { actorsPlan } from "./actors.ts";
 import {
+	type FunnelCell,
 	funnelActorRows,
 	type FunnelExclusion,
 	type FunnelOrder,
@@ -162,30 +163,63 @@ describe.skipIf(!hasDuckDb() || !hasUv())("funnels' SQL, in both engines", () =>
 		});
 	}
 
-	// Who a step counts, each with the event they are counted at (`include_recordings`).
+	// Who a step counts, each with the event they are counted at (`include_recordings`),
+	// carried with their attempts: every order, with exclusions, optional steps and a line.
+	const matchedCases: Array<[string, FunnelQuery, FunnelCell]> = [];
 	for (const order of ["ordered", "strict", "unordered"] as FunnelOrder[]) {
-		for (const dropped of [false, true]) {
-			it(`${order}: ${dropped ? "step 3's drop-offs" : "step 2's people"}, each with their matched event`, async () => {
-				const query: FunnelQuery = { ...BASE, order, conversion_window_s: 86_400 };
-				const cell = { step: dropped ? 3 : 2, matched: true, ...(dropped ? { dropped } : {}) };
-				// The rows the actors are listed from: the persons table is not in DataFusion's tables.
-				const sqlOf = (dialect: "duckdb" | "r2sql") => {
-					const rows = funnelActorRows(query, cell, { ...local, dialect });
-					return `WITH ${rows.ctes.join(",\n")}\nSELECT * FROM (${rows.sql}) r ORDER BY actor`;
-				};
-				const listed = actorsPlan(
-					funnelActorRows(query, cell, { project: "test", dialect: "r2sql" }),
-					{ limit: 100 },
-					{ project: "test", dialect: "r2sql" },
-				);
-				expect(checkDialect(listed.sql)).toEqual([]);
-				expect(unkept(listed)).toEqual([]);
-				const duck = exact((await engine.run({ ...listed, sql: sqlOf("duckdb") })).rows);
-				const fusion = exact(datafusionWith(sqlOf("r2sql"), tables));
-				expect(duck.length, "rows").toBeGreaterThan(0);
-				expect(duck.every((row) => row.meid !== null)).toBe(true);
-				expect(fusion).toEqual(duck);
-			});
-		}
+		const query: FunnelQuery = { ...BASE, order, conversion_window_s: 86_400 };
+		matchedCases.push([`${order}: step 2's people`, query, { step: 2 }]);
+		matchedCases.push([`${order}: step 3's drop-offs`, query, { step: 3, dropped: true }]);
+		matchedCases.push([`${order}: step 1's people`, query, { step: 1 }]);
+		const excluded: FunnelExclusion[] = [
+			{ event: "x", from: 1, to: order === "unordered" ? 3 : 2 },
+		];
+		matchedCases.push([
+			`${order}, x excluded: step 3's people`,
+			{ ...query, exclusions: excluded },
+			{ step: 3 },
+		]);
+		matchedCases.push([
+			`${order}, by a property none has, each value its own: step 2's`,
+			{
+				...query,
+				breakdown: {
+					property: { type: "event", key: "$browser" },
+					limit: 5,
+					attribution: { type: "all_events" },
+				},
+			},
+			{ step: 2, kind: 1 },
+		]);
+		if (order !== "unordered")
+			matchedCases.push([
+				`${order}, b optional: step 3's people`,
+				{ ...query, steps: [{ event: "a" }, { event: "b", optional: true }, { event: "c" }] },
+				{ step: 3 },
+			]);
+	}
+	for (const [name, query, asked] of matchedCases) {
+		it(`${name}, each with their matched event`, async () => {
+			const cell = { ...asked, matched: true };
+			// The rows the actors are listed from: the persons table is not in DataFusion's tables.
+			const sqlOf = (dialect: "duckdb" | "r2sql") => {
+				const rows = funnelActorRows(query, cell, { ...local, dialect });
+				return `WITH ${rows.ctes.join(",\n")}\nSELECT * FROM (${rows.sql}) r ORDER BY actor`;
+			};
+			const listed = actorsPlan(
+				funnelActorRows(query, cell, { project: "test", dialect: "r2sql" }),
+				{ limit: 100 },
+				{ project: "test", dialect: "r2sql" },
+			);
+			expect(checkDialect(listed.sql)).toEqual([]);
+			expect(unkept(listed)).toEqual([]);
+			const duck = exact((await engine.run({ ...listed, sql: sqlOf("duckdb") })).rows);
+			const fusion = exact(datafusionWith(sqlOf("r2sql"), tables));
+			expect(duck.length, "rows").toBeGreaterThan(0);
+			// Each with its event, carried as its key: the step's time and the event's id.
+			expect(duck.every((row) => typeof row.mk === "string")).toBe(true);
+			expect(new Set(duck.map((row) => row.mk)).size).toBe(duck.length);
+			expect(fusion).toEqual(duck);
+		});
 	}
 });

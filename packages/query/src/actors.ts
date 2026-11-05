@@ -35,11 +35,13 @@ export interface ActorRows {
 	 */
 	by?: "session" | "value";
 	/**
-	 * With the events each actor is counted at, as `msid`, `meid` and `mwid`:
-	 * their session, id and window. `actor`: a row an actor, its one event
-	 * listed beside it, at `last_seen` (a funnel's `matched`). `events`: each
-	 * row its own event, and each actor's latest `MATCHED_EVENTS` in a session
-	 * gathered as its rows are counted, as `matched_events` (a trend's).
+	 * With the events each actor is counted at. `actor`: a row an actor, its
+	 * one event carried with it as `mk`, the key a funnel keeps it by
+	 * (`funnels.ts`'s `keyedSql`), listed as `matched_event` at `last_seen`
+	 * (a funnel's `matched`). `events`: each row its own event, as `msid`,
+	 * `meid` and `mwid`, its session, id and window, and each actor's latest
+	 * `MATCHED_EVENTS` in a session gathered as its rows are counted, as
+	 * `matched_events` (a trend's).
 	 */
 	matched?: "actor" | "events";
 }
@@ -58,7 +60,8 @@ export const MATCHED_SELECT = [
 export const MATCHED_EVENTS = 100;
 
 /** Between a matched event's fields, and between its events, in `matched_events`. */
-const FIELD = 31;
+export const MATCHED_FIELD = 31;
+const FIELD = MATCHED_FIELD;
 const EVENT = 30;
 
 /** An event a number counts its actor at, in a session: PostHog's matching event. */
@@ -88,7 +91,8 @@ function matchedEventsSql(): string {
 
 /**
  * The events a page's row lists its actor at: a trend's `matched_events`,
- * or a funnel's one, its `msid`, `meid` and `mwid` at `last_seen`.
+ * or a funnel's one, `matched_event`, its key's id, session and window, at
+ * `last_seen`.
  */
 export function matchedEvents(row: Record<string, unknown>): MatchedEvent[] {
 	if (typeof row.matched_events === "string") {
@@ -100,15 +104,10 @@ export function matchedEvents(row: Record<string, unknown>): MatchedEvent[] {
 		});
 	}
 	const at = readTime(row.last_seen);
-	if (typeof row.msid !== "string" || row.msid === "" || at === null) return [];
-	return [
-		{
-			session: row.msid,
-			uuid: String(row.meid),
-			at,
-			window: typeof row.mwid === "string" && row.mwid !== "" ? row.mwid : null,
-		},
-	];
+	if (typeof row.matched_event !== "string" || at === null) return [];
+	const [, uuid, session, window] = row.matched_event.split(String.fromCharCode(FIELD));
+	if (!session) return [];
+	return [{ session, uuid: uuid ?? "", at, window: window ? window : null }];
 }
 
 export interface ActorsPage {
@@ -142,8 +141,7 @@ export function actorsPlan(rows: ActorRows, page: ActorsPage, given: BuildOption
 )`;
 	} else {
 		// A row an actor, so any of its own is its event.
-		const matched =
-			rows.matched === "actor" ? ", min(msid) AS msid, min(meid) AS meid, min(mwid) AS mwid" : "";
+		const matched = rows.matched === "actor" ? ", min(mk) AS matched_event" : "";
 		counted = `counted AS (
     SELECT actor, count(ts) AS events, max(ts) AS last_seen${person}${matched}
     FROM (${rows.sql}) r
@@ -202,7 +200,7 @@ export function actorsPlan(rows: ActorRows, page: ActorsPage, given: BuildOption
 	const where = page.after
 		? `\nWHERE c.events < ${Math.trunc(page.after.events)} OR (c.events = ${Math.trunc(page.after.events)} AND c.actor > ${literal(page.after.actor)})`
 		: "";
-	if (rows.matched === "actor") select += ", c.msid, c.meid, c.mwid";
+	if (rows.matched === "actor") select += ", c.matched_event";
 	if (rows.matched === "events") select += ", c.matched_events";
 	const sql = `WITH ${ctes.join(",\n")}
 SELECT ${select}

@@ -125,6 +125,14 @@
  * PostHog orders them. The null value is kept apart and "other" holds the rest,
  * each person once, however many of its values they had.
  *
+ * ## Matched events
+ *
+ * With `include_recordings`, a step's actors are listed with their counted
+ * attempt's event of the step (PostHog's `matched_events_array[step]`). It
+ * is carried with the attempt as the step's time is, beside it: a key that
+ * sorts as the time and names the event (`keyedSql`), so whatever carries
+ * the time carries the event, and the funnel's events are read once.
+ *
  * ## Weights
  *
  * In a weighted project (`common.ts`'s `weight`), each person goes through
@@ -191,7 +199,7 @@ import type {
 	WeekStart,
 } from "./types.ts";
 import { Zone } from "./zone.ts";
-import type { ActorRows } from "./actors.ts";
+import { type ActorRows, MATCHED_FIELD } from "./actors.ts";
 
 export interface FunnelStepSpec {
 	/** Null for any event: an action's step, the action among its filters. */
@@ -380,12 +388,17 @@ function windowOver(partition: string, frame = true): string {
  * such event takes it to k stopped (`xa`), which counts toward the furthest
  * step and goes no further. An event that is both is the exclusion first, as
  * the function takes an event's exclusions before its steps.
+ *
+ * `at`: a step whose event is carried beside its time (`keyedSql`): `kc`k
+ * beside `p`k where it is step 1, else beside `t`k_at, and `kf`k beside `f`k
+ * or `ft`k_at.
  */
 function orderedLevels(
 	n: number,
 	partition: string,
 	seconds: number,
 	excluding: boolean,
+	at: number | null = null,
 ): string[] {
 	const ctes: string[] = [];
 	for (let k = 2; k <= n; k++) {
@@ -394,6 +407,8 @@ function orderedLevels(
 		const carried = [`max(f${k - 1}) ${windowOver(partition)} AS p${k}`];
 		for (let j = 2; j < k; j++)
 			carried.push(`max(ft${k - 1}_${j}) ${windowOver(partition)} AS t${k}_${j}`);
+		if (at !== null && k - 1 >= at)
+			carried.push(`max(kf${k - 1}) ${windowOver(partition)} AS kc${k}`);
 		ctes.push(`c${k} AS (SELECT *, ${carried.join(", ")} FROM l${k - 1})`);
 		const inWindow = `p${k} IS NOT NULL AND ts <= p${k} + INTERVAL '${seconds} seconds'`;
 		const reach = `s${k} = 1 AND ${inWindow}`;
@@ -416,9 +431,41 @@ function orderedLevels(
 		const marks = [`CASE WHEN ${first} THEN a${k} END AS f${k}`];
 		for (let j = 2; j < k; j++) marks.push(`CASE WHEN ${first} THEN t${k}_${j} END AS ft${k}_${j}`);
 		marks.push(`CASE WHEN ${first} THEN ts END AS ft${k}_${k}`);
+		if (at !== null && k >= at) marks.push(`CASE WHEN ${first} THEN ${keyOf(at, k)} END AS kf${k}`);
 		ctes.push(`l${k} AS (SELECT *, ${marks.join(", ")} FROM r${k})`);
 	}
 	return ctes;
+}
+
+/**
+ * A matched step's event as a key that sorts as its time: of a row of the
+ * step, `mk`, its time in microseconds, padded to one length, then the least
+ * id of the step's events at that instant, and that event's session and
+ * window, `MATCHED_FIELD`s between them. One instant's rows share it and a
+ * later instant's is greater, so whatever least, greatest, first or last
+ * carries a time carries its key beside it, and the key is that time's
+ * event: the function's own `matched_events_array[step]`, kept with the
+ * attempt rather than found again. A text, as both engines answer one alike,
+ * and Basin SQL's functions alone.
+ */
+function keyedSql(): string {
+	const us = "CAST(CAST(round(date_part('epoch', ts) * 1000000) AS BIGINT) AS VARCHAR)";
+	const parts = [
+		`lpad(${us}, 17, '0')`,
+		"coalesce(meid, '')",
+		"coalesce(msid, '')",
+		"coalesce(mwid, '')",
+	];
+	return `concat(${parts.join(`, chr(${MATCHED_FIELD}), `)})`;
+}
+
+/**
+ * The key beside the time of step `at` on the attempt a row holds at level
+ * `k`, from `k` = `at` on (any, for step 1): its own row's, where the time is
+ * its own (`ts`, or step 1's start at level 1), else the carried `kc`k.
+ */
+function keyOf(at: number, k: number): string {
+	return k === at ? "mk" : `kc${k}`;
 }
 
 /**
@@ -451,8 +498,16 @@ function optionalCtes(o: {
 	personValue: string;
 	/** The rows' own value column, for `people`, where it is a first or last touch's. */
 	valued: string;
+	/**
+	 * A step whose event is carried beside its time, as `orderedLevels`
+	 * carries it: `wk`j beside `w`j (step 1's) or `wt`j_at, `qk`j beside `q`j
+	 * or `qt`j_at; an optional step skipped is `''`, as its time is the epoch.
+	 * To `people` as `mk`.
+	 */
+	at?: number | null;
 }): string[] {
 	const { n, partition, seconds, optional, strict, can, source, dialect } = o;
+	const at = o.at ?? null;
 	const steps = Array.from({ length: n }, (_, i) => i + 1);
 	const ctes: string[] = [];
 	const live = (start: string) =>
@@ -469,7 +524,7 @@ function optionalCtes(o: {
 		: [];
 	ctes.push(
 		`o0 AS (SELECT *${o.extra.map((e) => `, ${e}`).join("")} FROM ${source})`,
-		`o1 AS (SELECT *${runs.map((r) => `, ${r}`).join("")}, CASE WHEN s1 = 1 THEN ts END AS w1 FROM o0)`,
+		`o1 AS (SELECT *${runs.map((r) => `, ${r}`).join("")}, CASE WHEN s1 = 1 THEN ts END AS w1${at === 1 ? ", mk AS wk1" : ""} FROM o0)`,
 	);
 	// What a step holds before a row: its attempt's start, its path, and each step's time.
 	const slot = (j: number) =>
@@ -479,6 +534,7 @@ function optionalCtes(o: {
 			...steps
 				.filter((i) => i > 1 && i <= j)
 				.map((i) => `${last(`wt${j}_${i}`, j)} AS qt${j}_${i}`),
+			...(at !== null && j >= at ? [`${last(`wk${j}`, j)} AS qk${j}`] : []),
 		].join(", ");
 	ctes.push(`z1 AS (SELECT *, ${slot(1)} FROM o1)`);
 	for (let s = 2; s <= n; s++) {
@@ -491,6 +547,9 @@ function optionalCtes(o: {
 		const times = steps
 			.filter((i) => i > 1 && i < s)
 			.map((i) => `${pick((p) => (i <= p ? `qt${p}_${i}` : EPOCH))} AS ct${s}_${i}`);
+		if (at === 1) times.push(`CASE WHEN s${s} = 1 THEN ${pick((p) => `qk${p}`)} END AS csk${s}`);
+		else if (at !== null && s > at)
+			times.push(`${pick((p) => (at <= p ? `qk${p}` : "''"))} AS ctk${s}`);
 		ctes.push(
 			`k${s} AS (SELECT *, CASE WHEN s${s} = 1 THEN ${pick((p) => `q${p}`)} END AS cs${s}, ${pick((p) => (p === 1 ? "1" : `qp${p}`))} + ${2 ** (s - 1)} AS cp${s}${times.map((t) => `, ${t}`).join("")} FROM z${s - 1})`,
 		);
@@ -504,6 +563,10 @@ function optionalCtes(o: {
 				.map((i) => `CASE WHEN ${writes} THEN coalesce(ct${s}_${i}, ${EPOCH}) END AS wt${s}_${i}`),
 			`CASE WHEN ${writes} THEN ts END AS wt${s}_${s}`,
 		];
+		if (at !== null && s >= at) {
+			const key = at === 1 ? `csk${s}` : s === at ? "mk" : `coalesce(ctk${s}, '')`;
+			written.push(`CASE WHEN ${writes} THEN ${key} END AS wk${s}`);
+		}
 		ctes.push(`o${s} AS (SELECT *, ${written.join(", ")} FROM v${s})`);
 		if (s < n) ctes.push(`z${s} AS (SELECT *, ${slot(s)} FROM o${s})`);
 	}
@@ -516,8 +579,16 @@ function optionalCtes(o: {
 			.filter((k) => k >= j)
 			.map((k) => `WHEN w${k} IS NOT NULL THEN ${j === 1 ? `w${k}` : `wt${k}_${j}`}`)
 			.join(" ")} END`;
+	// And the matched step's key, as its time.
+	const keyAt =
+		at === null
+			? ""
+			: `, CASE ${desc
+					.filter((k) => k >= at)
+					.map((k) => `WHEN w${k} IS NOT NULL THEN wk${k}`)
+					.join(" ")} END AS rk`;
 	ctes.push(`orows AS (
-    SELECT ${partition}, ts, o, id, w${o.valued}, ${reached} AS reached, ${path} AS rpath, ${steps.map((j) => `${timeAt(j)} AS rt${j}`).join(", ")}
+    SELECT ${partition}, ts, o, id, w${o.valued}, ${reached} AS reached, ${path} AS rpath, ${steps.map((j) => `${timeAt(j)} AS rt${j}`).join(", ")}${keyAt}
     FROM o${n}
 )`);
 	ctes.push(
@@ -528,7 +599,7 @@ function optionalCtes(o: {
 		dialect.first(column, `CASE WHEN reached = furthest THEN 0 ELSE 1 END, ${ORDER}`);
 	ctes.push(`people AS (
     SELECT ${partition}${o.personValue}, max(furthest) AS k, min(w) AS w, ${first("rpath")} AS path,
-        ${steps.map((j) => `nullif(${first(`rt${j}`)}, ${EPOCH}) AS t${j}`).join(", ")}
+        ${steps.map((j) => `nullif(${first(`rt${j}`)}, ${EPOCH}) AS t${j}`).join(", ")}${at === null ? "" : `, nullif(${first("rk")}, '') AS mk`}
     FROM obest
     GROUP BY ${partition}
 )`);
@@ -548,12 +619,16 @@ function optionalCtes(o: {
  * `can`: whether a row can be step j, whatever its value. With step
  * attribution, a row of the attributed step with another value cannot reach
  * it, and is still that step, which breaks no attempt there.
+ *
+ * `at`: a step whose event is carried beside its time, as `orderedLevels`
+ * carries it: `kc`k beside `p`k (step 1's) or `t`k_at.
  */
 function strictLevels(
 	n: number,
 	partition: string,
 	seconds: number,
 	can: (j: number) => string,
+	at: number | null = null,
 ): string[] {
 	const ctes: string[] = [];
 	const upTo = `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`;
@@ -563,11 +638,17 @@ function strictLevels(
 		ctes.push(
 			`b${k} AS (SELECT *, sum(CASE WHEN ${can(below)} = 0 AND uniform = 1 THEN 1 ELSE 0 END) OVER (PARTITION BY ${partition} ORDER BY ${ORDER} ${upTo}) AS run${k} FROM l${below})`,
 		);
+		// The matched step's key, from its own level on: step 1's from every one.
+		const keyed = at !== null && below >= at;
+		const firstKey =
+			keyed && at > 1 && at === below
+				? `, min(CASE WHEN a${below} IS NOT NULL THEN mk END) OVER (PARTITION BY ${partition}, run${k}, a${below}) AS kfirst${k}`
+				: "";
 		// An attempt that reaches k−1 again keeps the time it first did, as the
 		// function will not move an attempt to a step it is at: the first time,
 		// in this run, each attempt reached k−1.
 		ctes.push(
-			`f${k} AS (SELECT *, min(CASE WHEN a${below} IS NOT NULL THEN ts END) OVER (PARTITION BY ${partition}, run${k}, a${below}) AS first${k} FROM b${k})`,
+			`f${k} AS (SELECT *, min(CASE WHEN a${below} IS NOT NULL THEN ts END) OVER (PARTITION BY ${partition}, run${k}, a${below}) AS first${k}${firstKey} FROM b${k})`,
 		);
 		const run = `OVER (PARTITION BY ${partition}, run${k} ORDER BY ${ORDER} ${upTo})`;
 		// The attempt held at k−1 once this row is past, and that attempt's times.
@@ -576,10 +657,15 @@ function strictLevels(
 			const time = j === below ? `first${k}` : `t${below}_${j}`;
 			held.push(`max(CASE WHEN a${below} IS NOT NULL THEN ${time} END) ${run} AS hx${k}_${j}`);
 		}
+		if (keyed) {
+			const key = firstKey ? `kfirst${k}` : keyOf(at, below);
+			held.push(`max(CASE WHEN a${below} IS NOT NULL THEN ${key} END) ${run} AS hk${k}`);
+		}
 		ctes.push(`h${k} AS (SELECT *, ${held.join(", ")} FROM f${k})`);
 		const previous = `OVER (PARTITION BY ${partition} ORDER BY ${ORDER})`;
 		const carried = [`lag(h${k}) ${previous} AS p${k}`];
 		for (let j = 2; j < k; j++) carried.push(`lag(hx${k}_${j}) ${previous} AS t${k}_${j}`);
+		if (keyed) carried.push(`lag(hk${k}) ${previous} AS kc${k}`);
 		ctes.push(`c${k} AS (SELECT *, ${carried.join(", ")} FROM h${k})`);
 		const reach = `s${k} = 1 AND p${k} IS NOT NULL AND ts <= p${k} + INTERVAL '${seconds} seconds'`;
 		ctes.push(`l${k} AS (SELECT *, CASE WHEN ${reach} THEN p${k} END AS a${k} FROM c${k})`);
@@ -608,6 +694,8 @@ function unorderedCtes(
 	touched: boolean,
 	/** Whether the rows carry their actor's weight, `w`, on to `u12`. */
 	weighted = true,
+	/** Whether the rows carry their matched event's key, `mk`, on to `u12`. */
+	keyed = false,
 ): string[] {
 	const ctes: string[] = [];
 	const width = `INTERVAL '${seconds} seconds'`;
@@ -620,10 +708,12 @@ function unorderedCtes(
 	ctes.push(...pushedCtes(partition, width, attributed));
 	// Each counted event again, where it leaves the window: after this instant.
 	const columns = `${partition}, seg, rn, ts, o${weighted ? ", w" : ""}, pushed${touched ? ", av" : ""}`;
+	// A copy is no event of its own: only the event itself keys its matched event,
+	// so the copies' read of the events leaves the event's columns out.
 	ctes.push(`u4 AS (
-    SELECT ${columns}, ts AS due, 0 AS sh FROM u3
+    SELECT ${columns}${keyed ? ", mk" : ""}, ts AS due, 0 AS sh FROM u3
     UNION ALL
-    SELECT ${columns}, ts + ${width} AS due, 1 AS sh FROM u3 WHERE pushed = 1
+    SELECT ${columns}${keyed ? ", CAST(NULL AS VARCHAR) AS mk" : ""}, ts + ${width} AS due, 1 AS sh FROM u3 WHERE pushed = 1
 )`);
 	// Each step's oldest event still in the window: the first of its copies to come.
 	const ahead = `OVER (PARTITION BY ${partition}, seg ORDER BY due, sh, rn ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)`;
@@ -854,9 +944,10 @@ export interface FunnelCell {
 	preceding?: boolean;
 	/**
 	 * With the event the number counts each actor at — the counted attempt's
-	 * event of the step, the one before for those who dropped — as `msid`,
-	 * `meid` and `mwid`, its session, id and window: PostHog's
-	 * `includeRecordings`' matching events. Of the steps, not trends.
+	 * event of the step, the one before for those who dropped — as `mk`, its
+	 * time and its id, session and window as one text (`keyedSql`), carried
+	 * with the attempt as its time is, so the funnel's events are read once:
+	 * PostHog's `includeRecordings`' matching events. Of the steps, not trends.
 	 */
 	matched?: boolean;
 }
@@ -1112,7 +1203,7 @@ function funnelBuilt(
 	if (cell?.matched)
 		for (const column of ["session_id", "event_id", "window_id"]) columns.add(column);
 	// The source's columns, by name, as each stage passes them on.
-	let carried = ["person", "ts", "id", "w"];
+	let carried = ["person", "ts", "id", "w", ...(cell?.matched ? ["msid", "meid", "mwid"] : [])];
 	conditions.forEach((condition, i) => {
 		select.push(`CASE WHEN ${condition} THEN 1 ELSE 0 END AS s${i + 1}`);
 		carried.push(`s${i + 1}`);
@@ -1270,6 +1361,24 @@ function funnelBuilt(
 	const within = `INTERVAL '${seconds} seconds'`;
 	const personValue = value ? `, ${partitioned ? "bv" : "min(av)"} AS v` : "";
 
+	// With `include_recordings`, the step whose event each actor is listed at:
+	// the cell's, or the one before for those who dropped. Its event comes
+	// along with its time, as a key (`keyedSql`), every row of the step
+	// keyed by the least id of the step's events at its instant (of an
+	// unordered funnel, any step's), so the funnel's events are read once.
+	let matchedAt: number | null = null;
+	if (cell?.matched && !trends) {
+		const step = Math.trunc(cell.step ?? 1);
+		matchedAt = cell.dropped ? (pathed ? requiredBefore(step) : step - 1) : step;
+		if (matchedAt < 1 || matchedAt > n)
+			throw new Error("A funnel's matched event is of one of its steps");
+		const is = unordered ? "o > 0" : `s${matchedAt} = 1`;
+		ctes.push(
+			`evk AS (SELECT *, CASE WHEN ${is} THEN min(CASE WHEN ${is} THEN ${keyedSql()} END) OVER (PARTITION BY ${partition}, ts) END AS mk FROM ${source})`,
+		);
+		source = "evk";
+	}
+
 	// Funnel trends: each period people entered in is a funnel of its own. An
 	// ordered or strict one's rows are read again for each period of the
 	// person's that began within a window before them; step 1 is step 1 only
@@ -1328,9 +1437,14 @@ function funnelBuilt(
 				excluding,
 				attribution?.type === "step",
 				value === "av",
+				true,
+				matchedAt !== null,
 			),
 		);
 		const times = tn.map((j) => `max(CASE WHEN front = 1 AND r = ${j} THEN ts END) AS t${j}`);
+		// The matched step's event is its time's own row's.
+		if (matchedAt !== null)
+			times.push(`max(CASE WHEN front = 1 AND r = ${matchedAt} THEN mk END) AS mk`);
 		ctes.push(`people AS (
     SELECT ${partition}${personValue}, max(m) AS k, min(w) AS w, ${times.join(", ")}
     FROM u12
@@ -1373,17 +1487,18 @@ function funnelBuilt(
 					dialect,
 					personValue,
 					valued: value === "av" ? ", av" : "",
+					at: matchedAt,
 				}),
 			);
 		} else {
 			// Level 1: every step-1 row starts an attempt.
 			ctes.push(
-				`l1 AS (SELECT *, CASE WHEN s1 = 1 THEN ts END AS a1, CASE WHEN s1 = 1 THEN ts END AS f1${extra.map((e) => `, ${e}`).join("")} FROM ${source})`,
+				`l1 AS (SELECT *, CASE WHEN s1 = 1 THEN ts END AS a1, CASE WHEN s1 = 1 THEN ts END AS f1${matchedAt === 1 ? ", mk AS kf1" : ""}${extra.map((e) => `, ${e}`).join("")} FROM ${source})`,
 			);
 			ctes.push(
 				...(strict
-					? strictLevels(n, partition, seconds, can)
-					: orderedLevels(n, partition, seconds, excluding)),
+					? strictLevels(n, partition, seconds, can, matchedAt)
+					: orderedLevels(n, partition, seconds, excluding, matchedAt)),
 			);
 
 			// Each row's furthest step, stopped or not, and the times of the attempt
@@ -1408,6 +1523,15 @@ function funnelBuilt(
 				return `CASE ${cases.join(" ")} END`;
 			};
 			const times = tn.map((j) => `${timeAt(j)} AS rt${j}`);
+			// And the matched step's key, as its time (`keyOf`).
+			if (matchedAt !== null) {
+				const keyed = matchedAt;
+				const cases: string[] = [];
+				for (let k = Math.max(keyed, 2); k <= n; k++)
+					cases.push(`WHEN a${k} IS NOT NULL AND ${reachedCheck(n, k)} THEN ${keyOf(keyed, k)}`);
+				if (keyed === 1) cases.push("WHEN a1 IS NOT NULL THEN mk");
+				times.push(`CASE ${cases.join(" ")} END AS rk`);
+			}
 			const valued = value === "av" ? ", av" : "";
 			if (trends && !excluding) {
 				ctes.push(`tp AS (
@@ -1453,11 +1577,13 @@ function funnelBuilt(
 				// The times of the first attempt to reach the furthest step. An ordered
 				// funnel's only grow along a person's rows, so each step's least is that
 				// attempt's; a strict funnel's are the first such row's, taken whole.
-				const personTimes = tn.map((j) =>
+				const pick = (column: string) =>
 					strict
-						? `${dialect.first(`rt${j}`, `CASE WHEN reached = furthest THEN 0 ELSE 1 END, ${ORDER}`)} AS t${j}`
-						: `min(CASE WHEN reached = furthest THEN rt${j} END) AS t${j}`,
-				);
+						? dialect.first(column, `CASE WHEN reached = furthest THEN 0 ELSE 1 END, ${ORDER}`)
+						: `min(CASE WHEN reached = furthest THEN ${column} END)`;
+				const personTimes = tn.map((j) => `${pick(`rt${j}`)} AS t${j}`);
+				// The matched step's key, as its time: of the same row, or as least.
+				if (matchedAt !== null) personTimes.push(`${pick("rk")} AS mk`);
 				ctes.push(`people AS (
 	    SELECT ${partition}${personValue}, max(furthest) AS k, min(w) AS w, ${personTimes.join(", ")}
 	    FROM best
@@ -1505,6 +1631,7 @@ function funnelBuilt(
 	    FROM turns
 	)`);
 				const personTimes = tn.map((j) => `${dialect.first(`rt${j}`, "rn")} AS t${j}`);
+				if (matchedAt !== null) personTimes.push(`${dialect.first("rk", "rn")} AS mk`);
 				ctes.push(`people AS (
 	    SELECT ${partition}${personValue}, max(furthest) AS k, min(w) AS w, ${personTimes.join(", ")}
 	    FROM runs
@@ -1648,7 +1775,7 @@ GROUP BY people, lo, hi, width, bins, mean, middle, floor((s - lo) / width)`;
 			ctes.push(`ranked AS (SELECT *, dense_rank() OVER (ORDER BY ${order}) AS rank FROM valued)`);
 			const pick = (j: number) => dialect.first(`t${j}`, "k DESC, v");
 			ctes.push(`kinds AS (
-    SELECT person, k, v, w, ${pathed ? "path, " : ""}${tn.map((j) => `t${j}`).join(", ")},
+    SELECT person, k, v, w, ${pathed ? "path, " : ""}${tn.map((j) => `t${j}`).join(", ")},${matchedAt === null ? "" : " mk,"}
         CASE WHEN v IS NULL THEN 1 WHEN rank <= ${limit} THEN 0 ELSE 2 END AS kind,
         CASE WHEN v IS NOT NULL AND rank <= ${limit} THEN v END AS bucket
     FROM ranked
@@ -1657,7 +1784,7 @@ GROUP BY people, lo, hi, width, bins, mean, middle, floor((s - lo) / width)`;
 			// counted there once, at the furthest they got under any of them.
 			ctes.push(`buckets AS (
     SELECT person, kind, bucket, max(k) AS k, min(w) AS w,${pathed ? ` ${dialect.first("path", "k DESC, v")} AS path,` : ""}
-        ${tn.map((j) => `${pick(j)} AS t${j}`).join(", ")}
+        ${tn.map((j) => `${pick(j)} AS t${j}`).join(", ")}${matchedAt === null ? "" : `, ${dialect.first("mk", "k DESC, v")} AS mk`}
     FROM kinds
     GROUP BY person, kind, bucket
 )`);
@@ -1679,19 +1806,11 @@ GROUP BY people, lo, hi, width, bins, mean, middle, floor((s - lo) / width)`;
 			if (cell.preceding && at < 2)
 				throw new Error("The first step has no step before it, as PostHog's has none");
 			const preceding = cell.preceding ? `, t${at - 1} AS preceding_ts` : "";
-			actors = `SELECT person AS actor, t${at} AS ts${preceding} FROM ${bucketed} WHERE ${where.join(" AND ")}`;
-			if (cell.matched) {
-				if (cell.preceding)
-					throw new Error("A funnel's matched events go without its preceding times");
-				// The event at that moment that is the step — of an unordered funnel,
-				// any step: its `t` are its steps' times in order. Of several at one
-				// millisecond, the least id, as the function takes an instant's in order.
-				const is = unordered ? "m.o > 0" : `m.s${at} = 1`;
-				actors = `SELECT a.actor, a.ts, ${dialect.first("m.msid", "m.meid")} AS msid, min(m.meid) AS meid, ${dialect.first("m.mwid", "m.meid")} AS mwid
-    FROM (${actors}) a
-    LEFT JOIN ev m ON m.person = a.actor AND m.ts = a.ts AND ${is}
-    GROUP BY a.actor, a.ts`;
-			}
+			if (cell.matched && cell.preceding)
+				throw new Error("A funnel's matched events go without its preceding times");
+			// The event at that moment that is the step, carried with its time.
+			const matched = cell.matched ? ", mk" : "";
+			actors = `SELECT person AS actor, t${at} AS ts${preceding}${matched} FROM ${bucketed} WHERE ${where.join(" AND ")}`;
 		}
 		// People at each step, as many as each stands for; their times' means
 		// weighted, and their medians `weightedQuantile`'s: within each line,
@@ -1746,14 +1865,9 @@ FROM timed_ranks${value ? "\nGROUP BY GROUPING SETS ((kind, bucket), ())" : ""}`
 			sql: sessions
 				? `SELECT a.*, sp.ap AS person FROM (${actors}) a LEFT JOIN (SELECT person, min(ap) AS ap FROM ev GROUP BY person) sp ON sp.person = a.actor`
 				: actors,
-			// The rows are read once more, for who is listed; a session's person, once again;
-			// the event each is counted at, once again.
-			scans: [
-				...all,
-				eventsScan,
-				...(sessions ? [eventsScan] : []),
-				...(cell.matched ? [eventsScan] : []),
-			],
+			// The rows are read once more, for who is listed; a session's person, once
+			// again. The event each is counted at comes with them.
+			scans: [...all, eventsScan, ...(sessions ? [eventsScan] : [])],
 			...(cell.matched ? { matched: "actor" as const } : {}),
 			...(query.aggregation ? { group: query.aggregation } : {}),
 			...(byValue ? { by: sessions ? "session" : "value" } : {}),
