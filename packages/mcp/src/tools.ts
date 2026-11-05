@@ -2925,7 +2925,7 @@ const TOOLS_ALL: readonly Tool[] = [
 	{
 		name: "find_actors",
 		title: "Who is behind a number",
-		description: `The people, or groups, behind one number of a trend, funnel, funnel correlation, retention, stickiness, lifecycle or paths question: the question as asked, and which number — a trend's \`series\` and \`period\` and breakdown line, a funnel's \`step\` (or \`dropped\`), a funnel correlation's row (\`correlation\`) and \`converted\`, a retention \`cohort\` and \`interval\`, stickiness' \`intervals\`, lifecycle's \`period\` and \`status\`, a journey's \`element\`, a \`paths_v1\` path's \`source\` and \`target\`. Most events first; at most ${MAX_ROWS} a call.`,
+		description: `The people, or groups, behind one number of a trend, funnel, funnel correlation, retention, stickiness, lifecycle or paths question: the question as asked, and which number — a trend's \`series\` and \`period\` and breakdown line, a funnel's \`step\` (or \`dropped\`), a funnel correlation's row (\`correlation\`) and \`converted\`, a retention \`cohort\` and \`interval\`, stickiness' \`intervals\`, lifecycle's \`period\` and \`status\`, a journey's \`element\`, a \`paths_v1\` path's \`source\` and \`target\`. Most events first; at most ${MAX_ROWS} a call. With \`include_recordings\`, which needs \`session_recording:read\`, a trend's or a funnel step's actors each list the recorded sessions of the events counted, with \`player_url\`.`,
 		scopes: ["person:read", "group:read"],
 		feature: "query",
 		inputSchema: question("Actors", MAX_ROWS),

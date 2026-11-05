@@ -25,6 +25,7 @@ import {
 	type FilterNode,
 	type ActorRows,
 	actorsPlan,
+	matchedEventsPlan,
 	AnswerError,
 	breakdownValue,
 	type BuildOptions,
@@ -929,6 +930,13 @@ interface Opened {
 	/** Where its actors are an expression's values: sessions, with their person, or other values. */
 	by?: "session" | "value";
 	rows(given: BuildOptions): ActorRows;
+	/**
+	 * With `include_recordings`, where the actors' events are read apart
+	 * from them: the rows again, each with its event (`msid`, `meid`,
+	 * `mwid`), for `matchedEventsPlan`. A trend's; a funnel's carry its one
+	 * event in the actors' rows.
+	 */
+	matched?(given: BuildOptions): ActorRows;
 }
 
 /** The selectors each kind of question takes; any other given is refused, naming it. */
@@ -976,9 +984,9 @@ export async function askActors(question: ActorsQuestion, answering: Answering):
 		}
 	}
 	const recorded = question.include_recordings === true;
-	if (recorded && kind !== "funnel") {
+	if (recorded && kind !== "trend" && kind !== "funnel") {
 		throw notImplemented(
-			"only a funnel's steps list their actors' recordings, for now",
+			"only a trend's numbers and a funnel's steps list their actors' recordings, for now",
 			"include_recordings",
 		);
 	}
@@ -1021,28 +1029,21 @@ export async function askActors(question: ActorsQuestion, answering: Answering):
 		created_at: iso(row.created_at),
 		is_identified: row.is_identified === true || row.is_identified === "true",
 	});
-	// With `include_recordings`, each batch's sessions that were recorded, as PostHog's
-	// `RecordingsHelper` keeps those with a recording not expired or deleted.
+	// With `include_recordings`, each batch's actors' matched events, and which of
+	// their sessions were recorded, as PostHog's `RecordingsHelper` keeps those with
+	// a recording not expired or deleted.
+	let matchedEvents = new Map<string, MatchedEvent[]>();
 	let recordedSessions = new Set<string>();
-	const matched = (row: Record<string, unknown>) => {
-		const session = typeof row.msid === "string" && row.msid !== "" ? row.msid : null;
-		if (session === null || !recordedSessions.has(session)) return [];
-		return [
-			{
-				session_id: session,
-				events: [
-					{
-						uuid: String(row.meid),
-						timestamp: iso(row.last_seen),
-						window_id: typeof row.mwid === "string" && row.mwid !== "" ? row.mwid : null,
-					},
-				],
-				...(asking.player ? { player_url: asking.player(session) } : {}),
-			},
-		];
-	};
 	const recordings = (row: Record<string, unknown>) =>
-		recorded ? { matched_recordings: matched(row) } : {};
+		recorded
+			? {
+					matched_recordings: matchedRecordings(
+						matchedEvents.get(String(row.actor)) ?? [],
+						recordedSessions,
+						asking.player,
+					),
+				}
+			: {};
 	const page: Page = {
 		kind: "actors",
 		field: "actors",
@@ -1057,7 +1058,15 @@ export async function askActors(question: ActorsQuestion, answering: Answering):
 		...(recorded
 			? {
 					prepare: async (rows: readonly Record<string, unknown>[]) => {
-						recordedSessions = await recordedOf(rows, question, opened.setting, asking);
+						matchedEvents = opened.matched
+							? await matchedEventsOf(rows, opened.matched, question, opened.setting, asking)
+							: carriedEvents(rows);
+						recordedSessions = await recordedOf(
+							[...matchedEvents.values()].flat(),
+							question,
+							opened.setting,
+							asking,
+						);
 					},
 				}
 			: {}),
@@ -1105,28 +1114,77 @@ export async function askActors(question: ActorsQuestion, answering: Answering):
 	return question.dry_run ? dryRun(page) : streamed(page, asking);
 }
 
+/** An event a number counts its actor at, in a session: PostHog's matching event. */
+interface MatchedEvent {
+	session: string;
+	uuid: string;
+	/** Epoch ms. */
+	at: number;
+	window: string | null;
+}
+
+/** A matched event of a row that has one: its `msid`, `meid` and `mwid`, at `ts`. */
+function matchedEvent(row: Record<string, unknown>, ts: unknown): MatchedEvent[] {
+	const at = readTime(ts);
+	if (typeof row.msid !== "string" || row.msid === "" || at === null) return [];
+	return [
+		{
+			session: row.msid,
+			uuid: String(row.meid),
+			at,
+			window: typeof row.mwid === "string" && row.mwid !== "" ? row.mwid : null,
+		},
+	];
+}
+
+/** A funnel's actors' events, one each, carried in their own rows at `last_seen`. */
+function carriedEvents(rows: readonly Record<string, unknown>[]): Map<string, MatchedEvent[]> {
+	return new Map(rows.map((row) => [String(row.actor), matchedEvent(row, row.last_seen)]));
+}
+
 /**
- * Which of a page's matched sessions (`msid`) were recorded: PostHog's
+ * A page's actors' matched events, read apart from them: a trend's
+ * `matching_events`, the cell's events of each actor in a session, the
+ * latest 100 (`matchedEventsPlan`). A second query, priced and
+ * metered as the first is.
+ */
+async function matchedEventsOf(
+	rows: readonly Record<string, unknown>[],
+	matched: (given: BuildOptions) => ActorRows,
+	question: ActorsQuestion,
+	setting: Setting,
+	answering: Answering,
+): Promise<Map<string, MatchedEvent[]>> {
+	const actors = [...new Set(rows.map((row) => String(row.actor)))];
+	const out = new Map<string, MatchedEvent[]>();
+	if (actors.length === 0) return out;
+	const plan = await lateBuilt(
+		(given) => matchedEventsPlan(matched(given), actors),
+		buildOf(answering),
+		answering.late_index,
+	);
+	for (const row of await sideRows(plan, question, setting, answering)) {
+		const actor = String(row.actor);
+		out.set(actor, [...(out.get(actor) ?? []), ...matchedEvent(row, row.ts)]);
+	}
+	return out;
+}
+
+/**
+ * Which of some matched events' sessions were recorded: PostHog's
  * `RecordingsHelper`, the sessions with a recording neither expired nor
  * deleted, read as the recordings list reads them, among those that began
- * from a day before the page's first matched event to a day after its last.
+ * from a day before the first of the events to a day after the last.
  */
 async function recordedOf(
-	rows: readonly Record<string, unknown>[],
+	events: readonly MatchedEvent[],
 	question: ActorsQuestion,
 	setting: Setting,
 	answering: Answering,
 ): Promise<Set<string>> {
-	const sessions = [
-		...new Set(
-			rows.flatMap((row) => (typeof row.msid === "string" && row.msid !== "" ? [row.msid] : [])),
-		),
-	];
+	const sessions = [...new Set(events.map((event) => event.session))];
+	const times = events.map((event) => event.at);
 	if (sessions.length === 0) return new Set();
-	const times = rows.flatMap((row) => {
-		const at = readTime(row.last_seen);
-		return typeof row.msid === "string" && at !== null ? [at] : [];
-	});
 	const now = answering.now();
 	const plan = await lateBuilt(
 		(given) =>
@@ -1147,16 +1205,54 @@ async function recordedOf(
 		buildOf(answering),
 		answering.late_index,
 	);
+	const found = await sideRows(plan, question, setting, answering);
+	return new Set(found.map((row) => String(row.session_id)));
+}
+
+/** A small query beside a page's: priced, run and metered as the page's own is. */
+async function sideRows(
+	plan: QueryPlan,
+	question: ActorsQuestion,
+	setting: Setting,
+	answering: Answering,
+): Promise<Array<Record<string, unknown>>> {
 	await priced(plan, question, setting, answering);
-	let found: Array<Record<string, unknown>>;
 	try {
 		const answer = await answering.engine.run(plan);
 		if (answering.meter && answer.scanned_bytes) answering.meter.charge(answer.scanned_bytes);
-		found = answer.rows;
+		return answer.rows;
 	} catch (error) {
 		throw engineError(new AnswerError(plan, error));
 	}
-	return new Set(found.map((row) => String(row.session_id)));
+}
+
+/**
+ * An actor's `matched_recordings`, as PostHog's `ActorsQueryRunner` lists
+ * them: each recorded session of their matched events, with those events;
+ * the latest session first, and its events latest first.
+ */
+function matchedRecordings(
+	events: readonly MatchedEvent[],
+	recorded: ReadonlySet<string>,
+	player: Answering["player"],
+) {
+	const sessions = new Map<string, MatchedEvent[]>();
+	const latest = [...events].sort(
+		(a, b) => b.at - a.at || (a.uuid < b.uuid ? -1 : a.uuid > b.uuid ? 1 : 0),
+	);
+	for (const event of latest) {
+		if (!recorded.has(event.session)) continue;
+		sessions.set(event.session, [...(sessions.get(event.session) ?? []), event]);
+	}
+	return [...sessions].map(([session, of]) => ({
+		session_id: session,
+		events: of.map((event) => ({
+			uuid: event.uuid,
+			timestamp: new Date(event.at).toISOString(),
+			window_id: event.window,
+		})),
+		...(player ? { player_url: player(session) } : {}),
+	}));
 }
 
 /** A trend's number: a series, a period's — or the window's, for a total — and a breakdown's line. */
@@ -1244,6 +1340,12 @@ async function trendNumber(
 		window: asked.window,
 		...(spec.group === undefined ? {} : { group: spec.group }),
 		rows: (given) => trendActorRows(asked, cell, given),
+		...(question.include_recordings
+			? {
+					matched: (given: BuildOptions) =>
+						trendActorRows(asked, { ...cell, matched: true }, given),
+				}
+			: {}),
 	};
 }
 

@@ -135,7 +135,7 @@ import type {
 } from "./types.ts";
 import { groupAliases, groupJoins, groupKeySql, groupScans, groupTypesOf } from "./groups.ts";
 import { personRevenueJoin } from "./person-revenue.ts";
-import type { ActorRows } from "./actors.ts";
+import { type ActorRows, MATCHED_SELECT } from "./actors.ts";
 import { Zone } from "./zone.ts";
 
 export const TREND_MATHS = [
@@ -344,6 +344,8 @@ interface Context extends Built {
 	current: boolean;
 	/** Building the rows of who a number counts (`trendActorRows`): each row keeps its actor and time. */
 	actors?: boolean;
+	/** And each row's event, as `msid`, `meid` and `mwid`: its session, id and window (`TrendCell.matched`). */
+	matched?: boolean;
 }
 
 /**
@@ -635,6 +637,10 @@ function eventsBranch(
 		select.push(`${indexSql(ctx, query.interval, "e.timestamp", query.zone)} AS idx`);
 	}
 	if (ctx.actors) select.push("e.timestamp AS ts");
+	if (ctx.matched) {
+		select.push(...MATCHED_SELECT.map((m) => `e.${m.column} AS ${m.as}`));
+		for (const m of MATCHED_SELECT) columns.add(m.column);
+	}
 	// How many events each stands for: what every math but a least or greatest weighs.
 	select.push(`${weight("e")} AS w`);
 	columns.add("sample_interval");
@@ -936,19 +942,29 @@ function firstBranch(
 		...breakdownProperties(parts),
 	];
 	const current = ctx.current && read.some((property) => property.type === "person");
+	// The rows at a first carry its breakdown's value, and the event, for its recordings.
+	const carried = [
+		...(parts
+			? hasBins(parts)
+				? rawPartsSql(parts, row)
+				: [{ sql: breakdownSql(parts, row), as: "v" }]
+			: []),
+		...(ctx.matched ? MATCHED_SELECT.map((m) => ({ sql: `e.${m.column}`, as: m.as })) : []),
+	];
 	const firsts = firstRows(
 		{
 			event: series.event,
 			window: query.window,
 			...(among ? { among } : {}),
 			...(matching ? { matching } : {}),
-			...(parts
+			...(carried.length
 				? {
-						select: hasBins(parts)
-							? rawPartsSql(parts, row)
-							: [{ sql: breakdownSql(parts, row), as: "v" }],
-						columns: parts.flatMap((part) => partColumns(part, row)),
-						properties: breakdownProperties(parts),
+						select: carried,
+						columns: [
+							...(parts ? parts.flatMap((part) => partColumns(part, row)) : []),
+							...(ctx.matched ? MATCHED_SELECT.map((m) => m.column) : []),
+						],
+						...(parts ? { properties: breakdownProperties(parts) } : {}),
 					}
 				: {}),
 			row,
@@ -964,6 +980,15 @@ function firstBranch(
 	if (query.interval !== "total")
 		select.unshift(`${indexSql(ctx, query.interval, "first_ts", query.zone)} AS idx`);
 	if (ctx.actors) select.push("first_ts AS ts");
+	// Of the events at a first, the least id's, as PostHog's `argMin` takes one of them.
+	if (ctx.matched) {
+		const { dialect } = ctx;
+		select.push(
+			`${dialect.first("msid", "meid")} AS msid`,
+			"min(meid) AS meid",
+			`${dialect.first("mwid", "meid")} AS mwid`,
+		);
+	}
 	// A cohort holds the person or not; the least value of theirs that pass; binned, the least of each part.
 	if (query.breakdown?.cohorts) {
 		if (series.group)
@@ -1393,6 +1418,13 @@ export interface TrendCell {
 	kind?: 0 | 1 | 2;
 	/** The value, for kind 0. */
 	bucket?: string;
+	/**
+	 * With each row's event as `msid`, `meid` and `mwid`, its session, id and
+	 * window: PostHog's `include_recordings`' `matching_events`, which
+	 * `matchedEventsPlan` reads for a page's actors. A first-time math's row
+	 * is its first event: of several at that millisecond, the least id's.
+	 */
+	matched?: boolean;
 }
 
 /**
@@ -1432,6 +1464,7 @@ export function trendActorRows(input: TrendQuery, cell: TrendCell, given: BuildO
 		base: baseOf(query),
 		current,
 		actors: true,
+		...(cell.matched ? { matched: true } : {}),
 	};
 	const math = effectiveMath(series.math, query.interval);
 	const branch =
@@ -1470,7 +1503,7 @@ export function trendActorRows(input: TrendQuery, cell: TrendCell, given: BuildO
 			...(branch.sessions ? sessionsCtes(query.window, b, sessionsAsked(query)).ctes : []),
 			...branch.ctes,
 		],
-		sql: `SELECT person AS actor, ts FROM ${branch.source}${where.length ? ` WHERE ${where.join(" AND ")}` : ""}`,
+		sql: `SELECT person AS actor, ts${cell.matched ? ", msid, meid, mwid" : ""} FROM ${branch.source}${where.length ? ` WHERE ${where.join(" AND ")}` : ""}`,
 		scans: [
 			...branch.scans,
 			...(branch.sessions ? [sessionsCtes(query.window, b, sessionsAsked(query)).scan] : []),

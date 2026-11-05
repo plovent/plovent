@@ -3899,10 +3899,10 @@ Where this differs from PostHog's:
 
 **Their recordings** (`include_recordings: true`), PostHog's
 `includeRecordings` and its `matched_recordings` (`ActorsQueryRunner`,
-`RecordingsHelper` and the funnel's `matching_events` at `6e7cc9f`)
-**[built: a funnel's steps]**, 2026-11-04. Needs `session_recording:read`
-beside `person:read`, and a deployment that records (`not_configured`
-otherwise):
+`RecordingsHelper`, and the `matching_events` of the funnel and of
+`TrendsActorsQueryBuilder` at `6e7cc9f`) **[built: a trend's numbers and a
+funnel's steps]**, 2026-11-04. Needs `session_recording:read` beside
+`person:read`, and a deployment that records (`not_configured` otherwise):
 
 ```json
 { "type": "person", "id": "0190…", "…": "…",
@@ -3921,6 +3921,24 @@ otherwise):
   event, for ordered and strict funnels (`funnels.test.ts`), in DuckDB and
   DataFusion alike (`funnels-dialect.test.ts`), and against PostHog's
   `test_funnel_person_recordings` (`funnelrecordings.node.test.ts`).
+- **A trend's are each actor's events the number counts,** as its
+  `events` are: of the series and its filters, in the period, of the
+  breakdown's line, of the period before's with `previous`; an active
+  math's in the days it looks back over; a first time's, their first event
+  alone, of several at that millisecond the least id's, as PostHog's
+  `argMin` takes one. A group's, of its events. The latest 100 of an
+  actor's in a session, each once, where PostHog keeps any 100
+  (`groupUniqArray(100)`), sessionless ones among them, which no recording
+  holds. Each session latest first, and its events. They are read apart
+  from the actors, for each page's (`matchedEventsPlan`): the number's
+  events once more, priced and metered as the page is, and not in a
+  `dry_run`'s estimate. Checked against the definitions, event by event,
+  for counts, dau, weekly actives, a group's and first times
+  (`trends.test.ts`), in DuckDB and DataFusion alike, broken down and
+  over the window too (`trends-dialect.test.ts`), and against PostHog's
+  trends actors' recordings tests, the HogQL ones' cases (each runs with
+  `includeRecordings`) and those from before HogQL that read them
+  (`trendrecordings.node.test.ts`).
 - **Only recorded sessions are listed:** a session with a recording neither
   expired nor deleted, as the recordings list reads them, among those that
   began from a day before the page's first matched event to a day after
@@ -3928,9 +3946,11 @@ otherwise):
   priced and metered as the first is.
 - **`player_url`**, where the deployment has a player, as a recording's
   (§5.8): Plovent's, beside PostHog's fields.
-- **Not yet:** the other questions' numbers, and a funnel's trends, are
-  refused `not_implemented` on `include_recordings`. PostHog matches a
-  trend's events too.
+- **Not yet:** a funnel's trends and a funnel correlation's rows are
+  refused `not_implemented` on `include_recordings`; PostHog matches
+  theirs too. So are stickiness', lifecycle's, retention's and paths'
+  numbers, whose actors PostHog's `InsightActorsQueryRunner` asks without
+  `includeRecordings`.
 
 ### 5.16 The project's settings **[built]**
 
@@ -14190,7 +14210,7 @@ the full kinds. So the same mapping covers them.
 | `trendsFilter.formulaNodes` (`formula`, `custom_name`); `ActionsLineGraphCumulative` | `formulas` (`formula`, `label`); `cumulative: true` |
 | A series' or formula's `compare_label: "previous"` rows | `results.previous` |
 | `ActorsQuery` of an `InsightActorsQuery` (`day`, `series`, `breakdown`, `compare`, `status`, `interval`), a `FunnelsActorsQuery`, a `StickinessActorsQuery`; paths' `pathStartKey`, `pathEndKey` | `actors` (§5.15): `period`, `series`, `breakdown`, `previous`, `status`, `cohort` and `interval`, `step` and `dropped`, `intervals`, `source` and `target` |
-| `includeRecordings` and `matched_recordings` | `include_recordings` and `matched_recordings`, a funnel's steps only so far (§5.15) |
+| `includeRecordings` and `matched_recordings` | `include_recordings` and `matched_recordings`, a trend's numbers and a funnel's steps so far (§5.15) |
 | `breakdownBy` (`InitialUTMSource`, …, `FrustrationMetrics`); `includeBounceRate`, `includeAvgTimeOnPage`, `includeHost`, `includeTrafficMetrics`; `orderBy` (`RageClicks`, `DeadClicks`, `Errors` among them); `doPathCleaning` | `breakdown` (`initial_utm_source`, …, `frustration_metrics`); `include_bounce_rate`, …; `order_by` (`rage_clicks`, `dead_clicks`, `errors`); `do_path_cleaning` |
 | `filterTestAccounts`; `pathsFilter.pathReplacements`, `localPathCleaningFilters`; `breakdownFilter.breakdown_path_cleaning` | `filter_test_accounts`; `path_replacements`, `path_cleaning_filters`; `breakdown_path_cleaning` |
 | `PathsQuery` | `paths_v1`, asked by name: `paths` is Journeys |

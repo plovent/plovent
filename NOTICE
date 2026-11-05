@@ -209,6 +209,16 @@ PostHog's product analytics queries — https://github.com/PostHog/posthog
       cases of test_trends.py and test_trends_query_runner.py, of
       stickiness/test/test_stickiness_query_runner.py, and of funnels/test/
       test_funnel.py, test_funnel_trends.py and test_funnel_time_to_convert.py
+    packages/query/src/actors.ts (matchedEventsPlan), the matched events of
+    trends.ts, and packages/api/src/lists.ts (include_recordings)
+      an actor's recordings: the matching_events of
+      trends/trends_actors_query_builder.py, and RecordingsHelper of
+      posthog/hogql_queries/utils/recordings_helper.py
+    packages/api/src/trendrecordings.node.test.ts
+      the includeRecordings cases of trends/test/test_trends_persons.py and
+      test_trends.py; and, from tag 1.43.0 (commit
+      62a5f2a63d1a4ba8f4115766a403a7dd5a98f315), the cases of
+      posthog/queries/trends/test/test_person.py
     packages/query/src/trends.test.ts, funnels.test.ts, retention.test.ts,
     stickiness.test.ts, lifecycle.test.ts (groups)
       the group cases of trends/test/test_trends.py, funnels/test/

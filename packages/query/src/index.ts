@@ -594,7 +594,13 @@ export {
 	type ValuesSpec,
 } from "./discovery.ts";
 export { type AnswerColumn, type AnswerTail, RowReader, streamOf, textStreamOf } from "./rows.ts";
-export { type ActorRows, type ActorsPage, actorsPlan } from "./actors.ts";
+export {
+	type ActorRows,
+	type ActorsPage,
+	actorsPlan,
+	MATCHED_EVENTS,
+	matchedEventsPlan,
+} from "./actors.ts";
 export {
 	type AskedWindow,
 	type CompareSpec,
