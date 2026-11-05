@@ -12090,7 +12090,13 @@ is counted with no identifier from the device:
     holds 1% or more of a country's users, that is named for broadband,
     mobile, cable, fibre, telecoms, a school or a bank, or that is kept out
     by hand: it names no ISP or carrier. It holds 884 networks as of
-    2026-11-05. A weekly workflow (`.github/workflows/relay-asns.yml`)
+    2026-11-05. The filter errs towards leaving out: a VPN or hosting
+    network registered or named like an ISP, or big enough to hold 1% of a
+    country's users, is left out with the carriers (Surfshark's Cyberzone,
+    AS209854, and Zenlayer, AS21859, among them as of 2026-11-05), so its
+    visitors are hashed by their exact address, as before the list: one
+    visitor counted as several as their relay address changes, never two
+    neighbours merged. To list one, add it to `RELAY_ALWAYS` with why. A weekly workflow (`.github/workflows/relay-asns.yml`)
     regenerates it and opens a pull request on a change, which is reviewed.
     A changed list is a new scheme (below), so a deployment takes it up at
     a day's salt, never during a day, and only from a release: nothing is

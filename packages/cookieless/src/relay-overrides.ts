@@ -10,7 +10,12 @@
  * were all announced by 36183, 13335, 54113 and 394192 then.
  *
  * Only networks that serve no homes and no phones belong in it: an ISP's
- * block grouped would merge its subscribers. To add one, confirm its holder
+ * block grouped would merge its subscribers. The generator's filters err the
+ * same way: a VPN or hosting network that looks like an ISP to them (named
+ * or registered as one, or holding 1% of a country's users, as Surfshark's
+ * Cyberzone, 209854, and Zenlayer, 21859, did on 2026-11-05) is left out,
+ * and its visitors hashed by their exact address, so overcounted rather
+ * than merged; listing one here is how to take it back in. To add one, confirm its holder
  * and that it announces no residential or mobile space, and say why. A
  * change here changes the list, and so is a new hash scheme once the
  * generator runs (`pnpm relay-asns --write`).
