@@ -20,12 +20,21 @@ import {
 	KpiRow,
 	Mono,
 } from "../../components/cards.tsx";
+import { ActorList } from "../../components/actors.tsx";
 import { LineChart } from "../../components/line-chart.tsx";
+import { Panel } from "../../components/panel.tsx";
 import { RangeChoice } from "../../components/range.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { StackTrace } from "../../components/stack-trace.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
-import { formatAgo, formatCount, formatMoment, notesOn } from "../../lib/format.ts";
+import type { Question } from "../../lib/api.ts";
+import {
+	formatAgo,
+	formatCount,
+	formatMoment,
+	formatPeriodTitle,
+	notesOn,
+} from "../../lib/format.ts";
 import { answer, notes } from "../../lib/queries.ts";
 import { useProject, useRange } from "../../lib/search.ts";
 import { occurrenceOf } from "./exception.ts";
@@ -101,11 +110,7 @@ function Issued() {
 					<Kpi label="People" value={formatCount(issue.aggregations?.users ?? 0)} />
 					<Kpi label="Sessions" value={formatCount(issue.aggregations?.sessions ?? 0)} />
 				</KpiRow>
-				<Card title="Occurrences" wide stale={stale}>
-					<Asked fallback={<Placeholder height="chart" />}>
-						<Occurrences issue={issue.id} />
-					</Asked>
-				</Card>
+				<OccurrencesCard issue={issue.id} stale={stale} />
 				<Card title="Latest occurrence" stale={stale}>
 					{occurrence?.exceptions.length ? (
 						<Stack gap="l">
@@ -164,21 +169,65 @@ function When({ at }: { at: string }) {
 	);
 }
 
-function Occurrences({ issue }: { issue: string }) {
+/** A period of the occurrences opened: the trend, the period as it gives it, and its count. */
+interface Opened {
+	question: Question<"trend">;
+	period: string;
+	title: string;
+	count: number;
+}
+
+/** The occurrences over the range, a period of which opens the people who hit it. */
+function OccurrencesCard({ issue, stale }: { issue: string; stale: boolean }) {
+	const [opened, setOpened] = useState<Opened | null>(null);
+	return (
+		<>
+			<Card title="Occurrences" wide stale={stale}>
+				<Asked fallback={<Placeholder height="chart" />}>
+					<Occurrences issue={issue} onOpen={setOpened} />
+				</Asked>
+			</Card>
+			<Panel
+				open={opened !== null}
+				onOpenChange={(open) => {
+					if (!open) setOpened(null);
+				}}
+				title={opened ? `${formatCount(opened.count)} occurrences, ${opened.title}` : ""}
+				description="The people who hit it, most occurrences first, each with the recordings of them."
+			>
+				{opened && (
+					<Asked fallback={<Placeholder height="list" />}>
+						<ActorList
+							question={{ kind: "actors", question: opened.question, period: opened.period }}
+							words={{
+								seen: (actor) =>
+									`${formatCount(actor.events)} ${actor.events === 1 ? "occurrence" : "occurrences"}, last`,
+								watch: "Watch the latest",
+								marked: "Hit it here",
+							}}
+						/>
+					</Asked>
+				)}
+			</Panel>
+		</>
+	);
+}
+
+function Occurrences({ issue, onOpen }: { issue: string; onOpen: (opened: Opened) => void }) {
 	const project = useProject();
 	const { from, interval, long } = useRange();
-	const { data } = useSuspenseQuery(
-		answer(project.id, {
-			kind: "trend",
-			series: [{ event: "$exception", math: "total" }],
-			filters: [{ type: "event", key: "$exception_issue_id", operator: "exact", value: issue }],
-			// Each event once, as the issue's own count has it.
-			dedupe: true,
-			interval,
-			window: { from },
-		}),
-	);
+	const question = {
+		kind: "trend",
+		series: [{ event: "$exception", math: "total" }],
+		filters: [{ type: "event", key: "$exception_issue_id", operator: "exact", value: issue }],
+		// Each event once, as the issue's own count has it.
+		dedupe: true,
+		interval,
+		window: { from },
+	} satisfies Question<"trend">;
+	const { data } = useSuspenseQuery(answer(project.id, question));
 	const periods = data.results?.periods ?? [];
+	const values = data.results?.series[0]?.values ?? [];
 	// A deploy's annotation beside the errors it brought.
 	const { data: marked = [] } = useQuery(notes(project.id, periods[0] ?? from));
 	return (
@@ -187,10 +236,21 @@ function Occurrences({ issue }: { issue: string }) {
 			periods={periods}
 			interval={interval}
 			timeZone={data.meta.timezone}
-			current={data.results?.series[0]?.values ?? []}
+			current={values}
 			format={formatCount}
 			currentName="Occurrences"
 			notes={notesOn(periods, marked)}
+			pickHint="Click for the people who hit it"
+			onPick={(i) => {
+				const period = periods[i];
+				if (period === undefined) return;
+				onOpen({
+					question,
+					period,
+					title: formatPeriodTitle(period, interval, data.meta.timezone),
+					count: values[i] ?? 0,
+				});
+			}}
 		/>
 	);
 }

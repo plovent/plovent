@@ -6,15 +6,25 @@
  */
 
 import { Link } from "@cloudflare/kumo/components/link";
+import { Select } from "@cloudflare/kumo/components/select";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 
+import { ActorList } from "../../components/actors.tsx";
 import { BreakdownList, Card, CardTabs, Kpi, KpiRow, Mono } from "../../components/cards.tsx";
 import { LineChart } from "../../components/line-chart.tsx";
+import { Panel } from "../../components/panel.tsx";
 import { RangeChoice } from "../../components/range.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
-import { formatCount, formatFigure, notesOn } from "../../lib/format.ts";
+import type { Question } from "../../lib/api.ts";
+import {
+	formatCount,
+	formatFigure,
+	formatPeriodTitle,
+	type Interval,
+	notesOn,
+} from "../../lib/format.ts";
 import { answer, notes } from "../../lib/queries.ts";
 import { useProject, useRange } from "../../lib/search.ts";
 import { AiBotsCard } from "./ai-bots.tsx";
@@ -160,30 +170,46 @@ function Figures({ charted, onChart }: { charted: Charted; onChart: (key: Charte
 	);
 }
 
+/** The trend a figure's chart asks: the range's page views, by its interval, against the range before. */
+const lineOf = (charted: Charted, from: string, interval: Interval) =>
+	({
+		kind: "trend",
+		series: [{ event: "$pageview", math: CHARTED[charted].math }],
+		interval,
+		window: { from },
+		compare: true,
+	}) satisfies Question<"trend">;
+
 function ChartCard({ charted }: { charted: Charted }) {
 	const { stale } = useRange();
+	const [opened, setOpened] = useState<Period | null>(null);
 	return (
-		<Card title={CHARTED[charted].label} wide stale={stale}>
-			<Asked fallback={<Placeholder height="chart" />}>
-				<Line charted={charted} />
-			</Asked>
-		</Card>
+		<>
+			<Card
+				title={CHARTED[charted].label}
+				wide
+				stale={stale}
+				aside={
+					<Asked fallback={null}>
+						<PeriodChoice charted={charted} onOpen={setOpened} />
+					</Asked>
+				}
+			>
+				<Asked fallback={<Placeholder height="chart" />}>
+					<Line charted={charted} onOpen={setOpened} />
+				</Asked>
+			</Card>
+			<PeopleIn opened={opened} onClose={() => setOpened(null)} />
+		</>
 	);
 }
 
-function Line({ charted }: { charted: Charted }) {
+function Line({ charted, onOpen }: { charted: Charted; onOpen: (period: Period) => void }) {
 	const project = useProject();
 	const { from, interval, long } = useRange();
-	const { label, math } = CHARTED[charted];
-	const { data } = useSuspenseQuery(
-		answer(project.id, {
-			kind: "trend",
-			series: [{ event: "$pageview", math }],
-			interval,
-			window: { from },
-			compare: true,
-		}),
-	);
+	const { label } = CHARTED[charted];
+	const question = lineOf(charted, from, interval);
+	const { data } = useSuspenseQuery(answer(project.id, question));
 	const results = data.results;
 	const current = results?.series[0]?.values ?? [];
 	const periods = results?.periods ?? [];
@@ -200,7 +226,101 @@ function Line({ charted }: { charted: Charted }) {
 			currentName={label}
 			previousName="Before"
 			notes={notesOn(periods, marked)}
+			pickHint="Click for the people behind it"
+			onPick={(i) => {
+				const period = periods[i];
+				if (period === undefined) return;
+				onOpen({ charted, question, period, count: current[i] ?? 0, timeZone: data.meta.timezone });
+			}}
 		/>
+	);
+}
+
+/** "People in…": a period of the chart's picked from a list, as clicking it on the chart does. */
+function PeriodChoice({ charted, onOpen }: { charted: Charted; onOpen: (period: Period) => void }) {
+	const project = useProject();
+	const { from, interval } = useRange();
+	const question = lineOf(charted, from, interval);
+	const { data } = useSuspenseQuery(answer(project.id, question));
+	const periods = data.results?.periods ?? [];
+	const values = data.results?.series[0]?.values ?? [];
+	const timeZone = data.meta.timezone;
+	// The latest first: the period most often asked about.
+	const items = periods
+		.map((period, i) => ({
+			value: period,
+			label: formatPeriodTitle(period, interval, timeZone),
+			i,
+		}))
+		.toReversed();
+	return (
+		<Select
+			aria-label={`People in a ${interval}`}
+			placeholder={`People in a ${interval}…`}
+			size="sm"
+			value={null}
+			onValueChange={(next) => {
+				const i = periods.indexOf(String(next));
+				if (i < 0) return;
+				onOpen({
+					charted,
+					question,
+					period: periods[i] as string,
+					count: values[i] ?? 0,
+					timeZone,
+				});
+			}}
+			items={items.map(({ value, label }) => ({ value, label }))}
+		>
+			{items.map(({ value, label }) => (
+				<Select.Option key={value} value={value}>
+					{label}
+				</Select.Option>
+			))}
+		</Select>
+	);
+}
+
+/** A period of the chart opened: whose figure, which period as the answer gives it, and its count. */
+interface Period {
+	charted: Charted;
+	question: Question<"trend">;
+	period: string;
+	count: number;
+	timeZone: string;
+}
+
+/**
+ * The people behind a period's figure, each with the recordings of the page
+ * views it counts them at: every figure charted is of page views.
+ */
+function PeopleIn({ opened, onClose }: { opened: Period | null; onClose: () => void }) {
+	const { interval } = useRange();
+	const label = opened ? CHARTED[opened.charted].label : "";
+	const when = opened ? formatPeriodTitle(opened.period, interval, opened.timeZone) : "";
+	return (
+		<Panel
+			open={opened !== null}
+			onOpenChange={(open) => {
+				if (!open) onClose();
+			}}
+			title={opened ? `${formatCount(opened.count)} ${label.toLowerCase()}, ${when}` : ""}
+			description="The people behind them, most page views first, each with the recordings of those page views."
+		>
+			{opened && (
+				<Asked fallback={<Placeholder height="list" />}>
+					<ActorList
+						question={{ kind: "actors", question: opened.question, period: opened.period }}
+						words={{
+							seen: (actor) =>
+								`${formatCount(actor.events)} ${actor.events === 1 ? "page view" : "page views"}, last`,
+							watch: "Watch the latest",
+							marked: "Counted here",
+						}}
+					/>
+				</Asked>
+			)}
+		</Panel>
 	);
 }
 
