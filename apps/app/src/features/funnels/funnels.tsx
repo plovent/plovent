@@ -53,7 +53,7 @@ export function Funnels() {
 		<>
 			<PageHeader
 				title="Funnels"
-				description="How many go from one event to the next, and who dropped off where."
+				description="How many reach a goal, step by step, and who dropped off where."
 			>
 				<RangeChoice />
 			</PageHeader>
@@ -89,7 +89,7 @@ export function Funnels() {
 					<Card title="Conversion" wide>
 						<Nothing
 							title={steps.length ? "Add another step" : "Pick the steps"}
-							description="A funnel needs two or more events, in the order people do them: a page view, then a sign-up, say. A single goal is a funnel of the event before it and the goal."
+							description="Pick two or more events, in the order people do them, ending at the goal you track: a page view, then a sign-up, say."
 						/>
 					</Card>
 				) : (
