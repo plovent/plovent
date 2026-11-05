@@ -215,8 +215,11 @@ describe("the daily backup's bucket", () => {
  * and answers `whoami` and a stream's `get` as wrangler would.
  */
 describe("the teardown script", () => {
-	/** A stream's id the test deployment's config binds. */
-	const BOUND_STREAM = "00000000000000000000000000000000";
+	/** A stream's id the test deployment's config binds, read from it, so a stream made again doesn't stale it. */
+	const BOUND_STREAM =
+		/"binding": "STREAM", "stream": "([0-9a-f]{32})"/.exec(
+			readFileSync(new URL("../apps/edge-self/wrangler.jsonc", import.meta.url), "utf8"),
+		)?.[1] ?? "";
 
 	it("refuses a live deployment's backup bucket as it refuses the bucket, bound yet or not", () => {
 		const bound = sandbox()({ BUCKET: "plovent-test-backup", WORKER: "old-worker" });
