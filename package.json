@@ -33,6 +33,7 @@
     "dogfood:serve": "node --experimental-strip-types --no-warnings --import ./dogfood/src/hooks.ts dogfood/src/serve.ts",
     "compatibility": "node --experimental-strip-types conformance/compatibility.ts --write",
     "refresh-ai-costs": "node --experimental-strip-types scripts/refresh-ai-costs.ts",
+    "hash-schemes": "node --experimental-strip-types --no-warnings scripts/hash-schemes.ts",
     "check:types": "oxlint --type-aware",
     "check:deps": "depcruise --config .dependency-cruiser.mjs --ignore-known --output-type err apps packages commercial scripts conformance bench dogfood examples",
     "check:deps:baseline": "depcruise --config .dependency-cruiser.mjs --output-type baseline apps packages commercial scripts conformance bench dogfood examples > .dependency-cruiser-known-violations.json",

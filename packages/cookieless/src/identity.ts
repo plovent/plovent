@@ -308,9 +308,13 @@ export function userAgentForHash(userAgent: string): string {
  * Changing how either reads a visitor is a new scheme, made the current
  * one, the old one kept here until the last salt made under it is gone, 108
  * hours after its day began: then the change starts at a day's salt, and a
- * day's visitors are never split by its deploy.
+ * day's visitors are never split by its deploy. `scheme-guard.test.ts` holds
+ * every scheme to the readings recorded for it
+ * (`fixtures/scheme-readings.json`), and fails where one reads differently;
+ * `pnpm hash-schemes --record` records a new scheme's and refuses to change
+ * one recorded.
  */
-export type HashScheme = 0 | 1;
+export type HashScheme = number;
 
 /** PostHog's: the address and user agent as the request carries them. */
 export const POSTHOG_SCHEME: HashScheme = 0;
@@ -326,6 +330,15 @@ export const CURRENT_SCHEME: HashScheme = 1;
 export function schemeOf(kept: unknown): HashScheme {
 	if (kept === null || kept === undefined) return POSTHOG_SCHEME;
 	return kept === 0 || kept === 1 ? kept : CURRENT_SCHEME;
+}
+
+/** Every scheme this code reads, PostHog's first: each held to its recorded readings (`scheme-guard.ts`). */
+export const KNOWN_SCHEMES: readonly HashScheme[] = [POSTHOG_SCHEME, 1];
+
+/** The ASNs a scheme reads as relays, ascending; none for PostHog's, which reads no network. */
+export function relayAsnsOf(scheme: HashScheme): number[] {
+	if (scheme === POSTHOG_SCHEME) return [];
+	return [...RELAY_ASNS.keys()].sort((a, b) => a - b);
 }
 
 /** The address and user agent a hash is given, read by its day's scheme. */
