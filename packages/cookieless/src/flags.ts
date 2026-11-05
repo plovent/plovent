@@ -12,8 +12,8 @@
  * The inputs are the request's: its address, its `Origin`'s host, its
  * `User-Agent`, and the body's `timezone` and `cookieless_hash_extra`; the
  * time, the body's `sent_at`, else the query's, else now. The address and
- * user agent are read as ingest reads them (`identity.ts`), with the
- * request's network.
+ * user agent are read as ingest reads them, by the scheme of the day's
+ * salt (`identity.ts`), with the request's network.
  *
  * In stateless mode `n` is 0, as ingest's is; in stateful mode it is the
  * count of the visitor's identifies that day, read and never written.
@@ -28,7 +28,7 @@ import {
 	toYYYYMMDDInTimezoneSafe,
 	unpadded,
 } from "./hash.ts";
-import { addressForHash, userAgentForHash, type VisitorNetwork } from "./identity.ts";
+import { inputsForHash, type VisitorNetwork } from "./identity.ts";
 import type { CookielessMode, CookielessStore } from "./step.ts";
 
 /** What a `/flags` request gives the hash. */
@@ -80,8 +80,6 @@ export async function cookielessDistinctId(
 				? "user_agent"
 				: null;
 	if (missing) return { status: 400, message: `Missing required property: ${missing}` };
-	const ip = addressForHash(input.ip as string, input.network);
-	const userAgent = userAgentForHash(input.userAgent as string);
 	const timestamp = input.sentAt ?? input.now;
 	const day = toYYYYMMDDInTimezoneSafe(timestamp, input.eventTimeZone, input.timezone);
 	const outOfRange = {
@@ -89,13 +87,23 @@ export async function cookielessDistinctId(
 		message: "Invalid sent_at: timestamp resolves to a date outside the accepted ingestion window",
 	} as const;
 	if (!isCalendarDateValid(day, input.now)) return outOfRange;
-	let salt: Uint8Array | null;
+	let salt: Uint8Array;
+	let ip: string;
+	let userAgent: string;
 	let n = 0;
 	const rootDomain = extractRootDomain(input.origin as string);
 	const extra = input.hashExtra ?? "";
 	try {
-		salt = await store.salt(day, input.now);
-		if (!salt) return outOfRange;
+		const daySalt = await store.salt(day, input.now);
+		if (!daySalt) return outOfRange;
+		salt = daySalt.salt;
+		// Read by the scheme of the day's salt, as ingest reads them under it.
+		({ ip, userAgent } = inputsForHash(
+			daySalt.scheme,
+			input.ip as string,
+			input.userAgent as string,
+			input.network,
+		));
 		const base = doHash(salt, input.project, ip, rootDomain, userAgent, 0, extra);
 		if (input.mode === 2) n = await store.identifies(input.project, day, unpadded(base));
 		if (n === 0) return { distinctId: hashToDistinctId(base) };

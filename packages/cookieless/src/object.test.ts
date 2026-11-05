@@ -1,12 +1,15 @@
 // The object itself: CookielessDO in workerd, on real SQLite, with real alarms —
-// salts made once a day, kept while their day may be hashed, and deleted after;
-// and a visitor-day's state, deleted with its day's salt.
+// salts made once a day under the current scheme, kept while their day may be
+// hashed, and deleted after; a salt made before schemes kept through the
+// table's migration as PostHog's; and a visitor-day's state, deleted with its
+// day's salt.
 
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { COOKIELESS_SENTINEL, type WireEvent } from "@plovent/wire-posthog";
 import { beforeEach, describe, expect, it } from "vitest";
 import { saltWindow, toYYYYMMDDInTimezoneSafe } from "./hash.ts";
+import { CURRENT_SCHEME, POSTHOG_SCHEME } from "./identity.ts";
 import {
 	forgetKeptSalts,
 	objectCookielessStore,
@@ -45,11 +48,60 @@ describe("salts", () => {
 		const now = Date.now();
 		const first = await salts().salt(today(now), now);
 		const again = await salts().salt(today(now), now);
-		expect(first).toHaveLength(16);
-		expect(Array.from(again ?? [])).toEqual(Array.from(first ?? []));
+		expect(first?.salt).toHaveLength(16);
+		expect(Array.from(again?.salt ?? [])).toEqual(Array.from(first?.salt ?? []));
 		const yesterday = await salts().salt(dayBefore(today(now), 1), now);
-		expect(Array.from(yesterday ?? [])).not.toEqual(Array.from(first ?? []));
+		expect(Array.from(yesterday?.salt ?? [])).not.toEqual(Array.from(first?.salt ?? []));
 		expect(await salts().days()).toEqual([dayBefore(today(now), 1), today(now)].sort());
+	});
+
+	it("are made under the current scheme, and keep it", async () => {
+		const now = Date.now();
+		expect((await salts().salt(today(now), now))?.scheme).toBe(CURRENT_SCHEME);
+		expect((await salts().salt(today(now), now))?.scheme).toBe(CURRENT_SCHEME);
+	});
+
+	it("made before schemes were kept, are kept through the table's migration as PostHog's", async () => {
+		const now = Date.now();
+		const before = crypto.getRandomValues(new Uint8Array(16));
+		const window = saltWindow(today(now));
+		// The table as it was made before schemes, with today's salt in it.
+		await runInDurableObject(salts(), (_object, state) => {
+			state.storage.sql.exec(
+				"CREATE TABLE salts (day TEXT PRIMARY KEY, salt BLOB NOT NULL, until INTEGER NOT NULL)",
+			);
+			state.storage.sql.exec(
+				"INSERT INTO salts (day, salt, until) VALUES (?, ?, ?)",
+				today(now),
+				before.buffer,
+				window?.until,
+			);
+		});
+		const kept = await salts().salt(today(now), now);
+		expect(Array.from(kept?.salt ?? [])).toEqual(Array.from(before));
+		expect(kept?.scheme).toBe(POSTHOG_SCHEME);
+		// The next day's salt is the current scheme's, beside it.
+		const yesterday = await salts().salt(dayBefore(today(now), 1), now);
+		expect(yesterday?.scheme).toBe(CURRENT_SCHEME);
+		expect((await salts().salt(today(now), now))?.scheme).toBe(POSTHOG_SCHEME);
+		expect(await salts().days()).toEqual([dayBefore(today(now), 1), today(now)]);
+		const columns = await runInDurableObject(salts(), (_object, state) =>
+			state.storage.sql
+				.exec<{ name: string }>("PRAGMA table_info(salts)")
+				.toArray()
+				.map((column) => column.name),
+		);
+		expect(columns).toEqual(["day", "salt", "until", "scheme"]);
+	});
+
+	it("are made again under the current scheme after the sweep empties the object", async () => {
+		const now = Date.now();
+		await salts().salt(today(now), now);
+		await salts().sweep(saltWindow(today(now))?.until as number);
+		expect(await tablesOf(salts())).toEqual([]);
+		const again = await salts().salt(today(now), now);
+		expect(again?.scheme).toBe(CURRENT_SCHEME);
+		expect(await salts().days()).toEqual([today(now)]);
 	});
 
 	it("are never made for a day that may not be hashed now", async () => {
@@ -110,7 +162,8 @@ describe("the store over the objects", () => {
 		// PostHog's "should work even if the local salt map is torn down": the object still has it.
 		const fromObject = await store.salt(today(now), now);
 		expect(fromObject).not.toBe(first);
-		expect(Array.from(fromObject ?? [])).toEqual(Array.from(first ?? []));
+		expect(Array.from(fromObject?.salt ?? [])).toEqual(Array.from(first?.salt ?? []));
+		expect(fromObject?.scheme).toBe(first?.scheme);
 	});
 
 	it("keeps a visitor's day in one of the day's objects, by their base hash", async () => {

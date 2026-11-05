@@ -421,7 +421,9 @@ interface RequestSource {
 	origin: string | null;
 	/**
 	 * What cookieless mode hashes. `network` is absent from a batch queued
-	 * before it was carried, whose relay addresses are then hashed exact.
+	 * before it was carried, whose relay addresses are then hashed exact: as
+	 * its day's salt says to anyway where that salt was made before
+	 * addresses were grouped (`@plovent/cookieless`'s `HashScheme`).
 	 */
 	client: { ip: string | null; userAgent: string | null; network?: VisitorNetwork | null };
 }

@@ -13,11 +13,12 @@
  * - **The address is the request's**, `cf-connecting-ip`, never the event's
  *   `$ip`; the user agent is the event's `$raw_user_agent`, else the
  *   request's `User-Agent`; the host `$host`, else `$current_url`'s.
- * - **The address and user agent are hashed as `identity.ts` reads them**:
- *   the user agent without its versions, a relay network's address as its
- *   block and any other IPv6 address as its /64, where PostHog hashes both
- *   exact. The request's network, which says what is a relay, is the
- *   caller's to give.
+ * - **The address and user agent are hashed as the day's salt says**
+ *   (`identity.ts`'s `HashScheme`): under a salt made by this code, the
+ *   user agent without its browser's and app's versions, a relay network's
+ *   address as its block and any other IPv6 address as its /64; under one
+ *   kept from before schemes were, both exact, as PostHog hashes them. The
+ *   request's network, which says what is a relay, is the caller's to give.
  * - **The time is the event's as stored**, its skew corrected, which
  *   PostHog's capture has already done to the timestamp its step reads.
  * - **Salts and state are a Durable Object's** (`object.ts`), not Redis's,
@@ -57,7 +58,7 @@ import {
 	toYYYYMMDDInTimezoneSafe,
 	unpadded,
 } from "./hash.ts";
-import { addressForHash, userAgentForHash, type VisitorNetwork } from "./identity.ts";
+import { type HashScheme, inputsForHash, type VisitorNetwork } from "./identity.ts";
 import type { Track, Tracked } from "./state.ts";
 
 /**
@@ -69,10 +70,23 @@ export type CookielessMode = 0 | 1 | 2;
 /** The mode a project has until it says: stateful, so that consent is handled from the start. */
 export const DEFAULT_COOKIELESS_MODE: CookielessMode = 2;
 
+/**
+ * A day's salt, and the scheme it was made under, by which every hash of
+ * the day reads the address and user agent (`HashScheme`).
+ */
+export interface DaySalt {
+	/** 16 random bytes. */
+	salt: Uint8Array;
+	scheme: HashScheme;
+}
+
 /** Where salts and stateful mode's state are kept: the deployment's object (`object.ts`), or memory. */
 export interface CookielessStore {
-	/** The day's salt, 16 bytes, made on first use; null for a day whose salt may not be used now. */
-	salt(day: string, now: number): Promise<Uint8Array | null>;
+	/**
+	 * The day's salt and its scheme, made on first use under the current
+	 * scheme; null for a day whose salt may not be used now.
+	 */
+	salt(day: string, now: number): Promise<DaySalt | null>;
 	/** Stateful mode: each event's `n` and session, in order, its visitor-day's state updated. */
 	track(project: string, day: string, events: readonly Tracked[]): Promise<Track[]>;
 	/** Stateful mode, for `/flags`: how many identifies a visitor's base hash has that day. Writes nothing. */
@@ -98,7 +112,8 @@ export interface CookielessContext {
 	/**
 	 * The network the request came from, `request.cf`'s ASN and organisation,
 	 * which says whether its address is grouped (`identity.ts`). Absent or
-	 * null, the address is a home's or a phone's.
+	 * null, the address is a home's or a phone's. Read only under a day's
+	 * salt whose scheme groups addresses.
 	 */
 	network?: VisitorNetwork | null | undefined;
 	/** The batch's `sent_at`, which corrects each event's clock. */
@@ -115,10 +130,10 @@ interface Hashed {
 	zone: string | undefined;
 	day: string;
 	salt: Uint8Array;
-	/** The address as hashed (`addressForHash`). */
+	/** The address as hashed, read by the day's scheme (`inputsForHash`). */
 	ip: string;
 	rootDomain: string;
-	/** The user agent as hashed (`userAgentForHash`). */
+	/** The user agent as hashed, read by the day's scheme. */
 	userAgent: string;
 	extra: string;
 	base: Uint8Array;
@@ -186,7 +201,7 @@ async function processBatch(
 	outcomes: CookielessOutcome[],
 ): Promise<CookielessOutcome[]> {
 	const hashes = new Map<string, Uint8Array>();
-	const salts = new Map<string, Promise<Uint8Array | null>>();
+	const salts = new Map<string, Promise<DaySalt | null>>();
 	const saltOf = (day: string) => {
 		let salt = salts.get(day);
 		if (!salt) {
@@ -244,8 +259,8 @@ async function processBatch(
 		});
 		const zone = text(properties.$timezone);
 		const day = toYYYYMMDDInTimezoneSafe(timestamp, zone, context.timezone);
-		const salt = await saltOf(day);
-		if (!salt) {
+		const daySalt = await saltOf(day);
+		if (!daySalt) {
 			outcomes[index] = dropped("cookieless_timestamp_out_of_range", {
 				type: "cookieless_timestamp_out_of_range",
 				details,
@@ -254,8 +269,14 @@ async function processBatch(
 		}
 		const rootDomain = extractRootDomain(host);
 		const extra = hashExtraOf(properties[COOKIELESS_EXTRA_PROPERTY]);
-		const address = addressForHash(ip, context.network);
-		const agent = userAgentForHash(userAgent);
+		// Read by the scheme of the day's salt, so that the day is hashed one way throughout.
+		const { ip: address, userAgent: agent } = inputsForHash(
+			daySalt.scheme,
+			ip,
+			userAgent,
+			context.network,
+		);
+		const salt = daySalt.salt;
 		const base = doHash(salt, context.project, address, rootDomain, agent, 0, extra, {
 			day,
 			hashes,

@@ -1,10 +1,12 @@
 /**
  * Cookieless salts and state in memory: for tests, and for a host with no
  * Durable Objects. The same rules as the object (`object.ts`): a salt is
- * made for a day only while it may be used, and is gone once it may not.
+ * made for a day only while it may be used, under the current scheme, and
+ * is gone once it may not.
  */
 
 import { isCalendarDateValid } from "./hash.ts";
+import { CURRENT_SCHEME } from "./identity.ts";
 import {
 	type Session,
 	type StateStorage,
@@ -13,7 +15,7 @@ import {
 	type Tracked,
 	track,
 } from "./state.ts";
-import type { CookielessStore } from "./step.ts";
+import type { CookielessStore, DaySalt } from "./step.ts";
 
 /** A visitor-day's state in memory. */
 export class MemoryStateStorage implements StateStorage {
@@ -55,7 +57,8 @@ export class MemoryStateStorage implements StateStorage {
 
 /** Salts and every visitor-day's state, in memory. */
 export class MemoryCookielessStore implements CookielessStore {
-	readonly salts = new Map<string, Uint8Array>();
+	/** Each day's salt and its scheme: a test sets one to stand for a salt made before. */
+	readonly salts = new Map<string, DaySalt>();
 	readonly states = new Map<string, MemoryStateStorage>();
 	/** Calls to `track`, for tests that count round trips. */
 	tracks = 0;
@@ -65,14 +68,14 @@ export class MemoryCookielessStore implements CookielessStore {
 		return this.key;
 	}
 
-	async salt(day: string, now: number): Promise<Uint8Array | null> {
+	async salt(day: string, now: number): Promise<DaySalt | null> {
 		for (const kept of this.salts.keys()) {
 			if (!isCalendarDateValid(kept, now)) this.salts.delete(kept);
 		}
 		if (!isCalendarDateValid(day, now)) return null;
 		let salt = this.salts.get(day);
 		if (!salt) {
-			salt = crypto.getRandomValues(new Uint8Array(16));
+			salt = { salt: crypto.getRandomValues(new Uint8Array(16)), scheme: CURRENT_SCHEME };
 			this.salts.set(day, salt);
 		}
 		return salt;

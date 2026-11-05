@@ -7,14 +7,16 @@
  * (nodejs/src/ingestion/common/cookieless/cookieless-manager.ts at
  * d89edf9d5652f76d0145c9362afcd4e9e8a8502a, unchanged on its master of
  * 2026-11-04). `doHash` stays PostHog's, held to its test cases; what it is
- * given is read here, by capture (`step.ts`) and `/flags` (`flags.ts`)
- * alike, so that the two keep giving a visitor the same id.
+ * given is read here (`inputsForHash`), by capture (`step.ts`) and `/flags`
+ * (`flags.ts`) alike, so that the two keep giving a visitor the same id.
  *
- * - **The user agent without its versions** (`userAgentForHash`). A
- *   browser's update changes the version tokens it sends and nothing else,
- *   so a visitor whose browser restarted into an update between two visits
- *   came back as someone new. Kept: the browser, the operating system, the
- *   device's class and model, its architecture.
+ * - **The user agent without the versions that change during a day**
+ *   (`userAgentForHash`). A browser or an app updates whenever it is next
+ *   started, at any hour, and changes only its own version tokens, so a
+ *   visitor whose browser restarted into an update between two visits came
+ *   back as someone new. Those are taken out. An operating system's version
+ *   is kept: an update of it needs a restart, which is mostly overnight,
+ *   and it is what tells apart a household's two devices of one model.
  * - **An address on a relay network as its block** (`addressForHash`): an
  *   IPv4 address as its /24, an IPv6 address as its /48. iCloud Private
  *   Relay, Cloudflare WARP, VPNs and corporate gateways send one visitor
@@ -30,13 +32,20 @@
  *   address behind its router, which is hashed exact, as it always was.
  *
  * What it costs is merging: two visitors behind one address, or one relay
- * block, whose browsers differ only by version, or by address within the
- * block, are now one. A visitor split in two counts twice and loses the
- * session, the funnel and the experiment exposure that joined their visits;
- * two merged count once. Grouping is therefore kept to where addresses are
- * known to change under one visitor, and residential and mobile IPv4 stay
- * exact: a carrier's or an ISP's shared address pool would merge neighbours.
+ * block, whose browsers differ only by the browser's version, or by address
+ * within the block, are now one. A visitor split in two counts twice and
+ * loses the session, the funnel and the experiment exposure that joined
+ * their visits; two merged count once. Grouping is therefore kept to where
+ * addresses are known to change under one visitor, and residential and
+ * mobile IPv4 stay exact: a carrier's or an ISP's shared address pool would
+ * merge neighbours. And a visitor whose operating system updates during
+ * their day is split once, at the update, as PostHog splits them.
  *
+ * **The reading belongs to the day's salt** (`HashScheme`): a salt is kept
+ * with the scheme it was made under, and every hash with that salt reads
+ * the address and user agent by it, so that a day is hashed one way from
+ * its first event to its last. A new reading starts at the first salt made
+ * after it is deployed, a day's, with nothing split on the day it lands.
  * Nothing here outlives the day: the salt stays daily, and a visitor is
  * someone new the next day, as before.
  */
@@ -199,62 +208,133 @@ export function addressForHash(ip: string, network: VisitorNetwork | null | unde
 }
 
 /**
- * Build identifiers by the key that introduces them, which change on every
- * update and are letters and digits both: iOS's `Mobile/15E148`, an Android
- * WebView's `Build/AP2A.240805.005`. Only these keys: elsewhere a token of
- * letters and digits is as likely a device's model.
+ * Operating system versions, kept, each after the name that introduces it:
+ * iOS's `CPU iPhone OS 18_1` and `CPU OS 18_1` (an iPad), an app's `iOS
+ * 17_5_1` and `iOS 17.5.1`, `Mac OS X 10_15_7` and Firefox's `Mac OS X
+ * 10.15`, `Android 14`, Instagram's `Android (34/14`, and ChromeOS's
+ * platform, `CrOS x86_64 14541.0.0`. `Windows NT 10.0` is kept by matching
+ * nothing. Reduced user agents freeze some of these (`Android 10; K`, `Mac
+ * OS X 10_15_7`, ChromeOS's `14541.0.0`); kept, they cost nothing.
  */
-const KEYED_BUILD = /\b(Build|Mobile)\/[0-9A-Za-z._-]+/g;
-
-/** Gecko's revision, `rv:133.0`. */
-const GECKO_REVISION = /\brv:\d+(?:\.\d+)*/g;
+const OS_VERSION = String.raw`\b(?:CPU (?:iPhone )?OS|iOS|Mac OS X|Android|CrOS [^\s);]+)[ /]\d+(?:[._]\d+)*|\bAndroid \(\d+\/\d+(?:\.\d+)*`;
 
 /**
- * Operating system versions, only after the name that introduces them, so
- * that a model's digits stay: iOS's `CPU iPhone OS 17_5_1` and `CPU OS
- * 17_5` (an iPad), an app's `iOS 17_5_1`, `Mac OS X 10_15_7` and Firefox's
- * `Mac OS X 10.15`, `Android 14`, and ChromeOS's platform, `CrOS x86_64
- * 14541.0.0`. Not `Windows NT 10.0`, which no update of Windows 10 or 11
- * changes, and which tells Windows 7's `6.1` from them.
+ * The operating system's tokens after a slash, kept:
+ * - `Version/`, Safari's, which is WebKit's, and on iOS and iPadOS the
+ *   system's, updated with it: Safari 18.1 is iOS 18.1's. Since iOS 26
+ *   the system's own token stays `CPU iPhone OS 18_6` and only `Version/26.1`
+ *   says which iOS it is, and on a Mac `Mac OS X 10_15_7` never moves, so
+ *   it is what tells two iPhones or two Macs of a household apart. On a Mac
+ *   a Safari update can come apart from a system update, and splits its
+ *   visitor once where it lands in their day. Android WebView's
+ *   `Version/4.0` never moves.
+ * - `Build/`, Android's build (`Build/AP2A.240805.005`), which changes with
+ *   a system or security update, and iOS's `Mobile/`, frozen at `15E148` in
+ *   Safari and its WebViews, else the system's build.
+ * - `FBSV/`, the system version Facebook's in-app browser names.
  */
-const OS_VERSIONS = [
-	/\b(CPU (?:iPhone )?OS|iOS|Mac OS X) \d+(?:[._]\d+)*/g,
-	/\b(Android)[ /]\d+(?:\.\d+)*/g,
-	/\b(CrOS [^\s);]+) \d+(?:\.\d+)*/g,
-];
+const OS_KEYED = String.raw`\b(?:Version|Build|Mobile|FBSV)\/[0-9A-Za-z._-]+`;
+
+/** Gecko's revision, `rv:133.0`: Firefox's version. */
+const GECKO_REVISION = String.raw`\brv:\d+(?:\.\d+)*`;
 
 /**
- * A product's version after its slash, digits only: `Chrome/131.0.0.0`,
- * `Version/18.1`, `Firefox/133.0`, `SamsungBrowser/26.0`, `Gecko/20100101`,
- * `FBAV/470.0.0.37.106`, `Electron/33.2.1`, `MyApp/v2.3`. A token after a
+ * A product's version after its slash, digits only, stripped: a browser's
+ * (`Chrome/131.0.0.0`, `CriOS/131.0.6778.73`, `Firefox/133.0`,
+ * `Edg/131.0.0.0`, `SamsungBrowser/26.0`), an app's (`FBAV/470.0.0.37.106`
+ * and its builds `FBBV/` and `FBRV/`, `Slack/4.41.105`, `Electron/33.2.1`,
+ * `MyApp/v2.3`), and WeChat's with the build after it,
+ * `MicroMessenger/8.0.47(0x18002f2f)`; and the tokens that never move
+ * (`Mozilla/5.0`, `AppleWebKit/537.36`, `Gecko/20100101`). A token after a
  * slash with a letter in it stays: Facebook's `FBDV/iPhone15,2` and
  * `FBCA/armeabi-v7a` are the device, `FBLC/en_US` its language.
  */
-const SLASHED_VERSION = /\/v?\d+(?:[._]\d+)*/g;
+const SLASHED_VERSION = String.raw`\/v?\d+(?:[._]\d+)*(?:\(0x[0-9a-fA-F]+\))?`;
 
 /**
- * A version standing alone, three parts or more: an app's
+ * A version standing alone, three parts or more, stripped: an app's
  * `Instagram 320.0.0.34.109`. Two parts are left, as models are named so:
  * `Nokia 6.1 Plus` and `Nokia 8.3 Plus` are two phones.
  */
-const BARE_VERSION = /(?<=^|[\s(;])\d+(?:\.\d+){2,}(?=$|[\s);])/g;
+const BARE_VERSION = String.raw`(?<=^|[\s(;])\d+(?:\.\d+){2,}(?=$|[\s);])`;
 
 /**
- * The user agent the hash is given: the visitor's own, its versions taken
- * out, everything else as sent. `Mozilla/5.0 (Windows NT 10.0; Win64; x64)
- * AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36` is
- * `Mozilla/ (Windows NT 10.0; Win64; x64) AppleWebKit/ (KHTML, like Gecko)
- * Chrome/ Safari/`, whichever Chrome it is.
+ * An app's build number, six digits or more, standing last in its
+ * parentheses, stripped: Instagram for Android's `; 536988435)`, which
+ * moves on every update of the app.
+ */
+const APP_BUILD = String.raw`(?<=; )\d{6,}(?=\))`;
+
+/**
+ * One pass over the user agent, the kept tokens matched first where they
+ * begin, so that a version they hold is never read as a product's.
+ */
+const READ = new RegExp(
+	`(${OS_VERSION}|${OS_KEYED})|(${GECKO_REVISION})|(${SLASHED_VERSION})|${BARE_VERSION}|${APP_BUILD}`,
+	"g",
+);
+
+/**
+ * The user agent the hash is given: the visitor's own, without the
+ * versions that change during a day, a browser's and an app's, and with
+ * the operating system's. `Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like
+ * Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73
+ * Mobile/15E148 Safari/604.1` is `Mozilla/ (iPhone; CPU iPhone OS 18_1 like
+ * Mac OS X) AppleWebKit/ (KHTML, like Gecko) CriOS/ Mobile/15E148
+ * Safari/`, whichever Chrome it is, and another on iOS 18.2.
  *
  * It leaves a version it does not recognise rather than take what may be a
  * device's: a version left costs what it always did, a new id on that
  * update, where a model taken would merge two devices that were apart.
  */
 export function userAgentForHash(userAgent: string): string {
-	let read = userAgent
-		.replace(KEYED_BUILD, "$1/")
-		.replace(GECKO_REVISION, "rv:")
-		.replace(SLASHED_VERSION, "/");
-	for (const pattern of OS_VERSIONS) read = read.replace(pattern, "$1");
-	return read.replace(BARE_VERSION, "");
+	return userAgent.replace(
+		READ,
+		(_match, kept: string | undefined, revision: string | undefined, slashed: string | undefined) =>
+			kept ?? (revision !== undefined ? "rv:" : slashed !== undefined ? "/" : ""),
+	);
+}
+
+/**
+ * How a day's hash reads the address and the user agent, kept with that
+ * day's salt (`DaySalt`), so that every hash of a day reads them one way:
+ *
+ * - **0, PostHog's**: both exactly as the request carries them. A salt kept
+ *   with no scheme, made before schemes were kept, is read so, as it was
+ *   used so.
+ * - **1, Plovent's**: `addressForHash` and `userAgentForHash`. Every salt
+ *   made since.
+ *
+ * Changing how either reads a visitor is a new scheme, made the current
+ * one, the old one kept here until the last salt made under it is gone, 108
+ * hours after its day began: then the change starts at a day's salt, and a
+ * day's visitors are never split by its deploy.
+ */
+export type HashScheme = 0 | 1;
+
+/** PostHog's: the address and user agent as the request carries them. */
+export const POSTHOG_SCHEME: HashScheme = 0;
+
+/** The scheme every new salt is made under. */
+export const CURRENT_SCHEME: HashScheme = 1;
+
+/**
+ * The scheme a salt was kept with: none, from before schemes were kept, is
+ * PostHog's; one this code does not know, made by a later deploy since
+ * rolled back, is read as the current, the nearest it has.
+ */
+export function schemeOf(kept: unknown): HashScheme {
+	if (kept === null || kept === undefined) return POSTHOG_SCHEME;
+	return kept === 0 || kept === 1 ? kept : CURRENT_SCHEME;
+}
+
+/** The address and user agent a hash is given, read by its day's scheme. */
+export function inputsForHash(
+	scheme: HashScheme,
+	ip: string,
+	userAgent: string,
+	network: VisitorNetwork | null | undefined,
+): { ip: string; userAgent: string } {
+	if (scheme === POSTHOG_SCHEME) return { ip, userAgent };
+	return { ip: addressForHash(ip, network), userAgent: userAgentForHash(userAgent) };
 }
