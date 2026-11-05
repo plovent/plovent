@@ -16,10 +16,11 @@ import { LOCAL_CATALOG } from "./catalog.ts";
 import { checkDialect } from "./dialect.ts";
 import { DuckDbEngine } from "./duckdb.ts";
 import { type FilterNode, filterNames } from "./filters.ts";
-import { actorsPlan } from "./actors.ts";
+import { type ActorRows, actorsPlan, MATCHED_FIELD, matchedEvents } from "./actors.ts";
 import { type Made as MadeEvent, type MadeGroup, madeEngine } from "./made.fixture.ts";
 import { firstStep, referenceResults, type Result, type UdfEvent } from "./funnel-udf.fixture.ts";
 import {
+	type FunnelCell,
 	funnelActorRows,
 	type FunnelExclusion,
 	type FunnelLine,
@@ -523,6 +524,52 @@ function referenceTimes(fixture: Fixture, query: FunnelQuery): FunnelTimes {
 
 const key = (line: FunnelLine) => `${line.kind}/${line.bucket}`;
 
+/** A funnel's actor's matched event, as its key carries it: its time in µs, id, session and window. */
+function keyed(row: Record<string, unknown>) {
+	const text = typeof row.matched_event === "string" ? row.matched_event : "";
+	const [us, id, session, window] = text.split(String.fromCharCode(MATCHED_FIELD));
+	return {
+		us: us ? Number(us) : null,
+		id: id || null,
+		session: session || null,
+		window: window || null,
+	};
+}
+
+/**
+ * A cell's actors' matched events, found as they were before their attempts
+ * carried them: the funnel's events joined again to each actor at the step's
+ * time, the least id of those that are the step, or of an unordered
+ * funnel's any step; as `ids`, all of them. Where the step's event must
+ * have the line's value — each event in its own value's funnel, or the
+ * attributed step — of those with it (`valued`), where a line has one.
+ */
+function joinedAgain(query: FunnelQuery, cell: FunnelCell, rows: ActorRows) {
+	const step = cell.step ?? 1;
+	let at = cell.dropped ? step - 1 : step;
+	while (cell.dropped && query.steps[at - 1]?.optional) at--;
+	const is = query.order === "unordered" ? "m.o > 0" : `m.s${at} = 1`;
+	const attribution = query.breakdown?.cohorts ? undefined : query.breakdown?.attribution;
+	const ownValue =
+		attribution?.type === "all_events" ||
+		(attribution?.type === "step" && attribution.step === at && query.order !== "unordered");
+	const line =
+		cell.kind === 1 ? "m.v IS NULL" : cell.kind === 0 ? `m.v = '${cell.bucket ?? ""}'` : null;
+	const valued = ownValue ? line : "TRUE";
+	return {
+		valued: valued !== null,
+		sql: `WITH ${rows.ctes.join(",\n")}
+SELECT a.actor,
+    first(m.msid ORDER BY m.meid) FILTER (WHERE ${valued ?? "TRUE"}) AS msid,
+    min(m.meid) FILTER (WHERE ${valued ?? "TRUE"}) AS meid,
+    first(m.mwid ORDER BY m.meid) FILTER (WHERE ${valued ?? "TRUE"}) AS mwid,
+    list(m.meid) AS ids
+FROM (${rows.sql}) a
+LEFT JOIN ev m ON m.person = a.actor AND m.ts = a.ts AND ${is}
+GROUP BY a.actor`,
+	};
+}
+
 describe.skipIf(!hasDuckDb())("funnels, through DuckDB, against PostHog's funnel function", () => {
 	let dir = "";
 	let engine: DuckDbEngine;
@@ -655,8 +702,12 @@ describe.skipIf(!hasDuckDb())("funnels, through DuckDB, against PostHog's funnel
 						const index = result?.uuids?.[(dropped ? step - 1 : step) - 1];
 						expect(index, `${query.order} ${String(row.actor)}`).toBeDefined();
 						const event = fixture.events[index as number];
-						expect(row.meid).toBe(event?.event_id);
-						expect(row.msid ?? null).toBe(event?.session_id ?? null);
+						const carried = keyed(row);
+						expect(carried.id).toBe(event?.event_id);
+						expect(carried.session).toBe(event?.session_id || null);
+						// Its key's time is the step's, to the microsecond.
+						expect(carried.us).toBe(Math.round((event?.timestamp ?? 0) * 1000));
+						if (carried.session) expect(matchedEvents(row)).toHaveLength(1);
 						checked++;
 					}
 				}
@@ -673,6 +724,152 @@ describe.skipIf(!hasDuckDb())("funnels, through DuckDB, against PostHog's funnel
 			),
 		).toEqual([]);
 	});
+
+	const browser = { type: "event" as const, key: "$browser" };
+	const PV = { event: "$pageview" };
+	const CLICK = { event: "click" };
+	const SIGNUP = { event: "signup" };
+	/** Every kind of funnel a matched event is carried through, made when run (`PRO` is below). */
+	const carriedThrough: Array<[string, () => FunnelQuery]> = [];
+	for (const order of ["ordered", "strict", "unordered"] as const) {
+		carriedThrough.push([order, () => funnel({ order })]);
+		carriedThrough.push([
+			`${order}, in a day`,
+			() => funnel({ order, conversion_window_s: 86_400 }),
+		]);
+		carriedThrough.push([
+			`${order}, purchase excluded`,
+			() => funnel({ order, exclusions: [{ event: "purchase", from: 1, to: 3 }] }),
+		]);
+		carriedThrough.push([
+			`${order}, of companies`,
+			() => funnel({ order, aggregation: "company" }),
+		]);
+		// A strict funnel's lines are its slowest: two, where its step's value counts.
+		if (order === "strict") {
+			for (const attribution of [{ type: "all_events" }, { type: "step", step: 2 }] as const) {
+				carriedThrough.push([
+					`${order}, by browser, ${attribution.type}`,
+					() => funnel({ order, breakdown: { property: browser, limit: 2, attribution } }),
+				]);
+			}
+			continue;
+		}
+		carriedThrough.push([
+			`${order}, by cohort`,
+			() =>
+				funnel({
+					order,
+					breakdown: {
+						property: browser,
+						limit: 25,
+						attribution: { type: "first_touch" },
+						cohorts: [
+							{ key: "1", plan: PRO },
+							{ key: "all", plan: null },
+						],
+					},
+				}),
+		]);
+		for (const attribution of [
+			{ type: "first_touch" },
+			{ type: "last_touch" },
+			{ type: "all_events" },
+			{ type: "step", step: order === "unordered" ? 1 : 2 },
+		] as const) {
+			carriedThrough.push([
+				`${order}, by browser, ${attribution.type}`,
+				() => funnel({ order, breakdown: { property: browser, limit: 2, attribution } }),
+			]);
+		}
+	}
+	carriedThrough.push([
+		"ordered, click excluded from 1 to 2",
+		() => funnel({ exclusions: [{ event: "click", from: 1, to: 2 }] }),
+	]);
+	carriedThrough.push([
+		"strict, purchase excluded from 2 to 3",
+		() => funnel({ order: "strict", exclusions: [{ event: "purchase", from: 2, to: 3 }] }),
+	]);
+	for (const order of ["ordered", "strict"] as const) {
+		carriedThrough.push([
+			`${order}, click optional`,
+			() => funnel({ order, steps: [PV, { ...CLICK, optional: true }, SIGNUP] }),
+		]);
+		carriedThrough.push([
+			`${order}, click optional, by browser`,
+			() =>
+				funnel({
+					order,
+					steps: [PV, { ...CLICK, optional: true }, SIGNUP],
+					breakdown: { property: browser, limit: 2, attribution: { type: "first_touch" } },
+				}),
+		]);
+	}
+	carriedThrough.push([
+		"a first-time step",
+		() => funnel({ steps: [PV, { ...CLICK, math: "first_time_for_user" }, SIGNUP] }),
+	]);
+	carriedThrough.push(["a repeated step", () => funnel({ steps: [PV, PV, SIGNUP] })]);
+
+	/**
+	 * Every funnel's matched events carried with its attempts, against the
+	 * event found again as it was before they were: the funnel's events joined
+	 * to each actor at the step's time, the least id of those that are the
+	 * step (of an unordered funnel, any step). Its events read no more often
+	 * than without them.
+	 */
+	it.each(carriedThrough)(
+		"carries each actor's matched event with its attempt: %s",
+		async (_, made) => {
+			const query = made();
+			const local = { project: "test", catalog: LOCAL_CATALOG, dialect: "duckdb" } as const;
+			const lines = query.breakdown
+				? readFunnel(query, (await engine.run(funnelQuery(query, local))).rows)
+				: [{ kind: 0, bucket: null }];
+			let checked = 0;
+			for (const line of lines) {
+				const which = query.breakdown
+					? { kind: line.kind, ...(line.bucket === null ? {} : { bucket: line.bucket }) }
+					: {};
+				for (let step = 1; step <= query.steps.length; step++) {
+					for (const dropped of step > 1 ? [false, true] : [false]) {
+						const cell = { step, ...(dropped ? { dropped } : {}), ...which } as FunnelCell;
+						const label = JSON.stringify(cell);
+						const rows = funnelActorRows(query, { ...cell, matched: true }, local);
+						const page = actorsPlan(rows, { limit: 10_000 }, local);
+						const plain = actorsPlan(funnelActorRows(query, cell, local), { limit: 10_000 }, local);
+						const reads = (plan: typeof page) =>
+							plan.scans?.filter((scan) => scan.table === "events").length;
+						expect(reads(page), label).toBe(reads(plain));
+						const got = (await engine.run(page)).rows;
+						expect(got.length, label).toBe((await engine.run(plain)).rows.length);
+						const again = joinedAgain(query, cell, rows);
+						const want = new Map(
+							(await engine.run({ ...page, sql: again.sql })).rows.map((row) => [
+								String(row.actor),
+								row,
+							]),
+						);
+						for (const row of got) {
+							const found = want.get(String(row.actor));
+							const carried = keyed(row);
+							checked++;
+							if (!again.valued) {
+								// "Other"'s values are many: one of the step's events at its time.
+								expect(found?.ids as unknown[], label).toContain(carried.id);
+								continue;
+							}
+							expect(carried.id, `${label} ${String(row.actor)}`).toBe(found?.meid ?? null);
+							expect(carried.session, label).toBe(found?.msid || null);
+							expect(carried.window, label).toBe(found?.mwid || null);
+						}
+					}
+				}
+			}
+			expect(checked).toBeGreaterThan(10);
+		},
+	);
 
 	/**
 	 * The SQL's answer against PostHog's function. Where the steps repeat an
