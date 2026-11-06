@@ -3987,9 +3987,11 @@ const ActivityScopeField = v.pipe(
 		"Alert",
 		"EventDefinition",
 		"PropertyDefinition",
+		"Project",
+		"ProjectSecretAPIKey",
 	]),
 	v.description(
-		"What the change was of: a flag, an experiment (a web experiment among them), a cohort, whose conditions decide whom the flags reading it reach, an insight's or a dashboard's share link (§5.47), a project skill, or a destination, whose limited credentials' writes are asked of a person (§5.44, §5.25), an insight, a dashboard or an alert a person made, whose limited credentials' changes are (§5.45), or an event's or a property's written definition (§4.6)",
+		"What the change was of: a flag, an experiment (a web experiment among them), a cohort, whose conditions decide whom the flags reading it reach, an insight's or a dashboard's share link (§5.47), a project skill, or a destination, whose limited credentials' writes are asked of a person (§5.44, §5.25), an insight, a dashboard or an alert a person made, whose limited credentials' changes are (§5.45), an event's or a property's written definition (§4.6), the project's monthly budget (§3.10), or a proxy secret issued or revoked (§8)",
 	),
 );
 const ExposureField = v.pipe(

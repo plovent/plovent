@@ -3370,10 +3370,10 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	issueToken: (a) => issue(a, issued(a.store)),
 	revokeToken: async (a) => {
 		const store = issued(a.store);
+		const record = (await store.list()).find((candidate) => candidate.id === a.id);
 		// Another project's token is none of this one's business: as if there were none; and
 		// to the app's person managing proxy secrets, any token but one.
 		if (a.options.projects || a.caller.proxySecretsOnly) {
-			const record = (await store.list()).find((candidate) => candidate.id === a.id);
 			if (!record || !withinReach(a, record)) throw notFound("there is no token with that id");
 			if (a.caller.proxySecretsOnly && !isProxySecret(record))
 				throw notFound("there is no proxy secret with that id");
@@ -3384,6 +3384,8 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		if (!gone) throw notFound("there is no token with that id");
 		for (const hash of [gone.hash, ...gone.minted.map((token) => token.hash)])
 			await forgetCached(a.options.tokenCache, hash);
+		// A proxy secret revoked by its own id is recorded (§5.45): none goes with its issuer.
+		if (record && isProxySecret(record)) await recordProxySecret(a, record, "deleted");
 		return new Response(null, { status: 204 });
 	},
 	health: async (a) => {
@@ -6436,6 +6438,7 @@ async function issue(a: Asked, store: TokenStore): Promise<Response> {
 		},
 		now,
 	);
+	if (proxy) await recordProxySecret(a, record, "created");
 	return json(
 		{
 			...tokenOf(record, defaultProjectsOf(a)),
@@ -6450,6 +6453,45 @@ async function issue(a: Asked, store: TokenStore): Promise<Response> {
 		},
 		201,
 	);
+}
+
+/**
+ * A proxy secret issued or revoked (§8), in its own project's activity record
+ * (§5.45), as `ProjectSecretAPIKey`: whoever did it, an API token, an agent or
+ * the app's person, as any change is. Never the secret or its hash: its id,
+ * label, project and times. Not an agent write: no limit of the policy's
+ * counts it. Recorded nowhere where the project has no flags object.
+ */
+async function recordProxySecret(
+	a: Asked,
+	record: TokenRecord,
+	activity: "created" | "deleted",
+): Promise<void> {
+	const project = record.projects?.[0] ?? projectOf(a.env);
+	const own = a.options.projects?.list().find((candidate) => candidate.id === project);
+	const at: Asked =
+		own && project !== projectOf(a.env) ? { ...a, ...forProject(a.env, a.options, own) } : a;
+	if (!at.options.flags?.recordActivity) return;
+	const kept = {
+		id: record.id,
+		label: record.label,
+		project,
+		created_at: iso(record.created_at),
+		expires_at: record.expires_at === null ? null : iso(record.expires_at),
+	};
+	await at.options.flags.recordActivity({
+		at: a.now(),
+		scope: "ProjectSecretAPIKey",
+		item_id: record.id,
+		item_key: record.label,
+		activity,
+		note: agentWrites.noteOf(writesAsked(at)),
+		before: activity === "created" ? null : kept,
+		after: activity === "created" ? kept : null,
+		before_version: null,
+		after_version: null,
+		experiment_id: null,
+	});
 }
 
 /** What the app's person managing a project's proxy secrets may ask (§8): listing, issuing, revoking. */

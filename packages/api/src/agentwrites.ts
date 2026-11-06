@@ -1104,6 +1104,8 @@ const SCOPES_READ = new Set<string>([
 	"Alert",
 	"EventDefinition",
 	"PropertyDefinition",
+	"Project",
+	"ProjectSecretAPIKey",
 ]);
 
 /** The record's page asked: filters, then a page of 1 to 500, 100 unless sent. */
@@ -1113,7 +1115,7 @@ function queryOf(url: URL, fixed: Partial<ActivityQuery>): ActivityQuery {
 	if (scope !== null && !SCOPES_READ.has(scope)) {
 		throw invalid(
 			"invalid_choice",
-			"`scope` is FeatureFlag, Experiment, Cohort, Insight, Dashboard, Skill, Destination, Alert, EventDefinition or PropertyDefinition",
+			"`scope` is FeatureFlag, Experiment, Cohort, Insight, Dashboard, Skill, Destination, Alert, EventDefinition, PropertyDefinition, Project or ProjectSecretAPIKey",
 			"scope",
 		);
 	}
@@ -1342,7 +1344,8 @@ async function changedSince(store: FlagStore, entry: ActivityEntry): Promise<Api
 /**
  * Whether a revert's scope is a flag's, an experiment's or a cohort's: what
  * it needs to be made. A share link's entry is never put back (§5.47), and
- * is refused with its object's write scope held.
+ * is refused with its object's write scope held; a proxy secret's (§8) with
+ * `token:write`, which issues and revokes one.
  */
 export async function revertScope(store: FlagStore, id: string) {
 	const { scope } = await entryAt(store, id);
@@ -1364,7 +1367,9 @@ export async function revertScope(store: FlagStore, id: string) {
 									? "event_definition:write"
 									: scope === "PropertyDefinition"
 										? "property_definition:write"
-										: "experiment:write";
+										: scope === "ProjectSecretAPIKey"
+											? "token:write"
+											: "experiment:write";
 }
 
 /** `POST /v0/activity/{id}/revert`: a change put back, itself an entry that can be put back. */

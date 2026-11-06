@@ -10,7 +10,7 @@ import * as v from "valibot";
 import { describe, expect, it } from "vitest";
 import { type ApiEnv, type ApiOptions, handleApi } from "./api.ts";
 import { type Operation, OPERATIONS } from "./operations.ts";
-import { SCOPES } from "./scopes.ts";
+import { type Grant, SCOPES } from "./scopes.ts";
 import type { People, PersonView } from "./people.ts";
 import type { Health } from "./health.ts";
 import { iso } from "./time.ts";
@@ -1103,6 +1103,152 @@ describe("tokens", () => {
 			scopes: ["capture:proxy"],
 		});
 		expect(denied.body).toMatchObject({ code: "missing_scope", extra: { scope: "project:write" } });
+	});
+
+	describe("proxy secrets in the activity record (§5.45)", () => {
+		const recording = () => {
+			const p = setup({ options: { flags: new MemoryFlagStore() } });
+			const entries = async () =>
+				at((await p.call("GET", "/v0/activity", { token: ADMIN })).body, "entries") as Array<
+					Record<string, unknown>
+				>;
+			const made = async (token: string, scopes: string[], label = scopes.join(" ")) => {
+				const { status, body } = await p.call("POST", "/v0/tokens", {
+					token,
+					body: { label, scopes },
+				});
+				expect(status, JSON.stringify(body)).toBe(201);
+				return { id: at(body, "id") as string, token: at(body, "token") as string };
+			};
+			return { ...p, entries, made };
+		};
+
+		it("record a proxy secret's issuing, whoever issues it", async () => {
+			const p = recording();
+			const issuer = await p.made(ADMIN, ["token:write", "project:write"], "an agent");
+			const secret = await p.made(issuer.token, ["capture:proxy"], "shop: Vercel");
+			const [entry] = await p.entries();
+			expect(entry).toMatchObject({
+				scope: "ProjectSecretAPIKey",
+				item_id: secret.id,
+				item_key: "shop: Vercel",
+				activity: "created",
+				principal: { id: issuer.id, label: "an agent" },
+				limited: true,
+				exposure: "none",
+				reversible: false,
+			});
+			// The app's person, as any other.
+			const keeper = {
+				id: "oauth:user-1",
+				label: "Ada",
+				scopes: ["token:write", "project:write"] as Grant[],
+				template: "custom",
+				limited: true,
+				projects: ["test"],
+				proxySecretsOnly: true,
+			};
+			const theirs = await handleApi(
+				new Request("https://example.com/v0/tokens", {
+					method: "POST",
+					headers: { "content-type": "application/json", "x-plovent-intent": "the nginx box" },
+					body: JSON.stringify({ label: "shop: nginx", scopes: ["capture:proxy"] }),
+				}),
+				ENV,
+				{ ...p.options, caller: keeper },
+			);
+			expect(theirs?.status).toBe(201);
+			expect((await p.entries())[0]).toMatchObject({
+				scope: "ProjectSecretAPIKey",
+				item_key: "shop: nginx",
+				activity: "created",
+				principal: { id: "oauth:user-1", label: "Ada" },
+				reason: "the nginx box",
+			});
+		});
+
+		it("record a proxy secret revoked by its own id, and none its issuer's revocation leaves", async () => {
+			const p = recording();
+			const issuer = await p.made(ADMIN, ["token:write", "project:write"]);
+			const secret = await p.made(issuer.token, ["capture:proxy"], "shop: Vercel");
+			expect((await p.call("DELETE", `/v0/tokens/${issuer.id}`, { token: ADMIN })).status).toBe(
+				204,
+			);
+			expect((await p.entries()).map((entry) => entry.activity)).toEqual(["created"]);
+			expect((await p.call("DELETE", `/v0/tokens/${secret.id}`, { token: ADMIN })).status).toBe(
+				204,
+			);
+			const [entry] = await p.entries();
+			expect(entry).toMatchObject({
+				scope: "ProjectSecretAPIKey",
+				item_id: secret.id,
+				item_key: "shop: Vercel",
+				activity: "deleted",
+				principal: { id: "admin" },
+				limited: false,
+			});
+		});
+
+		it("record nothing of any other token, issued or revoked", async () => {
+			const p = recording();
+			const token = await p.made(ADMIN, ["query:read"]);
+			await p.made(ADMIN, ["agent"]);
+			expect((await p.call("DELETE", `/v0/tokens/${token.id}`, { token: ADMIN })).status).toBe(204);
+			expect(await p.entries()).toEqual([]);
+		});
+
+		it("keep the secret's id, label, project and times, never the secret or its hash", async () => {
+			const p = recording();
+			const secret = await p.made(ADMIN, ["capture:proxy"], "shop: Vercel");
+			await p.call("DELETE", `/v0/tokens/${secret.id}`, { token: ADMIN });
+			const [revoked, issued] = await p.entries();
+			const kept = {
+				id: secret.id,
+				label: "shop: Vercel",
+				project: "test",
+				created_at: iso(NOW),
+				expires_at: null,
+			};
+			for (const [entry, side] of [
+				[issued, "after"],
+				[revoked, "before"],
+			] as const) {
+				const whole = (await p.call("GET", `/v0/activity/${String(entry?.id)}`, { token: ADMIN }))
+					.body as Record<string, unknown>;
+				expect(whole[side]).toEqual(kept);
+				expect(whole[side === "after" ? "before" : "after"]).toBeNull();
+				const text = JSON.stringify(whole);
+				expect(text).not.toContain(secret.token);
+				expect(text).not.toContain(secret.token.slice(4));
+				expect(text).not.toContain(await hashOf(secret.token));
+			}
+		});
+
+		it("refuse to put either back: a revoked secret is gone, an issued one is revoked", async () => {
+			const p = recording();
+			const secret = await p.made(ADMIN, ["capture:proxy"], "shop: Vercel");
+			await p.call("DELETE", `/v0/tokens/${secret.id}`, { token: ADMIN });
+			const [revoked, issued] = await p.entries();
+			for (const [entry, says] of [
+				[issued, "DELETE /v0/tokens/{id}"],
+				[revoked, "gone for good"],
+			] as const) {
+				const refused = await p.call("POST", `/v0/activity/${String(entry?.id)}/revert`, {
+					token: ADMIN,
+				});
+				expect(refused.status).toBe(409);
+				expect(refused.body).toMatchObject({ code: "conflict" });
+				expect(at(refused.body, "detail")).toContain(says);
+			}
+			// Asked with `token:write`, what issues and revokes one.
+			const reader = await p.made(ADMIN, ["activity_log:read", "project:write"]);
+			const scoped = await p.call("POST", `/v0/activity/${String(issued?.id)}/revert`, {
+				token: reader.token,
+			});
+			expect(scoped.status).toBe(403);
+			expect(scoped.body).toMatchObject({ extra: { scope: "token:write" } });
+			expect(await p.entries()).toHaveLength(2);
+		});
 	});
 
 	it("are only ADMIN_TOKEN where the deployment has no token object", async () => {
