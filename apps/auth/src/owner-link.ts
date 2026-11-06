@@ -31,6 +31,13 @@
  *   still let someone back in. Either way the account page says when the
  *   last was made, for thirty days, and it is logged as an error, a Workers
  *   Issue. The account's scopes and projects stay as they were.
+ * - `POST /api/auth/sign-in/email-link` emails a person who asks, by their
+ *   address, a link of the same kind: a forgotten password or a lost
+ *   passkey's way back, from the sign-in page, with no one else's help. Only
+ *   to the account's own address, so asking for one takes over nothing. The
+ *   answer is the same whether the account exists or not, one is sent an
+ *   account a minute at most, besides `/sign-in/*`'s rate limit, and none
+ *   where the Worker has no email.
  * - `GET /api/auth/agents` says how many agents the person signed in has
  *   let act for them, by consenting at `/consent`, for the app's first steps
  *   to tick connecting one.
@@ -141,8 +148,19 @@ export const recoveryLinkMadeOf = (userId: string) => `recovery-link-made:${user
 /** How long the account page says a recovery link was made. */
 const MADE_SHOWN_MS = 30 * 24 * 3600_000;
 
-/** A recovery link's email to the account it was made for, carrying the link itself. */
-function recoveryLinkEmail(origin: string, url: string, expiresAt: string) {
+/** How often an account may be emailed a link it asked for. */
+const EMAILED_EVERY_MS = 60_000;
+/** Where an account's last link it asked for is noted, till another may be sent. */
+const emailedOf = (userId: string) => `email-link-sent:${userId}`;
+
+/** A sign-in link's email to the account it was made for, carrying the link itself. */
+function signInLinkEmail(
+	origin: string,
+	url: string,
+	expiresAt: string,
+	/** Who asked: the person, from the sign-in page, or whoever runs the deployment. */
+	asker: "self" | "admin",
+) {
 	const host = new URL(origin).host;
 	const until = new Intl.DateTimeFormat("en", {
 		dateStyle: "medium",
@@ -152,10 +170,14 @@ function recoveryLinkEmail(origin: string, url: string, expiresAt: string) {
 	return {
 		subject: `Your sign-in link for ${host}`,
 		text: [
-			`Whoever runs Plovent on ${host} made you a link to get back into your account:`,
+			asker === "self"
+				? `Here's the link you asked for, to sign in to Plovent on ${host}:`
+				: `Whoever runs Plovent on ${host} made you a link to get back into your account:`,
 			url,
 			`It signs you in once, until ${until} UTC. Then add a passkey, or set a new password, so you can sign in again. Keep it to yourself: whoever opens it is signed in as you.`,
-			`If you didn't ask for it, don't open it, and tell whoever runs the deployment: their ADMIN_TOKEN may have leaked, and should be replaced.`,
+			asker === "self"
+				? "If you didn't ask for it, ignore this email: the link works only for whoever reads it, and expires on its own."
+				: "If you didn't ask for it, don't open it, and tell whoever runs the deployment: their ADMIN_TOKEN may have leaked, and should be replaced.",
 		].join("\n\n"),
 	};
 }
@@ -305,7 +327,7 @@ export function ownerLink(
 						return ctx.json({ ...made, emailed: false });
 					}
 					// Email on: to the account's own address alone, so the asker never holds it.
-					const email = recoveryLinkEmail(origin, made.url, made.expires_at);
+					const email = signInLinkEmail(origin, made.url, made.expires_at, "admin");
 					if (!(await mail(known.user.email, email.subject, email.text))) {
 						// Spent, never handed back instead: a failed send must not yield the link.
 						await adapter.deleteVerificationByIdentifier(
@@ -318,6 +340,40 @@ export function ownerLink(
 					}
 					logged("emailed to the account");
 					return ctx.json({ emailed: true, expires_at: made.expires_at, user: made.user });
+				},
+			),
+			emailSignInLink: createAuthEndpoint(
+				"/sign-in/email-link",
+				{ method: "POST", body: z.object({ email: z.string().email().max(254) }) },
+				async (ctx) => {
+					if (!mail) {
+						throw new APIError("NOT_FOUND", {
+							message:
+								"This deployment doesn't send email. Whoever runs it can make you a recovery link.",
+						});
+					}
+					// The same answer either way, so asking says nothing of who has an account.
+					const sent = ctx.json({ sent: true });
+					const adapter = ctx.context.internalAdapter;
+					const known = await adapter.findUserByEmail(ctx.body.email.toLowerCase());
+					if (!known || signedInTokenOf(known.user.email) !== null) return sent;
+					const last = await adapter.findVerificationValue(emailedOf(known.user.id));
+					if (last && new Date(last.expiresAt).getTime() > Date.now()) return sent;
+					await adapter.deleteVerificationByIdentifier(emailedOf(known.user.id));
+					await adapter.createVerificationValue({
+						identifier: emailedOf(known.user.id),
+						value: known.user.id,
+						expiresAt: new Date(Date.now() + EMAILED_EVERY_MS),
+					});
+					const made = await linkFor(adapter, known.user);
+					const email = signInLinkEmail(origin, made.url, made.expires_at, "self");
+					if (!(await mail(known.user.email, email.subject, email.text))) {
+						// Spent: unsent, it signs no one in. Asked again after the minute, another.
+						await adapter.deleteVerificationByIdentifier(
+							await identifierOf(made.url.slice(made.url.indexOf("#") + 1)),
+						);
+					}
+					return sent;
 				},
 			),
 			ownAgents: createAuthEndpoint("/agents", { method: "GET" }, async (ctx) => {

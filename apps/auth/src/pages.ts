@@ -20,6 +20,7 @@ import {
 	WRITES,
 } from "./scopes.ts";
 import { notSetUp, recoveryLinkMadeOf, SET_UP, setUp, waysIn } from "./owner-link.ts";
+import { mailerOf } from "./notify.ts";
 import { recoveringOf } from "./recovery.ts";
 import { recheckSignedIn, signedInTokenOf } from "./token-sign-in.ts";
 
@@ -219,6 +220,7 @@ const next = (() => { const n = new URLSearchParams(location.search).get("next")
 const on = (id, fn) => document.getElementById(id)?.addEventListener("submit", async (e) => { e.preventDefault(); try { await fn(new FormData(e.target)); } catch (err) { fail(err); } });
 on("password", async (f) => go(await call("/sign-in/email", { email: f.get("email"), password: f.get("password") }), next || undefined));
 on("token", async (f) => go(await call("/sign-in/api-token", { token: f.get("token") }), next || undefined));
+on("email-link", async (f) => { await call("/sign-in/email-link", { email: f.get("email") }); document.getElementById("link-sent").hidden = false; });
 on("recover", async (f) => { await call("/sign-in/recovery-code", { email: f.get("email"), code: f.get("code") }); location.href = "/account"; });
 on("access", async () => go(await call("/sign-in/social", { provider: "${ACCESS_PROVIDER}", callbackURL: next || "/" })));
 on("passkey", async () => {
@@ -245,8 +247,14 @@ export function signIn(env: Env): Response {
 ${access}</div>
 <details><summary>Sign in with an API token</summary>
 <form id="token"><label for="t">API token</label><input id="t" name="token" type="password" autocomplete="off" required><p class="muted">Checked, never stored. You can grant only what it holds, while it lasts. Not <code>ADMIN_TOKEN</code>.</p><button class="secondary full">Sign in with the token</button></form></details>
-<details><summary>Lost your passkey or password?</summary>
-<form id="recover"><label for="re">Email</label><input id="re" name="email" type="email" autocomplete="username" required><label for="rc">Recovery code</label><input id="rc" name="code" autocomplete="one-time-code" spellcheck="false" required><p class="muted">Each code signs in once. Then add a new passkey, or replace your password. Lost your codes too? Whoever runs this deployment can send you a recovery link.</p><button class="secondary full">Sign in with the code</button></form></details>`,
+<details><summary>Lost your passkey or password?</summary>${
+			mailerOf(env)
+				? `<form id="email-link"><label for="le">Email</label><input id="le" name="email" type="email" autocomplete="username" required><p class="muted">We'll email you a link that signs you in once. Then add a passkey, or set a new password.</p><button class="secondary full">Email me a sign-in link</button></form>
+<p id="link-sent" class="notice" role="status" hidden>If that's an account here, a link is on its way. It works for fifteen minutes.</p>
+<div class="or">or</div>`
+				: ""
+		}
+<form id="recover"><label for="re">Email</label><input id="re" name="email" type="email" autocomplete="username" required><label for="rc">Recovery code</label><input id="rc" name="code" type="text" autocomplete="one-time-code" spellcheck="false" required><p class="muted">If you made recovery codes, each signs in once.${mailerOf(env) ? "" : " Lost them too? Whoever runs this deployment can make you a recovery link."}</p><button class="secondary full">Sign in with the code</button></form></details>`,
 		signInScript,
 	);
 }

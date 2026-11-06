@@ -51,6 +51,16 @@ page, `/approve`, is here too (API.md §5.45).
   sign in by a password, a passkey or Access; a token with full access may
   make one at any time, for an account no one has a way into yet
   (`src/owner-link.ts`).
+- **A link emailed to them**, for a person who forgot their password or
+  lost their passkey: the sign-in page's "Lost your passkey or password?"
+  asks `POST /api/auth/sign-in/email-link` with their email, and the link,
+  of the owner's kind, goes to that address alone, signing in once within
+  fifteen minutes, in which they may set a new password (their other
+  sessions signed out) or add a passkey. The answer is `{ "sent": true }`
+  whether the account exists or not; an account is emailed one a minute at
+  most, besides the `/sign-in/*` rate limit. Only where the Worker has email
+  (an `EMAIL` binding and `EMAIL_FROM`, `wrangler.example.jsonc`): otherwise
+  404, and not offered.
 - **A recovery code**, for a person who lost their passkey or forgot their
   password: `POST /api/auth/recovery-codes` makes the person signed in ten,
   shown once (copy or download them), each signing in once
@@ -118,7 +128,7 @@ table, so that every isolate counts the same:
 
 | What | How many |
 | --- | --- |
-| Signing in with a password, a recovery code, a token or Access (`/sign-in/*`) | 3 in 10 seconds, an address and path (Better Auth's own) |
+| Signing in with a password, a recovery code, a token or Access, or asking for an emailed link (`/sign-in/*`) | 3 in 10 seconds, an address and path (Better Auth's own) |
 | Registering a client | 10 an hour (`REGISTRATIONS_PER_HOUR`) |
 | Redeeming or refreshing a token | 20 a minute; authorizing 30 (the OAuth provider's own) |
 | Anything else | 100 in 10 seconds |

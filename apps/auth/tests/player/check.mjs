@@ -66,7 +66,10 @@ function configs() {
 			// Made for this run, and never kept: a local Worker's own signing secret.
 			BETTER_AUTH_SECRET: crypto.randomUUID() + crypto.randomUUID(),
 			ALLOW_DYNAMIC_REGISTRATION: "false",
+			// Email, as plovent-test's: wrangler dev keeps what it would send, sending nothing.
+			EMAIL_FROM: "Plovent <alerts@example.com>",
 		},
+		send_email: [{ name: "EMAIL" }],
 		d1_databases: [
 			{
 				binding: "AUTH_DB",
@@ -201,6 +204,10 @@ async function main() {
 			new URL(page.url()).pathname === "/sign-in",
 			page.url(),
 		);
+		// A way back for a forgotten password or a lost passkey: a link emailed, where the Worker sends email.
+		await page.click("summary:has-text('Lost your passkey or password?')");
+		check("a sign-in link is offered by email", await page.isVisible("#email-link button"));
+		await page.screenshot({ path: path.join(scratch, "sign-in.png"), fullPage: true });
 		await page.fill("#email", email);
 		await page.fill("#pw", password);
 		await Promise.all([

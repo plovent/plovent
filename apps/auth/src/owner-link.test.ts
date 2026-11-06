@@ -340,4 +340,67 @@ describe("getting back in", () => {
 			sent.mockRestore();
 		}
 	});
+
+	it("by a link emailed to whoever asks, from the sign-in page, saying nothing of who has an account", async () => {
+		const email = "pat@example.com";
+		const first = await account(email);
+		expect(await (await SELF.fetch(`${AUTH}/sign-in`)).text()).toContain("Email me a sign-in link");
+		const ask = (to: string) => browser()("/api/auth/sign-in/email-link", post({ email: to }));
+		const sent = vi
+			.spyOn(env.EMAIL as SendEmail, "send")
+			.mockResolvedValue({ messageId: "test" } as never);
+		const message = (call: number) =>
+			(sent.mock.calls[call]?.[0] as unknown as {
+				to: string[];
+				subject: string;
+				text: string;
+			}) ?? {
+				to: [],
+				subject: "",
+				text: "",
+			};
+		try {
+			// No account, and a token's address: the same answer, and no email.
+			for (const to of ["nobody@example.com", "token-tok_0e1@tokens.invalid"]) {
+				const answer = await ask(to);
+				expect(answer.status, to).toBe(200);
+				expect(await answer.json()).toEqual({ sent: true });
+			}
+			expect(sent).not.toHaveBeenCalled();
+
+			// The account's: emailed to it alone, the link in the email, not the answer.
+			const asked = await ask("PAT@example.com");
+			expect(await asked.json()).toEqual({ sent: true });
+			expect(sent).toHaveBeenCalledTimes(1);
+			expect(message(0).to).toEqual([email]);
+			expect(message(0).text).toContain("the link you asked for");
+			const code = /\/welcome#(\S+)/.exec(message(0).text)?.[1] as string;
+			// One a minute: asked again at once, the same answer and no second email.
+			expect(await (await ask(email)).json()).toEqual({ sent: true });
+			expect(sent).toHaveBeenCalledTimes(1);
+
+			// It signs in once, and the password forgotten may be replaced.
+			const go = browser();
+			expect((await go("/api/auth/sign-in/owner-link", post({ code }))).status).toBe(200);
+			expect((await session(go))?.user.email).toBe(email);
+			const replaced = await go("/api/auth/password", post({ password: "pat-new-password-12" }));
+			expect(await replaced.json()).toMatchObject({ replaced: true });
+			expect(await session(first)).toBeNull();
+			expect((await browser()("/api/auth/sign-in/owner-link", post({ code }))).status).toBe(401);
+		} finally {
+			sent.mockRestore();
+		}
+
+		// Without email: refused, and not offered.
+		const binding = env.EMAIL;
+		env.EMAIL = undefined;
+		try {
+			expect((await ask(email)).status).toBe(404);
+			expect(await (await SELF.fetch(`${AUTH}/sign-in`)).text()).not.toContain(
+				"Email me a sign-in link",
+			);
+		} finally {
+			env.EMAIL = binding;
+		}
+	});
 });
