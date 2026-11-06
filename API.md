@@ -11554,9 +11554,10 @@ not one, or not the web's, is refused (400, `attr` `links.change`).
   skill's and a destination's change requests, §5.44, §5.25, `Insight`,
   `Dashboard` and `Alert` for those of a person's, and `EventDefinition`
   and `PropertyDefinition` for what is written about events and
-  properties, §4.6), `item_id`, `principal` (`me` for the
-  caller), `limited`, `via`, `since` and `until`, a page of 1 to 500 at a time
-  by `cursor`. `GET /v0/flags/{key}/activity` and
+  properties, §4.6, `Project` for its budget, §3.10, and
+  `ProjectSecretAPIKey` for its proxy secrets, §8), `item_id`,
+  `principal` (`me` for the caller), `limited`, `via`, `since` and `until`,
+  a page of 1 to 500 at a time by `cursor`. `GET /v0/flags/{key}/activity` and
   `GET /v0/experiments/{id}/activity` are a flag's and an experiment's,
   its flag's changes made through it among them. `GET /v0/activity/{id}` is
   one entry whole, its `changes` field by field, and whether it can be put
@@ -11569,6 +11570,14 @@ not one, or not the web's, is refused (400, `attr` `links.change`).
   so are put back by changing it back, never by themselves. A web
   experiment's writes are an `Experiment`'s, as a saved experiment's are,
   its flag before and after, its deletion among them.
+- **A proxy secret issued or revoked** (§8) **[built]** is a
+  `ProjectSecretAPIKey` entry, PostHog's name for a project's secret API
+  key, in its own project's record, whoever did it: an API token, an
+  agent, or the app's person. It keeps the secret's id, label, project,
+  `created_at` and `expires_at`, never the secret or its hash, and its
+  exposure is `none`. It is never put back: a revert is 409 `conflict`, saying to revoke an
+  issued secret by its id, or to issue another for one revoked; asked
+  without `token:write`, 403.
 - **A cohort's changes** are `Cohort` entries: made, an experiment's
   exposure cohort among them, changed and deleted, its definition whole
   before and after; and a static cohort's people added or taken out
@@ -13465,7 +13474,9 @@ every token those issued, down the line: what `created_by` shows, read
 before revoking. Each goes from the token object at once, and from each
 location's cache within the minute (below). The proxy secrets in that line
 stay: each goes only when revoked by its own id, its cached copies kept,
-as it is still live.
+as it is still live. Issuing a proxy secret, and revoking one by its id,
+is recorded in its project's activity record (§5.45, `ProjectSecretAPIKey`)
+**[built]**.
 
 - **The token itself is shown once.** It is stored as a SHA-256 hash, in a
   Durable Object with its label and scopes. PostHog stores its keys the same

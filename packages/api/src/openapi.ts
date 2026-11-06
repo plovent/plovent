@@ -1248,7 +1248,7 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 		parameters: [
 			query(
 				"scope",
-				"`FeatureFlag`, `Experiment`, `Cohort`, `Insight`, `Dashboard`, `Skill`, `Destination`, `Alert`, `EventDefinition` or `PropertyDefinition`",
+				"`FeatureFlag`, `Experiment`, `Cohort`, `Insight`, `Dashboard`, `Skill`, `Destination`, `Alert`, `EventDefinition`, `PropertyDefinition`, `Project` or `ProjectSecretAPIKey`",
 			),
 			query("item_id", "Its id or name; a property's `<type>/<key>`, `group/<index>/<key>`"),
 			...ACTIVITY_FILTERS,

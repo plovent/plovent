@@ -302,6 +302,7 @@ export const OPERATIONS = [
 			"alert:write",
 			"event_definition:write",
 			"property_definition:write",
+			"token:write",
 		],
 	},
 	// Agents' tool calls and the gaps they report (§5.48): any credential reports one.

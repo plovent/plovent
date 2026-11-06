@@ -36,6 +36,7 @@ export const ACTIVITY_SCOPES = [
 	"EventDefinition",
 	"PropertyDefinition",
 	"Project",
+	"ProjectSecretAPIKey",
 ] as const;
 /**
  * PostHog's scope names: what the record is of. A flag, whoever changes it:
@@ -54,7 +55,12 @@ export const ACTIVITY_SCOPES = [
  * definition (API.md §4.6), which the library object keeps and records here
  * after, as share links are, whoever writes it. And the project's monthly
  * budget (§3.10), whoever changes it, and a limited credential's raise asked
- * of a person.
+ * of a person. And the project's proxy secrets (API.md §8), each issued and
+ * revoked by its own id, whoever does it, through the API, an agent or the
+ * app: PostHog's name for a project's secret API key, which is what one is.
+ * Their entries keep the secret's id, label, project and times, never the
+ * secret or its hash, and are never put back: a revoked secret is gone, and
+ * an issued one is revoked.
  */
 export type ActivityScope = (typeof ACTIVITY_SCOPES)[number];
 
@@ -436,6 +442,15 @@ export function reversibility(
 				"A destination is put back by changing it back, or turned off: what it sent stays sent.",
 		};
 	}
+	if (scope === "ProjectSecretAPIKey") {
+		return {
+			reversible: false,
+			irreversible:
+				activity === "deleted"
+					? "A revoked proxy secret is gone for good: issue another, and set it on the proxy's host."
+					: "An issued proxy secret is revoked, not put back: DELETE /v0/tokens/{id} by its id.",
+		};
+	}
 	if (DEFINITION_SCOPES.includes(scope)) {
 		// What was written is written again: its making forgotten, its forgetting made again.
 		return { reversible: true, irreversible: null };
@@ -630,6 +645,7 @@ export function entryOf(id: number, draft: ActivityDraft): ActivityEntry {
 				  draft.scope === "Skill" ||
 				  draft.scope === "Destination" ||
 				  draft.scope === "Alert" ||
+				  draft.scope === "ProjectSecretAPIKey" ||
 				  SHARE_SCOPES.includes(draft.scope) ||
 				  DEFINITION_SCOPES.includes(draft.scope)
 				? (draft.exposure ?? "none")
