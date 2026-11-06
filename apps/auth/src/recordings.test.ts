@@ -99,8 +99,6 @@ async function signedIn(scopes: string[], projects: string[] = ["*"]) {
 		post({ email, password: "a-password-of-twelve" }),
 	);
 	expect(signed.status, await signed.clone().text()).toBe(200);
-	// Set up, as the app asks (`notSetUp`): recovery codes.
-	expect((await go("/api/auth/recovery-codes", post({}))).status).toBe(200);
 	return { go, user };
 }
 

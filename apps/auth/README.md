@@ -30,7 +30,7 @@ page, `/approve`, is here too (API.md §5.45).
 | `/recordings?project=…` | The project's recordings, newest first |
 | `/`, and any other path none of these | The app (`apps/app`), for a person signed in; signing in lands here |
 | `/v0`, `/v0/query` | The app's calls: discovery and questions, asked of the API as the person |
-| `/welcome#<code>` | Where the owner's link, or a recovery link, lands: signed in once, then a passkey or a password, and recovery codes |
+| `/welcome#<code>` | Where the owner's link, or a recovery link, lands: signed in once, then a passkey or a password, and recovery codes if they like |
 | `/api/auth/*` | Better Auth, its OAuth provider and JWKS; `/api/auth/ways-in` says whether the person signed in is set up to sign in again, and `/api/auth/agents` how many agents they've connected, for the app's first steps |
 
 ## Ways in
@@ -47,7 +47,7 @@ page, `/approve`, is here too (API.md §5.45).
   the email they signed in to Cloudflare with, and a link to `/welcome` that
   signs in once, within fifteen minutes. Its code rides in the fragment and
   is kept only as its hash. There they add a passkey or a password
-  (`POST /api/auth/password`), and make recovery codes. `ADMIN_TOKEN` makes it only while no one can
+  (`POST /api/auth/password`), and may make recovery codes. `ADMIN_TOKEN` makes it only while no one can
   sign in by a password, a passkey or Access; a token with full access may
   make one at any time, for an account no one has a way into yet
   (`src/owner-link.ts`).
@@ -58,22 +58,25 @@ page, `/approve`, is here too (API.md §5.45).
   page's "Lost your passkey or password?"); making them again spends the old.
   Each is kept as its hash alone, and a wrong one says nothing of whether the
   account exists (`src/recovery.ts`).
-- **A recovery link**, for a person who lost their codes too: `POST
-  /api/auth/recovery-link` with `{ "token", "email" }`, a token with full
-  access (not `ADMIN_TOKEN`: issue one with it), gives a link to `/welcome`
-  as the owner's is, signing in once within fifteen minutes. It changes no
-  scopes, and makes no account.
+- **A recovery link**, for a person with no recovery code left: `POST
+  /api/auth/recovery-link` with `{ "token", "email" }` gives a link to
+  `/welcome` as the owner's is, signing in once within fifteen minutes. Only
+  `ADMIN_TOKEN` may ask, by whoever runs the deployment: no other token,
+  however much it holds, since its session may replace the password and
+  sign the account's other sessions out. Each is logged as an error, so it
+  becomes a Workers Issue that the account's notification policy emails
+  (Watching it, below). It changes no scopes, and makes no account.
 - **An API token**: the person is signed in as the token, granting no more
   than it holds, for an hour at a time, with no refresh. The token is checked
   by the API and never stored.
 
-**Set up before going on.** Someone with neither Access nor a passkey or a
-password with recovery codes, as the owner is first signed in by their
-link, is held at `/account` until they are: the app's page, the recordings
+**Set up before going on.** Someone with no Access, passkey or password,
+as the owner is first signed in by their link, is held at `/account` until
+they add one: the app's page, the recordings
 pages, an approval and consenting to an assistant send them there, and the
 app's calls, its proxy secrets' and a decision are refused 403
 (`not_set_up`). The welcome and account pages show Open Plovent once they
-are. People signed in as a token sign in with it and are never held.
+have. Recovery codes are offered beside, never asked for. People signed in as a token sign in with it and are never held.
 
 **Recovering.** A recovery code or link leaves the session recovering for
 fifteen minutes, in which `POST /api/auth/password` replaces a password
@@ -81,9 +84,10 @@ forgotten (`{ "replaced": true }`) and signs out the account's other
 sessions; at other times a password, once set, is not set again (409).
 
 **Not `ADMIN_TOKEN`.** It is the deployment's break-glass credential (API.md
-§3.2): it never expires and reaches everything. Here it signs no one in and
-makes no account but the first owner's; issue yourself a token with it (`POST /v0/tokens`, the
-`admin` template for everything) and use that.
+§3.2): it never expires and reaches everything. Here it signs no one in
+itself, and makes nothing but the first owner's account and, as the last
+resort, a recovery link; for anything else, issue yourself a token with it
+(`POST /v0/tokens`, the `admin` template for everything) and use that.
 
 **A token sign-in lasts only while the token does.** Nothing of the token is
 kept, so before anything is granted to a person signed in as one — consent,

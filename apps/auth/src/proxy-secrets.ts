@@ -154,7 +154,7 @@ export async function proxySecrets(
 		return refusal(
 			403,
 			"not_set_up",
-			"Finish setting up your sign-in first, at /account: a passkey or a password, and recovery codes",
+			"Finish setting up your sign-in first, at /account: a passkey or a password",
 		);
 	}
 	const user = session.user as User;

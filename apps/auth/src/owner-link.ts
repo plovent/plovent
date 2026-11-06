@@ -19,16 +19,18 @@
  *   signs in once, and they need a way back. A person signed in to recover
  *   (`recovery.ts`) replaces the one they forgot, and their other sessions end.
  * - `POST /api/auth/recovery-link` gives an account a new link of the same
- *   kind, for a person who lost their passkey or password and their recovery
- *   codes: asked with a token with full access, by whoever runs the
- *   deployment. Not `ADMIN_TOKEN`, which issues such a token (`POST
- *   /v0/tokens`). The account's scopes and projects stay as they were, and
- *   the session it signs in recovers, as a recovery code's does.
+ *   kind, for a person who lost their passkey or password and has no
+ *   recovery code: asked with `ADMIN_TOKEN` alone, the deployment's
+ *   break-glass credential, by whoever runs it. No other token, full access
+ *   or not, since the session it signs in may replace the password and sign
+ *   out the account's other sessions. Each is logged as an error, so it
+ *   becomes a Workers Issue the account's notification policy emails. The
+ *   account's scopes and projects stay as they were.
  * - `GET /api/auth/agents` says how many agents the person signed in has
  *   let act for them, by consenting at `/consent`, for the app's first steps
  *   to tick connecting one.
- * - `GET /api/auth/ways-in` says whether the person signed in has one, and
- *   recovery codes, for the app to warn them while they don't.
+ * - `GET /api/auth/ways-in` says whether the person signed in has one, for
+ *   the app to warn them while they don't, and their recovery codes left.
  */
 
 import type { AuthContext, BetterAuthPlugin } from "better-auth";
@@ -92,20 +94,17 @@ export async function waysIn(context: Reader, userId: string) {
 export type WaysIn = Awaited<ReturnType<typeof waysIn>>;
 
 /**
- * Whether ways in let a person both sign in again and get back in when one
- * is lost: Access, whose provider recovers its own; or a password or a
- * passkey, with recovery codes left.
+ * Whether ways in let a person sign in again: Access, a password or a
+ * passkey. Recovery codes are offered beside them, never asked for.
  */
-export const setUp = (ways: WaysIn): boolean =>
-	ways.access || ((ways.password || ways.passkeys > 0) && ways.recoveryCodes > 0);
+export const setUp = (ways: WaysIn): boolean => ways.access || ways.password || ways.passkeys > 0;
 
 /** Where someone not yet set up is held until they are. */
 export const SET_UP = "/account";
 
 /**
  * Whether a person signed in is not set up yet (`setUp`): signed in by the
- * owner's link, with no password, passkey or Access added since, or with
- * no recovery codes left. They are held at `SET_UP` until they are, so no
+ * owner's link, with no password, passkey or Access added since. They are held at `SET_UP` until they are, so no
  * account is left that no one can sign in to again. A person signed in as
  * an API token signs in again with the token.
  */
@@ -243,15 +242,11 @@ export function ownerLink(
 				},
 				async (ctx) => {
 					const found = await check(ctx.body.token);
-					if (found?.id === ADMIN_TOKEN_ID) {
+					// Break-glass alone: a token, however much it holds, would take over any account.
+					if (found?.id !== ADMIN_TOKEN_ID) {
 						throw new APIError("FORBIDDEN", {
 							message:
-								'ADMIN_TOKEN is the deployment\'s break-glass credential, and does not make recovery links. Issue yourself a token with it (POST /v0/tokens; "scopes": ["admin"] has full access), and use that.',
-						});
-					}
-					if (!found || !(found.limited === false && found.scopes.includes("*"))) {
-						throw new APIError("FORBIDDEN", {
-							message: "A recovery link needs a token with full access.",
+								"A recovery link is ADMIN_TOKEN's alone, the deployment's break-glass credential.",
 						});
 					}
 					const adapter = ctx.context.internalAdapter;
@@ -260,7 +255,12 @@ export function ownerLink(
 					if (!known || signedInTokenOf(known.user.email) !== null) {
 						throw new APIError("NOT_FOUND", { message: "There is no account with that email." });
 					}
-					return ctx.json(await linkFor(adapter, known.user));
+					const made = await linkFor(adapter, known.user);
+					// An error, so a Workers Issue, and the account's notification policy emails it.
+					console.error(
+						`plovent: a recovery link was made with ADMIN_TOKEN for account ${known.user.id}, signing in once until ${made.expires_at}`,
+					);
+					return ctx.json(made);
 				},
 			),
 			ownAgents: createAuthEndpoint("/agents", { method: "GET" }, async (ctx) => {

@@ -380,8 +380,7 @@ export async function decide(request: Request, env: Env, auth: Auth): Promise<Re
 	if (await notSetUp(await auth.$context, session.user)) {
 		return reply(
 			{
-				detail:
-					"finish setting up your sign-in first, at /account: a passkey or a password, and recovery codes",
+				detail: "finish setting up your sign-in first, at /account: a passkey or a password",
 			},
 			403,
 		);

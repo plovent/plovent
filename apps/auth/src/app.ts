@@ -178,7 +178,7 @@ async function call(request: Request, env: Env, auth: Auth, url: URL): Promise<R
 	if (!session) return refusal("Sign in again", 401);
 	if (await notSetUp(await auth.$context, session.user)) {
 		return refusal(
-			"Finish setting up your sign-in first, at /account: a passkey or a password, and recovery codes",
+			"Finish setting up your sign-in first, at /account: a passkey or a password",
 			403,
 		);
 	}

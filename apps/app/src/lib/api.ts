@@ -213,9 +213,8 @@ export const revokeProxySecret = (project: string, id: string) =>
 	call<undefined>(`/tokens/${encodeURIComponent(id)}`, { project, method: "DELETE" });
 
 /**
- * Whether the person signed in can't sign in again yet: neither Access nor
- * a passkey or a password with recovery codes, as an owner signed in once
- * by their link. Asked of the deployment's auth Worker, where it names the
+ * Whether the person signed in can't sign in again yet: no Access, passkey
+ * or password, as an owner signed in once by their link. Asked of the deployment's auth Worker, where it names the
  * account page; never where there is none.
  */
 export async function noWayIn(signal?: AbortSignal): Promise<boolean> {

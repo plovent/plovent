@@ -174,8 +174,7 @@ async function viewer(
 			return {
 				refused: reply(
 					{
-						detail:
-							"finish setting up your sign-in first, at /account: a passkey or a password, and recovery codes",
+						detail: "finish setting up your sign-in first, at /account: a passkey or a password",
 					},
 					403,
 				),

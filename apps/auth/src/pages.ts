@@ -359,14 +359,12 @@ document.getElementById("deny").addEventListener("click", async () => { try { go
 }
 
 /**
- * What a page still asks before the person may go on (`setUp`): a way in,
- * and recovery codes. Each form's script marks its part done; the notice
- * goes, and Open Plovent shows, once both are.
+ * What a page still asks before the person may go on (`setUp`): a way in.
+ * A passkey's or a password's script says it is done; the notice goes, and
+ * Open Plovent shows.
  */
-const ready = (way: boolean, codes: boolean) => `
-const ready = { way: ${way}, codes: ${codes} };
-const done = (part) => { ready[part] = true;
-  if (ready.way && ready.codes) { document.getElementById("no-way-in")?.remove(); document.getElementById("open")?.removeAttribute("hidden"); } };`;
+const READY = `
+const done = () => { document.getElementById("no-way-in")?.remove(); document.getElementById("open")?.removeAttribute("hidden"); };`;
 
 /** Adding a passkey, from a form `#add-passkey`: the account page's, and the welcome page's. */
 const ADD_PASSKEY = `
@@ -379,7 +377,7 @@ document.getElementById("add-passkey").addEventListener("submit", async (e) => {
     authenticatorAttachment: c.authenticatorAttachment || undefined, response: { clientDataJSON: b64u.str(r.clientDataJSON),
     attestationObject: b64u.str(r.attestationObject), transports: r.getTransports ? r.getTransports() : [] } } });
   document.querySelector("#add-passkey .muted").textContent = "Passkey added.";
-  done("way"); } catch (err) { fail(err); } });`;
+  done(); } catch (err) { fail(err); } });`;
 
 /**
  * A password, from a form `#set-password`: the welcome page's, and the
@@ -393,7 +391,7 @@ const SET_PASSWORD = `
 document.getElementById("set-password").addEventListener("submit", async (e) => { e.preventDefault(); try {
   const r = await call("/password", { password: new FormData(e.target).get("password") });
   e.target.replaceChildren(Object.assign(document.createElement("p"), { textContent: r.replaced ? "Password replaced. Your other sessions are signed out." : "Password set." }));
-  done("way");
+  done();
 } catch (err) { fail(err); } });`;
 
 /**
@@ -417,7 +415,7 @@ document.getElementById("recovery-codes").addEventListener("submit", async (e) =
     const a = Object.assign(document.createElement("a"), { download: "plovent-recovery-codes-" + location.host + ".txt",
       href: URL.createObjectURL(new Blob(["Plovent recovery codes for " + location.host + "\\n\\n" + text + "\\n"], { type: "text/plain" })) });
     a.click(); URL.revokeObjectURL(a.href); };
-  done("codes"); } catch (err) { fail(err); } });`;
+  } catch (err) { fail(err); } });`;
 
 /**
  * Where the owner's link lands (`owner-link.ts`): its code, from the
@@ -434,7 +432,7 @@ export function welcome(): Response {
 <div id="spent" hidden><h1>This link has been used or has expired</h1><p class="lead">Each link signs in once, within fifteen minutes. <a href="/sign-in">Sign in</a>, or open the dashboard again from the install.</p></div>
 <div id="no-code" hidden><h1>This link arrived without its code</h1><p class="lead">Whatever opened it dropped the part after the #. Paste the whole link into your browser's address bar.</p></div>
 <div id="unanswered" hidden><h1>Couldn't sign you in</h1><p class="lead">The link wasn't used, so it still works.</p><div class="row"><span></span><button id="again">Try again</button></div></div>
-<div id="welcome" hidden><h1>Welcome, <span id="name"></span></h1><p class="lead">This link worked once. Add a passkey or a password to sign in again, and recovery codes in case you lose it, then go on.</p>
+<div id="welcome" hidden><h1>Welcome, <span id="name"></span></h1><p class="lead">This link worked once. Add a passkey or a password to sign in again, then go on. Recovery codes sign you in if you ever lose both.</p>
 <div class="card"><form id="add-passkey"><strong>Passkey</strong><p class="muted">Sign in with your device.</p><button>Add a passkey</button></form>
 <div class="sep"></div>${passwordForm()}<div class="sep"></div>${recoveryForm(0)}</div>
 <div class="row"><span></span><a id="open" class="button" href="/" hidden>Open Plovent</a></div></div>`,
@@ -456,7 +454,7 @@ document.getElementById("again").addEventListener("click", () => location.reload
   document.getElementById("name").textContent = user.name;
   show("welcome");
 })();
-${ready(false, false)}
+${READY}
 ${ADD_PASSKEY}
 ${SET_PASSWORD}
 ${RECOVERY_CODES}`,
@@ -474,7 +472,6 @@ export async function account(request: Request, auth: Auth): Promise<Response> {
 	const asToken = signedInTokenOf(session.user.email) !== null;
 	const context = await auth.$context;
 	const ways = asToken ? null : await waysIn(context, session.user.id);
-	const wayIn = ways === null || ways.access || ways.password || ways.passkeys > 0;
 	const notSet = ways !== null && !setUp(ways);
 	// Signed in to recover (`recovery.ts`): the password forgotten may be replaced.
 	const marker = ways?.password
@@ -492,11 +489,9 @@ export async function account(request: Request, auth: Auth): Promise<Response> {
 		"Account",
 		`<h1>${escape(name)}</h1><p class="lead">${name === email ? "Your account" : escape(email)}</p>
 ${
-	!notSet
-		? ""
-		: !wayIn
-			? `<p id="no-way-in" class="notice" role="status">You can't sign in again yet. Add a passkey or a password, and make recovery codes, to go on.</p>`
-			: `<p id="no-way-in" class="notice" role="status">Make recovery codes to go on. They sign you in if you lose your passkey or password.</p>`
+	notSet
+		? `<p id="no-way-in" class="notice" role="status">You can't sign in again yet. Add a passkey or a password to go on.</p>`
+		: ""
 }
 ${
 	ways
@@ -508,7 +503,7 @@ ${
 <details><summary>May grant ${scopes.length === 1 ? "one scope" : `${scopes.length} scopes`}</summary><p class="muted scopes">${scopes.map((s) => `<code>${escape(s)}</code>`).join(" ") || "nothing"}</p></details></div>
 <div class="row"><a id="open" class="button secondary" href="/"${notSet ? " hidden" : ""}>Open Plovent</a><form id="sign-out"><button class="danger">Sign out</button></form></div>`,
 		`
-${ready(wayIn, !notSet || (ways?.recoveryCodes ?? 0) > 0)}
+${READY}
 ${ADD_PASSKEY}
 ${ways && (!ways.password || recovering) ? SET_PASSWORD : ""}
 ${ways && !ways.access ? RECOVERY_CODES : ""}
