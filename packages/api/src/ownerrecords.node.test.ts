@@ -298,7 +298,7 @@ describe("a cohort's changes", () => {
 		const wrong = await p.call("GET", "/v0/activity?scope=Survey");
 		expect([wrong.status, wrong.body.detail]).toEqual([
 			400,
-			"`scope` is FeatureFlag, Experiment, Cohort, Insight, Dashboard, Skill, Destination, Alert, EventDefinition or PropertyDefinition",
+			"`scope` is FeatureFlag, Experiment, Cohort, Insight, Dashboard, Skill, Destination, Alert, EventDefinition, PropertyDefinition, Project or ProjectSecretAPIKey",
 		]);
 	});
 });

@@ -13533,8 +13533,9 @@ addresses and places on with capture (§5.46), and nothing else:
   the one revoked.
 
 **In the app** **[built]**, since 2026-11-05: the Install screen lists the
-project's proxy secrets (label, masked form, made, last used), issues one
-with a label, showing it once, and revokes one, for a person whose own
+project's proxy secrets (label, masked form, made, expires, last used),
+issues one with a label, never expiring unless the person picks an end (in
+30 days, 90 or a year), showing it once, and revokes one, for a person whose own
 scopes (§9) hold `token:write` and `project:write`; to anyone else it says
 how to issue one here. Nothing else of tokens is the app's to change.
 - **A token of its own.** For each of these calls the auth Worker makes the
@@ -13548,9 +13549,10 @@ how to issue one here. Nothing else of tokens is the app's to change.
   404). Any other route is 403 `proxy_secrets_only`.
 - **From the app's page alone.** A call another site's page makes, by
   `Sec-Fetch-Site`, is refused; an issue or a revocation must also say the
-  deployment's own `Origin`, and an issue is JSON, `{ "label": "…" }`, which
-  the auth Worker sends on as `"scopes": ["capture:proxy"]` for the
-  request's project: any other field is 400. A person signed in as an API
+  deployment's own `Origin`, and an issue is JSON, `{ "label": "…" }` and
+  an `expires_at` where it names one, which the auth Worker sends on as
+  `"scopes": ["capture:proxy"]` for the request's project: any other field
+  is 400. A person signed in as an API
   token acts only while it lasts (§9).
 
 What happened to the first secrets:

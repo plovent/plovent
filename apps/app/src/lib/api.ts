@@ -205,8 +205,8 @@ export async function listProxySecrets(project: string, signal?: AbortSignal) {
 }
 
 /** A new proxy secret for the project, by its label: shown once, in `token`. */
-export const issueProxySecret = (project: string, label: string) =>
-	call<IssuedProxySecret>("/tokens", { project, body: { label } });
+export const issueProxySecret = (project: string, label: string, expires_at?: string) =>
+	call<IssuedProxySecret>("/tokens", { project, body: { label, expires_at } });
 
 /** Revokes one of the project's proxy secrets, by its id. */
 export const revokeProxySecret = (project: string, id: string) =>

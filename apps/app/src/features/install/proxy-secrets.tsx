@@ -3,14 +3,15 @@
  * itself with as it passes its visitors' addresses on with capture. Listed,
  * issued with a label and shown once, and revoked, for a person whose
  * account may manage tokens and the project's settings; anyone else is told
- * how to issue one with the API. Each never expires, so it goes only when
- * revoked here or by the API.
+ * how to issue one with the API. Each never expires unless it is issued to,
+ * so it goes when revoked here or by the API, or at the end it was given.
  */
 
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
 import { ClipboardText } from "@cloudflare/kumo/components/clipboard-text";
 import { Input } from "@cloudflare/kumo/components/input";
+import { Select } from "@cloudflare/kumo/components/select";
 import { Table } from "@cloudflare/kumo/components/table";
 import { PlusIcon } from "@phosphor-icons/react";
 import { Row, Stack, Text } from "@plovent/ui";
@@ -25,11 +26,25 @@ import {
 	type ProxySecret,
 	revokeProxySecret,
 } from "../../lib/api.ts";
-import { formatAgo, formatMoment } from "../../lib/format.ts";
+import { formatAgo, formatDate, formatMoment } from "../../lib/format.ts";
 import { proxySecrets } from "../../lib/queries.ts";
 
 /** A label, at most: the API's. */
 const LABEL_MAX = 40;
+
+/** When a new one stops working: never, unless chosen. */
+const EXPIRES = {
+	never: { label: "Never", days: null },
+	"30": { label: "In 30 days", days: 30 },
+	"90": { label: "In 90 days", days: 90 },
+	"365": { label: "In a year", days: 365 },
+} as const;
+type Expires = keyof typeof EXPIRES;
+
+const expiresAt = (choice: Expires) => {
+	const { days } = EXPIRES[choice];
+	return days === null ? undefined : new Date(Date.now() + days * 86_400_000).toISOString();
+};
 
 export function ProxySecrets({ project }: { project: string }) {
 	const { data } = useSuspenseQuery(proxySecrets(project));
@@ -55,12 +70,14 @@ function ByApi() {
 function Manage({ project, secrets }: { project: string; secrets: ProxySecret[] }) {
 	const queryClient = useQueryClient();
 	const [label, setLabel] = useState("");
+	const [expires, setExpires] = useState<Expires>("never");
 	const [issued, setIssued] = useState<IssuedProxySecret | null>(null);
 	const issue = useMutation({
-		mutationFn: (named: string) => issueProxySecret(project, named),
+		mutationFn: (named: string) => issueProxySecret(project, named, expiresAt(expires)),
 		onSuccess: async (secret) => {
 			setIssued(secret);
 			setLabel("");
+			setExpires("never");
 			await queryClient.invalidateQueries({ queryKey: proxySecrets(project).queryKey });
 		},
 	});
@@ -76,8 +93,10 @@ function Manage({ project, secrets }: { project: string; secrets: ProxySecret[] 
 					<Text weight="medium">{issued.label}</Text>
 					<Text variant="small" tone="muted">
 						Shown once. Put it in the proxy's server-side environment as{" "}
-						<code>PLOVENT_PROXY_SECRET</code>, never in a page. It never expires: revoke it here
-						when the proxy goes.
+						<code>PLOVENT_PROXY_SECRET</code>, never in a page.{" "}
+						{issued.expires_at
+							? `It stops working ${formatMoment(issued.expires_at)}: issue the proxy another before then.`
+							: "It never expires: revoke it here when the proxy goes."}
 					</Text>
 					<ClipboardText text={issued.token} />
 					<Row>
@@ -87,31 +106,54 @@ function Manage({ project, secrets }: { project: string; secrets: ProxySecret[] 
 					</Row>
 				</Stack>
 			) : (
-				<Row gap="s" alignItems="end" flexWrap>
-					<Input
-						label="Label"
-						description="The proxy it's for, so a leaked one is the one revoked"
-						placeholder="shop: Vercel"
-						size="sm"
-						maxLength={LABEL_MAX}
-						value={label}
-						onChange={(event) => setLabel(event.target.value)}
-						onKeyDown={(event) => {
-							if (event.key === "Enter") submit();
-						}}
-						error={issue.error?.message}
-					/>
-					<Button
-						size="sm"
-						variant="primary"
-						icon={<PlusIcon />}
-						loading={issue.isPending}
-						disabled={!label.trim()}
-						onClick={submit}
-					>
-						New proxy secret
-					</Button>
-				</Row>
+				<Stack gap="xs">
+					<Row gap="s" alignItems="end" flexWrap>
+						<Input
+							label="Label"
+							aria-describedby="proxy-secret-label"
+							placeholder="shop: Vercel"
+							size="sm"
+							maxLength={LABEL_MAX}
+							value={label}
+							onChange={(event) => setLabel(event.target.value)}
+							onKeyDown={(event) => {
+								if (event.key === "Enter") submit();
+							}}
+							error={issue.error?.message}
+						/>
+						<Select
+							label="Expires"
+							size="sm"
+							value={expires}
+							onValueChange={(next) => {
+								if (typeof next === "string" && next in EXPIRES) setExpires(next as Expires);
+							}}
+							items={Object.entries(EXPIRES).map(([value, choice]) => ({
+								value,
+								label: choice.label,
+							}))}
+						>
+							{Object.entries(EXPIRES).map(([value, choice]) => (
+								<Select.Option key={value} value={value}>
+									{choice.label}
+								</Select.Option>
+							))}
+						</Select>
+						<Button
+							size="sm"
+							variant="primary"
+							icon={<PlusIcon />}
+							loading={issue.isPending}
+							disabled={!label.trim()}
+							onClick={submit}
+						>
+							New proxy secret
+						</Button>
+					</Row>
+					<Text id="proxy-secret-label" variant="small" tone="muted">
+						The label is the proxy it's for, so a leaked one is the one revoked.
+					</Text>
+				</Stack>
 			)}
 			{secrets.length === 0 ? (
 				<Nothing
@@ -125,6 +167,7 @@ function Manage({ project, secrets }: { project: string; secrets: ProxySecret[] 
 							<Table.Head>Label</Table.Head>
 							<Table.Head className="max-md:hidden">Secret</Table.Head>
 							<Table.Head className="whitespace-nowrap max-md:hidden">Made</Table.Head>
+							<Table.Head className="whitespace-nowrap max-md:hidden">Expires</Table.Head>
 							<Table.Head className="whitespace-nowrap">Last used</Table.Head>
 							<Table.Head>
 								<Text visuallyHidden>Revoke</Text>
@@ -163,6 +206,15 @@ function SecretRow({ project, secret }: { project: string; secret: ProxySecret }
 				<time dateTime={secret.created_at} title={formatMoment(secret.created_at)}>
 					{formatAgo(secret.created_at)}
 				</time>
+			</Table.Cell>
+			<Table.Cell className="whitespace-nowrap max-md:hidden">
+				{secret.expires_at ? (
+					<time dateTime={secret.expires_at} title={formatMoment(secret.expires_at)}>
+						{formatDate(secret.expires_at)}
+					</time>
+				) : (
+					<Text tone="muted">Never</Text>
+				)}
 			</Table.Cell>
 			<Table.Cell className="whitespace-nowrap">
 				{secret.last_used_at ? (

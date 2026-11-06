@@ -189,7 +189,8 @@ fonts under `/_app/`, kept a year, and the player's under `/assets/`.
   person to sign in and back.
 - **Its one write**, the project's proxy secrets (`src/proxy-secrets.ts`,
   API.md §8): `GET /v0/tokens`, `POST /v0/tokens` from `{ "label": "…" }`
-  alone, sent on as `"scopes": ["capture:proxy"]`, and `DELETE
+  and an `expires_at` where it names one (never, unless it does), sent on
+  as `"scopes": ["capture:proxy"]`, and `DELETE
   /v0/tokens/{id}`, for a person whose cap holds `token:write` and
   `project:write` (403 `missing_scope` otherwise, and the Install screen
   shows the API's way instead). Each with a token of its own, five minutes

@@ -128,6 +128,9 @@ test("lists the project's proxy secrets, issues one shown once, and revokes one 
 	const host = await render(fetch as never);
 	expect(host.textContent).toContain("shop: nginx");
 	expect(host.textContent).toContain("prx_…0001");
+	// Never expiring unless issued to, as the API's are.
+	expect(host.textContent).toContain("Expires");
+	expect(host.textContent).toContain("Never");
 	expect(sent[0]).toMatchObject({ method: "GET", path: "/v0/tokens", project: "shop" });
 
 	// Issued from a label alone; the secret shown once, with the list asked again.

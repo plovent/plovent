@@ -3,8 +3,9 @@
  * Install screen lists, issues and revokes, asked of the API as the person.
  *
  * - `GET /v0/tokens` lists them, `POST /v0/tokens` issues one from
- *   `{ "label": "…" }`, sent on as `"scopes": ["capture:proxy"]` and
- *   nothing else, and `DELETE /v0/tokens/{id}` revokes one.
+ *   `{ "label": "…" }`, and an `expires_at` where it names one (never,
+ *   unless it does), sent on as `"scopes": ["capture:proxy"]` and nothing
+ *   else, and `DELETE /v0/tokens/{id}` revokes one.
  * - Only for a person whose own scopes hold `token:write` and
  *   `project:write`, what the API asks of anyone issuing one; anyone else
  *   is told so (403 `missing_scope`), no token made, and the app shows how
@@ -86,16 +87,18 @@ async function proxySecretsToken(env: Env, auth: Auth, user: User): Promise<stri
 	return token;
 }
 
-/** The label an issue names, alone: anything else asked for is refused. */
-function labelOf(body: unknown): string | Response {
+/** What an issue names, its label and when it expires, alone: anything else asked for is refused. */
+function issueOf(body: unknown): { label: string; expires_at?: string } | Response {
 	if (!body || typeof body !== "object" || Array.isArray(body))
 		return refusal(400, "invalid_value", 'Send `{ "label": "…" }`');
-	const { label, scopes, ...rest } = body as Record<string, unknown>;
+	const { label, scopes, expires_at, ...rest } = body as Record<string, unknown>;
 	if (Object.keys(rest).length > 0)
 		return refusal(
 			400,
 			"invalid_value",
-			`The app issues proxy secrets alone, named by their label: not ${Object.keys(rest)
+			`The app issues proxy secrets alone, named by their label and when they expire: not ${Object.keys(
+				rest,
+			)
 				.map((key) => `\`${key}\``)
 				.join(", ")}`,
 		);
@@ -110,7 +113,11 @@ function labelOf(body: unknown): string | Response {
 		);
 	if (typeof label !== "string" || label.trim() === "")
 		return refusal(400, "invalid_value", "Name the proxy it is for, as its label");
-	return label.trim();
+	// The API says whether it is a time to come (§8); never, where it names none.
+	if (expires_at === undefined || expires_at === null) return { label: label.trim() };
+	if (typeof expires_at !== "string" || Number.isNaN(Date.parse(expires_at)))
+		return refusal(400, "invalid_value", "`expires_at` is a time, or left out for never");
+	return { label: label.trim(), expires_at };
 }
 
 /** One of the app's proxy-secret calls, asked of the API as the person. */
@@ -188,9 +195,9 @@ export async function proxySecrets(
 		} catch {
 			return refusal(400, "invalid_json", "That is not JSON");
 		}
-		const label = labelOf(parsed);
-		if (label instanceof Response) return label;
-		body = JSON.stringify({ label, scopes: [PROXY_SCOPE] });
+		const issue = issueOf(parsed);
+		if (issue instanceof Response) return issue;
+		body = JSON.stringify({ ...issue, scopes: [PROXY_SCOPE] });
 	}
 	const headers = new Headers({
 		authorization: `Bearer ${await proxySecretsToken(env, auth, user)}`,

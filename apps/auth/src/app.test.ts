@@ -262,18 +262,30 @@ describe("the app's proxy secrets", () => {
 		});
 		expect((claims.exp as number) - (claims.iat as number)).toBe(300);
 
-		// Issued from a label alone, sent on as a proxy secret and nothing else.
-		for (const body of [
-			{ label: " shop: Vercel " },
-			{ label: "shop: Vercel", scopes: ["capture:proxy"] },
-		]) {
+		// Issued from a label, and when it expires where it says, sent on as a proxy secret and nothing else.
+		const at = "2027-01-01T00:00:00.000Z";
+		for (const [body, sent] of [
+			[{ label: " shop: Vercel " }, { label: "shop: Vercel", scopes: ["capture:proxy"] }],
+			[
+				{ label: "shop: Vercel", scopes: ["capture:proxy"] },
+				{ label: "shop: Vercel", scopes: ["capture:proxy"] },
+			],
+			[
+				{ label: "shop: Vercel", expires_at: null },
+				{ label: "shop: Vercel", scopes: ["capture:proxy"] },
+			],
+			[
+				{ label: "shop: Vercel", expires_at: at },
+				{ label: "shop: Vercel", expires_at: at, scopes: ["capture:proxy"] },
+			],
+		] as const) {
 			const made = await go("/v0/tokens", post(body, same));
 			expect(made.status, JSON.stringify(body)).toBe(201);
 			expect(((await made.json()) as Echo).received).toMatchObject({
 				method: "POST",
 				project: "shop",
 				type: "application/json",
-				body: JSON.stringify({ label: "shop: Vercel", scopes: ["capture:proxy"] }),
+				body: JSON.stringify(sent),
 			});
 		}
 		const revoked = await go(`/v0/tokens/${ID}`, { method: "DELETE", headers: same });
@@ -313,7 +325,8 @@ describe("the app's proxy secrets", () => {
 			{ label: "t", scopes: ["query:read"] },
 			{ label: "t", scopes: ["capture:proxy", "token:write"] },
 			{ label: "t", full_access: true },
-			{ label: "t", expires_at: "2027-01-01" },
+			{ label: "t", expires_at: "soon" },
+			{ label: "t", expires_at: 1_800_000_000 },
 			{ label: "t", projects: ["*"] },
 			{ label: "  " },
 			{ scopes: ["capture:proxy"] },
