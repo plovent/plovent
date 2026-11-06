@@ -59,17 +59,24 @@ page, `/approve`, is here too (API.md §5.45).
   Each is kept as its hash alone, and a wrong one says nothing of whether the
   account exists (`src/recovery.ts`).
 - **A recovery link**, for a person with no recovery code left: `POST
-  /api/auth/recovery-link` with `{ "token", "email" }` gives a link to
-  `/welcome` as the owner's is, signing in once within fifteen minutes. Only
-  `ADMIN_TOKEN` may ask, by whoever runs the deployment: no other token,
-  however much it holds, since its session may replace the password and
-  sign the account's other sessions out. Each one emails the account's own
-  address (`"emailed": true` in the answer), where the Worker has an
-  `EMAIL` binding and `EMAIL_FROM` (`wrangler.example.jsonc`), so a link its
-  owner never asked for is seen; the account page says when the last was
-  made, for thirty days; and it is logged as an error, a Workers Issue,
-  whose alert fires once an issue, not once a link. It changes no scopes,
-  and makes no account.
+  /api/auth/recovery-link` with `{ "token", "email" }` makes a link to
+  `/welcome` as the owner's is, signing in once within fifteen minutes,
+  where they may set a new password (their other sessions signed out) or
+  add a passkey. Only `ADMIN_TOKEN` may ask, by whoever runs the
+  deployment: no other token, however much it holds.
+  - **Where the Worker has email** (an `EMAIL` binding and `EMAIL_FROM`,
+    `wrangler.example.jsonc`), the link is emailed to the account's own
+    address alone, and the answer says only `"emailed": true`: whoever holds
+    `ADMIN_TOKEN` never holds the link, so a leaked one takes over no
+    account by itself. A person who lost their email too is not let back
+    in this way. A send that fails cancels its link (502), never hands it
+    back instead.
+  - **Where it has none**, the link is the answer (`"emailed": false`), so a
+    deployment without email can still let someone back in.
+  - Either way the account page says when the last was made, for thirty
+    days, and each is logged as an error, a Workers Issue (whose alert fires
+    once an issue, not once a link). It changes no scopes, and makes no
+    account.
 - **An API token**: the person is signed in as the token, granting no more
   than it holds, for an hour at a time, with no refresh. The token is checked
   by the API and never stored.

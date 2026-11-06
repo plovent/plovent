@@ -23,11 +23,14 @@
  *   recovery code: asked with `ADMIN_TOKEN` alone, the deployment's
  *   break-glass credential, by whoever runs it. No other token, full access
  *   or not, since the session it signs in may replace the password and sign
- *   out the account's other sessions. Each one emails the account's own
- *   address, where email is set up (`notify.ts`), so a link its owner never
- *   asked for doesn't go unseen; the account page says when the last was
- *   made, for thirty days; and it is logged as an error, a Workers Issue.
- *   The account's scopes and projects stay as they were.
+ *   out the account's other sessions. Where email is set up (`notify.ts`)
+ *   the link goes to the account's own address alone, and whoever asked is
+ *   told only that it was sent: `ADMIN_TOKEN` leaked takes over no account
+ *   by itself. A link not sent is spent, never handed back instead. Where
+ *   email is off, the link is the answer, so a deployment without it can
+ *   still let someone back in. Either way the account page says when the
+ *   last was made, for thirty days, and it is logged as an error, a Workers
+ *   Issue. The account's scopes and projects stay as they were.
  * - `GET /api/auth/agents` says how many agents the person signed in has
  *   let act for them, by consenting at `/consent`, for the app's first steps
  *   to tick connecting one.
@@ -138,8 +141,8 @@ export const recoveryLinkMadeOf = (userId: string) => `recovery-link-made:${user
 /** How long the account page says a recovery link was made. */
 const MADE_SHOWN_MS = 30 * 24 * 3600_000;
 
-/** What a recovery link's email says to the account it was made for. */
-function recoveryLinkEmail(origin: string, expiresAt: string) {
+/** A recovery link's email to the account it was made for, carrying the link itself. */
+function recoveryLinkEmail(origin: string, url: string, expiresAt: string) {
 	const host = new URL(origin).host;
 	const until = new Intl.DateTimeFormat("en", {
 		dateStyle: "medium",
@@ -147,12 +150,12 @@ function recoveryLinkEmail(origin: string, expiresAt: string) {
 		timeZone: "UTC",
 	}).format(new Date(expiresAt));
 	return {
-		subject: `A recovery link was made for your account on ${host}`,
+		subject: `Your sign-in link for ${host}`,
 		text: [
-			`A link that signs in to your Plovent account on ${host} was just made with the deployment's ADMIN_TOKEN, by whoever runs it.`,
-			`It signs in once, until ${until} UTC. Whoever opens it may replace your password and sign out your other sessions.`,
-			"If you asked for it, there's nothing to do.",
-			`If you didn't, tell whoever runs the deployment now: ADMIN_TOKEN may have leaked, and should be replaced. Then check your account at ${origin}/account.`,
+			`Whoever runs Plovent on ${host} made you a link to get back into your account:`,
+			url,
+			`It signs you in once, until ${until} UTC. Then add a passkey, or set a new password, so you can sign in again. Keep it to yourself: whoever opens it is signed in as you.`,
+			`If you didn't ask for it, don't open it, and tell whoever runs the deployment: their ADMIN_TOKEN may have leaked, and should be replaced.`,
 		].join("\n\n"),
 	};
 }
@@ -292,13 +295,29 @@ export function ownerLink(
 						value: new Date().toISOString(),
 						expiresAt: new Date(Date.now() + MADE_SHOWN_MS),
 					});
-					// Told to the account itself, each time: alerts on an error fire once an issue.
-					const email = recoveryLinkEmail(origin, made.expires_at);
-					const emailed = mail ? await mail(known.user.email, email.subject, email.text) : false;
-					console.error(
-						`plovent: a recovery link was made with ADMIN_TOKEN for account ${known.user.id}, signing in once until ${made.expires_at}; its owner ${emailed ? "emailed" : "not emailed"}`,
-					);
-					return ctx.json({ ...made, emailed });
+					const logged = (how: string) =>
+						console.error(
+							`plovent: a recovery link was made with ADMIN_TOKEN for account ${known.user.id}, signing in once until ${made.expires_at}; ${how}`,
+						);
+					// Email off: the link is the answer, or no one without email gets back in.
+					if (!mail) {
+						logged("handed to whoever asked, as email is off");
+						return ctx.json({ ...made, emailed: false });
+					}
+					// Email on: to the account's own address alone, so the asker never holds it.
+					const email = recoveryLinkEmail(origin, made.url, made.expires_at);
+					if (!(await mail(known.user.email, email.subject, email.text))) {
+						// Spent, never handed back instead: a failed send must not yield the link.
+						await adapter.deleteVerificationByIdentifier(
+							await identifierOf(made.url.slice(made.url.indexOf("#") + 1)),
+						);
+						logged("its email not sent, so spent");
+						throw new APIError("BAD_GATEWAY", {
+							message: "The link couldn't be emailed, so it was cancelled. Try again.",
+						});
+					}
+					logged("emailed to the account");
+					return ctx.json({ emailed: true, expires_at: made.expires_at, user: made.user });
 				},
 			),
 			ownAgents: createAuthEndpoint("/agents", { method: "GET" }, async (ctx) => {

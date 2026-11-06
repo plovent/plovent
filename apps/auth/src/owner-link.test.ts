@@ -18,6 +18,7 @@ declare global {
 		interface Env {
 			AUTH_DB: D1Database;
 			TEST_MIGRATIONS: import("cloudflare:test").D1Migration[];
+			EMAIL?: SendEmail;
 		}
 	}
 }
@@ -247,7 +248,7 @@ describe("getting back in", () => {
 		expect((await recover(browser(), { email, code: other.replace("-", "") })).status).toBe(200);
 	});
 
-	it("by a recovery link, ADMIN_TOKEN's alone, emailing the account it's for each time", async () => {
+	it("by a recovery link, ADMIN_TOKEN's alone, sent to the account's own address and never to the asker", async () => {
 		const email = "mo@example.com";
 		await account(email);
 		const ask = (token: string, to: string) =>
@@ -264,15 +265,45 @@ describe("getting back in", () => {
 		expect((await ask("admin-token", "nobody@example.com")).status).toBe(404);
 
 		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		// The binding is an RPC stub, whose send a spy can't call through: answered as it would.
+		const sent = vi
+			.spyOn(env.EMAIL as SendEmail, "send")
+			.mockResolvedValue({ messageId: "test" } as never);
+		const textOf = (call: number) =>
+			(sent.mock.calls[call]?.[0] as unknown as { to: string[]; text: string }) ?? {
+				to: [],
+				text: "",
+			};
 		try {
 			const asked = await ask("admin-token", email);
-			expect(await asked.clone().json()).toMatchObject({ emailed: true });
-			const code = await codeOf(asked);
+			expect(asked.status, await asked.clone().text()).toBe(200);
+			// Whoever asked holds no link: only that it went to the account.
+			const answer = (await asked.json()) as Record<string, unknown>;
+			expect(answer).toMatchObject({ emailed: true, user: { email } });
+			expect(JSON.stringify(answer)).not.toContain("/welcome");
+			expect(sent).toHaveBeenCalledTimes(1);
+			expect(textOf(0).to).toEqual([email]);
+			const url = /https:\/\/\S+\/welcome#(\S+)/.exec(textOf(0).text);
+			expect(url?.[0].startsWith(`${AUTH}/welcome#`), textOf(0).text).toBe(true);
+			const code = url?.[1] as string;
 			const logged = errors.mock.calls.flat().join(" ");
 			expect(logged).toContain("recovery link was made with ADMIN_TOKEN for account");
-			expect(logged).toContain("its owner emailed");
+			expect(logged).toContain("emailed to the account");
 			// Every one emails, not the first alone.
 			expect(await (await ask("admin-token", email)).json()).toMatchObject({ emailed: true });
+			expect(sent).toHaveBeenCalledTimes(2);
+
+			// A send that fails spends its link, and hands none back.
+			sent.mockRejectedValueOnce(new Error("E_SENDER_DOMAIN_NOT_AVAILABLE"));
+			const failed = await ask("admin-token", email);
+			expect(failed.status).toBe(502);
+			expect(await failed.text()).not.toContain("/welcome");
+			const unsent = /welcome#(\S+)/.exec(textOf(2).text)?.[1];
+			expect(unsent).toBeDefined();
+			expect((await browser()("/api/auth/sign-in/owner-link", post({ code: unsent }))).status).toBe(
+				401,
+			);
+
 			const go = browser();
 			const signed = await go("/api/auth/sign-in/owner-link", post({ code }));
 			expect(signed.status, await signed.clone().text()).toBe(200);
@@ -287,8 +318,26 @@ describe("getting back in", () => {
 			const replaced = await go("/api/auth/password", post({ password: "mo-new-password-12" }));
 			expect(await replaced.json()).toMatchObject({ replaced: true });
 			expect((await browser()("/api/auth/sign-in/owner-link", post({ code }))).status).toBe(401);
+			// Where email is off, the link is the answer, so a deployment without it still recovers.
+			const binding = env.EMAIL;
+			env.EMAIL = undefined;
+			try {
+				const handed = await ask("admin-token", email);
+				expect(await handed.clone().json()).toMatchObject({ emailed: false });
+				const again = browser();
+				expect(
+					(await again("/api/auth/sign-in/owner-link", post({ code: await codeOf(handed) })))
+						.status,
+				).toBe(200);
+			} finally {
+				env.EMAIL = binding;
+			}
+			expect(errors.mock.calls.flat().join(" ")).toContain(
+				"handed to whoever asked, as email is off",
+			);
 		} finally {
 			errors.mockRestore();
+			sent.mockRestore();
 		}
 	});
 });
