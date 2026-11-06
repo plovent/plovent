@@ -124,6 +124,8 @@ async function authorize(options: {
 	const signInLocation = toSignIn.headers.get("location") as string;
 	expect(new URL(signInLocation, AUTH).pathname).toBe("/sign-in");
 	const signedIn = await options.signIn(go, signedQuery(signInLocation));
+	// Set up, as consent asks (`notSetUp`): an account's recovery codes. A token's person needs none.
+	await go("/api/auth/recovery-codes", json({}));
 	// A sign-in the page posts answers where to go next; one that comes back
 	// from an identity provider redirects there.
 	let consentLocation = signedIn.headers.get("location") ?? "";

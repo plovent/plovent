@@ -1,8 +1,8 @@
 /**
  * A new deployment's first steps, above its overview until they're done:
- * a way back in, an agent connected, a first event. Each ticks itself when
- * it happens, asked again every few seconds while it waits; none is ticked
- * by hand. Steps the host can't see aren't listed: a way in and an agent
+ * a way back in (a passkey or a password, and recovery codes), an agent
+ * connected, a first event. Each ticks itself when it happens, asked again
+ * every few seconds while it waits; none is ticked by hand. Steps the host can't see aren't listed: a way in and an agent
  * only where the deployment's auth Worker signs people in.
  */
 
@@ -85,11 +85,12 @@ export function FirstSteps() {
 			body: (
 				<>
 					<Text as="p">
-						The link you signed in with works once. Add a passkey or a password to come back.
+						The link you signed in with works once. Add a passkey or a password to come back, and
+						make recovery codes for when you lose it.
 					</Text>
 					<Row>
 						<Button size="sm" variant="primary" onClick={() => location.assign(ACCOUNT as string)}>
-							Add one
+							Set up
 						</Button>
 					</Row>
 				</>

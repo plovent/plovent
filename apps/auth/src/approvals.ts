@@ -22,7 +22,7 @@
 import { type Auth, BASE_PATH, tokenFinder } from "./auth.ts";
 import type { Env } from "./env.ts";
 import { escape, page } from "./pages.ts";
-import { ADD_WAY_IN, withoutWayIn } from "./owner-link.ts";
+import { SET_UP, notSetUp } from "./owner-link.ts";
 import { parseProjects } from "./projects.ts";
 import { FULL, parseScopes } from "./scopes.ts";
 import { recheckSignedIn } from "./token-sign-in.ts";
@@ -261,9 +261,9 @@ export async function approvalPage(request: Request, env: Env, auth: Auth): Prom
 			302,
 		);
 	}
-	// Held at their account until they can sign in again (`withoutWayIn`).
-	if (await withoutWayIn(await auth.$context, session.user)) {
-		return Response.redirect(new URL(ADD_WAY_IN, url).toString(), 302);
+	// Held at their account until they can sign in again, and get back in (`notSetUp`).
+	if (await notSetUp(await auth.$context, session.user)) {
+		return Response.redirect(new URL(SET_UP, url).toString(), 302);
 	}
 	const signedIn = await recheck(env, auth, session.user as User);
 	if (signedIn === "gone") {
@@ -377,8 +377,14 @@ export async function decide(request: Request, env: Env, auth: Auth): Promise<Re
 	}
 	const session = await auth.api.getSession({ headers: request.headers });
 	if (!session) return reply({ detail: "sign in to decide a request" }, 401);
-	if (await withoutWayIn(await auth.$context, session.user)) {
-		return reply({ detail: "add a passkey or a password first, at /account" }, 403);
+	if (await notSetUp(await auth.$context, session.user)) {
+		return reply(
+			{
+				detail:
+					"finish setting up your sign-in first, at /account: a passkey or a password, and recovery codes",
+			},
+			403,
+		);
 	}
 	const body = (await request.json().catch(() => null)) as {
 		request?: unknown;

@@ -30,7 +30,7 @@
 import { type Auth, BASE_PATH } from "./auth.ts";
 import type { Env } from "./env.ts";
 import { escape, page } from "./pages.ts";
-import { ADD_WAY_IN, withoutWayIn } from "./owner-link.ts";
+import { SET_UP, notSetUp } from "./owner-link.ts";
 import { describeProjects, parseProjects } from "./projects.ts";
 import { parseScopes } from "./scopes.ts";
 
@@ -168,11 +168,19 @@ async function viewer(
 			),
 		};
 	}
-	// Held at their account until they can sign in again (`withoutWayIn`).
-	if (await withoutWayIn(await auth.$context, session.user)) {
+	// Held at their account until they can sign in again, and get back in (`notSetUp`).
+	if (await notSetUp(await auth.$context, session.user)) {
 		if (asJson)
-			return { refused: reply({ detail: "add a passkey or a password first, at /account" }, 403) };
-		return { refused: Response.redirect(new URL(ADD_WAY_IN, url).toString(), 302) };
+			return {
+				refused: reply(
+					{
+						detail:
+							"finish setting up your sign-in first, at /account: a passkey or a password, and recovery codes",
+					},
+					403,
+				),
+			};
+		return { refused: Response.redirect(new URL(SET_UP, url).toString(), 302) };
 	}
 	const user = session.user as User;
 	const signedIn = `<p class="muted">Signed in as ${escape(user.name)}. <a href="/account">Your account</a></p>`;

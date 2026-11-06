@@ -75,6 +75,9 @@ async function signedIn(scopes: string[]) {
 		post({ email, password: "a-password-of-twelve" }),
 	);
 	expect(signed.status, await signed.clone().text()).toBe(200);
+	// Set up to sign in again, so not held at /account.
+	const codes = await go("/api/auth/recovery-codes", post({}));
+	expect(codes.status, await codes.clone().text()).toBe(200);
 	return { go, user };
 }
 

@@ -6,7 +6,8 @@
  *
  *   node apps/auth/tests/player/check.mjs [--keep]
  *
- * It signs in through the sign-in page and comes back to the recording; finds
+ * It signs in through the sign-in page, is held at the account page until it
+ * makes recovery codes there, and comes back to the recording; finds
  * the recorded page rebuilt in the replay's iframe, sandboxed with scripts
  * off; plays, pauses and moves through it by the controls and by the keys;
  * seeks from the timeline; follows a session of two windows from one to the
@@ -33,7 +34,7 @@ const PORT = Number(process.env.PLAYER_CHECK_PORT ?? 8931);
 const INSPECTOR = PORT + 500;
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 // The stand-in's (`api.ts`).
-const ADMIN_TOKEN = "check-admin-token";
+const OWNER_TOKEN = "check-owner-token";
 const WINDOWS_SESSION = "0199b2c8-0000-7000-8000-0000000000aa";
 const LONG_SESSION = "0199b2c8-0000-7000-8000-0000000000bb";
 const keep = process.argv.includes("--keep");
@@ -163,7 +164,7 @@ async function main() {
 			method: "POST",
 			headers: { "content-type": "application/json", origin: ORIGIN },
 			body: JSON.stringify({
-				token: ADMIN_TOKEN,
+				token: OWNER_TOKEN,
 				email,
 				name: "Grace",
 				password,
@@ -203,10 +204,24 @@ async function main() {
 		);
 		await page.fill("#email", email);
 		await page.fill("#pw", password);
-		await Promise.all([
-			page.waitForURL(`${ORIGIN}/recordings/${session}?project=default`),
-			page.click("#password button"),
-		]);
+		// A password and no recovery codes: held at the account page until there are.
+		await Promise.all([page.waitForURL(`${ORIGIN}/account`), page.click("#password button")]);
+		check(
+			"signing in holds an account without recovery codes at /account",
+			new URL(page.url()).pathname === "/account",
+			page.url(),
+		);
+		check("Open Plovent is hidden till then", !(await page.isVisible("#open")));
+		await page.click("#recovery-codes button");
+		await page.waitForSelector("#codes:not([hidden])");
+		const codes = ((await page.textContent("#code-list")) ?? "").trim().split("\n");
+		check(
+			"making recovery codes shows ten",
+			codes.length === 10 && codes.every((code) => /^[0-9a-z]{5}-[0-9a-z]{5}$/.test(code)),
+			codes.join(" "),
+		);
+		check("and then Open Plovent", await page.isVisible("#open"));
+		await page.goto(`${ORIGIN}/recordings/${session}?project=default`);
 		check(
 			"signing in comes back to the recording",
 			page.url().endsWith(`/recordings/${session}?project=default`),

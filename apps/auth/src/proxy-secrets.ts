@@ -25,7 +25,7 @@
 
 import { type Auth, BASE_PATH, tokenFinder } from "./auth.ts";
 import type { Env } from "./env.ts";
-import { withoutWayIn } from "./owner-link.ts";
+import { notSetUp } from "./owner-link.ts";
 import { parseProjects } from "./projects.ts";
 import { APP_WRITES, parseScopes } from "./scopes.ts";
 import { recheckSignedIn } from "./token-sign-in.ts";
@@ -143,8 +143,12 @@ export async function proxySecrets(
 	}
 	const session = await auth.api.getSession({ headers: request.headers });
 	if (!session) return refusal(401, "not_signed_in", "Sign in again");
-	if (await withoutWayIn(await auth.$context, session.user)) {
-		return refusal(403, "no_way_in", "Add a passkey or a password first, at /account");
+	if (await notSetUp(await auth.$context, session.user)) {
+		return refusal(
+			403,
+			"not_set_up",
+			"Finish setting up your sign-in first, at /account: a passkey or a password, and recovery codes",
+		);
 	}
 	const user = session.user as User;
 	const signedIn = await recheckSignedIn(

@@ -84,10 +84,10 @@ function Root() {
 						variant="alert"
 						icon={<WarningIcon weight="fill" />}
 						title="You can't sign in again yet"
-						description="Add a passkey or a password before this session ends."
+						description="Add a passkey or a password, and make recovery codes, before this session ends."
 						action={
 							<Banner.Action onClick={() => location.assign(ACCOUNT as string)}>
-								Add one
+								Set up
 							</Banner.Action>
 						}
 					/>

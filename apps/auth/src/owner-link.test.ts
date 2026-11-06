@@ -4,7 +4,8 @@
  * has a way in; the link's code is spent by the first to ask; asked again
  * for an unclaimed account, a new link; and the person, signed in, sets a
  * password once, and signs in with it after; the account page says they
- * have no way back in until they do, and holds them there till then.
+ * have no way back in until they do, and recovery codes, and holds them
+ * there till then.
  */
 
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
@@ -111,9 +112,18 @@ describe("the owner's link", () => {
 		expect((await go("/api/auth/password", post({ password: "another-password!" }))).status).toBe(
 			409,
 		);
+		// A way in, and still held until there are recovery codes.
+		const coded = await (await go("/account")).text();
+		expect(coded).toContain("Make recovery codes to go on");
+		expect(coded).not.toContain('id="set-password"');
+		expect(await none()).toBe(true);
+		expect((await go("/", page)).headers.get("location")).toBe(`${AUTH}/account`);
+		const made = await go("/api/auth/recovery-codes", post({}));
+		expect(made.status, await made.clone().text()).toBe(200);
+		expect(((await made.json()) as { codes: string[] }).codes).toHaveLength(10);
 		const after = await (await go("/account")).text();
 		expect(after).not.toContain('id="no-way-in"');
-		expect(after).not.toContain('id="set-password"');
+		expect(after).toContain("10 left");
 		expect(await none()).toBe(false);
 		expect(after).not.toMatch(/<a id="open"[^>]* hidden>/);
 		const opened = await go("/", page);

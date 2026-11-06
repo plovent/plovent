@@ -55,7 +55,7 @@ export const proxySecrets = (project: string) =>
 		staleTime: 60_000,
 	});
 
-/** Whether the person has no way to sign in again: asked again on coming back to the page. */
+/** Whether the person can't sign in again yet: asked again on coming back to the page. */
 export const waysIn = () =>
 	queryOptions({
 		queryKey: ["no-way-in"],

@@ -22,7 +22,7 @@ import { READ_SCOPES } from "@plovent/api/scopes";
 
 import { type Auth, BASE_PATH } from "./auth.ts";
 import type { Env } from "./env.ts";
-import { ADD_WAY_IN, withoutWayIn } from "./owner-link.ts";
+import { SET_UP, notSetUp } from "./owner-link.ts";
 import { parseProjects } from "./projects.ts";
 import { isProxySecretsCall, proxySecrets } from "./proxy-secrets.ts";
 import { parseScopes } from "./scopes.ts";
@@ -122,9 +122,9 @@ export async function app(request: Request, env: Env, auth: Auth): Promise<Respo
 			302,
 		);
 	}
-	// Held at their account until they can sign in again (`withoutWayIn`).
-	if (await withoutWayIn(await auth.$context, session.user)) {
-		return Response.redirect(new URL(ADD_WAY_IN, url).toString(), 302);
+	// Held at their account until they can sign in again, and get back in (`notSetUp`).
+	if (await notSetUp(await auth.$context, session.user)) {
+		return Response.redirect(new URL(SET_UP, url).toString(), 302);
 	}
 	// The one page, whatever the route: the app routes in the browser.
 	const shell = await env.ASSETS.fetch(new URL("/", url));
@@ -176,8 +176,11 @@ async function call(request: Request, env: Env, auth: Auth, url: URL): Promise<R
 	}
 	const session = await auth.api.getSession({ headers: request.headers });
 	if (!session) return refusal("Sign in again", 401);
-	if (await withoutWayIn(await auth.$context, session.user)) {
-		return refusal("Add a passkey or a password first, at /account", 403);
+	if (await notSetUp(await auth.$context, session.user)) {
+		return refusal(
+			"Finish setting up your sign-in first, at /account: a passkey or a password, and recovery codes",
+			403,
+		);
 	}
 	const headers = new Headers({
 		authorization: `Bearer ${await appToken(env, auth, session.user as User)}`,

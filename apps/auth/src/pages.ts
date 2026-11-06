@@ -19,7 +19,8 @@ import {
 	parseScopes,
 	WRITES,
 } from "./scopes.ts";
-import { ADD_WAY_IN, waysIn, withoutWayIn } from "./owner-link.ts";
+import { notSetUp, SET_UP, setUp, waysIn } from "./owner-link.ts";
+import { recoveringOf } from "./recovery.ts";
 import { recheckSignedIn, signedInTokenOf } from "./token-sign-in.ts";
 
 const DESCRIBED: Record<string, string> = {
@@ -161,7 +162,7 @@ table.changes{width:100%;border-collapse:collapse;font-size:13px}table.changes t
 .notice{background:var(--warn-bg);color:var(--warn);border-radius:10px;padding:10px 12px;margin:0 0 12px;font-size:13px}
 .sep{height:1px;background:var(--hair);margin:20px -20px}
 .row{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-top:16px}.row form{background:none;border:0;padding:0;margin:0;box-shadow:none}.row button{margin:0}
-a.button{display:inline-flex;align-items:center;height:36px;padding:0 14px;border-radius:8px;background:var(--brand);color:#fff;text-decoration:none;font-weight:500;transition:background-color .15s,transform .16s var(--ease)}a.button:active{transform:scale(.97)}a.button.secondary{background:var(--card);color:var(--strong);border:1px solid var(--line)}
+[hidden]{display:none!important}a.button{display:inline-flex;align-items:center;height:36px;padding:0 14px;border-radius:8px;background:var(--brand);color:#fff;text-decoration:none;font-weight:500;transition:background-color .15s,transform .16s var(--ease)}a.button:active{transform:scale(.97)}a.button.secondary{background:var(--card);color:var(--strong);border:1px solid var(--line)}
 @media (hover:hover){a.button:hover{background:var(--brand-hover)}a.button.secondary:hover{background:var(--fill)}}
 .scopes{line-height:1.9;margin:8px 0 0}
 .error{color:var(--danger);min-height:1.5em;font-size:13px;margin:8px 0 0}.muted{color:var(--muted);font-size:13px;margin:4px 0 0}code{font-family:var(--font-mono,ui-monospace,monospace);font-size:.85em}
@@ -218,6 +219,7 @@ const next = (() => { const n = new URLSearchParams(location.search).get("next")
 const on = (id, fn) => document.getElementById(id)?.addEventListener("submit", async (e) => { e.preventDefault(); try { await fn(new FormData(e.target)); } catch (err) { fail(err); } });
 on("password", async (f) => go(await call("/sign-in/email", { email: f.get("email"), password: f.get("password") }), next || undefined));
 on("token", async (f) => go(await call("/sign-in/api-token", { token: f.get("token") }), next || undefined));
+on("recover", async (f) => { await call("/sign-in/recovery-code", { email: f.get("email"), code: f.get("code") }); location.href = "/account"; });
 on("access", async () => go(await call("/sign-in/social", { provider: "${ACCESS_PROVIDER}", callbackURL: next || "/" })));
 on("passkey", async () => {
   const o = await call("/passkey/generate-authenticate-options", null, "GET");
@@ -242,7 +244,9 @@ export function signIn(env: Env): Response {
 <form id="passkey"><button class="secondary">Sign in with a passkey</button></form>
 ${access}</div>
 <details><summary>Sign in with an API token</summary>
-<form id="token"><label for="t">API token</label><input id="t" name="token" type="password" autocomplete="off" required><p class="muted">Checked, never stored. You can grant only what it holds, while it lasts. Not <code>ADMIN_TOKEN</code>.</p><button class="secondary full">Sign in with the token</button></form></details>`,
+<form id="token"><label for="t">API token</label><input id="t" name="token" type="password" autocomplete="off" required><p class="muted">Checked, never stored. You can grant only what it holds, while it lasts. Not <code>ADMIN_TOKEN</code>.</p><button class="secondary full">Sign in with the token</button></form></details>
+<details><summary>Lost your passkey or password?</summary>
+<form id="recover"><label for="re">Email</label><input id="re" name="email" type="email" autocomplete="username" required><label for="rc">Recovery code</label><input id="rc" name="code" autocomplete="one-time-code" spellcheck="false" required><p class="muted">Each code signs in once. Then add a new passkey, or replace your password. Lost your codes too? Whoever runs this deployment can send you a recovery link.</p><button class="secondary full">Sign in with the code</button></form></details>`,
 		signInScript,
 	);
 }
@@ -255,9 +259,9 @@ export async function consent(request: Request, env: Env, auth: Auth): Promise<R
 	const find = env.TOKENS ? tokenFinder(env.TOKENS) : null;
 	if ((await recheckSignedIn(await auth.$context, session.user, find)) === "gone")
 		return Response.redirect(new URL(`/sign-in${url.search}`, url).toString(), 302);
-	// No assistant is let in by someone who can't sign in again yet (`withoutWayIn`).
-	if (await withoutWayIn(await auth.$context, session.user))
-		return Response.redirect(new URL(ADD_WAY_IN, url).toString(), 302);
+	// No assistant is let in by someone who can't sign in again yet (`notSetUp`).
+	if (await notSetUp(await auth.$context, session.user))
+		return Response.redirect(new URL(SET_UP, url).toString(), 302);
 	const clientId = url.searchParams.get("client_id") ?? "";
 	const client = (await auth.api
 		.getOAuthClientPublic({ query: { client_id: clientId }, headers: request.headers })
@@ -354,6 +358,16 @@ document.getElementById("deny").addEventListener("click", async () => { try { go
 	);
 }
 
+/**
+ * What a page still asks before the person may go on (`setUp`): a way in,
+ * and recovery codes. Each form's script marks its part done; the notice
+ * goes, and Open Plovent shows, once both are.
+ */
+const ready = (way: boolean, codes: boolean) => `
+const ready = { way: ${way}, codes: ${codes} };
+const done = (part) => { ready[part] = true;
+  if (ready.way && ready.codes) { document.getElementById("no-way-in")?.remove(); document.getElementById("open")?.removeAttribute("hidden"); } };`;
+
 /** Adding a passkey, from a form `#add-passkey`: the account page's, and the welcome page's. */
 const ADD_PASSKEY = `
 document.getElementById("add-passkey").addEventListener("submit", async (e) => { e.preventDefault(); try {
@@ -365,16 +379,45 @@ document.getElementById("add-passkey").addEventListener("submit", async (e) => {
     authenticatorAttachment: c.authenticatorAttachment || undefined, response: { clientDataJSON: b64u.str(r.clientDataJSON),
     attestationObject: b64u.str(r.attestationObject), transports: r.getTransports ? r.getTransports() : [] } } });
   document.querySelector("#add-passkey .muted").textContent = "Passkey added.";
-  document.getElementById("no-way-in")?.remove(); document.getElementById("open")?.removeAttribute("hidden"); } catch (err) { fail(err); } });`;
+  done("way"); } catch (err) { fail(err); } });`;
 
-/** A password, for a person without one, from a form `#set-password`: the welcome page's, and the account page's. */
-const SET_PASSWORD_FORM = `<form id="set-password"><strong>Password</strong><label for="pw">New password, 12 characters or more</label><input id="pw" name="password" type="password" autocomplete="new-password" minlength="12" required><button class="secondary">Set password</button></form>`;
+/**
+ * A password, from a form `#set-password`: the welcome page's, and the
+ * account page's, for a person without one, or replacing the one they
+ * forgot, signed in to recover (`recovery.ts`).
+ */
+const passwordForm = (replace = false) =>
+	`<form id="set-password"><strong>Password</strong>${replace ? `<p class="muted">You signed in to recover: replace the password you forgot. Your other sessions are signed out.</p>` : ""}<label for="pw">New password, 12 characters or more</label><input id="pw" name="password" type="password" autocomplete="new-password" minlength="12" required><button class="secondary">${replace ? "Replace password" : "Set password"}</button></form>`;
+const SET_PASSWORD_FORM = passwordForm();
 const SET_PASSWORD = `
 document.getElementById("set-password").addEventListener("submit", async (e) => { e.preventDefault(); try {
-  await call("/password", { password: new FormData(e.target).get("password") });
-  e.target.replaceChildren(Object.assign(document.createElement("p"), { textContent: "Password set." }));
-  document.getElementById("no-way-in")?.remove(); document.getElementById("open")?.removeAttribute("hidden");
+  const r = await call("/password", { password: new FormData(e.target).get("password") });
+  e.target.replaceChildren(Object.assign(document.createElement("p"), { textContent: r.replaced ? "Password replaced. Your other sessions are signed out." : "Password set." }));
+  done("way");
 } catch (err) { fail(err); } });`;
+
+/**
+ * Recovery codes, from a form `#recovery-codes`: the welcome page's, and the
+ * account page's. Made at once, shown once, to copy or download; made again,
+ * the old are spent.
+ */
+const recoveryForm = (left: number) =>
+	`<form id="recovery-codes"><strong>Recovery codes</strong><p class="muted">${left === 0 ? "None yet. Each signs you in once if you lose your passkey or password." : left === 1 ? "One left." : `${left} left, each signing in once.`}</p><button class="secondary">${left === 0 ? "Make recovery codes" : "Make new codes"}</button></form>
+<div id="codes" hidden><p class="notice" role="status">Save these now, somewhere apart from this device. They're shown only once.</p><pre id="code-list"></pre><div class="row"><button type="button" id="copy-codes" class="secondary">Copy</button><button type="button" id="save-codes" class="secondary">Download</button></div></div>`;
+const RECOVERY_CODES = `
+document.getElementById("recovery-codes").addEventListener("submit", async (e) => { e.preventDefault(); try {
+  const { codes } = await call("/recovery-codes", {});
+  const text = codes.join("\\n");
+  document.getElementById("code-list").textContent = text;
+  document.getElementById("codes").hidden = false;
+  document.querySelector("#recovery-codes .muted").textContent = codes.length + " made just now. Making new ones spends these.";
+  document.querySelector("#recovery-codes button").textContent = "Make new codes";
+  document.getElementById("copy-codes").onclick = () => navigator.clipboard.writeText(text);
+  document.getElementById("save-codes").onclick = () => {
+    const a = Object.assign(document.createElement("a"), { download: "plovent-recovery-codes-" + location.host + ".txt",
+      href: URL.createObjectURL(new Blob(["Plovent recovery codes for " + location.host + "\\n\\n" + text + "\\n"], { type: "text/plain" })) });
+    a.click(); URL.revokeObjectURL(a.href); };
+  done("codes"); } catch (err) { fail(err); } });`;
 
 /**
  * Where the owner's link lands (`owner-link.ts`): its code, from the
@@ -391,9 +434,9 @@ export function welcome(): Response {
 <div id="spent" hidden><h1>This link has been used or has expired</h1><p class="lead">Each link signs in once, within fifteen minutes. <a href="/sign-in">Sign in</a>, or open the dashboard again from the install.</p></div>
 <div id="no-code" hidden><h1>This link arrived without its code</h1><p class="lead">Whatever opened it dropped the part after the #. Paste the whole link into your browser's address bar.</p></div>
 <div id="unanswered" hidden><h1>Couldn't sign you in</h1><p class="lead">The link wasn't used, so it still works.</p><div class="row"><span></span><button id="again">Try again</button></div></div>
-<div id="welcome" hidden><h1>Welcome, <span id="name"></span></h1><p class="lead">This link worked once. Add a passkey or a password to sign in again, then go on.</p>
+<div id="welcome" hidden><h1>Welcome, <span id="name"></span></h1><p class="lead">This link worked once. Add a passkey or a password to sign in again, and recovery codes in case you lose it, then go on.</p>
 <div class="card"><form id="add-passkey"><strong>Passkey</strong><p class="muted">Sign in with your device.</p><button>Add a passkey</button></form>
-<div class="sep"></div>${SET_PASSWORD_FORM}</div>
+<div class="sep"></div>${passwordForm()}<div class="sep"></div>${recoveryForm(0)}</div>
 <div class="row"><span></span><a id="open" class="button" href="/" hidden>Open Plovent</a></div></div>`,
 		`
 const code = location.hash.slice(1);
@@ -413,8 +456,10 @@ document.getElementById("again").addEventListener("click", () => location.reload
   document.getElementById("name").textContent = user.name;
   show("welcome");
 })();
+${ready(false, false)}
 ${ADD_PASSKEY}
-${SET_PASSWORD}`,
+${SET_PASSWORD}
+${RECOVERY_CODES}`,
 	);
 }
 
@@ -427,26 +472,46 @@ export async function account(request: Request, auth: Auth): Promise<Response> {
 	const projects = parseProjects((session.user as { projects?: unknown }).projects);
 	// People signed in as a token sign in again with it; anyone else, by their own ways in.
 	const asToken = signedInTokenOf(session.user.email) !== null;
-	const ways = asToken ? null : await waysIn(await auth.$context, session.user.id);
-	const noWayIn = ways !== null && !ways.password && !ways.access && ways.passkeys === 0;
+	const context = await auth.$context;
+	const ways = asToken ? null : await waysIn(context, session.user.id);
+	const wayIn = ways === null || ways.access || ways.password || ways.passkeys > 0;
+	const notSet = ways !== null && !setUp(ways);
+	// Signed in to recover (`recovery.ts`): the password forgotten may be replaced.
+	const marker = ways?.password
+		? await context.internalAdapter.findVerificationValue(recoveringOf(session.session.id))
+		: null;
+	const recovering = marker !== null && new Date(marker.expiresAt).getTime() > Date.now();
 	const { name, email } = session.user;
 	const passkeys = ways?.passkeys ?? 0;
+	const password = !ways?.password
+		? SET_PASSWORD_FORM
+		: recovering
+			? passwordForm(true)
+			: `<strong>Password</strong><p class="muted">Set.</p>`;
 	return page(
 		"Account",
 		`<h1>${escape(name)}</h1><p class="lead">${name === email ? "Your account" : escape(email)}</p>
-${noWayIn ? `<p id="no-way-in" class="notice" role="status">You can't sign in again yet. Add a passkey or a password to go on.</p>` : ""}
+${
+	!notSet
+		? ""
+		: !wayIn
+			? `<p id="no-way-in" class="notice" role="status">You can't sign in again yet. Add a passkey or a password, and make recovery codes, to go on.</p>`
+			: `<p id="no-way-in" class="notice" role="status">Make recovery codes to go on. They sign you in if you lose your passkey or password.</p>`
+}
 ${
 	ways
 		? `<div class="card"><form id="add-passkey"><strong>Passkey</strong><p class="muted">${passkeys === 0 ? "Sign in with your device." : passkeys === 1 ? "One added." : `${passkeys} added.`}</p><button class="secondary">Add a passkey</button></form>
-<div class="sep"></div>${ways.password ? `<strong>Password</strong><p class="muted">Set.</p>` : SET_PASSWORD_FORM}</div>`
+<div class="sep"></div>${password}${ways.access ? "" : `<div class="sep"></div>${recoveryForm(ways.recoveryCodes)}`}</div>`
 		: `<form id="add-passkey"><strong>Passkey</strong><p class="muted">Sign in with your device.</p><button class="secondary">Add a passkey</button></form>`
 }
 <div class="card"><strong>Acts on</strong><p class="muted">${escape(describeProjects(projects))}</p>
 <details><summary>May grant ${scopes.length === 1 ? "one scope" : `${scopes.length} scopes`}</summary><p class="muted scopes">${scopes.map((s) => `<code>${escape(s)}</code>`).join(" ") || "nothing"}</p></details></div>
-<div class="row"><a id="open" class="button secondary" href="/"${noWayIn ? " hidden" : ""}>Open Plovent</a><form id="sign-out"><button class="danger">Sign out</button></form></div>`,
+<div class="row"><a id="open" class="button secondary" href="/"${notSet ? " hidden" : ""}>Open Plovent</a><form id="sign-out"><button class="danger">Sign out</button></form></div>`,
 		`
+${ready(wayIn, !notSet || (ways?.recoveryCodes ?? 0) > 0)}
 ${ADD_PASSKEY}
-${ways && !ways.password ? SET_PASSWORD : ""}
+${ways && (!ways.password || recovering) ? SET_PASSWORD : ""}
+${ways && !ways.access ? RECOVERY_CODES : ""}
 document.getElementById("sign-out").addEventListener("submit", async (e) => { e.preventDefault(); try { await call("/sign-out", {}); location.href = "/sign-in"; } catch (err) { fail(err); } });`,
 	);
 }

@@ -3,7 +3,8 @@
  * recordings pages (`check.mjs`), under `wrangler dev` beside the auth
  * Worker, never deployed. It answers what the pages and sign-in ask:
  *
- * - `GET /v0`, for the check's admin token, which makes the account;
+ * - `GET /v0`, for the check's token, one issued on the `admin` template
+ *   (`ADMIN_TOKEN` itself makes no accounts), which makes the account;
  * - a recording's routes and the recordings question, for the pages' token
  *   alone: checked against the auth Worker's published keys, as the API
  *   checks it (`apps/edge-self/src/recordings-page.ts`).
@@ -39,7 +40,7 @@ interface Env {
 	MCP_RESOURCE: string;
 }
 
-const ADMIN_TOKEN = "check-admin-token";
+const OWNER_TOKEN = "check-owner-token";
 const PROJECT = "default";
 /** The two-window recording's session, and the long one's. */
 const WINDOWS_SESSION = "0199b2c8-0000-7000-8000-0000000000aa";
@@ -364,12 +365,12 @@ export default {
 		const url = new URL(request.url);
 		await load();
 		if (url.pathname === "/v0") {
-			return request.headers.get("authorization") === `Bearer ${ADMIN_TOKEN}`
+			return request.headers.get("authorization") === `Bearer ${OWNER_TOKEN}`
 				? Response.json({
 						project: { id: PROJECT },
 						token: {
-							id: "admin",
-							label: "ADMIN_TOKEN",
+							id: "tok_check",
+							label: "the check's owner",
 							scopes: ["*"],
 							projects: ["*"],
 							template: "admin",

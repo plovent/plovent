@@ -16,12 +16,19 @@
  *   server, log or referrer sees it but this Worker's page.
  * - `POST /api/auth/password` gives a person signed in without one a
  *   password, as the welcome page asks them to, beside a passkey: a link
- *   signs in once, and they need a way back.
+ *   signs in once, and they need a way back. A person signed in to recover
+ *   (`recovery.ts`) replaces the one they forgot, and their other sessions end.
+ * - `POST /api/auth/recovery-link` gives an account a new link of the same
+ *   kind, for a person who lost their passkey or password and their recovery
+ *   codes: asked with a token with full access, by whoever runs the
+ *   deployment. Not `ADMIN_TOKEN`, which issues such a token (`POST
+ *   /v0/tokens`). The account's scopes and projects stay as they were, and
+ *   the session it signs in recovers, as a recovery code's does.
  * - `GET /api/auth/agents` says how many agents the person signed in has
  *   let act for them, by consenting at `/consent`, for the app's first steps
  *   to tick connecting one.
- * - `GET /api/auth/ways-in` says whether the person signed in has one, for
- *   the app to warn them while they don't.
+ * - `GET /api/auth/ways-in` says whether the person signed in has one, and
+ *   recovery codes, for the app to warn them while they don't.
  */
 
 import type { AuthContext, BetterAuthPlugin } from "better-auth";
@@ -31,6 +38,7 @@ import * as z from "zod";
 
 import { ACCESS_PROVIDER } from "./access.ts";
 import { keptProjects } from "./projects.ts";
+import { markRecovering, recoveringOf, recoveryCodesLeft } from "./recovery.ts";
 import { appWritesOf, coveredBy, FULL, OFFLINE } from "./scopes.ts";
 import { ADMIN_TOKEN_ID, signedInTokenOf, type TokenFound } from "./token-sign-in.ts";
 
@@ -45,7 +53,7 @@ const b64url = (bytes: Uint8Array) =>
 		.replace(/=+$/, "");
 
 /** What a code is kept by: its hash, so the table holds nothing that signs in. */
-async function identifierOf(code: string) {
+export async function identifierOf(code: string) {
 	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code));
 	return `${IDENTIFIER}${b64url(new Uint8Array(digest))}`;
 }
@@ -59,13 +67,14 @@ interface Reader {
 		}): Promise<T[]>;
 		count(input: {
 			model: string;
-			where: Array<{ field: string; value: string }>;
+			where: Array<{ field: string; value: string; operator?: "starts_with" }>;
 		}): Promise<number>;
 	};
 }
 
-/** A person's ways in of their own: a password, Access, passkeys. */
-export async function waysIn({ adapter }: Reader, userId: string) {
+/** A person's ways in of their own: a password, Access, passkeys; and their recovery codes left. */
+export async function waysIn(context: Reader, userId: string) {
+	const { adapter } = context;
 	const accounts = await adapter.findMany<{ providerId: string }>({
 		model: "account",
 		where: [{ field: "userId", value: userId }],
@@ -75,26 +84,37 @@ export async function waysIn({ adapter }: Reader, userId: string) {
 		model: "passkey",
 		where: [{ field: "userId", value: userId }],
 	});
-	return { password: has("credential"), access: has(ACCESS_PROVIDER), passkeys };
+	const recoveryCodes = await recoveryCodesLeft(context, userId);
+	return { password: has("credential"), access: has(ACCESS_PROVIDER), passkeys, recoveryCodes };
 }
 
-/** Where someone without a way in of their own is held until they add one. */
-export const ADD_WAY_IN = "/account";
+/** A person's ways in, as `waysIn` reads them. */
+export type WaysIn = Awaited<ReturnType<typeof waysIn>>;
 
 /**
- * Whether a person signed in has no way back in of their own yet: signed in
- * by the owner's link, with no password, passkey or Access added since. They
- * are held at `ADD_WAY_IN` until they add one, so a link that signs in once
- * never leaves an account no one can sign in to again. A person signed in as
+ * Whether ways in let a person both sign in again and get back in when one
+ * is lost: Access, whose provider recovers its own; or a password or a
+ * passkey, with recovery codes left.
+ */
+export const setUp = (ways: WaysIn): boolean =>
+	ways.access || ((ways.password || ways.passkeys > 0) && ways.recoveryCodes > 0);
+
+/** Where someone not yet set up is held until they are. */
+export const SET_UP = "/account";
+
+/**
+ * Whether a person signed in is not set up yet (`setUp`): signed in by the
+ * owner's link, with no password, passkey or Access added since, or with
+ * no recovery codes left. They are held at `SET_UP` until they are, so no
+ * account is left that no one can sign in to again. A person signed in as
  * an API token signs in again with the token.
  */
-export async function withoutWayIn(
+export async function notSetUp(
 	context: Reader,
 	user: { id: string; email: string },
 ): Promise<boolean> {
 	if (signedInTokenOf(user.email) !== null) return false;
-	const ways = await waysIn(context, user.id);
-	return !ways.password && !ways.access && ways.passkeys === 0;
+	return !setUp(await waysIn(context, user.id));
 }
 
 /** Whether a person, or anyone, has a way in of their own: a password, Access or a passkey. */
@@ -116,6 +136,24 @@ export function ownerLink(
 	/** This Worker's own origin, where the link goes. */
 	origin: string,
 ): BetterAuthPlugin {
+	/** A link that signs a person in once within `LINK_MS`, its code kept by its hash. */
+	const linkFor = async (
+		adapter: AuthContext["internalAdapter"],
+		user: { id: string; email: string; name: string },
+	) => {
+		const code = b64url(crypto.getRandomValues(new Uint8Array(32)));
+		const expires = new Date(Date.now() + LINK_MS);
+		await adapter.createVerificationValue({
+			identifier: await identifierOf(code),
+			value: user.id,
+			expiresAt: expires,
+		});
+		return {
+			url: `${origin}/welcome#${code}`,
+			expires_at: expires.toISOString(),
+			user: { id: user.id, email: user.email, name: user.name },
+		};
+	};
 	return {
 		id: "plovent-owner-link",
 		endpoints: {
@@ -171,18 +209,7 @@ export function ownerLink(
 								{ email, emailVerified: true, ...fields },
 								{ method: "owner" },
 							);
-					const code = b64url(crypto.getRandomValues(new Uint8Array(32)));
-					const expires = new Date(Date.now() + LINK_MS);
-					await adapter.createVerificationValue({
-						identifier: await identifierOf(code),
-						value: user.id,
-						expiresAt: expires,
-					});
-					return ctx.json({
-						url: `${origin}/welcome#${code}`,
-						expires_at: expires.toISOString(),
-						user: { id: user.id, email: user.email, name: user.name },
-					});
+					return ctx.json(await linkFor(adapter, user));
 				},
 			),
 			signInOwnerLink: createAuthEndpoint(
@@ -199,8 +226,41 @@ export function ownerLink(
 						});
 					}
 					const session = await ctx.context.internalAdapter.createSession(user.id);
+					// A recovery link's, the owner's alike: whoever opens it may replace a password.
+					await markRecovering(ctx.context, session.id, user.id);
 					await setSessionCookie(ctx, { session, user });
 					return ctx.json({ user: { id: user.id, name: user.name } });
+				},
+			),
+			createRecoveryLink: createAuthEndpoint(
+				"/recovery-link",
+				{
+					method: "POST",
+					body: z.object({
+						token: z.string().min(1).max(512),
+						email: z.string().email().max(254),
+					}),
+				},
+				async (ctx) => {
+					const found = await check(ctx.body.token);
+					if (found?.id === ADMIN_TOKEN_ID) {
+						throw new APIError("FORBIDDEN", {
+							message:
+								'ADMIN_TOKEN is the deployment\'s break-glass credential, and does not make recovery links. Issue yourself a token with it (POST /v0/tokens; "scopes": ["admin"] has full access), and use that.',
+						});
+					}
+					if (!found || !(found.limited === false && found.scopes.includes("*"))) {
+						throw new APIError("FORBIDDEN", {
+							message: "A recovery link needs a token with full access.",
+						});
+					}
+					const adapter = ctx.context.internalAdapter;
+					const known = await adapter.findUserByEmail(ctx.body.email.toLowerCase());
+					// A token's person signs in again with the token.
+					if (!known || signedInTokenOf(known.user.email) !== null) {
+						throw new APIError("NOT_FOUND", { message: "There is no account with that email." });
+					}
+					return ctx.json(await linkFor(adapter, known.user));
 				},
 			),
 			ownAgents: createAuthEndpoint("/agents", { method: "GET" }, async (ctx) => {
@@ -218,7 +278,14 @@ export function ownerLink(
 				// A token's person signs in again with the token.
 				if (signedInTokenOf(session.user.email) !== null) return ctx.json({ none: false });
 				const ways = await waysIn(ctx.context, session.user.id);
-				return ctx.json({ ...ways, none: !ways.password && !ways.access && ways.passkeys === 0 });
+				// `none`: not set up, as the app warns, whatever is missing.
+				return ctx.json({
+					password: ways.password,
+					access: ways.access,
+					passkeys: ways.passkeys,
+					recovery_codes: ways.recoveryCodes,
+					none: !setUp(ways),
+				});
 			}),
 			setOwnPassword: createAuthEndpoint(
 				"/password",
@@ -226,17 +293,35 @@ export function ownerLink(
 				async (ctx) => {
 					const session = await getSessionFromCtx(ctx);
 					if (!session) throw new APIError("UNAUTHORIZED", { message: "Sign in first." });
-					const accounts = await ctx.context.internalAdapter.findAccounts(session.user.id);
-					if (accounts.some((account) => account.providerId === "credential")) {
-						throw new APIError("CONFLICT", { message: "You have a password already." });
-					}
+					const adapter = ctx.context.internalAdapter;
 					// People signed in as a token are the token's, and sign in only as it.
 					if (signedInTokenOf(session.user.email) !== null) {
 						throw new APIError("FORBIDDEN", {
 							message: "Signed in as an API token, you sign in with the token.",
 						});
 					}
-					await ctx.context.internalAdapter.linkAccount({
+					const accounts = await adapter.findAccounts(session.user.id);
+					if (accounts.some((account) => account.providerId === "credential")) {
+						// Replaced only by a session signed in to recover, once: the other sessions end.
+						const recovering = await adapter.consumeVerificationValue(
+							recoveringOf(session.session.id),
+						);
+						if (recovering?.value !== session.user.id) {
+							throw new APIError("CONFLICT", { message: "You have a password already." });
+						}
+						await adapter.updatePassword(
+							session.user.id,
+							await ctx.context.password.hash(ctx.body.password),
+						);
+						const others = (await adapter.listSessions(session.user.id))
+							.map((other) => other.token)
+							.filter((token) => token !== session.session.token);
+						if (others.length > 0) await adapter.deleteSessions(others);
+						return ctx.json({ ok: true, replaced: true });
+					}
+					// A first password spends the recovering mark too: it replaces nothing after.
+					await adapter.deleteVerificationByIdentifier(recoveringOf(session.session.id));
+					await adapter.linkAccount({
 						userId: session.user.id,
 						providerId: "credential",
 						accountId: session.user.id,

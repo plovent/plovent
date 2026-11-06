@@ -24,14 +24,14 @@ page, `/approve`, is here too (API.md §5.45).
 | --- | --- |
 | `/sign-in` | Sign in by account, passkey, Cloudflare Access or an API token |
 | `/consent` | What an MCP client may do as the person (API.md §9) |
-| `/account`, `/setup` | The person's account, offering a password or passkey to anyone without a way back in; making accounts, with a token that may manage tokens |
+| `/account`, `/setup` | The person's account: a passkey, a password and recovery codes, and a new password for a person signed in to recover; making accounts, with a token that may manage tokens |
 | `/approve?request=…&project=…` | A change request an agent made, for the person to approve or deny (API.md §5.45) |
 | `/recordings/{session_id}?project=…` | The player: a session recording, and what happened in it (API.md §9) |
 | `/recordings?project=…` | The project's recordings, newest first |
 | `/`, and any other path none of these | The app (`apps/app`), for a person signed in; signing in lands here |
 | `/v0`, `/v0/query` | The app's calls: discovery and questions, asked of the API as the person |
-| `/welcome#<code>` | Where the owner's link lands: signed in once, then a passkey or a password |
-| `/api/auth/*` | Better Auth, its OAuth provider and JWKS; `/api/auth/ways-in` says whether the person signed in can sign in again, and `/api/auth/agents` how many agents they've connected, for the app's first steps |
+| `/welcome#<code>` | Where the owner's link, or a recovery link, lands: signed in once, then a passkey or a password, and recovery codes |
+| `/api/auth/*` | Better Auth, its OAuth provider and JWKS; `/api/auth/ways-in` says whether the person signed in is set up to sign in again, and `/api/auth/agents` how many agents they've connected, for the app's first steps |
 
 ## Ways in
 
@@ -47,13 +47,38 @@ page, `/approve`, is here too (API.md §5.45).
   the email they signed in to Cloudflare with, and a link to `/welcome` that
   signs in once, within fifteen minutes. Its code rides in the fragment and
   is kept only as its hash. There they add a passkey or a password
-  (`POST /api/auth/password`). `ADMIN_TOKEN` makes it only while no one can
+  (`POST /api/auth/password`), and make recovery codes. `ADMIN_TOKEN` makes it only while no one can
   sign in by a password, a passkey or Access; a token with full access may
   make one at any time, for an account no one has a way into yet
   (`src/owner-link.ts`).
+- **A recovery code**, for a person who lost their passkey or forgot their
+  password: `POST /api/auth/recovery-codes` makes the person signed in ten,
+  shown once (copy or download them), each signing in once
+  (`POST /api/auth/sign-in/recovery-code` with their email, from the sign-in
+  page's "Lost your passkey or password?"); making them again spends the old.
+  Each is kept as its hash alone, and a wrong one says nothing of whether the
+  account exists (`src/recovery.ts`).
+- **A recovery link**, for a person who lost their codes too: `POST
+  /api/auth/recovery-link` with `{ "token", "email" }`, a token with full
+  access (not `ADMIN_TOKEN`: issue one with it), gives a link to `/welcome`
+  as the owner's is, signing in once within fifteen minutes. It changes no
+  scopes, and makes no account.
 - **An API token**: the person is signed in as the token, granting no more
   than it holds, for an hour at a time, with no refresh. The token is checked
   by the API and never stored.
+
+**Set up before going on.** Someone with neither Access nor a passkey or a
+password with recovery codes, as the owner is first signed in by their
+link, is held at `/account` until they are: the app's page, the recordings
+pages, an approval and consenting to an assistant send them there, and the
+app's calls, its proxy secrets' and a decision are refused 403
+(`not_set_up`). The welcome and account pages show Open Plovent once they
+are. People signed in as a token sign in with it and are never held.
+
+**Recovering.** A recovery code or link leaves the session recovering for
+fifteen minutes, in which `POST /api/auth/password` replaces a password
+forgotten (`{ "replaced": true }`) and signs out the account's other
+sessions; at other times a password, once set, is not set again (409).
 
 **Not `ADMIN_TOKEN`.** It is the deployment's break-glass credential (API.md
 §3.2): it never expires and reaches everything. Here it signs no one in and
@@ -78,7 +103,7 @@ table, so that every isolate counts the same:
 
 | What | How many |
 | --- | --- |
-| Signing in with a password, a token or Access (`/sign-in/*`) | 3 in 10 seconds, an address and path (Better Auth's own) |
+| Signing in with a password, a recovery code, a token or Access (`/sign-in/*`) | 3 in 10 seconds, an address and path (Better Auth's own) |
 | Registering a client | 10 an hour (`REGISTRATIONS_PER_HOUR`) |
 | Redeeming or refreshing a token | 20 a minute; authorizing 30 (the OAuth provider's own) |
 | Anything else | 100 in 10 seconds |
@@ -149,8 +174,8 @@ fonts under `/_app/`, kept a year, and the player's under `/assets/`.
   none of the Worker's own pages, letters, digits, `-` and `_` (the app's
   install page is `/install`, as `/setup` is the Worker's), its meta tags
   filled: the deployment's origin, and `/sign-in` to sign in again. It asks
-  the API at this origin's `/v0`, and warns a person with no way to sign in
-  again (`/api/auth/ways-in`), linking their account (`/account`). Its CSP
+  the API at this origin's `/v0`, and warns a person not yet set up to sign
+  in again (`/api/auth/ways-in`), linking their account (`/account`). Its CSP
   lets in this origin alone, and inline styles, which its charts set custom
   properties with.
 - **Its calls** pass to the API as the person, as the recordings pages' do:
