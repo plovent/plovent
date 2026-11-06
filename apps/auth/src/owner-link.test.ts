@@ -5,9 +5,9 @@
  * for an unclaimed account, a new link; and the person, signed in, sets a
  * password once, and signs in with it after; the account page says they
  * have no way back in until they do, and holds them there till then.
- * Getting back in: a recovery code signs in once, and the password
- * forgotten is replaced, the account's other sessions signed out; and a
- * recovery link is ADMIN_TOKEN's alone.
+ * Getting back in: a link emailed to whoever asks signs in once, and the
+ * password forgotten is replaced, the account's other sessions signed out;
+ * and a recovery link is ADMIN_TOKEN's alone, sent to the account.
  */
 
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
@@ -115,19 +115,14 @@ describe("the owner's link", () => {
 		expect((await go("/api/auth/password", post({ password: "another-password!" }))).status).toBe(
 			409,
 		);
-		// A way in: on to the app. Recovery codes are offered, never asked for.
+		// A way in: on to the app.
 		const after = await (await go("/account")).text();
 		expect(after).not.toContain('id="no-way-in"');
 		expect(after).not.toContain('id="set-password"');
 		expect(after).not.toMatch(/<a id="open"[^>]* hidden>/);
-		expect(after).toContain("Make recovery codes");
 		expect(await none()).toBe(false);
 		const opened = await go("/", page);
 		expect(opened.headers.get("location")).toBeNull();
-		const made = await go("/api/auth/recovery-codes", post({}));
-		expect(made.status, await made.clone().text()).toBe(200);
-		expect(((await made.json()) as { codes: string[] }).codes).toHaveLength(10);
-		expect(await (await go("/account")).text()).toContain("10 left");
 		const back = await browser()(
 			"/api/auth/sign-in/email",
 			post({ email: "ada@example.com", password: "a-password-of-twelve" }),
@@ -202,52 +197,6 @@ const signIn = (email: string, password: string) =>
 	browser()("/api/auth/sign-in/email", post({ email, password }));
 
 describe("getting back in", () => {
-	it("by a recovery code, once each, replacing the password forgotten and signing out the rest", async () => {
-		const email = "lin@example.com";
-		const first = await account(email);
-		const { codes } = (await (await first("/api/auth/recovery-codes", post({}))).json()) as {
-			codes: string[];
-		};
-		const [code, other] = codes as [string, string];
-		const recover = (go: ReturnType<typeof browser>, body: unknown) =>
-			go("/api/auth/sign-in/recovery-code", post(body));
-		// A code it never made, and one for another address, sign no one in and spend nothing.
-		expect((await recover(browser(), { email, code: "aaaaa-aaaaa" })).status).toBe(401);
-		const elsewhere = await recover(browser(), { email: "nobody@example.com", code });
-		expect(elsewhere.status).toBe(401);
-		expect(((await elsewhere.json()) as { message: string }).message).toContain("don't match");
-
-		// As written down, in any case, with or without its dash.
-		const go = browser();
-		const signed = await recover(go, { email: "LIN@example.com", code: code.toUpperCase() });
-		expect(signed.status, await signed.clone().text()).toBe(200);
-		expect((await session(go))?.user.email).toBe(email);
-		expect((await recover(browser(), { email, code })).status).toBe(401);
-		const page = await (await go("/account")).text();
-		expect(page).toContain("9 left");
-		expect(page).toContain('id="set-password"');
-
-		// Recovering: the password forgotten replaced, once, and the other sessions signed out.
-		const replaced = await go("/api/auth/password", post({ password: "a-new-password-of-12" }));
-		expect(replaced.status, await replaced.clone().text()).toBe(200);
-		expect(await replaced.json()).toMatchObject({ replaced: true });
-		expect(await session(first)).toBeNull();
-		expect((await session(go))?.user.email).toBe(email);
-		expect(
-			(await go("/api/auth/password", post({ password: "yet-another-password" }))).status,
-		).toBe(409);
-		expect((await signIn(email, PASSWORD)).status).toBe(401);
-		expect((await signIn(email, "a-new-password-of-12")).status).toBe(200);
-		// Signed in with the password, no session may replace it.
-		const usual = browser();
-		await usual("/api/auth/sign-in/email", post({ email, password: "a-new-password-of-12" }));
-		expect(
-			(await usual("/api/auth/password", post({ password: "not-this-one-either" }))).status,
-		).toBe(409);
-		// Another code still signs in.
-		expect((await recover(browser(), { email, code: other.replace("-", "") })).status).toBe(200);
-	});
-
 	it("by a recovery link, ADMIN_TOKEN's alone, sent to the account's own address and never to the asker", async () => {
 		const email = "mo@example.com";
 		await account(email);
@@ -386,6 +335,21 @@ describe("getting back in", () => {
 			const replaced = await go("/api/auth/password", post({ password: "pat-new-password-12" }));
 			expect(await replaced.json()).toMatchObject({ replaced: true });
 			expect(await session(first)).toBeNull();
+			// Once, and the old password gone.
+			expect(
+				(await go("/api/auth/password", post({ password: "yet-another-password" }))).status,
+			).toBe(409);
+			expect((await signIn(email, PASSWORD)).status).toBe(401);
+			// Signed in with the password, no session may replace it.
+			const usual = browser();
+			const back = await usual(
+				"/api/auth/sign-in/email",
+				post({ email, password: "pat-new-password-12" }),
+			);
+			expect(back.status).toBe(200);
+			expect(
+				(await usual("/api/auth/password", post({ password: "not-this-one-either" }))).status,
+			).toBe(409);
 			expect((await browser()("/api/auth/sign-in/owner-link", post({ code }))).status).toBe(401);
 		} finally {
 			sent.mockRestore();

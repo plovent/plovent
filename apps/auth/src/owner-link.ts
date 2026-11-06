@@ -16,11 +16,12 @@
  *   server, log or referrer sees it but this Worker's page.
  * - `POST /api/auth/password` gives a person signed in without one a
  *   password, as the welcome page asks them to, beside a passkey: a link
- *   signs in once, and they need a way back. A person signed in to recover
- *   (`recovery.ts`) replaces the one they forgot, and their other sessions end.
+ *   signs in once, and they need a way back. A person signed in to recover,
+ *   by an emailed link or a recovery link, replaces the one they forgot for
+ *   `RECOVERING_MS`, and their other sessions end.
  * - `POST /api/auth/recovery-link` gives an account a new link of the same
- *   kind, for a person who lost their passkey or password and has no
- *   recovery code: asked with `ADMIN_TOKEN` alone, the deployment's
+ *   kind, for a person who lost their passkey or password where the Worker
+ *   has no email, or can't read theirs: asked with `ADMIN_TOKEN` alone, the deployment's
  *   break-glass credential, by whoever runs it. No other token, full access
  *   or not, since the session it signs in may replace the password and sign
  *   out the account's other sessions. Where email is set up (`notify.ts`)
@@ -42,7 +43,7 @@
  *   let act for them, by consenting at `/consent`, for the app's first steps
  *   to tick connecting one.
  * - `GET /api/auth/ways-in` says whether the person signed in has one, for
- *   the app to warn them while they don't, and their recovery codes left.
+ *   the app to warn them while they don't.
  */
 
 import type { AuthContext, BetterAuthPlugin } from "better-auth";
@@ -53,7 +54,6 @@ import * as z from "zod";
 import { ACCESS_PROVIDER } from "./access.ts";
 import type { Mailer } from "./notify.ts";
 import { keptProjects } from "./projects.ts";
-import { markRecovering, recoveringOf, recoveryCodesLeft } from "./recovery.ts";
 import { appWritesOf, coveredBy, FULL, OFFLINE } from "./scopes.ts";
 import { ADMIN_TOKEN_ID, signedInTokenOf, type TokenFound } from "./token-sign-in.ts";
 
@@ -82,12 +82,12 @@ interface Reader {
 		}): Promise<T[]>;
 		count(input: {
 			model: string;
-			where: Array<{ field: string; value: string; operator?: "starts_with" }>;
+			where: Array<{ field: string; value: string }>;
 		}): Promise<number>;
 	};
 }
 
-/** A person's ways in of their own: a password, Access, passkeys; and their recovery codes left. */
+/** A person's ways in of their own: a password, Access, passkeys. */
 export async function waysIn(context: Reader, userId: string) {
 	const { adapter } = context;
 	const accounts = await adapter.findMany<{ providerId: string }>({
@@ -99,17 +99,13 @@ export async function waysIn(context: Reader, userId: string) {
 		model: "passkey",
 		where: [{ field: "userId", value: userId }],
 	});
-	const recoveryCodes = await recoveryCodesLeft(context, userId);
-	return { password: has("credential"), access: has(ACCESS_PROVIDER), passkeys, recoveryCodes };
+	return { password: has("credential"), access: has(ACCESS_PROVIDER), passkeys };
 }
 
 /** A person's ways in, as `waysIn` reads them. */
 export type WaysIn = Awaited<ReturnType<typeof waysIn>>;
 
-/**
- * Whether ways in let a person sign in again: Access, a password or a
- * passkey. Recovery codes are offered beside them, never asked for.
- */
+/** Whether ways in let a person sign in again: Access, a password or a passkey. */
 export const setUp = (ways: WaysIn): boolean => ways.access || ways.password || ways.passkeys > 0;
 
 /** Where someone not yet set up is held until they are. */
@@ -141,6 +137,20 @@ async function claimed({ adapter }: AuthContext, userId?: string): Promise<boole
 	});
 	if (ways > 0) return true;
 	return (await adapter.count({ model: "passkey", where: byUser })) > 0;
+}
+
+/** How long a session signed in by a link may replace the password forgotten. */
+export const RECOVERING_MS = 15 * 60_000;
+/** What marks a session signed in by a link, until `RECOVERING_MS` has passed. */
+export const recoveringOf = (sessionId: string) => `recovering:${sessionId}`;
+
+/** Marks a session signed in by a link: it may replace the password for `RECOVERING_MS`. */
+async function markRecovering(context: AuthContext, sessionId: string, userId: string) {
+	await context.internalAdapter.createVerificationValue({
+		identifier: recoveringOf(sessionId),
+		value: userId,
+		expiresAt: new Date(Date.now() + RECOVERING_MS),
+	});
 }
 
 /** Where the last recovery link made for an account is noted, its time the value. */
@@ -396,7 +406,6 @@ export function ownerLink(
 					password: ways.password,
 					access: ways.access,
 					passkeys: ways.passkeys,
-					recovery_codes: ways.recoveryCodes,
 					none: !setUp(ways),
 				});
 			}),

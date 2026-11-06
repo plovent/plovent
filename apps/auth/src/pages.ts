@@ -19,9 +19,8 @@ import {
 	parseScopes,
 	WRITES,
 } from "./scopes.ts";
-import { notSetUp, recoveryLinkMadeOf, SET_UP, setUp, waysIn } from "./owner-link.ts";
+import { notSetUp, recoveringOf, recoveryLinkMadeOf, SET_UP, setUp, waysIn } from "./owner-link.ts";
 import { mailerOf } from "./notify.ts";
-import { recoveringOf } from "./recovery.ts";
 import { recheckSignedIn, signedInTokenOf } from "./token-sign-in.ts";
 
 const DESCRIBED: Record<string, string> = {
@@ -221,7 +220,6 @@ const on = (id, fn) => document.getElementById(id)?.addEventListener("submit", a
 on("password", async (f) => go(await call("/sign-in/email", { email: f.get("email"), password: f.get("password") }), next || undefined));
 on("token", async (f) => go(await call("/sign-in/api-token", { token: f.get("token") }), next || undefined));
 on("email-link", async (f) => { await call("/sign-in/email-link", { email: f.get("email") }); document.getElementById("link-sent").hidden = false; });
-on("recover", async (f) => { await call("/sign-in/recovery-code", { email: f.get("email"), code: f.get("code") }); location.href = "/account"; });
 on("access", async () => go(await call("/sign-in/social", { provider: "${ACCESS_PROVIDER}", callbackURL: next || "/" })));
 on("passkey", async () => {
   const o = await call("/passkey/generate-authenticate-options", null, "GET");
@@ -250,11 +248,9 @@ ${access}</div>
 <details><summary>Lost your passkey or password?</summary>${
 			mailerOf(env)
 				? `<form id="email-link"><label for="le">Email</label><input id="le" name="email" type="email" autocomplete="username" required><p class="muted">We'll email you a link that signs you in once. Then add a passkey, or set a new password.</p><button class="secondary full">Email me a sign-in link</button></form>
-<p id="link-sent" class="notice" role="status" hidden>If that's an account here, a link is on its way. It works for fifteen minutes.</p>
-<div class="or">or</div>`
-				: ""
-		}
-<form id="recover"><label for="re">Email</label><input id="re" name="email" type="email" autocomplete="username" required><label for="rc">Recovery code</label><input id="rc" name="code" type="text" autocomplete="one-time-code" spellcheck="false" required><p class="muted">If you made recovery codes, each signs in once.${mailerOf(env) ? "" : " Lost them too? Whoever runs this deployment can make you a recovery link."}</p><button class="secondary full">Sign in with the code</button></form></details>`,
+<p id="link-sent" class="notice" role="status" hidden>If that's an account here, a link is on its way. It works for fifteen minutes.</p>`
+				: `<p class="muted">Ask whoever runs this deployment for a recovery link. It signs you in once, so you can add a passkey or set a new password.</p>`
+		}</details>`,
 		signInScript,
 	);
 }
@@ -390,10 +386,10 @@ document.getElementById("add-passkey").addEventListener("submit", async (e) => {
 /**
  * A password, from a form `#set-password`: the welcome page's, and the
  * account page's, for a person without one, or replacing the one they
- * forgot, signed in to recover (`recovery.ts`).
+ * forgot, signed in by a link (`owner-link.ts`).
  */
 const passwordForm = (replace = false) =>
-	`<form id="set-password"><strong>Password</strong>${replace ? `<p class="muted">You signed in to recover: replace the password you forgot. Your other sessions are signed out.</p>` : ""}<label for="pw">New password, 12 characters or more</label><input id="pw" name="password" type="password" autocomplete="new-password" minlength="12" required><button class="secondary">${replace ? "Replace password" : "Set password"}</button></form>`;
+	`<form id="set-password"><strong>Password</strong>${replace ? `<p class="muted">You signed in with a link: set a new password in place of the one you forgot. Your other sessions are signed out.</p>` : ""}<label for="pw">New password, 12 characters or more</label><input id="pw" name="password" type="password" autocomplete="new-password" minlength="12" required><button class="secondary">${replace ? "Replace password" : "Set password"}</button></form>`;
 const SET_PASSWORD_FORM = passwordForm();
 const SET_PASSWORD = `
 document.getElementById("set-password").addEventListener("submit", async (e) => { e.preventDefault(); try {
@@ -401,29 +397,6 @@ document.getElementById("set-password").addEventListener("submit", async (e) => 
   e.target.replaceChildren(Object.assign(document.createElement("p"), { textContent: r.replaced ? "Password replaced. Your other sessions are signed out." : "Password set." }));
   done();
 } catch (err) { fail(err); } });`;
-
-/**
- * Recovery codes, from a form `#recovery-codes`: the welcome page's, and the
- * account page's. Made at once, shown once, to copy or download; made again,
- * the old are spent.
- */
-const recoveryForm = (left: number) =>
-	`<form id="recovery-codes"><strong>Recovery codes</strong><p class="muted">${left === 0 ? "None yet. Each signs you in once if you lose your passkey or password." : left === 1 ? "One left." : `${left} left, each signing in once.`}</p><button class="secondary">${left === 0 ? "Make recovery codes" : "Make new codes"}</button></form>
-<div id="codes" hidden><p class="notice" role="status">Save these now, somewhere apart from this device. They're shown only once.</p><pre id="code-list"></pre><div class="row"><button type="button" id="copy-codes" class="secondary">Copy</button><button type="button" id="save-codes" class="secondary">Download</button></div></div>`;
-const RECOVERY_CODES = `
-document.getElementById("recovery-codes").addEventListener("submit", async (e) => { e.preventDefault(); try {
-  const { codes } = await call("/recovery-codes", {});
-  const text = codes.join("\\n");
-  document.getElementById("code-list").textContent = text;
-  document.getElementById("codes").hidden = false;
-  document.querySelector("#recovery-codes .muted").textContent = codes.length + " made just now. Making new ones spends these.";
-  document.querySelector("#recovery-codes button").textContent = "Make new codes";
-  document.getElementById("copy-codes").onclick = () => navigator.clipboard.writeText(text);
-  document.getElementById("save-codes").onclick = () => {
-    const a = Object.assign(document.createElement("a"), { download: "plovent-recovery-codes-" + location.host + ".txt",
-      href: URL.createObjectURL(new Blob(["Plovent recovery codes for " + location.host + "\\n\\n" + text + "\\n"], { type: "text/plain" })) });
-    a.click(); URL.revokeObjectURL(a.href); };
-  } catch (err) { fail(err); } });`;
 
 /**
  * Where the owner's link lands (`owner-link.ts`): its code, from the
@@ -440,9 +413,9 @@ export function welcome(): Response {
 <div id="spent" hidden><h1>This link has been used or has expired</h1><p class="lead">Each link signs in once, within fifteen minutes. <a href="/sign-in">Sign in</a>, or open the dashboard again from the install.</p></div>
 <div id="no-code" hidden><h1>This link arrived without its code</h1><p class="lead">Whatever opened it dropped the part after the #. Paste the whole link into your browser's address bar.</p></div>
 <div id="unanswered" hidden><h1>Couldn't sign you in</h1><p class="lead">The link wasn't used, so it still works.</p><div class="row"><span></span><button id="again">Try again</button></div></div>
-<div id="welcome" hidden><h1>Welcome, <span id="name"></span></h1><p class="lead">This link worked once. Add a passkey or a password to sign in again, then go on. Recovery codes sign you in if you ever lose both.</p>
+<div id="welcome" hidden><h1>Welcome, <span id="name"></span></h1><p class="lead">This link worked once. Add a passkey or a password to sign in again, then go on.</p>
 <div class="card"><form id="add-passkey"><strong>Passkey</strong><p class="muted">Sign in with your device.</p><button>Add a passkey</button></form>
-<div class="sep"></div>${passwordForm()}<div class="sep"></div>${recoveryForm(0)}</div>
+<div class="sep"></div>${passwordForm()}</div>
 <div class="row"><span></span><a id="open" class="button" href="/" hidden>Open Plovent</a></div></div>`,
 		`
 const code = location.hash.slice(1);
@@ -464,8 +437,7 @@ document.getElementById("again").addEventListener("click", () => location.reload
 })();
 ${READY}
 ${ADD_PASSKEY}
-${SET_PASSWORD}
-${RECOVERY_CODES}`,
+${SET_PASSWORD}`,
 	);
 }
 
@@ -481,7 +453,7 @@ export async function account(request: Request, auth: Auth): Promise<Response> {
 	const context = await auth.$context;
 	const ways = asToken ? null : await waysIn(context, session.user.id);
 	const notSet = ways !== null && !setUp(ways);
-	// Signed in to recover (`recovery.ts`): the password forgotten may be replaced.
+	// Signed in by a link (`owner-link.ts`): the password forgotten may be replaced.
 	const marker = ways?.password
 		? await context.internalAdapter.findVerificationValue(recoveringOf(session.session.id))
 		: null;
@@ -520,7 +492,7 @@ ${
 ${
 	ways
 		? `<div class="card"><form id="add-passkey"><strong>Passkey</strong><p class="muted">${passkeys === 0 ? "Sign in with your device." : passkeys === 1 ? "One added." : `${passkeys} added.`}</p><button class="secondary">Add a passkey</button></form>
-<div class="sep"></div>${password}${ways.access ? "" : `<div class="sep"></div>${recoveryForm(ways.recoveryCodes)}`}</div>`
+<div class="sep"></div>${password}</div>`
 		: `<form id="add-passkey"><strong>Passkey</strong><p class="muted">Sign in with your device.</p><button class="secondary">Add a passkey</button></form>`
 }
 <div class="card"><strong>Acts on</strong><p class="muted">${escape(describeProjects(projects))}</p>
@@ -530,7 +502,6 @@ ${
 ${READY}
 ${ADD_PASSKEY}
 ${ways && (!ways.password || recovering) ? SET_PASSWORD : ""}
-${ways && !ways.access ? RECOVERY_CODES : ""}
 document.getElementById("sign-out").addEventListener("submit", async (e) => { e.preventDefault(); try { await call("/sign-out", {}); location.href = "/sign-in"; } catch (err) { fail(err); } });`,
 	);
 }

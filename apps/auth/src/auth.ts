@@ -38,7 +38,6 @@ import { type BetterAuthOptions, betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
 import { genericOAuth, jwt } from "better-auth/plugins";
 import { ownerLink } from "./owner-link.ts";
-import { recovery } from "./recovery.ts";
 import { ACCESS_PROVIDER, accessConfigured, onAccessSignIn, recheckAccess } from "./access.ts";
 import type { Env } from "./env.ts";
 import { fetchClientMetadataResource } from "./network.ts";
@@ -207,7 +206,6 @@ export function authOptions(env: Env) {
 				: []),
 			tokenSignIn(tokenChecker(env), find),
 			ownerLink(tokenChecker(env), env.AUTH_URL, mailerOf(env)),
-			recovery(),
 			mcp({
 				loginPage: "/sign-in",
 				consentPage: "/consent",

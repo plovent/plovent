@@ -24,13 +24,13 @@ page, `/approve`, is here too (API.md §5.45).
 | --- | --- |
 | `/sign-in` | Sign in by account, passkey, Cloudflare Access or an API token |
 | `/consent` | What an MCP client may do as the person (API.md §9) |
-| `/account`, `/setup` | The person's account: a passkey, a password and recovery codes, and a new password for a person signed in to recover; making accounts, with a token that may manage tokens |
+| `/account`, `/setup` | The person's account: a passkey and a password, and a new password for a person signed in by a link; making accounts, with a token that may manage tokens |
 | `/approve?request=…&project=…` | A change request an agent made, for the person to approve or deny (API.md §5.45) |
 | `/recordings/{session_id}?project=…` | The player: a session recording, and what happened in it (API.md §9) |
 | `/recordings?project=…` | The project's recordings, newest first |
 | `/`, and any other path none of these | The app (`apps/app`), for a person signed in; signing in lands here |
 | `/v0`, `/v0/query` | The app's calls: discovery and questions, asked of the API as the person |
-| `/welcome#<code>` | Where the owner's link, or a recovery link, lands: signed in once, then a passkey or a password, and recovery codes if they like |
+| `/welcome#<code>` | Where the owner's link, or a recovery link, lands: signed in once, then a passkey or a password |
 | `/api/auth/*` | Better Auth, its OAuth provider and JWKS; `/api/auth/ways-in` says whether the person signed in is set up to sign in again, and `/api/auth/agents` how many agents they've connected, for the app's first steps |
 
 ## Ways in
@@ -47,7 +47,7 @@ page, `/approve`, is here too (API.md §5.45).
   the email they signed in to Cloudflare with, and a link to `/welcome` that
   signs in once, within fifteen minutes. Its code rides in the fragment and
   is kept only as its hash. There they add a passkey or a password
-  (`POST /api/auth/password`), and may make recovery codes. `ADMIN_TOKEN` makes it only while no one can
+  (`POST /api/auth/password`). `ADMIN_TOKEN` makes it only while no one can
   sign in by a password, a passkey or Access; a token with full access may
   make one at any time, for an account no one has a way into yet
   (`src/owner-link.ts`).
@@ -61,14 +61,8 @@ page, `/approve`, is here too (API.md §5.45).
   most, besides the `/sign-in/*` rate limit. Only where the Worker has email
   (an `EMAIL` binding and `EMAIL_FROM`, `wrangler.example.jsonc`): otherwise
   404, and not offered.
-- **A recovery code**, for a person who lost their passkey or forgot their
-  password: `POST /api/auth/recovery-codes` makes the person signed in ten,
-  shown once (copy or download them), each signing in once
-  (`POST /api/auth/sign-in/recovery-code` with their email, from the sign-in
-  page's "Lost your passkey or password?"); making them again spends the old.
-  Each is kept as its hash alone, and a wrong one says nothing of whether the
-  account exists (`src/recovery.ts`).
-- **A recovery link**, for a person with no recovery code left: `POST
+- **A recovery link**, from whoever runs the deployment, for a
+  deployment without email, or a person who can't read theirs: `POST
   /api/auth/recovery-link` with `{ "token", "email" }` makes a link to
   `/welcome` as the owner's is, signing in once within fifteen minutes,
   where they may set a new password (their other sessions signed out) or
@@ -97,9 +91,9 @@ they add one: the app's page, the recordings
 pages, an approval and consenting to an assistant send them there, and the
 app's calls, its proxy secrets' and a decision are refused 403
 (`not_set_up`). The welcome and account pages show Open Plovent once they
-have. Recovery codes are offered beside, never asked for. People signed in as a token sign in with it and are never held.
+have. People signed in as a token sign in with it and are never held.
 
-**Recovering.** A recovery code or link leaves the session recovering for
+**Recovering.** Any of these links leaves the session recovering for
 fifteen minutes, in which `POST /api/auth/password` replaces a password
 forgotten (`{ "replaced": true }`) and signs out the account's other
 sessions; at other times a password, once set, is not set again (409).
@@ -128,7 +122,7 @@ table, so that every isolate counts the same:
 
 | What | How many |
 | --- | --- |
-| Signing in with a password, a recovery code, a token or Access, or asking for an emailed link (`/sign-in/*`) | 3 in 10 seconds, an address and path (Better Auth's own) |
+| Signing in with a password, a token or Access, or asking for an emailed link (`/sign-in/*`) | 3 in 10 seconds, an address and path (Better Auth's own) |
 | Registering a client | 10 an hour (`REGISTRATIONS_PER_HOUR`) |
 | Redeeming or refreshing a token | 20 a minute; authorizing 30 (the OAuth provider's own) |
 | Anything else | 100 in 10 seconds |
