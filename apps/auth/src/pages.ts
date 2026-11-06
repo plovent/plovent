@@ -19,7 +19,7 @@ import {
 	parseScopes,
 	WRITES,
 } from "./scopes.ts";
-import { notSetUp, SET_UP, setUp, waysIn } from "./owner-link.ts";
+import { notSetUp, recoveryLinkMadeOf, SET_UP, setUp, waysIn } from "./owner-link.ts";
 import { recoveringOf } from "./recovery.ts";
 import { recheckSignedIn, signedInTokenOf } from "./token-sign-in.ts";
 
@@ -478,6 +478,18 @@ export async function account(request: Request, auth: Auth): Promise<Response> {
 		? await context.internalAdapter.findVerificationValue(recoveringOf(session.session.id))
 		: null;
 	const recovering = marker !== null && new Date(marker.expiresAt).getTime() > Date.now();
+	// A recovery link made for the account in the last thirty days (`owner-link.ts`).
+	const linked = ways
+		? await context.internalAdapter.findVerificationValue(recoveryLinkMadeOf(session.user.id))
+		: null;
+	const linkedAt =
+		linked && new Date(linked.expiresAt).getTime() > Date.now()
+			? new Intl.DateTimeFormat("en", {
+					dateStyle: "medium",
+					timeStyle: "short",
+					timeZone: "UTC",
+				}).format(new Date(linked.value))
+			: null;
 	const { name, email } = session.user;
 	const passkeys = ways?.passkeys ?? 0;
 	const password = !ways?.password
@@ -492,7 +504,11 @@ ${
 	notSet
 		? `<p id="no-way-in" class="notice" role="status">You can't sign in again yet. Add a passkey or a password to go on.</p>`
 		: ""
-}
+}${
+			linkedAt
+				? `<p id="recovery-link-made" class="notice">A recovery link was made for this account on ${linkedAt} UTC. If you didn't ask for one, tell whoever runs this deployment.</p>`
+				: ""
+		}
 ${
 	ways
 		? `<div class="card"><form id="add-passkey"><strong>Passkey</strong><p class="muted">${passkeys === 0 ? "Sign in with your device." : passkeys === 1 ? "One added." : `${passkeys} added.`}</p><button class="secondary">Add a passkey</button></form>

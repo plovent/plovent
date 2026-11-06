@@ -23,9 +23,11 @@
  *   recovery code: asked with `ADMIN_TOKEN` alone, the deployment's
  *   break-glass credential, by whoever runs it. No other token, full access
  *   or not, since the session it signs in may replace the password and sign
- *   out the account's other sessions. Each is logged as an error, so it
- *   becomes a Workers Issue the account's notification policy emails. The
- *   account's scopes and projects stay as they were.
+ *   out the account's other sessions. Each one emails the account's own
+ *   address, where email is set up (`notify.ts`), so a link its owner never
+ *   asked for doesn't go unseen; the account page says when the last was
+ *   made, for thirty days; and it is logged as an error, a Workers Issue.
+ *   The account's scopes and projects stay as they were.
  * - `GET /api/auth/agents` says how many agents the person signed in has
  *   let act for them, by consenting at `/consent`, for the app's first steps
  *   to tick connecting one.
@@ -39,6 +41,7 @@ import { setSessionCookie } from "better-auth/cookies";
 import * as z from "zod";
 
 import { ACCESS_PROVIDER } from "./access.ts";
+import type { Mailer } from "./notify.ts";
 import { keptProjects } from "./projects.ts";
 import { markRecovering, recoveringOf, recoveryCodesLeft } from "./recovery.ts";
 import { appWritesOf, coveredBy, FULL, OFFLINE } from "./scopes.ts";
@@ -130,10 +133,36 @@ async function claimed({ adapter }: AuthContext, userId?: string): Promise<boole
 	return (await adapter.count({ model: "passkey", where: byUser })) > 0;
 }
 
+/** Where the last recovery link made for an account is noted, its time the value. */
+export const recoveryLinkMadeOf = (userId: string) => `recovery-link-made:${userId}`;
+/** How long the account page says a recovery link was made. */
+const MADE_SHOWN_MS = 30 * 24 * 3600_000;
+
+/** What a recovery link's email says to the account it was made for. */
+function recoveryLinkEmail(origin: string, expiresAt: string) {
+	const host = new URL(origin).host;
+	const until = new Intl.DateTimeFormat("en", {
+		dateStyle: "medium",
+		timeStyle: "short",
+		timeZone: "UTC",
+	}).format(new Date(expiresAt));
+	return {
+		subject: `A recovery link was made for your account on ${host}`,
+		text: [
+			`A link that signs in to your Plovent account on ${host} was just made with the deployment's ADMIN_TOKEN, by whoever runs it.`,
+			`It signs in once, until ${until} UTC. Whoever opens it may replace your password and sign out your other sessions.`,
+			"If you asked for it, there's nothing to do.",
+			`If you didn't, tell whoever runs the deployment now: ADMIN_TOKEN may have leaked, and should be replaced. Then check your account at ${origin}/account.`,
+		].join("\n\n"),
+	};
+}
+
 export function ownerLink(
 	check: (token: string) => Promise<TokenFound | null>,
 	/** This Worker's own origin, where the link goes. */
 	origin: string,
+	/** Emails an account about a recovery link made for it; null where email is off. */
+	mail: Mailer | null = null,
 ): BetterAuthPlugin {
 	/** A link that signs a person in once within `LINK_MS`, its code kept by its hash. */
 	const linkFor = async (
@@ -256,11 +285,20 @@ export function ownerLink(
 						throw new APIError("NOT_FOUND", { message: "There is no account with that email." });
 					}
 					const made = await linkFor(adapter, known.user);
-					// An error, so a Workers Issue, and the account's notification policy emails it.
+					// Noted for the account page, the last one's time.
+					await adapter.deleteVerificationByIdentifier(recoveryLinkMadeOf(known.user.id));
+					await adapter.createVerificationValue({
+						identifier: recoveryLinkMadeOf(known.user.id),
+						value: new Date().toISOString(),
+						expiresAt: new Date(Date.now() + MADE_SHOWN_MS),
+					});
+					// Told to the account itself, each time: alerts on an error fire once an issue.
+					const email = recoveryLinkEmail(origin, made.expires_at);
+					const emailed = mail ? await mail(known.user.email, email.subject, email.text) : false;
 					console.error(
-						`plovent: a recovery link was made with ADMIN_TOKEN for account ${known.user.id}, signing in once until ${made.expires_at}`,
+						`plovent: a recovery link was made with ADMIN_TOKEN for account ${known.user.id}, signing in once until ${made.expires_at}; its owner ${emailed ? "emailed" : "not emailed"}`,
 					);
-					return ctx.json(made);
+					return ctx.json({ ...made, emailed });
 				},
 			),
 			ownAgents: createAuthEndpoint("/agents", { method: "GET" }, async (ctx) => {

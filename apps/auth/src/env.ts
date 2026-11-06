@@ -1,5 +1,7 @@
+import type { MailEnv } from "./notify.ts";
+
 /** What the auth Worker is given: `wrangler.jsonc`, and secrets. */
-export interface Env {
+export interface Env extends MailEnv {
 	/** Better Auth's tables: people, sessions, passkeys, OAuth clients and grants. */
 	AUTH_DB: D1Database;
 	/** This Worker's own origin, such as `https://auth.example.com`. */

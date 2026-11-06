@@ -18,6 +18,9 @@
     // This Worker's own origin, and the MCP endpoint its tokens are for.
     "AUTH_URL": "{{auth_url}}",
     "MCP_RESOURCE": "{{url}}/v0/mcp",
+    // Who an account's own emails are from (EMAIL, below), on a domain
+    // onboarded to Email Sending, as the deployment's Worker's EMAIL_FROM.
+    // "EMAIL_FROM": "Plovent <alerts@example.com>",
     // Dynamic Client Registration, which MCP 2026-07-28 deprecated in favour
     // of Client ID Metadata Documents: on, for clients from before it.
     "ALLOW_DYNAMIC_REGISTRATION": "true",
@@ -58,6 +61,10 @@
   // §5.48); and through its Tokens entrypoint, whether the token a person
   // signed in with is still live, at consent, each token issued and each
   // refresh (API.md §9). Deploy {{name}} first: this names its entrypoints.
+  // An account's own emails, through Cloudflare's Email Service: a recovery
+  // link made for it (README.md, "Ways in") is told to its address, so one
+  // its owner never asked for is seen. Off until bound and EMAIL_FROM is set.
+  // "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["alerts@example.com"] }],
   "services": [
     { "binding": "API", "service": "{{name}}", "entrypoint": "AuthPages" },
     { "binding": "TOKENS", "service": "{{name}}", "entrypoint": "Tokens" },

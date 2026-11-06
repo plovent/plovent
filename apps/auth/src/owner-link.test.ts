@@ -247,7 +247,7 @@ describe("getting back in", () => {
 		expect((await recover(browser(), { email, code: other.replace("-", "") })).status).toBe(200);
 	});
 
-	it("by a recovery link, ADMIN_TOKEN's alone, alerting whoever runs the deployment", async () => {
+	it("by a recovery link, ADMIN_TOKEN's alone, emailing the account it's for each time", async () => {
 		const email = "mo@example.com";
 		await account(email);
 		const ask = (token: string, to: string) =>
@@ -265,10 +265,14 @@ describe("getting back in", () => {
 
 		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
 		try {
-			const code = await codeOf(await ask("admin-token", email));
-			expect(errors.mock.calls.flat().join(" ")).toContain(
-				"recovery link was made with ADMIN_TOKEN",
-			);
+			const asked = await ask("admin-token", email);
+			expect(await asked.clone().json()).toMatchObject({ emailed: true });
+			const code = await codeOf(asked);
+			const logged = errors.mock.calls.flat().join(" ");
+			expect(logged).toContain("recovery link was made with ADMIN_TOKEN for account");
+			expect(logged).toContain("its owner emailed");
+			// Every one emails, not the first alone.
+			expect(await (await ask("admin-token", email)).json()).toMatchObject({ emailed: true });
 			const go = browser();
 			const signed = await go("/api/auth/sign-in/owner-link", post({ code }));
 			expect(signed.status, await signed.clone().text()).toBe(200);
@@ -276,6 +280,10 @@ describe("getting back in", () => {
 			const user = (await session(go))?.user;
 			expect(user?.email).toBe(email);
 			expect(user?.scopes.split(" ")).not.toContain("full_access");
+			// The account page says one was made.
+			expect(await (await go("/account")).text()).toContain(
+				"A recovery link was made for this account on",
+			);
 			const replaced = await go("/api/auth/password", post({ password: "mo-new-password-12" }));
 			expect(await replaced.json()).toMatchObject({ replaced: true });
 			expect((await browser()("/api/auth/sign-in/owner-link", post({ code }))).status).toBe(401);

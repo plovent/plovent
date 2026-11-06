@@ -42,6 +42,7 @@ import { recovery } from "./recovery.ts";
 import { ACCESS_PROVIDER, accessConfigured, onAccessSignIn, recheckAccess } from "./access.ts";
 import type { Env } from "./env.ts";
 import { fetchClientMetadataResource } from "./network.ts";
+import { mailerOf } from "./notify.ts";
 import { parseProjects } from "./projects.ts";
 import { API_SCOPES, parseScopes, SCOPES } from "./scopes.ts";
 import {
@@ -205,7 +206,7 @@ export function authOptions(env: Env) {
 					]
 				: []),
 			tokenSignIn(tokenChecker(env), find),
-			ownerLink(tokenChecker(env), env.AUTH_URL),
+			ownerLink(tokenChecker(env), env.AUTH_URL, mailerOf(env)),
 			recovery(),
 			mcp({
 				loginPage: "/sign-in",

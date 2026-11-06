@@ -15,6 +15,8 @@
     // This Worker's own origin, and the MCP endpoint its tokens are for.
     "AUTH_URL": "https://plovent-test.example.workers.dev",
     "MCP_RESOURCE": "https://plovent-test.example.workers.dev/v0/mcp",
+    // Who an account's own emails are from (EMAIL, below): a recovery link made for it.
+    "EMAIL_FROM": "Plovent <alerts@notifications.principlestash.com>",
     // Dynamic Client Registration, which MCP 2026-07-28 deprecated in favour
     // of Client ID Metadata Documents: on, for clients from before it.
     "ALLOW_DYNAMIC_REGISTRATION": "true",
@@ -55,6 +57,14 @@
   // §5.48); and through its Tokens entrypoint, whether the token a person
   // signed in with is still live, at consent, each token issued and each
   // refresh (API.md §9). Deploy plovent-test first: this names its entrypoints.
+  // An account's own emails, through Cloudflare's Email Service: a recovery
+  // link made for it is told to its address. Off until bound, with EMAIL_FROM.
+  "send_email": [
+    {
+      "name": "EMAIL",
+      "allowed_sender_addresses": ["alerts@notifications.principlestash.com"],
+    },
+  ],
   "services": [
     { "binding": "API", "service": "plovent-test", "entrypoint": "AuthPages" },
     { "binding": "TOKENS", "service": "plovent-test", "entrypoint": "Tokens" },

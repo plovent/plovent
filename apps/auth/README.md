@@ -63,9 +63,13 @@ page, `/approve`, is here too (API.md §5.45).
   `/welcome` as the owner's is, signing in once within fifteen minutes. Only
   `ADMIN_TOKEN` may ask, by whoever runs the deployment: no other token,
   however much it holds, since its session may replace the password and
-  sign the account's other sessions out. Each is logged as an error, so it
-  becomes a Workers Issue that the account's notification policy emails
-  (Watching it, below). It changes no scopes, and makes no account.
+  sign the account's other sessions out. Each one emails the account's own
+  address (`"emailed": true` in the answer), where the Worker has an
+  `EMAIL` binding and `EMAIL_FROM` (`wrangler.example.jsonc`), so a link its
+  owner never asked for is seen; the account page says when the last was
+  made, for thirty days; and it is logged as an error, a Workers Issue,
+  whose alert fires once an issue, not once a link. It changes no scopes,
+  and makes no account.
 - **An API token**: the person is signed in as the token, granting no more
   than it holds, for an hour at a time, with no refresh. The token is checked
   by the API and never stored.
