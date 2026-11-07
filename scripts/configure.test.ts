@@ -63,11 +63,14 @@ describe("the examples", () => {
 		const expected = structuredClone(edge);
 		// How far back the rollup first reached is the test deployment's alone.
 		delete expected.vars.ROLLUP_START_BEHIND_MS;
-		// So is its email: a sender on a domain it onboarded, off in the example.
+		// So is its email, either Worker's: a sender on a domain it onboarded, off in the example.
 		delete expected.vars.EMAIL_FROM;
 		delete (expected as Partial<Config> & { send_email?: unknown }).send_email;
 		expect(written(configs.edge)).toEqual(expected);
-		expect(written(configs.auth)).toEqual(auth);
+		const expectedAuth = structuredClone(auth);
+		delete expectedAuth.vars.EMAIL_FROM;
+		delete (expectedAuth as Partial<Config> & { send_email?: unknown }).send_email;
+		expect(written(configs.auth)).toEqual(expectedAuth);
 	});
 
 	it("hold no value of the test deployment's own", () => {
