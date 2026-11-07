@@ -122,6 +122,55 @@ describe("a batch's links across shards", () => {
 		expect(await store.link([item("a")], NOW + 2000)).toEqual([{ issueId: id, suppressed: true }]);
 	});
 
+	it("count an event once, however often a retry links it, for two hours", async () => {
+		const store = memoryShardedIssueStore({}, SHARDS);
+		const sent = (eventId: string) => ({ ...item("retried"), eventId });
+		const first = await store.link([sent("e1"), sent("e2")], NOW);
+		expect(events(first)).toEqual([[ISSUE_CREATED], []]);
+		const id = first[0]?.issueId as string;
+		// The sink failed, dedupe let the events go, and the queue sent them again with a third.
+		const again = await store.link([sent("e1"), sent("e2"), sent("e3")], NOW + 1000);
+		expect(again.map((one) => one.issueId)).toEqual([id, id, id]);
+		expect(events(again)).toEqual([[], [], []]);
+		expect((await store.live([id], NOW + 1000))[id]).toMatchObject({ last_5_minutes: 3 });
+		// Suppressed since: a retry's event is dropped as the issue is now.
+		await store.setStatus([id], "suppressed");
+		expect(await store.link([sent("e1")], NOW + 2000)).toEqual([{ issueId: id, suppressed: true }]);
+		await store.setStatus([id], "active");
+		// Two hours on, an id is forgotten: counted as any event sent then.
+		await store.link([sent("e1")], NOW + 2 * 3_600_000 + 1000);
+		expect((await store.live([id], NOW + 2 * 3_600_000 + 1000))[id]).toMatchObject({
+			last_5_minutes: 1,
+		});
+	});
+
+	it("try a shard once more where Cloudflare says to, counting nothing twice", async () => {
+		let lost = 0;
+		const store = memoryShardedIssueStore({}, SHARDS, (calls) => ({
+			...calls,
+			// The link lands, and its answer is lost on the way back, once.
+			link: async (items, now) => {
+				const answer = await calls.link(items, now);
+				if (lost++ === 0)
+					throw Object.assign(new Error("Network connection lost."), { retryable: true });
+				return answer;
+			},
+		}));
+		const sent = (eventId: string) => ({ ...item("lost"), eventId });
+		const [outcome] = await store.link([sent("e1")], NOW);
+		const id = outcome?.issueId as string;
+		expect(lost).toBe(2);
+		expect((await store.live([id], NOW))[id]).toMatchObject({ last_5_minutes: 1 });
+		// Not one Cloudflare says to try again: it fails the batch, its exceptions stored as sent.
+		const failing = memoryShardedIssueStore({}, SHARDS, (calls) => ({
+			...calls,
+			link: async () => {
+				throw new Error("a shard's bug");
+			},
+		}));
+		await expect(failing.link([sent("e2")], NOW)).rejects.toThrow("a shard's bug");
+	});
+
 	it("hold issue-created notices to the project's budget, in the batch's order, across shards", async () => {
 		const store = memoryShardedIssueStore({ createdPerHour: 2 }, SHARDS);
 		const [a, b, c, d] = apart(4) as [string, string, string, string];

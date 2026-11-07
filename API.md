@@ -5000,6 +5000,11 @@ shard, and only when it reaches the threshold.
   `provisional: true`, ahead of the events table: the `error_issues`
   question's counts are the committed ones, about five minutes behind, and
   the two can differ where a batch was linked and its events then lost.
+  An event is counted once however often it is linked: each shard keeps
+  the ids of the events it linked for two hours (the newest 50,000), so a
+  queue's retry of a batch the sink did not take, or a shard's call tried
+  again where Cloudflare says it may be, counts nothing twice and sets
+  nothing off again.
 - **Where Cloudflare has it**: each issue's `cloudflare`, where its latest
   occurrence is in the project's Workers' logs and traces. Its session
   (`session.id`) and the visitor's anonymous id (`user.id`), the attributes

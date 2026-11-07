@@ -71,6 +71,11 @@ export interface LinkItem {
 	description: string;
 	severity?: Severity;
 	firstSeen: number;
+	/**
+	 * The event's id, the one dedupe keeps: a shard counts an event it linked
+	 * in the last two hours once, however often a retry links it again.
+	 */
+	eventId?: string;
 	/** Where the exception came from: its session, sender, Ray ID and trace id, where it says. */
 	occurrence?: Occurrence;
 }
@@ -242,6 +247,7 @@ export async function processExceptions(
 					description,
 					...(severity ? { severity } : {}),
 					firstSeen: input.timestamp,
+					eventId: input.uuid,
 				},
 				build: (issueId) => withFingerprint(base, fingerprint, issueId),
 			});

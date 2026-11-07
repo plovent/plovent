@@ -161,6 +161,14 @@ export interface IssueTables {
 	route(value: string): number | null;
 	putRoute(value: string, slot: number): void;
 	deleteRoute(value: string): void;
+	/** The issue an event was linked to since `since`; null for one not seen. */
+	seenEvent(eventId: string, since: number): string | null;
+	/** Events linked, each to its issue, at `at`; those before `before` forgotten, and past `SEEN_EVENTS_KEPT` the oldest. */
+	seeEvents(
+		events: ReadonlyArray<{ eventId: string; issueId: string }>,
+		at: number,
+		before: number,
+	): void;
 	rule(id: string): StoredRule | null;
 	putRule(rule: StoredRule): void;
 	deleteRule(id: string): void;
@@ -393,6 +401,11 @@ function linkedIn(tables: IssueTables, fingerprint: string, place: Slot): number
 	return tables.route(fingerprint) ?? slotOfFingerprint(fingerprint, place.shards);
 }
 
+/** How long a shard keeps the events it linked, so a retry's are counted once: past any queue's retries. */
+export const SEEN_EVENTS_MS = 2 * 3_600_000;
+/** The most it keeps: past them, in a storm, the oldest are forgotten first. */
+export const SEEN_EVENTS_KEPT = 50_000;
+
 /** Which shard this is, of how many. */
 export type Slot = Pick<ShardPlace, "slot" | "shards">;
 
@@ -404,6 +417,8 @@ export type Slot = Pick<ShardPlace, "slot" | "shards">;
  * on the project's baseline waits for its buckets (`deferred`) where
  * `project` is null. An item whose fingerprint lives in another shard is
  * answered with that shard. An issue made here takes an id that names it.
+ * An event it linked before, a retry's, is answered with its issue and
+ * counted nowhere again: not in its buckets, its threshold or its notices.
  */
 export function linkInShard(
 	tables: IssueTables,
@@ -425,6 +440,16 @@ export function linkInShard(
 		if (slot === place.slot) here.push(index);
 		else outcomes[index] = { moved: slot };
 	}
+	// An event linked here before, a retry's: its issue as it is, and nothing counted again.
+	const fresh: number[] = [];
+	for (const index of here) {
+		const item = items[index] as LinkItem;
+		const seen = item.eventId ? tables.seenEvent(item.eventId, now - SEEN_EVENTS_MS) : null;
+		const issue = seen ? tables.issue(seen) : null;
+		if (issue) outcomes[index] = { issueId: issue.id, suppressed: issue.status === "suppressed" };
+		else fresh.push(index);
+	}
+	here.splice(0, here.length, ...fresh);
 	const local = here.map((index) => {
 		const item = items[index] as LinkItem;
 		return {
@@ -433,6 +458,14 @@ export function linkInShard(
 		};
 	});
 	const tracked = linkTracked(tables, local, now);
+	tables.seeEvents(
+		local.flatMap((item, k) => {
+			const issueId = tracked[k]?.outcome.issueId;
+			return item.eventId && issueId ? [{ eventId: item.eventId, issueId }] : [];
+		}),
+		now,
+		now - SEEN_EVENTS_MS,
+	);
 	const deferred: ShardLinked["deferred"] = [];
 	const notices = lifecycleOf(lifecycle, linkedOf(tracked, local), now, {
 		createdPerHour: 0,
@@ -1332,6 +1365,12 @@ CREATE TABLE IF NOT EXISTS fingerprint_routes (
 	fingerprint TEXT PRIMARY KEY,
 	slot INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS seen_events (
+	event_id TEXT PRIMARY KEY,
+	issue_id TEXT NOT NULL,
+	at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS seen_events_at ON seen_events (at);
 `;
 
 const RULES_SCHEMA = `
@@ -1451,6 +1490,38 @@ class SqlTables implements IssueTables {
 	}
 	deleteRoute(value: string) {
 		this.sql.exec("DELETE FROM fingerprint_routes WHERE fingerprint = ?", value);
+	}
+	seenEvent(eventId: string, since: number) {
+		const row = this.sql
+			.exec<{ issue_id: string }>(
+				"SELECT issue_id FROM seen_events WHERE event_id = ? AND at >= ?",
+				eventId,
+				since,
+			)
+			.toArray()[0];
+		return row ? row.issue_id : null;
+	}
+	seeEvents(
+		events: ReadonlyArray<{ eventId: string; issueId: string }>,
+		at: number,
+		before: number,
+	) {
+		for (const { eventId, issueId } of events) {
+			this.sql.exec(
+				`INSERT INTO seen_events (event_id, issue_id, at) VALUES (?, ?, ?)
+				 ON CONFLICT (event_id) DO NOTHING`,
+				eventId,
+				issueId,
+				at,
+			);
+		}
+		// Rows are added in time order, so the lowest rowids are the oldest.
+		this.sql.exec(
+			`DELETE FROM seen_events WHERE at < ?
+			 OR rowid <= (SELECT MAX(rowid) FROM seen_events) - ?`,
+			before,
+			SEEN_EVENTS_KEPT,
+		);
 	}
 	rule(id: string) {
 		const row = this.sql
@@ -1782,6 +1853,8 @@ export class MapIssueTables implements IssueTables {
 	readonly issueRows = new Map<string, StoredIssue>();
 	readonly fingerprintRows = new Map<string, StoredFingerprint>();
 	readonly routeRows = new Map<string, number>();
+	/** In the order seen, as SQLite's rowids keep them. */
+	readonly seenRows = new Map<string, { issueId: string; at: number }>();
 	readonly ruleRows = new Map<string, StoredRule>();
 
 	issue(id: string) {
@@ -1826,6 +1899,25 @@ export class MapIssueTables implements IssueTables {
 	}
 	route(value: string) {
 		return this.routeRows.get(value) ?? null;
+	}
+	seenEvent(eventId: string, since: number) {
+		const row = this.seenRows.get(eventId);
+		return row && row.at >= since ? row.issueId : null;
+	}
+	seeEvents(
+		events: ReadonlyArray<{ eventId: string; issueId: string }>,
+		at: number,
+		before: number,
+	) {
+		for (const { eventId, issueId } of events) {
+			if (!this.seenRows.has(eventId)) this.seenRows.set(eventId, { issueId, at });
+		}
+		let over = this.seenRows.size - SEEN_EVENTS_KEPT;
+		for (const [eventId, row] of this.seenRows) {
+			if (row.at >= before && over <= 0) break;
+			this.seenRows.delete(eventId);
+			over--;
+		}
 	}
 	putRoute(value: string, slot: number) {
 		this.routeRows.set(value, slot);

@@ -71,6 +71,20 @@ describe("IssuesDO, as a project's shards", () => {
 		);
 	});
 
+	it("counts an event a retry links again once, in SQLite, for two hours", async () => {
+		const store = objectIssueStore(env.ISSUES, project());
+		const sent = (eventId: string) => ({ ...item("retried"), eventId });
+		const first = await store.link([sent("e1"), sent("e2")], NOW);
+		const id = first[0]?.issueId as string;
+		const again = await store.link([sent("e1"), sent("e2"), sent("e3")], NOW + 1000);
+		expect(again.map((one) => one.issueId)).toEqual([id, id, id]);
+		expect(again.every((one) => !one.notices && !one.created)).toBe(true);
+		expect((await store.live([id], NOW + 1000))[id]).toMatchObject({ last_5_minutes: 3 });
+		const later = NOW + 2 * 3_600_000 + 1000;
+		await store.link([sent("e1")], later);
+		expect((await store.live([id], later))[id]).toMatchObject({ last_5_minutes: 1 });
+	});
+
 	it("merges across shards, its fingerprints then linked in the target's", async () => {
 		const name = project();
 		const store = objectIssueStore(env.ISSUES, name);

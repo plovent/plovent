@@ -209,10 +209,18 @@ export function shardedIssueStore(parts: ShardedStoreParts): IssueStore {
 			const next: typeof pending = [];
 			await Promise.all(
 				[...groupBy(pending, (one) => one.slot)].map(async ([slot, group]) => {
-					const answer = await shard(slot).link(
-						group.map((one) => items[one.index] as LinkItem),
-						now,
-					);
+					const asked = group.map((one) => items[one.index] as LinkItem);
+					// Once more where Cloudflare says the call may be tried again: a shard counts an
+					// event it linked once, so a call that landed before its answer was lost counts none
+					// twice. What that call set off is lost with its answer, until notices go by an outbox.
+					const answer = await shard(slot)
+						.link(asked, now)
+						.catch((error: unknown) => {
+							if ((error as { retryable?: unknown } | null)?.retryable === true) {
+								return shard(slot).link(asked, now);
+							}
+							throw error;
+						});
 					if (answer.outcomes.length !== group.length) {
 						throw new Error("a shard answered fewer items than it was asked");
 					}
@@ -627,6 +635,8 @@ export interface MemoryShard {
 export function memoryShardedIssueStore(
 	options: LifecycleStoreOptions = {},
 	shards = 4,
+	/** Each shard's calls as the store makes them: a test's, to fail one. */
+	reach: (calls: ShardCalls, slot: number) => ShardCalls = (calls) => calls,
 ): IssueStore & {
 	shards: MemoryShard[];
 	project: { lifecycle: MapLifecycleTables; cloudflare: MapCloudflareTables };
@@ -659,11 +669,14 @@ export function memoryShardedIssueStore(
 		lifecycle: new MapLifecycleTables(),
 	}));
 	const calls = kept.map((one, slot) =>
-		shardStore(
-			() => one.issues,
-			() => one.lifecycle,
-			write,
-			{ slot, shards },
+		reach(
+			shardStore(
+				() => one.issues,
+				() => one.lifecycle,
+				write,
+				{ slot, shards },
+			),
+			slot,
 		),
 	);
 	const another = () =>
