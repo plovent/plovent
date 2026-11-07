@@ -12,6 +12,8 @@ import {
 	ISSUE_SHARDS,
 	NOTICE_GRACE_MS,
 	ISSUE_SPIKING,
+	type LifecycleNotice,
+	lifecycleInternalEvent,
 	type LinkItem,
 	objectIssueStore,
 	projectObjectName,
@@ -230,6 +232,32 @@ describe("IssuesDO, as a project's shards", () => {
 				}),
 			},
 		]);
+	});
+
+	it("holds a notice for its exception's retry on SQLite, its outbox gaining the column it lacked", async () => {
+		const name = project();
+		const store = objectIssueStore(env.OUTBOX_ISSUES, name);
+		const shard = env.OUTBOX_ISSUES.getByName(shardName(name, slotOfFingerprint("held")));
+		// An outbox made before held notices were, as the deployed shards' are.
+		await runInDurableObject(shard, (_, state) => {
+			state.storage.sql.exec(`CREATE TABLE outbox (
+				id TEXT PRIMARY KEY, notice TEXT NOT NULL, event TEXT,
+				at INTEGER NOT NULL, attempts INTEGER NOT NULL, next_at INTEGER NOT NULL)`);
+		});
+		const now = Date.now();
+		const [first] = await store.link([{ ...item("held"), eventId: "exception-1" }], now);
+		const notice = first?.notices?.[0] as LifecycleNotice;
+		const made = lifecycleInternalEvent(notice, { properties: {}, occurredAt: now });
+		await store.noticesHeld([{ exception: "exception-1", event: made }], now);
+		const [retried] = await store.link([{ ...item("held"), eventId: "exception-1" }], now + 2000);
+		expect(retried).toMatchObject({ issueId: first?.issueId, held: [made] });
+		expect(retried?.notices).toBeUndefined();
+		await store.noticesDone([made.uuid]);
+		expect(
+			await runInDurableObject(shard, (_, state) =>
+				state.storage.sql.exec("SELECT id FROM outbox").toArray(),
+			),
+		).toEqual([]);
 	});
 
 	it("keeps each object to its own calls", async () => {

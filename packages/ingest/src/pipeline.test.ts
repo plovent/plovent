@@ -1717,6 +1717,8 @@ describe("error tracking: `$exception` events", () => {
 		d.issueEvents = {
 			dispatch: (project, events) =>
 				void dispatched.push({ project, events: events.map((one) => one.event) }),
+			hold: () => {},
+			letGo: () => {},
 		};
 		const posthogJs = {
 			event: "$exception",
@@ -1745,6 +1747,71 @@ describe("error tracking: `$exception` events", () => {
 				events: ["$error_tracking_issue_created", "$error_tracking_issue_spiking"],
 			},
 		]);
+	});
+
+	it("tells of each only once the sink has answered for its exception: sent where stored, held where not taken, let go where it never can be", async () => {
+		const { deps: d } = deps();
+		const told = (uuid: string) => ({
+			event: "$error_tracking_issue_created",
+			uuid,
+			distinct_id: `issue-${uuid}`,
+			timestamp: "2026-09-17T11:59:00.000Z",
+			properties: {},
+		});
+		const order: string[] = [];
+		d.exceptions = {
+			process: async (_project, events) =>
+				events.map((one) => ({
+					kind: "processed" as const,
+					properties: one.properties,
+					lifecycle: [told(`n-${one.uuid}`)],
+				})),
+		};
+		// The sink takes the first, can never store the third, and stops before the second.
+		d.sink = {
+			emit: async (events) => {
+				order.push("sink");
+				const third = events.find((event) => event.event_id === "e-3");
+				throw Object.assign(new Error("stream down after one"), {
+					delivered: 1,
+					too_big: new Set(third ? ["e-3"] : []),
+				});
+			},
+		};
+		const sent: string[] = [];
+		const held: Array<{ exception: string; events: string[] }> = [];
+		const gone: string[] = [];
+		d.issueEvents = {
+			dispatch: (_project, events) => {
+				order.push("dispatch");
+				sent.push(...events.map((one) => one.uuid));
+			},
+			hold: (_project, some) =>
+				void held.push(
+					...some.map(({ exception, events }) => ({
+						exception,
+						events: events.map((one) => one.uuid),
+					})),
+				),
+			letGo: (_project, events) => void gone.push(...events.map((one) => one.uuid)),
+		};
+		const result = await ingest(
+			payload([
+				exception("e-1", { $exception_list: [] }),
+				exception("e-2", { $exception_list: [] }),
+				exception("e-3", { $exception_list: [] }),
+			]),
+			d,
+		);
+		expect(Object.fromEntries(result.outcomes)).toEqual({
+			"e-1": "stored",
+			"e-2": "unsent",
+			"e-3": "too_big",
+		});
+		expect(order).toEqual(["sink", "dispatch"]);
+		expect(sent).toEqual(["n-e-1"]);
+		expect(held).toEqual([{ exception: "e-2", events: ["n-e-2"] }]);
+		expect(gone).toEqual(["n-e-3"]);
 	});
 });
 

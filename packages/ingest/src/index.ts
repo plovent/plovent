@@ -39,6 +39,7 @@ export type {
 	ExceptionEvent,
 	ExceptionOutcome,
 	IssueLifecycleDispatcher,
+	HeldIssueEvents,
 	IssueLifecycleEvent,
 	ExceptionContext,
 	ExceptionProcessor,

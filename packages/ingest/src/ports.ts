@@ -439,10 +439,25 @@ export type ExceptionOutcome =
 
 /**
  * Where error tracking's internal events go: the project's internal
- * destinations, off the response path. Absent: they are not sent.
+ * destinations, off the response path, each once the sink stored the
+ * exception that set it off. Absent: they are not sent.
  */
 export interface IssueLifecycleDispatcher {
+	/** Sent: each set off by an exception the sink stored. */
 	dispatch(projectId: string, events: readonly IssueLifecycleEvent[]): void;
+	/**
+	 * Held for each exception's retry, as the sink did not take it: error
+	 * tracking answers the retry with them again, to be sent once stored.
+	 */
+	hold(projectId: string, held: readonly HeldIssueEvents[]): void;
+	/** Let go unsent: set off by exceptions that will never be stored. */
+	letGo(projectId: string, events: readonly IssueLifecycleEvent[]): void;
+}
+
+/** The internal events an exception the sink did not take set off. */
+export interface HeldIssueEvents {
+	exception: string;
+	events: readonly IssueLifecycleEvent[];
 }
 
 /**

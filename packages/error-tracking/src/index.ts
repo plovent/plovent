@@ -187,6 +187,7 @@ export {
 } from "./store.ts";
 export {
 	drainOutbox,
+	type HeldNotice,
 	isIssueNoticeMessage,
 	ISSUE_NOTICE_MESSAGE,
 	type IssueNoticeMessage,

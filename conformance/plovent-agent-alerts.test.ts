@@ -232,6 +232,9 @@ async function deployment() {
 					pending.push(events.emit(project, event));
 				}
 			},
+			// Its sink stores every event: none are held or let go.
+			hold: () => {},
+			letGo: () => {},
 		},
 	};
 	/** Every request the page and the build make, answered as the Worker answers it. */

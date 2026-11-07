@@ -919,6 +919,34 @@ function issueEventsOf(env: Env, ctx: ExecutionContext): Pick<IngestDeps, "issue
 					),
 				);
 			},
+			// Held by their shards for the exceptions' retries, which are answered with them again.
+			hold: (project, held) => {
+				if (!ISSUES) return;
+				ctx.waitUntil(
+					objectIssueStore(ISSUES, project)
+						.noticesHeld(
+							held.flatMap(({ exception, events }) =>
+								// Error tracking's own events, as it made them.
+								(events as LifecycleInternalEvent[]).map((event) => ({ exception, event })),
+							),
+							Date.now(),
+						)
+						.catch((error: unknown) =>
+							console.error("issue notices not held; their shards send them late", error),
+						),
+				);
+			},
+			// Their exceptions never stored: said of nothing in the events table.
+			letGo: (project, events) => {
+				if (!ISSUES) return;
+				ctx.waitUntil(
+					objectIssueStore(ISSUES, project)
+						.noticesDone(events.map((event) => event.uuid))
+						.catch((error: unknown) =>
+							console.error("issue notices not let go; their shards send them late", error),
+						),
+				);
+			},
 		},
 	};
 }

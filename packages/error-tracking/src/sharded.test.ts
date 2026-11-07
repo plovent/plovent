@@ -14,6 +14,7 @@ import {
 	ISSUE_REOPENED,
 	ISSUE_SPIKING,
 	ISSUE_THRESHOLD,
+	type LifecycleInternalEvent,
 	type LifecycleNotice,
 	lifecycleInternalEvent,
 } from "./lifecycle.ts";
@@ -252,6 +253,52 @@ describe("an issue's notices, kept in its shard's outbox", () => {
 			delivered_late: true,
 		});
 		expect(sent[1]?.properties).not.toHaveProperty("exception_props");
+		expect(kept(store)).toEqual([]);
+	});
+
+	it("held for an exception the sink did not take: its retry answered with them again, else sent a minute on", async () => {
+		const store = memoryShardedIssueStore({}, SHARDS);
+		const [a, b] = apart(2) as [string, string];
+		const first = await store.link(
+			[
+				{ ...item(a), eventId: "exception-a" },
+				{ ...item(b), eventId: "exception-b" },
+			],
+			NOW,
+		);
+		const made = first.map((one) =>
+			lifecycleInternalEvent(one.notices?.[0] as LifecycleNotice, {
+				properties: { $exception_types: ["TypeError"] },
+				occurredAt: NOW,
+			}),
+		) as [LifecycleInternalEvent, LifecycleInternalEvent];
+		// The sink took neither: the Worker holds what each set off for its retry.
+		await store.noticesHeld(
+			[
+				{ exception: "exception-a", event: made[0] },
+				{ exception: "exception-b", event: made[1] },
+			],
+			NOW + 1000,
+		);
+		// The first's retry comes: seen, so nothing is counted or said anew, but what it set off is given back.
+		const retried = await store.link([{ ...item(a), eventId: "exception-a" }], NOW + 3000);
+		expect(retried[0]).toMatchObject({ issueId: first[0]?.issueId, held: [made[0]] });
+		expect(retried[0]?.notices).toBeUndefined();
+		await store.noticesDone([made[0].uuid]);
+		// The second's never does: its shard sends it as the Worker made it, a minute after it was held.
+		const sent: LifecycleInternalEvent[] = [];
+		for (const shard of store.shards) {
+			await drainOutbox(
+				shard.outbox,
+				async (event) => void sent.push(event),
+				NOW + 1000 + NOTICE_GRACE_MS,
+			);
+		}
+		expect(sent.map((event) => event.uuid)).toEqual([made[1].uuid]);
+		expect(sent[0]?.properties).toMatchObject({
+			exception_props: { $exception_types: ["TypeError"] },
+			delivered_late: true,
+		});
 		expect(kept(store)).toEqual([]);
 	});
 

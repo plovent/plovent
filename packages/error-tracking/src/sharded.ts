@@ -81,6 +81,7 @@ type AcrossShards =
 	| "link"
 	| "noticesDone"
 	| "noticesUnsent"
+	| "noticesHeld"
 	| "eraseVisitors"
 	| "spikeEvents"
 	| "live"
@@ -215,7 +216,7 @@ export function shardedIssueStore(parts: ShardedStoreParts): IssueStore {
 					const asked = group.map((one) => items[one.index] as LinkItem);
 					// Once more where Cloudflare says the call may be tried again: a shard counts an
 					// event it linked once, so a call that landed before its answer was lost counts none
-					// twice. What that call set off is lost with its answer, until notices go by an outbox.
+					// twice. What that call set off its outbox keeps, and sends late.
 					const answer = await shard(slot)
 						.link(asked, now)
 						.catch((error: unknown) => {
@@ -418,6 +419,12 @@ export function shardedIssueStore(parts: ShardedStoreParts): IssueStore {
 				events,
 				(event) => event.uuid,
 				(calls, group) => calls.noticesUnsent(structuredClone(group), now),
+			),
+		noticesHeld: (held, now) =>
+			toShards(
+				held,
+				(one) => one.event.uuid,
+				(calls, group) => calls.noticesHeld(structuredClone(group), now),
 			),
 		eraseVisitors: async (distinctIds) => {
 			const ids = [...distinctIds];

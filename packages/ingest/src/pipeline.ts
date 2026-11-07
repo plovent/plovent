@@ -43,6 +43,7 @@ import { personIdFor } from "./identity.ts";
 import { keepsEvent, sampleOf, UNSAMPLED_EVENTS } from "./sampling.ts";
 import type {
 	IngestDeps,
+	HeldIssueEvents,
 	IssueLifecycleEvent,
 	PersonOutcome,
 	PersonRef,
@@ -151,6 +152,7 @@ async function withExceptionsProcessed(
 	tenant: Tenant,
 	context: Parameters<typeof normalize>[1],
 	outcomes: Map<string, EventOutcome>,
+	lifecycle: Map<string, IssueLifecycleEvent[]>,
 ): Promise<WireEvent[]> {
 	const processor = deps.exceptions;
 	const out = [...wires];
@@ -181,7 +183,6 @@ async function withExceptionsProcessed(
 		return out;
 	}
 	const dropped = new Set<number>();
-	const lifecycle: IssueLifecycleEvent[] = [];
 	for (const [k, index] of places.entries()) {
 		const result = results[k];
 		const wire = out[index] as WireEvent;
@@ -191,14 +192,43 @@ async function withExceptionsProcessed(
 			outcomes.set(wire.uuid as string, "dropped_in_ingestion");
 			continue;
 		}
-		if (result.lifecycle) lifecycle.push(...result.lifecycle);
+		if (result.lifecycle && result.lifecycle.length > 0) {
+			lifecycle.set(wire.uuid as string, [...result.lifecycle]);
+		}
 		const { $set: _set, $set_once: _setOnce, ...properties } = result.properties;
 		out[index] = { ...wire, properties };
 	}
-	// An issue made, reopened or spiking: told to the project's internal
-	// destinations at once, off the response path, as cymbal sends them on.
-	if (lifecycle.length > 0) deps.issueEvents?.dispatch(tenant.project_id, lifecycle);
 	return out.filter((_, index) => !dropped.has(index));
+}
+
+/**
+ * What each exception's link set off, told to the project's internal
+ * destinations once the sink has answered for the exception (the urgent
+ * errors path's step 4): sent where it was stored, so no alert names an
+ * event the table never holds; held for the retry where the sink did not
+ * take it; let go where it never can be stored. One whose outcome nothing
+ * says is sent, as before.
+ */
+function dispatchLifecycle(
+	deps: IngestDeps,
+	projectId: string,
+	lifecycle: ReadonlyMap<string, IssueLifecycleEvent[]>,
+	outcomes: ReadonlyMap<string, EventOutcome>,
+): void {
+	const dispatcher = deps.issueEvents;
+	if (!dispatcher || lifecycle.size === 0) return;
+	const send: IssueLifecycleEvent[] = [];
+	const held: HeldIssueEvents[] = [];
+	const gone: IssueLifecycleEvent[] = [];
+	for (const [exception, events] of lifecycle) {
+		const outcome = outcomes.get(exception);
+		if (outcome === "unsent") held.push({ exception, events });
+		else if (outcome === undefined || outcome === "stored") send.push(...events);
+		else gone.push(...events);
+	}
+	if (send.length > 0) dispatcher.dispatch(projectId, send);
+	if (held.length > 0) dispatcher.hold(projectId, held);
+	if (gone.length > 0) dispatcher.letGo(projectId, gone);
 }
 
 /** The project token a payload is sent under: its envelope's, else its first event's. */
@@ -361,9 +391,17 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 	// Error tracking: each `$exception` as PostHog's cymbal leaves it, its issue
 	// found or made, before anything reads it. One a suppression rule or a
 	// suppressed issue drops is not stored, as PostHog stores and bills none.
+	const lifecycle = new Map<string, IssueLifecycleEvent[]>();
 	if (deps.exceptions && wireEvents.some((wire) => wire.event === EXCEPTION_EVENT)) {
 		const before = wireEvents.length;
-		const processed = await withExceptionsProcessed(wireEvents, deps, tenant, context, outcomes);
+		const processed = await withExceptionsProcessed(
+			wireEvents,
+			deps,
+			tenant,
+			context,
+			outcomes,
+			lifecycle,
+		);
 		wireEvents.splice(0, wireEvents.length, ...processed);
 		dropped += before - wireEvents.length;
 	}
@@ -593,6 +631,11 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 		counts[outcome]++;
 		if (outcome === "stored") stored.push(event);
 	}
+
+	// An issue made, reopened or spiking: told to the project's internal
+	// destinations off the response path, as cymbal sends them on, once the
+	// sink has answered for the exceptions that set them off.
+	dispatchLifecycle(deps, tenant.project_id, lifecycle, outcomes);
 
 	// The deduplicator told which of its events the sink did not take, so a
 	// send of them again is stored; an event without an id of its own, every

@@ -90,6 +90,12 @@ export interface LinkOutcome {
 	created?: true;
 	reopened?: true;
 	notices?: LifecycleNotice[];
+	/**
+	 * A retry's: the events its first link's notices were made into, held by
+	 * its shard because the sink did not take it then (`outbox.ts`), to be
+	 * sent once it is stored.
+	 */
+	held?: LifecycleInternalEvent[];
 }
 
 export interface ProcessContext {
@@ -277,18 +283,18 @@ export async function processExceptions(
 			const notices = outcome.notices ?? [];
 			const firstParty =
 				notices.length > 0 ? await firstPartyOf(properties, uploadedOf(ctx.resolver)) : false;
+			const lifecycle = [
+				...(outcome.held ?? []),
+				...notices.map((notice) =>
+					lifecycleInternalEvent(notice, { properties, occurredAt, firstParty }),
+				),
+			];
 			out[one.index] = {
 				kind: "processed",
 				properties,
 				issueId: outcome.issueId,
 				fingerprint: one.item.fingerprint,
-				...(notices.length > 0
-					? {
-							lifecycle: notices.map((notice) =>
-								lifecycleInternalEvent(notice, { properties, occurredAt, firstParty }),
-							),
-						}
-					: {}),
+				...(lifecycle.length > 0 ? { lifecycle } : {}),
 			};
 		}
 	}

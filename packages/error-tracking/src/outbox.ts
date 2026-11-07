@@ -18,6 +18,14 @@
  * - **A notice's id is its event's uuid**, made to name its shard as an
  *   issue's id does, so the Worker's word finds it, and a destination that
  *   hears one twice (a send whose word was lost, then the alarm's) can tell.
+ * - **Sent once its exception is stored**: the Worker sends a notice only
+ *   once the sink took the exception that set it off (the urgent errors
+ *   path's step 4). One whose exception the sink did not take it holds
+ *   (`noticesHeld`), with the event it made, under that exception's id:
+ *   the exception's retry, which its shard knows as seen and counts nothing
+ *   of, is answered with it again, to be sent once stored. One whose
+ *   exception can never be stored it lets go. A retry that never comes
+ *   leaves it to the alarm, a minute on.
  * - **Tried again** half a minute on, doubling to an hour; still kept 24
  *   hours on, the deployment's health says so (`noticesWaiting`); after 7
  *   days, forgotten, and the Worker's log says how many.
@@ -70,6 +78,8 @@ export interface OutboxRow {
 	id: string;
 	notice: LifecycleNotice;
 	event: LifecycleInternalEvent | null;
+	/** The exception whose retry is answered with it, where the Worker held it for one. */
+	held_for: string | null;
 	at: number;
 	attempts: number;
 	next_at: number;
@@ -86,9 +96,19 @@ export interface OutboxTables {
 	forget(ids: readonly string[]): void;
 	/** A kept notice tried again at `nextAt`, with the event the Worker made of it where given. */
 	later(id: string, attempts: number, nextAt: number, event?: LifecycleInternalEvent): void;
+	/** Kept notices held for their exceptions' retries, with the events made of them, due at `nextAt`. */
+	hold(held: readonly HeldNotice[], nextAt: number): void;
+	/** The events held for these exceptions, by exception, oldest first; due at `nextAt` again. */
+	heldFor(exceptions: readonly string[], nextAt: number): Map<string, LifecycleInternalEvent[]>;
 	state(): OutboxState;
 	/** Those made before `before` forgotten: how many. */
 	expire(before: number): number;
+}
+
+/** A notice the Worker held: the event it made, for the exception whose retry sends it. */
+export interface HeldNotice {
+	exception: string;
+	event: LifecycleInternalEvent;
 }
 
 export const OUTBOX_SCHEMA = `
@@ -98,10 +118,21 @@ CREATE TABLE IF NOT EXISTS outbox (
 	event TEXT,
 	at INTEGER NOT NULL,
 	attempts INTEGER NOT NULL,
-	next_at INTEGER NOT NULL
+	next_at INTEGER NOT NULL,
+	held_for TEXT
 );
 CREATE INDEX IF NOT EXISTS outbox_next ON outbox (next_at);
 `;
+
+/** The outbox's tables made, the column outboxes made before it had gained. */
+export function ensureOutbox(sql: SqlStorage): void {
+	sql.exec(OUTBOX_SCHEMA);
+	const columns = sql.exec<{ name: string }>("PRAGMA table_info(outbox)").toArray();
+	if (!columns.some((column) => column.name === "held_for")) {
+		sql.exec("ALTER TABLE outbox ADD COLUMN held_for TEXT");
+	}
+	sql.exec("CREATE INDEX IF NOT EXISTS outbox_held ON outbox (held_for)");
+}
 
 type Row = {
 	id: string;
@@ -110,6 +141,7 @@ type Row = {
 	at: number;
 	attempts: number;
 	next_at: number;
+	held_for: string | null;
 };
 
 export class SqlOutboxTables implements OutboxTables {
@@ -152,6 +184,38 @@ export class SqlOutboxTables implements OutboxTables {
 			id,
 		);
 	}
+	hold(held: readonly HeldNotice[], nextAt: number) {
+		for (const { exception, event } of held) {
+			this.sql.exec(
+				"UPDATE outbox SET event = ?, held_for = ?, next_at = ? WHERE id = ?",
+				JSON.stringify(event),
+				exception,
+				nextAt,
+				event.uuid,
+			);
+		}
+	}
+	heldFor(exceptions: readonly string[], nextAt: number) {
+		const found = new Map<string, LifecycleInternalEvent[]>();
+		for (const exception of new Set(exceptions)) {
+			const rows = this.sql
+				.exec<{ id: string; event: string | null }>(
+					"SELECT id, event FROM outbox WHERE held_for = ? ORDER BY at, id",
+					exception,
+				)
+				.toArray()
+				.filter((row) => row.event !== null);
+			if (rows.length === 0) continue;
+			for (const row of rows) {
+				this.sql.exec("UPDATE outbox SET next_at = ? WHERE id = ?", nextAt, row.id);
+			}
+			found.set(
+				exception,
+				rows.map((row) => JSON.parse(row.event as string) as LifecycleInternalEvent),
+			);
+		}
+		return found;
+	}
 	state(): OutboxState {
 		const row = this.sql
 			.exec<{ waiting: number; next_at: number | null; oldest_at: number | null }>(
@@ -178,6 +242,7 @@ export class MapOutboxTables implements OutboxTables {
 				id: notice.id,
 				notice: structuredClone(notice),
 				event: null,
+				held_for: null,
 				at: notice.at,
 				attempts: 0,
 				next_at: nextAt,
@@ -203,6 +268,33 @@ export class MapOutboxTables implements OutboxTables {
 			next_at: nextAt,
 			event: event ? structuredClone(event) : row.event,
 		});
+	}
+	hold(held: readonly HeldNotice[], nextAt: number) {
+		for (const { exception, event } of held) {
+			const row = this.rows.get(event.uuid);
+			if (!row) continue;
+			this.rows.set(event.uuid, {
+				...row,
+				event: structuredClone(event),
+				held_for: exception,
+				next_at: nextAt,
+			});
+		}
+	}
+	heldFor(exceptions: readonly string[], nextAt: number) {
+		const found = new Map<string, LifecycleInternalEvent[]>();
+		for (const exception of new Set(exceptions)) {
+			const rows = [...this.rows.values()]
+				.filter((row) => row.held_for === exception && row.event !== null)
+				.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+			if (rows.length === 0) continue;
+			for (const row of rows) row.next_at = nextAt;
+			found.set(
+				exception,
+				rows.map((row) => structuredClone(row.event as LifecycleInternalEvent)),
+			);
+		}
+		return found;
 	}
 	state(): OutboxState {
 		const rows = [...this.rows.values()];

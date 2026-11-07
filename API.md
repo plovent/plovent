@@ -4987,6 +4987,12 @@ shard, and only when it reaches the threshold.
   to 5, newest first. A destination reads `issue_url` too, where the API
   serves the issue. A person's reopening carries `issue_id`,
   `reopened_by: "person"` and `first_party: false`.
+- **Said of stored exceptions**: each is sent once the events table's sink
+  took the exception that set it off, so no alert names an event the
+  table never holds. One whose exception the sink did not take is held by
+  its shard for the exception's retry, which it answers with it again, to
+  be sent once stored; one whose exception can never be stored (too big,
+  or dropped after error tracking saw it) is let go unsent.
 - **Never lost**: each is kept in its shard, in the call that judged it,
   until the Worker that sent it says so; one the project's budget refused
   is let go. One still kept a minute on, its send failed or its Worker

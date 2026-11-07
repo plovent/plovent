@@ -65,11 +65,12 @@ import {
 } from "./lifecycle.ts";
 import {
 	drainOutbox,
+	ensureOutbox,
+	type HeldNotice,
 	ISSUE_NOTICE_MESSAGE,
 	type IssueNoticeMessage,
 	NOTICE_GRACE_MS,
 	NOTICE_LATE_MS,
-	OUTBOX_SCHEMA,
 	type OutboxTables,
 	type OutboxState,
 	retryAt,
@@ -929,6 +930,13 @@ export interface IssueStore extends SymbolStore, CloudflareStore {
 	/** The events a link's notices were made into, not sent: kept by their shards to be sent again. */
 	noticesUnsent(events: readonly LifecycleInternalEvent[], now: number): Promise<void>;
 	/**
+	 * The events a link's notices were made into, held for their exceptions,
+	 * which the sink did not take: each exception's retry is answered with
+	 * them again (`LinkOutcome.held`), and its shard sends them a minute on
+	 * should none come.
+	 */
+	noticesHeld(held: readonly HeldNotice[], now: number): Promise<void>;
+	/**
 	 * Forgets a person, by every distinct id of theirs, anonymous ids among
 	 * them (an erasure, research/dpa-erasure.md): the Worker's occurrences kept
 	 * under those ids, or in the sessions the object knew as theirs, deleted,
@@ -1116,6 +1124,7 @@ export function tableStore(
 		// One object's notices are kept by no outbox: only a shard's are.
 		noticesDone: async () => {},
 		noticesUnsent: async () => {},
+		noticesHeld: async () => {},
 		link: async (items, now) =>
 			atomically(() =>
 				linkWithLifecycle(tables(), lifecycle(), items, now, options, (occurrence, at) =>
@@ -1226,6 +1235,8 @@ export interface ShardCalls {
 	noticesDone(ids: string[]): Promise<void>;
 	/** Its outbox's notices not sent: kept with the events made of them, tried again soon. */
 	noticesUnsent(events: LifecycleInternalEvent[], now: number): Promise<void>;
+	/** Its outbox's notices held for their exceptions' retries, which are answered with them. */
+	noticesHeld(held: HeldNotice[], now: number): Promise<void>;
 	/** The spikes its link left waiting, judged with the project's buckets before the current one. */
 	judgeSpikes(
 		asks: SpikeAsk[],
@@ -1294,7 +1305,20 @@ export function shardStore(
 					),
 					now,
 				);
-				return linked;
+				if (!outbox) return linked;
+				// A retry of an exception the sink did not take: what its first link set off, again.
+				const held = outbox().heldFor(
+					items.flatMap((item) => (item.eventId ? [item.eventId] : [])),
+					now + NOTICE_GRACE_MS,
+				);
+				if (held.size === 0) return linked;
+				return {
+					...linked,
+					outcomes: linked.outcomes.map((outcome, k) => {
+						const events = held.get(items[k]?.eventId ?? "");
+						return events && !("moved" in outcome) ? { ...outcome, held: events } : outcome;
+					}),
+				};
 			}),
 		noticesDone: async (ids) => {
 			if (outbox) atomically(() => outbox().forget(ids));
@@ -1304,6 +1328,9 @@ export function shardStore(
 			atomically(() => {
 				for (const event of events) outbox().later(event.uuid, 1, retryAt(1, now), event);
 			});
+		},
+		noticesHeld: async (held, now) => {
+			if (outbox) atomically(() => outbox().hold(held, now + NOTICE_GRACE_MS));
 		},
 		judgeSpikes: async (asks, rows, now) => {
 			const kept: ProjectRows = new Map(
@@ -1686,7 +1713,7 @@ export class IssuesDO<Env = Cloudflare.Env>
 			if (this.place) {
 				sql.exec(SCHEMA);
 				sql.exec(LIFECYCLE_SCHEMA);
-				sql.exec(OUTBOX_SCHEMA);
+				ensureOutbox(sql);
 			} else {
 				sql.exec(RULES_SCHEMA);
 				sql.exec(SYMBOL_SCHEMA);
@@ -1778,6 +1805,10 @@ export class IssuesDO<Env = Cloudflare.Env>
 	}
 	noticesUnsent(events: LifecycleInternalEvent[], now: number) {
 		return this.shard().noticesUnsent(events, now);
+	}
+	async noticesHeld(held: HeldNotice[], now: number) {
+		await this.shard().noticesHeld(held, now);
+		await this.kept(held.length, now);
 	}
 	projectBuckets(from: number) {
 		return this.shard().projectBuckets(from);
