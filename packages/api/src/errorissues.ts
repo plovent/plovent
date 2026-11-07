@@ -271,6 +271,33 @@ export async function askErrorIssues(question: ErrorIssuesQuestion, answering: A
 	const limit = question.limit ?? 100;
 	const offset = question.offset ?? 0;
 	const page = listed.slice(offset, offset + limit);
+	// A stack stored while its map was still loading is served translated (§5.22).
+	const translate = answering.translatePending;
+	const served = async (event: IssueCounts["first_event"]) => {
+		if (!event || !translate) return { event, properties: null };
+		let properties: Record<string, unknown>;
+		try {
+			const parsed: unknown = JSON.parse(event.properties);
+			if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+				return { event, properties: null };
+			}
+			properties = parsed as Record<string, unknown>;
+		} catch {
+			return { event, properties: null };
+		}
+		const translated = await translate(properties);
+		return translated === properties
+			? { event, properties: null }
+			: { event: { ...event, properties: JSON.stringify(translated) }, properties: translated };
+	};
+	const events = await Promise.all(
+		page.map(async ({ row }) => ({
+			first: question.first_event ? await served(row.first_event) : null,
+			last: question.last_event ? await served(row.last_event) : null,
+		})),
+	);
+	const lastOf = (value: unknown) =>
+		Array.isArray(value) && typeof value.at(-1) === "string" ? (value.at(-1) as string) : null;
 	const eventJson = (event: IssueCounts["first_event"]) =>
 		event
 			? {
@@ -283,8 +310,11 @@ export async function askErrorIssues(question: ErrorIssuesQuestion, answering: A
 	return {
 		kind: "error_issues",
 		results: {
-			issues: page.map(({ row, issue: found, last_seen }) => {
+			issues: page.map(({ row, issue: found, last_seen }, i) => {
 				const bins = volumes.get(found.id) ?? Array.from({ length: buckets }, () => 0);
+				const { first, last } = events[i] as (typeof events)[number];
+				// The latest event's, as the SQL reads them, where that event was translated.
+				const latest = last?.properties;
 				return {
 					id: found.id,
 					status: found.status,
@@ -294,10 +324,10 @@ export async function askErrorIssues(question: ErrorIssuesQuestion, answering: A
 					first_seen: iso(found.first_seen, setting.zone),
 					last_seen: iso(last_seen, setting.zone),
 					library: row.library,
-					function: row.function,
-					source: row.source,
-					first_event: question.first_event ? eventJson(row.first_event) : null,
-					last_event: question.last_event ? eventJson(row.last_event) : null,
+					function: latest ? lastOf(latest.$exception_functions) : row.function,
+					source: latest ? lastOf(latest.$exception_sources) : row.source,
+					first_event: first ? eventJson(first.event) : null,
+					last_event: last ? eventJson(last.event) : null,
 					aggregations: aggregations
 						? {
 								occurrences: row.occurrences,

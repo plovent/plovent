@@ -5238,8 +5238,20 @@ and a column:
   minified, `resolve_failure` "Source map still loading for: <url>" and
   kept in no frame cache, and the exception says
   `$exception_symbolication: "pending"`. Its next occurrence resolves.
-  The stored exception stays minified, and, its frames hashing as
-  unresolved, may be grouped apart from those resolved.
+  The events table keeps the stored exception minified, as it only
+  appends rows, and, its frames hashing as unresolved, it may be grouped
+  apart from those resolved.
+- **Translated where it is read [built]**, since 2026-11-07: an issue
+  list's `first_event` and `last_event` (`error_issues`, the issue page's
+  and the agent's) are served with each pending frame resolved from its
+  raw frame, which it keeps (`junk_drawer.raw_frame`): by the frame a
+  later occurrence resolved, where the issues object keeps it, else by
+  the map saved since, never fetched. Then the event says
+  `$exception_symbolication: "translated"`, its `$exception_sources` and
+  `$exception_functions`, and the issue's `function` and `source`, read
+  from the translated frames; a frame resolved so is kept, as an ingest
+  keeps it. A map not saved yet leaves it as stored. SQL, `events` and a
+  session's timeline read the row as the table holds it.
 - **Only from the project's own hosts, within its hour [built]**, since
   2026-10-16, where cymbal fetches any URL an event names: a project token
   is public, and an `$exception` could otherwise have the Worker fetch

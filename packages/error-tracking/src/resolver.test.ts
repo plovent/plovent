@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { FetchContext } from "./fetcher.ts";
 import { PENDING_FAILURE } from "./frames.ts";
+import { pendingTranslator } from "./pending.ts";
 import { processExceptions } from "./process.ts";
 import { frameCache, type SymbolBucket, SymbolCaches, symbolResolver } from "./resolver.ts";
 import { memoryIssueStore } from "./store.ts";
@@ -595,5 +596,62 @@ describe("the batch's symbolication budget (the urgent errors path's G3)", () =>
 		);
 		expect(frameOf(second)).toMatchObject({ resolved: true, resolved_name: "abcd" });
 		expect(web.hits).toEqual([`GET ${URL_}`, `GET ${URL_}.map`]);
+	});
+
+	it("serves a stack stored pending translated once its map is saved, fetching nothing", async () => {
+		const store = memoryIssueStore();
+		const r2 = bucket();
+		let open: () => void = () => {};
+		const gate = new Promise<void>((settle) => {
+			open = settle;
+		});
+		const web = server(scriptAndMap);
+		const later: Array<Promise<unknown>> = [];
+		const resolver = symbolResolver({
+			store,
+			bucket: r2.symbols,
+			fetch: {
+				fetch: async (request) => {
+					if (request.url.endsWith(".map")) await gate;
+					return (web.fetch.fetch as NonNullable<FetchContext["fetch"]>)(request);
+				},
+			},
+			caches: new SymbolCaches(),
+			now: () => NOW,
+			budget: { ms: 20, later: (work) => void later.push(work) },
+		});
+		const [stored] = await processExceptions(
+			[{ uuid: crypto.randomUUID(), timestamp: NOW, properties: raised }],
+			{ rules: [], resolver, link: (items) => store.link(items, NOW), now: NOW },
+		);
+		// As the events table holds it: JSON, read back.
+		const properties = JSON.parse(
+			JSON.stringify((stored as { properties: Record<string, unknown> }).properties),
+		) as Record<string, unknown>;
+		// Another isolate's reads, as the API's are.
+		const translate = pendingTranslator({ store, bucket: r2.symbols, now: () => NOW });
+		const frameOf = (read: Record<string, unknown>) =>
+			(read.$exception_list as Array<{ stacktrace: { frames: Array<Record<string, unknown>> } }>)[0]
+				?.stacktrace.frames[0];
+
+		// Its map not saved yet: served as stored.
+		expect(await translate(properties)).toBe(properties);
+
+		open();
+		await Promise.all(later);
+		const read = await translate(properties);
+		expect(read).toMatchObject({
+			$exception_symbolication: "translated",
+			$exception_functions: ["abcd"],
+		});
+		expect(frameOf(read)).toMatchObject({ resolved: true, resolved_name: "abcd" });
+		expect(frameOf(read)).not.toHaveProperty("resolve_failure");
+		expect(frameOf(read)?.raw_id).toBe(frameOf(properties)?.raw_id);
+		// What it read the map for is kept, as an ingest keeps it; and nothing more was fetched.
+		const hash = String(frameOf(properties)?.raw_id).split("/")[0] as string;
+		expect(store.symbols.frames(hash)).toMatchObject([{ resolved: true }]);
+		expect(web.hits).toEqual([`GET ${URL_}`, `GET ${URL_}.map`]);
+		// The stored properties are left as they were.
+		expect(properties.$exception_symbolication).toBe("pending");
 	});
 });

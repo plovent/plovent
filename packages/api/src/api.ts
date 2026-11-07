@@ -74,7 +74,13 @@ import {
 } from "@plovent/flags";
 import { carryKeyFor, consentRuleOf, encodeCarryKey } from "@plovent/cookieless/portable";
 import type { InternalEvent } from "@plovent/destinations";
-import type { IssueStore, RuleKind } from "@plovent/error-tracking";
+import {
+	type IssueStore,
+	pendingTranslator,
+	r2Symbols,
+	type RuleKind,
+	SymbolCaches,
+} from "@plovent/error-tracking";
 import type { BackfillReads } from "@plovent/evaluations";
 import { type EvaluationUnitReads, evaluationUnitReads } from "./evaluationunits.ts";
 import { EXTERNAL_COPIES, externalCopiesOf } from "./externalcopies.ts";
@@ -3813,6 +3819,12 @@ function erasureJson(erased: Record<string, unknown>): Record<string, unknown> {
 }
 
 /**
+ * The isolate's parsed source maps and frames for stacks translated on
+ * read (§5.22), across requests: a map read once serves the issue's next.
+ */
+const readCaches = new SymbolCaches({ maxSetBytes: 24_000_000, maxFrames: 2_000 });
+
+/**
  * What a question reads besides its events, fetched before it is read: the
  * project's settings, where it reads one; the actions it names and the
  * cohorts its filters and theirs name; an experiment's flag; and the
@@ -3895,6 +3907,13 @@ async function preparing(
 			options.issues.overrides(),
 		]);
 		asking.issueState = { issues, moved };
+		if (question.kind === "error_issues" && (question.first_event || question.last_event)) {
+			asking.translatePending = pendingTranslator({
+				store: options.issues,
+				...(options.symbolSets ? { bucket: r2Symbols(options.symbolSets) } : {}),
+				caches: readCaches,
+			});
+		}
 	}
 	const definitions = [...(asking.cohorts?.values() ?? [])].map((c) => c.definition);
 	if (

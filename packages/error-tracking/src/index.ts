@@ -50,6 +50,7 @@ export {
 	type SymbolRef,
 } from "./frames.ts";
 export { sha512Hex } from "./hash.ts";
+export { type PendingOptions, pendingTranslator } from "./pending.ts";
 export {
 	fetchSourceMap,
 	type FetchContext,

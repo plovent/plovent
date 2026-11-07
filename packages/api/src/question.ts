@@ -224,6 +224,12 @@ export interface Answering {
 	/** The issues an issue list joins, fetched before it is read: absent where the deployment keeps none. */
 	issueState?: IssueState;
 	/**
+	 * An exception event's properties with the frames stored while their maps
+	 * were still loading resolved, where they can be now (§5.22): the same
+	 * object where nothing changed. Absent, events are served as stored.
+	 */
+	translatePending?: (properties: Record<string, unknown>) => Promise<Record<string, unknown>>;
+	/**
 	 * The catalog and dialect lists are built for, R2 SQL's unless a test
 	 * says, and the project's own channel types.
 	 */

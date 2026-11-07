@@ -12,7 +12,8 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { memoryIssueStore } from "@plovent/error-tracking";
+import { readFileSync } from "node:fs";
+import { memoryIssueStore, PENDING_FAILURE, writeSourceAndMap } from "@plovent/error-tracking";
 import { MemoryFlagStore } from "@plovent/flags";
 import { LOCAL_CATALOG } from "@plovent/query";
 import { type Made, madeEngine } from "@plovent/query/made";
@@ -114,6 +115,13 @@ function project() {
 	});
 	createEventsAndIssue(ISSUE_THREE, "issue_three_fingerprint", ["user_2"], "2020-01-10T11:11:00Z");
 
+	const objects = new Map<string, Uint8Array>();
+	const symbolSets = {
+		get: async (key: string) => {
+			const found = objects.get(key);
+			return found ? { size: found.length, arrayBuffer: async () => found.slice().buffer } : null;
+		},
+	} as unknown as R2Bucket;
 	const ask = async (question: Json, now = "2022-01-10T12:15:00Z", settings?: Json) => {
 		const { engine, done } = madeEngine(events);
 		cleanups.push(done);
@@ -131,6 +139,7 @@ function project() {
 				tokens: new MemoryTokenStore(),
 				flags,
 				issues,
+				symbolSets,
 				now: () => Date.parse(now),
 				engine,
 				build: { catalog: LOCAL_CATALOG, dialect: "duckdb" },
@@ -147,7 +156,7 @@ function project() {
 	};
 	const ids = async (question: Json, now?: string) =>
 		(await results(question, now)).map((one) => one.id);
-	return { issues, events, createIssue, createEventsAndIssue, ask, results, ids };
+	return { issues, objects, events, createIssue, createEventsAndIssue, ask, results, ids };
 }
 
 describe.skipIf(!hasDuckDb())("test_error_tracking_query_runner.py", () => {
@@ -599,6 +608,83 @@ describe.skipIf(!hasDuckDb())("test_error_tracking_query_runner.py", () => {
 		expect(JSON.parse(first.properties as string)).toMatchObject({
 			$exception_issue_id: ISSUE_ONE,
 		});
+	});
+
+	it("a last event stored while its map was loading is served translated, once the map is saved", async () => {
+		const { issues, objects, createEventsAndIssue, results } = project();
+		const issue = "019a0000-0000-7000-8000-000000000001";
+		const url = "https://cdn.example.com/static/chunk.js";
+		const fixture = (name: string) =>
+			readFileSync(
+				new URL(
+					`../../error-tracking/src/fixtures/sourcemaps/js-source-scopes/simple/${name}`,
+					import.meta.url,
+				).pathname,
+				"utf8",
+			);
+		const frame = {
+			raw_id: `${"a".repeat(128)}/0`,
+			mangled_name: "t",
+			line: 1,
+			column: 11,
+			source: "/static/chunk.js",
+			in_app: true,
+			lang: "javascript",
+			resolved: false,
+			resolve_failure: `${PENDING_FAILURE}${url}`,
+			synthetic: false,
+			suspicious: false,
+			junk_drawer: {
+				raw_frame: {
+					lineno: 1,
+					colno: 11,
+					filename: url,
+					function: "t",
+					in_app: true,
+					synthetic: false,
+				},
+			},
+		};
+		createEventsAndIssue(issue, "pending_fingerprint", ["user_1"], "2020-01-10T11:30:00Z", {
+			properties: {
+				$exception_list: [
+					{ type: "Error", value: "wat", stacktrace: { type: "resolved", frames: [frame] } },
+				],
+				$exception_sources: ["/static/chunk.js"],
+				$exception_functions: [],
+				$exception_symbolication: "pending",
+			},
+		});
+		const pendingNow = await results({ issue, last_event: true });
+		const stored = pendingNow[0]?.last_event as Json;
+		expect(JSON.parse(stored.properties as string)).toMatchObject({
+			$exception_symbolication: "pending",
+		});
+
+		// The map loaded after the batch: saved, as the resolver saves a fetched one.
+		const key = "symbolsets/one";
+		objects.set(
+			key,
+			writeSourceAndMap({
+				minifiedSource: fixture("minified.js"),
+				sourcemap: fixture("minified.js.map"),
+			}),
+		);
+		await issues.saveFetchedSymbolSet(url, key, "hash", Date.parse("2020-01-10T11:31:00Z"));
+		const [one] = await results({ issue, last_event: true });
+		const last = one?.last_event as Json;
+		const served = JSON.parse(last.properties as string) as Json;
+		expect(served).toMatchObject({
+			$exception_symbolication: "translated",
+			$exception_functions: ["abcd"],
+			$exception_list: [
+				{
+					stacktrace: { frames: [{ resolved: true, resolved_name: "abcd", raw_id: frame.raw_id }] },
+				},
+			],
+		});
+		expect(one).toMatchObject({ function: "abcd" });
+		expect(served.$exception_sources).toEqual([one?.source]);
 	});
 
 	it("an issue's events: `events` with `issue`, a merged fingerprint's included", async () => {

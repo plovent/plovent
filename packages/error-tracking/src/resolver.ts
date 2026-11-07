@@ -180,6 +180,12 @@ export interface ResolverOptions {
 	 * Without it, every set is waited for.
 	 */
 	budget?: { ms: number; later: (work: Promise<unknown>) => void };
+	/**
+	 * Only the sets already saved, as a stored stack is translated where it
+	 * is read (`pendingTranslator`): nothing fetched, and a URL with no set
+	 * saved yet still loading (`pending`), not one without a map.
+	 */
+	savedOnly?: boolean;
 }
 
 /** A batch's symbolication budget: what its sets may take before its frames go minified. */
@@ -397,6 +403,7 @@ export function symbolResolver(options: ResolverOptions): SourceMapResolver & {
 			// A failure over a day old: tried again.
 		}
 		if (ref.url === undefined) return missingChunk(ref.chunkId ?? "");
+		if (options.savedOnly) return { kind: "pending", ref: ref.url };
 		if (!options.fetch) return { kind: "no_sourcemap", url: ref.url };
 		return fetchAndSave(ref.url);
 	}
