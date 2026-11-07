@@ -7,6 +7,12 @@
  * the issues object, so it is fetched once. Parsed sets are kept in the
  * isolate while they fit.
  *
+ * A batch's sets are loaded within its budget, where it has one (the urgent
+ * errors path's G3): a set still loading when it runs out is let finish
+ * after, kept for the next batch, and its frames are left minified, saying
+ * so, rather than hold the batch, every product's events in it, for up to
+ * the fetch's 30 s.
+ *
  * And frames resolved once are kept (`symbol/local.rs`): in the issues
  * object, half an hour if resolved and five minutes if not, as uploading a
  * map may resolve them; and in the isolate.
@@ -168,7 +174,18 @@ export interface ResolverOptions {
 	fetch?: FetchContext;
 	caches?: SymbolCaches;
 	now?: () => number;
+	/**
+	 * How long the batch waits for its sets, from the resolver's making, and
+	 * where a set still loading then goes on: the invocation's `waitUntil`.
+	 * Without it, every set is waited for.
+	 */
+	budget?: { ms: number; later: (work: Promise<unknown>) => void };
 }
+
+/** A batch's symbolication budget: what its sets may take before its frames go minified. */
+export const SYMBOLICATION_BUDGET_MS = 2_000;
+
+const LATE = Symbol("late");
 
 const missingChunk = (ref: string): JsResolveError => ({
 	kind: "other",
@@ -222,6 +239,37 @@ export function symbolResolver(options: ResolverOptions): SourceMapResolver & {
 	const now = options.now ?? (() => Date.now());
 	const loading = new Map<string, Promise<SourceMapCache | JsResolveError>>();
 	const idsByRef = new Map<string, string>();
+	const budget = options.budget;
+	const deadline = budget ? Date.now() + budget.ms : Number.POSITIVE_INFINITY;
+	const late = new Set<string>();
+
+	/** A set's load, as far as the budget waits: past it, let finish after and kept for the next batch. */
+	async function inBudget(
+		key: string,
+		work: Promise<SourceMapCache | JsResolveError>,
+	): Promise<SourceMapCache | JsResolveError | typeof LATE> {
+		if (!budget) return work;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const result = await Promise.race([
+			work,
+			new Promise<typeof LATE>((settle) => {
+				timer = setTimeout(() => settle(LATE), Math.max(0, deadline - Date.now()));
+			}),
+		]);
+		clearTimeout(timer);
+		if (result === LATE && !late.has(key)) {
+			late.add(key);
+			budget.later(
+				work.then(
+					(cache) => {
+						if (!("kind" in cache)) caches.keepSet(key, cache);
+					},
+					(error: unknown) => console.error("a source map loaded after its batch failed", error),
+				),
+			);
+		}
+		return result;
+	}
 
 	/** A set's bytes read and indexed: `Parser::parse`, any index error cymbal's one message. */
 	function parseBytes(bytes: Uint8Array): SourceMapCache | JsResolveError {
@@ -377,7 +425,9 @@ export function symbolResolver(options: ResolverOptions): SourceMapResolver & {
 					pending = load(ref);
 					loading.set(key, pending);
 				}
-				cache = await pending;
+				const loaded = await inBudget(key, pending);
+				if (loaded === LATE) return { kind: "pending", ref: ref.url ?? ref.chunkId ?? "" };
+				cache = loaded;
 				if (!("kind" in cache)) caches.keepSet(key, cache);
 			}
 			if ("kind" in cache) return cache;

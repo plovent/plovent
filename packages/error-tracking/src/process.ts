@@ -32,7 +32,13 @@ import {
 	type Fingerprint,
 	manualFingerprint,
 } from "./fingerprint.ts";
-import { type FrameCache, frameSymbolRef, rawFrameHash, type SourceMapResolver } from "./frames.ts";
+import {
+	type FrameCache,
+	frameSymbolRef,
+	pendingFrame,
+	rawFrameHash,
+	type SourceMapResolver,
+} from "./frames.ts";
 import {
 	backfillAppProperties,
 	mobileHashFromProps,
@@ -206,7 +212,15 @@ export async function processExceptions(
 				parsed.debugImages,
 			);
 			const metadata = metadataOf(exceptions);
-			const base = resolvedProperties(parsed, exceptions, metadata, releaseJson);
+			const resolved = resolvedProperties(parsed, exceptions, metadata, releaseJson);
+			// A map still loading past the batch's budget: stored minified, and saying so.
+			const base = exceptions.some(
+				(exception) =>
+					exception.stacktrace?.type === "resolved" &&
+					exception.stacktrace.frames.some((frame) => pendingFrame(frame)),
+			)
+				? { ...resolved, $exception_symbolication: "pending" }
+				: resolved;
 
 			let fingerprint: Fingerprint;
 			if (parsed.clientFingerprint !== undefined) {

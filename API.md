@@ -5230,6 +5230,16 @@ and a column:
   Cloudflare's network reaches no private address from a hostname. What
   is fetched is kept in R2 and fetched once; a failure stands a day, its
   error on the frame (`resolve_failure`).
+- **Within the batch's 2 seconds [built]**, since 2026-11-07, where
+  cymbal waits for each: a batch's maps, read or fetched, are waited for
+  2 seconds at most, as a slow script's host would otherwise hold the
+  whole batch, every product's events in it. One still loading then goes
+  on after the batch and is kept for the next; its frames are stored
+  minified, `resolve_failure` "Source map still loading for: <url>" and
+  kept in no frame cache, and the exception says
+  `$exception_symbolication: "pending"`. Its next occurrence resolves.
+  The stored exception stays minified, and, its frames hashing as
+  unresolved, may be grouped apart from those resolved.
 - **Only from the project's own hosts, within its hour [built]**, since
   2026-10-16, where cymbal fetches any URL an event names: a project token
   is public, and an `$exception` could otherwise have the Worker fetch

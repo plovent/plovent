@@ -22,6 +22,7 @@ import {
 	type FrameCache,
 	frameSymbolRef,
 	type RawFrame,
+	pendingFrame,
 	rawFrameHash,
 	readFrame,
 	readRawFrame,
@@ -310,7 +311,10 @@ export async function resolveExceptions(
 		const kept = cache?.get(hash);
 		if (kept) return kept;
 		const resolved = keptFrames(await resolveFrame(raw, resolver, hash, debugImages));
-		cache?.put(hash, resolved, frameSymbolRef(raw, debugImages));
+		// One whose map is still loading is resolved again next time, from the map then loaded.
+		if (!resolved.some((one) => pendingFrame(one.frame))) {
+			cache?.put(hash, resolved, frameSymbolRef(raw, debugImages));
+		}
 		return resolved;
 	};
 	return Promise.all(

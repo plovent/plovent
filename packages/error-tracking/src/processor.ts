@@ -10,7 +10,13 @@ import { NO_SOURCE_MAPS, type SourceMapResolver } from "./frames.ts";
 import type { LifecycleInternalEvent } from "./lifecycle.ts";
 import { LinkGathering } from "./links.ts";
 import { type ExceptionInput, type Processed, processExceptions } from "./process.ts";
-import { frameCache, SymbolCaches, type SymbolBucket, symbolResolver } from "./resolver.ts";
+import {
+	frameCache,
+	SYMBOLICATION_BUDGET_MS,
+	SymbolCaches,
+	type SymbolBucket,
+	symbolResolver,
+} from "./resolver.ts";
 import { clientSuppressionRules, type StoredRule } from "./rules.ts";
 import type { IssueStore } from "./store.ts";
 
@@ -29,6 +35,8 @@ export interface ExceptionProcessorOptions {
 		bucket?: (project: string) => SymbolBucket | undefined;
 		fetch?: FetchContext;
 		guard?: (project: string, context: BatchContext) => Promise<FetchGuard | undefined>;
+		/** What a batch's sets may take where its context can let them finish after; 2 s unless given. */
+		budgetMs?: number;
 	};
 	/** A resolver of one's own, in place of `symbols`: tests'. None unless given. */
 	resolver?: (project: string) => SourceMapResolver;
@@ -47,6 +55,11 @@ export interface BatchContext {
 	 * together (`links.ts`).
 	 */
 	batch?: object;
+	/**
+	 * The invocation's `waitUntil`, where it has one: a source map still
+	 * loading past the batch's budget finishes in it, and the batch goes on.
+	 */
+	waitUntil?: (work: Promise<unknown>) => void;
 }
 
 /**
@@ -119,6 +132,14 @@ export function exceptionProcessor(options: ExceptionProcessorOptions) {
 							: {}),
 						caches,
 						now,
+						...(context.waitUntil
+							? {
+									budget: {
+										ms: symbols.budgetMs ?? SYMBOLICATION_BUDGET_MS,
+										later: context.waitUntil,
+									},
+								}
+							: {}),
 					})
 				: undefined;
 			const processed: Processed[] = await processExceptions(events, {

@@ -38,6 +38,8 @@ export {
 	type Frame,
 	type JsResolveError,
 	NO_SOURCE_MAPS,
+	PENDING_FAILURE,
+	pendingFrame,
 	PLATFORMS,
 	type RawFrame,
 	readRawFrame,
@@ -66,6 +68,7 @@ export {
 	frameCache,
 	r2Symbols,
 	type SymbolBucket,
+	SYMBOLICATION_BUDGET_MS,
 	SymbolCaches,
 	symbolResolver,
 } from "./resolver.ts";

@@ -470,6 +470,8 @@ export interface ExceptionContext {
 	origin: string | null;
 	/** A queue consumer's batch: ingests given the same object may have their issues linked together. */
 	batch?: object;
+	/** Where work that may finish after the batch goes: a source map still loading past its budget. */
+	waitUntil?: (work: Promise<unknown>) => void;
 }
 
 /**

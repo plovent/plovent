@@ -546,6 +546,7 @@ function depsFrom(source: RequestSource, given: IngestDeps, options: EdgeOptions
 						exceptions.process(project, events, {
 							origin: source.origin,
 							...(options.batch ? { batch: options.batch } : {}),
+							...(given.waitUntil ? { waitUntil: given.waitUntil } : {}),
 						}),
 				},
 			}

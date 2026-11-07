@@ -8,6 +8,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { FetchContext } from "./fetcher.ts";
+import { PENDING_FAILURE } from "./frames.ts";
 import { processExceptions } from "./process.ts";
 import { frameCache, type SymbolBucket, SymbolCaches, symbolResolver } from "./resolver.ts";
 import { memoryIssueStore } from "./store.ts";
@@ -505,5 +506,94 @@ describe("what an isolate keeps from the project's object", () => {
 		t += 61_000;
 		await frameCache(store, caches, () => t).prefetch([], asks);
 		expect(asked).toEqual([["chunk-1"], ["chunk-1"]]);
+	});
+});
+
+describe("the batch's symbolication budget (the urgent errors path's G3)", () => {
+	const raised = {
+		$exception_list: [
+			{
+				type: "Error",
+				value: "wat",
+				stacktrace: {
+					type: "raw",
+					frames: [
+						{
+							platform: "web:javascript",
+							filename: URL_,
+							function: "t",
+							lineno: 1,
+							colno: 11,
+							in_app: true,
+						},
+					],
+				},
+			},
+		],
+	};
+
+	it("stores an exception whose map is slow minified, saying so, and resolves the next from the map loaded after", async () => {
+		const store = memoryIssueStore();
+		const r2 = bucket();
+		let open: () => void = () => {};
+		const gate = new Promise<void>((settle) => {
+			open = settle;
+		});
+		const web = server(scriptAndMap);
+		const slow: FetchContext = {
+			fetch: async (request) => {
+				if (request.url.endsWith(".map")) await gate;
+				return (web.fetch.fetch as NonNullable<FetchContext["fetch"]>)(request);
+			},
+		};
+		const caches = new SymbolCaches();
+		const later: Array<Promise<unknown>> = [];
+		const run = () => {
+			const resolver = symbolResolver({
+				store,
+				bucket: r2.symbols,
+				fetch: slow,
+				caches,
+				now: () => NOW,
+				budget: { ms: 20, later: (work) => void later.push(work) },
+			});
+			return processExceptions(
+				[{ uuid: crypto.randomUUID(), timestamp: NOW, properties: raised }],
+				{
+					rules: [],
+					resolver,
+					link: (items) => store.link(items, NOW),
+					now: NOW,
+					frames: frameCache(store, caches, () => NOW),
+					symbolSetIdOf: resolver.symbolSetIdOf,
+				},
+			);
+		};
+		const [first] = await run();
+		const frameOf = (one: typeof first) =>
+			(
+				(one as { properties: Record<string, unknown> }).properties.$exception_list as Array<{
+					stacktrace: { frames: Array<Record<string, unknown>> };
+				}>
+			)[0]?.stacktrace.frames[0];
+		expect(first).toMatchObject({
+			kind: "processed",
+			properties: { $exception_symbolication: "pending" },
+		});
+		expect(frameOf(first)).toMatchObject({
+			resolved: false,
+			resolve_failure: `${PENDING_FAILURE}${URL_}`,
+		});
+		// The map goes on loading after the batch, once: saved, and kept in the isolate.
+		expect(later).toHaveLength(1);
+		open();
+		await Promise.all(later);
+		expect(store.symbols.sets()).toHaveLength(1);
+		const [second] = await run();
+		expect((second as { properties: Record<string, unknown> }).properties).not.toHaveProperty(
+			"$exception_symbolication",
+		);
+		expect(frameOf(second)).toMatchObject({ resolved: true, resolved_name: "abcd" });
+		expect(web.hits).toEqual([`GET ${URL_}`, `GET ${URL_}.map`]);
 	});
 });

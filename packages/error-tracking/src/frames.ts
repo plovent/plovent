@@ -686,7 +686,16 @@ export type JsResolveError =
 	| { kind: "no_sourcemap"; url: string }
 	/** The map has nothing on the frame's line at or before its column. */
 	| { kind: "token_not_found" }
-	| { kind: "other"; message: string };
+	| { kind: "other"; message: string }
+	/** Its map not loaded within the batch's symbolication budget: loading still, for the next. */
+	| { kind: "pending"; ref: string };
+
+/** How a frame whose map was still loading says so (`$exception_symbolication: "pending"`). */
+export const PENDING_FAILURE = "Source map still loading for: ";
+
+/** Whether a frame was left minified because its map was still loading: kept nowhere, so resolved next time. */
+export const pendingFrame = (frame: Pick<Frame, "resolve_failure">): boolean =>
+	frame.resolve_failure?.startsWith(PENDING_FAILURE) === true;
 
 const jsErrorMessage = (
 	error: JsResolveError,
@@ -698,7 +707,9 @@ const jsErrorMessage = (
 			? `Could not find sourcemap for source url: ${error.url}`
 			: error.kind === "token_not_found"
 				? `Token not found for frame: ${frame.function}:${frame.line}:${frame.column}`
-				: error.message;
+				: error.kind === "pending"
+					? `${PENDING_FAILURE}${error.ref}`
+					: error.message;
 
 /** Where a frame's map is: its chunk id, its script's URL, or both. */
 export interface SymbolRef {
