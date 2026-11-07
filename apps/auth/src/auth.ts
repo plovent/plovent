@@ -37,6 +37,7 @@ import { passkey } from "@better-auth/passkey";
 import { type BetterAuthOptions, betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
 import { genericOAuth, jwt } from "better-auth/plugins";
+import { type AccessDiscovery, accessDiscovery, accessProfile } from "./access-discovery.ts";
 import { ownerLink } from "./owner-link.ts";
 import { ACCESS_PROVIDER, accessConfigured, onAccessSignIn, recheckAccess } from "./access.ts";
 import type { Env } from "./env.ts";
@@ -120,9 +121,14 @@ export function tokenFinder(tokens: Fetcher): TokenFinder {
  */
 export const REGISTRATIONS_PER_HOUR = 10;
 
-/** Better Auth's options for this deployment: the Worker's, and the migrations'. */
-export function authOptions(env: Env) {
-	const access = accessConfigured(env);
+/**
+ * Better Auth's options for this deployment: the Worker's, and the migrations'.
+ * `discovery` is Access's discovery document as the request found it
+ * (`access-discovery.ts`): null where Access could not be asked, which leaves
+ * Access out; left out, Better Auth asks Access for it itself.
+ */
+export function authOptions(env: Env, discovery?: AccessDiscovery | null) {
+	const access = accessConfigured(env) && discovery !== null;
 	const find = env.TOKENS ? tokenFinder(env.TOKENS) : null;
 	return {
 		appName: "plovent",
@@ -193,7 +199,18 @@ export function authOptions(env: Env) {
 							config: [
 								{
 									providerId: ACCESS_PROVIDER,
-									discoveryUrl: env.ACCESS_DISCOVERY_URL as string,
+									...(discovery
+										? {
+												authorizationUrl: discovery.authorization_endpoint,
+												tokenUrl: discovery.token_endpoint,
+												userInfoUrl: discovery.userinfo_endpoint,
+												endSessionEndpoint: discovery.end_session_endpoint,
+												getUserInfo: accessProfile(discovery, env.ACCESS_CLIENT_ID as string),
+												// The person, as OIDC names them: what Better Auth keys their account by from discovery.
+												accountSubject: ({ profile }: { profile: { sub?: unknown } }) =>
+													String(profile.sub ?? ""),
+											}
+										: { discoveryUrl: env.ACCESS_DISCOVERY_URL as string }),
 									clientId: env.ACCESS_CLIENT_ID as string,
 									clientSecret: env.ACCESS_CLIENT_SECRET as string,
 									// Groups, for scopes; and a refresh token, to ask again at every refresh.
@@ -255,7 +272,8 @@ export function authOptions(env: Env) {
 	} satisfies BetterAuthOptions;
 }
 
-export const createAuth = (env: Env) => betterAuth(authOptions(env));
+export const createAuth = (env: Env, discovery?: AccessDiscovery | null) =>
+	betterAuth(authOptions(env, discovery));
 export type Auth = ReturnType<typeof createAuth>;
 
 /**
@@ -265,15 +283,19 @@ export type Auth = ReturnType<typeof createAuth>;
  * ended holding it, its query's I/O never settling once its request was
  * gone, left every later request in that isolate waiting, for good (seen
  * 2026-11-05 as sign-in, `get-session` and the app's calls hanging at random).
- * So nothing a request waits on is another request's. With Access set up, a
- * build asks Access for its discovery document; one that fails leaves Access
- * out of that request alone.
+ * So nothing a request waits on is another request's. With Access set up, the
+ * build reads Access's discovery document as the isolate keeps it, as data
+ * (`authForRequest`); one Access could not be asked for leaves Access out.
  *
  * The request waits for its build (`ctx`), even where it answers without it,
  * so its own I/O settles before it ends.
  */
-export function authFor(env: Env, ctx?: Pick<ExecutionContext, "waitUntil">): Auth {
-	const auth = createAuth(env);
+export function authFor(
+	env: Env,
+	ctx?: Pick<ExecutionContext, "waitUntil">,
+	discovery?: AccessDiscovery | null,
+): Auth {
+	const auth = createAuth(env, discovery);
 	ctx?.waitUntil(
 		auth.$context.then(
 			() => undefined,
@@ -281,5 +303,15 @@ export function authFor(env: Env, ctx?: Pick<ExecutionContext, "waitUntil">): Au
 		),
 	);
 	return auth;
+}
+/** The request's Better Auth, Access's discovery document read as the isolate keeps it. */
+export async function authForRequest(
+	env: Env,
+	ctx?: Pick<ExecutionContext, "waitUntil">,
+): Promise<Auth> {
+	const discovery = accessConfigured(env)
+		? await accessDiscovery(env.ACCESS_DISCOVERY_URL as string)
+		: undefined;
+	return authFor(env, ctx, discovery);
 }
 export { API_SCOPES };

@@ -1029,16 +1029,18 @@ async function withAccess<T>(
 	};
 	try {
 		const { createAuth } = await import("./auth.ts");
-		return await use(
-			createAuth({
-				...(env as unknown as import("./env.ts").Env),
-				ACCESS_DISCOVERY_URL: `${ACCESS_BASE}/.well-known/openid-configuration`,
-				ACCESS_CLIENT_ID: ACCESS_CLIENT,
-				ACCESS_CLIENT_SECRET: ACCESS_SECRET,
-				...config,
-			}),
-			access,
-		);
+		const { accessDiscovery, forgetAccessDiscovery } = await import("./access-discovery.ts");
+		const accessEnv = {
+			...(env as unknown as import("./env.ts").Env),
+			ACCESS_DISCOVERY_URL: `${ACCESS_BASE}/.well-known/openid-configuration`,
+			ACCESS_CLIENT_ID: ACCESS_CLIENT,
+			ACCESS_CLIENT_SECRET: ACCESS_SECRET,
+			...config,
+		};
+		// Built as a request's is, from the document kept as data: the ID token checked against its JWKS.
+		forgetAccessDiscovery();
+		const discovery = await accessDiscovery(accessEnv.ACCESS_DISCOVERY_URL);
+		return await use(createAuth(accessEnv, discovery), access);
 	} finally {
 		globalThis.fetch = real;
 	}
@@ -1311,8 +1313,9 @@ describe("Cloudflare Access, as a way in", () => {
 		});
 	});
 
-	it("is built for each request, so none waits on another's I/O, and one Access was down for leaves Access out of that one alone", async () => {
-		const { authFor } = await import("./auth.ts");
+	it("is built for each request, so none waits on another's I/O, and reads Access's discovery document as the isolate keeps it", async () => {
+		const { authForRequest } = await import("./auth.ts");
+		const { forgetAccessDiscovery } = await import("./access-discovery.ts");
 		const discovery = `${ACCESS_BASE}/.well-known/openid-configuration`;
 		let asked = 0;
 		let up = false;
@@ -1324,30 +1327,44 @@ describe("Cloudflare Access, as a way in", () => {
 				? Response.json({
 						issuer: ACCESS_BASE,
 						authorization_endpoint: `${ACCESS_BASE}/authorization`,
-						token_endpoint: `${ACCESS_BASE}/token`,
+						token_endpoint: "token",
 						jwks_uri: `${ACCESS_BASE}/jwks`,
 						id_token_signing_alg_values_supported: ["RS256"],
 					})
 				: new Response("Unavailable", { status: 503 });
 		};
+		const realNow = Date.now;
+		let now = realNow();
+		Date.now = () => now;
 		try {
+			forgetAccessDiscovery();
 			const accessEnv = {
 				...(env as unknown as import("./env.ts").Env),
 				ACCESS_DISCOVERY_URL: discovery,
 				ACCESS_CLIENT_ID: ACCESS_CLIENT,
 				ACCESS_CLIENT_SECRET: ACCESS_SECRET,
 			};
-			// Access is down while the first is built: it leaves Access out of that request.
-			const first = authFor(accessEnv);
-			const without = await first.$context;
-			expect(without.socialProviders.some((p) => p.id === "cloudflare-access")).toBe(false);
+			const has = async (auth: Awaited<ReturnType<typeof authForRequest>>) =>
+				(await auth.$context).socialProviders.some((p) => p.id === "cloudflare-access");
+			// Access is down: it is left out, and asked again only after half a minute.
+			expect(await has(await authForRequest(accessEnv))).toBe(false);
+			expect(await has(await authForRequest(accessEnv))).toBe(false);
+			expect(asked).toBe(1);
 			up = true;
-			const second = authFor(accessEnv);
-			expect(second).not.toBe(first);
-			await second.$context;
-			// Each build asks Access, as each request's is its own.
+			now += 31_000;
+			const first = await authForRequest(accessEnv);
+			expect(await has(first)).toBe(true);
 			expect(asked).toBe(2);
-			expect(authFor(accessEnv)).not.toBe(second);
+			// Every request's own build, from the document kept: Access is not asked again within the hour.
+			const second = await authForRequest(accessEnv);
+			expect(second).not.toBe(first);
+			expect(await has(second)).toBe(true);
+			now += 59 * 60_000;
+			await (
+				await authForRequest(accessEnv)
+			).$context;
+			expect(asked).toBe(2);
+			// Its endpoints made absolute, the sign-in starts at Access's.
 			const started = await second.handler(
 				new Request(`${AUTH}/api/auth/sign-in/social`, {
 					method: "POST",
@@ -1356,8 +1373,18 @@ describe("Cloudflare Access, as a way in", () => {
 				}),
 			);
 			expect(started.status).toBe(200);
+			const to = new URL(((await started.json()) as { url: string }).url);
+			expect(to.origin + to.pathname).toBe(`${ACCESS_BASE}/authorization`);
+			// After the hour, Access is asked again.
+			now += 2 * 60_000;
+			await (
+				await authForRequest(accessEnv)
+			).$context;
+			expect(asked).toBe(3);
 		} finally {
 			globalThis.fetch = real;
+			Date.now = realNow;
+			forgetAccessDiscovery();
 		}
 	});
 });

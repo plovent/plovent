@@ -13,7 +13,7 @@
  */
 
 import { app, isAppCall, isAppPath } from "./app.ts";
-import { authFor, BASE_PATH } from "./auth.ts";
+import { authForRequest, BASE_PATH } from "./auth.ts";
 import type { Env } from "./env.ts";
 import { approvalPage, decide } from "./approvals.ts";
 import { account, consent, setup, signIn, welcome } from "./pages.ts";
@@ -84,7 +84,7 @@ async function route(
 	if (path.startsWith("/_app/") || path.startsWith("/assets/") || path === "/mark.png") {
 		return env.ASSETS.fetch(request);
 	}
-	const auth = authFor(env, ctx);
+	const auth = await authForRequest(env, ctx);
 	if (
 		path === "/.well-known/oauth-authorization-server" ||
 		path === `/.well-known/oauth-authorization-server${BASE_PATH}`

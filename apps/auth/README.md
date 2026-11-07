@@ -40,7 +40,10 @@ page, `/approve`, is here too (API.md §5.45).
   `token:write`, given the most it may grant and the projects it acts on.
 - **Cloudflare Access**, as an OIDC provider, where it is set up
   (`scripts/setup-access.ts`): who passes is Access's to say, and their scopes
-  and projects follow their IdP groups, asked again at every refresh.
+  and projects follow their IdP groups, asked again at every refresh. Its
+  discovery document is kept in each isolate for an hour
+  (`src/access-discovery.ts`), so a request asks Access nothing unless it
+  signs someone in; the ID token is checked against Access's JWKS.
 - **The owner's link**: the install's done screen asks `POST
   /api/auth/owner-link` with `ADMIN_TOKEN` as the person opens their
   dashboard, making the deployment's first account, holding everything, for
