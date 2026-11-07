@@ -292,8 +292,13 @@ import {
 	type CloudflareEvent,
 	exceptionProcessor,
 	type FetchGuard,
+	isIssueNoticeMessage,
+	type IssueNoticeMessage,
 	IssuesDO,
+	type LifecycleInternalEvent,
+	NOTICE_LATE_MS,
 	objectIssueStore,
+	type OutboxState,
 	r2Symbols,
 	sourceMapHosts,
 } from "@plovent/error-tracking";
@@ -319,6 +324,8 @@ import {
 	movedAlarm,
 	watchedAlarm,
 } from "./health.ts";
+import { keepHeartbeat, moveHeartbeat } from "./heartbeat.ts";
+import { sendIssueNotices } from "./issue-notices.ts";
 import { placed, placedEnv } from "./jurisdiction.ts";
 import { offeredEnv, productsFor, publishedDefinitions } from "./products.ts";
 import {
@@ -355,6 +362,31 @@ import { handleLabK2, type K2Producer, LabK2Consumer } from "./lab-k2.ts";
 import { stateSecretOf } from "./secrets.ts";
 import { tokenCheck } from "./tokens.ts";
 
+/**
+ * A project's issues object or shard, its outbox watched by the health check
+ * (§4.8): a shard whose notices wait undelivered has a heartbeat, `notices:`
+ * and its name, due a day after the oldest was made; gone well once all are
+ * sent. A shard that never had to send one itself keeps none.
+ */
+class WatchedIssuesDO extends IssuesDO<Env> {
+	protected override async noticesWaiting(left: OutboxState, now: number): Promise<void> {
+		await super.noticesWaiting(left, now);
+		const name = `notices:${this.ctx.id.name ?? this.ctx.id.toString()}`;
+		const watched = this.ctx.storage.kv.get<boolean>(NOTICES_WATCHED) === true;
+		if (left) {
+			if (now - left.oldest_at < NOTICE_LATE_MS / 24 && !watched) return;
+			this.ctx.storage.kv.put(NOTICES_WATCHED, true);
+			await moveHeartbeat(this.env.HEALTH, name, left.oldest_at + NOTICE_LATE_MS);
+		} else if (watched) {
+			this.ctx.storage.kv.delete(NOTICES_WATCHED);
+			await keepHeartbeat(this.env.HEALTH, name, { ok: true, due_at: null });
+		}
+	}
+}
+
+/** Kept by a shard whose outbox the health check watches. */
+const NOTICES_WATCHED = "notices_watched";
+
 // Every object, Workflow and entrypoint is placed: its Durable Object
 // bindings scoped to the deployment's JURISDICTION (jurisdiction.ts).
 const PlacedCookielessDO = placed(CookielessDO);
@@ -364,7 +396,7 @@ const PlacedDestinationsDO = placed(DestinationsDO);
 const PlacedErasureDO = placed(ErasureDO);
 const PlacedGroupDO = placed(GroupDO);
 const PlacedHealthDO = placed(HealthDO);
-const PlacedIssuesDO = placed(IssuesDO);
+const PlacedIssuesDO = placed(WatchedIssuesDO);
 const PlacedLogsLimiterDO = placed(LogsLimiterDO);
 const PlacedTokenDO = placed(TokenDO);
 const PlacedUsageDO = placed(UsageDO);
@@ -857,17 +889,34 @@ function internalEventsOptionOf(env: Env): Pick<ApiOptions, "internalEvents"> {
 function issueEventsOf(env: Env, ctx: ExecutionContext): Pick<IngestDeps, "issueEvents"> {
 	const events = internalEventsOf(env);
 	if (!events) return {};
+	const { ISSUES } = env;
 	return {
 		issueEvents: {
 			dispatch: (project, sent) => {
 				ctx.waitUntil(
-					Promise.allSettled(sent.map((event) => events.emit(project, event))).then((results) => {
-						for (const result of results) {
-							if (result.status === "rejected") {
-								console.error("error tracking's internal event not sent", result.reason);
+					Promise.allSettled(sent.map((event) => events.emit(project, event))).then(
+						async (results) => {
+							const unsent = sent.filter((_, k) => results[k]?.status === "rejected");
+							for (const result of results) {
+								if (result.status === "rejected") {
+									console.error("error tracking's internal event not sent", result.reason);
+								}
 							}
-						}
-					}),
+							// Said to their shards' outboxes, which send what was not sent, or what they never heard of.
+							if (!ISSUES) return;
+							const store = objectIssueStore(ISSUES, project);
+							const done = sent.filter((_, k) => results[k]?.status === "fulfilled");
+							await Promise.all([
+								done.length > 0 ? store.noticesDone(done.map((event) => event.uuid)) : null,
+								unsent.length > 0
+									? // Error tracking's own events, as it made them.
+										store.noticesUnsent(unsent as LifecycleInternalEvent[], Date.now())
+									: null,
+							]).catch((error: unknown) =>
+								console.error("issue notices not said sent; their shards send them late", error),
+							);
+						},
+					),
 				);
 			},
 		},
@@ -2111,7 +2160,8 @@ interface Env {
 	 *   openssl rand -base64 32 | wrangler secret put ENCRYPTION_KEY
 	 */
 	DESTINATIONS?: DurableObjectNamespace<DestinationsDO>;
-	DESTINATIONS_QUEUE?: Queue<DestinationMessage>;
+	/** Also a shard's notices its alarm sends (`IssueNoticeMessage`), handed on by its consumer. */
+	DESTINATIONS_QUEUE?: Queue<DestinationMessage | IssueNoticeMessage>;
 	ENCRYPTION_KEY?: string;
 	/**
 	 * Email destinations (API.md §5.25), through Cloudflare's Email Service:
@@ -3046,15 +3096,22 @@ const worker = {
 			await consumeEvaluations(batch.messages, consumer);
 			return;
 		}
+		// A shard's notices its alarm sent (§5.22): handed to the project's internal destinations.
+		const notices = batch.messages.filter((message) => isIssueNoticeMessage(message.body));
+		if (notices.length > 0) {
+			await sendIssueNotices(internalEventsOf(env), notices as Array<Message<IssueNoticeMessage>>);
+			if (notices.length === batch.messages.length) return;
+		}
+		const invocations = batch.messages.filter((message) => !isIssueNoticeMessage(message.body));
 		const { FLAGS, DESTINATIONS, TABLES } = env;
 		if (!FLAGS || !DESTINATIONS) {
 			// Nothing to run them with: the queue keeps them for when there is.
-			batch.retryAll();
+			for (const message of invocations) message.retry();
 			return;
 		}
 		const definitions = (project: string, now: number) =>
 			definitionsOf(objectFlagStore(FLAGS, project), project, now, caches.default);
-		await consume(batch.messages, {
+		await consume(invocations, {
 			functions: async (project) =>
 				((await definitions(project, Date.now())).destinations ??
 					[]) as unknown as StoredHogFunction[],

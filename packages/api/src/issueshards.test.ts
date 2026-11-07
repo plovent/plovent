@@ -8,7 +8,9 @@
 
 import {
 	exceptionProcessor,
+	ISSUE_CREATED,
 	ISSUE_SHARDS,
+	NOTICE_GRACE_MS,
 	ISSUE_SPIKING,
 	type LinkItem,
 	objectIssueStore,
@@ -18,8 +20,10 @@ import {
 	slotOfIssue,
 	uuidV7,
 } from "@plovent/error-tracking";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import type { OutboxIssuesDO } from "../test/worker.ts";
 
 const project = () => `shards${Math.random()}`;
 const NOW = Date.parse("2026-11-01T12:00:00Z");
@@ -174,6 +178,58 @@ describe("IssuesDO, as a project's shards", () => {
 			.map((one) => (one.kind === "dropped" ? null : one.properties.$exception_issue_id));
 		expect(new Set(issues).size).toBe(10);
 		expect(await store.listIssues()).toHaveLength(10);
+	});
+
+	it("keeps a link's notices in its shard's outbox, sent by its alarm where no word came", async () => {
+		const name = project();
+		const store = objectIssueStore(env.OUTBOX_ISSUES, name);
+		const kept = (stub: DurableObjectStub<OutboxIssuesDO>) =>
+			runInDurableObject(stub, (_, state) =>
+				state.storage.sql
+					.exec<{ id: string; attempts: number }>("SELECT id, attempts FROM outbox")
+					.toArray(),
+			);
+		// Said sent by the Worker: forgotten, and the alarm sends nothing.
+		const now = Date.now();
+		const [said] = await store.link([item("said")], now);
+		const saidId = said?.notices?.[0]?.id as string;
+		const saidShard = env.OUTBOX_ISSUES.getByName(shardName(name, slotOfIssue(saidId) as number));
+		expect(await kept(saidShard)).toEqual([{ id: saidId, attempts: 0 }]);
+		expect(await runInDurableObject(saidShard, (_, state) => state.storage.getAlarm())).toBe(
+			now + NOTICE_GRACE_MS,
+		);
+		await store.noticesDone([saidId]);
+		expect(await kept(saidShard)).toEqual([]);
+		// No word, a minute ago: the queue refuses, then takes it.
+		const shard = env.OUTBOX_ISSUES.getByName(shardName(name, slotOfFingerprint("lost")));
+		await runInDurableObject(shard, (instance) => {
+			instance.refusing = true;
+		});
+		const [lost] = await store.link([item("lost")], now - 2 * NOTICE_GRACE_MS);
+		const notice = lost?.notices?.[0];
+		expect(slotOfIssue(notice?.id ?? "")).toBe(slotOfFingerprint("lost"));
+		await runDurableObjectAlarm(shard);
+		expect(await kept(shard)).toEqual([{ id: notice?.id, attempts: 1 }]);
+		await runInDurableObject(shard, (_, state) => {
+			state.storage.sql.exec("UPDATE outbox SET next_at = 0");
+		});
+		await runInDurableObject(shard, (instance) => {
+			instance.refusing = false;
+		});
+		await runDurableObjectAlarm(shard);
+		expect(await kept(shard)).toEqual([]);
+		const sent = await runInDurableObject(shard, (instance) => instance.sentNotices);
+		expect(sent).toEqual([
+			{
+				kind: "issue_notice",
+				project: name,
+				event: expect.objectContaining({
+					event: ISSUE_CREATED,
+					uuid: notice?.id,
+					properties: expect.objectContaining({ delivered_late: true, exception_props_lost: true }),
+				}),
+			},
+		]);
 	});
 
 	it("keeps each object to its own calls", async () => {

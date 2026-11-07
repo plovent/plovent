@@ -41,6 +41,7 @@ import {
 	type IssueActivity,
 	judgeSpikes,
 	LIFECYCLE_SCHEMA,
+	type LifecycleInternalEvent,
 	type LifecycleNotice,
 	type LifecycleTables,
 	lifecycleOf,
@@ -62,6 +63,18 @@ import {
 	updateSpikeConfig,
 	updateThresholdConfig,
 } from "./lifecycle.ts";
+import {
+	drainOutbox,
+	ISSUE_NOTICE_MESSAGE,
+	type IssueNoticeMessage,
+	NOTICE_GRACE_MS,
+	NOTICE_LATE_MS,
+	OUTBOX_SCHEMA,
+	type OutboxTables,
+	type OutboxState,
+	retryAt,
+	SqlOutboxTables,
+} from "./outbox.ts";
 import type { LinkItem, LinkOutcome } from "./process.ts";
 import { type RuleKind, ruleOrder, type StoredRule } from "./rules.ts";
 import { issueIdIn, type ShardPlace, shardOf, slotOfFingerprint } from "./shards.ts";
@@ -409,6 +422,10 @@ export const SEEN_EVENTS_KEPT = 50_000;
 /** Which shard this is, of how many. */
 export type Slot = Pick<ShardPlace, "slot" | "shards">;
 
+/** A notice's id, made in a shard: a UUIDv7 naming it, as an issue's does. */
+const noticeIdIn = (place: Slot) => (at: number) =>
+	issueIdIn(uuidV7(at), place.slot, place.shards, () => uuidV7(at));
+
 /**
  * A batch's items linked in one shard, as `linkWithLifecycle` links them in
  * one object, but for what is the project's: no issue-created notice is
@@ -419,6 +436,8 @@ export type Slot = Pick<ShardPlace, "slot" | "shards">;
  * answered with that shard. An issue made here takes an id that names it.
  * An event it linked before, a retry's, is answered with its issue and
  * counted nowhere again: not in its buckets, its threshold or its notices.
+ * A notice's id names the shard too, so the Worker's word of it finds its
+ * outbox.
  */
 export function linkInShard(
 	tables: IssueTables,
@@ -469,7 +488,7 @@ export function linkInShard(
 	const deferred: ShardLinked["deferred"] = [];
 	const notices = lifecycleOf(lifecycle, linkedOf(tracked, local), now, {
 		createdPerHour: 0,
-		uuid: (at) => uuidV7(at),
+		uuid: noticeIdIn(place),
 		project,
 		deferred: (issueId, k) => deferred.push({ issueId, index: here[k] as number }),
 	});
@@ -902,6 +921,14 @@ export interface ErasedVisitors {
 export interface IssueStore extends SymbolStore, CloudflareStore {
 	link(items: readonly LinkItem[], now: number): Promise<LinkOutcome[]>;
 	/**
+	 * The notices a link set off, by id, sent or let go, so their shards'
+	 * outboxes (`outbox.ts`) do not send them again. Nothing where no outbox
+	 * keeps them.
+	 */
+	noticesDone(ids: readonly string[]): Promise<void>;
+	/** The events a link's notices were made into, not sent: kept by their shards to be sent again. */
+	noticesUnsent(events: readonly LifecycleInternalEvent[], now: number): Promise<void>;
+	/**
 	 * Forgets a person, by every distinct id of theirs, anonymous ids among
 	 * them (an erasure, research/dpa-erasure.md): the Worker's occurrences kept
 	 * under those ids, or in the sessions the object knew as theirs, deleted,
@@ -1086,6 +1113,9 @@ export function tableStore(
 	return {
 		...symbolStore(symbols, atomically),
 		...cloudflareStore(cloudflare, atomically),
+		// One object's notices are kept by no outbox: only a shard's are.
+		noticesDone: async () => {},
+		noticesUnsent: async () => {},
 		link: async (items, now) =>
 			atomically(() =>
 				linkWithLifecycle(tables(), lifecycle(), items, now, options, (occurrence, at) =>
@@ -1190,7 +1220,12 @@ export interface ShardSettings {
 
 /** What a shard is asked: the issues it keeps, and its part of a move or an erasure. */
 export interface ShardCalls {
+	/** Its notices kept in its outbox, where it has one, in the transaction that judged them. */
 	link(items: LinkItem[], now: number): Promise<ShardLinked>;
+	/** Its outbox's notices sent or let go: forgotten. */
+	noticesDone(ids: string[]): Promise<void>;
+	/** Its outbox's notices not sent: kept with the events made of them, tried again soon. */
+	noticesUnsent(events: LifecycleInternalEvent[], now: number): Promise<void>;
 	/** The spikes its link left waiting, judged with the project's buckets before the current one. */
 	judgeSpikes(
 		asks: SpikeAsk[],
@@ -1240,13 +1275,36 @@ export function shardStore(
 	lifecycle: () => LifecycleTables,
 	atomically: <T>(write: () => T) => T,
 	place: Slot,
+	/** Where its notices are kept until said sent (`outbox.ts`); none kept without it. */
+	outbox?: () => OutboxTables,
 ): ShardCalls {
 	const base = tableStore(tables, atomically, undefined, lifecycle);
 	let project: { bucket: number; rows: ProjectRows } | null = null;
 	const projectAt = (now: number) => (project?.bucket === bucketStart(now) ? project.rows : null);
+	const keep = (notices: readonly LifecycleNotice[], now: number) => {
+		if (outbox && notices.length > 0) outbox().keep(notices, now + NOTICE_GRACE_MS);
+	};
 	return {
 		link: async (items, now) =>
-			atomically(() => linkInShard(tables(), lifecycle(), items, now, place, projectAt(now))),
+			atomically(() => {
+				const linked = linkInShard(tables(), lifecycle(), items, now, place, projectAt(now));
+				keep(
+					linked.outcomes.flatMap((outcome) =>
+						"notices" in outcome ? (outcome.notices ?? []) : [],
+					),
+					now,
+				);
+				return linked;
+			}),
+		noticesDone: async (ids) => {
+			if (outbox) atomically(() => outbox().forget(ids));
+		},
+		noticesUnsent: async (events, now) => {
+			if (!outbox) return;
+			atomically(() => {
+				for (const event of events) outbox().later(event.uuid, 1, retryAt(1, now), event);
+			});
+		},
 		judgeSpikes: async (asks, rows, now) => {
 			const kept: ProjectRows = new Map(
 				rows.map((row) => [row.bucket, { exceptions: row.exceptions, issues: row.issues }]),
@@ -1265,7 +1323,11 @@ export function shardStore(
 						: null;
 				});
 				const candidates = found.filter((one) => one !== null);
-				const judged = judgeSpikes(lifecycle(), candidates, kept, now, (at) => uuidV7(at));
+				const judged = judgeSpikes(lifecycle(), candidates, kept, now, noticeIdIn(place));
+				keep(
+					judged.filter((notice) => notice !== null),
+					now,
+				);
 				let next = 0;
 				return found.map((one) => (one === null ? null : (judged[next++] ?? null)));
 			});
@@ -1594,6 +1656,29 @@ export class IssuesDO<Env = Cloudflare.Env>
 		return lifecycleOptionsOf(this.env);
 	}
 
+	/**
+	 * Where a shard's alarm sends the notices no Worker said it sent
+	 * (`outbox.ts`): the destinations' queue, where the env binds one. A shard
+	 * keeps no outbox without it, as nothing would ever send what it kept.
+	 */
+	protected noticeQueue(): Queue<IssueNoticeMessage> | null {
+		return (
+			(this.env as { DESTINATIONS_QUEUE?: Queue<IssueNoticeMessage> } | undefined)
+				?.DESTINATIONS_QUEUE ?? null
+		);
+	}
+
+	/**
+	 * Told after each of a shard's alarms what its outbox still keeps, for the
+	 * deployment's health to hear of a notice waiting `NOTICE_LATE_MS`. Here,
+	 * the Worker's log alone.
+	 */
+	protected async noticesWaiting(left: OutboxState, now: number): Promise<void> {
+		if (left && now - left.oldest_at > NOTICE_LATE_MS) {
+			console.error("issue notices undelivered for a day", left.waiting);
+		}
+	}
+
 	/** The object's SQL, held to Cloudflare's limits where its env sets `SQL_LIMITS_STRICT`. */
 	private sql(): SqlStorage {
 		const sql = (this.held ??= objectSql(this.ctx.storage.sql, this.env));
@@ -1601,6 +1686,7 @@ export class IssuesDO<Env = Cloudflare.Env>
 			if (this.place) {
 				sql.exec(SCHEMA);
 				sql.exec(LIFECYCLE_SCHEMA);
+				sql.exec(OUTBOX_SCHEMA);
 			} else {
 				sql.exec(RULES_SCHEMA);
 				sql.exec(SYMBOL_SCHEMA);
@@ -1621,7 +1707,38 @@ export class IssuesDO<Env = Cloudflare.Env>
 			() => new SqlLifecycleTables(this.sql()),
 			(write) => this.ctx.storage.transactionSync(write),
 			place,
+			this.noticeQueue() ? () => new SqlOutboxTables(this.sql()) : undefined,
 		));
+	}
+
+	/** Its alarm set for `at`, where none is set sooner: a shard's outbox's next send. */
+	private async wake(at: number): Promise<void> {
+		const set = await this.ctx.storage.getAlarm();
+		if (set === null || set > at) await this.ctx.storage.setAlarm(at);
+	}
+
+	/** Its alarm, set where a notice was kept, there being an outbox. */
+	private async kept(notices: number, now: number): Promise<void> {
+		if (notices > 0 && this.noticeQueue()) await this.wake(now + NOTICE_GRACE_MS);
+	}
+
+	/**
+	 * A shard's alarm: the notices its outbox keeps that are due sent to the
+	 * destinations' queue, and the alarm set again for the next.
+	 */
+	override async alarm(): Promise<void> {
+		const place = this.place;
+		const queue = this.noticeQueue();
+		if (!place || !queue) return;
+		const now = Date.now();
+		const drained = await drainOutbox(
+			new SqlOutboxTables(this.sql()),
+			async (event) =>
+				void (await queue.send({ kind: ISSUE_NOTICE_MESSAGE, project: place.project, event })),
+			now,
+		);
+		if (drained.left) await this.wake(Math.max(drained.left.next_at, now + 1_000));
+		await this.noticesWaiting(drained.left, now);
 	}
 
 	/** The project's object's calls; refused in a shard. */
@@ -1640,11 +1757,27 @@ export class IssuesDO<Env = Cloudflare.Env>
 
 	// A shard's.
 
-	link(items: LinkItem[], now: number) {
-		return this.shard().link(items, now);
+	async link(items: LinkItem[], now: number) {
+		const linked = await this.shard().link(items, now);
+		await this.kept(
+			linked.outcomes.reduce(
+				(sum, outcome) => sum + ("notices" in outcome ? (outcome.notices?.length ?? 0) : 0),
+				0,
+			),
+			now,
+		);
+		return linked;
 	}
-	judgeSpikes(asks: SpikeAsk[], project: ProjectRow[], now: number) {
-		return this.shard().judgeSpikes(asks, project, now);
+	async judgeSpikes(asks: SpikeAsk[], project: ProjectRow[], now: number) {
+		const judged = await this.shard().judgeSpikes(asks, project, now);
+		await this.kept(judged.filter((notice) => notice !== null).length, now);
+		return judged;
+	}
+	noticesDone(ids: string[]) {
+		return this.shard().noticesDone(ids);
+	}
+	noticesUnsent(events: LifecycleInternalEvent[], now: number) {
+		return this.shard().noticesUnsent(events, now);
 	}
 	projectBuckets(from: number) {
 		return this.shard().projectBuckets(from);

@@ -1,6 +1,10 @@
 // Test-only entrypoint: exists so the Workers test pool has a Worker to host
 // TokenDO, FlagsDO, DestinationsDO, IssuesDO and LibraryDO. The real entrypoint is apps/edge-self.
-import { IssuesDO, type LifecycleStoreOptions } from "@plovent/error-tracking";
+import {
+	type IssueNoticeMessage,
+	IssuesDO,
+	type LifecycleStoreOptions,
+} from "@plovent/error-tracking";
 import { type ActivityArchive, FlagsDO, r2ActivityArchive } from "@plovent/flags";
 
 export { DestinationsDO } from "@plovent/destinations";
@@ -13,6 +17,21 @@ export { IssuesDO };
 export class LimitedIssuesDO extends IssuesDO {
 	protected override lifecycleOptions(): LifecycleStoreOptions {
 		return { createdPerHour: 2 };
+	}
+}
+
+/** An issues object whose shards' outboxes send to a queue it keeps in memory, refusing while asked. */
+export class OutboxIssuesDO extends IssuesDO {
+	readonly sentNotices: IssueNoticeMessage[] = [];
+	refusing = false;
+
+	protected override noticeQueue(): Queue<IssueNoticeMessage> {
+		return {
+			send: async (body: IssueNoticeMessage) => {
+				if (this.refusing) throw new Error("Queue send failed");
+				this.sentNotices.push(body);
+			},
+		} as unknown as Queue<IssueNoticeMessage>;
 	}
 }
 

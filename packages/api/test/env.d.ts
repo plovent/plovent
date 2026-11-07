@@ -3,7 +3,7 @@ import type { FlagsDO } from "@plovent/flags";
 import type { TokenDO } from "../src/tokens.ts";
 import type { IssuesDO } from "@plovent/error-tracking";
 import type { LibraryDO } from "@plovent/library";
-import type { ArchivingFlagsDO, LimitedIssuesDO } from "./worker.ts";
+import type { ArchivingFlagsDO, LimitedIssuesDO, OutboxIssuesDO } from "./worker.ts";
 
 declare global {
 	namespace Cloudflare {
@@ -17,6 +17,8 @@ declare global {
 			ISSUES: DurableObjectNamespace<IssuesDO>;
 			/** An issues object allowing two issue-created notices an hour. */
 			LIMITED_ISSUES: DurableObjectNamespace<LimitedIssuesDO>;
+			/** An issues object whose shards' outboxes send to a queue kept in memory. */
+			OUTBOX_ISSUES: DurableObjectNamespace<OutboxIssuesDO>;
 			/** The project's library: insights, dashboards and their share links. */
 			LIBRARY: DurableObjectNamespace<LibraryDO>;
 			/** Set by the test projects' configs: `objectSql` holds each object's SQL to Cloudflare's limits. */

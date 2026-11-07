@@ -186,6 +186,18 @@ export {
 	tableStore,
 } from "./store.ts";
 export {
+	drainOutbox,
+	isIssueNoticeMessage,
+	ISSUE_NOTICE_MESSAGE,
+	type IssueNoticeMessage,
+	lateEvent,
+	MapOutboxTables,
+	NOTICE_GRACE_MS,
+	NOTICE_LATE_MS,
+	type OutboxState,
+	type OutboxTables,
+} from "./outbox.ts";
+export {
 	ISSUE_SHARDS,
 	projectObjectName,
 	shardName,

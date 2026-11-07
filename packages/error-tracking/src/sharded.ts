@@ -39,6 +39,7 @@ import {
 	type SpikeDetectionConfig,
 	type ThresholdConfig,
 } from "./lifecycle.ts";
+import { MapOutboxTables } from "./outbox.ts";
 import type { LinkItem, LinkOutcome } from "./process.ts";
 import type { StoredRule } from "./rules.ts";
 import {
@@ -78,6 +79,8 @@ import {
 /** What a store across shards asks of the shards, not of the project's object. */
 type AcrossShards =
 	| "link"
+	| "noticesDone"
+	| "noticesUnsent"
 	| "eraseVisitors"
 	| "spikeEvents"
 	| "live"
@@ -249,6 +252,19 @@ export function shardedIssueStore(parts: ShardedStoreParts): IssueStore {
 		return outcomes as LinkOutcome[];
 	}
 
+	/** Each shard's part of `ids`, by the shard a notice's id names, asked at once. */
+	async function toShards<T>(
+		ids: readonly T[],
+		idOf: (one: T) => string,
+		ask: (calls: ShardCalls, group: T[]) => Promise<void>,
+	): Promise<void> {
+		const groups = groupBy(
+			ids.filter((one) => slotOfIssue(idOf(one), shards) !== null),
+			(one) => slotOfIssue(idOf(one), shards) as number,
+		);
+		await Promise.all([...groups].map(([slot, group]) => ask(shard(slot), group)));
+	}
+
 	/** The spikes the shards left waiting, judged with the project's buckets summed across them. */
 	async function judgeWaiting(
 		items: readonly LinkItem[],
@@ -337,12 +353,16 @@ export function shardedIssueStore(parts: ShardedStoreParts): IssueStore {
 			}
 		}
 		let admitted = settled?.created ?? 0;
+		const refused: string[] = [];
 		for (const [k, index] of noticed.entries()) {
 			const outcome = outcomes[index] as LinkOutcome;
 			let said: LifecycleNotice[] = outcome.notices ?? [];
 			if (asks[k]?.created) {
 				if (admitted > 0) admitted--;
-				else said = said.filter((notice) => notice.event !== ISSUE_CREATED);
+				else {
+					for (const notice of said) if (notice.event === ISSUE_CREATED) refused.push(notice.id);
+					said = said.filter((notice) => notice.event !== ISSUE_CREATED);
+				}
 			}
 			const joined = settled?.server[k] ?? [];
 			if (joined.length > 0) {
@@ -351,7 +371,20 @@ export function shardedIssueStore(parts: ShardedStoreParts): IssueStore {
 			const { notices: _said, ...bare } = outcome;
 			outcomes[index] = said.length > 0 ? { ...bare, notices: said } : bare;
 		}
+		// Let go, so their outboxes do not send them: should that fail, they are sent late.
+		if (refused.length > 0) {
+			await noticesDone(refused).catch((error: unknown) =>
+				console.error("refused issue-created notices not let go; sent late", error),
+			);
+		}
 	}
+
+	const noticesDone = (ids: readonly string[]) =>
+		toShards(
+			ids,
+			(id) => id,
+			(calls, group) => calls.noticesDone(group),
+		);
 
 	/** Each shard's first page's worth of spike events, put together and paged. */
 	async function spikeEvents(query: Parameters<IssueStore["spikeEvents"]>[0]) {
@@ -379,6 +412,13 @@ export function shardedIssueStore(parts: ShardedStoreParts): IssueStore {
 	return {
 		...project,
 		link,
+		noticesDone,
+		noticesUnsent: (events, now) =>
+			toShards(
+				events,
+				(event) => event.uuid,
+				(calls, group) => calls.noticesUnsent(structuredClone(group), now),
+			),
 		eraseVisitors: async (distinctIds) => {
 			const ids = [...distinctIds];
 			const [kept, ...seen] = await Promise.all([
@@ -625,6 +665,7 @@ export function objectIssueStore(
 export interface MemoryShard {
 	issues: MapIssueTables;
 	lifecycle: MapLifecycleTables;
+	outbox: MapOutboxTables;
 }
 
 /**
@@ -667,6 +708,7 @@ export function memoryShardedIssueStore(
 	const kept: MemoryShard[] = Array.from({ length: shards }, () => ({
 		issues: new MapIssueTables(),
 		lifecycle: new MapLifecycleTables(),
+		outbox: new MapOutboxTables(),
 	}));
 	const calls = kept.map((one, slot) =>
 		reach(
@@ -675,6 +717,7 @@ export function memoryShardedIssueStore(
 				() => one.lifecycle,
 				write,
 				{ slot, shards },
+				() => one.outbox,
 			),
 			slot,
 		),

@@ -15,7 +15,9 @@ import {
 	ISSUE_SPIKING,
 	ISSUE_THRESHOLD,
 	type LifecycleNotice,
+	lifecycleInternalEvent,
 } from "./lifecycle.ts";
+import { drainOutbox, NOTICE_GRACE_MS, NOTICE_KEPT_MS } from "./outbox.ts";
 import type { LinkItem, LinkOutcome } from "./process.ts";
 import { exceptionProcessor } from "./processor.ts";
 import { memoryShardedIssueStore } from "./sharded.ts";
@@ -183,6 +185,110 @@ describe("a batch's links across shards", () => {
 		expect(events(await store.link([item(`${d}-later`)], NOW + 1_800_000))).toEqual([
 			[ISSUE_CREATED],
 		]);
+	});
+});
+
+describe("an issue's notices, kept in its shard's outbox", () => {
+	const kept = (store: ReturnType<typeof memoryShardedIssueStore>) =>
+		store.shards.flatMap((shard, slot) =>
+			[...shard.outbox.rows.values()].map((row) => ({ slot, row })),
+		);
+
+	it("until the Worker says them sent, and let go where the budget refuses them", async () => {
+		const store = memoryShardedIssueStore({ createdPerHour: 1 }, SHARDS);
+		const [a, b] = apart(2) as [string, string];
+		const linked = await store.link([item(a), item(b)], NOW);
+		expect(events(linked)).toEqual([[ISSUE_CREATED], []]);
+		const notice = linked[0]?.notices?.[0] as LifecycleNotice;
+		// The one said is kept where its id says, due a minute on; the refused one is let go.
+		expect(kept(store)).toEqual([
+			{
+				slot: slotOfIssue(notice.id, SHARDS),
+				row: expect.objectContaining({
+					id: notice.id,
+					attempts: 0,
+					next_at: NOW + NOTICE_GRACE_MS,
+				}),
+			},
+		]);
+		await store.noticesDone([notice.id]);
+		expect(kept(store)).toEqual([]);
+	});
+
+	it("sent by their shard where no word came: as the notice says, or as the Worker made it", async () => {
+		const store = memoryShardedIssueStore({}, SHARDS);
+		const [a, b] = apart(2) as [string, string];
+		const linked = await store.link([item(a), item(b)], NOW);
+		const [said, given] = linked.map((one) => one.notices?.[0] as LifecycleNotice) as [
+			LifecycleNotice,
+			LifecycleNotice,
+		];
+		// The Worker could not send the second: it gives back the event it made, exception and all.
+		const made = lifecycleInternalEvent(given, {
+			properties: { $exception_types: ["TypeError"] },
+			occurredAt: NOW,
+		});
+		await store.noticesUnsent([made], NOW + 1000);
+		const sent: Array<{ uuid: string; properties: Record<string, unknown> }> = [];
+		const drain = async (now: number) => {
+			for (const shard of store.shards) {
+				await drainOutbox(shard.outbox, async (event) => void sent.push(event), now);
+			}
+		};
+		await drain(NOW + 1000);
+		expect(sent).toEqual([]);
+		// Half a minute on, the one given back; a minute on, the one no word came of.
+		await drain(NOW + 31_000);
+		expect(sent.map((event) => event.uuid)).toEqual([given.id]);
+		expect(sent[0]?.properties).toMatchObject({
+			exception_props: { $exception_types: ["TypeError"] },
+			delivered_late: true,
+		});
+		await drain(NOW + NOTICE_GRACE_MS);
+		expect(sent.map((event) => event.uuid)).toEqual([given.id, said.id]);
+		expect(sent[1]?.properties).toMatchObject({
+			issue_id: said.issue.id,
+			exception_props_lost: true,
+			delivered_late: true,
+		});
+		expect(sent[1]?.properties).not.toHaveProperty("exception_props");
+		expect(kept(store)).toEqual([]);
+	});
+
+	it("tried again later where the queue refuses, and forgotten after a week", async () => {
+		const store = memoryShardedIssueStore({}, SHARDS);
+		const [outcome] = await store.link([item("refused")], NOW);
+		const notice = outcome?.notices?.[0] as LifecycleNotice;
+		const { outbox } = store.shards[
+			slotOfIssue(notice.id, SHARDS) as number
+		] as (typeof store.shards)[number];
+		const refuse = async () => {
+			throw new Error("Queue send failed");
+		};
+		const first = await drainOutbox(outbox, refuse, NOW + NOTICE_GRACE_MS);
+		expect(first).toMatchObject({ sent: 0, failed: 1 });
+		expect(first.left).toMatchObject({ waiting: 1, next_at: NOW + NOTICE_GRACE_MS + 30_000 });
+		const second = await drainOutbox(outbox, refuse, NOW + NOTICE_GRACE_MS + 30_000);
+		expect(second.left).toMatchObject({ next_at: NOW + NOTICE_GRACE_MS + 90_000 });
+		const gone = await drainOutbox(outbox, refuse, NOW + NOTICE_KEPT_MS + 1);
+		expect(gone).toMatchObject({ expired: 1, failed: 0, left: null });
+	});
+
+	it("so the notice a retried link's lost answer took is still sent", async () => {
+		let lost = 0;
+		const store = memoryShardedIssueStore({}, SHARDS, (calls) => ({
+			...calls,
+			link: async (items, now) => {
+				const answer = await calls.link(items, now);
+				if (lost++ === 0)
+					throw Object.assign(new Error("Network connection lost."), { retryable: true });
+				return answer;
+			},
+		}));
+		const [outcome] = await store.link([{ ...item("lost"), eventId: "e1" }], NOW);
+		// The retry's link saw the event, and said nothing: what the first set off is in its outbox.
+		expect(outcome?.notices).toBeUndefined();
+		expect(kept(store).map(({ row }) => row.notice.event)).toEqual([ISSUE_CREATED]);
 	});
 });
 

@@ -4987,6 +4987,21 @@ shard, and only when it reaches the threshold.
   to 5, newest first. A destination reads `issue_url` too, where the API
   serves the issue. A person's reopening carries `issue_id`,
   `reopened_by: "person"` and `first_party: false`.
+- **Never lost**: each is kept in its shard, in the call that judged it,
+  until the Worker that sent it says so; one the project's budget refused
+  is let go. One still kept a minute on, its send failed or its Worker
+  gone, the shard sends itself, through the destinations' queue, tried
+  again half a minute on, doubling to an hour, for 7 days. It says
+  `delivered_late: true`, and, where the Worker never gave back the event
+  it made, has no `exception_props`, the shard never having had them, and
+  says `exception_props_lost: true`, so a destination filtering on the
+  exception does not hear it. It carries no Worker's occurrences, and an
+  issue-created one whose Worker never asked the budget goes uncharged.
+  Its `uuid` is the same however often it is sent, so a destination
+  that hears one twice, a send whose word was lost and then the shard's,
+  can tell. A shard whose notice has waited an hour has a heartbeat in
+  `GET /v0/health` (§4.8), `notices:` and its object's name, late once
+  one has waited a day, and gone well once all are sent.
 - **What may start a coding agent** is `$error_tracking_issue_spiking`,
   `…_reopened` and `…_threshold` with `first_party` true, through the
   coding-agent templates (§5.25), ten deliveries a day and one an issue a
