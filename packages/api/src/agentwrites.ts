@@ -1369,7 +1369,9 @@ export async function revertScope(store: FlagStore, id: string) {
 										? "property_definition:write"
 										: scope === "ProjectSecretAPIKey"
 											? "token:write"
-											: "experiment:write";
+											: scope === "Project"
+												? "budget:write"
+												: "experiment:write";
 }
 
 /** `POST /v0/activity/{id}/revert`: a change put back, itself an entry that can be put back. */

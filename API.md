@@ -1074,7 +1074,9 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
   project has approvals on (§5.45), which a person with `budget:write`
   approves. `dry_run` answers without changing it. Every change is recorded
   in the activity record as the `Project`'s `monthly_budget`, with who made
-  it and its `reason`. The MCP server's `set_budget` calls it (§9).
+  it and its `reason`, and is put back by setting it again, not by
+  `POST /v0/activity/{id}/revert`, which refuses it 409 to anyone with
+  `budget:write`. The MCP server's `set_budget` calls it (§9).
 - **What a browser does with them.** posthog-js and `@plovent/browser`
   throw nothing at the page: each drops a capture or a recording refused
   429, as posthog-js's retry queue drops a 4xx, rather than send it again

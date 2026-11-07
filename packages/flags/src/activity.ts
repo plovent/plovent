@@ -451,6 +451,13 @@ export function reversibility(
 					: "An issued proxy secret is revoked, not put back: DELETE /v0/tokens/{id} by its id.",
 		};
 	}
+	if (scope === "Project") {
+		return {
+			reversible: false,
+			irreversible:
+				"A budget is put back by setting it again: PATCH /v0/project/budget, a raise by a limited credential asked of a person.",
+		};
+	}
 	if (DEFINITION_SCOPES.includes(scope)) {
 		// What was written is written again: its making forgotten, its forgetting made again.
 		return { reversible: true, irreversible: null };

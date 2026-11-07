@@ -119,6 +119,30 @@ describe("the monthly budget", () => {
 		expect((await p.call("PATCH", "/v0/project/budget", { budget: 50 })).status).toBe(400);
 	});
 
+	it("is put back by setting it again: its entry asks budget:write to try, and says so", async () => {
+		const p = setup();
+		const person = await p.token(false);
+		await p.set(40, person);
+		const [entry] = (await p.call("GET", "/v0/activity")).body.entries as Json[];
+		expect(entry).toMatchObject({ reversible: false });
+		// The budget's own scope, not an experiment's, reaches the refusal.
+		const back = await p.call("POST", `/v0/activity/${entry?.id}/revert`, {}, person);
+		expect(back.status, JSON.stringify(back.body)).toBe(409);
+		expect(String(back.body.detail)).toContain("PATCH /v0/project/budget");
+		const reader = await p.call("POST", "/v0/tokens", {
+			label: "r",
+			scopes: ["activity_log:read"],
+		});
+		const without = await p.call(
+			"POST",
+			`/v0/activity/${entry?.id}/revert`,
+			{},
+			reader.body.token as string,
+		);
+		expect(without.status).toBe(403);
+		expect(String(without.body.detail)).toContain("budget:write");
+	});
+
 	it("is not a token's without the scope", async () => {
 		const p = setup();
 		const reader = await p.call("POST", "/v0/tokens", { label: "r", scopes: ["project:read"] });
