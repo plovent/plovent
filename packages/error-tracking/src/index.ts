@@ -57,13 +57,17 @@ export {
 	type DiagnosisAsk,
 	type DiagnosisClaim,
 	type DiagnosisConfig,
+	type DiagnosisDay,
+	type DiagnosisRefusal,
 	type DiagnosisSource,
 	type DiagnosisState,
 	type DiagnosisSummary,
 	DIAGNOSIS_RUNNING_MS,
 	diagnosisModelOf,
 	MAX_DIAGNOSIS_DAILY_LIMIT,
+	MAX_DIAGNOSIS_DAILY_NEURONS,
 	safeSummary,
+	USD_PER_NEURON,
 	withoutIds,
 } from "./diagnosis.ts";
 export { sha512Hex } from "./hash.ts";

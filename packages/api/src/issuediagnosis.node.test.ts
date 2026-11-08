@@ -197,6 +197,8 @@ describe("an issue's diagnosis, as a Workflow writes it", () => {
 		});
 		// At GLM 4.7 Flash's list price: 10,000 in at $0.0605/M, 500 out at $0.40/M.
 		expect(written?.cost_usd).toBeCloseTo(0.000805, 9);
+		// In Workers AI's neurons, $0.011 a thousand: what counts against the project's day.
+		expect(written?.neurons).toBeCloseTo(73.18, 2);
 		expect(await store.diagnosis(issueId)).toEqual(written);
 		expect(logsAsked).toEqual([["8f00000000000002-LHR"]]);
 
@@ -277,6 +279,8 @@ describe("an issue's diagnosis, as a Workflow writes it", () => {
 			expect(asked).toBe(calls);
 			expect(written?.state).toBe("failed");
 			if (reason) expect(written?.reason?.toLowerCase()).toContain(reason);
+			// A model that answered and was cut off spent neurons unsaid: counted at the most a call takes.
+			expect(written?.neurons ?? 0).toBe(reason ? 500 : 0);
 		}
 	});
 
@@ -404,6 +408,13 @@ describe("an issue's diagnosis, through the API", () => {
 		expect(
 			await call("POST", `/v0/error_tracking/issues/${other[0]?.issueId}/diagnosis`),
 		).toMatchObject({ status: 429, body: { code: "diagnoses_over_limit" } });
+		await call("PATCH", "/v0/error_tracking/diagnosis_config", {
+			daily_limit: 10,
+			daily_neurons: 0,
+		});
+		expect(
+			await call("POST", `/v0/error_tracking/issues/${other[0]?.issueId}/diagnosis`),
+		).toMatchObject({ status: 429, body: { code: "diagnoses_over_neurons" } });
 		await call("PATCH", "/v0/error_tracking/diagnosis_config", { enabled: false });
 		expect(
 			await call("POST", `/v0/error_tracking/issues/${other[0]?.issueId}/diagnosis`),
@@ -440,6 +451,8 @@ describe("an issue's diagnosis, through the API", () => {
 				model: null,
 				model_used: "@cf/zai-org/glm-4.7-flash",
 				daily_limit: 200,
+				daily_neurons: 2_500,
+				today: { diagnoses: 0, neurons: 0 },
 			},
 		});
 		expect(
@@ -451,7 +464,12 @@ describe("an issue's diagnosis, through the API", () => {
 			status: 200,
 			body: { provider: "ai_gateway", model_used: "anthropic/claude-haiku-4.5" },
 		});
+		expect(
+			(await call("PATCH", "/v0/error_tracking/diagnosis_config", { daily_neurons: null })).body,
+		).toMatchObject({ daily_neurons: null });
 		for (const bad of [
+			{ daily_neurons: -5 },
+			{ daily_neurons: 2_000_000 },
 			{ provider: "openai" },
 			{ daily_limit: -1 },
 			{ daily_limit: 1.5 },

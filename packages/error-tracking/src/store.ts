@@ -2097,6 +2097,9 @@ export class IssuesDO<Env = Cloudflare.Env>
 	diagnosis(issueId: string) {
 		return this.project().diagnosis(issueId);
 	}
+	diagnosisDay(now: number) {
+		return this.project().diagnosisDay(now);
+	}
 	putCloudflareConnection(connection: CloudflareConnection) {
 		return this.project().putCloudflareConnection(connection);
 	}

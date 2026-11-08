@@ -2873,7 +2873,7 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	},
 	diagnosisConfig: {
 		summary:
-			"How the project's issues are diagnosed: whether at all, the provider (`workers_ai` by default, the deployment's own `AI` binding; or `ai_gateway`), the model, and the most a UTC day (200 unless set)",
+			"How the project's issues are diagnosed: whether at all, the provider (`workers_ai` by default, the deployment's own `AI` binding; or `ai_gateway`), the model, the most a UTC day (200 unless set), and Workers AI's neurons they may take a UTC day (2,500 unless set, within the account's free 10,000, so the default costs nothing); `today`, what this day took",
 		responses: {
 			"200": answer("The config", "DiagnosisConfig"),
 			...failures(401, 403, 404, 501),

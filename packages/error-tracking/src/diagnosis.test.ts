@@ -37,6 +37,7 @@ describe.each(stores)("a project's diagnoses, in %s", (_, make) => {
 			provider: "workers_ai",
 			model: null,
 			daily_limit: 200,
+			daily_neurons: 2_500,
 		});
 		expect(
 			await store.updateDiagnosisConfig({ provider: "ai_gateway", model: "openai/gpt-5-mini" }),
@@ -130,6 +131,49 @@ describe.each(stores)("a project's diagnoses, in %s", (_, make) => {
 			reason: "disabled",
 		});
 		expect(await store.diagnosis("d")).toBeNull();
+	});
+});
+
+describe.each(stores)("a project's diagnoses' neurons, in %s", (_, make) => {
+	it("stops Workers AI's for the day once they took its neurons, counted on the day claimed", async () => {
+		const store = make();
+		await store.updateDiagnosisConfig({ daily_neurons: 100 });
+		const ask = (issue: string) => ({
+			issue_id: issue,
+			incident_id: null,
+			by: "incident" as const,
+		});
+		await store.claimDiagnosis(ask("a"), NOW);
+		const a = (await store.diagnosis("a")) as Diagnosis;
+		await store.finishDiagnosis({
+			...a,
+			state: "ready",
+			summary,
+			finished_at: NOW + DAY,
+			neurons: 60,
+		});
+		expect(await store.claimDiagnosis(ask("b"), NOW)).toMatchObject({ claimed: true });
+		const b = (await store.diagnosis("b")) as Diagnosis;
+		// Its claim since taken by another: its neurons counted all the same, as they were spent.
+		await store.claimDiagnosis(ask("b"), NOW + DIAGNOSIS_RUNNING_MS);
+		await store.finishDiagnosis({
+			...b,
+			state: "failed",
+			reason: "cut off",
+			finished_at: NOW,
+			neurons: 45,
+		});
+		expect(await store.diagnosisDay(NOW)).toEqual({ diagnoses: 3, neurons: 105 });
+		expect(await store.claimDiagnosis(ask("c"), NOW)).toEqual({
+			claimed: false,
+			reason: "over_neurons",
+		});
+		// The next UTC day, afresh; and AI Gateway's are not Workers AI's.
+		expect(await store.claimDiagnosis(ask("c"), NOW + DAY)).toMatchObject({ claimed: true });
+		await store.updateDiagnosisConfig({ provider: "ai_gateway", model: "openai/gpt-5-mini" });
+		expect(await store.claimDiagnosis(ask("d"), NOW)).toMatchObject({ claimed: true });
+		await store.updateDiagnosisConfig({ provider: "workers_ai", daily_neurons: null });
+		expect(await store.claimDiagnosis(ask("e"), NOW)).toMatchObject({ claimed: true });
 	});
 });
 

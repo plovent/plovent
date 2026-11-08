@@ -34,6 +34,7 @@ import {
 	type Diagnosis,
 	type DiagnosisClaim,
 	type DiagnosisConfig,
+	type DiagnosisDay,
 	MapDiagnosisTables,
 } from "./diagnosis.ts";
 import {
@@ -682,6 +683,7 @@ export function objectIssueStore(
 			(await stub().claimDiagnosis({ ...ask }, now)) as DiagnosisClaim,
 		finishDiagnosis: async (diagnosis) => await stub().finishDiagnosis(structuredClone(diagnosis)),
 		diagnosis: async (issueId) => (await stub().diagnosis(issueId)) as Diagnosis | null,
+		diagnosisDay: async (now) => (await stub().diagnosisDay(now)) as DiagnosisDay,
 		putCloudflareConnection: async (connection) =>
 			await stub().putCloudflareConnection(structuredClone(connection)),
 		deleteCloudflareConnection: async () => await stub().deleteCloudflareConnection(),

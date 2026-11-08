@@ -3022,13 +3022,19 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		}
 		return json({ diagnosis: diagnosisJson(running) }, 202);
 	},
-	diagnosisConfig: async (a) =>
-		json(diagnosisConfigJson(await issuesOf(a.options.issues).diagnosisConfig())),
+	diagnosisConfig: async (a) => {
+		const store = issuesOf(a.options.issues);
+		const [config, today] = await Promise.all([
+			store.diagnosisConfig(),
+			store.diagnosisDay(a.now()),
+		]);
+		return json(diagnosisConfigJson(config, today));
+	},
 	updateDiagnosisConfig: async (a) => {
 		const change = readDiagnosisConfigChange(await readBody(a.request));
-		return json(
-			diagnosisConfigJson(await issuesOf(a.options.issues).updateDiagnosisConfig(change)),
-		);
+		const store = issuesOf(a.options.issues);
+		const config = await store.updateDiagnosisConfig(change);
+		return json(diagnosisConfigJson(config, await store.diagnosisDay(a.now())));
 	},
 	thresholdConfig: async (a) =>
 		json(thresholdConfigJson(await issuesOf(a.options.issues).thresholdConfig())),

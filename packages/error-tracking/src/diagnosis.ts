@@ -59,6 +59,12 @@ export interface Diagnosis {
 	finished_at: number | null;
 	/** What the call cost at the model's list price, where it is known. */
 	cost_usd: number | null;
+	/**
+	 * Workers AI's neurons it took, counted against the project's day: its
+	 * cost in them, else an estimate for a call whose usage went unsaid; 0
+	 * where no Workers AI model was asked. Absent from one kept before.
+	 */
+	neurons?: number;
 }
 
 /** Which model diagnoses a project's issues, and how many a day. */
@@ -70,6 +76,13 @@ export interface DiagnosisConfig {
 	model: string | null;
 	/** Diagnoses the project may have written a UTC day, by alert and person alike. */
 	daily_limit: number;
+	/**
+	 * Workers AI's neurons the project's diagnoses may take a UTC day; null for
+	 * no limit but `daily_limit`. 2,500 unless set: a quarter of the 10,000 a
+	 * Cloudflare account has free each day, so four sites' diagnoses cost
+	 * nothing. Asked of Workers AI only: AI Gateway's catalogue is paid apart.
+	 */
+	daily_neurons: number | null;
 }
 
 /**
@@ -84,7 +97,13 @@ export const DEFAULT_DIAGNOSIS_CONFIG: DiagnosisConfig = {
 	provider: "workers_ai",
 	model: null,
 	daily_limit: 200,
+	daily_neurons: 2_500,
 };
+
+/** Workers AI's price of a neuron, in dollars: $0.011 a thousand (its pricing page, 2026-11-08). */
+export const USD_PER_NEURON = 0.011 / 1000;
+/** The most a project's neurons may be set to a day: a million, $11. */
+export const MAX_DIAGNOSIS_DAILY_NEURONS = 1_000_000;
 
 /** The most a project's day may be set to. */
 export const MAX_DIAGNOSIS_DAILY_LIMIT = 10_000;
@@ -125,7 +144,16 @@ export interface DiagnosisAsk {
 /** Whether a diagnosis may be written: and with which config, or why not. */
 export type DiagnosisClaim =
 	| { claimed: true; config: DiagnosisConfig }
-	| { claimed: false; reason: "disabled" | "written" | "running" | "over_limit" };
+	| { claimed: false; reason: DiagnosisRefusal };
+
+/** Why a diagnosis was not claimed: turned off, written for the incident, being written, past the day's count or its neurons. */
+export type DiagnosisRefusal = "disabled" | "written" | "running" | "over_limit" | "over_neurons";
+
+/** What a project's diagnoses took a UTC day. */
+export interface DiagnosisDay {
+	diagnoses: number;
+	neurons: number;
+}
 
 export interface DiagnosisTables {
 	diagnosis(issueId: string): Diagnosis | null;
@@ -133,6 +161,9 @@ export interface DiagnosisTables {
 	/** Diagnoses counted on the UTC day starting at `day`. */
 	dayCount(day: number): number;
 	countDay(day: number): void;
+	/** Workers AI's neurons taken on the day. */
+	dayNeurons(day: number): number;
+	addNeurons(day: number, neurons: number): void;
 	pruneDays(before: number): void;
 	/** All but the newest `keep` by when started dropped. */
 	trim(keep: number): void;
@@ -164,6 +195,13 @@ export function claimDiagnosis(
 	}
 	const day = dayOf(now);
 	if (tables.dayCount(day) >= config.daily_limit) return { claimed: false, reason: "over_limit" };
+	if (
+		config.provider === "workers_ai" &&
+		config.daily_neurons !== null &&
+		tables.dayNeurons(day) >= config.daily_neurons
+	) {
+		return { claimed: false, reason: "over_neurons" };
+	}
 	tables.countDay(day);
 	tables.pruneDays(day - DAYS_KEPT * DAY_MS);
 	tables.putDiagnosis({
@@ -191,6 +229,7 @@ export const diagnosisModelOf = (config: DiagnosisConfig): string =>
 export class MapDiagnosisTables implements DiagnosisTables {
 	readonly rows = new Map<string, Diagnosis>();
 	readonly days = new Map<number, number>();
+	readonly neurons = new Map<number, number>();
 	diagnosis(issueId: string) {
 		const row = this.rows.get(issueId);
 		return row ? structuredClone(row) : null;
@@ -204,8 +243,15 @@ export class MapDiagnosisTables implements DiagnosisTables {
 	countDay(day: number) {
 		this.days.set(day, this.dayCount(day) + 1);
 	}
+	dayNeurons(day: number) {
+		return this.neurons.get(day) ?? 0;
+	}
+	addNeurons(day: number, neurons: number) {
+		this.neurons.set(day, this.dayNeurons(day) + neurons);
+	}
 	pruneDays(before: number) {
 		for (const day of this.days.keys()) if (day < before) this.days.delete(day);
+		for (const day of this.neurons.keys()) if (day < before) this.neurons.delete(day);
 	}
 	trim(keep: number) {
 		const newest = [...this.rows.values()].sort((a, b) => b.started_at - a.started_at);
@@ -223,6 +269,10 @@ CREATE INDEX IF NOT EXISTS issue_diagnoses_started ON issue_diagnoses (started_a
 CREATE TABLE IF NOT EXISTS diagnosis_days (
 	day INTEGER PRIMARY KEY,
 	count INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS diagnosis_neurons (
+	day INTEGER PRIMARY KEY,
+	neurons REAL NOT NULL
 );
 `;
 
@@ -260,8 +310,23 @@ export class SqlDiagnosisTables implements DiagnosisTables {
 			day,
 		);
 	}
+	dayNeurons(day: number) {
+		const rows = this.sql
+			.exec<{ neurons: number }>("SELECT neurons FROM diagnosis_neurons WHERE day = ?", day)
+			.toArray();
+		return rows[0]?.neurons ?? 0;
+	}
+	addNeurons(day: number, neurons: number) {
+		this.sql.exec(
+			`INSERT INTO diagnosis_neurons (day, neurons) VALUES (?, ?)
+			 ON CONFLICT (day) DO UPDATE SET neurons = neurons + excluded.neurons`,
+			day,
+			neurons,
+		);
+	}
 	pruneDays(before: number) {
 		this.sql.exec("DELETE FROM diagnosis_days WHERE day < ?", before);
+		this.sql.exec("DELETE FROM diagnosis_neurons WHERE day < ?", before);
 	}
 	trim(keep: number) {
 		this.sql.exec(
@@ -277,9 +342,15 @@ export interface DiagnosisStore {
 	diagnosisConfig(): Promise<DiagnosisConfig>;
 	updateDiagnosisConfig(change: Partial<DiagnosisConfig>): Promise<DiagnosisConfig>;
 	claimDiagnosis(ask: DiagnosisAsk, now: number): Promise<DiagnosisClaim>;
-	/** A claimed diagnosis written, or failed; one claimed since by another is left as it is. */
+	/**
+	 * A claimed diagnosis written, or failed, its neurons counted on the day it
+	 * was claimed; one claimed since by another is left as it is, its neurons
+	 * counted all the same, as they were spent.
+	 */
 	finishDiagnosis(diagnosis: Diagnosis): Promise<void>;
 	diagnosis(issueId: string): Promise<Diagnosis | null>;
+	/** What the project's diagnoses took the UTC day `now` is in. */
+	diagnosisDay(now: number): Promise<DiagnosisDay>;
 }
 
 export function diagnosisStore(
@@ -305,11 +376,17 @@ export function diagnosisStore(
 		finishDiagnosis: async (diagnosis) =>
 			atomically(() => {
 				const kept = tables();
+				if (diagnosis.neurons) kept.addNeurons(dayOf(diagnosis.started_at), diagnosis.neurons);
 				const claimed = kept.diagnosis(diagnosis.issue_id);
 				if (claimed && claimed.started_at !== diagnosis.started_at) return;
 				kept.putDiagnosis(diagnosis);
 			}),
 		diagnosis: async (issueId) => tables().diagnosis(issueId),
+		diagnosisDay: async (now) => {
+			const kept = tables();
+			const day = dayOf(now);
+			return { diagnoses: kept.dayCount(day), neurons: kept.dayNeurons(day) };
+		},
 	};
 }
 

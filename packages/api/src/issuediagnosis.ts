@@ -35,7 +35,11 @@ import {
 	DEFAULT_DIAGNOSIS_MODEL,
 	diagnosisModelOf,
 	type IssueStore,
+	type DiagnosisDay,
+	type DiagnosisRefusal,
 	MAX_DIAGNOSIS_DAILY_LIMIT,
+	MAX_DIAGNOSIS_DAILY_NEURONS,
+	USD_PER_NEURON,
 	safeSummary,
 	topFrames,
 	withoutIds,
@@ -314,14 +318,17 @@ export function diagnosisMessage(input: DiagnosisInput): string {
 	return `<issue_data>\n${parts.join("\n\n")}\n</issue_data>`;
 }
 
-/** A diagnosis that failed for a reason already said in words. */
-class DiagnosisFailed extends Error {}
-
 /** Why a diagnosis failed, as its answer says it. */
 function failureOf(error: unknown): string {
-	if (error instanceof DiagnosisFailed) return error.message;
 	return userFacingErrorMessage(error);
 }
+
+/**
+ * The neurons counted for a Workers AI call whose usage went unsaid: about
+ * the most one takes, its prompt's ~30,000 tokens and 8,000 written at GLM
+ * 4.7 Flash's price ($0.0018 and $0.0032, 456 neurons).
+ */
+const UNSAID_NEURONS = 500;
 
 /**
  * Whether a model's failure may pass if tried again: a rate limit, the
@@ -377,6 +384,7 @@ export async function runIssueDiagnosis(
 
 	let finished: Diagnosis;
 	try {
+		const workersAi = config.provider === "workers_ai";
 		const input = await steps.do("gather", READ_STEP, () =>
 			gatherDiagnosis(kit, params, running.incident_id),
 		);
@@ -394,18 +402,27 @@ export async function runIssueDiagnosis(
 			} catch (error) {
 				// Only what may pass a minute on is tried again: a model's own answer is not.
 				if (passing(error)) throw error;
-				return { failed: failureOf(error) };
+				// The model ran, and its neurons went unsaid: counted at the most a call takes.
+				return { failed: failureOf(error), neurons: workersAi ? UNSAID_NEURONS : 0 };
 			}
+			const priced = workersAi ? workersAiCost(response.model, response.usage) : null;
+			const cost = priced ? priced.input_cost_usd + priced.output_cost_usd : null;
+			const neurons = workersAi ? (cost === null ? UNSAID_NEURONS : cost / USD_PER_NEURON) : 0;
 			const parsed = response.parsed as DiagnosisSummary | null;
-			if (!parsed) return { failed: "the diagnosis did not read as its fields" };
-			const cost =
-				config.provider === "workers_ai" ? workersAiCost(response.model, response.usage) : null;
-			return {
-				summary: parsed,
-				cost: cost ? cost.input_cost_usd + cost.output_cost_usd : null,
-			};
+			if (!parsed) return { failed: "the diagnosis did not read as its fields", neurons };
+			return { summary: parsed, cost, neurons };
 		});
-		if ("failed" in answer) throw new DiagnosisFailed(answer.failed);
+		if (answer.failed !== undefined) {
+			finished = {
+				...running,
+				state: "failed",
+				reason: answer.failed,
+				finished_at: kit.now(),
+				neurons: answer.neurons,
+			};
+			await steps.do("keep", READ_STEP, () => kit.store.finishDiagnosis(finished));
+			return finished;
+		}
 		const summary = withoutIds(answer.summary, input.ids);
 		const sources = Object.keys(input.sections) as DiagnosisSource[];
 		finished = safeSummary(summary)
@@ -416,6 +433,7 @@ export async function runIssueDiagnosis(
 					sources,
 					finished_at: kit.now(),
 					cost_usd: answer.cost,
+					neurons: answer.neurons,
 				}
 			: {
 					...running,
@@ -424,6 +442,7 @@ export async function runIssueDiagnosis(
 					sources,
 					finished_at: kit.now(),
 					cost_usd: answer.cost,
+					neurons: answer.neurons,
 				};
 	} catch (error) {
 		finished = { ...running, state: "failed", reason: failureOf(error), finished_at: kit.now() };
@@ -451,13 +470,15 @@ export function diagnosisJson(diagnosis: Diagnosis | null) {
 	};
 }
 
-export function diagnosisConfigJson(config: DiagnosisConfig) {
+export function diagnosisConfigJson(config: DiagnosisConfig, today: DiagnosisDay) {
 	return {
 		enabled: config.enabled,
 		provider: config.provider,
 		model: config.model,
 		model_used: diagnosisModelOf(config),
 		daily_limit: config.daily_limit,
+		daily_neurons: config.daily_neurons,
+		today: { diagnoses: today.diagnoses, neurons: Math.round(today.neurons * 10) / 10 },
 	};
 }
 
@@ -491,6 +512,16 @@ export const DiagnosisConfigChange = v.strictObject({
 			),
 		),
 	),
+	daily_neurons: v.optional(
+		v.pipe(
+			v.nullable(
+				v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(MAX_DIAGNOSIS_DAILY_NEURONS)),
+			),
+			v.description(
+				"Workers AI's neurons the project's diagnoses may take a UTC day, 2,500 unless set: a quarter of the 10,000 a Cloudflare account has free a day, so the default costs nothing. Past the free 10,000 a Workers Paid account pays $0.011 a thousand; a Free one's calls fail. null for no limit but `daily_limit`.",
+			),
+		),
+	),
 });
 
 /** A config change, read: only the fields said. */
@@ -505,15 +536,15 @@ export function readDiagnosisConfigChange(body: unknown): Partial<DiagnosisConfi
 }
 
 /** A diagnosis a person asked for and could not have, as the API answers it. */
-export function diagnosisRefused(
-	reason: "disabled" | "written" | "running" | "over_limit",
-): ApiError {
-	if (reason === "over_limit") {
+export function diagnosisRefused(reason: DiagnosisRefusal): ApiError {
+	if (reason === "over_limit" || reason === "over_neurons") {
 		return new ApiError(429, {
 			type: "throttled_error",
-			code: "diagnoses_over_limit",
+			code: reason === "over_limit" ? "diagnoses_over_limit" : "diagnoses_over_neurons",
 			detail:
-				"The project wrote its diagnoses for the day: its daily_limit in /v0/error_tracking/diagnosis_config",
+				reason === "over_limit"
+					? "The project wrote its diagnoses for the day: its daily_limit in /v0/error_tracking/diagnosis_config"
+					: "The project's diagnoses took their Workers AI neurons for the day: its daily_neurons in /v0/error_tracking/diagnosis_config",
 		});
 	}
 	return new ApiError(409, {

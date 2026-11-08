@@ -5099,10 +5099,19 @@ shard, and only when it reaches the threshold.
   `ai_gateway` (AI Gateway's catalogue through it, which needs
   `AI_GATEWAY` and sends what the model reads to that model's provider),
   `model` (null for `@cf/zai-org/glm-4.7-flash`, a GLM as PostHog's
-  summaries run one), and `daily_limit`, 200 a UTC day unless set (PostHog
-  holds a team to a bucket of 200, refilled 60 an hour). At GLM 4.7
-  Flash's price a diagnosis of about 10,000 tokens costs under a tenth of
-  a cent. The app shows it on the issue's page, labelled as a model's.
+  summaries run one), `daily_limit`, 200 a UTC day unless set (PostHog
+  holds a team to a bucket of 200, refilled 60 an hour), and
+  `daily_neurons`, the Workers AI neurons its diagnoses may take a UTC day,
+  2,500 unless set (null for none): a quarter of the 10,000 a Cloudflare
+  account has free each day, so the default costs nothing for up to four
+  sites, on a Workers Free account (whose calls past the 10,000 fail) or a
+  Paid one (which pays $0.011 a thousand past them). Each diagnosis counts
+  its neurons, its cost at the model's list price over $0.011 a thousand,
+  or 500 where a call that ran went unsaid; plovent-test's first took 22,
+  and one with a stack, a timeline and logs about 100 to 150, so 2,500
+  writes some 20 to 100 a day. AI Gateway's catalogue is paid apart and
+  held to `daily_limit` alone. `today` says what the day took so far. The
+  app shows a diagnosis on the issue's page, labelled as a model's.
 - **Ahead of the table in the list [built]**, since 2026-11-07: where
   `error_issues` knows the events table's last commit
   (`meta.committed_through`, §3.5), each issue says `since_committed`, its

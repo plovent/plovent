@@ -5211,6 +5211,16 @@ export const DiagnosisConfig = v.object({
 		v.description("The model diagnoses run: `model`, else the default"),
 	),
 	daily_limit: v.number(),
+	daily_neurons: v.pipe(
+		v.nullable(v.number()),
+		v.description(
+			"Workers AI's neurons the diagnoses may take a UTC day: 2,500 unless set, within the account's free 10,000",
+		),
+	),
+	today: v.pipe(
+		v.object({ diagnoses: v.number(), neurons: v.number() }),
+		v.description("What the project's diagnoses took this UTC day"),
+	),
 });
 
 /** Where an hour's live issue counts and the events table's differed (§5.22). */
