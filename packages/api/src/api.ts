@@ -3906,7 +3906,15 @@ async function preparing(
 			lists ? options.issues.listIssues() : [],
 			options.issues.overrides(),
 		]);
-		asking.issueState = { issues, moved };
+		const store = options.issues;
+		asking.issueState = {
+			issues,
+			moved,
+			// What the shards counted ahead of the table, for the list's provisional rows (§5.22).
+			...(question.kind === "error_issues"
+				? { live: (ids: readonly string[], since: number) => store.live(ids, asking.now(), since) }
+				: {}),
+		};
 		if (question.kind === "error_issues" && (question.first_event || question.last_event)) {
 			asking.translatePending = pendingTranslator({
 				store: options.issues,

@@ -2219,7 +2219,7 @@ const TOOLS_ALL: readonly Tool[] = [
 		name: "error_issues",
 		title: "Error tracking issues",
 		description:
-			"The project's error tracking issues, as PostHog's issue list counts them: each issue with occurrences in a window, its status, severity, name and first and last sighting, its occurrences, sessions and users, and their volume in `buckets` bins. Filter which occurrences count with `filters` and `search`, which issues show with `status` and `issue_filters`. An issue's occurrences themselves are `find_events` with `issue`; which browsers, pages and releases it hits, `error_issue_breakdowns`; its counts as exceptions arrive, and where Cloudflare has its latest, `error_issue`.",
+			"The project's error tracking issues, as PostHog's issue list counts them: each issue with occurrences in a window, its status, severity, name and first and last sighting, its occurrences, sessions and users, and their volume in `buckets` bins. Filter which occurrences count with `filters` and `search`, which issues show with `status` and `issue_filters`. An issue's occurrences themselves are `find_events` with `issue`; which browsers, pages and releases it hits, `error_issue_breakdowns`; its counts as exceptions arrive, and where Cloudflare has its latest, `error_issue`. Counts are the events table's, through `meta.committed_through`, minutes behind: `since_committed` is each issue's exceptions counted after it, live and provisional, and an issue first seen after it is listed with `provisional: true`, that count and no `aggregations` until the table has it. Say provisional counts are provisional; never add them to the committed ones as if settled.",
 		scopes: ["error_tracking:read"],
 		feature: "query",
 		inputSchema: question("ErrorIssues"),

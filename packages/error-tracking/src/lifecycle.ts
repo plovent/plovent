@@ -813,14 +813,23 @@ export interface LiveCounts {
 	last_hour: number;
 	/** When its last exception was processed. */
 	last_seen: number | null;
+	/**
+	 * Exceptions in the buckets from the one `since` is in, where asked and
+	 * the hour's buckets reach back to it: those after a table's last commit,
+	 * give or take that bucket's earlier minutes.
+	 */
+	since?: number;
 }
 
 export function liveCounts(
 	tables: LifecycleTables,
 	issueIds: readonly string[],
 	now: number,
+	since?: number,
 ): Map<string, LiveCounts> {
 	const starts = bucketStarts(now);
+	const from = since === undefined ? undefined : bucketStart(since);
+	const reaches = from !== undefined && from >= (starts[starts.length - 1] as number);
 	const rows = tables.issueBuckets(issueIds, starts[starts.length - 1] as number);
 	const activity = tables.activity(issueIds);
 	const out = new Map<string, LiveCounts>();
@@ -828,10 +837,14 @@ export function liveCounts(
 		const buckets = rows.get(issueId);
 		let hour = 0;
 		for (const start of starts) hour += buckets?.get(start) ?? 0;
+		let after = 0;
+		if (reaches)
+			for (const start of starts) if (start >= (from as number)) after += buckets?.get(start) ?? 0;
 		out.set(issueId, {
 			last_5_minutes: buckets?.get(starts[0] as number) ?? 0,
 			last_hour: hour,
 			last_seen: activity.get(issueId)?.last_seen ?? null,
+			...(reaches ? { since: after } : {}),
 		});
 	}
 	return out;

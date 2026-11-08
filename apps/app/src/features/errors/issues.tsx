@@ -1,7 +1,9 @@
 /**
  * The project's errors, grouped into issues as ingest groups exceptions
  * (API.md §5.22): each issue's volume over the range, how often and to how
- * many, and when last seen. One question, `error_issues`.
+ * many, and when last seen. One question, `error_issues`. An issue newer
+ * than the tables' last update is listed from its live count, marked Live,
+ * and an issue's occurrences since that update are said beside its own.
  */
 
 import { Badge } from "@cloudflare/kumo/components/badge";
@@ -107,6 +109,7 @@ function IssueTable({ status }: { status: IssueStatus | "all" }) {
 								<Stack gap="2xs" minWidth="0">
 									<Text weight="medium">
 										<Link href={`/errors/${issue.id}`}>{issue.name}</Link>{" "}
+										{issue.provisional && <Badge variant="secondary">Live</Badge>}{" "}
 										{issue.status !== "active" && status === "all" && (
 											<Badge variant="secondary">
 												{STATUSES.find((s) => s.value === issue.status)?.label}
@@ -127,10 +130,21 @@ function IssueTable({ status }: { status: IssueStatus | "all" }) {
 								<Sparkline counts={volume} label={`Occurrences over the last ${long}`} />
 							</Table.Cell>
 							<Table.Cell className="text-end tabular-nums">
-								{formatCount(issue.aggregations?.occurrences ?? 0)}
+								<Stack gap="2xs">
+									<Text>
+										{issue.provisional
+											? formatCount(issue.since_committed ?? 0)
+											: formatCount(issue.aggregations?.occurrences ?? 0)}
+									</Text>
+									{!issue.provisional && (issue.since_committed ?? 0) > 0 && (
+										<Text variant="small" tone="muted">
+											+{formatCount(issue.since_committed ?? 0)} live
+										</Text>
+									)}
+								</Stack>
 							</Table.Cell>
 							<Table.Cell className="text-end tabular-nums max-sm:hidden">
-								{formatCount(issue.aggregations?.users ?? 0)}
+								{issue.provisional ? "–" : formatCount(issue.aggregations?.users ?? 0)}
 							</Table.Cell>
 							<Table.Cell className="whitespace-nowrap text-end">
 								<time dateTime={issue.last_seen} title={formatMoment(issue.last_seen)}>

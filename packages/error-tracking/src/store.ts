@@ -954,7 +954,12 @@ export interface IssueStore extends SymbolStore, CloudflareStore {
 	updateThresholdConfig(change: Partial<ThresholdConfig>): Promise<ThresholdConfig>;
 	spikeEvents(query: SpikeEventsQuery): Promise<{ results: NamedSpikeEvent[]; count: number }>;
 	/** Each issue's counts and latest occurrence as the object saw them arrive. */
-	live(issueIds: readonly string[], now: number): Promise<Record<string, IssueLive>>;
+	/** Each issue's live counts; with `since`, those after it too (`LiveCounts.since`). */
+	live(
+		issueIds: readonly string[],
+		now: number,
+		since?: number,
+	): Promise<Record<string, IssueLive>>;
 	listIssues(): Promise<IssueView[]>;
 	getIssue(id: string): Promise<IssueView | null>;
 	/** The issue a fingerprint is in now; null when no issue has it. */
@@ -1167,9 +1172,9 @@ export function tableStore(
 				}),
 			};
 		},
-		live: async (issueIds, now) => {
+		live: async (issueIds, now, since) => {
 			const kept = lifecycle();
-			const counts = liveCounts(kept, issueIds, now);
+			const counts = liveCounts(kept, issueIds, now, since);
 			const activity = kept.activity(issueIds);
 			return Object.fromEntries(
 				issueIds.map((id) => [
@@ -1252,7 +1257,7 @@ export interface ShardCalls {
 	listIssues(): Promise<IssueView[]>;
 	fingerprints(issueId?: string): Promise<StoredFingerprint[]>;
 	overrides(): Promise<Array<{ fingerprint: string; issue_id: string }>>;
-	live(issueIds: string[], now: number): Promise<Record<string, IssueLive>>;
+	live(issueIds: string[], now: number, since?: number): Promise<Record<string, IssueLive>>;
 	spikeEvents(query: SpikeEventsQuery): Promise<{ results: NamedSpikeEvent[]; count: number }>;
 	splitIssue(id: string, fingerprints: SplitFingerprint[], now: number): Promise<string[] | null>;
 	adoptFingerprints(targetId: string, rows: StoredFingerprint[]): Promise<boolean>;
@@ -1834,8 +1839,8 @@ export class IssuesDO<Env = Cloudflare.Env>
 	overrides() {
 		return this.shard().overrides();
 	}
-	live(issueIds: string[], now: number) {
-		return this.shard().live(issueIds, now);
+	live(issueIds: string[], now: number, since?: number) {
+		return this.shard().live(issueIds, now, since);
 	}
 	spikeEvents(query: SpikeEventsQuery) {
 		return this.shard().spikeEvents(query);

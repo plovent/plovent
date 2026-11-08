@@ -457,9 +457,9 @@ export function shardedIssueStore(parts: ShardedStoreParts): IssueStore {
 				return next;
 			}),
 		spikeEvents,
-		live: async (issueIds, now) => {
+		live: async (issueIds, now, since) => {
 			const answers = await Promise.all(
-				[...bySlot(issueIds)].map(([slot, ids]) => shard(slot).live([...new Set(ids)], now)),
+				[...bySlot(issueIds)].map(([slot, ids]) => shard(slot).live([...new Set(ids)], now, since)),
 			);
 			const found = Object.assign({}, ...answers) as Record<string, IssueLive>;
 			return Object.fromEntries(issueIds.map((id) => [id, found[id] ?? { ...NO_LIVE }]));

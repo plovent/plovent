@@ -5027,6 +5027,17 @@ shard, and only when it reaches the threshold.
   queue's retry of a batch the sink did not take, or a shard's call tried
   again where Cloudflare says it may be, counts nothing twice and sets
   nothing off again.
+- **Ahead of the table in the list [built]**, since 2026-11-07: where
+  `error_issues` knows the events table's last commit
+  (`meta.committed_through`, §3.5), each issue says `since_committed`, its
+  exceptions its shards counted after it, give or take that five-minute
+  bucket. An issue first seen after it, which the table holds nothing of
+  yet, is listed with `provisional: true`, that count, its live last seen
+  and no `aggregations` or events, ordered among the rest. Only where the
+  question has no filters, person, group or search, which its shards can't
+  answer; the project's test account filters aside, as its shards don't
+  know its host. The app marks it Live, and says an issue's live count
+  apart from its committed one; the MCP tool says to report them so.
 - **Where Cloudflare has it**: each issue's `cloudflare`, where its latest
   occurrence is in the project's Workers' logs and traces. Its session
   (`session.id`) and the visitor's anonymous id (`user.id`), the attributes

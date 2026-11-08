@@ -2,11 +2,12 @@
  * One issue: how often over the range, to how many, its latest occurrence's
  * trace, and what it was seen on. Each card its own question: `error_issues`
  * for the issue and its latest event, a trend of its exceptions, and
- * `error_issue_breakdowns`.
+ * `error_issue_breakdowns`. What arrived since the tables' last update is
+ * said apart, live, as the list counts it.
  */
 
 import { Badge } from "@cloudflare/kumo/components/badge";
-import { Stack } from "@plovent/ui";
+import { Stack, Text } from "@plovent/ui";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import { useState } from "react";
@@ -106,11 +107,35 @@ function Issued() {
 			</PageHeader>
 			<PageBody>
 				<KpiRow stale={stale}>
-					<Kpi label="Occurrences" value={formatCount(issue.aggregations?.occurrences ?? 0)} />
-					<Kpi label="People" value={formatCount(issue.aggregations?.users ?? 0)} />
-					<Kpi label="Sessions" value={formatCount(issue.aggregations?.sessions ?? 0)} />
+					<Kpi
+						label={issue.provisional ? "Occurrences, live" : "Occurrences"}
+						value={formatCount(
+							issue.provisional
+								? (issue.since_committed ?? 0)
+								: (issue.aggregations?.occurrences ?? 0),
+						)}
+					/>
+					<Kpi
+						label="People"
+						value={issue.provisional ? "–" : formatCount(issue.aggregations?.users ?? 0)}
+					/>
+					<Kpi
+						label="Sessions"
+						value={issue.provisional ? "–" : formatCount(issue.aggregations?.sessions ?? 0)}
+					/>
 				</KpiRow>
-				<OccurrencesCard issue={issue.id} stale={stale} />
+
+				<OccurrencesCard
+					issue={issue.id}
+					stale={stale}
+					live={
+						issue.provisional
+							? "New since the tables' last update: counted as it arrived. Its people, sessions, chart and trace follow within minutes."
+							: (issue.since_committed ?? 0) > 0
+								? `${formatCount(issue.since_committed ?? 0)} more since the tables' last update, counted as they arrived: in these figures within minutes.`
+								: null
+					}
+				/>
 				<Card title="Latest occurrence" stale={stale}>
 					{occurrence?.exceptions.length ? (
 						<Stack gap="l">
@@ -121,7 +146,14 @@ function Issued() {
 							))}
 						</Stack>
 					) : (
-						<Nothing title="No trace" description="Its latest event carried no exception." />
+						<Nothing
+							title="No trace"
+							description={
+								issue.provisional
+									? "Its latest event reaches the tables within minutes, and its trace shows then."
+									: "Its latest event carried no exception."
+							}
+						/>
 					)}
 				</Card>
 				<Stack gap="m">
@@ -178,14 +210,30 @@ interface Opened {
 }
 
 /** The occurrences over the range, a period of which opens the people who hit it. */
-function OccurrencesCard({ issue, stale }: { issue: string; stale: boolean }) {
+function OccurrencesCard({
+	issue,
+	stale,
+	live,
+}: {
+	issue: string;
+	stale: boolean;
+	/** What arrived after the tables' last update, said apart: provisional. */
+	live: string | null;
+}) {
 	const [opened, setOpened] = useState<Opened | null>(null);
 	return (
 		<>
 			<Card title="Occurrences" wide stale={stale}>
-				<Asked fallback={<Placeholder height="chart" />}>
-					<Occurrences issue={issue} onOpen={setOpened} />
-				</Asked>
+				<Stack gap="s">
+					{live && (
+						<Text variant="small" tone="muted">
+							{live}
+						</Text>
+					)}
+					<Asked fallback={<Placeholder height="chart" />}>
+						<Occurrences issue={issue} onOpen={setOpened} />
+					</Asked>
+				</Stack>
 			</Card>
 			<Panel
 				open={opened !== null}

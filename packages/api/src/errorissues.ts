@@ -7,7 +7,7 @@
  * ordered and paged.
  */
 
-import type { IssueView } from "@plovent/error-tracking";
+import type { IssueLive, IssueView } from "@plovent/error-tracking";
 import {
 	type BuildOptions,
 	errorIssuesQuery,
@@ -32,6 +32,12 @@ import { type Clock, instantOf, iso, type WindowInput, windowOf } from "./time.t
 export interface IssueState {
 	issues: readonly IssueView[];
 	moved: ReadonlyArray<{ fingerprint: string; issue_id: string }>;
+	/**
+	 * Issues' counts as their shards saw exceptions arrive, those after
+	 * `since` among them (`IssueStore.live`): what a list says of the events
+	 * the table has yet to take. Absent, it says nothing of them.
+	 */
+	live?: (ids: readonly string[], since: number) => Promise<Record<string, IssueLive>>;
 }
 
 /** The most search tokens: PostHog's. */
@@ -248,21 +254,78 @@ export async function askErrorIssues(question: ErrorIssuesQuestion, answering: A
 	const byId = new Map(state.issues.map((one) => [one.id, one]));
 	const status = question.status ?? "all";
 	const labels = binLabels(window, buckets, setting.zone);
-	const listed = counts.flatMap((row: IssueCounts) => {
+	type Listed = {
+		/** Its counts in the table; null for an issue the table has none of yet. */
+		row: IssueCounts | null;
+		issue: IssueView;
+		last_seen: number;
+		live?: IssueLive;
+	};
+	const listed: Listed[] = counts.flatMap((row: IssueCounts) => {
 		const found = byId.get(row.issue_id);
 		if (!found) return [];
 		if (status !== "all" && found.status !== status) return [];
 		if (!issueFiltersHold(question.issue_filters, found)) return [];
 		return [{ row, issue: found, last_seen: readTime(row.last_seen) ?? 0 }];
 	});
+	// Ahead of the table (G5): what its last commit, as of these counts, leaves out.
+	const watermark =
+		counted.committed_at === undefined
+			? undefined
+			: Math.min(counted.committed_at, counted.answered.result.computed_at ?? counted.committed_at);
+	const liveOf = state.live;
+	const ahead = watermark !== undefined && liveOf !== undefined;
+	if (ahead) {
+		// An issue first seen after it has no event there: listed from its shards, where the question
+		// reads nothing an issue's events alone could say (filters, a person, a group, a search).
+		const counted_ = new Set(listed.map((one) => one.issue.id));
+		const askedTo = question.window?.to === undefined ? undefined : window.to.getTime();
+		// Its host unknown to its shards, it is listed whatever the project's test account filters say.
+		const asked = question.filters as unknown;
+		const unfiltered =
+			(asked === undefined || asked === null || (Array.isArray(asked) && asked.length === 0)) &&
+			person === undefined &&
+			question.group === undefined &&
+			question.search === undefined;
+		const newer = unfiltered
+			? state.issues.filter(
+					(one) =>
+						one.first_seen > watermark &&
+						one.first_seen >= window.from.getTime() &&
+						(askedTo === undefined || one.first_seen < askedTo) &&
+						!counted_.has(one.id) &&
+						(issue === undefined || one.id === issue) &&
+						(status === "all" || one.status === status) &&
+						issueFiltersHold(question.issue_filters, one),
+				)
+			: [];
+		if (newer.length > 0) {
+			const seen = await liveOf(
+				newer.map((one) => one.id),
+				watermark,
+			).catch((error: unknown) => {
+				console.error("error_issues: live counts unread", error);
+				return {} as Record<string, IssueLive>;
+			});
+			for (const one of newer) {
+				const live = seen[one.id];
+				if (!live || live.last_seen === null) continue;
+				listed.push({ row: null, issue: one, last_seen: live.last_seen, live });
+			}
+		}
+	}
 	const orderBy = question.order_by ?? "last_seen";
 	const ascending = (question.order ?? (orderBy === "first_seen" ? "asc" : "desc")) === "asc";
-	const key = (one: (typeof listed)[number]) =>
+	const key = (one: Listed) =>
 		orderBy === "first_seen"
 			? one.issue.first_seen
 			: orderBy === "last_seen"
 				? one.last_seen
-				: one.row[orderBy];
+				: one.row
+					? one.row[orderBy]
+					: orderBy === "occurrences"
+						? (one.live?.since ?? 0)
+						: 0;
 	listed.sort((a, b) => {
 		const difference = key(a) - key(b);
 		const tie = a.issue.id < b.issue.id ? -1 : a.issue.id > b.issue.id ? 1 : 0;
@@ -271,6 +334,17 @@ export async function askErrorIssues(question: ErrorIssuesQuestion, answering: A
 	const limit = question.limit ?? 100;
 	const offset = question.offset ?? 0;
 	const page = listed.slice(offset, offset + limit);
+	// What each listed issue's shards counted after the table's last commit.
+	const committedIds = page.filter((one) => one.row !== null).map((one) => one.issue.id);
+	const since =
+		ahead && committedIds.length > 0
+			? await liveOf(committedIds, watermark).catch((error: unknown) => {
+					console.error("error_issues: live counts unread", error);
+					return {} as Record<string, IssueLive>;
+				})
+			: {};
+	const sinceOf = (one: Listed) =>
+		ahead ? ((one.live ?? since[one.issue.id])?.since ?? null) : null;
 	// A stack stored while its map was still loading is served translated (§5.22).
 	const translate = answering.translatePending;
 	const served = async (event: IssueCounts["first_event"]) => {
@@ -292,8 +366,8 @@ export async function askErrorIssues(question: ErrorIssuesQuestion, answering: A
 	};
 	const events = await Promise.all(
 		page.map(async ({ row }) => ({
-			first: question.first_event ? await served(row.first_event) : null,
-			last: question.last_event ? await served(row.last_event) : null,
+			first: question.first_event && row ? await served(row.first_event) : null,
+			last: question.last_event && row ? await served(row.last_event) : null,
 		})),
 	);
 	const lastOf = (value: unknown) =>
@@ -310,7 +384,8 @@ export async function askErrorIssues(question: ErrorIssuesQuestion, answering: A
 	return {
 		kind: "error_issues",
 		results: {
-			issues: page.map(({ row, issue: found, last_seen }, i) => {
+			issues: page.map((one, i) => {
+				const { row, issue: found, last_seen } = one;
 				const bins = volumes.get(found.id) ?? Array.from({ length: buckets }, () => 0);
 				const { first, last } = events[i] as (typeof events)[number];
 				// The latest event's, as the SQL reads them, where that event was translated.
@@ -323,19 +398,22 @@ export async function askErrorIssues(question: ErrorIssuesQuestion, answering: A
 					description: found.description,
 					first_seen: iso(found.first_seen, setting.zone),
 					last_seen: iso(last_seen, setting.zone),
-					library: row.library,
-					function: latest ? lastOf(latest.$exception_functions) : row.function,
-					source: latest ? lastOf(latest.$exception_sources) : row.source,
+					library: row?.library ?? null,
+					function: latest ? lastOf(latest.$exception_functions) : (row?.function ?? null),
+					source: latest ? lastOf(latest.$exception_sources) : (row?.source ?? null),
 					first_event: first ? eventJson(first.event) : null,
 					last_event: last ? eventJson(last.event) : null,
-					aggregations: aggregations
-						? {
-								occurrences: row.occurrences,
-								sessions: row.sessions,
-								users: row.users,
-								volume_buckets: labels.map((label, i) => ({ label, value: bins[i] ?? 0 })),
-							}
-						: null,
+					provisional: row === null,
+					since_committed: sinceOf(one),
+					aggregations:
+						aggregations && row
+							? {
+									occurrences: row.occurrences,
+									sessions: row.sessions,
+									users: row.users,
+									volume_buckets: labels.map((label, i) => ({ label, value: bins[i] ?? 0 })),
+								}
+							: null,
 				};
 			}),
 			has_more: listed.length > offset + limit,

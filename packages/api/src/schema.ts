@@ -8069,6 +8069,18 @@ export const ErrorIssuesAnswer = v.object({
 						source: v.pipe(v.nullable(v.string()), v.description("Its last in-app source")),
 						first_event: v.nullable(IssueEventAnswer),
 						last_event: v.nullable(IssueEventAnswer),
+						provisional: v.pipe(
+							v.boolean(),
+							v.description(
+								"True for an issue first seen after the events table's last commit (`meta.committed_through`), listed from what its shards counted: it has no events in the table yet, so no `aggregations`, `library`, `function`, `source` or events, and its count is `since_committed`. Listed only where the question has no filters, person, group or search, which its shards can't answer; the project's test account filters aside, as they don't know its host.",
+							),
+						),
+						since_committed: v.pipe(
+							v.nullable(v.number()),
+							v.description(
+								"Its exceptions its shards counted after the events table's last commit, give or take that five-minute bucket: provisional, and in no `aggregations` yet. Null where that commit is unknown or over an hour ago.",
+							),
+						),
 						aggregations: v.nullable(
 							v.object({
 								occurrences: v.number(),

@@ -122,6 +122,8 @@ function project() {
 			return found ? { size: found.length, arrayBuffer: async () => found.slice().buffer } : null;
 		},
 	} as unknown as R2Bucket;
+	/** When the events table last took a commit, as its manifests say: unset, unknown. */
+	const table: { committedAt?: number } = {};
 	const ask = async (question: Json, now = "2022-01-10T12:15:00Z", settings?: Json) => {
 		const { engine, done } = madeEngine(events);
 		cleanups.push(done);
@@ -142,6 +144,15 @@ function project() {
 				symbolSets,
 				now: () => Date.parse(now),
 				engine,
+				...(table.committedAt === undefined
+					? {}
+					: {
+							tableFiles: async () => ({
+								snapshot_id: "1",
+								committed_at: table.committedAt,
+								files: [],
+							}),
+						}),
 				build: { catalog: LOCAL_CATALOG, dialect: "duckdb" },
 			},
 		);
@@ -156,7 +167,7 @@ function project() {
 	};
 	const ids = async (question: Json, now?: string) =>
 		(await results(question, now)).map((one) => one.id);
-	return { issues, objects, events, createIssue, createEventsAndIssue, ask, results, ids };
+	return { issues, objects, table, events, createIssue, createEventsAndIssue, ask, results, ids };
 }
 
 describe.skipIf(!hasDuckDb())("test_error_tracking_query_runner.py", () => {
@@ -183,6 +194,8 @@ describe.skipIf(!hasDuckDb())("test_error_tracking_query_runner.py", () => {
 			source: null,
 			first_event: null,
 			last_event: null,
+			provisional: false,
+			since_committed: null,
 			aggregations: {
 				occurrences: 2,
 				sessions: 0,
@@ -608,6 +621,55 @@ describe.skipIf(!hasDuckDb())("test_error_tracking_query_runner.py", () => {
 		expect(JSON.parse(first.properties as string)).toMatchObject({
 			$exception_issue_id: ISSUE_ONE,
 		});
+	});
+
+	it("lists an issue first seen after the table's last commit from its shards, provisional", async () => {
+		const { issues, table, results } = project();
+		table.committedAt = Date.parse("2022-01-10T12:05:00Z");
+		const newIssue = "019a0000-0000-7000-8000-0000000000aa";
+		const at = Date.parse("2022-01-10T12:10:00Z");
+		await issues.link(
+			[
+				{
+					fingerprint: "fresh",
+					newIssueId: newIssue,
+					name: "RangeError",
+					description: "fresh",
+					firstSeen: at,
+					eventId: "019a0000-0000-7000-8000-0000000000ab",
+				},
+			],
+			at,
+		);
+		const listed = await results({ last_event: true, buckets: 2 });
+		expect(listed[0]).toMatchObject({
+			id: newIssue,
+			name: "RangeError",
+			provisional: true,
+			since_committed: 1,
+			first_seen: "2022-01-10T12:10:00Z",
+			last_seen: "2022-01-10T12:10:00Z",
+			aggregations: null,
+			last_event: null,
+			function: null,
+		});
+		// The table's issues: committed, none of theirs after that commit.
+		expect(listed.slice(1).map((one) => [one.provisional, one.since_committed])).toEqual([
+			[false, 0],
+			[false, 0],
+			[false, 0],
+		]);
+		expect(await results({ issue: newIssue })).toHaveLength(1);
+		// What its shards can't say of it: a filter on its events, or a search.
+		expect(
+			(await results({ person_id: "01936e7f-0000-7000-8000-000000000000" })).map((one) => one.id),
+		).not.toContain(newIssue);
+		expect((await results({ search: "RangeError" })).map((one) => one.id)).not.toContain(newIssue);
+		// Without the commit's time, the table's alone.
+		table.committedAt = undefined;
+		const unknown = await results({});
+		expect(unknown.map((one) => one.id)).not.toContain(newIssue);
+		expect(unknown.every((one) => one.since_committed === null)).toBe(true);
 	});
 
 	it("a last event stored while its map was loading is served translated, once the map is saved", async () => {
