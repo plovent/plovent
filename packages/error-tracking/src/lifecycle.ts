@@ -474,7 +474,42 @@ export interface LifecycleTables {
 	trimIncidents(keep: number): void;
 	/** The newest incidents by when last seen, an issue's alone where named. */
 	incidents(limit: number, issueId?: string): Incident[];
+	/** Adds to an issue's count of the exceptions linked in an hour (its start, epoch ms). */
+	addToIssueHour(issueId: string, hour: number, count: number): void;
+	/** Each issue's exceptions linked in that hour. */
+	issueHour(hour: number): Map<string, number>;
+	/** Hours before `before` dropped. */
+	pruneIssueHours(before: number): void;
+	/** An hour's drift kept, replacing what was kept of that hour. */
+	putDrift(hour: number, rows: readonly Drift[]): void;
+	/** The drift kept, the newest hour first. */
+	drift(limit: number): Drift[];
+	pruneDrift(before: number): void;
 }
+
+/**
+ * Where an hour's exceptions linked by an issue's shards and those the
+ * events table holds differ, once the hour has settled (the urgent errors
+ * path's step 11): more linked than stored, events lost after linking, or
+ * too big; more stored than linked, a link that failed and stored them as
+ * sent.
+ */
+export interface Drift {
+	/** The hour's start, epoch ms. */
+	hour: number;
+	issue_id: string;
+	linked: number;
+	stored: number;
+}
+
+/** How long drift is kept. */
+export const DRIFT_KEPT_MS = 7 * 24 * 3_600_000;
+
+/** How long a shard keeps its hourly counts, for reconciliation to hold the table to. */
+export const ISSUE_HOURS_KEPT_MS = 48 * 3_600_000;
+
+/** An hour's start, epoch ms. */
+export const hourStart = (at: number) => at - (((at % 3_600_000) + 3_600_000) % 3_600_000);
 
 const SPIKE_CONFIG = "spike_detection_config";
 const THRESHOLD_CONFIG = "threshold_config";
@@ -656,11 +691,14 @@ export function lifecycleOf(
 	if (tables.projectBuckets(current).size === 0) {
 		tables.pruneBuckets(oldest);
 		tables.pruneThresholds(now - threshold.window_minutes * 60_000);
+		tables.pruneIssueHours(hourStart(now) - ISSUE_HOURS_KEPT_MS);
 	}
 	let newIssues = 0;
 	let exceptions = 0;
+	const hour = hourStart(now);
 	for (const [issueId, count] of counts) {
 		if (tables.addToIssueBucket(issueId, current, count)) newIssues++;
+		tables.addToIssueHour(issueId, hour, count);
 		exceptions += count;
 	}
 	tables.addToProjectBucket(current, exceptions, newIssues);
@@ -1271,6 +1309,34 @@ export class MapLifecycleTables implements LifecycleTables {
 	readonly windows = new Map<string, ThresholdState>();
 	readonly settings = new Map<string, string>();
 	readonly incidentRows = new Map<string, Incident>();
+	readonly hours = new Map<number, Map<string, number>>();
+	readonly drifts = new Map<number, Drift[]>();
+	putDrift(hour: number, rows: readonly Drift[]) {
+		this.drifts.set(
+			hour,
+			rows.map((row) => ({ ...row })),
+		);
+	}
+	drift(limit: number) {
+		return [...this.drifts.entries()]
+			.sort(([a], [b]) => b - a)
+			.flatMap(([, rows]) => rows.map((row) => ({ ...row })))
+			.slice(0, limit);
+	}
+	pruneDrift(before: number) {
+		for (const hour of this.drifts.keys()) if (hour < before) this.drifts.delete(hour);
+	}
+	addToIssueHour(issueId: string, hour: number, count: number) {
+		const issues = this.hours.get(hour) ?? new Map<string, number>();
+		issues.set(issueId, (issues.get(issueId) ?? 0) + count);
+		this.hours.set(hour, issues);
+	}
+	issueHour(hour: number) {
+		return new Map(this.hours.get(hour) ?? []);
+	}
+	pruneIssueHours(before: number) {
+		for (const hour of this.hours.keys()) if (hour < before) this.hours.delete(hour);
+	}
 
 	issueBuckets(issueIds: readonly string[], from: number) {
 		const out = new Map<string, Map<number, number>>();
@@ -1487,6 +1553,19 @@ CREATE TABLE IF NOT EXISTS issue_incidents (
 );
 CREATE INDEX IF NOT EXISTS issue_incidents_issue ON issue_incidents (issue_id, opened_at);
 CREATE INDEX IF NOT EXISTS issue_incidents_seen ON issue_incidents (last_seen);
+CREATE TABLE IF NOT EXISTS issue_drift (
+	hour INTEGER NOT NULL,
+	issue_id TEXT NOT NULL,
+	linked INTEGER NOT NULL,
+	stored INTEGER NOT NULL,
+	PRIMARY KEY (hour, issue_id)
+);
+CREATE TABLE IF NOT EXISTS issue_hours (
+	hour INTEGER NOT NULL,
+	issue_id TEXT NOT NULL,
+	count INTEGER NOT NULL,
+	PRIMARY KEY (hour, issue_id)
+);
 `;
 
 /** Ids bound at most this many to a statement: a Durable Object's 100 parameters, with room. */
@@ -1841,6 +1920,53 @@ export class SqlLifecycleTables implements LifecycleTables {
 						limit,
 					);
 		return rows.toArray().map(incidentOf);
+	}
+	putDrift(hour: number, rows: readonly Drift[]) {
+		this.sql.exec("DELETE FROM issue_drift WHERE hour = ?", hour);
+		for (const row of rows) {
+			this.sql.exec(
+				"INSERT INTO issue_drift (hour, issue_id, linked, stored) VALUES (?, ?, ?, ?)",
+				hour,
+				row.issue_id,
+				row.linked,
+				row.stored,
+			);
+		}
+	}
+	drift(limit: number) {
+		return this.sql
+			.exec<{ hour: number; issue_id: string; linked: number; stored: number }>(
+				"SELECT hour, issue_id, linked, stored FROM issue_drift ORDER BY hour DESC, issue_id LIMIT ?",
+				limit,
+			)
+			.toArray()
+			.map((row) => ({ ...row }));
+	}
+	pruneDrift(before: number) {
+		this.sql.exec("DELETE FROM issue_drift WHERE hour < ?", before);
+	}
+	addToIssueHour(issueId: string, hour: number, count: number) {
+		this.sql.exec(
+			`INSERT INTO issue_hours (hour, issue_id, count) VALUES (?, ?, ?)
+			 ON CONFLICT (hour, issue_id) DO UPDATE SET count = count + excluded.count`,
+			hour,
+			issueId,
+			count,
+		);
+	}
+	issueHour(hour: number) {
+		return new Map(
+			this.sql
+				.exec<{ issue_id: string; count: number }>(
+					"SELECT issue_id, count FROM issue_hours WHERE hour = ?",
+					hour,
+				)
+				.toArray()
+				.map((row) => [row.issue_id, row.count] as const),
+		);
+	}
+	pruneIssueHours(before: number) {
+		this.sql.exec("DELETE FROM issue_hours WHERE hour < ?", before);
 	}
 	setting<T>(key: string): T | null {
 		const row = this.sql

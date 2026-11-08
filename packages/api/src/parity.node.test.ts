@@ -217,6 +217,8 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 	"/v0/error_tracking/spike_events":
 		"the spikes found as exceptions arrived, kept in the issues object",
 	"/v0/error_tracking/incidents": "issues' runs of exceptions, kept in the issues object's shards",
+	"/v0/error_tracking/drift":
+		"where live issue counts and the table's differed, kept in the issues object",
 	"/v0/error_tracking/threshold_config":
 		"a project's threshold, Plovent's own, kept in the issues object",
 	"/v0/error_tracking/cloudflare":

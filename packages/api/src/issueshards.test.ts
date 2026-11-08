@@ -103,6 +103,19 @@ describe("IssuesDO, as a project's shards", () => {
 		expect(await store.incidents(1)).toHaveLength(1);
 	});
 
+	it("counts each issue's links an hour in its shard, and keeps the project's drift", async () => {
+		const store = objectIssueStore(env.ISSUES, project());
+		const hour = NOW - (NOW % 3_600_000);
+		const [made] = await store.link([item("hourly"), item("hourly")], NOW);
+		await store.link([item("hourly")], NOW + 60_000);
+		const issue = made?.issueId as string;
+		expect(await store.issueHour(hour)).toEqual({ [issue]: 3 });
+		expect(await store.issueHour(hour - 3_600_000)).toEqual({});
+		await store.recordDrift(hour, [{ hour, issue_id: issue, linked: 3, stored: 1 }], NOW);
+		await store.recordDrift(hour, [{ hour, issue_id: issue, linked: 3, stored: 2 }], NOW);
+		expect(await store.drift(10)).toEqual([{ hour, issue_id: issue, linked: 3, stored: 2 }]);
+	});
+
 	it("counts an event a retry links again once, in SQLite, for two hours", async () => {
 		const store = objectIssueStore(env.ISSUES, project());
 		const sent = (eventId: string) => ({ ...item("retried"), eventId });

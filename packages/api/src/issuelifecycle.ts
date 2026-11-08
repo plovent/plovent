@@ -182,6 +182,24 @@ export function incidentJson(incident: Incident, now: number) {
 const INCIDENT_STATES = new Set(["open", "quiet", "closed"]);
 
 /**
+ * `GET /v0/error_tracking/drift`: the hours whose exceptions linked by the
+ * issues' shards and those the events table holds differed, by issue, the
+ * newest hour first, a week of them, at most `limit` (100, 1,000 at most).
+ */
+export async function driftAnswer(store: IssueStore, url: URL) {
+	const limit = Math.max(1, whole(url.searchParams.get("limit"), "limit", 100, 1000));
+	const rows = await store.drift(limit);
+	return {
+		results: rows.map((row) => ({
+			hour: iso(row.hour),
+			issue_id: row.issue_id,
+			linked: row.linked,
+			stored: row.stored,
+		})),
+	};
+}
+
+/**
  * `GET /v0/error_tracking/incidents`: the project's newest incidents by when
  * last seen, at most 100, an issue's alone with `issue`, those in a `state`
  * alone with it.

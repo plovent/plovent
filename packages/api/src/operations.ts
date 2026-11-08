@@ -1191,6 +1191,13 @@ export const OPERATIONS = [
 		path: "/v0/error_tracking/incidents",
 		needs: "error_tracking:read",
 	},
+	// Plovent's own: where live issue counts and the events table's differed, an hour settled.
+	{
+		id: "listDrift",
+		method: "GET",
+		path: "/v0/error_tracking/drift",
+		needs: "error_tracking:read",
+	},
 	// Plovent's own: when an issue says it reached its threshold, `$error_tracking_issue_threshold`.
 	{
 		id: "thresholdConfig",

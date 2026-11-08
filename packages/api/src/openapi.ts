@@ -386,6 +386,7 @@ const COMPONENTS = {
 	SpikeDetectionConfigChange: SpikeDetectionConfigChange,
 	SpikeEventList: schema.SpikeEventList,
 	IncidentList: schema.IncidentList,
+	DriftList: schema.DriftList,
 	ThresholdConfig: schema.ThresholdConfig,
 	ThresholdConfigChange: ThresholdConfigChange,
 	CloudflareConnection: schema.CloudflareConnection,
@@ -2832,6 +2833,21 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 		],
 		responses: {
 			"200": answer("The incidents", "IncidentList"),
+			...failures(400, 401, 403, 404, 501),
+		},
+	},
+	listDrift: {
+		summary:
+			"Where an hour's exceptions linked to issues and those the events table holds differed, by issue, the newest hour first: more linked than stored is events lost after linking or too big to store; more stored than linked, a link that failed and stored them as sent. Each settled hour is checked an hour after it ends, and kept a week",
+		parameters: [
+			query("limit", "How many, 1 to 1000; default 100", {
+				type: "integer",
+				minimum: 1,
+				maximum: 1000,
+			}),
+		],
+		responses: {
+			"200": answer("The drift", "DriftList"),
 			...failures(400, 401, 403, 404, 501),
 		},
 	},

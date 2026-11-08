@@ -5157,6 +5157,24 @@ export const Incident = v.pipe(
 
 export const IncidentList = v.object({ results: v.array(Incident) });
 
+/** Where an hour's live issue counts and the events table's differed (§5.22). */
+export const DriftList = v.object({
+	results: v.array(
+		v.object({
+			hour: v.pipe(
+				v.string(),
+				v.description("The hour's start: its exceptions by when ingest took them"),
+			),
+			issue_id: v.string(),
+			linked: v.pipe(v.number(), v.description("Exceptions its shards linked in it")),
+			stored: v.pipe(
+				v.number(),
+				v.description("Exceptions of it the events table holds, each once"),
+			),
+		}),
+	),
+});
+
 /** An issue's counts as the issues object saw its exceptions arrive (§5.22). */
 export const IssueLive = v.pipe(
 	v.object({

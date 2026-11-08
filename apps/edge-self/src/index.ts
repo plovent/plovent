@@ -53,6 +53,8 @@ import {
 	type CloudflareReadJob,
 	isCloudflareReadJob,
 	runCloudflareRead,
+	reconcileIssueHour,
+	settledHour,
 	type Caller,
 	type BotFacts,
 	type IngestLimitsFacts,
@@ -3433,6 +3435,51 @@ const worker = {
 					},
 				),
 			);
+		}
+
+		// Each project's live issue counts held to the events table, an hour settled (§5.22).
+		if (env.ISSUES && sql) {
+			const { ISSUES } = env;
+			const engine = new R2SqlEngine({
+				account_id: sql.R2_SQL_ACCOUNT_ID,
+				bucket: sql.R2_SQL_BUCKET,
+				token: sql.R2_SQL_TOKEN,
+			});
+			const now = Date.now();
+			const hour = settledHour(now);
+			for (const project of projects) {
+				ctx.waitUntil(
+					run
+						.part(
+							`issue_drift:${project.id}`,
+							reconcileIssueHour(
+								objectIssueStore(ISSUES, project.id),
+								engine,
+								{ project: project.id, catalog: DEFAULT_CATALOG, dialect: "r2sql" },
+								hour,
+								now,
+							),
+						)
+						.then(
+							(reconciled) => {
+								if (reconciled.drift.length > 0)
+									console.log(
+										"issue counts drifted from the table",
+										project.id,
+										new Date(reconciled.hour).toISOString(),
+										reconciled.drift.length,
+									);
+							},
+							(error: unknown) => {
+								console.error(
+									"issue counts not reconciled",
+									project.id,
+									error instanceof Error ? error.message : "error",
+								);
+							},
+						),
+				);
+			}
 		}
 
 		// Symbol sets unused for 30 days, and their files: PostHog's cleanup, each project's.

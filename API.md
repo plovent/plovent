@@ -144,6 +144,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET`, `POST /v0/experiment_saved_metrics`, `/v0/experiment_holdouts`; `GET`, `PATCH`, `DELETE …/{id}` | `experiment:read`; `experiment:write` to change | Shared metrics experiments link, and holdouts their rules name **[built]** |
 | Error tracking | `GET /v0/error_tracking/issues`; `GET`, `PATCH /v0/error_tracking/issues/{id}`; `POST /v0/error_tracking/issues/{id}/merge`, `/split`; `POST /v0/error_tracking/issues/bulk`; `GET /v0/error_tracking/fingerprints`, `/fingerprints/resolve` | `error_tracking:read`; `error_tracking:write` to change | PostHog's issues, each the exceptions of its fingerprints, grouped as they are ingested (§5.22) **[built]** |
 | | `GET`, `PATCH /v0/error_tracking/spike_detection_config`; `GET /v0/error_tracking/spike_events` | `error_tracking:read`; `error_tracking:write` to change | When an issue is spiking, and the spikes found, as PostHog's spike detection judges them (§5.22) **[built]** |
+| | `GET /v0/error_tracking/drift` | `error_tracking:read` | Where an hour's exceptions linked to issues and those the events table holds differed, by issue (§5.22) **[built]** |
 | | `GET /v0/error_tracking/incidents` | `error_tracking:read` | The project's incidents, each an issue's run of exceptions from the first after a quiet half hour, newest first (§5.22) **[built]** |
 | | `GET`, `PATCH /v0/error_tracking/threshold_config` | `error_tracking:read`; `error_tracking:write` to change | When an issue says it reached its threshold of occurrences and visitors in a window: Plovent's own, the counterpart of Workers Issues' occurrence-threshold automation (§5.22) **[built]** |
 | | `GET`, `POST /v0/error_tracking/{kind}_rules`; `PATCH …/reorder`; `GET`, `PATCH`, `DELETE …/{id}`, for `suppression`, `grouping` and `severity` | `error_tracking:read`; `error_tracking:write` to change | The rules ingest applies to exceptions: which to drop, which to group together, and what severity a new issue has **[built]** |
@@ -5041,6 +5042,18 @@ shard, and only when it reaches the threshold.
   person from the incidents that counted them, with those incidents' Ray
   IDs and sample events, as none says whose they were. Provisional, as live
   counts are; what Cloudflare and diagnosis build on.
+- **Held to the table, hour by hour [built]**, since 2026-11-07: each
+  issue's shards count the exceptions they link in each hour, by when they
+  linked them, and keep two days of it. The hourly job, a quarter past,
+  takes the hour that ended over an hour before, past the table's commits,
+  reads the events table's own count of each issue's exceptions that
+  arrived in it (`__ingest_ts`, each once, one small question a project an
+  hour) and keeps, a week, where the two differ: more linked than stored is
+  events lost after linking, or too big to store; more stored than linked,
+  a link that failed and stored them as sent. `GET
+  /v0/error_tracking/drift` lists it, the newest hour first. A notice is
+  never taken back for it; notices go only for exceptions the sink took
+  (above), so none is confirmed apart.
 - **Ahead of the table in the list [built]**, since 2026-11-07: where
   `error_issues` knows the events table's last commit
   (`meta.committed_through`, §3.5), each issue says `since_committed`, its

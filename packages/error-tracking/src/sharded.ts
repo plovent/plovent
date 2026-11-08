@@ -31,6 +31,7 @@ import {
 	MapCloudflareTables,
 } from "./cloudflare.ts";
 import {
+	type Drift,
 	bucketStarts,
 	ISSUE_CREATED,
 	ISSUE_THRESHOLD,
@@ -85,6 +86,7 @@ type AcrossShards =
 	| "eraseVisitors"
 	| "spikeEvents"
 	| "incidents"
+	| "issueHour"
 	| "live"
 	| "listIssues"
 	| "getIssue"
@@ -470,6 +472,10 @@ export function shardedIssueStore(parts: ShardedStoreParts): IssueStore {
 				.sort((a, b) => b.last_seen - a.last_seen || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
 				.slice(0, limit);
 		},
+		issueHour: async (hour) => {
+			const found = await every((calls) => calls.issueHour(hour));
+			return Object.assign({}, ...found) as Record<string, number>;
+		},
 		live: async (issueIds, now, since) => {
 			const answers = await Promise.all(
 				[...bySlot(issueIds)].map(([slot, ids]) => shard(slot).live([...new Set(ids)], now, since)),
@@ -591,6 +597,9 @@ export function objectIssueStore(
 			(await stub().occurrenceSessions([...distinctIds])) as string[],
 		eraseOccurrences: async (distinctIds, sessions) =>
 			await stub().eraseOccurrences([...distinctIds], [...sessions]),
+		recordDrift: async (hour, rows, now) =>
+			await stub().recordDrift(hour, structuredClone([...rows]), now),
+		drift: async (limit) => (await stub().drift(limit)) as Drift[],
 		spikeConfig: async () => (await stub().spikeConfig()) as SpikeDetectionConfig,
 		updateSpikeConfig: async (change) =>
 			(await stub().updateSpikeConfig({ ...change })) as SpikeDetectionConfig,

@@ -240,6 +240,8 @@ export {
 	readIssueCorrelations,
 	readIssueReleaseRows,
 	readIssueVolumes,
+	issueArrivalsQuery,
+	readIssueArrivals,
 } from "./issues.ts";
 export {
 	ARRIVAL_SLACK_MICROS,

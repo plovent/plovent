@@ -39,6 +39,8 @@ import { type Severity, SEVERITIES, uuidV7 } from "./exceptions.ts";
 import {
 	admitCreated,
 	type ForgottenVisitors,
+	DRIFT_KEPT_MS,
+	type Drift,
 	type Incident,
 	type IssueActivity,
 	judgeSpikes,
@@ -974,6 +976,12 @@ export interface IssueStore extends SymbolStore, CloudflareStore {
 	 * issue's alone where named (`Incident`): each shard's, put together.
 	 */
 	incidents(limit: number, issueId?: string): Promise<Incident[]>;
+	/** Each issue's exceptions its shards linked in an hour (its start, epoch ms), kept two days. */
+	issueHour(hour: number): Promise<Record<string, number>>;
+	/** An hour's drift kept, replacing what was kept of it; drift older than a week let go. */
+	recordDrift(hour: number, rows: readonly Drift[], now: number): Promise<void>;
+	/** The drift kept, the newest hour first. */
+	drift(limit: number): Promise<Drift[]>;
 	listIssues(): Promise<IssueView[]>;
 	getIssue(id: string): Promise<IssueView | null>;
 	/** The issue a fingerprint is in now; null when no issue has it. */
@@ -1173,6 +1181,14 @@ export function tableStore(
 			atomically(() => updateThresholdConfig(lifecycle(), change)),
 		incidents: async (limit, issueId) =>
 			lifecycle().incidents(Math.min(limit, MAX_INCIDENTS), issueId),
+		issueHour: async (hour) => Object.fromEntries(lifecycle().issueHour(hour)),
+		recordDrift: async (hour, rows, now) =>
+			atomically(() => {
+				const kept = lifecycle();
+				kept.pruneDrift(now - DRIFT_KEPT_MS);
+				kept.putDrift(hour, rows);
+			}),
+		drift: async (limit) => lifecycle().drift(limit),
 		spikeEvents: async (query) => {
 			const page = spikeEventsOf(lifecycle().spikeEvents(), query);
 			const kept = tables();
@@ -1277,6 +1293,7 @@ export interface ShardCalls {
 	spikeEvents(query: SpikeEventsQuery): Promise<{ results: NamedSpikeEvent[]; count: number }>;
 	/** The shard's newest incidents by when last seen, an issue's alone where named. */
 	incidents(limit: number, issueId?: string): Promise<Incident[]>;
+	issueHour(hour: number): Promise<Record<string, number>>;
 	splitIssue(id: string, fingerprints: SplitFingerprint[], now: number): Promise<string[] | null>;
 	adoptFingerprints(targetId: string, rows: StoredFingerprint[]): Promise<boolean>;
 	dropIssue(issueId: string, fingerprints: string[]): Promise<void>;
@@ -1394,6 +1411,7 @@ export function shardStore(
 		live: base.live,
 		spikeEvents: base.spikeEvents,
 		incidents: base.incidents,
+		issueHour: base.issueHour,
 		splitIssue: async (id, fingerprints, now) =>
 			atomically(() =>
 				splitIssue(tables(), id, fingerprints, now, (at) =>
@@ -1864,6 +1882,15 @@ export class IssuesDO<Env = Cloudflare.Env>
 	}
 	incidents(limit: number, issueId?: string) {
 		return this.shard().incidents(limit, issueId);
+	}
+	issueHour(hour: number) {
+		return this.shard().issueHour(hour);
+	}
+	recordDrift(hour: number, rows: Drift[], now: number) {
+		return this.project().recordDrift(hour, rows, now);
+	}
+	drift(limit: number) {
+		return this.project().drift(limit);
 	}
 	spikeEvents(query: SpikeEventsQuery) {
 		return this.shard().spikeEvents(query);

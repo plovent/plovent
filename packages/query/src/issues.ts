@@ -43,6 +43,7 @@ import {
 	PERSON,
 	personJoins,
 	projectArrivalWhere,
+	projectWhere,
 	unique,
 	weight,
 	windowScanOf,
@@ -241,6 +242,58 @@ const COUNT = (weights: string) => `CAST(sum(${weights}) AS BIGINT)`;
 
 const issueWhere = (scope: ErrorIssuesScope) =>
 	`WHERE issue_id IS NOT NULL${scope.issue === undefined ? "" : ` AND issue_id = ${literal(scope.issue)}`}`;
+
+/**
+ * Each issue's exceptions that arrived in an hour, by when ingest took them
+ * (`__ingest_ts`), each event once, under the issue it was linked to: what
+ * reconciliation holds the issues shards' own count of that hour to (the
+ * urgent errors path's step 11). Unweighted, as a shard counts each link.
+ */
+export function issueArrivalsQuery(hour: Date, given: BuildOptions): QueryPlan {
+	const b = built(given);
+	const to = new Date(hour.getTime() + 3_600_000);
+	const stamped = b.dialect.jsonText("e.properties", literal("$exception_issue_id"));
+	const sql = `SELECT issue_id, count(*) AS arrived
+FROM (
+    SELECT ${stamped} AS issue_id
+    FROM ${b.catalog.events} e
+    WHERE ${projectWhere(b.project, "e.")}
+      AND e.__ingest_ts >= ${timestamp(hour)}
+      AND e.__ingest_ts < ${timestamp(to)}
+      AND e.event = '$exception'
+    ${ONCE}
+) arrived
+WHERE issue_id IS NOT NULL
+GROUP BY issue_id
+LIMIT 100000`;
+	const scans: Scan[] = [
+		{
+			table: "events",
+			columns: ["project_id", "__ingest_ts", "event", "event_id", "properties"],
+			ingest: { from: hour, to },
+			names: ["$exception"],
+		},
+	];
+	return {
+		sql,
+		reads: scans[0]?.columns ?? [],
+		tables: ["events"],
+		source: "raw",
+		scans,
+	};
+}
+
+/** Each issue's arrivals, as `issueArrivalsQuery` answers them. */
+export function readIssueArrivals(
+	rows: ReadonlyArray<Record<string, unknown>>,
+): Map<string, number> {
+	const out = new Map<string, number>();
+	for (const row of rows) {
+		if (typeof row.issue_id !== "string") continue;
+		out.set(row.issue_id, Number(row.arrived ?? 0));
+	}
+	return out;
+}
 
 /** Each issue's numbers in the window: one row an issue with an event in it. */
 export function errorIssuesQuery(scope: ErrorIssuesScope, given: BuildOptions): QueryPlan {

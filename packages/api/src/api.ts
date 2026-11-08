@@ -116,6 +116,7 @@ import {
 	readThresholdConfigChange,
 	reopenedByPerson,
 	spikeConfigJson,
+	driftAnswer,
 	incidentsAnswer,
 	spikeEventsAnswer,
 	thresholdConfigJson,
@@ -2971,6 +2972,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		return json(spikeConfigJson(await issuesOf(a.options.issues).updateSpikeConfig(change)));
 	},
 	listSpikeEvents: async (a) => json(await spikeEventsAnswer(issuesOf(a.options.issues), a.url)),
+	listDrift: async (a) => json(await driftAnswer(issuesOf(a.options.issues), a.url)),
 	listIncidents: async (a) =>
 		json(await incidentsAnswer(issuesOf(a.options.issues), a.url, (a.options.now ?? Date.now)())),
 	thresholdConfig: async (a) =>
