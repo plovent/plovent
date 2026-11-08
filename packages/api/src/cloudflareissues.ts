@@ -702,3 +702,114 @@ export function joinedOccurrences(
 	const near = matched.filter((one) => one.matched_by !== "ray_id");
 	return [...exact, ...near].slice(0, JOINED_PER_ISSUE);
 }
+
+/** A line of the Worker's own log, or its request's invocation, as a diagnosis reads it. */
+export interface WorkerLog {
+	/** ISO 8601. */
+	at: string;
+	ray_id: string;
+	worker: string | null;
+	level: string | null;
+	message: string;
+	/** The invocation's outcome, where the line is the request's own (`ok`, `exception`, …). */
+	outcome: string | null;
+}
+
+/** Lines read a diagnosis, at most, and each line's characters. */
+export const WORKER_LOGS_LIMIT = 100;
+const WORKER_LOG_CHARS = 2_000;
+/** How far either side of the exception the Worker's logs are looked for. */
+const WORKER_LOGS_AROUND_MS = 30 * 60_000;
+
+/**
+ * The Worker's logs for the requests an issue's exceptions came from, by
+ * their Ray IDs, from Workers Observability's telemetry query with the
+ * project's connection's token (`POST …/workers/observability/telemetry/
+ * query`, view `events`, filtered on `$metadata.rayId`: each request's
+ * invocation and every line it logged carry it, without the data centre, as
+ * plovent-test's logs showed 2026-11-08). Null without a connection, where
+ * its secrets do not open, or where Cloudflare refused; never thrown.
+ */
+export async function readWorkerLogs(
+	project: string,
+	store: Pick<IssueStore, "cloudflareConnection">,
+	deps: Pick<CloudflareDeps, "box" | "fetch" | "apiBase">,
+	rayIds: readonly string[],
+	around: number,
+): Promise<WorkerLog[] | null> {
+	const rays = [...new Set(rayIds.map(rayKey).filter((ray) => ray !== null))].slice(0, 10);
+	if (rays.length === 0 || !deps.box) return null;
+	const connection = await store.cloudflareConnection();
+	if (!connection) return null;
+	let secrets: CloudflareSecrets;
+	try {
+		secrets = await deps.box.open<CloudflareSecrets>(
+			connection.sealed,
+			cloudflareSealedFor(project),
+		);
+	} catch {
+		return null;
+	}
+	const body = {
+		queryId: "plovent-issue-diagnosis",
+		timeframe: { from: around - WORKER_LOGS_AROUND_MS, to: around + WORKER_LOGS_AROUND_MS },
+		view: "events",
+		parameters: {
+			filters: rays.map((ray) => ({
+				key: "$metadata.rayId",
+				operation: "eq",
+				type: "string",
+				value: ray,
+			})),
+			filterCombination: "or",
+			limit: WORKER_LOGS_LIMIT,
+		},
+	};
+	try {
+		const response = await deps.fetch(
+			`${deps.apiBase ?? CLOUDFLARE_API_BASE}/accounts/${connection.account_id}/workers/observability/telemetry/query`,
+			{
+				method: "POST",
+				headers: {
+					authorization: `Bearer ${secrets.api_token}`,
+					"content-type": "application/json",
+				},
+				body: JSON.stringify(body),
+			},
+		);
+		if (!response.ok) return null;
+		const answer = (await response.json()) as {
+			result?: { events?: { events?: unknown[] } };
+		};
+		const events = answer.result?.events?.events ?? [];
+		const out: WorkerLog[] = [];
+		for (const event of events) {
+			if (event === null || typeof event !== "object") continue;
+			const meta = (event as { $metadata?: Record<string, unknown> }).$metadata ?? {};
+			const workers = (event as { $workers?: Record<string, unknown> }).$workers ?? {};
+			const at = (event as { timestamp?: unknown }).timestamp;
+			const ray = typeof meta.rayId === "string" ? meta.rayId : null;
+			if (ray === null || typeof at !== "number") continue;
+			// A structured line keeps its fields in `source`, its message empty.
+			const source = (event as { source?: unknown }).source;
+			const message =
+				typeof meta.message === "string" && meta.message !== ""
+					? meta.message
+					: source === undefined
+						? ""
+						: JSON.stringify(source);
+			out.push({
+				at: new Date(at).toISOString(),
+				ray_id: ray,
+				worker: typeof workers.scriptName === "string" ? workers.scriptName : null,
+				level: typeof meta.level === "string" ? meta.level : null,
+				message:
+					message.length > WORKER_LOG_CHARS ? `${message.slice(0, WORKER_LOG_CHARS)}…` : message,
+				outcome: typeof workers.outcome === "string" ? workers.outcome : null,
+			});
+		}
+		return out.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+	} catch {
+		return null;
+	}
+}

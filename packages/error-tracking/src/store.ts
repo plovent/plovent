@@ -35,6 +35,17 @@ import {
 	MapCloudflareTables,
 	SqlCloudflareTables,
 } from "./cloudflare.ts";
+import {
+	type Diagnosis,
+	type DiagnosisAsk,
+	type DiagnosisConfig,
+	DIAGNOSIS_SCHEMA,
+	type DiagnosisStore,
+	type DiagnosisTables,
+	diagnosisStore,
+	MapDiagnosisTables,
+	SqlDiagnosisTables,
+} from "./diagnosis.ts";
 import { type Severity, SEVERITIES, uuidV7 } from "./exceptions.ts";
 import {
 	admitCreated,
@@ -932,7 +943,7 @@ export interface ErasedVisitors {
 	incidents: number;
 }
 
-export interface IssueStore extends SymbolStore, CloudflareStore {
+export interface IssueStore extends SymbolStore, CloudflareStore, DiagnosisStore {
 	link(items: readonly LinkItem[], now: number): Promise<LinkOutcome[]>;
 	/**
 	 * The notices a link set off, by id, sent or let go, so their shards'
@@ -1146,6 +1157,12 @@ export function spikeEventsOf<T extends SpikeEvent>(
 	return { results: kept.slice(query.offset, query.offset + query.limit), count: kept.length };
 }
 
+/** One set of tables, the same each time asked. */
+const keptTables =
+	<T>(tables: T) =>
+	() =>
+		tables;
+
 /** The store over a set of tables, each write done whole. */
 export function tableStore(
 	tables: () => IssueTables,
@@ -1154,10 +1171,12 @@ export function tableStore(
 	lifecycle: () => LifecycleTables = () => new MapLifecycleTables(),
 	options: LifecycleStoreOptions = {},
 	cloudflare: () => CloudflareTables = () => new MapCloudflareTables(),
+	diagnoses: () => DiagnosisTables = keptTables(new MapDiagnosisTables()),
 ): IssueStore {
 	return {
 		...symbolStore(symbols, atomically),
 		...cloudflareStore(cloudflare, atomically),
+		...diagnosisStore(diagnoses, lifecycle, atomically),
 		// One object's notices are kept by no outbox: only a shard's are.
 		noticesDone: async () => {},
 		noticesUnsent: async () => {},
@@ -1735,6 +1754,7 @@ export class IssuesDO<Env = Cloudflare.Env>
 		() => new SqlLifecycleTables(this.sql()),
 		this.lifecycleOptions(),
 		() => new SqlCloudflareTables(this.sql()),
+		() => new SqlDiagnosisTables(this.sql()),
 	);
 	private shardCalls: ShardCalls | null = null;
 	private projectCalls: (IssueStore & ProjectCalls) | null = null;
@@ -1781,6 +1801,7 @@ export class IssuesDO<Env = Cloudflare.Env>
 				sql.exec(LIFECYCLE_SCHEMA);
 				sql.exec(CLOUDFLARE_SCHEMA);
 				ensureCloudflareRays(sql);
+				sql.exec(DIAGNOSIS_SCHEMA);
 			}
 			this.ready = true;
 		}
@@ -2060,6 +2081,21 @@ export class IssuesDO<Env = Cloudflare.Env>
 	}
 	cloudflareConnection() {
 		return this.project().cloudflareConnection();
+	}
+	diagnosisConfig() {
+		return this.project().diagnosisConfig();
+	}
+	updateDiagnosisConfig(change: Partial<DiagnosisConfig>) {
+		return this.project().updateDiagnosisConfig(change);
+	}
+	claimDiagnosis(ask: DiagnosisAsk, now: number) {
+		return this.project().claimDiagnosis(ask, now);
+	}
+	finishDiagnosis(diagnosis: Diagnosis) {
+		return this.project().finishDiagnosis(diagnosis);
+	}
+	diagnosis(issueId: string) {
+		return this.project().diagnosis(issueId);
 	}
 	putCloudflareConnection(connection: CloudflareConnection) {
 		return this.project().putCloudflareConnection(connection);

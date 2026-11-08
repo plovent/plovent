@@ -49,6 +49,23 @@ export {
 	type SourceMapResolver,
 	type SymbolRef,
 } from "./frames.ts";
+export {
+	claimDiagnosis,
+	DEFAULT_DIAGNOSIS_CONFIG,
+	DEFAULT_DIAGNOSIS_MODEL,
+	type Diagnosis,
+	type DiagnosisAsk,
+	type DiagnosisClaim,
+	type DiagnosisConfig,
+	type DiagnosisSource,
+	type DiagnosisState,
+	type DiagnosisSummary,
+	DIAGNOSIS_RUNNING_MS,
+	diagnosisModelOf,
+	MAX_DIAGNOSIS_DAILY_LIMIT,
+	safeSummary,
+	withoutIds,
+} from "./diagnosis.ts";
 export { sha512Hex } from "./hash.ts";
 export { type PendingOptions, pendingTranslator } from "./pending.ts";
 export {

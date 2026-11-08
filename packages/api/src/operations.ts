@@ -1198,6 +1198,31 @@ export const OPERATIONS = [
 		path: "/v0/error_tracking/drift",
 		needs: "error_tracking:read",
 	},
+	// Plovent's own: an issue's AI diagnosis, and the project's config of them (§5.22).
+	{
+		id: "issueDiagnosis",
+		method: "GET",
+		path: "/v0/error_tracking/issues/{id}/diagnosis",
+		needs: "error_tracking:read",
+	},
+	{
+		id: "diagnoseIssue",
+		method: "POST",
+		path: "/v0/error_tracking/issues/{id}/diagnosis",
+		needs: "error_tracking:write",
+	},
+	{
+		id: "diagnosisConfig",
+		method: "GET",
+		path: "/v0/error_tracking/diagnosis_config",
+		needs: "error_tracking:read",
+	},
+	{
+		id: "updateDiagnosisConfig",
+		method: "PATCH",
+		path: "/v0/error_tracking/diagnosis_config",
+		needs: "error_tracking:write",
+	},
 	// Plovent's own: when an issue says it reached its threshold, `$error_tracking_issue_threshold`.
 	{
 		id: "thresholdConfig",

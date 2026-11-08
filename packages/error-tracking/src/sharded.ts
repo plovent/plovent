@@ -31,6 +31,12 @@ import {
 	MapCloudflareTables,
 } from "./cloudflare.ts";
 import {
+	type Diagnosis,
+	type DiagnosisClaim,
+	type DiagnosisConfig,
+	MapDiagnosisTables,
+} from "./diagnosis.ts";
+import {
 	type Drift,
 	bucketStarts,
 	ISSUE_CREATED,
@@ -669,6 +675,13 @@ export function objectIssueStore(
 			)) as StoredFrame[],
 		cloudflareConnection: async () =>
 			(await stub().cloudflareConnection()) as CloudflareConnection | null,
+		diagnosisConfig: async () => (await stub().diagnosisConfig()) as DiagnosisConfig,
+		updateDiagnosisConfig: async (change) =>
+			(await stub().updateDiagnosisConfig({ ...change })) as DiagnosisConfig,
+		claimDiagnosis: async (ask, now) =>
+			(await stub().claimDiagnosis({ ...ask }, now)) as DiagnosisClaim,
+		finishDiagnosis: async (diagnosis) => await stub().finishDiagnosis(structuredClone(diagnosis)),
+		diagnosis: async (issueId) => (await stub().diagnosis(issueId)) as Diagnosis | null,
 		putCloudflareConnection: async (connection) =>
 			await stub().putCloudflareConnection(structuredClone(connection)),
 		deleteCloudflareConnection: async () => await stub().deleteCloudflareConnection(),
@@ -719,6 +732,7 @@ export function memoryShardedIssueStore(
 	const lifecycle = new MapLifecycleTables();
 	const cloudflare = new MapCloudflareTables();
 	const symbols = new MapSymbolTables();
+	const diagnoses = new MapDiagnosisTables();
 	const own: ProjectObject = {
 		...tableStore(
 			() => tables,
@@ -727,6 +741,7 @@ export function memoryShardedIssueStore(
 			() => lifecycle,
 			options,
 			() => cloudflare,
+			() => diagnoses,
 		),
 		...projectStore(
 			() => lifecycle,

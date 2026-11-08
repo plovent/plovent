@@ -38,6 +38,7 @@ import {
 } from "../../lib/format.ts";
 import { answer, notes } from "../../lib/queries.ts";
 import { useProject, useRange } from "../../lib/search.ts";
+import { DiagnosisCard } from "./diagnosis.tsx";
 import { occurrenceOf } from "./exception.ts";
 import { STATUSES } from "./status.ts";
 
@@ -77,6 +78,7 @@ function useIssue() {
 }
 
 function Issued() {
+	const project = useProject();
 	const issue = useIssue();
 	const { long, stale } = useRange();
 	if (!issue) {
@@ -124,6 +126,8 @@ function Issued() {
 						value={issue.provisional ? "–" : formatCount(issue.aggregations?.sessions ?? 0)}
 					/>
 				</KpiRow>
+
+				<DiagnosisCard project={project.id} issue={issue.id} />
 
 				<OccurrencesCard
 					issue={issue.id}

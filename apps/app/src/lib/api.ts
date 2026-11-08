@@ -32,6 +32,7 @@ import type {
 	FlagList,
 	Funnel,
 	FunnelAnswer,
+	IssueDiagnosisAnswer,
 	IssuedToken,
 	Recordings,
 	RecordingsAnswer,
@@ -184,6 +185,26 @@ export const getExperiment = (project: string, id: number, signal?: AbortSignal)
 /** An experiment's metrics' results now, and what they say to do. */
 export const experimentResults = (project: string, id: number, signal?: AbortSignal) =>
 	call<ExperimentResults>(`/experiments/${id}/results`, { project, signal });
+
+export type IssueDiagnosis = NonNullable<v.InferOutput<typeof IssueDiagnosisAnswer>["diagnosis"]>;
+
+/** An issue's latest AI diagnosis (API.md §5.22): null where none was written. */
+export const getDiagnosis = async (project: string, issue: string, signal?: AbortSignal) =>
+	(
+		await call<v.InferOutput<typeof IssueDiagnosisAnswer>>(
+			`/error_tracking/issues/${encodeURIComponent(issue)}/diagnosis`,
+			{ project, signal },
+		)
+	).diagnosis;
+
+/** Asks for the issue to be diagnosed again, now: the diagnosis as it stands, being written. */
+export const askDiagnosis = async (project: string, issue: string) =>
+	(
+		await call<v.InferOutput<typeof IssueDiagnosisAnswer>>(
+			`/error_tracking/issues/${encodeURIComponent(issue)}/diagnosis`,
+			{ project, body: {} },
+		)
+	).diagnosis;
 
 export type ProxySecret = v.InferOutput<typeof Token>;
 export type IssuedProxySecret = v.InferOutput<typeof IssuedToken>;

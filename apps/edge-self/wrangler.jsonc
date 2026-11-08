@@ -603,6 +603,15 @@
       "binding": "MODEL_RUNS",
       "class_name": "ModelRunWorkflow",
     },
+    // Issues' AI diagnoses (API.md §5.22): one instance an alert of the
+    // site's own code, or a person's ask, through the AI binding (Workers AI,
+    // or AI Gateway's catalogue where a project asks it). Each project's day
+    // is held to its daily_limit (200 unless set).
+    {
+      "name": "plovent-test-issue-diagnoses",
+      "binding": "ISSUE_DIAGNOSES",
+      "class_name": "IssueDiagnosisWorkflow",
+    },
     // Insight alerts (API.md §5.29): each check a Workflow instance, started
     // by the project's LibraryDO, whose alarm is the alerts' schedule. The
     // caps are deployment settings: ALERTS_MAX (200) and

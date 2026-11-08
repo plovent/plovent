@@ -13,6 +13,7 @@ import { type Needs, OPERATIONS, type OperationId } from "./operations.ts";
 import * as alertSchema from "./alertschema.ts";
 import * as endpointSchema from "./endpointschema.ts";
 import { CloudflareConnectionSet } from "./cloudflareissues.ts";
+import { DiagnosisConfigChange } from "./issuediagnosis.ts";
 import { SpikeDetectionConfigChange, ThresholdConfigChange } from "./issuelifecycle.ts";
 import * as schema from "./schema.ts";
 import * as skillSchema from "./skillschema.ts";
@@ -386,6 +387,9 @@ const COMPONENTS = {
 	SpikeDetectionConfigChange: SpikeDetectionConfigChange,
 	SpikeEventList: schema.SpikeEventList,
 	IncidentList: schema.IncidentList,
+	IssueDiagnosisAnswer: schema.IssueDiagnosisAnswer,
+	DiagnosisConfig: schema.DiagnosisConfig,
+	DiagnosisConfigChange: DiagnosisConfigChange,
 	DriftList: schema.DriftList,
 	ThresholdConfig: schema.ThresholdConfig,
 	ThresholdConfigChange: ThresholdConfigChange,
@@ -2848,6 +2852,38 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 		],
 		responses: {
 			"200": answer("The drift", "DriftList"),
+			...failures(400, 401, 403, 404, 501),
+		},
+	},
+	issueDiagnosis: {
+		summary:
+			"The issue's latest AI diagnosis: what happened, its likely cause, who it reaches and the next step, written by a model from the exception, its stack, release and incident, the recording's timeline, and the Worker's occurrences and logs for the same requests. Written when a first-party alert opens an incident, or when asked. `diagnosis` is null where none was written. A hypothesis to check, never a finding",
+		responses: {
+			"200": answer("The diagnosis", "IssueDiagnosisAnswer"),
+			...failures(400, 401, 403, 404, 501),
+		},
+	},
+	diagnoseIssue: {
+		summary:
+			"Ask for the issue to be diagnosed again, now: counted against the project's daily limit. Answers 202 with the diagnosis as it stands; `GET` it again for the result. 409 where one is being written, or the project turned diagnoses off; 429 past the day's limit; 404 `not_configured` where the deployment has no `ISSUE_DIAGNOSES` Workflow",
+		responses: {
+			"202": answer("Asked", "IssueDiagnosisAnswer"),
+			...failures(400, 401, 403, 404, 409, 429),
+		},
+	},
+	diagnosisConfig: {
+		summary:
+			"How the project's issues are diagnosed: whether at all, the provider (`workers_ai` by default, the deployment's own `AI` binding; or `ai_gateway`), the model, and the most a UTC day (200 unless set)",
+		responses: {
+			"200": answer("The config", "DiagnosisConfig"),
+			...failures(401, 403, 404, 501),
+		},
+	},
+	updateDiagnosisConfig: {
+		summary: "Change how the project's issues are diagnosed: any of its fields",
+		requestBody: { required: true, ...body("DiagnosisConfigChange") },
+		responses: {
+			"200": answer("The config, changed", "DiagnosisConfig"),
 			...failures(400, 401, 403, 404, 501),
 		},
 	},

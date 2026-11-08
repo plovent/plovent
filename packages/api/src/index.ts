@@ -6,6 +6,7 @@ export {
 	type ApiProjects,
 	askLogsAlertCounts,
 	askSaved,
+	diagnosisReads,
 	askSavedSql,
 	askSubscribed,
 	evaluationBackfillReads,
@@ -105,5 +106,13 @@ export {
 	type CloudflareReadJob,
 	isCloudflareReadJob,
 	runCloudflareRead,
+	readWorkerLogs,
+	type WorkerLog,
 } from "./cloudflareissues.ts";
 export { reconcileIssueHour, settledHour } from "./issuereconcile.ts";
+export {
+	type DiagnosisKit,
+	type DiagnosisParams,
+	type DiagnosisSteps,
+	runIssueDiagnosis,
+} from "./issuediagnosis.ts";

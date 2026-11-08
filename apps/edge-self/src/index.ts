@@ -53,6 +53,9 @@ import {
 	type CloudflareReadJob,
 	isCloudflareReadJob,
 	runCloudflareRead,
+	readWorkerLogs,
+	diagnosisReads,
+	type DiagnosisParams,
 	reconcileIssueHour,
 	settledHour,
 	type Caller,
@@ -188,6 +191,7 @@ import {
 	evaluationRunners,
 	evaluationUnitsWorkflow,
 	markKeysUsed,
+	completeChat,
 	type ModelTransport,
 	runGeneration,
 	type StoredEvaluation,
@@ -331,6 +335,11 @@ import {
 	watchedAlarm,
 } from "./health.ts";
 import { keepHeartbeat, moveHeartbeat } from "./heartbeat.ts";
+import {
+	issueDiagnosisWorkflow,
+	startAlertDiagnoses,
+	startAskedDiagnosis,
+} from "./issue-diagnoses.ts";
 import { sendIssueNotices } from "./issue-notices.ts";
 import { placed, placedEnv } from "./jurisdiction.ts";
 import { offeredEnv, productsFor, publishedDefinitions } from "./products.ts";
@@ -602,6 +611,45 @@ export const LogsAlertCheckWorkflow = placed(
 			),
 		emit: async (event) => (await internalEventsOf(env)?.emit(project, event)) ?? [],
 	})),
+);
+
+/**
+ * An issue's AI diagnosis (API.md §5.22), as this Worker's Workflow: the
+ * project's issues object; the model through the `AI` binding and AI Gateway
+ * where named; the latest stored exception and a session's timeline read as
+ * the API answers them, through R2 SQL as the project; the Worker's logs by
+ * Ray ID with the project's Cloudflare connection.
+ */
+export const IssueDiagnosisWorkflow = placed(
+	issueDiagnosisWorkflow<Env>(async (env, project) => {
+		const { ISSUES } = env;
+		if (!ISSUES) throw new Error("a diagnosis needs the ISSUES object");
+		const store = objectIssueStore(ISSUES, project);
+		const transport = modelTransportOf(env);
+		const replay = replayOf(env);
+		const reads = diagnosisReads(varsOf(env, project), {
+			...questionOptions(env, project),
+			issues: store,
+			...(env.SYMBOL_SETS ? { symbolSets: env.SYMBOL_SETS } : {}),
+			...(replay ? { recordings: replay.api } : {}),
+		});
+		const box = await boxOf(env);
+		return {
+			store,
+			complete: (request) => completeChat(request, null, transport),
+			latestException: reads.latestException,
+			timeline: reads.timeline,
+			workerLogs: (rays, around) =>
+				readWorkerLogs(
+					project,
+					store,
+					{ box, fetch: (url, init) => fetch(url, init) },
+					rays,
+					around,
+				),
+			now: () => Date.now(),
+		};
+	}),
 );
 
 /**
@@ -895,11 +943,30 @@ function internalEventsOptionOf(env: Env): Pick<ApiOptions, "internalEvents"> {
  */
 function issueEventsOf(env: Env, ctx: ExecutionContext): Pick<IngestDeps, "issueEvents"> {
 	const events = internalEventsOf(env);
+	const { ISSUES, ISSUE_DIAGNOSES } = env;
+	if (ISSUE_DIAGNOSES && !events) {
+		// No destinations to tell: the alerts of the site's own code diagnosed, and nothing else.
+		return {
+			issueEvents: {
+				dispatch: (project, sent) =>
+					ctx.waitUntil(
+						startAlertDiagnoses(ISSUE_DIAGNOSES, project, sent as LifecycleInternalEvent[]),
+					),
+				hold: () => {},
+				letGo: () => {},
+			},
+		};
+	}
 	if (!events) return {};
-	const { ISSUES } = env;
 	return {
 		issueEvents: {
 			dispatch: (project, sent) => {
+				// The alerts of the site's own code diagnosed, each once (§5.22).
+				if (ISSUE_DIAGNOSES) {
+					ctx.waitUntil(
+						startAlertDiagnoses(ISSUE_DIAGNOSES, project, sent as LifecycleInternalEvent[]),
+					);
+				}
 				ctx.waitUntil(
 					Promise.allSettled(sent.map((event) => events.emit(project, event))).then(
 						async (results) => {
@@ -2180,6 +2247,12 @@ interface Env {
 	 */
 	ISSUES?: DurableObjectNamespace<IssuesDO>;
 	/**
+	 * Issues' AI diagnoses (API.md §5.22): one instance an alert of the site's
+	 * own code, or a person's ask, through the `AI` binding (and AI Gateway
+	 * where the project asks it). Without it, none is written.
+	 */
+	ISSUE_DIAGNOSES?: Workflow<DiagnosisParams>;
+	/**
 	 * Symbol sets' files (API.md §5.22): source maps posthog-cli uploads, and
 	 * those fetched from scripts' URLs, under `symbolsets/`. Without it, maps
 	 * are still fetched, but not kept, and nothing can be uploaded.
@@ -2845,6 +2918,17 @@ const worker = {
 					? { flags: objectFlagStore(env.FLAGS, project.id), flagsCache: caches.default }
 					: {}),
 				...(env.ISSUES ? { issues: objectIssueStore(env.ISSUES, project.id) } : {}),
+				// An issue's AI diagnosis asked for by a person, run as a Workflow instance (§5.22).
+				...(env.ISSUES && env.ISSUE_DIAGNOSES
+					? {
+							diagnose: (asked: string, issueId: string) =>
+								startAskedDiagnosis(
+									env.ISSUE_DIAGNOSES as Workflow<DiagnosisParams>,
+									asked,
+									issueId,
+								),
+						}
+					: {}),
 				// Its Workers' errors as Cloudflare's Issues deliver them, read back with its connection (§5.22).
 				...(env.ISSUES
 					? {
@@ -3213,7 +3297,22 @@ const worker = {
 		// A shard's notices its alarm sent (§5.22): handed to the project's internal destinations.
 		const notices = batch.messages.filter((message) => isIssueNoticeMessage(message.body));
 		if (notices.length > 0) {
-			await sendIssueNotices(internalEventsOf(env), notices as Array<Message<IssueNoticeMessage>>);
+			const sent = notices as Array<Message<IssueNoticeMessage>>;
+			// A late alert of the site's own code diagnosed as the Worker's would have been: once (§5.22).
+			if (env.ISSUE_DIAGNOSES) {
+				const byProject = new Map<string, LifecycleInternalEvent[]>();
+				for (const message of sent) {
+					const list = byProject.get(message.body.project) ?? [];
+					list.push(message.body.event);
+					byProject.set(message.body.project, list);
+				}
+				await Promise.all(
+					[...byProject].map(([project, events]) =>
+						startAlertDiagnoses(env.ISSUE_DIAGNOSES as Workflow<DiagnosisParams>, project, events),
+					),
+				);
+			}
+			await sendIssueNotices(internalEventsOf(env), sent);
 			if (notices.length === batch.messages.length) return;
 		}
 		const invocations = batch.messages.filter(

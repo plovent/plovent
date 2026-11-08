@@ -5157,6 +5157,62 @@ export const Incident = v.pipe(
 
 export const IncidentList = v.object({ results: v.array(Incident) });
 
+/** An issue's AI diagnosis (§5.22): PostHog's four summary fields, and how it was written. */
+export const IssueDiagnosis = v.object({
+	state: v.pipe(
+		v.picklist(["running", "ready", "failed"]),
+		v.description("Being written, written, or failed (`reason` says why)"),
+	),
+	summary: v.nullable(
+		v.object({
+			what_happened: v.string(),
+			likely_cause: v.pipe(
+				v.string(),
+				v.description('A hypothesis, starting "Likely" or "Possibly"'),
+			),
+			who_is_affected: v.string(),
+			suggested_next_step: v.string(),
+		}),
+	),
+	reason: v.nullable(v.string()),
+	incident_id: v.pipe(
+		v.nullable(v.string()),
+		v.description("The incident it was written for, where the issue had one"),
+	),
+	provider: v.string(),
+	model: v.string(),
+	sources: v.pipe(
+		v.array(v.string()),
+		v.description(
+			"What the model read: issue, exception, stack, release, incident, recording, server_occurrences, worker_logs",
+		),
+	),
+	by: v.pipe(v.picklist(["incident", "person"]), v.description("An alert's incident, or a person")),
+	started_at: v.string(),
+	finished_at: v.nullable(v.string()),
+	cost_usd: v.pipe(
+		v.nullable(v.number()),
+		v.description("What the call cost at the model's list price, where known"),
+	),
+	ai_generated: v.pipe(
+		v.literal(true),
+		v.description("Written by a model from data visitors and servers sent: a hypothesis to check"),
+	),
+});
+
+export const IssueDiagnosisAnswer = v.object({ diagnosis: v.nullable(IssueDiagnosis) });
+
+export const DiagnosisConfig = v.object({
+	enabled: v.boolean(),
+	provider: v.picklist(["workers_ai", "ai_gateway"]),
+	model: v.nullable(v.string()),
+	model_used: v.pipe(
+		v.string(),
+		v.description("The model diagnoses run: `model`, else the default"),
+	),
+	daily_limit: v.number(),
+});
+
 /** Where an hour's live issue counts and the events table's differed (§5.22). */
 export const DriftList = v.object({
 	results: v.array(

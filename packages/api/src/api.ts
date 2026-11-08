@@ -110,6 +110,12 @@ import {
 	setCloudflareConnection,
 } from "./cloudflareissues.ts";
 import {
+	diagnosisConfigJson,
+	diagnosisJson,
+	diagnosisRefused,
+	readDiagnosisConfigChange,
+} from "./issuediagnosis.ts";
+import {
 	CLOUDFLARE_OBSERVABILITY,
 	issuesAnswered,
 	readSpikeConfigChange,
@@ -858,6 +864,12 @@ export interface ApiOptions {
 	 * connection cannot be set, and deliveries answer `not_configured`.
 	 */
 	cloudflare?: CloudflareDeps;
+	/**
+	 * Where an issue's AI diagnosis runs: the `ISSUE_DIAGNOSES` Workflow, an
+	 * instance started for the issue (§5.22). Without it, a diagnosis cannot
+	 * be asked for, and none is written.
+	 */
+	diagnose?: (project: string, issueId: string) => Promise<void>;
 	/** Where subscriptions' deliveries run: the `SUBSCRIPTION_DELIVERIES` Workflow (§5.40). Without it, they are kept and never sent, and `features.subscriptions` is false. */
 	subscriptions?: SubscriptionsDeps;
 	/** Where a location keeps endpoints' definitions and answers (§5.36): the Cache API. Without it, every run asks. */
@@ -2975,6 +2987,49 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	listDrift: async (a) => json(await driftAnswer(issuesOf(a.options.issues), a.url)),
 	listIncidents: async (a) =>
 		json(await incidentsAnswer(issuesOf(a.options.issues), a.url, (a.options.now ?? Date.now)())),
+	issueDiagnosis: async (a) => {
+		const id = issueIdOf(a.id);
+		const store = issuesOf(a.options.issues);
+		if (!(await store.getIssue(id))) throw noIssue(a.id);
+		return json({ diagnosis: diagnosisJson(await store.diagnosis(id)) });
+	},
+	diagnoseIssue: async (a) => {
+		const id = issueIdOf(a.id);
+		const store = issuesOf(a.options.issues);
+		const diagnose = a.options.diagnose;
+		if (!diagnose) throw notConfigured("Diagnoses need the deployment's ISSUE_DIAGNOSES Workflow");
+		if (!(await store.getIssue(id))) throw noIssue(a.id);
+		// Claimed here, so a refusal is answered; the Workflow writes what was claimed.
+		const [incident] = await store.incidents(1, id);
+		const claim = await store.claimDiagnosis(
+			{ issue_id: id, incident_id: incident?.id ?? null, by: "person", again: true },
+			a.now(),
+		);
+		if (!claim.claimed) throw diagnosisRefused(claim.reason);
+		const running = await store.diagnosis(id);
+		try {
+			await diagnose(projectOf(a.env), id);
+		} catch (error) {
+			if (running) {
+				await store.finishDiagnosis({
+					...running,
+					state: "failed",
+					reason: "the diagnosis could not be started",
+					finished_at: a.now(),
+				});
+			}
+			throw error;
+		}
+		return json({ diagnosis: diagnosisJson(running) }, 202);
+	},
+	diagnosisConfig: async (a) =>
+		json(diagnosisConfigJson(await issuesOf(a.options.issues).diagnosisConfig())),
+	updateDiagnosisConfig: async (a) => {
+		const change = readDiagnosisConfigChange(await readBody(a.request));
+		return json(
+			diagnosisConfigJson(await issuesOf(a.options.issues).updateDiagnosisConfig(change)),
+		);
+	},
 	thresholdConfig: async (a) =>
 		json(thresholdConfigJson(await issuesOf(a.options.issues).thresholdConfig())),
 	updateThresholdConfig: async (a) => {
@@ -6586,5 +6641,65 @@ function tokenOf(record: TokenRecord, defaultProjects: string[]) {
 		projects: record.projects ?? defaultProjects,
 		template: record.template,
 		limited: record.limited,
+	};
+}
+
+/**
+ * What an issue's diagnosis reads through the API's own answers (§5.22):
+ * the issue's latest stored exception, as `error_issues` serves it,
+ * translated where its stack was stored pending; and a session's recording's
+ * timeline, as `GET /v0/recordings/{id}/timeline` answers it, masked as the
+ * project's settings say. Each null where it cannot be read.
+ */
+export function diagnosisReads(
+	env: ApiEnv,
+	options: ApiOptions,
+): {
+	latestException: (issueId: string) => Promise<Record<string, unknown> | null>;
+	timeline: (sessionId: string) => Promise<unknown>;
+} {
+	const now = options.now ?? Date.now;
+	return {
+		latestException: async (issueId) => {
+			try {
+				const answer = (await askSaved(env, options, {
+					kind: "error_issues",
+					search: issueId,
+					last_event: true,
+					aggregations: false,
+					limit: 1,
+				})) as {
+					results?: {
+						issues?: Array<{ id?: string; last_event?: { properties?: unknown } | null }>;
+					};
+				};
+				const found = answer.results?.issues?.find((one) => one.id === issueId);
+				const raw = found?.last_event?.properties;
+				const parsed: unknown = typeof raw === "string" ? JSON.parse(raw) : raw;
+				return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+					? (parsed as Record<string, unknown>)
+					: null;
+			} catch (error) {
+				console.error("a diagnosis read no latest exception", error);
+				return null;
+			}
+		},
+		timeline: async (sessionId) => {
+			if (!options.recordings) return null;
+			try {
+				const settings = options.flags ? settingsOf(await options.flags.projectSettings()) : null;
+				const answer = await recordingTimeline(
+					sessionId,
+					new URL("https://plovent.invalid/?limit=200"),
+					options.recordings,
+					answering(env, options, now),
+					settings?.session_recording_masking_config ?? null,
+				);
+				return Array.isArray(answer.entries) && answer.entries.length === 0 ? null : answer;
+			} catch (error) {
+				console.error("a diagnosis read no timeline", error);
+				return null;
+			}
+		},
 	};
 }

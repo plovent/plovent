@@ -221,6 +221,9 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 		"where live issue counts and the table's differed, kept in the issues object",
 	"/v0/error_tracking/threshold_config":
 		"a project's threshold, Plovent's own, kept in the issues object",
+	"/v0/error_tracking/issues/{id}/diagnosis":
+		"an issue's AI diagnosis, a model's text kept in the issues object",
+	"/v0/error_tracking/diagnosis_config": "a project's diagnosis config, kept in the issues object",
 	"/v0/error_tracking/cloudflare":
 		"a project's link to Cloudflare Workers Issues, kept in the issues object (API.md §5.22)",
 	"/v0/error_tracking/cloudflare/webhook": "Cloudflare's deliveries, which PostHog has none of",

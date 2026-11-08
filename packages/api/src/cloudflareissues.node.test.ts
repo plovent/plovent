@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 import {
 	type CloudflareEvent,
 	type LinkItem,
+	cloudflareSealedFor,
 	memoryIssueStore,
 	uuidV7,
 	readCloudflareDelivery,
@@ -26,6 +27,7 @@ import {
 	CLOUDFLARE_POLL_QUIET_MS,
 	type CloudflareDeps,
 	type CloudflareReadJob,
+	readWorkerLogs,
 	runCloudflareRead,
 } from "./cloudflareissues.ts";
 import type { Recordings } from "./recordings.ts";
@@ -654,5 +656,120 @@ describe("the Worker's errors, joined", () => {
 			"a47eb99cdc207ac0",
 		]);
 		expect(view.body.search).toEqual([session, "a47eb9ab6e0fc481", "a47eb99cdc207ac0"]);
+	});
+});
+
+describe("the Worker's logs for an issue's requests, read for its diagnosis", () => {
+	it("asks Workers Observability by Ray ID without the data centre, and reads each line, a structured one's fields too", async () => {
+		const box = await secretBox(KEY);
+		const store = memoryIssueStore();
+		await store.putCloudflareConnection({
+			account_id: ACCOUNT,
+			sealed: await box.seal(
+				{ api_token: TOKEN, webhook_secret: SECRET },
+				cloudflareSealedFor("test"),
+			),
+			created_at: NOW,
+			updated_at: NOW,
+			last_delivery_at: null,
+			last_error: null,
+			last_error_at: null,
+		});
+		const asked: Array<{ url: string; auth: string | null; body: Json }> = [];
+		const fetch = async (url: string, init?: RequestInit) => {
+			asked.push({
+				url,
+				auth: new Headers(init?.headers).get("authorization"),
+				body: JSON.parse(String(init?.body)) as Json,
+			});
+			// As plovent-test's logs answered 2026-11-08.
+			return Response.json({
+				success: true,
+				result: {
+					events: {
+						count: 2,
+						events: [
+							{
+								$metadata: { rayId: "8f00000000000002", level: "warn", message: "" },
+								$workers: { scriptName: "shop-api" },
+								source: { level: "warn", msg: "D1 slow" },
+								timestamp: NOW + 5,
+								dataset: "cloudflare-workers",
+							},
+							{
+								$metadata: { rayId: "8f00000000000002", level: "info", message: "POST /order" },
+								$workers: { scriptName: "shop-api", outcome: "exception" },
+								timestamp: NOW,
+								dataset: "cloudflare-workers",
+							},
+						],
+					},
+				},
+			});
+		};
+		const logs = await readWorkerLogs(
+			"test",
+			store,
+			{ box, fetch, apiBase: API },
+			["8F00000000000002-LHR", "8f00000000000002"],
+			NOW,
+		);
+		expect(asked).toHaveLength(1);
+		expect(asked[0]?.url).toBe(`${API}/accounts/${ACCOUNT}/workers/observability/telemetry/query`);
+		expect(asked[0]?.auth).toBe(`Bearer ${TOKEN}`);
+		expect(asked[0]?.body).toMatchObject({
+			view: "events",
+			timeframe: { from: NOW - 30 * 60_000, to: NOW + 30 * 60_000 },
+			parameters: {
+				filters: [
+					{ key: "$metadata.rayId", operation: "eq", type: "string", value: "8f00000000000002" },
+				],
+				filterCombination: "or",
+			},
+		});
+		expect(logs).toEqual([
+			{
+				at: new Date(NOW).toISOString(),
+				ray_id: "8f00000000000002",
+				worker: "shop-api",
+				level: "info",
+				message: "POST /order",
+				outcome: "exception",
+			},
+			{
+				at: new Date(NOW + 5).toISOString(),
+				ray_id: "8f00000000000002",
+				worker: "shop-api",
+				level: "warn",
+				message: '{"level":"warn","msg":"D1 slow"}',
+				outcome: null,
+			},
+		]);
+	});
+
+	it("reads none without a connection, a box, a Ray ID, or where Cloudflare refuses", async () => {
+		const box = await secretBox(KEY);
+		const store = memoryIssueStore();
+		const refuse = async () => new Response("no", { status: 403 });
+		expect(await readWorkerLogs("test", store, { box, fetch: refuse }, ["8f01"], NOW)).toBeNull();
+		await store.putCloudflareConnection({
+			account_id: ACCOUNT,
+			sealed: await box.seal(
+				{ api_token: TOKEN, webhook_secret: SECRET },
+				cloudflareSealedFor("test"),
+			),
+			created_at: NOW,
+			updated_at: NOW,
+			last_delivery_at: null,
+			last_error: null,
+			last_error_at: null,
+		});
+		expect(
+			await readWorkerLogs("test", store, { box: null, fetch: refuse }, ["8f01"], NOW),
+		).toBeNull();
+		expect(await readWorkerLogs("test", store, { box, fetch: refuse }, [], NOW)).toBeNull();
+		expect(await readWorkerLogs("test", store, { box, fetch: refuse }, ["8f01"], NOW)).toBeNull();
+		// Sealed for another project: does not open here.
+		expect(await readWorkerLogs("other", store, { box, fetch: refuse }, ["8f01"], NOW)).toBeNull();
 	});
 });

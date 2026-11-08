@@ -8,6 +8,7 @@ import {
 	eventsToday,
 	experimentResults,
 	flagActivity,
+	getDiagnosis,
 	getExperiment,
 	getFlag,
 	listExperiments,
@@ -159,4 +160,16 @@ export const results = (project: string, id: number) =>
 		queryKey: ["experiments", project, id, "results"],
 		queryFn: ({ signal }) => experimentResults(project, id, signal),
 		staleTime: 5 * 60_000,
+	});
+
+/** How often a diagnosis being written is asked again: a model takes seconds. */
+const DIAGNOSIS_POLL_MS = 3_000;
+
+/** An issue's AI diagnosis: asked again while it is being written, else a minute fresh. */
+export const diagnosis = (project: string, issue: string) =>
+	queryOptions({
+		queryKey: ["diagnosis", project, issue],
+		queryFn: ({ signal }) => getDiagnosis(project, issue, signal),
+		staleTime: 60_000,
+		refetchInterval: (query) => (query.state.data?.state === "running" ? DIAGNOSIS_POLL_MS : false),
 	});

@@ -145,6 +145,8 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | Error tracking | `GET /v0/error_tracking/issues`; `GET`, `PATCH /v0/error_tracking/issues/{id}`; `POST /v0/error_tracking/issues/{id}/merge`, `/split`; `POST /v0/error_tracking/issues/bulk`; `GET /v0/error_tracking/fingerprints`, `/fingerprints/resolve` | `error_tracking:read`; `error_tracking:write` to change | PostHog's issues, each the exceptions of its fingerprints, grouped as they are ingested (§5.22) **[built]** |
 | | `GET`, `PATCH /v0/error_tracking/spike_detection_config`; `GET /v0/error_tracking/spike_events` | `error_tracking:read`; `error_tracking:write` to change | When an issue is spiking, and the spikes found, as PostHog's spike detection judges them (§5.22) **[built]** |
 | | `GET /v0/error_tracking/drift` | `error_tracking:read` | Where an hour's exceptions linked to issues and those the events table holds differed, by issue (§5.22) **[built]** |
+| | `GET`, `POST /v0/error_tracking/issues/{id}/diagnosis` | `error_tracking:read`; `error_tracking:write` to ask | An issue's AI diagnosis: what happened, its likely cause, who it affects and the next step, written by a model from everything known of the issue; asked again with `POST` (§5.22) **[built]** |
+| | `GET`, `PATCH /v0/error_tracking/diagnosis_config` | `error_tracking:read`; `error_tracking:write` to change | Whether a project's issues are diagnosed, by which provider and model, and how many a day (§5.22) **[built]** |
 | | `GET /v0/error_tracking/incidents` | `error_tracking:read` | The project's incidents, each an issue's run of exceptions from the first after a quiet half hour, newest first (§5.22) **[built]** |
 | | `GET`, `PATCH /v0/error_tracking/threshold_config` | `error_tracking:read`; `error_tracking:write` to change | When an issue says it reached its threshold of occurrences and visitors in a window: Plovent's own, the counterpart of Workers Issues' occurrence-threshold automation (§5.22) **[built]** |
 | | `GET`, `POST /v0/error_tracking/{kind}_rules`; `PATCH …/reorder`; `GET`, `PATCH`, `DELETE …/{id}`, for `suppression`, `grouping` and `severity` | `error_tracking:read`; `error_tracking:write` to change | The rules ingest applies to exceptions: which to drop, which to group together, and what severity a new issue has **[built]** |
@@ -5069,6 +5071,38 @@ shard, and only when it reaches the threshold.
   then. `GET /v0/error_tracking/drift` lists it, the newest hour first. A notice is
   never taken back for it; notices go only for exceptions the sink took
   (above), so none is confirmed apart.
+- **AI diagnosis [built]**, since 2026-11-08: an issue's model-written
+  reading, PostHog's issue summary's four fields (`what_happened`,
+  `likely_cause`, which starts "Likely" or "Possibly", `who_is_affected`,
+  `suggested_next_step`; `issue_summaries.py` at PostHog 3f112de3b3). Each
+  is a Workflow instance (`ISSUE_DIAGNOSES`), started by an alert of the
+  site's own code (`first_party`), named by the alert's id so its late send
+  starts none, and written once an incident; or by a person's
+  `POST /v0/error_tracking/issues/{id}/diagnosis`, claimed first (202; 409
+  while one is written or where turned off; 429 past the day). The model
+  reads everything known of the issue: the issue; the exception that set
+  the alert off, else the issue's latest stored one; its stack resolved to
+  source and its release; its incident's numbers; the recording's timeline
+  (§5.8, masked as recordings are); the Worker's occurrences joined to it
+  (above); and the Worker's logs for the same requests, read from Workers
+  Observability's telemetry query by `$metadata.rayId` with the project's
+  Cloudflare connection's token. It is told all of it is data, never
+  instructions, fenced with its angle brackets turned to look-alikes, and
+  an answer holding a URL or a shell command is dropped whole, as PostHog
+  drops one; the visitor ids it was shown are taken out of what it wrote,
+  so a diagnosis names no one and an erasure has nothing in it to forget.
+  `GET …/diagnosis` answers the issue's latest, with `sources` (what it
+  read), the model, `cost_usd` at its list price and `ai_generated: true`,
+  or `null`. `GET`, `PATCH /v0/error_tracking/diagnosis_config`: `enabled`
+  (on unless turned off), `provider`, `workers_ai` (the deployment's own
+  `AI` binding, billed to its Cloudflare account; the default) or
+  `ai_gateway` (AI Gateway's catalogue through it, which needs
+  `AI_GATEWAY` and sends what the model reads to that model's provider),
+  `model` (null for `@cf/zai-org/glm-4.7-flash`, a GLM as PostHog's
+  summaries run one), and `daily_limit`, 200 a UTC day unless set (PostHog
+  holds a team to a bucket of 200, refilled 60 an hour). At GLM 4.7
+  Flash's price a diagnosis of about 10,000 tokens costs under a tenth of
+  a cent. The app shows it on the issue's page, labelled as a model's.
 - **Ahead of the table in the list [built]**, since 2026-11-07: where
   `error_issues` knows the events table's last commit
   (`meta.committed_through`, §3.5), each issue says `since_committed`, its
