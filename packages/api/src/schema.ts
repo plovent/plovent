@@ -6795,6 +6795,14 @@ export const Meta = v.object({
 	rollup_declined: v.optional(v.string()),
 	cached: v.boolean(),
 	computed_at: v.optional(v.string()),
+	committed_through: v.optional(
+		v.pipe(
+			v.string(),
+			v.description(
+				"When the events table last took a commit, as of the answer's computing: it holds the events ingested before about then, and none after. Live counts (error tracking's `live`) run ahead of it. Absent where the answer reads no events, or the deployment cannot read the table's manifests.",
+			),
+		),
+	),
 	scanned_bytes: v.optional(v.number()),
 	files_scanned: v.optional(v.number()),
 	estimate: v.optional(Estimate),

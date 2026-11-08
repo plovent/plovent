@@ -4127,6 +4127,53 @@ describe("pricing", () => {
 		expect(plans).toHaveLength(0);
 	});
 
+	it("says when the events table it read last took a commit: a cached answer's, as of its computing", async () => {
+		const committed = NOW - 90_000;
+		const withCommit = async () => ({ ...files, committed_at: committed });
+		const { run } = engine();
+		const fresh = setup({
+			options: {
+				tokens: new MemoryTokenStore(),
+				now: () => NOW,
+				engine: run,
+				tableFiles: withCommit,
+			},
+		});
+		const answer = await fresh.call("POST", "/v0/query", { token: ADMIN, body });
+		expect(answer.status).toBe(200);
+		expect(at(answer.body, "meta.committed_through")).toBe(
+			new Date(committed).toISOString().replace(".000Z", "Z"),
+		);
+		// Computed before that commit and kept since: what it holds is what was committed then.
+		const computed = NOW - 600_000;
+		const cachedRun: QueryEngine = {
+			run: async () => ({ rows: [], cached: true, computed_at: computed }),
+		};
+		const cached = setup({
+			options: {
+				tokens: new MemoryTokenStore(),
+				now: () => NOW,
+				engine: cachedRun,
+				tableFiles: withCommit,
+			},
+		});
+		const kept = await cached.call("POST", "/v0/query", { token: ADMIN, body });
+		expect(at(kept.body, "meta.committed_through")).toBe(
+			new Date(computed).toISOString().replace(".000Z", "Z"),
+		);
+		// Without the commit's time, or for a dry run, it says nothing of it.
+		const unsaid = setup({
+			options: { tokens: new MemoryTokenStore(), now: () => NOW, engine: run, tableFiles },
+		});
+		const none = await unsaid.call("POST", "/v0/query", { token: ADMIN, body });
+		expect(at(none.body, "meta.committed_through")).toBeUndefined();
+		const dry = await fresh.call("POST", "/v0/query", {
+			token: ADMIN,
+			body: { ...body, dry_run: true },
+		});
+		expect(at(dry.body, "meta.committed_through")).toBeUndefined();
+	});
+
 	it("holds a question that prices to its estimate against the hour, not its whole budget", async () => {
 		const tokens = new MemoryTokenStore();
 		const { run } = engine();

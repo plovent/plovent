@@ -77,6 +77,8 @@ export interface DataFile {
 
 export interface TableFiles {
 	snapshot_id: string | null;
+	/** When that snapshot was committed, epoch ms, where the catalog said. */
+	committed_at?: number;
 	files: DataFile[];
 	/** The snapshot's manifest list, in bytes: every scan reads it. */
 	list_bytes?: number;

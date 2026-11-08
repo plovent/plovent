@@ -606,6 +606,7 @@ Every answer has three parts:
 | `rollup_until` | Where a `mixed` answer switched from the rollup to raw events **[built]** |
 | `rollup_declined` | Why the rollup did not answer, when it could have **[built]** |
 | `cached`, `computed_at` | Whether the answer came from the cache, and when it was computed **[built]** |
+| `committed_through` | When the events table last took a commit, as of the answer's computing: the answer holds the events ingested before about then, and none after. Read from the table's manifests, kept a minute; absent where the answer reads no events or the manifests can't be read. Error tracking's `live` counts run ahead of it (§5.22) **[built]**, since 2026-11-07 |
 | `scanned_bytes`, `files_scanned` | What Basin SQL read **[built]** |
 | `estimate` | What the server expected it to read: `bytes`, `billed_bytes`, `cost_usd` and `files` (§3.9) **[built]** |
 | `truncated` | A question's answer reached 100,000 rows. The cell limit (§3.10) refuses a question that could, so this is a fault to report **[built]** |

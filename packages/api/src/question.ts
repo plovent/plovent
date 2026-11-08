@@ -630,7 +630,28 @@ function cellsWithin(cells: number, what: string): void {
 
 export type Outcome =
 	| { dry: true; chosen: Chosen; estimate: Estimate | null }
-	| { dry: false; answered: Answered; estimate: Estimate | null };
+	| {
+			dry: false;
+			answered: Answered;
+			estimate: Estimate | null;
+			/** When the events table it read last took a commit, epoch ms, where its manifests say. */
+			committed_at?: number;
+	  };
+
+/**
+ * When the events table last took a commit, where `plan` reads it and the
+ * manifests can be read: from the files pricing read, kept a minute. What
+ * an answer says it holds the events of (`committed_through`).
+ */
+async function committedOf(plan: QueryPlan, answering: Answering): Promise<number | undefined> {
+	if (!answering.tableFiles || !plan.scans?.some((scan) => scan.table === "events"))
+		return undefined;
+	try {
+		return (await answering.tableFiles("events")).committed_at;
+	} catch {
+		return undefined;
+	}
+}
 
 /**
  * Chooses the plan, prices it, and runs it unless it is a dry run or over its
@@ -680,14 +701,21 @@ export async function answerAll(
 	if (question.dry_run) {
 		return chosen.map((one, i) => ({ dry: true, chosen: one, estimate: estimates[i] ?? null }));
 	}
-	const answered = await Promise.all(
-		chosen.map((one) => runOne(one, question.refresh === true, answering)),
-	);
+	const [answered, committed] = await Promise.all([
+		Promise.all(chosen.map((one) => runOne(one, question.refresh === true, answering))),
+		Promise.all(chosen.map((one) => committedOf(one.plan, answering))),
+	]);
 	return answered.map((one, i) => {
 		// A cached answer read nothing.
 		const read = one.result.cached ? 0 : (one.result.scanned_bytes ?? 0);
 		if (answering.meter && read > 0) answering.meter.charge(read);
-		return { dry: false, answered: one, estimate: estimates[i] ?? null };
+		const at = committed[i];
+		return {
+			dry: false,
+			answered: one,
+			estimate: estimates[i] ?? null,
+			...(at === undefined ? {} : { committed_at: at }),
+		};
 	});
 }
 
@@ -904,6 +932,11 @@ export function outcomeMeta(outcome: Outcome, zone: Zone): Record<string, unknow
 			}
 		: undefined;
 	const result = outcome.dry ? null : outcome.answered.result;
+	// What the answer holds: the table's commits up to when it was computed, a cached one's then.
+	const committed =
+		outcome.dry || outcome.committed_at === undefined
+			? undefined
+			: Math.min(outcome.committed_at, result?.computed_at ?? outcome.committed_at);
 	return {
 		window: { from: zone.iso(window.from.getTime()), to: zone.iso(window.to.getTime()) },
 		timezone: zone.name,
@@ -914,6 +947,7 @@ export function outcomeMeta(outcome: Outcome, zone: Zone): Record<string, unknow
 		...(result?.computed_at === undefined
 			? {}
 			: { computed_at: new Date(result.computed_at).toISOString().replace(".000Z", "Z") }),
+		...(committed === undefined ? {} : { committed_through: zone.iso(committed) }),
 		...(result?.scanned_bytes === undefined ? {} : { scanned_bytes: result.scanned_bytes }),
 		...(result?.files_scanned === undefined ? {} : { files_scanned: result.files_scanned }),
 		...(estimate ? { estimate } : {}),

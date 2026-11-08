@@ -70,6 +70,12 @@ export interface DataFile {
 export interface TableFiles {
 	/** The snapshot read, as text: an id is 64 bits. Null for a table never written. */
 	snapshot_id: string | null;
+	/**
+	 * When that snapshot was committed, epoch ms: what the table holds is
+	 * what was written to it before about then. Absent for a table never
+	 * written, and in what was kept before it was read.
+	 */
+	committed_at?: number;
 	files: DataFile[];
 	/** The snapshot's manifest list, in bytes: every scan of the table reads it. */
 	list_bytes?: number;
@@ -292,6 +298,7 @@ async function filesOf(
 	const results = await bounded(manifests, options.concurrency ?? 8, read);
 	return {
 		snapshot_id: String(snapshot["snapshot-id"]),
+		committed_at: snapshot["timestamp-ms"],
 		files: results.flat(),
 		list_bytes: list.length,
 		manifests: manifests.map((manifest) => manifest.size),
