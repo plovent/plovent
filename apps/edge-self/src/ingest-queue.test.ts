@@ -334,11 +334,16 @@ describe("capture behind a queue: exceptions ahead of the rest (the urgent error
 	});
 
 	it.each([
-		["before", ["urgent", "ingest"]],
-		["after", ["ingest", "urgent"]],
+		["before", ["urgent", "ingest"], "anon", true],
+		["after", ["ingest", "urgent"], "anon", true],
+		// Sent just after the login, under the new id, which has no person yet.
+		["before", ["urgent", "ingest"], "user", false],
+		["after", ["ingest", "urgent"], "user", false],
+		["before", ["urgent", "ingest"], "anon", false],
+		["after", ["ingest", "urgent"], "anon", false],
 	] as const)(
-		"puts an exception ingested %s the $identify sent with it on the identified person",
-		async (_when, order) => {
+		"puts an exception ingested %s the $identify sent with it (queues %j) under %s on the identified person, the login known before: %s",
+		async (_when, order, thrownBy, known) => {
 			const overrides: PersonOverride[] = [];
 			const people = new PersonLayer({
 				objects: new MemoryPersonObjects({ overrides: (made) => overrides.push(...made) }).get,
@@ -349,9 +354,13 @@ describe("capture behind a queue: exceptions ahead of the rest (the urgent error
 				const { batch } = fakeBatch([{ ...base, payload: { ...base.payload, events } }]);
 				await consumeIngest(batch, ingest.options);
 			};
-			// Both ids have a person already, so the $identify merges them.
+			// Where the login is known, both ids have a person already, so the $identify merges them;
+			// where not, the $identify gives the anonymous person the login, unless the exception
+			// made the login a person first.
 			await consume([
-				{ event: "$pageview", uuid: uuid(1), distinct_id: "user", properties: {} },
+				...(known
+					? [{ event: "$pageview", uuid: uuid(1), distinct_id: "user", properties: {} }]
+					: []),
 				{ event: "$pageview", uuid: uuid(2), distinct_id: "anon", properties: {} },
 			]);
 			const parts = urgentOf({
@@ -365,7 +374,7 @@ describe("capture behind a queue: exceptions ahead of the rest (the urgent error
 							distinct_id: "user",
 							properties: { $anon_distinct_id: "anon" },
 						},
-						{ event: "$exception", uuid: uuid(4), distinct_id: "anon", properties: {} },
+						{ event: "$exception", uuid: uuid(4), distinct_id: thrownBy, properties: {} },
 					],
 				},
 			});
@@ -381,7 +390,8 @@ describe("capture behind a queue: exceptions ahead of the rest (the urgent error
 				);
 			};
 			expect(personOf(uuid(4))).toBe(personOf(uuid(3)));
-			expect(personOf(uuid(4))).toBe(personOf(uuid(1)));
+			expect(personOf(uuid(4))).toBe(personOf(uuid(2)));
+			if (known) expect(personOf(uuid(4))).toBe(personOf(uuid(1)));
 		},
 	);
 });
