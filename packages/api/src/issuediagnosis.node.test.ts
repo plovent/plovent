@@ -5,7 +5,12 @@
  */
 
 import { type Diagnosis, type LinkItem, memoryIssueStore, uuidV7 } from "@plovent/error-tracking";
-import { type ChatRequest, ModelNotFoundError } from "@plovent/evaluations";
+import {
+	type ChatRequest,
+	ModelNotFoundError,
+	OutputTokenLimitError,
+	ProviderConnectionError,
+} from "@plovent/evaluations";
 import { describe, expect, it } from "vitest";
 import { type ApiEnv, handleApi } from "./api.ts";
 import {
@@ -238,6 +243,41 @@ describe("an issue's diagnosis, as a Workflow writes it", () => {
 		})) as Diagnosis;
 		expect(written.state).toBe("failed");
 		expect(written.reason).toContain("@cf/nope");
+	});
+
+	it("tries the model again only where it may pass: not for an answer cut off", async () => {
+		/** Steps as a Workflow retries them: three tries of a step that throws. */
+		const retrying: DiagnosisSteps = {
+			do: async (_name, _config, run) => {
+				for (let tries = 1; ; tries++) {
+					try {
+						return structuredClone(await run());
+					} catch (error) {
+						if (tries === 3) throw error;
+					}
+				}
+			},
+		};
+		for (const [error, calls, reason] of [
+			[new OutputTokenLimitError("cut off"), 1, "ran out of room"],
+			[new ProviderConnectionError("unreached"), 3, ""],
+		] as const) {
+			const { store, issueId } = await issueWithIncident();
+			const { kit: given } = kit(store);
+			let asked = 0;
+			given.complete = async () => {
+				asked++;
+				throw error;
+			};
+			const written = await runIssueDiagnosis(retrying, given, {
+				project: "test",
+				issue_id: issueId,
+				by: "incident",
+			});
+			expect(asked).toBe(calls);
+			expect(written?.state).toBe("failed");
+			if (reason) expect(written?.reason?.toLowerCase()).toContain(reason);
+		}
 	});
 
 	it("writes nothing for an incident it has written for, nor when turned off", async () => {

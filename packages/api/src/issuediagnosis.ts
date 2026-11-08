@@ -43,7 +43,11 @@ import {
 import {
 	type ChatRequest,
 	type ChatResponse,
+	LlmError,
+	ProviderConnectionError,
+	ProviderHttpError,
 	type ResponseFormat,
+	RetryableRateLimitError,
 	StructuredOutputParseError,
 	userFacingErrorMessage,
 	workersAiCost,
@@ -104,8 +108,12 @@ const CHARS = {
 	logs: 30_000,
 } as const;
 
-/** The most the model may write: four short fields. */
-const MAX_OUTPUT_TOKENS = 1_200;
+/**
+ * The most the model may write: four short fields, after its thinking. GLM
+ * 4.7 Flash reasons before it answers, and spent 1,200 tokens on that alone
+ * for a one-line exception on plovent-test (2026-11-08).
+ */
+const MAX_OUTPUT_TOKENS = 8_000;
 
 const FIELD_MAX = 1_500;
 
@@ -306,10 +314,26 @@ export function diagnosisMessage(input: DiagnosisInput): string {
 	return `<issue_data>\n${parts.join("\n\n")}\n</issue_data>`;
 }
 
+/** A diagnosis that failed for a reason already said in words. */
+class DiagnosisFailed extends Error {}
+
 /** Why a diagnosis failed, as its answer says it. */
 function failureOf(error: unknown): string {
-	if (error instanceof Error && error.message.startsWith("the diagnosis ")) return error.message;
+	if (error instanceof DiagnosisFailed) return error.message;
 	return userFacingErrorMessage(error);
+}
+
+/**
+ * Whether a model's failure may pass if tried again: a rate limit, the
+ * provider unreached or failing; not the model's own answer (cut off, not
+ * the fields), a model not found or refused, nor a prompt too long.
+ */
+function passing(error: unknown): boolean {
+	if (!(error instanceof LlmError)) return true;
+	if (error instanceof RetryableRateLimitError || error instanceof ProviderConnectionError) {
+		return true;
+	}
+	return error instanceof ProviderHttpError && (error.status === 429 || error.status >= 500);
 }
 
 /** A model's call as a step: tried three times, a minute apart at most. */
@@ -357,16 +381,23 @@ export async function runIssueDiagnosis(
 			gatherDiagnosis(kit, params, running.incident_id),
 		);
 		const answer = await steps.do("diagnose", MODEL_STEP, async () => {
-			const response = await kit.complete({
-				provider: config.provider,
-				model: diagnosisModelOf(config),
-				system: DIAGNOSIS_SYSTEM_PROMPT,
-				messages: [{ role: "user", content: diagnosisMessage(input) }],
-				responseFormat: SUMMARY_FORMAT,
-				maxTokens: MAX_OUTPUT_TOKENS,
-			});
+			let response: ChatResponse;
+			try {
+				response = await kit.complete({
+					provider: config.provider,
+					model: diagnosisModelOf(config),
+					system: DIAGNOSIS_SYSTEM_PROMPT,
+					messages: [{ role: "user", content: diagnosisMessage(input) }],
+					responseFormat: SUMMARY_FORMAT,
+					maxTokens: MAX_OUTPUT_TOKENS,
+				});
+			} catch (error) {
+				// Only what may pass a minute on is tried again: a model's own answer is not.
+				if (passing(error)) throw error;
+				return { failed: failureOf(error) };
+			}
 			const parsed = response.parsed as DiagnosisSummary | null;
-			if (!parsed) throw new StructuredOutputParseError("the diagnosis did not read as its fields");
+			if (!parsed) return { failed: "the diagnosis did not read as its fields" };
 			const cost =
 				config.provider === "workers_ai" ? workersAiCost(response.model, response.usage) : null;
 			return {
@@ -374,6 +405,7 @@ export async function runIssueDiagnosis(
 				cost: cost ? cost.input_cost_usd + cost.output_cost_usd : null,
 			};
 		});
+		if ("failed" in answer) throw new DiagnosisFailed(answer.failed);
 		const summary = withoutIds(answer.summary, input.ids);
 		const sources = Object.keys(input.sections) as DiagnosisSource[];
 		finished = safeSummary(summary)
