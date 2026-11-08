@@ -353,7 +353,12 @@ describe("a person who signed in, as Cloudflare names them, and erased", () => {
 			external: Array<Record<string, unknown>>;
 		};
 		expect(body.erased.distinct_ids).toEqual([ANONYMOUS, EMAIL]);
-		expect(body.issues).toEqual({ cloudflare_occurrences: 2, activity: 1, thresholds: 1 });
+		expect(body.issues).toEqual({
+			cloudflare_occurrences: 2,
+			activity: 1,
+			thresholds: 1,
+			incidents: 1,
+		});
 		// The Worker's occurrence events go with their other events: hidden and removed by their person ids.
 		for (const occurrence of occurrences) expect(body.person_ids).toContain(occurrence.person_id);
 		// What stays at Cloudflare, said: random ids, kept until they expire, leading to no one.
