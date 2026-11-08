@@ -148,6 +148,7 @@ describe("what an install makes", () => {
 			],
 			bucket: "acme-analytics-events",
 			ingestQueue: "acme-analytics-ingest",
+			urgentQueue: "acme-analytics-ingest-urgent",
 			ingestDeadLetters: "acme-analytics-ingest-dlq",
 			queue: "acme-analytics-destinations",
 			daily: "acme-analytics-daily",

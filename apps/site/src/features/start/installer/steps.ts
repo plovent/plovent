@@ -44,6 +44,8 @@ export interface Made {
 	catalog?: boolean;
 	/** The ingest queue, capture's batches on their way to ingest, and its dead-letter queue. */
 	ingestQueueId?: string;
+	/** The urgent queue, a batch's exceptions ahead of the rest (the urgent errors path's G4). */
+	urgentQueueId?: string;
 	deadLettersId?: string;
 	/** The destinations queue. */
 	queueId?: string;
@@ -62,6 +64,7 @@ export interface Made {
 		| "auth"
 		| "bucket"
 		| "ingest-queue"
+		| "urgent-queue"
 		| "dead-letters"
 		| "queue"
 		| "database"
@@ -95,6 +98,7 @@ export interface Made {
 	workflows: string[];
 	/** The edge Worker registered as the ingest queue's consumer, its dead letters', and the destinations queue's. */
 	ingestConsumer?: boolean;
+	urgentConsumer?: boolean;
 	deadLettersConsumer?: boolean;
 	consumer?: boolean;
 	routes?: boolean;
@@ -273,6 +277,10 @@ export async function queue(context: StepContext) {
 		made.ingestQueueId = await queueNamed(api, parts.ingestQueue, install.location);
 		await save();
 	}
+	if (!made.urgentQueueId) {
+		made.urgentQueueId = await queueNamed(api, parts.urgentQueue, install.location);
+		await save();
+	}
 	if (!made.deadLettersId) {
 		made.deadLettersId = await queueNamed(api, parts.ingestDeadLetters, install.location, {
 			message_retention_period: DEAD_LETTERS_KEPT_S,
@@ -319,6 +327,7 @@ export async function queue(context: StepContext) {
 	made.migrated = release.migrations.map((migration) => migration.name);
 	await save();
 	if (made.ingestQueueId) await tag(context, "ingest-queue", queueTagged(made.ingestQueueId));
+	if (made.urgentQueueId) await tag(context, "urgent-queue", queueTagged(made.urgentQueueId));
 	if (made.deadLettersId) await tag(context, "dead-letters", queueTagged(made.deadLettersId));
 	if (made.queueId) await tag(context, "queue", queueTagged(made.queueId));
 	if (made.databaseId && !made.kept?.database)
@@ -857,6 +866,16 @@ export async function schedule({ api, install, release }: StepContext) {
 }
 
 /** Registers a Worker as a queue's consumer, where it isn't already. */
+/**
+ * The urgent queue's consumer, as its wrangler config says: 25 at a time,
+ * delivered without waiting to fill, retried as the ingest queue's are, into
+ * the same dead letters.
+ */
+export const URGENT_CONSUMER = (parts: { ingestDeadLetters: string }) => ({
+	dead_letter_queue: parts.ingestDeadLetters,
+	settings: { batch_size: 25, max_retries: 20, max_wait_time_ms: 0 },
+});
+
 export async function consume(
 	api: Rest,
 	queueId: string | undefined,
@@ -948,6 +967,12 @@ async function workers(context: StepContext) {
 			settings: { batch_size: 100, max_retries: 20, max_wait_time_ms: 1000 },
 		});
 		made.ingestConsumer = true;
+		await save();
+	}
+	// Its exceptions', 25 at a time and delivered without waiting, into the same dead letters.
+	if (!made.urgentConsumer && made.urgentQueueId) {
+		await consume(api, made.urgentQueueId, parts.worker, URGENT_CONSUMER(parts));
+		made.urgentConsumer = true;
 		await save();
 	}
 	// Its dead letters kept in the bucket and sent again by the hourly cron (dead-letters.ts).

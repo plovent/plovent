@@ -64,6 +64,7 @@ import {
 	TABLES_SECRETS,
 	tablesPolicies,
 	upload,
+	URGENT_CONSUMER,
 	uploadOf,
 	type UploadOptions,
 	WaitUntil,
@@ -596,6 +597,9 @@ async function updateWorkers(context: StepContext) {
 		dead_letter_queue: parts.ingestDeadLetters,
 		settings: { batch_size: 100, max_retries: 20, max_wait_time_ms: 1000 },
 	});
+	// An install made before the urgent queue has it from `prepare`, and its consumer here.
+	if (made.urgentQueueId)
+		await consume(api, made.urgentQueueId, parts.worker, URGENT_CONSUMER(parts));
 	await consume(api, made.deadLettersId, parts.worker, {
 		dead_letter_queue: null,
 		settings: { batch_size: 100, max_retries: 100, max_wait_time_ms: 5000 },

@@ -886,11 +886,13 @@ describe("an install, against a stand-in Cloudflare", () => {
 			cloudflare.made.queues.map(({ queue_name, jurisdiction }) => [queue_name, jurisdiction]),
 		).toEqual([
 			["acme-ingest", "eu"],
+			["acme-ingest-urgent", "eu"],
 			["acme-ingest-dlq", "eu"],
 			["acme-destinations", "eu"],
 		]);
 		// Dead letters kept 14 days, the longest Queues keeps a message; the others as Queues keeps them.
 		expect(cloudflare.made.queues.map((one) => one.settings)).toEqual([
+			undefined,
 			undefined,
 			{ message_retention_period: 1_209_600 },
 			undefined,
@@ -930,6 +932,13 @@ describe("an install, against a stand-in Cloudflare", () => {
 				script: "acme",
 				dead_letter_queue: "acme-ingest-dlq",
 				settings: { batch_size: 100, max_retries: 20, max_wait_time_ms: 1000 },
+			},
+			// Its exceptions ahead of the rest: 25 at a time, delivered without waiting.
+			{
+				queue: "acme-ingest-urgent",
+				script: "acme",
+				dead_letter_queue: "acme-ingest-dlq",
+				settings: { batch_size: 25, max_retries: 20, max_wait_time_ms: 0 },
 			},
 			{
 				queue: "acme-ingest-dlq",
@@ -1026,10 +1035,11 @@ describe("an install, against a stand-in Cloudflare", () => {
 		expect(finished(installOf(state))).toBe(true);
 		expect(cloudflare.made.queues.map((one) => one.queue_name)).toEqual([
 			"acme-ingest",
+			"acme-ingest-urgent",
 			"acme-ingest-dlq",
 			"acme-destinations",
 		]);
-		expect(cloudflare.made.consumers).toHaveLength(3);
+		expect(cloudflare.made.consumers).toHaveLength(4);
 	});
 
 	it("tries again where the release's files didn't answer", async () => {
@@ -1837,6 +1847,7 @@ describe("an install's own object", () => {
 		expect(storage.size).toBe(0);
 		expect(cloudflare.made.queues.map((one) => one.queue_name)).toEqual([
 			"acme-ingest",
+			"acme-ingest-urgent",
 			"acme-ingest-dlq",
 			"acme-destinations",
 		]);
@@ -2034,6 +2045,7 @@ describe("uninstalling", () => {
 			"dead-letters",
 			"ingest-queue",
 			"queue",
+			"urgent-queue",
 			"worker",
 		]);
 		const ours = {
@@ -2327,6 +2339,24 @@ describe("an update, against a stand-in Cloudflare", () => {
 		expect(finished(installOf(state))).toBe(true);
 		expect(posted(cloudflare, calls, /^\/(tokens|pipelines)/u)).toEqual([]);
 		expect(cloudflare.calls.slice(calls).filter((call) => call.method === "DELETE")).toEqual([]);
+	});
+
+	it("gives an install made before the urgent queue the queue and its consumer", async () => {
+		const { cloudflare, clock } = await installed();
+		const urgent = cloudflare.made.queues.find((one) => one.queue_name === "acme-ingest-urgent");
+		cloudflare.made.queues.splice(cloudflare.made.queues.indexOf(urgent as never), 1);
+		cloudflare.made.consumers.splice(
+			cloudflare.made.consumers.findIndex((one) => one.queue_id === urgent?.queue_id),
+			1,
+		);
+		const state = beginUpdate(clock.now);
+		await run(state, cloudflare, { clock });
+		expect(finished(installOf(state))).toBe(true);
+		const made = cloudflare.made.queues.find((one) => one.queue_name === "acme-ingest-urgent");
+		expect(made).toMatchObject({ jurisdiction: "eu" });
+		expect(
+			cloudflare.made.consumers.filter((one) => one.queue_id === made?.queue_id),
+		).toMatchObject([{ script: "acme", settings: { batch_size: 25, max_wait_time_ms: 0 } }]);
 	});
 
 	it("refuses before changing anything where the account has no room for the new tables beside the old", async () => {

@@ -189,11 +189,12 @@ for identical data. See [query-lab/R2-LAYER.md](query-lab/R2-LAYER.md).
 **2. The queues and the database** the Workers bind, made once, each with
 `--jurisdiction eu` (or `us`, `fedramp`) where the deployment will have one,
 as none can be given one later. Capture sends each batch to the ingest queue,
-whose dead letters the Worker keeps in the bucket and sends again hourly
-(API.md §4.8):
+its exceptions ahead of the rest to the urgent one, whose dead letters the
+Worker keeps in the bucket and sends again hourly (API.md §4.8):
 
 ```sh
 pnpm exec wrangler queues create my-plovent-ingest
+pnpm exec wrangler queues create my-plovent-ingest-urgent
 pnpm exec wrangler queues create my-plovent-ingest-dlq --message-retention-period-secs 1209600
 pnpm exec wrangler queues create my-plovent-destinations
 pnpm exec wrangler d1 create my-plovent-auth

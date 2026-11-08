@@ -589,7 +589,12 @@ export async function preflight(
 	}
 	for (const script of [parts.worker, parts.auth])
 		if (await api.find(`/workers/scripts/${script}/settings`)) taken.add("worker");
-	for (const queue of [parts.ingestQueue, parts.ingestDeadLetters, parts.queue]) {
+	for (const queue of [
+		parts.ingestQueue,
+		parts.urgentQueue,
+		parts.ingestDeadLetters,
+		parts.queue,
+	]) {
 		const queues = await api.get<{ queue_name: string }[]>(
 			`/queues?name=${encodeURIComponent(queue)}`,
 		);

@@ -92,7 +92,7 @@ export async function uninstall(
 	}
 	// A consumer is its Worker's, and goes with it even from a queue that stays.
 	const queues: { queue_id: string; queue_name: string }[] = [];
-	const queueNames = [parts.ingestQueue, parts.ingestDeadLetters, parts.queue];
+	const queueNames = [parts.ingestQueue, parts.urgentQueue, parts.ingestDeadLetters, parts.queue];
 	for (const named of takes("queue") || takes("workers") ? queueNames : []) {
 		const found = await api.get<{ queue_id: string; queue_name: string }[]>(
 			`/queues?name=${encodeURIComponent(named)}`,

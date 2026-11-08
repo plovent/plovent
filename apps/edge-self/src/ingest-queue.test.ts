@@ -1,5 +1,6 @@
 import { type CapturedBatch, type EdgeOptions, handleRequest } from "@plovent/edge";
-import type { Event, PersonStep } from "@plovent/schema";
+import { MemoryPersonObjects, PersonLayer } from "@plovent/person";
+import type { Event, PersonOverride, PersonStep } from "@plovent/schema";
 import {
 	type IngestDeps,
 	keepsVisitor,
@@ -21,6 +22,7 @@ import {
 	type Spills,
 	type Stored,
 	stored,
+	urgentOf,
 } from "./ingest-queue.ts";
 
 const TOKEN = "phc_ingest";
@@ -236,6 +238,152 @@ describe("capture behind a queue: sending", () => {
 		} as unknown as Queue<CaptureMessage>;
 		await expect(enqueue([queue], captured(2))).rejects.toThrow("503");
 	});
+});
+
+describe("capture behind a queue: exceptions ahead of the rest (the urgent errors path's G4)", () => {
+	const mixed = (): CapturedBatch => {
+		const batch = captured(3);
+		const events = batch.payload.events.map((event, i) =>
+			i === 1 ? { ...event, event: "$exception" } : event,
+		);
+		return { ...batch, payload: { ...batch.payload, events } };
+	};
+	const names = (message: CaptureMessage | undefined) =>
+		(message as Stored).payload.events.map((event) => `${event.event} ${event.uuid}`);
+
+	it("sends a batch's exceptions to the urgent queue, the rest to the ingest queue, each keeping the batch", async () => {
+		const ingest = fakeQueue();
+		const urgent = fakeQueue();
+		await handoffOf({ INGEST_QUEUE: ingest.queue, INGEST_URGENT: urgent.queue })(mixed());
+		expect(names(urgent.sent[0])).toEqual([`$exception ${uuid(1)}`]);
+		expect(names(ingest.sent[0])).toEqual([`$pageview ${uuid(0)}`, `$pageview ${uuid(2)}`]);
+		const { events: _u, ...urgentRest } = (urgent.sent[0] as Stored).payload;
+		const { events: _i, ...ingestRest } = (ingest.sent[0] as Stored).payload;
+		expect(urgentRest).toEqual(ingestRest);
+		expect((urgent.sent[0] as Stored).received).toBe(RECEIVED);
+
+		// A batch of exceptions alone, or of none, is one message on one queue.
+		expect(urgentOf(captured(2))).toEqual({ urgent: null, rest: captured(2) });
+		const only = urgentOf({
+			...captured(1),
+			payload: {
+				...captured(1).payload,
+				events: [{ ...captured(1).payload.events[0], event: "$exception" }],
+			},
+		} as CapturedBatch);
+		expect(only.rest).toBeNull();
+	});
+
+	it("sends everything to the ingest queue without the urgent queue, or where it refuses", async () => {
+		const unbound = fakeQueue();
+		await handoffOf({ INGEST_QUEUE: unbound.queue })(mixed());
+		expect(unbound.sent.map(names)).toEqual([
+			[`$pageview ${uuid(0)}`, `$exception ${uuid(1)}`, `$pageview ${uuid(2)}`],
+		]);
+
+		const ingest = fakeQueue();
+		const refusing = {
+			send: async () => {
+				throw new Error("Queue send failed: 503");
+			},
+		} as unknown as Queue<CaptureMessage>;
+		await handoffOf({ INGEST_QUEUE: ingest.queue, INGEST_URGENT: refusing })(mixed());
+		expect(ingest.sent.flatMap(names).sort()).toEqual([
+			`$exception ${uuid(1)}`,
+			`$pageview ${uuid(0)}`,
+			`$pageview ${uuid(2)}`,
+		]);
+	});
+
+	it("still sends the exceptions of a visitor its budget leaves out, and none of the rest", async () => {
+		const ids = Array.from({ length: 64 }, (_, i) => `v${i}`);
+		const out = ids.find((id) => !keepsVisitor("p", id, 4)) as string;
+		const ingest = fakeQueue();
+		const urgent = fakeQueue();
+		const metered: UsageRecord[] = [];
+		const { options: base } = options();
+		const response = await handleRequest(
+			new Request("https://edge.test/posthog/batch/", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					api_key: TOKEN,
+					batch: [
+						{ event: "$pageview", distinct_id: out, uuid: uuid(1), properties: {} },
+						{ event: "$exception", distinct_id: out, uuid: uuid(2), properties: {} },
+					],
+				}),
+			}),
+			{
+				...base,
+				deps: {
+					...base.deps,
+					tenants: {
+						byToken: async (token: string) =>
+							token === TOKEN ? { project_id: "p", enabled: true, quota: null, sample: 4 } : null,
+					},
+					meter: { record: (_p, usage) => metered.push(usage) },
+				},
+				handoff: handoffOf({ INGEST_QUEUE: ingest.queue, INGEST_URGENT: urgent.queue }),
+			},
+		);
+		expect(response.status).toBe(200);
+		expect(ingest.sent).toEqual([]);
+		expect(urgent.sent.map(names)).toEqual([[`$exception ${uuid(2)}`]]);
+		expect(metered.reduce((n, usage) => n + (usage.sampled_out ?? 0), 0)).toBe(1);
+	});
+
+	it.each([
+		["before", ["urgent", "ingest"]],
+		["after", ["ingest", "urgent"]],
+	] as const)(
+		"puts an exception ingested %s the $identify sent with it on the identified person",
+		async (_when, order) => {
+			const overrides: PersonOverride[] = [];
+			const people = new PersonLayer({
+				objects: new MemoryPersonObjects({ overrides: (made) => overrides.push(...made) }).get,
+			});
+			const ingest = options({}, people as unknown as ReturnType<typeof layer>);
+			const consume = async (events: CapturedBatch["payload"]["events"]) => {
+				const base = captured(0);
+				const { batch } = fakeBatch([{ ...base, payload: { ...base.payload, events } }]);
+				await consumeIngest(batch, ingest.options);
+			};
+			// Both ids have a person already, so the $identify merges them.
+			await consume([
+				{ event: "$pageview", uuid: uuid(1), distinct_id: "user", properties: {} },
+				{ event: "$pageview", uuid: uuid(2), distinct_id: "anon", properties: {} },
+			]);
+			const parts = urgentOf({
+				...captured(0),
+				payload: {
+					...captured(0).payload,
+					events: [
+						{
+							event: "$identify",
+							uuid: uuid(3),
+							distinct_id: "user",
+							properties: { $anon_distinct_id: "anon" },
+						},
+						{ event: "$exception", uuid: uuid(4), distinct_id: "anon", properties: {} },
+					],
+				},
+			});
+			for (const queue of order) {
+				const part = queue === "urgent" ? parts.urgent : parts.rest;
+				await consume((part as CapturedBatch).payload.events);
+			}
+			const personOf = (id: string) => {
+				const event = ingest.stored.find((one) => one.event_id === id) as Event;
+				return (
+					overrides.find((one) => one.from_person_id === event.person_id)?.person_id ??
+					event.person_id
+				);
+			};
+			expect(personOf(uuid(4))).toBe(personOf(uuid(3)));
+			expect(personOf(uuid(4))).toBe(personOf(uuid(1)));
+		},
+	);
 });
 
 describe("capture behind a queue: the edge", () => {

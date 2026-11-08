@@ -6,7 +6,8 @@
  *
  * - **The names**, from `--name`: the deployment's Worker; `<name>-auth`, the
  *   auth Worker and its D1 database; the queues, `<name>-ingest`, its
- *   dead letters `<name>-ingest-dlq` and `<name>-destinations`; and each
+ *   exceptions' `<name>-ingest-urgent`, their dead letters
+ *   `<name>-ingest-dlq` and `<name>-destinations`; and each
  *   Workflow, `<name>-…`.
  * - **Where each is reached**: `--subdomain`, the account's workers.dev
  *   subdomain, for `https://<name>.<subdomain>.workers.dev` and its `-auth`

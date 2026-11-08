@@ -494,6 +494,11 @@
   // queue and ingests it, as wrangler.example.jsonc says. Made once:
   //   wrangler queues create plovent-test-ingest
   //   wrangler queues create plovent-test-ingest-dlq --message-retention-period-secs 1209600
+  // A batch's exceptions go ahead of the rest on INGEST_URGENT (the urgent
+  // errors path's G4), consumed as the ingest queue is but 25 at a time,
+  // delivered without waiting to fill, into the same dead-letter queue.
+  // Unbound, they go with the rest. Made once, as the ingest queue was:
+  //   wrangler queues create plovent-test-ingest-urgent
   // Destinations (API.md §5.25): ingest queues each event a function's
   // filters match; this Worker consumes the queue and runs them. Made once:
   //   wrangler queues create plovent-test-destinations
@@ -506,6 +511,7 @@
   "queues": {
     "producers": [
       { "binding": "INGEST_QUEUE", "queue": "plovent-test-ingest" },
+      { "binding": "INGEST_URGENT", "queue": "plovent-test-ingest-urgent" },
       { "binding": "DESTINATIONS_QUEUE", "queue": "plovent-test-destinations" },
       // { "binding": "EVALUATIONS_QUEUE", "queue": "plovent-test-evaluations" },
     ],
@@ -514,6 +520,13 @@
         "queue": "plovent-test-ingest",
         "max_batch_size": 100,
         "max_batch_timeout": 1,
+        "max_retries": 20,
+        "dead_letter_queue": "plovent-test-ingest-dlq",
+      },
+      {
+        "queue": "plovent-test-ingest-urgent",
+        "max_batch_size": 25,
+        "max_batch_timeout": 0,
         "max_retries": 20,
         "dead_letter_queue": "plovent-test-ingest-dlq",
       },

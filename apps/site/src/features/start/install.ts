@@ -114,6 +114,8 @@ export function partsOf(name: string) {
 		bucket: `${name}-events`,
 		/** Capture's batches, on their way to ingest, and those ingest gave up on. */
 		ingestQueue: `${name}-ingest`,
+		/** Where a batch's exceptions go ahead of the rest, consumed as the ingest queue is. */
+		urgentQueue: `${name}-ingest-urgent`,
 		ingestDeadLetters: `${name}-ingest-dlq`,
 		queue: `${name}-destinations`,
 		daily: `${name}-daily`,
@@ -184,7 +186,7 @@ export function stepsOf(name: string): Omit<Step, "state">[] {
 		{
 			id: "queue",
 			label: "Queues and D1 database",
-			detail: `${parts.ingestQueue} and ${parts.ingestDeadLetters} for capture, ${parts.queue} for alerts, ${parts.database} for signing in`,
+			detail: `${parts.ingestQueue}, ${parts.urgentQueue} and ${parts.ingestDeadLetters} for capture, ${parts.queue} for alerts, ${parts.database} for signing in`,
 		},
 		{
 			id: "tokens",

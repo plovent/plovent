@@ -20,6 +20,17 @@
  * numbered without gaps, each batch sent to one of them at random, so one
  * visitor sending a whole service's events (a server SDK) loads them all.
  *
+ * A batch's exceptions go ahead of the rest (the urgent errors path's G4):
+ * where `INGEST_URGENT` is bound, its `$exception` events are a batch of
+ * their own on it, the rest of the request's batch with them, and the other
+ * events go on as before. Its consumer is this one, in smaller batches
+ * waiting less, so an error is ingested, linked and told of while a backlog
+ * of pageviews waits, and stored in the same table by the same ingest. An
+ * exception the urgent queue refuses goes on the ingest queue instead;
+ * without the binding, every event does. Split from its batch, an exception
+ * may be ingested before an `$identify` sent with it, under the id it had
+ * before: the person's override mends it, as it does any event so sent.
+ *
  * ## Consuming
  *
  * A consumer batch, up to 100 messages, is ingested all at once, sharing
@@ -127,6 +138,8 @@ export function spillsOf(bucket: R2Bucket): Spills {
 /** What capture behind a queue needs of the deployment. */
 export interface IngestQueueEnv {
 	INGEST_QUEUE: Queue<CaptureMessage>;
+	/** Where a batch's exceptions go ahead of the rest, where it is bound. */
+	INGEST_URGENT?: Queue<CaptureMessage>;
 	/** The deployment's bucket, where a batch too big for a message is kept. */
 	TABLES?: R2Bucket;
 }
@@ -204,11 +217,47 @@ export async function enqueue(
 	);
 }
 
-/** The edge's `handoff`: each capture request's batch to the ingest queue. */
+/** The events sent ahead of the rest, where the urgent queue is bound: exceptions. */
+export const URGENT_EVENTS: ReadonlySet<string> = new Set(["$exception"]);
+
+/** `batch` split into its urgent events and the rest, each keeping the rest of the batch; null for none. */
+export function urgentOf(batch: CapturedBatch): {
+	urgent: CapturedBatch | null;
+	rest: CapturedBatch | null;
+} {
+	const urgent: WireEvent[] = [];
+	const rest: WireEvent[] = [];
+	for (const event of batch.payload.events)
+		(URGENT_EVENTS.has(event.event ?? "") ? urgent : rest).push(event);
+	const of = (events: WireEvent[]) =>
+		events.length === 0 ? null : { ...batch, payload: { ...batch.payload, events } };
+	return urgent.length === 0
+		? { urgent: null, rest: batch }
+		: { urgent: of(urgent), rest: of(rest) };
+}
+
+/**
+ * The edge's `handoff`: each capture request's batch to the ingest queue,
+ * its exceptions to the urgent queue where it is bound, and to the ingest
+ * queue where that refuses them.
+ */
 export function handoffOf(env: IngestQueueEnv): (batch: CapturedBatch) => Promise<void> {
 	const queues = ingestQueuesOf(env);
 	const spills = env.TABLES ? spillsOf(env.TABLES) : undefined;
-	return (batch) => enqueue(queues, batch, spills);
+	const urgentQueue = env.INGEST_URGENT;
+	if (!urgentQueue) return (batch) => enqueue(queues, batch, spills);
+	return async (batch) => {
+		const { urgent, rest } = urgentOf(batch);
+		await Promise.all([
+			rest ? enqueue(queues, rest, spills) : undefined,
+			urgent
+				? enqueue([urgentQueue], urgent, spills).catch((error: unknown) => {
+						console.error("ingest queue: the urgent queue refused exceptions, sent on", error);
+						return enqueue(queues, urgent, spills);
+					})
+				: undefined,
+		]);
+	};
 }
 
 /** Whether a consumer batch is the ingest queue's, or a shard's: by its messages' kind. */

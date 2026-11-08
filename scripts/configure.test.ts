@@ -101,10 +101,12 @@ describe("the examples", () => {
 		expect(shop.vars.PROJECTS).toEqual([{ id: "default", token }]);
 		expect(shop.queues.producers).toEqual([
 			{ binding: "INGEST_QUEUE", queue: "shop-ingest" },
+			{ binding: "INGEST_URGENT", queue: "shop-ingest-urgent" },
 			{ binding: "DESTINATIONS_QUEUE", queue: "shop-destinations" },
 		]);
 		expect(shop.queues.consumers.map((one) => [one.queue, one.dead_letter_queue])).toEqual([
 			["shop-ingest", "shop-ingest-dlq"],
+			["shop-ingest-urgent", "shop-ingest-dlq"],
 			["shop-ingest-dlq", undefined],
 			["shop-destinations", undefined],
 		]);

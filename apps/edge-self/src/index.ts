@@ -1915,6 +1915,14 @@ interface Env {
 	 *     --message-retention-period-secs 1209600
 	 */
 	INGEST_QUEUE: Queue<CaptureMessage>;
+	/**
+	 * Where a capture batch's exceptions go ahead of the rest (ingest-queue.ts,
+	 * the urgent errors path's G4), consumed as the ingest queue is, in
+	 * smaller batches waiting less. Unbound, they go with the rest:
+	 *
+	 *   wrangler queues create <name>-ingest-urgent [--jurisdiction <JURISDICTION>]
+	 */
+	INGEST_URGENT?: Queue<CaptureMessage>;
 	/** `1`: the ingest lab's arms, named by `X-Plovent-Lab-Arm` (lab.ts). Never on a real deployment. */
 	LAB_ARMS?: string;
 	/** The ingest lab's buffer, for arms f and g (lab-buffer.ts). */

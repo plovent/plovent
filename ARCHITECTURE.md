@@ -238,6 +238,16 @@ its own is written to the bucket and its message names it. Past one queue's
 5,000 messages a second, the queue is sharded, `INGEST_QUEUE_1`… each batch to
 one at random.
 
+A batch's exceptions go ahead of the rest. Where `INGEST_URGENT` is bound, its
+`$exception` events are sent there as a batch of their own, the rest of the
+request with them, and consumed the same way, 25 at a time without waiting to
+fill a batch, so an error is ingested, linked to its issue and told of while a
+backlog of other events waits behind it. Their table, ingest and dead letters
+are the ingest queue's. An exception the urgent queue refuses goes on the
+ingest queue, and without the binding every event does. Split from its batch,
+an exception can be ingested before an `$identify` sent with it; the person's
+override puts it on the identified person either way.
+
 Steps 3 to 6 then run in the queue's consumer, the same Worker, a batch of up
 to 100 messages at once, each ingested as its request would have been, on its
 clock: an event's time is corrected against when the edge took it, not when
