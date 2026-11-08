@@ -78,6 +78,19 @@ describe.skipIf(!hasDuckDb())("issue counts held to the table, an hour settled",
 		cleanups.push(done);
 		const now = HOUR + 2 * 3_600_000 + 15 * minute;
 		expect(settledHour(now)).toBe(HOUR);
+		// First asked mid-hour, a project's shards half counted that hour: from the next one on.
+		const fresh = memoryShardedIssueStore({}, 4);
+		const held = await reconcileIssueHour(
+			fresh,
+			engine,
+			{ project: "test", catalog: LOCAL_CATALOG, dialect: "duckdb" },
+			HOUR,
+			HOUR + 15 * minute,
+		);
+		expect(held).toEqual({ hour: HOUR, held: false, issues: 0, drift: [] });
+		expect(await fresh.drift(10)).toEqual([]);
+		// Asked before the hour began, its shards counted all of it.
+		await store.reconcileFrom(HOUR - 30 * minute);
 		const reconciled = await reconcileIssueHour(
 			store,
 			engine,

@@ -41,6 +41,7 @@ import {
 	type ForgottenVisitors,
 	DRIFT_KEPT_MS,
 	type Drift,
+	hourStart,
 	type Incident,
 	type IssueActivity,
 	judgeSpikes,
@@ -370,6 +371,9 @@ export function linkWithLifecycle(
 		return { ...outcome, notices: withServer };
 	});
 }
+
+/** Where the project's object keeps the first hour reconciliation holds to the table. */
+const RECONCILE_FROM = "reconcile_from";
 
 /** What the lifecycle needs of each item's link. */
 function linkedOf(
@@ -982,6 +986,12 @@ export interface IssueStore extends SymbolStore, CloudflareStore {
 	recordDrift(hour: number, rows: readonly Drift[], now: number): Promise<void>;
 	/** The drift kept, the newest hour first. */
 	drift(limit: number): Promise<Drift[]>;
+	/**
+	 * The first hour reconciliation may hold to the table, epoch ms: the hour
+	 * after it was first asked, as shards counted no hour before they were
+	 * made to, and an hour they half counted would drift falsely.
+	 */
+	reconcileFrom(now: number): Promise<number>;
 	listIssues(): Promise<IssueView[]>;
 	getIssue(id: string): Promise<IssueView | null>;
 	/** The issue a fingerprint is in now; null when no issue has it. */
@@ -1189,6 +1199,15 @@ export function tableStore(
 				kept.putDrift(hour, rows);
 			}),
 		drift: async (limit) => lifecycle().drift(limit),
+		reconcileFrom: async (now) =>
+			atomically(() => {
+				const kept = lifecycle();
+				const from = kept.setting<number>(RECONCILE_FROM);
+				if (from !== null) return from;
+				const first = hourStart(now) + 3_600_000;
+				kept.putSetting(RECONCILE_FROM, first);
+				return first;
+			}),
 		spikeEvents: async (query) => {
 			const page = spikeEventsOf(lifecycle().spikeEvents(), query);
 			const kept = tables();
@@ -1891,6 +1910,9 @@ export class IssuesDO<Env = Cloudflare.Env>
 	}
 	drift(limit: number) {
 		return this.project().drift(limit);
+	}
+	reconcileFrom(now: number) {
+		return this.project().reconcileFrom(now);
 	}
 	spikeEvents(query: SpikeEventsQuery) {
 		return this.shard().spikeEvents(query);

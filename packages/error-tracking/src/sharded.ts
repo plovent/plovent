@@ -600,6 +600,7 @@ export function objectIssueStore(
 		recordDrift: async (hour, rows, now) =>
 			await stub().recordDrift(hour, structuredClone([...rows]), now),
 		drift: async (limit) => (await stub().drift(limit)) as Drift[],
+		reconcileFrom: async (now) => await stub().reconcileFrom(now),
 		spikeConfig: async () => (await stub().spikeConfig()) as SpikeDetectionConfig,
 		updateSpikeConfig: async (change) =>
 			(await stub().updateSpikeConfig({ ...change })) as SpikeDetectionConfig,

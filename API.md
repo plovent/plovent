@@ -5050,8 +5050,9 @@ shard, and only when it reaches the threshold.
   arrived in it (`__ingest_ts`, each once, one small question a project an
   hour) and keeps, a week, where the two differ: more linked than stored is
   events lost after linking, or too big to store; more stored than linked,
-  a link that failed and stored them as sent. `GET
-  /v0/error_tracking/drift` lists it, the newest hour first. A notice is
+  a link that failed and stored them as sent. An hour before the job first
+  ran for a project is passed over, as its shards counted no hour before
+  then. `GET /v0/error_tracking/drift` lists it, the newest hour first. A notice is
   never taken back for it; notices go only for exceptions the sink took
   (above), so none is confirmed apart.
 - **Ahead of the table in the list [built]**, since 2026-11-07: where

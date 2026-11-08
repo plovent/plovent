@@ -26,6 +26,8 @@ export const settledHour = (now: number) => hourStart(now - RECONCILE_SETTLE_MS)
 
 export interface Reconciled {
 	hour: number;
+	/** False for an hour before the shards counted hours: nothing read or kept. */
+	held: boolean;
 	/** Issues either side counted that hour. */
 	issues: number;
 	drift: Drift[];
@@ -39,6 +41,7 @@ export async function reconcileIssueHour(
 	hour: number,
 	now: number,
 ): Promise<Reconciled> {
+	if (hour < (await store.reconcileFrom(now))) return { hour, held: false, issues: 0, drift: [] };
 	const [answer, linked] = await Promise.all([
 		engine.run(issueArrivalsQuery(new Date(hour), build)),
 		store.issueHour(hour),
@@ -51,5 +54,5 @@ export async function reconcileIssueHour(
 		if (one.linked !== one.stored) drift.push({ hour, issue_id, ...one });
 	}
 	await store.recordDrift(hour, drift, now);
-	return { hour, issues: issues.size, drift };
+	return { hour, held: true, issues: issues.size, drift };
 }
