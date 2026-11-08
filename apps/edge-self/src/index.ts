@@ -351,6 +351,7 @@ import {
 	isCaptureBatch,
 	spillsOf,
 } from "./ingest-queue.ts";
+import { countedExceptions } from "./error-counts.ts";
 import {
 	type Burial,
 	consumeDeadLetters,
@@ -1344,16 +1345,19 @@ let exceptions: ReturnType<typeof exceptionProcessor> | undefined;
 function exceptionsOf(env: Env): ReturnType<typeof exceptionProcessor> | undefined {
 	const { ISSUES, SYMBOL_SETS } = env;
 	if (!ISSUES) return undefined;
-	exceptions ??= exceptionProcessor({
-		issues: (project) => objectIssueStore(ISSUES, project),
-		// Source maps as PostHog finds them: uploaded with posthog-cli, else fetched from the
-		// script's URL, held to the project's own hosts and its hourly budget (API.md §5.22).
-		symbols: {
-			...(SYMBOL_SETS ? { bucket: () => r2Symbols(SYMBOL_SETS) } : {}),
-			fetch: {},
-			guard: (project, context) => fetchGuardOf(env, project, context),
-		},
-	});
+	exceptions ??= countedExceptions(
+		exceptionProcessor({
+			issues: (project) => objectIssueStore(ISSUES, project),
+			// Source maps as PostHog finds them: uploaded with posthog-cli, else fetched from the
+			// script's URL, held to the project's own hosts and its hourly budget (API.md §5.22).
+			symbols: {
+				...(SYMBOL_SETS ? { bucket: () => r2Symbols(SYMBOL_SETS) } : {}),
+				fetch: {},
+				guard: (project, context) => fetchGuardOf(env, project, context),
+			},
+		}),
+		env.ERROR_COUNTS,
+	);
 	return exceptions;
 }
 
@@ -1975,6 +1979,12 @@ interface Env {
 	 *   wrangler queues create <name>-ingest-urgent [--jurisdiction <JURISDICTION>]
 	 */
 	INGEST_URGENT?: Queue<CaptureMessage>;
+	/**
+	 * Each project's exceptions counted into Workers Analytics Engine, for a
+	 * Cloudflare Monitor to alert on should Plovent's own path stall (§5.22):
+	 * optional, and unbound unless the deployment wants that backstop.
+	 */
+	ERROR_COUNTS?: AnalyticsEngineDataset;
 	/** `1`: the ingest lab's arms, named by `X-Plovent-Lab-Arm` (lab.ts). Never on a real deployment. */
 	LAB_ARMS?: string;
 	/** The ingest lab's buffer, for arms f and g (lab-buffer.ts). */

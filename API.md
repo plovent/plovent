@@ -5042,6 +5042,20 @@ shard, and only when it reaches the threshold.
   person from the incidents that counted them, with those incidents' Ray
   IDs and sample events, as none says whose they were. Provisional, as live
   counts are; what Cloudflare and diagnosis build on.
+- **A backstop at Cloudflare [built]**, since 2026-11-07, optional: where
+  the deployment binds `ERROR_COUNTS`, a Workers Analytics Engine dataset
+  (commented out in `wrangler.example.jsonc`), ingest writes each
+  project's exceptions into it as they are taken: a data point a message,
+  the project the index and `blob1`, the exceptions `double1`. A Cloudflare
+  Monitor (beta, made in the dashboard: Cloudflare documents no API for
+  them) can then alert where they stop or surge, though Plovent's own path
+  has stalled, as it reads Cloudflare's store, not Plovent's. Its query, a
+  minute's exceptions of a project, as Analytics Engine's SQL reads them:
+  `SELECT SUM(_sample_interval * double1) AS value FROM <dataset> WHERE
+  blob1 = '<project>' AND timestamp > NOW() - INTERVAL '1' MINUTE`.
+  Cloudflare's blog names Analytics Engine among a Monitor's sources; its
+  Monitors page does not yet, so that is unconfirmed. A write that fails
+  never holds ingest.
 - **Held to the table, hour by hour [built]**, since 2026-11-07: each
   issue's shards count the exceptions they link in each hour, by when they
   linked them, and keep two days of it. The hourly job, a quarter past,

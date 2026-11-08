@@ -66,6 +66,9 @@ describe("the examples", () => {
 		// So is its email, either Worker's: a sender on a domain it onboarded, off in the example.
 		delete expected.vars.EMAIL_FROM;
 		delete (expected as Partial<Config> & { send_email?: unknown }).send_email;
+		// And its errors' Analytics Engine backstop, off in the example.
+		delete (expected as Partial<Config> & { analytics_engine_datasets?: unknown })
+			.analytics_engine_datasets;
 		expect(written(configs.edge)).toEqual(expected);
 		const expectedAuth = structuredClone(auth);
 		delete expectedAuth.vars.EMAIL_FROM;

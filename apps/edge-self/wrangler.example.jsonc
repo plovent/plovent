@@ -520,6 +520,11 @@
   // deploy that binds it, so its two entries stay commented out until then.
   // Made once, then uncommented:
   //   wrangler queues create {{name}}-evaluations
+  // Each project's exceptions counted into Workers Analytics Engine (API.md
+  // §5.22, the urgent errors path's step 13): optional, a backstop a
+  // Cloudflare Monitor can alert on should Plovent's own error path stall.
+  // The dataset is made by its first write.
+  // "analytics_engine_datasets": [{ "binding": "ERROR_COUNTS", "dataset": "{{name}}_error_counts" }],
   "queues": {
     "producers": [
       { "binding": "INGEST_QUEUE", "queue": "{{name}}-ingest" },
