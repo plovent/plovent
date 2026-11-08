@@ -368,6 +368,11 @@ export async function askErrorIssues(question: ErrorIssuesQuestion, answering: A
 		page.map(async ({ row }) => ({
 			first: question.first_event && row ? await served(row.first_event) : null,
 			last: question.last_event && row ? await served(row.last_event) : null,
+			// Its names only, where the latest event's stack was stored pending.
+			pending:
+				!question.last_event && row?.pending
+					? await served({ uuid: "", distinct_id: "", timestamp: null, properties: row.pending })
+					: null,
 		})),
 	);
 	const lastOf = (value: unknown) =>
@@ -387,9 +392,9 @@ export async function askErrorIssues(question: ErrorIssuesQuestion, answering: A
 			issues: page.map((one, i) => {
 				const { row, issue: found, last_seen } = one;
 				const bins = volumes.get(found.id) ?? Array.from({ length: buckets }, () => 0);
-				const { first, last } = events[i] as (typeof events)[number];
+				const { first, last, pending } = events[i] as (typeof events)[number];
 				// The latest event's, as the SQL reads them, where that event was translated.
-				const latest = last?.properties;
+				const latest = last?.properties ?? pending?.properties;
 				return {
 					id: found.id,
 					status: found.status,

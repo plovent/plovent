@@ -325,7 +325,11 @@ export function errorIssuesQuery(scope: ErrorIssuesScope, given: BuildOptions): 
 					`${b.dialect.last("distinct_id", order)} AS last_distinct_id`,
 					`${b.dialect.last("properties", order)} AS last_properties`,
 				]
-			: []),
+			: // The latest event's, only where its stack was stored pending: its names are read
+				// translated (§5.22), as last_event's are.
+				[
+					`${b.dialect.last(`CASE WHEN ${text("$exception_symbolication")} = 'pending' THEN properties END`, order)} AS pending_properties`,
+				]),
 	];
 	// A session and a user once each, at their least weight: the first of theirs by it. Not by
 	// the issue where one is asked: DataFusion's plan check refuses a window partitioned by a
@@ -679,6 +683,8 @@ export interface IssueCounts {
 	library: string | null;
 	first_event?: IssueEvent | null;
 	last_event?: IssueEvent | null;
+	/** The latest event's properties where its stack was stored pending, last_event not asked. */
+	pending?: string | null;
 }
 
 /** The last element of a JSON list of texts, as `$exception_functions[-1]` reads it. */
@@ -719,6 +725,11 @@ export function readErrorIssues(rows: ReadonlyArray<Record<string, unknown>>): I
 			library: typeof row.library === "string" ? row.library : null,
 			...("first_uuid" in row ? { first_event: event("first") } : {}),
 			...("last_uuid" in row ? { last_event: event("last") } : {}),
+			...("pending_properties" in row
+				? {
+						pending: typeof row.pending_properties === "string" ? row.pending_properties : null,
+					}
+				: {}),
 		};
 	});
 }

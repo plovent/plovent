@@ -717,6 +717,8 @@ describe.skipIf(!hasDuckDb())("test_error_tracking_query_runner.py", () => {
 				$exception_symbolication: "pending",
 			},
 		});
+		// The plain list's row: its stored names, none translated yet.
+		expect((await results({ issue }))[0]).toMatchObject({ function: null });
 		const pendingNow = await results({ issue, last_event: true });
 		const stored = pendingNow[0]?.last_event as Json;
 		expect(JSON.parse(stored.properties as string)).toMatchObject({
@@ -747,6 +749,9 @@ describe.skipIf(!hasDuckDb())("test_error_tracking_query_runner.py", () => {
 		});
 		expect(one).toMatchObject({ function: "abcd" });
 		expect(served.$exception_sources).toEqual([one?.source]);
+		// The list's row names it translated without its last event asked.
+		const [row] = await results({ issue });
+		expect(row).toMatchObject({ function: "abcd", source: one?.source, last_event: null });
 	});
 
 	it("an issue's events: `events` with `issue`, a merged fingerprint's included", async () => {

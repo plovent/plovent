@@ -3981,7 +3981,8 @@ async function preparing(
 				? { live: (ids: readonly string[], since: number) => store.live(ids, asking.now(), since) }
 				: {}),
 		};
-		if (question.kind === "error_issues" && (question.first_event || question.last_event)) {
+		// Its rows' names, and the events asked, where a stack was stored pending.
+		if (question.kind === "error_issues") {
 			asking.translatePending = pendingTranslator({
 				store: options.issues,
 				...(options.symbolSets ? { bucket: r2Symbols(options.symbolSets) } : {}),
