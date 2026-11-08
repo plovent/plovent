@@ -5116,7 +5116,9 @@ shard, and only when it reaches the threshold.
   `error_issues` knows the events table's last commit
   (`meta.committed_through`, §3.5), each issue says `since_committed`, its
   exceptions its shards counted after it, give or take that five-minute
-  bucket. An issue first seen after it, which the table holds nothing of
+  bucket; where the last commit is over an hour old, as a table with no
+  events for hours commits nothing, from the hours its shards keep two
+  days, give or take that hour (since 2026-11-08: before, none was said). An issue first seen after it, which the table holds nothing of
   yet, is listed with `provisional: true`, that count, its live last seen
   and no `aggregations` or events, ordered among the rest. Only where the
   question has no filters, person, group or search, which its shards can't

@@ -478,6 +478,8 @@ export interface LifecycleTables {
 	addToIssueHour(issueId: string, hour: number, count: number): void;
 	/** Each issue's exceptions linked in that hour. */
 	issueHour(hour: number): Map<string, number>;
+	/** Each issue's exceptions in the hours from `from` on, summed. */
+	issueHoursFrom(issueIds: readonly string[], from: number): Map<string, number>;
 	/** Hours before `before` dropped. */
 	pruneIssueHours(before: number): void;
 	/** An hour's drift kept, replacing what was kept of that hour. */
@@ -959,9 +961,12 @@ export interface LiveCounts {
 	/** When its last exception was processed. */
 	last_seen: number | null;
 	/**
-	 * Exceptions in the buckets from the one `since` is in, where asked and
-	 * the hour's buckets reach back to it: those after a table's last commit,
-	 * give or take that bucket's earlier minutes.
+	 * Exceptions after `since`, a table's last commit, where asked: in the
+	 * five-minute buckets from the one it is in, give or take that bucket's
+	 * earlier minutes, where the hour's buckets reach back to it; else in the
+	 * hours from the one it is in, give or take that hour's earlier minutes,
+	 * where the two days of hours do (a table idle for hours commits nothing,
+	 * so its last commit can be long past). None past both.
 	 */
 	since?: number;
 }
@@ -977,6 +982,12 @@ export function liveCounts(
 	const reaches = from !== undefined && from >= (starts[starts.length - 1] as number);
 	const rows = tables.issueBuckets(issueIds, starts[starts.length - 1] as number);
 	const activity = tables.activity(issueIds);
+	// Past the hour's buckets: the hours, kept two days.
+	const fromHour = since === undefined || reaches ? undefined : hourStart(since);
+	const byHours =
+		fromHour !== undefined && fromHour >= hourStart(now) - ISSUE_HOURS_KEPT_MS
+			? tables.issueHoursFrom(issueIds, fromHour)
+			: undefined;
 	const out = new Map<string, LiveCounts>();
 	for (const issueId of issueIds) {
 		const buckets = rows.get(issueId);
@@ -989,7 +1000,7 @@ export function liveCounts(
 			last_5_minutes: buckets?.get(starts[0] as number) ?? 0,
 			last_hour: hour,
 			last_seen: activity.get(issueId)?.last_seen ?? null,
-			...(reaches ? { since: after } : {}),
+			...(reaches ? { since: after } : byHours ? { since: byHours.get(issueId) ?? 0 } : {}),
 		});
 	}
 	return out;
@@ -1333,6 +1344,16 @@ export class MapLifecycleTables implements LifecycleTables {
 	}
 	issueHour(hour: number) {
 		return new Map(this.hours.get(hour) ?? []);
+	}
+	issueHoursFrom(issueIds: readonly string[], from: number) {
+		const wanted = new Set(issueIds);
+		const out = new Map<string, number>();
+		for (const [hour, issues] of this.hours) {
+			if (hour < from) continue;
+			for (const [issueId, count] of issues)
+				if (wanted.has(issueId)) out.set(issueId, (out.get(issueId) ?? 0) + count);
+		}
+		return out;
 	}
 	pruneIssueHours(before: number) {
 		for (const hour of this.hours.keys()) if (hour < before) this.hours.delete(hour);
@@ -1964,6 +1985,19 @@ export class SqlLifecycleTables implements LifecycleTables {
 				.toArray()
 				.map((row) => [row.issue_id, row.count] as const),
 		);
+	}
+	issueHoursFrom(issueIds: readonly string[], from: number) {
+		const out = new Map<string, number>();
+		for (const part of chunks(issueIds)) {
+			const rows = this.sql.exec<{ issue_id: string; count: number }>(
+				`SELECT issue_id, SUM(count) AS count FROM issue_hours
+				 WHERE hour >= ? AND issue_id IN (${part.map(() => "?").join(", ")}) GROUP BY issue_id`,
+				from,
+				...part,
+			);
+			for (const row of rows) out.set(row.issue_id, row.count);
+		}
+		return out;
 	}
 	pruneIssueHours(before: number) {
 		this.sql.exec("DELETE FROM issue_hours WHERE hour < ?", before);
