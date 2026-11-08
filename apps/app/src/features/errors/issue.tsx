@@ -131,6 +131,7 @@ function Issued() {
 
 				<OccurrencesCard
 					issue={issue.id}
+					since={issue.since_committed ?? 0}
 					stale={stale}
 					live={
 						issue.provisional
@@ -216,10 +217,13 @@ interface Opened {
 /** The occurrences over the range, a period of which opens the people who hit it. */
 function OccurrencesCard({
 	issue,
+	since,
 	stale,
 	live,
 }: {
 	issue: string;
+	/** Its exceptions counted after the tables' last update. */
+	since: number;
 	stale: boolean;
 	/** What arrived after the tables' last update, said apart: provisional. */
 	live: string | null;
@@ -235,7 +239,7 @@ function OccurrencesCard({
 						</Text>
 					)}
 					<Asked fallback={<Placeholder height="chart" />}>
-						<Occurrences issue={issue} onOpen={setOpened} />
+						<Occurrences issue={issue} since={since} onOpen={setOpened} />
 					</Asked>
 				</Stack>
 			</Card>
@@ -265,7 +269,29 @@ function OccurrencesCard({
 	);
 }
 
-function Occurrences({ issue, onOpen }: { issue: string; onOpen: (opened: Opened) => void }) {
+/**
+ * The period the tables' last update falls in, and those after it: their
+ * counts provisional. Undefined where the answer does not say when that was.
+ */
+function provisionalFromOf(periods: readonly string[], committed: string | undefined) {
+	if (!committed) return undefined;
+	const at = Date.parse(committed);
+	if (!Number.isFinite(at)) return undefined;
+	let from: number | undefined;
+	for (const [i, period] of periods.entries()) if (Date.parse(period) <= at) from = i;
+	return from ?? 0;
+}
+
+function Occurrences({
+	issue,
+	since,
+	onOpen,
+}: {
+	issue: string;
+	/** Its exceptions counted after the tables' last update: added to the last period, dotted. */
+	since: number;
+	onOpen: (opened: Opened) => void;
+}) {
 	const project = useProject();
 	const { from, interval, long } = useRange();
 	const question = {
@@ -279,7 +305,13 @@ function Occurrences({ issue, onOpen }: { issue: string; onOpen: (opened: Opened
 	} satisfies Question<"trend">;
 	const { data } = useSuspenseQuery(answer(project.id, question));
 	const periods = data.results?.periods ?? [];
-	const values = data.results?.series[0]?.values ?? [];
+	const committed = data.results?.series[0]?.values ?? [];
+	const provisionalFrom = provisionalFromOf(periods, data.meta.committed_through);
+	// What arrived since the tables' last update is in the latest period, counted live.
+	const values =
+		provisionalFrom !== undefined && since > 0 && committed.length > 0
+			? committed.map((value, i) => (i === committed.length - 1 ? value + since : value))
+			: committed;
 	// A deploy's annotation beside the errors it brought.
 	const { data: marked = [] } = useQuery(notes(project.id, periods[0] ?? from));
 	return (
@@ -293,6 +325,7 @@ function Occurrences({ issue, onOpen }: { issue: string; onOpen: (opened: Opened
 			currentName="Occurrences"
 			notes={notesOn(periods, marked)}
 			pickHint="Click for the people who hit it"
+			{...(provisionalFrom === undefined ? {} : { provisionalFrom })}
 			onPick={(i) => {
 				const period = periods[i];
 				if (period === undefined) return;

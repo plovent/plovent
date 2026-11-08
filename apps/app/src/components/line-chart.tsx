@@ -52,7 +52,8 @@ const NO_NOTES: readonly { i: number; text: string }[] = [];
 
 /**
  * This period's line over a fill, and the period before's dashed, with both
- * figures where the pointer rests.
+ * figures where the pointer rests. A tail counted live, not yet in the
+ * tables, is dotted from where the solid line ends.
  */
 export function LineChart({
 	periods,
@@ -67,6 +68,7 @@ export function LineChart({
 	notes = NO_NOTES,
 	onPick,
 	pickHint,
+	provisionalFrom,
 }: {
 	/** Each period's start. */
 	periods: readonly string[];
@@ -91,6 +93,12 @@ export function LineChart({
 	onPick?: (i: number) => void;
 	/** Said under each period's figures, and to a screen reader, where one can be picked. */
 	pickHint?: string;
+	/**
+	 * The first period whose count is provisional: counted as it arrived, not
+	 * yet in the tables, so it may change. Its line is dotted, from the period
+	 * before. None where every count is the tables'.
+	 */
+	provisionalFrom?: number;
 }) {
 	const titles = periods.map((period) => formatPeriodTitle(period, interval, timeZone));
 	// A new definition redraws the chart; the React Compiler keeps this one while its inputs hold.
@@ -107,6 +115,9 @@ export function LineChart({
 				: formatPeriod(period, interval, timeZone),
 		);
 		const now = current.map((value, i) => ({ i, value, series: currentName }));
+		const tail = provisionalFrom !== undefined && provisionalFrom < n ? provisionalFrom : n;
+		const solid = now.filter((row) => row.i < tail);
+		const dotted = tail < n ? now.filter((row) => row.i >= Math.max(0, tail - 1)) : [];
 		const before =
 			previous?.length === n
 				? previous.map((value, i) => ({ i, value, series: previousName ?? "Before" }))
@@ -142,13 +153,25 @@ export function LineChart({
 					}),
 				),
 				decorative(
-					lineY(now, {
+					lineY(solid, {
 						x: "i",
 						y,
 						stroke: "var(--chart-1)",
 						strokeWidth: 2,
 						lineCap: "butt",
 						lineJoin: "miter",
+					}),
+				),
+				// The live tail, dotted: counted as it arrived, not yet in the tables.
+				decorative(
+					lineY(dotted, {
+						x: "i",
+						y,
+						stroke: "var(--chart-1)",
+						strokeWidth: 2,
+						strokeDasharray: "2 4",
+						lineCap: "round",
+						lineJoin: "round",
 					}),
 				),
 				// What the pointer finds: both series in one mark, so a period gathers both figures.
