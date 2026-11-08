@@ -47,10 +47,14 @@ const TIMEOUT_MS = Number(values["timeout-minutes"]) * 60_000;
 const RUN = randomUUID().slice(0, 8);
 const NAME = `FirstPartyProbe${RUN}`;
 
+/** What this uses of esbuild's `build`: the files it would write, kept. */
+type Build = (options: Record<string, unknown>) => Promise<{
+	outputFiles: Array<{ path: string; text: string }>;
+}>;
 // esbuild is the conformance suite's, which builds sites as this does.
 const { build } = createRequire(new URL("../conformance/package.json", import.meta.url))(
 	"esbuild",
-) as typeof import("esbuild");
+) as { build: Build };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
