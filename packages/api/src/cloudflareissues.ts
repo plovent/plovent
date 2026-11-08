@@ -18,6 +18,13 @@
  *   kept in the issues object's index, which answers join by session and
  *   person. The read is after the answer, where the Worker allows, and a
  *   refusal is noted on the connection, never answered to Cloudflare.
+ *   Where the deployment has a queue for it (the urgent errors path's step
+ *   10), the read is a job on it instead, tried again where it fails, and
+ *   read again a minute on while new occurrences keep coming, until a
+ *   quarter of an hour passes with none or two hours from the delivery: an
+ *   ongoing incident at a Worker is followed, though Cloudflare's
+ *   automation fires once. A minute's reads stay far under the account's
+ *   1,200 API requests in five minutes.
  *
  * Cloudflare owns the grouping: nothing here makes or changes a Plovent
  * issue. The shapes are observed, not documented (`@plovent/error-tracking`'s
@@ -39,6 +46,7 @@ import {
 	type CloudflareSecrets,
 	type IssueStore,
 	nextCloudflarePage,
+	rayKey,
 	readCloudflareDelivery,
 	readCloudflareOccurrences,
 } from "@plovent/error-tracking";
@@ -70,6 +78,69 @@ export interface CloudflareDeps {
 	capture?: (events: readonly CloudflareEvent[]) => Promise<void>;
 	/** Cloudflare's API's base, for tests: its own otherwise. */
 	apiBase?: string;
+	/**
+	 * Where a read is queued, a delay in seconds before it is run: without
+	 * it, a delivery's occurrences are read after its answer, once.
+	 */
+	queue?: (job: CloudflareReadJob, delaySeconds: number) => Promise<void>;
+}
+
+/** A read of a Cloudflare issue's occurrences, queued (`runCloudflareRead`). */
+export interface CloudflareReadJob {
+	kind: typeof CLOUDFLARE_READ_MESSAGE;
+	project: string;
+	alert: CloudflareIssueAlert;
+	/** When its delivery came, and when a read last found a new occurrence, epoch ms. */
+	started_at: number;
+	last_new_at: number;
+}
+
+export const CLOUDFLARE_READ_MESSAGE = "cloudflare_read";
+
+export function isCloudflareReadJob(body: unknown): body is CloudflareReadJob {
+	return (
+		body !== null &&
+		typeof body === "object" &&
+		(body as { kind?: unknown }).kind === CLOUDFLARE_READ_MESSAGE
+	);
+}
+
+/** How long after a read the next is, while new occurrences come. */
+export const CLOUDFLARE_POLL_S = 60;
+/** How long with none before the reads stop, and the longest they go on from the delivery. */
+export const CLOUDFLARE_POLL_QUIET_MS = 15 * 60_000;
+export const CLOUDFLARE_POLL_MAX_MS = 2 * 60 * 60_000;
+
+/**
+ * A queued read run: the issue's occurrences read as a delivery's are, and
+ * the next read, where new ones came within the quarter hour and the two
+ * hours have not passed; none where the connection is gone, its secrets do
+ * not open, or Cloudflare refused, which the connection notes.
+ */
+export async function runCloudflareRead(
+	job: CloudflareReadJob,
+	store: IssueStore,
+	deps: Pick<CloudflareDeps, "box" | "fetch" | "capture" | "apiBase">,
+	now: number,
+): Promise<{ read: OccurrencesRead | null; again: CloudflareReadJob | null }> {
+	const connection = await store.cloudflareConnection();
+	if (!connection || !deps.box) return { read: null, again: null };
+	let secrets: CloudflareSecrets;
+	try {
+		secrets = await deps.box.open<CloudflareSecrets>(
+			connection.sealed,
+			cloudflareSealedFor(job.project),
+		);
+	} catch {
+		await store.noteCloudflareRead("the connection's secrets did not open", now);
+		return { read: null, again: null };
+	}
+	const read = await readIssueOccurrences(store, deps, connection, secrets, job.alert, now);
+	if (read.error !== null) return { read, again: null };
+	const lastNew = read.recorded > 0 ? now : job.last_new_at;
+	const goesOn =
+		now - lastNew < CLOUDFLARE_POLL_QUIET_MS && now - job.started_at < CLOUDFLARE_POLL_MAX_MS;
+	return { read, again: goesOn ? { ...job, last_new_at: lastNew } : null };
 }
 
 /** A delivery's body, at most: Cloudflare's notifications are a few kilobytes. */
@@ -478,13 +549,36 @@ export async function receiveCloudflareDelivery(
 			);
 		}
 	}
-	const reading = readIssueOccurrences(store, deps, connection, secrets, alert, now);
 	const answered = {
 		status: "ok",
 		issue_id: alert.issue.id,
 		state: alert.state,
 		duplicate: !first,
 	};
+	// Queued, and followed while it goes on: a retried delivery's issue is followed already.
+	if (deps.queue) {
+		if (first) {
+			try {
+				await deps.queue(
+					{ kind: CLOUDFLARE_READ_MESSAGE, project, alert, started_at: now, last_new_at: now },
+					0,
+				);
+			} catch {
+				// Unread: Cloudflare sends it again, and that is a first time.
+				await store.releaseCloudflareDelivery(id);
+				return json(
+					{
+						type: "server_error",
+						code: "not_queued",
+						detail: "the issue's occurrences could not be queued; Cloudflare sends it again",
+					},
+					503,
+				);
+			}
+		}
+		return json({ ...answered, occurrences: "queued" });
+	}
+	const reading = readIssueOccurrences(store, deps, connection, secrets, alert, now);
 	if (waitUntil) {
 		waitUntil(reading);
 		return json({ ...answered, occurrences: "reading" });
@@ -564,7 +658,8 @@ export async function serverOccurrences(
 ): Promise<CloudflareOccurrenceRow[]> {
 	const sessions = query.session_ids ?? [];
 	const people = query.distinct_ids ?? [];
-	if (sessions.length === 0 && people.length === 0) return [];
+	const rays = query.ray_ids ?? [];
+	if (sessions.length === 0 && people.length === 0 && rays.length === 0) return [];
 	return store.cloudflareOccurrences(query);
 }
 
@@ -572,8 +667,9 @@ export async function serverOccurrences(
 export const joinSince = (now: number) => now - JOIN_WINDOW_MS;
 
 /**
- * An issue's latest occurrence's session and person, joined to the
- * server's occurrences in either: at most a few, newest first, each saying
+ * An issue's latest occurrence's session and person, and the requests its
+ * exceptions came from, joined to the server's occurrences: at most a few,
+ * those of the same request (`ray_id`) first, then newest first, each saying
  * which it matched by. The person by any of their ids given: their anonymous
  * id, which the Worker's spans name them by, and their distinct id.
  */
@@ -581,19 +677,28 @@ export function joinedOccurrences(
 	rows: readonly CloudflareOccurrenceRow[],
 	session: string | null | undefined,
 	person: string | null | undefined | ReadonlyArray<string | null | undefined>,
+	rays: ReadonlyArray<string | null | undefined> = [],
 ) {
 	const ids = new Set(
 		(Array.isArray(person) ? person : [person]).filter(
 			(id): id is string => typeof id === "string" && id !== "",
 		),
 	);
-	const out: Array<ReturnType<typeof cloudflareOccurrenceJson> & { matched_by: string }> = [];
+	const requests = new Set(rays.map(rayKey).filter((key): key is string => key !== null));
+	const matched: Array<ReturnType<typeof cloudflareOccurrenceJson> & { matched_by: string }> = [];
 	for (const row of rows) {
+		const key = rayKey(row.ray_id);
+		const byRay = key !== null && requests.has(key);
 		const bySession = !!session && row.session_id === session;
 		const byPerson = row.distinct_id !== null && ids.has(row.distinct_id);
-		if (!bySession && !byPerson) continue;
-		out.push({ ...cloudflareOccurrenceJson(row), matched_by: bySession ? "session" : "person" });
-		if (out.length >= JOINED_PER_ISSUE) break;
+		if (!byRay && !bySession && !byPerson) continue;
+		matched.push({
+			...cloudflareOccurrenceJson(row),
+			matched_by: byRay ? "ray_id" : bySession ? "session" : "person",
+		});
 	}
-	return out;
+	// The same request's first: the exact link, where the browser's error and the Worker's are one.
+	const exact = matched.filter((one) => one.matched_by === "ray_id");
+	const near = matched.filter((one) => one.matched_by !== "ray_id");
+	return [...exact, ...near].slice(0, JOINED_PER_ISSUE);
 }

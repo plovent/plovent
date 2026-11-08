@@ -513,6 +513,8 @@ export function cloudflareOccurrenceRow(
 export interface CloudflareOccurrenceQuery {
 	session_ids?: readonly string[];
 	distinct_ids?: readonly string[];
+	/** Ray IDs, matched by their hex part (`rayKey`), with or without the data centre. */
+	ray_ids?: readonly string[];
 	issue_id?: string;
 	/** Epoch ms, inclusive. */
 	since?: number;
@@ -620,14 +622,33 @@ export function cloudflareStore(
 	};
 }
 
+/**
+ * A Ray ID as it is matched: its hex part, lower case, without the data
+ * centre a `cf-ray` header ends with (`-LHR`), so a browser's `$cf_ray` and
+ * Cloudflare's occurrence name one request alike. Null for none.
+ */
+export function rayKey(ray: string | null | undefined): string | null {
+	if (!ray) return null;
+	const dash = ray.indexOf("-");
+	const key = (dash > 0 ? ray.slice(0, dash) : ray).trim().toLowerCase();
+	return key === "" ? null : key;
+}
+
+const rayKeys = (rays: readonly string[] | undefined) => [
+	...new Set((rays ?? []).map(rayKey).filter((key): key is string => key !== null)),
+];
+
 /** Whether a row answers a query, as the SQL's `WHERE` asks. */
 function matches(row: CloudflareOccurrenceRow, query: CloudflareOccurrenceQuery): boolean {
 	const sessions = query.session_ids ?? [];
 	const people = query.distinct_ids ?? [];
-	if (sessions.length > 0 || people.length > 0) {
+	const rays = rayKeys(query.ray_ids);
+	if (sessions.length > 0 || people.length > 0 || rays.length > 0) {
 		const bySession = row.session_id !== null && sessions.includes(row.session_id);
 		const byPerson = row.distinct_id !== null && people.includes(row.distinct_id);
-		if (!bySession && !byPerson) return false;
+		const key = rayKey(row.ray_id);
+		const byRay = key !== null && rays.includes(key);
+		if (!bySession && !byPerson && !byRay) return false;
 	}
 	if (query.issue_id !== undefined && row.issue_id !== query.issue_id) return false;
 	if (query.since !== undefined && row.at < query.since) return false;
@@ -714,6 +735,30 @@ export class MapCloudflareTables implements CloudflareTables {
 		}
 		return erased;
 	}
+}
+
+/**
+ * The occurrences' `ray_key` column, and its index, where a table made
+ * before it lacks them: filled from each kept occurrence's own Ray ID.
+ */
+export function ensureCloudflareRays(sql: SqlStorage): void {
+	const columns = sql
+		.exec<{ name: string }>("PRAGMA table_info(cloudflare_occurrences)")
+		.toArray()
+		.map((one) => one.name);
+	if (!columns.includes("ray_key")) {
+		sql.exec("ALTER TABLE cloudflare_occurrences ADD COLUMN ray_key TEXT");
+		const rows = sql
+			.exec<{ id: string; doc: string }>("SELECT id, doc FROM cloudflare_occurrences")
+			.toArray();
+		for (const row of rows) {
+			const key = rayKey((JSON.parse(row.doc) as CloudflareOccurrenceRow).ray_id);
+			if (key) sql.exec("UPDATE cloudflare_occurrences SET ray_key = ? WHERE id = ?", key, row.id);
+		}
+	}
+	sql.exec(
+		"CREATE INDEX IF NOT EXISTS cloudflare_occurrences_ray ON cloudflare_occurrences (ray_key, at)",
+	);
 }
 
 export const CLOUDFLARE_SCHEMA = `
@@ -831,13 +876,14 @@ export class SqlCloudflareTables implements CloudflareTables {
 			return false;
 		}
 		this.sql.exec(
-			`INSERT INTO cloudflare_occurrences (id, issue_id, at, session_id, distinct_id, doc)
-			 VALUES (?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO cloudflare_occurrences (id, issue_id, at, session_id, distinct_id, ray_key, doc)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			row.id,
 			row.issue_id,
 			row.at,
 			row.session_id,
 			row.distinct_id,
+			rayKey(row.ray_id),
 			JSON.stringify(row),
 		);
 		return true;
@@ -870,12 +916,15 @@ export class SqlCloudflareTables implements CloudflareTables {
 				.toArray()
 				.map((row) => JSON.parse(row.doc) as CloudflareOccurrenceRow);
 		};
-		if (sessions.length === 0 && people.length === 0) return read(null, []);
+		const rays = rayKeys(query.ray_ids);
+		if (sessions.length === 0 && people.length === 0 && rays.length === 0) return read(null, []);
 		const found = new Map<string, CloudflareOccurrenceRow>();
 		for (const part of chunked(sessions))
 			for (const row of read("session_id", part)) found.set(row.id, row);
 		for (const part of chunked(people))
 			for (const row of read("distinct_id", part)) found.set(row.id, row);
+		for (const part of chunked(rays))
+			for (const row of read("ray_key", part)) found.set(row.id, row);
 		return [...found.values()].sort(newestFirst).slice(0, query.limit);
 	}
 	pruneOccurrences(before: number) {

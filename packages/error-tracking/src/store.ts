@@ -25,6 +25,7 @@ import { DurableObject } from "cloudflare:workers";
 import { objectSql } from "@plovent/schema";
 import {
 	CLOUDFLARE_SCHEMA,
+	ensureCloudflareRays,
 	type CloudflareConnection,
 	type CloudflareOccurrenceQuery,
 	type CloudflareOccurrenceRow,
@@ -1742,6 +1743,7 @@ export class IssuesDO<Env = Cloudflare.Env>
 				sql.exec(SYMBOL_SCHEMA);
 				sql.exec(LIFECYCLE_SCHEMA);
 				sql.exec(CLOUDFLARE_SCHEMA);
+				ensureCloudflareRays(sql);
 			}
 			this.ready = true;
 		}

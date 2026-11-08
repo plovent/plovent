@@ -10,8 +10,10 @@ import {
 	type CloudflareConnection,
 	type CloudflareOccurrenceRow,
 	objectIssueStore,
+	projectObjectName,
 	uuidV7,
 } from "@plovent/error-tracking";
+import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
@@ -50,6 +52,35 @@ const row = (n: number, more: Partial<CloudflareOccurrenceRow> = {}): Cloudflare
 const ids = (rows: readonly CloudflareOccurrenceRow[]) => rows.map((one) => one.id);
 
 describe("IssuesDO, as it keeps a project's Cloudflare link", () => {
+	it("finds occurrences by their Ray ID, an old table's kept ones too once it gains the column", async () => {
+		const name = project();
+		// The occurrences table as deployed objects made it, before Ray IDs were a column.
+		const object = env.ISSUES.getByName(projectObjectName(name));
+		await runInDurableObject(object, (_, state) => {
+			state.storage.sql.exec(`CREATE TABLE cloudflare_occurrences (
+				id TEXT PRIMARY KEY, issue_id TEXT NOT NULL, at INTEGER NOT NULL,
+				session_id TEXT, distinct_id TEXT, doc TEXT NOT NULL)`);
+			const old = row(1, { ray_id: "a47eb99cdc207ac0" });
+			state.storage.sql.exec(
+				"INSERT INTO cloudflare_occurrences (id, issue_id, at, session_id, distinct_id, doc) VALUES (?, ?, ?, ?, ?, ?)",
+				old.id,
+				old.issue_id,
+				old.at,
+				old.session_id,
+				old.distinct_id,
+				JSON.stringify(old),
+			);
+		});
+		const store = objectIssueStore(env.ISSUES, name);
+		await store.keepCloudflareOccurrences([row(2, { ray_id: "8f00000000000002" })], NOW);
+		const found = await store.cloudflareOccurrences({
+			ray_ids: ["A47EB99CDC207AC0-LHR", "8f00000000000002-AMS"],
+			limit: 10,
+		});
+		expect(ids(found).sort()).toEqual(["occurrence-0001", "occurrence-0002"]);
+		expect(await store.cloudflareOccurrences({ ray_ids: ["ffff"], limit: 10 })).toEqual([]);
+	});
+
 	it("keeps the connection, notes each delivery and read on it, and removes it", async () => {
 		const store = objectIssueStore(env.ISSUES, project());
 		expect(await store.cloudflareConnection()).toBeNull();

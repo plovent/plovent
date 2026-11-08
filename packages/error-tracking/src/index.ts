@@ -260,6 +260,7 @@ export {
 	MapCloudflareTables,
 	MAX_STACK_CHARS,
 	nextCloudflarePage,
+	rayKey,
 	readCloudflareDelivery,
 	readCloudflareOccurrences,
 	SqlCloudflareTables,

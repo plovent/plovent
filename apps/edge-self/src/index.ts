@@ -49,6 +49,10 @@ import {
 import {
 	type ApiOptions,
 	type ApiProject,
+	CLOUDFLARE_POLL_S,
+	type CloudflareReadJob,
+	isCloudflareReadJob,
+	runCloudflareRead,
 	type Caller,
 	type BotFacts,
 	type IngestLimitsFacts,
@@ -1030,6 +1034,52 @@ function evaluationCapture(env: Env, ctx: ExecutionContext) {
  * uuid; thrown where any did not land, so the delivery is answered as not
  * recorded, Cloudflare sends it again, and the uuids count each once.
  */
+/**
+ * Queued reads of Cloudflare issues' occurrences (§5.22): each run with
+ * its project's connection, the next sent a minute on where the issue goes
+ * on, and one that threw tried again by the queue. A project gone, or a
+ * deployment without the issues object, lets it go.
+ */
+async function runCloudflareReads(
+	env: Env,
+	ctx: ExecutionContext,
+	messages: ReadonlyArray<Message<CloudflareReadJob>>,
+): Promise<void> {
+	const { ISSUES, DESTINATIONS_QUEUE } = env;
+	const box = await boxOf(env);
+	await Promise.all(
+		messages.map(async (message) => {
+			const job = message.body;
+			const project = projectsOf(env).byId(job.project);
+			if (!ISSUES || !project) {
+				message.ack();
+				return;
+			}
+			try {
+				const { again } = await runCloudflareRead(
+					job,
+					objectIssueStore(ISSUES, job.project),
+					{
+						box,
+						fetch: (url, init) => fetch(url, init),
+						capture: cloudflareCapture(env, ctx, project as ApiProject),
+					},
+					Date.now(),
+				);
+				if (again && DESTINATIONS_QUEUE) {
+					await (DESTINATIONS_QUEUE as Queue<CloudflareReadJob>).send(again, {
+						delaySeconds: CLOUDFLARE_POLL_S,
+					});
+				}
+				message.ack();
+			} catch (error) {
+				console.error("a Cloudflare issue's occurrences were not read", error);
+				message.retry({ delaySeconds: CLOUDFLARE_POLL_S });
+			}
+		}),
+	);
+}
+
 function cloudflareCapture(env: Env, ctx: ExecutionContext, project: ApiProject) {
 	return async (events: readonly CloudflareEvent[]): Promise<void> => {
 		const { FLAGS } = env;
@@ -2197,7 +2247,7 @@ interface Env {
 	 */
 	DESTINATIONS?: DurableObjectNamespace<DestinationsDO>;
 	/** Also a shard's notices its alarm sends (`IssueNoticeMessage`), handed on by its consumer. */
-	DESTINATIONS_QUEUE?: Queue<DestinationMessage | IssueNoticeMessage>;
+	DESTINATIONS_QUEUE?: Queue<DestinationMessage | IssueNoticeMessage | CloudflareReadJob>;
 	ENCRYPTION_KEY?: string;
 	/**
 	 * Email destinations (API.md §5.25), through Cloudflare's Email Service:
@@ -2790,6 +2840,16 @@ const worker = {
 								box: sealed,
 								fetch: (url, init) => fetch(url, init),
 								capture: cloudflareCapture(env, ctx, project),
+								// Read as a job, and followed while it goes on (§5.22): its own queue's, the destinations'.
+								...(env.DESTINATIONS_QUEUE
+									? {
+											queue: async (job: CloudflareReadJob, delaySeconds: number) => {
+												await (env.DESTINATIONS_QUEUE as Queue<CloudflareReadJob>).send(job, {
+													delaySeconds,
+												});
+											},
+										}
+									: {}),
 							},
 						}
 					: {}),
@@ -3132,13 +3192,21 @@ const worker = {
 			await consumeEvaluations(batch.messages, consumer);
 			return;
 		}
+		// Cloudflare issues' occurrences, read as jobs and followed while they go on (§5.22).
+		const reads = batch.messages.filter((message) => isCloudflareReadJob(message.body));
+		if (reads.length > 0) {
+			await runCloudflareReads(env, ctx, reads as Array<Message<CloudflareReadJob>>);
+			if (reads.length === batch.messages.length) return;
+		}
 		// A shard's notices its alarm sent (§5.22): handed to the project's internal destinations.
 		const notices = batch.messages.filter((message) => isIssueNoticeMessage(message.body));
 		if (notices.length > 0) {
 			await sendIssueNotices(internalEventsOf(env), notices as Array<Message<IssueNoticeMessage>>);
 			if (notices.length === batch.messages.length) return;
 		}
-		const invocations = batch.messages.filter((message) => !isIssueNoticeMessage(message.body));
+		const invocations = batch.messages.filter(
+			(message) => !isIssueNoticeMessage(message.body) && !isCloudflareReadJob(message.body),
+		);
 		const { FLAGS, DESTINATIONS, TABLES } = env;
 		if (!FLAGS || !DESTINATIONS) {
 			// Nothing to run them with: the queue keeps them for when there is.

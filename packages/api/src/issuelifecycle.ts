@@ -120,6 +120,13 @@ export async function issuesAnswered(store: IssueStore, issues: readonly IssueVi
 		distinct_ids: present(
 			activities.flatMap((activity) => [activity?.anonymous_id, activity?.distinct_id]),
 		),
+		// The requests its exceptions came from: the exact link to the Worker's own error.
+		ray_ids: present(
+			issues.flatMap((issue, i) => [
+				activities[i]?.ray_id,
+				...(latestIncident.get(issue.id)?.ray_ids ?? []),
+			]),
+		),
 		since: joinSince(now),
 		limit: 500,
 	});
@@ -127,10 +134,12 @@ export async function issuesAnswered(store: IssueStore, issues: readonly IssueVi
 		const known = live[issue.id];
 		const activity = activities[i];
 		const cloudflare = cloudflareJson(known?.activity);
-		const joined = joinedOccurrences(server, activity?.session_id, [
-			activity?.anonymous_id,
-			activity?.distinct_id,
-		]);
+		const joined = joinedOccurrences(
+			server,
+			activity?.session_id,
+			[activity?.anonymous_id, activity?.distinct_id],
+			[activity?.ray_id, ...(latestIncident.get(issue.id)?.ray_ids ?? [])],
+		);
 		const incident = latestIncident.get(issue.id);
 		return {
 			...issueJson(issue),

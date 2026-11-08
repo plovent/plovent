@@ -5067,9 +5067,23 @@ shard, and only when it reaches the threshold.
   `@plovent/browser` sends; the distinct id is never named, as Cloudflare
   never has it. Where the project's Cloudflare connection recorded its
   Workers' errors (below), `server_occurrences` names up to 5 of the last 7
-  days', newest first, in the latest occurrence's session or under its
-  visitor's anonymous or distinct id, each with `matched_by`, `session` or
-  `person`.
+  days': first those of the very requests its exceptions came from, by Ray
+  ID (its latest occurrence's and its latest incident's, matched by their
+  hex part, with or without the data centre), then newest first those in
+  the latest occurrence's session or under its visitor's anonymous or
+  distinct id; each with `matched_by`, `ray_id`, `session` or `person`
+  (`ray_id` since 2026-11-07).
+- **Cloudflare's issues followed [built]**, since 2026-11-07: where the
+  deployment has its destinations queue, a delivery's occurrences are read
+  as a job on it (`cloudflare_read`), not after the answer: a failed read is
+  tried again a minute on, and a read that found new occurrences is followed
+  by another a minute on, until a quarter hour passes with none or two
+  hours from the delivery, so a Worker's ongoing incident is followed
+  though Cloudflare's automation fires once. A retried delivery queues
+  nothing more; a read that can't be queued gives the delivery's claim
+  back and answers 503, for Cloudflare to send it again. A refusal ends the
+  following, noted on the connection. A read a minute stays far under the
+  account's 1,200 API requests in five minutes.
 - **The visits it hit** **[built]**, since 2026-10-16: `GET …/issues/{id}`
   answers `recordings` to a caller with `session_recording:read`, where the
   deployment records: up to 3 recordings of sessions holding one of its

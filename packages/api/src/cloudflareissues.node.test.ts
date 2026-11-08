@@ -15,13 +15,19 @@ import {
 	type LinkItem,
 	memoryIssueStore,
 	uuidV7,
+	readCloudflareDelivery,
 } from "@plovent/error-tracking";
 import { compressBlock, type RecordingStore } from "@plovent/replay";
 import { recordingBlockKey } from "@plovent/schema";
 import { secretBox } from "@plovent/secrets";
 import { describe, expect, it } from "vitest";
 import { type ApiEnv, type ApiOptions, handleApi } from "./api.ts";
-import type { CloudflareDeps } from "./cloudflareissues.ts";
+import {
+	CLOUDFLARE_POLL_QUIET_MS,
+	type CloudflareDeps,
+	type CloudflareReadJob,
+	runCloudflareRead,
+} from "./cloudflareissues.ts";
 import type { Recordings } from "./recordings.ts";
 import { MemoryTokenStore } from "./tokens.ts";
 
@@ -157,7 +163,7 @@ async function deployment(
 			api_token: TOKEN,
 			webhook_secret: SECRET,
 		});
-	return { issues, captured, cloudflare, ask, deliver, connect };
+	return { issues, captured, cloudflare, deps, ask, deliver, connect };
 }
 
 describe("a project's connection to Cloudflare", () => {
@@ -423,6 +429,91 @@ describe("Cloudflare's deliveries", () => {
 	});
 });
 
+describe("Cloudflare's deliveries, read as queued jobs and followed", () => {
+	it("queue one read a first delivery, none a retried one, and read it as a delivery would", async () => {
+		const { connect, deliver, captured, issues, deps } = await deployment();
+		await connect();
+		const queued: Array<[CloudflareReadJob, number]> = [];
+		const queue = async (job: CloudflareReadJob, delay: number) => {
+			queued.push([job, delay]);
+		};
+		const withQueue = { cloudflare: { ...deps, queue } };
+		const first = await deliver(FIXTURES.webhook_issue_start.body, SECRET, withQueue);
+		expect(first.body).toMatchObject({ status: "ok", duplicate: false, occurrences: "queued" });
+		const again = await deliver(FIXTURES.webhook_issue_start.body, SECRET, withQueue);
+		expect(again.body).toMatchObject({ duplicate: true, occurrences: "queued" });
+		expect(queued).toHaveLength(1);
+		const [job, delay] = queued[0] as [CloudflareReadJob, number];
+		expect([job.kind, job.project, job.started_at, delay]).toEqual([
+			"cloudflare_read",
+			"test",
+			NOW,
+			0,
+		]);
+		expect(captured.map((event) => event.event)).toEqual(["$cloudflare_issue"]);
+
+		// Run: its occurrences recorded, and read again while new ones came.
+		const ran = await runCloudflareRead(job, issues, deps, NOW + 1000);
+		expect(ran.read).toMatchObject({ read: 2, recorded: 2, error: null });
+		expect(ran.again).toMatchObject({ last_new_at: NOW + 1000 });
+		// None new since: read again within the quarter hour, not after.
+		const quiet = await runCloudflareRead(
+			ran.again as CloudflareReadJob,
+			issues,
+			deps,
+			NOW + 60_000,
+		);
+		expect(quiet.read?.recorded).toBe(0);
+		expect(quiet.again).toMatchObject({ last_new_at: NOW + 1000 });
+		const done = await runCloudflareRead(
+			quiet.again as CloudflareReadJob,
+			issues,
+			deps,
+			NOW + 1000 + CLOUDFLARE_POLL_QUIET_MS,
+		);
+		expect(done.again).toBeNull();
+	});
+
+	it("stop following where Cloudflare refuses, or the connection is gone", async () => {
+		const { connect, issues, cloudflare, deps, ask } = await deployment();
+		await connect();
+		const job: CloudflareReadJob = {
+			kind: "cloudflare_read",
+			project: "test",
+			alert: (
+				readCloudflareDelivery(FIXTURES.webhook_issue_start.body) as {
+					alert: CloudflareReadJob["alert"];
+				}
+			).alert,
+			started_at: NOW,
+			last_new_at: NOW,
+		};
+		cloudflare.refuse = 403;
+		const refused = await runCloudflareRead(job, issues, deps, NOW);
+		expect(refused.again).toBeNull();
+		expect(refused.read?.error).toMatch(/403/u);
+		await ask("DELETE", "/v0/error_tracking/cloudflare");
+		expect(await runCloudflareRead(job, issues, deps, NOW)).toEqual({ read: null, again: null });
+	});
+
+	it("give the claim back where the read can't be queued, so Cloudflare's retry is a first", async () => {
+		const { connect, deliver, deps } = await deployment();
+		await connect();
+		const failing = {
+			cloudflare: {
+				...deps,
+				queue: async () => {
+					throw new Error("queue down");
+				},
+			},
+		};
+		const refused = await deliver(FIXTURES.webhook_issue_start.body, SECRET, failing);
+		expect([refused.status, refused.body.code]).toEqual([503, "not_queued"]);
+		const retried = await deliver(FIXTURES.webhook_issue_start.body);
+		expect(retried.body.duplicate).toBe(false);
+	});
+});
+
 describe("the Worker's errors, joined", () => {
 	it("are listed by session, by person, by issue and since a time", async () => {
 		const { connect, deliver, ask } = await deployment();
@@ -490,6 +581,32 @@ describe("the Worker's errors, joined", () => {
 		const byPerson = (await issueOf(ofPerson?.issueId)).server_occurrences as Json[];
 		expect(byPerson.map((one) => one.matched_by)).toEqual(["person", "person"]);
 		expect(await issueOf(elsewhere?.issueId)).not.toHaveProperty("server_occurrences");
+	});
+
+	it("are joined by the request an exception came from first, its Ray ID with or without the data centre", async () => {
+		const { connect, deliver, ask, issues } = await deployment();
+		await connect();
+		await deliver(FIXTURES.webhook_issue_start.body);
+		const [same] = await issues.link(
+			[
+				{
+					fingerprint: "ray",
+					newIssueId: uuidV7(NOW),
+					name: "Error ray",
+					description: "boom",
+					firstSeen: NOW,
+					occurrence: { session_id: "elsewhere", ray_id: "A47EB99CDC207AC0-LHR" },
+				},
+			],
+			NOW,
+		);
+		const view = await ask("GET", `/v0/error_tracking/issues/${same?.issueId}`);
+		const joined = (view.body.cloudflare as Json).server_occurrences as Json[];
+		expect(joined.map((one) => [one.id, one.matched_by])).toEqual([
+			["01M4GQJFHX0000000000000003", "ray_id"],
+		]);
+		const listed = await ask("GET", "/v0/error_tracking/cloudflare/occurrences");
+		expect((listed.body.results as Json[]).length).toBe(2);
 	});
 
 	it("are in a recording's Cloudflare view, by its session, their Ray IDs among what to search", async () => {
