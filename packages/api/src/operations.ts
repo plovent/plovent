@@ -1184,6 +1184,13 @@ export const OPERATIONS = [
 		path: "/v0/error_tracking/spike_events",
 		needs: "error_tracking:read",
 	},
+	// Plovent's own: an issue's runs of exceptions, each from the first after a quiet half hour.
+	{
+		id: "listIncidents",
+		method: "GET",
+		path: "/v0/error_tracking/incidents",
+		needs: "error_tracking:read",
+	},
 	// Plovent's own: when an issue says it reached its threshold, `$error_tracking_issue_threshold`.
 	{
 		id: "thresholdConfig",

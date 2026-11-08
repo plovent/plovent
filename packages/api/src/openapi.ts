@@ -385,6 +385,7 @@ const COMPONENTS = {
 	SpikeDetectionConfig: schema.SpikeDetectionConfig,
 	SpikeDetectionConfigChange: SpikeDetectionConfigChange,
 	SpikeEventList: schema.SpikeEventList,
+	IncidentList: schema.IncidentList,
 	ThresholdConfig: schema.ThresholdConfig,
 	ThresholdConfigChange: ThresholdConfigChange,
 	CloudflareConnection: schema.CloudflareConnection,
@@ -2814,6 +2815,23 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 		],
 		responses: {
 			"200": answer("The spikes", "SpikeEventList"),
+			...failures(400, 401, 403, 404, 501),
+		},
+	},
+	listIncidents: {
+		summary:
+			"The project's incidents, newest first by when last seen, at most 100: each an issue's run of exceptions from the first after a quiet half hour, its state, counts, releases, Ray IDs and some of its events. Provisional, as live counts are",
+		parameters: [
+			query("issue", "One issue's alone, by its id"),
+			query("state", "`open`, `quiet` or `closed`"),
+			query("limit", "How many, 1 to 100; default 100", {
+				type: "integer",
+				minimum: 1,
+				maximum: 100,
+			}),
+		],
+		responses: {
+			"200": answer("The incidents", "IncidentList"),
 			...failures(400, 401, 403, 404, 501),
 		},
 	},

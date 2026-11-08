@@ -150,6 +150,47 @@ describe("the threshold: Plovent's own threshold_config", () => {
 	});
 });
 
+describe("incidents: an issue's runs of exceptions", () => {
+	it("lists the project's newest, an issue's or a state's alone, and says an issue's latest", async () => {
+		const { call, issues, clock, item } = project();
+		const [a] = await issues.link(
+			[
+				item("a", { distinct_id: "ada", ray_id: "8f00000000000001-LHR" }),
+				item("a", { distinct_id: "bo" }),
+			],
+			clock.now,
+		);
+		const opened = clock.now;
+		clock.now += 60_000;
+		const [b] = await issues.link([item("b")], clock.now);
+		const all = await call("GET", "/v0/error_tracking/incidents");
+		expect(all.status).toBe(200);
+		const results = all.body.results as Json[];
+		expect(results.map((one) => one.issue_id)).toEqual([b?.issueId, a?.issueId]);
+		expect(results[1]).toMatchObject({
+			state: "open",
+			opened_at: iso(opened),
+			occurrences: 2,
+			// Counted, never named.
+			visitors: 2,
+			ray_ids: ["8f00000000000001-LHR"],
+		});
+		const theirs = await call("GET", `/v0/error_tracking/incidents?issue=${a?.issueId}`);
+		expect((theirs.body.results as Json[]).map((one) => one.issue_id)).toEqual([a?.issueId]);
+		clock.now += 10 * 60_000;
+		const quiet = await call("GET", "/v0/error_tracking/incidents?state=quiet");
+		expect((quiet.body.results as Json[]).length).toBe(2);
+		expect((await call("GET", "/v0/error_tracking/incidents?state=open")).body.results).toEqual([]);
+		expect((await call("GET", "/v0/error_tracking/incidents?state=later")).status).toBe(400);
+		const view = await call("GET", `/v0/error_tracking/issues/${a?.issueId}`);
+		expect(view.body.incident).toMatchObject({
+			issue_id: a?.issueId,
+			state: "quiet",
+			occurrences: 2,
+		});
+	});
+});
+
 describe("the spikes found: PostHog's spike_events", () => {
 	it("lists them newest first, filtered and paged, each with its issue", async () => {
 		const { call, issues, clock, item } = project();

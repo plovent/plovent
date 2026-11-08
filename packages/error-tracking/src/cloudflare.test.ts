@@ -425,6 +425,7 @@ describe("an erasure, in the issues object", () => {
 			cloudflare_occurrences: 3,
 			activity: 1,
 			thresholds: 1,
+			incidents: 1,
 		});
 		expect((await store.cloudflareOccurrences({ limit: 10 })).map((row) => row.id)).toEqual([
 			"bos",
@@ -457,6 +458,7 @@ describe("an erasure, in the issues object", () => {
 			cloudflare_occurrences: 0,
 			activity: 0,
 			thresholds: 0,
+			incidents: 0,
 		});
 	});
 

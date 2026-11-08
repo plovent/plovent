@@ -38,6 +38,7 @@ import { type Severity, SEVERITIES, uuidV7 } from "./exceptions.ts";
 import {
 	admitCreated,
 	type ForgottenVisitors,
+	type Incident,
 	type IssueActivity,
 	judgeSpikes,
 	LIFECYCLE_SCHEMA,
@@ -49,6 +50,7 @@ import {
 	type LiveCounts,
 	liveCounts,
 	MapLifecycleTables,
+	MAX_INCIDENTS,
 	type Occurrence,
 	type ProjectRows,
 	type ServerOccurrence,
@@ -381,6 +383,8 @@ function linkedOf(
 			suppressed: outcome.suppressed,
 			occurredAt: item.firstSeen,
 			...(item.occurrence ? { occurrence: item.occurrence } : {}),
+			...(item.eventId === undefined ? {} : { eventId: item.eventId }),
+			...(item.release === undefined ? {} : { release: item.release }),
 		};
 	});
 }
@@ -917,6 +921,8 @@ export interface ErasedVisitors {
 	activity: number;
 	/** Threshold windows that counted them as visitors, which no longer do. */
 	thresholds: number;
+	/** Incidents that counted them, which lose them, and their Ray IDs and sample events. */
+	incidents: number;
 }
 
 export interface IssueStore extends SymbolStore, CloudflareStore {
@@ -953,13 +959,20 @@ export interface IssueStore extends SymbolStore, CloudflareStore {
 	thresholdConfig(): Promise<ThresholdConfig>;
 	updateThresholdConfig(change: Partial<ThresholdConfig>): Promise<ThresholdConfig>;
 	spikeEvents(query: SpikeEventsQuery): Promise<{ results: NamedSpikeEvent[]; count: number }>;
-	/** Each issue's counts and latest occurrence as the object saw them arrive. */
-	/** Each issue's live counts; with `since`, those after it too (`LiveCounts.since`). */
+	/**
+	 * Each issue's counts and latest occurrence as the object saw them
+	 * arrive; with `since`, its exceptions after it too (`LiveCounts.since`).
+	 */
 	live(
 		issueIds: readonly string[],
 		now: number,
 		since?: number,
 	): Promise<Record<string, IssueLive>>;
+	/**
+	 * The project's newest incidents by when last seen, at most `limit`, an
+	 * issue's alone where named (`Incident`): each shard's, put together.
+	 */
+	incidents(limit: number, issueId?: string): Promise<Incident[]>;
 	listIssues(): Promise<IssueView[]>;
 	getIssue(id: string): Promise<IssueView | null>;
 	/** The issue a fingerprint is in now; null when no issue has it. */
@@ -1157,6 +1170,8 @@ export function tableStore(
 		thresholdConfig: async () => thresholdConfigOf(lifecycle()),
 		updateThresholdConfig: async (change) =>
 			atomically(() => updateThresholdConfig(lifecycle(), change)),
+		incidents: async (limit, issueId) =>
+			lifecycle().incidents(Math.min(limit, MAX_INCIDENTS), issueId),
 		spikeEvents: async (query) => {
 			const page = spikeEventsOf(lifecycle().spikeEvents(), query);
 			const kept = tables();
@@ -1259,6 +1274,8 @@ export interface ShardCalls {
 	overrides(): Promise<Array<{ fingerprint: string; issue_id: string }>>;
 	live(issueIds: string[], now: number, since?: number): Promise<Record<string, IssueLive>>;
 	spikeEvents(query: SpikeEventsQuery): Promise<{ results: NamedSpikeEvent[]; count: number }>;
+	/** The shard's newest incidents by when last seen, an issue's alone where named. */
+	incidents(limit: number, issueId?: string): Promise<Incident[]>;
 	splitIssue(id: string, fingerprints: SplitFingerprint[], now: number): Promise<string[] | null>;
 	adoptFingerprints(targetId: string, rows: StoredFingerprint[]): Promise<boolean>;
 	dropIssue(issueId: string, fingerprints: string[]): Promise<void>;
@@ -1375,6 +1392,7 @@ export function shardStore(
 		overrides: base.overrides,
 		live: base.live,
 		spikeEvents: base.spikeEvents,
+		incidents: base.incidents,
 		splitIssue: async (id, fingerprints, now) =>
 			atomically(() =>
 				splitIssue(tables(), id, fingerprints, now, (at) =>
@@ -1841,6 +1859,9 @@ export class IssuesDO<Env = Cloudflare.Env>
 	}
 	live(issueIds: string[], now: number, since?: number) {
 		return this.shard().live(issueIds, now, since);
+	}
+	incidents(limit: number, issueId?: string) {
+		return this.shard().incidents(limit, issueId);
 	}
 	spikeEvents(query: SpikeEventsQuery) {
 		return this.shard().spikeEvents(query);

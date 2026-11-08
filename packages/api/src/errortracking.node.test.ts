@@ -100,6 +100,19 @@ describe("issues: test_error_tracking_api.py", () => {
 				last_hour: 1,
 				last_seen: "2025-01-01T00:00:00.001Z",
 			},
+			// Plovent's: the run of exceptions it is in (§5.22).
+			incident: {
+				id: expect.any(String),
+				issue_id: id,
+				state: "open",
+				opened_at: "2025-01-01T00:00:00.001Z",
+				last_seen: "2025-01-01T00:00:00.001Z",
+				occurrences: 1,
+				visitors: 0,
+				releases: [],
+				ray_ids: [],
+				event_ids: [],
+			},
 		});
 	});
 

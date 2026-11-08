@@ -557,6 +557,7 @@ describe("a person's ids forgotten", () => {
 			cloudflare_occurrences: 0,
 			activity: 2,
 			thresholds: 2,
+			incidents: 2,
 		});
 		const ids = (await store.listIssues()).map((issue) => issue.id);
 		const live = await store.live(ids, NOW);

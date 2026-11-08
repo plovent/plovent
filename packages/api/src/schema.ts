@@ -5122,6 +5122,41 @@ export const IssueBulk = v.strictObject({
 	status: IssueStatus,
 });
 
+/** An issue's run of exceptions, from the first after a quiet half hour (§5.22). */
+export const Incident = v.pipe(
+	v.object({
+		id: v.string(),
+		issue_id: v.string(),
+		state: v.pipe(
+			v.picklist(["open", "quiet", "closed"]),
+			v.description(
+				"`open` while its exceptions come; `quiet` five minutes after the last; `closed` half an hour after, when the issue's next exception opens another",
+			),
+		),
+		opened_at: v.string(),
+		last_seen: v.string(),
+		occurrences: v.pipe(v.number(), v.description("Its exceptions, as its shard counted them")),
+		visitors: v.pipe(v.number(), v.description("Whom they hit, counted to 100 and never named")),
+		releases: v.pipe(
+			v.array(v.string()),
+			v.description("The releases they came from (`$app_version`), the first 10"),
+		),
+		ray_ids: v.pipe(
+			v.array(v.string()),
+			v.description("Ray IDs of the requests they came from, the first 10, for Cloudflare's logs"),
+		),
+		event_ids: v.pipe(
+			v.array(v.string()),
+			v.description("Some of their events' ids, the first 20: `find_events` reads them"),
+		),
+	}),
+	v.description(
+		"Provisional, as live counts are; a shard keeps its newest 200. An erasure takes a person from those that counted them, with their Ray IDs and events",
+	),
+);
+
+export const IncidentList = v.object({ results: v.array(Incident) });
+
 /** An issue's counts as the issues object saw its exceptions arrive (§5.22). */
 export const IssueLive = v.pipe(
 	v.object({
@@ -5326,6 +5361,12 @@ export const Issue = v.object({
 	first_seen: v.pipe(v.string(), v.description("Its earliest fingerprint's first occurrence")),
 	created_at: v.string(),
 	live: v.optional(IssueLive),
+	incident: v.optional(
+		v.pipe(
+			v.nullable(Incident),
+			v.description("Its latest incident, where one is among the project's newest 100"),
+		),
+	),
 	cloudflare: v.optional(IssueCloudflare),
 	recordings: v.optional(
 		v.pipe(

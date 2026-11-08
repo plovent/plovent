@@ -77,6 +77,32 @@ describe("IssuesDO, as a project's shards", () => {
 		);
 	});
 
+	it("keeps an issue's incidents in its shard's SQLite, its latest found among them", async () => {
+		const store = objectIssueStore(env.ISSUES, project());
+		const [made] = await store.link(
+			[
+				{
+					...item("incident"),
+					eventId: uuidV7(NOW),
+					release: "2.0.0",
+					occurrence: { distinct_id: "d1" },
+				},
+			],
+			NOW,
+		);
+		const issue = made?.issueId as string;
+		await store.link([{ ...item("incident"), occurrence: { distinct_id: "d2" } }], NOW + 60_000);
+		const later = NOW + 3_600_000;
+		await store.link([item("incident")], later);
+		const kept = await store.incidents(10, issue);
+		expect(kept.map((one) => [one.opened_at, one.count])).toEqual([
+			[later, 1],
+			[NOW, 2],
+		]);
+		expect(kept[1]).toMatchObject({ visitors: ["d1", "d2"], releases: ["2.0.0"] });
+		expect(await store.incidents(1)).toHaveLength(1);
+	});
+
 	it("counts an event a retry links again once, in SQLite, for two hours", async () => {
 		const store = objectIssueStore(env.ISSUES, project());
 		const sent = (eventId: string) => ({ ...item("retried"), eventId });

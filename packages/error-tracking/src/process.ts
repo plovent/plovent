@@ -82,8 +82,18 @@ export interface LinkItem {
 	 * in the last two hours once, however often a retry links it again.
 	 */
 	eventId?: string;
+	/** The release it came from (`$app_version`), where said: for its incident. */
+	release?: string;
 	/** Where the exception came from: its session, sender, Ray ID and trace id, where it says. */
 	occurrence?: Occurrence;
+}
+
+/** An exception's release, as its incident keeps it: `$app_version`, where said and short. */
+function releaseOfItem(properties: Record<string, unknown>): { release?: string } {
+	const version = properties.$app_version;
+	return typeof version === "string" && version !== "" && version.length <= 200
+		? { release: version }
+		: {};
 }
 
 /**
@@ -268,6 +278,7 @@ export async function processExceptions(
 					...(severity ? { severity } : {}),
 					firstSeen: input.timestamp,
 					eventId: input.uuid,
+					...releaseOfItem(input.properties),
 				},
 				build: (issueId) => withFingerprint(base, fingerprint, issueId),
 			});

@@ -376,11 +376,63 @@ export interface Occurrence {
 	trace_id?: string;
 }
 
-/** What forgetting a person's ids changed: issues whose latest occurrence was theirs, and threshold windows that counted them. */
+/** What forgetting a person's ids changed: issues whose latest occurrence was theirs, and threshold windows and incidents that counted them. */
 export interface ForgottenVisitors {
 	activity: number;
 	thresholds: number;
+	incidents: number;
 }
+
+/**
+ * An issue's run of exceptions, from the first after a quiet half hour
+ * (the urgent errors path's step 9): bounded, a shard keeping its newest
+ * `MAX_INCIDENTS` by when last seen, and each what a person or an agent
+ * looking into it starts from. Open while its exceptions come, quiet five
+ * minutes on, closed half an hour on; the next exception then opens another.
+ */
+export interface Incident {
+	id: string;
+	issue_id: string;
+	opened_at: number;
+	last_seen: number;
+	/** Its exceptions. */
+	count: number;
+	/** Whom they hit, as thresholds count visitors: at most `INCIDENT_VISITORS`. */
+	visitors: string[];
+	/** The releases they came from, the first `INCIDENT_RELEASES`. */
+	releases: string[];
+	/** Ray IDs of the requests they came from, the first `INCIDENT_RAYS`, for Cloudflare's logs. */
+	ray_ids: string[];
+	/** Some of their events' ids, the first `INCIDENT_SAMPLES`. */
+	event_ids: string[];
+}
+
+/** How long after its last exception an incident is quiet, and closed. */
+export const INCIDENT_QUIET_MS = 5 * 60_000;
+export const INCIDENT_CLOSED_MS = 30 * 60_000;
+/** The most a shard keeps, its newest by when last seen. */
+export const MAX_INCIDENTS = 200;
+export const INCIDENT_VISITORS = 100;
+export const INCIDENT_RELEASES = 10;
+export const INCIDENT_RAYS = 10;
+export const INCIDENT_SAMPLES = 20;
+
+export type IncidentState = "open" | "quiet" | "closed";
+
+export function incidentState(incident: Pick<Incident, "last_seen">, now: number): IncidentState {
+	const since = now - incident.last_seen;
+	return since < INCIDENT_QUIET_MS ? "open" : since < INCIDENT_CLOSED_MS ? "quiet" : "closed";
+}
+
+/** Values added to a list in order, each once, up to `max`. */
+const upTo = (list: readonly string[], values: Iterable<string | undefined>, max: number) => {
+	const out = [...list];
+	for (const value of values) {
+		if (out.length >= max) break;
+		if (value !== undefined && value !== "" && !out.includes(value)) out.push(value);
+	}
+	return out;
+};
 
 /** The tables the lifecycle reads and writes, beside the issues'. */
 export interface LifecycleTables {
@@ -415,6 +467,13 @@ export interface LifecycleTables {
 	pruneThresholds(before: number): void;
 	setting<T>(key: string): T | null;
 	putSetting(key: string, value: unknown): void;
+	/** Each issue's newest incident, where it has one. */
+	latestIncidents(issueIds: readonly string[]): Map<string, Incident>;
+	putIncident(row: Incident): void;
+	/** All but the newest `keep` incidents by when last seen dropped. */
+	trimIncidents(keep: number): void;
+	/** The newest incidents by when last seen, an issue's alone where named. */
+	incidents(limit: number, issueId?: string): Incident[];
 }
 
 const SPIKE_CONFIG = "spike_detection_config";
@@ -494,6 +553,9 @@ export interface Linked {
 	occurrence?: Occurrence;
 	/** The exception's own time, epoch ms. */
 	occurredAt: number;
+	/** Its event's id, and its release, where said: for its incident's samples. */
+	eventId?: string;
+	release?: string;
 }
 
 /** The project's buckets by their start: its exceptions in each, and how many issues had any. */
@@ -619,6 +681,51 @@ export function lifecycleOf(
 			trace_id: occurrence.trace_id ?? null,
 		});
 	}
+
+	// Each issue's incident: its exceptions counted into the open one, or a new one after a quiet half hour.
+	const incidents = tables.latestIncidents([...counts.keys()]);
+	for (const [issueId, count] of counts) {
+		const items = linked.filter((item) => !item.suppressed && item.issue.id === issueId);
+		const before = incidents.get(issueId);
+		const open = before && incidentState(before, now) !== "closed" ? before : undefined;
+		const base: Incident = open ?? {
+			id: options.uuid(now),
+			issue_id: issueId,
+			opened_at: now,
+			last_seen: now,
+			count: 0,
+			visitors: [],
+			releases: [],
+			ray_ids: [],
+			event_ids: [],
+		};
+		tables.putIncident({
+			...base,
+			last_seen: now,
+			count: base.count + count,
+			visitors: upTo(
+				base.visitors,
+				items.map((item) => visitorOf(item.occurrence)),
+				INCIDENT_VISITORS,
+			),
+			releases: upTo(
+				base.releases,
+				items.map((item) => item.release),
+				INCIDENT_RELEASES,
+			),
+			ray_ids: upTo(
+				base.ray_ids,
+				items.map((item) => item.occurrence?.ray_id),
+				INCIDENT_RAYS,
+			),
+			event_ids: upTo(
+				base.event_ids,
+				items.map((item) => item.eventId),
+				INCIDENT_SAMPLES,
+			),
+		});
+	}
+	tables.trimIncidents(MAX_INCIDENTS);
 
 	// The spikes: each counted issue's hour against its baseline, then its cooldown, said of its first item.
 	const firstItems = [...counts.keys()].map(
@@ -1133,6 +1240,25 @@ export function occurrenceOf(
 	};
 }
 
+/** The newest first, by when last seen, then by id. */
+const byLastSeen = (a: Incident, b: Incident) =>
+	b.last_seen - a.last_seen || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+
+/**
+ * An incident without the visitors named: where it counted one, its Ray IDs
+ * and sample events go too, as none says whose it was. Undefined where it
+ * named none of them.
+ */
+function forgetInIncident(
+	row: Incident,
+	ids: ReadonlySet<string>,
+	sessions: ReadonlySet<string>,
+): Incident | undefined {
+	const visitors = row.visitors.filter((visitor) => !ids.has(visitor) && !sessions.has(visitor));
+	if (visitors.length === row.visitors.length) return undefined;
+	return { ...row, visitors, ray_ids: [], event_ids: [] };
+}
+
 // ---------------------------------------------------------------------------
 // In memory, for tests and the memory store.
 
@@ -1144,6 +1270,7 @@ export class MapLifecycleTables implements LifecycleTables {
 	readonly activities = new Map<string, IssueActivity>();
 	readonly windows = new Map<string, ThresholdState>();
 	readonly settings = new Map<string, string>();
+	readonly incidentRows = new Map<string, Incident>();
 
 	issueBuckets(issueIds: readonly string[], from: number) {
 		const out = new Map<string, Map<number, number>>();
@@ -1239,7 +1366,15 @@ export class MapLifecycleTables implements LifecycleTables {
 				thresholds++;
 			}
 		}
-		return { activity, thresholds };
+		let incidents = 0;
+		for (const [id, row] of this.incidentRows) {
+			const forgotten = forgetInIncident(row, named, sessionSet);
+			if (forgotten) {
+				this.incidentRows.set(id, forgotten);
+				incidents++;
+			}
+		}
+		return { activity, thresholds, incidents };
 	}
 	thresholds(issueIds: readonly string[]) {
 		const out = new Map<string, ThresholdState>();
@@ -1255,6 +1390,30 @@ export class MapLifecycleTables implements LifecycleTables {
 	pruneThresholds(before: number) {
 		for (const [issueId, row] of this.windows)
 			if (row.window_start < before) this.windows.delete(issueId);
+	}
+	latestIncidents(issueIds: readonly string[]) {
+		const wanted = new Set(issueIds);
+		const out = new Map<string, Incident>();
+		for (const row of this.incidentRows.values()) {
+			if (!wanted.has(row.issue_id)) continue;
+			const kept = out.get(row.issue_id);
+			if (!kept || row.opened_at > kept.opened_at) out.set(row.issue_id, structuredClone(row));
+		}
+		return out;
+	}
+	putIncident(row: Incident) {
+		this.incidentRows.set(row.id, structuredClone(row));
+	}
+	trimIncidents(keep: number) {
+		const newest = [...this.incidentRows.values()].sort(byLastSeen);
+		for (const row of newest.slice(keep)) this.incidentRows.delete(row.id);
+	}
+	incidents(limit: number, issueId?: string) {
+		return [...this.incidentRows.values()]
+			.filter((row) => issueId === undefined || row.issue_id === issueId)
+			.sort(byLastSeen)
+			.slice(0, limit)
+			.map((row) => structuredClone(row));
 	}
 	setting<T>(key: string): T | null {
 		const raw = this.settings.get(key);
@@ -1315,6 +1474,19 @@ CREATE TABLE IF NOT EXISTS issue_thresholds (
 	fired INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS issue_thresholds_start ON issue_thresholds (window_start);
+CREATE TABLE IF NOT EXISTS issue_incidents (
+	id TEXT PRIMARY KEY,
+	issue_id TEXT NOT NULL,
+	opened_at INTEGER NOT NULL,
+	last_seen INTEGER NOT NULL,
+	count INTEGER NOT NULL,
+	visitors TEXT NOT NULL,
+	releases TEXT NOT NULL,
+	ray_ids TEXT NOT NULL,
+	event_ids TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS issue_incidents_issue ON issue_incidents (issue_id, opened_at);
+CREATE INDEX IF NOT EXISTS issue_incidents_seen ON issue_incidents (last_seen);
 `;
 
 /** Ids bound at most this many to a statement: a Durable Object's 100 parameters, with room. */
@@ -1324,6 +1496,30 @@ const chunks = <T>(items: readonly T[]) =>
 	Array.from({ length: Math.ceil(items.length / IN_CHUNK) }, (_, i) =>
 		items.slice(i * IN_CHUNK, (i + 1) * IN_CHUNK),
 	);
+
+type IncidentRow = {
+	id: string;
+	issue_id: string;
+	opened_at: number;
+	last_seen: number;
+	count: number;
+	visitors: string;
+	releases: string;
+	ray_ids: string;
+	event_ids: string;
+};
+
+const incidentOf = (row: IncidentRow): Incident => ({
+	id: row.id,
+	issue_id: row.issue_id,
+	opened_at: row.opened_at,
+	last_seen: row.last_seen,
+	count: row.count,
+	visitors: JSON.parse(row.visitors) as string[],
+	releases: JSON.parse(row.releases) as string[],
+	ray_ids: JSON.parse(row.ray_ids) as string[],
+	event_ids: JSON.parse(row.event_ids) as string[],
+});
 
 type SpikeRow = {
 	id: string;
@@ -1537,7 +1733,18 @@ export class SqlLifecycleTables implements LifecycleTables {
 				thresholds++;
 			}
 		}
-		return { activity, thresholds };
+		// Incidents too, at most `MAX_INCIDENTS`: each read, and written again where it named them.
+		const named = new Set(ids);
+		const sessionSet = new Set(sessions);
+		let incidents = 0;
+		for (const row of this.incidents(MAX_INCIDENTS)) {
+			const forgotten = forgetInIncident(row, named, sessionSet);
+			if (forgotten) {
+				this.putIncident(forgotten);
+				incidents++;
+			}
+		}
+		return { activity, thresholds, incidents };
 	}
 	thresholds(issueIds: readonly string[]) {
 		const out = new Map<string, ThresholdState>();
@@ -1581,6 +1788,59 @@ export class SqlLifecycleTables implements LifecycleTables {
 	}
 	pruneThresholds(before: number) {
 		this.sql.exec("DELETE FROM issue_thresholds WHERE window_start < ?", before);
+	}
+	latestIncidents(issueIds: readonly string[]) {
+		const out = new Map<string, Incident>();
+		for (const part of chunks(issueIds)) {
+			for (const row of this.sql
+				.exec<IncidentRow>(
+					`SELECT * FROM issue_incidents i WHERE issue_id IN (${part.map(() => "?").join(", ")})
+					 AND opened_at = (SELECT MAX(opened_at) FROM issue_incidents WHERE issue_id = i.issue_id)`,
+					...part,
+				)
+				.toArray())
+				out.set(row.issue_id, incidentOf(row));
+		}
+		return out;
+	}
+	putIncident(row: Incident) {
+		this.sql.exec(
+			`INSERT INTO issue_incidents (id, issue_id, opened_at, last_seen, count, visitors, releases, ray_ids, event_ids)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT (id) DO UPDATE SET last_seen = excluded.last_seen, count = excluded.count,
+			 visitors = excluded.visitors, releases = excluded.releases, ray_ids = excluded.ray_ids,
+			 event_ids = excluded.event_ids`,
+			row.id,
+			row.issue_id,
+			row.opened_at,
+			row.last_seen,
+			row.count,
+			JSON.stringify(row.visitors),
+			JSON.stringify(row.releases),
+			JSON.stringify(row.ray_ids),
+			JSON.stringify(row.event_ids),
+		);
+	}
+	trimIncidents(keep: number) {
+		this.sql.exec(
+			`DELETE FROM issue_incidents WHERE id NOT IN
+			 (SELECT id FROM issue_incidents ORDER BY last_seen DESC, id DESC LIMIT ?)`,
+			keep,
+		);
+	}
+	incidents(limit: number, issueId?: string) {
+		const rows =
+			issueId === undefined
+				? this.sql.exec<IncidentRow>(
+						"SELECT * FROM issue_incidents ORDER BY last_seen DESC, id DESC LIMIT ?",
+						limit,
+					)
+				: this.sql.exec<IncidentRow>(
+						"SELECT * FROM issue_incidents WHERE issue_id = ? ORDER BY last_seen DESC, id DESC LIMIT ?",
+						issueId,
+						limit,
+					);
+		return rows.toArray().map(incidentOf);
 	}
 	setting<T>(key: string): T | null {
 		const row = this.sql

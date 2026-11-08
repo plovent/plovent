@@ -10,6 +10,8 @@
  */
 
 import {
+	type Incident,
+	incidentState,
 	type IssueActivity,
 	type IssueLive,
 	type IssueStore,
@@ -95,6 +97,16 @@ export async function issuesAnswered(store: IssueStore, issues: readonly IssueVi
 					now,
 				)
 			: {};
+	// Each issue's latest incident: one issue's own, or the project's newest for a list.
+	const recent =
+		issues.length === 0
+			? []
+			: issues.length === 1
+				? await store.incidents(1, (issues[0] as IssueView).id)
+				: await store.incidents(INCIDENTS_LIMIT);
+	const latestIncident = new Map<string, Incident>();
+	for (const incident of recent)
+		if (!latestIncident.has(incident.issue_id)) latestIncident.set(incident.issue_id, incident);
 	const activities = issues.map((issue) => live[issue.id]?.activity ?? null);
 	const present = (values: Array<string | null | undefined>) => [
 		...new Set(
@@ -119,9 +131,11 @@ export async function issuesAnswered(store: IssueStore, issues: readonly IssueVi
 			activity?.anonymous_id,
 			activity?.distinct_id,
 		]);
+		const incident = latestIncident.get(issue.id);
 		return {
 			...issueJson(issue),
 			live: liveJson(known),
+			incident: incident ? incidentJson(incident, now) : null,
 			...(cloudflare
 				? {
 						cloudflare: {
@@ -132,6 +146,57 @@ export async function issuesAnswered(store: IssueStore, issues: readonly IssueVi
 				: {}),
 		};
 	});
+}
+
+/** The most incidents an answer lists: the project's newest. */
+export const INCIDENTS_LIMIT = 100;
+
+/**
+ * An incident as the API answers it: whom it hit counted, never named, as
+ * their ids are the visitors' own; its state as of now.
+ */
+export function incidentJson(incident: Incident, now: number) {
+	return {
+		id: incident.id,
+		issue_id: incident.issue_id,
+		state: incidentState(incident, now),
+		opened_at: iso(incident.opened_at),
+		last_seen: iso(incident.last_seen),
+		occurrences: incident.count,
+		visitors: incident.visitors.length,
+		releases: [...incident.releases],
+		ray_ids: [...incident.ray_ids],
+		event_ids: [...incident.event_ids],
+	};
+}
+
+const INCIDENT_STATES = new Set(["open", "quiet", "closed"]);
+
+/**
+ * `GET /v0/error_tracking/incidents`: the project's newest incidents by when
+ * last seen, at most 100, an issue's alone with `issue`, those in a `state`
+ * alone with it.
+ */
+export async function incidentsAnswer(store: IssueStore, url: URL, now: number) {
+	const params = url.searchParams;
+	const issue = params.get("issue")?.trim().toLowerCase() || undefined;
+	if (
+		issue !== undefined &&
+		!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(issue)
+	) {
+		throw invalid("invalid_value", "`issue` is an issue's id", "issue");
+	}
+	const state = params.get("state") ?? undefined;
+	if (state !== undefined && !INCIDENT_STATES.has(state)) {
+		throw invalid("invalid_value", "`state` is `open`, `quiet` or `closed`", "state");
+	}
+	const limit = Math.max(1, whole(params.get("limit"), "limit", INCIDENTS_LIMIT, INCIDENTS_LIMIT));
+	const found = await store.incidents(INCIDENTS_LIMIT, issue);
+	const results = found
+		.map((incident) => incidentJson(incident, now))
+		.filter((incident) => state === undefined || incident.state === state)
+		.slice(0, limit);
+	return { results };
 }
 
 /** The internal event a person's reopening sends, as PostHog's manual transitions do. */

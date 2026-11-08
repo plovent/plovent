@@ -165,6 +165,7 @@ describe("IssuesDO, as an erasure forgets a person", () => {
 			cloudflare_occurrences: 42,
 			activity: 1,
 			thresholds: 1,
+			incidents: 1,
 		});
 		const left = await store.cloudflareOccurrences({ limit: 1000 });
 		expect(left).toHaveLength(80);

@@ -84,6 +84,7 @@ type AcrossShards =
 	| "noticesHeld"
 	| "eraseVisitors"
 	| "spikeEvents"
+	| "incidents"
 	| "live"
 	| "listIssues"
 	| "getIssue"
@@ -441,6 +442,7 @@ export function shardedIssueStore(parts: ShardedStoreParts): IssueStore {
 				cloudflare_occurrences,
 				activity: forgotten.reduce((sum, one) => sum + one.activity, 0),
 				thresholds: forgotten.reduce((sum, one) => sum + one.thresholds, 0),
+				incidents: forgotten.reduce((sum, one) => sum + (one.incidents ?? 0), 0),
 			};
 		},
 		// Each shard judges by its copy, so a change is made in every one before it is answered.
@@ -457,6 +459,17 @@ export function shardedIssueStore(parts: ShardedStoreParts): IssueStore {
 				return next;
 			}),
 		spikeEvents,
+		incidents: async (limit, issueId) => {
+			const slots =
+				issueId === undefined
+					? Array.from({ length: shards }, (_, slot) => slot)
+					: [...bySlot([issueId]).keys()];
+			const found = await Promise.all(slots.map((slot) => shard(slot).incidents(limit, issueId)));
+			return found
+				.flat()
+				.sort((a, b) => b.last_seen - a.last_seen || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
+				.slice(0, limit);
+		},
 		live: async (issueIds, now, since) => {
 			const answers = await Promise.all(
 				[...bySlot(issueIds)].map(([slot, ids]) => shard(slot).live([...new Set(ids)], now, since)),

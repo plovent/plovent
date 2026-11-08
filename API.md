@@ -144,6 +144,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET`, `POST /v0/experiment_saved_metrics`, `/v0/experiment_holdouts`; `GET`, `PATCH`, `DELETE …/{id}` | `experiment:read`; `experiment:write` to change | Shared metrics experiments link, and holdouts their rules name **[built]** |
 | Error tracking | `GET /v0/error_tracking/issues`; `GET`, `PATCH /v0/error_tracking/issues/{id}`; `POST /v0/error_tracking/issues/{id}/merge`, `/split`; `POST /v0/error_tracking/issues/bulk`; `GET /v0/error_tracking/fingerprints`, `/fingerprints/resolve` | `error_tracking:read`; `error_tracking:write` to change | PostHog's issues, each the exceptions of its fingerprints, grouped as they are ingested (§5.22) **[built]** |
 | | `GET`, `PATCH /v0/error_tracking/spike_detection_config`; `GET /v0/error_tracking/spike_events` | `error_tracking:read`; `error_tracking:write` to change | When an issue is spiking, and the spikes found, as PostHog's spike detection judges them (§5.22) **[built]** |
+| | `GET /v0/error_tracking/incidents` | `error_tracking:read` | The project's incidents, each an issue's run of exceptions from the first after a quiet half hour, newest first (§5.22) **[built]** |
 | | `GET`, `PATCH /v0/error_tracking/threshold_config` | `error_tracking:read`; `error_tracking:write` to change | When an issue says it reached its threshold of occurrences and visitors in a window: Plovent's own, the counterpart of Workers Issues' occurrence-threshold automation (§5.22) **[built]** |
 | | `GET`, `POST /v0/error_tracking/{kind}_rules`; `PATCH …/reorder`; `GET`, `PATCH`, `DELETE …/{id}`, for `suppression`, `grouping` and `severity` | `error_tracking:read`; `error_tracking:write` to change | The rules ingest applies to exceptions: which to drop, which to group together, and what severity a new issue has **[built]** |
 | | `GET /v0/error_tracking/symbol_sets`; `POST …/bulk_check_upload`, `/bulk_start_upload`, `/bulk_finish_upload`, `/bulk_delete`; `GET`, `PUT`, `PATCH`, `DELETE …/{id}`; `GET …/{id}/download`; and at PostHog's paths for posthog-cli | `error_tracking:read`; `error_tracking:write` to change | Source maps: uploaded with posthog-cli, and those fetched from scripts' URLs **[built]** |
@@ -5027,6 +5028,19 @@ shard, and only when it reaches the threshold.
   queue's retry of a batch the sink did not take, or a shard's call tried
   again where Cloudflare says it may be, counts nothing twice and sets
   nothing off again.
+- **Incidents [built]**, since 2026-11-07: each shard keeps an issue's
+  runs of exceptions, an incident opened by its first exception after a
+  quiet half hour and counted into while they come: `open`, `quiet` five
+  minutes after the last, `closed` half an hour after, when the next opens
+  another. Each keeps its count, whom it hit (to 100, answered as a count,
+  never their ids), its releases (`$app_version`, 10), Ray IDs (10) and
+  sample events (20), in the same transaction as the link; a shard keeps
+  its newest 200. `GET /v0/error_tracking/incidents` lists the project's
+  newest 100 across shards, an issue's (`issue`) or a state's (`state`)
+  alone; an issue's view says its latest (`incident`). An erasure takes a
+  person from the incidents that counted them, with those incidents' Ray
+  IDs and sample events, as none says whose they were. Provisional, as live
+  counts are; what Cloudflare and diagnosis build on.
 - **Ahead of the table in the list [built]**, since 2026-11-07: where
   `error_issues` knows the events table's last commit
   (`meta.committed_through`, §3.5), each issue says `since_committed`, its
