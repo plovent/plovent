@@ -34,6 +34,7 @@ import {
 	type DiagnosisSummary,
 	DEFAULT_DIAGNOSIS_MODEL,
 	diagnosisModelOf,
+	hedged,
 	type IssueStore,
 	type DiagnosisDay,
 	type DiagnosisRefusal,
@@ -423,7 +424,7 @@ export async function runIssueDiagnosis(
 			await steps.do("keep", READ_STEP, () => kit.store.finishDiagnosis(finished));
 			return finished;
 		}
-		const summary = withoutIds(answer.summary, input.ids);
+		const summary = hedged(withoutIds(answer.summary, input.ids));
 		const sources = Object.keys(input.sections) as DiagnosisSource[];
 		finished = safeSummary(summary)
 			? {

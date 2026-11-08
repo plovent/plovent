@@ -64,6 +64,7 @@ export {
 	type DiagnosisSummary,
 	DIAGNOSIS_RUNNING_MS,
 	diagnosisModelOf,
+	hedged,
 	MAX_DIAGNOSIS_DAILY_LIMIT,
 	MAX_DIAGNOSIS_DAILY_NEURONS,
 	safeSummary,

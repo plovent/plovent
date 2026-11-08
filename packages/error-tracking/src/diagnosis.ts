@@ -417,3 +417,14 @@ export function withoutIds(summary: DiagnosisSummary, ids: readonly string[]): D
 		suggested_next_step: scrub(summary.suggested_next_step),
 	};
 }
+
+/**
+ * A summary whose likely cause reads as a hypothesis: "Possibly: " before one
+ * that starts neither "Likely" nor "Possibly", as the prompt asks and GLM 4.7
+ * Flash did not always write (plovent-test, 2026-11-08). PostHog checks the
+ * same of its summaries' `likely_cause`.
+ */
+export function hedged(summary: DiagnosisSummary): DiagnosisSummary {
+	if (/^(likely|possibly)\b/i.test(summary.likely_cause)) return summary;
+	return { ...summary, likely_cause: `Possibly: ${summary.likely_cause}` };
+}

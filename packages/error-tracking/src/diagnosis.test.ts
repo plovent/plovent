@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+	hedged,
 	DEFAULT_DIAGNOSIS_MODEL,
 	type Diagnosis,
 	DIAGNOSIS_RUNNING_MS,
@@ -204,5 +205,15 @@ describe("what a model wrote, before it is kept", () => {
 				"x",
 			]).who_is_affected,
 		).toBe("Only a visitor, in session a visitor.");
+	});
+
+	it("reads its likely cause as a hypothesis", () => {
+		expect(hedged(summary)).toBe(summary);
+		expect(hedged({ ...summary, likely_cause: "possibly a race" }).likely_cause).toBe(
+			"possibly a race",
+		);
+		expect(hedged({ ...summary, likely_cause: "The data is not enough." }).likely_cause).toBe(
+			"Possibly: The data is not enough.",
+		);
 	});
 });
