@@ -205,6 +205,13 @@ describe("what a model wrote, before it is kept", () => {
 				"x",
 			]).who_is_affected,
 		).toBe("Only a visitor, in session a visitor.");
+		// Not inside a longer name, nor a short id that is also a word.
+		expect(
+			withoutIds(
+				{ ...summary, what_happened: "probe-visitor-1 ran plovent-first-party-probe as admin." },
+				["probe-visitor-1", "plovent-first-party", "admin"],
+			).what_happened,
+		).toBe("a visitor ran plovent-first-party-probe as admin.");
 	});
 
 	it("reads its likely cause as a hypothesis", () => {

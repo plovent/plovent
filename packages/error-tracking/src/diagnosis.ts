@@ -405,11 +405,17 @@ export function safeSummary(summary: DiagnosisSummary): boolean {
 	);
 }
 
-/** A summary with each of `ids` the model was shown written as "a visitor". */
+/**
+ * A summary with each of `ids` the model was shown written as "a visitor":
+ * whole ids only, not inside a longer name or path, and none shorter than 6
+ * characters, so an id that is also a word ("admin") leaves the text alone.
+ */
 export function withoutIds(summary: DiagnosisSummary, ids: readonly string[]): DiagnosisSummary {
-	const named = ids.filter((id) => id.length >= 3).sort((a, b) => b.length - a.length);
+	const named = ids.filter((id) => id.length >= 6).sort((a, b) => b.length - a.length);
 	if (named.length === 0) return summary;
-	const scrub = (text: string) => named.reduce((out, id) => out.split(id).join("a visitor"), text);
+	const escaped = named.map((id) => id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+	const pattern = new RegExp(`(?<![\\w@.-])(?:${escaped.join("|")})(?![\\w@-]|\\.\\w)`, "g");
+	const scrub = (text: string) => text.replace(pattern, "a visitor");
 	return {
 		what_happened: scrub(summary.what_happened),
 		likely_cause: scrub(summary.likely_cause),
