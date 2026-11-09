@@ -9,6 +9,7 @@
  */
 
 import { type DiagnosisKit, type DiagnosisParams, runIssueDiagnosis } from "@plovent/api";
+import type { IssueStore } from "@plovent/error-tracking";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 
 /** The Workflow class a Worker exports, given what a project's diagnosis reads and asks with. */
@@ -56,7 +57,19 @@ export async function startAlertDiagnoses(
 	workflow: Workflow<DiagnosisParams>,
 	project: string,
 	events: readonly AlertEvent[],
+	/** Where each alert's exception is kept, for a person's ask before the table has it. */
+	store?: Pick<IssueStore, "keepAlertExceptions">,
 ): Promise<void> {
+	if (store) {
+		await store
+			.keepAlertExceptions(
+				events.map((event) => event.properties),
+				Date.now(),
+			)
+			.catch((error: unknown) => {
+				console.error("issue diagnoses: alerts' exceptions not kept", error);
+			});
+	}
 	const wanted = events.filter(diagnosesAlert);
 	if (wanted.length === 0) return;
 	try {

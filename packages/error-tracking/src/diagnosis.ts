@@ -19,6 +19,10 @@
  * matches: so each diagnosis keeps the visitors and sessions it was shown
  * (`visitors`, never served), and erasing a person deletes every diagnosis
  * written from them (`eraseDiagnoses`).
+ *
+ * Beside them, each issue's latest alert's exception (`keepAlertExceptions`):
+ * a person who asks within the minutes before the events table has it reads
+ * it from there. Kept, erased and expired as diagnoses are.
  */
 
 import type { LifecycleTables } from "./lifecycle.ts";
@@ -74,6 +78,75 @@ export interface Diagnosis {
 	 * in it) so erasing one of them deletes it; never served.
 	 */
 	visitors?: string[];
+}
+
+/** An issue's latest alert's exception, kept for a diagnosis asked before the table has it. */
+export interface AlertException {
+	issue_id: string;
+	/** When it happened, epoch ms. */
+	at: number;
+	/** What a diagnosis reads of its properties (`ALERT_EXCEPTION_KEYS`). */
+	properties: Record<string, unknown>;
+	/** Whose it was: ids and sessions, for an erasure. */
+	visitors: string[];
+}
+
+/** The exception's properties a diagnosis reads, kept of an alert's. */
+const ALERT_EXCEPTION_KEYS = [
+	"$exception_list",
+	"$exception_level",
+	"$exception_release",
+	"$exception_symbolication",
+	"$lib",
+	"$lib_version",
+	"$current_url",
+	"$browser",
+	"$os",
+	"$session_id",
+	"$cf_ray",
+] as const;
+/** The most of an alert's exception kept: a larger one is not. */
+const MAX_ALERT_EXCEPTION_BYTES = 64 * 1024;
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+	value !== null && typeof value === "object" && !Array.isArray(value);
+
+const textOf = (value: unknown): string | null =>
+	typeof value === "string" && value !== "" ? value : null;
+
+/**
+ * What a diagnosis keeps of an alert (a lifecycle internal event's
+ * properties): its exception's own, where it carried them and they fit, with
+ * whose it was. Null otherwise.
+ */
+export function alertExceptionOf(alert: Record<string, unknown>): AlertException | null {
+	const props = alert.exception_props;
+	const issueId = textOf(alert.issue_id);
+	if (!isObject(props) || !issueId) return null;
+	const properties: Record<string, unknown> = {};
+	for (const key of ALERT_EXCEPTION_KEYS) if (key in props) properties[key] = props[key];
+	if (!Array.isArray(properties.$exception_list)) return null;
+	if (new TextEncoder().encode(JSON.stringify(properties)).length > MAX_ALERT_EXCEPTION_BYTES) {
+		return null;
+	}
+	const occurrence = isObject(alert.occurrence) ? alert.occurrence : {};
+	const visitors = [
+		occurrence.distinct_id,
+		occurrence.session_id,
+		props.$session_id,
+		props.$anon_distinct_id,
+		props.$device_id,
+		props.distinct_id,
+	]
+		.map(textOf)
+		.filter((one): one is string => one !== null);
+	const at = Date.parse(textOf(alert.exception_timestamp) ?? "");
+	return {
+		issue_id: issueId,
+		at: Number.isFinite(at) ? at : 0,
+		properties,
+		visitors: [...new Set(visitors)],
+	};
 }
 
 /** Which model diagnoses a project's issues, and how many a day. */
@@ -178,10 +251,13 @@ export interface DiagnosisTables {
 	pruneDays(before: number): void;
 	/** All but the newest `keep` by when started dropped. */
 	trim(keep: number): void;
-	/** Those asked before `before` dropped: how many. */
+	/** Those asked before `before` dropped, and alerts' exceptions from before it: how many. */
 	expire(before: number): number;
-	/** Those shown any of these visitors' ids or sessions dropped: how many. */
+	/** Those shown any of these visitors' ids or sessions dropped, and their alerts' exceptions: how many. */
 	eraseVisitors(ids: readonly string[]): number;
+	/** An issue's alert's exception kept, where it is not older than the one kept. */
+	keepException(row: AlertException): void;
+	alertException(issueId: string): AlertException | null;
 }
 
 const dayOf = (now: number) => Math.floor(now / DAY_MS) * DAY_MS;
@@ -252,6 +328,15 @@ export class MapDiagnosisTables implements DiagnosisTables {
 	readonly rows = new Map<string, Diagnosis>();
 	/** Each issue's diagnosis's visitors. */
 	readonly visitors = new Map<string, Set<string>>();
+	readonly exceptions = new Map<string, AlertException>();
+	keepException(row: AlertException) {
+		const before = this.exceptions.get(row.issue_id);
+		if (!before || before.at <= row.at) this.exceptions.set(row.issue_id, structuredClone(row));
+	}
+	alertException(issueId: string) {
+		const row = this.exceptions.get(issueId);
+		return row ? structuredClone(row) : null;
+	}
 	readonly days = new Map<number, number>();
 	readonly neurons = new Map<number, number>();
 	diagnosis(issueId: string) {
@@ -281,16 +366,24 @@ export class MapDiagnosisTables implements DiagnosisTables {
 	trim(keep: number) {
 		const newest = [...this.rows.values()].sort((a, b) => b.started_at - a.started_at);
 		for (const row of newest.slice(keep)) this.drop(row.issue_id);
+		const latest = [...this.exceptions.values()].sort((a, b) => b.at - a.at);
+		for (const row of latest.slice(keep)) this.exceptions.delete(row.issue_id);
 	}
 	expire(before: number) {
 		const old = [...this.rows.values()].filter((row) => row.started_at < before);
 		for (const row of old) this.drop(row.issue_id);
-		return old.length;
+		const stale = [...this.exceptions.values()].filter((row) => row.at < before);
+		for (const row of stale) this.exceptions.delete(row.issue_id);
+		return old.length + stale.length;
 	}
 	eraseVisitors(ids: readonly string[]) {
 		const shown = [...this.visitors].filter(([, seen]) => ids.some((id) => seen.has(id)));
 		for (const [issueId] of shown) this.drop(issueId);
-		return shown.length;
+		const theirs = [...this.exceptions.values()].filter((row) =>
+			row.visitors.some((visitor) => ids.includes(visitor)),
+		);
+		for (const row of theirs) this.exceptions.delete(row.issue_id);
+		return shown.length + theirs.length;
 	}
 	private drop(issueId: string) {
 		this.rows.delete(issueId);
@@ -311,6 +404,13 @@ CREATE TABLE IF NOT EXISTS diagnosis_visitors (
 	PRIMARY KEY (visitor, issue_id)
 );
 CREATE INDEX IF NOT EXISTS diagnosis_visitors_issue ON diagnosis_visitors (issue_id);
+CREATE TABLE IF NOT EXISTS diagnosis_exceptions (
+	issue_id TEXT PRIMARY KEY,
+	at INTEGER NOT NULL,
+	doc TEXT NOT NULL,
+	visitors TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS diagnosis_exceptions_at ON diagnosis_exceptions (at);
 CREATE TABLE IF NOT EXISTS diagnosis_days (
 	day INTEGER PRIMARY KEY,
 	count INTEGER NOT NULL
@@ -388,6 +488,11 @@ export class SqlDiagnosisTables implements DiagnosisTables {
 			keep,
 		);
 		this.dropOrphans();
+		this.sql.exec(
+			`DELETE FROM diagnosis_exceptions WHERE issue_id NOT IN
+			 (SELECT issue_id FROM diagnosis_exceptions ORDER BY at DESC, issue_id DESC LIMIT ?)`,
+			keep,
+		);
 	}
 	expire(before: number) {
 		const dropped = this.sql.exec(
@@ -395,7 +500,35 @@ export class SqlDiagnosisTables implements DiagnosisTables {
 			before,
 		).rowsWritten;
 		if (dropped > 0) this.dropOrphans();
-		return dropped;
+		const stale = this.sql.exec("DELETE FROM diagnosis_exceptions WHERE at < ?", before);
+		return dropped + stale.rowsWritten;
+	}
+	keepException(row: AlertException) {
+		this.sql.exec(
+			`INSERT INTO diagnosis_exceptions (issue_id, at, doc, visitors) VALUES (?, ?, ?, ?)
+			 ON CONFLICT (issue_id) DO UPDATE SET at = excluded.at, doc = excluded.doc,
+			 visitors = excluded.visitors WHERE excluded.at >= diagnosis_exceptions.at`,
+			row.issue_id,
+			row.at,
+			JSON.stringify(row.properties),
+			JSON.stringify(row.visitors),
+		);
+	}
+	alertException(issueId: string) {
+		const row = this.sql
+			.exec<{ at: number; doc: string; visitors: string }>(
+				"SELECT at, doc, visitors FROM diagnosis_exceptions WHERE issue_id = ?",
+				issueId,
+			)
+			.toArray()[0];
+		return row
+			? {
+					issue_id: issueId,
+					at: row.at,
+					properties: JSON.parse(row.doc) as Record<string, unknown>,
+					visitors: JSON.parse(row.visitors) as string[],
+				}
+			: null;
 	}
 	eraseVisitors(ids: readonly string[]) {
 		const issues = new Set<string>();
@@ -415,7 +548,20 @@ export class SqlDiagnosisTables implements DiagnosisTables {
 			this.sql.exec("DELETE FROM issue_diagnoses WHERE issue_id = ?", issueId);
 			this.sql.exec("DELETE FROM diagnosis_visitors WHERE issue_id = ?", issueId);
 		}
-		return issues.size;
+		// Alerts' exceptions keep their visitors as JSON, at most `MAX_DIAGNOSES`: each read.
+		const named = new Set(ids);
+		let exceptions = 0;
+		for (const row of this.sql
+			.exec<{ issue_id: string; visitors: string }>(
+				"SELECT issue_id, visitors FROM diagnosis_exceptions",
+			)
+			.toArray()) {
+			if ((JSON.parse(row.visitors) as string[]).some((visitor) => named.has(visitor))) {
+				this.sql.exec("DELETE FROM diagnosis_exceptions WHERE issue_id = ?", row.issue_id);
+				exceptions++;
+			}
+		}
+		return issues.size + exceptions;
 	}
 	private dropOrphans() {
 		this.sql.exec(
@@ -438,8 +584,12 @@ export interface DiagnosisStore {
 	diagnosis(issueId: string): Promise<Diagnosis | null>;
 	/** What the project's diagnoses took the UTC day `now` is in. */
 	diagnosisDay(now: number): Promise<DiagnosisDay>;
-	/** Every diagnosis shown any of these visitors' ids or sessions deleted: how many. */
+	/** Every diagnosis shown any of these visitors' ids or sessions deleted, and their alerts' exceptions: how many. */
 	eraseDiagnoses(ids: readonly string[]): Promise<number>;
+	/** Each alert's exception kept for its issue, the latest an issue (`alertExceptionOf`). */
+	keepAlertExceptions(alerts: readonly Record<string, unknown>[], now: number): Promise<void>;
+	/** An issue's latest alert's exception's properties, or null. */
+	alertException(issueId: string): Promise<Record<string, unknown> | null>;
 }
 
 export function diagnosisStore(
@@ -478,6 +628,17 @@ export function diagnosisStore(
 		},
 		eraseDiagnoses: async (ids) =>
 			ids.length === 0 ? 0 : atomically(() => tables().eraseVisitors([...ids])),
+		keepAlertExceptions: async (alerts, now) => {
+			const kept = alerts.flatMap((alert) => alertExceptionOf(alert) ?? []);
+			if (kept.length === 0) return;
+			atomically(() => {
+				const rows = tables();
+				for (const row of kept) rows.keepException(row);
+				rows.expire(now - DIAGNOSIS_KEPT_MS);
+				rows.trim(MAX_DIAGNOSES);
+			});
+		},
+		alertException: async (issueId) => tables().alertException(issueId)?.properties ?? null,
 	};
 }
 

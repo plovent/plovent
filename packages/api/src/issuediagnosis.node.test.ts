@@ -317,6 +317,33 @@ describe("an issue's diagnosis, as a Workflow writes it", () => {
 		expect(asked[0]?.messages[0]?.content).toContain("src/checkout.ts");
 	});
 
+	it("reads the issue's latest alert's exception in the minutes before the table has one", async () => {
+		const { store, issueId } = await issueWithIncident();
+		await store.keepAlertExceptions(
+			[
+				{
+					issue_id: issueId,
+					exception_timestamp: "2026-11-08T11:59:59Z",
+					occurrence: { distinct_id: "ada@example.com", session_id: "session-1" },
+					exception_props: { ...exception, $current_url: "https://shop.example/cart" },
+				},
+			],
+			NOW,
+		);
+		const { kit: given, asked } = kit(store);
+		await runIssueDiagnosis(
+			steps(),
+			{ ...given, latestException: async () => null },
+			{ project: "test", issue_id: issueId, by: "person", again: true },
+		);
+		const read = asked[0]?.messages[0]?.content ?? "";
+		expect(read).toContain("src/checkout.ts");
+		expect(read).toContain("shop.example/cart");
+		// An erasure of whose it was takes it.
+		await store.eraseVisitors(["ada@example.com"]);
+		expect(await store.alertException(issueId)).toBeNull();
+	});
+
 	it("fences any text", () => {
 		expect(fenced("<a> & </b>")).toBe("‹a› & ‹/b›");
 		expect(diagnosisMessage({ sections: { issue: "<x>" }, ids: [] })).toBe(

@@ -206,14 +206,34 @@ describe("IssuesDO, as an erasure forgets a person", () => {
 				visitors: [...visitors],
 			});
 		}
+		// An alert's exception of theirs, a later one kept over an earlier; another's.
+		const exceptionAlert = (issue: string, at: string, visitor: string, value: string) => ({
+			issue_id: issue,
+			exception_timestamp: at,
+			occurrence: { distinct_id: visitor, session_id: null },
+			exception_props: { $exception_list: [{ type: "Error", value }] },
+		});
+		await store.keepAlertExceptions(
+			[
+				exceptionAlert("alerted-theirs", "2026-10-09T16:59:00Z", "alias-3", "later"),
+				exceptionAlert("alerted-theirs", "2026-10-09T16:58:00Z", "alias-3", "earlier"),
+				exceptionAlert("alerted-other", "2026-10-09T16:59:00Z", "someone-else", "other"),
+			],
+			NOW,
+		);
+		expect(await store.alertException("alerted-theirs")).toEqual({
+			$exception_list: [{ type: "Error", value: "later" }],
+		});
 		expect(await store.eraseVisitors(["ada@example.com", ...aliases, "person-0"])).toEqual({
 			// person-0's forty, and the two in their sessions.
 			cloudflare_occurrences: 42,
 			activity: 1,
 			thresholds: 1,
 			incidents: 1,
-			diagnoses: 1,
+			diagnoses: 2,
 		});
+		expect(await store.alertException("alerted-theirs")).toBeNull();
+		expect(await store.alertException("alerted-other")).not.toBeNull();
 		expect(await store.diagnosis("diagnosed-theirs")).toBeNull();
 		expect(await store.diagnosis("diagnosed-other")).toMatchObject({ state: "ready" });
 		const left = await store.cloudflareOccurrences({ limit: 1000 });

@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+	alertExceptionOf,
 	hedged,
 	DEFAULT_DIAGNOSIS_MODEL,
 	type Diagnosis,
@@ -180,6 +181,61 @@ describe.each(stores)("whom a project's diagnoses were written from, in %s", (_,
 		expect(await store.diagnosis("a")).toMatchObject({ state: "ready" });
 		await store.recordDrift(NOW, [], NOW + DIAGNOSIS_KEPT_MS + 1);
 		expect(await store.diagnosis("a")).toBeNull();
+	});
+});
+
+describe.each(stores)("an issue's latest alert's exception, in %s", (_, make) => {
+	const alert = (issue: string, at: string, value: string, visitor = "ada@example.com") => ({
+		issue_id: issue,
+		exception_timestamp: at,
+		occurrence: { distinct_id: visitor, session_id: `session-${visitor}` },
+		exception_props: {
+			$exception_list: [{ type: "TypeError", value }],
+			$current_url: "https://shop.example/cart",
+			$set: { email: visitor },
+		},
+	});
+
+	it("keeps the latest an issue, of what a diagnosis reads, until erased or 30 days on", async () => {
+		const store = make();
+		await store.keepAlertExceptions(
+			[
+				alert("a", "2026-11-08T12:00:00Z", "second"),
+				alert("a", "2026-11-08T11:00:00Z", "first"),
+				alert("b", "2026-11-08T12:00:00Z", "bo's", "bo@example.com"),
+				{ issue_id: "c", message_was_too_large: true },
+			],
+			NOW,
+		);
+		expect(await store.alertException("a")).toEqual({
+			$exception_list: [{ type: "TypeError", value: "second" }],
+			$current_url: "https://shop.example/cart",
+		});
+		expect(await store.alertException("c")).toBeNull();
+		expect(await store.eraseDiagnoses(["session-ada@example.com"])).toBe(1);
+		expect(await store.alertException("a")).toBeNull();
+		expect(await store.alertException("b")).not.toBeNull();
+		await store.recordDrift(NOW, [], Date.parse("2026-11-08T12:00:00Z") + DIAGNOSIS_KEPT_MS + 1);
+		expect(await store.alertException("b")).toBeNull();
+	});
+});
+
+describe("what an alert's exception keeps", () => {
+	it("is none without its exception, or past 64 KB", () => {
+		expect(alertExceptionOf({ issue_id: "a", exception_props: { $lib: "web" } })).toBeNull();
+		expect(
+			alertExceptionOf({
+				issue_id: "a",
+				exception_props: { $exception_list: [{ value: "x".repeat(70_000) }] },
+			}),
+		).toBeNull();
+		expect(
+			alertExceptionOf({
+				issue_id: "a",
+				occurrence: { distinct_id: "ada", session_id: null },
+				exception_props: { $exception_list: [], $session_id: "s1", $anon_distinct_id: "anon" },
+			}),
+		).toMatchObject({ visitors: ["ada", "s1", "anon"], at: 0 });
 	});
 });
 

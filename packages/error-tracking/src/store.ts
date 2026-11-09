@@ -2109,6 +2109,12 @@ export class IssuesDO<Env = Cloudflare.Env>
 	eraseDiagnoses(ids: string[]) {
 		return this.project().eraseDiagnoses(ids);
 	}
+	keepAlertExceptions(alerts: Record<string, unknown>[], now: number) {
+		return this.project().keepAlertExceptions(alerts, now);
+	}
+	alertException(issueId: string) {
+		return this.project().alertException(issueId);
+	}
 	putCloudflareConnection(connection: CloudflareConnection) {
 		return this.project().putCloudflareConnection(connection);
 	}

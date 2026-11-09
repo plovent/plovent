@@ -950,7 +950,12 @@ function issueEventsOf(env: Env, ctx: ExecutionContext): Pick<IngestDeps, "issue
 			issueEvents: {
 				dispatch: (project, sent) =>
 					ctx.waitUntil(
-						startAlertDiagnoses(ISSUE_DIAGNOSES, project, sent as LifecycleInternalEvent[]),
+						startAlertDiagnoses(
+							ISSUE_DIAGNOSES,
+							project,
+							sent as LifecycleInternalEvent[],
+							ISSUES ? objectIssueStore(ISSUES, project) : undefined,
+						),
 					),
 				hold: () => {},
 				letGo: () => {},
@@ -964,7 +969,12 @@ function issueEventsOf(env: Env, ctx: ExecutionContext): Pick<IngestDeps, "issue
 				// The alerts of the site's own code diagnosed, each once (§5.22).
 				if (ISSUE_DIAGNOSES) {
 					ctx.waitUntil(
-						startAlertDiagnoses(ISSUE_DIAGNOSES, project, sent as LifecycleInternalEvent[]),
+						startAlertDiagnoses(
+							ISSUE_DIAGNOSES,
+							project,
+							sent as LifecycleInternalEvent[],
+							ISSUES ? objectIssueStore(ISSUES, project) : undefined,
+						),
 					);
 				}
 				ctx.waitUntil(
@@ -3308,7 +3318,12 @@ const worker = {
 				}
 				await Promise.all(
 					[...byProject].map(([project, events]) =>
-						startAlertDiagnoses(env.ISSUE_DIAGNOSES as Workflow<DiagnosisParams>, project, events),
+						startAlertDiagnoses(
+							env.ISSUE_DIAGNOSES as Workflow<DiagnosisParams>,
+							project,
+							events,
+							env.ISSUES ? objectIssueStore(env.ISSUES, project) : undefined,
+						),
 					),
 				);
 			}

@@ -5081,7 +5081,9 @@ shard, and only when it reaches the threshold.
   `POST /v0/error_tracking/issues/{id}/diagnosis`, claimed first (202; 409
   while one is written or where turned off; 429 past the day). The model
   reads everything known of the issue: the issue; the exception that set
-  the alert off, else the issue's latest stored one; its stack resolved to
+  the alert off, else the issue's latest stored one, else (in the minutes
+  before the events table has one) its latest alert's, which the project's
+  object keeps an issue, erased and expired as diagnoses are; its stack resolved to
   source and its release; its incident's numbers; the recording's timeline
   (§5.8, masked as recordings are); the Worker's occurrences joined to it
   (above); and the Worker's logs for the same requests, read from Workers
@@ -13468,7 +13470,8 @@ each issue's latest occurrence was.
   Ray ID and trace id (`activity`); threshold windows that counted
   them (`thresholds`); incidents that counted them, which lose them and
   their Ray IDs and sample events (`incidents`); and AI diagnoses written
-  from what was known of them, deleted (`diagnoses`, §5.22). It is tried twice; where both fail, `issues` is
+  from what was known of them, and their alerts' exceptions kept for
+  diagnoses, deleted (`diagnoses`, §5.22). It is tried twice; where both fail, `issues` is
   `{"error"}`, and the kept occurrences expire within 30 days. Left out
   where the deployment has no error tracking.
 - `external` names the copies outside Plovent that no erasure reaches, and

@@ -54,6 +54,25 @@ describe("diagnoses started by alerts", () => {
 		expect([...made.keys()]).toEqual(["alert-a", "alert-c"]);
 	});
 
+	it("keeps each alert's exception for its issue, the site's own code's or not", async () => {
+		const { binding } = workflow();
+		const kept: Record<string, unknown>[][] = [];
+		await startAlertDiagnoses(binding, "default", [alert("a", true), alert("b", false)], {
+			keepAlertExceptions: async (alerts) => {
+				kept.push([...alerts]);
+			},
+		});
+		expect(kept).toEqual([[alert("a", true).properties, alert("b", false).properties]]);
+		// Not kept is no reason to start none.
+		const { made, binding: other } = workflow();
+		await startAlertDiagnoses(other, "default", [alert("d", true)], {
+			keepAlertExceptions: async () => {
+				throw new Error("the object is away");
+			},
+		});
+		expect([...made.keys()]).toEqual(["alert-d"]);
+	});
+
 	it("starts a person's ask as one already claimed", async () => {
 		const { made, binding } = workflow();
 		await startAskedDiagnosis(binding, "default", "issue-x");

@@ -687,6 +687,10 @@ export function objectIssueStore(
 		diagnosis: async (issueId) => (await stub().diagnosis(issueId)) as Diagnosis | null,
 		diagnosisDay: async (now) => (await stub().diagnosisDay(now)) as DiagnosisDay,
 		eraseDiagnoses: async (ids) => await stub().eraseDiagnoses([...ids]),
+		keepAlertExceptions: async (alerts, now) =>
+			await stub().keepAlertExceptions(structuredClone([...alerts]), now),
+		alertException: async (issueId) =>
+			(await stub().alertException(issueId)) as Record<string, unknown> | null,
 		putCloudflareConnection: async (connection) =>
 			await stub().putCloudflareConnection(structuredClone(connection)),
 		deleteCloudflareConnection: async () => await stub().deleteCloudflareConnection(),

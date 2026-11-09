@@ -245,8 +245,11 @@ export async function gatherDiagnosis(
 
 	const alert = params.alert;
 	const fromAlert = isRecord(alert?.exception_props) ? alert.exception_props : null;
+	// Else the table's latest; else, in the minutes before the table has one, its latest alert's.
 	const exception =
-		fromAlert ?? (kit.latestException ? await kit.latestException(params.issue_id) : null);
+		fromAlert ??
+		(kit.latestException ? await kit.latestException(params.issue_id) : null) ??
+		(await store.alertException(params.issue_id).catch(() => null));
 	if (exception) {
 		sections.exception = clip(exceptionOf(exception), CHARS.exception) ?? undefined;
 		const frames = topFrames(exception);
