@@ -375,7 +375,8 @@ export async function runIssueDiagnosis(
 		const ask: DiagnosisAsk = {
 			issue_id: params.issue_id,
 			incident_id: incident?.id ?? null,
-			by: params.by,
+			// A Workflow started before 2026-11-10 says "person".
+			by: params.by === "incident" ? "incident" : "asked",
 			...(params.again ? { again: true } : {}),
 		};
 		const claimed = await kit.store.claimDiagnosis(ask, kit.now());

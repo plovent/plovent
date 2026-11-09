@@ -117,7 +117,7 @@ export async function startAskedDiagnosis(
 ): Promise<void> {
 	await workflow.create({
 		id: `person-${crypto.randomUUID()}`,
-		params: { project, issue_id: issueId, by: "person", again: true, claimed: true },
+		params: { project, issue_id: issueId, by: "asked", again: true, claimed: true },
 		retention: DIAGNOSIS_RETENTION,
 	});
 }

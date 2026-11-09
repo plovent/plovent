@@ -3011,7 +3011,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		// Claimed here, so a refusal is answered; the Workflow writes what was claimed.
 		const [incident] = await store.incidents(1, id);
 		const claim = await store.claimDiagnosis(
-			{ issue_id: id, incident_id: incident?.id ?? null, by: "person", again: true },
+			{ issue_id: id, incident_id: incident?.id ?? null, by: "asked", again: true },
 			a.now(),
 		);
 		if (!claim.claimed) throw diagnosisRefused(claim.reason);

@@ -424,7 +424,7 @@ describe("an erasure, in the issues object", () => {
 		const { store, ada, bo } = await kept();
 		// Diagnoses written from them, one shown only their browser session, and Bo's.
 		const diagnosed = async (issueId: string, visitors: string[]) => {
-			await store.claimDiagnosis({ issue_id: issueId, incident_id: null, by: "person" }, NOW);
+			await store.claimDiagnosis({ issue_id: issueId, incident_id: null, by: "asked" }, NOW);
 			const running = (await store.diagnosis(issueId)) as Diagnosis;
 			await store.finishDiagnosis({ ...running, state: "ready", finished_at: NOW, visitors });
 		};

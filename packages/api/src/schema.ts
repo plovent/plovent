@@ -5187,7 +5187,10 @@ export const IssueDiagnosis = v.object({
 			"What the model read: issue, exception, stack, release, incident, recording, server_occurrences, worker_logs",
 		),
 	),
-	by: v.pipe(v.picklist(["incident", "person"]), v.description("An alert's incident, or a person")),
+	by: v.pipe(
+		v.picklist(["incident", "asked"]),
+		v.description("What started it: an alert's incident, or asked for, by a person or an agent"),
+	),
 	started_at: v.string(),
 	finished_at: v.nullable(v.string()),
 	cost_usd: v.pipe(

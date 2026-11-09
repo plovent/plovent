@@ -77,7 +77,7 @@ describe("diagnoses started by alerts", () => {
 		const { made, binding } = workflow();
 		await startAskedDiagnosis(binding, "default", "issue-x");
 		expect([...made.values()]).toEqual([
-			{ project: "default", issue_id: "issue-x", by: "person", again: true, claimed: true },
+			{ project: "default", issue_id: "issue-x", by: "asked", again: true, claimed: true },
 		]);
 	});
 });

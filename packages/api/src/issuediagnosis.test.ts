@@ -29,9 +29,9 @@ describe("IssuesDO, as it keeps a project's diagnoses", () => {
 		await store.finishDiagnosis({ ...running, state: "ready", summary, finished_at: NOW + 2 });
 		expect(await store.diagnosis("issue-a")).toMatchObject({ state: "ready", summary });
 		expect(await store.claimDiagnosis(ask, NOW + 3)).toEqual({ claimed: false, reason: "written" });
-		expect(
-			await store.claimDiagnosis({ ...ask, by: "person", again: true }, NOW + 4),
-		).toMatchObject({ claimed: true });
+		expect(await store.claimDiagnosis({ ...ask, by: "asked", again: true }, NOW + 4)).toMatchObject(
+			{ claimed: true },
+		);
 		expect(
 			await store.claimDiagnosis(
 				{ issue_id: "issue-b", incident_id: null, by: "incident" },

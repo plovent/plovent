@@ -11,9 +11,12 @@ import {
 	type Diagnosis,
 	DIAGNOSIS_KEPT_MS,
 	DIAGNOSIS_RUNNING_MS,
+	DIAGNOSIS_SCHEMA,
 	safeSummary,
+	SqlDiagnosisTables,
 	withoutIds,
 } from "./diagnosis.ts";
+import { nodeSql } from "../../destinations/src/sql.fixture.ts";
 import { memoryShardedIssueStore } from "./sharded.ts";
 import { memoryIssueStore } from "./store.ts";
 
@@ -71,7 +74,7 @@ describe.each(stores)("a project's diagnoses, in %s", (_, make) => {
 			claimed: false,
 			reason: "running",
 		});
-		expect(await store.claimDiagnosis({ ...ask, by: "person", again: true }, NOW + 1000)).toEqual({
+		expect(await store.claimDiagnosis({ ...ask, by: "asked", again: true }, NOW + 1000)).toEqual({
 			claimed: false,
 			reason: "running",
 		});
@@ -89,7 +92,7 @@ describe.each(stores)("a project's diagnoses, in %s", (_, make) => {
 		await store.finishDiagnosis({ ...second, state: "ready", summary, finished_at: NOW + 8000 });
 		expect(
 			await store.claimDiagnosis(
-				{ ...ask, incident_id: "incident-2", by: "person", again: true },
+				{ ...ask, incident_id: "incident-2", by: "asked", again: true },
 				NOW + 9000,
 			),
 		).toMatchObject({ claimed: true });
@@ -335,5 +338,23 @@ describe("what a model wrote, before it is kept", () => {
 		expect(hedged({ ...summary, likely_cause: "The data is not enough." }).likely_cause).toBe(
 			"Possibly: The data is not enough.",
 		);
+	});
+});
+
+describe("a diagnosis kept from before 2026-11-10", () => {
+	it("said a person asked it, and is read as asked, an agent's ask alike", () => {
+		const sql = nodeSql();
+		for (const statement of DIAGNOSIS_SCHEMA.split(";").filter((one) => one.trim())) {
+			sql.exec(statement);
+		}
+		const tables = new SqlDiagnosisTables(sql as unknown as SqlStorage);
+		const kept = { issue_id: "issue-a", started_at: NOW, by: "person", state: "running" };
+		sql.exec(
+			"INSERT INTO issue_diagnoses (issue_id, started_at, doc) VALUES (?, ?, ?)",
+			kept.issue_id,
+			NOW,
+			JSON.stringify(kept),
+		);
+		expect(tables.diagnosis("issue-a")?.by).toBe("asked");
 	});
 });

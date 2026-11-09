@@ -197,7 +197,7 @@ describe("IssuesDO, as an erasure forgets a person", () => {
 			["diagnosed-theirs", ["alias-95"]],
 			["diagnosed-other", ["someone-else"]],
 		] as const) {
-			await store.claimDiagnosis({ issue_id: issueId, incident_id: null, by: "person" }, NOW);
+			await store.claimDiagnosis({ issue_id: issueId, incident_id: null, by: "asked" }, NOW);
 			const running = (await store.diagnosis(issueId)) as Diagnosis;
 			await store.finishDiagnosis({
 				...running,

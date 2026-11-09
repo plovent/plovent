@@ -304,7 +304,7 @@ describe("an issue's diagnosis, as a Workflow writes it", () => {
 			await runIssueDiagnosis(steps(), given, {
 				project: "test",
 				issue_id: issueId,
-				by: "person",
+				by: "asked",
 				again: true,
 			}),
 		).toBeNull();
@@ -335,7 +335,7 @@ describe("an issue's diagnosis, as a Workflow writes it", () => {
 		await runIssueDiagnosis(
 			steps(),
 			{ ...given, latestException: async () => null },
-			{ project: "test", issue_id: issueId, by: "person", again: true },
+			{ project: "test", issue_id: issueId, by: "asked", again: true },
 		);
 		const read = asked[0]?.messages[0]?.content ?? "";
 		expect(read).toContain("src/checkout.ts");
@@ -387,7 +387,7 @@ describe("an alert's diagnosis, as an agent's report waits for it", () => {
 
 	it("is not an older one of no incident; and none is waited for where none will come", async () => {
 		const { store, issueId } = await issueWithIncident();
-		await store.claimDiagnosis({ issue_id: issueId, incident_id: null, by: "person" }, NOW);
+		await store.claimDiagnosis({ issue_id: issueId, incident_id: null, by: "asked" }, NOW);
 		const kept = (await store.diagnosis(issueId)) as Diagnosis;
 		await store.finishDiagnosis({ ...kept, state: "ready", summary: answer, finished_at: NOW });
 		const later = NOW + 60_000;
@@ -471,7 +471,7 @@ describe("an issue's diagnosis, through the API", () => {
 		expect(asked.status).toBe(202);
 		expect(asked.body.diagnosis).toMatchObject({
 			state: "running",
-			by: "person",
+			by: "asked",
 			ai_generated: true,
 		});
 		expect(started).toEqual([id]);

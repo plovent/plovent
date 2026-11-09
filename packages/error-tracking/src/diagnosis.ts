@@ -61,8 +61,11 @@ export interface Diagnosis {
 	provider: string;
 	model: string;
 	sources: DiagnosisSource[];
-	/** Who asked: an alert's incident, or a person. */
-	by: "incident" | "person";
+	/**
+	 * What started it: an alert's incident, or asked for, by a person or an
+	 * agent alike. Written "person" before 2026-11-10, read as "asked".
+	 */
+	by: "incident" | "asked";
 	started_at: number;
 	finished_at: number | null;
 	/** What the call cost at the model's list price, where it is known. */
@@ -216,12 +219,18 @@ export function updateDiagnosisConfig(
 	return next;
 }
 
+/** One written before 2026-11-10 said a person asked it: now "asked", an agent's ask alike. */
+const askedNotPerson = <T extends { by: string }>(one: T): T & { by: "incident" | "asked" } =>
+	({ ...one, by: one.by === "incident" ? "incident" : "asked" }) as T & {
+		by: "incident" | "asked";
+	};
+
 /** A diagnosis asked for: of an issue, for its incident, by whom. */
 export interface DiagnosisAsk {
 	issue_id: string;
 	incident_id: string | null;
 	by: Diagnosis["by"];
-	/** A person's ask: written again though the incident has one. */
+	/** An ask: written again though the incident has one. */
 	again?: boolean;
 }
 
@@ -431,7 +440,7 @@ export class SqlDiagnosisTables implements DiagnosisTables {
 			.exec<{ doc: string }>("SELECT doc FROM issue_diagnoses WHERE issue_id = ?", issueId)
 			.toArray();
 		const row = rows[0];
-		return row ? (JSON.parse(row.doc) as Diagnosis) : null;
+		return row ? askedNotPerson(JSON.parse(row.doc) as Diagnosis) : null;
 	}
 	putDiagnosis(diagnosis: Diagnosis) {
 		this.sql.exec(

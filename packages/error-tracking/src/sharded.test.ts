@@ -551,7 +551,7 @@ describe("a person's ids forgotten", () => {
 			NOW,
 		);
 		// A diagnosis kept in the project's object, written from their session.
-		await store.claimDiagnosis({ issue_id: "issue-a", incident_id: null, by: "person" }, NOW);
+		await store.claimDiagnosis({ issue_id: "issue-a", incident_id: null, by: "asked" }, NOW);
 		const running = (await store.diagnosis("issue-a")) as Diagnosis;
 		await store.finishDiagnosis({
 			...running,
