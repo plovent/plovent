@@ -329,6 +329,7 @@ export const OPERATIONS = [
 			"dashboard:write",
 			"alert:write",
 			"budget:write",
+			"error_tracking:write",
 		],
 	},
 	{
@@ -347,6 +348,7 @@ export const OPERATIONS = [
 			"dashboard:write",
 			"alert:write",
 			"budget:write",
+			"error_tracking:write",
 		],
 	},
 	{ id: "listCohorts", method: "GET", path: "/v0/cohorts", needs: "cohort:read" },

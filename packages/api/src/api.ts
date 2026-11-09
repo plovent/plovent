@@ -171,6 +171,7 @@ import {
 	quoted,
 	SHARE_REVIEW,
 	SKILL_REVIEW,
+	SUPPRESSION_REVIEW,
 } from "./agentpolicy.ts";
 import * as agentWrites from "./agentwrites.ts";
 import * as approvals from "./approvals.ts";
@@ -2923,6 +2924,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		const id = issueIdOf(a.id);
 		const parsed = v.safeParse(IssueChange, await readBody(a.request));
 		if (!parsed.success) throw problemOf(parsed.issues, "a change to an issue");
+		if (parsed.output.status === "suppressed") suppressionReview(a);
 		const store = issuesOf(a.options.issues);
 		// A person setting an issue active reopens it, which its destinations hear, as PostHog's do.
 		const before =
@@ -2945,7 +2947,12 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			if (!one) throw invalid("invalid_value", "an issue's id is a UUID", `ids[${i}]`);
 			return one;
 		});
-		const result = await issuesOf(a.options.issues).mergeIssues(id, ids);
+		const store = issuesOf(a.options.issues);
+		// Merged into a suppressed issue, the others' exceptions are dropped too.
+		if (isLimited(a.caller) && (await store.getIssue(id))?.status === "suppressed") {
+			suppressionReview(a);
+		}
+		const result = await store.mergeIssues(id, ids);
 		if (result === null) throw noIssue(a.id);
 		return json({ success: result === "merged" });
 	},
@@ -2965,6 +2972,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		const parsed = v.safeParse(IssueBulk, await readBody(a.request));
 		if (!parsed.success) throw problemOf(parsed.issues, "a bulk change to issues");
 		const ids = parsed.output.ids.flatMap((raw) => uuidOf(raw) ?? []);
+		if (parsed.output.status === "suppressed" && ids.length > 0) suppressionReview(a);
 		const store = issuesOf(a.options.issues);
 		const changed = await store.setStatus(ids, parsed.output.status);
 		if (parsed.output.status === "active" && changed.length > 0 && a.options.internalEvents) {
@@ -5892,9 +5900,18 @@ async function oneRule(a: Asked, kind: RuleKind): Promise<Response> {
 	return json(ruleJson(rule, kind === "grouping" ? await groupedIssue(store, rule.id) : undefined));
 }
 
+/**
+ * What drops exceptions at ingest, a limited credential's asked of a person
+ * (§5.22, §5.45): `answer` makes the change request.
+ */
+function suppressionReview(a: Asked): void {
+	if (isLimited(a.caller)) throw new agentWrites.PolicyRefusal(SUPPRESSION_REVIEW, a.now());
+}
+
 async function createRule(a: Asked, kind: RuleKind): Promise<Response> {
 	const parsed = v.safeParse(RULE_REQUESTS[kind], await readBody(a.request));
 	if (!parsed.success) throw problemOf(parsed.issues, `a ${kind} rule`);
+	if (kind === "suppression") suppressionReview(a);
 	const body = parsed.output as {
 		filters?: v.InferOutput<typeof SuppressionRuleRequest>["filters"];
 		sampling_rate?: number;
@@ -5948,6 +5965,10 @@ async function updateRule(a: Asked, kind: RuleKind): Promise<Response> {
 	};
 	const tree =
 		body.filters === undefined ? undefined : ruleTree(body.filters, "filters", clockOf(a));
+	// What it drops: its filters, or how many of those they match.
+	if (kind === "suppression" && (body.filters !== undefined || body.sampling_rate !== undefined)) {
+		suppressionReview(a);
+	}
 	if (kind === "grouping" && tree !== undefined && tree.length === 0) {
 		throw invalid("invalid_value", "Filters must contain at least one filter value.", "filters");
 	}

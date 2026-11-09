@@ -5130,6 +5130,17 @@ shard, and only when it reaches the threshold.
   which provider reads the project's errors and what they spend. And a
   coding agent's alert (§5.25) waits up to a minute for its diagnosis and
   carries it.
+- **What drops exceptions waits for a person [built]**, since
+  2026-11-09, where a limited credential (the `agent` template) asks it:
+  a suppression rule made, or changed in its `filters` or
+  `sampling_rate`; an issue set `suppressed`, by `PATCH` or `bulk`; and
+  issues merged into one that is suppressed. Suppressed exceptions are
+  dropped at ingest and reach no issue, notice or alert, so an agent could
+  otherwise hide the errors its own change causes. Each is refused
+  `agent_suppression_review` and, where the project has approvals on,
+  made a change request (§5.45), scope `Project`, which approving needs
+  `error_tracking:write` and full access for. Deleting or reordering a
+  rule, a rule's other fields, and any other status are made at once.
 - **Ahead of the table in the list [built]**, since 2026-11-07: where
   `error_issues` knows the events table's last commit
   (`meta.committed_through`, §3.5), each issue says `since_committed`, its
@@ -11830,7 +11841,9 @@ unless a person approves it.
   limited credential to a project's skill (`agent_skill_review`, §5.44),
   which approving needs `llm_skill:write` for and the page names as the
   skill. A skill's request binds no version: a publish holds to its own
-  `base_version`. And every write of a limited credential that would make a
+  `base_version`. And, since 2026-11-09, a limited credential's
+  suppression of exceptions (`agent_suppression_review`, §5.22), which
+  approving needs `error_tracking:write` for. And every write of a limited credential that would make a
   destination send anew (`agent_destination_review`, §5.25), an alert's own
   among them, which approving needs `hog_function:write` for (and
   `alert:write` for an insight alert's), asked against the

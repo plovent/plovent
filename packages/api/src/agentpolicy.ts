@@ -160,7 +160,8 @@ export interface Refused {
 		| "agent_alert_creates"
 		| "agent_real_time_alerts"
 		| "agent_budget_raise"
-		| "agent_budget_floor";
+		| "agent_budget_floor"
+		| "agent_suppression_review";
 	detail: string;
 	/** 429 where waiting is the answer, else 403. */
 	status: 403 | 429;
@@ -218,6 +219,7 @@ const RANK: Record<Refused["code"], number> = {
 	agent_destination_review: 9,
 	agent_budget_raise: 9,
 	agent_budget_floor: 9,
+	agent_suppression_review: 9,
 	agent_share_review: 9,
 	agent_no_ship: 7,
 	agent_no_stop: 7,
@@ -409,6 +411,22 @@ export const DESTINATION_REVIEW: Refused = {
 	status: 403,
 	detail:
 		"A destination sends the project's data out, so a limited credential's write that makes one, or changes where or what it sends, or turns it back on, is made only once a person with full access approves it, as a change request where the project has approvals on. Turning one off and deleting it are made at once.",
+};
+
+/**
+ * Exceptions a limited credential would have dropped at ingest (API.md
+ * §5.22): a suppression rule it makes or changes, or an issue it suppresses,
+ * itself or by merging others into one that is. Dropped, they reach no issue,
+ * notice or alert, so an agent could hide the errors its own change causes.
+ * Made once a person with full access approves it, as a change request where
+ * the project has approvals on. Deleting a rule, reordering them, and setting
+ * an issue to any other status are made at once.
+ */
+export const SUPPRESSION_REVIEW: Refused = {
+	code: "agent_suppression_review",
+	status: 403,
+	detail:
+		"Suppressed exceptions are dropped at ingest, and reach no issue, notice or alert, so a limited credential's suppression rule, made or changed, and an issue it suppresses, itself or by merging others into one that is, are made only once a person with full access approves, as a change request where the project has approvals on. Deleting a rule and any other status are made at once.",
 };
 
 /**

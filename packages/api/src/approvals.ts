@@ -301,6 +301,19 @@ const alertAsked = async (e: Pick<Escalation, "id" | "alertName">): Promise<Boun
 });
 
 /**
+ * What a suppression is asked against: the project's error tracking, which
+ * keeps no version, so its call, made again, applies what was asked.
+ */
+const suppressing =
+	(key: (e: Escalation, body: Body) => string) =>
+	async (e: Escalation, body: Body): Promise<Bound> => ({
+		scope: "Project",
+		item_id: e.project,
+		item_key: key(e, body),
+		version: null,
+	});
+
+/**
  * The operations whose refusals can be asked of a person, each with how it
  * finds the object it changes. One not listed is refused as before.
  */
@@ -398,6 +411,16 @@ const BINDINGS: Record<string, (e: Escalation, body: Body) => Promise<Bound | nu
 		item_key: "monthly budget",
 		version: null,
 	}),
+	// A limited credential's suppression of exceptions (§5.22): what no issue, notice or alert hears of.
+	createSuppressionRule: suppressing(() => "a new error suppression rule"),
+	updateSuppressionRule: suppressing((e) => `error suppression rule ${e.id}`),
+	updateIssue: suppressing((e) => `error issue ${e.id}, suppressed`),
+	bulkIssues: suppressing((_e, body) =>
+		Array.isArray(body.ids)
+			? `${body.ids.length} error issues, suppressed`
+			: "error issues, suppressed",
+	),
+	mergeIssues: suppressing((e) => `error issues merged into suppressed issue ${e.id}`),
 	updateAlert: alertAsked,
 	deleteAlert: alertAsked,
 	deleteAlertDestinations: alertAsked,
@@ -458,7 +481,8 @@ export type RequestScope =
 	| "insight:write"
 	| "dashboard:write"
 	| "alert:write"
-	| "budget:write";
+	| "budget:write"
+	| "error_tracking:write";
 
 /** What each operation a request makes again needs, where it is not its object's scope's. */
 const OPERATION_SCOPES: Readonly<Record<string, RequestScope>> = {
@@ -471,6 +495,12 @@ const OPERATION_SCOPES: Readonly<Record<string, RequestScope>> = {
 	createAlertDestination: "alert:write",
 	// A raise of the monthly budget (§3.10).
 	updateBudget: "budget:write",
+	// What drops exceptions at ingest (§5.22).
+	createSuppressionRule: "error_tracking:write",
+	updateSuppressionRule: "error_tracking:write",
+	updateIssue: "error_tracking:write",
+	bulkIssues: "error_tracking:write",
+	mergeIssues: "error_tracking:write",
 };
 
 /**

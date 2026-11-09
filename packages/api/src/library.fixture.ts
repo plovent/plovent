@@ -51,6 +51,8 @@ export interface ProjectOptions {
 	agentCalls?: ApiOptions["agentCalls"];
 	/** The project's monthly budget as configured (§3.10). */
 	monthlyBudget?: number | null;
+	/** The project's error tracking (§5.22). */
+	issues?: ApiOptions["issues"];
 	waitUntil?: ApiOptions["waitUntil"];
 }
 
@@ -81,6 +83,7 @@ export function libraryProject(sql: Sql, options: ProjectOptions = {}) {
 		...(options.internalEvents ? { internalEvents: options.internalEvents } : {}),
 		...(options.agentCalls ? { agentCalls: options.agentCalls } : {}),
 		...(options.waitUntil ? { waitUntil: options.waitUntil } : {}),
+		...(options.issues ? { issues: options.issues } : {}),
 		...(options.monthlyBudget !== undefined ? { monthlyBudget: options.monthlyBudget } : {}),
 	};
 	const call = async (
