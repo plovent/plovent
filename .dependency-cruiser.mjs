@@ -163,6 +163,7 @@ export default {
 		builtInModules: {
 			add: [
 				"cloudflare:workers",
+				"cloudflare:durable-objects",
 				"cloudflare:test",
 				"cloudflare:sockets",
 				"cloudflare:email",

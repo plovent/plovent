@@ -11,6 +11,10 @@ export default defineConfig({
 				resolve: {
 					alias: {
 						"cloudflare:workers": new URL("./vitest.workers-shim.ts", import.meta.url).pathname,
+						"cloudflare:durable-objects": new URL(
+							"./vitest.durable-objects-shim.ts",
+							import.meta.url,
+						).pathname,
 					},
 				},
 				test: {

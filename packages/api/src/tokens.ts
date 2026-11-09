@@ -28,6 +28,7 @@
  * It issues nothing, so nothing goes with it either.
  */
 
+import { retryable } from "cloudflare:durable-objects";
 import { DurableObject } from "cloudflare:workers";
 import { objectSql } from "@plovent/schema";
 import { type Access, type Grant, legacyAccessOf, PROXY_SCOPE } from "./scopes.ts";
@@ -360,6 +361,12 @@ export class TokenDO extends DurableObject implements TokenStore {
 		if (!columns.some((c) => c.name === "template")) this.sql.exec(TEMPLATE_COLUMN);
 		if (!columns.some((c) => c.name === "limited")) this.sql.exec(LIMITED_COLUMN);
 		this.ready = true;
+	}
+
+	// Safe to run again where the runtime cannot tell a call arrived: reads,
+	// and `verify`, whose only write is the hour's last use, the same again.
+	static {
+		retryable(this.prototype.list, this.prototype.find, this.prototype.verify, this.prototype.used);
 	}
 }
 

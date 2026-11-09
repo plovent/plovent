@@ -26,6 +26,7 @@
  * count of copies, and questions' `dedupe`, are what catch it.
  */
 
+import { retryable } from "cloudflare:durable-objects";
 import { DurableObject } from "cloudflare:workers";
 import { objectSql } from "@plovent/schema";
 
@@ -222,5 +223,12 @@ export class DedupeDO extends DurableObject<Cloudflare.Env> {
 		);
 		const alarm = await this.ctx.storage.getAlarm();
 		if (alarm === null || alarm < now) await this.ctx.storage.setAlarm(until);
+	}
+
+	// Safe to run again where the runtime cannot tell a call arrived: `settle`
+	// answers only claims still pending. Not `claim`: run twice, its second
+	// would find its own first claim pending and wait on it.
+	static {
+		retryable(this.prototype.settle);
 	}
 }

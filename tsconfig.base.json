@@ -24,5 +24,8 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "noEmit": true
-  }
+  },
+  // workerd 1.20261104.1's `cloudflare:durable-objects`, which the catalog's
+  // workers types predate: inherited by every project unless it lists `files`.
+  "files": ["./types/cloudflare-durable-objects.d.ts"]
 }
