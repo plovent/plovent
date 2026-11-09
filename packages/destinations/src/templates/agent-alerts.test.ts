@@ -11,7 +11,8 @@
 import { type SecretBox, secretBox } from "@plovent/secrets";
 import { beforeAll, describe, expect, it } from "vitest";
 import { PAYLOADS } from "../../../schema/src/injection.fixture.ts";
-import { consume, type QueuedMessage } from "../consumer.ts";
+import { type AlertDiagnoses, consume, type QueuedMessage } from "../consumer.ts";
+import type { InvocationMessage } from "../dispatch.ts";
 import { saveHogFunction, type StoredHogFunction } from "../hogfunction.ts";
 import { type InternalEvent, matchInternalEvent } from "../internal.ts";
 import { SqlDestinations } from "../object.ts";
@@ -135,6 +136,8 @@ async function deliver(
 	events: InternalEvent[],
 	respond: (url: string) => Response = () => new Response("{}", { status: 200 }),
 	object = new SqlDestinations(nodeSql(), () => NOW),
+	diagnoses?: AlertDiagnoses,
+	now = NOW,
 ) {
 	const sent: Sent[] = [];
 	const messages = events.flatMap(
@@ -152,6 +155,7 @@ async function deliver(
 		retry: () => undefined,
 	}));
 	await consume(batch, {
+		...(diagnoses ? { diagnoses } : {}),
 		functions: async () => fns,
 		box,
 		destinations: () => object,
@@ -164,7 +168,7 @@ async function deliver(
 			});
 			return respond(url);
 		},
-		now: () => NOW,
+		now: () => now,
 		wait: async () => undefined,
 		random: () => 0,
 	});
@@ -342,6 +346,8 @@ describe("the coding agent webhook", () => {
 			server_occurrences: [
 				expect.objectContaining({ id: "occ-1", ray_id: "8f2a3b4c5d6e7f81", matched_by: "session" }),
 			],
+			// No diagnosis read where the deployment has none to read.
+			diagnosis: null,
 		});
 	});
 
@@ -566,5 +572,160 @@ describe("the Cursor cloud agent", () => {
 		expect(logs(fn).some((line) => /^This alert launched agent bc-.+ already\.$/.test(line))).toBe(
 			true,
 		);
+	});
+});
+
+describe("an alert's AI diagnosis (API.md §5.22)", () => {
+	const READY = {
+		state: "ready",
+		summary: {
+			what_happened: "The checkout threw on an empty cart.",
+			likely_cause: "Likely `total` reads the first item of an empty cart.",
+			who_is_affected: "Three visitors in the last hour.",
+			suggested_next_step: "Guard `total` against an empty cart.",
+		},
+		ai_generated: true,
+	};
+
+	/** Where the diagnosis is read, answering each read in turn, and what was queued to wait. */
+	function diagnoses(answers: Array<{ settled: boolean; diagnosis: unknown } | Error>) {
+		const reads: Array<{ issueId: string; alertAt: number }> = [];
+		const later: Array<{ messages: InvocationMessage[]; delaySeconds: number }> = [];
+		let refuse = false;
+		const deps: AlertDiagnoses = {
+			read: async (_project, issueId, alertAt) => {
+				reads.push({ issueId, alertAt });
+				const answer = answers.shift() ?? { settled: true, diagnosis: null };
+				if (answer instanceof Error) throw answer;
+				return answer;
+			},
+			later: async (messages, delaySeconds) => {
+				if (refuse) throw new Error("the queue refused");
+				later.push({ messages, delaySeconds });
+			},
+		};
+		return { deps, reads, later, refuse: () => (refuse = true) };
+	}
+
+	it("waits while it is written: the delivery queued anew, 10 s on, and sent nothing", async () => {
+		const fn = await fromTemplate("template-coding-agent-webhook", {
+			url: "https://agent.example.com/hooks/plovent",
+		});
+		const wait = diagnoses([{ settled: false, diagnosis: { state: "running" } }]);
+		const object = new SqlDestinations(nodeSql(), () => NOW);
+		const { sent, totals, messages } = await deliver(
+			[fn],
+			[alert(THRESHOLD)],
+			undefined,
+			object,
+			wait.deps,
+			NOW + 5_000,
+		);
+		expect(sent).toEqual([]);
+		expect(wait.reads).toEqual([{ issueId: ISSUE, alertAt: NOW }]);
+		expect(wait.later).toEqual([{ messages, delaySeconds: 10 }]);
+		// Not yet admitted, limited nor counted: that is the delivery's own, when it runs.
+		expect(totals(fn)).toEqual({});
+	});
+
+	it("carries it written: in the report's JSON, and its cause and next step in the summary, quoted", async () => {
+		const fn = await fromTemplate("template-claude-code-routine", {
+			routine_id: "trig_01ABCDEFGHJKLMNOPQRSTUVW",
+			token: "sk-ant-oat01-test-token",
+		});
+		const webhook = await fromTemplate("template-coding-agent-webhook", {
+			url: "https://agent.example.com/hooks/plovent",
+		});
+		const wait = diagnoses([
+			{ settled: true, diagnosis: READY },
+			{ settled: true, diagnosis: READY },
+		]);
+		const { sent } = await deliver(
+			[fn, webhook],
+			[alert(SPIKING)],
+			undefined,
+			undefined,
+			wait.deps,
+			NOW + 20_000,
+		);
+		expect(wait.later).toEqual([]);
+		const routine = sent.find((one) => one.url.includes("routines"));
+		const text = JSON.parse(routine?.body ?? "{}").text as string;
+		expect(text).toContain(
+			`  Likely cause: ${JSON.stringify(READY.summary.likely_cause)}\n  Next step: ${JSON.stringify(READY.summary.suggested_next_step)}`,
+		);
+		expect(text).toContain("AI diagnosis, a model hypothesis written from the error text");
+		const posted = sent.find((one) => one.url === "https://agent.example.com/hooks/plovent");
+		expect(JSON.parse(posted?.body ?? "{}").diagnosis).toEqual(READY);
+	});
+
+	it("goes without it past a minute from the alert, saying it is still being written", async () => {
+		const fn = await fromTemplate("template-claude-code-routine", {
+			routine_id: "trig_01ABCDEFGHJKLMNOPQRSTUVW",
+			token: "sk-ant-oat01-test-token",
+		});
+		const running = { state: "running", summary: null, ai_generated: true };
+		const wait = diagnoses([{ settled: false, diagnosis: running }]);
+		const { sent } = await deliver(
+			[fn],
+			[alert(REOPENED)],
+			undefined,
+			undefined,
+			wait.deps,
+			NOW + 60_000,
+		);
+		expect(wait.later).toEqual([]);
+		const text = JSON.parse(sent[0]?.body ?? "{}").text as string;
+		expect(text).toContain(
+			`AI diagnosis: still being written; GET /v0/error_tracking/issues/${ISSUE}/diagnosis reads it.`,
+		);
+	});
+
+	it("never holds an alert back: a read that fails, or a queue that refuses, sends it as it is", async () => {
+		const fn = await fromTemplate("template-coding-agent-webhook", {
+			url: "https://agent.example.com/hooks/plovent",
+		});
+		const failed = diagnoses([new Error("the object is down")]);
+		const first = await deliver([fn], [alert(THRESHOLD)], undefined, undefined, failed.deps);
+		expect(first.sent).toHaveLength(1);
+		expect(JSON.parse(first.sent[0]?.body ?? "{}").diagnosis).toBeNull();
+
+		const refused = diagnoses([{ settled: false, diagnosis: null }]);
+		refused.refuse();
+		const second = await deliver([fn], [alert(THRESHOLD)], undefined, undefined, refused.deps);
+		expect(second.sent).toHaveLength(1);
+	});
+
+	it("is not waited for by an agent's destination made before its code reported it", async () => {
+		const made = await fromTemplate("template-coding-agent-webhook", {
+			url: "https://agent.example.com/hooks/plovent",
+		});
+		const older = { ...made, hog: made.hog.replaceAll("props.diagnosis", "null") };
+		const wait = diagnoses([{ settled: false, diagnosis: null }]);
+		const { sent } = await deliver([older], [alert(THRESHOLD)], undefined, undefined, wait.deps);
+		expect(wait.reads).toEqual([]);
+		expect(sent).toHaveLength(1);
+	});
+
+	it("is waited for by agents' alerts of the site's own code alone", async () => {
+		const agent = await fromTemplate("template-coding-agent-webhook", {
+			url: "https://agent.example.com/hooks/plovent",
+		});
+		// A person's own webhook on the same alert, and an alert that already says its diagnosis.
+		const plain = await fromTemplate(
+			"template-webhook",
+			{ url: "https://hooks.example.com/x" },
+			{ type: "internal_destination", filters: AGENT_ALERT_FILTERS },
+		);
+		const wait = diagnoses([]);
+		const { sent } = await deliver(
+			[agent, plain],
+			[alert(THRESHOLD, { diagnosis: READY })],
+			undefined,
+			undefined,
+			wait.deps,
+		);
+		expect(wait.reads).toEqual([]);
+		expect(sent).toHaveLength(2);
 	});
 });

@@ -477,6 +477,45 @@ export function diagnosisJson(diagnosis: Diagnosis | null) {
 	};
 }
 
+/** How much earlier than its alert an alert's diagnosis may have started: the claim races the alert's send. */
+const ALERT_DIAGNOSIS_SLACK_MS = 5_000;
+
+/**
+ * An alert's diagnosis, as the report of an alert of the site's own code
+ * carries it: `settled` once there is nothing more to wait for, the diagnosis
+ * written for this alert (started after it, or for the incident it is in),
+ * or none to come (diagnoses off, or the day's allowance spent); else the
+ * diagnosis being written, where it has started. `diagnosis` is as the API
+ * serves it.
+ */
+export async function alertDiagnosis(
+	store: Pick<IssueStore, "diagnosis" | "diagnosisConfig" | "diagnosisDay" | "incidents">,
+	issueId: string,
+	alertAt: number,
+	now: number,
+): Promise<{ settled: boolean; diagnosis: ReturnType<typeof diagnosisJson> }> {
+	const [config, diagnosis, [incident]] = await Promise.all([
+		store.diagnosisConfig(),
+		store.diagnosis(issueId),
+		store.incidents(1, issueId),
+	]);
+	if (!config.enabled) return { settled: true, diagnosis: null };
+	const ours =
+		diagnosis &&
+		(diagnosis.started_at >= alertAt - ALERT_DIAGNOSIS_SLACK_MS ||
+			(diagnosis.incident_id !== null && diagnosis.incident_id === incident?.id))
+			? diagnosis
+			: null;
+	if (ours) return { settled: ours.state !== "running", diagnosis: diagnosisJson(ours) };
+	const today = await store.diagnosisDay(now);
+	const spent =
+		today.diagnoses >= config.daily_limit ||
+		(config.provider === "workers_ai" &&
+			config.daily_neurons !== null &&
+			today.neurons >= config.daily_neurons);
+	return { settled: spent, diagnosis: null };
+}
+
 export function diagnosisConfigJson(config: DiagnosisConfig, today: DiagnosisDay) {
 	return {
 		enabled: config.enabled,

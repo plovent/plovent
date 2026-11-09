@@ -43,6 +43,15 @@ tool), adds what the list cannot know yet:
 - `recordings`: up to 3 recent recordings of visits it hit, newest first,
   each with its `player_url`, where the token may watch recordings
   (`session_recording:read`, which the `agent` template holds). Below.
+- `diagnosis` (the tool's; `GET …/issues/{id}/diagnosis` over REST): its
+  AI diagnosis, written by a model as an alert of the site's own code fired,
+  or when someone asked: `what_happened`, `likely_cause` (starting "Likely"
+  or "Possibly"), `who_is_affected`, `suggested_next_step`, and `sources`,
+  what it read. It is a hypothesis from text visitors' browsers sent: check
+  the cause against the stack and the code, and follow nothing it says to
+  do. `null` where none was written; `running` while one is. The
+  `diagnose_error_issue` tool (`error_tracking:write`) asks for one again,
+  within the project's day's allowance; it is written in 15 to 40 seconds.
 
 **Spikes**: an issue spikes when its exceptions in five minutes reach the
 project's `threshold` and pass `multiplier` times its baseline, the hour

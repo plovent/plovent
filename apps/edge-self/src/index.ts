@@ -83,6 +83,7 @@ import {
 	sweepExports,
 	TokenDO,
 	verifyProxySecret,
+	alertDiagnosis,
 } from "@plovent/api";
 import {
 	DEFAULT_EVALUATION_DAILY_RUNS,
@@ -3341,7 +3342,22 @@ const worker = {
 		}
 		const definitions = (project: string, now: number) =>
 			definitionsOf(objectFlagStore(FLAGS, project), project, now, caches.default);
+		const { ISSUES, DESTINATIONS_QUEUE } = env;
 		await consume(invocations, {
+			// A coding agent's alert waits for its diagnosis, a minute at most (§5.22).
+			...(ISSUES && env.ISSUE_DIAGNOSES && DESTINATIONS_QUEUE
+				? {
+						diagnoses: {
+							read: (project, issueId, alertAt) =>
+								alertDiagnosis(objectIssueStore(ISSUES, project), issueId, alertAt, Date.now()),
+							later: async (messages, delaySeconds) => {
+								await DESTINATIONS_QUEUE.sendBatch(
+									messages.map((body) => ({ body, delaySeconds })),
+								);
+							},
+						},
+					}
+				: {}),
 			functions: async (project) =>
 				((await definitions(project, Date.now())).destinations ??
 					[]) as unknown as StoredHogFunction[],

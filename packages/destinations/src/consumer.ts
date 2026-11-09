@@ -34,6 +34,12 @@ import type {
 	LogEntry,
 	RunnableFunction,
 } from "./types.ts";
+import {
+	AGENT_ALERT_EVENTS,
+	AGENT_TEMPLATE_IDS,
+	ALERT_DIAGNOSIS_RETRY_S,
+	ALERT_DIAGNOSIS_WAIT_MS,
+} from "./templates/agent-alerts.ts";
 import { WatcherState } from "./watcher.ts";
 
 /** A queue's message, as a consumer is handed it. */
@@ -43,7 +49,23 @@ export interface QueuedMessage {
 	retry(): void;
 }
 
+/**
+ * An alert's AI diagnosis, as a coding agent's delivery of it waits for it
+ * (API.md §5.22): `read` says whether there is more to wait for, and the
+ * diagnosis as the API serves it; `later` queues deliveries anew, delayed.
+ */
+export interface AlertDiagnoses {
+	read(
+		project: string,
+		issueId: string,
+		alertAt: number,
+	): Promise<{ settled: boolean; diagnosis: unknown }>;
+	later(messages: InvocationMessage[], delaySeconds: number): Promise<void>;
+}
+
 export interface ConsumerDeps {
+	/** Where a coding agent's alert reads its diagnosis; without it, the report goes without one. */
+	diagnoses?: AlertDiagnoses;
 	/** The project's functions that run, from the definitions copy. */
 	functions(project: string): Promise<readonly StoredHogFunction[]>;
 	/** What opens functions' secret inputs; null where the deployment has no key. */
@@ -142,6 +164,100 @@ function heldBack(item: Prepared, refusal: DeliveryRefusal): string {
 	return `Invocation dropped by the function's delivery limit (${limit}) for [Subject:${item.globals.event.distinct_id}] on [Event:${item.globals.event.uuid}]`;
 }
 
+/**
+ * Whether a delivery waits for its alert's diagnosis: a coding agent's, of
+ * the site's own code, whose code reports it (one made before it did keeps
+ * the code it was made with, and is not held for what it would not send).
+ */
+function waitsForDiagnosis(item: Pick<Prepared, "fn" | "globals">): boolean {
+	const properties = item.globals.event.properties as Record<string, unknown>;
+	return (
+		AGENT_TEMPLATE_IDS.has(item.fn.template_id ?? "") &&
+		item.fn.hog.includes("props.diagnosis") &&
+		AGENT_ALERT_EVENTS.has(item.globals.event.event) &&
+		properties.first_party === true &&
+		typeof properties.issue_id === "string" &&
+		properties.diagnosis === undefined
+	);
+}
+
+/**
+ * Coding agents' deliveries with their alerts' diagnoses (API.md §5.22): each
+ * carries the diagnosis once it is settled, or once a minute from its alert
+ * has passed, as it then is; until then it is queued anew, delayed, and left
+ * out of this run. A read that fails, or a queue that refuses, sends the
+ * delivery as it is: a diagnosis never holds an alert back for good.
+ */
+async function withDiagnoses(
+	project: string,
+	items: Prepared[],
+	deps: ConsumerDeps,
+	now: () => number,
+	deferred: Set<InvocationMessage>,
+): Promise<Prepared[]> {
+	const diagnoses = deps.diagnoses;
+	if (!diagnoses || !items.some(waitsForDiagnosis)) return items;
+	const later: Prepared[] = [];
+	const ready: Prepared[] = [];
+	const read = new Map<Prepared, unknown>();
+	await Promise.all(
+		items.map(async (item) => {
+			if (!waitsForDiagnosis(item)) {
+				ready.push(item);
+				return;
+			}
+			const properties = item.globals.event.properties as Record<string, unknown>;
+			const made = Date.parse(item.globals.event.timestamp);
+			const alertAt = Number.isNaN(made) ? now() : made;
+			const answer = await diagnoses
+				.read(project, properties.issue_id as string, alertAt)
+				.catch((error: unknown) => {
+					console.error("an alert's diagnosis not read", error);
+					return null;
+				});
+			read.set(item, answer?.diagnosis ?? null);
+			if (answer && !answer.settled && now() - alertAt < ALERT_DIAGNOSIS_WAIT_MS) later.push(item);
+			else ready.push(item);
+		}),
+	);
+	if (later.length > 0) {
+		const queued = await diagnoses
+			.later(
+				later.map((item) => item.message),
+				ALERT_DIAGNOSIS_RETRY_S,
+			)
+			.then(
+				() => true,
+				(error: unknown) => {
+					console.error("an alert's delivery not queued to wait for its diagnosis", error);
+					return false;
+				},
+			);
+		if (queued) for (const item of later) deferred.add(item.message);
+		else ready.push(...later);
+	}
+	// In the order they came, each waiting one with its diagnosis.
+	return items
+		.filter((item) => ready.includes(item))
+		.map((item) =>
+			read.has(item)
+				? {
+						...item,
+						globals: {
+							...item.globals,
+							event: {
+								...item.globals.event,
+								properties: {
+									...item.globals.event.properties,
+									diagnosis: read.get(item) ?? null,
+								},
+							},
+						},
+					}
+				: item,
+		);
+}
+
 /** One project's messages: admitted, run, reported, then acknowledged. */
 async function consumeProject(
 	project: string,
@@ -165,7 +281,8 @@ async function consumeProject(
 	}
 
 	const functions = new Map((await deps.functions(project)).map((fn) => [fn.id, fn]));
-	const prepared: Prepared[] = [];
+	const loaded: Prepared[] = [];
+	const deferred = new Set<InvocationMessage>();
 	const masks = new Map<
 		string,
 		{ functionId: string; hash: string; ttl: number; increment: number; threshold: number | null }
@@ -190,7 +307,12 @@ async function consumeProject(
 			});
 			continue;
 		}
-		const item: Prepared = { message, fn, globals };
+		loaded.push({ message, fn, globals });
+	}
+	// Agents' alerts that wait for their diagnoses are queued anew: not admitted, nor counted, yet.
+	const prepared = await withDiagnoses(project, loaded, deps, now, deferred);
+	for (const item of prepared) {
+		const { fn, globals } = item;
 		if (fn.masking) {
 			const hash = maskHash(fn.masking, globals as unknown as Record<string, unknown>);
 			if (hash !== null) {
@@ -207,7 +329,6 @@ async function consumeProject(
 				item.mask = { key, threshold: fn.masking.threshold };
 			}
 		}
-		prepared.push(item);
 	}
 
 	const object = deps.destinations(project);
@@ -343,7 +464,9 @@ async function consumeProject(
 	if (report.results.length > 0 || report.logs.length > 0 || report.metrics.length > 0)
 		await object.report(report);
 	for (const message of invocations) {
-		if (message.spilled) await deps.spilled?.delete(message.spilled).catch(() => undefined);
+		// One queued anew to wait for its diagnosis reads its event there again.
+		if (message.spilled && !deferred.has(message))
+			await deps.spilled?.delete(message.spilled).catch(() => undefined);
 	}
 }
 

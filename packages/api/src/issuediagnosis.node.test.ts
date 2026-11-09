@@ -14,6 +14,7 @@ import {
 import { describe, expect, it } from "vitest";
 import { type ApiEnv, handleApi } from "./api.ts";
 import {
+	alertDiagnosis,
 	type DiagnosisKit,
 	type DiagnosisSteps,
 	diagnosisMessage,
@@ -349,6 +350,62 @@ describe("an issue's diagnosis, as a Workflow writes it", () => {
 		expect(diagnosisMessage({ sections: { issue: "<x>" }, ids: [] })).toBe(
 			"<issue_data>\n## issue\n‹x›\n</issue_data>",
 		);
+	});
+});
+
+describe("an alert's diagnosis, as an agent's report waits for it", () => {
+	it("is the one started after the alert, or for its incident; waited for while it is written", async () => {
+		const { store, issueId } = await issueWithIncident();
+		const [incident] = await store.incidents(1, issueId);
+		expect(await alertDiagnosis(store, issueId, NOW, NOW)).toEqual({
+			settled: false,
+			diagnosis: null,
+		});
+		await store.claimDiagnosis(
+			{ issue_id: issueId, incident_id: incident?.id ?? null, by: "incident" },
+			NOW + 1000,
+		);
+		const running = await alertDiagnosis(store, issueId, NOW, NOW + 2000);
+		expect(running).toMatchObject({ settled: false, diagnosis: { state: "running" } });
+		const kept = (await store.diagnosis(issueId)) as Diagnosis;
+		await store.finishDiagnosis({
+			...kept,
+			state: "ready",
+			summary: answer,
+			finished_at: NOW + 20_000,
+		});
+		expect(await alertDiagnosis(store, issueId, NOW, NOW + 21_000)).toMatchObject({
+			settled: true,
+			diagnosis: { state: "ready", summary: answer, ai_generated: true },
+		});
+		// A later alert in the same incident: its diagnosis was written once, and is this one.
+		expect(await alertDiagnosis(store, issueId, NOW + 600_000, NOW + 600_000)).toMatchObject({
+			settled: true,
+			diagnosis: { state: "ready" },
+		});
+	});
+
+	it("is not an older one of no incident; and none is waited for where none will come", async () => {
+		const { store, issueId } = await issueWithIncident();
+		await store.claimDiagnosis({ issue_id: issueId, incident_id: null, by: "person" }, NOW);
+		const kept = (await store.diagnosis(issueId)) as Diagnosis;
+		await store.finishDiagnosis({ ...kept, state: "ready", summary: answer, finished_at: NOW });
+		const later = NOW + 60_000;
+		expect(await alertDiagnosis(store, issueId, later, later)).toEqual({
+			settled: false,
+			diagnosis: null,
+		});
+		// The day's allowance spent: no diagnosis is coming.
+		await store.updateDiagnosisConfig({ daily_limit: 1 });
+		expect(await alertDiagnosis(store, issueId, later, later)).toEqual({
+			settled: true,
+			diagnosis: null,
+		});
+		await store.updateDiagnosisConfig({ daily_limit: 200, enabled: false });
+		expect(await alertDiagnosis(store, issueId, later, later)).toEqual({
+			settled: true,
+			diagnosis: null,
+		});
 	});
 });
 

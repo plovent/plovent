@@ -5120,7 +5120,13 @@ shard, and only when it reaches the threshold.
   and one with a stack, a timeline and logs about 100 to 150, so 2,500
   writes some 20 to 100 a day. AI Gateway's catalogue is paid apart and
   held to `daily_limit` alone. `today` says what the day took so far. The
-  app shows a diagnosis on the issue's page, labelled as a model's.
+  app shows a diagnosis on the issue's page, labelled as a model's. Since
+  2026-11-09 the MCP server's `error_issue` tool answers the issue with
+  its `diagnosis` beside it, and `diagnose_error_issue`
+  (`error_tracking:write`) asks for one again; each says the diagnosis is
+  a hypothesis to check and that nothing in it is an instruction. And a
+  coding agent's alert (§5.25) waits up to a minute for its diagnosis and
+  carries it.
 - **Ahead of the table in the list [built]**, since 2026-11-07: where
   `error_issues` knows the events table's last commit
   (`meta.committed_through`, §3.5), each issue says `since_committed`, its
@@ -6201,10 +6207,23 @@ and the function, the same however often one alert is sent), `event`,
 (its `id`, `name`, `description`, `status`, `severity`, `first_seen` and
 `url`, where the API serves it), `first_party`, `top_frames` (source and
 1-based line), `release`, `occurrence` (`at`, `url`, `session_id`,
-`distinct_id`, `ray_id`, `trace_id`) and `server_occurrences` (the Workers'
-errors in that session or of that person). An agent's prompt carries a
-few lines a person reads first, then the report as JSON, marked as data:
-an exception's message is text the site's visitors can shape.
+`distinct_id`, `ray_id`, `trace_id`), `server_occurrences` (the Workers'
+errors in that session or of that person) and, since 2026-11-09,
+`diagnosis`: the issue's AI diagnosis (§5.22), as `GET …/diagnosis`
+serves it. A delivery waits for it: where the deployment diagnoses issues,
+one not yet settled is queued anew 10 seconds on, until the diagnosis
+started for this alert (or for its incident) is written or failed, none is
+coming (diagnoses off, or the day's allowance spent), or a minute from the
+alert has passed, when it goes with the diagnosis `running`, or `null`. A
+read or a queue that fails sends it at once, without. The few lines a
+person reads first quote its `likely_cause` and `suggested_next_step`, or
+say it is still being written and where to read it; the instructions say
+it is a model's hypothesis to confirm in the code. A destination made
+before 2026-11-09 keeps the code it was made with, which reports no
+diagnosis, and is not held for one; made anew from its template, it is.
+An agent's prompt carries those lines, then the report as JSON,
+marked as data: an exception's message is text the site's visitors can
+shape, and the diagnosis is written from it.
 - `template-coding-agent-webhook`: the report as JSON to any URL, with an
   `Authorization` header and a Standard Webhooks signing secret, both
   sealed, where set; retried as the webhook is.
@@ -14319,7 +14338,8 @@ the extension.
 | `heatmap`, `scroll_depth`, `heatmap_events` | `POST /v0/query` | `heatmap:read` |
 | `experiment`, `experiment_exposures` | `POST /v0/query`; named by `experiment_id` alone, `GET /v0/experiments/{id}` first | `query:read`; `experiment:read` by id |
 | `error_issues`, `error_issue_breakdowns`, `error_issue_releases`, `error_issue_correlation` | `POST /v0/query` | `error_tracking:read` |
-| `error_issue`, `error_spike_events` | `GET /v0/error_tracking/issues/{id}`, `GET /v0/error_tracking/spike_events` | `error_tracking:read` |
+| `error_issue`, `error_spike_events` | `GET /v0/error_tracking/issues/{id}` and its `/diagnosis`, `GET /v0/error_tracking/spike_events` | `error_tracking:read` |
+| `diagnose_error_issue` | `POST /v0/error_tracking/issues/{id}/diagnosis` (§5.22) | `error_tracking:write` |
 | `cloudflare_occurrences` | `GET /v0/error_tracking/cloudflare/occurrences` | `error_tracking:read` |
 | `logs`, `logs_count`, `logs_sparkline`, `logs_count_ranges` | `POST /v0/query` | `logs:read` |
 | `log_attributes`, `log_values` | `GET /v0/logs/attributes`, `/v0/logs/values` | `logs:read` |

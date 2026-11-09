@@ -368,6 +368,8 @@ describe("the tools' list", () => {
 			"delete_alert",
 			// The budget is told past, never refused at: lowered at once, raised by a person.
 			"set_budget",
+			// A diagnosis changes nothing of the site, held to the project's day's allowance.
+			"diagnose_error_issue",
 		]);
 		for (const tool of TOOLS.filter((one) => one.writes && !outside.has(one.name))) {
 			expect(tool.feature, tool.name).toEqual(["flags", "agent_writes"]);

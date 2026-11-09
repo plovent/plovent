@@ -111,6 +111,7 @@ export {
 } from "./cloudflareissues.ts";
 export { reconcileIssueHour, settledHour } from "./issuereconcile.ts";
 export {
+	alertDiagnosis,
 	type DiagnosisKit,
 	type DiagnosisParams,
 	type DiagnosisSteps,
