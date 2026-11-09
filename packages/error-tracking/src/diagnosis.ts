@@ -12,9 +12,13 @@
  * issue's first-party alert starts one, a person may ask for another, and
  * the project's day is held to `daily_limit` of them, 200 unless set.
  *
- * Only an issue's latest diagnosis is kept. It names no visitor: the model is
- * told to name none, and the ids it was shown are taken out of what it wrote
- * (`withoutIds`), so an erasure has nothing here to forget.
+ * Only an issue's latest diagnosis is kept, 30 days at most. The model is
+ * told to name no visitor, and the ids it was shown, and any email address,
+ * are taken out of what it wrote (`withoutIds`). What it read was still
+ * theirs, though, and an error's message may name someone in words no id
+ * matches: so each diagnosis keeps the visitors and sessions it was shown
+ * (`visitors`, never served), and erasing a person deletes every diagnosis
+ * written from them (`eraseDiagnoses`).
  */
 
 import type { LifecycleTables } from "./lifecycle.ts";
@@ -65,6 +69,11 @@ export interface Diagnosis {
 	 * where no Workers AI model was asked. Absent from one kept before.
 	 */
 	neurons?: number;
+	/**
+	 * The visitors' ids and sessions the model was shown, kept beside it (not
+	 * in it) so erasing one of them deletes it; never served.
+	 */
+	visitors?: string[];
 }
 
 /** Which model diagnoses a project's issues, and how many a day. */
@@ -111,6 +120,8 @@ export const MAX_DIAGNOSIS_DAILY_LIMIT = 10_000;
 export const DIAGNOSIS_RUNNING_MS = 10 * 60_000;
 /** Issues whose latest diagnosis a project's object keeps: the oldest go past it. */
 export const MAX_DIAGNOSES = 2_000;
+/** How long a diagnosis is kept from when it was asked: what it read may be a person's. */
+export const DIAGNOSIS_KEPT_MS = 30 * 86_400_000;
 /** UTC days whose counts are kept. */
 const DAYS_KEPT = 7;
 const DAY_MS = 86_400_000;
@@ -167,6 +178,10 @@ export interface DiagnosisTables {
 	pruneDays(before: number): void;
 	/** All but the newest `keep` by when started dropped. */
 	trim(keep: number): void;
+	/** Those asked before `before` dropped: how many. */
+	expire(before: number): number;
+	/** Those shown any of these visitors' ids or sessions dropped: how many. */
+	eraseVisitors(ids: readonly string[]): number;
 }
 
 const dayOf = (now: number) => Math.floor(now / DAY_MS) * DAY_MS;
@@ -204,6 +219,7 @@ export function claimDiagnosis(
 	}
 	tables.countDay(day);
 	tables.pruneDays(day - DAYS_KEPT * DAY_MS);
+	tables.expire(now - DIAGNOSIS_KEPT_MS);
 	tables.putDiagnosis({
 		issue_id: ask.issue_id,
 		incident_id: ask.incident_id,
@@ -226,8 +242,16 @@ export function claimDiagnosis(
 export const diagnosisModelOf = (config: DiagnosisConfig): string =>
 	config.model ?? DEFAULT_DIAGNOSIS_MODEL;
 
+/** A diagnosis as its row keeps it: its visitors kept beside it. */
+const docOf = (diagnosis: Diagnosis): Diagnosis => {
+	const { visitors: _, ...doc } = diagnosis;
+	return doc;
+};
+
 export class MapDiagnosisTables implements DiagnosisTables {
 	readonly rows = new Map<string, Diagnosis>();
+	/** Each issue's diagnosis's visitors. */
+	readonly visitors = new Map<string, Set<string>>();
 	readonly days = new Map<number, number>();
 	readonly neurons = new Map<number, number>();
 	diagnosis(issueId: string) {
@@ -235,7 +259,8 @@ export class MapDiagnosisTables implements DiagnosisTables {
 		return row ? structuredClone(row) : null;
 	}
 	putDiagnosis(diagnosis: Diagnosis) {
-		this.rows.set(diagnosis.issue_id, structuredClone(diagnosis));
+		this.rows.set(diagnosis.issue_id, structuredClone(docOf(diagnosis)));
+		this.visitors.set(diagnosis.issue_id, new Set(diagnosis.visitors ?? []));
 	}
 	dayCount(day: number) {
 		return this.days.get(day) ?? 0;
@@ -255,7 +280,21 @@ export class MapDiagnosisTables implements DiagnosisTables {
 	}
 	trim(keep: number) {
 		const newest = [...this.rows.values()].sort((a, b) => b.started_at - a.started_at);
-		for (const row of newest.slice(keep)) this.rows.delete(row.issue_id);
+		for (const row of newest.slice(keep)) this.drop(row.issue_id);
+	}
+	expire(before: number) {
+		const old = [...this.rows.values()].filter((row) => row.started_at < before);
+		for (const row of old) this.drop(row.issue_id);
+		return old.length;
+	}
+	eraseVisitors(ids: readonly string[]) {
+		const shown = [...this.visitors].filter(([, seen]) => ids.some((id) => seen.has(id)));
+		for (const [issueId] of shown) this.drop(issueId);
+		return shown.length;
+	}
+	private drop(issueId: string) {
+		this.rows.delete(issueId);
+		this.visitors.delete(issueId);
 	}
 }
 
@@ -266,6 +305,12 @@ CREATE TABLE IF NOT EXISTS issue_diagnoses (
 	doc TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS issue_diagnoses_started ON issue_diagnoses (started_at);
+CREATE TABLE IF NOT EXISTS diagnosis_visitors (
+	visitor TEXT NOT NULL,
+	issue_id TEXT NOT NULL,
+	PRIMARY KEY (visitor, issue_id)
+);
+CREATE INDEX IF NOT EXISTS diagnosis_visitors_issue ON diagnosis_visitors (issue_id);
 CREATE TABLE IF NOT EXISTS diagnosis_days (
 	day INTEGER PRIMARY KEY,
 	count INTEGER NOT NULL
@@ -294,8 +339,16 @@ export class SqlDiagnosisTables implements DiagnosisTables {
 			 ON CONFLICT (issue_id) DO UPDATE SET started_at = excluded.started_at, doc = excluded.doc`,
 			diagnosis.issue_id,
 			diagnosis.started_at,
-			JSON.stringify(diagnosis),
+			JSON.stringify(docOf(diagnosis)),
 		);
+		this.sql.exec("DELETE FROM diagnosis_visitors WHERE issue_id = ?", diagnosis.issue_id);
+		for (const visitor of new Set(diagnosis.visitors ?? [])) {
+			this.sql.exec(
+				"INSERT INTO diagnosis_visitors (visitor, issue_id) VALUES (?, ?)",
+				visitor,
+				diagnosis.issue_id,
+			);
+		}
 	}
 	dayCount(day: number) {
 		const rows = this.sql
@@ -334,6 +387,40 @@ export class SqlDiagnosisTables implements DiagnosisTables {
 			 (SELECT issue_id FROM issue_diagnoses ORDER BY started_at DESC, issue_id DESC LIMIT ?)`,
 			keep,
 		);
+		this.dropOrphans();
+	}
+	expire(before: number) {
+		const dropped = this.sql.exec(
+			"DELETE FROM issue_diagnoses WHERE started_at < ?",
+			before,
+		).rowsWritten;
+		if (dropped > 0) this.dropOrphans();
+		return dropped;
+	}
+	eraseVisitors(ids: readonly string[]) {
+		const issues = new Set<string>();
+		// In parts, under SQLite's 100 bound parameters.
+		for (let i = 0; i < ids.length; i += 90) {
+			const part = ids.slice(i, i + 90);
+			for (const row of this.sql
+				.exec<{ issue_id: string }>(
+					`SELECT DISTINCT issue_id FROM diagnosis_visitors WHERE visitor IN (${part.map(() => "?").join(", ")})`,
+					...part,
+				)
+				.toArray()) {
+				issues.add(row.issue_id);
+			}
+		}
+		for (const issueId of issues) {
+			this.sql.exec("DELETE FROM issue_diagnoses WHERE issue_id = ?", issueId);
+			this.sql.exec("DELETE FROM diagnosis_visitors WHERE issue_id = ?", issueId);
+		}
+		return issues.size;
+	}
+	private dropOrphans() {
+		this.sql.exec(
+			"DELETE FROM diagnosis_visitors WHERE issue_id NOT IN (SELECT issue_id FROM issue_diagnoses)",
+		);
 	}
 }
 
@@ -351,6 +438,8 @@ export interface DiagnosisStore {
 	diagnosis(issueId: string): Promise<Diagnosis | null>;
 	/** What the project's diagnoses took the UTC day `now` is in. */
 	diagnosisDay(now: number): Promise<DiagnosisDay>;
+	/** Every diagnosis shown any of these visitors' ids or sessions deleted: how many. */
+	eraseDiagnoses(ids: readonly string[]): Promise<number>;
 }
 
 export function diagnosisStore(
@@ -387,6 +476,8 @@ export function diagnosisStore(
 			const day = dayOf(now);
 			return { diagnoses: kept.dayCount(day), neurons: kept.dayNeurons(day) };
 		},
+		eraseDiagnoses: async (ids) =>
+			ids.length === 0 ? 0 : atomically(() => tables().eraseVisitors([...ids])),
 	};
 }
 
@@ -405,17 +496,27 @@ export function safeSummary(summary: DiagnosisSummary): boolean {
 	);
 }
 
+/** An email address, wherever the model wrote one: an error's message may carry a visitor's. */
+const EMAIL_PATTERN = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+
 /**
  * A summary with each of `ids` the model was shown written as "a visitor":
  * whole ids only, not inside a longer name or path, and none shorter than 6
- * characters, so an id that is also a word ("admin") leaves the text alone.
+ * characters, so an id that is also a word ("admin") leaves the text alone;
+ * then any other email address as "an email address".
  */
 export function withoutIds(summary: DiagnosisSummary, ids: readonly string[]): DiagnosisSummary {
 	const named = ids.filter((id) => id.length >= 6).sort((a, b) => b.length - a.length);
-	if (named.length === 0) return summary;
 	const escaped = named.map((id) => id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-	const pattern = new RegExp(`(?<![\\w@.-])(?:${escaped.join("|")})(?![\\w@-]|\\.\\w)`, "g");
-	const scrub = (text: string) => text.replace(pattern, "a visitor");
+	const pattern =
+		named.length > 0
+			? new RegExp(`(?<![\\w@.-])(?:${escaped.join("|")})(?![\\w@-]|\\.\\w)`, "g")
+			: null;
+	const scrub = (text: string) =>
+		(pattern ? text.replace(pattern, "a visitor") : text).replace(
+			EMAIL_PATTERN,
+			"an email address",
+		);
 	return {
 		what_happened: scrub(summary.what_happened),
 		likely_cause: scrub(summary.likely_cause),

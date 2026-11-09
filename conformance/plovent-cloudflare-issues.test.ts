@@ -358,6 +358,7 @@ describe("a person who signed in, as Cloudflare names them, and erased", () => {
 			activity: 1,
 			thresholds: 1,
 			incidents: 1,
+			diagnoses: 0,
 		});
 		// The Worker's occurrence events go with their other events: hidden and removed by their person ids.
 		for (const occurrence of occurrences) expect(body.person_ids).toContain(occurrence.person_id);

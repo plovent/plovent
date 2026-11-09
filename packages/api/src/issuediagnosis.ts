@@ -411,7 +411,8 @@ export async function runIssueDiagnosis(
 			const neurons = workersAi ? (cost === null ? UNSAID_NEURONS : cost / USD_PER_NEURON) : 0;
 			const parsed = response.parsed as DiagnosisSummary | null;
 			if (!parsed) return { failed: "the diagnosis did not read as its fields", neurons };
-			return { summary: parsed, cost, neurons };
+			// Taken out here, so the step's answer Cloudflare keeps names no one either.
+			return { summary: hedged(withoutIds(parsed, input.ids)), cost, neurons };
 		});
 		if (answer.failed !== undefined) {
 			finished = {
@@ -424,7 +425,7 @@ export async function runIssueDiagnosis(
 			await steps.do("keep", READ_STEP, () => kit.store.finishDiagnosis(finished));
 			return finished;
 		}
-		const summary = hedged(withoutIds(answer.summary, input.ids));
+		const summary = answer.summary;
 		const sources = Object.keys(input.sections) as DiagnosisSource[];
 		finished = safeSummary(summary)
 			? {
@@ -435,6 +436,8 @@ export async function runIssueDiagnosis(
 					finished_at: kit.now(),
 					cost_usd: answer.cost,
 					neurons: answer.neurons,
+					// Whose data it was written from, so erasing them deletes it.
+					visitors: input.ids,
 				}
 			: {
 					...running,

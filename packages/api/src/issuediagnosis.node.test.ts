@@ -199,7 +199,10 @@ describe("an issue's diagnosis, as a Workflow writes it", () => {
 		expect(written?.cost_usd).toBeCloseTo(0.000805, 9);
 		// In Workers AI's neurons, $0.011 a thousand: what counts against the project's day.
 		expect(written?.neurons).toBeCloseTo(73.18, 2);
-		expect(await store.diagnosis(issueId)).toEqual(written);
+		// Kept beside it, for an erasure: never in what is read.
+		const { visitors, ...kept } = written as Diagnosis;
+		expect(visitors).toEqual(["ada@example.com", "session-1"]);
+		expect(await store.diagnosis(issueId)).toEqual(kept);
 		expect(logsAsked).toEqual([["8f00000000000002-LHR"]]);
 
 		const [request] = asked;

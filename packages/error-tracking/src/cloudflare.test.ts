@@ -8,6 +8,7 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import type { Diagnosis } from "./diagnosis.ts";
 import {
 	CLOUDFLARE_ISSUE_EVENT,
 	CLOUDFLARE_OCCURRENCE_DAYS,
@@ -421,12 +422,23 @@ describe("an erasure, in the issues object", () => {
 
 	it("deletes the Worker's occurrences under their ids and in their sessions, and forgets whose an issue's latest was", async () => {
 		const { store, ada, bo } = await kept();
+		// Diagnoses written from them, one shown only their browser session, and Bo's.
+		const diagnosed = async (issueId: string, visitors: string[]) => {
+			await store.claimDiagnosis({ issue_id: issueId, incident_id: null, by: "person" }, NOW);
+			const running = (await store.diagnosis(issueId)) as Diagnosis;
+			await store.finishDiagnosis({ ...running, state: "ready", finished_at: NOW, visitors });
+		};
+		await diagnosed(ada, ["browser-session"]);
+		await diagnosed(bo, ["bo@example.com", "bo-session"]);
 		expect(await store.eraseVisitors(["ada@example.com", ADA])).toEqual({
 			cloudflare_occurrences: 3,
 			activity: 1,
 			thresholds: 1,
 			incidents: 1,
+			diagnoses: 1,
 		});
+		expect(await store.diagnosis(ada)).toBeNull();
+		expect(await store.diagnosis(bo)).toMatchObject({ state: "ready" });
 		expect((await store.cloudflareOccurrences({ limit: 10 })).map((row) => row.id)).toEqual([
 			"bos",
 		]);
@@ -459,6 +471,7 @@ describe("an erasure, in the issues object", () => {
 			activity: 0,
 			thresholds: 0,
 			incidents: 0,
+			diagnoses: 0,
 		});
 	});
 

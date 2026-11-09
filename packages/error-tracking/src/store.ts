@@ -39,6 +39,7 @@ import {
 	type Diagnosis,
 	type DiagnosisAsk,
 	type DiagnosisConfig,
+	DIAGNOSIS_KEPT_MS,
 	DIAGNOSIS_SCHEMA,
 	type DiagnosisStore,
 	type DiagnosisTables,
@@ -941,6 +942,8 @@ export interface ErasedVisitors {
 	thresholds: number;
 	/** Incidents that counted them, which lose them, and their Ray IDs and sample events. */
 	incidents: number;
+	/** AI diagnoses written from what was known of them, deleted. */
+	diagnoses: number;
 }
 
 export interface IssueStore extends SymbolStore, CloudflareStore, DiagnosisStore {
@@ -1201,7 +1204,8 @@ export function tableStore(
 				];
 				const cloudflare_occurrences = kept.eraseOccurrences(distinctIds, sessions);
 				const forgotten = seen.forgetVisitors(distinctIds, sessions);
-				return { cloudflare_occurrences, ...forgotten };
+				const erased = diagnoses().eraseVisitors([...distinctIds, ...sessions]);
+				return { cloudflare_occurrences, ...forgotten, diagnoses: erased };
 			}),
 		spikeConfig: async () => spikeConfigOf(lifecycle()),
 		updateSpikeConfig: async (change) => atomically(() => updateSpikeConfig(lifecycle(), change)),
@@ -1216,6 +1220,8 @@ export function tableStore(
 				const kept = lifecycle();
 				kept.pruneDrift(now - DRIFT_KEPT_MS);
 				kept.putDrift(hour, rows);
+				// The hour's housekeeping beside it: diagnoses past their days, asked or not since.
+				diagnoses().expire(now - DIAGNOSIS_KEPT_MS);
 			}),
 		drift: async (limit) => lifecycle().drift(limit),
 		reconcileFrom: async (now) =>
@@ -2099,6 +2105,9 @@ export class IssuesDO<Env = Cloudflare.Env>
 	}
 	diagnosisDay(now: number) {
 		return this.project().diagnosisDay(now);
+	}
+	eraseDiagnoses(ids: string[]) {
+		return this.project().eraseDiagnoses(ids);
 	}
 	putCloudflareConnection(connection: CloudflareConnection) {
 		return this.project().putCloudflareConnection(connection);

@@ -8,6 +8,7 @@
 
 import type { FilterNode } from "@plovent/query";
 import { describe, expect, it } from "vitest";
+import type { Diagnosis } from "./diagnosis.ts";
 import { uuidV7 } from "./exceptions.ts";
 import {
 	ISSUE_CREATED,
@@ -553,12 +554,23 @@ describe("a person's ids forgotten", () => {
 			],
 			NOW,
 		);
+		// A diagnosis kept in the project's object, written from their session.
+		await store.claimDiagnosis({ issue_id: "issue-a", incident_id: null, by: "person" }, NOW);
+		const running = (await store.diagnosis("issue-a")) as Diagnosis;
+		await store.finishDiagnosis({
+			...running,
+			state: "ready",
+			finished_at: NOW,
+			visitors: ["s1"],
+		});
 		expect(await store.eraseVisitors(["ada"])).toEqual({
 			cloudflare_occurrences: 0,
 			activity: 2,
 			thresholds: 2,
 			incidents: 2,
+			diagnoses: 1,
 		});
+		expect(await store.diagnosis("issue-a")).toBeNull();
 		const ids = (await store.listIssues()).map((issue) => issue.id);
 		const live = await store.live(ids, NOW);
 		expect(Object.values(live).map((one) => one.activity?.distinct_id)).toEqual([null, null]);

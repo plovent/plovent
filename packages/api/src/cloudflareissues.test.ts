@@ -9,6 +9,7 @@ import {
 	CLOUDFLARE_OCCURRENCE_DAYS,
 	type CloudflareConnection,
 	type CloudflareOccurrenceRow,
+	type Diagnosis,
 	objectIssueStore,
 	projectObjectName,
 	uuidV7,
@@ -191,13 +192,30 @@ describe("IssuesDO, as an erasure forgets a person", () => {
 		);
 		// More ids than one statement binds, as a person merged many times has.
 		const aliases = Array.from({ length: 100 }, (_, n) => `alias-${n}`);
+		// A diagnosis written from one alias past a statement's first binds, and another's.
+		for (const [issueId, visitors] of [
+			["diagnosed-theirs", ["alias-95"]],
+			["diagnosed-other", ["someone-else"]],
+		] as const) {
+			await store.claimDiagnosis({ issue_id: issueId, incident_id: null, by: "person" }, NOW);
+			const running = (await store.diagnosis(issueId)) as Diagnosis;
+			await store.finishDiagnosis({
+				...running,
+				state: "ready",
+				finished_at: NOW,
+				visitors: [...visitors],
+			});
+		}
 		expect(await store.eraseVisitors(["ada@example.com", ...aliases, "person-0"])).toEqual({
 			// person-0's forty, and the two in their sessions.
 			cloudflare_occurrences: 42,
 			activity: 1,
 			thresholds: 1,
 			incidents: 1,
+			diagnoses: 1,
 		});
+		expect(await store.diagnosis("diagnosed-theirs")).toBeNull();
+		expect(await store.diagnosis("diagnosed-other")).toMatchObject({ state: "ready" });
 		const left = await store.cloudflareOccurrences({ limit: 1000 });
 		expect(left).toHaveLength(80);
 		expect(left.some((one) => one.distinct_id === "person-0")).toBe(false);

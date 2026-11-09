@@ -443,15 +443,17 @@ export function shardedIssueStore(parts: ShardedStoreParts): IssueStore {
 				...Array.from({ length: shards }, (_, slot) => shard(slot).activitySessions(ids)),
 			]);
 			const sessions = [...new Set([...kept, ...seen.flat()])];
-			const [cloudflare_occurrences, forgotten] = await Promise.all([
+			const [cloudflare_occurrences, forgotten, diagnoses] = await Promise.all([
 				project.eraseOccurrences(ids, sessions),
 				every((calls) => calls.forgetActivity(ids, sessions)),
+				project.eraseDiagnoses([...ids, ...sessions]),
 			]);
 			return {
 				cloudflare_occurrences,
 				activity: forgotten.reduce((sum, one) => sum + one.activity, 0),
 				thresholds: forgotten.reduce((sum, one) => sum + one.thresholds, 0),
 				incidents: forgotten.reduce((sum, one) => sum + (one.incidents ?? 0), 0),
+				diagnoses,
 			};
 		},
 		// Each shard judges by its copy, so a change is made in every one before it is answered.
@@ -684,6 +686,7 @@ export function objectIssueStore(
 		finishDiagnosis: async (diagnosis) => await stub().finishDiagnosis(structuredClone(diagnosis)),
 		diagnosis: async (issueId) => (await stub().diagnosis(issueId)) as Diagnosis | null,
 		diagnosisDay: async (now) => (await stub().diagnosisDay(now)) as DiagnosisDay,
+		eraseDiagnoses: async (ids) => await stub().eraseDiagnoses([...ids]),
 		putCloudflareConnection: async (connection) =>
 			await stub().putCloudflareConnection(structuredClone(connection)),
 		deleteCloudflareConnection: async () => await stub().deleteCloudflareConnection(),

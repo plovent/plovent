@@ -5089,8 +5089,15 @@ shard, and only when it reaches the threshold.
   Cloudflare connection's token. It is told all of it is data, never
   instructions, fenced with its angle brackets turned to look-alikes, and
   an answer holding a URL or a shell command is dropped whole, as PostHog
-  drops one; the visitor ids it was shown are taken out of what it wrote,
-  so a diagnosis names no one and an erasure has nothing in it to forget.
+  drops one; the visitor ids it was shown, and any email address, are
+  taken out of what it wrote. An error's message may still name someone in
+  words no id matches, so each diagnosis keeps beside it (never served) the
+  visitors' ids and sessions it was shown, and erasing one of them deletes
+  it (`issues.diagnoses` of an erasure, §8); and none is kept past 30 days
+  from when it was asked, dropped by the hour's reconciling. Cloudflare
+  keeps each Workflow instance's params and steps' answers, what the model
+  read among them, a day (`retention`), not the account's most; the model's
+  answer is scrubbed inside its step, so that copy names no one either.
   `GET …/diagnosis` answers the issue's latest, with `sources` (what it
   read), the model, `cost_usd` at its list price and `ai_generated: true`,
   or `null`. `GET`, `PATCH /v0/error_tracking/diagnosis_config`: `enabled`
@@ -13433,7 +13440,7 @@ each issue's latest occurrence was.
     "hidden": { "rows": 112, "partitions": 3, "delete_files": 3 },
     "console_logs": { "rows": 40, "partitions": 2, "delete_files": 2 }
   },
-  "issues": { "cloudflare_occurrences": 4, "activity": 1, "thresholds": 0 },
+  "issues": { "cloudflare_occurrences": 4, "activity": 1, "thresholds": 0, "incidents": 1, "diagnoses": 1 },
   "request_id": "…",
   "note": "another location may read this person from its cache for up to 5 minutes",
   "external": [
@@ -13458,8 +13465,10 @@ each issue's latest occurrence was.
 - `issues` counts what error tracking forgot: the Worker's occurrences kept
   for joins, deleted (`cloudflare_occurrences`); issues whose latest
   occurrence was theirs, which keep their counts and lose its ids, session,
-  Ray ID and trace id (`activity`); and threshold windows that counted
-  them (`thresholds`). It is tried twice; where both fail, `issues` is
+  Ray ID and trace id (`activity`); threshold windows that counted
+  them (`thresholds`); incidents that counted them, which lose them and
+  their Ray IDs and sample events (`incidents`); and AI diagnoses written
+  from what was known of them, deleted (`diagnoses`, §5.22). It is tried twice; where both fail, `issues` is
   `{"error"}`, and the kept occurrences expire within 30 days. Left out
   where the deployment has no error tracking.
 - `external` names the copies outside Plovent that no erasure reaches, and

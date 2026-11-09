@@ -33,6 +33,15 @@ export interface AlertEvent {
 	properties: Record<string, unknown>;
 }
 
+/**
+ * How long Cloudflare keeps an instance's params and steps' answers: a day,
+ * not the account's most. They hold what the model read, a person's
+ * exception and recording among it, which an erasure cannot reach there; the
+ * diagnosis kept is the project's object's. A late send of an alert past it
+ * makes another instance, whose claim the incident's diagnosis refuses.
+ */
+export const DIAGNOSIS_RETENTION = { successRetention: "1 day", errorRetention: "1 day" } as const;
+
 /** Whether an alert's event starts a diagnosis: one of the site's own code, naming its issue. */
 export function diagnosesAlert(event: AlertEvent): boolean {
 	return event.properties.first_party === true && typeof event.properties.issue_id === "string";
@@ -60,6 +69,7 @@ export async function startAlertDiagnoses(
 					by: "incident",
 					alert: event.properties,
 				},
+				retention: DIAGNOSIS_RETENTION,
 			})),
 		);
 	} catch (error) {
@@ -75,6 +85,7 @@ export async function startAlertDiagnoses(
 							by: "incident",
 							alert: event.properties,
 						},
+						retention: DIAGNOSIS_RETENTION,
 					})
 					.catch(() => undefined),
 			),
@@ -94,5 +105,6 @@ export async function startAskedDiagnosis(
 	await workflow.create({
 		id: `person-${crypto.randomUUID()}`,
 		params: { project, issue_id: issueId, by: "person", again: true, claimed: true },
+		retention: DIAGNOSIS_RETENTION,
 	});
 }

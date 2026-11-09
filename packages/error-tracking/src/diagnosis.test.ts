@@ -8,6 +8,7 @@ import {
 	hedged,
 	DEFAULT_DIAGNOSIS_MODEL,
 	type Diagnosis,
+	DIAGNOSIS_KEPT_MS,
 	DIAGNOSIS_RUNNING_MS,
 	safeSummary,
 	withoutIds,
@@ -135,6 +136,53 @@ describe.each(stores)("a project's diagnoses, in %s", (_, make) => {
 	});
 });
 
+describe.each(stores)("whom a project's diagnoses were written from, in %s", (_, make) => {
+	const written = async (
+		store: ReturnType<(typeof stores)[number][1]>,
+		issue: string,
+		at: number,
+		visitors: string[],
+	) => {
+		await store.claimDiagnosis({ issue_id: issue, incident_id: null, by: "incident" }, at);
+		const running = (await store.diagnosis(issue)) as Diagnosis;
+		await store.finishDiagnosis({ ...running, state: "ready", summary, finished_at: at, visitors });
+	};
+
+	it("keeps them beside it, never in what is read, and deletes it when one of them is erased", async () => {
+		const store = make();
+		await written(store, "a", NOW, ["ada@example.com", "session-ada"]);
+		await written(store, "b", NOW, ["bo@example.com"]);
+		expect(await store.diagnosis("a")).not.toHaveProperty("visitors");
+		expect(await store.eraseDiagnoses(["session-ada"])).toBe(1);
+		expect(await store.diagnosis("a")).toBeNull();
+		expect(await store.diagnosis("b")).toMatchObject({ state: "ready" });
+		expect(await store.eraseDiagnoses(["ada@example.com", "nobody"])).toBe(0);
+		// Written again from others, the issue's diagnosis is theirs only.
+		await written(store, "b", NOW + 1, ["cy@example.com"]);
+		expect(await store.eraseDiagnoses(["bo@example.com"])).toBe(0);
+		expect(await store.diagnosis("b")).toMatchObject({ state: "ready" });
+	});
+
+	it("is dropped 30 days after it was asked, as the next is", async () => {
+		const store = make();
+		await written(store, "a", NOW, ["ada@example.com"]);
+		await written(store, "b", NOW + DIAGNOSIS_KEPT_MS - 1, []);
+		expect(await store.diagnosis("a")).toMatchObject({ state: "ready" });
+		await written(store, "c", NOW + DIAGNOSIS_KEPT_MS + 1, []);
+		expect(await store.diagnosis("a")).toBeNull();
+		expect(await store.diagnosis("b")).toMatchObject({ state: "ready" });
+	});
+
+	it("is dropped 30 days on by the hour's reconciling, none asked since", async () => {
+		const store = make();
+		await written(store, "a", NOW, ["ada@example.com"]);
+		await store.recordDrift(NOW, [], NOW + DIAGNOSIS_KEPT_MS - 1);
+		expect(await store.diagnosis("a")).toMatchObject({ state: "ready" });
+		await store.recordDrift(NOW, [], NOW + DIAGNOSIS_KEPT_MS + 1);
+		expect(await store.diagnosis("a")).toBeNull();
+	});
+});
+
 describe.each(stores)("a project's diagnoses' neurons, in %s", (_, make) => {
 	it("stops Workers AI's for the day once they took its neurons, counted on the day claimed", async () => {
 		const store = make();
@@ -212,6 +260,15 @@ describe("what a model wrote, before it is kept", () => {
 				["probe-visitor-1", "plovent-first-party", "admin"],
 			).what_happened,
 		).toBe("a visitor ran plovent-first-party-probe as admin.");
+	});
+
+	it("names no email address, a visitor's or not", () => {
+		expect(
+			withoutIds(
+				{ ...summary, what_happened: "No account for jane.doe+x@mail.example.co.uk at sign-in." },
+				[],
+			).what_happened,
+		).toBe("No account for an email address at sign-in.");
 	});
 
 	it("reads its likely cause as a hypothesis", () => {
