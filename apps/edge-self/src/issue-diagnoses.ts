@@ -79,7 +79,7 @@ export async function startAlertDiagnoses(
 				params: {
 					project,
 					issue_id: event.properties.issue_id as string,
-					by: "incident",
+					by: "incident" as const,
 					alert: event.properties,
 				},
 				retention: DIAGNOSIS_RETENTION,
@@ -95,7 +95,7 @@ export async function startAlertDiagnoses(
 						params: {
 							project,
 							issue_id: event.properties.issue_id as string,
-							by: "incident",
+							by: "incident" as const,
 							alert: event.properties,
 						},
 						retention: DIAGNOSIS_RETENTION,

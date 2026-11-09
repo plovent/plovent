@@ -8,9 +8,10 @@
  * const checkout = await flags.getStringValue("checkout", "control", { targetingKey: user.id });
  * ```
  *
- * The typed `get*Value` methods ask the binding for details, which carry the
- * reason and the variant, and answer the value alone, as the binding would.
- * `get()` gives no details, so its evaluations are not recorded.
+ * The value methods, `getValue` and the typed `get*Value`, ask the binding
+ * for details, which carry the reason and the variant, and answer the value
+ * alone, as the binding would. `get()`, which the binding deprecates for
+ * `getValue`, gives no details, so its evaluations are not recorded.
  */
 
 import { Exposures, type ExposureOptions, type Sending } from "./exposure.ts";
@@ -37,6 +38,10 @@ export function withExposures(binding: Flagship, options: Sending & ExposureOpti
 	};
 	return {
 		get: (flagKey, defaultValue, context) => binding.get(flagKey, defaultValue, context),
+		getDetails: (flagKey, defaultValue, context) =>
+			recorded(binding.getDetails(flagKey, defaultValue, context), context),
+		getValue: async (flagKey, defaultValue, context) =>
+			(await recorded(binding.getDetails(flagKey, defaultValue, context), context)).value,
 		getBooleanDetails: (flagKey, defaultValue, context) =>
 			recorded(binding.getBooleanDetails(flagKey, defaultValue, context), context),
 		getStringDetails: (flagKey, defaultValue, context) =>

@@ -39,6 +39,9 @@ function binding(flags: Record<string, Answer>): Flagship {
 	};
 	return {
 		get: async (flagKey, defaultValue) => flags[flagKey]?.value ?? defaultValue,
+		getDetails: details as Flagship["getDetails"],
+		getValue: (async (flagKey: string, defaultValue: unknown) =>
+			(await details(flagKey, defaultValue)).value) as Flagship["getValue"],
 		getBooleanDetails: details,
 		getStringDetails: details,
 		getNumberDetails: details,
@@ -233,6 +236,7 @@ describe("withExposures", () => {
 			binding({
 				pricing: { value: 49, variant: "high", reason: "SPLIT" },
 				theme: { value: "dark", variant: "dark", reason: "DEFAULT" },
+				banner: { value: true, variant: "on", reason: "SPLIT" },
 			}),
 			{ client },
 		);
@@ -242,9 +246,12 @@ describe("withExposures", () => {
 		expect(await flags.getStringValue("theme", "light", user)).toBe("dark");
 		expect(await flags.getStringValue("missing", "light", user)).toBe("light");
 		expect(await flags.get("pricing", 29, user)).toBe(49);
+		// The binding's own `getValue`, which infers the type from the default, recorded too.
+		expect(await flags.getValue("banner", false, user)).toBe(true);
+		expect((await flags.getDetails("banner", false, user)).variant).toBe("on");
 		await client.flush();
 		const events = (await Promise.all(requests.map(decoded))).flat();
-		expect(events).toHaveLength(1);
+		expect(events.map((event) => event?.properties?.$feature_flag)).toEqual(["pricing", "banner"]);
 		expect(events[0]?.properties).toMatchObject({
 			$feature_flag: "pricing",
 			$feature_flag_response: "high",

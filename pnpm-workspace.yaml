@@ -26,7 +26,7 @@ catalog:
   "@cloudflare/kumo": 2.15.0
   "@cloudflare/vite-plugin": 1.66.0
   "@cloudflare/vitest-pool-workers": 0.22.0
-  "@cloudflare/workers-types": 5.20261001.1
+  "@cloudflare/workers-types": 5.20261104.1
   "@fontsource-variable/inter": 5.3.0
   "@fontsource-variable/inter-tight": 5.3.0
   "@fontsource-variable/jetbrains-mono": 5.3.0
@@ -119,6 +119,7 @@ minimumReleaseAgeExclude:
   - "wrangler@4.158.0" # REQUESTED 2026-11-09: one-time, for Durable Object methods marked retryable(); drop once a week old.
   - "miniflare@5.20261104.0-beta" # REQUESTED 2026-11-09: wrangler 4.158.0's own, one-time.
   - "workerd@1.20261104.1" # REQUESTED 2026-11-09: wrangler 4.158.0's own, one-time.
+  - "@cloudflare/workers-types@5.20261104.1" # REQUESTED 2026-11-09: workerd 1.20261104.1's types, one-time, for retryable()'s module.
   - "@cloudflare/workerd-darwin-64@1.20261104.1" # REQUESTED 2026-11-09: workerd 1.20261104.1's binary, one-time.
   - "@cloudflare/workerd-darwin-arm64@1.20261104.1" # REQUESTED 2026-11-09: workerd 1.20261104.1's binary, one-time.
   - "@cloudflare/workerd-linux-64@1.20261104.1" # REQUESTED 2026-11-09: workerd 1.20261104.1's binary, one-time.
