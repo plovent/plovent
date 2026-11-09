@@ -133,6 +133,17 @@ describe("an issue's AI diagnosis (API.md §5.22)", () => {
 		expect(asked).toEqual(["/v0/error_tracking/issues/nope"]);
 	});
 
+	it("is answered started, the route's 202 an answer, and its refusals its own", async () => {
+		const tool = named("diagnose_error_issue");
+		const running = { diagnosis: { state: "running" } };
+		expect(await tool.run?.({ id: "0190" }, async () => ({ status: 202, body: running }))).toEqual({
+			status: 200,
+			body: running,
+		});
+		const refused = { status: 429, body: { code: "over_limit" } };
+		expect(await tool.run?.({ id: "0190" }, async () => refused)).toEqual(refused);
+	});
+
 	it("is asked again by a write with the issue's write scope, and says it is data", () => {
 		const tool = named("diagnose_error_issue");
 		expect(tool).toMatchObject({

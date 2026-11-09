@@ -2361,6 +2361,15 @@ const TOOLS_ALL: readonly Tool[] = [
 						body: {},
 					}
 				: { refused: "name the issue: `id`" },
+		// The route answers 202, the diagnosis started: said as an answer, not a failure.
+		run: async (args, ask) => {
+			const answered = await ask({
+				method: "POST",
+				path: `/v0/error_tracking/issues/${encodeURIComponent(String(args.id))}/diagnosis`,
+				body: {},
+			});
+			return answered.status === 202 ? { ...answered, status: 200 } : answered;
+		},
 	},
 	{
 		name: "error_spike_events",
