@@ -33,7 +33,8 @@
  *   (research/dependency-cooldowns-2026-09-26.md). An exception: a
  *   version that fixes an advisory against what we run, found in OSV. An npm
  *   package's is excepted in `minimumReleaseAgeExclude`, naming the advisory;
- *   the explicitly requested first-party orb3d release is also excepted until ripe.
+ *   a requested first-party release, or one a person asked for once (REQUESTED
+ *   with its date), is also excepted until ripe.
  *   a PySpark or Iceberg one is said, for a person to except.
  *
  * Usage: node --experimental-strip-types scripts/update-versions.ts [--write] [--no-verify]
@@ -124,11 +125,16 @@ interface Packument {
 }
 
 const workspace = read("pnpm-workspace.yaml");
-// Keep the requested first-party release installable until it passes the week,
+// Keep a requested first-party release, or a release a person asked for once
+// (REQUESTED, with its date and reason), installable until it passes the week,
 // then drop its exception just like an aged-out advisory exception.
 const firstParty = [
-	...workspace.matchAll(/^\s*- "(@orb3d\/core@0\.3\.0)" # (FIRST-PARTY: .+)$/gm),
-].map((match) => ({ entry: match[1] as string, fixes: [match[2] as string] }));
+	...workspace.matchAll(/^\s*- "([^"\s#]+@\d[^"\s#]*)" # ((FIRST-PARTY|REQUESTED \d{4}-\d{2}-\d{2}): .+)$/gm),
+].map((match) => ({
+	entry: match[1] as string,
+	fixes: [match[2] as string],
+	requested: (match[3] as string).startsWith("REQUESTED"),
+}));
 const firstPartyVersions = new Set(firstParty.map(({ entry }) => entry));
 const catalogBlock = /^catalog:\n((?:[ \t]+.*\n)+)/m.exec(workspace)?.[1] ?? "";
 const catalog = new Map(
@@ -379,7 +385,7 @@ for (const [name, current] of catalog) {
 		const name = entry.entry.slice(0, split);
 		const version = entry.entry.slice(split + 1);
 		if (
-			targets.get(name) === version &&
+			(entry.requested || targets.get(name) === version) &&
 			!ripe(packuments.get(name)?.time[version]) &&
 			!wanted.some((w) => w.entry === entry.entry)
 		) {

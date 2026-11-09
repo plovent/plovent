@@ -36,7 +36,8 @@
  *   through `pnpm-workspace.yaml`'s overrides, as its own pins are older.
  * - **The release-age guard**: `minimumReleaseAge` — a week — in both pnpm
  *   workspaces and each Spark script's uv `exclude-newer`; and no exception
- *   but one that names the advisory it fixes or the requested first-party orb3d release.
+ *   but one that names the advisory it fixes, a requested first-party release,
+ *   or a release a person asked for once (REQUESTED, dated).
  *
  * `scripts/update-versions.ts` moves each of these to its newest, within
  * what holds it: `pnpm check:latest`, `pnpm update:latest`.
@@ -294,19 +295,21 @@ if (adaptersAge !== age) {
 		`conformance/adapters waits ${adaptersAge} minutes for a release; the project waits ${age}`,
 	);
 }
-// Exceptions name their advisory, or the explicitly requested first-party orb3d
-// release. pnpm's bare exceptions and unrelated packages remain refused.
+// Exceptions name their advisory, a requested first-party release, or a release
+// a person asked for once (REQUESTED, dated, with its reason; update:latest
+// drops it once it is a week old). pnpm's bare exceptions remain refused.
 const excepted = /^minimumReleaseAgeExclude:\n((?:[ \t]+-.*\n)*)/m.exec(
 	read("pnpm-workspace.yaml"),
 )?.[1];
 for (const line of (excepted ?? "").split("\n").filter((l) => l.trim())) {
-	const firstParty = /^\s*- "@orb3d\/core@0\.3\.0" # FIRST-PARTY: .+/.test(line);
+	const firstParty =
+		/^\s*- "[^"\s#]+@\d[^"\s#]*" # (FIRST-PARTY|REQUESTED \d{4}-\d{2}-\d{2}): .+/.test(line);
 	if (
 		!firstParty &&
 		!/-\s+"?[^"\s#]+@\d[^"\s#]*"?\s+#\s*(GHSA|MAL|PYSEC|CVE|OSV|RUSTSEC)-/.test(line)
 	) {
 		problem(
-			`an exception to the release age without a named advisory or the requested first-party release: ${line.trim()}. pnpm update:latest makes and drops these`,
+			`an exception to the release age without a named advisory, FIRST-PARTY or REQUESTED <date>: ${line.trim()}. pnpm update:latest makes and drops these`,
 		);
 	}
 }

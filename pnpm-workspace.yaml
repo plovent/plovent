@@ -98,7 +98,7 @@ catalog:
   "valibot": 1.5.0
   "vite": 8.3.1
   "vitest": 4.1.11
-  "wrangler": 4.154.0
+  "wrangler": 4.158.0
   "yaml": 2.9.1
   "zod": 4.6.5
 
@@ -109,12 +109,21 @@ engineStrict: true
 # chain attacks, eight were caught within a week, most within hours, and a
 # fixed library bug is rarely exploited that fast (research/dependency-cooldowns-2026-09-26.md).
 # A version that fixes an advisory against what we run may be excepted, by
-# `pnpm update:latest`, naming the advisory. The explicitly requested first-party
-# orb3d release is also excepted; `scripts/check-versions.ts` refuses other exceptions.
+# `pnpm update:latest`, naming the advisory. A requested first-party release
+# (FIRST-PARTY) or one a person asked for once (REQUESTED <date>) is also
+# excepted until it is a week old; `scripts/check-versions.ts` refuses others.
 minimumReleaseAge: 10080
 minimumReleaseAgeExclude:
   - "@orb3d/core@0.3.0" # FIRST-PARTY: Amir's orb3d release, explicitly requested for the logo.
   - "geoglyph@0.4.0" # FIRST-PARTY: Amir's geoglyph release, explicitly requested for the region marks.
+  - "wrangler@4.158.0" # REQUESTED 2026-11-09: one-time, for Durable Object methods marked retryable(); drop once a week old.
+  - "miniflare@5.20261104.0-beta" # REQUESTED 2026-11-09: wrangler 4.158.0's own, one-time.
+  - "workerd@1.20261104.1" # REQUESTED 2026-11-09: wrangler 4.158.0's own, one-time.
+  - "@cloudflare/workerd-darwin-64@1.20261104.1" # REQUESTED 2026-11-09: workerd 1.20261104.1's binary, one-time.
+  - "@cloudflare/workerd-darwin-arm64@1.20261104.1" # REQUESTED 2026-11-09: workerd 1.20261104.1's binary, one-time.
+  - "@cloudflare/workerd-linux-64@1.20261104.1" # REQUESTED 2026-11-09: workerd 1.20261104.1's binary, one-time.
+  - "@cloudflare/workerd-linux-arm64@1.20261104.1" # REQUESTED 2026-11-09: workerd 1.20261104.1's binary, one-time.
+  - "@cloudflare/workerd-windows-64@1.20261104.1" # REQUESTED 2026-11-09: workerd 1.20261104.1's binary, one-time.
 
 # dependency-cruiser reads TypeScript through the compiler API, which TypeScript
 # 7 no longer has: with only 7 installed it skips every .ts file and reports no
@@ -133,7 +142,7 @@ packageExtensions:
 # runtime for every test and build, which `scripts/check-versions.ts` holds.
 overrides:
   "@cloudflare/vitest-pool-workers>wrangler": "catalog:"
-  "@cloudflare/vitest-pool-workers>miniflare": 5.20261023.1-beta
+  "@cloudflare/vitest-pool-workers>miniflare": 5.20261104.0-beta
 
 # pnpm 11 blocks dependency build scripts by default. Wrangler's bundler needs these.
 allowBuilds:
@@ -143,5 +152,9 @@ allowBuilds:
 # The SQL parser's package exports only its Node and browser loader, which reads
 # the WebAssembly from disk. A Worker is handed the module compiled at upload
 # instead, so the patch exports the WebAssembly and its glue themselves.
+# The test pool (0.22.0 and 0.23.0 alike) imports miniflare's getNodeCompat,
+# which miniflare 5.20261104 (wrangler 4.158.0's) no longer exports: the patch
+# works out its two answers in place. Drop it with a pool that no longer imports it.
 patchedDependencies:
+  "@cloudflare/vitest-pool-workers@0.22.0": patches/@cloudflare__vitest-pool-workers@0.22.0.patch
   "@guanmingchiu/sqlparser-ts@0.62.0": patches/@guanmingchiu__sqlparser-ts@0.62.0.patch
