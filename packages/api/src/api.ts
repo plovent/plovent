@@ -172,6 +172,7 @@ import {
 	SHARE_REVIEW,
 	SKILL_REVIEW,
 	SUPPRESSION_REVIEW,
+	THRESHOLD_OFF_REVIEW,
 } from "./agentpolicy.ts";
 import * as agentWrites from "./agentwrites.ts";
 import * as approvals from "./approvals.ts";
@@ -3057,9 +3058,16 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		json(thresholdConfigJson(await issuesOf(a.options.issues).thresholdConfig())),
 	updateThresholdConfig: async (a) => {
 		const change = readThresholdConfigChange(await readBody(a.request));
-		return json(
-			thresholdConfigJson(await issuesOf(a.options.issues).updateThresholdConfig(change)),
-		);
+		const store = issuesOf(a.options.issues);
+		// Turned off by a limited credential, asked of a person (§5.22); its numbers are triage.
+		if (
+			change.enabled === false &&
+			isLimited(a.caller) &&
+			(await store.thresholdConfig()).enabled
+		) {
+			throw new agentWrites.PolicyRefusal(THRESHOLD_OFF_REVIEW, a.now());
+		}
+		return json(thresholdConfigJson(await store.updateThresholdConfig(change)));
 	},
 	cloudflareConnection: (a) =>
 		getCloudflareConnection(

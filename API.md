@@ -5141,6 +5141,12 @@ shard, and only when it reaches the threshold.
   made a change request (§5.45), scope `Project`, which approving needs
   `error_tracking:write` and full access for. Deleting or reordering a
   rule, a rule's other fields, and any other status are made at once.
+  Likewise the threshold turned off (`PATCH …/threshold_config` with
+  `enabled: false` while it is on), refused `agent_threshold_off`: no
+  issue would then say it reached it. The rest is triage and made at
+  once: the threshold's numbers, spike detection's (which has no off
+  switch), severity rules and an issue's `severity`, a label notices
+  carry that gates no notice.
 - **Ahead of the table in the list [built]**, since 2026-11-07: where
   `error_issues` knows the events table's last commit
   (`meta.committed_through`, §3.5), each issue says `since_committed`, its
@@ -11842,7 +11848,8 @@ unless a person approves it.
   which approving needs `llm_skill:write` for and the page names as the
   skill. A skill's request binds no version: a publish holds to its own
   `base_version`. And, since 2026-11-09, a limited credential's
-  suppression of exceptions (`agent_suppression_review`, §5.22), which
+  suppression of exceptions (`agent_suppression_review`, §5.22) and its
+  turning the error threshold off (`agent_threshold_off`), which
   approving needs `error_tracking:write` for. And every write of a limited credential that would make a
   destination send anew (`agent_destination_review`, §5.25), an alert's own
   among them, which approving needs `hog_function:write` for (and

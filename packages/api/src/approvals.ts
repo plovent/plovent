@@ -301,10 +301,11 @@ const alertAsked = async (e: Pick<Escalation, "id" | "alertName">): Promise<Boun
 });
 
 /**
- * What a suppression is asked against: the project's error tracking, which
- * keeps no version, so its call, made again, applies what was asked.
+ * What a suppression or the threshold turned off is asked against: the
+ * project's error tracking, which keeps no version, so its call, made again,
+ * applies what was asked.
  */
-const suppressing =
+const inErrorTracking =
 	(key: (e: Escalation, body: Body) => string) =>
 	async (e: Escalation, body: Body): Promise<Bound> => ({
 		scope: "Project",
@@ -412,15 +413,17 @@ const BINDINGS: Record<string, (e: Escalation, body: Body) => Promise<Bound | nu
 		version: null,
 	}),
 	// A limited credential's suppression of exceptions (§5.22): what no issue, notice or alert hears of.
-	createSuppressionRule: suppressing(() => "a new error suppression rule"),
-	updateSuppressionRule: suppressing((e) => `error suppression rule ${e.id}`),
-	updateIssue: suppressing((e) => `error issue ${e.id}, suppressed`),
-	bulkIssues: suppressing((_e, body) =>
+	createSuppressionRule: inErrorTracking(() => "a new error suppression rule"),
+	updateSuppressionRule: inErrorTracking((e) => `error suppression rule ${e.id}`),
+	updateIssue: inErrorTracking((e) => `error issue ${e.id}, suppressed`),
+	bulkIssues: inErrorTracking((_e, body) =>
 		Array.isArray(body.ids)
 			? `${body.ids.length} error issues, suppressed`
 			: "error issues, suppressed",
 	),
-	mergeIssues: suppressing((e) => `error issues merged into suppressed issue ${e.id}`),
+	mergeIssues: inErrorTracking((e) => `error issues merged into suppressed issue ${e.id}`),
+	// And the threshold turned off: no issue would say it reached it.
+	updateThresholdConfig: inErrorTracking(() => "the error threshold, turned off"),
 	updateAlert: alertAsked,
 	deleteAlert: alertAsked,
 	deleteAlertDestinations: alertAsked,
@@ -501,6 +504,7 @@ const OPERATION_SCOPES: Readonly<Record<string, RequestScope>> = {
 	updateIssue: "error_tracking:write",
 	bulkIssues: "error_tracking:write",
 	mergeIssues: "error_tracking:write",
+	updateThresholdConfig: "error_tracking:write",
 };
 
 /**

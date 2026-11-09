@@ -161,7 +161,8 @@ export interface Refused {
 		| "agent_real_time_alerts"
 		| "agent_budget_raise"
 		| "agent_budget_floor"
-		| "agent_suppression_review";
+		| "agent_suppression_review"
+		| "agent_threshold_off";
 	detail: string;
 	/** 429 where waiting is the answer, else 403. */
 	status: 403 | 429;
@@ -220,6 +221,7 @@ const RANK: Record<Refused["code"], number> = {
 	agent_budget_raise: 9,
 	agent_budget_floor: 9,
 	agent_suppression_review: 9,
+	agent_threshold_off: 9,
 	agent_share_review: 9,
 	agent_no_ship: 7,
 	agent_no_stop: 7,
@@ -427,6 +429,20 @@ export const SUPPRESSION_REVIEW: Refused = {
 	status: 403,
 	detail:
 		"Suppressed exceptions are dropped at ingest, and reach no issue, notice or alert, so a limited credential's suppression rule, made or changed, and an issue it suppresses, itself or by merging others into one that is, are made only once a person with full access approves, as a change request where the project has approvals on. Deleting a rule and any other status are made at once.",
+};
+
+/**
+ * The threshold turned off by a limited credential (API.md §5.22): no issue
+ * would then say it reached its threshold, so an agent could quiet what its
+ * own change sets off. Made once a person with full access approves it, as a
+ * change request where the project has approvals on. Its numbers, the spike
+ * detection's, and an issue's severity are triage, changed at once.
+ */
+export const THRESHOLD_OFF_REVIEW: Refused = {
+	code: "agent_threshold_off",
+	status: 403,
+	detail:
+		"Turned off, no issue says it reached its threshold, so a limited credential turning the threshold off is made only once a person with full access approves, as a change request where the project has approvals on. Its numbers, spike detection's and an issue's severity are changed at once.",
 };
 
 /**

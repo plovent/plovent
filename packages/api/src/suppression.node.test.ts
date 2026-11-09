@@ -158,6 +158,65 @@ describe("a limited credential's suppression of exceptions", () => {
 		).toEqual({ success: true });
 	});
 
+	it("turns the threshold off only once a person approves; its numbers and severity at once", async () => {
+		const p = setup();
+		const agent = await p.token(true);
+		const person = await p.token(false);
+		const threshold = async () => (await p.call("GET", "/v0/error_tracking/threshold_config")).body;
+		expect((await threshold()).enabled).toBe(true);
+		const tuned = await p.call(
+			"PATCH",
+			"/v0/error_tracking/threshold_config",
+			{ occurrences: 500, window_minutes: 60 },
+			agent,
+		);
+		expect(tuned.status, JSON.stringify(tuned.body)).toBe(200);
+		const asked = await p.call(
+			"PATCH",
+			"/v0/error_tracking/threshold_config",
+			{ enabled: false },
+			agent,
+		);
+		expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+		expect(asked.body).toMatchObject({
+			request: {
+				operation: "updateThresholdConfig",
+				item_key: "the error threshold, turned off",
+			},
+			refused: { code: "agent_threshold_off" },
+		});
+		expect(await threshold()).toMatchObject({ enabled: true, occurrences: 500 });
+		expect((await p.call("POST", "/v0/approvals/1/approve", {}, person)).body).toMatchObject({
+			applied: true,
+		});
+		expect((await threshold()).enabled).toBe(false);
+		// Off already, said again, and back on: at once.
+		for (const enabled of [false, true]) {
+			expect(
+				(await p.call("PATCH", "/v0/error_tracking/threshold_config", { enabled }, agent)).status,
+			).toBe(200);
+		}
+		// Spike detection's numbers and an issue's severity are triage.
+		expect(
+			(
+				await p.call(
+					"PATCH",
+					"/v0/error_tracking/spike_detection_config",
+					{ multiplier: 50 },
+					agent,
+				)
+			).status,
+		).toBe(200);
+		const id = await p.link("a");
+		const severity = await p.call(
+			"PATCH",
+			`/v0/error_tracking/issues/${id}`,
+			{ severity: "low" },
+			agent,
+		);
+		expect(severity.status, JSON.stringify(severity.body)).toBe(200);
+	});
+
 	it("is made at once by a person with full access", async () => {
 		const p = setup();
 		const person = await p.token(false);
