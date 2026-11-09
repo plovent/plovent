@@ -413,11 +413,11 @@ describe("an issue's diagnosis, through the API", () => {
 	function api(diagnose?: (project: string, issueId: string) => Promise<void>) {
 		const issues = memoryIssueStore();
 		const tokens = new MemoryTokenStore();
-		const call = async (method: string, path: string, body?: unknown) => {
+		const call = async (method: string, path: string, body?: unknown, token = ADMIN) => {
 			const response = await handleApi(
 				new Request(`https://example.com${path}`, {
 					method,
-					headers: { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" },
+					headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
 					...(body === undefined ? {} : { body: JSON.stringify(body) }),
 				}),
 				ENV,
@@ -570,6 +570,33 @@ describe("an issue's diagnosis, through the API", () => {
 		).toMatchObject({
 			model: null,
 			model_used: "@cf/zai-org/glm-4.7-flash",
+		});
+	});
+
+	it("is asked for by an agent's token, whose change to the config is refused: how issues are diagnosed is a person's", async () => {
+		const { call, issues } = api(async () => {});
+		const id = await link(issues);
+		const made = await call("POST", "/v0/tokens", { label: "an agent", scopes: ["agent"] });
+		expect(made.status, JSON.stringify(made.body)).toBe(201);
+		expect(made.body).toMatchObject({ template: "agent", limited: true });
+		const agent = made.body.token as string;
+		expect(
+			(await call("POST", `/v0/error_tracking/issues/${id}/diagnosis`, {}, agent)).status,
+		).toBe(202);
+		for (const change of [
+			{ provider: "ai_gateway", model: "anthropic/claude-haiku-4.5" },
+			{ daily_neurons: null },
+			{ enabled: false },
+		]) {
+			expect(
+				await call("PATCH", "/v0/error_tracking/diagnosis_config", change, agent),
+			).toMatchObject({ status: 403, body: { code: "agent_no_limits" } });
+		}
+		expect(
+			(await call("GET", "/v0/error_tracking/diagnosis_config", undefined, agent)).body,
+		).toMatchObject({
+			provider: "workers_ai",
+			enabled: true,
 		});
 	});
 });

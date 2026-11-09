@@ -94,7 +94,9 @@ export const READ_SCOPES = SCOPES.filter((scope): scope is ReadScope => scope.en
  * project's skills and destinations, which a limited credential's write asks
  * of a person wherever it would send anew; and insights and alerts, which an
  * alert is made of; and the monthly budget, which a limited credential may
- * lower and asks a person to raise: each of those the `agent` template ticks. Surveys, early access features
+ * lower and asks a person to raise; and error tracking's, to triage issues and
+ * ask for their diagnoses, where how they are diagnosed is a person's: each of
+ * those the `agent` template ticks. Surveys, early access features
  * and cohorts, held to the same policy wherever they widen whom flags reach,
  * are offered unticked; and dashboards, whose limited credentials' changes
  * to a person's, and share links opened, are asked of a person (§5.45), so
@@ -117,6 +119,7 @@ export const OAUTH_WRITES = [
 	"cohort:write",
 	"dashboard:write",
 	"budget:write",
+	"error_tracking:write",
 ] as const satisfies readonly Scope[];
 
 /** What OAuth may grant: every read, and the writes it offers. */
@@ -334,7 +337,9 @@ export const PRESETS = {
 	 * destinations, to read and to propose, each that would send anew
 	 * waiting for a person's approval (§5.25); and insights and alerts, to
 	 * watch the project's numbers and say when they move (§5.28, §5.29),
-	 * only where an alert sends waiting for a person.
+	 * only where an alert sends waiting for a person; and error tracking, to
+	 * triage issues and ask for their AI diagnoses (since 2026-11-09), how
+	 * they are diagnosed a person's (§5.22).
 	 * Not the project's settings, which reach consent and privacy: a person's;
 	 * but its monthly budget, lowered on its own, raised by a person (§3.10).
 	 * Rows of people's data (events, persons, heatmaps' points, SQL) only
@@ -361,6 +366,8 @@ export const PRESETS = {
 		"alert:write",
 		// Its budget: lower on its own, higher only where a person approves (§3.10).
 		"budget:write",
+		// Issues, their rules and diagnoses: the diagnosis config, which can send them to another provider, a person's (§5.22).
+		"error_tracking:write",
 	],
 	/** An analyst who builds too: insights, dashboards, flags, experiments, surveys and the rest. */
 	editor: [...READS, ...BUILT],

@@ -3032,6 +3032,15 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	},
 	updateDiagnosisConfig: async (a) => {
 		const change = readDiagnosisConfigChange(await readBody(a.request));
+		// Which provider reads the project's errors, and what it spends, is full access's (§5.22).
+		if (isLimited(a.caller)) {
+			throw new ApiError(403, {
+				type: "permission_denied",
+				code: "agent_no_limits",
+				detail: `How issues are diagnosed is set with full access: this credential, on the \`${a.caller.template ?? "custom"}\` template, is limited, and may not change the diagnosis config.`,
+				extra: { template: a.caller.template ?? "custom", limited: true },
+			});
+		}
 		const store = issuesOf(a.options.issues);
 		const config = await store.updateDiagnosisConfig(change);
 		return json(diagnosisConfigJson(config, await store.diagnosisDay(a.now())));

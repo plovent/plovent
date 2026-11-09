@@ -513,9 +513,12 @@ describe("the authorization server", () => {
 		// The agent template's: limited, so no full access to grant.
 		expect((await account("agent@example.com", ["agent"])).status).toBe(200);
 		expect(String(await scopesOf("agent@example.com")).split(" ")).not.toContain("full_access");
-		// A write preset gives the reads its writes hold.
+		// A write preset gives the reads its writes hold, and those writes OAuth offers:
+		// error tracking's since 2026-11-09, the agent template's.
 		expect((await account("maps@example.com", ["source_map_upload"])).status).toBe(200);
-		expect(await scopesOf("maps@example.com")).toBe("error_tracking:read offline_access");
+		expect(await scopesOf("maps@example.com")).toBe(
+			"error_tracking:read error_tracking:write offline_access",
+		);
 		const unknown = await account("nope@example.com", ["nope"]);
 		expect(unknown.status).toBe(400);
 		expect(await unknown.text()).toContain("nope: not one of");

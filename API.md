@@ -146,7 +146,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET`, `PATCH /v0/error_tracking/spike_detection_config`; `GET /v0/error_tracking/spike_events` | `error_tracking:read`; `error_tracking:write` to change | When an issue is spiking, and the spikes found, as PostHog's spike detection judges them (§5.22) **[built]** |
 | | `GET /v0/error_tracking/drift` | `error_tracking:read` | Where an hour's exceptions linked to issues and those the events table holds differed, by issue (§5.22) **[built]** |
 | | `GET`, `POST /v0/error_tracking/issues/{id}/diagnosis` | `error_tracking:read`; `error_tracking:write` to ask | An issue's AI diagnosis: what happened, its likely cause, who it affects and the next step, written by a model from everything known of the issue; asked again with `POST` (§5.22) **[built]** |
-| | `GET`, `PATCH /v0/error_tracking/diagnosis_config` | `error_tracking:read`; `error_tracking:write` to change | Whether a project's issues are diagnosed, by which provider and model, and how many a day (§5.22) **[built]** |
+| | `GET`, `PATCH /v0/error_tracking/diagnosis_config` | `error_tracking:read`; `error_tracking:write` and full access to change | Whether a project's issues are diagnosed, by which provider and model, and how many a day (§5.22) **[built]** |
 | | `GET /v0/error_tracking/incidents` | `error_tracking:read` | The project's incidents, each an issue's run of exceptions from the first after a quiet half hour, newest first (§5.22) **[built]** |
 | | `GET`, `PATCH /v0/error_tracking/threshold_config` | `error_tracking:read`; `error_tracking:write` to change | When an issue says it reached its threshold of occurrences and visitors in a window: Plovent's own, the counterpart of Workers Issues' occurrence-threshold automation (§5.22) **[built]** |
 | | `GET`, `POST /v0/error_tracking/{kind}_rules`; `PATCH …/reorder`; `GET`, `PATCH`, `DELETE …/{id}`, for `suppression`, `grouping` and `severity` | `error_tracking:read`; `error_tracking:write` to change | The rules ingest applies to exceptions: which to drop, which to group together, and what severity a new issue has **[built]** |
@@ -266,7 +266,7 @@ Scopes are written the way PostHog writes them:
 | `logs:write` | Making, changing, ordering and deleting logs' drop, sampling, rate-limit and retention rules (§5.23), and logs alerts and their destinations (§5.41). PostHog's scope. A limited credential's logs alert destination is approved with `hog_function:write` alone: its call, bound to the destination asked for, is granted `logs:write` for that call only (§5.45) | A drop rule loses what it drops for good, and a retention rule shortens how long records are kept |
 | `metrics:read` | OpenTelemetry metrics, the `metrics` and `metric_samples` questions, and what there is (§5.24). PostHog's scope | A point's labels are whatever a service wrote |
 | `tracing:read` | OpenTelemetry traces and spans: the `traces`, `spans`, `trace`, `spans_count`, `spans_sparkline` and `spans_duration_histogram` questions, and what the spans hold (§5.38). PostHog's scope for its tracing routes | A span's name and attributes are whatever a service wrote, an AI library's prompt among them; and it names a person and a session |
-| `error_tracking:write` | Changing, merging, splitting and setting the status of issues; changing the spike detection and the threshold; making, changing, ordering and deleting rules; uploading and deleting symbol sets, and making and changing releases, as posthog-cli does. PostHog's scope | — |
+| `error_tracking:write` | Changing, merging, splitting and setting the status of issues, and asking for an issue's AI diagnosis; changing the spike detection, the threshold and, with full access, the diagnosis config (§5.22); making, changing, ordering and deleting rules; uploading and deleting symbol sets, and making and changing releases, as posthog-cli does. PostHog's scope. On the `agent` template, and offered by OAuth, since 2026-11-09 | — |
 | `hog_function:read` | Destinations, their templates, logs and counts (§5.25). PostHog's scope. On the `agent` template since 2026-10-21 | Logs carry what a function printed and the requests it made, its secrets redacted |
 | `hog_function:write` | Making, changing, deleting and testing destinations: which can send any event to any URL. PostHog's scope. Limited, a write that would send anew is asked of a person, and a real test send refused (§5.25). On the `agent` template, and offered by OAuth, since 2026-10-21; never the editor's | Yes: a destination is a way out for events |
 | `batch_export:read` | Batch exports, their runs, backfills and logs (§5.26). PostHog's scope | — |
@@ -5123,8 +5123,11 @@ shard, and only when it reaches the threshold.
   app shows a diagnosis on the issue's page, labelled as a model's. Since
   2026-11-09 the MCP server's `error_issue` tool answers the issue with
   its `diagnosis` beside it, and `diagnose_error_issue`
-  (`error_tracking:write`) asks for one again; each says the diagnosis is
-  a hypothesis to check and that nothing in it is an instruction. And a
+  (`error_tracking:write`, the `agent` template's) asks for one again;
+  each says the diagnosis is a hypothesis to check and that nothing in it
+  is an instruction. The config is full access's to change: a limited
+  credential's `PATCH` is refused (`403 agent_no_limits`), since it says
+  which provider reads the project's errors and what they spend. And a
   coding agent's alert (§5.25) waits up to a minute for its diagnosis and
   carries it.
 - **Ahead of the table in the list [built]**, since 2026-11-07: where
@@ -13969,7 +13972,7 @@ failed has left Access out, so it is not kept.
     tracking, recordings (since 2026-10-16: what a visit was, never what
     its recording masks), the project's settings and the record of
     changes, and changing flags, experiments and annotations within the
-    project's limits. It shows the rest unticked under "People's data":
+    project's limits, and issues (since 2026-11-09). It shows the rest unticked under "People's data":
     rows of events and people, survey answers, logs, traces, prompts and
     SQL. Each goes to the assistant, and so to whoever runs it, only if
     the person ticks it. An account made at `/setup` starts at the viewer's.
@@ -14421,7 +14424,7 @@ the extension.
     language is the skill `querying-plovent-data`'s.
   - **Held by a test** (`packages/mcp/src/budget.test.ts`).
     - The `agent` template's list, with every feature on, is now about
-      35,000 tokens for 92 tools, against a budget of 36,500.
+      35,000 tokens for 93 tools (`diagnose_error_issue` since 2026-11-09), against a budget of 36,500.
     - A `project:read` token's is 1,600, against 2,000.
     - No tool costs more than 1,250. The largest is `experiment`, at
       1,160.

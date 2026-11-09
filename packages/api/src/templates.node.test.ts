@@ -79,6 +79,8 @@ describe("a credential's template", () => {
 			// And alerts, and the insights they watch: made at once, their destinations waiting.
 			"insight:write",
 			"alert:write",
+			// Since 2026-11-09: issues triaged and their diagnoses asked for, the diagnosis config a person's.
+			"error_tracking:write",
 		]) {
 			expect(agent).toContain(scope);
 		}
