@@ -129,7 +129,9 @@ const workspace = read("pnpm-workspace.yaml");
 // (REQUESTED, with its date and reason), installable until it passes the week,
 // then drop its exception just like an aged-out advisory exception.
 const firstParty = [
-	...workspace.matchAll(/^\s*- "([^"\s#]+@\d[^"\s#]*)" # ((FIRST-PARTY|REQUESTED \d{4}-\d{2}-\d{2}): .+)$/gm),
+	...workspace.matchAll(
+		/^\s*- "([^"\s#]+@\d[^"\s#]*)" # ((FIRST-PARTY|REQUESTED \d{4}-\d{2}-\d{2}): .+)$/gm,
+	),
 ].map((match) => ({
 	entry: match[1] as string,
 	fixes: [match[2] as string],
