@@ -25,3 +25,8 @@ declare module "cloudflare:workers" {
 		constructor(ctx: DurableObjectState, env: Env);
 	}
 }
+
+declare module "cloudflare:durable-objects" {
+	/** Marks methods safe to run twice, which the runtime's automatic retries may then run again. */
+	export function retryable(...methods: ((...args: never[]) => unknown)[]): void;
+}

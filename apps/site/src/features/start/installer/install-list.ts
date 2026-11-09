@@ -7,6 +7,7 @@
  * found to have (cloudflare-api.ts).
  */
 
+import { retryable } from "cloudflare:durable-objects";
 import { DurableObject } from "cloudflare:workers";
 
 import type { ListedInstall } from "../cloudflare-api.ts";
@@ -30,5 +31,12 @@ export class InstallList extends DurableObject {
 		const entries = (await this.entries()).filter((one) => !gone.includes(one.id));
 		if (entries.length > 0) await this.ctx.storage.put({ entries });
 		else await this.ctx.storage.deleteAll();
+	}
+
+	// Safe to run twice, so the runtime's automatic retries may run them again where it cannot
+	// tell a call arrived: the list read, a claim (an install listed before answered as listed)
+	// and a drop.
+	static {
+		retryable(this.prototype.entries, this.prototype.claim, this.prototype.drop);
 	}
 }

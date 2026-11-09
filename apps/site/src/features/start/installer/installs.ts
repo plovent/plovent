@@ -12,6 +12,7 @@
  * removes what it made (uninstall.ts) and then itself.
  */
 
+import { retryable } from "cloudflare:durable-objects";
 import { DurableObject } from "cloudflare:workers";
 
 import { type Install, partsOf, type StepId } from "../install.ts";
@@ -493,5 +494,12 @@ export class Installs extends DurableObject<Env> {
 		if (next !== null) await this.ctx.storage.setAlarm(next);
 		else if (!currentStep(state)) await this.finish(sign, kept);
 		else await this.pause(sign);
+	}
+
+	// Only the progress read is safe to run twice: the token is gone as it is read, a link is
+	// made anew each time, and starting, carrying on or removing an install stores a sign-in
+	// whose refresh the alarm may have spent meanwhile, or sets work going.
+	static {
+		retryable(this.prototype.progress);
 	}
 }

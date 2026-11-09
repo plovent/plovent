@@ -141,9 +141,13 @@ packageExtensions:
 # workerd since 2026-09-04) that @plovent/worker sets the visitor with. The
 # pool runs on the catalog's wrangler and that wrangler's own miniflare: one
 # runtime for every test and build, which `scripts/check-versions.ts` holds.
+# The Vite plugin's dev server likewise: its own (1.66.0's 5.20261023) predates
+# `cloudflare:durable-objects`, which the site's installer objects import.
 overrides:
   "@cloudflare/vitest-pool-workers>wrangler": "catalog:"
   "@cloudflare/vitest-pool-workers>miniflare": 5.20261104.0-beta
+  "@cloudflare/vite-plugin>wrangler": "catalog:"
+  "@cloudflare/vite-plugin>miniflare": 5.20261104.0-beta
 
 # pnpm 11 blocks dependency build scripts by default. Wrangler's bundler needs these.
 allowBuilds:
@@ -156,6 +160,8 @@ allowBuilds:
 # The test pool (0.22.0 and 0.23.0 alike) imports miniflare's getNodeCompat,
 # which miniflare 5.20261104 (wrangler 4.158.0's) no longer exports: the patch
 # works out its two answers in place. Drop it with a pool that no longer imports it.
+# The Vite plugin (1.66.0, and 1.68.0 still) imports it too, for the same answer.
 patchedDependencies:
+  "@cloudflare/vite-plugin@1.66.0": patches/@cloudflare__vite-plugin@1.66.0.patch
   "@cloudflare/vitest-pool-workers@0.22.0": patches/@cloudflare__vitest-pool-workers@0.22.0.patch
   "@guanmingchiu/sqlparser-ts@0.62.0": patches/@guanmingchiu__sqlparser-ts@0.62.0.patch
