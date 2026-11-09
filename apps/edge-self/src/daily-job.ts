@@ -53,6 +53,7 @@
  * backup ends in its heartbeat, with what it copied (API.md §4.8).
  */
 
+import { retryable } from "cloudflare:durable-objects";
 import { DurableObject } from "cloudflare:workers";
 import { StaticProjectRegistry } from "@plovent/adapters";
 import { backupRetentionDays, productsOf } from "@plovent/schema";
@@ -480,5 +481,11 @@ export class DailyJob extends DurableObject<DailyJobEnv> {
 				this.watching = null;
 			});
 		this.ctx.waitUntil(this.watching);
+	}
+
+	// Safe to run again where the runtime cannot tell a call arrived: a read.
+	// Not `daily` or `run`, whose second would find its own container going.
+	static {
+		retryable(this.prototype.lastRun);
 	}
 }

@@ -15,6 +15,7 @@
  * five minutes, on an alarm: see `late.ts`.
  */
 
+import { retryable } from "cloudflare:durable-objects";
 import { DurableObject } from "cloudflare:workers";
 import { inParts, objectSql } from "@plovent/schema";
 import type { RollupCursor } from "./job.ts";
@@ -915,6 +916,51 @@ export class RollupDO
 		);
 		this.sql.exec("UPDATE revenue_state SET names = '[]' WHERE names <> '[]'");
 		this.schema = true;
+	}
+
+	// Safe to run twice, so the runtime's automatic retries may run them again where it cannot
+	// tell a call arrived: reads, the alarm armed if unset, and the ledgers' writes, each a
+	// range replaced or a value set (`advance` keeps the larger). Not `claim`, which would find
+	// its own lease; `release` and `reset`, which clear a lease another run may since hold;
+	// `recordMend`, which counts attempts.
+	static {
+		retryable(
+			this.prototype.advance,
+			this.prototype.describe,
+			this.prototype.reconciliation,
+			this.prototype.recordReconciliation,
+			this.prototype.mismatchedHours,
+			this.prototype.mends,
+			this.prototype.forgetMend,
+			this.prototype.covers,
+			this.prototype.rewindReconciliation,
+			this.prototype.describeReconciliation,
+			this.prototype.countsState,
+			this.prototype.recordCountsWritten,
+			this.prototype.countsDue,
+			this.prototype.recordCountsChecked,
+			this.prototype.markCountsDirty,
+			this.prototype.countsCover,
+			this.prototype.describeCounts,
+			this.prototype.firstsState,
+			this.prototype.recordFirstsWritten,
+			this.prototype.firstsDue,
+			this.prototype.recordFirstsChecked,
+			this.prototype.firstsCover,
+			this.prototype.revenueState,
+			this.prototype.resetRevenue,
+			this.prototype.recordRevenueWritten,
+			this.prototype.revenueDue,
+			this.prototype.recordRevenueChecked,
+			this.prototype.revenueCover,
+			this.prototype.describeFirsts,
+			this.prototype.lateState,
+			this.prototype.recordLate,
+			this.prototype.recordRecentLate,
+			this.prototype.lateRanges,
+			this.prototype.armLate,
+			this.prototype.describeLate,
+		);
 	}
 }
 

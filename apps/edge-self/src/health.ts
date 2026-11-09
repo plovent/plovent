@@ -35,6 +35,7 @@
  * the same, now.
  */
 
+import { retryable } from "cloudflare:durable-objects";
 import { DurableObject } from "cloudflare:workers";
 import { budgetMarks, sampleFor } from "@plovent/adapters";
 import type {
@@ -263,6 +264,21 @@ export class HealthDO extends DurableObject {
 			};
 		}
 		await this.ctx.storage.put(next);
+	}
+
+	// Safe to run again where the runtime cannot tell a call arrived: each
+	// sets what it keeps to values given, the caller's `now` among them, or
+	// reads, or sets the watch only where none is set.
+	static {
+		retryable(
+			this.prototype.beat,
+			this.prototype.beats,
+			this.prototype.expect,
+			this.prototype.due,
+			this.prototype.forget,
+			this.prototype.heartbeats,
+			this.prototype.arm,
+		);
 	}
 }
 

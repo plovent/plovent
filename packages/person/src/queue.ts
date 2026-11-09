@@ -69,6 +69,7 @@
  * moves them into their own tables.
  */
 
+import { retryable } from "cloudflare:durable-objects";
 import { DurableObject } from "cloudflare:workers";
 import { inParts, objectSql } from "@plovent/schema";
 import type { PersonDO } from "./do.ts";
@@ -900,5 +901,22 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 		if (this.schema) return;
 		migrate(this.sql, (apply) => this.ctx.storage.transactionSync(apply), Date.now());
 		this.schema = true;
+	}
+
+	// Safe to run twice, so the runtime's automatic retries may run them again where it cannot
+	// tell a call arrived: reads, lists added to (kept once each), and objects marked wiped.
+	// Not the rest: `enqueue` makes an id, `markErased` appends marks, `claim` and
+	// `dueForRehide` hand out once, `release` and `complete` count only their first run.
+	static {
+		retryable(
+			this.prototype.addPersonIds,
+			this.prototype.addHours,
+			this.prototype.wiped,
+			this.prototype.erasedAfter,
+			this.prototype.idsOf,
+			this.prototype.hoursOf,
+			this.prototype.batchIds,
+			this.prototype.summary,
+		);
 	}
 }

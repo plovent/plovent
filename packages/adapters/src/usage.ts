@@ -79,6 +79,7 @@ import {
 	USD_PER_MILLION_EVENTS,
 	USD_PER_MILLION_RECORDING_BLOCKS,
 } from "@plovent/schema";
+import { retryable } from "cloudflare:durable-objects";
 import { DurableObject } from "cloudflare:workers";
 
 export { DAILY_SHARES, dailyQuotaFor, DEFAULT_DAILY_EVENT_QUOTA } from "@plovent/schema";
@@ -790,6 +791,19 @@ export class UsageDO<Env = unknown> extends DurableObject<Env> {
 			 ON CONFLICT (hour) DO UPDATE SET bytes = bytes + excluded.bytes`,
 			hour,
 			Math.max(0, Math.round(bytes)),
+		);
+	}
+
+	// Safe to run twice, so the runtime's automatic retries may run them again where it cannot
+	// tell a call arrived: reads, and `sample`, which keeps the larger rate. Not the counters
+	// (`addEvents`, `takeFetch`, `addFetchBytes`), nor `told`, true only its first time.
+	static {
+		retryable(
+			this.prototype.bots,
+			this.prototype.day,
+			this.prototype.events,
+			this.prototype.spending,
+			this.prototype.sample,
 		);
 	}
 }

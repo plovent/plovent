@@ -31,6 +31,7 @@
  *   object, and a visitor's events from before they became a person.
  */
 
+import { retryable } from "cloudflare:durable-objects";
 import { DurableObject } from "cloudflare:workers";
 import { type TallySpec, UTC, Zone } from "@plovent/query";
 import { type IngestionWarning, objectSql, rowBytes, SQL_LIMITS } from "@plovent/schema";
@@ -3417,6 +3418,43 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 
 	async admitEvaluationRuns(day: string, wanted: number, cap: number): Promise<DailyRuns> {
 		return admitEvaluationRuns(evaluationTables(this.sql()), day, wanted, cap);
+	}
+
+	// Safe to run again where the runtime cannot tell a call arrived: reads
+	// (`list` brings tallies in step, which a second run finds done, and
+	// `ownerEffect` only plans), and writes that set what they are given and
+	// answer the same again. Not creates (a second finds the first's key or
+	// makes another), version bumps and conditional writes (a second is
+	// refused as stale or finds nothing to delete), what is recorded in the
+	// activity log, counted, or admitted against a cap.
+	static {
+		retryable(
+			this.prototype.list,
+			this.prototype.listGroupTypes,
+			this.prototype.projectSettings,
+			this.prototype.changeProjectSettings,
+			this.prototype.ingestionWarnings,
+			this.prototype.seeGroupTypes,
+			this.prototype.setGroupTypes,
+			this.prototype.get,
+			this.prototype.getCohort,
+			this.prototype.listActions,
+			this.prototype.getAction,
+			this.prototype.members,
+			this.prototype.listSurveys,
+			this.prototype.getSurvey,
+			this.prototype.archiveSurveyResponse,
+			this.prototype.archivedSurveyResponses,
+			this.prototype.listFeatures,
+			this.prototype.getFeature,
+			this.prototype.ownerEffect,
+			this.prototype.listWebExperiments,
+			this.prototype.getWebExperiment,
+			this.prototype.listHogFunctions,
+			this.prototype.getHogFunction,
+			this.prototype.evaluationDocs,
+			this.prototype.evaluationDoc,
+		);
 	}
 }
 

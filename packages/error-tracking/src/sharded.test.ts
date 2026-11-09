@@ -148,11 +148,12 @@ describe("a batch's links across shards", () => {
 		});
 	});
 
-	it("try a shard once more where Cloudflare says to, counting nothing twice", async () => {
+	it("leave a lost answer's retry to the runtime, a later link counting nothing twice", async () => {
 		let lost = 0;
 		const store = memoryShardedIssueStore({}, SHARDS, (calls) => ({
 			...calls,
-			// The link lands, and its answer is lost on the way back, once.
+			// The link lands, and its answer is lost on the way back, once: past the runtime's own
+			// retries, the batch fails, and the same event linked later counts once.
 			link: async (items, now) => {
 				const answer = await calls.link(items, now);
 				if (lost++ === 0)
@@ -161,18 +162,11 @@ describe("a batch's links across shards", () => {
 			},
 		}));
 		const sent = (eventId: string) => ({ ...item("lost"), eventId });
+		await expect(store.link([sent("e1")], NOW)).rejects.toThrow("Network connection lost.");
+		expect(lost).toBe(1);
 		const [outcome] = await store.link([sent("e1")], NOW);
 		const id = outcome?.issueId as string;
-		expect(lost).toBe(2);
 		expect((await store.live([id], NOW))[id]).toMatchObject({ last_5_minutes: 1 });
-		// Not one Cloudflare says to try again: it fails the batch, its exceptions stored as sent.
-		const failing = memoryShardedIssueStore({}, SHARDS, (calls) => ({
-			...calls,
-			link: async () => {
-				throw new Error("a shard's bug");
-			},
-		}));
-		await expect(failing.link([sent("e2")], NOW)).rejects.toThrow("a shard's bug");
 	});
 
 	it("hold issue-created notices to the project's budget, in the batch's order, across shards", async () => {
@@ -333,8 +327,10 @@ describe("an issue's notices, kept in its shard's outbox", () => {
 				return answer;
 			},
 		}));
-		const [outcome] = await store.link([{ ...item("lost"), eventId: "e1" }], NOW);
-		// The retry's link saw the event, and said nothing: what the first set off is in its outbox.
+		const again = { ...item("lost"), eventId: "e1" };
+		await expect(store.link([again], NOW)).rejects.toThrow("Network connection lost.");
+		const [outcome] = await store.link([again], NOW);
+		// A later link saw the event, and said nothing: what the first set off is in its outbox.
 		expect(outcome?.notices).toBeUndefined();
 		expect(kept(store).map(({ row }) => row.notice.event)).toEqual([ISSUE_CREATED]);
 	});

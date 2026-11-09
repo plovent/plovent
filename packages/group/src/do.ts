@@ -42,6 +42,7 @@
  * write: a pool only ever read keeps no storage at all.
  */
 
+import { retryable } from "cloudflare:durable-objects";
 import { DurableObject } from "cloudflare:workers";
 import { type GroupVersion, objectSql } from "@plovent/schema";
 import { CellStorage, PoolOutbox, PoolTables } from "./cell.ts";
@@ -201,6 +202,14 @@ export class GroupDO extends DurableObject<GroupEnv> {
 			throw new Error("GroupDO must be addressed as a pool (groupCell(namespace, project, id))");
 		}
 		return this.pool;
+	}
+
+	// Safe to run twice, so the runtime's automatic retries may run them again where it cannot
+	// tell a call arrived: `describe`, and `identify`, a `$group_set` merge that writes no
+	// version the second time (its `changed` then false, which `layer.ts` does not read).
+	// Not `deliver`, which sends to the stream.
+	static {
+		retryable(this.prototype.identify, this.prototype.describe);
 	}
 }
 

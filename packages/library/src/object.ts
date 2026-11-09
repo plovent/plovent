@@ -24,6 +24,7 @@ import {
 	isAlertable,
 	scheduleZone,
 } from "@plovent/alerts";
+import { retryable } from "cloudflare:durable-objects";
 import { DurableObject } from "cloudflare:workers";
 import { objectSql } from "@plovent/schema";
 import {
@@ -1853,6 +1854,84 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 			}
 		}
 		await this.armAlerts(now);
+	}
+
+	// Safe to run again where the runtime cannot tell a call arrived: reads,
+	// writes that set what they are given (a text tile, a tiles' order, a
+	// synthetic collection's sessions, an agent alert's claim let go), and a
+	// check's outcome and an abandoned delivery, each written once per
+	// instance. Not creates (new ids), version bumps, what is counted or
+	// admitted against a cap, nor writes that answer what they found before
+	// (a second run's `before`, `created` or `deleted` would be wrong).
+	static {
+		retryable(
+			this.prototype.insight,
+			this.prototype.listInsights,
+			this.prototype.insightSearchRows,
+			this.prototype.insightsById,
+			this.prototype.insightsNamingAction,
+			this.prototype.actionReferenceCounts,
+			this.prototype.dashboard,
+			this.prototype.listDashboards,
+			this.prototype.dashboardSearchRows,
+			this.prototype.dashboardsById,
+			this.prototype.updateTextTile,
+			this.prototype.reorderTiles,
+			this.prototype.share,
+			this.prototype.shared,
+			this.prototype.sharePasswords,
+			this.prototype.shareUnlocked,
+			this.prototype.annotation,
+			this.prototype.listAnnotations,
+			this.prototype.notebook,
+			this.prototype.listNotebooks,
+			this.prototype.notebookRevisions,
+			this.prototype.notebookRevision,
+			this.prototype.playlist,
+			this.prototype.listPlaylists,
+			this.prototype.playlistPins,
+			this.prototype.syntheticSessions,
+			this.prototype.keepSyntheticSessions,
+			this.prototype.endpoint,
+			this.prototype.listEndpoints,
+			this.prototype.endpointVersions,
+			this.prototype.releaseToolAlert,
+			this.prototype.releaseToolRecovery,
+			this.prototype.agentCalls,
+			this.prototype.agentCallBreakdown,
+			this.prototype.agentGaps,
+			this.prototype.endpointUsage,
+			this.prototype.endpointFailures,
+			this.prototype.eventDefinitions,
+			this.prototype.propertyDefinitions,
+			this.prototype.skill,
+			this.prototype.skillFile,
+			this.prototype.listSkills,
+			this.prototype.skillNames,
+			this.prototype.skillVersions,
+			this.prototype.fetchPrompt,
+			this.prototype.listPrompts,
+			this.prototype.promptVersions,
+			this.prototype.alert,
+			this.prototype.listAlerts,
+			this.prototype.alertIdsOnInsight,
+			this.prototype.alertCheckContext,
+			this.prototype.recordAlertCheck,
+			this.prototype.recordFailedAlertCheck,
+			this.prototype.alertNotification,
+			this.prototype.logsAlert,
+			this.prototype.listLogsAlerts,
+			this.prototype.logsAlertEvents,
+			this.prototype.logsAlertCheckContext,
+			this.prototype.subscription,
+			this.prototype.listSubscriptions,
+			this.prototype.subscriptionIdsOnInsight,
+			this.prototype.subscriptionDeliveries,
+			this.prototype.subscriptionDelivery,
+			this.prototype.abandonSubscriptionDelivery,
+			this.prototype.subscriptionDeliveryWanted,
+			this.prototype.subscriptionAsks,
+		);
 	}
 }
 

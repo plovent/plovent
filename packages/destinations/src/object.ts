@@ -13,6 +13,7 @@
  */
 
 import { containsText, objectSql } from "@plovent/schema";
+import { retryable } from "cloudflare:durable-objects";
 import { DurableObject } from "cloudflare:workers";
 import { keptLogMessage } from "./logs.ts";
 import type { DeliveryLimits, LogLevel, MetricKind, Timing } from "./types.ts";
@@ -505,6 +506,20 @@ export class DestinationsDO<Env = Cloudflare.Env> extends DurableObject<Env> {
 	override async alarm(): Promise<void> {
 		this.tables().prune(Date.now());
 		await this.ctx.storage.setAlarm(Date.now() + PRUNE_EVERY_MS);
+	}
+
+	// Safe to run again where the runtime cannot tell a call arrived: reads;
+	// `reserve`, an invocation reserved before answered as reserved, counted
+	// once; and `setStatus`, a state set as given. Not `admit` or `report`,
+	// which add to counters, logs and buckets.
+	static {
+		retryable(
+			this.prototype.reserve,
+			this.prototype.statuses,
+			this.prototype.setStatus,
+			this.prototype.logs,
+			this.prototype.metrics,
+		);
 	}
 }
 

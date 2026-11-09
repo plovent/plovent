@@ -52,6 +52,7 @@
  * storage at all.
  */
 
+import { retryable } from "cloudflare:durable-objects";
 import { DurableObject } from "cloudflare:workers";
 import {
 	type IngestionWarning,
@@ -501,6 +502,21 @@ export class PersonDO<Env extends PersonEnv = PersonEnv> extends DurableObject<E
 			throw new Error("PersonDO must be addressed as a pool (personCell(namespace, project, id))");
 		}
 		return this.pool;
+	}
+
+	// Safe to run twice, so the runtime's automatic retries may run them again where it cannot
+	// tell a call arrived: reads, a static cohort joined or left, a tally's seed (folded once a
+	// person). Not the rest: run again, each answers otherwise (a create or attach finds its
+	// own write, `mergeAway` says `already` so the merge never absorbs), re-applies steps,
+	// counts twice, or sends.
+	static {
+		retryable(
+			this.prototype.lookup,
+			this.prototype.read,
+			this.prototype.describe,
+			this.prototype.cohortMembership,
+			this.prototype.seedTally,
+		);
 	}
 }
 

@@ -25,6 +25,7 @@
  * days, which only the account's owner can restore (research/dpa-erasure.md).
  */
 
+import { retryable } from "cloudflare:durable-objects";
 import { DurableObject } from "cloudflare:workers";
 import { inParts, objectSql } from "@plovent/schema";
 import { isCalendarDateValid, saltWindow } from "./hash.ts";
@@ -230,6 +231,19 @@ export class CookielessDO extends DurableObject {
 
 	override async alarm(): Promise<void> {
 		await this.sweep(Date.now());
+	}
+
+	// Safe to run twice, so the runtime's automatic retries may run them again where it cannot
+	// tell a call arrived: reads, the salt and carry key (made once, the same answered after),
+	// and the sweep. Not `track`: its first run's identifies move an anonymous event's count.
+	static {
+		retryable(
+			this.prototype.salt,
+			this.prototype.carryKey,
+			this.prototype.count,
+			this.prototype.sweep,
+			this.prototype.days,
+		);
 	}
 }
 

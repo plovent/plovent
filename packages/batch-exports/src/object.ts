@@ -12,6 +12,7 @@
 
 import { pythonRound } from "@plovent/query";
 import { objectSql, uuidT } from "@plovent/schema";
+import { retryable } from "cloudflare:durable-objects";
 import { DurableObject } from "cloudflare:workers";
 import {
 	backfillRange,
@@ -543,6 +544,31 @@ export class BatchExportsDO<
 	}
 	async logRun(project: string, exportId: string, runId: string, level: string, message: string) {
 		this.of(project).state.log(exportId, runId, level, message, Date.now());
+	}
+
+	// Safe to run again where the runtime cannot tell a call arrived: reads;
+	// `put`, the export as given, its schedule moved only where it changed;
+	// `startRun`, a run already Running answered as before; and
+	// `deleteIntegration`, gone either way. Not what logs, cancels, finishes,
+	// makes a new id or answers a second delete as not found.
+	static {
+		retryable(
+			this.prototype.list,
+			this.prototype.get,
+			this.prototype.put,
+			this.prototype.latestRuns,
+			this.prototype.runs,
+			this.prototype.run,
+			this.prototype.backfills,
+			this.prototype.backfill,
+			this.prototype.runningBackfills,
+			this.prototype.logs,
+			this.prototype.startRun,
+			this.prototype.integration,
+			this.prototype.integrations,
+			this.prototype.integrationNameTaken,
+			this.prototype.deleteIntegration,
+		);
 	}
 }
 

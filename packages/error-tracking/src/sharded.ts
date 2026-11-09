@@ -224,17 +224,11 @@ export function shardedIssueStore(parts: ShardedStoreParts): IssueStore {
 			await Promise.all(
 				[...groupBy(pending, (one) => one.slot)].map(async ([slot, group]) => {
 					const asked = group.map((one) => items[one.index] as LinkItem);
-					// Once more where Cloudflare says the call may be tried again: a shard counts an
-					// event it linked once, so a call that landed before its answer was lost counts none
-					// twice. What that call set off its outbox keeps, and sends late.
-					const answer = await shard(slot)
-						.link(asked, now)
-						.catch((error: unknown) => {
-							if ((error as { retryable?: unknown } | null)?.retryable === true) {
-								return shard(slot).link(asked, now);
-							}
-							throw error;
-						});
+					// No retry of our own: link is marked retryable(), so the runtime already tries it
+					// again (four times in 10 s) where a call may have landed, and one here would start
+					// those over. Past them the batch's exceptions are stored unprocessed; a shard counts
+					// an event it linked once, and what a landed call set off its outbox sends late.
+					const answer = await shard(slot).link(asked, now);
 					if (answer.outcomes.length !== group.length) {
 						throw new Error("a shard answered fewer items than it was asked");
 					}

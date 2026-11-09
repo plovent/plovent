@@ -16,6 +16,7 @@
  */
 
 import { objectSql, uuidT } from "@plovent/schema";
+import { retryable } from "cloudflare:durable-objects";
 import { DurableObject } from "cloudflare:workers";
 import {
 	promoteStagedIncrementalValues,
@@ -1029,6 +1030,47 @@ export class WarehouseDO<Env extends WarehouseEnv = WarehouseEnv> extends Durabl
 		const work = this.of(project);
 		const job = work.state.job(jobId);
 		if (job) work.log(job, level, message);
+	}
+
+	// Safe to run twice, so the runtime's automatic retries may run them again where it cannot
+	// tell a call arrived: reads, upserts of what the caller sends (a source, a table, an anchor,
+	// revenue lineage, rebuilds owed), and `startJob`, which decides a reset once. Not the rest:
+	// they make ids or runs, start or stop Workflows, count rows, deliveries or bytes, append
+	// logs or jobs, claim pending objects, or end a job whose second end answers otherwise.
+	static {
+		retryable(
+			this.prototype.sources,
+			this.prototype.source,
+			this.prototype.putSource,
+			this.prototype.schemas,
+			this.prototype.schema,
+			this.prototype.jobs,
+			this.prototype.lastCompletedJob,
+			this.prototype.runningJob,
+			this.prototype.tables,
+			this.prototype.table,
+			this.prototype.putTable,
+			this.prototype.logs,
+			this.prototype.ratesMeta,
+			this.prototype.webhookStatus,
+			this.prototype.views,
+			this.prototype.view,
+			this.prototype.viewEdges,
+			this.prototype.modelJobs,
+			this.prototype.modelJob,
+			this.prototype.runningModelJobs,
+			this.prototype.recentModelJobs,
+			this.prototype.viewLogs,
+			this.prototype.oweRebuilds,
+			this.prototype.owedRebuilds,
+			this.prototype.viewFrequencyBounds,
+			this.prototype.viewCadences,
+			this.prototype.modelTiers,
+			this.prototype.setViewAnchor,
+			this.prototype.noteRevenueLineage,
+			this.prototype.modelJobRunning,
+			this.prototype.startJob,
+		);
 	}
 }
 
