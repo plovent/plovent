@@ -14,6 +14,7 @@ describe("a person's cap as it stands today", () => {
 			FULL,
 			"cohort:write",
 			"person:write",
+			"experiment:write",
 		]);
 	});
 
