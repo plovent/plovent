@@ -1,7 +1,8 @@
 /**
  * After install, the first screen: how many came, from where, to what, on
  * what, and which AI companies read it. Every figure is a question to the
- * deployment's API (web_overview, web_stats, a trend and web_ai_bots), so
+ * deployment's API (web_overview, web_stats, a trend, web_vitals and
+ * web_ai_bots), so
  * each card loads, fails and retries on its own.
  */
 
@@ -29,6 +30,7 @@ import { answer, notes } from "../../lib/queries.ts";
 import { useProject, useRange } from "../../lib/search.ts";
 import { AiBotsCard } from "./ai-bots.tsx";
 import { FirstSteps, useFirstEvent } from "./first-steps.tsx";
+import { PageSpeedCard } from "./page-speed.tsx";
 import { label, type WebBreakdown } from "./values.ts";
 
 /** The figures the chart can draw, and how a trend counts each: a figure's card charts it. */
@@ -80,6 +82,7 @@ function Overviewed() {
 					{ value: "exit_page", label: "Exit" },
 				]}
 			/>
+			<PageSpeedCard />
 			<BreakdownCard
 				title="Sources"
 				head="Source"

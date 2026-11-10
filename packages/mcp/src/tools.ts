@@ -2177,6 +2177,21 @@ const TOOLS_ALL: readonly Tool[] = [
 		}),
 	},
 	{
+		name: "web_vitals",
+		title: "Core Web Vitals by page, beside conversion",
+		description:
+			"By path: Core Web Vitals as Cloudflare Web Analytics measured them of real visitors (p75 LCP and INP in milliseconds, CLS, and each one's share of loads good, needing improvement and poor), beside the site's own page views, visitors and, with `conversion_goal`, its conversions and conversion rate on the same path; and the paths by LCP rating with their conversion rate together, whether slow pages convert worse. Joined by path alone. Without Cloudflare, the site's side alone, `cloudflare.detail` saying why.",
+		scopes: ["query:read"],
+		feature: "query",
+		inputSchema: question("WebVitals"),
+		outputSchema: answer("WebVitalsAnswer"),
+		request: (args) => ({
+			method: "POST",
+			path: "/v0/query",
+			body: { ...args, kind: "web_vitals" },
+		}),
+	},
+	{
 		name: "heatmap",
 		title: "Heatmap",
 		description:

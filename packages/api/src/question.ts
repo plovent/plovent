@@ -164,6 +164,7 @@ import { askExperiment, askExperimentExposures } from "./experiments.ts";
 import { askJourneys } from "./journeys.ts";
 import { askHeatmapEvents, askPageHeatmap, askScrollDepth } from "./heatmaps.ts";
 import type { CrawlerReader } from "./crawlers.ts";
+import type { VitalsReader } from "./account-analytics.ts";
 import type { Scope } from "./scopes.ts";
 import { refuseRemovedRevenueKind, seriesCurrency, type TrendRates } from "./revenue.ts";
 import type { ProjectSettings } from "./settings.ts";
@@ -252,6 +253,12 @@ export interface Answering {
 	 * them, for `web_ai_bots` (§5.49): absent where the deployment reads none.
 	 */
 	crawlers?: CrawlerReader;
+	/**
+	 * Core Web Vitals by path, as Cloudflare Web Analytics measured them of
+	 * the project's hosts, for `web_vitals` (§5.50): absent where the
+	 * deployment reads none.
+	 */
+	vitals?: VitalsReader;
 }
 
 /**
@@ -289,6 +296,7 @@ const KINDS = new Set([
 	"web_overview",
 	"web_stats",
 	"web_ai_bots",
+	"web_vitals",
 	"heatmap",
 	"scroll_depth",
 	"heatmap_events",
@@ -401,8 +409,9 @@ export function questionScope(question: QuestionInput): Scope {
 
 /**
  * The questions answered whole: the lists answer a page at a time
- * (`lists.ts`), and AI observability's, the traces' and `web_ai_bots` are
- * answered by `aitraces.ts`, `traces.ts` and `aibots.ts`, which the router
+ * (`lists.ts`), and AI observability's, the traces', `web_ai_bots` and
+ * `web_vitals` are answered by `aitraces.ts`, `traces.ts`, `aibots.ts` and
+ * `webvitals.ts`, which the router
  * asks.
  */
 export type WholeQuestion = Exclude<
@@ -426,7 +435,8 @@ export type WholeQuestion = Exclude<
 			| "ai_users"
 			| "ai_evaluation_runs"
 			| "ai_evaluation_summary"
-			| "web_ai_bots";
+			| "web_ai_bots"
+			| "web_vitals";
 	}
 >;
 
@@ -3143,7 +3153,7 @@ function comparedOf(
 	return comparedTo(question.compare_to, spec);
 }
 
-function goalOf(
+export function goalOf(
 	goal: { event?: string; action?: number; filters?: TrendQuestion["filters"] } | undefined,
 	setting: Setting,
 ): WebGoal | undefined {

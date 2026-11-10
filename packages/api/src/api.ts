@@ -603,6 +603,8 @@ import type { EvaluationRoute, EvaluationsDeps } from "./evaluationroutes.ts";
 import { type Health, healthJson } from "./health.ts";
 import { type CrawlerDeps, crawlerReaderOf } from "./crawlers.ts";
 import { askWebAiBots } from "./aibots.ts";
+import { type TurnstileRead, turnstileReaderOf, vitalsReaderOf } from "./account-analytics.ts";
+import { askWebVitals } from "./webvitals.ts";
 import * as evaluationsApi from "./evaluations.ts";
 import * as evaluationBackfillsApi from "./evaluationbackfills.ts";
 import * as providerKeysApi from "./providerkeys.ts";
@@ -1530,6 +1532,8 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			}
 			// AI bots' reads and the visits they send (§5.49): answered by `aibots.ts`, Cloudflare asked beside.
 			if (question.kind === "web_ai_bots") return json(await askWebAiBots(question, asking));
+			// Core Web Vitals by path (§5.50): answered by `webvitals.ts`, Cloudflare Web Analytics asked beside.
+			if (question.kind === "web_vitals") return json(await askWebVitals(question, asking));
 			return json(await ask(question, asking));
 		},
 	}),
@@ -3367,7 +3371,20 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			throw notConfigured("the bot filter's audit needs the usage objects: bind `USAGE`");
 		}
 		const range = botRange(a.url);
-		return json(botsAnswer(await a.options.bots(range), a.now()));
+		const answer = botsAnswer(await a.options.bots(range), a.now());
+		// Turnstile's challenges on the project's hosts, as Cloudflare counts them, read beside (§4.9).
+		const read = await turnstileReaderOf(
+			a.env,
+			a.options.crawlers ?? {},
+			a.now,
+		)({
+			from: new Date(`${answer.from}T00:00:00Z`),
+			to: new Date(Date.parse(`${answer.to}T00:00:00Z`) + 86_400_000),
+		}).catch((error: unknown): TurnstileRead => ({
+			...UNREAD_TURNSTILE,
+			detail: `Cloudflare's side was not read (${error instanceof Error ? error.name : "error"})`,
+		}));
+		return json({ ...answer, turnstile: turnstileJson(read) });
 	},
 	// PostHog's ingestion warnings, from the project's flags object, which the person objects tell (§4.7).
 	ingestionWarnings: async (a) => {
@@ -4231,6 +4248,10 @@ export async function askSaved(
 	if (question.kind === "web_ai_bots") {
 		throw invalid("invalid_value", "`web_ai_bots` is asked, never saved", "kind");
 	}
+	// Its vitals are Cloudflare's, read now (§5.50).
+	if (question.kind === "web_vitals") {
+		throw invalid("invalid_value", "`web_vitals` is asked, never saved", "kind");
+	}
 	const now = options.now ?? Date.now;
 	const meter = checkMeter(checking);
 	return heldToBudget(checking, async () =>
@@ -4528,6 +4549,7 @@ function answering(env: ApiEnv, options: ApiOptions, now: () => number): Answeri
 		...(options.people ? { people: options.people } : {}),
 		...(options.build ? { build: options.build } : {}),
 		crawlers: crawlerReaderOf(env, options.crawlers ?? {}, now),
+		vitals: vitalsReaderOf(env, options.crawlers ?? {}, now),
 		firstEvent: (events) =>
 			firstEventOf(engine, engineKey(env, options), now(), events, {
 				...options.build,
@@ -4552,6 +4574,43 @@ function botRange(url: URL): { from?: string; to?: string } {
 		throw invalid("invalid_value", "`date_from` is after `date_to`", "date_from");
 	}
 	return { ...(from ? { from } : {}), ...(to ? { to } : {}) };
+}
+
+/** What `GET /v0/bots`' `turnstile` says where reading it failed outright. */
+const UNREAD_TURNSTILE: TurnstileRead = {
+	status: "unavailable",
+	detail: null,
+	scope: [],
+	filtered: null,
+	read: null,
+	truncated: false,
+	issued: 0,
+	solved: 0,
+	unsolved: 0,
+	solve_rate: null,
+	siteverify: { passed: 0, refused: 0 },
+	events: [],
+	hosts: [],
+};
+
+/** Turnstile's read as `GET /v0/bots` answers it (§4.9). */
+function turnstileJson(read: TurnstileRead) {
+	return {
+		status: read.status,
+		detail: read.detail,
+		hosts: read.scope,
+		filtered: read.filtered,
+		from: read.read ? new Date(read.read.from).toISOString() : null,
+		to: read.read ? new Date(read.read.to).toISOString() : null,
+		issued: read.issued,
+		solved: read.solved,
+		unsolved: read.unsolved,
+		solve_rate: read.solve_rate,
+		siteverify: read.siteverify,
+		events: read.events,
+		by_host: read.hosts,
+		truncated: read.truncated,
+	};
 }
 
 /** The bots and networks `GET /v0/bots` lists by name, the most first; the rest are `other`. */
@@ -4810,6 +4869,8 @@ async function project({ env, options, caller, store, project: chosen }: Asked) 
 			sql: query && hasParser(),
 			// The AI bots report (§5.49), `web_ai_bots`: what a dashboard asks only where it's answered.
 			ai_bots: query,
+			// Core Web Vitals by path beside conversion (§5.50), `web_vitals`: the same.
+			web_vitals: query,
 			// The bot filter's audit (§4.9), `GET /v0/bots`, by bot and network: the usage objects bound.
 			bots: options.bots !== undefined,
 			exports: query && hasParser() && options.exports !== undefined,

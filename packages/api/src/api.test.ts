@@ -314,6 +314,7 @@ describe("the OpenAPI document", () => {
 			"web_ai_bots",
 			"web_overview",
 			"web_stats",
+			"web_vitals",
 		];
 		expect(kinds("Question")).toEqual(QUESTION_KINDS);
 		expect(kinds("Answer")).toEqual(QUESTION_KINDS);
@@ -538,6 +539,12 @@ describe("tokens", () => {
 			daily_event_quota: 1000,
 			taken: 985,
 			totals: { dropped: 14, marked: 1, refused: 100 },
+			// Without Cloudflare's hosts, account and token, Turnstile's side says what to set.
+			turnstile: expect.objectContaining({
+				status: "not_configured",
+				detail: expect.stringContaining("`cloudflare_hosts`"),
+				issued: 0,
+			}),
 			share: 0.106,
 			quota_share: 0.0075,
 			bots: [

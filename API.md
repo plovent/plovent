@@ -1202,7 +1202,7 @@ what exists and what it is called.
 {
   "api": "v1",
   "project": { "id": "…", "timezone": "Europe/Berlin", "week_start": "monday" },
-  "features": { "query": true, "discovery": true, "rollup": true, "estimates": true, "tokens": true, "people": true, "sql": true, "ai_bots": true, "bots": true, "exports": true, "flags": true, "recordings": true, "destinations": true, "insights": true, "alerts": true, "library": true, "notebooks": false, "logs": false, "warehouse": false, "…": false },
+  "features": { "query": true, "discovery": true, "rollup": true, "estimates": true, "tokens": true, "people": true, "sql": true, "ai_bots": true, "web_vitals": true, "bots": true, "exports": true, "flags": true, "recordings": true, "destinations": true, "insights": true, "alerts": true, "library": true, "notebooks": false, "logs": false, "warehouse": false, "…": false },
   "parked": ["ai_observability", "batch_exports", "data_modeling", "early_access_features", "endpoints", "evaluations", "logs", "metrics", "notebooks", "prompts", "revenue_analytics", "subscriptions", "surveys", "tracing", "warehouse"],
   "data": { "first_event_at": "2026-09-21T19:04:26Z", "last_event_at": "2026-09-23T15:56:59Z" },
   "limits": { "max_body_bytes": 65536, "max_notebook_body_bytes": 1179648, "max_cells": 100000, "max_page_rows": 50000, "max_bytes": 10000000000, "token_hourly_bytes": 20000000000 },
@@ -1801,7 +1801,8 @@ it.
   `pipelinesUserErrorsAdaptiveGroups` on the account `R2_SQL_ACCOUNT_ID`
   names, with `ACCOUNT_ANALYTICS_TOKEN`, a Cloudflare API token holding
   Account Analytics Read. Null without it; read at most once an hour an
-  isolate. `wrangler pipelines list` names a pipeline by its id.
+  isolate. The same token reads Web Analytics' Core Web Vitals
+  (`web_vitals`, §5.50) and Turnstile's challenges (`GET /v0/bots`, §4.9). `wrangler pipelines list` names a pipeline by its id.
 - **Dead batches**, which the ingest queue gave up on after its 20 tries,
   kept in the bucket under `ingest/dead/` (`apps/edge-self/src/dead-letters.ts`):
   how many, their events, the oldest, how many by the error's name, and
@@ -2030,6 +2031,38 @@ filter. Since 2026-11-04 (`@plovent/edge`'s `bots.ts`).
 - **AI companies' crawlers** run no JavaScript, so their requests seldom
   reach capture and are not here: Cloudflare's count of them is
   `web_ai_bots` (§5.49), the overview's AI bots card.
+- **Turnstile's challenges [built]**, since 2026-11-10: a bot Turnstile
+  stopped never reaches capture, so the answer's `turnstile` says, of the
+  range's days, what Cloudflare counted on the project's hosts, read from
+  the GraphQL Analytics API's `turnstileAdaptiveGroups` at the account
+  (`R2_SQL_ACCOUNT_ID`'s) with `ACCOUNT_ANALYTICS_TOKEN` (Account Analytics
+  Read), its events by `eventType` and `hostname`: challenges `issued`
+  (`challenge_issued`), `solved` (`challenge_non_interactive_solved`,
+  `challenge_interactive_solved`, any other `challenge_…_solved` but
+  siteverify's), `unsolved` (issued less solved: failed or left, as an
+  abandoned challenge sends no event of its own), `solve_rate`;
+  `siteverify`, what the site's server's check `passed`
+  (`challenge_…_siteverify_solved`) and `refused`
+  (`challenge_siteverify_failed_…`, `…_ratelimited`); every event type, the
+  most first (`events`), so a type Cloudflare adds is never lost; and each
+  host's issued and solved (`by_host`). The hosts are the project's
+  `cloudflare_hosts`: the dataset is the account's, every site in it, so
+  without them nothing is read (`not_configured`, saying what to set).
+  **Filtered by hostname** (`hostname_in`, `filtered: "hostname"`), as the
+  dataset has a `hostname` dimension, the page the widget was on; where
+  Cloudflare refuses that filter, the account's events are read by
+  hostname and kept to the hosts here (`filtered: "read"`, and `detail`
+  says so). Its other filters, the widget's `siteKey` and `action`, name a
+  widget, not a site. Read a span at a time as the account's plan answers
+  (its `settings`; 7 days a query where unsaid), added up, `partial` where
+  the range reaches past what is kept; kept in the location's cache as
+  `web_ai_bots`' reads are; `unavailable`, with Cloudflare's words, where it
+  refuses. Counts are Cloudflare's, adaptively sampled; nothing in them
+  names a person. The Usage page's Bots card shows them.
+  **Not verified against Cloudflare yet** (2026-11-10): built from the
+  dataset's documented dimensions and Cloudflare's own Prometheus
+  exporter's query, tested against a fake of its API; `hostname_in` is
+  unread on a live account.
 - **Not built:** bursts within the rate limit (a second, lower limit
   would count every request twice; the rate limits refuse what is past
   them); Cloudflare's JA3/JA4 fingerprints and detection ids (only its
@@ -2131,8 +2164,8 @@ ORDER BY t
 One question per request, as `{"kind": …}`.
 - **Kinds:** `trend`, `funnel`, `funnel_correlation` (§5.33), `retention`,
   `stickiness`, `lifecycle`, `paths` (Journeys) and `paths_v1`,
-  `web_overview`, `web_stats`, `web_ai_bots` (§5.49), the
-  heatmaps', the experiments', `events`, `persons`, `recordings`,
+  `web_overview`, `web_stats`, `web_ai_bots` (§5.49), `web_vitals`
+  (§5.50), the heatmaps', the experiments', `events`, `persons`, `recordings`,
   `actors`, the traces' `traces`, `spans`, `trace`, `spans_count`,
   `spans_sparkline` and `spans_duration_histogram` (§5.38), and AI
   observability's `ai_traces`, `ai_trace`, `ai_sessions` and `ai_users`
@@ -13200,6 +13233,72 @@ tested against a fake of its API. `verifiedBotCategory_neq: ""`, the values
 the new categories take in GraphQL, and the zone permission an OAuth grant
 can hand a token it makes are each unread on a live account.
 
+### 5.50 `web_vitals`: Core Web Vitals by page, beside conversion **[built]**
+
+Plovent captures no vitals: Cloudflare Web Analytics' beacon already
+measures LCP, INP and CLS of real visitors, page by page. This question
+reads them from Cloudflare and puts the site's own page views, sessions and
+a goal's conversion rate beside them, path by path, so a slow page that
+converts worse is one row.
+
+```json
+{
+  "kind": "web_vitals",
+  "window": { "from": "-7d" },
+  "host": "shop.example.com",
+  "conversion_goal": { "event": "purchased" },
+  "limit": 50
+}
+```
+
+- **Cloudflare's side**: the GraphQL Analytics API's
+  `rumWebVitalsEventsAdaptiveGroups` at the account (`R2_SQL_ACCOUNT_ID`'s),
+  with `ACCOUNT_ANALYTICS_TOKEN` (Account Analytics Read, the token §4.8
+  reads Pipelines' drops with), filtered to the project's hosts
+  (`requestHost_in`: its `cloudflare_hosts`, or `host`, which must be one of
+  them) and real visitors (`bot: 0`), by `requestPath`, the most loaded 200:
+  each path's page loads (`count`), its 75th percentiles
+  (`quantiles { largestContentfulPaintP75 interactionToNextPaintP75
+  cumulativeLayoutShiftP75 }`; times in microseconds, answered in
+  milliseconds; -1, nothing measured, is null), and each metric's share of
+  loads good, needing improvement and poor as web.dev rates them (LCP 2.5 s
+  and 4 s, INP 200 ms and 500 ms, CLS 0.1 and 0.25), counted by the same
+  dataset filtered on the metric's value (`largestContentfulPaint_leq`,
+  `_gt`…), of the loads it was measured on. One request, ten aliased
+  reads, after the dataset's `settings`. Percentiles can't be added across
+  spans, so a window wider than the account's plan answers a query reads
+  its latest span, `partial`; one reaching past what it keeps is cut,
+  `partial` too.
+- **The site's side**: each path's (`$pathname` of `$pageview`s, its
+  `filters` and `host`, as `$host`, applied) page views, sessions and
+  visitors, and with `conversion_goal` (an event or an action, as
+  `web_stats`' takes) the sessions that had the goal's event anywhere in
+  them in the window, and their share: `conversion_rate`. This credits a
+  purchase to the checkout the session saw, not to the thank-you page its
+  own event was on, as `web_stats`' goal does (§5.13). Priced and held to
+  the question's budget as any question; Cloudflare's side costs none.
+- **Joined by path alone**, its query and trailing slash aside (`/checkout/`
+  is `/checkout`): never by person, as Cloudflare's beacon knows none and
+  sets no cookie. Every path either side has is a row, Cloudflare's most
+  loaded first, then the most viewed; `cloudflare` is null on a path it
+  did not measure.
+- **`by_lcp`**: the paths Cloudflare measured, grouped by how their p75
+  LCP rates, with their sessions, conversions and conversion rate
+  together: whether slow pages convert worse, one line each.
+- **It degrades to the site's side**, as `web_ai_bots` does: `cloudflare`
+  says `ok`, `partial`, `not_configured` (no hosts, account or token,
+  saying what to set) or `unavailable` (Cloudflare's words), and the rows
+  are the site's alone where it was not read. Cloudflare's reads are kept
+  in the location's cache, five minutes for a window reaching now, an hour
+  for one that ended. A dry run asks Cloudflare nothing. Asked, never
+  saved. The app's Overview shows it as its Page speed card.
+
+**Not verified against Cloudflare yet** (2026-11-10): the field names are
+Cloudflare's as its Web Analytics docs and published dashboard queries use
+them; `requestHost_in` and the value filters (`largestContentfulPaint_leq`)
+are unread on a live account, and the RUM datasets are beta, so an answer
+missing a field reads as unmeasured rather than failing.
+
 ## 6. SQL: `POST /v0/sql` **[built]**
 
 For what the questions cannot say yet. Needs `sql:read`.
@@ -14501,7 +14600,7 @@ the extension.
 | `property_values` | `GET /v0/properties/values` | `event:read` or `person:read` |
 | `describe_event` | `PATCH /v0/events/{name}`, recorded in the record of changes (§4.6) | `event_definition:write` |
 | `describe_property` | `PATCH /v0/properties/{type}/{key}` | `property_definition:write` |
-| `trend`, `funnel`, `funnel_correlation`, `retention`, `stickiness`, `lifecycle`, `paths`, `paths_v1`, `web_overview`, `web_stats`, `web_ai_bots` | `POST /v0/query` | `query:read` |
+| `trend`, `funnel`, `funnel_correlation`, `retention`, `stickiness`, `lifecycle`, `paths`, `paths_v1`, `web_overview`, `web_stats`, `web_ai_bots`, `web_vitals` | `POST /v0/query` | `query:read` |
 | `paths_funnel` | `POST /v0/paths/funnel` | `query:read` |
 | `heatmap`, `scroll_depth`, `heatmap_events` | `POST /v0/query` | `heatmap:read` |
 | `experiment`, `experiment_exposures` | `POST /v0/query`; named by `experiment_id` alone, `GET /v0/experiments/{id}` first | `query:read`; `experiment:read` by id |

@@ -128,6 +128,7 @@ describe("the official client", () => {
 				"web_overview",
 				"web_stats",
 				"web_ai_bots",
+				"web_vitals",
 				"heatmap",
 				"scroll_depth",
 				"heatmap_events",
@@ -324,6 +325,7 @@ describe("the 2026-07-28 revision, on the wire", () => {
 			"web_overview",
 			"web_stats",
 			"web_ai_bots",
+			"web_vitals",
 			"experiment",
 			"experiment_exposures",
 		]);
@@ -633,6 +635,7 @@ describe("what the server may answer from", () => {
 			"web_overview",
 			"web_stats",
 			"web_ai_bots",
+			"web_vitals",
 			"heatmap",
 			"scroll_depth",
 			"heatmap_events",
@@ -835,6 +838,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 			"funnel",
 			"web_stats",
 			"web_ai_bots",
+			"web_vitals",
 			"insights",
 			"dashboard_answers",
 			"alerts",
@@ -858,7 +862,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		// alone, the flag and experiment writes, their record, change requests and reach among them (§5.45),
 		// agents' own record (§5.48), and what an agent writes for the next one: definitions and
 		// skills (§4.6, §5.44).
-		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(110);
+		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(111);
 	});
 
 	it("offers a parked product's tools where the deployment names it, or names none", async () => {
@@ -1602,6 +1606,7 @@ describe("OAuth at the endpoint", () => {
 			"web_overview",
 			"web_stats",
 			"web_ai_bots",
+			"web_vitals",
 			"experiment",
 			"experiment_exposures",
 		]);

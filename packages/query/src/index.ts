@@ -700,6 +700,12 @@ export {
 	purposeOf,
 	readAiReferrals,
 } from "./aibots.ts";
+export {
+	type PageConversions,
+	type PageConversionsQuery,
+	pageConversionsQuery,
+	readPageConversions,
+} from "./page-conversions.ts";
 export { isSessionProperty, SESSION_PROPERTIES } from "./session-properties.ts";
 export { BOUNCE_SECONDS } from "./sessions.ts";
 export { SESSION_MATHS } from "./trends.ts";

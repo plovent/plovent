@@ -1,0 +1,42 @@
+---
+title: Page speed
+description: How fast each page loads for real visitors, as Cloudflare measures it, next to how often it converts.
+---
+
+The overview's Page speed card lists your pages with three numbers from Cloudflare and two of your own:
+
+- **Load, interaction and shift**, from Cloudflare Web Analytics: each page's Largest Contentful Paint, Interaction to Next Paint and Cumulative Layout Shift, the 75th percentile of real visitors' page loads. A good number is green and a poor one bold, on web.dev's thresholds: load 2.5 s and 4 s, interaction 200 ms and 500 ms, shift 0.1 and 0.25.
+- **Views and conversion**, from your own events: the page's views, and, once you pick a conversion event, the share of the sessions that saw the page that also did that event.
+
+Above the table, the pages are grouped as fast, middling and slow by their load time, with each group's conversion rate, so you can see whether slow pages convert worse.
+
+## Why Cloudflare measures it
+
+Plovent doesn't measure page speed itself. Cloudflare Web Analytics already does, with a small beacon that sets no cookies, so Plovent reads its numbers rather than sending a second set. The two sides are matched by path, such as `/checkout`, and never by person: the beacon knows no one.
+
+## Setting it up
+
+1. **Turn on Web Analytics** for your site in the Cloudflare dashboard. A site on a proxied zone can have Cloudflare add the beacon itself. Otherwise, add its snippet to your pages.
+2. **Name your site's hosts.** Give the project's entry in `PROJECTS` the hosts its site is served on:
+
+   ```jsonc
+   "PROJECTS": [
+     {
+       "id": "shop",
+       "token": "phc_…",
+       "cloudflare_hosts": ["www.example.com"]
+     }
+   ]
+   ```
+
+   A deployment without `PROJECTS` uses `CLOUDFLARE_HOSTS`, comma-separated. Web Analytics is kept for the whole account, so nothing is read without the hosts.
+
+3. **A token that reads it.** The deployment reads Cloudflare with its `ACCOUNT_ANALYTICS_TOKEN` secret, which needs **Account Analytics Read**, the same token the [AI bots](/docs/ai-bots) card uses. The account is the one `R2_SQL_ACCOUNT_ID` names.
+
+Until all three are there, the card shows your pages' views alone and says what is missing.
+
+## What to know
+
+- Cloudflare's numbers are its own, from a sample of page loads. A range longer than one query covers is read for its most recent part, and the card says so.
+- A page with no interaction has no interaction time. It shows a dash.
+- An agent asks the same with the `web_vitals` tool, or `POST /v0/query` with `{"kind": "web_vitals"}`. API.md §5.50 has the details.

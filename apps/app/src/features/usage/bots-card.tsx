@@ -100,6 +100,7 @@ function Bots({ now, aiBots }: { now: number; aiBots: boolean }) {
 						No bot has sent this project anything this month.
 					</Text>
 				)}
+				<Turnstile turnstile={audit.turnstile} />
 				<Text as="p" variant="small" tone="muted" wrap="pretty">
 					{switching(audit.bot_filter)}
 				</Text>
@@ -116,6 +117,56 @@ function Bots({ now, aiBots }: { now: number; aiBots: boolean }) {
 				</Text>
 			</Stack>
 		</Card>
+	);
+}
+
+/**
+ * Turnstile's challenges on the project's hosts this month, as Cloudflare
+ * counts them: what a bot it stopped never sent here. Nothing where the
+ * deployment doesn't read Cloudflare; why, where Cloudflare refused.
+ */
+function Turnstile({ turnstile }: { turnstile: BotAudit["turnstile"] | undefined }) {
+	if (!turnstile || turnstile.status === "not_configured") return null;
+	if (turnstile.status === "unavailable") {
+		return (
+			<Text as="p" variant="small" tone="muted" wrap="pretty">
+				Turnstile's challenges couldn't be read from Cloudflare: {turnstile.detail}
+			</Text>
+		);
+	}
+	if (turnstile.issued === 0 && turnstile.events.length === 0) {
+		return (
+			<Text as="p" variant="small" tone="muted" wrap="pretty">
+				Turnstile issued no challenges on {turnstile.hosts.join(", ")} this month.
+			</Text>
+		);
+	}
+	return (
+		<Stack gap="xs">
+			<Text weight="medium">Turnstile</Text>
+			<Facts
+				facts={[
+					{ label: "Challenges issued", value: formatCount(turnstile.issued) },
+					{
+						label: "Solved",
+						value:
+							turnstile.solve_rate === null
+								? formatCount(turnstile.solved)
+								: `${formatCount(turnstile.solved)} · ${percent.format(turnstile.solve_rate)}`,
+					},
+					{ label: "Not solved", value: formatCount(turnstile.unsolved) },
+					{
+						label: "Refused by your server's check",
+						value: formatCount(turnstile.siteverify.refused),
+					},
+				]}
+			/>
+			{turnstile.detail ? (
+				<Text as="p" variant="small" tone="muted" wrap="pretty">
+					{turnstile.detail}
+				</Text>
+			) : null}
+		</Stack>
 	);
 }
 

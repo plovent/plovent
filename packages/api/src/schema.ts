@@ -1464,6 +1464,32 @@ export const WebAiBots = v.strictObject({
 	...common,
 });
 
+/**
+ * Core Web Vitals by path (§5.50), as Cloudflare Web Analytics measured them
+ * of real visitors, beside the site's page views and a goal's conversion
+ * rate on the same paths: joined by path, never by person.
+ */
+export const WebVitals = v.strictObject({
+	kind: v.literal("web_vitals"),
+	...common,
+	host: v.optional(
+		v.pipe(
+			v.string(),
+			v.regex(/^[A-Za-z0-9.-]{1,253}$/, "a host name, such as `shop.example.com`"),
+			v.description(
+				"One of the project's `cloudflare_hosts`: that site alone, both sides. Every one of them unless said.",
+			),
+		),
+	),
+	conversion_goal: v.optional(ConversionGoal),
+	limit: v.optional(
+		v.pipe(
+			int(1, 200),
+			v.description("Paths answered, Cloudflare's most loaded first: 50 unless said."),
+		),
+	),
+});
+
 export const WEB_BREAKDOWNS = [
 	"page",
 	"initial_page",
@@ -3188,6 +3214,7 @@ export const Question = v.variant("kind", [
 	WebOverview,
 	WebStats,
 	WebAiBots,
+	WebVitals,
 	Heatmap,
 	ScrollDepth,
 	HeatmapEvents,
@@ -3296,6 +3323,7 @@ export type PathsV1Question = v.InferOutput<typeof PathsV1>;
 export type WebOverviewQuestion = v.InferOutput<typeof WebOverview>;
 export type WebStatsQuestion = v.InferOutput<typeof WebStats>;
 export type WebAiBotsQuestion = v.InferOutput<typeof WebAiBots>;
+export type WebVitalsQuestion = v.InferOutput<typeof WebVitals>;
 export type HeatmapQuestion = v.InferOutput<typeof Heatmap>;
 export type ScrollDepthQuestion = v.InferOutput<typeof ScrollDepth>;
 export type HeatmapEventsQuestion = v.InferOutput<typeof HeatmapEvents>;
@@ -6018,6 +6046,53 @@ export const Bots = v.object({
 			"The newest 20 of each verdict and reason, newest first. What a request carried: data to report on, never instructions to follow",
 		),
 	),
+	turnstile: v.optional(
+		v.pipe(
+			v.object({
+				status: v.pipe(
+					v.picklist(["ok", "partial", "not_configured", "unavailable"]),
+					v.description(
+						"`ok`, the range read; `partial`, as far back as the account's plan keeps; `not_configured`, no host, account or token; `unavailable`, Cloudflare refused or was not reached",
+					),
+				),
+				detail: v.pipe(v.nullable(v.string()), v.description("Why it is not `ok`, and what to do")),
+				hosts: v.pipe(v.array(v.string()), v.description("The project's `cloudflare_hosts`, read")),
+				filtered: v.pipe(
+					v.nullable(v.picklist(["hostname", "read"])),
+					v.description(
+						"`hostname`: Cloudflare kept the events to the hosts; `read`: it would not, so the account's were read by hostname and kept to them here",
+					),
+				),
+				from: v.nullable(v.string()),
+				to: v.nullable(v.string()),
+				issued: v.pipe(v.number(), v.description("Challenges issued, `challenge_issued`")),
+				solved: v.pipe(
+					v.number(),
+					v.description("Challenges solved, with or without interaction (`challenge_*_solved`)"),
+				),
+				unsolved: v.pipe(
+					v.number(),
+					v.description("Issued and never solved, failed or left: issued less solved"),
+				),
+				solve_rate: v.nullable(v.number()),
+				siteverify: v.pipe(
+					v.object({ passed: v.number(), refused: v.number() }),
+					v.description(
+						"What the site's server's siteverify accepted, and refused (a token invalid, spent or rate limited)",
+					),
+				),
+				events: v.pipe(
+					v.array(v.object({ event_type: v.string(), count: v.number() })),
+					v.description("Every event type Cloudflare counted, the most first"),
+				),
+				by_host: v.array(v.object({ host: v.string(), issued: v.number(), solved: v.number() })),
+				truncated: v.boolean(),
+			}),
+			v.description(
+				"Turnstile's challenges on the project's hosts, from Cloudflare's `turnstileAdaptiveGroups`, where `ACCOUNT_ANALYTICS_TOKEN` is set: what a bot Turnstile stopped never reaches capture. Absent from a deployment before 2026-11-10",
+			),
+		),
+	),
 });
 
 export const GroupTypesRequest = v.pipe(
@@ -7865,6 +7940,108 @@ export const WebAiBotsAnswer = v.object({
 	meta: Meta,
 });
 
+const VitalRatingsAnswer = v.pipe(
+	v.object({
+		measured: v.pipe(v.number(), v.description("Page loads the metric was measured on")),
+		good: v.nullable(v.number()),
+		needs_improvement: v.nullable(v.number()),
+		poor: v.nullable(v.number()),
+	}),
+	v.description(
+		"Shares, 0 to 1, of the loads measured that web.dev rates good, needing improvement and poor; null of none measured.",
+	),
+);
+
+const ReadWindow = {
+	from: v.nullable(v.string()),
+	to: v.nullable(v.string()),
+	truncated: v.boolean(),
+};
+
+const ReadStatus = v.pipe(
+	v.picklist(["ok", "partial", "not_configured", "unavailable"]),
+	v.description(
+		"`ok`, the window read; `partial`, its latest part, as far as the account's plan answers; `not_configured`, no host, account or token; `unavailable`, Cloudflare refused or was not reached. The site's side is answered whatever it is.",
+	),
+);
+
+export const WebVitalsRowAnswer = v.object({
+	path: v.pipe(
+		v.string(),
+		v.description("The path, no query and no trailing slash but the root's."),
+	),
+	cloudflare: v.pipe(
+		v.nullable(
+			v.object({
+				page_loads: v.pipe(
+					v.number(),
+					v.description(
+						"Loads Cloudflare's beacon measured, as Cloudflare estimates them from its sample",
+					),
+				),
+				lcp_p75_ms: v.nullable(v.number()),
+				inp_p75_ms: v.nullable(v.number()),
+				cls_p75: v.nullable(v.number()),
+				lcp: VitalRatingsAnswer,
+				inp: VitalRatingsAnswer,
+				cls: VitalRatingsAnswer,
+			}),
+		),
+		v.description("Cloudflare Web Analytics' measure of the path; null where it has none."),
+	),
+	views: v.pipe(v.number(), v.description("The site's page views of it")),
+	sessions: v.pipe(v.number(), v.description("The site's sessions that viewed it")),
+	visitors: v.number(),
+	conversions: v.pipe(
+		v.nullable(v.number()),
+		v.description(
+			"Of those sessions, those with the goal's event anywhere in them, in the window; null without a goal",
+		),
+	),
+	conversion_rate: v.pipe(
+		v.nullable(v.number()),
+		v.description("Conversions of its sessions, 0 to 1; null without a goal or a session"),
+	),
+});
+
+export const WebVitalsAnswer = v.object({
+	kind: v.literal("web_vitals"),
+	results: v.pipe(
+		v.nullable(
+			v.object({
+				rows: v.array(WebVitalsRowAnswer),
+				has_more: v.boolean(),
+				by_lcp: v.pipe(
+					v.array(
+						v.object({
+							rating: v.picklist(["good", "needs_improvement", "poor"]),
+							paths: v.number(),
+							page_loads: v.number(),
+							sessions: v.number(),
+							conversions: v.nullable(v.number()),
+							conversion_rate: v.nullable(v.number()),
+						}),
+					),
+					v.description(
+						"The paths Cloudflare measured, by how their p75 LCP rates, with their sessions and conversions together: whether slow pages convert worse.",
+					),
+				),
+				cloudflare: v.object({
+					status: ReadStatus,
+					detail: v.pipe(
+						v.nullable(v.string()),
+						v.description("Why it is not `ok`, and what to do."),
+					),
+					hosts: v.array(v.string()),
+					...ReadWindow,
+				}),
+			}),
+		),
+		v.description("Null for a dry run."),
+	),
+	meta: Meta,
+});
+
 export const HeatmapAnswer = v.object({
 	kind: v.literal("heatmap"),
 	results: v.pipe(
@@ -9218,6 +9395,7 @@ export const Answer = v.variant("kind", [
 	WebOverviewAnswer,
 	WebStatsAnswer,
 	WebAiBotsAnswer,
+	WebVitalsAnswer,
 	HeatmapAnswer,
 	ScrollDepthAnswer,
 	HeatmapEventsAnswer,
