@@ -15,7 +15,7 @@ import { type AlertDiagnoses, consume, type QueuedMessage } from "../consumer.ts
 import type { InvocationMessage } from "../dispatch.ts";
 import { saveHogFunction, type StoredHogFunction } from "../hogfunction.ts";
 import { type InternalEvent, matchInternalEvent } from "../internal.ts";
-import { SqlDestinations } from "../object.ts";
+import { SENT_KEPT_MS, SqlDestinations } from "../object.ts";
 import { nodeSql } from "../sql.fixture.ts";
 import { AGENT_ALERT_FILTERS, AGENT_DELIVERY_LIMITS, AGENT_INSTRUCTIONS } from "./agent-alerts.ts";
 import { templateById } from "./index.ts";
@@ -372,9 +372,117 @@ describe("the coding agent webhook", () => {
 		const id = (request: Sent | undefined) => JSON.parse(request?.body ?? "{}").delivery_id;
 		expect(id(again.sent[0])).toBe(id(a));
 		expect(id(b)).not.toBe(id(a));
+		// The signed request's id is the delivery's too, for a receiver that reads headers alone.
+		expect(a?.headers["webhook-id"]).toBe(`msg_${id(a)}`);
+		expect(again.sent[0]?.headers["webhook-id"]).toBe(a?.headers["webhook-id"]);
 		expect(JSON.parse(b?.body ?? "{}").reason).toBe(
 			"spiking, 40 occurrences against a baseline of 2",
 		);
+	});
+});
+
+describe("a batch the queue delivers again", () => {
+	/** The same queued messages consumed twice, the first time's report failing after its runs. */
+	async function twice(fns: StoredHogFunction[], markFails = false) {
+		const object = new SqlDestinations(nodeSql(), () => NOW);
+		let reports = 0;
+		const flaky = {
+			...object,
+			admit: object.admit.bind(object),
+			reserve: object.reserve.bind(object),
+			sent: object.sent.bind(object),
+			markSent: markFails
+				? async () => {
+						throw new Error("down");
+					}
+				: object.markSent.bind(object),
+			report: async (report: Parameters<typeof object.report>[0]) => {
+				if (reports++ === 0) throw new Error("the object went away");
+				return object.report(report);
+			},
+			statuses: object.statuses.bind(object),
+			setStatus: object.setStatus.bind(object),
+			logs: object.logs.bind(object),
+			metrics: object.metrics.bind(object),
+		};
+		const messages = matchInternalEvent("p", alert(SPIKING), fns, {
+			name: "Checkout",
+			siteUrl: SITE,
+			now: NOW,
+			uuid: () => crypto.randomUUID(),
+		}).invocations;
+		const sent: string[] = [];
+		const outcomes: string[] = [];
+		for (let round = 0; round < 2; round++) {
+			await consume(
+				messages.map((body) => ({
+					body: structuredClone(body),
+					ack: () => outcomes.push("ack"),
+					retry: () => outcomes.push("retry"),
+				})),
+				{
+					functions: async () => fns,
+					box,
+					destinations: () => flaky,
+					fetch: async (url) => {
+						sent.push(url);
+						return Response.json({});
+					},
+					now: () => NOW,
+					wait: async () => undefined,
+					random: () => 0,
+				},
+			);
+		}
+		const logs = (fn: StoredHogFunction) =>
+			object.state.logs(fn.id, { limit: 50, after: 0 }).map((log) => log.message);
+		return { sent, outcomes, object, logs };
+	}
+
+	it("sends an agent's alert once, a destination of PostHog's again as before", async () => {
+		const agent = await fromTemplate("template-coding-agent-webhook", {
+			url: "https://agent.example.com/a",
+		});
+		const webhook = await fromTemplate(
+			"template-webhook",
+			{ url: "https://hooks.example.com/b" },
+			{ type: "internal_destination", filters: AGENT_ALERT_FILTERS },
+		);
+		const { sent, outcomes, logs } = await twice([agent, webhook]);
+		expect(outcomes.filter((outcome) => outcome === "retry").length).toBeGreaterThan(0);
+		expect(sent.filter((url) => url.startsWith("https://agent.example.com"))).toHaveLength(1);
+		expect(sent.filter((url) => url.startsWith("https://hooks.example.com"))).toHaveLength(2);
+		expect(logs(agent)).toContain(
+			"Sent before, so not sent again: the queue delivered its batch a second time.",
+		);
+	});
+
+	it.each(AGENT_TEMPLATES)("%s is marked sent as it is sent", async (id, inputs) => {
+		const fn = await fromTemplate(id, inputs);
+		const { sent } = await twice([fn]);
+		expect(sent).toHaveLength(1);
+	});
+
+	it("sends it again where its mark could not be written, as before the mark", async () => {
+		const agent = await fromTemplate("template-coding-agent-webhook", {
+			url: "https://agent.example.com/a",
+		});
+		const { sent } = await twice([agent], true);
+		expect(sent).toHaveLength(2);
+	});
+
+	it("forgets a mark once the queue could no longer deliver its batch", async () => {
+		const object = new SqlDestinations(nodeSql(), () => NOW);
+		const key = { functionId: "fn", invocationId: "inv" };
+		await object.markSent([key, key]);
+		expect(await object.sent([key, { functionId: "fn", invocationId: "other" }])).toEqual([
+			true,
+			false,
+		]);
+		object.state.prune(NOW + SENT_KEPT_MS - 1);
+		expect(await object.sent([key])).toEqual([true]);
+		object.state.prune(NOW + SENT_KEPT_MS);
+		expect(await object.sent([key])).toEqual([false]);
 	});
 });
 

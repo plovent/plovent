@@ -291,6 +291,8 @@ describe("the consumer, holding a destination to its limits", () => {
 		// The object, its reservations counted.
 		const destinations: DestinationsObject = {
 			admit: object.admit.bind(object),
+			sent: object.sent.bind(object),
+			markSent: object.markSent.bind(object),
 			report: object.report.bind(object),
 			statuses: object.statuses.bind(object),
 			setStatus: object.setStatus.bind(object),

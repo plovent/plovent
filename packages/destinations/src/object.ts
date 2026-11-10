@@ -5,11 +5,13 @@
  * Redis and in ClickHouse's `log_entries` and `app_metrics2`. Logs and
  * metrics are kept 90 days, metrics in hours. And Plovent's own: the
  * deliveries a function with delivery limits made, kept as long as its
- * limits look back.
+ * limits look back; and the coding agents' alerts sent, kept as long as
+ * the queue may deliver a batch again.
  *
  * The queue's consumer calls it twice a batch: `admit`, for the states and
  * the masking counts before it runs anything, and `report`, after; and,
- * between them, `reserve` where a function to run has delivery limits.
+ * between them, `reserve` where a function to run has delivery limits,
+ * and `sent` and `markSent` around a coding agent's alerts.
  */
 
 import { containsText, objectSql } from "@plovent/schema";
@@ -32,6 +34,11 @@ import {
 /** How long logs and metrics are kept. */
 export const RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
+/**
+ * How long an invocation sent is remembered: the longest a queue keeps a
+ * message (14 days), so no delivery of its batch again outlives the mark.
+ */
+export const SENT_KEPT_MS = 14 * 24 * HOUR_MS;
 const PRUNE_EVERY_MS = 24 * HOUR_MS;
 
 const SCHEMA = `
@@ -75,6 +82,13 @@ CREATE TABLE IF NOT EXISTS deliveries (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS deliveries_by_time ON deliveries (function_id, at);
 CREATE INDEX IF NOT EXISTS deliveries_by_subject ON deliveries (function_id, subject, at);
+CREATE TABLE IF NOT EXISTS sent (
+	function_id TEXT NOT NULL,
+	invocation_id TEXT NOT NULL,
+	at INTEGER NOT NULL,
+	PRIMARY KEY (function_id, invocation_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS sent_by_time ON sent (at);
 `;
 
 const DAY_MS = 24 * HOUR_MS;
@@ -127,6 +141,12 @@ export interface DeliveryAsk {
 	/** What `per_subject` counts by: the event's `distinct_id`. */
 	subject: string;
 	limits: DeliveryLimits;
+}
+
+/** An invocation, by its function and its id (the same on the queue's retries). */
+export interface InvocationKey {
+	functionId: string;
+	invocationId: string;
 }
 
 /** Why a delivery was held back: the limit it met. */
@@ -315,6 +335,31 @@ export class DestinationsState {
 		return { refusals };
 	}
 
+	/** Whether each invocation was sent before, in order (`markSent`). */
+	sent(keys: readonly InvocationKey[]): boolean[] {
+		return keys.map(
+			({ functionId, invocationId }) =>
+				this.sql
+					.exec(
+						"SELECT 1 AS sent FROM sent WHERE function_id = ? AND invocation_id = ?",
+						functionId,
+						invocationId,
+					)
+					.toArray().length > 0,
+		);
+	}
+
+	/** Invocations sent, remembered so a batch delivered again does not send them twice. */
+	markSent(keys: readonly InvocationKey[], now: number): void {
+		for (const { functionId, invocationId } of keys)
+			this.sql.exec(
+				"INSERT OR IGNORE INTO sent (function_id, invocation_id, at) VALUES (?, ?, ?)",
+				functionId,
+				invocationId,
+				now,
+			);
+	}
+
 	/** A function's deliveries after `since`, of one subject where given. */
 	private counted(functionId: string, since: number, subject?: string): number {
 		const row = this.sql
@@ -445,6 +490,7 @@ export class DestinationsState {
 		this.sql.exec("DELETE FROM metrics WHERE hour < ?", Math.floor(cutoff / HOUR_MS) * HOUR_MS);
 		this.sql.exec("DELETE FROM masks WHERE expires_at <= ?", now);
 		this.sql.exec("DELETE FROM deliveries WHERE at <= ?", now - MAX_LOOK_BACK_MS);
+		this.sql.exec("DELETE FROM sent WHERE at <= ?", now - SENT_KEPT_MS);
 	}
 }
 
@@ -481,6 +527,15 @@ export class DestinationsDO<Env = Cloudflare.Env> extends DurableObject<Env> {
 		return reserved;
 	}
 
+	async sent(keys: InvocationKey[]): Promise<boolean[]> {
+		return this.tables().sent(keys);
+	}
+
+	async markSent(keys: InvocationKey[]): Promise<void> {
+		this.tables().markSent(keys, Date.now());
+		await this.pruneLater();
+	}
+
 	async report(report: Report): Promise<StateChange[]> {
 		const changes = this.tables().report(report);
 		await this.pruneLater();
@@ -510,11 +565,14 @@ export class DestinationsDO<Env = Cloudflare.Env> extends DurableObject<Env> {
 
 	// Safe to run again where the runtime cannot tell a call arrived: reads;
 	// `reserve`, an invocation reserved before answered as reserved, counted
-	// once; and `setStatus`, a state set as given. Not `admit` or `report`,
-	// which add to counters, logs and buckets.
+	// once; `markSent`, an invocation marked once; and `setStatus`, a state
+	// set as given. Not `admit` or `report`, which add to counters, logs and
+	// buckets.
 	static {
 		retryable(
 			this.prototype.reserve,
+			this.prototype.sent,
+			this.prototype.markSent,
 			this.prototype.statuses,
 			this.prototype.setStatus,
 			this.prototype.logs,
@@ -528,6 +586,10 @@ export interface DestinationsObject {
 	admit(request: AdmitRequest): Promise<Admitted>;
 	/** Deliveries of functions with delivery limits, reserved or refused (`DestinationsState.reserve`). */
 	reserve(asks: DeliveryAsk[]): Promise<Reserved>;
+	/** Whether each invocation was sent before (`DestinationsState.sent`). */
+	sent(keys: InvocationKey[]): Promise<boolean[]>;
+	/** Invocations sent, remembered (`DestinationsState.markSent`). */
+	markSent(keys: InvocationKey[]): Promise<void>;
 	report(report: Report): Promise<StateChange[]>;
 	statuses(ids: string[]): Promise<Record<string, WatcherFunctionState>>;
 	setStatus(id: string, state: WatcherState): Promise<WatcherFunctionState>;
@@ -544,6 +606,10 @@ export function objectDestinations(
 	return {
 		admit: async (request) => (await stub().admit(request)) as Admitted,
 		reserve: async (asks) => (await stub().reserve(asks)) as Reserved,
+		sent: async (keys) => (await stub().sent(keys)) as boolean[],
+		markSent: async (keys) => {
+			await stub().markSent(keys);
+		},
 		report: async (report) => (await stub().report(report)) as StateChange[],
 		statuses: async (ids) => (await stub().statuses(ids)) as Record<string, WatcherFunctionState>,
 		setStatus: async (id, state) => (await stub().setStatus(id, state)) as WatcherFunctionState,
@@ -567,6 +633,12 @@ export class SqlDestinations implements DestinationsObject {
 	}
 	async reserve(asks: DeliveryAsk[]) {
 		return this.state.reserve(asks, this.now());
+	}
+	async sent(keys: InvocationKey[]) {
+		return this.state.sent(keys);
+	}
+	async markSent(keys: InvocationKey[]) {
+		this.state.markSent(keys, this.now());
 	}
 	async report(report: Report) {
 		return this.state.report(report);

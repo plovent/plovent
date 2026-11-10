@@ -34,6 +34,9 @@ export class SecureRequestError extends Error {
 	override name = "SecureRequestError";
 }
 
+/** A `webhook-id` the code gives: what it signs and sends, nothing a header could break on. */
+const WEBHOOK_ID = /^[A-Za-z0-9_-]{1,256}$/;
+
 /** A `fetch(url, options)` call's arguments as the request it makes (the fetch handler). */
 export function fetchRequest(args: readonly unknown[], webhookId: () => string): FetchRequest {
 	const [url, given] = args as [unknown, Record<string, unknown> | undefined];
@@ -61,15 +64,28 @@ export function fetchRequest(args: readonly unknown[], webhookId: () => string):
 		) as Record<string, string>,
 	};
 	if (typeof body === "string") request.body = body;
-	const standardWebhooks = options?.standard_webhooks as { secret_input?: unknown } | undefined;
+	const standardWebhooks = options?.standard_webhooks as
+		| { secret_input?: unknown; webhook_id?: unknown }
+		| undefined;
 	if (standardWebhooks) {
 		if (typeof standardWebhooks.secret_input !== "string") {
 			throw new Error("fetch: standard_webhooks.secret_input must be a string");
 		}
-		// One id per call, kept across its retries: the receiver dedupes on it.
+		const given = standardWebhooks.webhook_id;
+		if (
+			given !== undefined &&
+			given !== null &&
+			!(typeof given === "string" && WEBHOOK_ID.test(given))
+		) {
+			throw new Error(
+				"fetch: standard_webhooks.webhook_id must be 1 to 256 letters, digits, _ or -",
+			);
+		}
+		// One id per call, kept across its retries: the receiver dedupes on it. Plovent's
+		// own: the code may give its own, the same for one delivery however often it is made.
 		request.standard_webhooks = {
 			secret_input: standardWebhooks.secret_input,
-			webhook_id: webhookId(),
+			webhook_id: typeof given === "string" ? given : webhookId(),
 		};
 	}
 	if (options?.aws_sigv4) throw new Error("fetch: AWS SigV4 signing is not supported");

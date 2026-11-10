@@ -364,6 +364,8 @@ describe("consuming the queue", () => {
 					throw new Error("down");
 				},
 				reserve: async () => ({ refusals: [] }),
+				sent: async (keys) => keys.map(() => false),
+				markSent: async () => undefined,
 				report: async () => [],
 				statuses: async () => ({}),
 				setStatus: async () => ({ state: 1, tokens: 0 }),

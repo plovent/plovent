@@ -10,7 +10,9 @@
  * object.
  *
  * A project whose batch fails as a whole is retried by the queue; one
- * invocation's failure is that invocation's, logged and counted.
+ * invocation's failure is that invocation's, logged and counted. A coding
+ * agent's alert, whose start has no idempotency key at Claude Code or Devin,
+ * is marked in the object as it is sent and not sent again on a retry.
  */
 
 import type { InvocationMessage, OutcomeMessage } from "./dispatch.ts";
@@ -22,7 +24,14 @@ import { filterGlobals } from "./globals.ts";
 import type { StoredHogFunction } from "./hogfunction.ts";
 import { sanitizeLogMessage } from "./logs.ts";
 import { allowedExecutions, maskHash, maskTtl } from "./masking.ts";
-import type { DeliveryRefusal, DestinationsObject, LogRow, MetricRow, Report } from "./object.ts";
+import type {
+	DeliveryRefusal,
+	DestinationsObject,
+	InvocationKey,
+	LogRow,
+	MetricRow,
+	Report,
+} from "./object.ts";
 import type { SecretBox } from "@plovent/secrets";
 import type {
 	CapturedEvent,
@@ -122,6 +131,14 @@ interface Prepared {
 	globals: InvocationGlobals;
 	mask?: { key: string; threshold: number | null };
 }
+
+/** A coding agent's template: what its run sends starts a session. */
+const startsAgent = (item: Prepared) => AGENT_TEMPLATE_IDS.has(item.fn.template_id ?? "");
+
+const keyOf = (item: Prepared): InvocationKey => ({
+	functionId: item.fn.id,
+	invocationId: item.message.id,
+});
 
 /** Runs `work` over `items`, `limit` at a time. */
 async function pool<T>(
@@ -370,9 +387,28 @@ async function consumeProject(
 		admittedRuns.push(item);
 	}
 
+	// A coding agent's alert sent before, in a batch the queue delivers again (its report
+	// failed after its runs): not sent again, for its start would be a second session.
+	const agents = admittedRuns.filter(startsAgent);
+	const resent = new Set<Prepared>();
+	if (agents.length > 0) {
+		const sent = await object.sent(agents.map(keyOf));
+		for (const [index, item] of agents.entries()) {
+			if (!sent[index]) continue;
+			resent.add(item);
+			report.logs.push({
+				functionId: item.fn.id,
+				instanceId: item.message.id,
+				timestamp: now(),
+				level: "info",
+				message: "Sent before, so not sent again: the queue delivered its batch a second time.",
+			});
+		}
+	}
+
 	// Delivery limits, where a function has them: reserved in its object, which no two
 	// consumers share at once, each invocation once however often the queue retries it.
-	const limited = admittedRuns.filter((item) => limitsOf(item.fn) !== null);
+	const limited = admittedRuns.filter((item) => !resent.has(item) && limitsOf(item.fn) !== null);
 	const refused = new Set<Prepared>();
 	if (limited.length > 0) {
 		const { refusals } = await object.reserve(
@@ -397,7 +433,7 @@ async function consumeProject(
 			});
 		}
 	}
-	const runs = admittedRuns.filter((item) => !refused.has(item));
+	const runs = admittedRuns.filter((item) => !refused.has(item) && !resent.has(item));
 	for (const item of runs) count(item.fn.id, "other", "triggered");
 
 	const captured: CapturedEvent[] = [];
@@ -409,7 +445,8 @@ async function consumeProject(
 		...(deps.random ? { random: deps.random } : {}),
 		...(deps.uuid ? { uuid: deps.uuid } : {}),
 	};
-	await pool(runs, deps.concurrency ?? 6, async ({ message, fn, globals }) => {
+	await pool(runs, deps.concurrency ?? 6, async (item) => {
+		const { message, fn, globals } = item;
 		const invocation: Invocation = {
 			id: message.id,
 			project_id: project,
@@ -447,6 +484,17 @@ async function consumeProject(
 				capturedEvents: [],
 			};
 		}
+		// Marked as it is sent, not with the report: the report failing is what has the
+		// queue deliver the batch again. A mark that fails leaves the batch as before.
+		if (startsAgent(item) && result.finished && !result.error)
+			await object
+				.markSent([keyOf(item)])
+				.catch((error: unknown) =>
+					console.error(
+						"agent alert sent, not marked",
+						error instanceof Error ? error.message : error,
+					),
+				);
 		report.logs.push(...logRows(fn.id, message.id, result.logs));
 		for (const metric of result.metrics)
 			count(fn.id, metric.metric_kind, metric.metric_name, metric.count);

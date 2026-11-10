@@ -6109,7 +6109,11 @@ CDP worker runs one:
   the subject and the event, as PostHog's workflows log their rate limit.
   Delivery stays at least once: a batch that fails after its runs is run
   again, so a receiver dedupes on what the event names (the coding-agent
-  report's `delivery_id`).
+  report's `delivery_id`). A coding agent's template is the exception
+  (since 2026-11-09): each run that succeeds is marked in the object as it
+  is made, and one marked is not run again on such a retry, logged at
+  `INFO`; marks are kept 14 days, the longest a queue keeps a message. A
+  mark that cannot be written leaves that run at least once, as before.
 - **Inputs** are rendered from the function as it is now, secrets opened
   there; the code runs for 550 ms of Hog at most, five requests, 25 logs.
 - **`fetch`** is PostHog's: POST and JSON unless said, 3 s, no redirects
@@ -6246,7 +6250,11 @@ marked as data: an exception's message is text the site's visitors can
 shape, and the diagnosis is written from it.
 - `template-coding-agent-webhook`: the report as JSON to any URL, with an
   `Authorization` header and a Standard Webhooks signing secret, both
-  sealed, where set; retried as the webhook is.
+  sealed, where set; retried as the webhook is. A signed request's
+  `webhook-id` is `msg_` and the `delivery_id` (since 2026-11-09), so a
+  receiver can dedupe on the header alone. (`fetch`'s `standard_webhooks`
+  takes a `webhook_id` of 1 to 256 letters, digits, `_` or `-`, Plovent's
+  own; without one, each call has its own, kept across its retries.)
 - `template-claude-code-routine`: fires a Claude Code routine through its
   API trigger, as Anthropic documents it (read 2026-10-09):
   `POST https://api.anthropic.com/v1/claude_code/routines/{routine_id}/fire`

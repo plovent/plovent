@@ -4,9 +4,9 @@
  * JSON report to any endpoint that starts one. Signed per Standard Webhooks
  * where a secret is set; a failure is tried again as PostHog's webhook's
  * is. The report's `delivery_id` is the same however often one alert is
- * sent, by a retry or the queue delivering it again (the `webhook-id`
- * header only across one run's retries): a receiver dedupes on it, to start
- * one session, not two.
+ * sent, by a retry or the queue delivering it again, and so is a signed
+ * request's `webhook-id` (`msg_` and the delivery's id): a receiver dedupes
+ * on either, to start one session, not two.
  */
 
 import type { HogFunctionTemplate } from "../types.ts";
@@ -40,7 +40,8 @@ let payload := {
 }
 if (notEmpty(inputs.signing_secret)) {
     payload['standard_webhooks'] := {
-        'secret_input': 'signing_secret'
+        'secret_input': 'signing_secret',
+        'webhook_id': f'msg_{alert.delivery_id}'
     }
 }
 
